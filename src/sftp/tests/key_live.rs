@@ -13,7 +13,7 @@ use crate::sftp::{Server, Target};
 
 /// The server of `EYECANSEE_SFTP` with the key `key` and `passphrase`, the folder where the test
 /// makes its own, and the server as the login error names it ("user@host:port").
-fn server(key: &str, passphrase: &str) -> (std::sync::Arc<Server>, source::Source, String) {
+pub(super) fn server(key: &str, passphrase: &str) -> (std::sync::Arc<Server>, source::Source, String) {
     let url = std::env::var("EYECANSEE_SFTP").expect("EYECANSEE_SFTP not set");
     let ssh = std::env::var("EYECANSEE_SSH_DIR").expect("EYECANSEE_SSH_DIR not set (a folder with the server in known_hosts)");
     let u = url::Url::parse(&url).unwrap();

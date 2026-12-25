@@ -96,17 +96,32 @@ fn shown(rt: &tokio::runtime::Runtime, op: &Store, dir: &str) -> Vec<String> {
     rt.block_on(op.list(dir)).unwrap().files.iter().map(|f| crate::source::name(&f.path).to_string()).collect()
 }
 
-/// The answer of the server lost as a save puts the original aside: the rename was made. The
-/// original, looked for among the names of the folder (`replace::undo`), was taken for never put
-/// aside, and stayed hidden: no file under the image's name. It gets its name back.
+/// The answer of the server lost as a save puts the original aside: the rename was made, and is
+/// known to be (24/12, `ftp/lost.rs`), so the save goes on: the new file under the image's name,
+/// nothing left hidden. (Before, the save failed there and the original got its name back.) The
+/// original deleted for good: this server makes no folder, a trash neither.
 #[test]
-fn a_save_whose_answer_was_lost_gives_the_name_back() {
+fn a_save_whose_answer_was_lost_goes_on() {
     let (rt, op, seen) = start();
-    let r = rt.block_on(crate::replace::replace(&op, "hname-lost/a.jpg", b"saved".to_vec(), Deletion::TrashFolder));
-    assert!(r.is_err(), "{r:?}");
-    assert_eq!(names_on(&seen, "hname-lost"), ["a.jpg"], "the original left hidden");
-    assert_eq!(rt.block_on(op.read("hname-lost/a.jpg")).unwrap(), b"not a jpeg");
-    assert!(seen.stored.lock().unwrap().is_empty(), "the new file left hidden: {:?}", seen.stored.lock().unwrap().keys());
+    let r = rt.block_on(crate::replace::replace(&op, "hname-lost/a.jpg", b"saved".to_vec(), Deletion::Permanent));
+    assert_eq!(r, Ok(()));
+    assert_eq!(rt.block_on(op.read("hname-lost/a.jpg")).unwrap(), b"saved");
+    let hidden: Vec<String> = names_on(&seen, "hname-lost").into_iter().filter(|n| n.contains(".eyecansee-")).collect();
+    assert!(hidden.is_empty(), "left hidden: {hidden:?}");
+}
+
+/// A save that fails once the original is aside: the original, looked for among the names of the
+/// folder (`replace::undo`), was taken for never put aside where the listing leaves hidden names
+/// out, and stayed hidden: no file under the image's name. It gets its name back.
+#[test]
+fn a_save_undone_gives_the_name_back() {
+    let (rt, op, seen) = start();
+    let (path, old) = ("hname-undo/a.jpg", "hname-undo/.a.jpg.eyecansee-old");
+    assert_eq!(rt.block_on(crate::replace::aside(&op, path, old)), Ok(true));
+    assert_eq!(names_on(&seen, "hname-undo"), [".a.jpg.eyecansee-old"]);
+    rt.block_on(crate::replace::undo(&op, path, "hname-undo/.a.jpg.eyecansee-new", old));
+    assert_eq!(names_on(&seen, "hname-undo"), ["a.jpg"], "the original left hidden");
+    assert_eq!(rt.block_on(op.read(path)).unwrap(), b"not a jpeg");
 }
 
 /// The server gone halfway through a save, the original aside: nothing can be put back then. Once

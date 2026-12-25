@@ -25,7 +25,7 @@ use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
 use super::listing::{self, Dots, Item};
-use super::{Conn, Server, abs, after, error, stopped, waited};
+use super::{Conn, Server, after, error, stopped};
 use crate::source::{Error, NOT_FOUND, SILENT, name, parent};
 
 /// A folder of a listing told by `unique` (`by_unique`): a link for sure, or one that cannot be
@@ -181,7 +181,7 @@ impl Server {
     /// Deletes a file, or a folder with everything inside it; a trash as `empty_trash`.
     pub async fn delete(&self, path: &str) -> Result<(), Error> {
         if !path.ends_with('/') {
-            return with!(self, path, |c| c.s.rm(abs(path)).await);
+            return self.remove(path, false).await;
         }
         if crate::trash::is_trash(path) {
             return self.empty_trash(path).await;
@@ -287,7 +287,7 @@ impl Server {
                 let below = Box::pin(self.delete_below(&folder, kept, dots.here.as_deref(), found, stays));
                 emptied &= below.await?;
             } else {
-                with!(self, &child, |c| c.s.rm(abs(&child)).await)?;
+                self.remove(&child, false).await?;
             }
         }
         match stays {
@@ -311,7 +311,7 @@ impl Server {
         }
         for link in self.links_to_nothing(path).await? {
             log!("ftp: {link:?}, a link that leads nowhere, in a trash being emptied: removed");
-            with!(self, &link, |c| c.s.rm(abs(&link)).await)?;
+            self.remove(&link, false).await?;
         }
         match self.remove_dir(path).await {
             Ok(()) => Ok(true),
@@ -346,7 +346,7 @@ impl Server {
     /// touched. A refusal stops here.
     async fn remove_link(&self, dir: &str) -> Result<(), Error> {
         log!("ftp: {dir:?} is a link, listed as a folder: removed, what it leads to not touched");
-        with!(self, dir, |c| c.s.rm(abs(dir)).await)
+        self.remove(dir, false).await
     }
 
     /// Tells the folders of a move's originals, and those of Duplicates, from links (`Teller`).
@@ -370,7 +370,7 @@ impl Server {
 
     /// Removes an empty folder; the server refuses one that is not.
     pub async fn remove_dir(&self, path: &str) -> Result<(), Error> {
-        with!(self, path, |c| c.s.rmdir(abs(path)).await)
+        self.remove(path, true).await
     }
 
     /// The size of a file to copy whole: of a link the size of the file it leads to, asked (SIZE),

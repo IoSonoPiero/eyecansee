@@ -48,6 +48,8 @@
 //!   `/dotless-dir/` holds the folder `album` left aside by a move (`.album.eyecansee-moving`,
 //!   with `b.jpg`), which its LIST does not show. So too `/py-dotless/` (`HIDDEN_LINK`), as
 //!   pyftpdlib lists it in MLSD: `a.jpg` and `.hidden`, a link to `/target/`, a folder in MLSD;
+//! - `/unsaid/` (`a.jpg`, `sub/b.jpg`): a DELE or an RMD there is done, and the connection closed
+//!   instead of the answer (24/12);
 //! - the greeting "220 test server", or the name of a server a test sets (`Seen::greeting`);
 //! - for the names a listing could mix up and for vsftpd's `LIST -a` (review of 19/12, third
 //!   round; `fake/odd.rs`): `/vs-trash/` (its `.EyeCanSee-trash/` with `a.jpg` and `sub/b.jpg`),
@@ -115,7 +117,8 @@
 //!   leaves aside there: in `/hname-lost/` (`a.jpg`) the first rename to a save's hidden name is
 //!   made, the connection closed without an answer; in `/hname-gone/` (`a.jpg`) the first rename of
 //!   a save's new file, and in `/hname-aside/` (`x.jpg`) the first into it of an item of another
-//!   folder, are not made, the server gone as in `/down/`;
+//!   folder, are not made, the server gone as in `/down/`; `/hname-undo/` (`a.jpg`), with no fault,
+//!   for a save undone by hand;
 //! - for a Restore with Replace (D320), each with `x.jpg` (`ELSE`) and another in its trash: the
 //!   rename of an item out of the trash is always refused in `/bin-no/`; the first one is made and
 //!   the connection closed without an answer in `/bin-lost/`; it is not made, the server gone as in
@@ -212,7 +215,7 @@ const UNREAD: &str = "list-unread";
 
 /// The folders whose LIST leaves out the names that begin with a dot, as vsftpd lists a folder
 /// with `force_dot_files` off (D14 of 16/12).
-const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf", "hname", "hname-from", "hname-bin", "hname-bin/.EyeCanSee-trash", "hname-dir", "hname-save", "hname-lost", "hname-gone", "hname-aside", "hname-kept", "hname-again", "bin-link"];
+const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf", "hname", "hname-from", "hname-bin", "hname-bin/.EyeCanSee-trash", "hname-dir", "hname-save", "hname-lost", "hname-gone", "hname-aside", "hname-kept", "hname-again", "hname-undo", "bin-link"];
 
 /// A folder of `DOTLESS` whose `LIST -a` is refused.
 pub(super) const NO_A: &str = "vs-no-a";
@@ -364,6 +367,10 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("refuse", "taken.jpg", Kind::File(PHOTO)),
     ("", "refuse-to", Kind::Dir),
     ("refuse-to", "taken.jpg", Kind::File(ELSE)),
+    ("", "unsaid", Kind::Dir),
+    ("unsaid", "a.jpg", Kind::File(PHOTO)),
+    ("unsaid", "sub", Kind::Dir),
+    ("unsaid/sub", "b.jpg", Kind::File(PHOTO)),
     ("", "hush", Kind::Dir),
     ("hush", "a.jpg", Kind::File(PHOTO)),
     ("", "hush-back", Kind::Dir),
@@ -509,6 +516,8 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("hname-kept", ".x (edited).jpg", Kind::File(ELSE)),
     ("", "hname-lost", Kind::Dir),
     ("hname-lost", "a.jpg", Kind::File(PHOTO)),
+    ("", "hname-undo", Kind::Dir),
+    ("hname-undo", "a.jpg", Kind::File(PHOTO)),
     ("", "hname-gone", Kind::Dir),
     ("hname-gone", "a.jpg", Kind::File(PHOTO)),
     ("", "bin-no", Kind::Dir),

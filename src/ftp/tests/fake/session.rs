@@ -296,6 +296,8 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
                 None => say("550 no such file")?,
             },
             "RNFR" | "RNTO" => if renamed(seen, command, path, &mut renaming, &mut say)? { return Ok(()) },
+            // Done, and the connection closed instead of the answer.
+            "DELE" | "RMD" if path.starts_with("/unsaid") && seen.delete(path, command.eq_ignore_ascii_case("RMD")) => return Ok(()),
             "DELE" => say(dele(seen, path))?,
             "RMD" => say(if seen.delete(path, true) { "250 deleted" } else { "550 Directory not empty" })?,
             _ => say("500 unknown command")?,

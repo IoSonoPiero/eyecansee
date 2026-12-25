@@ -315,6 +315,7 @@ macro_rules! with {
 }
 
 // After `with!`, which they use.
+mod lost;
 mod stamp;
 mod tree;
 pub(crate) use tree::FileTold;
@@ -687,13 +688,22 @@ impl Server {
     /// (vsftpd, the names with a dot: #459). "Already exists" then. A server without SIZE renames
     /// as before; one that does not answer is not asked for the rename too.
     pub async fn rename(&self, from: &str, to: &str) -> Result<(), Error> {
-        let there = if from.ends_with('/') { self.check_dir(to).await } else { self.size(to).await.map(drop) };
-        match there {
+        let folder = from.ends_with('/');
+        let there = if folder { self.check_dir(to).await } else { self.size(to).await.map(drop) };
+        let free = match there {
             Ok(()) => return Err(("error-exists", to.to_string())),
             Err(e) if e.0 == SILENT => return Err(e),
-            Err(_) => {}
+            Err(e) => e.0 == NOT_FOUND,
+        };
+        let mut tries = 0;
+        let r = with!(self, from, |c| {
+            tries += 1;
+            c.s.rename(abs(from), abs(to)).await
+        });
+        match r {
+            Err((NOT_FOUND, _)) if free && tries > 1 && self.renamed(from, to).await => Ok(()),
+            r => r,
         }
-        with!(self, from, |c| c.s.rename(abs(from), abs(to)).await)
     }
 
     /// Tests: as on a server that refuses to rename over a file (`rename_over`).
@@ -707,12 +717,17 @@ impl Server {
     /// they were. `None` where it is refused (see `over`): the caller moves the file aside first.
     pub async fn rename_over(&self, from: &str, to: &str) -> Option<Result<(), Error>> {
         over(&self.over, from, || async {
-            with!(self, from, |c| match c.s.rename(abs(from), abs(to)).await {
-                // An answer of the server: refused. 421 is a connection closing, as for `broken`.
-                Err(FtpError::UnexpectedResponse(r)) if r.status != Status::NotAvailable => Ok(Some(r.status)),
-                Err(e) => Err(e),
-                Ok(()) => Ok(None),
-            })
+            let mut tries = 0;
+            let refused = with!(self, from, |c| {
+                tries += 1;
+                match c.s.rename(abs(from), abs(to)).await {
+                    // An answer of the server: refused. 421 is a connection closing, as for `broken`.
+                    Err(FtpError::UnexpectedResponse(r)) if r.status != Status::NotAvailable => Ok(Some(r.status)),
+                    Err(e) => Err(e),
+                    Ok(()) => Ok(None),
+                }
+            })?;
+            self.refused_over(from, refused, tries).await
         })
         .await
     }
@@ -797,6 +812,7 @@ pub(crate) mod tests {
     mod links_listed;
     mod links_off;
     mod links_told;
+    mod lost_answers;
     mod move_told;
     pub(crate) mod names_told;
     mod pool;
