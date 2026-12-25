@@ -576,7 +576,11 @@ impl App {
                 }
             });
         });
-        header.body(|ui| self.tree_body(ui, salt, &dir, (on_path, selected), may_reveal));
+        let open = header.is_open();
+        let (triangle, ..) = header.body(|ui| self.tree_body(ui, salt, &dir, (on_path, selected), may_reveal));
+        // For a screen reader: the folder it opens and closes, and which it is now.
+        triangle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, true, label));
+        ui.ctx().accesskit_node_builder(triangle.id, |node| node.set_expanded(open));
         self.drop_zone(ui, rect, To::Here(dir.clone()), label);
         // A click on the name also opens the node (the arrows do not, see above); so does a drag
         // held on it for a moment (#362).

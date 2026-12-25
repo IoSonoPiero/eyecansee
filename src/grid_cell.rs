@@ -31,6 +31,7 @@ impl App {
         let label = if parent.is_empty() { self.display(&parent) } else { self.item_name(&parent) };
         self.drop_zone(ui, rect, crate::drag::To::Here(parent), &label);
         let mut response = ui.interact(rect, ui.scope_id().with("cell-up"), Sense::click());
+        crate::grid_list::said(&response, &name, self.up_selected && !self.cursor);
         if self.cell_tip(&response) {
             response = response.on_hover_text(&name);
         }
@@ -74,6 +75,8 @@ impl App {
         // Dragged, from the picture or the name, it carries the selection (#362).
         // Known by its path (`cell_clicks`).
         let mut response = ui.interact(rect, ui.scope_id().with(("cell", &path)), Sense::click_and_drag());
+        let selected = self.is_selected(i, &path);
+        crate::grid_list::said(&response, &name, selected);
         if i < ndirs {
             self.drop_zone(ui, rect, crate::drag::To::Here(path.clone()), &name);
         }
@@ -103,7 +106,6 @@ impl App {
         let active = self.focus == Focus::Grid;
         let fill = selection_fill(ui, active);
         let visuals = ui.visuals();
-        let selected = self.is_selected(i, &path);
         // A selected folder fills its cell; a selected image colours its tile instead.
         if selected && i < ndirs {
             painter.rect_filled(rect.shrink(2.0), 6.0, fill);

@@ -136,10 +136,11 @@ impl App {
     }
 
     /// The top edge of the open panel, dragged up or down: its height, kept as a part of the window.
+    /// For the mouse only: Tab does not stop on it.
     fn meta_resize(&mut self, ui: &Ui) {
         let top = ui.max_rect().top() - ui.spacing().item_spacing.y;
         let edge = Rect::from_x_y_ranges(ui.max_rect().x_range(), top - 4.0..=top + 4.0);
-        let drag = ui.interact(edge, egui::Id::unique("meta-resize"), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeVertical);
+        let drag = ui.interact(edge, egui::Id::unique("meta-resize"), Sense::DRAG).on_hover_cursor(egui::CursorIcon::ResizeVertical);
         if drag.dragged() {
             let window = ui.ctx().content_rect().height();
             let size = self.meta_size(ui.ctx()) - drag.drag_delta().y;

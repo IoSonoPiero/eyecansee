@@ -298,8 +298,9 @@ fn one_line(painter: &egui::Painter, text: &str, room: Rect, color: Color32, at_
     at
 }
 
-/// A row for the screen reader: an entry of a list, with what it says and whether it is selected.
-fn said(response: &egui::Response, text: &str, selected: bool) {
+/// A row, or a cell, for the screen reader: an entry of a list, with what it says and whether it is
+/// selected.
+pub(crate) fn said(response: &egui::Response, text: &str, selected: bool) {
     response.widget_info(|| WidgetInfo::labeled(Role::ListBoxOption, true, text));
     response.ctx.accesskit_node_builder(response.id, |node| node.set_selected(selected));
 }

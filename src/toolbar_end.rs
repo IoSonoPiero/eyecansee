@@ -132,7 +132,7 @@ impl App {
             .desired_width(width.unwrap_or(available));
         let out = address.show(ui);
         crate::address_complete::paint(ui, &out, &self.address);
-        let response = out.response.response;
+        let response = out.response.response.accessible_name(self.i18n.t("bm-address"));
         // The Enter is taken here: left to the grid drawn after, it opened the selected file
         // (an address that does not open left the viewer on it).
         if response.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter)) {
