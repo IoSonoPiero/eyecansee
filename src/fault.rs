@@ -83,6 +83,10 @@ pub(crate) const RENAME_LEFT: &str = "error-rename-left";
 /// `RENAME_LEFT` for a folder (audit 15/12 F.1: the sentence said "the file is intact").
 pub(crate) const RENAME_LEFT_FOLDER: &str = "error-rename-left-folder";
 
+/// A file written over in place (`replace::over`) whose disk took neither the new bytes nor those of
+/// before again: "name\u{1}path", the path of the whole copy of it kept on this computer.
+pub(crate) const REPLACE_LOST: &str = "error-replace-lost";
+
 /// Errors sent as "name\u{1}detail": the name goes in the sentence, the detail under it.
 fn with_name(id: &str) -> bool {
     [SERVER_CUT, REPLACED_TRASH, TRANSFER_LOST, FILE_SHRANK, FILE_GREW, FILE_CHANGED, NOT_A_LINK, RENAME_LEFT, RENAME_LEFT_FOLDER, crate::edit::save::ANIMATED].contains(&id)
@@ -97,6 +101,16 @@ fn with_size(i18n: &I18n, id: &str, detail: &str, bold: bool) -> Option<String> 
     Some(match bold {
         true => i18n.t_args(id, &[("name", &md(name)), ("size", &size)]),
         false => i18n.t_plain(id, &[("name", name), ("size", &size)]),
+    })
+}
+
+/// The sentence of `REPLACE_LOST`, with the name and the path; `None` for the others. `bold`: as in
+/// `with_size`.
+fn with_path(i18n: &I18n, id: &str, detail: &str, bold: bool) -> Option<String> {
+    let (name, path) = detail.split_once('\u{1}').filter(|_| id == REPLACE_LOST)?;
+    Some(match bold {
+        true => i18n.t_args(id, &[("name", &md(name)), ("path", &md(path))]),
+        false => i18n.t_plain(id, &[("name", name), ("path", path)]),
     })
 }
 
@@ -494,7 +508,7 @@ impl I18n {
         if id == crate::batch::SKIP_WOULD_LOSE {
             return self.t_args(id, &[("detail", &crate::cad_convert::said(self, detail))]);
         }
-        if let Some(text) = with_size(self, id, detail, false) {
+        if let Some(text) = with_size(self, id, detail, false).or_else(|| with_path(self, id, detail, false)) {
             return text;
         }
         if let Some(text) = failed_told(self, id, detail) {
@@ -616,7 +630,7 @@ impl I18n {
         if let Some(text) = crate::ftp::stopped::said(self, id, detail, true) {
             return text;
         }
-        if let Some(text) = with_size(self, id, detail, true) {
+        if let Some(text) = with_size(self, id, detail, true).or_else(|| with_path(self, id, detail, true)) {
             return text;
         }
         if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| with_name(id)) {

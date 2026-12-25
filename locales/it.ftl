@@ -127,6 +127,7 @@ error-over-half-memory = Il server non ha detto quanto è grande **"{ $name }"**
 error-file-shrank = **"{ $name }"** è diventato più piccolo mentre veniva letto: forse un altro programma l'ha cambiato.
 error-file-grew = **"{ $name }"** è diventato più grande mentre veniva letto: forse un altro programma lo sta ancora scrivendo.
 error-file-changed = **"{ $name }"** è cambiato mentre veniva spostato: forse un altro programma l'ha modificato.
+error-replace-lost = **"{ $name }"** potrebbe essere rovinato: non è stato possibile né sostituirlo né rimetterlo com'era. Il file di prima è salvo qui: **{ $path }**
 error-not-a-link = **"{ $name }"** non è stato tolto: non è più un collegamento a una cartella.
     È rimasto dov'è.
 host-ask =

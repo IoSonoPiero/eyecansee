@@ -362,6 +362,45 @@ fn soschi_a_write_refused_leaves_the_file_of_a_closed_folder() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The disk of the closed folder gone while the new photo is written into the one there: the message at
+/// the end, and what its Copy copies, tell the folder where a whole copy of that one is, and it is
+/// there. The original of a move stays.
+#[cfg(target_os = "linux")]
+#[test]
+fn soschi_a_disk_gone_the_message_says_where_the_copy_is() {
+    use std::os::unix::fs::PermissionsExt;
+    if crate::audit_family_1::own_folder("transfer::stopped::soschi_a_disk_gone_the_message_says_where_the_copy_is") {
+        return;
+    }
+    crate::test_skip::as_a_user();
+    let (closed, from) = (temp("closed-gone"), temp("from-gone"));
+    let photo = closed.join("big.jpg");
+    std::fs::write(from.join("big.jpg"), b"ours").unwrap();
+    std::fs::write(&photo, b"theirs, made up").unwrap();
+    let mode = |m| std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o555);
+    let op = store(&closed);
+    // As the paste gives it: the links of its folder resolved.
+    crate::replace::unplug(&op.local_file("big.jpg").unwrap());
+    let i18n = crate::i18n::I18n::new("en");
+    for (cut, own) in [(false, "big.jpg"), (true, "big (2).jpg")] {
+        std::fs::write(&photo, b"theirs, made up").unwrap();
+        let clip = Clip { op: store(&from), base: "test-gone-a://".into(), paths: vec!["big.jpg".into()], cut, text: String::new() };
+        let p = Progress::default();
+        let (gone, r) = rt().block_on(run(&clip, &op, "test-gone-b://", "", &HashMap::from([("big.jpg".to_string(), Choice::Replace)]), &p));
+        let part = crate::transfer_end::quiet_copy(&i18n, cut, ["Made-up", "/made-up/"], &r, &p);
+        let copy = crate::kept::dir().unwrap().with_file_name("recovered").join(own);
+        for text in [&part.copy, &crate::save_dialogs::plain(&part.text)] {
+            assert!(text.contains(&*copy.to_string_lossy()), "{text}");
+        }
+        assert_eq!(std::fs::read(&copy).unwrap(), b"theirs, made up");
+        assert!(gone.is_empty() && from.join("big.jpg").exists(), "the original gone");
+    }
+    mode(0o755);
+    std::fs::remove_dir_all(&closed).unwrap();
+    std::fs::remove_dir_all(&from).unwrap();
+}
+
 /// A real disk that fills up while the new photo is written into the one there, as
 /// `d16d_a_full_disk_live`, run the same way.
 #[cfg(target_os = "linux")]
