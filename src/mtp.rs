@@ -62,7 +62,9 @@ mod whole;
 #[cfg(test)]
 pub(crate) use across::alone_limit;
 #[cfg(test)]
-pub(crate) use {cache::{READ, REFUSED}, unexplained::LISTED_ONLY};
+pub(crate) use cache::{READ, REFUSED};
+#[cfg(all(test, not(windows)))]
+pub(crate) use unexplained::LISTED_ONLY;
 pub(crate) use {across::unanswering, refused::{NAME_REFUSED, ends_badly, typed_badly}, unexplained::UNEXPLAINED};
 pub use across::{leave, leaving, stay, windows_gave_up};
 use busy::Waiting;

@@ -146,10 +146,13 @@ impl Op {
             cmd
         };
         #[cfg(target_os = "linux")]
-        let ran = if std::env::var_os("EYECANSEE_KILLED_WATCHING").is_some() { None } else { trace::run(&mut new(), dir, stop).ok() };
+        let traced = if std::env::var_os("EYECANSEE_KILLED_WATCHING").is_some() { None } else { trace::run(&mut new(), dir, stop).ok() };
         #[cfg(not(target_os = "linux"))]
-        let ran = None;
-        let ran = ran.unwrap_or_else(|| watch(&mut new(), dir, stop));
+        let traced: Option<Ran> = None;
+        let ran = match traced {
+            Some(ran) => ran,
+            None => watch(&mut new(), dir, stop),
+        };
         if !ran.killed && !ran.ok {
             println!("{}", std::fs::read_to_string(dir.with_file_name("work.log")).unwrap_or_default());
         }

@@ -298,9 +298,9 @@ fn stays_when_the_photo_is_not_certain() {
         p.open();
         p.open();
         assert_eq!(olds.iter().filter(|n| kept(n)).collect::<Vec<_>>(), [&olds[2], &olds[3]], "{how:?}");
-        let mut trash: Vec<_> = p.files().into_iter().filter_map(|(n, _)| Some(n.strip_prefix(TRASH_DIR)?.trim_start_matches('/').to_string())).collect();
+        let trash: Vec<_> = p.files().into_iter().filter_map(|(n, _)| Some(n.strip_prefix(TRASH_DIR)?.trim_start_matches('/').to_string())).collect();
         #[cfg(target_os = "linux")]
-        trash.extend(in_the_trash().into_iter().map(|(n, _)| n));
+        let trash: Vec<_> = trash.into_iter().chain(in_the_trash().into_iter().map(|(n, _)| n)).collect();
         let expected: &[&str] = match how {
             Goes::Into(Deletion::TrashFolder) => &["aside.jpg", "cut.jpg", "here.jpg", "window.jpg"],
             Goes::Into(_) => &["aside.jpg", "cut.jpg"],
