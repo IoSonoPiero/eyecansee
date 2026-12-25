@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::file_undo::Why;
+use crate::file_undo::{Half, Why};
 use crate::source::{Deletion, Error, Store, TRASH_DIR, name};
 use crate::transfer::Progress;
 
@@ -162,6 +162,11 @@ pub(crate) fn there(away: &Away, trash: &Trash) -> bool {
 /// The replaced file back at its place from the trash, never over another item: `Taken` when its
 /// place has one, `Gone` when it is no longer in the trash as it went there.
 pub fn bring_back(away: &Away, trash: &Trash) -> Result<(), Why> {
+    bring_back_told(away, trash, &Default::default())
+}
+
+/// `bring_back`, the hidden copy it makes from another disk told in `half` while it is made.
+fn bring_back_told(away: &Away, trash: &Trash, half: &Half) -> Result<(), Why> {
     if away.place().symlink_metadata().is_ok() {
         return Err(Why::Taken);
     }
@@ -178,13 +183,13 @@ pub fn bring_back(away: &Away, trash: &Trash) -> Result<(), Why> {
             }
             Ok(())
         }
-        Away::System { place, .. } => restore(trash.find(away).ok_or(Why::Gone)?, place),
+        Away::System { place, .. } => restore(trash.find(away).ok_or(Why::Gone)?, place, half),
     }
 }
 
 /// Windows puts back what its Recycle Bin has.
 #[cfg(windows)]
-fn restore(item: ::trash::TrashItem, _: &Path) -> Result<(), Why> {
+fn restore(item: ::trash::TrashItem, _: &Path, _: &Half) -> Result<(), Why> {
     match ::trash::os_limited::restore_all([item]) {
         Ok(()) => Ok(()),
         Err(::trash::Error::RestoreCollision { .. }) => Err(Why::Taken),
@@ -201,7 +206,7 @@ pub(crate) static OTHER_DISK: std::sync::atomic::AtomicBool = std::sync::atomic:
 /// photo stayed there, the real one in the trash; so did it where the trash is on another disk, as the
 /// rename fails. Here the place is never had by something not whole (`file_undo::back_with`).
 #[cfg(not(windows))]
-fn restore(item: ::trash::TrashItem, place: &Path) -> Result<(), Why> {
+fn restore(item: ::trash::TrashItem, place: &Path, half: &Half) -> Result<(), Why> {
     let note = Path::new(&item.id);
     let held = held_as(note).filter(|h| h.symlink_metadata().is_ok()).ok_or(Why::Gone)?;
     let rename = |from: &Path, to: &Path| {
@@ -213,7 +218,7 @@ fn restore(item: ::trash::TrashItem, place: &Path) -> Result<(), Why> {
     };
     // ponytail: a copy from another disk is not counted in the window of the undo, nor stopped by its
     // Cancel: "stays in the trash, what replaced it left as it is" would not be true of it.
-    let u = crate::file_undo::Undoing { own: true, ..Default::default() };
+    let u = crate::file_undo::Undoing { own: true, half: half.clone(), ..Default::default() };
     crate::file_undo::back_with(place, &held, &u, rename).map_err(|why| why.unwrap_or(Why::Failed(String::new())))?;
     // Something still there (it changed as it was copied) can only be found by its note.
     if held.symlink_metadata().is_err()
@@ -224,10 +229,11 @@ fn restore(item: ::trash::TrashItem, place: &Path) -> Result<(), Why> {
     Ok(())
 }
 
-/// `bring_back`, off the async threads.
-pub async fn back_from_trash(away: &Away, trash: &Arc<Trash>) -> Result<(), Why> {
-    let (away, trash) = (away.clone(), trash.clone());
-    tokio::task::spawn_blocking(move || bring_back(&away, &trash)).await.unwrap_or_else(|e| Err(Why::Failed(e.to_string())))
+/// `bring_back` for an undo, off the async threads; `half`: its `Undoing::half`, for the log of a close
+/// that does not wait (it said "no copy left halfway" with one there, 25/12).
+pub async fn back_from_trash(away: &Away, trash: &Arc<Trash>, half: &Half) -> Result<(), Why> {
+    let (away, trash, half) = (away.clone(), trash.clone(), half.clone());
+    tokio::task::spawn_blocking(move || bring_back_told(&away, &trash, &half)).await.unwrap_or_else(|e| Err(Why::Failed(e.to_string())))
 }
 
 /// A replaced file whose new one could not take its name after all: back at once.
@@ -346,6 +352,33 @@ mod tests {
         std::fs::remove_file(dir.join(TRASH_DIR).join("x.jpg")).unwrap();
         assert_eq!(bring_back(&away, &none), Err(Why::Gone));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 25/12: the hidden copy that brings a replaced item back from a trash on another disk is told in the
+    /// undo's `half` while it is made, and no more once it is whole: the log of a close that did not wait
+    /// for it said "no copy left halfway". A FIFO in the item holds the copy at a known point.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_copy_back_from_the_trash_is_told() {
+        if crate::audit_family_1::own_folder("replaced::tests::a_copy_back_from_the_trash_is_told") {
+            return;
+        }
+        let root = crate::audit_family_1::guard();
+        let (item, trash) = (root.join("work/folder"), root.join("data/Trash"));
+        std::fs::create_dir_all(&item).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(item.join("gate")).status().unwrap().success());
+        let away = put_away(&item, Deletion::SystemTrash).unwrap();
+        OTHER_DISK.store(true, std::sync::atomic::Ordering::Relaxed);
+        let (half, all) = (Half::default(), Arc::new(Trash::read(std::iter::once(&away))));
+        let (task_half, place) = (half.clone(), away.place().to_path_buf());
+        let back = std::thread::spawn(move || tokio::runtime::Runtime::new().unwrap().block_on(back_from_trash(&away, &all, &task_half)));
+        // Open for writing: back once the copy opened it for reading.
+        let gate = std::fs::OpenOptions::new().write(true).open(trash.join("files/folder/gate")).unwrap();
+        assert_eq!(*half.lock().unwrap(), Some(crate::trash::back_name(&place, 0)));
+        drop(gate);
+        assert_eq!(back.join().unwrap(), Ok(()));
+        assert_eq!(*half.lock().unwrap(), None);
+        assert!(item.join("gate").exists());
     }
 
     /// A file, a folder and a link back from the trash of the system, also from another disk: whole, never

@@ -250,6 +250,9 @@ pub struct Report {
     pub rest: Vec<Entry>,
 }
 
+/// `Undoing::half`, shared with what brings a replaced file back from the trash.
+pub type Half = Arc<Mutex<Option<PathBuf>>>;
+
 /// An undo running: what the window shows, Cancel, and the report at its end.
 #[derive(Default)]
 pub struct Undoing {
@@ -264,7 +267,7 @@ pub struct Undoing {
     /// The hidden item a copy back from another disk is making next to its place of origin, until
     /// it is whole and takes its name, or is taken away: what a close that does not wait for the
     /// undo leaves halfway (D16, 16/12; hidden, D16B).
-    pub half: Mutex<Option<PathBuf>>,
+    pub half: Half,
     /// The item copied back has permissions of its own, and its folders dates: it comes from the trash.
     /// One moved to another disk has there those of its copy (755 on exFAT), which stay there.
     pub own: bool,
@@ -305,7 +308,7 @@ pub async fn undo(rec: Record, how: Option<Deletion>, u: Arc<Undoing>) -> Report
                 report.done += 1;
                 report.trashed += usize::from(stayed);
                 if let Some(a) = &e.replaced
-                    && let Err(why) = crate::replaced::back_from_trash(a, &trash).await
+                    && let Err(why) = crate::replaced::back_from_trash(a, &trash, &u.half).await
                 {
                     report.left.push((a.place().to_path_buf(), why));
                 }
