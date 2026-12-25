@@ -19,7 +19,7 @@ use futures_util::{Stream, StreamExt};
 use mtp_rs::mtp::{FileUpload, NewObjectInfo, ObjectHandle, Storage, UploadPacing};
 
 use super::part::{self, Part};
-use super::{Bytes, Error, LONG_COPY, Ordering, Phone, Waiting, cache, error, gone, turn};
+use super::{Bytes, Error, LONG_COPY, Ordering, Phone, Waiting, cache, error, gone, left, turn, wire_date};
 use crate::source;
 
 /// How long a window of an upload lasts at most, about.
@@ -48,6 +48,30 @@ pub(super) struct Ways {
 pub(super) type Failed = (mtp_rs::Error, Option<ObjectHandle>);
 
 impl Phone {
+    /// Writes a file of `size` bytes from a stream, replacing one with the same name, deleted
+    /// first (MTP has no replace: Android refuses the name, other devices [Unverified]). A partial
+    /// file left by an error is deleted. `modified`: the date the phone gives the file (a copy
+    /// keeps its original's, DT), which MTP takes only with it, on Windows too (mtp-rs 0.39,
+    /// MT41); `None`: today.
+    pub async fn upload<S>(&self, path: &str, size: u64, modified: Option<std::time::SystemTime>, data: S) -> Result<(), Error>
+    where
+        S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
+    {
+        let there = self.taken(path).await?;
+        left::taken(&self.serial, path);
+        if there {
+            self.delete(path).await?;
+        }
+        let (storage, parent) = self.locate(&source::parent(path)).await?;
+        // mtp-rs takes each chunk as the phone takes the one before (back pressure).
+        let data = futures_util::StreamExt::inspect(data, |_| Waiting::moved(&self.serial));
+        let mut info = NewObjectInfo::file(source::name(path), size);
+        info.modified = modified.and_then(wire_date);
+        // The date first, in windows when that keeps it, then under a hidden name until whole;
+        // the phone's turn held only while a transfer is in flight (`paced`).
+        self.send_whole((&storage, parent), info, path, data).await
+    }
+
     /// Writes `data` as the new file `path`, a free name, described by `info` (`Phone::upload`):
     /// in one piece under its own name, in windows under a hidden one (`part`) until it is whole.
     pub(super) async fn send_whole<S>(&self, (storage, parent): (&Storage, Option<ObjectHandle>), info: NewObjectInfo, path: &str, data: S) -> Result<(), Error>

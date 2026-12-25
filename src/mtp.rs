@@ -762,30 +762,6 @@ impl Phone {
         r
     }
 
-    /// Writes a file of `size` bytes from a stream, replacing one with the same name, deleted
-    /// first (MTP has no replace: Android refuses the name, other devices [Unverified]). A partial
-    /// file left by an error is deleted. `modified`: the date the phone gives the file (a copy
-    /// keeps its original's, DT), which MTP takes only with it, on Windows too (mtp-rs 0.39,
-    /// MT41); `None`: today.
-    pub async fn upload<S>(&self, path: &str, size: u64, modified: Option<std::time::SystemTime>, data: S) -> Result<(), Error>
-    where
-        S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
-    {
-        let there = self.taken(path).await?;
-        left::taken(&self.serial, path);
-        if there {
-            self.delete(path).await?;
-        }
-        let (storage, parent) = self.locate(&source::parent(path)).await?;
-        // mtp-rs takes each chunk as the phone takes the one before (back pressure).
-        let data = futures_util::StreamExt::inspect(data, |_| Waiting::moved(&self.serial));
-        let mut info = NewObjectInfo::file(source::name(path), size);
-        info.modified = modified.and_then(wire_date);
-        // The date first, in windows when that keeps it, then under a hidden name until whole;
-        // the phone's turn held only while a transfer is in flight (`paced`).
-        self.send_whole((&storage, parent), info, path, data).await
-    }
-
     /// Does the folder exist? (for cache maintenance).
     pub async fn check_dir(&self, dir: &str) -> Result<(), Error> {
         if dir.is_empty() { Ok(()) } else { self.locate(dir).await.map(|_| ()) }
