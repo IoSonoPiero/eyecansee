@@ -535,11 +535,19 @@ fn carfan_a_folder_too_far_down_is_not_asked_for() {
         far += &format!("{}/", "d".repeat((left - 1).clamp(1, 200)));
         rt.block_on(phone.create_dir(&far)).unwrap();
     }
-    assert!(part::too_far(&far), "{} bytes: a shorter folder for the tests is needed", far.len());
+    assert!(part::asked_first(&far), "{} bytes: a shorter folder for the tests is needed", far.len());
     let (made, refused) = (format!("{far}{}/", "m".repeat(20)), format!("{far}{}/", "r".repeat(200)));
     assert_eq!(rt.block_on(phone.create_dir(&made)), Ok(()));
     assert_eq!(rt.block_on(phone.create_dir(&refused)), Err((super::UNEXPLAINED, "r".repeat(200))));
     assert!(phone.not_made.lock().unwrap().is_empty(), "the phone was asked for a folder it cannot make");
+    // A file: refused before any of its bytes, and one that fits arrives whole.
+    let asked = Arc::<AtomicUsize>::default();
+    let sent = rt.block_on(phone.upload_new(&format!("{far}{}", "f".repeat(200)), BIG, None, sevens(BIG, asked.clone())));
+    assert_eq!((sent, asked.load(Ordering::Relaxed)), (Err((super::UNEXPLAINED, "f".repeat(200))), 0), "(outcome, chunks read)");
+    let fits = format!("{far}{}", "g".repeat(20));
+    assert_eq!(rt.block_on(phone.upload_new(&fits, 3 * MIB, None, sevens(3 * MIB, Arc::default()))), Ok(()));
+    assert_eq!(std::fs::metadata(on_disk(&fits)).unwrap().len(), 3 * MIB);
+    std::fs::remove_file(on_disk(&fits)).unwrap();
     let there: Vec<_> = std::fs::read_dir(on_disk(&far)).unwrap().map(|e| e.unwrap()).map(|e| (e.file_name().into_string().unwrap(), e.path().is_dir())).collect();
     assert_eq!(there, [("m".repeat(20), true)]);
 }

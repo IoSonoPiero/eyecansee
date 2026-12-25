@@ -645,11 +645,8 @@ impl Phone {
         let (storage, parent) = self.locate(&source::parent(dir)).await?;
         // Refused, a folder stays in the phone's listings, so its name is asked first, as a file's,
         // and so is a place too far down (CARFAN).
-        let named = part::may_be_refused(source::name(dir));
-        if named || part::too_far(dir) {
-            // Of a good name, it is the place that is refused: "not made", as by the phone.
-            let place = |e: Error| if e.0 == NAME_REFUSED && !named { (UNEXPLAINED, e.1) } else { e };
-            self.takes_name((&storage, parent), dir).await.map_err(place)?;
+        if part::asked_first(dir) {
+            self.takes_name((&storage, parent), dir).await?;
         }
         let made = self.queued("create_folder", dir, self.marked(storage.create_folder(parent, source::name(dir)))).await;
         #[cfg(test)]

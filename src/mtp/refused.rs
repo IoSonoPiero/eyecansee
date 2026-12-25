@@ -135,10 +135,12 @@ impl Phone {
             }
             Err(e) => e,
         };
-        // Refused for no named reason: the name, unless the folder has it (`not_uploaded`).
+        // Refused for no named reason: the name, unless the folder has it (`not_uploaded`); of a
+        // good name, it is the place that is refused: "not made", as by the phone.
+        let why = if super::part::may_be_refused(own) { NAME_REFUSED } else { UNEXPLAINED };
         let unnamed = matches!(cause, mtp_rs::Error::Other { .. });
         match self.not_uploaded(storage, path, cause, partial).await {
-            ("error-detail" | UNEXPLAINED, _) if unnamed => Err((NAME_REFUSED, own.to_string())),
+            ("error-detail" | UNEXPLAINED, _) if unnamed => Err((why, own.to_string())),
             e => Err(e),
         }
     }
