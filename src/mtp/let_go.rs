@@ -4,6 +4,9 @@
 //! A phone a file is being written to is left as it is: cut off there, it opens again, while the
 //! session closed between two windows of the file, and one more begun after it, left it answering
 //! nothing (Redmi Note 9 Pro, 25/12). What it had stays under its hidden name (`part`).
+//! But after "Close anyway" over a save to a phone: cut off, GNOME opening the phone first reset it
+//! out of file transfer. The file is stopped between two windows, what the phone had of it removed,
+//! and then the session closed (`stop_and_close_all`).
 //! At the end of the desktop's session, on Linux, SIGTERM comes instead of the ✕ (SESTEL): the phones
 //! are closed the same way, then the signal does what it always did.
 //! Not on Windows, where the WPD driver answers for the phone.
@@ -13,7 +16,35 @@ use super::*;
 /// The most the closing waits for the phones, all together: then they are left as they are.
 const LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// The most "Close anyway" waits for a phone to stop what is being saved there: the window under way,
+/// about 2 s (`paced::WINDOW`), and the removal. Then it is left as it is.
+const STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 impl Phone {
+    /// `close_all` after "Close anyway": what is being saved to the phones stopped first.
+    pub fn stop_and_close_all(rt: &tokio::runtime::Runtime) {
+        rt.block_on(Phone::stop_and_close(Phone::all_open()));
+    }
+
+    async fn stop_and_close(open: Vec<Arc<Phone>>) {
+        if leaving() {
+            return;
+        }
+        let ended = futures_util::future::join_all(open.iter().map(|p| tokio::time::timeout(STOP_LIMIT, p.stop_writing()))).await;
+        let (ended, mute): (Vec<_>, Vec<_>) = open.into_iter().zip(ended).partition(|(_, r)| r.is_ok());
+        mute.iter().for_each(|(p, _)| log!("phone {}: still writing after {} s, left as it is", p.serial, STOP_LIMIT.as_secs()));
+        Phone::close_these(ended.into_iter().map(|(p, _)| p).collect()).await;
+    }
+
+    /// The files on their way to it stop, and no other begins; until none is being written, and no
+    /// save there is between two of its steps. One whole by then is saved to its end.
+    async fn stop_writing(&self) {
+        self.ways.stop();
+        while self.ways.writing() || crate::save_lock::saving_there(self) {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
     /// The session of every phone open closed, at exit. Not after "Close EyeCanSee" with a phone
     /// at work (`leaving`), which closes at once.
     pub fn close_all(rt: &tokio::runtime::Runtime) {
@@ -78,6 +109,19 @@ impl Phone {
         if let Err(e) = device.clone().close().await {
             log!("phone: session not closed: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+impl Phone {
+    /// `stop_and_close` has asked its files to stop.
+    pub(crate) fn asked_to_stop(&self) -> bool {
+        self.ways.stopped()
+    }
+
+    /// Whether its session is open, asked of the phone.
+    pub(crate) async fn session_open(&self) -> bool {
+        self.open.get().unwrap().0.storages().await.is_ok()
     }
 }
 
@@ -239,14 +283,15 @@ mod tests {
 
     /// `test` with a virtual phone, its folder, and a file of `SIZE` bytes written to it: the write,
     /// what gives it its chunks, and what tells that it asks for one not given yet.
-    fn writing(what: &str, test: impl AsyncFnOnce(&Phone, &std::path::Path, Pin<Box<dyn Future<Output = Result<(), Error>> + '_>>, Chunks, &Notify)) {
+    fn writing(what: &str, test: impl AsyncFnOnce(&Arc<Phone>, &std::path::Path, Pin<Box<dyn Future<Output = Result<(), Error>> + '_>>, Chunks, &Notify)) {
         let _one = busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let root = std::env::temp_dir().join(format!("eyecansee-let-go-{what}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let (location, store) = crate::mtp::tests::virtual_phone(&root, &format!("let-go-{what}"));
         let source::Store::Mtp(phone) = &store else { unreachable!() };
-        let rt = tokio::runtime::Runtime::new().unwrap();
+        // On this thread, for a test that stops tokio's clock.
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async {
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
             let asked = Notify::new();
@@ -309,6 +354,63 @@ mod tests {
             assert!(phone.ways.sending());
             drop(write);
             assert!(!phone.ways.sending(), "still counted, its write dropped");
+        });
+    }
+
+    /// TELCHIU: "Close anyway" with a file on its way to the phone. Asked in a window or between two, it
+    /// stops where a window ends, never inside one: what the phone had of it goes, it is an error and
+    /// not a save, and the session is closed after it. No other file begins.
+    #[test]
+    fn a_file_stops_between_two_windows_and_the_session_closes() {
+        let mut first = 0;
+        for held in [false, true] {
+            writing(&format!("stopped-{held}"), async |phone, root, mut write, chunks, asked| {
+                let mut given = give_until(held, phone, &mut write, &chunks, asked).await;
+                if !held {
+                    first = given;
+                }
+                let mut close = Box::pin(Phone::stop_and_close(vec![phone.clone()]));
+                assert!(step(&mut close).await.is_pending(), "closed with the file on its way, held: {held}");
+                let r = loop {
+                    chunks.send(Ok(chunk())).unwrap();
+                    given += 1;
+                    tokio::select! {
+                        biased;
+                        r = &mut write => break r,
+                        () = asked.notified() => {}
+                        () = tokio::time::sleep(crate::test_wait::limit(60)) => panic!("chunk {given} not taken"),
+                    }
+                };
+                assert_eq!((r.is_err(), given), (true, first + 1), "held: {held}: {r:?}");
+                assert_eq!(std::fs::read_dir(root).unwrap().count(), 0, "held: {held}: a piece left");
+                close.await;
+                assert!(!phone.session_open().await, "held: {held}: the session is still open");
+            });
+        }
+        writing("stopped-before", async |phone, root, write, _chunks, _| {
+            phone.list("Internal storage/").await.unwrap();
+            phone.ways.stop();
+            assert!(write.await.is_err(), "a file begun while closing");
+            assert_eq!(std::fs::read_dir(root).unwrap().count(), 0);
+        });
+    }
+
+    /// A phone whose window never ends holds "Close anyway" for `STOP_LIMIT`, on tokio's clock,
+    /// stopped; then it is left as it is, its session not closed over the file.
+    #[test]
+    fn a_window_that_never_ends_holds_close_anyway_for_the_limit() {
+        writing("stuck", async |phone, _, mut write, chunks, asked| {
+            give_until(true, phone, &mut write, &chunks, asked).await;
+            tokio::time::pause();
+            let start = tokio::time::Instant::now();
+            tokio::select! {
+                biased;
+                r = &mut write => panic!("ended: {r:?}"),
+                () = Phone::stop_and_close(vec![phone.clone()]) => {}
+            }
+            let took = start.elapsed();
+            assert!((STOP_LIMIT..STOP_LIMIT * 2).contains(&took), "{took:?}");
+            assert!(!phone.closing.load(Ordering::Relaxed) && phone.ways.sending(), "closed over the file");
         });
     }
 

@@ -98,7 +98,7 @@ pub(crate) struct SaveAs {
     /// may be writing the same path.
     pub base: String,
     pub path: String,
-    /// To a phone: waited for to its end, never stopped.
+    /// To a phone: waited for to its end, stopped only by "Close anyway" (`mtp/let_go.rs`).
     pub phone: bool,
     pub stop: crate::save_stop::Stop,
 }
@@ -147,6 +147,12 @@ impl Quit {
     /// The question is open, or EyeCanSee closes once the jobs it waits for have ended.
     pub(crate) fn waits(&self) -> bool {
         self.asking || self.answered.is_some()
+    }
+
+    /// EyeCanSee closes after "Close anyway".
+    #[cfg(not(windows))]
+    pub(crate) fn given_up(&self) -> bool {
+        self.given_up
     }
 
     /// A Save as… to a phone under way.

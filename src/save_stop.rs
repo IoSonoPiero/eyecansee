@@ -1,7 +1,7 @@
 //! Save as… stopped by "Close EyeCanSee" (Piero, 22/12): the file cut short is removed from where
 //! it was going, and EyeCanSee closes, instead of waiting for a slow server to have it all. The
 //! original is never touched: Save as… always writes a new file. A phone must be given the whole
-//! file, so a save to one is never stopped (`quit_jobs::SaveAs::phone`).
+//! file, so a save to one is never stopped here (`quit_jobs::SaveAs::phone`).
 
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};

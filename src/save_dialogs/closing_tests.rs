@@ -727,3 +727,77 @@ fn a_save_as_to_a_phone_closed_anyway() {
     goes(&mut h);
     assert!(!stop.raised(), "a save to a phone stopped");
 }
+
+/// "Close anyway" over a big file on its way to a phone (TELCHIU), a Save and a Save as…: EyeCanSee was
+/// gone at once, half a file there and the session open, and GNOME opening the phone next reset it. The
+/// file stops between two windows, what the phone had of it goes, then the session is closed. The
+/// original is as it was; the turned photo stays on this computer, offered at the next start, and
+/// nothing is said. On mtp-rs's virtual phone, made of folders of this computer.
+#[cfg(not(windows))]
+#[test]
+fn closed_anyway_the_phone_is_let_go() {
+    use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+    if own_folder("save_dialogs::closing_tests::closed_anyway_the_phone_is_let_go") {
+        return;
+    }
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Noise, so that its PNG is longer than the first window of a file (8 MiB).
+    let noise = |x: u32, y: u32| (x.wrapping_mul(2_654_435_761).wrapping_add(y.wrapping_mul(40_503)).wrapping_mul(x ^ y | 1) >> 13) as u8;
+    let picture = image::RgbImage::from_fn(2400, 1600, |x, y| image::Rgb([noise(x, y), noise(y, x), noise(x + 7, y + 3)]));
+    for how in ["save-as", "save"] {
+        let root = folder(&format!("closing-phone-{how}"), &[]);
+        let dcim = root.join("phone/DCIM");
+        std::fs::create_dir_all(&dcim).unwrap();
+        picture.save(dcim.join("a.png")).unwrap();
+        let before = bytes(&dcim.join("a.png"));
+        // A made-up serial number, of no phone.
+        let serial = format!("eyecansee-test-closing-{how}-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+        let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() });
+        let mut h = super::leave_tests::turned_there(Harness::open(&format!("mtp://{serial}/Internal storage/DCIM/")));
+        let (path, store) = (h.app.files()[0].path.clone(), h.app.loader.as_ref().unwrap().store());
+        let crate::source::Store::Mtp(phone) = &store else { panic!("not the phone") };
+        let write = if how == "save" {
+            let write = held(&format!("between windows {}", crate::source::save_names(&path).0));
+            h.app.ask_save();
+            h.until(|a| a.save_ready.is_some(), "the question");
+            frames(&mut h);
+            h.key(enter());
+            write
+        } else {
+            let new = "Internal storage/DCIM/new.png";
+            let (write, stop) = (held(&format!("between windows {new}")), crate::save_stop::Stop::default());
+            h.app.loader.as_ref().unwrap().save(new.into(), std::sync::Arc::new(before.clone()), stop.clone());
+            h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { base: h.app.base.clone(), path: new.into(), phone: true, stop });
+            // Its turn is no part of this: not asked about.
+            h.app.turn = Default::default();
+            write
+        };
+        h.until(|_| write.begun(), "the first window written");
+        assert_eq!(names(&dcim).len(), 2, "{how}: {:?}", names(&dcim));
+        press_close_anyway(&mut h);
+        goes(&mut h);
+        // The phone goes on once EyeCanSee, ending, has asked it to stop, or has ended.
+        let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let goes_on = std::thread::spawn({
+            let (phone, ended) = (phone.clone(), ended.clone());
+            move || {
+                while !phone.asked_to_stop() && !ended.load(std::sync::atomic::Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                write.go();
+            }
+        });
+        h.app.at_exit();
+        let (left, open) = (names(&dcim), h.app.rt.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(60), phone.session_open()).await }));
+        ended.store(true, std::sync::atomic::Ordering::SeqCst);
+        goes_on.join().unwrap();
+        assert_eq!(left, ["a.png"], "{how}: a piece left on the phone, or the file saved");
+        assert_eq!(open, Ok(false), "{how}: the session is still open");
+        assert!(bytes(&dcim.join("a.png")) == before, "{how}: the original touched");
+        assert!(h.app.error.is_none() && h.app.notice.is_none(), "{how}: something said: {:?}", h.app.error);
+        assert_eq!(crate::kept::start::State::at_start().to_come(), how == "save", "{how}: the photo kept, offered at the next start");
+        drop((h, store));
+        unregister_virtual_device(device.location_id);
+    }
+}

@@ -21,7 +21,11 @@ pub(super) fn turned(name: &str) -> (PathBuf, Harness) {
 
 /// The viewer on the first file of `dir`, turned, its original to the trash of the test.
 pub(super) fn turned_in(dir: &Path) -> Harness {
-    let mut h = Harness::new(dir);
+    turned_there(Harness::new(dir))
+}
+
+/// The viewer of `h` on the first file listed, turned, its original to the trash of the test.
+pub(super) fn turned_there(mut h: Harness) -> Harness {
     h.app.settings.local_permanent = false;
     h.keep_painted = true;
     h.app.activate(0);
