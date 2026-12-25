@@ -90,12 +90,16 @@ impl App {
                 }
             }
             // A drag from a cell outside its picture and name draws the rectangle too (#362).
-            let down = ui.input(|i| i.pointer.primary_down());
-            if !down {
+            // It marks from the frame it starts in to the one it is let go in: when the program is
+            // slow there may be no other.
+            let (down, let_go) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_released()));
+            let started = band.0 || std::mem::take(&mut self.drag.band);
+            let band = (started, band.1 || ((down || let_go) && (started || self.band.is_some())), band.2);
+            self.drag_band(ui, band, origin, &cell_rect, up, total);
+            // Pressed again in the same slow frame: another gesture.
+            if !down || let_go {
                 self.band = None;
             }
-            let band = (band.0 || std::mem::take(&mut self.drag.band), band.1 || (down && self.band.is_some()), band.2);
-            self.drag_band(ui, band, origin, &cell_rect, up, total);
             self.drag_scroll(ui);
             if std::mem::take(&mut self.scroll_to_selected) {
                 let p = if self.cursor { self.selected + up } else { 0 };
@@ -197,8 +201,9 @@ impl App {
         // and are on top, so they keep their own menu.
         // Dragged, it draws a rectangle that selects the cells it touches.
         let background = ui.interact(ui.max_rect(), ui.scope_id().with("grid-background"), Sense::click_and_drag());
-        let band = (background.drag_started(), background.dragged(), ui.input(|i| i.modifiers.command));
-        if background.drag_stopped() {
+        let band = (background.drag_started(), background.dragged(), crate::input_hook::at_move(ui.ctx()).command);
+        // Given up (Esc): let go, it ends once it has marked what it touches (`drag_band`).
+        if background.drag_stopped() && !ui.input(|i| i.pointer.primary_released()) {
             self.band = None;
         }
         background.context_menu(|ui| {
@@ -278,8 +283,10 @@ impl App {
     /// Rectangle dragged on the grid (`band`: started, going on, Ctrl held): the cells it touches
     /// are marked. `origin`: top left of the grid, so the corner follows scrolling.
     pub(crate) fn drag_band(&mut self, ui: &mut Ui, band: (bool, bool, bool), origin: egui::Pos2, cell_rect: &impl Fn(usize) -> Rect, up: usize, total: usize) {
-        let pointer = ui.ctx().pointer_interact_pos();
-        if let (true, _, keep, Some(at)) = (band.0, band.1, band.2, pointer) {
+        let (let_go, pressed, pointer) = ui.input(|i| (crate::input_hook::drag_let_go(i).map(|(at, _)| at), i.pointer.press_origin(), i.pointer.interact_pos()));
+        let pointer = let_go.or(pointer);
+        // From where the button went down: in a slow frame the pointer is far from there already.
+        if let (true, _, keep, Some(at)) = (band.0, band.1, band.2, pressed.or(pointer)) {
             let before = if keep { self.marked.clone() } else { HashSet::new() };
             self.band = Some(((at - origin).to_pos2(), before));
         }
@@ -292,7 +299,9 @@ impl App {
             let accent = crate::theme::accent(ui.visuals());
             ui.painter().rect(r, 2.0, accent.gamma_multiply(0.15), egui::Stroke::new(1.0, accent), egui::StrokeKind::Inside);
             // Near the top or bottom edge the grid scrolls, to reach the cells out of sight.
-            crate::drag::edge_scroll(ui, at);
+            if let_go.is_none() {
+                crate::drag::edge_scroll(ui, at);
+            }
         }
     }
 

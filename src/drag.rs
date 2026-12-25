@@ -487,6 +487,55 @@ pub(crate) mod tests {
         assert!(h.app.clip.is_none(), "the drag went through the clipboard");
     }
 
+    /// The names of what is marked in the grid, in order.
+    pub(crate) fn marked(h: &Harness) -> Vec<String> {
+        let mut names: Vec<String> = h.app.marked.iter().map(|p| crate::source::name(p).to_string()).collect();
+        names.sort_unstable();
+        names
+    }
+
+    /// The rectangle drawn from the edge of a cell marks what it touches where the button is let go,
+    /// also when the program is slow. It marked nothing when it was let go in the frame after the one
+    /// it starts in, and its last move was lost when it came in one frame with the button let go.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn rectangle_let_go_in_a_slow_frame() {
+        if own_folder("drag::tests::rectangle_let_go_in_a_slow_frame") {
+            return;
+        }
+        let mut h = Harness::new(&folder("drag-short", &["a.png", "b.png", "c.png"]));
+        h.until(|a| a.files().len() == 3, "the three pictures listed");
+        h.frame(Vec::new());
+        let c = cells(&h);
+        let (from, to) = (c[0].left_center() + vec2(2.0, 0.0), c[1].center());
+        let moved = Event::PointerMoved;
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        // Past egui's threshold.
+        let near = from + vec2(12.0, 0.0);
+        let mut wrong = Vec::new();
+        for (what, frames) in [
+            ("a frame for each event", vec![vec![moved(near)], vec![moved(to)], vec![button(to, false)]]),
+            ("drawn in one frame, let go in the next", vec![vec![moved(near), moved(to)], vec![button(to, false)]]),
+            ("the last move and the button let go in one frame", vec![vec![moved(near)], vec![moved(to), button(to, false)]]),
+            ("the pointer gone on in the frame the button is let go", vec![vec![moved(near)], vec![moved(to), button(to, false), moved(c[2].center())]]),
+            ("the button pressed again in the frame it is let go", vec![vec![moved(near)], vec![moved(to), button(to, false), moved(c[2].center()), button(c[2].center(), true)]]),
+        ] {
+            h.app.marked.clear();
+            h.frame(vec![moved(from)]);
+            h.frame(vec![button(from, true)]);
+            frames.into_iter().for_each(|events| h.frame(events));
+            h.frame(Vec::new());
+            let got = marked(&h);
+            if got != ["a.png", "b.png"] || h.app.band.is_some() {
+                wrong.push(format!("{what}: {got:?}, the rectangle goes on: {}", h.app.band.is_some()));
+            }
+            // The press of the last case, over: long before the next one, or it is a double click.
+            h.frame(vec![button(c[2].center(), false)]);
+            (0..40).for_each(|_| h.frame(Vec::new()));
+        }
+        assert!(wrong.is_empty(), "not a.png and b.png: {wrong:#?}");
+    }
+
     /// #362, between places: photos of a server dragged onto a folder of this computer in the left
     /// panel. Without keys they are copied (another device) and stay on the server; with Shift
     /// moved: the server deletes its own, which leaves the grid.

@@ -30,6 +30,7 @@ impl App {
         crate::system_theme::fill(ctx, raw_input);
         #[cfg(feature = "shots")]
         self.shots_input(raw_input);
+        note_move(ctx, &raw_input.events);
         // The clipboard read to write it again after taking items out of the copy: no paste (#384).
         self.clipboard_read_for_take_out(ctx, raw_input);
         // A paste of text, or of the image copied in the viewer (#430: the files copied still paste).
@@ -128,6 +129,38 @@ impl App {
             _ => true,
         });
     }
+}
+
+/// Where a drag of the left button under way was let go in this pass, and with what held: the first
+/// time it was. A click after it in the same slow frame, of any button, is no part of the drag.
+pub(crate) fn drag_let_go(i: &egui::InputState) -> Option<(egui::Pos2, egui::Modifiers)> {
+    i.events.iter().find_map(|e| match e {
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers } => Some((*pos, *modifiers)),
+        _ => None,
+    })
+}
+
+const AT_MOVE: &str = "held at the last move of the pointer";
+
+/// Before the pass: what was held at the last move of the pointer among `events`, for `at_move`. The
+/// move does not say it: the events before it do, from what was held in the pass before.
+fn note_move(ctx: &egui::Context, events: &[egui::Event]) {
+    let (mut held, mut moved) = (ctx.input(|i| i.modifiers), None);
+    for e in events {
+        match e {
+            egui::Event::ModifiersChanged(m) => held = *m,
+            egui::Event::PointerMoved(_) => moved = Some(held),
+            _ => {}
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(AT_MOVE), moved));
+}
+
+/// Ctrl, Shift and Alt as they were at the last move of the pointer in this pass; when it did not
+/// move, as they are now. For a drag that goes on by what the pointer moved.
+pub(crate) fn at_move(ctx: &egui::Context) -> egui::Modifiers {
+    let moved = ctx.data(|d| d.get_temp::<Option<egui::Modifiers>>(egui::Id::unique(AT_MOVE))).flatten();
+    moved.unwrap_or_else(|| ctx.input(|i| i.modifiers))
 }
 
 /// Whether `e` is the cut of Shift + Del (`clip_keys`), with `mods` as the events before it left
