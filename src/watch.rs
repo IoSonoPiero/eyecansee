@@ -956,6 +956,7 @@ mod tests {
         if crate::audit_family_1::own_folder("watch::tests::a_network_folder_failing_at_its_timed_reading_stays") {
             return;
         }
+        crate::test_skip::as_a_user();
         /// The folder readable again at the end, also after a failure: left without
         /// permissions, the folder of the run could not be deleted.
         struct Unlocked(std::path::PathBuf);
@@ -967,10 +968,6 @@ mod tests {
         let (mut h, dir) = network_folder("nas-failing", &["a.png"]);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
         let _unlocked = Unlocked(dir.clone());
-        // As root the folder is read all the same: nothing to try.
-        if std::fs::read_dir(&dir).is_ok() {
-            return;
-        }
         timed_reading(&mut h);
         assert!(matches!(h.app.listings.get(&h.app.dir), Some(Ok(l)) if l.files.len() == 1), "the grid not kept");
         due(&mut h);
@@ -1076,6 +1073,7 @@ mod tests {
         if crate::audit_family_1::own_folder("watch::tests::a_network_folder_failing_at_a_watcher_reading_stays") {
             return;
         }
+        crate::test_skip::as_a_user();
         /// The folder readable again at the end, also after a failure.
         struct Unlocked(std::path::PathBuf);
         impl Drop for Unlocked {
@@ -1086,10 +1084,6 @@ mod tests {
         let (mut h, dir) = network_folder("nas-watch-failing", &["a.png"]);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
         let _unlocked = Unlocked(dir.clone());
-        // As root the folder is read all the same: nothing to try.
-        if std::fs::read_dir(&dir).is_ok() {
-            return;
-        }
         watcher_reading(&mut h);
         assert!(matches!(h.app.listings.get(&h.app.dir), Some(Ok(l)) if l.files.len() == 1), "the grid not kept");
     }
@@ -1292,6 +1286,7 @@ mod tests {
         if crate::audit_family_1::own_folder("watch::tests::failed_pictures_asked_again_when_the_nas_answers_again") {
             return;
         }
+        crate::test_skip::as_a_user();
         /// The file readable again at the end, also after a failure.
         struct Unlocked(std::path::PathBuf);
         impl Drop for Unlocked {
@@ -1304,10 +1299,6 @@ mod tests {
         std::fs::copy(dir.join("a.png"), &b).unwrap();
         std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o000)).unwrap();
         let _unlocked = Unlocked(b.clone());
-        // As root the file is read all the same: nothing to try.
-        if std::fs::File::open(&b).is_ok() {
-            return;
-        }
         timed_reading(&mut h);
         h.until(|a| a.files().len() == 2 && matches!(a.thumbs.get(&1), Some(Err(_))), "b.png listed, its thumbnail failed");
         h.app.viewing = Some(1);

@@ -209,10 +209,24 @@ fn silence() {
     std::thread::sleep(std::time::Duration::from_secs(120));
 }
 
-/// STOR `path`: refused in `IN_REFUSED` (TFD), else received (`receive`).
+/// STOR `path`: refused in `IN_REFUSED` (TFD) and for a name with `refused-` and the code (ALTFIL),
+/// else received (`receive`); `late-` and the code: taken, then refused, nothing of it kept;
+/// `unanswered`: the connection closed instead of an answer.
 fn stor(say: &mut impl FnMut(&str) -> std::io::Result<()>, data: Option<TcpListener>, path: &str, seen: &Seen) -> std::io::Result<()> {
     if path.trim_start_matches('/').starts_with(&format!("{}/", super::IN_REFUSED)) {
         return say("553 not written");
+    }
+    if path.contains("unanswered") {
+        return Err(std::io::ErrorKind::ConnectionAborted.into());
+    }
+    let code = |how: &str| path.split_once(how).and_then(|(_, rest)| rest.get(..3)).map(|code| format!("{code} not written"));
+    if let Some(answer) = code("refused-") {
+        return say(&answer);
+    }
+    if let (Some(answer), Some(listener)) = (code("late-"), &data) {
+        say("150 send it")?;
+        std::io::copy(&mut listener.accept()?.0, &mut std::io::sink())?;
+        return say(&answer);
     }
     match data {
         Some(listener) => receive(say, listener, path, seen),

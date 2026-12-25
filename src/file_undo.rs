@@ -1041,6 +1041,8 @@ mod tests {
     /// in the copy or Cancel leaves the item where it was put, whole, and nothing at its place.
     #[test]
     fn put_back_from_another_disk() {
+        #[cfg(unix)]
+        crate::test_skip::as_a_user();
         let dir = folder("back");
         let other = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
         std::fs::create_dir_all(dir.join("b/sub")).unwrap();
@@ -1049,19 +1051,19 @@ mod tests {
         let u = Undoing::default();
         u.cancel.store(true, Ordering::Relaxed);
         assert_eq!(back_with(&dir.join("c/sub"), &dir.join("b/sub"), &u, other), Err(None));
-        assert!(!dir.join("c/sub").exists() && std::fs::read(dir.join("b/sub/z.bin")).unwrap().len() == 2 << 20);
-        // An error in the copy: the same, said. Only where a file without permissions cannot be
-        // read: root reads it all the same (the CI runs the tests as root in a container, and the
-        // item went back whole there, so the file was not where the test looked for it).
+        // Under its hidden name either.
+        let back = || std::fs::read_dir(dir.join("c")).map_or(Vec::new(), |d| d.map(|f| f.unwrap().file_name()).collect());
+        assert_eq!(back(), Vec::<std::ffi::OsString>::new());
+        assert_eq!(std::fs::read(dir.join("b/sub/z.bin")).unwrap().len(), 2 << 20);
+        // An error in the copy: the same, said.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(dir.join("b/sub/z.bin"), std::fs::Permissions::from_mode(0o000)).unwrap();
-            if std::fs::File::open(dir.join("b/sub/z.bin")).is_err() {
-                let r = back_with(&dir.join("c/sub"), &dir.join("b/sub"), &Undoing::default(), other);
-                assert!(matches!(r, Err(Some(Why::Failed(_)))), "{r:?}");
-                assert!(!dir.join("c/sub").exists() && dir.join("b/sub/z.bin").exists());
-            }
+            let r = back_with(&dir.join("c/sub"), &dir.join("b/sub"), &Undoing::default(), other);
+            assert!(matches!(r, Err(Some(Why::Failed(_)))), "{r:?}");
+            assert_eq!(back(), Vec::<std::ffi::OsString>::new());
+            assert!(dir.join("b/sub/z.bin").exists());
             std::fs::set_permissions(dir.join("b/sub/z.bin"), std::fs::Permissions::from_mode(0o644)).unwrap();
         }
         // Done: at its place whole, with its modification date, gone from where it was put.

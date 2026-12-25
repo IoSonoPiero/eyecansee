@@ -319,17 +319,17 @@ mod tests {
         let job = crate::batch::Job { video: Some(video), ..Default::default() };
         let (task_p, task_op) = (p.clone(), op.clone());
         h.app.rt.spawn(async move { crate::batch::run(&task_op, paths, to, job, task_p).await });
+        // Its file has a hidden name until it is whole.
+        let hidden = || std::fs::read_dir(dir.join("out")).ok()?.flatten().find(|f| crate::trash::is_paste(&f.file_name().to_string_lossy())).map(|f| f.path());
         h.until_within(120, |_| {
             let failed = p.failed.lock().unwrap().clone();
             assert!(failed.is_empty(), "the conversion failed: {failed:?}");
-            p.done.load(Ordering::Relaxed) == 1 && !own_ffmpegs().is_empty()
-        }, "FFmpeg at work on the second clip");
-        // A moment of work: its file is there, half written.
-        std::thread::sleep(std::time::Duration::from_secs(2));
+            p.done.load(Ordering::Relaxed) == 1 && !own_ffmpegs().is_empty() && hidden().is_some()
+        }, "FFmpeg at work on the second clip, its file there");
+        let half = hidden().expect("the second file ended meanwhile");
+        assert!(!dir.join("out").join("second.webm").exists(), "its name before it is whole");
         let pids = own_ffmpegs();
-        let half = dir.join("out").join("second.webm");
         println!("{encoder}: FFmpeg {pids:?}, {:?} bytes written", std::fs::metadata(&half).map(|m| m.len()));
-        assert!(half.exists(), "the second file not begun");
         assert!(!h.close() && h.app.ending.quit_convert.asking, "the ✕ closed, or did not ask");
         h.frame(Vec::new());
         close_eyecansee(&mut h);
@@ -347,7 +347,7 @@ mod tests {
         let first = std::fs::metadata(dir.join("out").join("first.webm")).map(|m| m.len()).unwrap_or(0);
         assert!(first > 0, "the first file, finished, is gone");
         let names: Vec<_> = std::fs::read_dir(dir.join("out")).unwrap().flatten().map(|e| e.file_name()).collect();
-        assert_eq!(names.len(), 1, "files left: {names:?}");
+        assert_eq!(names, ["first.webm"], "files left");
         assert!(h.close(), "the window held the close");
     }
 

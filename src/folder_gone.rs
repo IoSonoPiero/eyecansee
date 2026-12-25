@@ -410,18 +410,17 @@ pub(crate) mod tests {
         if own_folder("folder_gone::tests::a_folder_not_readable_is_not_gone") {
             return;
         }
+        crate::test_skip::as_a_user();
         let (mut h, dir) = on("top/closed", &["a.png"]);
         let here = h.app.dir.clone();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
-        // As root it is read all the same: nothing to try.
-        let root = std::fs::read_dir(&dir).is_ok();
         h.app.refresh();
         h.until(|a| a.listing_pending.is_empty(), "read again");
         read_again(&mut h);
         let failed = matches!(h.app.listings.get(&here), Some(Err(_)));
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(h.app.dir == here && h.app.status.status_note.is_none(), "a folder not readable taken for gone");
-        assert!(failed || root, "no error said");
+        assert!(failed, "no error said");
     }
 
     /// A stick unplugged with one of its folders open: never the system's folder it was mounted

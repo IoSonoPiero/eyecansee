@@ -113,6 +113,7 @@ mod tests {
         if own_folder("new_folder::tests::a_folder_not_made_for_no_reason_is_said") {
             return;
         }
+        crate::test_skip::as_a_user();
         let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let root = folder("new-folder-unexplained", &[]);
         let dcim = root.join("phone/DCIM");

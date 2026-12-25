@@ -41,7 +41,9 @@ fn spl_a_link_to_a_file_is_copied_whole() {
         assert_eq!(std::fs::read(dir.join("lf/long.jpg")).unwrap(), fake::LONG, "cut to the size of its link");
         assert_eq!(std::fs::read(dir.join("lf/a.jpg")).unwrap(), b"not a jpeg");
         assert_eq!(not_read(p), ["lf/gone.jpg"]);
-        assert!(!dir.join("lf/gone.jpg").exists());
+        let mut there: Vec<_> = std::fs::read_dir(dir.join("lf")).unwrap().map(|f| f.unwrap().file_name()).collect();
+        there.sort();
+        assert_eq!(there, ["a.jpg", "long.jpg", "out"], "nothing of gone.jpg");
         let mut asked = world.asked.lock().unwrap().clone();
         asked.retain(|a| a.starts_with("/lf/"));
         asked.sort();

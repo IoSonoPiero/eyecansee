@@ -387,7 +387,7 @@ impl Server {
 
     /// `open_data` with this server's TLS.
     async fn data(&self, s: &mut Stream, cmd: String, offset: u64) -> Result<Data, FtpError> {
-        open_data(s, self.tls.as_ref(), &self.target.host, cmd, offset).await
+        open_data(s, self.tls.as_ref(), &self.target.host, cmd, offset, &AtomicBool::new(false)).await
     }
 
     /// The folder the server starts in (usually the user's home), as a source path.
@@ -619,15 +619,20 @@ impl Server {
     /// `new`: a name the caller saw free; a SIZE answered just before says an item took it
     /// meanwhile, which stays: "already exists" (Q57). Any other answer (550, a server without
     /// SIZE) writes as before; a moment between the two commands stays uncovered.
+    /// Removed only if it is ours (ALTFIL): a STOR refused, or never answered, made nothing we know
+    /// of, and what is there may be someone else's. Nor after a "550" or a "553" that comes once the
+    /// server had said yes, as some do instead of refusing at once, unless the name was seen free.
     pub async fn write_chunks(&self, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool) -> Result<(), Error> {
-        if new && self.size(path).await.is_ok() {
-            return Err(("error-exists", crate::source::name(path).to_string()));
-        }
+        // Without `new` it is a hidden name of ours (`replace::write_here`).
+        let free = !new || match self.size(path).await {
+            Ok(_) => return Err(("error-exists", crate::source::name(path).to_string())),
+            Err(e) => e.0 == NOT_FOUND,
+        };
         let source: Mutex<Option<Error>> = Mutex::new(None);
-        let began = AtomicBool::new(false);
+        let (began, accepted, refused) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
         let r: Result<(), Error> = (async {
             with!(self, path, transfer |c| async {
-                let mut d = waited(self.data(&mut c.s, format!("STOR {}", abs(path)), 0)).await?;
+                let mut d = waited(open_data(&mut c.s, self.tls.as_ref(), &self.target.host, format!("STOR {}", abs(path)), 0, &accepted)).await?;
                 once(&began)?;
                 crate::save_stop::opened(path);
                 while let Some(chunk) = chunks.recv().await {
@@ -647,7 +652,10 @@ impl Server {
                         }
                     }
                 }
-                waited(close_data(&mut c.s, d, true)).await
+                waited(close_data(&mut c.s, d, true)).await.inspect_err(|e| {
+                    let no = matches!(e, FtpError::UnexpectedResponse(r) if [Status::FileUnavailable, Status::BadFilename].contains(&r.status));
+                    refused.store(no, Ordering::Relaxed);
+                })
             }
             .await)
         })
@@ -656,8 +664,13 @@ impl Server {
             Some(e) => Err(e),
             None => r,
         };
-        if r.is_err() {
-            let _ = self.delete(path).await;
+        if let Err(e) = &r {
+            if accepted.into_inner() && (free || !refused.into_inner()) {
+                let gone = self.delete(path).await;
+                log!("ftp: write {path:?} failed ({e:?}), what was written deleted: {gone:?}");
+            } else {
+                log!("ftp: write {path:?} failed ({e:?}), not seen made here: what is there, if anything, is left");
+            }
         }
         r
     }
@@ -804,6 +817,7 @@ impl Server {
 pub(crate) mod tests {
     pub(crate) mod fake;
     mod aborts;
+    mod not_ours;
     mod broken_links;
     mod file_links;
     mod files_told;

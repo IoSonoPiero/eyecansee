@@ -865,7 +865,12 @@ mod tests {
             let hidden = output.file.to_string_lossy().into_owned();
             let tracks = crate::ffmpeg_tracks::Tracks::read(std::path::Path::new("ffmpeg"), &input.file);
             let kept = run_ffmpeg(probe, v, &job, &input, &output, (&[], &tracks), put).await.unwrap();
-            // Closed by `tags_not_written_lose_nothing`: only while the tags are written.
+            // Closed by `tags_not_written_lose_nothing`, only while the tags are written; whether it
+            // was is tried here, by the test's own thread (`as_a_user`), and left as the file `closed`.
+            match std::fs::File::create(dir.join("out/tried")) {
+                Ok(_) => std::fs::remove_file(dir.join("out/tried")).unwrap(),
+                Err(_) => std::fs::write(dir.join("closed"), "").unwrap(),
+            }
             std::fs::set_permissions(dir.join("out"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
             crate::ffmpeg_files::send(op, std::slice::from_mut(&mut output), &input.phases, Ok::<(), String>(()), |e| e).await.unwrap();
             (kept, hidden, output.file.to_string_lossy().into_owned())
@@ -1241,9 +1246,9 @@ mod tests {
         // Turned by our own code: the FFmpeg of the CI, 4.4, has no `-display_rotation`.
         let mut phone = std::fs::OpenOptions::new().read(true).write(true).open(dir.join("phone.mp4")).unwrap();
         assert!(crate::mp4::turn_file(&mut phone, 1).unwrap());
-        // FFmpeg, then the folder closed to new files, and whether it is.
+        // FFmpeg, then the folder closed to new files.
         let closing = dir.join("closing");
-        std::fs::write(&closing, format!("#!/bin/sh\nffmpeg \"$@\"\nr=$?\ncd '{}'\nchmod 555 out\n[ -w out ] || echo closed > closed\nexit $r\n", dir.display())).unwrap();
+        std::fs::write(&closing, format!("#!/bin/sh\nffmpeg \"$@\"\nr=$?\nchmod 555 '{}'\nexit $r\n", dir.join("out").display())).unwrap();
         std::fs::set_permissions(&closing, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::write(dir.join("ran"), "").unwrap();
         probe.program = closing;
@@ -1369,6 +1374,7 @@ mod tests {
     #[test]
     fn a_destination_that_cannot_be_listed_stops_the_work() {
         use std::os::unix::fs::PermissionsExt;
+        crate::test_skip::as_a_user();
         let dir = std::env::temp_dir().join(format!("eyecansee-unlisted-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("out")).unwrap();
@@ -1376,12 +1382,6 @@ mod tests {
         std::fs::write(dir.join("a.png"), file(&img, image::ImageFormat::Png)).unwrap();
         std::fs::write(dir.join("out/a.png"), b"the one that is there").unwrap();
         std::fs::set_permissions(dir.join("out"), std::fs::Permissions::from_mode(0o300)).unwrap();
-        // Who may read every folder whatever its permissions (root, as in a container) cannot
-        // make this one unreadable: nothing to try there.
-        if std::fs::read_dir(dir.join("out")).is_ok() {
-            std::fs::remove_dir_all(&dir).unwrap();
-            return;
-        }
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let p = Arc::new(Progress::default());
         let to = Dest { op: op.clone(), dir: "out/".into(), create: false, home: false };

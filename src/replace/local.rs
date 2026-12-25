@@ -507,17 +507,15 @@ mod tests {
     #[test]
     fn read_only_stays() {
         use std::os::unix::fs::PermissionsExt;
+        crate::test_skip::as_a_user();
         let (dir, op, rt) = setup("read-only");
         let file = dir.join("a.jpg");
         std::fs::write(&file, b"old").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
-        // Not as root, who writes anyway.
-        if std::fs::OpenOptions::new().write(true).open(&file).is_err() {
-            let e = rt.block_on(write_whole(&op, "a.jpg", b"new".to_vec())).unwrap_err();
-            assert_eq!(crate::fault::recognise(&e.1), Some((crate::fault::Kind::Denied, Some("a.jpg".into()))), "{e:?}");
-            assert_eq!(std::fs::read(&file).unwrap(), b"old");
-            assert_eq!(names(&dir), ["a.jpg"]);
-        }
+        let e = rt.block_on(write_whole(&op, "a.jpg", b"new".to_vec())).unwrap_err();
+        assert_eq!(crate::fault::recognise(&e.1), Some((crate::fault::Kind::Denied, Some("a.jpg".into()))), "{e:?}");
+        assert_eq!(std::fs::read(&file).unwrap(), b"old");
+        assert_eq!(names(&dir), ["a.jpg"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

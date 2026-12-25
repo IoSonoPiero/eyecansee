@@ -808,6 +808,7 @@ mod tests {
     #[test]
     fn a_read_only_folder_is_emptied() {
         use std::os::unix::fs::PermissionsExt;
+        crate::test_skip::as_a_user();
         let mut c = copies("empty-read-only", 1 << 20);
         for n in 1..=2 {
             let (key, f) = file(n);

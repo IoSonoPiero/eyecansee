@@ -274,7 +274,7 @@ thread_local! {
 fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
     while let Ok(first) = rx.recv() {
         let Ok(tx) = conn.transaction() else { continue };
-        let (mut trimmed, mut emptied, mut shrink_to) = (0, false, None);
+        let (mut trimmed, mut emptied, mut shrink_to, mut forgot) = (0, false, None, false);
         let mut done = Vec::new();
         let mut purges: Vec<(Purged, rusqlite::Result<usize>)> = Vec::new();
         let mut erases: Vec<(Erased, bool)> = Vec::new();
@@ -316,6 +316,7 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
                 }
                 Write::Forget { source, paths, done: d } => {
                     done.push(d);
+                    forgot |= !paths.is_empty();
                     paths.iter().try_fold(0, |n, path| forget_row(&tx, &source, path).map(|m| n + m))
                 }
                 Write::Erase { source, paths, done: d } => {
@@ -328,6 +329,8 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
         }
         let ended = tx.commit();
         let committed = ended.is_ok();
+        // Before `done`: see `unless_forgotten`.
+        *FORGETS.lock().unwrap_or_else(PoisonError::into_inner) += u64::from(forgot);
         done.into_iter().for_each(|d| d());
         for (d, gone) in purges {
             d(purged_line(&conn, gone.map_err(|e| e.to_string()).and_then(|n| ended.as_ref().map(|()| n).map_err(|e| e.to_string()))));
@@ -459,6 +462,20 @@ pub fn forget(source: &str, paths: Vec<String>, done: impl FnOnce() + Send + 'st
         }
         None => done(),
     }
+}
+
+/// The times thumbnails were forgotten (`forget`): one more once they are gone, before `done`.
+static FORGETS: Mutex<u64> = Mutex::new(0);
+
+pub(crate) fn forgets() -> u64 {
+    *FORGETS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `f` (a thumbnail read from the cache sent to the grid) if nothing was forgotten since `before`
+/// (`forgets`, asked before reading it): it ends before the `done` of any later `forget` is called.
+pub(crate) fn unless_forgotten<T>(before: u64, f: impl FnOnce() -> T) -> Option<T> {
+    let now = FORGETS.lock().unwrap_or_else(PoisonError::into_inner);
+    (*now == before).then(f)
 }
 
 /// `forget`, for files encrypted (#19): their thumbnails, metadata (the place where a photo was

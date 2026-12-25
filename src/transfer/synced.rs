@@ -292,7 +292,11 @@ mod tests {
         assert_eq!((gone.len(), r), (8, Ok(())));
         assert_eq!(p.failed.lock().unwrap().len(), 1);
         nothing_lost(&dir, "b", &names, &gone, &p);
-        assert!(!dir.join("b").join(&names[4]).exists());
+        // Nothing of it, under a hidden name either.
+        let mut there: Vec<String> = std::fs::read_dir(dir.join("b")).unwrap().map(|f| f.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        there.sort();
+        let others: Vec<&String> = names.iter().filter(|n| **n != names[4]).collect();
+        assert_eq!(there.iter().collect::<Vec<_>>(), others);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

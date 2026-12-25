@@ -64,7 +64,8 @@ fn ftplf_a_link_of_unknown_size_stays() {
     pasted("nosize", "nosize/lk/", true, |dir, seen, p, r| {
         assert!(!seen.deleted("nosize/lk", "l.jpg") && !seen.deleted("lf-real", "long.jpg"), "deleted, not copied whole");
         assert_eq!(r, Ok(()));
-        assert!(!dir.join("lk/l.jpg").exists(), "a piece of the file arrived");
+        let there: Vec<_> = std::fs::read_dir(dir.join("lk")).unwrap().map(|f| f.unwrap().file_name()).collect();
+        assert!(there.is_empty(), "a piece of the file arrived: {there:?}");
         let failed: Vec<String> = p.failed.lock().unwrap().iter().map(|(path, _)| path.clone()).collect();
         assert_eq!(failed, ["nosize/lk/l.jpg"]);
     });
