@@ -279,7 +279,8 @@ pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: 
     let mut clip = clip.clone();
     let _ = p.tops.set([crate::notice_list::common_folder(clip.paths.iter().map(String::as_str)).to_string(), to_dir.to_string()]);
     clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p) && exact::for_a_phone(to, src, name(src), p));
-    let r = crate::aside_back::folders_once(paste(&clip, to, to_base, to_dir, choices, p, &mut gone)).await;
+    // Apart, for the stack: held here, it took its room twice (`folders_once`).
+    let r = crate::aside_back::folders_once(Box::pin(paste(&clip, to, to_base, to_dir, choices, p, &mut gone))).await;
     // Also of a paste stopped: the files already there stay.
     let written = p.on_disk(to).await;
     (gone, r.and(written))
@@ -595,8 +596,9 @@ pub(crate) mod tests {
         assert_eq!(links_to_say(&Err(("error-too-deep", "a/".into())), &p), None);
     }
 
-    /// A whole paste stays small on the stack of its thread (15 KB in a debug build, 24/12), where
-    /// each future that holds it has room for it again: a large one overflowed the 2 MB of a test.
+    /// A whole paste stays small on the stack of its thread (15 KB in a debug build, 24/12; 17 on
+    /// Windows), where each future that holds it has room for it again: a large one overflowed the
+    /// 2 MB of a test. `run`, which others hold, has it apart.
     #[test]
     fn a_paste_is_small_on_the_stack() {
         let op = Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
@@ -604,7 +606,7 @@ pub(crate) mod tests {
         let (choices, p, mut gone) = (HashMap::new(), Progress::default(), Vec::new());
         let whole = size_of_val(&run(&clip, &op, "b", "", &choices, &p));
         let inner = size_of_val(&paste(&clip, &op, "b", "", &choices, &p, &mut gone));
-        assert!(whole.max(inner) < 32 << 10, "{whole} bytes, {inner} of `paste`");
+        assert!(whole < 4 << 10 && inner < 32 << 10, "{whole} bytes, {inner} of `paste`");
     }
 
     /// The paste of the files only with the text of their copy still on the clipboard.
