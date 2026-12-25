@@ -497,6 +497,34 @@ mod tests {
         std::fs::remove_dir_all(&elsewhere).unwrap();
     }
 
+    /// SALEDI: a Save that was over says it of that original only, and only until another job begins on
+    /// the photo, or what a paste left beside it is seen again.
+    #[test]
+    fn a_later_job_takes_back_that_a_save_was_over() {
+        let (root, op) = disk("saledi-over", "p");
+        let (photo, old) = ("p/a.jpg", "p/.a.jpg.eyecansee-old");
+        std::fs::write(root.join(photo), b"saved").unwrap();
+        std::fs::write(root.join(old), b"original").unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let sure = || rt.block_on(is_over(&op, photo, old));
+        let end = || rt.block_on(over(&op, photo, old)).unwrap();
+        assert!(!sure(), "no mark");
+        end();
+        assert!(sure());
+        saving(&op, vec![photo.into()]).killed();
+        assert!(!sure(), "another job begun after it");
+        end();
+        unsure(&op, photo);
+        assert!(!sure(), "taken back");
+        let mark = end();
+        std::fs::write(&mark, b"a.jpg/8").unwrap();
+        assert!(!sure(), "a mark cut short");
+        end();
+        std::fs::write(root.join(old), b"another original").unwrap();
+        assert!(!sure(), "of another original");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// Audit 8/12 F.1: another window saving `a.jpg` (its new file being written) and `b.jpg` (its
     /// original put aside, the new file about to take its name), with nothing of them in this
     /// window's `SAVES`: a listing here leaves their hidden files alone. Once that window is done
