@@ -99,7 +99,7 @@ Un riquadro in basso a destra mostra quanti file sono pronti, una barra e il fil
 
 Se chiudi EyeCanSee (la ✕ della finestra) mentre lavora, prima chiede. **Continua la conversione** (evidenziato, anche **Esc**) lascia andare avanti il lavoro. **Chiudi EyeCanSee** lo annulla come **Annulla**: i file già finiti restano, nessun file resta a metà, ed EyeCanSee si chiude appena il lavoro si è fermato. Mentre fa un solo PDF di tutte le immagini, il PDF non viene creato. Per i video vedi [Convertire i video](convert-video.md).
 
-Il file nuovo prende il suo nome solo quando è completo. Se EyeCanSee viene chiuso a forza prima, resta solo un file nascosto, con `.eyecansee-paste-` nel nome (vedi [Copiare e spostare](copy-move.md)).
+Il file nuovo prende il suo nome solo quando è completo. Se EyeCanSee viene chiuso a forza prima, resta solo un file nascosto, con `.eyecansee-paste-` nel nome (vedi [Copiare e spostare](copy-move.md)). Sui server FTP e nelle cartelle aperte tramite gvfs può restare mezzo file con il suo nome.
 
 Alla fine un riepilogo, con il nome del comando come titolo e il triangolo di avviso se qualcosa è rimasto fuori, dice:
 
