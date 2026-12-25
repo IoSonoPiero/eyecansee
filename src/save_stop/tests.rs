@@ -12,10 +12,30 @@ fn rt() -> tokio::runtime::Runtime {
     tokio::runtime::Runtime::new().unwrap()
 }
 
-/// Lets the save go on when dropped, also by a panic: held for ever, the test would never end.
-struct LetGo(Arc<tokio::sync::Semaphore>);
+tokio::task_local! {
+    /// Told when a save of this task stops waiting for its write, which is dropped by then.
+    static LET_GO: LetGo;
+}
 
-impl Drop for LetGo {
+/// For `LET_GO`.
+#[derive(Clone, Default)]
+struct LetGo(Arc<tokio::sync::Notify>);
+
+impl LetGo {
+    async fn wait(&self) {
+        tokio::time::timeout(crate::test_wait::limit(60), self.0.notified()).await.expect("the save lets its write go");
+    }
+}
+
+/// The save has let its write go.
+pub(super) fn write_let_go() {
+    let _ = LET_GO.try_with(|l| l.0.notify_one());
+}
+
+/// Lets the save go on when dropped, also by a panic: held for ever, the test would never end.
+struct GoOn(Arc<tokio::sync::Semaphore>);
+
+impl Drop for GoOn {
     fn drop(&mut self) {
         self.0.close();
     }
@@ -32,7 +52,7 @@ fn a_file_of_this_computer_is_removed() {
     let (stop, watched) = (Stop::default(), dir.join("p"));
     let raising = stop.clone();
     let go = Arc::new(tokio::sync::Semaphore::new(0));
-    let held = LetGo(go.clone());
+    let held = GoOn(go.clone());
     let raiser = std::thread::spawn(move || {
         crate::test_wait::Wait::new().until("something written", || {
             let hidden = std::fs::read_dir(&watched).unwrap().flatten().find(|f| crate::trash::is_paste(&f.file_name().to_string_lossy()));
@@ -84,6 +104,7 @@ fn a_hidden_file_let_go_is_removed() {
     rt().block_on(async {
         let (server, world) = crate::sftp::tests::fake::start(&[]).await;
         let (op, stop, before) = (Store::Sftp(server), Stop::default(), world.up());
+        let let_go = LetGo::default();
         let wait = crate::test_wait::Wait::new();
         let stopping = async {
             while !world.steps.held() {
@@ -92,13 +113,11 @@ fn a_hidden_file_let_go_is_removed() {
             }
             assert!(world.up().iter().any(|n| crate::trash::is_paste(n)), "{:?}", world.up());
             stop.raise();
-            // The save is polled, and lets its write go, before the server goes on.
-            for _ in 0..3 {
-                tokio::task::yield_now().await;
-            }
+            // The server goes on only once the save has let its write go.
+            let_go.wait().await;
             world.steps.open();
         };
-        let (saved, ()) = tokio::join!(write_beside(&op, "up/held-a.png", vec![7; 1000], &stop), stopping);
+        let (saved, ()) = tokio::join!(LET_GO.scope(let_go.clone(), write_beside(&op, "up/held-a.png", vec![7; 1000], &stop)), stopping);
         assert_eq!(saved, Err(stopped()));
         assert_eq!(world.up(), before);
     });
@@ -202,19 +221,18 @@ fn stopped_once_renamed_on_an_sftp_server_is_saved() {
     rt().block_on(async {
         let (server, world) = crate::sftp::tests::fake::start(&[]).await;
         let (op, stop, wait) = (Store::Sftp(server), Stop::default(), crate::test_wait::Wait::new());
+        let let_go = LetGo::default();
         let stopping = async {
             while !world.steps.held() {
                 wait.check(|| "the file renamed".into());
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
             stop.raise();
-            // The save lets its write go before the server answers.
-            for _ in 0..3 {
-                tokio::task::yield_now().await;
-            }
+            // The server answers only once the save has let its write go.
+            let_go.wait().await;
             world.steps.open();
         };
-        let (saved, ()) = tokio::join!(write_beside(&op, "up/named-late.png", vec![7; 1000], &stop), stopping);
+        let (saved, ()) = tokio::join!(LET_GO.scope(let_go.clone(), write_beside(&op, "up/named-late.png", vec![7; 1000], &stop)), stopping);
         assert_eq!(world.wrote("named-late.png").map(|w| w.len()), Some(1000), "{:?}", world.up());
         assert!(!world.up().iter().any(|n| crate::trash::is_paste(n)), "{:?}", world.up());
         assert_eq!(saved, Ok("up/named-late.png".to_string()));
