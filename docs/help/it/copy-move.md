@@ -57,7 +57,7 @@ Su Windows e su Linux puoi trascinare file e cartelle anche fuori dalla finestra
 
 Se nella destinazione c'è già un elemento con lo stesso nome, EyeCanSee chiede che cosa fare:
 
-- **Sostituisci**: il file che c'è viene sostituito. Sui dischi di questo computer va nel cestino (su Windows con il Cestino spento, la cartella nascosta `.EyeCanSee-trash` accanto al file; vedi [Eliminare e cestino](delete.md)), e, se annulli l'incolla, torna; telefoni e server non hanno un cestino, quindi lì viene eliminato. Per una cartella il pulsante è **Unisci**: il suo contenuto va nella cartella che c'è già, e i file con lo stesso nome vengono sostituiti allo stesso modo.
+- **Sostituisci**: il file che c'è viene sostituito. Sui dischi di questo computer va nel cestino (su Windows con il Cestino spento, la cartella nascosta `.EyeCanSee-trash` accanto al file; vedi [Eliminare e cestino](delete.md)), e, se annulli l'incolla, torna; telefoni e server non hanno un cestino, quindi lì viene eliminato. Per una cartella il pulsante è **Unisci**: il suo contenuto va nella cartella che c'è già, e i file con lo stesso nome vengono sostituiti allo stesso modo. Se EyeCanSee viene chiuso a forza mentre sostituisce un file, il file che c'era resta: quando riapri quella cartella ha di nuovo il suo nome oppure, se il file nuovo è già al suo posto, lo trovi accanto come "nome (2)".
 - **Salta**: questo elemento non viene copiato.
 - **Tieni entrambi**: quello nuovo diventa "nome (2)".
 - **Annulla**: non viene incollato niente.

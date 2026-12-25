@@ -78,10 +78,10 @@ pub(crate) fn settled(seen: &mut BTreeMap<String, (u64, String, Instant)>, key: 
 /// than the bytes of the same name).
 const NAME_MAX: usize = 255;
 
-/// The longest hidden name made here: a phone takes 254 UTF-16 units (MTP), and refused the save
-/// over a file whose name has 240-254 characters (24/12). Up to 0.79.0 it was `NAME_MAX`: a name
-/// cut then is still told (`owner`).
-const HIDDEN_MAX: usize = 254;
+/// The longest hidden name, in bytes: a phone takes and tells 254 UTF-16 units at most (MTP), and
+/// refused the save over a file whose name has 240-254 characters (24/12). Up to 0.79.0 it was
+/// `NAME_MAX`: a name cut then is still told (`is_hidden`).
+const HIDDEN_MAX: usize = mtp_rs::mtp::MAX_NAME_UNITS;
 
 /// The two hidden paths of `path` while it is saved over itself: new file, original.
 pub fn save_names(path: &str) -> (String, String) {
@@ -107,10 +107,10 @@ pub fn moving_name_whole(name: &str) -> bool {
     1 + name.len() + MOVING.len() <= HIDDEN_MAX
 }
 
-/// Whether a folder's name is that of a folder a move put aside (`moving_name`): the only hidden
-/// folder `Store::recover` puts back.
+/// Whether a folder's name is that of a folder a move put aside (`moving_name`), or a restore that
+/// replaces it (`aside_name`, D320): the only hidden folders `Store::recover` puts back.
 pub fn moved_aside(name: &str) -> bool {
-    name.starts_with('.') && name.ends_with(MOVING)
+    name.starts_with('.') && (name.ends_with(MOVING) || name.ends_with(ASIDE))
 }
 
 /// The hidden path of the whole new version of `path` while it is copied into `path` in place.
@@ -169,11 +169,15 @@ pub fn is_paste(name: &str) -> bool {
 /// ".name" + `end`; for a name too long for that (a paste over a file of 240-255 characters
 /// failed with "name not accepted"), the name cut, with "~" and a hash of the whole name, to fit.
 fn hidden(own: &str, end: &str) -> String {
-    hidden_within(own, end, HIDDEN_MAX)
+    hidden_in(HIDDEN_MAX, own, end)
 }
 
-/// `hidden`, `max` bytes at most.
-fn hidden_within(own: &str, end: &str, max: usize) -> String {
+/// Whether `left` is the hidden name of `own` that ends in `end`; up to 0.79.0 they had one byte more.
+fn is_hidden(left: &str, own: &str, end: &str) -> bool {
+    [HIDDEN_MAX, NAME_MAX].into_iter().any(|max| hidden_in(max, own, end) == left)
+}
+
+fn hidden_in(max: usize, own: &str, end: &str) -> String {
     let full = format!(".{own}{end}");
     if full.len() <= max {
         return full;
@@ -229,7 +233,25 @@ fn owner(dir: &str, own: &str, names: &HashSet<String>) -> Option<String> {
     }
     let end = ENDS.into_iter().find(|end| own.ends_with(end))?;
     let saving: Vec<String> = SAVING.lock().unwrap().iter().filter(|p| parent(p) == dir).map(|p| name(p).to_string()).collect();
-    names.iter().chain(&saving).find(|n| [HIDDEN_MAX, NAME_MAX].iter().any(|&max| hidden_within(n, end, max) == own)).cloned()
+    names.iter().chain(&saving).find(|n| is_hidden(own, n, end)).cloned()
+}
+
+impl Store {
+    /// `owner`, with two more places to find a cut name in: the names the sidecars of the photos
+    /// `names` would have, and those of the jobs of this computer cut short (`save_lock::left_name`).
+    fn owner(&self, dir: &str, own: &str, names: &HashSet<String>) -> Option<String> {
+        owner(dir, own, names).or_else(|| {
+            let end = ENDS.into_iter().find(|end| own.ends_with(end))?;
+            let is = |n: &str| is_hidden(own, n, end);
+            let side = names.iter().flat_map(|n| crate::sidecar::names(n)).find(|n| is(n));
+            side.or_else(|| crate::save_lock::left_name(self, dir, is))
+        })
+    }
+}
+
+/// Whether the hidden name of `own` holds only its beginning (`hidden`), with any of `ENDS`.
+pub(crate) fn hidden_cut(own: &str) -> bool {
+    ENDS.iter().any(|end| 1 + own.len() + end.len() > HIDDEN_MAX)
 }
 
 /// Is the hidden file `file` of `dir` that of an image this process is saving (`SAVING`)?
@@ -311,21 +333,78 @@ pub fn restore_place(path: &str) -> (String, &str) {
 /// `name` if free, otherwise "name (2).ext", "name (3).ext"… as file managers do. A name that
 /// differs from one of `taken` only by upper and lower case is not free: on Windows, on FAT and
 /// exFAT and on phones "A.JPG" and "a.jpg" are one file, and the new one would take its place.
+/// A name too long for the number is cut (`numbered`), here as this computer's disks count it;
+/// where it goes to a phone or a server, `Store::free_name`.
 pub fn free_name(taken: &HashSet<String>, name: &str) -> String {
-    free_name_by(|n| is_taken(taken, n), name)
+    free_name_by(Count::HERE, |n| is_taken(taken, n), name)
 }
 
-/// `free_name` asking `taken` whether a name is taken: for names not gathered in a set (Save as…
-/// at every frame, audit 3.10), compared with `same_name`.
-pub fn free_name_by(taken: impl Fn(&str) -> bool, name: &str) -> String {
+/// `free_name` where names are counted as `count` says, asking `taken` whether a name is taken: for
+/// names not gathered in a set (Save as… at every frame, audit 3.10), compared with `same_name`.
+pub fn free_name_by(count: Count, taken: impl Fn(&str) -> bool, name: &str) -> String {
     if !taken(name) {
         return name.to_string();
     }
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
-        _ => (name, String::new()),
-    };
-    (2..).map(|n| format!("{stem} ({n}){ext}")).find(|n| !taken(n)).unwrap_or_default()
+    (2..).map(|n| numbered(name, n, |new| count.fits(name, new))).find(|n| !taken(n)).unwrap_or_default()
+}
+
+/// In what a place counts the length of a name, never more than `NAME_MAX` (NOM255).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Count {
+    /// Linux, and a server, which does not say.
+    Bytes,
+    /// UTF-16 units: Windows.
+    Units,
+    /// UTF-16 units, one fewer (MTP).
+    Phone,
+}
+
+impl Count {
+    /// Of this computer's disks.
+    pub const HERE: Count = if cfg!(windows) { Count::Units } else { Count::Bytes };
+
+    /// Whether the name `new`, made from `own`, is not too long. An `own` of more bytes than the most
+    /// lies on a disk that counts units, whatever `self` (exFAT on Linux).
+    pub(crate) fn fits(self, own: &str, new: &str) -> bool {
+        match self {
+            Count::Phone => new.encode_utf16().count() <= mtp_rs::mtp::MAX_NAME_UNITS,
+            Count::Bytes if own.len() <= NAME_MAX => new.len() <= NAME_MAX,
+            _ => new.encode_utf16().count() <= NAME_MAX,
+        }
+    }
+}
+
+impl Store {
+    /// How this place counts the length of a name.
+    pub(crate) fn count(&self) -> Count {
+        match self {
+            Store::Dal(_) => Count::HERE,
+            Store::Mtp(_) => Count::Phone,
+            Store::Sftp(_) | Store::Ftp(_) => Count::Bytes,
+        }
+    }
+
+    /// `free_name` for an item of this place.
+    pub(crate) fn free_name(&self, taken: &HashSet<String>, name: &str) -> String {
+        free_name_by(self.count(), |n| is_taken(taken, n), name)
+    }
+}
+
+/// "name (n).ext", what is before the extension cut at its end until `fits` says yes, never within
+/// a letter with its accents or an emoji of several signs.
+pub(crate) fn numbered(name: &str, n: usize, fits: impl Fn(&str) -> bool) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    let (stem, ext) = name.rfind('.').filter(|dot| *dot > 0).map_or((name, ""), |dot| name.split_at(dot));
+    // An ending that leaves no room for a name before it is cut as the rest.
+    for (stem, ext) in [(stem, ext), (name, "")] {
+        for (i, last) in stem.grapheme_indices(true).rev() {
+            let new = format!("{} ({n}){ext}", &stem[..i + last.len()]);
+            if fits(&new) {
+                return new;
+            }
+        }
+    }
+    format!("{stem} ({n}){ext}")
 }
 
 /// Whether two names are one, upper and lower case being the same (`free_name`).
@@ -367,7 +446,8 @@ impl Store {
     /// being copied into its image in place (hard links) is whole, and the image may be cut: the
     /// copy is made again, or the new file takes the name if it is free. A file a paste put aside
     /// (`aside_name`) is an original too, and the one that gets the name back before an older
-    /// original a save left; so is the original a move put aside (`moving_name`, audit F.7 of
+    /// original a save left; next to its new version it is seen under a free name (`asides_back`,
+    /// D328). So is the original a move put aside (`moving_name`, audit F.7 of
     /// 27/11), a file or a folder, which gets its name back when it is free. Whether it touched
     /// anything: only then is the folder worth listing again (audit 2.24).
     pub(crate) async fn recover(&self, dir: &str, leftovers: &[File]) -> bool {
@@ -378,18 +458,31 @@ impl Store {
     /// computer's save on its way (`SAVING` holds only this process's): it is touched only once
     /// it has stayed as it is for a while (`settled`), audit 2.29 (h).
     pub(crate) async fn recover_at(&self, dir: &str, leftovers: &[File], now: Instant) -> bool {
-        let Ok(names) = self.names(dir).await else { return false };
-        let mut touched = false;
+        // What a Restore with Replace of this process left aside (D320).
+        let settled = crate::restore_over::settle(self, dir).await;
+        let Ok(names) = self.names(dir).await else { return settled };
+        let (mut touched, mut asides) = (settled, Vec::new());
         for file in leftovers {
             let (path, own) = (&file.path, name(&file.path));
+            if settled && !names.contains(own) {
+                continue;
+            }
+            if own.ends_with(ASIDE) {
+                // Gone since the listing: its job is over. FTP may not list it (`unlisted_aside`).
+                if (names.contains(own) || matches!(self, Store::Ftp(_))) && let Some(original) = self.owner(dir, own, &names) {
+                    asides.push((original, file));
+                }
+                continue;
+            }
             // An original a move put aside on a server may be another computer's move on its way.
             if (own.ends_with(NEW) || own.ends_with(MOVING)) && !self.quiet(file, now) {
                 log!("recover {path:?}: a server's new file or original put aside, still changing or seen for the first time: left");
                 continue;
             }
-            let Some(original) = owner(dir, own, &names) else {
-                // A cut name whose image is not there: a new file goes, an original stays hidden.
-                if own.ends_with(NEW) && inner(own).is_some() {
+            let Some(original) = self.owner(dir, own, &names) else {
+                // A cut name whose image is not there: a new file goes, an original stays hidden. On a
+                // phone the new file stays too: its original is deleted before it has the name.
+                if own.ends_with(NEW) && inner(own).is_some() && !matches!(self, Store::Mtp(_)) {
                     let r = self.delete(path, Deletion::Permanent).await;
                     log!("recover {path:?}, its image unknown: {r:?}");
                     touched = true;
@@ -401,13 +494,14 @@ impl Store {
                 continue;
             }
             // Another window's save (#130, audit 8/12 F.1).
-            if self.local_file(&format!("{dir}{original}")).is_some_and(|f| crate::save_lock::being_saved(&f)) {
+            if crate::save_lock::being_saved_at(self, &format!("{dir}{original}")) {
                 log!("recover {path:?}: its image is being saved in another window: left");
                 continue;
             }
             // A file a paste put aside is the newer original: it takes the name before a save's.
-            let aside = names.contains(&hidden(original, ASIDE));
-            let waiting = aside || names.contains(&hidden(original, OLD));
+            let there = |end| names.iter().any(|n| n.ends_with(end) && is_hidden(n, original, end));
+            let aside = there(ASIDE);
+            let waiting = aside || there(OLD);
             let r = if own.ends_with(INPLACE) && names.contains(original) {
                 self.copy_again(path, &format!("{dir}{original}")).await
             } else if own.ends_with(INPLACE) {
@@ -424,7 +518,9 @@ impl Store {
             log!("recover {path:?}: {r:?}");
             touched = true;
         }
-        touched
+        // Last: a new file or a save's original beside them is told by their hidden names.
+        let back = !asides.is_empty() && self.asides_back(dir, asides, &names, now).await;
+        touched || back
     }
 
     /// The original of a move this process put aside at `path` (`moving_name`), or of a save or a
@@ -476,7 +572,7 @@ impl Store {
 
     /// What `LEFT_ASIDE` remembers the item at `path` by: its `shared_key`, a folder's without its
     /// last "/".
-    fn aside_key(&self, path: &str) -> Option<String> {
+    pub(crate) fn aside_key(&self, path: &str) -> Option<String> {
         let file = File { path: path.trim_end_matches('/').to_string(), size: 0, modified: String::new() };
         self.shared_key(&file, crate::devices::on_network)
     }
@@ -484,7 +580,7 @@ impl Store {
     /// Whether a save's new file `file` may be touched: at once where only this computer writes
     /// (a disk, a phone), on a server or a share of the network once it has stayed as it is
     /// (`settled`), or at once for an original this process left aside (`LEFT_ASIDE`).
-    fn quiet(&self, file: &File, now: Instant) -> bool {
+    pub(crate) fn quiet(&self, file: &File, now: Instant) -> bool {
         let Some(key) = self.shared_key(file, crate::devices::on_network) else { return true };
         if self.aside_key(&file.path).is_some_and(|k| LEFT_ASIDE.lock().unwrap().contains_key(&k)) {
             return true;
@@ -559,6 +655,8 @@ impl Store {
 
     /// Deletes an image, or a folder (path ending in "/") with everything inside it.
     pub async fn delete(&self, path: &str, how: Deletion) -> Result<(), Error> {
+        #[cfg(test)]
+        crate::aside_back::tests::before_a_step();
         crate::open_copy::forget(self, path);
         let detail = |e: &dyn std::fmt::Display| ("error-detail", e.to_string());
         match (self, how) {
@@ -607,18 +705,18 @@ impl Store {
             // A new name (the original of a "Save", whose name its new version holds) is given
             // once inside the trash, where only the trash counts: not "name (2)" for nothing.
             if own != name(path) {
-                let inside = self.move_into(path, &trash, &free_name(&taken, name(path))).await?;
+                let inside = self.move_into(path, &trash, &self.free_name(&taken, name(path))).await?;
                 // Its own name there is free for it: "a (2).CR2" for the pair, not "a (2) (2).CR2".
                 let mut there = self.names(&trash).await?;
                 there.remove(name(&inside));
-                let wanted = free_name(&there, own);
+                let wanted = self.free_name(&there, own);
                 if wanted == name(&inside) {
                     return Ok(());
                 }
                 return self.rename(&inside, &wanted).await.map(|_| ());
             }
         }
-        self.move_into(path, &trash, &free_name(&taken, own)).await.map(|_| ())
+        self.move_into(path, &trash, &self.free_name(&taken, own)).await.map(|_| ())
     }
 
     /// Puts an item of a trash folder back in the folder containing the trash. With a name
@@ -652,19 +750,20 @@ impl Store {
             Conflict::KeepBoth => {
                 let mut all = taken;
                 all.extend(self.names(&trash).await?.into_iter().filter(|n| n != own));
-                let mut free = free_name(&all, own);
+                let mut free = self.free_name(&all, own);
                 for _ in 0..UNLISTED_TRIES {
                     if !self.unlisted(&format!("{dest}{free}{slash}")).await {
                         break;
                     }
                     all.insert(free);
-                    free = free_name(&all, own);
+                    free = self.free_name(&all, own);
                 }
                 self.put_back(path, &dest, &free).await
             }
             Conflict::Replace => {
-                self.delete(&format!("{dest}{there}"), Deletion::Permanent).await?;
-                self.put_back(path, &dest, &there).await
+                // Deleted only once the item is back (D320).
+                let in_way = vec![format!("{dest}{there}")];
+                crate::restore_over::put(self, &dest, in_way, &[(path, there)], &taken).await.map(|to| to.concat())
             }
             Conflict::Merge => {
                 let target = format!("{dest}{there}/");
@@ -677,7 +776,7 @@ impl Store {
     /// An item back from the trash as `dest/name`: a plain rename when it already lies in `dest`
     /// (Android's trashed files stay in their folder). Moving an object into the folder it is in
     /// made the POCO X7 Pro answer `GeneralError` after the rename had already happened (2026-10-28).
-    async fn put_back(&self, path: &str, dest: &str, name: &str) -> Result<String, Error> {
+    pub(crate) async fn put_back(&self, path: &str, dest: &str, name: &str) -> Result<String, Error> {
         if parent(path) == dest { self.rename(path, name).await } else { self.move_into(path, dest, name).await }
     }
 
@@ -693,7 +792,7 @@ impl Store {
         let mut taken: HashSet<String> = present.keys().cloned().chain(items.iter().map(|p| name(p).to_string())).collect();
         // A photo and its sidecars keep both together (TD13).
         let files: HashSet<String> = items.iter().filter(|p| !p.ends_with('/')).map(|p| name(p).to_string()).collect();
-        let pairs = crate::sidecar_follow::new_pair_names(self, from, &files, &mut present.keys().cloned().collect()).await;
+        let pairs = crate::sidecar_follow::new_pair_names(self, (from, self.count()), &files, &mut present.keys().cloned().collect()).await;
         taken.extend(pairs.values().cloned());
         for src in items {
             let (child, is_dir) = (name(&src).to_string(), src.ends_with('/'));
@@ -706,7 +805,7 @@ impl Store {
                 None if !present.keys().any(|n| same_name(n, &child)) => self.move_into(&src, to, &child).await.map(|_| ())?,
                 Some(true) if is_dir => Box::pin(self.merge(&src, &format!("{to}{child}/"))).await?,
                 _ => {
-                    let free = free_name(&taken, &child);
+                    let free = self.free_name(&taken, &child);
                     self.move_into(&src, to, &free).await?;
                     taken.insert(free);
                 }
@@ -743,9 +842,14 @@ mod tests {
         assert_eq!(owner("d/", &new, &HashSet::new()), None);
         // Cut by a version up to 0.79.0, at 255 bytes: its image is still found.
         let ascii = format!("{}.jpg", "a".repeat(246));
-        let before = hidden_within(&ascii, OLD, NAME_MAX);
+        let before = hidden_in(NAME_MAX, &ascii, OLD);
         assert_eq!((before.len(), save_names(&ascii).1.len()), (255, 254));
         assert_eq!(owner("d/", &before, &HashSet::from([ascii.clone()])), Some(ascii));
+        // At most 254, all that a phone takes; those left by 0.79.0, of 255, are told too (NOM255).
+        for (own, max) in [("n".repeat(240), HIDDEN_MAX), (long.clone(), NAME_MAX), ("n".repeat(250), NAME_MAX)] {
+            assert!(hidden(&own, NEW).len() <= mtp_rs::mtp::MAX_NAME_UNITS, "{own}");
+            assert_eq!(owner("d/", &hidden_in(max, &own, NEW), &[own.clone()].into()), Some(own));
+        }
 
         // In a folder of its own, as `recover_leftovers`: `SAVING` is shared by the tests running in
         // parallel and holds paths without their store, and `long_name_replaced` saves the same
@@ -860,6 +964,65 @@ mod tests {
         assert_eq!(free_name(&camera, "DSC_0002.jpg"), "DSC_0002.jpg");
     }
 
+    /// NOM255: a name with no room for the number is cut before its extension, at a whole character,
+    /// and stays free.
+    #[test]
+    fn free_names_that_disks_take() {
+        let again = |own: &str| free_name(&[own.to_string()].into(), own);
+        let own = format!("{}.jpg", "n".repeat(251));
+        let first = format!("{} (2).jpg", "n".repeat(247));
+        assert_eq!(again(&own), first);
+        // Room for one more digit only by cutting one more character.
+        let taken: HashSet<String> = (2..10).map(|n| format!("{} ({n}).jpg", "n".repeat(247))).chain([own.clone()]).collect();
+        assert_eq!(free_name(&taken, &own), format!("{} (10).jpg", "n".repeat(246)));
+        // Just enough room: nothing cut.
+        assert_eq!(again(&format!("{}.jpg", "n".repeat(247))), first);
+        // Longer than 255 bytes: from a disk that counts UTF-16 units, where it fits whole.
+        assert_eq!(again(&format!("{}.jpg", "写".repeat(100))), format!("{} (2).jpg", "写".repeat(100)));
+        assert_eq!(again(&format!("{}.jpg", "写".repeat(251))), format!("{} (2).jpg", "写".repeat(247)));
+        // No extension, and one that leaves no room.
+        assert_eq!(again(&"n".repeat(255)), format!("{} (2)", "n".repeat(251)));
+        assert_eq!(again(&format!("a.{}", "n".repeat(253))), format!("a.{} (2)", "n".repeat(249)));
+        // The names of the sidecars, longer than the photo's.
+        let photo = format!("{}.CR2", "n".repeat(247));
+        let sides = [format!("{photo}.xmp"), format!("{}.xmp", "n".repeat(247))];
+        assert_eq!(crate::sidecar::free_pair(Count::HERE, |n| n == photo, &photo, &sides), format!("{} (2).CR2", "n".repeat(243)));
+    }
+
+    /// D343: cut by whole characters: a letter with the accent after it (names from a Mac), an emoji of
+    /// one or of several signs, a flag.
+    #[test]
+    fn free_names_are_cut_at_whole_characters() {
+        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        for last in ["\u{e8}", "e\u{301}", "\u{1f600}", "\u{1f44d}\u{1f3fd}", "\u{2764}\u{fe0f}", "\u{1f1ee}\u{1f1f9}", family] {
+            for count in [Count::Bytes, Count::Units] {
+                let long = if count == Count::Bytes { last.len() } else { last.encode_utf16().count() };
+                // Room for all of `last` but its end once the number is there.
+                let start = "n".repeat(NAME_MAX - 8 - long + 1);
+                let own = format!("{start}{last}.jpg");
+                assert_eq!(free_name_by(count, |n| n == own, &own), format!("{start} (2).jpg"), "{last:?} {count:?}");
+                let own = format!("{}{last}.jpg", &start[1..]);
+                assert_eq!(free_name_by(count, |n| n == own, &own), format!("{}{last} (2).jpg", &start[1..]), "{last:?} {count:?}");
+            }
+        }
+    }
+
+    /// D343: as long as the place where it goes lets it be: a phone counts UTF-16 units, as Windows; a
+    /// server does not say, and gets 255 bytes at most.
+    #[test]
+    fn free_names_are_as_long_as_the_place_takes() {
+        let own = format!("{}.jpg", "\u{e8}".repeat(125));
+        let (whole, cut) = (format!("{} (2).jpg", "\u{e8}".repeat(125)), format!("{} (2).jpg", "\u{e8}".repeat(123)));
+        let taken: HashSet<String> = [own.clone()].into();
+        let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new("eyecansee-test-made-up")));
+        let ftp = Store::Ftp(crate::ftp::Server::shared(crate::ftp::tests::fake::start().0));
+        let disk = Store::Dal(Operator::new(services::Fs::default().root("/")).unwrap());
+        assert_eq!([phone.free_name(&taken, &own), ftp.free_name(&taken, &own)], [whole.clone(), cut.clone()]);
+        assert_eq!(disk.free_name(&taken, &own), if cfg!(windows) { whole } else { cut });
+        let own = format!("{}.jpg", "n".repeat(250));
+        assert_eq!(phone.free_name(&[own.clone()].into(), &own).len(), 254);
+    }
+
     /// What an interrupted "Save" left is tidied up when the folder is read: an original alone
     /// takes its name back, a new file goes; an original next to its new version, and the files
     /// of a save still running, stay.
@@ -931,7 +1094,8 @@ mod tests {
 
     /// What a paste cut short left (issue #91): a file put aside alone takes its name back; with
     /// the new file and a save's older original beside it, the file put aside gets the name, the
-    /// new file goes and the save's original stays hidden; one next to its image stays.
+    /// new file goes and the save's original stays hidden; one next to its image is
+    /// seen as "c (2).jpg" (D328).
     #[test]
     fn recover_set_aside() {
         let dir = std::env::temp_dir().join(format!("eyecansee-recover-aside-{}", std::process::id()));
@@ -953,13 +1117,13 @@ mod tests {
             std::fs::write(p.join(f), data).unwrap();
         }
         let l = tokio::runtime::Runtime::new().unwrap().block_on(op.list("aside/")).unwrap();
-        assert_eq!(l.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["aside/a.jpg", "aside/b.jpg", "aside/c.jpg"]);
+        assert_eq!(l.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["aside/a.jpg", "aside/b.jpg", "aside/c.jpg", "aside/c (2).jpg"]);
         let read = |f: &str| std::fs::read_to_string(p.join(f)).unwrap();
         assert_eq!((read("a.jpg"), read("b.jpg"), read("c.jpg")), ("a".into(), "b".into(), "c pasted".into()));
         let mut left: Vec<String> = std::fs::read_dir(&p).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         left.sort();
-        assert_eq!(left, [".b.jpg.eyecansee-old", ".c.jpg.eyecansee-aside", "a.jpg", "b.jpg", "c.jpg"]);
-        assert_eq!(read(".b.jpg.eyecansee-old"), "b saved before");
+        assert_eq!(left, [".b.jpg.eyecansee-old", "a.jpg", "b.jpg", "c (2).jpg", "c.jpg"]);
+        assert_eq!((read(".b.jpg.eyecansee-old"), read("c (2).jpg")), ("b saved before".into(), "c".into()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

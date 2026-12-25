@@ -71,7 +71,7 @@ pub(crate) async fn write_beside(op: &Store, path: &str, data: Vec<u8>) -> Resul
         match write_new(op, &path, data.clone()).await {
             Err(("error-exists", _)) => {
                 let taken = op.names(&dir).await?;
-                path = format!("{dir}{}", source::free_name(&taken, &wanted));
+                path = format!("{dir}{}", op.free_name(&taken, &wanted));
             }
             r => return r.map(|()| path),
         }
@@ -173,33 +173,46 @@ async fn put_in_place(op: &Store, new: &str, path: &str, old: &str) -> Result<()
         }
         return r;
     }
+    let mut sides = crate::aside_back::Sides::of(op, path).await;
     let named = match aside(op, path, old).await {
-        Ok(moved) => raw_rename(op, new, path).await.map(|()| moved),
+        Ok(moved) => {
+            sides.aside(op).await;
+            raw_rename(op, new, path).await.map(|()| moved)
+        }
         Err(e) => Err(e),
     };
     match named {
         Err(e) => {
             undo(op, path, new, old).await;
+            sides.back_or_with(op, old).await;
             Err(e)
         }
         Ok(true) => {
+            #[cfg(test)]
+            crate::aside_back::tests::in_place();
             if let Err(e) = op.delete(old, source::Deletion::Permanent).await {
                 log!("save {path:?}: original kept as {old:?}: {e:?}");
+                sides.back_or_with(op, old).await;
+            } else {
+                sides.back(op).await;
             }
             Ok(())
         }
-        Ok(false) => Ok(()),
+        Ok(false) => {
+            sides.back(op).await;
+            Ok(())
+        }
     }
 }
 
 /// The original `path` renamed `old`; false if it is not there any more (gone since it was seen).
 /// Looked at only when the rename fails: a file already under `old`, put aside by a paste cut
-/// short after its new version took the name, is deleted first, as that paste would have done.
+/// short after its new version took the name, is first given a free name, seen again (D328).
 pub(crate) async fn aside(op: &Store, path: &str, old: &str) -> Result<bool, source::Error> {
     let Err(e) = raw_rename(op, path, old).await else { return Ok(true) };
     match (op.exists(path).await, op.exists(old).await || op.unlisted(old).await) {
         (true, true) => {
-            op.delete(old, source::Deletion::Permanent).await?;
+            crate::aside_back::make_way(op, path).await?;
             raw_rename(op, path, old).await.map(|()| true)
         }
         // The rename was done, its answer lost with the connection.
@@ -211,7 +224,9 @@ pub(crate) async fn aside(op: &Store, path: &str, old: &str) -> Result<bool, sou
 
 /// `from` renamed `to` (a path of the same folder) on a server without reading the folder first to
 /// see whether `to` is free: the server refuses, or is asked for `to` alone (`ftp::Server::rename`).
-async fn raw_rename(op: &Store, from: &str, to: &str) -> Result<(), source::Error> {
+pub(crate) async fn raw_rename(op: &Store, from: &str, to: &str) -> Result<(), source::Error> {
+    #[cfg(test)]
+    crate::aside_back::tests::before_a_step();
     match op {
         Store::Sftp(server) => server.rename(from, to).await,
         Store::Ftp(server) => server.rename(from, to).await,
@@ -591,7 +606,7 @@ async fn put_away_leftover(op: &Store, old: &str, own: &str, how: source::Deleti
         return put_away(op, old, own, how).await;
     }
     let dir = source::parent(old);
-    let shown = source::free_name(&op.names(&dir).await?, own);
+    let shown = op.free_name(&op.names(&dir).await?, own);
     let shown = op.rename(old, &shown).await?;
     op.delete(&shown, how).await
 }
@@ -882,7 +897,7 @@ mod tests {
         let (new, old) = source::save_names("a.jpg");
         std::fs::write(dir.join("a.jpg"), b"original").unwrap();
         std::fs::write(dir.join(&old), b"saved before").unwrap();
-        for (round, aside_left) in [(1, false), (2, true)] {
+        for (round, aside_left, there) in [(1, false, &[".a.jpg.eyecansee-old", "a.jpg"][..]), (2, true, &[".a.jpg.eyecansee-old", "a (2).jpg", "a.jpg"])] {
             if aside_left {
                 std::fs::write(dir.join(source::aside_name("a.jpg")), b"pasted over before").unwrap();
             }
@@ -890,8 +905,9 @@ mod tests {
             rt.block_on(put_in_place(&op, &new, "a.jpg", &source::aside_name("a.jpg"))).unwrap();
             assert_eq!(std::fs::read_to_string(dir.join("a.jpg")).unwrap(), format!("pasted {round}"));
             assert_eq!(std::fs::read(dir.join(&old)).unwrap(), b"saved before", "round {round}");
-            assert_eq!(names(), [".a.jpg.eyecansee-old", "a.jpg"], "round {round}");
+            assert_eq!(names(), there, "round {round}");
         }
+        assert_eq!(std::fs::read(dir.join("a (2).jpg")).unwrap(), b"pasted over before");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

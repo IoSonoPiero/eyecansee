@@ -71,6 +71,12 @@ The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the b
 - `sftp_cut_live` (src/sftp.rs): needs a real SFTP server: EYECANSEE_SFTP
 - `restore_all_sftp_live` (src/loader/trash_folders.rs): needs a real SFTP server: EYECANSEE_SFTP
 - `restore_all_ftp_live` (src/loader/trash_folders.rs): needs a real FTP server: EYECANSEE_FTP
+- `restore_over_mtp_live` (src/restore_over/live.rs): needs the phone, EYECANSEE_MTP=<serial>
+- `restore_over_sftp_live` (src/restore_over/live.rs): needs a real SFTP server: EYECANSEE_SFTP; with EYECANSEE_LINK=<a folder there>, made for it with "to/in.jpg" and the link "l.jpg" to "to", a link in the way too
+- `restore_over_ftp_live` (src/restore_over/live.rs): needs a real FTP server: EYECANSEE_FTP [EYECANSEE_LINK, as above]
+- `cut_halfway_sftp_live` (src/aside_back/tests.rs): needs a real SFTP server: EYECANSEE_SFTP
+- `cut_halfway_ftp_live` (src/aside_back/tests.rs): needs a real FTP server: EYECANSEE_FTP
+- `restore_over_gvfs_live` (src/restore_over/live.rs): needs a folder of a gvfs mount, a phone's or the server's: EYECANSEE_GVFS_DIR [EYECANSEE_LINK, as above]
 - `sidecars_live` (src/sidecar_follow.rs): needs a real SFTP server: EYECANSEE_SFTP
 - `edit_server_live` (src/kept.rs): needs a real server or the phone: EYECANSEE_SFTP, EYECANSEE_FTP or EYECANSEE_MTP
 - `pages_on_a_server_live` (src/pages_jobs/tests.rs): needs a server: EYECANSEE_SFTP or EYECANSEE_FTP

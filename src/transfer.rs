@@ -270,7 +270,7 @@ pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: 
     let mut clip = clip.clone();
     let _ = p.tops.set([crate::notice_list::common_folder(clip.paths.iter().map(String::as_str)).to_string(), to_dir.to_string()]);
     clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p));
-    let r = paste(&clip, to, to_base, to_dir, choices, p, &mut gone).await;
+    let r = crate::aside_back::folders_once(paste(&clip, to, to_base, to_dir, choices, p, &mut gone)).await;
     // Also of a paste stopped: the files already there stay.
     let written = p.on_disk(to).await;
     (gone, r.and(written))
@@ -330,6 +330,7 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     let same = clip.base == to_base;
     announce(clip, to, to_dir, p);
     let present = Names::read(to, to_dir).await?;
+    crate::aside_back::folder_read(to_dir, present.all());
     let here = in_own_folder(clip, to_base, to_dir, dest_place(clip, to, to_base, to_dir).await.as_ref()).await;
     let sides_of = sidecars(clip).await;
     let mut plan = planned(clip, to, to_dir, &here, choices, &present, &sides_of);
@@ -490,11 +491,11 @@ fn planned(clip: &Clip, to: &Store, to_dir: &str, here: &HashSet<String>, choice
         }
         let sides: Vec<String> = sidecars.get(src).into_iter().flatten().filter(|s| !held.contains(s) && given.insert(*s)).map(|s| name(s).to_string()).collect();
         // Under gvfs nothing is replaced, not even an item that came after the question: both stay.
-        let busy = crate::sidecar::free_pair(|n| taken.taken(n), own, &sides) != own;
+        let busy = crate::sidecar::free_pair(to.count(), |n| taken.taken(n), own, &sides) != own;
         let choice = if choice == Choice::Replace && busy && !can_replace(to, to_dir) { Choice::KeepBoth } else { choice };
         let dest_name = match choice {
             Choice::Skip => continue,
-            Choice::KeepBoth => crate::sidecar::free_pair(|n| taken.taken(n), own, &sides),
+            Choice::KeepBoth => crate::sidecar::free_pair(to.count(), |n| taken.taken(n), own, &sides),
             Choice::Replace => present.get(own).unwrap_or(own).to_string(),
         };
         let side_plan: Vec<(String, String, bool)> = sides

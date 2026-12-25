@@ -696,6 +696,12 @@ impl Server {
         with!(self, from, |c| c.s.rename(abs(from), abs(to)).await)
     }
 
+    /// Tests: as on a server that refuses to rename over a file (`rename_over`).
+    #[cfg(test)]
+    pub(crate) fn refuses_over(&self) {
+        self.over.store(REFUSES, Ordering::Relaxed);
+    }
+
     /// `from` renamed `to`, replacing the file there, with one RNFR/RNTO (issue #92): many
     /// servers (vsftpd, ProFTPD, a Storage Box) replace it, others refuse and leave both files as
     /// they were. `None` where it is refused (see `over`): the caller moves the file aside first.

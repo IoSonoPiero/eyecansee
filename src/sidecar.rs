@@ -14,6 +14,7 @@
 use std::collections::HashSet;
 
 use crate::source::Store;
+use crate::trash::Count;
 
 /// A sidecar found: its file name and content.
 pub struct Sidecar {
@@ -69,16 +70,15 @@ pub fn renamed(own: &str, side: &str, new: &str) -> String {
 
 /// As `source::free_name` for a photo and its sidecars `sides`: `own` if it and the names its
 /// sidecars would take are all free (`taken` says which are not), otherwise "own (2).ext" and so
-/// on, the sidecars renamed with it ("a (2).CR2.xmp").
-pub fn free_pair(taken: impl Fn(&str) -> bool, own: &str, sides: &[String]) -> String {
+/// on, the sidecars renamed with it ("a (2).CR2.xmp"), where names are counted as `count` says.
+pub(crate) fn free_pair(count: Count, taken: impl Fn(&str) -> bool, own: &str, sides: &[String]) -> String {
     let free = |n: &str| !taken(n) && sides.iter().all(|s| !taken(&renamed(own, s, n)));
     if free(own) {
         return own.to_string();
     }
-    let ext = &own[stem(own).len()..];
-    let stem = if stem(own).is_empty() { own } else { stem(own) };
-    let ext = if stem == own { "" } else { ext };
-    (2..).map(|n| format!("{stem} ({n}){ext}")).find(|n| free(n)).unwrap_or_default()
+    // Short enough for the names of the sidecars too, which are longer (NOM255).
+    let fits = |new: &str| count.fits(own, new) && sides.iter().all(|s| count.fits(s, &renamed(own, s, new)));
+    (2..).map(|n| crate::trash::numbered(own, n, fits)).find(|n| free(n)).unwrap_or_default()
 }
 
 /// Whether a sidecar named `found` is that of `path` without looking inside: `foo.CR2.xmp` is
@@ -220,12 +220,12 @@ mod tests {
             let names = set(names);
             move |n: &str| names.contains(n)
         };
-        assert_eq!(free_pair(has(&["b.CR2"]), "a.CR2", &sides), "a.CR2");
-        assert_eq!(free_pair(has(&["a.CR2"]), "a.CR2", &sides), "a (2).CR2");
+        assert_eq!(free_pair(Count::HERE, has(&["b.CR2"]), "a.CR2", &sides), "a.CR2");
+        assert_eq!(free_pair(Count::HERE, has(&["a.CR2"]), "a.CR2", &sides), "a (2).CR2");
         // The photo's name is free, its sidecar's is not: both change.
-        assert_eq!(free_pair(has(&["a.xmp"]), "a.CR2", &sides), "a (2).CR2");
-        assert_eq!(free_pair(has(&["a.CR2", "a (2).xmp", "a (3).CR2.xmp"]), "a.CR2", &sides), "a (4).CR2");
-        assert_eq!(free_pair(has(&["raw"]), "raw", &[]), "raw (2)");
+        assert_eq!(free_pair(Count::HERE, has(&["a.xmp"]), "a.CR2", &sides), "a (2).CR2");
+        assert_eq!(free_pair(Count::HERE, has(&["a.CR2", "a (2).xmp", "a (3).CR2.xmp"]), "a.CR2", &sides), "a (4).CR2");
+        assert_eq!(free_pair(Count::HERE, has(&["raw"]), "raw", &[]), "raw (2)");
     }
 
     #[test]

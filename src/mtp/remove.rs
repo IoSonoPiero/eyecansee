@@ -48,7 +48,7 @@ impl Phone {
     /// it moved.
     async fn put_back(&self, aside: &str, name: &str) -> Result<(), Error> {
         let taken = self.names(&source::parent(aside)).await?;
-        let free = crate::trash::free_name(&taken, name);
+        let free = crate::trash::free_name_by(crate::trash::Count::Phone, |n| crate::trash::is_taken(&taken, n), name);
         self.rename(aside, &free).await.inspect_err(|e| log!("phone {}: {aside:?} stays aside: {e:?}", self.serial))
     }
 

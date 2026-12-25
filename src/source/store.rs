@@ -315,6 +315,8 @@ impl Store {
     /// name `new_name`; returns the new path. The name must be free (`free_name`), except on this
     /// computer, where a file there is replaced (`local::rename`).
     pub async fn move_into(&self, path: &str, to_dir: &str, new_name: &str) -> Result<String, Error> {
+        #[cfg(test)]
+        crate::aside_back::tests::before_a_step();
         crate::place_watch::watched(self.place(path), async {
             // The copy of an open picture is no longer that file (`open_copy`), here or where it goes.
             crate::open_copy::forget(self, path);
@@ -396,6 +398,8 @@ impl Store {
     /// differs only in case is the item itself (`local::rename_new`); on a phone or a server it
     /// goes through a free name (`rename_capitals`).
     pub async fn rename(&self, path: &str, new_name: &str) -> Result<String, Error> {
+        #[cfg(test)]
+        crate::aside_back::tests::before_a_step();
         let own = name(path);
         if own != new_name && same_name(own, new_name) && !matches!(self, Store::Dal(_)) {
             return self.rename_capitals(path, new_name).await;

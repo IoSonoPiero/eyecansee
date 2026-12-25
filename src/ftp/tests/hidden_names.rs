@@ -85,9 +85,10 @@ fn a_save_where_an_earlier_original_was_left_aside() {
 #[test]
 fn aside_where_an_earlier_one_was_left() {
     let (rt, op, seen) = start();
-    let r = rt.block_on(crate::replace::aside(&op, "hname-save/a.jpg", "hname-save/.a.jpg.eyecansee-old"));
+    let r = rt.block_on(crate::replace::aside(&op, "hname-again/a.jpg", "hname-again/.a.jpg.eyecansee-aside"));
     assert_eq!(r, Ok(true));
-    assert!(seen.deleted("hname-save", ".a.jpg.eyecansee-old") && !seen.deleted("hname-save", "a.jpg"));
+    assert_eq!(names_on(&seen, "hname-again"), [".a.jpg.eyecansee-aside", "a (2).jpg"], "nothing deleted (D328)");
+    assert_eq!(rt.block_on(op.read("hname-again/a (2).jpg")).unwrap(), fake::ELSE);
 }
 
 /// The files a listing of `dir` shows, as the grid reads it: `Store::recover` runs before.

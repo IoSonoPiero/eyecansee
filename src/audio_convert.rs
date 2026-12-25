@@ -103,7 +103,7 @@ pub async fn run(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &Has
     let Some(probe) = crate::ffmpeg::copy_probed() else { return Err((SKIP_AUDIO, name)) };
     p.fits(&new_name(&name, s))?;
     let input = Input::fetch(op, path, (out, dest), p).await?;
-    let new_name = source::free_name(taken, &new_name(&name, s));
+    let new_name = out.free_name(taken, &new_name(&name, s));
     let mut output = Output::free(out, dest, &new_name, &name).await?;
     let mut r = Err(String::new());
     // With the cover, then without it: a cover the format cannot take (a BMP into M4A) does not

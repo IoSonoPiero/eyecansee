@@ -110,12 +110,17 @@
 //!   `/hname/` (`x.jpg` and `.x.jpg`, another file), `/hname-from/` (`.x.jpg`), `/hname-bin/`
 //!   (`.x.jpg` and `.x (2).jpg`, its trash with another `.x.jpg`), `/hname-dir/` (the folders `d`
 //!   and `.album`, each with a file) and `/hname-save/` (`a.jpg` and `.a.jpg.eyecansee-old`, the
-//!   original an earlier save left aside, with an empty trash), `/hname-kept/` (`.x.jpg` and its
+//!   original an earlier save left aside, with an empty trash), `/hname-again/` (the same, left by a paste), `/hname-kept/` (`.x.jpg` and its
 //!   copy `.x (edited).jpg`); and for an original this process
 //!   leaves aside there: in `/hname-lost/` (`a.jpg`) the first rename to a save's hidden name is
 //!   made, the connection closed without an answer; in `/hname-gone/` (`a.jpg`) the first rename of
 //!   a save's new file, and in `/hname-aside/` (`x.jpg`) the first into it of an item of another
 //!   folder, are not made, the server gone as in `/down/`;
+//! - for a Restore with Replace (D320), each with `x.jpg` (`ELSE`) and another in its trash: the
+//!   rename of an item out of the trash is always refused in `/bin-no/`; the first one is made and
+//!   the connection closed without an answer in `/bin-lost/`; it is not made, the server gone as in
+//!   `/down/`, in `/bin-gone/`, nor is that of a sidecar in `/bin-pair/` (`r.CR2`, `r.CR2.xmp`);
+//!   in `/bin-link/` (refused as in `/bin-no/`; `DOTLESS`) and `/bin-link-ok/` `x.jpg` is a link to a folder;
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg` and `two/`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -207,7 +212,7 @@ const UNREAD: &str = "list-unread";
 
 /// The folders whose LIST leaves out the names that begin with a dot, as vsftpd lists a folder
 /// with `force_dot_files` off (D14 of 16/12).
-const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf", "hname", "hname-from", "hname-bin", "hname-bin/.EyeCanSee-trash", "hname-dir", "hname-save", "hname-lost", "hname-gone", "hname-aside", "hname-kept"];
+const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf", "hname", "hname-from", "hname-bin", "hname-bin/.EyeCanSee-trash", "hname-dir", "hname-save", "hname-lost", "hname-gone", "hname-aside", "hname-kept", "hname-again", "bin-link"];
 
 /// A folder of `DOTLESS` whose `LIST -a` is refused.
 pub(super) const NO_A: &str = "vs-no-a";
@@ -496,6 +501,9 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("hname-save", "a.jpg", Kind::File(PHOTO)),
     ("hname-save", ".a.jpg.eyecansee-old", Kind::File(ELSE)),
     ("hname-save", ".EyeCanSee-trash", Kind::Dir),
+    ("", "hname-again", Kind::Dir),
+    ("hname-again", "a.jpg", Kind::File(PHOTO)),
+    ("hname-again", ".a.jpg.eyecansee-aside", Kind::File(ELSE)),
     ("", "hname-kept", Kind::Dir),
     ("hname-kept", ".x.jpg", Kind::File(ELSE)),
     ("hname-kept", ".x (edited).jpg", Kind::File(ELSE)),
@@ -503,6 +511,32 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("hname-lost", "a.jpg", Kind::File(PHOTO)),
     ("", "hname-gone", Kind::Dir),
     ("hname-gone", "a.jpg", Kind::File(PHOTO)),
+    ("", "bin-no", Kind::Dir),
+    ("bin-no", "x.jpg", Kind::File(ELSE)),
+    ("bin-no", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-no/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
+    ("", "bin-lost", Kind::Dir),
+    ("bin-lost", "x.jpg", Kind::File(ELSE)),
+    ("bin-lost", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-lost/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
+    ("", "bin-gone", Kind::Dir),
+    ("bin-gone", "x.jpg", Kind::File(ELSE)),
+    ("bin-gone", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-gone/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
+    ("", "bin-link", Kind::Dir),
+    ("bin-link", "x.jpg", Kind::Link("photos/album")),
+    ("bin-link", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-link/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
+    ("", "bin-link-ok", Kind::Dir),
+    ("bin-link-ok", "x.jpg", Kind::Link("photos/album")),
+    ("bin-link-ok", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-link-ok/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
+    ("", "bin-pair", Kind::Dir),
+    ("bin-pair", "r.CR2", Kind::File(ELSE)),
+    ("bin-pair", "r.CR2.xmp", Kind::File(ELSE)),
+    ("bin-pair", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-pair/.EyeCanSee-trash", "r.CR2", Kind::File(PHOTO)),
+    ("bin-pair/.EyeCanSee-trash", "r.CR2.xmp", Kind::File(PHOTO)),
     ("", "hname-aside", Kind::Dir),
     ("hname-aside", "x.jpg", Kind::File(ELSE)),
     ("", "sp", Kind::Dir),
@@ -915,6 +949,7 @@ impl Seen {
         if matches!(folder(to).as_str(), "caps-stuck-back" | "caps-stuck-dir") && from.contains(".eyecansee-rename-") {
             return Some(Fault::Refused);
         }
+        let from_bin = from.contains("/.EyeCanSee-trash/");
         let (always, once) = match folder(to).as_str() {
             "refuse" if aside(to) => (true, Fault::Refused),
             "hush" if aside(to) => (false, Fault::HungUp),
@@ -926,9 +961,13 @@ impl Seen {
             "hname-lost" if to.ends_with(".eyecansee-old") => (false, Fault::HungUp),
             "hname-gone" if from.ends_with(".eyecansee-new") => (false, Fault::Gone),
             "hname-aside" if folder(from) != "hname-aside" => (false, Fault::Gone),
+            "bin-no" | "bin-link" if from_bin => (true, Fault::Refused),
+            "bin-lost" if from_bin => (false, Fault::HungUp),
+            "bin-gone" if from_bin => (false, Fault::Gone),
+            "bin-pair" if from_bin && to.ends_with(".xmp") => (false, Fault::Gone),
             _ => return None,
         };
-        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck", "hname-lost", "hname-gone", "hname-aside"].into_iter().find(|f| *f == folder(to))?;
+        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck", "hname-lost", "hname-gone", "hname-aside", "bin-no", "bin-link", "bin-lost", "bin-gone", "bin-pair"].into_iter().find(|f| *f == folder(to))?;
         (always || self.faulted.lock().unwrap().insert(key)).then_some(once)
     }
 

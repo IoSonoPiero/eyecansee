@@ -33,6 +33,11 @@ impl Names {
         Names { exact, lower, folds }
     }
 
+    /// Every name, as it is there.
+    pub(super) fn all(&self) -> &HashSet<String> {
+        &self.exact
+    }
+
     /// The names of a folder about to be made, on the same destination.
     pub(super) fn empty(&self) -> Names {
         Names::new(HashSet::new(), self.folds)

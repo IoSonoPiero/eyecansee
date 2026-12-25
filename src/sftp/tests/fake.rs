@@ -585,6 +585,21 @@ pub async fn start(files: &[(&str, u64, &[u8])]) -> (Arc<Server>, Arc<World>) {
     listen(files, key, socket, port)
 }
 
+/// Where `server` of `world` is, for `again`.
+pub fn address(server: &Server, world: &World) -> String {
+    format!("fake-sftp://{} {}", server.target.port.unwrap(), world.ssh.display())
+}
+
+/// The server of `address`, reached by another process.
+pub fn again(address: &str) -> Arc<Server> {
+    let (port, ssh) = address.strip_prefix("fake-sftp://").unwrap().split_once(' ').unwrap();
+    Server::with_ssh_dir(target(port.parse().unwrap()), ssh.into())
+}
+
+fn target(port: u16) -> Target {
+    Target { user: "tester".into(), host: "127.0.0.1".into(), port: Some(port), password: Some("x".into()), key: None, saved: true }
+}
+
 /// `start` with nothing in "/", behind a line that passes what it is given with `later` and `delay`.
 pub async fn start_far<F>(delay: std::time::Duration, later: impl Fn(OwnedReadHalf, OwnedWriteHalf, std::time::Duration) -> F + Send + 'static) -> (Arc<Server>, Arc<World>)
 where
@@ -619,6 +634,5 @@ fn listen(files: &[(&str, u64, &[u8])], key: PrivateKey, socket: tokio::net::Tcp
     let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });
-    let target = Target { user: "tester".into(), host: "127.0.0.1".into(), port: Some(port), password: Some("x".into()), key: None, saved: true };
-    (Server::with_ssh_dir(target, ssh), world)
+    (Server::with_ssh_dir(target(port), ssh), world)
 }
