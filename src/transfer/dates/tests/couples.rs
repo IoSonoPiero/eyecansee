@@ -9,9 +9,9 @@ use super::*;
 use crate::source::arrived::LATE;
 
 /// A photo with its `.xmp`, two photos that share one (TD13), one whose `.XMP` sorts before it, a
-/// video, and an `.xmp` alone from the start.
-const ALBUM: [&str; 9] = ["u-0.jpg", "u-0.jpg.xmp", "u-1.CR2", "u-1.jpg", "u-1.xmp", "u-2.XMP", "u-2.jpg", "u-3.mp4", "u-alone.xmp"];
-const PHOTOS: [&str; 4] = ["u-0.jpg", "u-1.CR2", "u-1.jpg", "u-2.jpg"];
+/// video, a JPEG shot with a RAW photo, whose `.xmp` it is, and an `.xmp` alone from the start.
+const ALBUM: [&str; 12] = ["u-0.jpg", "u-0.jpg.xmp", "u-1.jpg", "u-1.png", "u-1.xmp", "u-2.XMP", "u-2.jpg", "u-3.mp4", "u-4.JPG", "u-4.NEF", "u-4.xmp", "u-alone.xmp"];
+const PHOTOS: [&str; 6] = ["u-0.jpg", "u-1.jpg", "u-1.png", "u-2.jpg", "u-4.JPG", "u-4.NEF"];
 const THEIRS: &str = "u-theirs.jpg";
 
 /// Where files are taken from and go.
@@ -213,10 +213,12 @@ impl Drop for Pressed {
     }
 }
 
-/// No photo of `ALBUM` in `names` without its `.xmp`, and no `.xmp` without its photo.
+/// No photo of `ALBUM` in `names` without its `.xmp`, and no `.xmp` without its photo: that of a RAW
+/// photo is not of the JPEG beside it, which may be there alone.
 fn two_by_two(names: &[String]) -> bool {
     let has = |f: &str| names.iter().any(|n| n == f);
-    has("u-0.jpg") == has("u-0.jpg.xmp") && (has("u-1.CR2") || has("u-1.jpg")) == has("u-1.xmp") && has("u-2.jpg") == has("u-2.XMP")
+    let shared = (has("u-1.jpg") || has("u-1.png")) == has("u-1.xmp");
+    shared && [("u-0.jpg", "u-0.jpg.xmp"), ("u-2.jpg", "u-2.XMP"), ("u-4.NEF", "u-4.xmp")].iter().all(|(photo, side)| has(photo) == has(side))
 }
 
 /// A folder pasted from `way.0` to `way.1`, Cancel pressed at `at`: what arrived is two by two and
@@ -280,7 +282,7 @@ fn cancelled_everywhere(from: Kind) {
     for (way, how) in ways(from) {
         let mut at = PHOTOS.map(|photo| (photo, When::Arrived)).to_vec();
         if from == Phone {
-            at.extend(["u-0.jpg.xmp", "u-1.xmp"].map(|side| (side, When::Arrived)));
+            at.extend(["u-0.jpg.xmp", "u-1.xmp", "u-4.xmp"].map(|side| (side, When::Arrived)));
         }
         if way.1 == Phone {
             at.extend([("u-2.jpg", When::Written), ("u-1.xmp", When::Written)]);
