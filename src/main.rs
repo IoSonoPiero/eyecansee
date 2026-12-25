@@ -310,6 +310,7 @@ mod rotate;
 mod edit_page;
 mod save_back;
 mod save_dialogs;
+mod save_left;
 mod save_lock;
 mod save_stop;
 mod section_view;
@@ -345,6 +346,8 @@ mod test_folders;
 mod test_skip;
 #[cfg(test)]
 mod test_wait;
+#[cfg(test)]
+mod killed;
 #[cfg(test)]
 mod read_live;
 #[cfg(all(test, unix))]

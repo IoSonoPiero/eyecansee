@@ -1,0 +1,304 @@
+//! Each in a process and a folder of its own (`own_folder`): where the originals go is told to the
+//! whole program, and the trash of the system must be the test's.
+
+use std::path::PathBuf;
+
+use super::*;
+use crate::audit_family_1::{guard, own_folder};
+use crate::source::TRASH_DIR;
+use crate::trash::{hidden, hidden_in};
+
+/// The folder `p` of the run, its store, and the runtime.
+struct Place {
+    dir: PathBuf,
+    op: Store,
+    rt: tokio::runtime::Runtime,
+}
+
+impl Place {
+    fn new() -> Self {
+        let root = guard().join("work");
+        std::fs::create_dir_all(root.join("p")).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&root.to_string_lossy())).unwrap());
+        Place { dir: root.join("p"), op, rt: tokio::runtime::Runtime::new().unwrap() }
+    }
+
+    fn put(&self, files: &[(&str, &str)]) {
+        for (name, content) in files {
+            let file = self.dir.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, content).unwrap();
+        }
+    }
+
+    /// The folder listed, as when it is opened.
+    fn open(&self) {
+        self.rt.block_on(self.op.list("p/")).unwrap();
+    }
+
+    /// Every file of the folder with its content, those of its trash folder too.
+    fn files(&self) -> Vec<(String, String)> {
+        let mut all = Vec::new();
+        for (dir, at) in [(self.dir.clone(), String::new()), (self.dir.join(TRASH_DIR), format!("{TRASH_DIR}/"))] {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.path().is_file()) {
+                all.push((format!("{at}{}", e.file_name().to_string_lossy()), std::fs::read_to_string(e.path()).unwrap()));
+            }
+        }
+        all.sort();
+        all
+    }
+
+    #[track_caller]
+    fn has(&self, files: &[(&str, &str)], what: &str) {
+        let files: Vec<_> = files.iter().map(|(n, c)| (n.to_string(), c.to_string())).collect();
+        assert_eq!(self.files(), files, "{what}");
+    }
+}
+
+fn as_set(local_permanent: bool) -> Goes {
+    Goes::AsSet { local_permanent, remote: RemoteDelete::default() }
+}
+
+/// The items of the trash of the system, by the name each goes back to, with their content.
+#[cfg(target_os = "linux")]
+fn in_the_trash() -> Vec<(String, String)> {
+    let held = |i: &::trash::TrashItem| std::fs::read_to_string(Path::new(&i.id).parent().unwrap().with_file_name("files").join(Path::new(&i.id).file_stem().unwrap())).unwrap();
+    let mut all: Vec<_> = ::trash::os_limited::list().unwrap().iter().map(|i| (i.original_path().file_name().unwrap().to_string_lossy().into_owned(), held(i))).collect();
+    all.sort();
+    all
+}
+
+/// To the trash folder under the photo's own name, or the next free one, from where Restore gives
+/// it back; for good when the Options say so. Until the app has said, it stays.
+#[test]
+fn goes_where_a_deletion_goes() {
+    if own_folder("save_left::tests::goes_where_a_deletion_goes") {
+        return;
+    }
+    let p = Place::new();
+    p.put(&[("a.jpg", "a saved"), (".a.jpg.eyecansee-old", "a")]);
+    p.open();
+    p.has(&[(".a.jpg.eyecansee-old", "a"), ("a.jpg", "a saved")], "nothing said yet");
+    set(Goes::Into(Deletion::TrashFolder));
+    p.open();
+    p.has(&[(".EyeCanSee-trash/a.jpg", "a"), ("a.jpg", "a saved")], "to the trash folder");
+    p.put(&[(".a.jpg.eyecansee-old", "a before")]);
+    p.open();
+    p.has(&[(".EyeCanSee-trash/a (2).jpg", "a before"), (".EyeCanSee-trash/a.jpg", "a"), ("a.jpg", "a saved")], "one of that name in the trash");
+    std::fs::remove_file(p.dir.join("a.jpg")).unwrap();
+    let back = p.rt.block_on(p.op.restore(&format!("p/{TRASH_DIR}/a.jpg"), crate::source::Conflict::Ask));
+    assert_eq!(back, Ok("p/a.jpg".to_string()));
+    p.has(&[(".EyeCanSee-trash/a (2).jpg", "a before"), ("a.jpg", "a")], "restored");
+    // A name cut to fit, also one byte longer, as 0.79.0 left it.
+    let long = format!("{}.jpg", "x".repeat(245));
+    set(as_set(true));
+    for old in [hidden(&long, OLD), hidden_in(255, &long, OLD)] {
+        p.put(&[(long.as_str(), "long saved"), (old.as_str(), "long")]);
+        p.open();
+        p.has(&[(".EyeCanSee-trash/a (2).jpg", "a before"), ("a.jpg", "a"), (long.as_str(), "long saved")], "for good");
+    }
+}
+
+/// To the trash of the system: one that is there already, by another name of the same file, as a
+/// save sends it before the new file has the name, only loses its hidden name; any other goes, also
+/// a copy of one there (FAT), and can be put back.
+#[cfg(target_os = "linux")]
+#[test]
+fn to_the_trash_of_the_system_once() {
+    if own_folder("save_left::tests::to_the_trash_of_the_system_once") {
+        return;
+    }
+    let p = Place::new();
+    set(as_set(false));
+    // Both ways a save makes the second name.
+    for (n, link) in [("link.jpg", true), ("copy.jpg", false)] {
+        p.put(&[(n, "original")]);
+        let (photo, old) = (p.dir.join(n), p.dir.join(hidden(n, OLD)));
+        if link { std::fs::hard_link(&photo, &old).unwrap() } else { std::fs::copy(&photo, &old).map(drop).unwrap() }
+        ::trash::delete(&photo).unwrap();
+        p.put(&[(n, "saved")]);
+    }
+    p.open();
+    p.has(&[("copy.jpg", "saved"), ("link.jpg", "saved")], "left hidden");
+    let one = |n: &str| (n.to_string(), "original".to_string());
+    assert_eq!(in_the_trash(), [one("copy (2).jpg"), one("copy.jpg"), one("link.jpg")]);
+    let items = ::trash::os_limited::list().unwrap().into_iter().filter(|i| i.name.to_string_lossy() == "copy (2).jpg");
+    ::trash::os_limited::restore_all(items).unwrap();
+    p.has(&[("copy (2).jpg", "original"), ("copy.jpg", "saved"), ("link.jpg", "saved")], "put back");
+}
+
+/// Stopped before the original went anywhere: the photo is still the original, and the hidden one
+/// another name of it. That goes, and nothing to the trash.
+#[test]
+fn a_second_name_of_the_photo_only_goes() {
+    if own_folder("save_left::tests::a_second_name_of_the_photo_only_goes") {
+        return;
+    }
+    let p = Place::new();
+    for how in [None, Some(Goes::Into(Deletion::TrashFolder)), Some(as_set(true))] {
+        how.into_iter().for_each(set);
+        p.put(&[("a.jpg", "original"), (".a.jpg.eyecansee-new", "sav")]);
+        std::fs::hard_link(p.dir.join("a.jpg"), p.dir.join(".a.jpg.eyecansee-old")).unwrap();
+        p.open();
+        p.has(&[("a.jpg", "original")], &format!("{how:?}"));
+    }
+}
+
+/// A PDF saved by adding at its end begins with all of the original: the hidden original is no copy
+/// of it, whatever is beside it, and is never deleted for that.
+#[test]
+fn an_original_the_new_version_begins_with_is_kept() {
+    if own_folder("save_left::tests::an_original_the_new_version_begins_with_is_kept") {
+        return;
+    }
+    let p = Place::new();
+    let all = [(".a.pdf.eyecansee-new", "one more save"), (".a.pdf.eyecansee-old", "pages"), ("a.pdf", "pages and a page")];
+    p.put(&all);
+    p.open();
+    p.open();
+    p.has(&all[1..], "the Options not known");
+    p.put(&all);
+    set(as_set(true));
+    p.open();
+    p.open();
+    p.has(&all, "for good");
+    set(Goes::Into(Deletion::TrashFolder));
+    p.open();
+    p.has(&all[1..], "the new file first");
+    p.open();
+    p.has(&[(".EyeCanSee-trash/a.pdf", "pages"), ("a.pdf", "pages and a page")], "then the original");
+}
+
+/// The photo may be cut, is empty, or is no file; a paste's original waits beside it; it is being
+/// saved, by this window or another one: the original stays as it is, also where it would go for good.
+#[test]
+fn stays_when_the_photo_is_not_certain() {
+    if own_folder("save_left::tests::stays_when_the_photo_is_not_certain") {
+        return;
+    }
+    let p = Place::new();
+    for how in [Goes::Into(Deletion::TrashFolder), as_set(true)] {
+        set(how);
+        let olds = ["aside", "cut", "empty", "folder", "here", "window"].map(|n| format!(".{n}.jpg.eyecansee-old"));
+        p.put(&olds.each_ref().map(|n| (n.as_str(), "original")));
+        p.put(&[("aside.jpg", "pasted"), (".aside.jpg.eyecansee-aside", "before"), ("empty.jpg", ""), ("folder.jpg/x.txt", "x"), ("here.jpg", "saved"), ("window.jpg", "saved")]);
+        // The rest of a copy into the photo in place: made again, it goes on this time only.
+        p.put(&[("cut.jpg", "the new"), (".cut.jpg.eyecansee-inplace", "the new content")]);
+        SAVING.lock().unwrap().insert("p/here.jpg".into());
+        // Another window is told by its lock alone.
+        let window = crate::save_lock::saving(&p.op, vec!["p/window.jpg".into()]);
+        SAVING.lock().unwrap().remove("p/window.jpg");
+        p.open();
+        let kept = |n: &String| p.files().contains(&(n.clone(), "original".into()));
+        assert_eq!(olds.iter().filter(|n| !kept(n)).collect::<Vec<_>>(), Vec::<&String>::new(), "{how:?}: gone");
+        assert!(!p.dir.join(TRASH_DIR).exists());
+        // Done: those two go.
+        drop(window);
+        SAVING.lock().unwrap().remove("p/here.jpg");
+        p.open();
+        assert_eq!(olds.iter().filter(|n| kept(n)).collect::<Vec<_>>(), [&olds[0], &olds[2], &olds[3]], "{how:?}");
+        std::fs::remove_dir_all(&p.dir).unwrap();
+        std::fs::create_dir_all(&p.dir).unwrap();
+    }
+}
+
+/// The new file, the original and a photo that is not that original, all there: the photo may have
+/// been put there by another program after the save was cut short. Where originals go for good, both
+/// stay, at every listing; with a trash nothing is lost, and the original goes there once the new
+/// file is gone.
+#[test]
+fn an_original_next_to_a_new_file_is_never_lost() {
+    if own_folder("save_left::tests::an_original_next_to_a_new_file_is_never_lost") {
+        return;
+    }
+    let p = Place::new();
+    let all = [(".a.jpg.eyecansee-new", "saved"), (".a.jpg.eyecansee-old", "original"), ("a.jpg", "another")];
+    p.put(&all);
+    set(as_set(true));
+    p.open();
+    p.open();
+    p.has(&all, "for good");
+    set(Goes::Into(Deletion::TrashFolder));
+    p.open();
+    p.has(&all[1..], "the new file first");
+    p.open();
+    p.has(&[(".EyeCanSee-trash/a.jpg", "original"), ("a.jpg", "another")], "then the original");
+}
+
+/// A trash that refuses: the original stays hidden, under the same name, never deleted instead, and
+/// is not tried again at each listing; it is once the Options send it elsewhere.
+#[test]
+fn a_trash_that_refuses_leaves_it_hidden() {
+    if own_folder("save_left::tests::a_trash_that_refuses_leaves_it_hidden") {
+        return;
+    }
+    let p = Place::new();
+    // A file has the name of the trash folder.
+    let all = [(".EyeCanSee-trash", "a file"), (".a.jpg.eyecansee-old", "original"), ("a.jpg", "saved")];
+    p.put(&all);
+    set(Goes::Into(Deletion::TrashFolder));
+    p.open();
+    p.has(&all, "the trash folder");
+    std::fs::remove_file(p.dir.join(TRASH_DIR)).unwrap();
+    p.open();
+    p.has(&all[1..], "tried again");
+    // The trash of the system, a file where its folder would be.
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::write(guard().join("data/Trash"), b"a file").unwrap();
+        set(as_set(false));
+        p.open();
+        p.has(&all[1..], "the trash of the system");
+    }
+    set(as_set(true));
+    p.open();
+    p.has(&all[2..], "for good, as the Options say now");
+}
+
+/// On a server it may be another computer's save on its way: it goes only once it has stayed as it
+/// is for a while, by this computer's clock (`Store::quiet`). Server: `ftp/tests/fake.rs`.
+#[test]
+fn on_a_server_only_once_it_is_quiet() {
+    if own_folder("save_left::tests::on_a_server_only_once_it_is_quiet") {
+        return;
+    }
+    let (target, seen) = crate::ftp::tests::fake::start();
+    let op = Store::Ftp(crate::ftp::Server::shared(target));
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    set(as_set(false));
+    let l = rt.block_on(op.list("old-left/")).unwrap();
+    let old = "old-left/.a.jpg.eyecansee-old";
+    assert_eq!(l.leftovers.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), [old]);
+    assert_eq!(seen.names(&format!("old-left/{TRASH_DIR}")), Vec::<String>::new(), "taken from another computer's save");
+    let after = |secs| Instant::now() + std::time::Duration::from_secs(secs);
+    assert!(!rt.block_on(op.recover_at("old-left/", &l.leftovers, after(60))), "a minute later");
+    assert!(rt.block_on(op.recover_at("old-left/", &l.leftovers, after(5 * 60 + 1))));
+    assert_eq!(rt.block_on(op.read(&format!("old-left/{TRASH_DIR}/a.jpg"))).unwrap(), crate::ftp::tests::fake::ELSE);
+    // Moved, not deleted.
+    let mut there = seen.names("old-left");
+    there.sort();
+    assert_eq!((there, seen.names(&format!("old-left/{TRASH_DIR}"))), (vec![TRASH_DIR.to_string(), "a.jpg".to_string()], vec!["a.jpg".to_string()]));
+    assert!(!seen.deleted("old-left", "a.jpg"));
+}
+
+/// The app's own Options, from the first folder opened on, and once changed.
+#[cfg(target_os = "linux")]
+#[test]
+fn as_the_options_of_the_app_say() {
+    use crate::audit_family_1::Harness;
+    if own_folder("save_left::tests::as_the_options_of_the_app_say") {
+        return;
+    }
+    let p = Place::new();
+    p.put(&[("a.jpg", "a saved"), (".a.jpg.eyecansee-old", "a")]);
+    let mut h = Harness::start_with(&format!("{}/", p.dir.display()), |s| s.local_permanent = false);
+    h.until(|app| !app.files().is_empty(), "the folder listed");
+    p.has(&[("a.jpg", "a saved")], "left hidden at the start");
+    assert_eq!(in_the_trash(), [("a (2).jpg".to_string(), "a".to_string())]);
+    h.app.settings.local_permanent = true;
+    h.frame(Vec::new());
+    p.put(&[(".a.jpg.eyecansee-old", "a again")]);
+    p.open();
+    p.has(&[("a.jpg", "a saved")], "left hidden");
+    assert_eq!(in_the_trash().len(), 1, "sent to the trash, not deleted");
+}

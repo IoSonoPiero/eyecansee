@@ -1,0 +1,148 @@
+//! The original of a "Save" left hidden (".name.eyecansee-old") next to its new version: the program
+//! closed by force after that one took the name, or a trash that refused. At the first listing of
+//! the folder (`Store::recover`) it goes where that save would have sent it, as the Options say now
+//! (SALKILL, Piero, 25/12): to the trash of the system, to `.EyeCanSee-trash`, or for good. Up to
+//! 0.79.0 it stayed hidden until the next save of the same photo.
+//!
+//! It stays hidden, as before, whenever something is not certain: a save on its way (of this window,
+//! of another one, of another computer on a server or a share), a photo empty or that may be cut, a
+//! paste's own original beside it, a trash that refuses. A trash that refuses never becomes a
+//! deletion for good.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::Instant;
+
+use crate::recycle_bin::Check;
+use crate::settings::{RemoteDelete, Settings};
+use crate::source::{Deletion, Error, File, SAVING, Store};
+use crate::trash::{ASIDE, INPLACE, MOVING, NEW, OLD, hidden_there};
+
+/// Where such an original goes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Goes {
+    /// As a deletion does with these Options.
+    AsSet { local_permanent: bool, remote: RemoteDelete },
+    /// That way: the tests.
+    #[cfg(test)]
+    Into(Deletion),
+}
+
+/// `None` until the app says (`follow`): it stays hidden, so that a test never sends anything to
+/// the trash of the user.
+static GOES: Mutex<Option<Goes>> = Mutex::new(None);
+
+/// The originals a trash refused, with how they were to go: not tried again at each listing, which
+/// a rename in the folder would start anew without end. The next save or the next start does.
+static REFUSED: Mutex<BTreeMap<(String, String), Deletion>> = Mutex::new(BTreeMap::new());
+
+pub(crate) fn set(goes: Goes) {
+    *GOES.lock().unwrap() = Some(goes);
+}
+
+/// The Options as they are now: at the start and at each frame.
+pub(crate) fn follow(settings: &Settings) {
+    // Only in a folder of its own (`own_folder`) is the trash of the system the test's.
+    #[cfg(test)]
+    if std::env::var_os("AUDIT_ENV").is_none() {
+        return;
+    }
+    set(Goes::AsSet { local_permanent: settings.local_permanent, remote: settings.remote_delete });
+}
+
+/// ⚠ SALEDI, not done yet: the editor's Overwrite sends the original to a trash even when the Options
+/// say for good (the guide promises it), but nothing here tells its original from one of Save, so it
+/// goes for good too. Only where a save has no second name in the trash of the system (phones,
+/// servers, a Windows disk without a Recycle Bin). A note of how the save was to send it, read here
+/// before the Options, will tell.
+fn goes(op: &Store, photo: &str) -> Option<Deletion> {
+    let goes = *GOES.lock().unwrap();
+    Some(match goes? {
+        Goes::AsSet { local_permanent, remote } => op.deletion(photo, local_permanent, remote, Check::Keep),
+        #[cfg(test)]
+        Goes::Into(how) => how,
+    })
+}
+
+impl Store {
+    /// The original `file` of the photo `own` of `dir`, whose names are `names`: `None`, it stays;
+    /// otherwise how it went.
+    pub(crate) async fn original_left(&self, dir: &str, own: &str, file: &File, names: &HashSet<String>, now: Instant) -> Option<Result<(), Error>> {
+        let (old, photo) = (file.path.as_str(), format!("{dir}{own}"));
+        let there = |end| hidden_there(names, own, end).is_some();
+        // Under gvfs a rename can lose a file (#45); a copy in place may have cut the photo.
+        if self.gvfs(old) || there(INPLACE) {
+            return None;
+        }
+        if !self.quiet(file, now) {
+            log!("save left {old:?}: may be another computer's save, on its way: left");
+            return None;
+        }
+        // The save was stopped before the original went: the photo is the original, by its other name.
+        if self.second_name(old, &photo).await {
+            return Some(self.delete(old, Deletion::Permanent).await);
+        }
+        let how = goes(self, &photo)?;
+        let key = crate::save_lock::key(self, old);
+        if there(NEW) || there(ASIDE) || there(MOVING) || REFUSED.lock().unwrap().get(&key) == Some(&how) || !self.has_content(&photo).await {
+            return None;
+        }
+        let in_trash = how == Deletion::SystemTrash && self.in_system_trash(old, &photo).await;
+        // Asked again: what is above may have taken a while.
+        if SAVING.lock().unwrap().contains(&photo) || crate::save_lock::being_saved_at(self, &photo) {
+            return None;
+        }
+        // SALEDI (see `goes`): for good, a photo another program put here since a save cut short is
+        // taken for the new version of that save, and this original was the only one.
+        let r = match in_trash {
+            true => self.delete(old, Deletion::Permanent).await,
+            false => crate::replace::put_away_leftover(self, old, own, how, true).await,
+        };
+        if let Err(e) = r {
+            log!("save left {old:?}: {how:?} refused, left hidden: {e:?}");
+            REFUSED.lock().unwrap().insert(key, how);
+            return None;
+        }
+        Some(r)
+    }
+
+    /// Whether the new file of a save of `own`, an original and a photo that is not that original are
+    /// all there, and the original would be deleted for good: the photo may be of another program,
+    /// put there after a save cut short, and those two the only ones of their own. Both stay.
+    pub(crate) async fn save_in_doubt(&self, dir: &str, own: &str, names: &HashSet<String>) -> bool {
+        let (Some(old), Some(_), true) = (hidden_there(names, own, OLD), hidden_there(names, own, NEW), names.contains(own)) else { return false };
+        let (old, photo) = (format!("{dir}{old}"), format!("{dir}{own}"));
+        goes(self, &photo) == Some(Deletion::Permanent) && !self.second_name(&old, &photo).await
+    }
+
+    /// Whether the hidden `old` is another name of the file `photo` itself (a hard link). Never by
+    /// what is in them: a new version may begin with all of the original (a PDF with changes added at
+    /// its end). On this computer only: elsewhere a save makes no second name.
+    async fn second_name(&self, old: &str, photo: &str) -> bool {
+        let (Some(old), Some(photo)) = (self.local_file(old), self.local_file(photo)) else { return false };
+        tokio::task::spawn_blocking(move || same_file(&old, &photo)).await.unwrap_or(false)
+    }
+
+    /// Whether `photo` is a file, and not an empty one.
+    async fn has_content(&self, photo: &str) -> bool {
+        !self.is_dir(&format!("{photo}/")).await && self.stamp(photo).await.is_ok_and(|s| s.size != Some(0))
+    }
+
+    /// Whether the trash of the system has the original `old` of `photo` already, `old` being only a
+    /// second name of it (`replace::leave`). A copy of it (a disk without hard links, FAT) goes there
+    /// too: twice there, never lost.
+    async fn in_system_trash(&self, old: &str, photo: &str) -> bool {
+        let (Some(old), Some(photo)) = (self.local_file(old), self.local_file(photo)) else { return false };
+        tokio::task::spawn_blocking(move || crate::replaced::trashed_from(&photo).iter().any(|held| same_file(&old, held))).await.unwrap_or(false)
+    }
+}
+
+/// Whether `a` and `b` are two names of one file. Not said of links, whose file is another.
+fn same_file(a: &Path, b: &Path) -> bool {
+    let file = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_file());
+    file(a) && file(b) && std::fs::File::open(b).is_ok_and(|f| crate::crypt::is_at(&f, a))
+}
+
+#[cfg(test)]
+mod tests;

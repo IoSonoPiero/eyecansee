@@ -112,7 +112,8 @@
 //!   `/hname/` (`x.jpg` and `.x.jpg`, another file), `/hname-from/` (`.x.jpg`), `/hname-bin/`
 //!   (`.x.jpg` and `.x (2).jpg`, its trash with another `.x.jpg`), `/hname-dir/` (the folders `d`
 //!   and `.album`, each with a file) and `/hname-save/` (`a.jpg` and `.a.jpg.eyecansee-old`, the
-//!   original an earlier save left aside, with an empty trash), `/hname-again/` (the same, left by a paste), `/hname-kept/` (`.x.jpg` and its
+//!   original an earlier save left aside, with an empty trash; the same in `/old-left/`, whose
+//!   listings show the hidden names), `/hname-again/` (the same, left by a paste), `/hname-kept/` (`.x.jpg` and its
 //!   copy `.x (edited).jpg`); and for an original this process
 //!   leaves aside there: in `/hname-lost/` (`a.jpg`) the first rename to a save's hidden name is
 //!   made, the connection closed without an answer; in `/hname-gone/` (`a.jpg`) the first rename of
@@ -511,6 +512,10 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("", "hname-again", Kind::Dir),
     ("hname-again", "a.jpg", Kind::File(PHOTO)),
     ("hname-again", ".a.jpg.eyecansee-aside", Kind::File(ELSE)),
+    ("", "old-left", Kind::Dir),
+    ("old-left", "a.jpg", Kind::File(PHOTO)),
+    ("old-left", ".a.jpg.eyecansee-old", Kind::File(ELSE)),
+    ("old-left", ".EyeCanSee-trash", Kind::Dir),
     ("", "hname-kept", Kind::Dir),
     ("hname-kept", ".x.jpg", Kind::File(ELSE)),
     ("hname-kept", ".x (edited).jpg", Kind::File(ELSE)),

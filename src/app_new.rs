@@ -199,6 +199,7 @@ impl App {
         let wake = ctx.clone();
         mtp::on_change(move || wake.request_repaint());
         theme::apply(ctx, app.settings.theme);
+        crate::save_left::follow(&app.settings);
         crate::open_copy::set_limit(app.settings.copies_unit.bytes(app.settings.copies_space));
         devices::watch(app.tx.clone(), ctx.clone());
         crate::network::watch(app.tx.clone(), ctx.clone());

@@ -23,11 +23,11 @@ pub const TRASH_DIR: &str = ".EyeCanSee-trash";
 /// short may have left and is never touched by a paste (issue #91). The original of a move steps
 /// aside as ".name.eyecansee-moving" for a moment (`moving_name`), to tell whether the item it
 /// would replace is itself (`transfer::originals::not_the_same`).
-const NEW: &str = ".eyecansee-new";
-const OLD: &str = ".eyecansee-old";
-const INPLACE: &str = ".eyecansee-inplace";
-const ASIDE: &str = ".eyecansee-aside";
-const MOVING: &str = ".eyecansee-moving";
+pub(crate) const NEW: &str = ".eyecansee-new";
+pub(crate) const OLD: &str = ".eyecansee-old";
+pub(crate) const INPLACE: &str = ".eyecansee-inplace";
+pub(crate) const ASIDE: &str = ".eyecansee-aside";
+pub(crate) const MOVING: &str = ".eyecansee-moving";
 const ENDS: [&str; 5] = [NEW, OLD, INPLACE, ASIDE, MOVING];
 /// The ending of a copy back of an Undo on its way (`back_name`): not a leftover to recover.
 const BACK: &str = ".eyecansee-back";
@@ -168,7 +168,7 @@ pub fn is_paste(name: &str) -> bool {
 
 /// ".name" + `end`; for a name too long for that (a paste over a file of 240-255 characters
 /// failed with "name not accepted"), the name cut, with "~" and a hash of the whole name, to fit.
-fn hidden(own: &str, end: &str) -> String {
+pub(crate) fn hidden(own: &str, end: &str) -> String {
     hidden_in(HIDDEN_MAX, own, end)
 }
 
@@ -177,7 +177,12 @@ fn is_hidden(left: &str, own: &str, end: &str) -> bool {
     [HIDDEN_MAX, NAME_MAX].into_iter().any(|max| hidden_in(max, own, end) == left)
 }
 
-fn hidden_in(max: usize, own: &str, end: &str) -> String {
+/// The hidden name of `own` that ends in `end` among `names`, also as up to 0.79.0 (`is_hidden`).
+pub(crate) fn hidden_there<'a>(names: &'a HashSet<String>, own: &str, end: &str) -> Option<&'a str> {
+    names.iter().find(|n| n.ends_with(end) && is_hidden(n, own, end)).map(String::as_str)
+}
+
+pub(crate) fn hidden_in(max: usize, own: &str, end: &str) -> String {
     let full = format!(".{own}{end}");
     if full.len() <= max {
         return full;
@@ -439,8 +444,8 @@ pub enum Deletion {
 impl Store {
     /// Files left by a "Save" or a paste cut short (the app closed, the phone unplugged): a new
     /// file goes, it may be incomplete; an original whose name is free takes it back. An original
-    /// next to its new version stays: the save had worked, and the next save of that image sends
-    /// it where a deletion would. A new file alone, its name free and no original waiting, is
+    /// next to its new version goes where a deletion would: the save had worked (`original_left`,
+    /// SALKILL). A new file alone, its name free and no original waiting, is
     /// whole: on a phone the original is deleted before the new file is renamed (`replace::
     /// put_in_place`), and only that rename was missing; it takes the name. A new file that was
     /// being copied into its image in place (hard links) is whole, and the image may be cut: the
@@ -499,7 +504,7 @@ impl Store {
                 continue;
             }
             // A file a paste put aside is the newer original: it takes the name before a save's.
-            let there = |end| names.iter().any(|n| n.ends_with(end) && is_hidden(n, original, end));
+            let there = |end| hidden_there(&names, original, end).is_some();
             let aside = there(ASIDE);
             let waiting = aside || there(OLD);
             let r = if own.ends_with(INPLACE) && names.contains(original) {
@@ -509,9 +514,16 @@ impl Store {
             } else if own.ends_with(NEW) && !waiting && !names.contains(original) {
                 self.rename(path, original).await.map(|_| ())
             } else if own.ends_with(NEW) {
+                if Box::pin(self.save_in_doubt(dir, original, &names)).await {
+                    log!("recover {path:?}: its original there too, next to a photo that may be another: left");
+                    continue;
+                }
                 self.delete(path, Deletion::Permanent).await
             } else if !names.contains(original) && !(aside && own.ends_with(OLD)) {
                 self.rename(path, original).await.map(|_| ())
+            } else if own.ends_with(OLD) && names.contains(original) {
+                let Some(r) = Box::pin(self.original_left(dir, original, file, &names, now)).await else { continue };
+                r
             } else {
                 continue;
             };
@@ -828,7 +840,8 @@ mod tests {
     /// The hidden names of a save fit on every disk: a name too long is cut and hashed, and the
     /// folder's listing still finds its image. What a save or a paste cut short left is tidied:
     /// a new file next to its image goes; a new file alone (a phone, between the deletion of the
-    /// original and the rename) takes the name; an original whose name is free gets it back.
+    /// original and the rename) takes the name; an original whose name is free gets it back. The one
+    /// next to its image stays here, the Options not told (`save_left`, with its own tests).
     #[test]
     fn hidden_names_and_recover() {
         assert_eq!(save_names("d/a.jpg"), ("d/.a.jpg.eyecansee-new".into(), "d/.a.jpg.eyecansee-old".into()));
@@ -1024,8 +1037,8 @@ mod tests {
     }
 
     /// What an interrupted "Save" left is tidied up when the folder is read: an original alone
-    /// takes its name back, a new file goes; an original next to its new version, and the files
-    /// of a save still running, stay.
+    /// takes its name back, a new file goes; the files of a save still running stay, and here an
+    /// original next to its new version too: the app has not said where it goes (`save_left`).
     ///
     /// `SAVING` is shared by the tests running in parallel and holds paths without their store: a
     /// folder no other test uses, or their "p/a.jpg" being saved would keep ".a.jpg.eyecansee-old".
@@ -1094,8 +1107,8 @@ mod tests {
 
     /// What a paste cut short left (issue #91): a file put aside alone takes its name back; with
     /// the new file and a save's older original beside it, the file put aside gets the name, the
-    /// new file goes and the save's original stays hidden; one next to its image is
-    /// seen as "c (2).jpg" (D328).
+    /// new file goes and the save's original stays hidden (`save_left`: a paste's own original was
+    /// there); one next to its image is seen as "c (2).jpg" (D328).
     #[test]
     fn recover_set_aside() {
         let dir = std::env::temp_dir().join(format!("eyecansee-recover-aside-{}", std::process::id()));

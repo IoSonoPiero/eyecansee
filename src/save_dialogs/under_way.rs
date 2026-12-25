@@ -36,8 +36,10 @@ impl App {
         }
     }
 
-    /// In every frame: the next save of a path is not taken for one of another place.
+    /// In every frame: the next save of a path is not taken for one of another place; and where an
+    /// original left by a save cut short goes, as the Options say now.
     pub(crate) fn forget_saves_done(&mut self) {
+        crate::save_left::follow(&self.settings);
         self.grid_save.elsewhere.retain(|path, _| self.saving.contains(path));
     }
 
