@@ -250,15 +250,33 @@ pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
 /// does nothing there).
 #[cfg(windows)]
 pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
-    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
-    let (a, b) = (wide(from), wide(to));
+    let (a, b) = (wide(from)?, wide(to)?);
     // SAFETY: two paths ending in a zero, alive for the call.
     match unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
         true => Ok(()),
         false => Err(std::io::Error::last_os_error()),
     }
+}
+
+/// `path` for a call of Windows, ending in a zero. A long one, which Windows does not find as it is
+/// (260 characters with the zero, 248 for a folder), is written with "\\?\" before it, as `std::fs` does.
+#[cfg(windows)]
+fn wide(path: &Path) -> std::io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Prefix};
+    let plain = |p: &Path| p.as_os_str().encode_wide().collect::<Vec<u16>>();
+    let whole = std::path::absolute(path)?;
+    let (start, cut) = match whole.components().next() {
+        Some(Component::Prefix(p)) if plain(&whole).len() >= 247 => match p.kind() {
+            Prefix::Disk(_) => (r"\\?\", 0),
+            // "\\server\share" is "\\?\UNC\server\share".
+            Prefix::UNC(..) => (r"\\?\UNC\", 2),
+            _ => ("", 0),
+        },
+        _ => return Ok(plain(path).into_iter().chain([0]).collect()),
+    };
+    Ok(start.encode_utf16().chain(plain(&whole).into_iter().skip(cut)).chain([0]).collect())
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
