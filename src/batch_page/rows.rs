@@ -171,14 +171,16 @@ fn drawing_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
             }
             Entry::Kept(d, label) => _ = crate::confirm::choice(ui, &mut f.kept, Some(d), label),
         });
-    });
+    })
+    .response
+    .accessible_name(t("convert-format"));
     if let Some(kept) = f.kept {
         ui.weak(t(if kept == Drawn::Svg { "drawing-svg-hint" } else { "drawing-cad-hint" }));
         return;
     }
     ui.horizontal(|ui| {
-        ui.label(t("drawing-side"));
-        ui.add(egui::DragValue::new(&mut f.side).range(MIN_SIDE..=MAX_SIDE));
+        let label = ui.label(t("drawing-side"));
+        ui.add(egui::DragValue::new(&mut f.side).range(MIN_SIDE..=MAX_SIDE)).labelled_by(label.id);
         ui.label(t("drawing-pixels"));
     });
     ui.weak(t("drawing-side-hint"));
@@ -595,5 +597,36 @@ mod tests {
         let names = |entries: Vec<Entry>| entries.into_iter().map(Entry::label).collect::<Vec<_>>();
         assert_eq!(names(usual), ["JPEG", "PNG", "WebP", "AVIF", "HEIC", "TIFF"]);
         assert_eq!(names(others), ["BMP", "DWG", "DXF", "Farbfeld", "GIF", "ICO", "OpenEXR", "PNM", "QOI", "Radiance HDR", "SVG", "TGA"]);
+    }
+
+    /// Convert… with each of its choices that show other fields, and Export drawing: every control
+    /// has a name for a screen reader; Tab goes through those of the drawing.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn every_control_has_a_name() {
+        if own_folder("batch_page::rows::tests::every_control_has_a_name") {
+            return;
+        }
+        let on = || crate::window_keys::modal("batch-ask");
+        let mut h = window("batch-names", 800.0, |f| f.turn_open = true);
+        for i in 0..Size::KINDS.len() {
+            form(&mut h).size = i;
+            frames(&mut h);
+            crate::window_keys::controls_named(&mut h, &format!("Convert, {:?}", Size::KINDS[i]), on(), 8);
+        }
+        for format in [Format::Jpeg, Format::Pdf, Format::Avif, Format::Tiff] {
+            let f = form(&mut h);
+            (f.format, f.one_pdf, f.place) = (Some(format), true, Place::Other);
+            frames(&mut h);
+            crate::window_keys::controls_named(&mut h, &format!("Convert, {format:?} in another folder"), on(), 8);
+        }
+        let mut h = crate::viewer_keys_tests::showing("batch-drawing-names", "c.dxf");
+        h.app.open_drawings(None);
+        frames(&mut h);
+        assert!(h.app.batch.is_some() && form(&mut h).drawing, "Export drawing did not open");
+        crate::window_keys::tab_goes_through(&mut h, on(), |a| a.batch.is_some(), 6, true);
+        form(&mut h).kept = Some(Drawn::Svg);
+        frames(&mut h);
+        crate::window_keys::controls_named(&mut h, "Export drawing, SVG", on(), 4);
     }
 }

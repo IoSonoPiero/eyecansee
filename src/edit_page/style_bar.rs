@@ -116,8 +116,8 @@ pub(super) fn style_bar(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> bool 
             Shape::Step { area, n } => {
                 (area.w, area.h) = (style.width, style.width);
                 ui.separator();
-                ui.label(i18n.t("edit-step-number"));
-                ui.add(egui::DragValue::new(n).range(0..=999));
+                let label = ui.label(i18n.t("edit-step-number"));
+                ui.add(egui::DragValue::new(n).range(0..=999)).labelled_by(label.id);
             }
             _ => {}
         }
@@ -460,7 +460,7 @@ fn text_field(ui: &mut egui::Ui, w: &mut Window, selected: Option<usize>, i18n: 
     };
     // As wide as the hint, so the empty box shows it on one line.
     let hint = i18n.t("edit-text-hint");
-    let r = ui.add(egui::TextEdit::multiline(text).id(egui::Id::unique(super::typing::IN_BAR)).desired_rows(1).desired_width(crate::theme::hint_width(ui, &hint).max(280.0)).hint_text(hint));
+    let r = ui.add(egui::TextEdit::multiline(text).id(egui::Id::unique(super::typing::IN_BAR)).desired_rows(1).desired_width(crate::theme::hint_width(ui, &hint).max(280.0)).hint_text(hint)).accessible_name(i18n.t("edit-tool-text"));
     if r.changed() {
         crate::edit::render::xml_text(text);
     }

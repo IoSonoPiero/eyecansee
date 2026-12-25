@@ -102,7 +102,7 @@ impl App {
         let total = rows.used.iter().filter(|&&u| u).count();
         let shown = (0..on.len()).filter(|&i| rows.used[i] && on[i]).count();
         ui.weak(self.i18n.t_args("cad-layers-count", &[("shown", &shown.to_string()), ("total", &total.to_string())]));
-        ui.add(egui::TextEdit::singleline(&mut self.model.cad.search).hint_text(t("cad-layers-search")).desired_width(f32::INFINITY));
+        ui.add(egui::TextEdit::singleline(&mut self.model.cad.search).hint_text(t("cad-layers-search")).desired_width(f32::INFINITY)).accessible_name(t("cad-layers-search"));
         ui.horizontal(|ui| {
             for (label, value) in [("cad-layers-all-on", true), ("cad-layers-all-off", false)] {
                 if ui.button(t(label)).on_hover_text(t("cad-layers-all-hint")).clicked() {
@@ -115,7 +115,7 @@ impl App {
             for &i in &list {
                 let l = &rows.layers[i];
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut on[i], "");
+                    ui.checkbox(&mut on[i], "").accessible_name(&l.name);
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
                     let [r, g, b] = l.color;
                     ui.painter().rect_filled(rect, 2.0, egui::Color32::from_rgb(r, g, b));

@@ -91,9 +91,9 @@ fn crop_controls(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> bool {
     .response
     .labelled_by(crop.id);
     if w.aspect == Aspect::Custom {
-        ui.add(crate::human::decimals(egui::DragValue::new(&mut w.custom[0]).range(1.0..=100.0).speed(0.05), i18n));
+        ui.add(crate::human::decimals(egui::DragValue::new(&mut w.custom[0]).range(1.0..=100.0).speed(0.05), i18n)).accessible_name(t("batch-size-width"));
         ui.label(":");
-        ui.add(crate::human::decimals(egui::DragValue::new(&mut w.custom[1]).range(1.0..=100.0).speed(0.05), i18n));
+        ui.add(crate::human::decimals(egui::DragValue::new(&mut w.custom[1]).range(1.0..=100.0).speed(0.05), i18n)).accessible_name(t("batch-size-height"));
     }
     let square = matches!(w.aspect, Aspect::Free | Aspect::Ratio(1, 1));
     let swap = ui.add_enabled(!square, icons::button(ui, Line::Swap)).on_hover_text(t("rc-swap")).on_disabled_hover_text(format!("{}\n{}", t("rc-swap"), t("rc-swap-off")));

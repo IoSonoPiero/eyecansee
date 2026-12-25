@@ -200,15 +200,43 @@ fn in_the_viewer_of_models_and_drawings() {
         h.frame(Vec::new());
         assert!(h.app.model.measure.on, "M did not start Measure");
         both_ways(&mut h, &format!("viewer, {name} measured"), 5);
+        h.key(Key::M);
+        if name == "a.obj" {
+            h.key(Key::S);
+            h.frame(Vec::new());
+            assert!(h.app.model.view.cut.is_some(), "S did not cut the model");
+            both_ways(&mut h, "viewer, a model cut", 6);
+        } else {
+            h.key_with(Key::L, Modifiers::COMMAND);
+            h.frame(Vec::new());
+            // Its search, All on, All off, the box and the name of the one layer.
+            both_ways(&mut h, "viewer, a drawing with its layers", 10);
+        }
     }
 }
 
 /// The controls of the window under the menus, in the order they are drawn: the round of Tab once
 /// one of them has the keyboard.
 fn controls(h: &Harness) -> Vec<egui::Id> {
-    let menus = h.ctx.data(|d| d.get_temp::<Option<egui::Rect>>(egui::Id::unique("menu-bar-rect"))).flatten().expect("no menu bar");
-    let ids = |w: &[egui::WidgetRect]| w.iter().filter(|w| w.enabled && w.sense.is_focusable() && !menus.contains_rect(w.rect)).map(|w| w.id).collect::<Vec<_>>();
-    h.ctx.viewport(|v| v.prev_pass.widgets.layers().filter(|(l, _)| l.order == egui::Order::Background).flat_map(|(_, w)| ids(w)).collect())
+    controls_on(h, |l| l.order == egui::Order::Background)
+}
+
+/// The controls drawn on the layers `on` accepts, without the menus (the editor has none).
+fn controls_on(h: &Harness, on: impl Fn(egui::LayerId) -> bool) -> Vec<egui::Id> {
+    let menus = h.ctx.data(|d| d.get_temp::<Option<egui::Rect>>(egui::Id::unique("menu-bar-rect"))).flatten();
+    let ids = |w: &[egui::WidgetRect]| w.iter().filter(|w| w.enabled && w.sense.is_focusable() && !menus.is_some_and(|m| m.contains_rect(w.rect))).map(|w| w.id).collect::<Vec<_>>();
+    h.ctx.viewport(|v| v.prev_pass.widgets.layers().filter(|(l, _)| on(**l)).flat_map(|(_, w)| ids(w)).collect())
+}
+
+/// Every control on the layers `on` accepts (at least `least`) has a name, without going round
+/// them with Tab: for what a window shows with each of its choices.
+#[track_caller]
+pub(crate) fn controls_named(h: &mut Harness, what: &str, on: impl Fn(egui::LayerId) -> bool, least: usize) {
+    h.ctx.enable_accesskit();
+    h.frame(Vec::new());
+    let all = controls_on(h, on);
+    assert!(all.len() >= least, "{what}: {} controls, not {least}", all.len());
+    all_named(h, what, &all);
 }
 
 /// Where the round closes, from its first control: Shift+Tab goes to the last one and the one
@@ -286,6 +314,11 @@ fn in_the_tip_and_the_server_manager() {
     h.app.server_manager = Some(crate::address::AddressForm::manager_on(None));
     h.frame(Vec::new());
     both_ways(&mut h, "Server manager", 3);
+    // What it shows with a choice: the key of SFTP, a new master password.
+    let form = h.app.server_manager.as_mut().unwrap();
+    (form.scheme, form.master) = (2, crate::vault_page::Change::New { first: String::new(), again: String::new() });
+    h.frame(Vec::new());
+    both_ways(&mut h, "Server manager, SFTP and a new master password", 10);
     assert!(h.app.server_manager.is_some(), "Server manager closed");
 }
 

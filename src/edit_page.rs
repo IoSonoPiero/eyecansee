@@ -39,6 +39,8 @@ mod field_font;
 mod frame_work;
 mod keys;
 mod layers;
+#[cfg(test)]
+mod names_tests;
 mod not_ready;
 mod open;
 #[cfg(test)]
