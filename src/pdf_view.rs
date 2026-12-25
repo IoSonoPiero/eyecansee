@@ -425,6 +425,24 @@ mod tests {
         }
     }
 
+    /// On the PDF `b.pdf`: Ctrl with +, - and 0 changes the size of the interface alone, and leaves the
+    /// zoom of the pages as it was.
+    fn ctrl_plus_leaves_the_zoom(h: &mut Harness) {
+        // Zoomed in, or Ctrl + 0 would have nothing to undo.
+        h.key(Key::Plus);
+        h.frame(Vec::new());
+        let zoomed = at(&h.app, "b.pdf").unwrap().1.zoom;
+        assert!(zoomed.is_some_and(|z| z > 1.0), "+: {zoomed:?}");
+        for (key, size) in [(Key::Plus, 1.1), (Key::Plus, 1.2), (Key::Minus, 1.1), (Key::Num0, 1.0)] {
+            h.key_with(key, Modifiers::COMMAND);
+            (0..2).for_each(|_| h.frame(Vec::new()));
+            assert_eq!((h.ctx.zoom_factor(), at(&h.app, "b.pdf").unwrap().1.zoom), (size, zoomed), "Ctrl and {key:?}: the size of the interface alone");
+        }
+        h.key(Key::Num0);
+        h.frame(Vec::new());
+        assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "0 after them");
+    }
+
     fn wheel(h: &mut Harness, y: f32, modifiers: Modifiers) {
         let over = egui::Event::PointerMoved(egui::pos2(500.0, 400.0));
         h.frame(vec![over.clone()]);
@@ -494,11 +512,7 @@ mod tests {
         h.key(Key::Num0);
         h.frame(Vec::new());
         assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "0: the zoom it opens at");
-        for key in [Key::Plus, Key::Minus, Key::Num0] {
-            h.key_with(key, Modifiers::COMMAND);
-            (0..2).for_each(|_| h.frame(Vec::new()));
-            assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "Ctrl and {key:?}: the size of the interface alone");
-        }
+        ctrl_plus_leaves_the_zoom(&mut h);
 
         h.key(Key::PageDown);
         h.frame(Vec::new());
