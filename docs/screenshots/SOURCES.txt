@@ -18,8 +18,8 @@ converted to WebP. rotate.png: Wilderness.jpg in the image editor, turned by 3 d
 crop frame.
 
 mtp-open.gif (800 x 533, 10 fps, 10 s) and the site's mtp-open.mp4 (800 x 534): the phone's DCIM
-folder, then a double click on EyeCanSee-demo and its thumbnails: a real test phone, a POCO X6
-Pro, its serial number in the address bar a made-up one (ABCD1234EFGH), only some of its
+folder, then a double click on EyeCanSee-demo and its thumbnails: a real test phone, a Redmi
+Note 9 Pro, its serial number in the address bar a made-up one (ABCD1234EFGH), only some of its
 folders shown. Same home folder, disks and servers as grid.png, 1200 x 800, recorded by EyeCanSee
 itself at 15 frames a second (scene of tools/shots.sh with a temporary change that saves every
 frame), the pointer drawn afterwards.
