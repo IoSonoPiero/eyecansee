@@ -622,6 +622,72 @@ fn an_error_of_the_bar_and_the_name_of_the_window() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A Save that fails during a slideshow (ORCPRE, Piero, 25/12): nothing is said over the pictures,
+/// and its error once as the slideshow ends, though the bar goes with it; the text stays there for a
+/// reader that asks for it after. Nothing without an error, nor of one closed with its ✕ meanwhile
+/// or said before the slideshow.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn an_error_of_the_slideshow_is_said_as_it_ends() {
+    if own_folder("tab_order::reader_tests::an_error_of_the_slideshow_is_said_as_it_ends") {
+        return;
+    }
+    let mut wrong = Vec::new();
+    let mut h = opened(&folder("reader-show-error", &["a.png", "b.png"]), View::Grid);
+    let ctx = h.ctx.clone();
+    let [a, b] = [0, 1].map(|i| h.app.files()[i].path.clone());
+    let failed = |h: &mut Harness| {
+        h.app.on_replaced(&h.ctx.clone(), b.clone(), Err(("error-detail", "made-up server: no answer".into())));
+        h.app.error.clone().expect("no error of the Save")
+    };
+    for viewer in [false, true] {
+        if viewer {
+            h.app.activate(0);
+            h.until(|a| a.zoom_of == Some(0), "the picture shown");
+            told(&mut h, &["a.png"], "opened", &mut wrong);
+        }
+        // The same error the second time: said again.
+        for end in ["Esc", "Esc", "by itself"] {
+            let when = format!("{end}, viewer {viewer}");
+            h.app.start_show(&ctx, Some(a.clone()));
+            told(&mut h, &[], &format!("{when}: the slideshow"), &mut wrong);
+            let error = failed(&mut h);
+            told(&mut h, &[], &format!("{when}: the Save failed"), &mut wrong);
+            assert!(h.app.show.is_some() && h.app.error.is_some(), "{when}");
+            if end == "Esc" {
+                h.key(Key::Escape);
+            } else {
+                h.app.show = None;
+                h.app.viewing = viewer.then_some(0);
+            }
+            told(&mut h, &[&error], &format!("{when}: ended"), &mut wrong);
+            assert!(h.app.show.is_none() && h.app.error.is_none(), "{when}: the bar stayed");
+            if !h.nodes().iter().any(|n| n.role() == egui::accesskit::Role::Alert && n.label() == Some(&error)) {
+                wrong.push(format!("{when}: the text is gone"));
+            }
+        }
+        h.app.start_show(&ctx, Some(a.clone()));
+        h.frame(Vec::new());
+        h.key(Key::Escape);
+        told(&mut h, &[], &format!("no error, viewer {viewer}"), &mut wrong);
+        h.app.start_show(&ctx, Some(a.clone()));
+        failed(&mut h);
+        h.frame(Vec::new());
+        h.app.error = None;
+        h.frame(Vec::new());
+        h.key(Key::Escape);
+        told(&mut h, &[], &format!("closed with its ✕, viewer {viewer}"), &mut wrong);
+        // Said where it came: the slideshow after it has none.
+        let error = failed(&mut h);
+        told(&mut h, &[&error], &format!("before the slideshow, viewer {viewer}"), &mut wrong);
+        h.app.start_show(&ctx, Some(a.clone()));
+        h.frame(Vec::new());
+        h.key(Key::Escape);
+        told(&mut h, &[], &format!("said before the slideshow, viewer {viewer}"), &mut wrong);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The drop-down lists say the entry chosen after their name, with a name of their own or a label
 /// beside them (on Windows a reader has it from the value).
 #[test]
