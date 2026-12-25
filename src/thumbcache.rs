@@ -427,6 +427,20 @@ pub fn entries(source: &str) -> Vec<File> {
     rows().unwrap_or_default()
 }
 
+/// The files right in the folder `dir` of this computer that the cache keeps something of, by their
+/// whole paths, as `erase` takes them from the source "".
+pub(crate) fn kept_of(dir: &std::path::Path) -> Vec<String> {
+    let rows = || -> rusqlite::Result<Vec<String>> {
+        let conn = open()?;
+        let mut all = conn.prepare("SELECT source, path FROM thumbs UNION SELECT source, path FROM meta UNION SELECT source, path FROM info")?;
+        let rows = all.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        rows.filter(|r| r.as_ref().is_ok_and(|(source, _)| !source.is_empty() && !source.contains("://"))).map(|r| r.map(|(source, path)| source + &path)).collect()
+    };
+    let mut whole = rows().unwrap_or_default();
+    whole.retain(|p| std::path::Path::new(p).parent() == Some(dir));
+    whole
+}
+
 pub fn delete(source: &str, path: &str) {
     send(Write::Delete { source: source.to_string(), path: path.to_string() });
 }

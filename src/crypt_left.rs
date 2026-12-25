@@ -1,9 +1,10 @@
-//! The originals of a destruction cut short that the start could not delete (`crypt::Remaining`,
-//! #19): told in a window at the grid, one time for each start while they are there. Later, the
-//! highlighted button, leaves them and their note for the next start; Delete for good… asks again,
-//! in red, and deletes them. Those that may be the only copy left, their encrypted file gone or not
-//! whole, have a window of their own that says so. The files are looked at and deleted away from the
-//! window: their disk may not answer.
+//! The originals of a destruction cut short that are still there at a start (`crypt::Remaining`, #19),
+//! told in a window at the grid. Those under a hidden name, which the start could not delete: at each
+//! start while they are there; Later, the highlighted button, leaves them and their note for the next
+//! one. Those whose turn had not come, under their own names: Keep them, highlighted, and nothing is
+//! asked again. Delete for good… asks again, in red, and deletes them. Those that may be the only copy
+//! left, their encrypted file gone or not whole, have a window of their own that says so. The files are
+//! looked at and deleted away from the window: their disk may not answer.
 
 use eframe::egui;
 
@@ -34,27 +35,49 @@ impl State {
         self.waiting.extend(left);
     }
 
-    /// The windows, those that may be the only copy left apart, after the others.
+    /// The windows: first those under a hidden name, then those whose turn had not come; of each,
+    /// those that may be the only copy left apart, after the others.
     fn open(&mut self) {
-        let (alone, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(Remaining::alone);
-        self.windows.extend([others, alone].into_iter().filter(|w| !w.is_empty()));
+        let mut windows: [Vec<Remaining>; 4] = Default::default();
+        for one in std::mem::take(&mut self.waiting) {
+            windows[2 * usize::from(one.unreached()) + usize::from(one.alone())].push(one);
+        }
+        self.windows.extend(windows.into_iter().filter(|w| !w.is_empty()));
     }
 }
 
-/// The text of the window of `files` (Markdown).
+/// The title of the window of `n` files, and of the message of `n` that are still there.
+pub(crate) fn title(i18n: &I18n, n: usize) -> String {
+    i18n.t_args("crypt-start-title", &[("n", &n.to_string())])
+}
+
+/// Whether the window of `files` is of those whose turn had not come.
+fn unreached(files: &[Remaining]) -> bool {
+    files.iter().any(Remaining::unreached)
+}
+
+/// The text of the window of `files` (Markdown). That they may be the only copies is said before
+/// where they are: under a long list, or in a small window, it was out of sight as it opened.
 fn said(i18n: &I18n, files: &[Remaining]) -> String {
     let n = files.len().to_string();
     let t = |id| i18n.t_args(id, &[("n", &n)]);
     let paths: Vec<String> = files.iter().map(|f| item(&f.path.to_string_lossy())).collect();
     let paths = if let [one] = paths.as_slice() { one.clone() } else { paths.iter().map(|p| format!("- {p}")).collect::<Vec<_>>().join("\n") };
-    let text = format!("{}\n\n{paths}", t("crypt-start-left"));
-    if files.iter().any(Remaining::alone) { format!("{text}\n\n{}", t("crypt-start-alone")) } else { text }
+    let left = t(if unreached(files) { "crypt-start-unreached" } else { "crypt-start-left" });
+    let (what, still) = crate::ask_look::lead(&left);
+    let alone = if files.iter().any(Remaining::alone) { format!("{}\n\n", t("crypt-start-alone")) } else { String::new() };
+    format!("{what}\n\n{alone}{still}\n\n{paths}")
+}
+
+/// `human::size`; under 1 KB the bytes, as in the metadata panel: "0 KB" said a file with nothing in it.
+fn size(i18n: &I18n, bytes: u64) -> String {
+    if bytes < 1024 { format!("{bytes}{}{}", crate::human::NBSP, crate::human::bytes_word(i18n, bytes)) } else { crate::human::size(i18n, bytes) }
 }
 
 /// The question before `files` are deleted, the one of every deletion for good; it says again that
 /// they may be the only copies.
 fn asked(i18n: &I18n, files: &[Remaining]) -> String {
-    let size = crate::human::size(i18n, files.iter().map(|f| f.len).sum());
+    let size = size(i18n, files.iter().map(|f| f.len).sum());
     let n = files.len().to_string();
     let text = match files {
         [one] => i18n.t_args("delete-confirm-permanent", &[("name", &md(&one.path.file_name().unwrap_or_default().to_string_lossy())), ("size", &size)]),
@@ -110,19 +133,25 @@ impl App {
 
     fn crypt_left_window(&mut self, ctx: &egui::Context) {
         let i18n = &self.i18n;
-        let text = said(i18n, &self.crypt.left.windows[0]);
-        // Esc is Later; Enter presses the highlighted button (`confirm::buttons`).
+        let files = &self.crypt.left.windows[0];
+        let (title, text) = (title(i18n, files.len()), said(i18n, files));
+        let keep = unreached(files);
+        // Esc is Later, or Keep them; Enter presses the highlighted button (`confirm::buttons`).
         let esc = (crate::confirm::answer(ctx, &mut self.key_answer, ID) == Some(false)).then_some(1);
-        let labels = [(i18n.t("menu-delete-permanent"), true), (i18n.t("kept-start-later"), true)];
+        let labels = [(i18n.t("menu-delete-permanent"), true), (if keep { i18n.t_args("crypt-start-keep", &[("n", &files.len().to_string())]) } else { i18n.t("kept-start-later") }, true)];
         let pressed = crate::ask_look::modal(ctx, ID, |ui| {
-            crate::ask_look::told(ui, Some(Sign::Warning), &i18n.t("crypt-start-title"), &text, 1.0, &mut |ui| crate::ask_look::words(ui, &text, true, true));
+            crate::ask_look::told(ui, Some(Sign::Warning), &title, &text, 1.0, &mut |ui| crate::ask_look::words(ui, &text, true, true));
             crate::ask_look::buttons(ui, ID, &labels, 1, &[])
         });
         match pressed.or(esc) {
             Some(0) => self.crypt.left.deleting = true,
             Some(_) => {
-                let later = self.crypt.left.windows.remove(0);
-                log!("crypt: {} originals left for the next start", later.len());
+                let files = self.crypt.left.windows.remove(0);
+                if keep {
+                    crate::logging::spawn_named("crypt-left", move || crate::crypt::keep(&files));
+                } else {
+                    log!("crypt: {} originals left for the next start", files.len());
+                }
             }
             None => {}
         }

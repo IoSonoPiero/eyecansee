@@ -176,8 +176,8 @@ fn the_same_bytes_and_date_written_again_stay() {
     assert_eq!(std::fs::read(&src).unwrap(), b"the same");
 }
 
-/// The system deletes by name: a file that took the name while the original was written over stays,
-/// with its name, and is not in the encrypted file.
+/// The system gives a name by name: a file that took the original's just before stays, with its name,
+/// and is not in the encrypted file.
 #[test]
 fn another_file_under_the_name_is_not_deleted() {
     let d = Dir::new("swapped");
@@ -188,7 +188,7 @@ fn another_file_under_the_name_is_not_deleted() {
         return; // Windows does not let a file open so be moved
     }
     std::fs::write(&src, b"never encrypted").unwrap();
-    let r = originals::delete(&src, &d.at("in/.0123456789abcdef"), &open);
+    let r = originals::hide(&src, &d.at("in/.0123456789abcdef"), &open);
     assert!(cfg!(windows) || r == Err(Left::Changed), "{r:?}");
     assert_eq!(std::fs::read(&src).unwrap(), b"never encrypted");
     assert_eq!(tree_names(&d.at("in")), ["a"]);
@@ -219,7 +219,8 @@ fn a_refused_file_stays() {
     mode(&d.at("in"), 0o700);
 }
 
-/// Written over, and then not deleted: what is there is ruined, and is not told as left as it was.
+/// Written over, and then not deleted nor given its own name back: what is there is ruined, not told
+/// as left as it was, and where it is now is said.
 #[cfg(unix)]
 #[test]
 fn a_ruined_file_is_told() {
@@ -239,10 +240,11 @@ fn a_ruined_file_is_told() {
         destroy_with(ok, &p, |_| OVER)
     });
     mode(0o700);
-    assert!(src.exists(), "deleted before its folder was closed");
-    assert!(matches!(&done.left[..], [(path, Left::Ruined(_))] if *path == src), "{done:?}");
-    assert!(std::fs::read(&src).unwrap() != data);
-    assert_eq!(tree_names(&dir), ["a"]);
+    let there = tree_names(&dir);
+    assert!(matches!(&there[..], [name] if originals::is_hidden(name)), "{there:?}, {done:?}");
+    let hidden = dir.join(&there[0]);
+    assert!(matches!(&done.left[..], [(path, Left::Ruined(why))] if *path == src && why.starts_with(hidden.to_str().unwrap())), "{done:?}");
+    assert!(std::fs::read(&hidden).unwrap() != data);
 }
 
 /// A file with holes is written elsewhere, and writing it over would fill them: only deleted.

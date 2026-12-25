@@ -7,7 +7,7 @@ use crate::audit_family_1::{Harness, folder, own_folder};
 
 /// The viewer open on `name` in a folder of this run with a picture, a small 3D model (one
 /// triangle, OBJ) and a drawing (one line, DXF).
-fn showing(dir: &str, name: &str) -> Harness {
+pub(crate) fn showing(dir: &str, name: &str) -> Harness {
     let dir = folder(dir, &["b.png"]);
     std::fs::write(dir.join("a.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
     let line = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n30\n0\n11\n100\n21\n50\n31\n0\n0\nENDSEC\n0\nEOF\n";
@@ -174,4 +174,58 @@ fn audio_keys_say_no_video() {
             assert!(!audio.to_lowercase().contains("video"), "{audio}");
         }
     }
+}
+
+/// Ctrl with +, - and 0 changes the size of the interface alone, also when Ctrl is up again before
+/// the frame ends (a slow frame, as `Harness::key_with` makes it): a picture, a 360° panorama, a 3D
+/// model and a drawing stay at their zoom. Without Ctrl they are zoomed.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn ctrl_plus_leaves_the_zoom_of_the_viewer() {
+    if own_folder("viewer_keys_tests::ctrl_plus_leaves_the_zoom_of_the_viewer") {
+        return;
+    }
+    let mut h = showing("keys-ctrl-plus", "a.obj");
+    let dir = folder("keys-ctrl-plus-pano", &[]);
+    image::DynamicImage::new_rgb8(800, 400).save(dir.join("round.png")).unwrap();
+    const PANORAMA: &str = "the panorama";
+    let mut wrong = Vec::new();
+    let mut check = |h: &mut Harness, name: &str| {
+        let press = |h: &mut Harness, key, modifiers| {
+            h.key_with(key, modifiers);
+            (0..2).for_each(|_| h.frame(Vec::new()));
+            (h.ctx.zoom_factor(), h.app.zoom_shown)
+        };
+        let start = h.app.zoom_shown;
+        let zoomed = press(h, Key::Plus, Modifiers::NONE);
+        assert!(zoomed.0 == 1.0 && zoomed.1 > start * 1.1, "{name}: + from {start} to {zoomed:?}");
+        for (key, size) in [(Key::Plus, 1.1), (Key::Plus, 1.2), (Key::Minus, 1.1), (Key::Num0, 1.0)] {
+            let now = press(h, key, Modifiers::COMMAND);
+            // A panorama keeps its angle of view: its zoom follows the pixels of the window, which here
+            // is as many points at any size of the interface.
+            let same = if name == PANORAMA { zoomed.1 * size } else { zoomed.1 };
+            if now.0 != size || (now.1 / same - 1.0).abs() > 0.01 {
+                wrong.push(format!("{name}, Ctrl and {key:?}: interface {}, zoom {} from {}", now.0, now.1, zoomed.1));
+            }
+        }
+        let back = press(h, Key::Num0, Modifiers::NONE);
+        assert!(back.0 == 1.0 && back.1 < zoomed.1, "{name}: 0 to {back:?}");
+    };
+    check(&mut h, "a.obj");
+    for name in ["b.png", "c.dxf"] {
+        open(&mut h, name);
+        check(&mut h, name);
+    }
+    let mut h = Harness::new(&dir);
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    let first = crate::pano::View { yaw: 0.0, pitch: 0.0, fov: FRAC_PI_2 };
+    let pano = crate::pano::Pano { lon0: -PI, lon_span: TAU, lat_top: FRAC_PI_2, lat_span: PI, aspect: 2.0, first };
+    h.app.activate(0);
+    h.until(|a| a.zoom_of == Some(0) && a.full.contains_key(&0), "the picture shown");
+    let path = h.app.files()[0].path.clone();
+    h.app.pano.read.insert(path, pano);
+    h.frame(Vec::new());
+    assert!(h.app.sphere_shown());
+    check(&mut h, PANORAMA);
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

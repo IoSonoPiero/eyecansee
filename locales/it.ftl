@@ -37,6 +37,7 @@ video-on = 30 secondi avanti (L)
 video-chapter-back = Capitolo precedente (Ctrl + Pag↑)
 video-chapter-on = Capitolo successivo (Ctrl + Pag↓)
 video-chapter-number = Capitolo { $n }
+video-timeline = Posizione di riproduzione
 video-timeline-chapter = { $time } · { $chapter }
 video-speed = Velocità
 video-speed-normal = Normale
@@ -3586,6 +3587,8 @@ pdf-layers-old = Il motore PDF che hai non sa mostrare i livelli di questo docum
 pdf-layers-fixed = EyeCanSee non riesce a cambiare i livelli di questo documento: lo mostra con quelli accesi di partenza.
 pdf-layers-locked = Chi ha fatto questo documento non permette di cambiare questo livello
 pdf-page-field-hint = Fai clic per scrivere il numero della pagina
+pdf-scroll-down = Barra di scorrimento verticale
+pdf-scroll-across = Barra di scorrimento orizzontale
 pdf-strip-show = Mostra le miniature delle pagine (F9)
 pdf-strip-hide = Nascondi le miniature delle pagine (F9)
 menu-pdf-strip = Miniature delle pagine
@@ -3805,10 +3808,13 @@ crypt-left-no-copy = il file cifrato non c'è più, o è cambiato: l'originale �
 crypt-left-stopped = hai annullato: è intatto
 crypt-left-not-empty = contiene ancora qualcosa
 crypt-left-refused = è intatto, il sistema non l'ha lasciato distruggere: { $reason }
-crypt-left-ruined = è già stato sovrascritto, ma non cancellato: **usa solo quello nel file cifrato**, questo si può eliminare. { $reason }
+crypt-left-ruined = è già stato sovrascritto, ma non cancellato ({ $reason }): **usa solo quello nel file cifrato**, questo si può eliminare.
 # At a start, the originals of a destruction cut short that are still there (src/crypt_left.rs);
 # their paths come under it.
-crypt-start-title = Originale non distrutto
+crypt-start-title = { $n ->
+    [one] Originale non distrutto
+   *[other] Originali non distrutti
+}
 crypt-start-left = { $n ->
     [one] La distruzione degli originali si era interrotta, ed EyeCanSee non ha potuto finirla per questo file.
 
@@ -3819,6 +3825,20 @@ crypt-start-left = { $n ->
 }
 # When the encrypted file is not there or not whole: before the reason, and alone in the question
 # before deleting for good.
+# The same window, for those whose turn had not come: under their own names.
+crypt-start-unreached = { $n ->
+    [one] La distruzione degli originali si era interrotta prima di arrivare a questo file.
+
+    È ancora sul disco, non cifrato, col suo nome:
+   *[other] La distruzione degli originali si era interrotta prima di arrivare a questi file.
+
+    Sono ancora sul disco, non cifrati, col loro nome:
+}
+# The button that leaves them there for good: nothing is asked again.
+crypt-start-keep = { $n ->
+    [one] Tienilo
+   *[other] Tienili
+}
 crypt-start-only = { $n ->
     [one] Potrebbe essere l'unica copia rimasta
    *[other] Potrebbero essere le uniche copie rimaste

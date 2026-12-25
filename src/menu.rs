@@ -18,22 +18,11 @@ pub(crate) fn address_id() -> egui::Id {
 }
 
 /// The menus of the bar are not in the round of Tab (Piero, 24/11): they will be reached with Alt
-/// and F10 (#322). One reached by Tab gives the keyboard on, in the same direction, to the next
-/// control drawn (or, with Shift+Tab, to the last one: egui's way with nothing focused).
+/// and F10 (#322). One reached by Tab gives the keyboard on to the next control drawn; Shift+Tab
+/// passes over them before they are drawn (`keys_ui::start`).
 fn skip_tab(r: egui::Response) {
-    let ctx = &r.ctx;
-    let (now, tab, back) = (ctx.cumulative_frame_nr(), ctx.input(|i| i.key_pressed(egui::Key::Tab)), ctx.input(|i| i.modifiers.shift));
-    let key = egui::Id::unique("menu-tab-frame");
-    if tab {
-        ctx.data_mut(|d| d.insert_temp(key, now));
-    }
-    // Shift+Tab gives the focus a frame later (egui's `id_next_frame`).
-    let by_tab = ctx.data(|d| d.get_temp::<u64>(key)).is_some_and(|f| f + 1 >= now);
-    if r.has_focus() && by_tab && !egui::Popup::is_any_open(ctx) {
-        ctx.memory_mut(|m| {
-            m.surrender_focus(r.id);
-            m.move_focus(if back { egui::FocusDirection::Previous } else { egui::FocusDirection::Next });
-        });
+    if !egui::Popup::is_any_open(&r.ctx) {
+        crate::tab_order::pass_on(&r);
     }
 }
 

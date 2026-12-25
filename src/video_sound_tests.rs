@@ -37,6 +37,31 @@ fn app_on(dir: &str, name: &str, seconds: u32) -> Harness {
     h
 }
 
+/// Tab passes over the volume of a video with sound, which has ↑ and ↓ (D342): from Mute to the
+/// speed, and Shift+Tab back. The slider let the keyboard go: Tab was lost there and started again
+/// from the first control, Shift+Tab from the last.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn shift_tab_goes_back_through_the_bar_with_the_volume() {
+    if !can_play() || own_folder("video::sound_tests::shift_tab_goes_back_through_the_bar_with_the_volume") {
+        return;
+    }
+    let mut h = app_on("tab-sound", "a.mp4", 60);
+    h.app.activate(0);
+    h.until_within(PLAYER_SECS, |a| a.playing().is_some_and(|(_, p)| p.tracks_ready() && p.position() > 0.0), "the sound playing");
+    h.key(eframe::egui::Key::Space);
+    h.frame(Vec::new());
+    // All of them: from Back to the grid to the speed and Full screen, without the volume.
+    let round = crate::window_keys::both_ways(&mut h, "viewer, a video with sound", 18);
+    assert!(round.iter().all(|(id, _)| id.is_some()), "Tab gives the keyboard to nothing");
+    let volume = crate::video_bar::volume_id(&h.ctx).expect("no volume drawn");
+    assert!(round.iter().all(|(id, _)| *id != Some(volume)), "Tab stops on the volume");
+    crate::window_keys::file_named(&mut h, "a.mp4");
+    assert!(h.names().values().any(|n| n == "Playback position"), "the timeline without its name");
+    h.app.video = None;
+    assert!(crate::mpv::wait_closed(Duration::from_secs(PLAYER_SECS)), "a player still closing");
+}
+
 /// How long to the next frame, by the length of the file and the room of the bar.
 #[test]
 fn bar_drawn_a_pixel_at_a_time() {

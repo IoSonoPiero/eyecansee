@@ -215,6 +215,7 @@ fn the_keys_are_the_windows() {
     // The next sheet (no sheet before the first), a scaling, nine positions, the margin, All and
     // These, the field, two buttons.
     assert_eq!(seen.len(), 17);
+    crate::window_keys::both_ways(&mut h, "Print", 17);
 
     // The field: "Delete" and letters are its own; Enter with "2-" does not print, with "2-3" does.
     let field = to_field(&mut h);

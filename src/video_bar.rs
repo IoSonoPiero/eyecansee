@@ -263,7 +263,7 @@ fn timeline(ui: &mut egui::Ui, player: &mpv::Player, (pos, length): (f64, f64), 
     let mut sought = false;
     ui.spacing_mut().slider_width = width;
     let mut at = pos;
-    let r = crate::ticked::styled(ui, |ui| ui.add(egui::Slider::new(&mut at, 0.0..=length.max(0.001)).show_value(false)));
+    let r = crate::ticked::styled(ui, |ui| ui.add(egui::Slider::new(&mut at, 0.0..=length.max(0.001)).show_value(false))).accessible_name(i18n.t("video-timeline"));
     // The part of the bar the handle's centre runs on (egui's `SliderCore::position_range`).
     let track = egui::Rangef::new(r.rect.left(), r.rect.right()).shrink(r.rect.height() / 2.5);
     let id = r.id.with("target");
@@ -376,9 +376,20 @@ fn mute_button(ui: &mut egui::Ui, player: &mpv::Player, mute: bool, i18n: &I18n)
     button.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked()
 }
 
+fn volume_key() -> egui::Id {
+    egui::Id::unique("video-volume-id")
+}
+
+/// The volume's slider, as drawn last.
+pub(crate) fn volume_id(ctx: &egui::Context) -> Option<egui::Id> {
+    ctx.data(|d| d.get_temp(volume_key()))
+}
+
 /// The volume's slider, a mark every 10, the volume after it, in the light grey of the bar in both
-/// themes; off for a video without sound.
+/// themes; off for a video without sound. Tab and Shift+Tab pass over it: it has ↑ and ↓ (D342).
 fn volume_slider(ui: &mut egui::Ui, player: &mpv::Player, volume: &mut u32, i18n: &I18n) {
+    let own = volume_id(ui.ctx());
+    crate::tab_order::pass_back(ui.ctx(), |id| Some(id) == own);
     let audio = player.has_audio();
     ui.spacing_mut().slider_width = VOLUME_WIDTH;
     let r = ui
@@ -395,6 +406,8 @@ fn volume_slider(ui: &mut egui::Ui, player: &mpv::Player, volume: &mut u32, i18n
     if r.changed() {
         player.set_volume(*volume);
     }
+    ui.data_mut(|d| d.insert_temp(volume_key(), r.id));
+    crate::tab_order::pass_on(&r);
     // The arrows change the volume through `viewer_keys`: a focused slider would move as well.
     if r.has_focus() {
         r.surrender_focus();

@@ -2,7 +2,7 @@
 //! rectangle, and the order thumbnails are made in (the cells: `grid_cell.rs`; the scroll bar:
 //! `grid_bar.rs`).
 
-use eframe::egui::{self, Align2, Rect, ScrollArea, Sense, Ui, vec2};
+use eframe::egui::{self, Rect, ScrollArea, Sense, Ui, pos2, vec2};
 
 use std::collections::HashSet;
 
@@ -14,6 +14,8 @@ use crate::source;
 
 /// Thumbnail rows loaded right after the visible ones, above and below.
 const MARGIN_ROWS: usize = 3;
+/// Around the text of an empty folder.
+const GAP: f32 = 8.0;
 /// The height of a row of text under the thumbnails (the name, the line of details).
 pub(crate) const LINE: f32 = 18.0;
 
@@ -55,11 +57,19 @@ impl App {
         let mut open = None;
         let mut go_up = false;
         crate::grid_bar::bar_style(ui, scroll);
-        let content = rows as f32 * cell.y;
+        let empty = (n == 0).then(|| {
+            let room = vec2(ui.available_width() - scroll.allocated_width(), ui.available_height());
+            self.empty_said(ui, room, vec2((room.x / cols as f32).max(cell.x), cell.y))
+        });
+        // The text of an empty folder can be under its row.
+        let content = empty.as_ref().map_or(0.0, |(_, at)| at.max.y).max(rows as f32 * cell.y);
         let area = self.grid_area(ui, content, cell.y, cols);
         let out = area.show_viewport(ui, |ui, viewport| {
             let origin = ui.max_rect().min;
-            ui.set_height(rows as f32 * cell.y);
+            ui.set_height(content);
+            if let Some((said, at)) = empty {
+                ui.painter().galley(origin + at.center_top().to_vec2(), said, ui.visuals().text_color());
+            }
             // The width left over is shared among the columns: it used to stay as a gap on the right.
             let width = (ui.max_rect().width() / cols as f32).max(cell.x);
             // `p`: position in the grid, the ".." cell included.
@@ -92,10 +102,6 @@ impl App {
                 ui.scroll_to_rect(cell_rect(p), None);
             }
         });
-        if n == 0 {
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            ui.painter().text(out.inner_rect.center(), Align2::CENTER_CENTER, self.empty_text(), font, ui.visuals().text_color());
-        }
         self.grid_rect = Some(out.inner_rect);
         self.jump_box(ui.ctx(), out.inner_rect);
         self.track_bar(ui, out.inner_rect, content, out.state.clamped_offset().y);
@@ -107,6 +113,31 @@ impl App {
         } else if self.focus == Focus::Grid {
             self.grid_keys(ui.ctx(), cols, n, up);
         }
+    }
+
+    /// What a folder with nothing in it says, its lines centred on their own zero, and where it
+    /// goes from the top left of the grid, `room` large: in the middle, or, in a small window, beside
+    /// its only cell, "..", of the size `up`, or under it when that takes the whole row.
+    fn empty_said(&self, ui: &Ui, room: egui::Vec2, up: egui::Vec2) -> (std::sync::Arc<egui::Galley>, Rect) {
+        let laid = |width: f32| {
+            let mut job = egui::text::LayoutJob::simple(self.empty_text(), egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color(), width);
+            job.halign = egui::Align::Center;
+            ui.fonts_mut(|f| f.layout_job(job))
+        };
+        let (cell, middle) = (Rect::from_min_size(egui::Pos2::ZERO, up), (room / 2.0).to_pos2());
+        let said = laid(room.x - 2.0 * GAP);
+        let at = Rect::from_center_size(middle, said.size());
+        if !at.intersects(cell.expand(GAP)) {
+            return (said, at);
+        }
+        let beside = room.x - up.x - 2.0 * GAP;
+        if up.x < room.x && beside > 0.0 {
+            let said = laid(beside);
+            let at = Rect::from_center_size(pos2(f32::midpoint(up.x, room.x), middle.y.max(said.size().y / 2.0)), said.size());
+            return (said, at);
+        }
+        let at = Rect::from_center_size(pos2(middle.x, up.y + said.size().y / 2.0), said.size());
+        (said, at)
     }
 
     /// The style of the scroll bar, the size of a cell and the number of columns.
@@ -437,6 +468,50 @@ fn thumb_order(
 mod tests {
     use super::{engine_sign, thumb_order, too_large_sign};
     use crate::icons::Icon;
+
+    /// An empty folder says so without covering "..", from the least window to a large one, with
+    /// thumbnails small and large, in the cells and in the rows; in the middle where there is room.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_empty_folder_is_said_beside_its_up_cell() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::grid_list::{ROW, View};
+        use eframe::egui::{Rect, vec2};
+        if own_folder("grid::tests::an_empty_folder_is_said_beside_its_up_cell") {
+            return;
+        }
+        let dir = folder("grid-empty", &["a.png"]);
+        std::fs::create_dir(dir.join("nothing here")).unwrap();
+        let mut h = Harness::new(&dir);
+        let inside = h.app.item_path(0).unwrap();
+        h.app.set_dir(inside);
+        h.until(|a| matches!(a.listings.get(&a.dir), Some(Ok(l)) if l.files.is_empty()), "the empty folder");
+        h.keep_painted = true;
+        for view in [View::Grid, View::Details] {
+            h.app.act = Some(crate::actions::Act::View(view));
+            for (size, thumb) in [(crate::frame::LEAST_WINDOW.into(), 160.0), (crate::frame::LEAST_WINDOW.into(), 256.0), (vec2(900.0, 500.0), 256.0), (vec2(1280.0, 800.0), 160.0)] {
+                for lang in ["it", "en"] {
+                    (h.size, h.app.thumb_size, h.app.i18n) = (size, thumb, crate::i18n::I18n::new(lang));
+                    (0..3).for_each(|_| h.frame(Vec::new()));
+                    // From the top, whatever the size before left in sight.
+                    (h.app.scroll_top, h.app.settings.remember_scroll) = (true, false);
+                    h.frame(Vec::new());
+                    let what = format!("{view:?}, {size:?}, {thumb}, {lang}");
+                    let grid = h.app.grid_rect.unwrap();
+                    let said = h.painted.iter().find(|(t, _)| *t == h.app.empty_text()).unwrap_or_else(|| panic!("{what}: not said")).1;
+                    // The first cell, "..", at the least; or its row.
+                    let up = if view == View::Details { vec2(grid.width(), ROW) } else { vec2(h.app.thumb_size + 16.0, h.app.thumb_size + 32.0) };
+                    assert!(!said.intersects(Rect::from_min_size(grid.min, up)), "{what}: {said:?} over the first {up:?} of {grid:?}");
+                    if grid.width() > 2.0 * up.x + 20.0 {
+                        assert!(grid.contains_rect(said), "{what}: {said:?} out of {grid:?}");
+                    }
+                    if size.x == 1280.0 {
+                        assert!((said.center() - grid.center()).length() < 12.0, "{what}: not in the middle");
+                    }
+                }
+            }
+        }
+    }
 
     /// Audit 1.9: a row scrolled rewrites the thumbnail queue with the positions only: it held a
     /// copy of the file (path, size, date) of nearly every file of the folder, at every row.

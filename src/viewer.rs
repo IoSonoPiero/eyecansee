@@ -102,15 +102,17 @@ impl App {
     }
 
     /// #311 (Piero, 24/11): in the viewer a button of the bars that has the keyboard (reached with
-    /// Tab) keeps only Tab, Enter and Space, and on the zoom slider ← and →; any other key lets it
-    /// go first, so the viewer reads the key as with nothing focused: Esc, the arrows, and the own
-    /// keys of a video, a panorama, a model or a drawing. Before the pass (`raw_input_hook`), so
+    /// Tab) keeps only Tab, Shift+Tab, Enter and Space, and on the zoom slider ← and →; any other
+    /// key, these too with Shift, Ctrl or Alt, lets it go first, so the viewer reads the key as with
+    /// nothing focused: Esc, the arrows, and the own keys of a video, a panorama, a model or a
+    /// drawing. So do the menus lit with Alt or F10, or two would be lit. Before the pass (`raw_input_hook`), so
     /// that egui does not move the keyboard to another button with the arrows.
     pub(crate) fn viewer_bar_keys(&mut self, ctx: &egui::Context, raw: &egui::RawInput) {
         let modal = ctx.memory(|m| m.top_modal_layer()).is_some();
         // Not with a page over the viewer (Save as, Find duplicates, Edit pages): its controls keep the keys.
         let page = self.convert.is_some() || self.page_over();
-        if self.viewing.is_none() || self.editor.is_some() || page || modal || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
+        let menus = crate::menu::keys_ui::lit_bar(ctx);
+        if self.viewing.is_none() || self.editor.is_some() || page || modal || ctx.text_edit_focused() || (egui::Popup::is_any_open(ctx) && !menus) {
             return;
         }
         let Some(id) = ctx.memory(|m| m.focused()) else { return };
@@ -120,10 +122,15 @@ impl App {
         }
         let slider = crate::zoom_bar::slider_focused(ctx);
         let other = raw.events.iter().any(|e| match e {
-            egui::Event::Key { key, pressed: true, .. } => !matches!(key, Key::Tab | Key::Enter | Key::Space) && !(slider && matches!(key, Key::ArrowLeft | Key::ArrowRight)),
+            // Ctrl + C, X and V come as these, not as keys.
+            egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) | egui::Event::PasteImage(_) => true,
+            // Shift comes as a key too, before the Tab it goes with: alone it is no key of the viewer.
+            egui::Event::Key { key, pressed: true, .. } if crate::menu::keys_ui::is_modifier(*key) => false,
+            egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } => !(modifiers.is_none() || modifiers.shift_only()),
+            egui::Event::Key { key, pressed: true, modifiers, .. } => modifiers.any() || !(matches!(key, Key::Enter | Key::Space) || slider && matches!(key, Key::ArrowLeft | Key::ArrowRight)),
             _ => false,
         });
-        if other {
+        if other || menus {
             ctx.memory_mut(|m| m.surrender_focus(id));
         }
     }
@@ -444,6 +451,7 @@ impl App {
         self.compare_left(current);
         let mut chosen = None;
         if let Some(response) = self.model_view(ui) {
+            self.name_shown(&response, current, egui::Role::Image);
             if response.double_clicked() {
                 self.viewer_double_click(ui.ctx(), self.measure_in_use());
             }
@@ -470,6 +478,7 @@ impl App {
         if let Some((tex, held)) = shown {
             let rect = ui.available_rect_before_wrap();
             let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+            self.name_shown(&response, current, egui::Role::Image);
             // A PDF: its pages one under the other (PDF35).
             #[cfg(feature = "pdf")]
             let column = held.is_none() && self.pdf_column(ui, &response, current);
@@ -505,6 +514,13 @@ impl App {
         if chosen.is_some() {
             self.act = chosen;
         }
+    }
+
+    /// What shows the file at `current` (`response`), which Tab reaches: a screen reader says the
+    /// file's name, it said "Unknown".
+    pub(crate) fn name_shown(&self, response: &egui::Response, current: usize, role: egui::Role) {
+        let name = self.files().get(current).map_or("", |f| crate::source::name(&f.path));
+        response.widget_info(|| egui::WidgetInfo::labeled(role, true, name));
     }
 
     /// In place of a picture not shown: a card of what it needs (an engine, the additional
@@ -593,7 +609,7 @@ impl App {
             (false, false, false, false)
         } else {
             ui.input(|i| {
-                let key = |k| i.key_pressed(k) && !i.modifiers.command;
+                let key = |k| plain_press(i, k);
                 (key(Key::Plus) || key(Key::Equals), key(Key::Minus), key(Key::Num0), key(Key::Num1))
             })
         };
@@ -704,6 +720,12 @@ fn wheel_events(events: &[egui::Event], wheel_zoom: bool) -> (f32, f32, f32) {
         }
     }
     (wheel, next, pinch)
+}
+
+/// `key` pressed in this pass without Ctrl, which with +, − and 0 is the size of the interface. Ctrl
+/// as it was at the press: at the end of a slow frame it may be up already.
+pub(crate) fn plain_press(i: &egui::InputState, key: Key) -> bool {
+    i.events.iter().any(|e| matches!(e, egui::Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && !modifiers.command))
 }
 
 /// Notches of a wheel event, up positive: a mouse gives lines, a touchpad points.

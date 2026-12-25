@@ -2,6 +2,7 @@
 //! reaches them as `App::key_answer` (`raw_input_hook`), taken by the window on top (`App::answer`)
 //! and passed in as `answer`. Tab, Shift+Tab and the arrows move between the buttons, Enter and
 //! Space press the one highlighted (#311): they reach the row of buttons (`buttons`) as a `Nav`.
+//! Page Down and Page Up scroll a text longer than its window (`turn_page`).
 //! Each window opens on its default button: the main choice, or the safe one when the main choice
 //! cannot be undone (decided with Piero on 24/11: `bozze/issue-311-pulsanti-fable.md`).
 
@@ -83,9 +84,40 @@ fn nav_id() -> egui::Id {
     egui::Id::unique("confirm-nav")
 }
 
-/// The keys of the buttons are not for the windows of this frame (the guide over them, #196).
+/// The keys of the buttons, and those of a long text, are not for the windows of this frame (the
+/// guide over them, #196).
 pub(crate) fn drop_nav(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.remove::<Nav>(nav_id()));
+    ctx.data_mut(|d| {
+        d.remove::<Nav>(nav_id());
+        d.remove::<Page>(page_id());
+    });
+}
+
+/// Page Down (`true`) or Page Up pressed over a window that asks or tells.
+#[derive(Clone, Copy)]
+struct Page(bool);
+
+/// Where the `Page` of this frame waits for the text of the window on top.
+fn page_id() -> egui::Id {
+    egui::Id::unique("confirm-page")
+}
+
+/// In a scroll area of a window that asks or tells, `height` tall: Page Down and Page Up of this
+/// frame turn it, a line of the page before still in sight. Only of the window on top.
+pub(crate) fn turn_page(ui: &egui::Ui, height: f32) {
+    if ui.ctx().memory(|m| m.top_modal_layer()).is_some_and(|top| top != ui.layer_id()) {
+        return;
+    }
+    let asked = ui.ctx().data_mut(|d| {
+        let p = d.get_temp::<Page>(page_id());
+        d.remove::<Page>(page_id());
+        p
+    });
+    let Some(Page(down)) = asked else { return };
+    let line = ui.text_style_height(&egui::TextStyle::Body);
+    let by = (height - line).max(line);
+    // At once: a second press during an animation would start from where the first one is by then.
+    ui.scroll_with_delta_animation(egui::vec2(0.0, if down { -by } else { by }), egui::style::ScrollAnimation::none());
 }
 
 /// The button highlighted after `nav`, and the one pressed: `on`, which buttons can be used;
@@ -301,7 +333,7 @@ impl App {
     /// Open location, Convert and resize and the editor's Resize have fields to type in: there
     /// the keys go to the field. `true`: the keys were the confirmation's (`raw_input_hook`).
     pub(crate) fn asking_keys(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) -> bool {
-        ctx.data_mut(|d| d.remove::<Nav>(nav_id()));
+        drop_nav(ctx);
         // The folder chooser of Save as and Convert, a modal: its folders and buttons take Tab,
         // the arrows and Enter as egui gives them (Piero, 24/11, W3.4).
         let picking = self.convert.as_ref().is_some_and(crate::convert::Window::picking) || (self.batch.is_some() && self.batch_form.as_ref().is_some_and(crate::batch_page::Form::picking)) || self.pdf_pages_name() == Some(Front::Chooser);
@@ -340,7 +372,7 @@ impl App {
         // Only with the tip on top: a message over it keeps its arrows for its buttons (#311).
         let tip = self.tip.is_some() && !self.help.open && on_top(ctx, "tip");
         let mut turn = None;
-        let mut nav = None;
+        let (mut nav, mut page) = (None, None);
         let chosen = chosen(ctx);
         raw_input.events.retain(|e| match e {
             e if crate::help::stays(typing, e) => true,
@@ -351,7 +383,7 @@ impl App {
             egui::Event::Key { key: egui::Key::Enter | egui::Key::Space, .. } if chosen => true,
             egui::Event::Key { key: egui::Key::Tab, pressed: true, .. } if free_tab => true,
             egui::Event::Key { key, pressed: true, repeat, modifiers, .. } => {
-                use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Enter, Escape, Space, Tab};
+                use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Enter, Escape, PageDown, PageUp, Space, Tab};
                 match key {
                     Enter | Escape | Space if *repeat => {}
                     // Enter still says "yes" to the windows that read `answer` only; the rows of
@@ -368,6 +400,7 @@ impl App {
                     Tab => nav = Some(if modifiers.shift { Nav::Prev } else { Nav::Next }),
                     ArrowRight | ArrowDown => nav = Some(Nav::Next),
                     ArrowLeft | ArrowUp => nav = Some(Nav::Prev),
+                    PageDown | PageUp => page = Some(Page(*key == PageDown)),
                     _ => {}
                 }
                 false
@@ -377,6 +410,9 @@ impl App {
         });
         if let Some(n) = nav {
             ctx.data_mut(|d| d.insert_temp(nav_id(), n));
+        }
+        if let Some(p) = page {
+            ctx.data_mut(|d| d.insert_temp(page_id(), p));
         }
         if let (Some(next), Some(open)) = (turn, &mut self.tip) {
             open.turn(next);
@@ -571,6 +607,49 @@ pub(crate) fn follow_focus(ui: &egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Page Down and Page Up turn a text longer than its window (a message; `ask_look::told`, the
+    /// same for the others): to its last line and back, a line of the page before still in sight;
+    /// the highlighted button and what is under the window stay as they are.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn page_down_and_up_turn_a_long_message() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("confirm::tests::page_down_and_up_turn_a_long_message") {
+            return;
+        }
+        let mut h = Harness::new(&folder("confirm-page", &["a.png", "b.png"]));
+        (h.size, h.keep_painted) = (egui::vec2(675.0, 400.0), true);
+        let lines: Vec<String> = (0..60).map(|i| format!("Made-up line {i}")).collect();
+        h.app.tell_notice(crate::save_dialogs::Notice::new("Made-up title".into(), lines.join("\n\n")));
+        // The handle of the bar of the window: narrow, at the right of its middle.
+        let bar = |h: &Harness| {
+            let window = h.ctx.memory(|m| m.area_rect(egui::Id::unique("notice"))).unwrap();
+            let handle = |r: &egui::Rect| r.width() <= 12.0 && r.height() >= 12.0 && r.left() > window.center().x && window.contains_rect(*r);
+            h.shapes.iter().find_map(|s| if let egui::Shape::Rect(r) = s { (r.fill.a() > 0 && handle(&r.rect)).then_some(r.rect) } else { None })
+        };
+        let settle = |h: &mut Harness| (0..3).for_each(|_| h.frame(Vec::new()));
+        let seen = |h: &Harness| (0..60).filter(|i| h.visible(&lines[*i])).collect::<Vec<_>>();
+        settle(&mut h);
+        let (first, selected, button) = (seen(&h), h.app.selected, h.ctx.memory(|m| m.focused()));
+        assert!(first.first() == Some(&0) && first.len() > 2 && first.len() < 30, "{first:?}");
+        assert!(bar(&h).is_some_and(|b| h.painted.iter().filter(|(t, _)| lines.contains(t)).all(|(_, r)| r.right() <= b.left())), "no bar beside the text, the pointer away: {:?}", bar(&h));
+        h.key(egui::Key::PageDown);
+        settle(&mut h);
+        let second = seen(&h);
+        assert!(second[0] > 0 && second[0] <= first.last().unwrap() + 1, "a line skipped: {first:?} {second:?}");
+        // One press for each frame, as a key held down: to the end, not beyond.
+        (0..60).for_each(|_| h.key(egui::Key::PageDown));
+        settle(&mut h);
+        assert_eq!(seen(&h).last(), Some(&59));
+        h.key(egui::Key::PageUp);
+        settle(&mut h);
+        assert!(!seen(&h).contains(&59));
+        (0..60).for_each(|_| h.key(egui::Key::PageUp));
+        settle(&mut h);
+        assert_eq!(seen(&h), first);
+        assert!(h.app.notice.is_some() && h.app.selected == selected && button.is_some() && h.ctx.memory(|m| m.focused()) == button, "the keys reached something else");
+    }
 
     /// Enter and Esc go to the modal on top only, and to any window when none is on top (#196).
     #[test]

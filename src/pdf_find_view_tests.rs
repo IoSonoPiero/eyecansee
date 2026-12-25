@@ -34,6 +34,33 @@ fn open_pdf(name: &str) -> (Harness, String, std::path::PathBuf) {
     (h, b, dir.join("b.pdf"))
 }
 
+/// Shift+Tab goes back through the bars of a PDF as Tab goes through them, also with the box of
+/// Ctrl+F open (`window_keys`).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn shift_tab_goes_back_through_the_bars() {
+    if own_folder_with("pdf_find_view::tests::shift_tab_goes_back_through_the_bars", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let (mut h, ..) = open_pdf("pdf-tab");
+    crate::window_keys::both_ways(&mut h, "viewer, a PDF", 5);
+    crate::window_keys::file_named(&mut h, "b.pdf");
+    // Its pages in the strip, and its scroll bars: both once it is zoomed.
+    h.app.zoom_bar.ask = Some(crate::zoom::Ask::To(3.0));
+    h.frame(Vec::new());
+    let names: Vec<String> = h.names().into_values().collect();
+    let i18n = &h.app.i18n;
+    for name in [i18n.t_args("pages-page", &[("n", "2")]), i18n.t("pdf-scroll-down"), i18n.t("pdf-scroll-across")] {
+        assert!(names.contains(&name), "{name} not among {names:?}");
+    }
+    crate::window_keys::file_named(&mut h, "b.pdf");
+    h.blur();
+    h.key_with(Key::F, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    assert!(h.app.pdf_find_open() && focused(&h), "Ctrl+F: the box");
+    crate::window_keys::both_ways(&mut h, "viewer, a PDF with the box of Ctrl+F", 5);
+}
+
 /// A PDF opened from the results of Find duplicates: the viewer is over them and has its keys, the
 /// box Ctrl+F's. Back on the results the box is closed, and Ctrl+F opens none under them.
 #[test]

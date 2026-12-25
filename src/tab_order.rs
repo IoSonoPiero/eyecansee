@@ -8,6 +8,30 @@ use crate::App;
 use crate::navigation::Go;
 use crate::tree::Focus;
 
+/// Before the controls Tab passes over (the menus of the bar) are drawn: one of them that got the
+/// keyboard from Shift+Tab gives it on to the control before the first of them, or to the last of
+/// the window. Not once they are drawn: egui goes back to the control it drew last, and gave the
+/// keyboard to the last of them again.
+pub(crate) fn pass_back(ctx: &egui::Context, of_them: impl Fn(egui::Id) -> bool) {
+    let back = |m: &egui::Memory| m.focused().filter(|_| m.focused_via() == Some(egui::FocusDirection::Previous));
+    if let Some(id) = ctx.memory(back).filter(|id| of_them(*id)) {
+        ctx.memory_mut(|m| {
+            m.surrender_focus(id);
+            m.move_focus(egui::FocusDirection::Previous);
+        });
+    }
+}
+
+/// A control Tab passes over, just drawn: the keyboard Tab gave it goes on to the next one drawn.
+pub(crate) fn pass_on(r: &egui::Response) {
+    if r.has_focus() && r.ctx.memory(|m| m.focused_via()) == Some(egui::FocusDirection::Next) {
+        r.ctx.memory_mut(|m| {
+            m.surrender_focus(r.id);
+            m.move_focus(egui::FocusDirection::Next);
+        });
+    }
+}
+
 impl App {
     /// The folders of the tree (of the computer, or of the open device), and where the open one
     /// is among them.

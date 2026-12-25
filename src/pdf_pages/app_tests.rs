@@ -192,6 +192,7 @@ fn the_keys_of_the_page() {
         h.frame(Vec::new());
         assert!(h.ctx.memory(|m| m.focused()).is_some(), "Tab {n}: the keyboard lost");
     }
+    crate::window_keys::both_ways(&mut h, "Edit pages of a PDF", 5);
     h.app.pdf_pages.page.as_mut().unwrap().look.go(0);
     h.frame(Vec::new());
     h.frame(Vec::new());

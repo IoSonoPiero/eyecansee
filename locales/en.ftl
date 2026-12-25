@@ -38,6 +38,7 @@ video-on = 30 seconds forward (L)
 video-chapter-back = Previous chapter (Ctrl + Page Up)
 video-chapter-on = Next chapter (Ctrl + Page Down)
 video-chapter-number = Chapter { $n }
+video-timeline = Playback position
 video-timeline-chapter = { $time } · { $chapter }
 video-speed = Speed
 video-speed-normal = Normal
@@ -922,7 +923,10 @@ meta-file-date = File date
 meta-pixels = Pixels
 meta-pages = Pages
 meta-pages-of = { $total } (data of page { $n })
-meta-bytes = bytes
+meta-bytes = { $n ->
+    [one] byte
+   *[other] bytes
+}
 thousands-separator = ,
 meta-camera = Camera
 meta-shot = Shot
@@ -3575,6 +3579,8 @@ pdf-layers-old = The PDF engine you have cannot show the layers of this document
 pdf-layers-fixed = EyeCanSee cannot change the layers of this document: it is shown with the layers that are on to begin with.
 pdf-layers-locked = The author of this document does not allow changing this layer
 pdf-page-field-hint = Click to type the page number
+pdf-scroll-down = Vertical scroll bar
+pdf-scroll-across = Horizontal scroll bar
 pdf-strip-show = Show the page thumbnails (F9)
 pdf-strip-hide = Hide the page thumbnails (F9)
 menu-pdf-strip = Page thumbnails
@@ -3794,10 +3800,13 @@ crypt-left-no-copy = the encrypted file is gone, or it changed: the original is 
 crypt-left-stopped = you cancelled: it is untouched
 crypt-left-not-empty = it still holds something
 crypt-left-refused = it is untouched, the system did not let it be destroyed: { $reason }
-crypt-left-ruined = it was already overwritten, but not deleted: **use only the one in the encrypted file**, this one can be deleted. { $reason }
+crypt-left-ruined = it was already overwritten, but not deleted ({ $reason }): **use only the one in the encrypted file**, this one can be deleted.
 # At a start, the originals of a destruction cut short that are still there (src/crypt_left.rs);
 # their paths come under it.
-crypt-start-title = Original not destroyed
+crypt-start-title = { $n ->
+    [one] Original not destroyed
+   *[other] Originals not destroyed
+}
 crypt-start-left = { $n ->
     [one] The destruction of the originals was interrupted, and EyeCanSee could not finish it for this file.
 
@@ -3808,6 +3817,20 @@ crypt-start-left = { $n ->
 }
 # When the encrypted file is not there or not whole: before the reason, and alone in the question
 # before deleting for good.
+# The same window, for those whose turn had not come: under their own names.
+crypt-start-unreached = { $n ->
+    [one] The destruction of the originals was interrupted before it reached this file.
+
+    It is still on the disk, not encrypted, under its own name:
+   *[other] The destruction of the originals was interrupted before it reached these files.
+
+    They are still on the disk, not encrypted, under their own names:
+}
+# The button that leaves them there for good: nothing is asked again.
+crypt-start-keep = { $n ->
+    [one] Keep it
+   *[other] Keep them
+}
 crypt-start-only = { $n ->
     [one] It may be the only copy left
    *[other] They may be the only copies left

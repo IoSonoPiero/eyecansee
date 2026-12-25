@@ -982,6 +982,7 @@ mod tests {
             h.app.options_tab = tab;
             h.blur();
             crate::audit_family_1::focus_stays_in_window(&mut h);
+            crate::window_keys::both_ways(&mut h, &format!("Options, {tab:?}"), 4);
             assert!(h.app.options && h.app.options_tab == tab, "Options closed, or left the page {tab:?}");
         }
     }

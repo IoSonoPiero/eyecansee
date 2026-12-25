@@ -37,6 +37,11 @@ pub(crate) fn size(i18n: &I18n, bytes: u64) -> String {
     format!("{}{NBSP}{}", n.replace('.', &i18n.t("decimal-separator")), i18n.t(unit))
 }
 
+/// "bytes" after the number `n`, "byte" after one.
+pub(crate) fn bytes_word(i18n: &I18n, n: u64) -> String {
+    i18n.t_args("meta-bytes", &[("n", &n.to_string())])
+}
+
 /// A number as it is saved, with a dot ("44.1", "f/1.8"), in the language's decimal separator (MBN).
 pub(crate) fn decimal(i18n: &I18n, n: &str) -> String {
     n.replace('.', &i18n.t("decimal-separator"))
