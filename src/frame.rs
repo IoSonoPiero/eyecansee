@@ -111,6 +111,7 @@ impl App {
         }
         self.probe_chosen(ctx);
         self.update_title(ctx);
+        self.name_window(ctx);
         self.note_window(ctx);
     }
 

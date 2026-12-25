@@ -267,3 +267,199 @@ fn the_item_the_grid_scrolls_to() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// The frames after what was done until now: what they said by themselves is `want`, once each.
+fn told(h: &mut Harness, want: &[&str], when: &str, wrong: &mut Vec<String>) {
+    // Longer than any of it takes; what is said again at every frame shows.
+    (0..10).for_each(|_| h.frame(Vec::new()));
+    let said = std::mem::take(&mut h.announced);
+    if said != want {
+        wrong.push(format!("{when}: said {said:?}, not {want:?}"));
+    }
+}
+
+/// The menus from the keyboard: F10, the arrows, a submenu, Esc, over the grid and from the field
+/// of the address: the menu or the entry lit, the deepest.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_menus_from_the_keyboard() {
+    use crate::menu::keys_ui::{nav, open_texts};
+    if own_folder("tab_order::reader_tests::the_menus_from_the_keyboard") {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for field in [false, true] {
+        let mut h = on_folder(&format!("reader-menus-{field}"), View::Grid);
+        h.key(Key::End);
+        if field {
+            h.ctx.memory_mut(|m| m.request_focus(crate::menu::address_id()));
+            (0..3).for_each(|_| h.frame(Vec::new()));
+            assert!(h.ctx.memory(|m| m.focused()).is_some(), "the field of the address has not the keyboard");
+        }
+        let menus = ["menu-file", "menu-edit", "menu-image", "menu-view"].map(|id| h.app.i18n.t(id));
+        let mut press = |h: &mut Harness, key: Key| {
+            h.key(key);
+            (0..3).for_each(|_| h.frame(Vec::new()));
+            let at = nav(&h.ctx);
+            let texts = open_texts(&h.ctx);
+            // The entry lit in the menu, or in its submenu when one is there.
+            let lit = at.sub.unwrap_or(at.lit).and_then(|i| texts.get(i).cloned());
+            let want = lit.unwrap_or_else(|| menus[at.menu].clone());
+            let heard = h.heard();
+            if !heard.as_ref().is_some_and(|n| n.contains(&want)) {
+                wrong.push(format!("from the field {field}, {key:?}, {at:?}: {heard:?}, not {want:?}"));
+            }
+            at
+        };
+        assert!(press(&mut h, Key::F10).on, "F10 did not light the bar");
+        for _ in 0..3 {
+            press(&mut h, Key::ArrowRight);
+        }
+        assert!(press(&mut h, Key::ArrowDown).open, "↓ did not open the menu");
+        // Down to the first submenu, and in it.
+        let into = (0..20).any(|_| {
+            press(&mut h, Key::ArrowDown);
+            press(&mut h, Key::ArrowRight).sub.is_some()
+        });
+        assert!(into, "no submenu reached, {:?}", nav(&h.ctx));
+        press(&mut h, Key::ArrowDown);
+        while nav(&h.ctx).on {
+            h.key(Key::Escape);
+        }
+        if !field {
+            says(&mut h, "c.png", "the menus closed");
+        }
+        assert_eq!(h.announced, Vec::<String>::new(), "the grid and the menus say nothing by themselves");
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The viewer says the file it goes to and the zoom a key gives, each once: nothing with the
+/// wheel, the pinch, in the slideshow, nor while nothing changes; the same file again, once more.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_file_and_the_zoom_of_the_viewer() {
+    if own_folder("tab_order::reader_tests::the_file_and_the_zoom_of_the_viewer") {
+        return;
+    }
+    let mut wrong = Vec::new();
+    let mut h = opened(&folder("reader-viewer", &["a.png", "b.png", "c.png"]), View::Grid);
+    let shown = |a: &crate::App| a.viewing.is_some() && a.zoom_of == a.viewing;
+    let percent = |h: &Harness| crate::zoom::percent_text(h.app.zoom_shown, ".", "%");
+    h.app.activate(0);
+    h.until(shown, "the picture shown");
+    told(&mut h, &["a.png"], "opened", &mut wrong);
+    for (key, want) in [(Key::ArrowRight, "b.png"), (Key::ArrowRight, "c.png"), (Key::ArrowLeft, "b.png")] {
+        h.key(key);
+        h.until(shown, "the picture shown");
+        told(&mut h, &[want], &format!("{key:?}"), &mut wrong);
+    }
+    let fitted = percent(&h);
+    for key in [Key::Plus, Key::Plus, Key::Minus, Key::Num0] {
+        let before = percent(&h);
+        h.key(key);
+        let now = percent(&h);
+        assert_ne!(before, now, "{key:?} did not zoom");
+        told(&mut h, &[&now], &format!("{key:?}"), &mut wrong);
+    }
+    assert_eq!(percent(&h), fitted);
+    // The wheel and the pinch zoom without a word, then the wheel changes file.
+    let over = egui::Event::PointerMoved(egui::pos2(640.0, 400.0));
+    let wheel = |y| egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, y), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE };
+    h.app.settings.wheel_zoom = true;
+    h.frame(vec![over.clone()]);
+    for (what, event) in [("the wheel", wheel(1.0)), ("the pinch", egui::Event::Zoom(1.4))] {
+        let before = percent(&h);
+        h.frame(vec![over.clone(), event]);
+        assert_ne!(before, percent(&h), "{what} did not zoom");
+        told(&mut h, &[], &format!("{what} zooms"), &mut wrong);
+    }
+    h.app.settings.wheel_zoom = false;
+    let before = h.app.viewing;
+    h.frame(vec![over, wheel(-1.0)]);
+    assert_ne!(before, h.app.viewing, "the wheel did not change file");
+    h.until(shown, "the picture shown");
+    told(&mut h, &[], "the wheel changes file", &mut wrong);
+    // The slideshow, moved with the arrows too.
+    let ctx = h.ctx.clone();
+    let path = h.app.files()[0].path.clone();
+    h.app.start_show(&ctx, Some(path));
+    h.frame(Vec::new());
+    h.key(Key::ArrowRight);
+    assert!(h.app.show.is_some(), "no slideshow");
+    told(&mut h, &[], "the slideshow", &mut wrong);
+    h.app.show = None;
+    h.app.close_viewer();
+    told(&mut h, &[], "the grid", &mut wrong);
+    for _ in 0..2 {
+        h.app.activate(1);
+        h.until(shown, "the picture shown");
+        told(&mut h, &["b.png"], "the same file again", &mut wrong);
+        h.app.close_viewer();
+        h.frame(Vec::new());
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// An error in the bar is said whole when it comes, once, and again when it comes back; not in a
+/// slideshow. On Linux the window has its title as its name, in the viewer "EyeCanSee".
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn an_error_of_the_bar_and_the_name_of_the_window() {
+    if own_folder("tab_order::reader_tests::an_error_of_the_bar_and_the_name_of_the_window") {
+        return;
+    }
+    let mut wrong = Vec::new();
+    let dir = folder("reader-error", &["a.png", "c.png"]);
+    // Not a picture at all: made up, named as one.
+    std::fs::write(dir.join("b.png"), b"not a picture, made up for the test").unwrap();
+    let mut h = opened(&dir, View::Grid);
+    let named = |h: &Harness, when: &str, wrong: &mut Vec<String>| {
+        // The title in the grid; in the viewer, which says the file by itself, the program alone.
+        let name = if h.app.viewing.is_some() || h.app.show.is_some() { "EyeCanSee" } else { h.app.title.as_str() };
+        let want = cfg!(target_os = "linux").then_some(name);
+        if h.window_named() != want {
+            wrong.push(format!("{when}: the window is {:?}, not {want:?}", h.window_named()));
+        }
+    };
+    named(&h, "the grid", &mut wrong);
+    h.app.activate(0);
+    h.until(|a| a.zoom_of == Some(0), "the picture shown");
+    told(&mut h, &["a.png"], "opened", &mut wrong);
+    named(&h, "the viewer", &mut wrong);
+    assert!(h.app.title.starts_with("a.png (1 of 3)"), "{}", h.app.title);
+    for back in [Key::ArrowLeft, Key::ArrowRight] {
+        // Read ahead: its error comes with it, and has its name.
+        h.until(|a| a.full.contains_key(&1), "the damaged file read ahead");
+        h.key(if back == Key::ArrowLeft { Key::ArrowRight } else { Key::ArrowLeft });
+        h.until(|a| a.viewing == Some(1) && a.viewer_error().is_some(), "the damaged file read");
+        let error = h.app.viewer_error().unwrap();
+        assert!(error.contains("b.png"), "{error}");
+        told(&mut h, &[&error], "a damaged file", &mut wrong);
+        h.key(back);
+        h.until(|a| a.zoom_of == a.viewing, "the picture shown");
+        told(&mut h, &[if back == Key::ArrowLeft { "a.png" } else { "c.png" }], "past it", &mut wrong);
+        if back == Key::ArrowLeft {
+            h.app.viewing = Some(2);
+            h.until(|a| a.zoom_of == a.viewing, "the picture shown");
+            told(&mut h, &["c.png"], "the last", &mut wrong);
+        }
+    }
+    h.app.close_viewer();
+    told(&mut h, &[], "back to the grid", &mut wrong);
+    named(&h, "back to the grid", &mut wrong);
+    assert!(h.app.title.contains("reader-error"), "{}", h.app.title);
+    let ctx = h.ctx.clone();
+    let path = h.app.files()[0].path.clone();
+    h.app.start_show(&ctx, Some(path));
+    h.app.error = Some("Made-up error: of the slideshow.".into());
+    told(&mut h, &[], "an error in the slideshow", &mut wrong);
+    assert!(h.app.show.is_some() && h.app.error.is_some());
+    named(&h, "the slideshow", &mut wrong);
+    h.app.show = None;
+    h.app.error = Some("Made-up error: after the slideshow.".into());
+    told(&mut h, &["Made-up error: after the slideshow."], "an error in the grid", &mut wrong);
+    h.app.error = None;
+    told(&mut h, &[], "the bar closed", &mut wrong);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
