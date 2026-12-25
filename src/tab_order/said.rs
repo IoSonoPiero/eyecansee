@@ -16,6 +16,13 @@ struct Said {
     lit: Option<egui::Id>,
     error_now: String,
     error: Line,
+    /// The text of the bar in the frame before.
+    bar: String,
+    /// The slideshow was there in the frame before, and what the bar told in it.
+    show: bool,
+    unsaid: String,
+    /// The error said as the slideshow ended, which leaves the bar in the next frame, stays told.
+    held: bool,
     /// Everything else: the file and the zoom of the viewer, the selection.
     line: Line,
     /// The folder of the grid, and how many were opened until now (`cell`).
@@ -127,7 +134,7 @@ impl App {
     }
 
     /// Once everything is drawn: names, and what is new in this frame. In the slideshow nothing is
-    /// said.
+    /// said; an error come in it, once it ends (`error_said`).
     pub(crate) fn tell_reader(&self, ctx: &egui::Context) {
         super::name_egui_controls(ctx, &self.i18n);
         if !super::reader_asked(ctx) {
@@ -144,12 +151,8 @@ impl App {
             let has = ctx.memory(|m| m.focused()).filter(|id| ctx.has_accesskit_node(*id));
             ctx.accesskit_node_builder(has.unwrap_or_else(egui::accesskit_root_id), |node| node.set_active_descendant(entry.accesskit_id()));
         }
-        let error = std::mem::take(&mut said.error_now);
+        let new = self.error_said(&mut said);
         if self.show.is_none() {
-            let new = said.error.text != error;
-            if new {
-                said.error.say(error);
-            }
             self.viewer_said(ctx, &mut said, new);
             self.selection_said(ctx, &mut said);
             let opened = self.window_opened();
@@ -161,6 +164,36 @@ impl App {
         said.error.tell(ctx, accesskit::Role::Alert, accesskit::Live::Assertive);
         said.line.tell(ctx, accesskit::Role::Status, accesskit::Live::Polite);
         ctx.data_mut(|d| d.insert_temp(said_id(), said));
+    }
+
+    /// The error of the bar, said as it comes; whether it did. One come during the slideshow, a Save
+    /// that failed on a server, is said as that ends (ORCPRE, Piero, 25/12), though the bar goes with
+    /// it (`error_leaves_with_page`); closed with its ✕ before, it is not.
+    fn error_said(&self, said: &mut Said) -> bool {
+        let error = std::mem::take(&mut said.error_now);
+        let changed = said.bar != error;
+        said.bar.clone_from(&error);
+        let ended = std::mem::replace(&mut said.show, self.show.is_some()) && self.show.is_none();
+        if self.show.is_some() {
+            if changed {
+                said.unsaid = error;
+            }
+            return false;
+        }
+        let late = std::mem::take(&mut said.unsaid);
+        if ended && (changed || !late.is_empty()) {
+            // Gone from the bar already, or about to.
+            said.held = error.is_empty() || self.error.is_some();
+            said.error.say(if error.is_empty() { late } else { error });
+            return !said.error.text.is_empty();
+        }
+        if !changed {
+            return false;
+        }
+        if !(std::mem::take(&mut said.held) && error.is_empty()) {
+            said.error.say(error);
+        }
+        true
     }
 
     /// Save as, Convert or Resize, or the Options, open over the grid or the viewer: the title it is

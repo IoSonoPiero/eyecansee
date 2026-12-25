@@ -8,6 +8,7 @@ use crate::tiff_file;
 use seen::Seen;
 
 mod fresh;
+mod in_place;
 #[cfg(windows)]
 mod like;
 mod local;
@@ -28,6 +29,7 @@ mod like {
 #[cfg(windows)]
 pub(crate) use local::by_handle;
 pub(crate) use fresh::{Made, call, give, hold, on_disk, stage, taken};
+pub(crate) use in_place::over;
 pub(crate) use local::{closed_folder, copy_in_place};
 
 /// Writes a file whole: as `write_file`, nothing half written left at a failure. The program
@@ -151,7 +153,7 @@ async fn write_here(op: &Store, path: &str, size: u64, chunks: Chunks, existed: 
     }
     if let Some(file) = op.local_file(path) {
         let (chunks, relay) = source::sized(source::name(path), size, chunks);
-        return tokio::join!(local::write_over(op, path, file, chunks, away), relay).0;
+        return tokio::join!(local::write_over(op, path, file, (size, chunks), away), relay).0;
     }
     let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let (new, old) = (source::save_names(path).0, source::aside_name(path));

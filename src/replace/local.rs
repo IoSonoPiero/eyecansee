@@ -17,14 +17,13 @@
 //! - a file with more than one name (hard links), which a rename would split: the new file is
 //!   written whole under the hidden name first, renamed ".name.eyecansee-inplace" once whole,
 //!   then copied into the old file in place, so every name sees the new content; it is deleted
-//!   only when the copy is finished. Only that local copy can still fail halfway (a full disk), as
-//!   every write did before 0.76.0; then the new file takes the name on its own, whole. If the app
-//!   is closed during the copy, `Store::recover` finds the ".eyecansee-inplace" file whole and
-//!   makes the copy again.
+//!   only when the copy is finished. If that fails halfway (a full disk), the old bytes go back
+//!   (`in_place`). If the app is closed during the copy, `Store::recover` finds the
+//!   ".eyecansee-inplace" file whole and makes the copy again.
 //!
 //! A folder where no file can be made (no permission, as a folder of mode 555) whose file can be
 //! written: the hidden file cannot be there, and the new content is written into the file in
-//! place, as up to 0.75.0, with its old risk (a write that fails halfway leaves it cut).
+//! place, once whole on this computer (`in_place`).
 
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::Write;
@@ -38,13 +37,13 @@ use super::Chunks;
 
 /// `file`, the local path of `path` of `op`, replaced by the file of `chunks`; the file replaced
 /// sent `away` (a paste, #377: `crate::replaced`), and where it went, or deleted for good (`None`).
-pub(super) async fn write_over(op: &Store, path: &str, file: PathBuf, chunks: Chunks, away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
+pub(super) async fn write_over(op: &Store, path: &str, file: PathBuf, (size, chunks): (u64, Chunks), away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
     let real = real_file(&file);
     // `Store::recover` leaves the hidden file alone, also next to the file a link leads to.
     let saving: Vec<String> = [Some(path.to_string()), store_path(op, &real)].into_iter().flatten().collect();
     let saving = crate::save_lock::saving(op, saving);
     let cancel = crate::paste_stop::here();
-    let r = tokio::task::spawn_blocking(move || replace(&file, &real, (chunks, cancel), away)).await;
+    let r = tokio::task::spawn_blocking(move || replace(&file, &real, (size, chunks, cancel), away)).await;
     drop(saving);
     r.map_err(|e| ("error-detail", e.to_string()))?
 }
@@ -82,7 +81,7 @@ pub(super) fn at(file: &Path, what: &'static str) -> impl Fn(std::io::Error) -> 
 /// The work of `write_over`, in a thread where waiting on the disk is fine. `file` is the path
 /// asked for, `real` the file it leads to. A file reached through a link, one with more than one
 /// name, or one written in place is not sent `away`: it is replaced as before (#377).
-fn replace(file: &Path, real: &Path, (mut chunks, cancel): (Chunks, Cancel), away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
+fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, Cancel), away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
     let original = match OpenOptions::new().write(true).open(real) {
         Ok(f) => f,
         // Gone since it was seen, or a link that leads nowhere: a new file, written through the
@@ -103,7 +102,7 @@ fn replace(file: &Path, real: &Path, (mut chunks, cancel): (Chunks, Cancel), awa
         // The file opened for writing above: it can take the new content in place.
         Err(e) if closed_folder(&e) => {
             log!("replace {real:?}: no hidden file next to it ({e}), written in place");
-            return write_in_place(real, &mut chunks).map(|()| None);
+            return super::in_place::write(real, (size, &mut chunks, &cancel)).map(|()| None);
         }
         Err(e) => return Err(at(&temp, "write")(e)),
     };
@@ -120,18 +119,21 @@ fn replace(file: &Path, real: &Path, (mut chunks, cancel): (Chunks, Cancel), awa
         Some(Ok(a)) => Some(a),
         None => None,
     };
-    let placed = if shared {
+    if shared {
         // Under its own name the new file is known whole: a copy cut short is made again.
         let whole = real.with_file_name(crate::trash::in_place_name(&own));
-        std::fs::rename(&temp, &whole).and_then(|()| copy_in_place(&whole, real))
-    } else if gone.is_some() {
+        if let Err(e) = std::fs::rename(&temp, &whole) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(at(real, "replace")(e));
+        }
+        return super::in_place::names(&whole, real).map(|()| None);
+    }
+    let placed = if gone.is_some() {
         std::fs::rename(&temp, real).inspect(|()| like.iter().for_each(|l| super::like::give(l, real)))
     } else {
         put_over(&temp, real)
     };
     if placed.is_err() {
-        // Only the file still under ".eyecansee-new"; one left as ".eyecansee-inplace" is whole
-        // and its copy failed: `Store::recover` makes it again.
         let _ = std::fs::remove_file(&temp);
         if let Some(a) = &gone {
             crate::replaced::back_now(a);
@@ -145,7 +147,7 @@ fn replace(file: &Path, real: &Path, (mut chunks, cancel): (Chunks, Cancel), awa
 /// `like`, given what the file it replaces has (`keep`). Deleted at any failure, and by `cancel`.
 fn write_new(mut f: File, to: &Path, (chunks, cancel): (&mut Chunks, &Cancel), like: Option<(&Path, &Metadata)>) -> Result<(), Error> {
     let disk = at(to, "write");
-    let r = fill(&mut f, to, (chunks, Some(cancel)), &disk).and_then(|()| {
+    let r = fill(&mut f, to, (chunks, cancel), &disk).and_then(|()| {
         if let Some((real, meta)) = like {
             keep(&f, real, meta);
         }
@@ -159,10 +161,10 @@ fn write_new(mut f: File, to: &Path, (chunks, cancel): (&mut Chunks, &Cancel), l
 }
 
 /// The chunks written into `f`, the file `to`, up to `cancel`: heeded before each.
-fn fill(f: &mut File, to: &Path, (chunks, cancel): (&mut Chunks, Option<&Cancel>), disk: &impl Fn(std::io::Error) -> Error) -> Result<(), Error> {
+pub(super) fn fill(f: &mut File, to: &Path, (chunks, cancel): (&mut Chunks, &Cancel), disk: &impl Fn(std::io::Error) -> Error) -> Result<(), Error> {
     let mut steps = crate::stick::Steps::new(to.to_path_buf());
     while let Some(chunk) = chunks.blocking_recv() {
-        if cancel.is_some_and(Cancel::asked) {
+        if cancel.asked() {
             return Err(crate::paste_stop::CANCELLED);
         }
         let chunk = chunk.map_err(|e| ("error-detail", e.to_string()))?;
@@ -171,7 +173,7 @@ fn fill(f: &mut File, to: &Path, (chunks, cancel): (&mut Chunks, Option<&Cancel>
     }
     // In the tests: Cancel once the last piece is written.
     #[cfg(test)]
-    cancel.map(Cancel::asked);
+    cancel.asked();
     Ok(())
 }
 
@@ -179,16 +181,6 @@ fn fill(f: &mut File, to: &Path, (chunks, cancel): (&mut Chunks, Option<&Cancel>
 /// (a folder of mode 555, an ACL), or a disk mounted read-only.
 pub(crate) fn closed_folder(e: &std::io::Error) -> bool {
     matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem)
-}
-
-/// The file of `chunks` written into `real` in place, as up to 0.75.0: a write that fails halfway
-/// leaves it cut, and it is not deleted (in its folder it could not be, either). So Cancel is not
-/// heeded here: what is already read goes on, and a small file arrives whole.
-fn write_in_place(real: &Path, chunks: &mut Chunks) -> Result<(), Error> {
-    let disk = at(real, "write");
-    let mut f = OpenOptions::new().write(true).truncate(true).open(real).map_err(&disk)?;
-    fill(&mut f, real, (chunks, None), &disk)?;
-    f.sync_all().map_err(&disk)
 }
 
 /// A file opened to be written from the start. One that will replace another (`private`) can be
@@ -342,10 +334,10 @@ fn put_over(temp: &Path, real: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The whole new file `temp` copied into `real` in place, so that every name of `real` sees it;
-/// `temp` deleted only after (also by `Store::recover`, when a copy was cut short). If the copy
-/// fails halfway, `temp` takes the name instead: the new content is under it whole, and the other
-/// names keep the part copied.
+/// The whole new file `temp` copied into `real` in place again by `Store::recover`, a copy cut
+/// short, so that every name of `real` sees it; `temp` deleted only after. If this one fails too,
+/// `temp` takes the name instead: the new content is under it whole, and the other names keep the
+/// part copied (what they had was gone with the first copy).
 pub(crate) fn copy_in_place(temp: &Path, real: &Path) -> std::io::Result<()> {
     let copied = (|| {
         let mut from = File::open(temp)?;
@@ -547,11 +539,20 @@ mod tests {
         rt.block_on(write_whole(&op, "closed/a.jpg", b"new".to_vec())).unwrap();
         assert_eq!(std::fs::read(closed.join("a.jpg")).unwrap(), b"new");
         assert_eq!(std::fs::metadata(closed.join("a.jpg")).unwrap().ino(), ino, "written in place");
-        // A paste cancelled there with all of the file read: it arrives, or the old one would be cut.
+        // A paste cancelled there: the old one stays. Not once the new one is whole: it arrives.
+        let paste = |cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>| {
+            let over = crate::replace::write_replacing(&op, "closed/a.jpg", 5, crate::replace::whole(b"newer".to_vec()), Some(true), None, None);
+            rt.block_on(crate::paste_stop::heeded(cancel, over)).map(drop)
+        };
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let over = crate::replace::write_replacing(&op, "closed/a.jpg", 5, crate::replace::whole(b"newer".to_vec()), Some(true), None, None);
-        rt.block_on(crate::paste_stop::heeded(&cancel, over)).unwrap();
-        assert_eq!(std::fs::read(closed.join("a.jpg")).unwrap(), b"newer");
+        assert_eq!(paste(&cancel), Err(crate::paste_stop::CANCELLED));
+        assert_eq!(std::fs::read(closed.join("a.jpg")).unwrap(), b"new");
+        let cancel = std::sync::Arc::default();
+        // The look before its only piece, then the one after it.
+        crate::paste_stop::tests::press_at(&cancel, 1);
+        let r = paste(&cancel);
+        assert!(crate::paste_stop::tests::pressed(&cancel), "Cancel not pressed");
+        assert_eq!((r, std::fs::read(closed.join("a.jpg")).unwrap()), (Ok(()), b"newer".to_vec()));
         let e = rt.block_on(write_whole(&op, "closed/b.jpg", b"new".to_vec())).unwrap_err();
         assert_eq!(crate::fault::recognise(&e.1), Some((crate::fault::Kind::Denied, Some("b.jpg".into()))), "{e:?}");
         assert_eq!(std::fs::read(closed.join("b.jpg")).unwrap(), b"old");

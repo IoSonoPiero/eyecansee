@@ -56,7 +56,9 @@ pub use by_phone::LONG_SECS;
 pub use by_phone::{Bar, Data, Leave, Note, Seen, view};
 pub use progress::{Phase, Progress};
 pub use through_pc::Staging;
-pub(crate) use through_pc::{free_space, new_file_for, remove_left, room_for};
+pub(crate) use through_pc::{Held, free_space, new_file_for, remove_left, room_for};
+#[cfg(test)]
+pub(crate) use through_pc::staged_here;
 
 use item::{Present, copy_item};
 use left_out::{failed, make_folder};

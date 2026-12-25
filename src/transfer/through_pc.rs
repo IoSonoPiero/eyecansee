@@ -138,6 +138,12 @@ fn remove_left_in(dir: &Path, own: bool) -> Option<String> {
     crate::temp_file::remove_in(dir, "copies left on this computer", |name| !own || name.starts_with(&mine))
 }
 
+/// The files of this run on this computer now.
+#[cfg(test)]
+pub(crate) fn staged_here() -> usize {
+    folder().and_then(|dir| std::fs::read_dir(dir).ok()).map_or(0, |d| d.count())
+}
+
 /// What the names of this window's files start with: its name among the others, not its process
 /// number, which in the Flatpak two windows almost always share (audit 8/12 A.2).
 fn owner() -> &'static str {
@@ -176,6 +182,32 @@ fn new_file(dir: &Path, ending: &str) -> std::io::Result<(PathBuf, std::fs::File
 impl Drop for Staged {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.file);
+    }
+}
+
+/// A file of `folder` that holds what is about to be written in place where nothing can wait next to
+/// it (`replace::in_place`), removed when dropped.
+pub(crate) struct Held {
+    pub file: std::fs::File,
+    pub path: PathBuf,
+}
+
+impl Held {
+    /// A new empty one, when the disk has room for `size` bytes: a full disk otherwise. A small file
+    /// asks for no more than its size again to be left free.
+    pub(crate) fn new(size: u64) -> std::io::Result<Self> {
+        let dir = folder().ok_or_else(|| std::io::Error::other("no cache folder"))?;
+        if free_space(&dir).is_some_and(|free| !enough(free, size, size.min(PC_MARGIN))) {
+            // ERROR_DISK_FULL, ENOSPC: with its code, as the system gives it (`fault::recognise`).
+            return Err(std::io::Error::from_raw_os_error(if cfg!(windows) { 112 } else { 28 }));
+        }
+        new_file(&dir, "").map(|(path, file)| Held { file, path })
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
