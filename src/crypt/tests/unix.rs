@@ -55,12 +55,10 @@ fn a_name_that_ends_as_a_folder_of_windows() {
 /// A file that cannot be read is told, and the rest is encrypted; alone, it is an error.
 #[test]
 fn an_unreadable_file_is_told() {
+    crate::test_skip::as_a_user();
     let d = Dir::new("unreadable");
     let (bad, ok) = (d.put("in/bad", b"bad"), d.put("in/ok", b"ok"));
     std::fs::set_permissions(&bad, PermissionsExt::from_mode(0o000)).unwrap();
-    if std::fs::File::open(&bad).is_ok() {
-        return; // root reads everything
-    }
     let made = lock(&[bad.clone(), ok.clone()], &d.at("in.zip.age")).unwrap();
     assert!(matches!(&made.skipped[..], [(path, Skip::Unreadable(_))] if *path == bad));
     assert_eq!(made.checked.unwrap().items.iter().map(|i| &i.path).collect::<Vec<_>>(), [&ok]);
@@ -71,13 +69,13 @@ fn an_unreadable_file_is_told() {
 /// A folder that cannot be written: an error, and nothing left.
 #[test]
 fn a_folder_read_only() {
+    crate::test_skip::as_a_user();
     let d = Dir::new("read-only");
     let src = d.put("in/a", b"a");
     std::fs::set_permissions(d.at("in"), PermissionsExt::from_mode(0o500)).unwrap();
     let r = lock(&[src], &d.at("in/a.age"));
     std::fs::set_permissions(d.at("in"), PermissionsExt::from_mode(0o700)).unwrap();
-    // Root writes everywhere.
-    assert!(matches!(&r, Err(Error::Write(e)) if e.kind() == std::io::ErrorKind::PermissionDenied) || r.is_ok());
+    assert!(matches!(&r, Err(Error::Write(e)) if e.kind() == std::io::ErrorKind::PermissionDenied), "{:?}", r.err());
 }
 
 /// `command` runs to its end without an error; not installed, the test fails.

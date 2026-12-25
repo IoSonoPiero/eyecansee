@@ -407,6 +407,7 @@ fn a_folder_not_made_and_still_listed_is_not_there() {
 #[test]
 fn a_file_the_phone_does_not_make_is_left_out() {
     use std::os::unix::fs::PermissionsExt;
+    crate::test_skip::as_a_user();
     let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let big = "made up ".repeat(3 << 17);
     for (what, content, there, inside) in [("small", PLAIN, false, false), ("big", big.as_str(), false, false), ("over", PLAIN, true, false), ("inside", PLAIN, false, true)] {
@@ -447,6 +448,7 @@ fn a_file_the_phone_does_not_make_is_left_out() {
 #[test]
 fn the_bar_comes_to_its_end_past_the_files_left_out() {
     use std::os::unix::fs::PermissionsExt;
+    crate::test_skip::as_a_user();
     let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let long = "b".repeat(251);
     let (photo, side, inside) = (format!("{long}.jpg"), format!("{long}.xmp"), format!("trip/{long}.jpg"));

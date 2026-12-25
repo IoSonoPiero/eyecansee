@@ -1108,6 +1108,8 @@ mod tests {
     #[test]
     fn a_video_saved_under_a_name_the_phone_refuses() {
         use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        #[cfg(unix)]
+        crate::test_skip::as_a_user();
         let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let root = std::env::temp_dir().join(format!("eyecansee-turned-refused-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

@@ -875,16 +875,15 @@ mod tests {
         assert!(h.app.notice.is_none() && h.app.error.is_none());
     }
 
-    /// The deletion in `h` goes on, every file of the folder `dir` refused from now on, until its
-    /// error: what the loader told; `None` as root (the CI's container), which nothing refuses.
+    /// The deletion in `h` goes on, every file of the folder `dir` refused from now on (`as_a_user`),
+    /// until its error: what the loader told.
     #[cfg(unix)]
-    fn refused(e: &mut Emptying, dir: &std::path::Path, held: tokio::sync::OwnedMutexGuard<Folders>) -> Option<Vec<Msg>> {
+    fn refused(e: &mut Emptying, dir: &std::path::Path, held: tokio::sync::OwnedMutexGuard<Folders>) -> Vec<Msg> {
         use std::os::unix::fs::PermissionsExt;
         let mode = |m| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(m)).unwrap();
         mode(0o555);
-        let root = std::fs::write(dir.join("root.probe"), b"").is_ok();
         drop(held);
-        let msgs = (!root).then(|| e.told(usize::MAX));
+        let msgs = e.told(usize::MAX);
         mode(0o755);
         msgs
     }
@@ -923,6 +922,7 @@ mod tests {
         if own_folder("loader::trash_folders::tests::emptying_the_trash_open_stopped_by_an_error") {
             return;
         }
+        crate::test_skip::as_a_user();
         for own in [&[][..], &["o0.png"][..]] {
             for together in [false, true] {
                 let (mut h, dir, _) = window_in_trash(&format!("trash-open-error-{}-{together}", own.len()), own, 3);
@@ -931,7 +931,7 @@ mod tests {
                 let held = run.clone().blocking_lock_owned();
                 let mut e = Emptying::start(&mut h);
                 let held = step_until(&run, held, || android_left(&dir).len() < 3);
-                let Some(msgs) = refused(&mut e, &dir, held) else { return };
+                let msgs = refused(&mut e, &dir, held);
                 let mut left = android_left(&dir);
                 left.sort();
                 assert_eq!(left.len(), 2, "stopped after the first");
@@ -953,15 +953,13 @@ mod tests {
         if own_folder("loader::trash_folders::tests::emptying_the_trash_open_with_its_own_folder_half_deleted") {
             return;
         }
+        crate::test_skip::as_a_user();
         let (mut h, dir, _) = window_in_trash("trash-half", &["o0.png", "o1.png"], 2);
         let (trash, own) = (h.app.dir.clone(), dir.join(TRASH_DIR));
         // A folder in it that refuses its file: the deletion stops there.
         let locked = folder(&format!("trash-half/{TRASH_DIR}/locked"), &["x.png"]);
         let mode = |m| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(m)).unwrap();
         mode(0o555);
-        if std::fs::write(locked.join("root.probe"), b"").is_ok() {
-            return mode(0o755);
-        }
         let mut e = Emptying::start(&mut h);
         let msgs = e.told(3);
         mode(0o755);
@@ -991,6 +989,7 @@ mod tests {
         if own_folder("loader::trash_folders::tests::emptying_the_trash_open_of_a_phone_that_stops_answering") {
             return;
         }
+        crate::test_skip::as_a_user();
         let (mut h, dir, _) = window_in_trash("trash-stalled", &["o0.png"], 3);
         let (trash, all) = (h.app.dir.clone(), shown(&h));
         let run = h.app.loader.as_ref().unwrap().restoring.clone();
@@ -1005,7 +1004,7 @@ mod tests {
         h.app.phone_stall_on(None);
         // Its own folder and one of Android's files go, then the error.
         let held = step_until(&run, held, || android_left(&dir).len() < 3);
-        let Some(msgs) = refused(&mut e, &dir, held) else { return };
+        let msgs = refused(&mut e, &dir, held);
         let mut left = android_left(&dir);
         left.sort();
         e.refused = Some(("error-phone-timeout", "made up for the tests".into()));
@@ -1033,6 +1032,7 @@ mod tests {
         if own_folder("loader::trash_folders::tests::emptying_the_trash_open_asks_no_thumbnails") {
             return;
         }
+        crate::test_skip::as_a_user();
         let (mut h, dir, _) = window_in_trash("trash-thumbs", &[], 3);
         let run = h.app.loader.as_ref().unwrap().restoring.clone();
         let held = run.clone().blocking_lock_owned();
@@ -1046,7 +1046,7 @@ mod tests {
         e.pump(&mut h, Vec::new(), false, |_, _| ());
         assert!(h.app.deleting.left > 0 && h.app.thumbs.is_empty(), "{} thumbnails made during the deletion", h.app.thumbs.len());
         let held = step_until(&run, held, || android_left(&dir).len() < 3);
-        let Some(msgs) = refused(&mut e, &dir, held) else { return };
+        let msgs = refused(&mut e, &dir, held);
         e.pump(&mut h, msgs, false, |_, _| ());
         assert_eq!((h.app.files().len(), h.app.thumbs.len()), (2, 2), "the thumbnails of the files left");
     }
@@ -1060,6 +1060,7 @@ mod tests {
         if own_folder("loader::trash_folders::tests::emptying_the_trash_open_of_a_phone_unplugged") {
             return;
         }
+        crate::test_skip::as_a_user();
         for (case, says) in [("during", true), ("not-read", true), ("read", false), ("emptied", false)] {
             let (mut h, dir, _) = window_in_trash(&format!("trash-unplugged-{case}"), &[], 2);
             let run = h.app.loader.as_ref().unwrap().restoring.clone();
@@ -1073,7 +1074,7 @@ mod tests {
                     e.pump(&mut h, msgs, false, |_, _| ());
                 }
                 _ => {
-                    let Some(msgs) = refused(&mut e, &dir, held) else { return };
+                    let msgs = refused(&mut e, &dir, held);
                     e.refused = (case == "not-read").then(|| ("error-phone-timeout", "made up for the tests".into()));
                     e.pump(&mut h, msgs, false, |_, _| ());
                 }
@@ -1155,18 +1156,13 @@ mod tests {
     #[test]
     fn audit_r9_delete_stopped_by_an_error() {
         use std::os::unix::fs::PermissionsExt;
+        crate::test_skip::as_a_user();
         let (op, dir) = trash_with("error", &["a.jpg"]);
         let (trash, t) = (dir.join("p").join(TRASH_DIR), format!("p/{TRASH_DIR}/"));
         let locked = trash.join("d").join("ro");
         std::fs::create_dir_all(&locked).unwrap();
         std::fs::write(locked.join("x.jpg"), b"x").unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
-        // As root (the CI's container) a read-only folder is written all the same: no error to stop at.
-        if std::fs::write(locked.join("root.probe"), b"").is_ok() {
-            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
-            std::fs::remove_dir_all(&dir).unwrap();
-            return;
-        }
         let (_, said) = delete_counted(&op, &[format!("{t}a.jpg"), format!("{t}d/"), format!("{t}b.jpg")]);
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(said, [(format!("{t}a.jpg"), true), (format!("{t}d/"), false)], "stopped at the error");

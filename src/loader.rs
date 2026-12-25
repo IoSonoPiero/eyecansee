@@ -1207,6 +1207,8 @@ mod tests {
     /// one, nothing found when the only odd file is in a subfolder; stopped on request.
     #[test]
     fn first_unseen_in_folders() {
+        #[cfg(unix)]
+        crate::test_skip::as_a_user();
         let dir = std::env::temp_dir().join(format!("eyecansee-unseen-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for path in ["Photos/a.jpg", "Photos/sub/notes.txt", "Docs/b.jpg", "Docs/.hidden", "Docs/contract.pdf", "Docs/sub/c.jpg", "Hidden/.git/config"] {
@@ -1230,11 +1232,9 @@ mod tests {
             // A folder that cannot be read: an error, for the careful warning.
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(dir.join("Docs"), std::fs::Permissions::from_mode(0o000)).unwrap();
-            // As root (the CI container) every folder can be read: nothing to check there.
-            let unreadable = std::fs::read_dir(dir.join("Docs")).is_err();
             let r = check(&["Docs/"], &go);
             std::fs::set_permissions(dir.join("Docs"), std::fs::Permissions::from_mode(0o755)).unwrap();
-            assert!(!unreadable || r.is_err(), "{r:?}");
+            assert!(r.is_err(), "{r:?}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

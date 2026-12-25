@@ -597,6 +597,8 @@ mod tests {
     /// only writes the attributes.
     #[test]
     fn modified_date_of_a_read_only_file() {
+        #[cfg(unix)]
+        crate::test_skip::as_a_user();
         let dir = std::env::temp_dir().join(format!("eyecansee-modified-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

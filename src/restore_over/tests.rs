@@ -374,6 +374,8 @@ fn under_gvfs_an_earlier_file_aside_is_shown() {
 /// deletion may refuse one).
 #[test]
 fn a_read_only_file_is_replaced() {
+    #[cfg(unix)]
+    crate::test_skip::as_a_user();
     let trashed = format!("read-only/{TRASH_DIR}/a.jpg");
     let f = Folder::with("read-only", &[("read-only/a.jpg", "there"), (&trashed, "back")]);
     let there = f.root.join("read-only/a.jpg");

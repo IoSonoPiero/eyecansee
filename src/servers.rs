@@ -917,6 +917,8 @@ mod tests {
     /// Nothing is written over it.
     #[test]
     fn an_unreadable_plain_file_is_said() {
+        #[cfg(unix)]
+        crate::test_skip::as_a_user();
         let dir = std::env::temp_dir().join(format!("eyecansee-servers-said-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -937,13 +939,13 @@ mod tests {
         std::fs::create_dir_all(dir.join("servers.json.bad")).unwrap();
         std::fs::write(&plain, broken).unwrap();
         let not_aside = (files.unreadable(), std::fs::read_to_string(&plain).ok().as_deref() == Some(broken));
-        // No rights to read it (not as root, who reads it anyway).
+        // No rights to read it.
         #[cfg(unix)]
         let no_rights = {
             use std::os::unix::fs::PermissionsExt;
             std::fs::write(&plain, "[]").unwrap();
             std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o000)).unwrap();
-            let said = files.unreadable() || std::fs::read(&plain).is_ok();
+            let said = files.unreadable();
             std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o600)).unwrap();
             said
         };

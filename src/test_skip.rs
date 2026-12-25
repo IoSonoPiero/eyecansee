@@ -29,6 +29,9 @@ pub(crate) fn skip(why: &str) {
 /// From here on the permissions of files and folders hold for this thread and those it starts, also
 /// as root (the CI's container), who reads and writes everything: without it "the folder cannot be
 /// written" is not tried there. At the top of the test, before a runtime starts its threads.
+/// Not for a program the test starts: root gets its powers back at `execve`, so what a shell script
+/// or FFmpeg can write says nothing of this thread. `own_folder` runs the test again in such a
+/// program: called after it, in the child.
 #[cfg(unix)]
 pub(crate) fn as_a_user() {
     #[cfg(target_os = "linux")]

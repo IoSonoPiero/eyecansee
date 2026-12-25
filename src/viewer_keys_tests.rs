@@ -569,7 +569,9 @@ mod slow_frame {
             ("F5, then Shift down before the slow frame ends", then(Key::F5, SHIFT), 3),
             ("Shift + F5, Shift up before the slow frame ends", slow(Key::F5, SHIFT), 0),
         ] {
-            h.until(|_| crate::thumbcache::stats().0 == 3, "the three thumbnails in the cache");
+            // The folder read again after the key before: until then Shift + F5 has nothing to take
+            // away. Its thumbnails shown too: one still being read would be made and saved again.
+            h.until(|a| a.files().len() == 3 && a.thumbs.len() == 3 && crate::thumbcache::stats().0 == 3, "the three pictures listed, their thumbnails shown and in the cache");
             h.frame(frames[0].clone());
             let (tx, rx) = std::sync::mpsc::channel();
             crate::thumbcache::forget("", Vec::new(), move || {
