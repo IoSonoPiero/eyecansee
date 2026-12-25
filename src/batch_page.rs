@@ -277,6 +277,11 @@ impl Form {
         (0..self.quarter).fold(turn, |t, _| t.then(Op::Cw))
     }
 
+    /// The other folder, typed as in the address bar.
+    fn other_address(&self) -> String {
+        crate::navigation::typed_address(&self.other)
+    }
+
     /// Why Convert cannot start yet (Fluent id), if it cannot; `windows`: the folder open, where a
     /// subfolder goes, is a folder of Windows (`source::windows_folder`); `folds`: it takes a name
     /// with other capitals for the same item (`name_case::Folds`), for the name of the trash.
@@ -303,7 +308,7 @@ impl Form {
             // A name only Windows refuses, or the trash's (#435): the sentence above would say it
             // has a "/" or a "\".
             Some("rename-bad")
-        } else if self.place == Place::Other && self.other.trim().is_empty() {
+        } else if self.place == Place::Other && self.other_address().is_empty() {
             Some("batch-no-dest")
         } else {
             None
@@ -573,7 +578,7 @@ impl App {
         }
         if std::mem::take(&mut form.browse) {
             // From the folder written, or the open one.
-            let start = if form.other.trim().is_empty() { self.display(&w.dir) } else { form.other.trim().to_string() };
+            let start = Some(form.other_address()).filter(|a| !a.is_empty()).unwrap_or_else(|| self.display(&w.dir));
             form.picker = Some(Picker::open(&start, &rt, ctx));
         }
         let ready = form.why_not(names).is_none();
@@ -614,10 +619,10 @@ impl App {
             Place::Next => Ok(here(dir.to_string(), false)),
             Place::Sub => Ok(here(format!("{dir}{}/", f.sub_name.trim()), true)),
             Place::Other => {
-                let address = f.other.trim();
-                let s = source::open(address)?;
+                let address = f.other_address();
+                let s = source::open(&address)?;
                 if s.start.is_some() {
-                    return Err(("batch-not-folder", address.to_string()));
+                    return Err(("batch-not-folder", address));
                 }
                 let again = (s.base == self.base).then(|| s.dir.clone());
                 Ok((Dest { op: s.op, dir: s.dir.clone(), create: false, home: s.home }, (crate::navigation::shown(&s.base, &s.dir), again)))
@@ -944,6 +949,38 @@ mod tests {
         assert!(dir.join("Fiori.pdf").is_file());
         let s = h.app.batch_summary.as_ref().unwrap();
         assert!(s.copy.starts_with("2 ") && s.copy.contains("Fiori.pdf") && s.groups.is_empty(), "{}", s.copy);
+    }
+
+    /// The other folder is read as in the address bar, as its hint says: `~`, quotes around it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_other_folder_typed_as_in_the_bar() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        let home = std::env::temp_dir().join(format!("ecs-batch-home-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("Made up")).unwrap();
+        if own_folder_with("batch_page::tests::the_other_folder_typed_as_in_the_bar", &[("HOME", home.as_os_str())]) {
+            let _ = std::fs::remove_dir_all(&home);
+            return;
+        }
+        let there = std::env::home_dir().unwrap().join("Made up");
+        let mut h = Harness::new(&folder("batch-home", &["a.png"]));
+        let a = h.app.files()[0].path.clone();
+        h.app.open_batch(Some(a));
+        for typed in ["~/Made up", r#" "~/Made up/" "#] {
+            let f = h.app.batch_form.as_mut().unwrap();
+            (f.place, f.other) = (Place::Other, typed.into());
+            let f = f.clone();
+            let (_, (shown, _)) = h.app.batch_dest(&f, &h.app.dir).unwrap_or_else(|e| panic!("{typed}: {e:?}"));
+            assert_eq!(std::path::Path::new(&shown), there, "{typed}");
+            // Browse… opens there.
+            h.app.batch_form.as_mut().unwrap().browse = true;
+            h.frame(Vec::new());
+            let picker = h.app.batch_form.as_mut().unwrap().picker.take().expect("the chooser");
+            assert_eq!(std::path::Path::new(&picker.address()), there, "{typed}");
+        }
+        let f = h.app.batch_form.as_mut().unwrap();
+        f.other = r#""""#.into();
+        assert_eq!(f.why_not((false, true)), Some("batch-no-dest"));
     }
 
     #[test]

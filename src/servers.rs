@@ -24,23 +24,17 @@ pub(crate) struct Saved {
     pub(crate) user: String,
     pub(crate) password: String,
     pub(crate) folder: String,
-    /// SFTP: a private key file ("~/" is the home folder) and its passphrase ("" = none).
+    /// SFTP: a private key file (as typed: "~/" is the home folder) and its passphrase ("" = none).
     pub(crate) key_file: String,
     pub(crate) key_passphrase: String,
 }
 
 impl Saved {
-    /// The key file with "~/" expanded; `None` when there is none.
+    /// The key file, typed as in the address bar (`typed_address`: "~/", quotes around it); `None`
+    /// when there is none.
     pub(crate) fn key(&self) -> Option<(PathBuf, String)> {
-        let file = self.key_file.trim();
-        if file.is_empty() {
-            return None;
-        }
-        let path = match (file.strip_prefix("~/").or_else(|| file.strip_prefix("~\\")), std::env::home_dir()) {
-            (Some(rest), Some(home)) => home.join(rest),
-            _ => PathBuf::from(file),
-        };
-        Some((path, self.key_passphrase.clone()))
+        let file = crate::navigation::typed_address(&self.key_file);
+        (!file.is_empty()).then(|| (file.into(), self.key_passphrase.clone()))
     }
 }
 
@@ -660,6 +654,9 @@ mod tests {
         assert_eq!(s(" "), None);
         assert_eq!(s("/keys/id"), Some(("/keys/id".into(), "pw".into())));
         assert_eq!(s("~/.ssh/id").unwrap().0, std::env::home_dir().unwrap().join(".ssh/id"));
+        // In quotes, as Windows' "Copy as path" gives it.
+        assert_eq!(s(r#" "C:\keys\my id" "#).unwrap().0, std::path::Path::new(r"C:\keys\my id"));
+        assert_eq!(s(r#""""#), None);
     }
 
     /// Plain, then encrypted, locked as after a restart, unlocked, changed, plain again; the
