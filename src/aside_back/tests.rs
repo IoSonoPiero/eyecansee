@@ -14,7 +14,7 @@ use crate::replace::write_whole;
 use crate::sidecar_follow::{Folders, restore};
 use crate::source::{Conflict, Deletion, TRASH_DIR};
 
-/// The copy's work: "restore", "paste", "paste-raw", "phone" or "move", where (`open`) and the folder there.
+/// The copy's work: "restore", "long", "long-early", "paste", "paste-raw", "phone" or "move", where (`open`) and the folder there.
 const JOB: &str = "EYECANSEE_TEST_CUT_JOB";
 const WHERE: &str = "EYECANSEE_TEST_CUT_WHERE";
 const FOLDER: &str = "EYECANSEE_TEST_CUT_FOLDER";
@@ -69,6 +69,18 @@ fn cut_halfway_job() {
     rt.block_on(async {
         match job.as_str() {
             "restore" => drop(restore(&op, &format!("{dir}{TRASH_DIR}/r.CR2"), Conflict::Replace, &mut Folders::new()).await),
+            "long" | "long-early" => {
+                if job == "long-early" {
+                    // The two there aside, nothing in their places yet.
+                    let there = [long(""), long(".xmp")].map(|n| PathBuf::from(&place).join(&dir).join(n));
+                    STEP.set(Some(Box::new(move || {
+                        if !there.iter().any(|f| f.exists()) {
+                            in_place();
+                        }
+                    })));
+                }
+                drop(restore(&op, &format!("{dir}{TRASH_DIR}/{}", long("")), Conflict::Replace, &mut Folders::new()).await)
+            }
             "paste" => drop(crate::replace::write_file(&op, &format!("{dir}x.jpg"), 6, crate::replace::whole(b"pasted".to_vec()), Some(true)).await),
             "paste-raw" => drop(crate::replace::write_file(&op, &format!("{dir}s.CR2"), 3, crate::replace::whole(b"raw".to_vec()), Some(true)).await),
             "phone" => println!("moved: {:?}", move_on_a_phone(&place).await),
@@ -87,19 +99,36 @@ fn cut_halfway_job() {
 /// `from/r.CR2` and its sidecar, if any, moved with Replace onto those of `to/`, folders of a phone
 /// (mtp-rs's virtual one, with a made-up serial) whose storage is the folder `root` of this computer.
 async fn move_on_a_phone(root: &str) -> Result<(), Error> {
-    use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
-    let serial = format!("eyecansee-test-aside-back-{}", std::process::id());
-    let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.into(), read_only: false };
-    let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
-    let device = register_virtual_device(&config);
-    let op = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
-    let (from, base) = ("Internal storage/from/r.CR2".to_string(), format!("mtp://{serial}/"));
+    let phone = Phone::new(root);
+    let (op, base) = (&phone.op, &phone.base);
+    let from = "Internal storage/from/r.CR2".to_string();
     let clip = crate::transfer::Clip { op: op.clone(), base: base.clone(), paths: vec![from.clone()], cut: true, text: String::new() };
     let replace = [(from, crate::transfer::Choice::Replace)].into();
-    let (_, r) = crate::transfer::run(&clip, &op, &base, "Internal storage/to/", &replace, &crate::transfer::Progress::default()).await;
-    drop((clip, op));
-    unregister_virtual_device(device.location_id);
-    r
+    crate::transfer::run(&clip, op, base, "Internal storage/to/", &replace, &crate::transfer::Progress::default()).await.1
+}
+
+/// mtp-rs's virtual phone, with a made-up serial.
+struct Phone {
+    op: Store,
+    base: String,
+    location: u64,
+}
+
+impl Phone {
+    fn new(root: &str) -> Phone {
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device};
+        let serial = format!("eyecansee-test-aside-back-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.into(), read_only: false };
+        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+        let location = register_virtual_device(&config).location_id;
+        Phone { op: Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial))), base: format!("mtp://{serial}/"), location }
+    }
+}
+
+impl Drop for Phone {
+    fn drop(&mut self) {
+        mtp_rs::virtual_device::unregister_virtual_device(self.location);
+    }
 }
 
 /// The copy of the test program stopped halfway; killed when dropped.
@@ -427,6 +456,98 @@ fn closed_at_any_step_no_sidecar_is_lost_or_changes_photo() {
         let end = if sided { "xmp" } else { "xmp there" };
         assert_eq!(steps.last().unwrap().1, [("r.CR2", "raw"), ("r.CR2.xmp", end)].map(|(n, t)| (n.to_string(), t.to_string())).into());
     }
+}
+
+/// A photo's name as long as its sidecar's lets it be (255 bytes), with `end` after it.
+fn long(end: &str) -> String {
+    format!("{}.CR2{end}", "n".repeat(247))
+}
+
+/// The same with a "(2)", cut to leave it room.
+fn long_2(end: &str) -> String {
+    format!("{} (2).CR2{end}", "n".repeat(243))
+}
+
+/// NOM255: a name that has no room for a "(2)", and whose hidden name holds only its beginning. Closed
+/// halfway, the photo replaced and its sidecar are seen again under a shorter name, or under their
+/// own when it is free; also by a computer that did not leave them there, which finds no mark.
+#[test]
+fn a_name_with_no_room_for_a_number() {
+    let rt = runtime();
+    let there = |n: &str| (format!("{n}{}", long("")), format!("{n}{}", long(".xmp")));
+    let ((photo, side), (new, new_side)) = (there("long/"), there(&format!("long/{TRASH_DIR}/")));
+    let pair = [(photo.as_str(), "raw there"), (side.as_str(), "xmp there"), (new.as_str(), "raw"), (new_side.as_str(), "xmp")];
+    let line = |n: String, text: &str| format!("{n} = {text}");
+    let mut seen = vec![line(long_2(""), "raw there"), line(long_2(".xmp"), "xmp there"), line(long(""), "raw"), line(long(".xmp"), "xmp")];
+    seen.sort();
+    assert_eq!([long_2(".xmp").len(), long(".xmp").len()], [255, 255]);
+
+    let (root, op) = disk("long", &pair);
+    Cut::start("long", &root.to_string_lossy(), "long/").kill();
+    assert_eq!(listed(&rt, &op, "long/"), seen);
+
+    let (root, op) = disk("long-early", &pair);
+    Cut::start("long-early", &root.to_string_lossy(), "long/").kill();
+    assert!(!root.join(&photo).exists() && !root.join(&side).exists());
+    let mut back = [line(long(""), "raw there"), line(long(".xmp"), "xmp there")];
+    back.sort();
+    assert_eq!(listed(&rt, &op, "long/"), back);
+
+    // Left by another computer, the new sidecar not come yet.
+    let aside = [aside_name(&photo), aside_name(&side)];
+    let (_root, op) = disk("long-other", &[(&photo, "raw"), (&aside[0], "raw there"), (&aside[1], "xmp there")]);
+    let first: Vec<String> = seen.iter().filter(|l| !l.ends_with(" = xmp")).cloned().collect();
+    assert_eq!(listed(&rt, &op, "long/"), first);
+
+    // The next Replace finds them there.
+    let (_root, op) = disk("long-next", &[(&photo, "raw"), (&aside[0], "raw there"), (&aside[1], "xmp there")]);
+    assert_eq!(rt.block_on(crate::replace::aside(&op, &photo, &aside[0])), Ok(true));
+    let now = rt.block_on(files(&op, "long/"));
+    assert!(now.contains(&line(long_2(""), "raw there")) && now.contains(&line(long_2(".xmp"), "xmp there")), "{now:?}");
+}
+
+/// NOM255: on a phone the original is deleted before the new file, whole, has its name: with a name
+/// too long for the hidden one, closed there, the new file was deleted too, at the next listing.
+/// It takes its name now; one this computer has no mark of stays as it is.
+#[test]
+fn a_long_name_closed_halfway_on_a_phone_is_not_lost() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let rt = runtime();
+    let (root, op) = disk("long-phone", &[("to/z.jpg", "z")]);
+    let hidden = source::save_names(&format!("to/{}", long(""))).0;
+    std::fs::write(root.join(&hidden), "raw").unwrap();
+    let phone = Phone::new(&root.to_string_lossy());
+    let left = |marked: bool| {
+        if marked {
+            std::mem::forget(crate::save_lock::saving(&phone.op, vec![format!("Internal storage/to/{}", long(""))]));
+            SAVING.lock().unwrap().remove(&format!("Internal storage/to/{}", long("")));
+        }
+        rt.block_on(phone.op.list("Internal storage/to/")).unwrap();
+        rt.block_on(files(&op, "to/"))
+    };
+    let mut all = [format!("{} = raw", source::name(&hidden)), "z.jpg = z".to_string()];
+    all.sort();
+    assert_eq!(left(false), all);
+    assert_eq!(left(true), [format!("{} = raw", long("")), "z.jpg = z".to_string()]);
+
+    // Replaced there: a hidden name of 255 characters is one more than a phone takes.
+    let photo = format!("Internal storage/to/{}", long(""));
+    assert_eq!(rt.block_on(write_whole(&phone.op, &photo, b"new".to_vec())), Ok(()));
+    assert_eq!(rt.block_on(files(&op, "to/")), [format!("{} = new", long("")), "z.jpg = z".to_string()]);
+
+    // A name that fits in UTF-16 units and that this phone, whose disk counts bytes, refuses: seen
+    // again all the same, shorter, the photo and its sidecar together.
+    let own = |end: &str| format!("{}.CR2{end}", "\u{e8}".repeat(123));
+    for (n, text) in [(own(""), "raw"), (aside_name(&own("")), "raw there"), (aside_name(&own(".xmp")), "xmp there")] {
+        std::fs::write(root.join("to").join(n), text).unwrap();
+    }
+    rt.block_on(phone.op.list("Internal storage/to/")).unwrap();
+    let now = rt.block_on(files(&op, "to/"));
+    let short = |end: &str| format!("{} (2).CR2{end}", "\u{e8}".repeat(121));
+    if cfg!(target_os = "linux") {
+        assert!(now.contains(&format!("{} = raw there", short(""))) && now.contains(&format!("{} = xmp there", short(".xmp"))), "{now:?}");
+    }
+    assert!(!now.iter().any(|n| source::leftover(n.split(" = ").next().unwrap())), "{now:?}");
 }
 
 /// What no window of this computer left on a server may be another computer's work: it stays until

@@ -28,7 +28,7 @@ pub(super) async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &
     if v.encoder == "copy" {
         v.container = crate::video_copy::for_file(v.container, &name, &tracks);
     }
-    let new_name = source::free_name(taken, &ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext));
+    let new_name = out.free_name(taken, &ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext));
     let mut output = Output::free(out, dest, &new_name, &name).await?;
     let tags = if v.meta { crate::video_read::track_tags(op, path).await } else { Vec::new() };
     let r = run_ffmpeg(probe, &v, job, &input, &output, (&tags, &tracks), crate::audio_job::PUT).await;

@@ -2323,6 +2323,7 @@ dependencies = [
  "turbojpeg",
  "ufbx",
  "unic-langid",
+ "unicode-segmentation",
  "ureq",
  "url",
  "wayland-client",

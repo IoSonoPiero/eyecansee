@@ -10,7 +10,9 @@
 //!
 //! On a server, and on a share of the network, the lock is held too, with a mark beside it that a job
 //! ended takes away: a mark no window holds the lock of is of a job of this computer cut short, and
-//! what it left aside is no other computer's, on its way (`cut_short`, D328).
+//! what it left aside is no other computer's, on its way (`cut_short`, D328). The mark holds the name:
+//! it is made everywhere for one too long for its hidden name, which then does not tell it
+//! (`left_name`, NOM255).
 //!
 //! Between the original put away and the new file in its place there is no file of that name for a
 //! moment: a folder read then, or a read of the file, tells of it with a `Watch`, and it is not
@@ -36,18 +38,29 @@ pub(crate) struct Saving {
 pub(crate) fn saving(op: &Store, paths: Vec<String>) -> Saving {
     let keys = paths.iter().map(|p| key(op, p)).collect();
     let locks = paths.iter().filter_map(|p| lock_at(op, p)).filter_map(|l| hold(&l)).collect();
-    let marks: Vec<PathBuf> = paths.iter().filter(|p| op.aside_key(p).is_some()).filter_map(|p| mark_at(op, p)).collect();
-    for m in &marks {
-        let _ = std::fs::write(m, b"");
-    }
+    let marks = paths.iter().filter(|p| op.aside_key(p).is_some() || long(p)).filter_map(|p| mark(mark_at(op, p)?, p)).collect();
     let mut saving = start(paths, locks, keys);
     saving.marks = marks;
     saving
 }
 
+/// Whether the hidden name of `path` does not hold its own whole.
+fn long(path: &str) -> bool {
+    crate::trash::hidden_cut(source::name(path))
+}
+
+/// `at`, the mark of `path`, made.
+fn mark(at: PathBuf, path: &str) -> Option<PathBuf> {
+    std::fs::create_dir_all(at.parent()?).ok()?;
+    std::fs::write(&at, source::name(path)).ok()?;
+    Some(at)
+}
+
 /// `saving` of the item `path` of `phone`.
 pub(crate) fn saving_on_phone(phone: &crate::mtp::Phone, path: &str) -> Saving {
-    start(vec![path.to_string()], Vec::new(), vec![(phone_place(phone), path.to_string())])
+    let mut saving = start(vec![path.to_string()], Vec::new(), vec![(phone_place(phone), path.to_string())]);
+    saving.marks = long(path).then(|| mark(on_phone(phone, path)?, path)).flatten().into_iter().collect();
+    saving
 }
 
 fn start(paths: Vec<String>, locks: Vec<Held>, keys: Vec<Key>) -> Saving {
@@ -259,7 +272,25 @@ fn lock_at(op: &Store, path: &str) -> Option<PathBuf> {
 
 /// The mark of `path` of `op`, beside its lock.
 fn mark_at(op: &Store, path: &str) -> Option<PathBuf> {
-    Some(lock_at(op, path)?.with_extension("aside"))
+    match op {
+        Store::Mtp(phone) => on_phone(phone, path),
+        _ => Some(lock_at(op, path)?.with_extension("aside")),
+    }
+}
+
+/// The mark of `path` of `phone`, which has no lock.
+fn on_phone(phone: &crate::mtp::Phone, path: &str) -> Option<PathBuf> {
+    Some(lock_path(Path::new(&format!("phone {} {path}", phone.serial())))?.with_extension("aside"))
+}
+
+/// The name of an item of `dir` of `op` that a job of this computer cut short left under a hidden
+/// name: the one, among those the marks hold, that `is` it.
+pub(crate) fn left_name(op: &Store, dir: &str, is: impl Fn(&str) -> bool) -> Option<String> {
+    let marks = std::fs::read_dir(crate::thumbcache::cache_dir()?.join("saving")).ok()?;
+    marks.flatten().map(|e| e.path()).filter(|m| m.extension().is_some_and(|e| e == "aside")).find_map(|m| {
+        let own = std::fs::read_to_string(&m).ok()?;
+        (is(&own) && mark_at(op, &format!("{dir}{own}")).as_ref() == Some(&m)).then_some(own)
+    })
 }
 
 /// `saving/<digest of the path>` in the cache folder, the same for every window.

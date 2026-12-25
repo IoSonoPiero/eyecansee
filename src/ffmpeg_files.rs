@@ -112,7 +112,7 @@ impl Output {
             match crate::replace::take_name(out, &to).await {
                 Err(("error-exists", _)) => {
                     let taken = out.names(dest).await?;
-                    to = format!("{dest}{}", source::free_name(&taken, name));
+                    to = format!("{dest}{}", out.free_name(&taken, name));
                 }
                 Err(e) => return Err(e),
                 Ok(()) => return Output::new(out, to, temp_name).map_err(|e| crate::fault::job_failed(name, &e.to_string())),
@@ -189,7 +189,7 @@ async fn send_one(out: &Store, o: &mut Output, phases: &Phases) -> std::io::Resu
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 let (dir, name) = (source::parent(&o.to), o.name().to_string());
                 let taken = out.names(&dir).await.map_err(|(_, d)| std::io::Error::other(d))?;
-                let to = format!("{dir}{}", source::free_name(&taken, &name));
+                let to = format!("{dir}{}", out.free_name(&taken, &name));
                 log!("convert: {:?} taken since the start, sent as {to:?}", o.to);
                 let size = std::fs::metadata(&o.file).map_or(0, |m| m.len());
                 if let Some(thumb) = crate::thumbcache::take(&o.to, size) {

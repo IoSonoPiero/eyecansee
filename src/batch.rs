@@ -645,7 +645,7 @@ fn meta_too_large(name: &str, left: LeftOut) -> Option<(&'static str, String)> {
 /// left out) written into `dest` of `out` under a name not `taken`, and counted in `p`; `false` when
 /// it could not be, said in `p` too.
 async fn saved_picture(p: &Progress, (out, dest, taken): (&Store, &str, &mut HashSet<String>), name: &str, (new_name, data, before, left): (String, Vec<u8>, u64, LeftOut)) -> bool {
-    let new_name = source::free_name(taken, &new_name);
+    let new_name = out.free_name(taken, &new_name);
     if let Err(e) = p.fits(&new_name) {
         p.failed.lock().unwrap().push(e);
         return false;

@@ -350,7 +350,7 @@ async fn show(op: &Store, dir: &str, items: &[Item]) -> Result<(), Error> {
     }
     let own: Vec<String> = waiting.iter().map(|i| name(&i.there).to_string()).collect();
     let mut all = Ok(());
-    for (item, new) in waiting.iter().zip(crate::aside_back::shown_as(&names, &own)) {
+    for (item, new) in waiting.iter().zip(crate::aside_back::shown_as(op.count(), &names, &own)) {
         let r = op.rename(&item.old(), &new).await;
         log!("restore: {:?} back as {new:?}: {r:?}", item.there);
         all = all.and(r.map(drop));

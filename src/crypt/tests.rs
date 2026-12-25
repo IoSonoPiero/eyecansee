@@ -308,6 +308,11 @@ fn never_over_another_file() {
     let dir = d.put("Trip/a", b"a").parent().unwrap().to_path_buf();
     let made = lock(&[dir], &d.at("Trip.zip.age")).unwrap();
     assert_eq!(unlock(&made.path, &d.0).unwrap(), d.at("Trip (2)"));
+    // As long as a name can be: shorter, to leave room for the number (NOM255).
+    let long = format!("{}.jpg.age", "n".repeat(247));
+    d.put(&long, b"another");
+    let made = lock(std::slice::from_ref(&src), &d.at(&long)).unwrap();
+    assert_eq!(made.path, d.at(&format!("{} (2).jpg.age", "n".repeat(243))));
 }
 
 /// An archive as `write` makes it, with the names given.

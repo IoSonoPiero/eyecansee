@@ -123,7 +123,7 @@ async fn one(op: &Store, path: &str, to: &str, kind: Kind, p: &Arc<Progress>) ->
             Err(e) if e.starts_with(TAKEN) && tries < crate::replace::BESIDE_TRIES => {
                 let taken = op.names(&dir).await.map_err(|(_, detail)| detail)?;
                 let wanted = to.strip_prefix(&dir).unwrap_or(&to).to_string();
-                to = format!("{dir}{}", crate::source::free_name(&taken, &wanted));
+                to = format!("{dir}{}", op.free_name(&taken, &wanted));
                 log!("export: {wanted:?} taken meanwhile, written as {to:?}");
             }
             Err(e) => return Err(undo(op, written, e).await),
@@ -149,7 +149,7 @@ async fn free_in_folder(op: &Store, to: String) -> String {
     let mut name = crate::source::name(&to).to_string();
     while op.exists(&format!("{dir}{name}")).await {
         given.insert(name.clone());
-        name = crate::source::free_name(&given, crate::source::name(&to));
+        name = op.free_name(&given, crate::source::name(&to));
     }
     format!("{dir}{name}")
 }

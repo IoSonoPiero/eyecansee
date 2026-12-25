@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use futures_util::future::BoxFuture;
 
 use super::Progress;
-use crate::source::{Store, TRASH_DIR, free_name, name};
+use crate::source::{Store, TRASH_DIR, name};
 
 /// Where the first trash folder in `rel` ends, its "/" included: a whole name, at any depth.
 pub(super) fn trash_end(rel: &str) -> Option<usize> {
@@ -52,7 +52,7 @@ pub(super) async fn place(to: &Store, (from, src): (&Store, &str), dest: &str, r
         let mut taken = to.names(&format!("{dest}{trash}")).await.unwrap_or_default();
         let mut pairs = HashMap::new();
         if !taken.is_empty() {
-            pairs = pairs_in(from, format!("{src}{trash}"), &mut taken).await;
+            pairs = pairs_in((from, to.count()), format!("{src}{trash}"), &mut taken).await;
         }
         trashes.insert(trash.to_string(), (taken, pairs));
     }
@@ -61,7 +61,7 @@ pub(super) async fn place(to: &Store, (from, src): (&Store, &str), dest: &str, r
     let new = renamed
         .entry(top.to_string())
         .or_insert_with(|| {
-            let n = free_name(taken, top);
+            let n = to.free_name(taken, top);
             taken.insert(n.clone());
             n
         })
@@ -75,9 +75,9 @@ pub(super) async fn place(to: &Store, (from, src): (&Store, &str), dest: &str, r
 /// The new names of the photos of the source's trash folder `there` and of their sidecars, where
 /// `taken` are the names (`sidecar_follow::new_pair_names`). Boxed here: inline, its future made
 /// the one of every paste too big for the stack of a test thread in a debug build.
-fn pairs_in<'a>(from: &'a Store, there: String, taken: &'a mut HashSet<String>) -> BoxFuture<'a, HashMap<String, String>> {
+fn pairs_in<'a>((from, count): (&'a Store, crate::trash::Count), there: String, taken: &'a mut HashSet<String>) -> BoxFuture<'a, HashMap<String, String>> {
     Box::pin(async move {
         let files = from.children(&there).await.unwrap_or_default().into_iter().filter(|p| !p.ends_with('/')).map(|p| name(&p).to_string()).collect();
-        crate::sidecar_follow::new_pair_names(from, &there, &files, taken).await
+        crate::sidecar_follow::new_pair_names(from, (&there, count), &files, taken).await
     })
 }

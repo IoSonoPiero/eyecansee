@@ -560,11 +560,11 @@ fn planned(clip: &Clip, to: &Store, to_dir: &str, here: &HashSet<String>, choice
         }
         let sides: Vec<String> = sidecars.get(src).into_iter().flatten().filter(|s| !held.contains(s) && given.insert(*s)).map(|s| name(s).to_string()).collect();
         // Under gvfs nothing is replaced, not even an item that came after the question: both stay.
-        let busy = crate::sidecar::free_pair(|n| taken.taken(n), own, &sides) != own;
+        let busy = crate::sidecar::free_pair(to.count(), |n| taken.taken(n), own, &sides) != own;
         let choice = if choice == Choice::Replace && busy && !can_replace(to, to_dir) { Choice::KeepBoth } else { choice };
         let dest_name = match choice {
             Choice::Skip => continue,
-            Choice::KeepBoth => crate::sidecar::free_pair(|n| taken.taken(n), own, &sides),
+            Choice::KeepBoth => crate::sidecar::free_pair(to.count(), |n| taken.taken(n), own, &sides),
             Choice::Replace => present.get(own).unwrap_or(own).to_string(),
         };
         let side_plan: Vec<(String, String, bool)> = sides

@@ -217,7 +217,7 @@ fn put(zip: &mut Zip, i: usize, one: &Entry, into: &Path, file: &Path, p: &Progr
     if tried.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists) {
         // "A.jpg" and "a.jpg" of Linux, on a disk where they are one name.
         let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        to = folder.join(crate::trash::free_name_by(|n| folder.join(n).symlink_metadata().is_ok(), &name));
+        to = folder.join(crate::trash::free_name_by(crate::trash::Count::HERE, |n| folder.join(n).symlink_metadata().is_ok(), &name));
         tried = std::fs::File::options().write(true).create_new(true).open(&to);
     }
     let mut new = tried.map_err(Error::Write)?;

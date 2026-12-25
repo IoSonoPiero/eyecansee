@@ -19,7 +19,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 
-use crate::source::{self, Error, File, SAVING, Store, aside_name, free_name, is_taken, name, parent};
+use crate::source::{self, Error, File, SAVING, Store, aside_name, is_taken, name, parent};
+use crate::trash::Count;
 
 /// `originals` in groups that go together, a photo first and its sidecars after it.
 fn groups(originals: impl IntoIterator<Item = String>) -> Vec<Vec<String>> {
@@ -38,30 +39,32 @@ fn groups(originals: impl IntoIterator<Item = String>) -> Vec<Vec<String>> {
 }
 
 /// The names the items `group` (a photo first, its sidecars after it) take to be seen among
-/// `names`: their own when all of them are free, otherwise free ones, together.
-pub(crate) fn shown_as(names: &HashSet<String>, group: &[String]) -> Vec<String> {
+/// `names`, counted as `count` says: their own when all of them are free, otherwise free ones, together.
+pub(crate) fn shown_as(count: Count, names: &HashSet<String>, group: &[String]) -> Vec<String> {
     let Some((own, sides)) = group.split_first() else { return Vec::new() };
-    let chosen = crate::sidecar::free_pair(|n| is_taken(names, n), own, sides);
+    let chosen = crate::sidecar::free_pair(count, |n| is_taken(names, n), own, sides);
     let sides = sides.iter().map(|s| crate::sidecar::renamed(own, s, &chosen));
     std::iter::once(chosen.clone()).chain(sides).collect()
 }
 
 /// What was left under the hidden name of `own`, which another item is about to step aside to:
 /// its hidden name and the free one it is to be seen under, its sidecars left with it after it.
-fn in_the_way(names: &HashSet<String>, own: &str) -> Vec<(String, String)> {
-    let hidden: HashSet<String> = names.iter().filter(|n| source::leftover(n) && **n == aside_name(source::saved_image(n))).map(|n| source::saved_image(n).to_string()).collect();
+fn in_the_way(count: Count, names: &HashSet<String>, own: &str) -> Vec<(String, String)> {
+    let mut hidden: HashSet<String> = names.iter().filter(|n| source::leftover(n) && **n == aside_name(source::saved_image(n))).map(|n| source::saved_image(n).to_string()).collect();
+    // Names too long for their hidden one, which has only their beginning.
+    hidden.extend(crate::sidecar::names(own).into_iter().chain([own.to_string()]).filter(|n| names.contains(&aside_name(n))));
     // Those of a photo already aside for this very job are not looked for from its sidecar.
     let group = groups(hidden).into_iter().find(|g| g[0] == own).unwrap_or_else(|| vec![own.to_string()]);
     let mut taken = names.clone();
     taken.insert(own.to_string());
-    group.iter().map(|n| aside_name(n)).zip(shown_as(&taken, &group)).collect()
+    group.iter().map(|n| aside_name(n)).zip(shown_as(count, &taken, &group)).collect()
 }
 
 /// The item left as `aside_name(path)` seen again, that name free for the one at `path`
 /// (`replace::aside`).
 pub(crate) async fn make_way(op: &Store, path: &str) -> Result<(), Error> {
     let dir = parent(path);
-    for (old, new) in in_the_way(&op.names(&dir).await?, name(path)) {
+    for (old, new) in in_the_way(op.count(), &op.names(&dir).await?, name(path)) {
         let r = op.rename(&format!("{dir}{old}"), &new).await;
         log!("aside: {old:?}, left there before, now {new:?}: {r:?}");
         r?;
@@ -78,7 +81,7 @@ pub(crate) fn make_way_here(real: &std::path::Path) -> std::io::Result<()> {
         return Ok(());
     }
     let names = std::fs::read_dir(dir)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    for (old, new) in in_the_way(&names, &own) {
+    for (old, new) in in_the_way(Count::HERE, &names, &own) {
         let r = std::fs::rename(dir.join(&old), dir.join(&new));
         log!("aside: {old:?}, left there before, now {new:?}: {r:?}");
         r?;
@@ -198,22 +201,32 @@ impl Store {
                 log!("aside: {group:?} of {dir:?} on their way: left");
                 continue;
             }
-            let new = if group.iter().any(|n| names.contains(n)) {
+            let mut new = if group.iter().any(|n| names.contains(n)) {
                 // Each asked, to be remembered from now.
                 let waiting: BTreeSet<&String> = group.iter().filter(|n| !self.quiet(files[*n], now)).collect();
                 if !waiting.is_empty() && !group.iter().any(|n| crate::save_lock::cut_short(self, &at(n))) {
                     log!("aside: {waiting:?} of {dir:?} may be another computer's, on their way: left");
                     continue;
                 }
-                shown_as(&names, &group)
+                shown_as(self.count(), &names, &group)
             } else {
                 group.clone()
             };
-            for (own, new) in group.iter().zip(new) {
-                let mut r = self.rename(&files[own].path, &new).await.map(|_| new.clone());
+            // Longer than 255 bytes, which a phone may refuse after all: the longest name first, and
+            // if that is refused all of them shorter.
+            let mut shorter = new.iter().any(|n| !Count::Bytes.fits("", n)).then(|| shown_as(Count::Bytes, &names, &group));
+            let mut order: Vec<usize> = (0..group.len()).collect();
+            order.sort_by_key(|i| std::cmp::Reverse(if shorter.is_some() { new[*i].len() } else { 0 }));
+            for i in order {
+                let own = &group[i];
+                let mut r = self.rename(&files[own].path, &new[i]).await.map(|_| new[i].clone());
+                if let Some(short) = shorter.take().filter(|_| r.is_err()) {
+                    new = short;
+                    r = self.rename(&files[own].path, &new[i]).await.map(|_| new[i].clone());
+                }
                 // Its own name with other capitals, where those do not count.
-                if r.is_err() && new == *own && is_taken(&names, own) {
-                    let free = free_name(&names, own);
+                if r.is_err() && new[i] == *own && is_taken(&names, own) {
+                    let free = self.free_name(&names, own);
                     r = self.rename(&files[own].path, &free).await.map(|_| free);
                 }
                 log!("aside: {:?} seen again: {r:?}", files[own].path);

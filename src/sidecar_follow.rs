@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::sidecar::{among, free_pair, renamed};
+use crate::trash::Count;
 use crate::source::{Conflict, Deletion, Error, Store, TRASH_DIR, is_taken, name, parent, same_name, taken_as};
 
 /// The sidecars that follow the photo `path`, as paths, among `names` (those of its folder): a
@@ -117,13 +118,13 @@ async fn of(op: &Store, path: &str, cache: &mut Folders) -> (Vec<String>, HashSe
 }
 
 /// New names for the photos among the files `files` of the folder `dir` (names) and for their
-/// sidecars, all going where `taken` are the names (TD13): a photo whose name, or a sidecar's, is
+/// sidecars, all going where `taken` are the names and `count` tells how long one can be (TD13): a photo whose name, or a sidecar's, is
 /// taken there takes a new name with them (`free_pair`, "a (2).CR2" with "a (2).CR2.xmp"), free
 /// of the other files too; two photos sharing a sidecar (`sidecar::shared`) take one together
 /// ("a (2).CR2", "a (2).NEF", "a (2).xmp"). Each took a free name by itself before, "a.CR2.xmp"
 /// becoming "a.CR2 (2).xmp", no longer the photo's. A sidecar is read only for a photo in the way
 /// of something. The names given go into `taken`. By item: its new name; the others go their way.
-pub async fn new_pair_names(op: &Store, dir: &str, files: &HashSet<String>, taken: &mut HashSet<String>) -> HashMap<String, String> {
+pub(crate) async fn new_pair_names(op: &Store, (dir, count): (&str, Count), files: &HashSet<String>, taken: &mut HashSet<String>) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let mut photos: Vec<&String> = files.iter().filter(|n| !among(n, files).is_empty()).collect();
     photos.sort();
@@ -139,7 +140,7 @@ pub async fn new_pair_names(op: &Store, dir: &str, files: &HashSet<String>, take
             continue;
         }
         let own = |n: &str| same_name(n, photo) || group.iter().any(|s| same_name(n, s));
-        let chosen = free_pair(|n| is_taken(taken, n) || (!own(n) && is_taken(files, n)), photo, &group);
+        let chosen = free_pair(count, |n| is_taken(taken, n) || (!own(n) && is_taken(files, n)), photo, &group);
         for (item, new) in std::iter::once((photo.clone(), chosen.clone())).chain(group.iter().map(|s| (s.clone(), renamed(photo, s, &chosen)))) {
             taken.insert(new.clone());
             out.insert(item, new);
@@ -207,7 +208,7 @@ async fn delete_with(op: &Store, path: &str, how: Deletion, sides: &[String], na
         taken.extend(names.into_iter().filter(|n| n != own && !side_names.contains(n)));
     }
     // A name with other capitals is taken: `to_trash_folder` would give the photo another name.
-    let chosen = free_pair(|n| is_taken(&taken, n), own, &side_names);
+    let chosen = free_pair(op.count(), |n| is_taken(&taken, n), own, &side_names);
     op.to_trash_folder(path, &chosen).await?;
     for (s, n) in sides.iter().zip(&side_names) {
         op.to_trash_folder(s, &renamed(own, n, &chosen)).await?;
@@ -256,14 +257,14 @@ async fn restore_in(op: &Store, path: &str, conflict: Conflict, run: &mut Folder
         return Ok(to);
     }
     // A name with other capitals is taken: where it is the same file the move replaced it.
-    let target = match free_pair(|n| is_taken(&taken, n), own, &side_names) {
+    let target = match free_pair(op.count(), |n| is_taken(&taken, n), own, &side_names) {
         free if free == own => own.to_string(),
         _ if conflict == Conflict::Ask => return Err(("error-exists", there(&taken, own, &side_names))),
         _ if conflict == Conflict::Replace => return replaced(op, path, (&dest, own), (&sides, &side_names), &taken, run).await,
         _ => {
             let mut all = taken;
             all.extend(in_trash.into_iter().filter(|n| n != own && !side_names.contains(n)));
-            free_pair(|n| is_taken(&all, n), own, &side_names)
+            free_pair(op.count(), |n| is_taken(&all, n), own, &side_names)
         }
     };
     move_back(op, path, (&dest, own), (&sides, &side_names), &target, run).await
@@ -314,7 +315,7 @@ async fn free_on_disk(op: &Store, dest: &str, own: &str, side_names: &[String], 
     if AS_ON_A_PHONE.with(|p| p.get()) {
         return false;
     }
-    if free_pair(|n| is_taken(known, n), own, side_names) != own {
+    if free_pair(op.count(), |n| is_taken(known, n), own, side_names) != own {
         return false;
     }
     for n in std::iter::once(own.to_string()).chain(side_names.iter().map(|s| renamed(own, s, own))) {

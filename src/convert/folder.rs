@@ -46,7 +46,7 @@ impl Folder {
     /// `name` if free there, otherwise the first free one beside it (`free_name`), from the names
     /// read without copying them (audit 3.10: at every frame); `name` while they are being read.
     pub(crate) fn free(&self, name: &str) -> String {
-        self.names.lock().unwrap().as_ref().map_or_else(|| name.to_string(), |set| source::free_name(set, name))
+        self.names.lock().unwrap().as_ref().map_or_else(|| name.to_string(), |set| self.store.free_name(set, name))
     }
 }
 

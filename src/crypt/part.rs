@@ -131,9 +131,10 @@ fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
     match super::strip(name, super::AGE) {
         Some(inner) => {
             let end = &name[inner.len()..];
-            crate::trash::free_name_by(|n| taken(&format!("{n}{end}")), inner) + end
+            let whole = |n: usize| crate::trash::numbered(inner, n, |new| crate::trash::Count::HERE.fits(name, &format!("{new}{end}"))) + end;
+            std::iter::once(name.to_string()).chain((2..).map(whole)).find(|n| !taken(n)).unwrap_or_default()
         }
-        None => crate::trash::free_name_by(taken, name),
+        None => crate::trash::free_name_by(crate::trash::Count::HERE, taken, name),
     }
 }
 

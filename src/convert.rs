@@ -483,7 +483,8 @@ impl crate::App {
         // file hidden by the filter of Ctrl+I (audit 6/12 F.1).
         let l = self.names_of(dir).filter(|_| base == self.base)?;
         let names = || l.dirs.iter().chain(l.files.iter().map(|f| &f.path)).map(|p| crate::source::name(p).trim_end_matches('/')).chain(l.unseen.iter().map(String::as_str));
-        Some(crate::source::free_name_by(|n| names().any(|t| crate::source::same_name(t, n)), name))
+        let count = self.loader.as_ref().map_or(crate::trash::Count::HERE, |l| l.store().count());
+        Some(crate::source::free_name_by(count, |n| names().any(|t| crate::source::same_name(t, n)), name))
     }
 
     /// Save as… from the editor, into a folder chosen, or with no good listing of its folder:

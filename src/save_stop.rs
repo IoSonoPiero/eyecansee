@@ -11,7 +11,7 @@ use bytes::Bytes;
 use tokio::sync::watch;
 
 use crate::replace::{BESIDE_TRIES, take_name, write_file};
-use crate::source::{Deletion, Error, Store, free_name, name, parent};
+use crate::source::{Deletion, Error, Store, name, parent};
 
 /// The error of a save stopped here; any other is the save's own.
 pub(crate) const STOPPED: &str = "error-cancelled";
@@ -72,7 +72,7 @@ pub(crate) async fn write_free(op: &Store, path: &str, data: Vec<u8>, stop: &Sto
     let dir = parent(path);
     let taken = stop.or(op.names(&dir)).await?;
     // Taken between the reading and the writing: not replaced either (D17).
-    write_beside(op, &format!("{dir}{}", free_name(&taken, name(path))), data, stop).await
+    write_beside(op, &format!("{dir}{}", op.free_name(&taken, name(path))), data, stop).await
 }
 
 /// `replace::write_beside` that `stop` ends: then `STOPPED`, and nothing left of the file.
@@ -86,7 +86,7 @@ pub(crate) async fn write_beside(op: &Store, path: &str, data: Vec<u8>, stop: &S
         match write_new(op, &path, &data, stop).await {
             Err(("error-exists", _)) if tried < BESIDE_TRIES => {
                 let taken = stop.or(op.names(&dir)).await?;
-                path = format!("{dir}{}", free_name(&taken, &wanted));
+                path = format!("{dir}{}", op.free_name(&taken, &wanted));
             }
             r => return r.map(|()| path),
         }

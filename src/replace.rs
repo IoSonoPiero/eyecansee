@@ -71,7 +71,7 @@ pub(crate) async fn write_beside(op: &Store, path: &str, data: Vec<u8>) -> Resul
         match write_new(op, &path, data.clone()).await {
             Err(("error-exists", _)) => {
                 let taken = op.names(&dir).await?;
-                path = format!("{dir}{}", source::free_name(&taken, &wanted));
+                path = format!("{dir}{}", op.free_name(&taken, &wanted));
             }
             r => return r.map(|()| path),
         }
@@ -605,7 +605,7 @@ async fn put_away_leftover(op: &Store, old: &str, own: &str, how: source::Deleti
         return put_away(op, old, own, how).await;
     }
     let dir = source::parent(old);
-    let shown = source::free_name(&op.names(&dir).await?, own);
+    let shown = op.free_name(&op.names(&dir).await?, own);
     let shown = op.rename(old, &shown).await?;
     op.delete(&shown, how).await
 }
