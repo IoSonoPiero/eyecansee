@@ -68,6 +68,27 @@ pub(crate) fn error(ctx: &egui::Context, text: &str) {
     with_said(ctx, |s| s.error_now = text.to_string());
 }
 
+/// The drop-down lists among the widgets `ids`: the entry chosen after the name, in words where the
+/// value does not reach the reader (`OPEN_IN_WORDS`). One without a name stays without.
+pub(super) fn lists(ctx: &egui::Context, ids: &[egui::Id]) {
+    if !super::OPEN_IN_WORDS {
+        return;
+    }
+    let told: Vec<_> = ids.iter().filter(|id| ctx.has_accesskit_node(**id)).collect();
+    for id in &told {
+        let list = ctx.accesskit_node_builder(**id, |n| (n.role() == accesskit::Role::ComboBox).then(|| n.clone())).flatten();
+        let Some(list) = list else { continue };
+        let label = told.iter().find(|l| list.labelled_by().contains(&l.accesskit_id()));
+        let beside = || ctx.accesskit_node_builder(**label?, |l| l.value().or(l.label()).map(str::to_string))?;
+        let name = list.label().map(str::to_string).or_else(beside);
+        if let (Some(name), Some(value)) = (name, list.value().filter(|v| !v.is_empty())) {
+            // "Format:", as Save as writes a name before its list.
+            let name = name.trim_end_matches(':');
+            ctx.accesskit_node_builder(**id, |n| n.set_label(format!("{name}, {value}")));
+        }
+    }
+}
+
 impl App {
     /// The name of the window for a screen reader, on Linux (on Windows it has it from the window
     /// itself): the title, but in the viewer and the slideshow the program alone, as Orca says each new

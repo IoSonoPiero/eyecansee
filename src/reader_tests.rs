@@ -463,3 +463,48 @@ fn an_error_of_the_bar_and_the_name_of_the_window() {
     told(&mut h, &[], "the bar closed", &mut wrong);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// The drop-down lists say the entry chosen after their name, with a name of their own or a label
+/// beside them (on Windows a reader has it from the value).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_choice_of_a_list() {
+    use egui::accesskit::Role;
+    if own_folder("tab_order::reader_tests::the_choice_of_a_list") {
+        return;
+    }
+    let mut wrong = Vec::new();
+    let mut h = opened(&folder("reader-lists", &["a.png", "b.png"]), View::Grid);
+    // Without a `value`, any.
+    let mut check = |h: &mut Harness, name: &str, value: Option<&str>| {
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        let lists: Vec<_> = h.nodes().into_iter().filter(|n| n.role() == Role::ComboBox).map(|n| (n.label().map(str::to_string), n.value().map(str::to_string))).collect();
+        let said = |l: &Option<String>, v: &str| l.as_deref() == Some(&format!("{name}, {v}")) || cfg!(windows);
+        if !lists.iter().any(|(l, v)| v.as_deref().is_some_and(|v| !v.is_empty() && value.is_none_or(|w| w == v) && said(l, v))) {
+            wrong.push(format!("no list {name:?} with {value:?}: {lists:?}"));
+        }
+    };
+    let t = |h: &Harness, id: &str| h.app.i18n.t(id);
+    let a = h.app.files()[0].path.clone();
+    h.app.open_batch(Some(a.clone()));
+    let (name, same) = (t(&h, "convert-format"), t(&h, "batch-same-format"));
+    check(&mut h, &name, Some(crate::encode::Format::Jpeg.label()));
+    h.app.batch_form.as_mut().unwrap().format = None;
+    check(&mut h, &name, Some(&same));
+    h.app.batch = None;
+    // Its label drawn with it.
+    h.app.open_resize(Some(a.clone()));
+    let (filter, lanczos) = (t(&h, "batch-filter"), t(&h, "batch-filter-lanczos"));
+    check(&mut h, &filter, Some(&lanczos));
+    h.app.batch = None;
+    // Labelled by "Format:".
+    h.app.act = Some(crate::actions::Act::Convert(Some(a)));
+    h.until(|a| a.convert.is_some(), "Save as open");
+    check(&mut h, &name, None);
+    h.app.convert = None;
+    // Labelled by the text beside it.
+    h.app.open_address = Some(crate::address::AddressForm::new());
+    let name = t(&h, "addr-protocol");
+    check(&mut h, &name, Some("FTP"));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

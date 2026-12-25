@@ -48,6 +48,7 @@ fn name_egui_controls(ctx: &egui::Context, i18n: &crate::i18n::I18n) {
         let layers = v.this_pass.widgets.layers().filter(|_| asked);
         layers.map(|(_, w)| w.iter().map(|w| (w.id, w.sense.is_focusable())).collect()).collect()
     });
+    said::lists(ctx, &layers.iter().flatten().map(|w| w.0).collect::<Vec<_>>());
     for layer in layers {
         // The link just before, when nothing else is drawn between.
         let mut link: Option<String> = None;
