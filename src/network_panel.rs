@@ -221,6 +221,7 @@ impl App {
             *open = Some(row.open.clone());
         }
         if self.focus == Focus::Network(i) {
+            self.reader_on(&r);
             let stroke = ui.visuals().selection.stroke;
             ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, stroke, egui::StrokeKind::Outside);
             // Only when arriving from the keyboard, as for the devices.

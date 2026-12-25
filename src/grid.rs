@@ -89,6 +89,7 @@ impl App {
                     open = Some(p - up);
                 }
             }
+            self.reader_out_of_view(ui, first * cols..(last * cols).min(total), &cell_rect, (up, ndirs), &columns);
             // A drag from a cell outside its picture and name draws the rectangle too (#362).
             // It marks from the frame it starts in to the one it is let go in: when the program is
             // slow there may be no other.

@@ -1047,6 +1047,9 @@ sort-asc = Ascending order
 column-resolution = Resolution
 # The type of a folder, in the column Type.
 column-folder = Folder
+# A folder or a disk of the tree, after its name, for screen readers only.
+tree-row-open = open folder
+tree-row-closed = closed folder
 
 menu-delete = Delete…
 key-delete = Del

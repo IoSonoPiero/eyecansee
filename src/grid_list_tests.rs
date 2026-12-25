@@ -552,3 +552,37 @@ fn the_mouse_stays_with_its_file() {
         assert_eq!(name(h.app.viewing.map(|i| h.app.files()[i].path.clone())).as_deref(), Some("n.png"), "{view:?}: a double click");
     }
 }
+
+/// The time of a frame with 5000 files, in both views, with no screen reader and with one: the
+/// arrow held down from the middle of the folder. Twice, which also prints what the child says.
+#[test]
+#[ignore = "a measure: by name, in --release"]
+fn grid_frames_measure() {
+    if crate::audit_family_1::own_folder_phases("grid_list::tests::grid_frames_measure", &[], &["first", "second"]) {
+        return;
+    }
+    const N: usize = 5000;
+    let names: Vec<String> = (0..N).map(|i| format!("n{i:04}.png")).collect();
+    let dir = folder("frames-measure", &names.iter().map(String::as_str).collect::<Vec<_>>());
+    for view in [View::Grid, View::Details] {
+        let mut h = Harness::start_with(&format!("{}/", dir.display()), |s| s.view = view);
+        // The threads that make the thumbnails would be measured too.
+        h.until_within(300, |a| a.items() == N && a.thumb_state.generated.len() == N, "the thumbnails made");
+        for reader in [false, true] {
+            if reader {
+                h.ctx.enable_accesskit();
+            }
+            (h.app.cursor, h.app.selected, h.app.scroll_to_selected) = (true, N / 2, true);
+            settle(&mut h);
+            let mut took: Vec<_> = (0..1000)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    h.key(Key::ArrowRight);
+                    start.elapsed()
+                })
+                .collect();
+            took.sort();
+            println!("{view:?}, screen reader {reader}: median {:?}, 95% under {:?}", took[500], took[950]);
+        }
+    }
+}

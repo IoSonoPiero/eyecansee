@@ -382,6 +382,28 @@ impl Harness {
         nodes.iter().map(|(id, n)| (*id, own(n).or_else(|| by.get(n.labelled_by().first()?)?.clone()).unwrap_or_else(|| format!("{:?}", n.role())))).collect()
     }
 
+    /// What a screen reader says has the keyboard in the last frame (`Context::enable_accesskit`
+    /// first): the control of egui that has it, or the item the window says has it
+    /// (`App::reader_on`), which must be told too; `None`: the window alone.
+    pub fn heard(&self) -> Option<String> {
+        self.heard_node().map(|n| n.label().unwrap_or_default().to_string())
+    }
+
+    /// Whether the item of `heard` is said open or closed; `None`: neither.
+    pub fn heard_open(&self) -> Option<bool> {
+        self.heard_node()?.is_expanded()
+    }
+
+    fn heard_node(&self) -> Option<&egui::accesskit::Node> {
+        let told = self.told.as_ref().expect("no accessibility tree");
+        let node = |id| told.nodes.iter().find(|(n, _)| *n == id).map(|(_, n)| n);
+        let focus = node(told.focus).expect("the control with the keyboard not told");
+        match focus.active_descendant() {
+            Some(id) => Some(node(id).expect("the item with the keyboard not told")),
+            None => Some(focus).filter(|n| n.role() != egui::accesskit::Role::Window),
+        }
+    }
+
     /// Those of the controls `ids` a screen reader has no name for (`Context::enable_accesskit`
     /// first), each with its kind, its place, what it holds and its hint, which are no names: a
     /// field would be called by what is typed in it, a slider by its number.

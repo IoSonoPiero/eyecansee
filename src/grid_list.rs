@@ -182,6 +182,7 @@ impl App {
         let name = self.i18n.t("menu-parent");
         let selected = self.up_selected && !self.cursor;
         said(&response, &name, selected);
+        self.reader_on_up(&response);
         if self.cell_tip(&response) {
             response = response.on_hover_text_at_pointer(name);
         }
@@ -194,21 +195,22 @@ impl App {
         response.double_clicked()
     }
 
+    /// The path of item `i`, and what the columns say of it.
+    pub(crate) fn item_texts(&self, i: usize, ndirs: usize) -> Option<(String, Texts)> {
+        let Some(Ok(listing)) = self.listings.get(&self.dir) else { return None };
+        if let Some(f) = i.checked_sub(ndirs) {
+            let f = listing.files.get(f)?;
+            let info = self.thumb_state.thumb_infos.get(&crate::thumb_details::version(f));
+            return Some((f.path.clone(), Texts::of_file(&self.i18n, f, info)));
+        }
+        let dir = listing.dirs.get(i)?;
+        Some((dir.clone(), Texts::of_folder(&self.i18n, listing.dir_dates.get(dir).map_or("", String::as_str))))
+    }
+
     /// The row of item `i` with the columns `shown`; returns `true` if it was double-clicked.
     pub(crate) fn list_row(&mut self, ui: &mut Ui, rect: Rect, i: usize, ndirs: usize, shown: &[Place]) -> bool {
-        let Some(Ok(listing)) = self.listings.get(&self.dir) else { return false };
+        let Some((path, texts)) = self.item_texts(i, ndirs) else { return false };
         let file = i.checked_sub(ndirs);
-        let (path, texts) = match file {
-            Some(f) => {
-                let f = &listing.files[f];
-                let info = self.thumb_state.thumb_infos.get(&crate::thumb_details::version(f));
-                (f.path.clone(), Texts::of_file(&self.i18n, f, info))
-            }
-            None => {
-                let dir = &listing.dirs[i];
-                (dir.clone(), Texts::of_folder(&self.i18n, listing.dir_dates.get(dir).map_or("", String::as_str)))
-            }
-        };
         let name = self.item_name(&path);
         // Dragged, from the picture or the name, it carries the selection, as a cell (#362).
         // Known by its path, as a cell (`cell_clicks`).
@@ -218,6 +220,7 @@ impl App {
         }
         let selected = self.is_selected(i, &path);
         said(&response, &texts.said(&name, shown), selected);
+        self.reader_on_item(&response, i);
         if self.cell_tip(&response) {
             // At the pointer: a row is as wide as the grid.
             response = match file {

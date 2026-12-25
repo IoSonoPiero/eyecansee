@@ -32,6 +32,7 @@ impl App {
         self.drop_zone(ui, rect, crate::drag::To::Here(parent), &label);
         let mut response = ui.interact(rect, ui.scope_id().with("cell-up"), Sense::click());
         crate::grid_list::said(&response, &name, self.up_selected && !self.cursor);
+        self.reader_on_up(&response);
         if self.cell_tip(&response) {
             response = response.on_hover_text(&name);
         }
@@ -77,7 +78,9 @@ impl App {
         let mut response = ui.interact(rect, ui.scope_id().with(("cell", &path)), Sense::click_and_drag());
         let selected = self.is_selected(i, &path);
         crate::grid_list::said(&response, &name, selected);
+        self.reader_on_item(&response, i);
         if i < ndirs {
+            self.folder_said(&response, &name);
             self.drop_zone(ui, rect, crate::drag::To::Here(path.clone()), &name);
         }
         // Not under a confirmation: the name popping up next to it looked like a highlighted item.
@@ -143,6 +146,46 @@ impl App {
         let grip = Rect::from_x_y_ranges(thumb_rect.expand(4.0).x_range(), thumb_rect.top() - 4.0..=rect.bottom());
         self.cell_drag(ui, &response, grip, i, &path);
         opened
+    }
+
+    /// ".." drawn in `r`: said to a screen reader when the keys are on it (`reader_on`).
+    pub(crate) fn reader_on_up(&self, r: &egui::Response) {
+        if self.focus == Focus::Grid && self.up_selected && !self.cursor {
+            self.reader_on(r);
+        }
+    }
+
+    /// Item `i` drawn in `r`: as `reader_on_up`. Of several selected, the one the arrows move.
+    pub(crate) fn reader_on_item(&self, r: &egui::Response, i: usize) {
+        if self.focus == Focus::Grid && self.cursor && i == self.selected {
+            self.reader_on(r);
+        }
+    }
+
+    /// The item the keys are on is not among those `drawn` (positions): the grid is still scrolling
+    /// to it, or was scrolled away from it. A screen reader is told of it all the same, in its
+    /// place and with the id and the words of its cell or row: the window alone would have the
+    /// keyboard meanwhile, and its title would be said at every row the arrows scroll. Nothing is
+    /// drawn, and it is no stop of Tab.
+    pub(crate) fn reader_out_of_view(&self, ui: &Ui, drawn: std::ops::Range<usize>, cell_rect: &impl Fn(usize) -> Rect, (up, ndirs): (usize, usize), columns: &[crate::columns::Place]) {
+        let p = if self.cursor { self.selected + up } else { 0 };
+        if self.focus != Focus::Grid || !(self.cursor || self.up_selected && up == 1) || drawn.contains(&p) || !crate::tab_order::reader_asked(ui.ctx()) {
+            return;
+        }
+        let (cell, up_cell) = if columns.is_empty() { ("cell", "cell-up") } else { ("row", "row-up") };
+        let at = |id| ui.interact(cell_rect(p), id, Sense::hover());
+        if !self.cursor {
+            let r = at(ui.scope_id().with(up_cell));
+            crate::grid_list::said(&r, &self.i18n.t("menu-parent"), true);
+            return self.reader_on(&r);
+        }
+        let Some((path, texts)) = self.item_texts(self.selected, ndirs) else { return };
+        let (r, name) = (at(ui.scope_id().with((cell, &path))), self.item_name(&path));
+        crate::grid_list::said(&r, &texts.said(&name, columns), self.is_selected(self.selected, &path));
+        if columns.is_empty() && self.selected < ndirs {
+            self.folder_said(&r, &name);
+        }
+        self.reader_on(&r);
     }
 
     /// Whether item `i` (`path`) is shown selected: the marked items, if any, are the selection;
