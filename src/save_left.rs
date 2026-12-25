@@ -57,6 +57,10 @@ pub(crate) fn follow(settings: &Settings) {
 /// goes for good too. Only where a save has no second name in the trash of the system (phones,
 /// servers, a Windows disk without a Recycle Bin). A note of how the save was to send it, read here
 /// before the Options, will tell.
+///
+/// ⚠ SALEDI too: an original of Save that had a paste's own original beside it (both cut short on one
+/// name) is never to go for good, only to a trash: which file is which is not certain. Once the
+/// paste's is seen again (`aside_back`) nothing on the disk says there were two: a note is needed.
 fn goes(op: &Store, photo: &str) -> Option<Deletion> {
     let goes = *GOES.lock().unwrap();
     Some(match goes? {

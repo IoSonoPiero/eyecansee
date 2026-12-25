@@ -392,17 +392,18 @@ fn a_read_only_file_is_replaced() {
     assert_eq!(f.files("read-only"), ["a.jpg = back"]);
 }
 
-/// On an SFTP server, the item of the trash gone.
+/// On an SFTP server, the item of the trash gone. A name of its own: `SAVING`, one for
+/// all the tests, goes by the path alone.
 #[test]
 fn on_an_sftp_server() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (server, world) = crate::sftp::tests::fake::start(&[]).await;
         let op = Store::Sftp(server);
-        crate::replace::write_whole(&op, "up/x.jpg", b"there".to_vec()).await.unwrap();
+        crate::replace::write_whole(&op, "up/in-way.jpg", b"there".to_vec()).await.unwrap();
         let before = world.up();
-        let r = restore(&op, &format!("up/{TRASH_DIR}/x.jpg"), Conflict::Replace, &mut Folders::new()).await;
+        let r = restore(&op, &format!("up/{TRASH_DIR}/in-way.jpg"), Conflict::Replace, &mut Folders::new()).await;
         assert!(r.is_err(), "{r:?}");
         assert_eq!(world.up(), before, "{r:?}");
-        assert_eq!(world.wrote("x.jpg").as_deref(), Some(&b"there"[..]));
+        assert_eq!(world.wrote("in-way.jpg").as_deref(), Some(&b"there"[..]));
     });
 }
