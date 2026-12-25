@@ -29,6 +29,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 - `system_mpv_live` (src/mpv_load.rs): needs the system's libmpv
 - `audio_jobs_live` (src/audio_job.rs): needs FFmpeg
 - `convert_through_names_taken_first_live` (src/batch.rs): needs FFmpeg
+- `ffmpeg_with_this_computer_full_live` (src/ffmpeg_files/on_stick.rs): needs FFmpeg
 - `heic_live` (src/heic_write/live.rs): needs FFmpeg with libx265 or libkvazaar
 - `video_turn_live` (src/video_turn.rs): needs FFmpeg
 - `video_saved_turned_live` (src/video_turn.rs): needs FFmpeg

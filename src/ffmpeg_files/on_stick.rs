@@ -141,6 +141,45 @@ fn an_error_leaves_nothing_on_the_stick_nor_here() {
     assert!(left.is_empty() && temps.iter().all(|t| !t.exists()), "left {left:?}, {temps:?}");
 }
 
+/// SPAZIO, 25/12: a video converted, one copied into another container and a sound made MP3, onto a
+/// stick, with a real FFmpeg and this computer's disk full (`through_pc::new_file_for`): each is made on the
+/// stick itself, with no error.
+#[cfg(target_os = "linux")]
+#[ignore = "needs FFmpeg"]
+#[test]
+fn ffmpeg_with_this_computer_full_live() {
+    use crate::batch::{Dest, Job, run};
+    crate::ffmpeg::start_probe(|| {});
+    crate::ffmpeg::start_copy_probe(|| {});
+    while crate::ffmpeg::probed().is_none() || crate::ffmpeg::copy_probed().is_none() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let (dir, op, names) = folder("full");
+    let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=2", "-f", "lavfi", "-i", "sine=duration=2", "-c:v", "mpeg4", "-c:a", "aac", "fills-up.mp4", "-map", "1:a", "fills-up.wav"]).status();
+    assert!(made.unwrap().success());
+    let quality = crate::ffmpeg::Quality::Medium;
+    let video = |container, encoder| Job { video: Some(crate::ffmpeg::Video { container, encoder, quality, audio: true, meta: true }), ..Default::default() };
+    let sound = Job { sound: Some(crate::audio_convert::Sound { format: 0, quality }), ..Default::default() };
+    let mut got = Vec::new();
+    for (name, job) in [("fills-up.mp4", video(0, "mpeg4")), ("fills-up.mp4", video(1, "copy")), ("fills-up.wav", sound)] {
+        let p = Arc::new(Progress::default());
+        let to = Dest { op: op.clone(), dir: "stick/".into(), create: false, home: false };
+        tokio::runtime::Runtime::new().unwrap().block_on(run(&op, vec![name.into()], to, job, p.clone()));
+        let (saved, failed) = (p.saved.lock().unwrap().clone(), p.failed.lock().unwrap().clone());
+        let whole = saved.iter().all(|f| {
+            let read = std::process::Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(dir.join("stick").join(f.trim_start_matches("stick/"))).args(["-f", "null", "-"]).output().unwrap();
+            read.status.success() && read.stderr.is_empty()
+        });
+        println!("saved {saved:?}, whole: {whole}, failed {failed:?}");
+        got.push((saved.len(), whole, failed.len()));
+    }
+    let mut left = names();
+    left.sort();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(got, [(1, true, 0); 3]);
+    assert_eq!(left, ["fills-up.mkv", "fills-up.mp3", "fills-up.mp4"]);
+}
+
 /// By hand, in a folder of a real stick (`EYECANSEE_STICK`): a made-up video of 300 MB copied into
 /// another container and made again, a picture of 90 MB converted and Save as… of 100 MB, each once whole and once
 /// stopped 5 s after its start. The longest the bar stood still, and how long the stop took.

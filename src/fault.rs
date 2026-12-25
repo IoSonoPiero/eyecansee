@@ -205,6 +205,12 @@ pub(crate) fn recognise(text: &str) -> Option<(Kind, Option<String>)> {
     Some((kind, Some(source::saved_image(own).to_string()).filter(|n| !n.is_empty())))
 }
 
+/// Whether the text `e` of an error, FFmpeg's last lines too, says that a disk is full.
+pub(crate) fn no_space(e: &str) -> bool {
+    let full = recognise(e).is_some_and(|(kind, _)| matches!(kind, Kind::NoSpace | Kind::NoSpaceToReplace));
+    full || e.lines().any(crate::ffmpeg::disk_full)
+}
+
 /// The kind of a system's error code. Windows says that a file is held by another program with
 /// codes Rust leaves uncategorized: ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33), and
 /// ERROR_UNABLE_TO_REMOVE_REPLACED (1175) from the `ReplaceFileW` of a paste over a file (#90).

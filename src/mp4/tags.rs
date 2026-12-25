@@ -324,7 +324,7 @@ fn placed(moov: &[u8], (at, end): (u64, u64)) -> Option<Vec<u8>> {
 fn exchange(mut f: File, file: &Path, (at, end, len): (u64, u64, u64), moov: &[u8], cancel: &AtomicBool) -> std::io::Result<()> {
     let needed = at + moov.len() as u64 + (len - end) + MARGIN;
     if file.parent().and_then(crate::transfer::free_space).is_some_and(|free| free < needed) {
-        return Err(Error::new(ErrorKind::StorageFull, "no room to write the file beside itself"));
+        return Err(Error::new(ErrorKind::StorageFull, "no space left on device to write the file beside itself"));
     }
     let (part, mut out) = crate::crypt::Part::file(file).map_err(|e| Error::other(format!("{e:?}")))?;
     // Before a byte is in it: a temporary file is the user's alone (#176).

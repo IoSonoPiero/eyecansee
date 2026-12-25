@@ -71,6 +71,25 @@ impl Input {
         self.phases.p.cancel.load(Ordering::Relaxed)
     }
 
+    /// Whether the error `e` of the work is this computer's disk that filled up under a file on its way
+    /// to a USB stick (`aside`): nothing else is tried there, `again_on_stick` follows.
+    pub(crate) fn filled(&self, e: &str) -> bool {
+        self.aside && !self.cancelled() && crate::fault::no_space(e)
+    }
+
+    /// Whether the work that ended with `r` is to be done again: this computer's disk filled up
+    /// (`filled`), and now the new files are written on the stick itself, as where there was no room
+    /// from the start (`through_this_computer`). Once only: they no longer pass by here.
+    pub(crate) fn again_on_stick<T>(&mut self, r: &Result<T, String>) -> bool {
+        if !r.as_ref().is_err_and(|e| self.filled(e)) {
+            return false;
+        }
+        log!("ffmpeg: {}: this computer's disk is full, made again on the USB stick itself", self.name);
+        self.aside = false;
+        self.phases.count -= 1;
+        true
+    }
+
     /// `program` (an FFmpeg) run with `args`, written in the log, on the bar after the
     /// download, stopped by Cancel.
     pub(crate) async fn ffmpeg(&self, program: &Path, args: Vec<String>) -> Result<(), String> {

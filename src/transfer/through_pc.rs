@@ -101,7 +101,8 @@ fn folder() -> Option<PathBuf> {
 
 /// Whether the disk of `folder` has room for a video converted from one of `size` bytes on its way to
 /// the stick at `stick`. How large the new one is nobody knows before.
-// ponytail: four times the original, or all the stick has room for; a ProRes can be larger
+// ponytail: four times the original, or all the stick has room for; a ProRes can be larger, and the disk
+// filled up half way it is made again on the stick (`Input::again_on_stick`)
 pub(crate) fn room_for(size: u64, stick: &Path) -> bool {
     let most = size.saturating_mul(4).min(free_space(stick).unwrap_or(u64::MAX));
     folder().and_then(|dir| free_space(&dir)).is_some_and(|free| enough(free, most, PC_MARGIN))
@@ -112,7 +113,14 @@ pub(crate) fn room_for(size: u64, stick: &Path) -> bool {
 pub(crate) fn new_file_for(name: &str) -> std::io::Result<PathBuf> {
     let dir = folder().ok_or_else(|| std::io::Error::other("no cache folder"))?;
     let ext = crate::trash::plain_ext(name).map_or_else(String::new, |e| format!(".{e}"));
-    new_file(&dir, &ext).map(|(file, _)| file)
+    let file = new_file(&dir, &ext).map(|(file, _)| file)?;
+    // In the tests: this computer's disk is full from the first byte.
+    #[cfg(all(test, target_os = "linux"))]
+    if name.starts_with("fills-up") {
+        std::fs::remove_file(&file)?;
+        std::os::unix::fs::symlink("/dev/full", &file)?;
+    }
+    Ok(file)
 }
 
 /// At start, from `temp_file::remove_old_copies`: the files a copy of the app closed during such a

@@ -641,7 +641,9 @@ pub fn run(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &Ato
             let mut t = t.lock().unwrap();
             t.push(line);
             if t.len() > 8 {
-                t.remove(0);
+                // A full disk is said before what an encoder counts at its end (libx264, 18 lines).
+                let at = t.iter().position(|l| !disk_full(l)).unwrap_or(0);
+                t.remove(at);
             }
         }
     });
@@ -672,6 +674,13 @@ pub fn run(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &Ato
         return Err(crate::fault::said(SILENT, status.code().map_or_else(|| "none".to_string(), |c| c.to_string())));
     }
     Err(tail.join("\n"))
+}
+
+/// Whether a line of FFmpeg, or an error, says that the disk is full: the system's words, always in
+/// English there.
+pub(crate) fn disk_full(line: &str) -> bool {
+    let line = line.to_ascii_lowercase();
+    line.contains("no space left on device") || line.contains("disk quota exceeded")
 }
 
 /// The error of an FFmpeg that stopped without writing why (`run`), with its exit code.
@@ -1177,6 +1186,16 @@ mod tests {
         assert!(seen.contains(&0.5), "progress {seen:?}");
         let err = r.unwrap_err();
         assert!(err.contains("caf\u{FFFD}") && err.ends_with("Conversion failed!"), "{err:?}");
+    }
+
+    /// A full disk is in the error also when the encoder counts its work after it, as libx264 does
+    /// (seen with FFmpeg 9 on a disk of 300 KB): of the last 8 lines none said it.
+    #[cfg(unix)]
+    #[test]
+    fn a_full_disk_is_said_before_the_counts_of_the_encoder() {
+        let script = "echo 'Error writing trailer: No space left on device' >&2; for n in 1 2 3 4 5 6 7 8 9; do echo \"count $n\" >&2; done; exit 1";
+        let e = super::run(Path::new("sh"), &["-c".to_string(), script.to_string()], |_| {}, &AtomicBool::new(false)).unwrap_err();
+        assert!(e.contains("No space left on device") && e.ends_with("count 9") && e.lines().count() == 8, "{e}");
     }
 
     /// Q40: an FFmpeg that fails without writing why (a crash, a process killed) gives our error,

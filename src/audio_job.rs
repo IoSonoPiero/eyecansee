@@ -147,10 +147,10 @@ pub async fn run(op: &Store, (base, path): (&str, &str), out: &Store, dest: &str
     let Some(program) = crate::ffmpeg::copier() else { return Err((SKIP_VIDEO, name)) };
     // Asked before the download: the names of the tracks differ only in their extensions.
     p.fits(&new_names(job, &name, &[String::new()], taken)[0])?;
-    let input = Input::fetch(op, path, (out, dest), p).await?;
+    let mut input = Input::fetch(op, path, (out, dest), p).await?;
     // The same pictures without the audio: the original's thumbnail, not a frame made again.
     let thumb = (job == AudioJob::Strip).then(|| crate::thumbcache::stored(base, path)).flatten();
-    write(&program, &input, (out, dest), job, taken, thumb, PUT).await.map_err(|e| e.unwrap_or_else(|e| failed(&name, e)))
+    write(&program, &mut input, (out, dest), job, taken, thumb, PUT).await.map_err(|e| e.unwrap_or_else(|e| failed(&name, e)))
 }
 
 /// What writes the camera's preview of a video into its copy (`mp4::copy_preview`).
@@ -172,7 +172,7 @@ pub(crate) const PUT: Put = Put { preview: crate::mp4::copy_preview, data: crate
 
 /// The work of `run` once the video is a local file, the preview written by `put`. `Err(Ok)`: an
 /// error with its Fluent id, `Err(Err)`: what ffmpeg or the copy said.
-async fn write(program: &Path, input: &Input, (out, dest): (&Store, &str), job: AudioJob, taken: &mut HashSet<String>, thumb: Option<(u64, Vec<u8>)>, put: Put) -> Result<Vec<String>, Result<source::Error, String>> {
+async fn write(program: &Path, input: &mut Input, (out, dest): (&Store, &str), job: AudioJob, taken: &mut HashSet<String>, thumb: Option<(u64, Vec<u8>)>, put: Put) -> Result<Vec<String>, Result<source::Error, String>> {
     // The original's name: a temporary copy has another one.
     let name = input.name.clone();
     let (p, file) = (program.to_path_buf(), input.file.clone());
@@ -181,7 +181,27 @@ async fn write(program: &Path, input: &Input, (out, dest): (&Store, &str), job: 
         return Err(Ok((NO_AUDIO, name)));
     }
     let names = new_names(job, &name, &codecs, taken);
-    let mut outputs = Output::free_all(out, dest, &names, input.aside).await.map_err(Ok)?;
+    let (mut outputs, (r, without)) = loop {
+        let outputs = Output::free_all(out, dest, &names, input.aside).await.map_err(Ok)?;
+        let done = made(program, input, &outputs, job, &all, thumb.clone(), put).await;
+        if !input.again_on_stick(&done.0) {
+            break (outputs, done);
+        }
+    };
+    send(out, &mut outputs, &input.phases, r.map_err(Err), Err).await?;
+    let p = &input.phases.p;
+    for (left_out, names) in [(without.0, &p.no_preview), (without.1, &p.data_not_written)] {
+        if left_out {
+            names.lock().unwrap().push(outputs[0].name().to_string());
+        }
+    }
+    taken.extend(outputs.iter().map(|o| o.name().to_string()));
+    Ok(outputs.iter().map(|o| o.to.clone()).collect())
+}
+
+/// The work of `write` into `outputs`, up to their being sent, `all` the tracks of the video: how it
+/// went, and what the video without its audio lacks (`with_camera`).
+async fn made(program: &Path, input: &Input, outputs: &[Output], job: AudioJob, all: &Tracks, thumb: Option<(u64, Vec<u8>)>, put: Put) -> (Result<(), String>, (bool, bool)) {
     let paths: Vec<String> = outputs.iter().map(|o| o.file.to_string_lossy().into_owned()).collect();
     let source = input.file.to_string_lossy().into_owned();
     // The data tracks of a camera's MP4 or MOV are copied after FFmpeg (VTR), which loses those
@@ -195,7 +215,7 @@ async fn write(program: &Path, input: &Input, (out, dest): (&Store, &str), job: 
         AudioJob::Strip => input.ffmpeg(program, strip_args(&source, &paths[0], data)).await,
         AudioJob::Extract => input.ffmpeg(program, extract_args(&source, &paths)).await,
     };
-    if job == AudioJob::Strip && data && r.is_err() && !input.cancelled() {
+    if job == AudioJob::Strip && data && r.as_ref().is_err_and(|e| !input.filled(e)) && !input.cancelled() {
         log!("ffmpeg: again without the data tracks");
         data = false;
         r = input.ffmpeg(program, strip_args(&source, &paths[0], data)).await;
@@ -204,22 +224,14 @@ async fn write(program: &Path, input: &Input, (out, dest): (&Store, &str), job: 
     if r.is_ok() && job == AudioJob::Strip {
         (r, without) = with_camera(program, input, &outputs[0], (&source, data, camera), thumb, put).await;
         if r.is_ok() {
-            subtitles_off(muxer_of(&name), &all, &outputs[0]).await;
+            subtitles_off(muxer_of(&input.name), all, &outputs[0]).await;
         }
     } else if r.is_ok() {
-        for o in &outputs {
+        for o in outputs {
             r = r.and(tags(program, input, o, &[]).await);
         }
     }
-    send(out, &mut outputs, &input.phases, r.map_err(Err), Err).await?;
-    let p = &input.phases.p;
-    for (left_out, names) in [(without.0, &p.no_preview), (without.1, &p.data_not_written)] {
-        if left_out {
-            names.lock().unwrap().push(outputs[0].name().to_string());
-        }
-    }
-    taken.extend(outputs.iter().map(|o| o.name().to_string()));
-    Ok(outputs.iter().map(|o| o.to.clone()).collect())
+    (r, without)
 }
 
 /// The video without its audio, made by FFmpeg from `source` into `output` (with the data tracks
@@ -231,6 +243,7 @@ async fn with_camera(program: &Path, input: &Input, output: &Output, (source, da
     let again = || input.ffmpeg(program, strip_args(source, &output.file.to_string_lossy(), data));
     let (mut copied, mut without) = match preview(&input.file, output, put.preview).await {
         Ok(copied) => (copied, (false, false)),
+        Err(e) if input.filled(&e) => return (Err(e), (false, false)),
         Err(e) => {
             log!("ffmpeg: the camera's preview not copied ({e}): the copy made again without it");
             (false, (true, false))
@@ -240,7 +253,7 @@ async fn with_camera(program: &Path, input: &Input, output: &Output, (source, da
     if r.is_ok() && camera {
         match data_tracks(input, output, put.data).await {
             Ok(c) => without.1 = c == DataTracks::NotWritten,
-            Err(e) if input.cancelled() => r = Err(e),
+            Err(e) if input.cancelled() || input.filled(&e) => r = Err(e),
             Err(e) => {
                 log!("ffmpeg: the camera's data tracks not copied ({e}): the copy made again without them");
                 (without, copied) = ((without.0 || copied, true), false);
@@ -269,7 +282,8 @@ pub(crate) async fn data_tracks(input: &Input, output: &Output, put: PutData) ->
 
 /// The tags of the new MP4, MOV or M4A, with those of `extra`, put by `mp4::tags` where File Explorer
 /// looks and where phones do (#457); nothing for a file of another kind. When they cannot be, the new
-/// file stays as FFmpeg (`program`) made it, with every tag, and the log says so. `Err`: Cancel.
+/// file stays as FFmpeg (`program`) made it, with every tag, and the log says so. `Err`: Cancel, or no
+/// room on this computer for a file on its way to a USB stick (`Input::filled`).
 pub(crate) async fn tags(program: &Path, input: &Input, output: &Output, extra: &[(String, String)]) -> Result<(), String> {
     // By the name asked: a temporary file may have the ending of the original.
     if !few_tags(output.name()) {
@@ -283,6 +297,7 @@ pub(crate) async fn tags(program: &Path, input: &Input, output: &Output, extra: 
     }
     match kept.unwrap_or_else(|e| Err(std::io::Error::other(e))) {
         Ok(written) => log!("ffmpeg: the classic tags of {}: {}", output.to, if written { "written" } else { "none to write" }),
+        Err(e) if input.filled(&e.to_string()) => return Err(e.to_string()),
         Err(e) => log!("ffmpeg: the classic tags of {} not written ({e}): the file as FFmpeg made it", output.to),
     }
     Ok(())
@@ -410,13 +425,88 @@ mod tests {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let Store::Dal(o) = &op else { unreachable!() };
             o.write("trip/v-name.mp4", b"the video".to_vec()).await.unwrap();
-            let input = Input::fetch(&op, "trip/v-name.mp4", (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
+            let mut input = Input::fetch(&op, "trip/v-name.mp4", (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
             let mut taken = HashSet::new();
-            let saved = write(&script, &input, (&op, "out/"), AudioJob::Extract, &mut taken, None, PUT).await.unwrap();
+            let saved = write(&script, &mut input, (&op, "out/"), AudioJob::Extract, &mut taken, None, PUT).await.unwrap();
             assert_eq!(saved, ["out/v-name.m4a"]);
             assert_eq!(op.read("out/v-name.m4a").await.unwrap(), b"the video");
         });
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A folder with the made-up `name` and `stick/`, taken for a USB stick, and a script that stands for
+    /// FFmpeg: it lists one audio track, writes in `runs` the file it is given to write, and copies the
+    /// input there; with `full` it writes a little and says that the disk is full.
+    #[cfg(target_os = "linux")]
+    fn to_a_stick(what: &str, name: &str, full: bool) -> (std::path::PathBuf, Store) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("eyecansee-audio-job-{what}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("stick")).unwrap();
+        std::fs::write(dir.join(name), vec![7; 1 << 20]).unwrap();
+        crate::stick::pretend::plug(&dir.canonicalize().unwrap().join("stick"));
+        let end = if full { "echo cut > \"$last\"\necho 'Error writing trailer: No space left on device' >&2\nexit 1" } else { "LC_ALL=C cp \"$input\" \"$last\"" };
+        let text = format!("#!/bin/sh\nprev=\nfor a; do [ \"$prev\" = -i ] && input=$a; prev=$a; last=$a; done\n[ \"$last\" = - ] && exit 1\nif [ $# -le 5 ]; then echo '  Stream #0:1: Audio: aac (LC)' >&2; exit 1; fi\necho \"$last\" >> '{}'\n{end}\n", dir.join("runs").display());
+        std::fs::write(dir.join("ffmpeg"), text).unwrap();
+        std::fs::set_permissions(dir.join("ffmpeg"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.canonicalize().unwrap().to_string_lossy())).unwrap());
+        (dir, op)
+    }
+
+    /// `job` of `name` into the stick of `to_a_stick`: its answer, what FFmpeg was given to write (on the
+    /// stick or not, and whether it is still there), the files on the stick with their sizes, and the bar.
+    #[cfg(target_os = "linux")]
+    #[allow(clippy::type_complexity)]
+    fn onto_the_stick(what: &str, name: &str, full: bool, job: AudioJob, put: Put) -> (Result<Vec<String>, Result<source::Error, String>>, Vec<(bool, bool)>, Vec<(String, u64)>, Arc<Progress>) {
+        let (dir, op) = to_a_stick(what, name, full);
+        let p = Arc::new(Progress::default());
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let mut input = Input::fetch(&op, name, (&op, "stick/"), &p).await.unwrap();
+            assert!(input.aside, "not through this computer from the start");
+            write(&dir.join("ffmpeg"), &mut input, (&op, "stick/"), job, &mut HashSet::new(), None, put).await
+        });
+        let stick = dir.canonicalize().unwrap().join("stick");
+        let runs = std::fs::read_to_string(dir.join("runs")).unwrap();
+        let runs = runs.lines().map(|f| (Path::new(f).starts_with(&stick), Path::new(f).symlink_metadata().is_ok())).collect();
+        let left = std::fs::read_dir(&stick).unwrap().flatten().map(|f| (f.file_name().to_string_lossy().into_owned(), f.metadata().unwrap().len())).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        (r, runs, left, p)
+    }
+
+    /// SPAZIO, 25/12: a new file for a USB stick is made on this computer first, and its disk filled up
+    /// half way: "no space", though the stick had room. Made again on the stick itself, once, with
+    /// nothing left here.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn this_computer_full_half_way_and_the_stick_has_room() {
+        let (r, runs, left, p) = onto_the_stick("pc-full", "fills-up.mp4", false, AudioJob::Extract, PUT);
+        assert_eq!(r, Ok(vec!["stick/fills-up.m4a".to_string()]));
+        assert_eq!(runs, [(false, false), (true, false)], "on the stick or not, and still there");
+        assert_eq!(left, [("fills-up.m4a".to_string(), 1 << 20)]);
+        assert_eq!(p.part.load(std::sync::atomic::Ordering::Relaxed), 1000, "the bar at the end");
+    }
+
+    /// The stick full too: tried there once, and that is the error; nothing left on either.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn this_computer_and_the_stick_both_full() {
+        let (r, runs, left, _) = onto_the_stick("both-full", "v.mp4", true, AudioJob::Extract, PUT);
+        assert!(matches!(&r, Err(Err(e)) if e.contains("No space left on device")), "{r:?}");
+        assert_eq!((runs, left), (vec![(false, false), (true, false)], Vec::new()));
+    }
+
+    /// This computer full once FFmpeg has ended, as the camera's preview is written into the new video:
+    /// made on the stick, with the preview, not here without it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn this_computer_full_at_the_preview() {
+        fn only_on_the_stick(_: &Path, copy: &Path) -> std::io::Result<bool> {
+            if crate::stick::on_stick(copy) { Ok(true) } else { Err(std::io::Error::from_raw_os_error(libc::ENOSPC)) }
+        }
+        let (r, runs, left, p) = onto_the_stick("preview-full", "v.mp4", false, AudioJob::Strip, Put { preview: only_on_the_stick, ..PUT });
+        assert_eq!(r, Ok(vec!["stick/v.mp4".to_string()]));
+        assert_eq!((runs, left), (vec![(false, false), (true, false)], vec![("v.mp4".to_string(), 1 << 20)]));
+        assert!(p.no_preview.lock().unwrap().is_empty(), "said without its preview");
     }
 
     /// What the test of a full disk writes into: only where it runs (Unix, it needs a script).
@@ -494,8 +584,8 @@ mod tests {
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let p = Arc::new(Progress::default());
         let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
-            let input = Input::fetch(&op, "cam.mp4", (&op, "out/"), &p).await.unwrap();
-            write(&script, &input, (&op, "out/"), AudioJob::Strip, &mut HashSet::new(), None, Put { preview: full::full_disk, ..PUT }).await
+            let mut input = Input::fetch(&op, "cam.mp4", (&op, "out/"), &p).await.unwrap();
+            write(&script, &mut input, (&op, "out/"), AudioJob::Strip, &mut HashSet::new(), None, Put { preview: full::full_disk, ..PUT }).await
         });
         let delivered = std::fs::read(dir.join("out").join("cam.mp4")).ok();
         std::fs::remove_dir_all(&dir).unwrap();
@@ -542,8 +632,8 @@ mod tests {
             std::fs::create_dir(dir.join(sub)).unwrap();
             let p = Arc::new(Progress::default());
             let saved = rt.block_on(async {
-                let input = Input::fetch(&op, "gps.mp4", (&op, sub), &p).await.unwrap();
-                write(Path::new("ffmpeg"), &input, (&op, sub), AudioJob::Strip, &mut HashSet::new(), None, put).await.unwrap()
+                let mut input = Input::fetch(&op, "gps.mp4", (&op, sub), &p).await.unwrap();
+                write(Path::new("ffmpeg"), &mut input, (&op, sub), AudioJob::Strip, &mut HashSet::new(), None, put).await.unwrap()
             });
             let file = dir.join(sub).join("gps.mp4");
             let about = std::process::Command::new("ffmpeg").args(["-hide_banner", "-i"]).arg(&file).output().unwrap();
@@ -582,9 +672,9 @@ mod tests {
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let p = Arc::new(Progress::default());
         let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
-            let input = Input::fetch(&op, "gps.mp4", (&op, "out/"), &p).await.unwrap();
+            let mut input = Input::fetch(&op, "gps.mp4", (&op, "out/"), &p).await.unwrap();
             let put = Put { data: crate::mp4_data::tests::cancelled, ..PUT };
-            write(Path::new("ffmpeg"), &input, (&op, "out/"), AudioJob::Strip, &mut HashSet::new(), None, put).await
+            write(Path::new("ffmpeg"), &mut input, (&op, "out/"), AudioJob::Strip, &mut HashSet::new(), None, put).await
         });
         let left: Vec<_> = std::fs::read_dir(dir.join("out")).unwrap().map(|e| e.unwrap().file_name()).collect();
         let after = std::fs::read(dir.join("gps.mp4")).unwrap();
@@ -631,8 +721,8 @@ mod tests {
         for (name, want) in [("off.mp4", [false, false]), ("cam.mp4", [false, false]), ("off.mov", [false, false]), ("off.mkv", [false, false]), ("second.mp4", [false, true]), ("second.mkv", [false, true])] {
             assert_eq!(on(&dir.join(name)), want, "{name}: the original");
             rt.block_on(async {
-                let input = Input::fetch(&op, name, (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
-                write(Path::new("ffmpeg"), &input, (&op, "out/"), AudioJob::Strip, &mut HashSet::new(), None, PUT).await.unwrap();
+                let mut input = Input::fetch(&op, name, (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
+                write(Path::new("ffmpeg"), &mut input, (&op, "out/"), AudioJob::Strip, &mut HashSet::new(), None, PUT).await.unwrap();
             });
             let file = dir.join("out").join(name);
             let whole = std::process::Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&file).args(["-f", "null", "-"]).output().unwrap();
@@ -667,8 +757,8 @@ mod tests {
         for (job, new) in [(AudioJob::Strip, "tagged-phone.mp4"), (AudioJob::Extract, "tagged-phone.m4a")] {
             let thumb = (job == AudioJob::Strip).then(|| (0, b"made-up thumbnail".to_vec()));
             let saved = rt.block_on(async {
-                let input = Input::fetch(&op, "tagged-phone.mp4", (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
-                write(Path::new("ffmpeg"), &input, (&op, "out/"), job, &mut HashSet::new(), thumb, PUT).await.unwrap()
+                let mut input = Input::fetch(&op, "tagged-phone.mp4", (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
+                write(Path::new("ffmpeg"), &mut input, (&op, "out/"), job, &mut HashSet::new(), thumb, PUT).await.unwrap()
             });
             let bytes = std::fs::read(dir.join("out").join(new)).unwrap();
             let classic = bytes.windows(8).enumerate().any(|(i, w)| w[..4] == *b"\xA9nam" && bytes[i + 8..].starts_with(b"data"));

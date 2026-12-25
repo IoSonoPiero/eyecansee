@@ -102,27 +102,38 @@ pub async fn run(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &Has
     // Nothing of the phones' video decoders is needed: an FFmpeg without them does it too.
     let Some(probe) = crate::ffmpeg::copy_probed() else { return Err((SKIP_AUDIO, name)) };
     p.fits(&new_name(&name, s))?;
-    let input = Input::fetch(op, path, (out, dest), p).await?;
+    let mut input = Input::fetch(op, path, (out, dest), p).await?;
     let new_name = out.free_name(taken, &new_name(&name, s));
-    let mut output = Output::free(out, dest, &new_name, &name, input.aside).await?;
-    let mut r = Err(String::new());
-    // With the cover, then without it: a cover the format cannot take (a BMP into M4A) does not
-    // stop the conversion.
-    for cover in [true, false] {
-        if input.cancelled() || (!cover && !FORMATS[s.format].cover) {
-            break;
+    let (mut output, r) = loop {
+        let output = Output::free(out, dest, &new_name, &name, input.aside).await?;
+        let r = made(&probe.program, &input, &output, s).await;
+        if !input.again_on_stick(&r) {
+            break (output, r);
         }
-        r = input.ffmpeg(&probe.program, args(s, (&input.file.to_string_lossy(), &output.file.to_string_lossy()), cover)).await;
-        if r.is_ok() {
-            break;
-        }
-        log!("ffmpeg: failed ({}), again without the cover", r.as_ref().unwrap_err());
-    }
+    };
     let phases = input.phases.clone();
     drop(input);
     let r = r.map_err(|e| failed(&name, e));
     deliver(out, &mut output, &phases, r, |e| failed(&new_name, e)).await?;
     Ok(output.name().to_string())
+}
+
+/// FFmpeg's work for `run`: with the cover, then without it, as a cover the format cannot take (a BMP
+/// into M4A) does not stop the conversion.
+async fn made(program: &std::path::Path, input: &Input, output: &Output, s: Sound) -> Result<(), String> {
+    let mut r = Err(String::new());
+    for cover in [true, false] {
+        if input.cancelled() || (!cover && !FORMATS[s.format].cover) {
+            break;
+        }
+        r = input.ffmpeg(program, args(s, (&input.file.to_string_lossy(), &output.file.to_string_lossy()), cover)).await;
+        let Err(e) = &r else { break };
+        if input.filled(e) {
+            break;
+        }
+        log!("ffmpeg: failed ({e}), again without the cover");
+    }
+    r
 }
 
 /// `ffmpeg -i` of a file: its streams and tags, as FFmpeg prints them.
