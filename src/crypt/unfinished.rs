@@ -87,8 +87,9 @@ fn name_print(print: &str, name: &OsStr) -> Print {
     hex(sum)
 }
 
-/// The disk of the folder `dir` now, as a note with the encrypted file of `print` has it.
-fn disk_print(print: &str, dir: &Path) -> Option<Print> {
+/// The disk of the folder `dir` now, as a note with the encrypted file of `print` has it (one of `part`,
+/// with the path of its file).
+pub(super) fn disk_print(print: &str, dir: &Path) -> Option<Print> {
     disk::volume(dir).map(|id| name_print(print, id.as_ref()))
 }
 

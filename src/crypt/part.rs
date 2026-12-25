@@ -4,7 +4,8 @@
 //! power cut leaves, which can be a file in clear, goes at the next start (`tidy`); so does one that
 //! could not be removed when dropped, open in another program on Windows. An encrypted file
 //! that is whole is written down with the name it is to have (`keep_as`): its originals may be gone,
-//! and the next start gives it that name instead.
+//! and the next start gives it that name instead. With another disk at that path nothing there is
+//! touched, and the note waits for its own (`disk::volume`).
 
 use std::fs::File;
 use std::io::ErrorKind;
@@ -17,6 +18,8 @@ use super::Error;
 pub(crate) struct Part {
     pub(super) path: PathBuf,
     note: Option<PathBuf>,
+    /// The disk it is on (`disk_of`).
+    disk: Option<String>,
     /// The note says that it is whole (`keep_as`).
     kept: bool,
     published: bool,
@@ -37,11 +40,12 @@ impl Part {
         for n in 0.. {
             let path = crate::trash::part_name(wanted, n);
             // Written down first: made and not written down, a crash would leave it for good.
-            let note = note(&path);
+            let disk = disk_of(&path);
+            let note = note(&path, disk.as_deref());
             match new(&path) {
                 Ok(made) => {
-                    forget_older(&path, note.as_deref());
-                    return Ok((Self { path, note, kept: false, published: false }, made));
+                    forget_older(&path, disk.as_deref(), note.as_deref());
+                    return Ok((Self { path, note, disk, kept: false, published: false }, made));
                 }
                 Err(e) => {
                     forget(note.as_deref());
@@ -104,8 +108,8 @@ impl Part {
 
 impl Drop for Part {
     fn drop(&mut self) {
-        // Still there: its note too, for the next start.
-        if self.published || remove(&self.path) {
+        // Still there, or on a disk that is not there now: its note too, for the next start.
+        if self.published || (!another_disk(&self.path, self.disk.as_deref()) && remove(&self.path)) {
             forget(self.note.as_deref());
         }
     }
@@ -194,9 +198,26 @@ pub(super) fn notes() -> Option<PathBuf> {
     Some(crate::thumbcache::cache_dir()?.join("crypt"))
 }
 
-/// Writes down that `path` is about to be made: the file that says it. Without it the job goes on.
-fn note(path: &Path) -> Option<PathBuf> {
-    new_note(&notes()?, "", std::path::absolute(path).ok()?.to_str()?, false)
+/// Before what tells the disk in a note: the name of a file to keep, which can follow, is a whole path.
+const DISK: &str = "disk ";
+
+/// What tells in a note the disk of the hidden name `path`, not which one it is; `None`: not known.
+fn disk_of(path: &Path) -> Option<String> {
+    let path = std::path::absolute(path).ok()?;
+    unfinished::disk_print(path.to_str()?, path.parent()?)
+}
+
+/// Whether the disk at `path` now is, for sure, not `own` (`disk_of`).
+fn another_disk(path: &Path, own: Option<&str>) -> bool {
+    own.is_some_and(|own| disk_of(path).is_some_and(|now| now != own))
+}
+
+/// Writes down that `path` is about to be made on `disk`: the file that says it. Without it the job
+/// goes on.
+fn note(path: &Path, disk: Option<&str>) -> Option<PathBuf> {
+    let path = std::path::absolute(path).ok()?;
+    let disk = disk.map(|disk| format!("\0{DISK}{disk}")).unwrap_or_default();
+    new_note(&notes()?, "", &format!("{}{disk}", path.to_str()?), false)
 }
 
 /// A new file in the folder `dir` that says `text`, its name with the ending `end`; `on_disk`: there, and with
@@ -247,33 +268,49 @@ pub(super) fn forget(note: Option<&Path>) {
     }
 }
 
-/// The other notes of `path`, just made anew: what they say of it is of a file that had that name
-/// before, and one to keep (`keep_as`) would make of this one, cut short, a good one.
-fn forget_older(path: &Path, own: Option<&Path>) {
+/// The other notes of `path`, just made anew on `disk`, but for those of another disk: what they say of
+/// it is of a file that had that name before, and one to keep (`keep_as`) would make of this one, cut
+/// short, a good one.
+fn forget_older(path: &Path, disk: Option<&str>, own: Option<&Path>) {
     let Some(entries) = notes().and_then(|dir| std::fs::read_dir(dir).ok()) else { return };
     let Ok(path) = std::path::absolute(path) else { return };
     for note in entries.flatten().map(|e| e.path()).filter(|n| Some(n.as_path()) != own) {
-        if read(&note).is_some_and(|(p, _)| p == path) {
+        if read(&note).is_some_and(|said| said.path == path && (said.disk.is_none() || disk.is_none() || said.disk.as_deref() == disk)) {
             forget(Some(&note));
         }
     }
 }
 
-/// What a note says: the hidden name, and that of a file to keep (`keep_as`). Not one of originals.
-fn read(note: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+/// What a note says.
+struct Said {
+    /// The hidden name.
+    path: PathBuf,
+    /// Its disk (`disk_of`); `None`: not known.
+    disk: Option<String>,
+    /// The name of a file to keep (`keep_as`).
+    keep: Option<PathBuf>,
+}
+
+/// What `note` says; not one of originals.
+fn read(note: &Path) -> Option<Said> {
     if unfinished::is_note(note) {
         return None;
     }
     let text = std::fs::read_to_string(note).ok()?;
-    let (path, keep) = match text.split_once('\0') {
-        Some((path, keep)) => (path, Some(PathBuf::from(keep))),
-        None => (text.as_str(), None),
-    };
-    Some((path.into(), keep))
+    let mut said = Said { path: PathBuf::new(), disk: None, keep: None };
+    for (n, part) in text.split('\0').enumerate() {
+        match part.strip_prefix(DISK) {
+            _ if n == 0 => said.path = part.into(),
+            // Of a note cut short while it was written, neither is known.
+            Some(disk) => said.disk = Some(disk.to_string()).filter(|d| d.len() == 64),
+            None => said.keep = Some(PathBuf::from(part)).filter(|keep| keep.is_absolute()),
+        }
+    }
+    Some(said)
 }
 
 /// A note as the start found it, and what it says.
-type Found = (PathBuf, Option<(PathBuf, Option<PathBuf>)>);
+type Found = (PathBuf, Option<Said>);
 
 /// The work of `tidy`, until the window waits for its end (`tidying`).
 static TIDYING: Mutex<Option<Tidying>> = Mutex::new(None);
@@ -313,10 +350,10 @@ pub(super) fn tidy_away(folders: &[PathBuf]) -> Option<Tidying> {
 fn follow(mut found: Vec<Found>) {
     while let Some((note, said)) = found.pop() {
         // Only a name this file gives: whatever else a note says is not touched.
-        if let Some((path, keep)) = said
-            && path.is_absolute()
-            && path.file_name().is_some_and(|n| crate::trash::is_part(&n.to_string_lossy()))
-            && !followed(&note, &path, keep.as_deref(), &found)
+        if let Some(said) = said
+            && said.path.is_absolute()
+            && said.path.file_name().is_some_and(|n| crate::trash::is_part(&n.to_string_lossy()))
+            && !followed(&note, &said, &found)
         {
             continue;
         }
@@ -324,10 +361,11 @@ fn follow(mut found: Vec<Found>) {
     }
 }
 
-/// What `note` says of `path` done; `false`: at another start. `old`: the other notes found.
-fn followed(note: &Path, path: &Path, keep: Option<&Path>, old: &[Found]) -> bool {
-    // Its disk not connected now.
-    if !folder_there(path) {
+/// What `note` says, `said`, done; `false`: at another start. `old`: the other notes found.
+fn followed(note: &Path, said: &Said, old: &[Found]) -> bool {
+    let path = said.path.as_path();
+    // Its disk not connected now, or another one in its place.
+    if !folder_there(path) || another_disk(path, said.disk.as_deref()) {
         return false;
     }
     // Removed already, or, for one to keep, it has its name.
@@ -339,7 +377,7 @@ fn followed(note: &Path, path: &Path, keep: Option<&Path>, old: &[Found]) -> boo
     if made_since(note, path, old) {
         return false;
     }
-    match keep {
+    match &said.keep {
         // Whole, its originals perhaps destroyed: never removed.
         Some(keep) => named_at_last(path, keep),
         None => {
@@ -368,7 +406,7 @@ pub(super) static SILENT: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new
 /// Whether a job begun after `note` and `old` were listed has a note of the hidden name `path`.
 fn made_since(note: &Path, path: &Path, old: &[Found]) -> bool {
     let Some(entries) = note.parent().and_then(|dir| std::fs::read_dir(dir).ok()) else { return false };
-    entries.flatten().map(|e| e.path()).filter(|n| n != note && !old.iter().any(|(o, _)| o == n)).any(|n| read(&n).is_some_and(|(p, _)| p == path))
+    entries.flatten().map(|e| e.path()).filter(|n| n != note && !old.iter().any(|(o, _)| o == n)).any(|n| read(&n).is_some_and(|said| said.path == path))
 }
 
 /// The encrypted file still at the hidden name `path` given its own; `false`: at another start.
