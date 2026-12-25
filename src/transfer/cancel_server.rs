@@ -289,34 +289,41 @@ fn annsrv_cancel_on_ftp_is_all_or_nothing() {
     });
 }
 
-/// Cancel in the middle of a file on FTP, larger than what waits in the network, the server taking
-/// none of it yet: cancelled, and nothing is left of it.
+/// Cancel in the middle of a file on FTP, a new one and one over another: who writes ends by itself,
+/// cancelled, without a word from the reader (it could come first in a whole paste, and hide it), and
+/// what the server had is deleted.
 #[test]
 fn annsrv_cancel_half_way_on_ftp() {
-    const NAME: &str = "held-up.jpg";
-    const SIZE: u64 = 256 << 20;
     rt().block_on(async {
-        for how in HOWS {
+        for (path, over) in [("loop/held-up.jpg", false), ("annsrv/held-up.jpg", true)] {
             let (target, seen) = crate::ftp::tests::fake::start();
             let op = Store::Ftp(crate::ftp::Server::shared(target));
-            let from = From::new(NAME);
-            std::fs::File::options().write(true).open(from.path(NAME)).unwrap().set_len(SIZE).unwrap();
-            let p = Progress::default();
-            let to = if how.over { "annsrv/" } else { "loop/" };
-            let cancel = async {
+            let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            // Two pieces of four, and no more until the end.
+            let (tx, rx) = tokio::sync::mpsc::channel(4);
+            for _ in 0..2 {
+                tx.try_send(Ok(vec![7u8; 1 << 20].into())).unwrap();
+            }
+            let press = async {
                 let wait = crate::test_wait::Wait::within(60);
                 while !seen.steps.held() {
                     wait.check(|| "the file begun".into());
                     tokio::time::sleep(std::time::Duration::from_millis(1)).await;
                 }
-                p.cancel.store(true, Ordering::Relaxed);
+                cancel.store(true, Ordering::Relaxed);
                 seen.steps.open();
+                // The reader ends only once the file is deleted: it is not what stopped the writer.
+                while seen.deles.lock().unwrap().is_empty() {
+                    wait.check(|| "the file deleted".into());
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                }
+                drop(tx);
             };
-            let ((_, r), ()) = tokio::join!(paste(&from, NAME, (&op, to), how, &p), cancel);
-            assert_eq!(r.as_ref().map_err(|e| e.0), Err("error-cancelled"), "{how:?}");
-            assert!(seen.stored.lock().unwrap().is_empty(), "{how:?}: left there");
-            assert_eq!(op.read(&format!("{to}{NAME}")).await.ok().as_deref(), how.over.then_some(crate::ftp::tests::fake::UNO), "{how:?}: the file there");
-            assert_eq!(std::fs::metadata(from.path(NAME)).unwrap().len(), SIZE, "{how:?}: the original");
+            let write = crate::paste_stop::heeded(&cancel, crate::replace::write_replacing(&op, path, 4 << 20, rx, Some(over), None, None));
+            let (r, ()) = tokio::join!(Box::pin(write), press);
+            assert_eq!(r.map(drop), Err(crate::paste_stop::CANCELLED), "{path}");
+            assert!(seen.stored.lock().unwrap().is_empty(), "{path}: left there");
+            assert_eq!(op.read(path).await.ok().as_deref(), over.then_some(crate::ftp::tests::fake::UNO), "{path}: the file there");
         }
     });
 }
