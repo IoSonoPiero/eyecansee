@@ -236,7 +236,8 @@ impl App {
         // The player first, so that mpv lets its files go before the copies are removed.
         self.video = None;
         crate::mpv::wait_closed(std::time::Duration::from_secs(2));
-        // After the player, which may be reading from one. A save or a copy under way needs its phone.
+        // After the player, which may be reading from one. Not with a copy, or a save left by "Close
+        // anyway", still using its phone.
         #[cfg(not(windows))]
         if self.saving.is_empty() && self.transfer.is_none() {
             crate::mtp::Phone::close_all(&self.rt);
@@ -251,40 +252,23 @@ impl App {
 
 impl crate::App {
     /// The window is closed: what is still to start (`at_close`), `at_exit`, then the process ends
-    /// in `end_limit` at most.
+    /// in `END_LIMIT` at most.
     pub(crate) fn closed(&mut self) {
         self.start_once_closed();
         self.at_exit();
-        if let Some(limit) = self.end_limit() {
-            crate::process_end::within(limit);
-        }
-    }
-
-    /// How long what is dropped after `at_exit` may hold the process: mtp-rs waits there for the
-    /// call a phone is answering, which on Windows may take minutes (WPD's stall, #437). `None`
-    /// with a save under way, always waited for (`Drop for App`).
-    fn end_limit(&self) -> Option<std::time::Duration> {
-        self.saving.is_empty().then_some(std::time::Duration::from_secs(5))
+        crate::process_end::within(END_LIMIT);
     }
 }
+
+/// How long what is dropped after `at_exit` may hold the process: mtp-rs waits there for the call a
+/// phone is answering, which on Windows may take minutes (WPD's stall, #437). With a save too: the
+/// ✕ has waited for it, or its user has given it up (`quit_jobs`).
+const END_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::audit_family_1::{Harness, folder, own_folder};
-
-    /// A save under way is waited for however long it takes; anything else is not.
-    #[test]
-    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-    fn only_a_save_holds_the_end() {
-        if own_folder("window_close::tests::only_a_save_holds_the_end") {
-            return;
-        }
-        let mut h = Harness::new(&folder("end-limit", &["a.png"]));
-        assert!(h.app.end_limit().is_some_and(|l| l.as_secs() <= 5));
-        h.app.saving.begin(&h.app.base, "a.png");
-        assert_eq!(h.app.end_limit(), None);
-    }
 
     /// The viewer open on a.png, "The window's ✕ goes back to the grid" on, as at first.
     pub(crate) fn viewer(name: &str) -> Harness {

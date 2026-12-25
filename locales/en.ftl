@@ -709,6 +709,16 @@ quit-save-as-ask = { $to ->
             { "**" }A file is still being saved.**
 
             If you close now, EyeCanSee **closes once the file is saved**.
+        [many]
+            { "**" }{ $n } files are still being saved.**
+
+            If you close now, EyeCanSee **closes once they are all saved**.
+        [mixed]
+            { "**" }Some files are still being saved.**
+
+            If you close now:
+            - the ones being written over the original **are finished**, then EyeCanSee closes
+            - the others **are cancelled**, and their originals **stay as they are**
        *[other]
             { "**" }A file is still being saved.**
 
@@ -717,6 +727,23 @@ quit-save-as-ask = { $to ->
             - the file cut short **is removed**
     }
 quit-save-as-no = Keep saving
+# The window's ✕ again, while EyeCanSee waits for that save.
+quit-save-stuck-ask = { $to ->
+        [many]
+            { "**" }The saves are not finished yet.**
+
+            If you close anyway, the changes not saved yet **may be lost**, and a new file **may be left incomplete**. The originals **are not lost**: if one is missing, open that folder again.
+        [new]
+            { "**" }The save is not finished yet.**
+
+            If you close anyway, the changes not saved yet **may be lost**, and the new file **may be left incomplete**.
+       *[one]
+            { "**" }The save is not finished yet.**
+
+            If you close anyway, the changes not saved yet **may be lost**, and the new file **may be left incomplete**. The original **is not lost**: if it is missing, open that folder again.
+    }
+quit-save-stuck-no = Keep waiting
+quit-save-stuck-yes = Close anyway
 quit-delete-ask = **A deletion is still in progress.**
 
     If you close now, the deletion **is stopped**:

@@ -7,7 +7,10 @@
 //! (the model under way removed) and EyeCanSee closes once it has stopped; a Save as… is
 //! stopped too, its file cut short removed (Piero, 22/12: a slow server kept EyeCanSee open to the
 //! end of the file; `save_stop`), but to a phone, which is given the whole file: EyeCanSee closes
-//! once it is written, however long it takes. An encryption or a decryption is cancelled as by its
+//! once it is written, however long it takes. So is a Save being written over its file, wherever it
+//! is (CHISAL, 25/12: the ✕ cut it off, the turn lost or the original left hidden); one only
+//! prepared is given up. A phone or a share that no longer answers may never end it: the ✕ once more
+//! offers to close anyway (`Quit::stuck`). An encryption or a decryption is cancelled as by its
 //! Cancel, waited for as an export; originals being destroyed, to the end of the file under way (#19). One that fails by itself calls the close off, its
 //! error on the page. The others stop with EyeCanSee, not waited for (a print given up first, so that
 //! nothing comes out). "Keep …" changes nothing. A copy, an undo or a
@@ -24,7 +27,8 @@ use crate::save_dialogs::saving::same_place;
 
 /// Seconds after "Close EyeCanSee" before EyeCanSee closes anyway, an export or a Save as… not
 /// stopped (a server that no longer answers): as after an undo (`file_undo_app::CLOSE_AT_MOST`).
-/// Never while a Save as… goes to a phone: it is waited for to its end; nor while an original is
+/// Never while a Save as… goes to a phone, nor while a Save writes over its file: they are waited
+/// for to their end; nor while an original is
 /// being destroyed (#19): it ends with the file under way, which must not stay half written over.
 const CLOSE_AT_MOST: f64 = 40.0;
 
@@ -36,9 +40,12 @@ pub(crate) enum Job {
     Encrypt,
     Destroy,
     Decrypt,
+    /// Files being saved over themselves (`App::saves_being_written`): photos turned, a TIFF or a PDF
+    /// with other pages, the editor's file, one kept sent again. Never stopped, waited for to the end.
+    Write,
     SaveAs,
     /// A picture turned, Save chosen on leaving it or with Ctrl+S, its file still being prepared or
-    /// asked about: nothing of it written yet, so it stops with EyeCanSee.
+    /// asked about: nothing of it written yet, so it stops with EyeCanSee. Once written, `Write`.
     Save,
     Delete,
     /// Emptying a trash: a deletion said as such.
@@ -59,7 +66,7 @@ pub(crate) enum Job {
 impl Job {
     /// EyeCanSee waits for its end after "Close EyeCanSee": it would leave a file half written.
     fn waited(self) -> bool {
-        matches!(self, Job::Export | Job::Encrypt | Job::Destroy | Job::Decrypt | Job::SaveAs)
+        matches!(self, Job::Export | Job::Encrypt | Job::Destroy | Job::Decrypt | Job::Write | Job::SaveAs)
     }
 
     /// The text of the question, its button "Keep …", and the page of the guide (F1).
@@ -69,6 +76,7 @@ impl Job {
             Job::Encrypt => ("quit-encrypt-ask", "quit-encrypt-no", crate::crypt_said::HELP),
             Job::Destroy => ("quit-destroy-ask", "quit-destroy-no", crate::crypt_said::HELP),
             Job::Decrypt => ("quit-decrypt-ask", "quit-decrypt-no", crate::crypt_said::HELP),
+            Job::Write => ("quit-save-as-ask", "quit-save-as-no", "help:rotate"),
             Job::SaveAs => ("quit-save-as-ask", "quit-save-as-no", "help:save-as"),
             Job::Save => ("quit-save-as-ask", "quit-save-as-no", "help:rotate"),
             Job::Delete => ("quit-delete-ask", "quit-delete-no", "help:delete"),
@@ -103,6 +111,11 @@ pub(crate) struct Quit {
     /// "Close EyeCanSee" answered (egui's clock): EyeCanSee closes once the jobs it waits for
     /// (`Job::waited`) have ended, or `CLOSE_AT_MOST` later all the same.
     answered: Option<f64>,
+    /// The ✕ once more while a file waited for to its end is still written: its question, to close
+    /// anyway, is open.
+    pub stuck: bool,
+    /// "Close anyway" answered: a Save still being written is let go too, as long as `let_go` lasts.
+    given_up: bool,
     /// EyeCanSee closes itself after that answer: its close is let through, whatever still runs;
     /// dropped when the close is held back (a question about a turned picture, `quit_held_back`).
     let_go: bool,
@@ -124,6 +137,11 @@ impl Quit {
     /// The Save as… of `path` in the place `base` ended: `true` if "Close EyeCanSee" had stopped it.
     pub(crate) fn saved(&mut self, base: &str, path: &str) -> bool {
         self.saves.iter().position(|s| s.path == path && same_place(&s.base, base)).is_some_and(|at| self.saves.remove(at).stop.raised())
+    }
+
+    /// One of the questions is open.
+    pub(crate) fn asks(&self) -> bool {
+        self.asking || self.stuck
     }
 
     /// The question is open, or EyeCanSee closes once the jobs it waits for have ended.
@@ -149,6 +167,7 @@ impl App {
             (Job::Encrypt, matches!(crypt, Some(Phase::Encrypting | Phase::Checking))),
             (Job::Destroy, crypt == Some(Phase::Destroying)),
             (Job::Decrypt, crypt == Some(Phase::Decrypting)),
+            (Job::Write, self.saves_being_written() > 0),
             (Job::SaveAs, !self.ending.quit_jobs.saves.is_empty()),
             (Job::Save, self.save_being_prepared()),
             (Job::Empty, self.deleting.left > 0 && emptying),
@@ -163,6 +182,29 @@ impl App {
         .into_iter()
         .filter_map(|(job, on)| on.then_some(job))
         .collect()
+    }
+
+    /// Which text the question about saves has, and of how many files waited for to their end.
+    fn saves_told(&self, jobs: &[Job]) -> (&'static str, usize) {
+        let (writing, saves) = (self.saves_being_written(), &self.ending.quit_jobs.saves);
+        let given_up = jobs.contains(&Job::Save) || saves.iter().any(|s| !s.phone);
+        let to_the_end = writing + saves.iter().filter(|s| s.phone).count();
+        let to = match to_the_end {
+            _ if writing > 0 && given_up => "mixed",
+            0 => "other",
+            1 => "phone",
+            _ => "many",
+        };
+        (to, to_the_end)
+    }
+
+    /// Which text the question to close anyway has.
+    fn stuck_told(&self) -> &'static str {
+        match self.saves_being_written() {
+            0 => "new",
+            1 => "one",
+            _ => "many",
+        }
     }
 
     /// A print being prepared (`print::State::waiting`); none without the feature.
@@ -188,12 +230,19 @@ impl App {
     pub(crate) fn close_during_jobs(&mut self, ctx: &egui::Context, others: bool) -> bool {
         self.ending.quit_jobs.let_go &= self.ending.quitting.is_some();
         let jobs = self.quit_jobs();
+        let writing = jobs.contains(&Job::Write);
         let q = &mut self.ending.quit_jobs;
-        // After "Close EyeCanSee" only an export and a Save as… are waited for: the others stop
-        // with EyeCanSee. A Save as… to a phone to its end, the rest `CLOSE_AT_MOST` at most.
+        q.given_up &= q.let_go;
+        // Nothing ends these: a phone or a share that no longer answers would keep EyeCanSee open.
+        let no_limit = writing || q.to_a_phone();
+        q.stuck &= q.answered.is_some() && no_limit;
+        // After "Close EyeCanSee" only the jobs that write are waited for (`Job::waited`): the others
+        // stop with EyeCanSee. A Save and a Save as… to a phone to their end, the rest
+        // `CLOSE_AT_MOST` at most.
         if let Some(at) = q.answered {
             let waited: Vec<Job> = jobs.iter().copied().filter(|j| j.waited()).collect();
-            let late = ctx.input(|i| i.time) - at >= CLOSE_AT_MOST && !q.to_a_phone() && !jobs.contains(&Job::Destroy);
+            let to_the_end = no_limit || jobs.contains(&Job::Destroy);
+            let late = ctx.input(|i| i.time) - at >= CLOSE_AT_MOST && !to_the_end;
             if waited.is_empty() || late {
                 if waited.is_empty() {
                     log!("close during a job: those that write have ended, closing now");
@@ -220,12 +269,18 @@ impl App {
             q.asking = false;
             return false;
         }
-        if q.let_go || others || !ctx.input(|i| i.viewport().close_requested()) {
+        // Let go, but not over a save begun since.
+        if (q.let_go && (q.given_up || !writing)) || others || !ctx.input(|i| i.viewport().close_requested()) {
             return false;
         }
         if q.answered.is_none() {
             log!("close during a job: {jobs:?}, asking first");
             q.asking = true;
+            // This close is of these jobs now, no more of a copy left to its phone.
+            self.ending.quit_after_transfer = false;
+        } else if no_limit && !q.stuck {
+            log!("close during a job: asked again with a file still being saved");
+            q.stuck = true;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         ctx.input_mut(|i| {
@@ -237,14 +292,15 @@ impl App {
         true
     }
 
-    /// A Save as… failed (`convert_saved`): a close waiting for it after "Close EyeCanSee" is
-    /// called off, as if never asked, so that the error stays on the page and nothing under it
+    /// A Save as… (`convert_saved`) or a Save (`on_replaced`) failed: a close waiting for it after
+    /// "Close EyeCanSee" is called off, as if never asked, so that the error is read and nothing
     /// (the editor's drawing) is lost; the reviewer, 19/12, point 1.
-    pub(crate) fn save_as_failed(&mut self) {
+    pub(crate) fn a_save_failed(&mut self) {
         if self.ending.quit_jobs.answered.take().is_some() {
+            self.ending.quit_jobs.stuck = false;
             // The turn of the picture shown is asked about again (`drop_saves_prepared`).
             self.ending.quit_dropped_turn = false;
-            log!("close during a job: a Save as… failed, EyeCanSee stays open");
+            log!("close during a job: a save failed, EyeCanSee stays open");
         }
     }
 
@@ -256,7 +312,10 @@ impl App {
 
     /// The page of the guide for the question (F1).
     pub(crate) fn quit_jobs_spot(&self) -> &'static str {
-        self.quit_jobs().first().map_or("help:start", |job| job.texts().2)
+        match self.quit_jobs().first() {
+            Some(Job::Write) if self.saving.iter().all(|(_, path)| path.to_ascii_lowercase().ends_with(".pdf")) => "help:pdf",
+            job => job.map_or("help:start", |job| job.texts().2),
+        }
     }
 
     /// The question of the ✕ during these jobs, of the first under way. Under the question of a
@@ -265,14 +324,20 @@ impl App {
     /// the Save as… has ended (`close_during_jobs`). "Keep …" (the one highlighted, and Esc): nothing changes.
     pub(crate) fn quit_jobs_window(&mut self, ctx: &egui::Context) {
         let other = self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.undo_quit_asking();
-        if !self.ending.quit_jobs.asking || other {
+        if other {
+            return;
+        }
+        if self.ending.quit_jobs.stuck {
+            return self.quit_stuck_window(ctx);
+        }
+        if !self.ending.quit_jobs.asking {
             return;
         }
         let jobs = self.quit_jobs();
         let Some(&job) = jobs.first() else { return };
         let (ask, no, _) = job.texts();
-        let to = if self.ending.quit_jobs.to_a_phone() { "phone" } else { "other" };
-        let question = (self.i18n.t("quit-convert-title"), self.i18n.t_args(ask, &[("to", to)]));
+        let (to, n) = self.saves_told(&jobs);
+        let question = (self.i18n.t("quit-convert-title"), self.i18n.t_args(ask, &[("to", to), ("n", &n.to_string())]));
         match self.quit_question(ctx, question, (self.i18n.t("quit-copy-yes"), self.i18n.t(no))) {
             Some(true) => {
                 self.ending.quit_jobs.asking = false;
@@ -287,16 +352,43 @@ impl App {
                     self.close_after_jobs(ctx);
                 }
             }
-            Some(false) => self.ending.quit_jobs.asking = false,
+            Some(false) => {
+                self.ending.quit_jobs.asking = false;
+                self.ending.quit_phone.confirmed = None;
+                // The save of the picture shown would keep the mark of this close to its end, and what
+                // was to come after it (`quit_held_back`).
+                if !self.after_save.as_ref().is_some_and(|l| matches!(l.after, Some(crate::save_dialogs::After::Quit))) {
+                    self.ending.quitting = None;
+                }
+            }
             None => {}
+        }
+    }
+
+    /// The ✕ again while a Save, or a Save as… to a phone, is waited for: "Close anyway" leaves it as
+    /// it is, "Keep waiting" (the one highlighted, and Esc) changes nothing. It goes by itself when the
+    /// file is written. The original is named only for a Save: a Save as… goes over none.
+    fn quit_stuck_window(&mut self, ctx: &egui::Context) {
+        let question = (self.i18n.t("quit-convert-title"), self.i18n.t_args("quit-save-stuck-ask", &[("to", self.stuck_told())]));
+        let Some(yes) = self.quit_question(ctx, question, (self.i18n.t("quit-save-stuck-yes"), self.i18n.t("quit-save-stuck-no"))) else { return };
+        self.ending.quit_jobs.stuck = false;
+        if yes {
+            log!("close during a job: closing anyway, still being saved: {:?}, {:?}", self.saving, self.ending.quit_jobs.saves);
+            // Its page would let the ✕ through over the editor's changes (`convert_saved`).
+            if !self.ending.quit_jobs.saves.is_empty() {
+                self.convert = None;
+            }
+            (self.ending.quit_jobs.answered, self.ending.quit_jobs.given_up) = (None, true);
+            self.close_after_jobs(ctx);
         }
     }
 
     /// "Close EyeCanSee": an export cancelled, as by its Cancel; a print being prepared given up,
     /// as by Esc, so that it does not reach the printer while EyeCanSee ends; a search for
     /// duplicates cancelled; a Save being prepared dropped; a Save as… stopped, its file cut short removed (`save_stop`), but to a
-    /// phone, where it goes on to its end. A deletion, a restore, a download, an
-    /// update's download and a print going to the printer sheet by sheet stop with EyeCanSee.
+    /// phone, where it goes on to its end, as a Save being written does. A deletion, a restore, a
+    /// download, an update's download and a print going to the printer sheet by sheet stop with
+    /// EyeCanSee.
     fn stop_jobs_for_close(&mut self) {
         if let Some(p) = self.export_said.progress() {
             p.cancel.store(true, Ordering::Relaxed);

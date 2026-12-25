@@ -788,7 +788,8 @@ fn closes(h: &mut Harness) -> bool {
 
 const CLOSE: eframe::egui::ViewportCommand = eframe::egui::ViewportCommand::Close;
 
-/// The ✕ while Save writes over the file is held until it is whole there; then EyeCanSee closes.
+/// The ✕ while Save writes over the file asks, as during every save; "Close EyeCanSee": held until
+/// the file is whole there, then EyeCanSee closes.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn the_x_waits_for_the_file_being_written() {
@@ -797,15 +798,24 @@ fn the_x_waits_for_the_file_being_written() {
     }
     let before = fake::file(4, None);
     let (mut h, file) = opened("pages-x-writing", &before);
+    let write = crate::replace::seen::meanwhile::held(&h.app.pdf_pages.page.as_ref().unwrap().path);
     h.app.settings.close_to_grid = false;
     without_2(&mut h);
     ask(&mut h, Ask::Save);
     h.key(Key::Enter);
-    // Its end is read after the ✕ of the same frame.
     assert!(matches!(step(&h.app), Step::Writing(..)));
-    assert!(!h.close(), "closed while the file was written");
-    assert!(closes(&mut h) || h.app.ending.quitting.is_some(), "EyeCanSee stays open after the save");
+    h.until(|_| write.begun(), "the file being written");
+    assert!(!h.close() && h.app.ending.quit_jobs.asking, "closed while the file was written, or not asked");
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert!(drawn(&h).contains("closes once the file is saved"), "{}", drawn(&h));
+    h.key(Key::ArrowLeft);
+    h.key(Key::Enter);
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert!(!h.app.ending.quit_jobs.asking && !h.commands.contains(&CLOSE) && std::fs::read(&file).unwrap() == before, "closing before the file was written");
+    write.go();
+    assert!(closes(&mut h), "EyeCanSee stays open after the save");
     assert_eq!((plan(&file).as_deref(), trashed()), (Some("0 2-3"), vec![before]));
+    assert!(h.close(), "the close held back");
 }
 
 /// The end of a new file kept from the app, as a slow place keeps it: for the app the file is still
@@ -1189,4 +1199,28 @@ fn a_save_of_another_place_leaves_the_pages() {
         h.frame(Vec::new());
         assert_eq!(h.app.pdf_pages.page.is_some(), open);
     }
+}
+
+/// "Close anyway" while Save writes over the file: the original is there when opened again.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn closed_anyway_the_original_is_there() {
+    use crate::audit_family_1::{own_folder_phases, phase};
+    use crate::save_dialogs::closing_tests::{left_half_written, opened_again};
+    if own_folder_phases("pdf_pages::save::tests::closed_anyway_the_original_is_there", &[(fake::VAR, OsStr::new("1"))], &["close", "open"]) {
+        return;
+    }
+    let before = fake::file(4, None);
+    if phase() == "open" {
+        assert!(opened_again(&guard().join("pages-anyway").join("doc.pdf")) == before, "not the file of before");
+        return;
+    }
+    let (mut h, file) = opened("pages-anyway", &before);
+    h.app.settings.close_to_grid = false;
+    let write = crate::replace::seen::meanwhile::held(&h.app.pdf_pages.page.as_ref().unwrap().path);
+    without_2(&mut h);
+    ask(&mut h, Ask::Save);
+    h.key(Key::Enter);
+    h.until(|_| write.begun(), "the file being written");
+    left_half_written(h, write, &file);
 }

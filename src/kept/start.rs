@@ -134,7 +134,7 @@ async fn sent(root: &Path, store: &Store, left: &Left, way: Option<Way>, rules: 
         }
     };
     let path = match way {
-        Way::Over(how) => crate::replace::replace_checked(store, &path, data, how).await.map(|()| path)?,
+        Way::Over(how) => super::until_in_place(Some(root), Some(&left.file), crate::replace::replace_checked(store, &path, data, how)).await.map(|()| path)?,
         Way::New(to) => new(store, &to, data).await.map(|()| to)?,
     };
     forget_in(root, &left.file);
@@ -237,7 +237,7 @@ pub(crate) struct State {
     /// Found at the start, until the grid is in front for the first time.
     pub(super) waiting: Vec<PathBuf>,
     /// Those of the window: open while there is one.
-    pub(super) rows: Vec<Row>,
+    pub(crate) rows: Vec<Row>,
     /// Delete… asked about these.
     pub(super) deleting: Option<Vec<Left>>,
     /// To be sent once the master password of the servers is given.

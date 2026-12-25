@@ -150,6 +150,8 @@ fn changed(path: &str, several: bool) -> source::Error {
 async fn all_turned(op: &source::Store, path: &str, turn: crate::transform::Turn, anyway: bool) -> Result<(Vec<u8>, Seen), source::Error> {
     let seen = Seen::of(op, path).await;
     let (bytes, seen) = seen.read(crate::replace::read_to_turn(op, path, turn, anyway).await?).await?;
+    #[cfg(test)]
+    crate::replace::seen::meanwhile::run(&format!("read {path}"));
     Ok((turned_bytes(bytes, path, turn, None).await?.0, seen))
 }
 

@@ -208,6 +208,14 @@ pub(crate) fn keys(ui: &egui::Ui, id: &str, rows: &[egui::Response], default: us
     clicked.or(pressed.filter(|&p| p < n))
 }
 
+/// The keyboard leaves the button of a window that has it: one closed keeps it for the frame after,
+/// where the page under it takes that for typing. Never out of a field being typed in.
+pub(crate) fn keyboard_off_buttons(ctx: &egui::Context) {
+    if !ctx.text_edit_focused() {
+        ctx.memory_mut(|m| m.focused().map(|id| m.surrender_focus(id)));
+    }
+}
+
 /// The controls joined to rows of buttons (`join`): for each, its window and the frame it was
 /// drawn in.
 fn joined_id() -> egui::Id {
@@ -433,7 +441,7 @@ impl App {
     /// (emptying the thumbnail cache, `form_asks`) is answered.
     pub(crate) fn answering(&self) -> bool {
         let pasting = self.paste_ask.as_ref().is_some_and(|a| a.conflicts.as_ref().is_some_and(|c| !c.is_empty()));
-        self.delete_restore.delete_confirm.is_some() || self.delete_restore.restore_conflict.is_some() || pasting || self.save_ready.is_some() || self.save_big.is_some() || self.left_asking() || self.ffmpeg_ask.is_some() || self.batch_turn.is_some() || self.notice.is_some() || !self.kept.is_empty() || self.kept_start_asking() || self.crypt_left_asking() || self.batch_summary.is_some() || self.jobs_report.is_some() || self.update_note.is_some() || self.about || self.kiod_ask || self.host_ask || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.duplicates.as_ref().is_some_and(crate::dup_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::asking) || self.after_turn.is_some() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.convert.as_ref().is_some_and(crate::convert::Window::asking) || self.first_start.as_ref().is_some_and(crate::first_start_ui::Open::asking) || self.tip.is_some() || self.model_export.is_some() || self.page_choice.open() || self.phone_copy_modal() || self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.ending.quit_jobs.asking || self.undo_quit_asking() || self.other_forms() || self.form_asks() || self.pdf_password_open() || self.pdf_pages_question() || self.crypt.asking()
+        self.delete_restore.delete_confirm.is_some() || self.delete_restore.restore_conflict.is_some() || pasting || self.save_ready.is_some() || self.save_big.is_some() || self.left_asking() || self.ffmpeg_ask.is_some() || self.batch_turn.is_some() || self.notice.is_some() || !self.kept.is_empty() || self.kept_start_asking() || self.crypt_left_asking() || self.batch_summary.is_some() || self.jobs_report.is_some() || self.update_note.is_some() || self.about || self.kiod_ask || self.host_ask || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.duplicates.as_ref().is_some_and(crate::dup_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::asking) || self.after_turn.is_some() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.convert.as_ref().is_some_and(crate::convert::Window::asking) || self.first_start.as_ref().is_some_and(crate::first_start_ui::Open::asking) || self.tip.is_some() || self.model_export.is_some() || self.page_choice.open() || self.phone_copy_modal() || self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.ending.quit_jobs.asks() || self.undo_quit_asking() || self.other_forms() || self.form_asks() || self.pdf_password_open() || self.pdf_pages_question() || self.crypt.asking()
     }
 
     /// The window that asks the password of a PDF (PDFPW); never without the PDFs.

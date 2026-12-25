@@ -96,6 +96,9 @@ impl App {
         if here {
             self.save_ended_here(ctx, &path, r.is_ok());
         }
+        if r.is_err() {
+            self.a_save_failed();
+        }
         match r {
             Ok(()) => {
                 log!("saved {path:?}{}", if here { "" } else { ", of a place not open now" });

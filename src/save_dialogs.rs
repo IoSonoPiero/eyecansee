@@ -791,6 +791,8 @@ pub(crate) fn md(s: &str) -> String {
 }
 
 #[cfg(test)]
+pub(crate) mod closing_tests;
+#[cfg(test)]
 mod ctrl_s_tests;
 #[cfg(test)]
 mod leave_tests;

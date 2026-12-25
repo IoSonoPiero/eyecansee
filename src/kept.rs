@@ -148,10 +148,23 @@ fn holds(file: &Path, data: &[u8]) -> bool {
     std::fs::metadata(file).is_ok_and(|m| m.len() == data.len() as u64) && std::fs::read(file).is_ok_and(|there| there == data)
 }
 
+/// `save`, the image kept as `file` in `root` gone as soon as the new file has its name for good
+/// (`replace::IN_PLACE`), not once the original is gone too: EyeCanSee closed in between, the next start
+/// said of a photo already there that it was not saved. `forget_in` again at the end does nothing.
+async fn until_in_place<T>(root: Option<&Path>, file: Option<&Path>, save: impl Future<Output = T>) -> T {
+    let kept = root.zip(file).map(|(root, file)| (root.to_path_buf(), file.to_path_buf()));
+    let gone = move || {
+        if let Some((root, file)) = &kept {
+            forget_in(root, file);
+        }
+    };
+    crate::replace::IN_PLACE.scope(Box::new(gone), Box::pin(save)).await
+}
+
 /// The folder of a kept image in `root`, gone once the image has been sent. Only a folder right
 /// inside `root`: nothing else is ever removed.
 fn forget_in(root: &Path, file: &Path) {
-    if let Some(folder) = file.parent().filter(|f| f.parent() == Some(root)) {
+    if let Some(folder) = file.parent().filter(|f| f.parent() == Some(root) && f.exists()) {
         let r = std::fs::remove_dir_all(folder);
         log!("kept copy {folder:?} removed: {r:?}");
     }
@@ -188,7 +201,7 @@ pub(crate) async fn replace_pdf(store: &Store, base: &str, path: &str, data: byt
 
 async fn replace_pdf_in(root: Option<PathBuf>, store: &Store, base: &str, path: &str, data: bytes::Bytes, how: source::Deletion, still: crate::replace::Still) -> Result<Option<crate::replaced::Away>, (source::Error, Option<Box<Kept>>)> {
     let file = keep(root.clone(), base, path, data.clone(), (Send::Keeping, how), None).await;
-    let sent = crate::replace::replace_pdf(store, path, data, how, still.clone()).await;
+    let sent = until_in_place(root.as_deref(), file.as_deref(), crate::replace::replace_pdf(store, path, data, how, still.clone())).await;
     settle(root, store, base, path, file, how, Send::Keeping, sent).map_err(|(e, kept)| (e, kept.map(|k| Box::new(Kept { still: Some(still), ..*k }))))
 }
 
@@ -202,12 +215,15 @@ async fn keep(root: Option<PathBuf>, base: &str, path: &str, data: impl AsRef<[u
 #[allow(clippy::too_many_arguments)]
 async fn send_in(root: Option<PathBuf>, store: &Store, base: &str, path: &str, data: Vec<u8>, how: source::Deletion, send: Send, seen: Option<&Seen>) -> Result<(), (source::Error, Option<Box<Kept>>)> {
     let file = if root.is_some() { keep(root.clone(), base, path, data.clone(), (send, how), seen.and_then(|s| s.stamp.clone())).await } else { None };
-    let sent = match send {
-        Send::Replace => crate::replace::replace_seen(store, path, data, how, false, seen).await,
-        Send::Keeping => crate::replace::replace_seen(store, path, data, how, true, seen).await,
-        Send::Create => create(store, path, data).await,
-        Send::Again => crate::replace::replace_seen(store, path, data, source::Deletion::Permanent, false, seen).await,
+    let save = async {
+        match send {
+            Send::Replace => crate::replace::replace_seen(store, path, data, how, false, seen).await,
+            Send::Keeping => crate::replace::replace_seen(store, path, data, how, true, seen).await,
+            Send::Create => create(store, path, data).await,
+            Send::Again => crate::replace::replace_seen(store, path, data, source::Deletion::Permanent, false, seen).await,
+        }
     };
+    let sent = until_in_place(root.as_deref(), file.as_deref(), save).await;
     settle(root, store, base, path, file, how, send, sent).map_err(|(e, kept)| (e, kept.map(|k| Box::new(Kept { seen: seen.cloned(), ..*k }))))
 }
 
@@ -743,6 +759,39 @@ pub(crate) mod tests {
         std::fs::write(p.join(crate::trash::TRASH_DIR), b"a file").unwrap();
         let Err((_, Some(k))) = go("p/a.jpg", Send::Keeping) else { panic!("overwritten without a trash") };
         assert_eq!((std::fs::read(p.join("a.jpg")).unwrap(), std::fs::read(&k.file).unwrap(), k.send), (b"old".to_vec(), b"new".to_vec(), Send::Keeping));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// EyeCanSee ends with the new photo under its name and the original not gone yet: the copy kept is
+    /// gone already, or the next start said "not yet saved, the original is unchanged" of a photo that
+    /// is there. Not when the save can still be taken back (`strict`, the original to the trash of its
+    /// folder): there the copy stays to the end. What is on the disk then is what the next start finds.
+    #[test]
+    fn a_photo_in_place_is_kept_no_more() {
+        use source::Deletion::{Permanent, TrashFolder};
+        let dir = std::env::temp_dir().join(format!("eyecansee-kept-in-place-{}", std::process::id()));
+        let (p, root) = (dir.join("p"), dir.join("edits"));
+        std::fs::create_dir_all(&p).unwrap();
+        let store = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let still: crate::replace::Still = std::sync::Arc::new(|_| Ok(()));
+        for (n, (send, how, stays)) in [(Some(Send::Replace), Permanent, 0), (Some(Send::Replace), TrashFolder, 0), (Some(Send::Keeping), Permanent, 0), (Some(Send::Keeping), TrashFolder, 1), (None, Permanent, 0), (None, TrashFolder, 1)].into_iter().enumerate() {
+            let (name, what) = (format!("made-up-{n}.pdf"), format!("{send:?} {how:?}"));
+            let (path, old) = (format!("p/{name}"), dir.join(source::save_names(&format!("p/{name}")).1));
+            std::fs::write(p.join(&name), b"old").unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (file, at) = (p.join(&name), root.clone());
+            crate::replace::seen::meanwhile::once(&format!("in place {path}"), move || {
+                tx.send((std::fs::read(&file).unwrap(), std::fs::read(&old).unwrap(), note::left_in(&at).len())).unwrap();
+            });
+            let sent = match send {
+                Some(send) => rt.block_on(send_in(Some(root.clone()), &store, "sftp://x/", &path, b"new".to_vec(), how, send, None)),
+                None => rt.block_on(replace_pdf_in(Some(root.clone()), &store, "sftp://x/", &path, b"new"[..].into(), how, still.clone())).map(drop),
+            };
+            assert!(sent.is_ok(), "{what}: not saved");
+            assert_eq!(rx.try_recv().unwrap(), (b"new".to_vec(), b"old".to_vec(), stays), "{what}");
+            assert!(note::left_in(&root).is_empty() && std::fs::read(p.join(&name)).unwrap() == b"new", "{what}: at the end");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

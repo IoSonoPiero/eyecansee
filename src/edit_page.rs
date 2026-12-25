@@ -177,7 +177,7 @@ pub struct Window {
     /// The work done aside (`work`).
     aside: work::Aside,
     /// The document shown, changed by the controls and the mouse.
-    doc: Doc,
+    pub(crate) doc: Doc,
     /// The operations done; `None` until the image is read.
     history: Option<History>,
     /// Flips and quarter turns of the viewer, the document's at the start.
