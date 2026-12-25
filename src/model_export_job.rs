@@ -414,6 +414,24 @@ mod tests {
         assert_eq!(p.done.load(Ordering::Relaxed), 3);
     }
 
+    /// CONVSYN (25/12): a big model for a USB stick reaches it in pieces, as a copy, and Cancel at the
+    /// first of them leaves nothing there.
+    #[test]
+    fn on_a_stick_in_pieces_and_cancel_stops_it() {
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("eyecansee-export-job-{}-stick", std::process::id()));
+        crate::stick::pretend::plug(&dir);
+        let waited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let w = waited.clone();
+        crate::stick::pretend::at_waits(&dir, move || w.store(true, Ordering::Relaxed));
+        let w = waited.clone();
+        let (got, files, _) = export_in("stick", vec![("a.stl".into(), stl(200_000))], vec![("a.stl".into(), "a.obj".into())], move |p| {
+            p.cancel.store(w.load(Ordering::Relaxed), Ordering::Relaxed);
+        });
+        assert!(waited.load(Ordering::Relaxed), "written in one go: {files:?}");
+        assert_eq!(files, ["a.stl"]);
+        assert_eq!(got.iter().map(|r| r.as_ref().map_err(|(_, e)| e.as_str()).map(|_| ())).collect::<Vec<_>>(), [Err(CANCELLED)]);
+    }
+
     /// Audit 6.16: a model with a picture exported as OBJ in a folder that has a picture named
     /// as the model already: the user's picture stays as it was, the model's goes next to it with
     /// a free name, with the `.mtl`. Cancel while the OBJ is written removes it and the files

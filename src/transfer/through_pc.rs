@@ -83,7 +83,7 @@ pub(crate) fn free_space(dir: &Path) -> Option<u64> {
     }
 }
 
-/// The folder of the files read from a phone, in the app's cache folder (not the temporary one:
+/// The folder of the files read from a phone, or converted for a USB stick, in the app's cache folder (not the temporary one:
 /// on many systems it is in memory); only the user can open it.
 fn folder() -> Option<PathBuf> {
     let dir = crate::thumbcache::cache_dir()?.join("phone-copy");
@@ -94,6 +94,22 @@ fn folder() -> Option<PathBuf> {
         let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
     }
     Some(dir)
+}
+
+/// Whether the disk of `folder` has room for a video converted from one of `size` bytes on its way to
+/// the stick at `stick`. How large the new one is nobody knows before.
+// ponytail: four times the original, or all the stick has room for; a ProRes can be larger
+pub(crate) fn room_for(size: u64, stick: &Path) -> bool {
+    let most = size.saturating_mul(4).min(free_space(stick).unwrap_or(u64::MAX));
+    folder().and_then(|dir| free_space(&dir)).is_some_and(|free| enough(free, most, PC_MARGIN))
+}
+
+/// An empty file in `folder`, with the extension of `name`, which FFmpeg reads: for a video on its way
+/// to a USB stick (`ffmpeg_files`). Left by force, it goes as the others (`remove_left`).
+pub(crate) fn new_file_for(name: &str) -> std::io::Result<PathBuf> {
+    let dir = folder().ok_or_else(|| std::io::Error::other("no cache folder"))?;
+    let ext = crate::trash::plain_ext(name).map_or_else(String::new, |e| format!(".{e}"));
+    new_file(&dir, &ext).map(|(file, _)| file)
 }
 
 /// At start, from `temp_file::remove_old_copies`: the files a copy of the app closed during such a
@@ -108,7 +124,7 @@ pub(crate) fn remove_left(own: bool) {
 
 fn remove_left_in(dir: &Path, own: bool) -> Option<String> {
     let mine = format!("{}-", owner());
-    crate::temp_file::remove_in(dir, "phone copies left on this computer", |name| !own || name.starts_with(&mine))
+    crate::temp_file::remove_in(dir, "copies left on this computer", |name| !own || name.starts_with(&mine))
 }
 
 /// What the names of this window's files start with: its name among the others, not its process
@@ -131,18 +147,18 @@ impl Staged {
         if free.is_some_and(|free| !enough(free, size, PC_MARGIN)) {
             return Err(("error-pc-space", shown.to_string()));
         }
-        let (file, _) = new_file(dir).map_err(|e| ("error-detail", e.to_string()))?;
+        let (file, _) = new_file(dir, "").map_err(|e| ("error-detail", e.to_string()))?;
         let store = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).map_err(|e| ("error-detail", e.to_string()))?);
         let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         Ok(Staged { store, name, file })
     }
 }
 
-/// `{window}-{random}` in `dir`, a name nobody can work out beforehand, made empty and private.
-fn new_file(dir: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+/// `{window}-{random}{ending}` in `dir`, a name nobody can work out beforehand, made empty and private.
+fn new_file(dir: &Path, ending: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
     use std::hash::{BuildHasher, Hasher};
     let n = std::hash::RandomState::new().build_hasher().finish();
-    let file = dir.join(format!("{}-{n:016x}", owner()));
+    let file = dir.join(format!("{}-{n:016x}{ending}", owner()));
     crate::temp_file::new_private(&file).map(|f| (file, f))
 }
 
@@ -293,6 +309,9 @@ mod tests {
         assert!(enough(3 << 30, 2 << 30, PC_MARGIN));
         assert!(!enough((2 << 30) + 100, 2 << 30, PC_MARGIN), "the file, but not the margin");
         assert!(free_space(&std::env::temp_dir()).is_some_and(|f| f > 0), "this computer's disk is read");
+        // Here the "stick" is on the disk of the cache folder: all it has free, and the margin, is not there.
+        let here = std::env::temp_dir();
+        assert!(room_for(1 << 20, &here) && !room_for(u64::MAX, &here), "a video on its way to a stick");
     }
 
     /// Both halves together count the file once, whatever the chunks.
@@ -343,13 +362,17 @@ mod tests {
         assert!(file.exists() && file.starts_with(&dir));
         drop(staged);
         assert!(!file.exists(), "removed with its guard");
-        let (mine, _) = new_file(&dir).unwrap();
+        let (mine, _) = new_file(&dir, "").unwrap();
+        // A video on its way to a USB stick (`new_file_for`), of a window closed by force.
+        let (video, _) = new_file(&dir, ".mp4").unwrap();
+        let killed = dir.join("1-0123456789abcdea.mp4");
+        std::fs::rename(&video, &killed).unwrap();
         let other = dir.join("1-0123456789abcdef");
         std::fs::write(&other, b"").unwrap();
         remove_left_in(&dir, true);
         assert!(!mine.exists() && other.exists(), "at exit only this copy's");
         remove_left_in(&dir, false);
-        assert!(!other.exists(), "at start all of them");
+        assert!(!other.exists() && !killed.exists(), "at start all of them");
         // Not enough room: said before anything is read or made.
         assert_eq!(Staged::new(&dir, (2 << 30, Some((2 << 30) + 100)), "a.mp4").err(), Some(("error-pc-space", "a.mp4".to_string())));
         assert_eq!(files_in(&dir), 0);
@@ -362,18 +385,18 @@ mod tests {
     fn the_log_tells_what_stayed() {
         let dir = own_dir("said");
         let nothing = remove_left_in(&dir, false);
-        drop(new_file(&dir).unwrap());
+        drop(new_file(&dir, "").unwrap());
         let stays = dir.join("1-0123456789abcdef");
         std::fs::create_dir(&stays).unwrap();
         let why = std::fs::remove_file(&stays).unwrap_err();
         let exit = remove_left_in(&dir, true);
-        drop(new_file(&dir).unwrap());
+        drop(new_file(&dir, "").unwrap());
         let start = remove_left_in(&dir, false);
         let left = files_in(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(nothing, None);
-        assert_eq!(exit.as_deref(), Some("phone copies left on this computer: 1 removed, 0 not removed"));
-        assert_eq!(start, Some(format!("phone copies left on this computer: 1 removed, 1 not removed; {why}: 1-0123456789abcdef")));
+        assert_eq!(exit.as_deref(), Some("copies left on this computer: 1 removed, 0 not removed"));
+        assert_eq!(start, Some(format!("copies left on this computer: 1 removed, 1 not removed; {why}: 1-0123456789abcdef")));
         assert_eq!(left, 1);
     }
 
@@ -383,7 +406,7 @@ mod tests {
     #[test]
     fn audit_8_12_a2_another_window_with_the_same_pid_keeps_its_file() {
         let dir = own_dir("same-pid");
-        let (mine, _) = new_file(&dir).unwrap();
+        let (mine, _) = new_file(&dir, "").unwrap();
         let other = dir.join(format!("{}-0123456789abcdef", std::process::id()));
         std::fs::write(&other, b"").unwrap();
         remove_left_in(&dir, true);

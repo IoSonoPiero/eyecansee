@@ -861,7 +861,7 @@ mod tests {
         let p = Arc::new(Progress::default());
         let preview = tokio::runtime::Runtime::new().unwrap().block_on(async {
             let input = Input::fetch(op, name, (op, "out/"), &p).await.unwrap();
-            let mut output = Output::free(op, "out/", new, new).await.unwrap();
+            let mut output = Output::free(op, "out/", new, new, input.aside).await.unwrap();
             let hidden = output.file.to_string_lossy().into_owned();
             let tracks = crate::ffmpeg_tracks::Tracks::read(std::path::Path::new("ffmpeg"), &input.file);
             let kept = run_ffmpeg(probe, v, &job, &input, &output, (&[], &tracks), put).await.unwrap();
@@ -1159,7 +1159,7 @@ mod tests {
         let job = Job { video: Some(v.clone()), ..Default::default() };
         let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
             let input = Input::fetch(&op, "gps.mp4", (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
-            let mut output = Output::free(&op, "out/", "a.mp4", "a.mp4").await.unwrap();
+            let mut output = Output::free(&op, "out/", "a.mp4", "a.mp4", input.aside).await.unwrap();
             let put = crate::audio_job::Put { data: crate::mp4_data::tests::cancelled, ..crate::audio_job::PUT };
             let r = run_ffmpeg(&probe, &v, &job, &input, &output, (&[], &Default::default()), put).await;
             send(&op, std::slice::from_mut(&mut output), &input.phases, r.map(|_| ()), |e| e).await

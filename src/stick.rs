@@ -65,7 +65,7 @@ fn wait(f: &File, file: &Path) -> std::io::Result<()> {
 /// Is `file` of this computer on a USB stick? Only the mount table, the links on this computer
 /// and /sys are read, never a share. Not looked for on Windows, which by default does not keep in
 /// memory what it writes on a removable disk [Unverified].
-fn on_stick(file: &Path) -> bool {
+pub(crate) fn on_stick(file: &Path) -> bool {
     #[cfg(test)]
     if pretend::stick(file) {
         return true;
@@ -100,6 +100,8 @@ pub(crate) mod pretend {
 
     static STICKS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     static WAITS: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
+    type Seen = std::sync::Arc<dyn Fn() + Send + Sync>;
+    static SEEN: Mutex<Vec<(PathBuf, Seen)>> = Mutex::new(Vec::new());
 
     /// `dir` is a stick from now on.
     pub(crate) fn plug(dir: &Path) {
@@ -113,6 +115,13 @@ pub(crate) mod pretend {
     pub(super) fn waited(f: &File, file: &Path) {
         let len = f.metadata().map_or(0, |m| m.len());
         WAITS.lock().unwrap().push((file.to_path_buf(), len));
+        let seen: Vec<Seen> = SEEN.lock().unwrap().iter().filter(|(d, _)| file.starts_with(d)).map(|(_, f)| f.clone()).collect();
+        seen.iter().for_each(|f| f());
+    }
+
+    /// `f` called at each wait of a file below `dir`, which goes on once it returns.
+    pub(crate) fn at_waits(dir: &Path, f: impl Fn() + Send + Sync + 'static) {
+        SEEN.lock().unwrap().push((dir.to_path_buf(), std::sync::Arc::new(f)));
     }
 
     /// How long the files below `dir` were at each wait, in order; forgotten once given.

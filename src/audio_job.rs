@@ -181,7 +181,7 @@ async fn write(program: &Path, input: &Input, (out, dest): (&Store, &str), job: 
         return Err(Ok((NO_AUDIO, name)));
     }
     let names = new_names(job, &name, &codecs, taken);
-    let mut outputs = Output::free_all(out, dest, &names).await.map_err(Ok)?;
+    let mut outputs = Output::free_all(out, dest, &names, input.aside).await.map_err(Ok)?;
     let paths: Vec<String> = outputs.iter().map(|o| o.file.to_string_lossy().into_owned()).collect();
     let source = input.file.to_string_lossy().into_owned();
     // The data tracks of a camera's MP4 or MOV are copied after FFmpeg (VTR), which loses those
