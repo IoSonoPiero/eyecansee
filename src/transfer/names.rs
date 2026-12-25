@@ -21,13 +21,18 @@ fn lower(n: &str) -> String {
 }
 
 impl Names {
-    /// The names of `dir` of `to`, and whether it ignores capitals.
-    pub(super) async fn read(to: &Store, dir: &str) -> Result<Names, Error> {
-        // On this computer a folder no longer there reads as an empty one (OpenDAL), and the first
-        // file written into it makes it again: said instead, before anything is written.
+    /// `read` of the folder a paste goes into. On this computer a folder no longer there reads as an
+    /// empty one (OpenDAL), and the first file written into it makes it again: said instead, before
+    /// anything is written. Not for the folders of a merge (`Present`), which the paste makes.
+    pub(super) async fn read_there(to: &Store, dir: &str) -> Result<Names, Error> {
         if matches!(to, Store::Dal(op) if op.info().scheme() == "fs") && !dir.is_empty() {
             to.check_dir(dir).await?;
         }
+        Names::read(to, dir).await
+    }
+
+    /// The names of `dir` of `to`, and whether it ignores capitals.
+    pub(super) async fn read(to: &Store, dir: &str) -> Result<Names, Error> {
         let names = to.names(dir).await?;
         let folds = ignores_case(to, dir, &names).await;
         Ok(Names::new(names, folds))
