@@ -130,6 +130,29 @@ pub(super) fn open(path: &Path) -> std::io::Result<(File, Stamp)> {
     open_as(path, File::options().read(true))
 }
 
+/// How the file at `path` is, itself and not what a link leads to, opened without reading it: also one
+/// that cannot be opened for that, in use by another program (Windows) or by its permissions (Linux).
+pub(super) fn peek(path: &Path) -> std::io::Result<(File, Stamp)> {
+    let mut how = File::options();
+    how.read(true);
+    #[cfg(target_os = "linux")]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut how, libc::O_PATH | libc::O_NOFOLLOW);
+    #[cfg(all(unix, not(target_os = "linux")))]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut how, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES};
+        std::os::windows::fs::OpenOptionsExt::access_mode(&mut how, FILE_READ_ATTRIBUTES);
+        std::os::windows::fs::OpenOptionsExt::custom_flags(&mut how, FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = how.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let stamp = Stamp::of(&file)?;
+    Ok((file, stamp))
+}
+
 /// `open`, for what `how` says.
 pub(super) fn open_as(path: &Path, how: &mut std::fs::OpenOptions) -> std::io::Result<(File, Stamp)> {
     #[cfg(unix)]

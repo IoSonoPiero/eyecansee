@@ -562,7 +562,7 @@ fn leftovers_removed_at_the_next_start() {
 }
 
 /// The notes of the hidden file `hidden`, moved from the cache into the folder "notes" of `d`, where
-/// `tidy_in` reads no other test's: what they say.
+/// `tidy_in` reads no other test's: what they say, but for the disk.
 fn notes_of(d: &Dir, hidden: &Path) -> Vec<String> {
     std::fs::create_dir_all(d.at("notes")).unwrap();
     let mut all = Vec::new();
@@ -572,7 +572,7 @@ fn notes_of(d: &Dir, hidden: &Path) -> Vec<String> {
         if text.split('\0').next() == hidden.to_str() {
             std::fs::copy(&note, d.at("notes").join(note.file_name().unwrap())).unwrap();
             std::fs::remove_file(note).unwrap();
-            all.push(text);
+            all.push(text.split('\0').filter(|said| !said.starts_with("disk ")).collect::<Vec<_>>().join("\0"));
         }
     }
     all
@@ -807,6 +807,87 @@ fn a_part_that_stays_is_removed_at_another_start() {
     assert_eq!(notes_of(&d, &hidden).len(), 1, "forgotten with its disk away");
     tidy_in(&notes);
     assert!(!hidden.exists() && tree_names(&notes).is_empty());
+}
+
+/// What is at `stick` put aside as `out`, and what is at `back`, or nothing, put there: the disk `id`.
+fn swapped(stick: &Path, out: &str, back: Option<&str>, id: &str) {
+    std::fs::rename(stick, stick.with_file_name(out)).unwrap();
+    match back {
+        Some(back) => std::fs::rename(stick.with_file_name(back), stick).unwrap(),
+        None => std::fs::create_dir(stick).unwrap(),
+    }
+    disk::pretend::connect(stick, Some(id));
+}
+
+/// Another disk at the path of what a job cut short left, half made or whole under its hidden name:
+/// nothing there is touched, a file of that very name either, and the note waits for its own disk,
+/// which it does not name. The identities are made up.
+#[test]
+fn what_is_left_waits_for_its_own_disk() {
+    for whole in [false, true] {
+        let d = Dir::new(&format!("part-disk-{whole}"));
+        let (stick, notes) = (d.at("stick"), d.at("notes"));
+        std::fs::create_dir(&stick).unwrap();
+        disk::pretend::connect(&stick, Some("made-up disk one"));
+        let wanted = stick.join("a.age");
+        let hidden = crate::trash::part_name(&wanted, 0);
+        if whole {
+            part::NOT_SURE.set(true);
+            lock(&[d.put("a", b"a made-up photo")], &wanted).unwrap();
+            part::NOT_SURE.set(false);
+            std::fs::rename(&wanted, &hidden).unwrap();
+        } else {
+            std::mem::forget(part::Part::file(&wanted).unwrap().0);
+        }
+        assert_eq!(notes_of(&d, &hidden).len(), 1);
+        let said = || tree(&notes).into_values().flatten().map(|text| String::from_utf8(text).unwrap()).collect::<Vec<_>>();
+        let before = said();
+        assert!(!before[0].contains("made-up disk"), "{before:?}");
+        swapped(&stick, "one", None, "made-up disk two");
+        for same_name in [false, true] {
+            if same_name {
+                std::fs::write(&hidden, b"of the other disk").unwrap();
+            }
+            tidy_in(&notes);
+            assert_eq!(said(), before, "whole {whole}, same name {same_name}: the note");
+            assert_eq!(std::fs::read(&hidden).ok(), same_name.then(|| b"of the other disk".to_vec()), "whole {whole}");
+        }
+        swapped(&stick, "two", Some("one"), "made-up disk one");
+        tidy_in(&notes);
+        assert!(!hidden.exists() && wanted.exists() == whole && said().is_empty(), "whole {whole}: {:?}", tree_names(&stick));
+    }
+}
+
+/// A note cut short as it was written, at any place: the file is a half one, and is never given a name.
+#[test]
+fn a_note_cut_short_keeps_no_half_file() {
+    let d = Dir::new("note-cut");
+    let hidden = crate::trash::part_name(&d.at("a"), 0);
+    let disk = format!("\0disk {}", "0".repeat(64));
+    disk::pretend::connect(&d.0, None);
+    for end in 0..=disk.len() {
+        std::fs::write(&hidden, b"half").unwrap();
+        d.put("notes/0", format!("{}{}", hidden.display(), &disk[..end]).as_bytes());
+        tidy_in(&d.at("notes"));
+        assert_eq!((tree_names(&d.0), tree_names(&d.at("notes")).len()), (vec!["notes".to_string()], 0), "{:?}", &disk[..end]);
+    }
+}
+
+/// The disk changed while a job was writing: its file is not gone with it, and the note stays; so it
+/// does when a job on the other disk takes the same hidden name.
+#[test]
+fn a_job_on_another_disk_forgets_no_note() {
+    let d = Dir::new("part-disk-job");
+    let stick = d.at("stick");
+    std::fs::create_dir(&stick).unwrap();
+    disk::pretend::connect(&stick, Some("made-up disk one"));
+    let hidden = crate::trash::part_name(&stick.join("a"), 0);
+    let (first, _) = part::Part::file(&stick.join("a")).unwrap();
+    swapped(&stick, "one", None, "made-up disk two");
+    drop(first);
+    let (second, _) = part::Part::file(&stick.join("a")).unwrap();
+    assert_eq!(notes_of(&d, &hidden).len(), 2, "the note of the first forgotten");
+    drop(second);
 }
 
 /// A file called "..age" or "...age": without the ending it would be the folder itself, or the one

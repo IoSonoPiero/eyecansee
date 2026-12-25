@@ -5,8 +5,8 @@
 //! disk; the note goes with the last one deleted or at Cancel, and what is left of it is followed at
 //! the next start, away from the window (`part::tidy`).
 //!
-//! The next start asks nobody about the one under a hidden name, so it deletes it only when nothing is
-//! in doubt: the note is one of ours, and whole; the file is the one written down, by its size and by
+//! The next start asks nobody about the one under a hidden name, which can be whole, so it writes it
+//! over and deletes it, as the job would have, only when nothing is in doubt: the note is one of ours, and whole; the file is the one written down, by its size and by
 //! what tells it from any other on its disk; and the encrypted file is there, and whole. If one of
 //! these is missing the file stays as it is, the log says why, and the note waits for another start; the
 //! user is told, and asked (`Remaining`, `crypt_left`). Those under their own names are only asked
@@ -17,12 +17,16 @@
 //! was made. Those are the bytes that `verify` then read again from the disk, decrypted, and found as
 //! the originals: if they are all there, so is what they hold.
 //!
-//! The note has no password, no content, and not the name that an original had: only a SHA-256 of it,
-//! that finds the file in its folder.
+//! Another disk can be at that path by then, a stick after another: nothing there is looked at, and what
+//! is not there is not gone. The note waits for the disk it was written of, known by its own identity
+//! (`disk::volume`), or, where that is not known, by the encrypted file; for a year (`AT_MOST`).
+//!
+//! The note has no password, no content, and neither the name that an original had nor the identity of
+//! its disk: only a SHA-256 of each, that finds the file in its folder and tells the disk. The log does
+//! not have that name either.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -35,10 +39,15 @@ use super::verify::Checked;
 use super::{Left, disk, originals, part};
 
 /// How a note begins and ends: one cut short while it was written has no end.
-const START: &str = "EyeCanSee originals 3";
+const START: &str = "EyeCanSee originals 4";
 const END: &str = "end";
 /// The ending of the name of a note, among those of `part`.
 const NOTE: &str = "originals";
+
+/// How many days a note waits for a disk that never comes back.
+const AT_MOST: u32 = 365;
+/// The days between two starts are counted up to so many: more is a clock put right, or wrong.
+const BETWEEN: i64 = 100;
 
 /// SHA-256, in hexadecimal.
 pub(super) type Print = String;
@@ -75,12 +84,18 @@ fn hex(sum: Context) -> Print {
     sum.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The SHA-256 of the name of an original in the encrypted file of `print`.
+/// The SHA-256 of the name of an original in the encrypted file of `print`, or of what tells its disk.
 fn name_print(print: &str, name: &OsStr) -> Print {
     let mut sum = Context::new(&SHA256);
     sum.update(print.as_bytes());
     sum.update(name.as_encoded_bytes());
     hex(sum)
+}
+
+/// The disk of the folder `dir` now, as a note with the encrypted file of `print` has it (one of `part`,
+/// with the path of its file).
+pub(super) fn disk_print(print: &str, dir: &Path) -> Option<Print> {
+    disk::volume(dir).map(|id| name_print(print, id.as_ref()))
 }
 
 /// A date as a note has it.
@@ -101,6 +116,8 @@ struct One {
     modified: String,
     /// `name_print` of its own name.
     name: Print,
+    /// `disk_print` of its folder; `None`: not known.
+    disk: Option<Print>,
 }
 
 /// An original that a start did not delete, still there: for the user to decide.
@@ -111,8 +128,10 @@ pub(crate) struct Remaining {
     note: PathBuf,
     /// The hidden name that the note has for it: `path`, unless its turn had not come.
     hidden: PathBuf,
-    /// As it was found; `None`: it could not be opened then.
-    stamp: Option<Stamp>,
+    /// As it was found.
+    stamp: Stamp,
+    /// The disk it was found on (`disk::volume`); `None`: not known.
+    disk: Option<String>,
     /// The encrypted file, as it was found whole. `None`: it was not, and this may be the only copy.
     sealed: Option<(PathBuf, Stamp)>,
 }
@@ -123,6 +142,18 @@ struct Note {
     len: u64,
     print: Print,
     files: Vec<One>,
+    /// The day (`today`) of the last start that followed it, and for how many its disk was not there.
+    seen: i64,
+    waited: u32,
+}
+
+/// The days since 1970, by the clock of the computer.
+fn today() -> i64 {
+    const DAY: u64 = 24 * 60 * 60;
+    match SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(after) => (after.as_secs() / DAY) as i64,
+        Err(before) => -((before.duration().as_secs() / DAY) as i64),
+    }
 }
 
 /// Where the notes are: with the program's data, not in the cache, which anyone can empty.
@@ -135,6 +166,7 @@ pub(crate) fn folder() -> Option<PathBuf> {
 /// on, as without those of `part`.
 pub(super) fn write<'a>(checked: &Checked, files: impl Iterator<Item = (&'a Original, &'a Path)>) -> Option<PathBuf> {
     let (sealed, len, print) = checked.whole()?;
+    let mut disks: HashMap<&Path, Option<Print>> = HashMap::new();
     let files = files
         .filter_map(|(one, hidden)| {
             Some(One {
@@ -143,13 +175,14 @@ pub(super) fn write<'a>(checked: &Checked, files: impl Iterator<Item = (&'a Orig
                 id: list::open(&one.path).ok().and_then(|(file, _)| disk::lasting(&file)),
                 modified: date(one.stamp.modified),
                 name: name_print(print, one.path.file_name()?),
+                disk: disks.entry(one.path.parent()?).or_insert_with_key(|dir| disk_print(print, dir)).clone(),
             })
         })
         .collect::<Vec<_>>();
     if files.is_empty() {
         return None;
     }
-    let text = Note { sealed: std::path::absolute(sealed).ok()?, len, print: print.into(), files }.text()?;
+    let text = Note { sealed: std::path::absolute(sealed).ok()?, len, print: print.into(), files, seen: today(), waited: 0 }.text()?;
     let note = folder().and_then(|dir| part::new_note(&dir, NOTE, &text, true));
     if note.is_none() {
         log!("crypt: the originals about to be deleted not written down");
@@ -170,10 +203,10 @@ impl Note {
             .iter()
             .filter_map(|one| {
                 let id = one.id.map(|(disk, number)| format!("{disk}-{number}")).unwrap_or_default();
-                Some(format!("{}\0{}\0{id}\0{}\0{}\0", one.path.to_str()?, one.len, one.modified, one.name))
+                Some(format!("{}\0{}\0{id}\0{}\0{}\0{}\0", one.path.to_str()?, one.len, one.modified, one.name, one.disk.as_deref().unwrap_or_default()))
             })
             .collect();
-        Some(format!("{START}\0{}\0{}\0{}\0{}\0{}{END}", self.sealed.to_str()?, self.len, self.print, files.len(), files.concat()))
+        Some(format!("{START}\0{}\0{}\0{}\0{}\0{}{}\0{}\0{END}", self.sealed.to_str()?, self.len, self.print, files.len(), files.concat(), self.seen, self.waited))
     }
 
     /// `None`: not a whole note of ours.
@@ -192,14 +225,26 @@ impl Note {
                 "" => None,
                 id => id.split_once('-').and_then(|(disk, number)| Some((disk.parse().ok()?, number.parse().ok()?))),
             };
-            let (modified, name) = (next()?.to_string(), next()?.to_string());
+            let (modified, name, disk) = (next()?.to_string(), next()?.to_string(), Some(next()?.to_string()).filter(|d| !d.is_empty()));
             // Only a name that `originals` gives.
             if !path.is_absolute() || !originals::is_hidden(path.file_name()?.to_str()?) {
                 return None;
             }
-            files.push(One { path, len, id, modified, name });
+            files.push(One { path, len, id, modified, name, disk });
         }
-        (next()? == END && next().is_none() && sealed.is_absolute()).then_some(Self { sealed, len, print, files })
+        let (seen, waited) = (next()?.parse().ok()?, next()?.parse().ok()?);
+        (next()? == END && next().is_none() && sealed.is_absolute()).then_some(Self { sealed, len, print, files, seen, waited })
+    }
+
+    /// For how many days its disk was not there, up to `today`. The clock can be wrong at any start: a
+    /// leap of it, back or ahead, counts for a day, so that it neither makes a year of a few days nor
+    /// keeps the note until a day far ahead.
+    fn waited_by(&self, today: i64) -> u32 {
+        self.waited.saturating_add(match today.saturating_sub(self.seen) {
+            0 => 0,
+            days @ 1..=BETWEEN => days as u32,
+            _ => 1,
+        })
     }
 
     /// The encrypted file, as it is on the disk now, if it is whole.
@@ -235,6 +280,11 @@ fn names(dir: &Path, print: &str) -> Names {
 /// and those to ask about added to `left`. The note stays with those that wait for an answer or for
 /// another start; with none it goes, and so does one that is not of ours.
 pub(super) fn finish(note: &Path, left: &mut Vec<Remaining>) {
+    finish_on(today(), note, left);
+}
+
+/// `finish`, on the day `today`.
+pub(super) fn finish_on(today: i64, note: &Path, left: &mut Vec<Remaining>) {
     let Ok(text) = std::fs::read_to_string(note) else { return };
     let Some(said) = Note::read(&text) else {
         // Cut short while it was written: no original was touched yet.
@@ -245,45 +295,68 @@ pub(super) fn finish(note: &Path, left: &mut Vec<Remaining>) {
     let mut read = None;
     let mut sealed = || read.get_or_insert_with(|| said.sealed_now()).clone().map(|stamp| (said.sealed.clone(), stamp));
     let mut folders: HashMap<&Path, Names> = HashMap::new();
-    let mut waiting = HashSet::new();
+    let mut disks: HashMap<&Path, Option<Print>> = HashMap::new();
+    // Those of a disk that is not there, too.
+    let (mut waiting, mut away) = (HashSet::new(), HashSet::new());
+    let mut ask = |found: std::io::Result<Option<Remaining>>| match found {
+        Ok(one) => one.map(|one| left.push(one)).is_some(),
+        // Not known how it is: at another start.
+        Err(_) => true,
+    };
     for one in &said.files {
         let dir = one.path.parent().unwrap_or(Path::new(""));
-        let asked = left.len();
-        let waits = if !part::folder_there(&one.path) {
-            // Its disk not connected now: at another start.
+        // Whether the disk there is its own; `None`: not known.
+        let its_disk = if part::folder_there(&one.path) { one.on(disks.entry(dir).or_insert_with(|| disk_print(&said.print, dir)).as_deref()) } else { Some(false) };
+        let waits = if its_disk == Some(false) {
+            // Not connected now, or another one in its place: at another start.
+            away.insert(&one.path);
             true
         } else if part::gone(&one.path) {
-            // Deleted, or its turn had not come.
+            // Deleted, or its turn had not come. With neither there, on a disk not known, only the
+            // encrypted file tells that this is its folder.
             let names = folders.entry(dir).or_insert_with(|| names(dir, &said.print));
-            left.extend(names.as_ref().and_then(|n| n.get(&one.name)).and_then(|own| one.remaining(note, own, &mut sealed)));
-            names.is_none()
+            let own = names.as_ref().and_then(|n| n.get(&one.name));
+            let asked = own.is_some_and(|own| ask(one.remaining(note, own, &mut sealed)));
+            let elsewhere = !asked && names.is_some() && its_disk.is_none() && sealed().is_err();
+            if elsewhere {
+                away.insert(&one.path);
+            }
+            asked || names.is_none() || elsewhere
         } else if let Err(why) = one.delete(&mut sealed) {
             log!("crypt: {:?}, an original whose deletion was cut short, left as it is: {why}", one.path);
-            left.extend(one.remaining(note, &one.path, &mut sealed));
+            ask(one.remaining(note, &one.path, &mut sealed));
             true
         } else {
             log!("crypt: {:?}, an original whose deletion was cut short, deleted", one.path);
             false
         };
-        if waits || left.len() > asked {
+        if waits {
             waiting.insert(&one.path);
         }
     }
-    settle(note, |one| waiting.contains(&one.path));
+    let waited = if away.is_empty() { 0 } else { said.waited_by(today) };
+    let too_long = waited >= AT_MOST;
+    if too_long {
+        log!("crypt: {} originals of a destruction cut short forgotten, their disk not there for {waited} days", away.len());
+    }
+    settle(note, Some((today, waited)), |one| waiting.contains(&one.path) && !(too_long && away.contains(&one.path)));
 }
 
-/// Takes out of `note` the files that do not `wait` any more; with the last one it goes.
-fn settle(note: &Path, wait: impl Fn(&One) -> bool) {
+/// Takes out of `note` the files that do not `wait` any more; with the last one it goes. `followed`: its
+/// `seen` and `waited` from now on.
+fn settle(note: &Path, followed: Option<(i64, u32)>, wait: impl Fn(&One) -> bool) {
     // Two windows can be answered one right after the other, each on a thread.
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(mut said) = std::fs::read_to_string(note).ok().and_then(|text| Note::read(&text)) else { return };
     let (wait, over): (Vec<_>, Vec<_>) = said.files.into_iter().partition(wait);
     said.files = wait;
+    let dated = followed.filter(|now| *now != (said.seen, said.waited));
+    (said.seen, said.waited) = dated.unwrap_or((said.seen, said.waited));
     erase_traces(&said.print, &over);
     if said.files.is_empty() {
         part::forget(Some(note));
-    } else if !over.is_empty()
+    } else if (!over.is_empty() || dated.is_some())
         && let Some(text) = said.text()
     {
         part::note_again(note, &text);
@@ -308,15 +381,20 @@ pub(crate) fn keep(files: &[Remaining]) {
     let notes: HashSet<&Path> = files.iter().map(|f| f.note.as_path()).collect();
     let kept: HashSet<&Path> = files.iter().map(|f| f.hidden.as_path()).collect();
     for note in notes {
-        settle(note, |one| !kept.contains(one.path.as_path()));
+        settle(note, None, |one| !kept.contains(one.path.as_path()));
     }
     log!("crypt: {} originals kept, not asked about any more", files.len());
 }
 
 impl One {
-    /// Deleted, if it is the file written down and the encrypted one, `sealed`, is whole.
+    /// Whether it was on the disk `now` (`disk_print`). `None`: one of the two is not known.
+    fn on(&self, now: Option<&str>) -> Option<bool> {
+        Some(self.disk.as_deref()? == now?)
+    }
+
+    /// Destroyed, if it is the file written down and the encrypted one, `sealed`, is whole.
     fn delete(&self, sealed: impl FnOnce() -> Result<(PathBuf, Stamp), String>) -> Result<(), String> {
-        let (file, stamp): (File, Stamp) = list::open_as(&self.path, &mut originals::to_destroy(false)).map_err(|e| e.to_string())?;
+        let (file, stamp) = list::open(&self.path).map_err(|e| e.to_string())?;
         if stamp.len != self.len {
             return Err("its size is another".into());
         }
@@ -328,15 +406,18 @@ impl One {
         if !list::open(&path).is_ok_and(|(_, now)| now == whole) {
             return Err(format!("the encrypted file {path:?} is not as it was"));
         }
-        originals::remove(&self.path, &file).map_err(|left| format!("{left:?}"))
+        // Windows: opened again to be written over, which nobody else may have it open for.
+        drop(file);
+        originals::left_over(&self.path, &stamp, &self.path).map_err(|left| format!("{left:?}"))
     }
 
     /// What to ask about it, not deleted and at `path`, its hidden name or its own; `None`, and the log
-    /// says why: it is not the file written down.
-    fn remaining(&self, note: &Path, path: &Path, sealed: impl FnOnce() -> Result<(PathBuf, Stamp), String>) -> Option<Remaining> {
+    /// says why: it is not the file written down. An error: how it is cannot be known now, and without
+    /// that nobody could tell later whether it is still so.
+    fn remaining(&self, note: &Path, path: &Path, sealed: impl FnOnce() -> Result<(PathBuf, Stamp), String>) -> std::io::Result<Option<Remaining>> {
         let no = |why: &str| {
-            log!("crypt: {path:?} not asked about: {why}");
-            None
+            log!("crypt: the original of {:?} not asked about: {why}", self.path);
+            Ok(None)
         };
         // Itself, not what a link leads to.
         let Some(meta) = path.symlink_metadata().ok().filter(|meta| meta.is_file() && meta.len() == self.len) else {
@@ -347,16 +428,17 @@ impl One {
             return no("changed since");
         }
         // It may be open in another program now.
-        let file = list::open(path).ok();
+        let (file, stamp) = list::peek(path).inspect_err(|e| log!("crypt: the original of {:?} not asked about now: {e}", self.path))?;
         // The number of a disk can change (`disk::lasting`), not that of a file on it.
-        if let (Some((disk, number)), Some((now, n))) = (self.id, file.as_ref().and_then(|(file, _)| disk::lasting(file)))
+        if let (Some((disk, number)), Some((now, n))) = (self.id, disk::lasting(&file))
             && disk == now
             && number != n
         {
             return no("another file");
         }
-        let sealed = sealed().map_err(|why| log!("crypt: {path:?} may be the only copy: {why}")).ok();
-        Some(Remaining { path: path.into(), len: self.len, note: note.into(), hidden: self.path.clone(), stamp: file.map(|(_, stamp)| stamp), sealed })
+        let sealed = sealed().map_err(|why| log!("crypt: the original of {:?} may be the only copy: {why}", self.path)).ok();
+        let disk = disk::volume(path.parent().unwrap_or(Path::new("")));
+        Ok(Some(Remaining { path: path.into(), len: self.len, note: note.into(), hidden: self.path.clone(), stamp, disk, sealed }))
     }
 }
 
@@ -371,25 +453,42 @@ impl Remaining {
         self.path != self.hidden
     }
 
-    /// Deleted for good, as the user asked, if it is still the file asked about, and its encrypted
-    /// file, when there was one, is as it was; then its note, if nothing else of it is left.
+    /// Its encrypted file is there, as it was found whole.
+    fn sealed_there(&self) -> bool {
+        self.sealed.as_ref().is_some_and(|(path, whole)| list::open(path).is_ok_and(|(_, now)| now == *whole))
+    }
+
+    /// Whether the disk at its path is still the one it was found on, and not another put there since.
+    /// Not known, a file there is looked at by itself; of one `gone` the encrypted file tells, as `finish`.
+    fn its_disk(&self, gone: bool) -> bool {
+        match (&self.disk, disk::volume(self.path.parent().unwrap_or(Path::new("")))) {
+            (Some(found), Some(now)) => *found == now,
+            _ => !gone || self.sealed_there(),
+        }
+    }
+
+    /// Destroyed, as the user asked, if it is still the file asked about, and its encrypted file, when
+    /// there was one, is as it was; then its note, if nothing else of it is left. Cut short too, it has
+    /// the hidden name of the note, where the next start finds it.
     pub(crate) fn delete(&self) -> Result<(), Left> {
-        if !part::gone(&self.path) {
-            let (file, stamp) = list::open_as(&self.path, &mut originals::to_destroy(false)).map_err(|e| Left::Refused(e.to_string()))?;
-            if stamp.len != self.len || self.stamp.as_ref().is_some_and(|found| *found != stamp) {
+        let gone = part::gone(&self.path);
+        if !self.its_disk(gone) {
+            // Not found, on both systems.
+            return Err(Left::Refused(std::io::Error::from_raw_os_error(2).to_string()));
+        }
+        if !gone {
+            let (file, stamp) = list::open(&self.path).map_err(|e| Left::Refused(e.to_string()))?;
+            if stamp != self.stamp {
                 return Err(Left::Changed);
             }
-            if let Some((path, whole)) = &self.sealed
-                && !list::open(path).is_ok_and(|(_, now)| now == *whole)
-            {
+            if self.sealed.is_some() && !self.sealed_there() {
                 return Err(Left::NoCopy);
             }
-            originals::remove(&self.path, &file)?;
             drop(file);
-            log!("crypt: {:?}, an original of a destruction cut short, deleted as asked", self.path);
-            let _ = part::folder_on_disk(self.path.parent().unwrap_or(Path::new("")));
+            originals::left_over(&self.path, &stamp, &self.hidden)?;
+            log!("crypt: the original of {:?}, of a destruction cut short, deleted as asked", self.hidden);
         }
-        settle(&self.note, |one| one.path != self.hidden);
+        settle(&self.note, None, |one| one.path != self.hidden);
         Ok(())
     }
 }

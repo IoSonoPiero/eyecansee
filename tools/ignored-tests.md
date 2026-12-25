@@ -118,6 +118,7 @@ In the Windows test machine, with the test executable built there (`--no-default
 - `ctrl_v_while_the_photo_is_copied_live` (src/clip_keys/live.rs): the real clipboard of Windows, in the session of a VM (it writes over what is copied there): Ctrl + V while a large photo goes on it pastes the files and the photo is copied; the copy broken by a read, then the files pasted all the same (D237): --nocapture, --profile prova or --release
 - `a_folder_of_a_windows_share_is_a_place_live` (src/place_watch.rs): needs the share \\localhost\C$ (administrator)
 - `crypt_read_only_live` (src/crypt/tests/win.rs): changes attributes of files
+- `crypt_name_refused_live` (src/crypt/tests/win.rs): icacls
 - `crypt_compressed_live` (src/crypt/tests/win.rs): compact
 - `crypt_holes_live` (src/crypt/tests/win.rs): fsutil
 - `crypt_encrypted_by_windows_live` (src/crypt/tests/win.rs): cipher (EFS, not in Windows Home), in the session: through SSH Windows may not open the user's key, and the test says SKIPPED

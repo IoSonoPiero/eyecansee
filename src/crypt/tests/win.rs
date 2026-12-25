@@ -69,6 +69,27 @@ fn crypt_read_only_live() {
     }
 }
 
+/// A folder where the user may make no file, and so give no name: refused, whole, with its own. Allowed
+/// again, it goes.
+#[test]
+#[ignore = "Windows: icacls, in the Windows test machine"]
+fn crypt_name_refused_live() {
+    let d = Dir::new("win-no-name");
+    let data = bytes(100_000);
+    let src = d.put("in/a.jpg", &data);
+    let user = std::env::var("USERNAME").unwrap();
+    let may = |args: &[&str]| assert!(Command::new("icacls").arg(d.at("in")).args(args).output().unwrap().status.success(), "icacls {args:?}");
+    // WD: to make files in it. What is in it can still be written and deleted.
+    may(&["/deny", &format!("{user}:(WD)")]);
+    let made = std::fs::write(d.at("in/new"), b"new");
+    let done = gone(checked(std::slice::from_ref(&src), &d.at("refused.age")));
+    may(&["/remove:d", &user]);
+    assert!(made.is_err(), "the folder still takes new files");
+    refused(&done, &src, &data, "no new name");
+    let done = gone(checked(std::slice::from_ref(&src), &d.at("allowed.age")));
+    assert!(done.left.is_empty() && tree_names(&d.at("in")).is_empty(), "{done:?}");
+}
+
 /// Kept by NTFS where writing over does not help: only deleted, and so told.
 fn only_deleted(d: &Dir, src: &Path) {
     let done = gone(checked(&[src.to_path_buf()], &d.at("a.age")));
