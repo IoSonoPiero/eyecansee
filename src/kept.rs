@@ -399,7 +399,7 @@ impl App {
         self.rt.spawn(async move {
             let Some(to) = dialog.save_file().await else { return };
             let to = to.path().to_path_buf();
-            let r = dir().ok_or_else(|| std::io::ErrorKind::NotFound.into()).and_then(|root| moved_out(&root, &file, &to)).map(|()| to.display().to_string()).map_err(|e| ("error-detail", e.to_string()));
+            let r = dir().ok_or_else(|| said(std::io::ErrorKind::NotFound.into())).and_then(|root| moved_out(&root, &file, &to)).map(|()| to.display().to_string());
             log!("kept copy {file:?} saved as {to:?}: {r:?}");
             let _ = tx.send(crate::loader::Msg::KeptSaved(file, r));
             ctx.request_repaint();
@@ -420,9 +420,14 @@ impl App {
 
 /// The kept `file` of `root` saved as `to`: copied whole, both read again, and only then no longer
 /// kept. One saved inside `root` itself stays: its folder would go with it.
-fn moved_out(root: &Path, file: &Path, to: &Path) -> std::io::Result<()> {
+fn moved_out(root: &Path, file: &Path, to: &Path) -> Result<(), source::Error> {
     copy_whole(file, to)?;
-    checked(root, file, to)
+    checked(root, file, to).map_err(said)
+}
+
+/// An error of the disk, as `I18n::error` takes it.
+fn said(e: std::io::Error) -> source::Error {
+    ("error-detail", e.to_string())
 }
 
 /// The kept `file`, just copied as `to`, is no longer kept if the copy is as it is.
@@ -441,17 +446,17 @@ fn checked(root: &Path, file: &Path, to: &Path) -> std::io::Result<()> {
 /// the end: a copy that fails (a full disk) leaves nothing, and a file it replaces stays as it was
 /// (#90). In a folder where no file can be made, a file `to` that can be written is written in
 /// place, and has its bytes back at a failure (`replace::over`, SOSCHI).
-fn copy_whole(file: &Path, to: &Path) -> std::io::Result<()> {
-    let mut from = std::fs::File::open(file)?;
+fn copy_whole(file: &Path, to: &Path) -> Result<(), source::Error> {
+    let mut from = std::fs::File::open(file).map_err(said)?;
     let own = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = to.with_file_name(source::save_names(&own).0);
     let mut out = match std::fs::File::create(&tmp) {
         Ok(f) => f,
         Err(e) if crate::replace::closed_folder(&e) && std::fs::OpenOptions::new().write(true).open(to).is_ok() => {
             log!("copy {file:?} to {to:?}: no hidden file next to it ({e}), written in place");
-            return crate::replace::over(file, to).map_err(|((_, detail), _)| std::io::Error::other(detail));
+            return crate::replace::over(file, to).map_err(|(e, _)| e);
         }
-        Err(e) => return Err(e),
+        Err(e) => return Err(said(e)),
     };
     let r = std::io::copy(&mut from, &mut out).and_then(|_| out.sync_all());
     drop(out);
@@ -459,7 +464,7 @@ fn copy_whole(file: &Path, to: &Path) -> std::io::Result<()> {
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
-    r
+    r.map_err(said)
 }
 
 /// A folder in the system's file manager, or a file in the program the system opens it with (the
@@ -941,11 +946,38 @@ pub(crate) mod tests {
         let now = std::fs::read(&to).unwrap();
         assert!(now == theirs, "the file there has {} bytes, not its {}: {r:?}", now.len(), theirs.len());
         assert_eq!((is(), kept.exists(), crate::transfer::staged_here()), (before, true, 0));
-        let e = r.unwrap_err().to_string();
+        let e = r.unwrap_err().1;
         assert_eq!(crate::fault::recognise(&e), Some((crate::fault::Kind::TooLarge, Some("a.jpg".into()))), "{e}");
         moved_out(&root, &kept, &to).unwrap();
         assert_eq!((std::fs::read(&to).unwrap(), kept.exists()), (vec![7; 4 << 20], false));
         mode(0o755);
+    }
+
+    /// The same with the disk of that file gone half way: the error of the window says where a whole
+    /// copy of it is, and the image is still kept.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn soschi_a_kept_image_and_a_disk_gone_say_where_the_copy_is() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::audit_family_1::own_folder("kept::tests::soschi_a_kept_image_and_a_disk_gone_say_where_the_copy_is") {
+            return;
+        }
+        crate::test_skip::as_a_user();
+        let dir = crate::audit_family_1::folder("kept-gone", &[]);
+        let (root, closed) = (dir.join("kept"), dir.join("closed"));
+        std::fs::create_dir_all(root.join("1")).unwrap();
+        std::fs::create_dir_all(&closed).unwrap();
+        let (kept, to) = (root.join("1/a.jpg"), closed.join("a.jpg"));
+        std::fs::write(&kept, b"ours").unwrap();
+        std::fs::write(&to, b"theirs, made up").unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
+        crate::replace::unplug(&to);
+        let e = moved_out(&root, &kept, &to).unwrap_err();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let copy = super::dir().unwrap().with_file_name("recovered").join("a.jpg");
+        let text = crate::i18n::I18n::new("en").save_failed(&e);
+        assert!(text.contains(&*copy.to_string_lossy()), "{text}");
+        assert_eq!((std::fs::read(&copy).unwrap(), kept.exists()), (b"theirs, made up".to_vec(), true));
     }
 
     /// "Save a copy" of a kept image: it replaces a file through a hidden name; a copy that fails

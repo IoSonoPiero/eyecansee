@@ -183,6 +183,7 @@ async fn write(program: &Path, input: &mut Input, (out, dest): (&Store, &str), j
     let names = new_names(job, &name, &codecs, taken);
     let (mut outputs, (r, without)) = loop {
         let outputs = Output::free_all(out, dest, &names, input.aside).await.map_err(Ok)?;
+        input.placed(&outputs);
         let done = made(program, input, &outputs, job, &all, thumb.clone(), put).await;
         if !input.again_on_stick(&done.0) {
             break (outputs, done);
@@ -463,6 +464,9 @@ mod tests {
         let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
             let mut input = Input::fetch(&op, name, (&op, "stick/"), &p).await.unwrap();
             assert!(input.aside, "not through this computer from the start");
+            if what.starts_with("no-hidden") {
+                crate::replace::takes_none(&op, &format!("stick/{name}"));
+            }
             write(&dir.join("ffmpeg"), &mut input, (&op, "stick/"), job, &mut HashSet::new(), None, put).await
         });
         let stick = dir.canonicalize().unwrap().join("stick");
@@ -493,6 +497,23 @@ mod tests {
         let (r, runs, left, _) = onto_the_stick("both-full", "v.mp4", true, AudioJob::Extract, PUT);
         assert!(matches!(&r, Err(Err(e)) if e.contains("No space left on device")), "{r:?}");
         assert_eq!((runs, left), (vec![(false, false), (true, false)], Vec::new()));
+    }
+
+    /// 25/12: a folder of the stick that takes no hidden file, so the new one is written there under its
+    /// own name from the start, and the stick fills up. This computer's disk was taken for the full one:
+    /// made again as "v (2)", with the first left half written under its name. Tried once, nothing left.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_stick_that_takes_no_hidden_file_full() {
+        for job in [AudioJob::Extract, AudioJob::Strip] {
+            let (r, runs, left, _) = onto_the_stick(&format!("no-hidden-full-{job:?}"), "v.mp4", true, job, PUT);
+            assert!(matches!(&r, Err(Err(e)) if e.contains("No space left on device")), "{r:?}");
+            assert!(runs.iter().all(|r| *r == (true, false)) && left.is_empty(), "{runs:?}, left {left:?}");
+        }
+        // Room there: made at once, the bar to its end.
+        let (r, runs, left, p) = onto_the_stick("no-hidden", "v.mp4", false, AudioJob::Extract, PUT);
+        assert_eq!((r, runs), (Ok(vec!["stick/v.m4a".to_string()]), vec![(true, true)]));
+        assert_eq!((left, p.part.load(std::sync::atomic::Ordering::Relaxed)), (vec![("v.m4a".to_string(), 1 << 20)], 1000));
     }
 
     /// This computer full once FFmpeg has ended, as the camera's preview is written into the new video:

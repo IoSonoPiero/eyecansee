@@ -167,6 +167,8 @@ async fn write_new(op: &Store, path: &str, data: &Bytes, stop: &Stop) -> Result<
         },
         () = let_go => {}
     }
+    #[cfg(test)]
+    tests::write_let_go();
     let told = told.lock().unwrap().clone();
     if let_go_whole(op, path, data.len() as u64, told).await {
         log!("save as {path:?}: stopped, but it was there whole: saved");

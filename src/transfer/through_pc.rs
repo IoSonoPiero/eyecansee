@@ -123,6 +123,9 @@ pub(crate) fn new_file_for(name: &str) -> std::io::Result<PathBuf> {
     Ok(file)
 }
 
+/// What the names in `folder` of the files that stay there start with (`Held::keep`).
+const RECOVERED: &str = "recovered-";
+
 /// At start, from `temp_file::remove_old_copies`: the files a copy of the app closed during such a
 /// copy left (closed by force, the guard below never ran). At exit (`own`): this copy's, as the
 /// copy under way may never get to drop its guard (on Windows a file still open stays, for the
@@ -135,7 +138,7 @@ pub(crate) fn remove_left(own: bool) {
 
 fn remove_left_in(dir: &Path, own: bool) -> Option<String> {
     let mine = format!("{}-", owner());
-    crate::temp_file::remove_in(dir, "copies left on this computer", |name| !own || name.starts_with(&mine))
+    crate::temp_file::remove_in(dir, "copies left on this computer", |name| !name.starts_with(RECOVERED) && (!own || name.starts_with(&mine)))
 }
 
 /// The files of this run on this computer now.
@@ -203,6 +206,65 @@ impl Held {
         }
         new_file(&dir, "").map(|(path, file)| Held { file, path })
     }
+
+    /// The file kept for the user, the only whole copy of their `own`: named so in the `recovered`
+    /// folder of the app's data, next to the images kept (`kept::dir`), or, where it cannot go there,
+    /// in its own folder, spared by `remove_left`. Nothing of the app removes it. Where it is now.
+    pub(crate) fn keep(self, own: &str) -> PathBuf {
+        let _ = self.file.sync_all();
+        let data = crate::kept::dir().map(|d| d.with_file_name("recovered"));
+        let kept = data.ok_or_else(|| std::io::Error::other("no data folder")).and_then(|dir| {
+            std::fs::create_dir_all(&dir)?;
+            named_free(&dir, own, |to| moved(&self.path, to))
+        });
+        let kept = kept.or_else(|e| {
+            log!("{own:?} not kept in the data folder: {e}");
+            // The name it has, for its own may be too long there.
+            let ending = crate::trash::plain_ext(own).map_or_else(String::new, |e| format!(".{e}"));
+            let to = self.path.with_file_name(format!("{RECOVERED}{}{ending}", self.path.file_name().unwrap_or_default().display()));
+            crate::source::rename_free(&self.path, &to).map(|()| to)
+        });
+        kept.unwrap_or_else(|e| {
+            log!("{own:?} kept as it was named: {e}");
+            let path = self.path.clone();
+            // Not removed by its drop.
+            std::mem::forget(self);
+            path
+        })
+    }
+}
+
+/// `put` of a path in `dir`, `own` or the first "own (2)" that is free.
+fn named_free(dir: &Path, own: &str, put: impl Fn(&Path) -> std::io::Result<()>) -> std::io::Result<PathBuf> {
+    let mut taken = std::collections::HashSet::new();
+    loop {
+        let name = crate::trash::free_name_by(crate::trash::Count::HERE, |n| taken.contains(n), own);
+        let to = dir.join(&name);
+        match put(&to) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => taken.insert(name),
+            r => return r.map(|()| to),
+        };
+    }
+}
+
+/// `from` given the name `to`, never over an item there; copied from another disk, with its date.
+fn moved(from: &Path, to: &Path) -> std::io::Result<()> {
+    match crate::source::rename_free(from, to) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {}
+        r => return r,
+    }
+    let mut new = crate::temp_file::new_private(to)?;
+    let copied = (|| {
+        let mut old = std::fs::File::open(from)?;
+        std::io::copy(&mut old, &mut new)?;
+        new.set_modified(old.metadata()?.modified()?)?;
+        new.sync_all()
+    })();
+    if copied.is_err() {
+        drop(new);
+        let _ = std::fs::remove_file(to);
+    }
+    copied
 }
 
 impl Drop for Held {
@@ -433,6 +495,13 @@ mod tests {
         assert!(!mine.exists() && other.exists(), "at exit only this copy's");
         remove_left_in(&dir, false);
         assert!(!other.exists() && !killed.exists(), "at start all of them");
+        // The only whole copy of a file of the user (`Held::keep`).
+        let kept = dir.join(format!("{RECOVERED}1-0123456789abcdef.jpg"));
+        std::fs::write(&kept, b"").unwrap();
+        for own in [true, false] {
+            remove_left_in(&dir, own);
+        }
+        std::fs::remove_file(&kept).expect("not tidied away");
         // Not enough room: said before anything is read or made.
         assert_eq!(Staged::new(&dir, (2 << 30, Some((2 << 30) + 100)), "a.mp4").err(), Some(("error-pc-space", "a.mp4".to_string())));
         assert_eq!(files_in(&dir), 0);

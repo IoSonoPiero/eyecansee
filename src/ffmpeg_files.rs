@@ -85,9 +85,24 @@ impl Input {
             return false;
         }
         log!("ffmpeg: {}: this computer's disk is full, made again on the USB stick itself", self.name);
+        self.on_the_stick();
+        true
+    }
+
+    /// The new files as they were taken (`Output::free`): with one written on the stick itself, as in a
+    /// folder that takes no hidden file, a full disk may be the stick's, and nothing is made again
+    /// (`filled`): what is there goes with the error (`send`).
+    pub(crate) fn placed(&mut self, outputs: &[Output]) {
+        if self.aside && outputs.iter().any(|o| !o.remote) {
+            log!("ffmpeg: {}: written on the USB stick itself, its folder takes no hidden file", self.name);
+            self.on_the_stick();
+        }
+    }
+
+    /// The new files no longer pass by this computer: there is nothing to send at the end.
+    fn on_the_stick(&mut self) {
         self.aside = false;
         self.phases.count -= 1;
-        true
     }
 
     /// `program` (an FFmpeg) run with `args`, written in the log, on the bar after the

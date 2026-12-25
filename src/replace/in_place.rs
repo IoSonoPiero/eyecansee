@@ -6,7 +6,8 @@
 //! The one there is touched only once the new one is whole: up to 0.79.0 the new bytes went
 //! straight into it, and Cancel, an original that could not be read to its end or a full disk left
 //! it cut under its name (SOSCHI, Piero, 25/12). The bytes of before wait in the cache folder too,
-//! and go back if the new ones are refused.
+//! and go back if the new ones are refused; refused too (the disk gone), they are kept on this
+//! computer for good, and the error says where (Piero, 25/12).
 //!
 //! It stays the same file, with its owner, permissions and other names. One that can be written
 //! but not read is refused: nothing could give it back. What nothing gives back is a file being
@@ -42,7 +43,8 @@ pub(super) fn write(real: &Path, (size, chunks, cancel): (u64, &mut Chunks, &Can
 }
 
 /// The file `new`, whole, written into `real` in place. An error says too whether `real` is as it
-/// was: not when the bytes of before were refused as well.
+/// was: not when the bytes of before were refused as well; then it says where a whole copy of them
+/// stays (`Held::keep`).
 pub(crate) fn over(new: &Path, real: &Path) -> Result<(), (Error, bool)> {
     let (before, old, mut f) = ready(real).map_err(|e| (e, true))?;
     let placed = put(new, &mut f);
@@ -50,9 +52,27 @@ pub(crate) fn over(new: &Path, real: &Path) -> Result<(), (Error, bool)> {
     let placed = placed.and_then(|()| tests::refused(real));
     placed.map_err(|e| {
         // The room past its old end first, which the disk may need to take the old bytes again.
-        let back = f.set_len(before.len()).and_then(|()| put(&old.path, &mut f)).and_then(|()| f.set_modified(before.modified()?));
+        let mut again = || {
+            #[cfg(test)]
+            tests::unplugged(real)?;
+            f.set_len(before.len())?;
+            put(&old.path, &mut f)?;
+            // A date refused is no file damaged.
+            if let Err(e) = before.modified().and_then(|date| f.set_modified(date)) {
+                log!("replace {real:?} in place: its date is not back: {e}");
+            }
+            Ok::<(), std::io::Error>(())
+        };
+        let back = again();
         log!("replace {real:?} in place: {e}; as it was again: {back:?}");
-        (at(real, "write")(e), back.is_ok())
+        if back.is_ok() {
+            return (at(real, "write")(e), true);
+        }
+        let _ = before.modified().and_then(|date| old.file.set_modified(date));
+        let own = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let kept = crate::win_root::said(old.keep(&own));
+        log!("replace {real:?} in place: what it was is kept as {kept:?}");
+        ((crate::fault::REPLACE_LOST, format!("{own}\u{1}{kept}")), false)
     })
 }
 
@@ -89,7 +109,7 @@ fn put(from: &Path, to: &mut File) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
@@ -105,7 +125,18 @@ mod tests {
     }
 
     pub(super) fn refused(real: &Path) -> std::io::Result<()> {
-        if FULL.lock().unwrap().iter().any(|f| f == real) { Err(full()) } else { Ok(()) }
+        if FULL.lock().unwrap().iter().any(|f| f == real) { Err(full()) } else { unplugged(real) }
+    }
+
+    /// The files whose disk goes away once the new bytes are written: it takes nothing more.
+    static GONE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    pub(crate) fn unplug(real: &Path) {
+        GONE.lock().unwrap().push(real.to_path_buf());
+    }
+
+    pub(super) fn unplugged(real: &Path) -> std::io::Result<()> {
+        if GONE.lock().unwrap().iter().any(|f| f == real) { Err(std::io::Error::other("the disk is gone, made up")) } else { Ok(()) }
     }
 
     /// `data` written in place into `real`, said to be of `size` bytes.
@@ -178,5 +209,75 @@ mod tests {
         assert_eq!(recognise(&e.1), Some((Kind::NoSpaceToReplace, Some("a.jpg".into()))), "{e:?}");
         assert_eq!(std::fs::read(&real).unwrap(), b"theirs, made up");
         assert_eq!(crate::transfer::staged_here(), 0);
+    }
+
+    /// The place the error `e` of `real` tells of, its bytes and its date there; the error says it, with
+    /// the name, in every language.
+    fn told(e: &crate::source::Error, real: &Path) -> (PathBuf, String, std::time::SystemTime) {
+        assert_eq!(e.0, "error-replace-lost", "{e:?}");
+        let (name, place) = e.1.split_once('\u{1}').unwrap();
+        assert_eq!(name, real.file_name().unwrap());
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            for text in [i18n.error(e.0, &e.1), crate::save_dialogs::plain(&i18n.error_md(e.0, &e.1))] {
+                assert!(text.contains(name) && text.contains(place), "{text}");
+            }
+        }
+        let there = std::fs::read(place).map(|b| String::from_utf8(b).unwrap());
+        (place.into(), there.unwrap_or_else(|e| format!("{e}")), std::fs::metadata(place).unwrap().modified().unwrap())
+    }
+
+    /// SOSCHI (25/12): the disk goes away while the new bytes are written, and takes those of before no
+    /// more either. The whole copy of them was deleted, and nothing said so: it stays, with its name
+    /// and date, in the data folder, where nothing of a start or an exit removes it, and the
+    /// error says where. A second one goes beside it. Where that folder cannot be made, it stays in
+    /// the cache folder, and is not tidied away there either.
+    #[test]
+    fn soschi_neither_replaced_nor_back_the_copy_stays() {
+        if own_folder("replace::in_place::tests::soschi_neither_replaced_nor_back_the_copy_stays") {
+            return;
+        }
+        let real = crate::audit_family_1::folder("in-place-gone", &[]).join("a.jpg");
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let lost = |theirs: &str| {
+            std::fs::write(&real, theirs).unwrap();
+            crate::source::set_modified(&real, old).unwrap();
+            let e = written(&real, 4, b"ours").unwrap_err();
+            crate::transfer::remove_left(true);
+            crate::transfer::remove_left(false);
+            told(&e, &real)
+        };
+        unplug(&real);
+        let kept = crate::kept::dir().unwrap().with_file_name("recovered");
+        assert_eq!(lost("theirs, made up"), (kept.join("a.jpg"), "theirs, made up".into(), old));
+        assert_eq!(lost("theirs, another"), (kept.join("a (2).jpg"), "theirs, another".into(), old));
+        assert_eq!(std::fs::read(kept.join("a.jpg")).unwrap(), b"theirs, made up");
+        assert_eq!(crate::transfer::staged_here(), 0);
+        // No folder there: a file has its name.
+        std::fs::remove_dir_all(&kept).unwrap();
+        std::fs::write(&kept, b"").unwrap();
+        for theirs in ["theirs, a third", "theirs, a fourth"] {
+            let (place, there, date) = lost(theirs);
+            assert!(place.starts_with(crate::thumbcache::cache_dir().unwrap()), "{place:?}");
+            assert_eq!((there.as_str(), date), (theirs, old));
+        }
+        assert_eq!(crate::transfer::staged_here(), 2);
+    }
+
+    /// The same for a file with two names: the bytes both had stay, though one takes the new file.
+    #[test]
+    fn soschi_two_names_not_back_the_copy_stays() {
+        if own_folder("replace::in_place::tests::soschi_two_names_not_back_the_copy_stays") {
+            return;
+        }
+        let dir = crate::audit_family_1::folder("in-place-names-gone", &[]);
+        let real = dir.join("a.jpg");
+        std::fs::write(&real, b"theirs, made up").unwrap();
+        std::fs::hard_link(&real, dir.join("b.jpg")).unwrap();
+        let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        unplug(&real);
+        let e = tokio::runtime::Runtime::new().unwrap().block_on(super::super::write_whole(&op, "a.jpg", b"ours".to_vec())).unwrap_err();
+        assert_eq!(told(&e, &real).1, "theirs, made up");
+        assert_eq!(std::fs::read(&real).unwrap(), b"ours");
     }
 }

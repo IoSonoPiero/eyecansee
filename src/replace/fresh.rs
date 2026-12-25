@@ -28,6 +28,12 @@ use crate::source::{self, ChunksIn, Deletion, Error, Store};
 /// are written under their own names, or each would leave a hidden copy.
 static NO_RENAME: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
+/// The tests: the folder of `path` takes no hidden file.
+#[cfg(test)]
+pub(crate) fn takes_none(op: &Store, path: &str) {
+    NO_RENAME.lock().unwrap().get_or_insert_default().insert(folder(op, path));
+}
+
 /// What came of the hidden file.
 pub(crate) enum Made {
     /// Whole, under its own name.
