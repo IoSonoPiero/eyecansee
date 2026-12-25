@@ -115,9 +115,10 @@ fn is_sidecar(path: &str) -> bool {
 }
 
 /// `list` with each sidecar right after its photo, and the photos of each: of two that share it (TD13)
-/// after the first, for Cancel to wait for no other photo; `together`, after both, one next to the
-/// other: the original of a sidecar moved goes at once, and one photo may stay. The rest is where it
-/// was, a sidecar of no photo too.
+/// after the first, for Cancel to wait for no other photo, and that of a RAW photo after it, not after
+/// the JPEG beside (`sidecar::belongs`; what is written inside is not read); `together`, after both,
+/// one next to the other: the original of a sidecar moved goes at once, and one photo may stay. The
+/// rest is where it was, a sidecar of no photo too.
 fn after_their_photos(list: List, together: bool) -> (List, HashMap<String, Vec<String>>) {
     let sides: HashMap<&str, usize> = list.iter().enumerate().filter(|(_, (src, _, _))| is_sidecar(src)).map(|(i, (src, _, _))| (src.as_str(), i)).collect();
     if sides.is_empty() {
@@ -128,6 +129,12 @@ fn after_their_photos(list: List, together: bool) -> (List, HashMap<String, Vec<
     let mut photos: HashMap<usize, Vec<usize>> = HashMap::new();
     for (photo, its) in its.iter().enumerate() {
         its.iter().for_each(|side| photos.entry(*side).or_default().push(photo));
+    }
+    if !together {
+        for (side, photos) in &mut photos {
+            let raw = photos.iter().any(|photo| crate::decode::is_raw(&list[*photo].0));
+            photos.retain(|photo| crate::sidecar::belongs(&list[*photo].0, &list[*side].0, None, raw));
+        }
     }
     let (mut order, mut taken) = (Vec::with_capacity(list.len()), vec![false; list.len()]);
     let mut take = |i: usize| {
@@ -143,7 +150,7 @@ fn after_their_photos(list: List, together: bool) -> (List, HashMap<String, Vec<
         while let Some(&photo) = group.get(at) {
             at += 1;
             for &side in &its[photo] {
-                if !take(side) {
+                if !photos[&side].contains(&photo) || !take(side) {
                     continue;
                 }
                 after.push(side);
@@ -274,16 +281,19 @@ mod tests {
     }
 
     /// Each `.xmp` goes right after its photo, whatever the order the phone lists them in, one of no
-    /// photo where it is; one shared by two photos after the first, or after both, `together`.
+    /// photo where it is; one shared by two photos after the first, that of a RAW photo after it and not
+    /// after the JPEG beside, whose own is `c.JPG.xmp`; `together`, after both.
     #[test]
     fn sposd_each_xmp_right_after_its_photo() {
         let ordered = |together| {
-            let (list, photos) = after_their_photos(listed(&["a/", "a/b.xmp", "a/alone.xmp", "a/a.jpg.xmp", "a/a.jpg", "a/b.CR2", "a/v.mp4", "a/a.XMP", "a/b.jpg", "a/in/", "a/in/a.jpg"]), together);
+            let names = ["a/", "a/b.xmp", "a/alone.xmp", "a/a.jpg.xmp", "a/a.jpg", "a/b.jpg", "a/c.JPG", "a/c.JPG.xmp", "a/c.xmp", "a/v.mp4", "a/a.XMP", "a/c.NEF", "a/b.png", "a/in/", "a/in/a.jpg"];
+            let (list, photos) = after_their_photos(listed(&names), together);
             assert!(list.iter().all(|(src, dest, _)| *dest == format!("to/{src}")));
-            assert_eq!((photos.len(), &photos["a/b.xmp"][..]), (3, &["a/b.CR2".to_string(), "a/b.jpg".to_string()][..]));
-            list.into_iter().map(|(src, _, _)| src).collect::<Vec<_>>()
+            assert_eq!((photos.len(), &photos["a/b.xmp"][..]), (5, &["a/b.jpg".to_string(), "a/b.png".to_string()][..]));
+            assert_eq!(photos["a/c.JPG.xmp"], ["a/c.JPG"]);
+            list.into_iter().map(|(src, _, _)| src).collect::<Vec<_>>().join(" ").replace("a/", "")
         };
-        assert_eq!(ordered(false), ["a/", "a/alone.xmp", "a/a.jpg", "a/a.jpg.xmp", "a/a.XMP", "a/b.CR2", "a/b.xmp", "a/v.mp4", "a/b.jpg", "a/in/", "a/in/a.jpg"]);
-        assert_eq!(ordered(true), ["a/", "a/alone.xmp", "a/a.jpg", "a/a.jpg.xmp", "a/a.XMP", "a/b.CR2", "a/b.jpg", "a/b.xmp", "a/v.mp4", "a/in/", "a/in/a.jpg"]);
+        assert_eq!(ordered(false), " alone.xmp a.jpg a.jpg.xmp a.XMP b.jpg b.xmp c.JPG c.JPG.xmp v.mp4 c.NEF c.xmp b.png in/ in/a.jpg");
+        assert_eq!(ordered(true), " alone.xmp a.jpg a.jpg.xmp a.XMP b.jpg b.png b.xmp c.JPG c.NEF c.JPG.xmp c.xmp v.mp4 in/ in/a.jpg");
     }
 }
