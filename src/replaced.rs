@@ -115,16 +115,40 @@ impl Trash {
     /// (a second either side, as the trash of Linux writes them), not of another size; the last.
     fn find(&self, away: &Away) -> Option<::trash::TrashItem> {
         let Away::System { place, size, from, to } = away else { return None };
-        let same_place = |i: &::trash::TrashItem| {
-            let (was, place) = (i.original_path(), place.to_string_lossy());
-            let was = was.to_string_lossy();
-            let was = crate::source::shown_path(&was);
-            if cfg!(windows) { was.to_lowercase() == place.to_lowercase() } else { Path::new(&*was) == Path::new(&*place) }
-        };
         // A size the trash cannot tell does not count against it.
         let same_size = |i: &::trash::TrashItem| !matches!(::trash::os_limited::metadata(i).map(|m| m.size), Ok(::trash::TrashItemSize::Bytes(s)) if s != *size);
-        self.0.iter().filter(|i| same_place(i) && (from - 1..=to + 1).contains(&i.time_deleted) && same_size(i)).max_by_key(|i| i.time_deleted).cloned()
+        self.0.iter().filter(|i| from_place(i, place) && (from - 1..=to + 1).contains(&i.time_deleted) && same_size(i)).max_by_key(|i| i.time_deleted).cloned()
     }
+}
+
+/// Whether the item `i` of the trash was at `place` (capitals apart on Windows).
+fn from_place(i: &::trash::TrashItem, place: &Path) -> bool {
+    let (was, place) = (i.original_path(), place.to_string_lossy());
+    let was = was.to_string_lossy();
+    let was = crate::source::shown_path(&was);
+    if cfg!(windows) { was.to_lowercase() == place.to_lowercase() } else { Path::new(&*was) == Path::new(&*place) }
+}
+
+/// Where the trash of the system keeps the items that were at `file`, whenever they went there.
+pub(crate) fn trashed_from(file: &Path) -> Vec<PathBuf> {
+    let place = as_kept(file);
+    let items = ::trash::os_limited::list().unwrap_or_else(|e| {
+        log!("save: the trash could not be read: {e}");
+        Vec::new()
+    });
+    items.iter().filter(|i| from_place(i, &place)).filter_map(|i| held_as(Path::new(&i.id))).collect()
+}
+
+/// On Windows an item of the trash is told by its own path there.
+#[cfg(windows)]
+fn held_as(id: &Path) -> Option<PathBuf> {
+    Some(id.to_path_buf())
+}
+
+/// By its note, `info/<name>.trashinfo`, the item being `files/<name>`.
+#[cfg(not(windows))]
+fn held_as(id: &Path) -> Option<PathBuf> {
+    Some(id.parent()?.with_file_name("files").join(id.file_stem()?))
 }
 
 /// Whether the file `away` is still in the trash as it went there.

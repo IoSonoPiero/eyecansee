@@ -63,11 +63,19 @@ pub(crate) struct Op {
     whole: fn(&str, &[u8]) -> bool,
     /// A name of ours that says it is not whole, though not hidden.
     pub(crate) part: fn(&str) -> bool,
+    /// How the Options of the EyeCanSee opened again send the original a save left (`save_left`).
+    left: Option<crate::save_left::Goes>,
 }
 
 impl Op {
     pub(crate) fn new(test: &'static str, before: fn(&Path), work: fn(&Path)) -> Self {
-        Op { test, before, work, whole: |_, _| false, part: |_| false }
+        Op { test, before, work, whole: |_, _| false, part: |_| false, left: None }
+    }
+
+    /// The Options are those the work was done with: the originals of its saves go `how`.
+    fn sent(mut self, how: crate::save_left::Goes) -> Self {
+        self.left = Some(how);
+        self
     }
 
     /// The test: the work killed at each of its moments.
@@ -95,7 +103,7 @@ impl Op {
             killed += usize::from(ran.killed);
             assert!(ran.killed || ran.ok, "{}: neither killed nor done at {stop}", self.test);
             let left = tree(&dir);
-            open_again(&dir);
+            open_again(&dir, self.left);
             let opened = tree(&dir);
             let bad: Vec<_> = self.look(&before, &done, &left, false).into_iter().chain(self.look(&before, &done, &opened, true)).collect();
             let shown = |t: &Tree| t.iter().map(|(p, c)| format!("{p} ({})", c.len())).collect::<Vec<_>>().join(", ");
@@ -261,7 +269,10 @@ fn hidden(path: &str) -> bool {
 
 /// EyeCanSee opened again: what a job cut short left tidied up as at the start, then each folder
 /// listed.
-fn open_again(dir: &Path) {
+fn open_again(dir: &Path, left: Option<crate::save_left::Goes>) {
+    if let Some(how) = left {
+        crate::save_left::set(how);
+    }
     notes_kept();
     crate::crypt::tidy();
     if let Some(work) = crate::crypt::tidying() {

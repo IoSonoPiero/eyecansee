@@ -302,7 +302,7 @@ mod tests {
     /// Audit 2.24: a hidden file of a save in a folder makes a listing read it once more to tidy
     /// up (`recover`), and again only when that changed something. The new file of a save on
     /// its way (in `SAVING`) is not even looked at; an original that stays hidden (its image is
-    /// there) costs the read of the names, not a second listing.
+    /// there, and here nobody has said where it goes: `save_left`) costs the read of the names, not a second listing.
     #[test]
     fn audit_2_24_hidden_file_of_a_save_read_once() {
         let root = std::env::temp_dir().join(format!("eyecansee-2-24-{}", std::process::id()));

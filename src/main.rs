@@ -308,6 +308,7 @@ mod rotate;
 mod edit_page;
 mod save_back;
 mod save_dialogs;
+mod save_left;
 mod save_lock;
 mod save_stop;
 mod section_view;

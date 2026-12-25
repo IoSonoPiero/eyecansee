@@ -71,7 +71,7 @@ impl Drop for Saving {
 /// another place too. A file of this computer by its whole path.
 type Key = (String, String);
 
-fn key(op: &Store, path: &str) -> Key {
+pub(crate) fn key(op: &Store, path: &str) -> Key {
     match (op, op.local_file(path)) {
         (_, Some(file)) => (String::new(), file.to_string_lossy().into_owned()),
         (Store::Mtp(phone), _) => (phone_place(phone), path.to_string()),

@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{BIG, Op, made_up, put, store};
+use crate::save_left::Goes;
 use crate::source::Deletion;
 
 fn block_on<T>(work: impl Future<Output = T>) -> T {
@@ -14,6 +15,15 @@ fn photo(dir: &Path) {
     put(dir, &[("p/a.jpg", 1, 900_000)]);
 }
 
+/// What the Options say for `how`; `TrashFolder` itself, which on a disk of Linux no Option gives.
+fn options(how: Deletion) -> Goes {
+    let remote = crate::settings::RemoteDelete::default();
+    match how {
+        Deletion::TrashFolder => Goes::Into(how),
+        _ => Goes::AsSet { local_permanent: how == Deletion::Permanent, remote },
+    }
+}
+
 /// The photo saved over itself, the original going `how`.
 fn save(dir: &Path, how: Deletion) {
     block_on(crate::replace::replace_seen(&store(dir), "p/a.jpg", made_up(2, BIG), how, false, None)).unwrap();
@@ -21,19 +31,19 @@ fn save(dir: &Path, how: Deletion) {
 
 #[test]
 fn save_with_the_original_to_the_trash_folder() {
-    Op::new("killed::saved::save_with_the_original_to_the_trash_folder", photo, |dir| save(dir, Deletion::TrashFolder)).killed_at_each_moment();
+    Op::new("killed::saved::save_with_the_original_to_the_trash_folder", photo, |dir| save(dir, Deletion::TrashFolder)).sent(options(Deletion::TrashFolder)).killed_at_each_moment();
 }
 
 /// Not on Windows nor macOS, where it would be the trash of the user.
 #[cfg(target_os = "linux")]
 #[test]
 fn save_with_the_original_to_the_system_trash() {
-    Op::new("killed::saved::save_with_the_original_to_the_system_trash", photo, |dir| save(dir, Deletion::SystemTrash)).killed_at_each_moment();
+    Op::new("killed::saved::save_with_the_original_to_the_system_trash", photo, |dir| save(dir, Deletion::SystemTrash)).sent(options(Deletion::SystemTrash)).killed_at_each_moment();
 }
 
 #[test]
 fn save_with_the_original_deleted_for_good() {
-    Op::new("killed::saved::save_with_the_original_deleted_for_good", photo, |dir| save(dir, Deletion::Permanent)).killed_at_each_moment();
+    Op::new("killed::saved::save_with_the_original_deleted_for_good", photo, |dir| save(dir, Deletion::Permanent)).sent(options(Deletion::Permanent)).killed_at_each_moment();
 }
 
 /// As the pages of a PDF are saved: read again first, the original only to its trash.
@@ -43,7 +53,7 @@ fn save_a_pdf() {
         let still: crate::replace::Still = Arc::new(|_| Ok(()));
         block_on(crate::replace::replace_pdf(&store(dir), "p/a.pdf", made_up(2, BIG).into(), Deletion::TrashFolder, still)).unwrap();
     };
-    Op::new("killed::saved::save_a_pdf", |dir| put(dir, &[("p/a.pdf", 1, 900_000)]), work).killed_at_each_moment();
+    Op::new("killed::saved::save_a_pdf", |dir| put(dir, &[("p/a.pdf", 1, 900_000)]), work).sent(options(Deletion::TrashFolder)).killed_at_each_moment();
 }
 
 #[test]

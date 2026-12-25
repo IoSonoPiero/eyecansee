@@ -148,7 +148,7 @@ fn place(file: &File) -> std::io::Result<(u64, u64)> {
 }
 
 /// Whether what is at `path`, itself and not what it leads to, is the file open as `file`.
-pub(super) fn is_at(file: &File, path: &Path) -> bool {
+pub(crate) fn is_at(file: &File, path: &Path) -> bool {
     #[cfg(unix)]
     let there = path.symlink_metadata().map(|m| (std::os::unix::fs::MetadataExt::dev(&m), std::os::unix::fs::MetadataExt::ino(&m)));
     // Opened to be looked at only, which goes with any other use of it; a link is opened itself.

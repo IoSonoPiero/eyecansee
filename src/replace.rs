@@ -328,7 +328,7 @@ async fn rewritten<T: Send + 'static>(bytes: Vec<u8>, path: &str, make: impl FnO
 /// `strict`, for the editor's "Overwrite the original": the original must reach its trash.
 /// When it cannot go into the `.EyeCanSee-trash` folder (it cannot be made, no permission), the
 /// new image leaves its name again and the original gets it back: nothing changed, and the error
-/// says why (otherwise it stays hidden until the next save instead).
+/// says why (otherwise it stays hidden, and goes at the next start or the next save: `save_left`).
 pub(crate) async fn replace_seen(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion, strict: bool, seen: Option<&Seen>) -> Result<(), source::Error> {
     can_replace(op, path)?;
     let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
@@ -492,7 +492,7 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
     // where that save would have sent it, then this one leaves. Looked for only when needed: the
     // folder is not read for every save. Asked itself too, where a listing leaves it out (#459).
     if left.is_err() && (op.exists(&old).await || op.unlisted(&old).await) && op.exists(path).await {
-        left = match put_away_leftover(op, &old, own, how).await {
+        left = match put_away_leftover(op, &old, own, how, false).await {
             Ok(()) => leave(op, path, &old, how, strict).await,
             Err(e) => Err(e),
         };
@@ -506,8 +506,8 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
         return Err(e);
     }
     let held = watch.as_ref().map(went::Watch::held);
-    // The new image is in place: if the original cannot go, it stays hidden until the next save,
-    // or (`strict`) everything goes back as it was.
+    // The new image is in place: if the original cannot go, it stays hidden until the next start
+    // or the next save (`save_left`), or (`strict`) everything goes back as it was.
     if let Err(e) = put_away(op, &old, own, how).await {
         log!("save {path:?}: original kept as {old:?}: {e:?}");
         if strict && how == source::Deletion::TrashFolder {
@@ -584,15 +584,21 @@ pub(crate) async fn undo(op: &Store, path: &str, new: &str, old: &str) {
 /// An original left by an earlier save cut short: where a deletion would send it. To the system
 /// trash under a free name one can see ("a (2).jpg"), not deleted for good: it may be the only copy
 /// of the original left, and Restore would give back a hidden file under its hidden name (issue #91).
-/// If the trash refuses it, it stays in its folder under that name, where it can be seen.
-async fn put_away_leftover(op: &Store, old: &str, own: &str, how: source::Deletion) -> Result<(), source::Error> {
+/// If the trash refuses it, it stays in its folder under that name, where it can be seen; or hidden
+/// as it was (`hide_again`: a listing, which would show a file that comes from no one's request).
+pub(crate) async fn put_away_leftover(op: &Store, old: &str, own: &str, how: source::Deletion, hide_again: bool) -> Result<(), source::Error> {
     if how != source::Deletion::SystemTrash {
         return put_away(op, old, own, how).await;
     }
     let dir = source::parent(old);
     let shown = source::free_name(&op.names(&dir).await?, own);
     let shown = op.rename(old, &shown).await?;
-    op.delete(&shown, how).await
+    let r = op.delete(&shown, how).await;
+    if r.is_err() && hide_again {
+        let back = op.rename(&shown, source::name(old)).await;
+        log!("save: {old:?} refused by the trash, hidden again: {back:?}");
+    }
+    r
 }
 
 /// The original, waiting as `old`, goes as `how` says, under its own name `own`. With the system
