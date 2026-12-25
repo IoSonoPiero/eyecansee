@@ -506,8 +506,14 @@ impl FollowList for egui::ComboBox<'_> {
             follow_focus(ui);
             r
         });
-        if ui.data_mut(|d| d.remove_temp::<()>(egui::Id::unique(LIST_CHOSEN))).is_some() {
+        // In the frame after, drawn with the new entry: a screen reader said the one before.
+        let (back, now) = (egui::Id::unique(LIST_BACK), ui.ctx().cumulative_frame_nr());
+        if ui.data(|d| d.get_temp(back)) == Some((list.response.id, now.saturating_sub(1))) {
             ui.memory_mut(|m| m.request_focus(list.response.id));
+        }
+        if ui.data_mut(|d| d.remove_temp::<()>(egui::Id::unique(LIST_CHOSEN))).is_some() {
+            ui.data_mut(|d| d.insert_temp(back, (list.response.id, now)));
+            ui.ctx().request_repaint();
         }
         list
     }
@@ -534,6 +540,9 @@ const LIST_ID: &str = "list-open";
 
 /// An entry of the list drawn now was just chosen with the keyboard (`list_entry`).
 const LIST_CHOSEN: &str = "list-chosen";
+
+/// The list it was chosen in, and the frame.
+const LIST_BACK: &str = "list-back";
 
 /// An entry of a drop-down list opened with `show_list`, as `selectable_value` (#311, Piero,
 /// 24/11): the list opens with the keyboard on the entry chosen, so the arrows go on from it and
@@ -768,7 +777,7 @@ mod tests {
         // The list, the button after it, and the entry 3 while the list is open.
         let drawn = std::cell::Cell::new((egui::Id::NULL, egui::Id::NULL, egui::Rect::NOTHING));
         let draw = |ui: &mut egui::Ui, chosen: &mut usize| {
-            let mut third = egui::Rect::NOTHING;
+            let (mut third, before) = (egui::Rect::NOTHING, *chosen);
             let list = egui::ComboBox::from_id_salt("list-test").selected_text(chosen.to_string()).show_list(ui, |ui| {
                 for i in 0..10 {
                     let r = choice(ui, chosen, i, format!("entry {i}"));
@@ -778,6 +787,8 @@ mod tests {
                 }
             });
             drawn.set((list.response.id, ui.button("after").id, third));
+            let old = *chosen != before && ui.memory(|m| m.has_focus(list.response.id));
+            assert!(!old, "the list has the keyboard while it still shows {before}: a screen reader says that");
         };
         let focused = || ctx.memory(|m| m.focused());
         let key = |k| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
