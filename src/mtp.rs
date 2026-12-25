@@ -563,9 +563,7 @@ impl Phone {
     }
 
     pub async fn size(&self, path: &str) -> Result<u64, Error> {
-        let (storage, handle) = self.locate(path).await?;
-        let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
-        Ok(self.queued_on("size", path, handle, storage.get_object_info(handle)).await.map_err(error)?.size)
+        self.size_and_date_of(path).await.map(|(size, _)| size)
     }
 
     /// Everything below a folder, hidden items and EyeCanSee's trash folders too (`transfer::place`),
@@ -592,6 +590,7 @@ impl Phone {
                 found.push((path.clone(), 0));
                 found.extend(Box::pin(self.walk(&path, p)).await?);
             } else {
+                p.dates.saw(&path, &o.modified.map(phone_modified).unwrap_or_default());
                 found.push((path, o.size));
             }
         }

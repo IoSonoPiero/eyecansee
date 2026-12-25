@@ -123,13 +123,27 @@ pub(super) async fn delete(from: &Store, path: &str, p: &Progress) -> Result<boo
     gone.map(|()| true)
 }
 
-/// The size of the file `path`, about to be copied; for a move with its date (`Last::dated`).
-pub(super) async fn size(clip: &Clip, path: &str, p: &Progress) -> Result<u64, Error> {
-    if !clip.cut || no_dates() {
-        return clip.op.size(path).await;
+/// The size of the file `path`, about to be copied to `to`, its date noted for the copy
+/// (`Progress::dates`) and, in a move, for the last look (`Last::dated`). An FTP server is asked
+/// the date of a file to copy only when it listed none, and never for a copy to a server.
+pub(super) async fn size(clip: &Clip, path: &str, to: &Store, p: &Progress) -> Result<u64, Error> {
+    let (from, looked) = (&clip.op, clip.cut && !no_dates());
+    let listed = from.listed_date(path);
+    let ask = match from {
+        Store::Sftp(_) => looked,
+        Store::Ftp(_) => looked || listed.is_none() && !matches!(to, Store::Sftp(_) | Store::Ftp(_)),
+        _ => false,
+    };
+    if !ask {
+        let (size, date) = from.size_and_date(path).await?;
+        p.dates.saw(path, &listed.map_or(date, |date| date.to_string()));
+        return Ok(size);
     }
-    let (size, date) = clip.op.size_dated(path).await?;
-    date.into_iter().for_each(|date| p.last.dated(path, date));
+    let (size, date) = from.size_dated(path).await?;
+    if looked {
+        date.into_iter().for_each(|date| p.last.dated(path, date));
+    }
+    date.or(listed).into_iter().for_each(|date| p.dates.saw(path, &date.to_string()));
     Ok(size)
 }
 

@@ -40,6 +40,15 @@ impl Store {
         }
     }
 
+    /// The date (Unix seconds) an FTP server listed the file `path` with, if its folder is one of
+    /// the last listed: SIZE tells none, and asking would be one request more per file.
+    pub(crate) fn listed_date(&self, path: &str) -> Option<i64> {
+        match self {
+            Store::Ftp(server) => server.listed_date(path),
+            _ => None,
+        }
+    }
+
     /// `size_dated` once it was copied, `was` before: MLST alone where it says the same size, as of
     /// a link it may say another one than SIZE; no date asked where there was none.
     pub(crate) async fn size_dated_now(&self, path: &str, was: (u64, Option<i64>)) -> Result<(u64, Option<i64>), Error> {

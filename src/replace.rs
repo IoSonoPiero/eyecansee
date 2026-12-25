@@ -115,8 +115,15 @@ type Chunks = tokio::sync::mpsc::Receiver<std::io::Result<bytes::Bytes>>;
 /// The folder is never read for this: what a save cut short left there is tidied up when the
 /// folder is listed (`Store::recover`). Reading it for every file made a paste of 300 files over
 /// SFTP take 241 s instead of 44 (2026-11-10).
+/// `modified`: the date a phone gives the file, as in `write_replacing`.
+pub(crate) async fn write_dated(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>, modified: Option<std::time::SystemTime>) -> Result<(), source::Error> {
+    write_here(op, path, size, chunks, existed, None, modified).await.map(drop)
+}
+
+/// `write_dated` without a date.
+#[cfg(test)]
 pub(crate) async fn write_file(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>) -> Result<(), source::Error> {
-    write_here(op, path, size, chunks, existed, None, None).await.map(drop)
+    write_dated(op, path, size, chunks, existed, None).await
 }
 
 /// `write_file` for a paste (#377), and for any new file (`existed` false): a file of this computer replaced goes `away` (to the trash),

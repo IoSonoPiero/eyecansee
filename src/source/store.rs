@@ -461,16 +461,23 @@ impl Store {
     }
 
     pub async fn size(&self, path: &str) -> Result<u64, Error> {
+        self.size_and_date(path).await.map(|(size, _)| size)
+    }
+
+    /// The size of a file and its date, written as its listing does (`File::modified`), in the one
+    /// answer the size takes: empty where there is none, and of an FTP server, whose SIZE tells
+    /// no date (`listed_date`).
+    pub(crate) async fn size_and_date(&self, path: &str) -> Result<(u64, String), Error> {
         let saves = crate::save_lock::watch();
         crate::place_watch::watched(self.place(path), async {
             let r = match self {
                 Store::Dal(op) => match a_file(op, path).await {
-                    Ok(()) => dal::size(op, path).await,
+                    Ok(()) => dal::size_and_date(op, path).await,
                     Err(e) => Err(e),
                 },
-                Store::Mtp(phone) => phone.size(path).await,
-                Store::Sftp(server) => server.size(path).await,
-                Store::Ftp(server) => server.size(path).await,
+                Store::Mtp(phone) => phone.size_and_date_of(path).await,
+                Store::Sftp(server) => server.size_and_date(path).await,
+                Store::Ftp(server) => server.size(path).await.map(|size| (size, String::new())),
             };
             self.noticed(r, path, &saves)
         })
@@ -492,12 +499,14 @@ impl Store {
                     if !seen.insert(local::walked_key(&local_path(op, &dir))) {
                         continue;
                     }
-                    for (path, _, is_dir, size, _, _) in local_items(op, &dir).await? {
+                    for (path, _, is_dir, size, modified, _) in local_items(op, &dir).await? {
                         if p.cancel.load(Ordering::Relaxed) {
                             return Err(("error-cancelled", String::new()));
                         }
                         if is_dir {
                             todo.push(path.clone());
+                        } else if fs_gvfs(op, &path) {
+                            p.dates.saw(&path, &modified);
                         }
                         found.push((path, size));
                         p.found.fetch_add(1, Ordering::Relaxed);

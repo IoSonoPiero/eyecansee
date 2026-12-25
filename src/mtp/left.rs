@@ -330,10 +330,12 @@ impl Phone {
         Ok((info.size, info.modified.map(phone_modified).unwrap_or_default()))
     }
 
-    /// `size_and_date` of the file `path` (`Store::stamp`).
+    /// The size and the date of the file `path`, as `size_and_date` gives them.
     pub(crate) async fn size_and_date_of(&self, path: &str) -> Result<(u64, String), Error> {
         let (storage, handle) = self.locate(path).await?;
-        self.size_and_date(path, (&storage, handle.ok_or((NOT_FOUND, path.to_string()))?)).await
+        let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
+        let info = self.queued_on("size", path, handle, storage.get_object_info(handle)).await.map_err(error)?;
+        Ok((info.size, info.modified.map(phone_modified).unwrap_or_default()))
     }
 
     /// `landed` for a copy of this phone: one written down is looked for again at the phone's

@@ -15,7 +15,7 @@ use bytes::Bytes;
 use tokio::sync::mpsc::{Receiver, Sender};
 
 use super::Progress;
-use super::item::outcome;
+use super::item::{original_date, outcome};
 use super::left_out::Fail;
 use crate::source::arrived::NOT_WHOLE;
 use crate::source::{Deletion, Error, Store, name};
@@ -282,9 +282,10 @@ async fn copy_via(dir: &Path, from: &Store, src: &str, (to, dest, existed): (&St
     log!("paste: {src:?} read in {:.1} s", t.elapsed().as_secs_f32());
     box_line.set(Staging::Writing(dest.split('/').next().unwrap_or_default().to_string()));
     let never = AtomicBool::new(false);
+    let dated = original_date(from, src, p).await;
     let (tx, rx) = tokio::sync::mpsc::channel(4);
     let (relay, chunks) = tokio::sync::mpsc::channel(4);
-    let (read, second, write) = tokio::join!(staged.store.send_chunks(&staged.name, size, tx, &unused, &never), counted(rx, relay, &p.done, true), crate::replace::write_file(to, dest, size, chunks, existed));
+    let (read, second, write) = tokio::join!(staged.store.send_chunks(&staged.name, size, tx, &unused, &never), counted(rx, relay, &p.done, true), crate::replace::write_dated(to, dest, size, chunks, existed, dated));
     drop(staged);
     #[cfg(test)]
     if let Some(file) = to.local_file(dest) {
