@@ -70,7 +70,7 @@ Su Linux, in una cartella aperta tramite il collegamento del file manager (gvfs,
 
 ## Annullare
 
-**Annulla** nel riquadro ferma la copia. I file già copiati restano; il file in corso non resta scritto a metà. Quando si copia verso un telefono, Annulla aspetta la fine del file in corso, perché un telefono che riceve mezzo file smette di rispondere. Se uno spostamento annullato aveva già sostituito dei file, un messaggio dice quanti sono finiti nel cestino.
+**Annulla** nel riquadro ferma la copia. I file già copiati restano; il file in corso non resta scritto a metà. Se una foto ha un file `.xmp`, Annulla aspetta anche quello: dove arrivano, foto e `.xmp` restano insieme. Quando si copia verso un telefono, Annulla aspetta la fine del file in corso, perché un telefono che riceve mezzo file smette di rispondere. Se uno spostamento annullato aveva già sostituito dei file, un messaggio dice quanti sono finiti nel cestino.
 
 Se chiudi EyeCanSee (la ✕ della finestra) durante una copia o uno spostamento, prima chiede (**Chiudere EyeCanSee?**), e la finestra dice cosa succede ai file. **Continua la copia** (**Continua lo spostamento** in uno spostamento; evidenziato, anche **Esc**) lascia andare avanti la copia, ed EyeCanSee resta aperto quando finisce. **Chiudi EyeCanSee** la annulla come **Annulla**, ed EyeCanSee si chiude appena si è fermata: verso un telefono, dopo la fine del file in corso. In uno spostamento gli originali non ancora tolti restano dove erano.
 
