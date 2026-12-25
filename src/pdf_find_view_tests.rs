@@ -44,6 +44,11 @@ fn shift_tab_goes_back_through_the_bars() {
     }
     let (mut h, ..) = open_pdf("pdf-tab");
     crate::window_keys::both_ways(&mut h, "viewer, a PDF", 5);
+    // Its pages in the strip are named too.
+    let names: Vec<String> = h.names().into_values().collect();
+    for name in ["b.pdf".to_string(), h.app.i18n.t_args("pages-page", &[("n", "2")])] {
+        assert!(names.contains(&name), "{name} not among {names:?}");
+    }
     h.blur();
     h.key_with(Key::F, Modifiers::COMMAND);
     h.frame(Vec::new());

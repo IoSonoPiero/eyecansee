@@ -455,6 +455,7 @@ impl App {
         self.compare_left(current);
         let mut chosen = None;
         if let Some(response) = self.model_view(ui) {
+            self.name_shown(&response, current, egui::Role::Image);
             if response.double_clicked() {
                 self.viewer_double_click(ui.ctx(), self.measure_in_use());
             }
@@ -481,6 +482,7 @@ impl App {
         if let Some((tex, held)) = shown {
             let rect = ui.available_rect_before_wrap();
             let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+            self.name_shown(&response, current, egui::Role::Image);
             // A PDF: its pages one under the other (PDF35).
             #[cfg(feature = "pdf")]
             let column = held.is_none() && self.pdf_column(ui, &response, current);
@@ -516,6 +518,13 @@ impl App {
         if chosen.is_some() {
             self.act = chosen;
         }
+    }
+
+    /// What shows the file at `current` (`response`), which Tab reaches: a screen reader says the
+    /// file's name, it said "Unknown".
+    pub(crate) fn name_shown(&self, response: &egui::Response, current: usize, role: egui::Role) {
+        let name = self.files().get(current).map_or("", |f| crate::source::name(&f.path));
+        response.widget_info(|| egui::WidgetInfo::labeled(role, true, name));
     }
 
     /// In place of a picture not shown: a card of what it needs (an engine, the additional

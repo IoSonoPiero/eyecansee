@@ -286,6 +286,8 @@ impl App {
             time_left: self.settings.video_time_left,
         };
         let Some((response, asks)) = draw(ui, v, look) else { return };
+        self.name_shown(&response, current, egui::Role::Video);
+        let Some(v) = &mut self.video else { return };
         if response.hovered() {
             v.wheel += ui.input(|i| i.events.iter().map(|e| if let egui::Event::MouseWheel { unit, delta, .. } = e { crate::viewer::notches(*unit, *delta) } else { 0.0 }).sum::<f32>());
         }
@@ -873,6 +875,7 @@ mod tests {
         h.key(eframe::egui::Key::Space);
         h.frame(Vec::new());
         crate::window_keys::both_ways(&mut h, "viewer, a video", 5);
+        crate::window_keys::file_named(&mut h, "clip.mp4");
     }
 
     /// RF: a video turned in the viewer and saved over itself (Ctrl+S): frame by frame until the

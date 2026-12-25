@@ -113,6 +113,30 @@ fn in_the_viewer() {
     both_ways(&mut h, "viewer, with the box of a copy", 5);
 }
 
+/// The file shown is in the round of Tab: a screen reader says its name.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_file_shown_has_its_name() {
+    if own_folder("window_keys::round::the_file_shown_has_its_name") {
+        return;
+    }
+    for name in ["b.png", "a.obj", "c.dxf"] {
+        let mut h = crate::viewer_keys_tests::showing(&format!("round-named-{name}"), name);
+        file_named(&mut h, name);
+    }
+}
+
+/// One stop of the round of Tab is called `name`, the file shown, and none is without a name.
+#[track_caller]
+pub(crate) fn file_named(h: &mut Harness, name: &str) {
+    h.ctx.enable_accesskit();
+    let round = round_ahead(h, name);
+    let names = h.names();
+    let called: Vec<_> = round.iter().filter_map(|a| names.get(&a.0?.accesskit_id())).collect();
+    assert_eq!(called.iter().filter(|n| **n == name).count(), 1, "{name}: not named once: {called:?}");
+    assert!(called.iter().all(|n| *n != "Unknown"), "{name}: a control without a name: {called:?}");
+}
+
 /// A 3D model and a drawing in the viewer, with their own bars; then Measure on.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]

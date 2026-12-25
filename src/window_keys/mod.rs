@@ -14,7 +14,7 @@ mod jobs;
 mod pages;
 mod round;
 
-pub(crate) use round::both_ways;
+pub(crate) use round::{both_ways, file_named};
 
 /// Where the keyboard is: the widget and its layer.
 fn focused(h: &Harness) -> Option<(egui::Id, egui::LayerId)> {

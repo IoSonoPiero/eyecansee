@@ -87,6 +87,7 @@ impl App {
         self.card_wheel(ui);
         let rect = ui.available_rect_before_wrap();
         let under = ui.allocate_rect(rect, egui::Sense::click());
+        self.name_shown(&under, current, egui::Role::Image);
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             ui.centered_and_justified(|ui| match now {
                 PageNow::Broken(e) if let Some(need) = view_memory::need_of(e) => {
