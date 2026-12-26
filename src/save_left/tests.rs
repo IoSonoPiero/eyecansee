@@ -117,6 +117,7 @@ fn goes_where_a_deletion_goes() {
 #[cfg(target_os = "linux")]
 #[test]
 fn to_the_trash_of_the_system_once() {
+    use std::io::ErrorKind;
     if own_folder("save_left::tests::to_the_trash_of_the_system_once") {
         return;
     }
@@ -126,7 +127,10 @@ fn to_the_trash_of_the_system_once() {
     for (n, link) in [("link.jpg", true), ("copy.jpg", false), ("other.jpg", false)] {
         p.put(&[(n, "original")]);
         let (photo, old) = (p.dir.join(n), p.dir.join(hidden(n, OLD)));
-        if link { std::fs::hard_link(&photo, &old).unwrap() } else { std::fs::copy(&photo, &old).map(drop).unwrap() }
+        let copy = || std::fs::copy(&photo, &old).map(drop);
+        let made = if link { std::fs::hard_link(&photo, &old) } else { copy() };
+        // A disk without hard links (FAT): a copy there, as the program makes (`link_or_copy`).
+        made.or_else(|e| if link && matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::Unsupported) { copy() } else { Err(e) }).unwrap();
         if n == "other.jpg" {
             std::fs::write(&old, "originaL").unwrap();
         }
