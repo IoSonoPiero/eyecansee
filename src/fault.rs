@@ -345,7 +345,7 @@ const BRIEF: [&str; 8] = [
 /// text the phone, the server, the trash or the system gave, in English, is not shown under it
 /// any more but goes to the log (`log_alone`); under the sentence only why said in the user's
 /// language, when it can be (`I18n::said_plainly`).
-const ALONE: [&str; 16] = [
+const ALONE: [&str; 18] = [
     "error-phone-disconnected",
     "error-phone-timeout",
     "error-phone-name-taken",
@@ -358,6 +358,8 @@ const ALONE: [&str; 16] = [
     "error-device-kde",
     "error-device-kde-back",
     "error-use-mount",
+    "error-device-busy-once",
+    "error-use-mount-once",
     "error-no-sftp",
     "error-trash-failed",
     // The PDF engine's own words and ours about it (INGMOT, #396).
@@ -365,14 +367,17 @@ const ALONE: [&str; 16] = [
     "pdf-error-read",
 ];
 
-/// The id that says the error `id` where nothing tries again by itself (a save that failed,
+/// The id that says the error `id` where nothing tries again by itself (a paste, a save that failed,
 /// `kept.rs`): a phone not there without "EyeCanSee retries by itself every 2 seconds", which only the
-/// folder open does.
+/// folder open does; one held by another program, or not opened directly, without F5 or the button
+/// that releases it, which only the grid has (D433).
 pub(crate) fn tried_once(id: &str) -> &str {
     match id {
         "error-no-device" => "error-no-device-once",
         "error-not-ready" => "error-not-ready-once",
         "error-no-storage" => "error-no-storage-once",
+        "error-device-busy" | "error-device-kde" | "error-device-kde-back" => "error-device-busy-once",
+        "error-use-mount" => "error-use-mount-once",
         id => id,
     }
 }

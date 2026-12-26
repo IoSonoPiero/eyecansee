@@ -1135,4 +1135,36 @@ mod tests {
             assert_eq!(phone.names("DCIM"), if cut { vec![] } else { vec!["a.png"] });
         }
     }
+
+    /// The phone back and held by another program, by KDE, or not opened directly: the paste says to open
+    /// it and try again, not the F5 or the button of the grid (D433). Nothing moves.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_paste_from_a_phone_held_by_another_program() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::mtp::unplugged::{HELD, Plugged, said_out_of_the_grid};
+        if own_folder("file_dialogs::tests::a_paste_from_a_phone_held_by_another_program") {
+            return;
+        }
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let phone = Plugged::new("app-held", &[("DCIM/a.png", b"made up".to_vec())]);
+        let mut h = Harness::open(&format!("{}{}", phone.base(), phone.path("DCIM/")));
+        let (ctx, a) = (h.ctx.clone(), h.app.files()[0].path.clone());
+        h.app.clip(&ctx, Some(a), true);
+        let clip = h.app.clip.clone();
+        phone.lost_in(&mut h);
+        phone.back_in(&mut h, &clip.as_ref().unwrap().op);
+        let to = folder("paste-held", &["there.png"]);
+        h.app.open_source(&ctx, &to.to_string_lossy());
+        h.until(|a| a.files().iter().any(|f| f.path.ends_with("there.png")), "the folder of this computer open");
+        for id in HELD {
+            phone.shut(id);
+            (h.app.clip, h.app.error) = (clip.clone(), None);
+            h.app.paste(None);
+            h.until(|a| a.paste_ask.is_none() && a.transfer.is_none(), "the paste ended");
+            let said = [h.app.error.take(), h.app.notice.take().map(|n| n.text)].into_iter().flatten().collect::<String>();
+            said_out_of_the_grid(&h.app.i18n, id, &crate::save_dialogs::plain(&said));
+            assert_eq!((phone.names("DCIM"), std::fs::read_dir(&to).unwrap().count()), (vec!["a.png".to_string()], 1), "{id}");
+        }
+    }
 }

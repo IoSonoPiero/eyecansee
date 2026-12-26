@@ -5,7 +5,7 @@
 use super::*;
 use crate::audit_family_1::{Harness, own_folder};
 use crate::batch::pages::tests::{broken, tiff};
-use crate::mtp::unplugged::Plugged;
+use crate::mtp::unplugged::{HELD, Plugged, said_out_of_the_grid};
 use crate::source::Store;
 use crate::tiff_file::rewrite;
 
@@ -135,5 +135,29 @@ fn never_fewer_pages_than_asked() {
         assert_eq!(w.error_shown(), Some(h.app.i18n.error(id, detail).as_str()), "{what}");
         assert_eq!(phone.names("DCIM"), ["scan.tif"], "{what}");
         assert!(std::fs::read(phone.file("DCIM/scan.tif")).unwrap() == now, "{what}: the file there touched");
+    }
+}
+
+/// Back and held by another program, by KDE, or not opened directly: Save says to open the phone and try
+/// again, not the F5 or the button of the grid (D433), also with all the pages of a TIFF; nothing is
+/// written.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_new_file_with_the_phone_held_by_another_program() {
+    if own_folder("convert::phone_tests::a_new_file_with_the_phone_held_by_another_program") {
+        return;
+    }
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (phone, mut h, old) = scan_and_lost("save-as-held");
+    phone.back_in(&mut h, &old);
+    for all in [true, false] {
+        for id in HELD {
+            phone.shut(id);
+            let w = h.app.convert.as_mut().unwrap();
+            (w.all_pages, w.error) = (all, None);
+            save(&mut h);
+            said_out_of_the_grid(&h.app.i18n, id, h.app.convert.as_ref().and_then(Window::error_shown).unwrap_or_default());
+            assert_eq!(phone.names("DCIM"), ["scan.tif"], "{id}, all the pages {all}");
+        }
     }
 }

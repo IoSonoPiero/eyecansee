@@ -502,7 +502,7 @@ impl App {
             Err((id, detail)) => {
                 log!("paste: ERROR {id} {detail}");
                 self.paste_ask = None;
-                self.error = Some(self.i18n.error(id, &detail));
+                self.error = Some(self.i18n.error(crate::fault::tried_once(id), &detail));
             }
         }
     }

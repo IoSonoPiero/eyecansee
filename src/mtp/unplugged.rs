@@ -43,6 +43,8 @@ struct Cable {
     /// How many times the cable was put back in, and how many were over at each session's first request.
     plugs: u32,
     seen: Vec<(Session, u32)>,
+    /// The error a new session does not open with.
+    shut: Option<&'static str>,
 }
 
 impl Cable {
@@ -88,6 +90,24 @@ pub(super) fn refused(phone: &Phone, what: &str, path: &str) -> Option<mtp_rs::E
     })?
 }
 
+/// The error the phone `serial` does not open with (`Plugged::shut`).
+pub(super) fn shut(serial: &str) -> Option<crate::source::Error> {
+    cable(serial, |c| c.shut)?.map(|id| (id, "made up: held".into()))
+}
+
+/// The errors of a phone held by another program or the desktop, or not opened directly, whose
+/// sentences in the grid name F5 or a button only it has.
+pub(crate) const HELD: [&str; 4] = ["error-device-busy", "error-device-kde", "error-device-kde-back", "error-use-mount"];
+
+/// `said`, by a paste or a save from a phone that does not open with `id` (`HELD`), is what to do there
+/// (D433), and no sentence of the grid.
+#[track_caller]
+pub(crate) fn said_out_of_the_grid(i18n: &crate::i18n::I18n, id: &str, said: &str) {
+    let expected = i18n.t(if id == "error-use-mount" { "error-use-mount-once" } else { "error-device-busy-once" });
+    assert!(said.contains(&expected), "{id}: {said}");
+    assert!(!said.contains("F5") && HELD.iter().all(|old| !said.contains(&i18n.error(old, ""))), "{id}, as in the grid: {said}");
+}
+
 /// The error of data on its way, with the cable out.
 pub(super) fn cut(serial: &str) -> Option<mtp_rs::Error> {
     cable(serial, |c| c.out.then(|| (c.error)()))?
@@ -128,7 +148,7 @@ impl Plugged {
         }
         let listed = Some(plug(&serial, &root, true));
         let error = || mtp_rs::Error::Io { message: "hardware fault or protocol violation".into() };
-        CABLES.lock().unwrap().push(Cable { serial: serial.clone(), when: None, out: false, listed, error, once: None, asked: Vec::new(), plugs: 0, seen: Vec::new() });
+        CABLES.lock().unwrap().push(Cable { serial: serial.clone(), when: None, out: false, listed, error, once: None, asked: Vec::new(), plugs: 0, seen: Vec::new(), shut: None });
         Plugged { store: Store::Mtp(Arc::new(Phone::new(&serial))), serial, root }
     }
 
@@ -207,6 +227,12 @@ impl Plugged {
         let listed = plug(&self.serial, &self.root, opens);
         cable(&self.serial, |c| (c.when, c.out, c.listed, c.plugs) = (None, false, Some(listed), c.plugs + 1));
         Store::Mtp(Arc::new(Phone::new(&self.serial)))
+    }
+
+    /// A session opened from now on does not open, with the error `id` (`HELD`): mtp-rs's virtual phone
+    /// is never held by another program.
+    pub(crate) fn shut(&self, id: &'static str) {
+        cable(&self.serial, |c| c.shut = Some(id));
     }
 
     /// The calls fail with `error` then.
