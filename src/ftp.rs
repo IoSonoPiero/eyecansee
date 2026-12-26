@@ -832,6 +832,7 @@ pub(crate) mod tests {
     mod size_told;
     mod slow;
     mod spaces;
+    mod special_bits;
     mod why_told;
 
     /// Audit 2.30: a server that stopped answering in the middle of a command or a transfer is

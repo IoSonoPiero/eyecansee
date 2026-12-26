@@ -87,19 +87,20 @@ fn usual(line: &str) -> std::borrow::Cow<'_, str> {
 /// A line of MLSD as `suppaftp` reads it: a link as ProFTPD ("type=OS.unix=symlink",
 /// "type=OS.unix=slink:<where>") and Pure-FTPd ("type=OS.unix=slink:") write it by default, as
 /// one with "type=link"; `suppaftp` refused the line, and the link was not seen (audit 27/11 DS7,
-/// Q2). Only the facts, before the last ";" (the name, as `suppaftp` reads it), are looked at.
-fn usual_mlsd(line: &str) -> std::borrow::Cow<'_, str> {
+/// Q2). Without its `UNIX.mode`, which no `Item` has: of five digits, as ProFTPD writes a special
+/// bit ("02775"), `suppaftp` 13 refused the line, and the item was not seen (26/12, FTPBIT).
+/// Only the facts are looked at, up to the first "; ", as `suppaftp` and `fact` read them (none in
+/// a line that starts with a space; without a "; ", up to the last ";").
+fn usual_mlsd(line: &str) -> String {
     let is_link = |fact: &str| {
         let fact = fact.to_ascii_lowercase();
         fact == "type=os.unix=symlink" || fact.starts_with("type=os.unix=slink:")
     };
-    match line.rsplit_once(';') {
-        Some((facts, name)) if facts.split(';').any(is_link) => {
-            let facts: Vec<&str> = facts.split(';').map(|f| if is_link(f) { "type=link" } else { f }).collect();
-            format!("{};{name}", facts.join(";")).into()
-        }
-        _ => line.into(),
-    }
+    let is_mode = |fact: &str| fact.split_once('=').is_some_and(|(key, _)| key.eq_ignore_ascii_case("unix.mode"));
+    let end = if line.starts_with(' ') { 0 } else { line.find("; ").or_else(|| line.rfind(';')).unwrap_or(0) };
+    let (facts, name) = line.split_at(end);
+    let facts: Vec<&str> = facts.split(';').filter(|f| !is_mode(f)).map(|f| if is_link(f) { "type=link" } else { f }).collect();
+    facts.join(";") + name
 }
 
 /// A listed item: a line of MLSD, or of LIST (Unix or DOS). A line that cannot be read is
@@ -503,5 +504,46 @@ mod tests {
         let file = parse("modify=20261203100000;size=10;type=file;unique=803g1; type=OS.unix=slink:x", true).unwrap();
         assert!(!file.link && !file.dir && file.name == "type=OS.unix=slink:x", "{file:?}");
         assert_eq!(parse("modify=20261203100000;type=OS.unix=chardev; tty", true), None);
+    }
+
+    /// 26/12, FTPBIT: an item with a special bit (setuid, setgid, sticky) has a `UNIX.mode` of five
+    /// digits on ProFTPD, which `suppaftp` refuses: it was not listed. Read as with a mode of three
+    /// or four, or with none.
+    #[test]
+    fn special_bits_of_mlsd_are_read() {
+        for (kind, name, dir) in [("dir", "made-up", true), ("file", "made-up.jpg", false)] {
+            let line = |mode: &str| format!("modify=20261226100000;perm=adfrw;size=10;type={kind};unique=803g1;{mode}UNIX.uid=1000; {name}");
+            let without = items(&line(""), true);
+            assert!(matches!(&without[..], [f] if f.name == name && f.dir == dir && f.size == 10 && f.sure && f.seconds() > Some(0)), "{without:?}");
+            for fact in ["UNIX.mode", "unix.mode", "Unix.Mode"] {
+                for mode in ["01777", "02775", "04755", "0755", "755"] {
+                    assert_eq!(items(&line(&format!("{fact}={mode};")), true), without, "{fact}={mode}, {kind}");
+                }
+            }
+        }
+        assert!(matches!(&items("UNIX.mode=02775; made-up", true)[..], [f] if f.name == "made-up" && f.sure), "the only fact");
+    }
+
+    /// LIST writes the same bits as letters, which `suppaftp` reads.
+    #[test]
+    fn special_bits_of_list_are_read() {
+        for mode in ["drwxrwxrwt", "drwxrwxrwT", "drwxrwsr-x", "drwxrwSr-x", "-rwsr-xr-x", "-rwSr--r--"] {
+            let found = items(&format!("{mode}    2 me       users        4096 Oct 30 09:10 made-up"), false);
+            assert!(matches!(&found[..], [f] if f.name == "made-up" && f.dir == mode.starts_with('d') && !f.link && f.sure), "{mode}: {found:?}");
+        }
+    }
+
+    /// 26/12, FTPBIT: the facts end at the first "; ", as `suppaftp` and `fact` read them: a name
+    /// with the words of a fact between two ";" stays as it is, and is no link.
+    #[test]
+    fn names_with_the_words_of_a_fact_are_kept() {
+        for name in ["a;b.jpg", "a;UNIX.mode=01777;b.jpg", "unix.mode=01777", "a; unix.mode=0777; b.jpg", "a;type=OS.unix=symlink;b.jpg", "type=OS.unix=slink:x;b.jpg"] {
+            for facts in ["type=file;size=10;UNIX.mode=04755;", "type=file;size=10;UNIX.mode=0644;"] {
+                let found = items(&format!("{facts} {name}"), true);
+                assert!(matches!(&found[..], [f] if f.name == name && !f.link && !f.dir && f.size == 10 && f.sure), "{facts} {name}: {found:?}");
+            }
+        }
+        // A line with no facts is its name, whole.
+        assert_eq!(items(" type=OS.unix=symlink;UNIX.mode=0777; x", true)[0].name, "type=OS.unix=symlink;UNIX.mode=0777; x");
     }
 }
