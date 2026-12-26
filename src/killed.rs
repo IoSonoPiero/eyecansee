@@ -36,6 +36,9 @@ const SAY: &str = "EYECANSEE_KILLED_SAY";
 const TRASH: &str = "data/Trash/files";
 const IN_TRASH: &str = "(trash)/";
 
+/// What a `Moment` seen by `watch` is.
+const SEEN: &str = "seen";
+
 /// A change of the folder about to be made, or seen.
 #[derive(Clone, Debug, PartialEq)]
 struct Moment {
@@ -123,7 +126,10 @@ impl Op {
             }
         }
         println!("{}: killed at {killed} of {} moments, {} changes in all", self.test, stops.len(), whole.moments.len());
-        assert!(killed > 0, "{}: always done before it was killed", self.test);
+        // Watched, not traced, a quick work (a few renames) can show one change only: seen again, it may
+        // be done by then.
+        let one_seen = matches!(&whole.moments[..], [only] if only.what == SEEN);
+        assert!(killed > 0 || one_seen, "{}: always done before it was killed", self.test);
         assert!(wrong.is_empty(), "{}: {} of {killed} kills left something wrong\n{}", self.test, wrong.len(), wrong.join("\n"));
     }
 
@@ -247,7 +253,7 @@ fn watch(cmd: &mut Command, dir: &Path, stop: Option<usize>) -> Ran {
                 return ran;
             }
             let on = now.iter().filter(|n| !last.contains(n)).map(|(p, _)| p.clone()).collect::<Vec<_>>().join(", ");
-            ran.moments.push(Moment { what: "seen", on });
+            ran.moments.push(Moment { what: SEEN, on });
             last = now;
         }
         wait.check(|| "the end of the work".into());
