@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
 use super::{Clip, List, Planned, Progress};
-use crate::source::{Deletion, Error, NOT_FOUND, SILENT, Store, name, parent};
+use crate::source::{Deletion, Error, NOT_FOUND, SILENT, Store, given_back, name, parent};
 
 /// Before a move writes over an item there or into a folder there (`super::checked`, before
 /// anything is renamed, deleted or made: MNT, #424), for each such item of `plan`: whether it
@@ -162,7 +162,7 @@ async fn aside_and_back(from: &Store, src: &str, to: &Store, dest: &str) -> Resu
     };
     let still = to.names(&parent(dest)).await.map(|n| n.contains(name(dest)));
     let shut = matches!(still, Ok(true)) && dest.ends_with('/') && !to.is_dir(dest).await;
-    let back = renamed(from, &aside, own).await;
+    let back = given_back(renamed(from, &aside, own)).await;
     log!("move: {src:?} aside, {dest:?} still there: {still:?}, not to be entered: {shut}; back: {:?}", back.as_ref().map_err(|n| &n.error));
     if let Err(not) = back {
         from.left_aside(&aside);

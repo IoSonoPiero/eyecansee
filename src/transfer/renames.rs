@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use super::{Clip, Planned, Progress, across, keep_thumbnail, last_look, through_pc};
 use crate::replaced::Renamed;
-use crate::source::{Deletion, Error, Store, aside_name, name};
+use crate::source::{Deletion, Error, Store, aside_name, given_back, name};
 use crate::thumbcache;
 
 /// Whether a move makes the item `e` of the plan as a rename (`renames`): on the same device,
@@ -148,7 +148,7 @@ async fn renamed_aside(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str
     }
     // Not moved: back under its name, never over an item (`Store::rename`). If that fails it stays
     // aside, and gets its name back at the next listing of its folder (`Store::recover`).
-    if let Err(e) = to.rename(&old, name(dest)).await {
+    if let Err(e) = given_back(to.rename(&old, name(dest))).await {
         log!("move {src:?}: {dest:?} left as {old:?}, its name not given back: {e:?}");
         to.left_aside(&old);
         sides.back_or_with(to, &old).await;

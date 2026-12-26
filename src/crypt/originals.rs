@@ -368,7 +368,7 @@ fn show(path: &Path, hidden: &Path, file: &File, left: Left) -> Left {
     #[cfg(unix)]
     let shown = part::rename(hidden, path).map(|_| ());
     #[cfg(windows)]
-    let shown = give_name(file, path);
+    let shown = crate::source::patiently((hidden, path), true, || give_name(file, path));
     let Err(e) = shown else { return left };
     log!("crypt: an original is now {hidden:?}: {e:?}");
     match left {

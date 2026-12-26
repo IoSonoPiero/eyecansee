@@ -325,7 +325,7 @@ fn put_over(temp: &Path, real: &Path) -> std::io::Result<()> {
     // ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: the original went to the backup name, the new file did
     // not take its name. The original gets it back.
     if real.symlink_metadata().is_err() && backup.symlink_metadata().is_ok() {
-        source::rename_patient(&backup, real)?;
+        source::rename_back(&backup, real)?;
     }
     match e.raw_os_error() {
         // ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER.

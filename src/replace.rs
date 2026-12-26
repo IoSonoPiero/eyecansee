@@ -606,11 +606,11 @@ fn trash_failed(e: source::Error) -> source::Error {
 /// The new image, already under the original's name, leaves it again; the original, waiting as
 /// `old`, gets it back; the new image goes.
 async fn back(op: &Store, path: &str, new: &str, old: &str) {
-    let r = async {
+    let r = source::given_back(async {
         op.rename(path, source::name(new)).await?;
         op.rename(old, source::name(path)).await?;
         op.delete(new, source::Deletion::Permanent).await
-    }
+    })
     .await;
     log!("save {path:?}: put back as it was: {r:?}");
     if r.is_err() {
@@ -627,7 +627,7 @@ pub(crate) async fn undo(op: &Store, path: &str, new: &str, old: &str) {
     let listed = |p: &str| names.as_ref().is_ok_and(|n| n.contains(source::name(p)));
     let mut left = names.is_err();
     if names.is_ok() && !listed(path) && (listed(old) || op.unlisted(old).await) {
-        let r = op.rename(old, source::name(path)).await;
+        let r = source::given_back(op.rename(old, source::name(path))).await;
         log!("save {path:?}: original back: {r:?}");
         left = r.is_err();
     }

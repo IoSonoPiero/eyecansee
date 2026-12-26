@@ -166,7 +166,7 @@ impl Sides {
     pub(crate) async fn back(self, op: &Store) {
         for path in &self.paths {
             let old = aside_name(path);
-            if let Err(e) = crate::replace::raw_rename(op, &old, path).await {
+            if let Err(e) = source::given_back(crate::replace::raw_rename(op, &old, path)).await {
                 log!("aside: {path:?} still {old:?}, its name given back at the next listing: {e:?}");
                 op.left_aside(&old);
             }

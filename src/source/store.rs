@@ -9,6 +9,18 @@ use bytes::Bytes;
 
 use super::grown::Span;
 use super::*;
+
+tokio::task_local! {
+    /// This task gives an item its name back (`given_back`).
+    static GIVEN_BACK: ();
+}
+
+/// `work`, which gives an item of this computer the name it had after a failure: its renames
+/// (`Store::rename`) are waited for in any folder (`local::rename_back`).
+pub(crate) async fn given_back<T>(work: impl Future<Output = T>) -> T {
+    GIVEN_BACK.scope((), work).await
+}
+
 impl Store {
     /// The place `path` is on, for `place_watch`: a phone, a server, or a share of the network of
     /// this computer (`place_watch::share_of`); `None` for this computer's own disk.
@@ -405,7 +417,8 @@ impl Store {
                 // Local and gvfs: by hand, folders too (OpenDAL renames files only).
                 Store::Dal(op) if op.info().scheme() == "fs" => {
                     let (from, dest) = (local_path(op, path), local_path(op, &to));
-                    tokio::task::spawn_blocking(move || local::rename_new(&from, &dest))
+                    let back = GIVEN_BACK.try_with(|()| ()).is_ok();
+                    tokio::task::spawn_blocking(move || local::rename_new(&from, &dest, back))
                     .await
                     .map_err(|e| ("error-detail", e.to_string()))??;
                 }

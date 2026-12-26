@@ -172,7 +172,7 @@ pub(crate) async fn put(op: &Store, dest: &str, in_way: Vec<String>, moves: &[(&
         }
         Err(e) => {
             back_to_trash(op, moves, &done).await;
-            finish(op, dest, items, Todo::Show).await;
+            crate::source::given_back(finish(op, dest, items, Todo::Show)).await;
             Err(e)
         }
     }

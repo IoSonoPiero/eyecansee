@@ -206,10 +206,11 @@ static SHUT: std::sync::LazyLock<Shut> = std::sync::LazyLock::new(Default::defau
 /// program (an antivirus, the search index) has the item open, or a file in it: "access denied" (5)
 /// or "in use" (32), seen on a folder just written. Any other error comes back at once. `wait`: the
 /// pause before a new try. A folder that refuses for good does not cost a wait for each of its files:
-/// once given up, the renames from or to it (`shut`) are tried once each, until one is done.
+/// once given up, the renames from or to it (`shut`) are tried once each, until one is done; not those
+/// that give an item its name back after a failure (`always`), which would stay hidden.
 // ponytail: where files that go alternate with files that cannot, each of the latter waits again.
 #[cfg(any(windows, test))]
-fn patient((from, to): (&Path, &Path), shut: &Shut, rename: impl Fn() -> std::io::Result<()>, wait: impl Fn(std::time::Duration)) -> std::io::Result<()> {
+fn patient((from, to): (&Path, &Path), (shut, always): (&Shut, bool), rename: impl Fn() -> std::io::Result<()>, wait: impl Fn(std::time::Duration)) -> std::io::Result<()> {
     let folders = || [from, to].into_iter().filter_map(Path::parent);
     let shut = || shut.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut tries = 1;
@@ -227,7 +228,7 @@ fn patient((from, to): (&Path, &Path), shut: &Shut, rename: impl Fn() -> std::io
         #[cfg(test)]
         super::arrived::late(&from.join("refused"));
         // Asked at the first try only: another job that gives up does not cut the wait of this one.
-        if tries == 1 && folders().any(|dir| shut().contains(dir)) {
+        if tries == 1 && !always && folders().any(|dir| shut().contains(dir)) {
             return Err(e);
         }
         let Some(ms) = WAITS.get(tries - 1) else {
@@ -240,15 +241,31 @@ fn patient((from, to): (&Path, &Path), shut: &Shut, rename: impl Fn() -> std::io
     }
 }
 
+/// `patient` for a `rename` of its own, really waiting.
+#[cfg(windows)]
+pub(crate) fn patiently(names: (&Path, &Path), always: bool, rename: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    patient(names, (&SHUT, always), rename, std::thread::sleep)
+}
+
 /// `std::fs::rename`, on Windows tried again when refused for a moment (`patient`). Never in the
 /// thread of the window, which would stop meanwhile.
 pub(crate) fn rename_patient(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename_waiting(from, to, false)
+}
+
+/// `rename_patient` of an item to the name it had, after a failure: waited for in any folder.
+pub(crate) fn rename_back(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename_waiting(from, to, true)
+}
+
+fn rename_waiting(from: &Path, to: &Path, always: bool) -> std::io::Result<()> {
     #[cfg(windows)]
     {
-        patient((from, to), &SHUT, || std::fs::rename(from, to), std::thread::sleep)
+        patiently((from, to), always, || std::fs::rename(from, to))
     }
     #[cfg(not(windows))]
     {
+        let _ = always;
         std::fs::rename(from, to)
     }
 }
@@ -271,19 +288,20 @@ pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
 /// Renames a local file or folder to a name of the same folder, never over another item. On a
 /// disk that does not tell case apart (Windows, FAT, exFAT) a new name that differs only in case
 /// finds the item itself: renamed anyway, through a free name, since Linux's FAT, asked directly,
-/// does nothing and says it did (seen on a vfat image, 22/11).
-pub(super) fn rename_new(from: &Path, to: &Path) -> Result<(), Error> {
+/// does nothing and says it did (seen on a vfat image, 22/11). `back`: as `rename_back`.
+pub(super) fn rename_new(from: &Path, to: &Path, back: bool) -> Result<(), Error> {
     let detail = |e: std::io::Error| ("error-detail", e.to_string());
+    let exists = || ("error-exists", to.display().to_string());
     if to.symlink_metadata().is_err() {
-        return rename_patient(from, to).map_err(detail);
+        return rename_waiting(from, to, back).map_err(detail);
     }
     if !only_case(from, to) {
-        return Err(("error-exists", to.display().to_string()));
+        return Err(exists());
     }
     let step = (0..).map(|i| from.with_file_name(format!(".eyecansee-rename-{}-{i}", std::process::id()))).find(|p| p.symlink_metadata().is_err()).unwrap_or_default();
-    rename_patient(from, &step).map_err(detail)?;
-    rename_patient(&step, to).map_err(|e| {
-        let _ = rename_patient(&step, from);
+    rename_waiting(from, &step, back).map_err(detail)?;
+    rename_waiting(&step, to, back).map_err(|e| {
+        let _ = rename_back(&step, from);
         detail(e)
     })
 }
@@ -319,7 +337,7 @@ pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
         true => Ok(()),
         false => Err(std::io::Error::last_os_error()),
     };
-    patient((from, to), &SHUT, rename, std::thread::sleep)
+    patiently((from, to), false, rename)
 }
 
 /// `path` for a call of Windows, ending in a zero. A long one, which Windows does not find as it is
@@ -809,7 +827,12 @@ mod tests {
 
     /// `a/x` renamed `b/x` by `patient`, refused with the errors `refusals`, one a try, then done:
     /// what came of it, how many tries, how long it waited in all (nothing is really waited for).
-    fn tried(shut: &Shut, (from, to): (&str, &str), refusals: &[i32]) -> (Option<i32>, usize, u128) {
+    fn tried(shut: &Shut, names: (&str, &str), refusals: &[i32]) -> (Option<i32>, usize, u128) {
+        tried_as((shut, false), names, refusals)
+    }
+
+    /// `tried`, with `always` too.
+    fn tried_as(shut: (&Shut, bool), (from, to): (&str, &str), refusals: &[i32]) -> (Option<i32>, usize, u128) {
         let (tries, waited) = (std::cell::Cell::new(0), std::cell::Cell::new(std::time::Duration::ZERO));
         let rename = || {
             tries.set(tries.get() + 1);
@@ -843,6 +866,42 @@ mod tests {
         assert_eq!(tried(&shut, ("c/y", "d/y"), &[32]), (None, 2, 10), "another folder waits");
         assert_eq!(tried(&shut, ("a/y", "b/y"), &[]), (None, 1, 0));
         assert_eq!(tried(&shut, ("a/x", "b/x"), &[5]), (None, 2, 10), "waited for again");
+    }
+
+    /// WINRIN: an item given its name back after a failure is waited for also where a rename was given
+    /// up: it would stay hidden.
+    #[test]
+    fn winrin_a_name_given_back_is_always_waited_for() {
+        let (shut, never) = (Shut::default(), [5; 100]);
+        tried(&shut, ("a/x", "a/y"), &never);
+        assert_eq!(tried(&shut, ("a/.x", "a/x"), &[5, 5]), (Some(5), 1, 0), "the folder is shut");
+        assert_eq!(tried_as((&shut, true), ("a/.x", "a/x"), &never).1, WAITS.len() + 1);
+        assert_eq!(tried_as((&shut, true), ("a/.x", "a/x"), &[5, 5]), (None, 3, 30));
+    }
+
+    /// WINRIN: `Store::rename` in a folder where a rename was given up, a file of the item open
+    /// elsewhere until the first refusal: as it gives a name back (`given_back`) it waits and is done,
+    /// otherwise it fails at once.
+    #[cfg(windows)]
+    #[test]
+    fn winrin_given_back_in_a_folder_that_refused() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-local-winrin-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".f.eyecansee-moving")).unwrap();
+        std::fs::write(dir.join(".f.eyecansee-moving/a.jpg"), b"made up").unwrap();
+        let op = crate::source::Store::Dal(Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let hidden = op.local_file(".f.eyecansee-moving/").unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for back in [false, true] {
+            SHUT.lock().unwrap().insert(hidden.parent().unwrap().to_path_buf());
+            let open = std::fs::File::open(hidden.join("a.jpg")).unwrap();
+            super::super::arrived::LATE.lock().unwrap().push((hidden.join("refused"), Box::new(move || drop(open))));
+            let rename = op.rename(".f.eyecansee-moving/", "f");
+            let r = if back { rt.block_on(crate::source::given_back(rename)) } else { rt.block_on(rename) };
+            assert_eq!(r.is_ok(), back, "{r:?}");
+        }
+        assert!(dir.join("f/a.jpg").is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// WINRIN: any other error comes back at once: a name taken (17, 183), another disk, nothing there.

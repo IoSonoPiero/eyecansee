@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::sidecar::{among, free_pair, renamed};
 use crate::trash::Count;
-use crate::source::{Conflict, Deletion, Error, Store, TRASH_DIR, is_taken, name, parent, same_name, taken_as};
+use crate::source::{Conflict, Deletion, Error, Store, TRASH_DIR, given_back, is_taken, name, parent, same_name, taken_as};
 
 /// The sidecars that follow the photo `path`, as paths, among `names` (those of its folder): a
 /// `foo.xmp` only if it is its own (`sidecar::is_its`, read from the file), and not one it
@@ -389,9 +389,9 @@ pub async fn rename(op: &Store, path: &str, new_name: &str) -> Result<String, Er
         }
         if let Err(e) = op.rename(s, t).await {
             for (t, s) in done.iter().rev() {
-                let _ = op.rename(t, s).await;
+                let _ = given_back(op.rename(t, s)).await;
             }
-            let back = op.rename(&to, own).await;
+            let back = given_back(op.rename(&to, own)).await;
             log!("rename {path:?}: sidecar {s:?} not renamed ({e:?}), put back: {back:?}");
             return Err(e);
         }

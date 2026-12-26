@@ -162,11 +162,12 @@ pub(crate) fn there(away: &Away, trash: &Trash) -> bool {
 /// The replaced file back at its place from the trash, never over another item: `Taken` when its
 /// place has one, `Gone` when it is no longer in the trash as it went there.
 pub fn bring_back(away: &Away, trash: &Trash) -> Result<(), Why> {
-    bring_back_told(away, trash, &Default::default())
+    bring_back_told(away, trash, &Default::default(), crate::source::rename_back)
 }
 
-/// `bring_back`, the hidden copy it makes from another disk told in `half` while it is made.
-fn bring_back_told(away: &Away, trash: &Trash, half: &Half) -> Result<(), Why> {
+/// `bring_back`, the hidden copy it makes from another disk told in `half` while it is made; `rename`:
+/// out of the trash folder.
+fn bring_back_told(away: &Away, trash: &Trash, half: &Half, rename: fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), Why> {
     if away.place().symlink_metadata().is_ok() {
         return Err(Why::Taken);
     }
@@ -176,7 +177,7 @@ fn bring_back_told(away: &Away, trash: &Trash, half: &Half) -> Result<(), Why> {
             if meta.len() != *size || meta.modified().ok() != *modified {
                 return Err(Why::Gone);
             }
-            crate::source::rename_patient(held, place).map_err(|e| Why::Failed(e.to_string()))?;
+            rename(held, place).map_err(|e| Why::Failed(e.to_string()))?;
             // The trash folder goes when nothing else is in it.
             if let Some(dir) = held.parent() {
                 let _ = std::fs::remove_dir(dir);
@@ -233,7 +234,7 @@ fn restore(item: ::trash::TrashItem, place: &Path, half: &Half) -> Result<(), Wh
 /// that does not wait (it said "no copy left halfway" with one there, 25/12).
 pub async fn back_from_trash(away: &Away, trash: &Arc<Trash>, half: &Half) -> Result<(), Why> {
     let (away, trash, half) = (away.clone(), trash.clone(), half.clone());
-    tokio::task::spawn_blocking(move || bring_back_told(&away, &trash, &half)).await.unwrap_or_else(|e| Err(Why::Failed(e.to_string())))
+    tokio::task::spawn_blocking(move || bring_back_told(&away, &trash, &half, crate::source::rename_patient)).await.unwrap_or_else(|e| Err(Why::Failed(e.to_string())))
 }
 
 /// A replaced file whose new one could not take its name after all: back at once.
