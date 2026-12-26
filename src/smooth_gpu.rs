@@ -594,6 +594,9 @@ impl Smoother {
 }
 
 #[cfg(test)]
+mod live;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
