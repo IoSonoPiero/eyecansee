@@ -3733,6 +3733,9 @@ status-printed = { $n ->
 }
 print-failed = Impossibile stampare: { $detail }
 print-failed-other = Impossibile stampare: la stampa si è interrotta per un errore.
+# Why a print stopped, instead of the sentences of the grid, which name F5 or a button of its own.
+print-phone-busy = Un altro programma sta usando il telefono. Apri il telefono in EyeCanSee, poi stampa di nuovo.
+print-phone-not-opened = Non è stato possibile aprire il telefono. Aprilo in EyeCanSee, poi stampa di nuovo.
 print-unreadable = { $n ->
     [one] 1 immagine o pagina non si è potuta leggere e non è stata stampata.
    *[other] { $n } immagini o pagine non si sono potute leggere e non sono state stampate.

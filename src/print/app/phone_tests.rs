@@ -236,7 +236,7 @@ fn only_a_phone_not_opening_stops_the_print() {
     };
     let (there, server) = (in_use(&phone), Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap()));
     for id in crate::print::phone::NOT_OPENED {
-        assert_eq!(found(&there, id), (Some(crate::fault::tried_once(id)), true), "{id}");
+        assert_eq!(found(&there, id), (Some(crate::print::phone::said(id)), true), "{id}");
         assert_eq!(found(&server, id), (None, false), "{id}, of a server");
     }
     assert_eq!(found(&there, "error-no-storage").0, Some("error-no-storage-once"));
@@ -245,15 +245,24 @@ fn only_a_phone_not_opening_stops_the_print() {
     }
 }
 
-/// What is said of a phone that does not open never says that EyeCanSee tries again by itself: the
-/// print does not.
+/// What is said of a phone that does not open never says that EyeCanSee tries again by itself, which
+/// the print does not, nor to press F5 or a button that is not there (D432): held by another program, or
+/// not opened directly, it says to open the phone and print again.
 #[test]
-fn a_phone_not_opening_is_not_said_to_be_tried_again() {
-    for (lang, again) in [("en", "retries by itself"), ("it", "riprova da solo")] {
+fn a_phone_not_opening_is_said_for_a_print() {
+    let en = ["retries by itself", "Another program is using the phone. Open the phone in EyeCanSee, then print again.", "The phone could not be opened. Open it in EyeCanSee, then print again."];
+    let it = ["riprova da solo", "Un altro programma sta usando il telefono. Apri il telefono in EyeCanSee, poi stampa di nuovo.", "Non è stato possibile aprire il telefono. Aprilo in EyeCanSee, poi stampa di nuovo."];
+    for (lang, [again, busy, not_opened]) in [("en", en), ("it", it)] {
         let i18n = crate::i18n::I18n::new(lang);
         for id in crate::print::phone::NOT_OPENED {
-            let said = i18n.error(crate::fault::tried_once(id), "");
-            assert!(said.contains(' ') && !said.contains(again), "{lang}, {id}: {said}");
+            let said = i18n.error(crate::print::phone::said(id), "");
+            assert!(said.contains(' ') && !said.contains(again) && !said.contains("F5"), "{lang}, {id}: {said}");
+            match id {
+                "error-device-busy" | "error-device-kde" | "error-device-kde-back" => assert_eq!(said, busy, "{id}"),
+                "error-use-mount" => assert_eq!(said, not_opened),
+                // The phone locked, not ready or not found: as everywhere nothing tries again.
+                _ => assert_eq!(said, i18n.error(&format!("{id}-once"), "")),
+            }
         }
     }
 }

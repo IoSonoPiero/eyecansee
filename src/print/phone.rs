@@ -15,6 +15,16 @@ use crate::view_memory::{self, NotRead, Use};
 /// never one of its files.
 pub(super) const NOT_OPENED: [&str; 7] = ["error-no-device", "error-not-ready", "error-no-storage", "error-use-mount", "error-device-busy", "error-device-kde", "error-device-kde-back"];
 
+/// What a print says of a phone that does not open with `id` (`NOT_OPENED`): nothing opens it again by
+/// itself for a print, and there is no F5 to press or button to release it, as in the grid (D432).
+pub(super) fn said(id: &'static str) -> &'static str {
+    match id {
+        "error-device-busy" | "error-device-kde" | "error-device-kde-back" => "print-phone-busy",
+        "error-use-mount" => "print-phone-not-opened",
+        _ => crate::fault::tried_once(id),
+    }
+}
+
 /// One for each time the files are gone through, counted or printed: plugged in again meanwhile, the
 /// phone is asked again by the next one. Its clones are the same one.
 #[derive(Clone, Default)]
@@ -47,8 +57,7 @@ impl PhoneGone {
     pub(super) async fn failed(&self, store: &Store, e: &Error) {
         let id = match mtp::stops(&[store], e).await {
             Some((id, _)) => id,
-            // Nothing opens it again by itself for a print.
-            None if matches!(store, Store::Mtp(_)) && NOT_OPENED.contains(&e.0) => crate::fault::tried_once(e.0),
+            None if matches!(store, Store::Mtp(_)) && NOT_OPENED.contains(&e.0) => said(e.0),
             None => return,
         };
         log!("print: nothing more read from the phone: {id}");
