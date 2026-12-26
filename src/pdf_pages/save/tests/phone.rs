@@ -3,7 +3,7 @@
 //! is `mtp::unplugged`'s; the PDF and its name are made up.
 
 use super::*;
-use crate::mtp::unplugged::Plugged;
+use crate::mtp::unplugged::{HELD, Plugged, said_out_of_the_grid};
 
 /// A PDF of four pages on a phone, its pages open with the second taken out, and the phone lost: the
 /// grid is on the home folder, the page stays. With the session of when it opened.
@@ -92,4 +92,28 @@ fn a_pdf_saved_with_the_phone_not_back() {
     h.key(Key::Enter);
     h.until(|a| a.kept.is_empty() && a.saving.is_empty(), "sent again");
     assert_eq!(plan(&phone.file("DCIM/doc.pdf")).as_deref(), Some("0 2-3"), "{:?}", h.app.error);
+}
+
+/// Back and held by another program, by KDE, or not opened directly: Extract and the window of the PDF
+/// kept by Save say to open the phone and try again, not the F5 or the button of the grid (D433).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_pdf_saved_with_the_phone_held_by_another_program() {
+    if own("phone::a_pdf_saved_with_the_phone_held_by_another_program") {
+        return;
+    }
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (phone, mut h, old) = changed_and_lost("pdf-held");
+    phone.back_in(&mut h, &old);
+    for id in HELD {
+        phone.shut(id);
+        extract(&mut h);
+        said_out_of_the_grid(&h.app.i18n, id, &h.app.error.take().unwrap_or_default());
+        assert_eq!(phone.names("DCIM"), ["doc.pdf"], "{id}");
+    }
+    phone.shut(HELD[0]);
+    save(&mut h);
+    let (id, detail) = h.app.kept.first().expect("the new PDF not kept").error.clone();
+    said_out_of_the_grid(&h.app.i18n, HELD[0], &h.app.i18n.error(id, &detail));
+    assert!(std::fs::read(phone.file("DCIM/doc.pdf")).unwrap() == fake::file(4, None), "the PDF of the phone touched");
 }

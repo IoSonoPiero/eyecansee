@@ -275,6 +275,10 @@ impl Phone {
         let (_, storages) = self
             .open
             .get_or_try_init(|| async {
+                #[cfg(test)]
+                if let Some(e) = unplugged::shut(&self.serial) {
+                    return Err(e);
+                }
                 let t = std::time::Instant::now();
                 // Opening stalls too while WPD does; no file to name yet.
                 let _waiting = Waiting::start(&self.serial, "open", "");

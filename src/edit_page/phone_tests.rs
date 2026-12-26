@@ -6,7 +6,7 @@ use super::Tool;
 use super::changed_tests::{ask, confirm};
 use super::defects::{editor, red_cover};
 use crate::audit_family_1::{Harness, own_folder};
-use crate::mtp::unplugged::{Plugged, pull};
+use crate::mtp::unplugged::{HELD, Plugged, pull, said_out_of_the_grid};
 use crate::source::Store;
 
 fn photo() -> Vec<u8> {
@@ -111,5 +111,25 @@ fn a_save_with_the_phone_not_back() {
         let kept = image::open(&h.app.kept[0].file).unwrap().to_rgb8();
         assert!(kept.dimensions() == (400, 300) && kept.get_pixel(200, 150)[1] < 60, "over {over}: not the work");
         assert_eq!((phone.names("DCIM"), originals(&phone)), (vec!["a.png".to_string()], vec!["DCIM/a.png".to_string()]), "over {over}: the phone touched");
+    }
+}
+
+/// Back and held by another program, by KDE, or not opened directly: the save says to open the phone and
+/// try again, not the F5 or the button of the grid (D433); nothing is written, and the work stays.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_save_with_the_phone_held_by_another_program() {
+    if own_folder("edit_page::phone_tests::a_save_with_the_phone_held_by_another_program") {
+        return;
+    }
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (phone, mut h, old) = edited_and_lost("edit-held", false);
+    phone.back_in(&mut h, &old);
+    for id in HELD {
+        phone.shut(id);
+        ask(&mut h);
+        said_out_of_the_grid(&h.app.i18n, id, &h.app.error.take().unwrap_or_default());
+        assert_eq!((phone.names("DCIM"), originals(&phone)), (vec!["a.png".to_string()], vec!["DCIM/a.png".to_string()]), "{id}");
+        assert!(h.app.editor.as_ref().is_some_and(|w| w.changed() && w.ready.is_none()), "{id}: the work lost");
     }
 }

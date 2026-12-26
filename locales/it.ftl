@@ -190,7 +190,9 @@ error-device-busy =
 error-device-kde-back = KDE ha ripreso il telefono: chiudi Dolphin e premi di nuovo Libera il telefono.
 error-device-kde = KDE sta usando il telefono (con il suo servizio kiod).
     Premi F5 per aprirlo comunque in EyeCanSee.
-# The -once ones: for a save that nothing tries again by itself (fault::tried_once).
+# The -once ones: for a paste or a save that nothing tries again by itself (fault::tried_once).
+error-device-busy-once = Un altro programma sta usando il telefono. Apri il telefono in EyeCanSee, poi riprova.
+error-use-mount-once = Non è stato possibile aprire il telefono. Aprilo in EyeCanSee, poi riprova.
 error-no-device-once = Il dispositivo non è stato trovato: se è collegato, sbloccalo e scegli "Trasferimento file".
 error-no-device = { error-no-device-once }
     EyeCanSee riprova da solo ogni 2 secondi.
