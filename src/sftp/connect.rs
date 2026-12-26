@@ -207,7 +207,17 @@ pub(super) async fn connect(t: &Target, ssh: Option<&Path>) -> Result<Handle<Cli
         preferred: russh::Preferred { key: known_first(&r.host, r.port, known_hosts.as_deref()).into(), kex: KEX.into(), ..Default::default() },
         ..Default::default()
     });
-    let connecting = client::connect(config, (r.host.as_str(), r.port), handler);
+    // What `client::connect` does (its `nodelay` is off here), which does not tell the address it
+    // reached: the key is checked by `handler` as with it.
+    let connecting = async {
+        let socket = tokio::net::TcpStream::connect((r.host.as_str(), r.port)).await?;
+        let peer = socket.peer_addr();
+        let handle = client::connect_stream(config, socket, handler).await?;
+        if let Ok(peer) = peer {
+            crate::save_dialogs::saving::reached(&t.host, peer.ip());
+        }
+        Ok::<_, russh::Error>(handle)
+    };
     let mut handle = match tokio::time::timeout(Duration::from_secs(20), connecting).await {
         Err(_) => return Err((SILENT, label)),
         Ok(Err(e)) => return Err(refused.lock().unwrap().take().unwrap_or(("error-detail", format!("{label}: {e}")))),

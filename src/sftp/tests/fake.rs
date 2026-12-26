@@ -155,7 +155,7 @@ pub struct World {
     /// Real folder and name of each item deleted.
     removed: Mutex<HashSet<(String, String)>>,
     /// The temporary folder in place of `~/.ssh`, removed with the server.
-    ssh: std::path::PathBuf,
+    pub ssh: std::path::PathBuf,
     /// SSH connections the client made.
     pub connections: AtomicUsize,
     /// Reads and deletions that ended the connection, by file (`drop-<n>-…`).

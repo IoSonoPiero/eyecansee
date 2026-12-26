@@ -159,7 +159,7 @@ impl Store {
     }
 
     /// Whether `photo` is a file, and not an empty one.
-    async fn has_content(&self, photo: &str) -> bool {
+    pub(crate) async fn has_content(&self, photo: &str) -> bool {
         !self.is_dir(&format!("{photo}/")).await && self.stamp(photo).await.is_ok_and(|s| s.size != Some(0))
     }
 

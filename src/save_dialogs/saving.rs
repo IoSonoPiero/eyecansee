@@ -1,7 +1,9 @@
 //! The files being saved (`App::saving`), each by its place and its path: two phones, two servers, or
 //! one and this computer often have the same paths, and a save on one says nothing of the other.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::net::IpAddr;
+use std::sync::Mutex;
 
 use crate::App;
 use crate::address::without_password;
@@ -11,12 +13,29 @@ pub(crate) fn same_place(a: &str, b: &str) -> bool {
     a == b || without_password(a) == without_password(b)
 }
 
+/// The address each server was last reached at, by its name as the user wrote it.
+static REACHED: Mutex<BTreeMap<String, IpAddr>> = Mutex::new(BTreeMap::new());
+
+/// A connection to the server `host` was made, at `peer`.
+pub(crate) fn reached(host: &str, peer: IpAddr) {
+    REACHED.lock().unwrap().insert(host.to_ascii_lowercase(), peer.to_canonical());
+}
+
+/// The address of the server `host` (in small letters): itself, or where it was `reached`. The network
+/// is never asked: the window asks this while something is saved.
+fn number(host: &str) -> Option<IpAddr> {
+    let written = host.trim_matches(['[', ']']).parse::<IpAddr>().ok().map(|n| n.to_canonical());
+    written.or_else(|| REACHED.lock().unwrap().get(host).copied())
+}
+
 /// `a` and `b` may lead to the same files: the same place, or one server or network share by two
-/// addresses. Only to hold a second save of a file back (both would write the same hidden file):
-/// the end of a save goes by `same_place`. Two accounts of one server are held back too.
+/// addresses (a server's name and its number, or two names of it, once connected to by each name).
+/// Only to hold a second save of a file back (both would write the same hidden file): the end of a
+/// save goes by `same_place`. Two accounts of one server are held back too.
 fn may_be_same_place(a: &str, b: &str) -> bool {
-    // ponytail: a server's name against its number, and two drive letters of one share, are not
-    // seen; a letter counts as any share. The identity of the server or of the volume would tell.
+    // ponytail: two numbers of one server (IPv4 and IPv6, a VPN), and two drive letters of one share,
+    // are not seen; a letter counts as any share, and two servers behind one number as one. The
+    // identity of the server or of the volume would tell.
     let server = |base: &str| {
         let url = url::Url::parse(base).ok().filter(|u| matches!(u.scheme(), "ftp" | "ftps" | "sftp"))?;
         url.host_str().map(str::to_ascii_lowercase)
@@ -24,7 +43,7 @@ fn may_be_same_place(a: &str, b: &str) -> bool {
     let share = |base: &str| base.starts_with(r"\\");
     let letter = |base: &str| matches!(base.as_bytes(), [l, b':', ..] if l.is_ascii_alphabetic());
     same_place(a, b)
-        || server(a).is_some_and(|host| server(b) == Some(host))
+        || server(a).zip(server(b)).is_some_and(|(a, b)| a == b || number(&a).is_some_and(|n| number(&b) == Some(n)))
         || (share(a) && letter(b))
         || (letter(a) && share(b))
         || (share(a) && a.eq_ignore_ascii_case(b))

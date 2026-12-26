@@ -100,14 +100,146 @@ fn goes_where_a_deletion_goes() {
     let back = p.rt.block_on(p.op.restore(&format!("p/{TRASH_DIR}/a.jpg"), crate::source::Conflict::Ask));
     assert_eq!(back, Ok("p/a.jpg".to_string()));
     p.has(&[(".EyeCanSee-trash/a (2).jpg", "a before"), ("a.jpg", "a")], "restored");
-    // A name cut to fit, also one byte longer, as 0.79.0 left it.
+    // A name cut to fit, also with no extension, and one byte longer, as 0.79.0 left it.
     let long = format!("{}.jpg", "x".repeat(245));
     set(as_set(true));
-    for old in [hidden(&long, OLD), hidden_in(255, &long, OLD)] {
+    for old in [hidden(&long, OLD), hidden_in(254, &long, OLD), hidden_in(255, &long, OLD)] {
         p.put(&[(long.as_str(), "long saved"), (old.as_str(), "long")]);
         p.over(&long, &old);
         p.open();
         p.has(&[(".EyeCanSee-trash/a (2).jpg", "a before"), ("a.jpg", "a"), (long.as_str(), "long saved")], "for good");
+    }
+}
+
+/// NOMTAG: the original of a save cut short, its name cut in the hidden one and nothing left that tells
+/// it: seen again by what the hidden name holds, never over another file; the new file, which may be
+/// cut, goes. One left with no extension stays hidden, as before. On a server, only once it is quiet.
+#[test]
+fn an_original_under_a_cut_name_is_seen_again() {
+    if own_folder("save_left::tests::an_original_under_a_cut_name_is_seen_again") {
+        return;
+    }
+    let p = Place::new();
+    let long = format!("{}.jpg", "x".repeat(245));
+    let [old, new] = [OLD, NEW].map(|end| hidden(&long, end));
+    let (start, tag) = old[1..old.len() - OLD.len()].split_once('~').unwrap();
+    let shown = |n: &str| format!("{}~{}{n}.jpg", &start[..start.len() - 4], tag.trim_end_matches(".jpg"));
+    let (first, second) = (shown(""), shown(" (2)"));
+    p.put(&[(&old, "original")]);
+    p.open();
+    p.has(&[(&first, "original")], "alone");
+    p.put(&[(&old, "another"), (&new, "half")]);
+    p.open();
+    p.has(&[(&second, "another"), (&first, "original")], "with its new file, the name taken");
+    // Seen again, then saved and cut short: its own name comes back.
+    p.put(&[(&hidden(&second, OLD), "another")]);
+    std::fs::remove_file(p.dir.join(&second)).unwrap();
+    p.open();
+    p.has(&[(&second, "another"), (&first, "original")], "cut short again");
+    let before = [254, 255].map(|max| hidden_in(max, &long, OLD));
+    p.put(&before.each_ref().map(|n| (n.as_str(), "before")));
+    p.open();
+    assert!(before.iter().all(|n| p.dir.join(n).exists()) && p.files().len() == 4, "with no extension: {:?}", p.files());
+
+    let (server, world) = p.rt.block_on(crate::sftp::tests::fake::start(&[]));
+    let op = Store::Sftp(server);
+    p.rt.block_on(async {
+        let mut left = Vec::new();
+        for (n, text) in [(&old, "original"), (&new, "half")] {
+            crate::replace::write_whole(&op, &format!("up/{n}"), text.into()).await.unwrap();
+            left.push(File { path: format!("up/{n}"), size: text.len() as u64, modified: String::new() });
+        }
+        let start = Instant::now();
+        for (after, seen) in [(0, false), (299, false), (301, true)] {
+            op.recover_at("up/", &left, start + std::time::Duration::from_secs(after)).await;
+            let there = [&old, &new, &first].map(|n| world.up().contains(n));
+            assert_eq!(there, [!seen, !seen, seen], "after {after} seconds");
+        }
+        assert_eq!(world.wrote(&first).as_deref(), Some(&b"original"[..]));
+    });
+}
+
+/// COPRES: the copy of an original a save was making when it was cut short, on a disk without hard
+/// links: it goes when its photo is there, and only then; it never takes the name. It stays while that
+/// photo is being saved, by this window or another one, and on a share until it is quiet. A cut name
+/// goes only when one photo there has it. What is not ours, or a paste's, is not touched.
+#[test]
+fn the_copy_of_an_original_cut_short_goes() {
+    if own_folder("save_left::tests::the_copy_of_an_original_cut_short_goes") {
+        return;
+    }
+    let p = Place::new();
+    let piece = |own: &str| crate::trash::copy_name(&format!("p/{own}"))["p/".len()..].to_string();
+    let (a, paste) = (piece("a.jpg"), ".a.jpg.eyecansee-paste-0123abcd");
+    let there = |n: &str| p.files().iter().any(|(f, c)| f == n && c == "pho");
+    assert_ne!(a, piece("a.jpg"), "one name for two saves");
+    p.put(&[("a.jpg", "photo"), (&a, "pho"), (&piece("a.jpg"), "photo"), (paste, "pho")]);
+    p.open();
+    p.has(&[(paste, "pho"), ("a.jpg", "photo")], "beside its photo");
+    std::fs::remove_file(p.dir.join("a.jpg")).unwrap();
+    for other in ["", "a.jpg", "a.jpg/x.txt"] {
+        p.put(&[(&a, "pho")]);
+        if !other.is_empty() {
+            let _ = std::fs::remove_file(p.dir.join("a.jpg"));
+            p.put(&[(other, "")]);
+        }
+        p.open();
+        p.open();
+        assert!(there(&a) && !there("a.jpg"), "beside {other:?}: {:?}", p.files());
+    }
+    std::fs::remove_dir_all(p.dir.join("a.jpg")).unwrap();
+    std::fs::remove_file(p.dir.join(&a)).unwrap();
+
+    p.put(&[("here.jpg", "photo"), ("window.jpg", "photo")]);
+    let saved = ["here.jpg", "window.jpg"].map(piece);
+    p.put(&saved.each_ref().map(|n| (n.as_str(), "pho")));
+    let here = crate::save_lock::saving(&p.op, vec!["p/here.jpg".into()]);
+    let window = crate::save_lock::take(&p.op.local_file("p/window.jpg").unwrap()).unwrap();
+    p.open();
+    assert_eq!(saved.each_ref().map(|n| there(n)), [true; 2], "being saved");
+    drop((here, window));
+    p.open();
+    assert_eq!(saved.each_ref().map(|n| there(n)), [false; 2], "no longer being saved");
+
+    // Cut names: of a photo not there, beside one that begins the same; as no version made them; of two.
+    let [long, like] = ["jpg", "png"].map(|e| format!("{}.{e}", "x".repeat(245)));
+    let cut = piece(&long);
+    let (holds, end) = cut[1..].split_at(cut.rfind(".eyecansee").unwrap() - 1);
+    let odd = hidden_in(255, &long, end);
+    p.put(&[(&like, "photo"), (&cut, "pho"), (&odd, "pho")]);
+    p.open();
+    assert!(there(&cut) && there(&odd), "its photo not there");
+    p.put(&[(&long, "photo"), (holds, "photo")]);
+    p.open();
+    assert!(there(&cut) && there(&odd), "of one of two");
+    std::fs::remove_file(p.dir.join(holds)).unwrap();
+    p.open();
+    assert!(!there(&cut) && there(&odd), "of the one there");
+
+    // Not made by us: a link, a folder.
+    #[cfg(unix)]
+    {
+        let (link, folder, theirs) = (piece("here.jpg"), piece("here.jpg"), guard().join("theirs"));
+        std::fs::write(&theirs, "pho").unwrap();
+        std::os::unix::fs::symlink(&theirs, p.dir.join(&link)).unwrap();
+        p.put(&[(&format!("{folder}/x.txt"), "pho")]);
+        p.open();
+        assert!(there(&link) && theirs.exists() && p.dir.join(&folder).join("x.txt").exists());
+    }
+
+    // Where another computer may be saving: after a while; on a server, where none is made, never.
+    let (server, world) = p.rt.block_on(crate::sftp::tests::fake::start(&[]));
+    let sftp = Store::Sftp(server);
+    p.put(&[(&a, "pho"), ("a.jpg", "photo")]);
+    p.rt.block_on(crate::replace::write_whole(&sftp, &format!("up/{a}"), "pho".into())).unwrap();
+    crate::trash::ON_SHARE.store(true, std::sync::atomic::Ordering::Relaxed);
+    let start = Instant::now();
+    for (after, gone) in [(0, false), (299, false), (301, true)] {
+        for (op, dir) in [(&p.op, "p/"), (&sftp, "up/")] {
+            let left = [File { path: format!("{dir}{a}"), size: 3, modified: String::new() }];
+            p.rt.block_on(op.recover_at(dir, &left, start + std::time::Duration::from_secs(after)));
+        }
+        assert_eq!((there(&a), world.up().contains(&a)), (!gone, true), "after {after} seconds");
     }
 }
 

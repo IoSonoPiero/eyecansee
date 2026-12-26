@@ -587,6 +587,13 @@ fn a_long_name_closed_halfway_on_a_phone_is_not_lost() {
         assert!(now.contains(&format!("{} = raw there", short(""))) && now.contains(&format!("{} = xmp there", short(".xmp"))), "{now:?}");
     }
     assert!(!now.iter().any(|n| source::leftover(n.split(" = ").next().unwrap())), "{now:?}");
+
+    // NOMTAG: the original of a save, its photo not there and no mark of it: seen again too.
+    let old = source::save_names(&format!("to/{}", long("").replace('n', "m"))).1;
+    std::fs::write(root.join(&old), "raw before").unwrap();
+    rt.block_on(phone.op.list("Internal storage/to/")).unwrap();
+    let now = rt.block_on(files(&op, "to/"));
+    assert!(now.iter().any(|n| n.starts_with("mmm") && n.ends_with(".CR2 = raw before")), "{now:?}");
 }
 
 /// DUETEL: two phones open, with a file at the same path of each. A save on one ends, or goes on: only

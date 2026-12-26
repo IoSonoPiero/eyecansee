@@ -407,7 +407,20 @@ fn one_file_by_two_addresses_is_held_back() {
     }
     let mut h = Harness::new(&folder("places-addresses", &["b.png"]));
     let one = "sftp://tester@one.invalid/";
+    // Made-up servers connected to: two names of one, another one, one by IPv6.
+    for (host, peer) in [("name.test", "192.0.2.1"), ("Alias.test", "::ffff:192.0.2.1"), ("other.test", "192.0.2.2"), ("six.test", "2001:db8::1")] {
+        super::saving::reached(host, peer.parse().unwrap());
+    }
     for (first, second, held) in [
+        ("sftp://tester@name.test/", "sftp://tester@192.0.2.1/", true),
+        ("ftp://192.0.2.1/", "sftp://tester@NAME.test:2222/", true),
+        ("sftp://tester@name.test/", "ftps://alias.test/", true),
+        ("sftp://tester@[2001:db8::1]/", "sftp://tester@six.test/", true),
+        ("sftp://tester@name.test/", "sftp://tester@192.0.2.2/", false),
+        ("sftp://tester@name.test/", "sftp://tester@other.test/", false),
+        // Never connected to.
+        ("sftp://tester@never.test/", "sftp://tester@192.0.2.1/", false),
+        ("sftp://tester@never.test/", "sftp://tester@unknown.test/", false),
         (one, "ftps://tester@one.invalid/", true),
         ("ftp://one.invalid/", one, true),
         (one, "sftp://tester@ONE.invalid/", true),

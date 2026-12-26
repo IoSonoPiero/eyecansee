@@ -15,6 +15,8 @@ mod names;
 mod recover;
 
 pub use names::*;
+#[cfg(test)]
+pub(crate) use recover::ON_SHARE;
 pub(crate) use recover::settled;
 
 /// The longest name disks take: 255 bytes on Linux, 255 UTF-16 units on Windows (never more
@@ -393,7 +395,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::time::{Duration, Instant};
 
-    use super::names::{HIDDEN_MAX, owner};
+    use super::names::{HIDDEN_MAX, kept_name, owner};
     use super::*;
     use crate::source::File;
     use opendal::{services, Operator};
@@ -450,6 +452,43 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("b.jpg")).unwrap(), b"whole");
         assert_eq!(std::fs::read(dir.join("e.jpg")).unwrap(), b"e");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// NOMTAG: the cut hidden name of the original of a save keeps a plain extension, is never cut
+    /// within a character, and tells the name it is seen again by, whose own hidden name is whole; its
+    /// photo gives it back also as it was up to now. No other name tells one.
+    #[test]
+    fn a_cut_original_keeps_its_extension() {
+        let none = Store::Dal(Operator::new(services::Memory::default()).unwrap());
+        let owned = |left: &str, names: &[&String]| owner(&none, "d/", left, &names.iter().map(|n| n.to_string()).collect());
+        for (letter, ext) in [("a", ".jpg"), ("é", ".jpeg"), ("写", ".m2ts"), ("📷", ".JPG"), ("a", ".abcdefghij")] {
+            // The cut falls on each byte of the letter.
+            for first in ["", "b", "bc", "bcd"] {
+                let own = format!("{first}{}{ext}", letter.repeat(240 / letter.len()));
+                let old = hidden(&own, OLD);
+                assert!((HIDDEN_MAX - 3..=HIDDEN_MAX).contains(&old.len()) && leftover(&old), "{old}");
+                assert!(own.starts_with(saved_image(&old)) && saved_image(&old).len() > 200, "{old}");
+                let shown = kept_name(&old).unwrap();
+                assert!(shown.ends_with(ext) && !shown.starts_with('.') && own.starts_with(shown.rsplit_once('~').unwrap().0), "{shown}");
+                assert_eq!(owned(&hidden(&shown, OLD), &[]), Some(shown.clone()), "whole in its own hidden name");
+                assert_eq!(owned(&old, &[&shown]), None, "taken for that of the name seen again");
+                for before in [hidden_in(HIDDEN_MAX, &own, OLD), hidden_in(NAME_MAX, &own, OLD)] {
+                    assert_eq!((owned(&before, &[&own]), owned(&before, &[]), kept_name(&before)), (Some(own.clone()), None, None), "{before}");
+                }
+                assert_eq!(owned(&old, &[&own]), Some(own.clone()));
+                for end in [NEW, INPLACE, ASIDE, MOVING] {
+                    assert_eq!((hidden(&own, end), kept_name(&hidden(&own, end))), (hidden_in(HIDDEN_MAX, &own, end), None), "{end}");
+                }
+            }
+        }
+        // No extension, or one too long to be one: as it was. Names that are not cut, or no hidden ones.
+        for own in ["n".repeat(250), format!("{}.abcdefghijk", "n".repeat(240))] {
+            assert_eq!((hidden(&own, OLD), kept_name(&hidden(&own, OLD))), (hidden_in(HIDDEN_MAX, &own, OLD), None));
+        }
+        for other in [".a.jpg.eyecansee-old", ".a~12345678.jpg.eyecansee-old", "a~12345678.jpg"] {
+            assert_eq!(kept_name(other), None, "{other}");
+        }
+        assert_eq!(owned(".a~12345678.jpg.eyecansee-old", &[]), Some("a~12345678.jpg".into()));
     }
 
     fn rt_list(op: &Store, dir: &str) {
