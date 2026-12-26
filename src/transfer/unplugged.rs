@@ -119,6 +119,8 @@ fn whole(pc: &Pc, phone: &Plugged, there: &[(&str, &str)]) {
 const GONE: &str = "Il telefono è stato scollegato.";
 const TWO: &str = "2 file su 5 copiati in /to/ prima dell'interruzione.";
 const THREE: &str = "3 file non copiati: gli originali sono rimasti dov'erano.";
+const NO_XMP: &str = "Di 1 foto manca il file .xmp: è rimasto dov'era.";
+const OLD_XMP: &str = "Accanto a 1 foto c'è ancora il file .xmp di prima: quello nuovo non è arrivato.";
 /// A photo and its sidecar.
 const PAIR: [&str; 2] = ["DCIM/a.CR2", "DCIM/a.CR2.xmp"];
 /// Of a move of the five, two of them only copied: the phone was gone before their originals went.
@@ -280,7 +282,8 @@ fn p267_a_photo_moved_without_its_sidecar() {
     assert_eq!(window(true, &r, &p), ("Spostamento interrotto".into(), said(&[GONE, "1 file su 2 spostati in /to/ prima dell'interruzione."])));
 }
 
-/// Photos with their sidecar: the cable goes between the first photo and its own.
+/// Photos with their sidecar: the cable goes between the first photo and its own, which is said missing
+/// (XMPDET).
 #[test]
 fn p267_a_photo_with_its_sidecar() {
     let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -289,7 +292,66 @@ fn p267_a_photo_with_its_sidecar() {
     let (_, r, p) = to_pc(&phone, &pc, &["DCIM/a.CR2", "DCIM/b.CR2"], false, "a.CR2");
     assert_eq!(phone.asked().len(), 1, "{:?}", phone.asked());
     whole(&pc, &phone, &[("a.CR2", "DCIM/a.CR2")]);
-    assert_eq!(window(false, &r, &p).1, said(&[GONE, "1 file su 2 copiati in /to/ prima dell'interruzione.", "1 file non copiato: l'originale è rimasto dov'era."]));
+    assert_eq!(window(false, &r, &p).1, said(&[GONE, "1 file su 2 copiati in /to/ prima dell'interruzione.", "1 file non copiato: l'originale è rimasto dov'era.", NO_XMP]));
+}
+
+/// XMPDET, in a move, and in a folder, whose files are all counted, the sidecar too.
+#[test]
+fn xmpdet_a_photo_moved_or_in_a_folder() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let moved = [GONE, "0 file su 2 spostati in /to/ prima dell'interruzione.", "1 file non spostato\nÈ stato copiato, ma l'originale è rimasto dov'era.", "Un altro file non spostato: è rimasto dov'era.", NO_XMP];
+    let folder = [GONE, "1 file su 2 copiati in /to/ prima dell'interruzione.", "1 file non copiato: l'originale è rimasto dov'era.", NO_XMP];
+    let all = ["DCIM/a.CR2", "DCIM/a.CR2.xmp", "DCIM/b.CR2", "DCIM/b.CR2.xmp"];
+    for (what, files, paths, cut, photo, wanted) in [("sidecar-cut", &all[..], &["DCIM/a.CR2", "DCIM/b.CR2"][..], true, "a.CR2", &moved[..]), ("sidecar-folder", &all[..2], &["DCIM/"], false, "DCIM/a.CR2", &folder)] {
+        let (phone, pc) = (phone(what, files), Pc::new(what));
+        let (gone, r, p) = to_pc(&phone, &pc, paths, cut, photo);
+        assert_eq!((gone.len(), below(&phone.file("DCIM")).len()), (0, files.len()), "{what}");
+        whole(&pc, &phone, &[(photo, "DCIM/a.CR2")]);
+        assert_eq!(window(cut, &r, &p).1, said(wanted), "{what}");
+    }
+}
+
+/// XMPDET: with an old sidecar already there, beside a photo pasted alone or in a folder that merges
+/// into one there, that one stays and is said, and the phone gone is asked nothing for it.
+#[test]
+fn xmpdet_an_old_sidecar_there() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let alone = [GONE, "1 file su 1 copiati in /to/ prima dell'interruzione.", OLD_XMP];
+    let folder = [GONE, "1 file su 2 copiati in /to/ prima dell'interruzione.", "1 file non copiato: l'originale è rimasto dov'era.", OLD_XMP];
+    for (what, path, photo, wanted) in [("old", "DCIM/a.CR2", "a.CR2", &alone[..]), ("old-folder", "DCIM/", "DCIM/a.CR2", &folder)] {
+        let (phone, pc) = (phone(what, &PAIR), Pc::new(what));
+        let there = pc.0.join(&phone.serial).join(format!("{photo}.xmp"));
+        std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+        std::fs::write(&there, "made up: old").unwrap();
+        let (_, r, p) = to_pc(&phone, &pc, &[path], false, photo);
+        assert_eq!(phone.asked().len(), 1, "{what}: {:?}", phone.asked());
+        assert_eq!((below(&pc.0.join(&phone.serial)).len(), std::fs::read(&there).unwrap()), (2, b"made up: old".to_vec()), "{what}");
+        assert_eq!(window(false, &r, &p).1, said(wanted), "{what}");
+    }
+}
+
+/// XMPDET: the phone gone is the one written, in a copy, in a move, and with an old sidecar on it.
+#[test]
+fn xmpdet_to_a_phone() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let copied = "1 file su 1 copiati in /to/ prima dell'interruzione.";
+    let moved = ["0 file su 1 spostati in /to/ prima dell'interruzione.", "1 file non spostato\nÈ stato copiato, ma l'originale è rimasto dov'era."];
+    for (what, cut, old, wanted) in [
+        ("to-copied", false, &[][..], &[GONE, copied, NO_XMP][..]),
+        ("to-moved", true, &[], &[GONE, moved[0], moved[1], NO_XMP]),
+        ("to-old", false, &PAIR[1..], &[GONE, copied, OLD_XMP]),
+    ] {
+        let (to, pc) = (phone(what, old), Pc::new(what));
+        std::fs::create_dir_all(to.file("DCIM")).unwrap();
+        std::fs::create_dir_all(pc.0.join("DCIM")).unwrap();
+        PAIR.iter().for_each(|f| std::fs::write(pc.0.join(f), format!("made up, new: {f}")).unwrap());
+        to.goes_when(|what, path| what == "upload" && path.contains("a.CR2.xmp"));
+        let (gone, r, p) = paste((&pc.store(), "test-pc://"), vec![PAIR[0].into()], cut, (&to.store, &to.base(), &to.path("DCIM/")));
+        assert!(!to.asked().is_empty() && to.asked().iter().all(|a| a.starts_with("upload ")), "{what}: {:?}", to.asked());
+        assert_eq!((gone.len(), below(&pc.0.join("DCIM")).len(), to.names("DCIM").len()), (0, 2, 1 + old.len()), "{what}");
+        assert!(old.iter().all(|f| std::fs::read(to.file(f)).unwrap() == content(f)), "{what}: the old one changed");
+        assert_eq!(window(cut, &r, &p).1, said(wanted), "{what}");
+    }
 }
 
 /// A sidecar pasted over the old one of a phone, the cable out once the old one is deleted and before
@@ -313,6 +375,34 @@ fn a_new_file_left_hidden_on_a_phone_takes_its_name() {
     tokio::runtime::Runtime::new().unwrap().block_on(again.list(&to.path("DCIM/"))).unwrap();
     assert_eq!(below(&to.file("DCIM")), ["a.CR2", "a.CR2.xmp"]);
     assert_eq!(std::fs::read_to_string(to.file(PAIR[1])).unwrap(), format!("made up, new: {}", PAIR[1]));
+}
+
+/// XMPDET: a phone still plugged in that answers nothing more leaves the photo without its sidecar too.
+#[test]
+fn xmpdet_a_silent_phone() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (phone, pc) = (phone("sidecar-silent", &PAIR), Pc::new("sidecar-silent"));
+    phone.says(|| mtp_rs::Error::NoAnswer);
+    let device = phone.stays_listed();
+    let (_, r, p) = to_pc(&phone, &pc, &PAIR[..1], false, "a.CR2");
+    device.into_iter().for_each(mtp_rs::virtual_device::unregister_virtual_device);
+    assert_eq!(r.as_ref().map_err(|e| e.0), Err("error-phone-timeout"));
+    whole(&pc, &phone, &[("a.CR2", "DCIM/a.CR2")]);
+    let copy = crate::transfer_end::quiet_copy(&crate::i18n::I18n::new("it"), false, ["/to/"; 2], &r, &p).copy;
+    assert!(copy.ends_with(&format!("\n\n{NO_XMP}")), "{copy}");
+}
+
+/// XMPDET: copied inside the phone, which may still end the sidecar it was given: nothing is said of
+/// it. Moved there, `p267_a_photo_moved_without_its_sidecar`.
+#[test]
+fn xmpdet_inside_the_phone() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let phone = phone("sidecar-inside", &PAIR);
+    std::fs::create_dir_all(phone.file("Arrivo")).unwrap();
+    phone.goes_when(|what, path| what == "copy" && path.ends_with("a.CR2.xmp"));
+    let (_, r, p) = paste((&phone.store, &phone.base()), vec![phone.path(PAIR[0])], false, (&phone.store, &phone.base(), &phone.path("Arrivo/")));
+    assert_eq!(below(&phone.file("Arrivo")), ["a.CR2"]);
+    assert_eq!(window(false, &r, &p).1, said(&[GONE, "1 file su 1 copiati in /to/ prima dell'interruzione."]));
 }
 
 /// To another phone, the one read unplugged; and from the computer, the one written.

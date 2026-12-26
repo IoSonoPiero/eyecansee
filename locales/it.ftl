@@ -414,6 +414,16 @@ transfer-others-not-moved-after-error = { $n ->
     [one] Un altro file non spostato: è rimasto dov'era.
    *[other] Altri { $n } file non spostati: sono rimasti dov'erano.
 }
+# Un telefono sparito tra una foto e il suo file .xmp, che non è stato copiato.
+transfer-xmp-missing = { $n ->
+    [one] Di 1 foto manca il file .xmp: è rimasto dov'era.
+   *[other] Di { $n } foto manca il file .xmp: è rimasto dov'era.
+}
+# Lo stesso, con un file .xmp già lì, non sostituito.
+transfer-xmp-old = { $n ->
+    [one] Accanto a 1 foto c'è ancora il file .xmp di prima: quello nuovo non è arrivato.
+   *[other] Accanto a { $n } foto c'è ancora il file .xmp di prima: quello nuovo non è arrivato.
+}
 # Annulla dell'ultimo spostamento o copia di file (#377): il suo riquadro, la sua fine.
 undo-moving-title = Annullo lo spostamento
 undo-copying-title = Annullo la copia

@@ -109,6 +109,10 @@ pub struct Progress {
     pub staging: Mutex<Option<Staging>>,
     /// A copy the phone makes by itself inside one storage: its window is a modal (`by_phone`).
     pub by_phone: ByPhone,
+    /// Photos that arrived without their `.xmp`, at which the paste stopped (`copy_item`): with none
+    /// where they are, and with the one that was there before (`transfer_end::xmp_missing`, XMPDET).
+    pub without_xmp: AtomicUsize,
+    pub old_xmp: AtomicUsize,
     /// From a phone to itself, any of its storages: unplugged, it may still end the file it was
     /// given, so how many did not arrive is not known (`transfer_end::not_done`).
     pub inside_phone: AtomicBool,

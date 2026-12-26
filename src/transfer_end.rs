@@ -141,8 +141,8 @@ fn stopped_lines(i18n: &crate::i18n::I18n, cut: bool, dir: &str, (id, detail): &
     let error = crate::save_dialogs::headed(&i18n.error_md(id, detail));
     let copied = only_copied(i18n, &kept);
     let lines = match crate::mtp::unanswering(&(*id, String::new())) {
-        true => [Some(error), (total > 0).then_some(done), copied, not_done(i18n, cut, p)],
-        false => [Some(done), copied, Some(error), None],
+        true => [Some(error), (total > 0).then_some(done), copied, not_done(i18n, cut, p), xmp_missing(i18n, p)],
+        false => [Some(done), copied, Some(error), None, None],
     };
     lines.into_iter().flatten().chain(in_trash(i18n, cut, p)).collect::<Vec<_>>().join("\n\n")
 }
@@ -159,6 +159,16 @@ fn not_done(i18n: &crate::i18n::I18n, cut: bool, p: &transfer::Progress) -> Opti
         true if Done::of(p, cut).kept > 0 => "transfer-others-not-moved-after-error",
         true => "transfer-not-moved-after-error",
         false => "transfer-not-done-after-error",
+    };
+    (n > 0 && !p.inside_phone.load(Ordering::Relaxed)).then(|| i18n.t_args(id, &[("n", &n.to_string())]))
+}
+
+/// The photos that arrived without their `.xmp`, the phone gone between the two (XMPDET): none is
+/// there, or the one of before. `None` for none, and inside one phone, as `not_done`.
+fn xmp_missing(i18n: &crate::i18n::I18n, p: &transfer::Progress) -> Option<String> {
+    let (id, n) = match (p.without_xmp.load(Ordering::Relaxed), p.old_xmp.load(Ordering::Relaxed)) {
+        (0, old) => ("transfer-xmp-old", old),
+        (n, _) => ("transfer-xmp-missing", n),
     };
     (n > 0 && !p.inside_phone.load(Ordering::Relaxed)).then(|| i18n.t_args(id, &[("n", &n.to_string())]))
 }
@@ -1358,6 +1368,31 @@ mod tests {
                 let copy = super::quiet_copy(&crate::i18n::I18n::new(lang), true, ["/to/"; 2], &gone, &p).copy;
                 assert_eq!(copy.rsplit("\n\n").next(), Some(wanted), "{lang}, {kept} only copied: {copy}");
             }
+        }
+    }
+
+    /// XMPDET: the photos without their `.xmp`, or with the old one, come last, one and many, with the
+    /// phone unplugged or silent. Not inside one phone, which may still end the file.
+    #[test]
+    fn photos_without_their_xmp_told() {
+        for (lang, old, one, two) in [
+            ("en", false, "The .xmp file of 1 photo is missing: it stayed where it was.", "The .xmp file of 2 photos is missing: it stayed where it was."),
+            ("en", true, "Next to 1 photo there is still the old .xmp file: the new one did not arrive.", "Next to 2 photos there is still the old .xmp file: the new one did not arrive."),
+            ("it", false, "Di 1 foto manca il file .xmp: è rimasto dov'era.", "Di 2 foto manca il file .xmp: è rimasto dov'era."),
+            ("it", true, "Accanto a 1 foto c'è ancora il file .xmp di prima: quello nuovo non è arrivato.", "Accanto a 2 foto c'è ancora il file .xmp di prima: quello nuovo non è arrivato."),
+        ] {
+            let p = crate::transfer::Progress::default();
+            p.files.store(2, Ordering::Relaxed);
+            p.files_total.store(3, Ordering::Relaxed);
+            let gone = |id| super::quiet_copy(&crate::i18n::I18n::new(lang), false, ["/to/"; 2], &Err((id, "made up".into())), &p).copy;
+            let count = if old { &p.old_xmp } else { &p.without_xmp };
+            for (id, n, wanted) in [(crate::mtp::DISCONNECTED, 1, one), ("error-phone-timeout", 2, two)] {
+                count.store(n, Ordering::Relaxed);
+                let copy = gone(id);
+                assert_eq!((copy.split("\n\n").count(), copy.rsplit("\n\n").next()), (4, Some(wanted)), "{copy}");
+            }
+            p.inside_phone.store(true, Ordering::Relaxed);
+            assert!(!gone(crate::mtp::DISCONNECTED).contains(".xmp"), "{lang}: inside the phone");
         }
     }
 
