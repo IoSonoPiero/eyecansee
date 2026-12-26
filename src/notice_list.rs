@@ -171,7 +171,8 @@ pub(crate) fn with_guide(i18n: &I18n, told: Notice, page: &'static str) -> Notic
 /// with the pictures it left out: those that cannot be saved over themselves (`skipped`:
 /// animated…, or in a format not written, as `replace::rewritten` names
 /// them), those too large for the memory (`large`, #177), and those that could not be read or
-/// written (`failed`), each with its error.
+/// written (`failed`), each with its error; a phone gone said once, on top, with how many it left
+/// not done (P267).
 pub(crate) fn turned(i18n: &I18n, title: String, done: &str, skipped: &[String], large: &[String], failed: &[(String, crate::source::Error)]) -> Notice {
     // Pictures: "e altre 5" in Italian, not "e altri 5" (Piero, 21/11).
     let pictures = |heading, why, names| Part { more: "list-more-images", ..Part::named(i18n, heading, why, names) };
@@ -182,8 +183,19 @@ pub(crate) fn turned(i18n: &I18n, title: String, done: &str, skipped: &[String],
         let said = i18n.error(id, detail).replace('\n', " ");
         Entry { name: name.clone(), why: i18n.brief(id, detail).unwrap_or_else(|| said.clone()), whole: Some(format!("{name}: {said}")) }
     };
-    let errors = Part::of(i18n, "summary-errors", "", failed.iter().map(error).collect());
-    told(i18n, title, [done, done], vec![pictures("batch-skipped-heading", "batch-skipped-why", &inside), pictures("batch-skipped-heading", "batch-skipped-format", &format), pictures("summary-too-large", "", large), errors])
+    let (gone, failed): (Vec<_>, Vec<_>) = failed.iter().partition(|(_, e)| crate::mtp::unanswering(e));
+    let errors = Part::of(i18n, "summary-errors", "", failed.into_iter().map(error).collect());
+    let top = gone.first().map(|(_, (id, detail))| stopped_by_phone(i18n, (id, detail), done, gone.len()));
+    let done = top.as_deref().unwrap_or(done);
+    let notice = told(i18n, title, [done, done], vec![pictures("batch-skipped-heading", "batch-skipped-why", &inside), pictures("batch-skipped-heading", "batch-skipped-format", &format), pictures("summary-too-large", "", large), errors]);
+    Notice { warning: notice.warning || top.is_some(), ..notice }
+}
+
+/// The top of the message of a work stopped by a phone gone (`error`): that, in bold, what was
+/// `done` (Markdown, may be empty) and how many files were not (`left`).
+pub(crate) fn stopped_by_phone(i18n: &I18n, (id, detail): (&str, &str), done: &str, left: usize) -> String {
+    let lines = [crate::save_dialogs::headed(&i18n.error_md(id, detail)), done.to_string(), i18n.t_args("summary-not-done", &[("n", &left.to_string())])];
+    lines.into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
 #[cfg(test)]
@@ -310,6 +322,20 @@ mod tests {
         assert!(alone.ends_with(&format!("\n- e altre 5\n\n{why}")), "{alone}");
         let none = turned(&en, "Rotated".into(), "**3** done.", &[], &[], &[]);
         assert!(!none.warning && none.copy.is_none() && none.text == "**3** done.");
+    }
+
+    /// P267: the pictures a phone gone left not turned are counted under why, said once on top; none is
+    /// listed with it. One left out for a reason of its own is.
+    #[test]
+    fn a_phone_gone_is_said_once() {
+        let it = I18n::new("it");
+        let gone = |name: &str| (name.to_string(), (crate::mtp::DISCONNECTED, "device disconnected".to_string()));
+        let top = "Il telefono è stato scollegato.\n\n1 immagine ruotata.\n\n2 file non fatti: il lavoro è stato fermato.";
+        let n = turned(&it, "Immagini ruotate".into(), "**1 immagine** ruotata.", &[], &[], &[gone("b.png"), gone("c.png")]);
+        assert!(n.warning && n.text.starts_with("**Il telefono"), "{}", n.text);
+        assert_eq!(plain(&n.text), top);
+        let n = turned(&it, "Immagini ruotate".into(), "**1 immagine** ruotata.", &[], &["huge.cr3".into()], &[gone("b.png"), gone("c.png")]);
+        assert_eq!(plain(&n.text), format!("{top}\n\n1 immagine troppo grande per la memoria di questo computer, esclusa\n- huge.cr3"));
     }
 
     /// A message with parts (`told`), as the end of an export has it: the heading of each part in

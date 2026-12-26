@@ -54,6 +54,8 @@ mod synced;
 mod through_pc;
 mod trashes;
 #[cfg(test)]
+mod unplugged;
+#[cfg(test)]
 pub use by_phone::LONG_SECS;
 pub use by_phone::{Bar, Data, Leave, Note, Seen, view};
 pub use progress::{Phase, Progress};
@@ -283,7 +285,12 @@ pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: 
     let r = crate::aside_back::folders_once(Box::pin(paste(&clip, to, to_base, to_dir, choices, p, &mut gone))).await;
     // Also of a paste stopped: the files already there stay.
     let written = p.on_disk(to).await;
-    (gone, r.and(written))
+    let r = match r {
+        // A phone unplugged said as that, also with an error of its own not known (`mtp::stops`).
+        Err(e) => Err(crate::mtp::stops(&[&clip.op, to], &e).await.unwrap_or(e)),
+        Ok(()) => written,
+    };
+    (gone, r)
 }
 
 /// Whether the item `path` of `from` may be copied as `rel` (its path below the folder pasted, or
@@ -330,6 +337,7 @@ fn left_below(src: &str, p: &Progress) -> bool {
 /// The same session as `copy_file` tells it: a phone plugged in again between copy and paste is another.
 pub fn announce(clip: &Clip, to: &Store, to_dir: &str, p: &Progress) {
     let same_phone = matches!((&clip.op, to), (Store::Mtp(a), Store::Mtp(b)) if std::sync::Arc::ptr_eq(a, b));
+    p.inside_phone.store(same_phone, Ordering::Relaxed);
     p.by_phone.decide(by_phone::by_phone(clip.cut, same_phone, &clip.paths, to_dir), by_phone::many(&clip.paths));
 }
 

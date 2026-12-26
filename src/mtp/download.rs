@@ -71,7 +71,7 @@ impl Phone {
             download.file.next_chunk().await
         };
         #[cfg(test)]
-        if let Some(e) = super::turn::pulled(&self.serial) {
+        if let Some(e) = super::unplugged::refused(&self.serial, "next_chunk", &download.path).or_else(|| super::turn::pulled(&self.serial)) {
             chunk = Some(Err(e));
         }
         if let Some(Err(e)) = &mut chunk {

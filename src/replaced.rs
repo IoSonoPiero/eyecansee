@@ -270,7 +270,7 @@ pub(crate) enum Renamed {
 /// A move on the same device: `src` of `from` renamed `dest` (in `to_dir` of `to`); `there`: an
 /// item is there, which a rename on this computer replaces. When the paste sends replaced files to
 /// the trash (`Progress::replaced`) that file goes there first, and comes back if the rename fails;
-/// across disks the rename is not tried.
+/// across disks the rename is not tried. `Err`: also a phone unplugged meanwhile.
 pub(crate) async fn renamed(from: &Store, src: &str, (to, to_dir, dest): (&Store, &str, &str), there: bool, p: &Progress) -> Result<Renamed, Error> {
     let aside = match p.replaced.how(to, dest).filter(|_| there) {
         Some(how) => match aside(from, src, to, dest, how).await {
@@ -287,11 +287,15 @@ pub(crate) async fn renamed(from: &Store, src: &str, (to, to_dir, dest): (&Store
         Aside::Trashed(a) => Some(a),
         Aside::Nothing => None,
     };
-    if from.move_into(src, to_dir, name(dest)).await.is_err() {
+    if let Err(e) = from.move_into(src, to_dir, name(dest)).await {
         if let Some(a) = away {
             let _ = tokio::task::spawn_blocking(move || back_now(&a)).await;
         }
-        return Ok(Renamed::Copy);
+        // With the phone unplugged the files left would each be tried, then copied (P267).
+        return match crate::mtp::stops(&[from], &e).await.filter(|e| e.0 == crate::mtp::DISCONNECTED) {
+            Some(gone) => Err(gone),
+            None => Ok(Renamed::Copy),
+        };
     }
     if let Some(a) = away {
         p.went(dest, a);

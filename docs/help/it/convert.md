@@ -56,7 +56,7 @@ Da sapere:
 - Un **TIFF con più pagine** mette nel PDF tutte le sue pagine, una dopo l'altra. Se una non si legge non entra niente di quel TIFF, e il riepilogo dice quale pagina è.
 - Un'immagine che non si legge, o animata, resta fuori: il PDF si fa con le altre, e il riepilogo dice quali mancano.
 - I video e i file audio scelti insieme alle immagini non entrano nel PDF: ognuno viene convertito in un file suo. I PDF scelti insieme restano fuori, e il riepilogo li elenca.
-- Il PDF si scrive alla fine, quando tutte le sue pagine sono pronte: se annulli, non c'è nessun PDF.
+- Il PDF si scrive alla fine, quando tutte le sue pagine sono pronte: se annulli, o se prima di allora scolleghi il telefono con le immagini, non c'è nessun PDF.
 - Il PDF può arrivare a 1 GB. Se risulta più grande non viene creato, e il riepilogo lo dice: scegli meno immagini, dimensioni più piccole o una qualità più bassa.
 
 ## Rotazione e riflessioni
@@ -104,7 +104,7 @@ Il file nuovo prende il suo nome solo quando è completo. Se EyeCanSee viene chi
 Alla fine un riepilogo, con il nome del comando come titolo e il triangolo di avviso se qualcosa è rimasto fuori, dice:
 
 - con **Tutte in un solo PDF**, quante immagini ci sono dentro, quante pagine ha quando sono di più (un TIFF con più pagine), come si chiama e dov'è, o perché non è stato creato;
-- quanti file sono stati salvati e in quale cartella (il nome); quanti sono stati salvati in JPEG senza una parte dei loro metadati (EXIF, XMP o IPTC) troppo grande per starci, ciascuno elencato in un gruppo con quella parte tra parentesi; quanti non sono stati fatti, se hai fermato il lavoro (un numero zero non compare);
+- quanti file sono stati salvati e in quale cartella (il nome); quanti sono stati salvati in JPEG senza una parte dei loro metadati (EXIF, XMP o IPTC) troppo grande per starci, ciascuno elencato in un gruppo con quella parte tra parentesi; quanti non sono stati fatti, se hai fermato il lavoro o il telefono è stato scollegato (un numero zero non compare);
 - per i TIFF con più pagine, quante pagine sono state salvate ognuna in un file suo, e quali non è stato possibile salvare, con il motivo: il numero dei file è sempre quello degli originali;
 - quanto tempo ci è voluto e, se sono stati salvati dei file, il loro peso su disco prima e dopo, con la percentuale;
 - i file rimasti fuori, contati e divisi per motivo (un altro tipo di file, un formato che EyeCanSee non sa scrivere, già di quella misura, animati, troppo grandi per la memoria di questo computer, FFmpeg mancante, un errore), ogni gruppo con i nomi dei suoi file, in ordine. Un gruppo di più di cinque file è chiuso: fai clic sulla sua riga per aprirlo. Se il riepilogo è lungo, scorre; il titolo e i pulsanti restano fermi. ![Copia il messaggio](icon://copy) a destra dei pulsanti copia il riepilogo con il percorso intero della cartella e tutti i file rimasti fuori, anche quelli dei gruppi chiusi.

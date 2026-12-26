@@ -61,6 +61,7 @@ The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the b
 - `mt62_copied_live` (src/mtp/part_live.rs): needs the phone, EYECANSEE_MTP=<serial> [EYECANSEE_MTP_DIR=<folder>]
 - `d319_name_with_a_dot_live` (src/mtp/part_live.rs): needs the phone, EYECANSEE_MTP=<serial> [EYECANSEE_MTP_STORAGE=<n>] [EYECANSEE_MTP_DIR=<folder>]; also on its memory card (EYECANSEE_MTP_STORAGE=1), which is where it failed
 - `p267_unplugged_during_a_copy_live` (src/mtp/part_live.rs): needs the phone with USB debugging on and `adb`, EYECANSEE_MTP=<serial> [EYECANSEE_MTP_STORAGE=<n>] [EYECANSEE_MTP_DIR=<folder>]: its "File transfer" is switched off by adb while 1 GiB is written to it, then while 512 MiB are read from it, as with the cable pulled, and on again after each
+- `p267_unplugged_during_a_paste_live` (src/mtp/part_live.rs): needs the same: five files of 48 MiB pasted from it into a folder of this computer, its "File transfer" off by adb half way through the third; the paste stops there, those that arrived are whole, nothing else is left
 - `mtp_save_live` (src/loader.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `not_made_live` (src/transfer/not_made_live.rs): needs the phone, EYECANSEE_MTP=<serial> [EYECANSEE_MTP_STORAGE=<n>] [EYECANSEE_MTP_DIR=<folder>] (Linux: a folder and a file the phone does not make, pasted twice)
 - `long_name_saved_over_live` (src/transfer/not_made_live.rs): needs the phone, EYECANSEE_MTP=<serial> [EYECANSEE_MTP_STORAGE=<n>] [EYECANSEE_MTP_DIR=<folder>] (Linux: Save over a name of 250 characters)

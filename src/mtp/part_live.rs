@@ -414,6 +414,56 @@ fn unplugged(at: &At) {
     });
 }
 
+/// P267 (Piero, 26/12, with a true cable: after it every photo left was tried and listed): five files
+/// copied from the phone to this computer as Paste does (`transfer::run`), the phone leaving the USB
+/// devices half way through the third, or a little later: adb takes its time. The copy stops there,
+/// with that error and no file listed; those that arrived are whole, nothing else is in the folder, and
+/// the originals are on the phone. `unplugged` asks the phone alone, one file at a time: what the paste
+/// does with the error is seen only here.
+fn unplugged_paste(at: &At) {
+    let serial = at.serial.as_str();
+    in_a_folder(at, "unplugged-paste", |dir| {
+        let files = ["a", "b", "c", "d", "e"].map(|n| format!("{n}.mp4"));
+        let sent = session(serial, async |phone| {
+            let mut sent = Vec::new();
+            for file in &files {
+                let (r, _, hash) = send(phone, &format!("{dir}{file}"), None).await;
+                r.unwrap();
+                sent.push(hash);
+            }
+            sent
+        });
+        let pc = std::env::temp_dir().join(format!("eyecansee-unplugged-paste-{}", std::process::id()));
+        std::fs::create_dir_all(pc.join("in")).unwrap();
+        let to = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&pc.to_string_lossy())).unwrap());
+        let p = crate::transfer::Progress::default();
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let clip = crate::transfer::Clip { op: Store::Mtp(Arc::new(Phone::new(serial))), base: format!("mtp://{serial}/"), paths: files.iter().map(|f| format!("{dir}{f}")).collect(), cut: false, text: String::new() };
+            let (over, choices) = (AtomicBool::new(false), std::collections::HashMap::new());
+            let pasting = crate::transfer::run(&clip, &to, "test-pc://", "in/", &choices, &p).inspect(|_| over.store(true, Ordering::Relaxed));
+            // Told by the bytes that arrived, not by the time.
+            let cable = async {
+                while !over.load(Ordering::Relaxed) && p.done.load(Ordering::Relaxed) < 2 * BIG + BIG / 2 {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                transfer_off(serial);
+            };
+            tokio::join!(pasting, cable).0.1
+        });
+        println!("pasted: {r:?}, {} of 5 files, left out: {:?}", p.files.load(Ordering::Relaxed), p.failed.lock().unwrap());
+        let back = transfer_on(serial);
+        let mut arrived: Vec<(String, String)> = std::fs::read_dir(pc.join("in")).unwrap().flatten().map(|f| (f.file_name().into_string().unwrap(), hex(ring::digest::digest(&SHA256, &std::fs::read(f.path()).unwrap())))).collect();
+        arrived.sort();
+        std::fs::remove_dir_all(&pc).unwrap();
+        assert!(back, "the phone did not come back");
+        assert!(matches!(r, Err((super::DISCONNECTED | "error-phone-timeout", _))), "{r:?}");
+        assert!(p.failed.lock().unwrap().is_empty(), "listed: {:?}", p.failed.lock().unwrap());
+        assert!(arrived.len() < files.len(), "the phone went only once all had arrived");
+        assert_eq!(arrived, files.iter().cloned().zip(sent).take(p.files.load(Ordering::Relaxed)).collect::<Vec<_>>(), "(name, SHA-256): not whole, or something else there");
+        assert_eq!(session(serial, async |phone| names(phone, dir).await), files, "the originals");
+    });
+}
+
 /// The phone's "File transfer" switched off by adb: to the computer it is unplugged. Not waited
 /// for: the copy goes on meanwhile, and is cut with bytes on their way, as by the cable.
 fn transfer_off(serial: &str) {
@@ -458,6 +508,12 @@ async fn asked_after(phone: &Phone, dir: &str, there: &str) -> Vec<(&'static str
 #[ignore = "needs the phone with USB debugging on and adb, EYECANSEE_MTP=<serial>: its file transfer goes off and on again"]
 fn p267_unplugged_during_a_copy_live() {
     unplugged(&At::real());
+}
+
+#[test]
+#[ignore = "needs the phone with USB debugging on and adb, EYECANSEE_MTP=<serial>: its file transfer goes off and on again"]
+fn p267_unplugged_during_a_paste_live() {
+    unplugged_paste(&At::real());
 }
 
 #[test]

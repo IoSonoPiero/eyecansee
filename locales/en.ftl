@@ -402,6 +402,14 @@ transfer-done-before-cancel = { $n } of { $total } files copied to **{ $dir }** 
 transfer-moved-before-cancel = { $n } of { $total } files moved to **{ $dir }** before you cancelled.
 transfer-done-before-error = { $n } of { $total } files copied to **{ $dir }** before it stopped.
 transfer-moved-before-error = { $n } of { $total } files moved to **{ $dir }** before it stopped.
+transfer-not-done-after-error = { $n ->
+    [one] 1 file was not copied: the original stayed where it was.
+   *[other] { $n } files were not copied: the originals stayed where they were.
+}
+transfer-not-moved-after-error = { $n ->
+    [one] 1 file was not moved: it stayed where it was.
+   *[other] { $n } files were not moved: they stayed where they were.
+}
 # Undo of the last move or copy of files (#377): its box, its end.
 undo-moving-title = Undoing the move
 undo-copying-title = Undoing the copy

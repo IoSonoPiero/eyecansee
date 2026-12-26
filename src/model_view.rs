@@ -469,10 +469,13 @@ impl ExportSaid {
 /// only in Copy: `batch_summary::item`), and the glTF models that placed a part more than once
 /// (#179); both in one window, each under its heading.
 /// `exported`: how many models were. `stopped`: the line of an export stopped by Cancel, above
-/// the rest, and in the title.
+/// the rest, and in the title. A phone gone is said once, on top, with how many it left not
+/// exported (P267).
 pub(crate) fn export_notice(i18n: &crate::i18n::I18n, said: &Said, exported: usize, stopped: Option<&str>) -> Option<crate::save_dialogs::Notice> {
     use crate::notice_list::{Entry, Part};
-    let failed = said.failed.iter().map(|(name, e)| {
+    let phone = |e: &str| crate::mtp::in_words(e).filter(|id| crate::mtp::unanswering(&(id, String::new())));
+    let gone: Vec<&str> = said.failed.iter().filter_map(|(_, e)| phone(e)).collect();
+    let failed = said.failed.iter().filter(|(_, e)| phone(e).is_none()).map(|(name, e)| {
         let whole = crate::batch_summary::item(i18n, crate::fault::NOT_OPENED, &format!("{name}\u{1}{e}"), false).1;
         Entry { name: name.clone(), why: i18n.brief_load(e).unwrap_or_default(), whole: Some(crate::save_dialogs::plain(&whole)) }
     });
@@ -494,7 +497,13 @@ pub(crate) fn export_notice(i18n: &crate::i18n::I18n, said: &Said, exported: usi
         None if !said.failed.is_empty() => "model-export-partly-title",
         None => "model-export-done-title",
     });
-    (*said != Said::default()).then(|| crate::notice_list::told(i18n, title, [stopped.unwrap_or_default(); 2], parts))
+    let done = stopped.map(str::to_string).or_else(|| (exported > 0).then(|| i18n.t_args("model-export-files", &[("n", &exported.to_string())])));
+    let top = match gone.first() {
+        Some(id) => crate::notice_list::stopped_by_phone(i18n, (id, ""), &done.unwrap_or_default(), gone.len()),
+        None => stopped.unwrap_or_default().to_string(),
+    };
+    let told = |parts| crate::notice_list::told(i18n, title, [&top, &top], parts);
+    (*said != Said::default()).then(|| told(parts)).map(|n| crate::save_dialogs::Notice { warning: n.warning || !gone.is_empty(), ..n })
 }
 
 /// The axes of the file in the top right corner, as CAD programs show them: X red, Y green, Z
@@ -748,6 +757,21 @@ mod tests {
         assert_eq!(plain(&n.text), "2 models exported to files that EyeCanSee will not be able to open\n- big.ply: more than 10 million triangles\n- huge.ply: more than 20 million triangles\n\nThey have more triangles than EyeCanSee can open in that format.");
         let one = Said { beyond: vec![("big.ply".into(), crate::model_limit::OBJ.error())], ..Default::default() };
         assert_eq!(plain(&export_notice(&it, &one, 1, None).unwrap().text), "1 modello esportato in un file che EyeCanSee non potrà aprire\n- big.ply: più di 10 milioni di triangoli\n\nHa più triangoli di quanti EyeCanSee ne possa aprire in quel formato.");
+    }
+
+    /// P267: the models a phone gone left not exported are counted under why, said once on top.
+    #[test]
+    fn a_phone_gone_is_said_once() {
+        let gone = |name: &str| (name.to_string(), mtp_rs::Error::Disconnected.to_string());
+        let said = Said { failed: vec![gone("b.stl"), gone("c.stl")], ..Default::default() };
+        let text = |exported| {
+            let n = export_notice(&I18n::new("it"), &said, exported, None).unwrap();
+            assert!(n.warning && n.text.starts_with("**Il telefono"), "{}", n.text);
+            (n.title, crate::save_dialogs::plain(&n.text))
+        };
+        let (top, left) = ("Il telefono è stato scollegato.\n\n", "2 file non fatti: il lavoro è stato fermato.");
+        assert_eq!(text(1), ("Esportato in parte".into(), format!("{top}1 modello esportato.\n\n{left}")));
+        assert_eq!(text(0), ("Nessun modello esportato".into(), format!("{top}{left}")));
     }
 
     /// The models not exported, as Piero had them (21/11): a glTF without its data file, one with

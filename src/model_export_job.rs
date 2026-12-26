@@ -69,10 +69,17 @@ impl Progress {
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The models `jobs` (original, new file) exported as `kind`, one after the other, each told to
-/// `send` once done, also those Cancel left out (`CANCELLED`).
+/// `send` once done, also those Cancel left out (`CANCELLED`). With the phone gone or answering
+/// nothing (`mtp::stops`) those left are not tried: each ends with that error (P267).
 pub(crate) async fn run(op: Store, jobs: Vec<(String, String)>, kind: Kind, p: Arc<Progress>, send: impl Fn(Exported)) {
     let _turn = ONE_AT_A_TIME.lock().await;
+    let mut gone: Option<String> = None;
     for (path, to) in jobs {
+        if let Some(e) = &gone {
+            p.done.fetch_add(1, Ordering::Relaxed);
+            send(Err((path, e.clone())));
+            continue;
+        }
         // Asked of the folder too: the grid may not have read it yet, and a file of that name
         // (the original itself, exported into its own format) is never written over.
         let to = free_in_folder(&op, to).await;
@@ -81,6 +88,14 @@ pub(crate) async fn run(op: Store, jobs: Vec<(String, String)>, kind: Kind, p: A
             p.part.store(0, Ordering::Relaxed);
         }
         let r = if p.stopped() { Err(CANCELLED.to_string()) } else { one(&op, &path, &to, kind, &p).await };
+        let r = match r {
+            // Cancelled: nothing more is asked, not even whether the phone is there.
+            Err(e) if !p.stopped() => {
+                gone = crate::mtp::stops(&[&op], &("error-detail", e.clone())).await.map(|(_, why)| why);
+                Err(gone.clone().unwrap_or(e))
+            }
+            r => r,
+        };
         p.done.fetch_add(1, Ordering::Relaxed);
         p.part.store(0, Ordering::Relaxed);
         send(r.map(|(to, notes)| (to, path.clone(), notes)).map_err(|e| (path, e)));
@@ -412,6 +427,27 @@ mod tests {
         assert!(got[0].is_ok(), "{got:?}");
         assert_eq!(got[1..].iter().map(|r| r.as_ref().map_err(|(from, e)| (from.as_str(), e.as_str()))).collect::<Vec<_>>(), [Err(("b.stl", CANCELLED)), Err(("c.stl", CANCELLED))]);
         assert_eq!(p.done.load(Ordering::Relaxed), 3);
+    }
+
+    /// P267: the phone unplugged as the second of three models is read. The third is not asked for, both
+    /// end with that error, and nothing of them is made.
+    #[test]
+    fn a_phone_gone_stops_the_export() {
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let phone = crate::mtp::unplugged::Plugged::new("export", &["DCIM/a.stl", "DCIM/b.stl", "DCIM/c.stl"].map(|f| (f, stl(300))));
+        phone.goes_when(|_, path| path.ends_with("b.stl"));
+        let jobs = ["a", "b", "c"].map(|n| (phone.path(&format!("DCIM/{n}.stl")), phone.path(&format!("DCIM/{n}.obj")))).to_vec();
+        let (p, got) = (Arc::new(Progress::default()), Mutex::new(Vec::new()));
+        p.total.store(jobs.len(), Ordering::Relaxed);
+        tokio::runtime::Runtime::new().unwrap().block_on(run(phone.store.clone(), jobs, Kind::Obj, p.clone(), |r| got.lock().unwrap().push(r)));
+        let got = got.into_inner().unwrap();
+        assert!(got[0].is_ok(), "{got:?}");
+        let failed: Vec<_> = got[1..].iter().map(|r| r.as_ref().map(drop).map_err(|(from, e)| (from.clone(), crate::mtp::in_words(e)))).collect();
+        assert_eq!(failed, ["DCIM/b.stl", "DCIM/c.stl"].map(|f| Err((phone.path(f), Some(crate::mtp::DISCONNECTED)))));
+        assert!(!phone.asked().is_empty() && phone.asked().iter().all(|a| a.ends_with("b.stl")), "{:?}", phone.asked());
+        let mut files: Vec<_> = std::fs::read_dir(phone.file("DCIM")).unwrap().flatten().map(|f| f.file_name().into_string().unwrap()).collect();
+        files.sort();
+        assert_eq!((files, p.done.load(Ordering::Relaxed)), (["a.obj", "a.stl", "b.stl", "c.stl"].map(String::from).to_vec(), 3));
     }
 
     /// CONVSYN (25/12): a big model for a USB stick reaches it in pieces, as a copy, and Cancel at the

@@ -401,6 +401,14 @@ transfer-done-before-cancel = { $n } file su { $total } copiati in **{ $dir }** 
 transfer-moved-before-cancel = { $n } file su { $total } spostati in **{ $dir }** prima dell'annullamento.
 transfer-done-before-error = { $n } file su { $total } copiati in **{ $dir }** prima dell'interruzione.
 transfer-moved-before-error = { $n } file su { $total } spostati in **{ $dir }** prima dell'interruzione.
+transfer-not-done-after-error = { $n ->
+    [one] 1 file non copiato: l'originale è rimasto dov'era.
+   *[other] { $n } file non copiati: gli originali sono rimasti dov'erano.
+}
+transfer-not-moved-after-error = { $n ->
+    [one] 1 file non spostato: è rimasto dov'era.
+   *[other] { $n } file non spostati: sono rimasti dov'erano.
+}
 # Annulla dell'ultimo spostamento o copia di file (#377): il suo riquadro, la sua fine.
 undo-moving-title = Annullo lo spostamento
 undo-copying-title = Annullo la copia

@@ -23,6 +23,8 @@ pub(crate) mod pdf;
 mod videos;
 #[cfg(test)]
 mod on_stick;
+#[cfg(test)]
+mod unplugged;
 
 use videos::video;
 
@@ -526,6 +528,19 @@ impl Progress {
         source::new_name_fits(self.to_windows.load(Ordering::Relaxed), name).then_some(()).ok_or((crate::fault::NAME_NOT_HERE, name.to_string()))
     }
 
+    /// The file under way not made for `e`, an error of one of `places`: said in the summary. That
+    /// of a phone gone or answering nothing stops the work (`phone_gone`).
+    async fn not_made(&self, places: &[&Store], e: source::Error) {
+        let e = crate::mtp::stops(places, &e).await.unwrap_or(e);
+        self.failed.lock().unwrap().push(e);
+    }
+
+    /// A phone of the work is gone or answers nothing (`not_made`): the files left are not tried, as
+    /// after Cancel (P267: each was, and was listed with that same reason).
+    fn phone_gone(&self) -> bool {
+        self.failed.lock().unwrap().iter().any(crate::mtp::unanswering)
+    }
+
     /// The originals' bytes and the new files', for the summary; `None` when one was not read.
     pub fn sizes(&self) -> Option<(u64, u64)> {
         (!self.bytes_unknown.load(Ordering::Relaxed)).then(|| (self.bytes_before.load(Ordering::Relaxed), self.bytes_after.load(Ordering::Relaxed)))
@@ -582,7 +597,7 @@ async fn work(op: &Store, paths: Vec<String>, (out, dest): (&Store, &str), job: 
     let job = std::sync::Arc::new(job);
     let mut one_pdf = pdf::One::of(&job, p);
     for path in paths {
-        if p.cancel.load(Ordering::Relaxed) {
+        if p.cancel.load(Ordering::Relaxed) || p.phone_gone() {
             break;
         }
         let name = source::name(&path).to_string();
@@ -595,7 +610,7 @@ async fn work(op: &Store, paths: Vec<String>, (out, dest): (&Store, &str), job: 
                     p.saved.lock().unwrap().extend(saved);
                 }
                 Err(_) if p.cancel.load(Ordering::Relaxed) => break,
-                Err(e) => p.failed.lock().unwrap().push(e),
+                Err(e) => p.not_made(&[op, out], e).await,
             }
             p.done.fetch_add(1, Ordering::Relaxed);
             continue;
@@ -615,7 +630,7 @@ async fn work(op: &Store, paths: Vec<String>, (out, dest): (&Store, &str), job: 
                 }
                 // Cancelled: neither saved nor "left out", the summary says where it stopped.
                 Err(_) if p.cancel.load(Ordering::Relaxed) => break,
-                Err(e) => p.failed.lock().unwrap().push(e),
+                Err(e) => p.not_made(&[op, out], e).await,
             }
             p.done.fetch_add(1, Ordering::Relaxed);
             continue;
@@ -627,9 +642,13 @@ async fn work(op: &Store, paths: Vec<String>, (out, dest): (&Store, &str), job: 
         match done {
             Ok(()) => {}
             Err(_) if p.cancel.load(Ordering::Relaxed) => break,
-            Err(e) => p.failed.lock().unwrap().push(e),
+            Err(e) => p.not_made(&[op, out], e).await,
         }
         p.done.fetch_add(1, Ordering::Relaxed);
+    }
+    // The file the phone went away at is one of those not done.
+    if p.phone_gone() {
+        p.done.fetch_sub(1, Ordering::Relaxed);
     }
     if let Some(one) = one_pdf {
         one.write(p, out, dest).await;
@@ -682,7 +701,7 @@ async fn saved_picture(p: &Arc<Progress>, end: u32, (out, dest, taken): (&Store,
         }
         Err(_) if p.cancel.load(Ordering::Relaxed) => Err(stopped()),
         Err(e) => {
-            p.failed.lock().unwrap().push(e);
+            p.not_made(&[out], e).await;
             Ok(false)
         }
     }

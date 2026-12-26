@@ -115,7 +115,8 @@ type Left<'a> = (&'a str, String, String);
 /// order of their names (`source::natural`, as the grid; an error without a name by its words).
 fn groups(i18n: &I18n, failed: &[(&'static str, String)], preset: bool) -> Vec<Group> {
     let mut out: Vec<(&'static str, Vec<Left>)> = Vec::new();
-    for (id, detail) in failed {
+    // A phone gone is said once, on top (`told`).
+    for (id, detail) in failed.iter().filter(|e| !crate::mtp::unanswering(e)) {
         let (heading, names) = group_of(id, preset);
         let (item, copied) = item(i18n, id, detail, names);
         let file = (detail.split('\u{1}').next().unwrap_or_default(), item, copied);
@@ -166,6 +167,11 @@ fn nothing(o: &Outcome) -> bool {
     o.one_pdf.is_none() && o.saved == 0 && o.pages == 0 && o.pages_left_out.is_empty() && o.left_out_meta.is_empty() && o.frames_only.is_empty() && o.done >= o.total
 }
 
+/// The error of a phone gone or answering nothing, which stopped the work (`batch::Progress::phone_gone`).
+fn gone<'a>(o: &Outcome<'a>) -> Option<&'a crate::source::Error> {
+    o.failed.iter().find(|e| crate::mtp::unanswering(e))
+}
+
 /// What the window for `o` says over its groups, the destination said as `folder`.
 fn told(i18n: &I18n, o: &Outcome, folder: &str) -> String {
     let n = |n: usize| n.to_string();
@@ -202,7 +208,7 @@ fn told(i18n: &I18n, o: &Outcome, folder: &str) -> String {
         let percent = (now as f64 * 100.0 / before as f64).round().to_string();
         after.push(i18n.t_args("summary-sizes", &[("before", &size(before)), ("after", &size(now)), ("percent", &percent)]));
     }
-    [lines, after, left].iter().filter(|b| !b.is_empty()).map(|b| b.join("\n")).collect::<Vec<_>>().join("\n\n")
+    [gone(o).map(|(id, detail)| headed(&i18n.error_md(id, detail))).into_iter().collect(), lines, after, left].iter().filter(|b| !b.is_empty()).map(|b| b.join("\n")).collect::<Vec<_>>().join("\n\n")
 }
 
 /// The window for `o`, titled with the Fluent id `title` (that of the command); `open` the
@@ -222,7 +228,7 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     all.extend(named(i18n, "summary-data-tracks-not-written", o.data_not_written));
     let lists: Vec<(&str, &[String])> = all.iter().map(|g| (g.heading.as_str(), g.copied.as_slice())).collect();
     let copy = crate::notice_list::copied(&whole, &lists);
-    let warning = nothing(o) || !all.is_empty() || matches!(o.one_pdf, Some(Err(_)));
+    let warning = nothing(o) || gone(o).is_some() || !all.is_empty() || matches!(o.one_pdf, Some(Err(_)));
     Summary { title: i18n.t(title), text, warning, groups: all, open: (o.saved + o.pages > 0 || matches!(o.one_pdf, Some(Ok(_)))).then_some(open), copy }
 }
 
@@ -334,10 +340,10 @@ pub(crate) fn group_ui(ui: &mut egui::Ui, g: &Group, open: Option<bool>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn outcome<'a>(failed: &'a [(&'static str, String)], saved: usize, done: usize, total: usize) -> Outcome<'a> {
+    pub(crate) fn outcome<'a>(failed: &'a [(&'static str, String)], saved: usize, done: usize, total: usize) -> Outcome<'a> {
         Outcome { saved, done, total, failed, no_preview: &[], no_audio_tracks: &[], no_subtitles: &[], no_subtitles_not_mkv: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], pages: 0, pages_left_out: &[], one_pdf: None, in_pdf: 0, pdf_pages: 0, preset: false, folder: ["converted", "/p/converted"], took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
     }
 
