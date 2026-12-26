@@ -98,10 +98,13 @@ pub(crate) fn pull(serial: &str) {
     cable(serial, Cable::pull);
 }
 
-/// The phone `serial`, made of the folder `root`, among the devices: where it is there.
-fn plug(serial: &str, root: &std::path::Path) -> u64 {
+/// The phone `serial`, made of the folder `root`, among the devices: where it is there. Not `opens`:
+/// it is given no storage, and mtp-rs's virtual phone then refuses to open (`open_virtual`, 0.43.1):
+/// a phone not ready ("error-not-ready"), as a true one charging only. It cannot open and show no
+/// storage ("error-no-storage"), as a true one locked does.
+fn plug(serial: &str, root: &std::path::Path, opens: bool) -> u64 {
     let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.to_path_buf(), read_only: false };
-    let config = VirtualDeviceConfig { serial: serial.into(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+    let config = VirtualDeviceConfig { serial: serial.into(), storages: if opens { vec![storage] } else { Vec::new() }, watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
     register_virtual_device(&config).location_id
 }
 
@@ -123,7 +126,7 @@ impl Plugged {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, data).unwrap();
         }
-        let listed = Some(plug(&serial, &root));
+        let listed = Some(plug(&serial, &root, true));
         let error = || mtp_rs::Error::Io { message: "hardware fault or protocol violation".into() };
         CABLES.lock().unwrap().push(Cable { serial: serial.clone(), when: None, out: false, listed, error, once: None, asked: Vec::new(), plugs: 0, seen: Vec::new() });
         Plugged { store: Store::Mtp(Arc::new(Phone::new(&serial))), serial, root }
@@ -170,7 +173,17 @@ impl Plugged {
     /// The cable back in, with what is on the phone now: the phone opened anew. The sessions of before
     /// stay dead.
     pub(crate) fn plugged_again(&self) -> Store {
-        let listed = plug(&self.serial, &self.root);
+        self.back(true)
+    }
+
+    /// `plugged_again`, the phone not ready: it is among the devices and does not open (`plug`).
+    #[cfg(all(feature = "print", feature = "pdf"))]
+    pub(crate) fn plugged_not_opening(&self) {
+        self.back(false);
+    }
+
+    fn back(&self, opens: bool) -> Store {
+        let listed = plug(&self.serial, &self.root, opens);
         cable(&self.serial, |c| (c.when, c.out, c.listed, c.plugs) = (None, false, Some(listed), c.plugs + 1));
         Store::Mtp(Arc::new(Phone::new(&self.serial)))
     }

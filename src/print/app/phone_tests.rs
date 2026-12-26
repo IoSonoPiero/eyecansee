@@ -207,6 +207,57 @@ fn a_phone_not_back_stops_the_print_also_with_another_in_its_place() {
     }
 }
 
+/// The phone back and not opening (not ready, as one charging only): nothing more is asked of it, and
+/// what is said is why it does not open.
+#[cfg(feature = "pdf")]
+#[test]
+fn a_phone_back_and_not_opening_stops_the_print() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _engine = crate::pdf::pretend_engine();
+    let (phone, rt) = (Plugged::new("print-not-opening", &mixed()), tokio::runtime::Runtime::new().unwrap());
+    let (old, job, listed) = pulled_with_the_window_open(&rt, &phone);
+    phone.plugged_not_opening();
+    let (gone, mut open) = (PhoneGone::default(), None);
+    let sheets: Vec<bool> = (0..job.parts.len()).map(|i| read_sheet(rt.handle(), &old, &job, &listed, i, (&mut open, &gone)).is_some()).collect();
+    assert_eq!((sheets, gone.why(), gone.stopped()), (PAGES_ALONE.to_vec(), Some("error-not-ready-once"), true));
+}
+
+/// Every error of a phone that does not open stops the print, that of one locked too, which shows no
+/// storage (mtp-rs's virtual phone cannot); the same error of a server, and one of a file of a phone
+/// that is there, stop nothing and say nothing of a phone.
+#[test]
+fn only_a_phone_not_opening_stops_the_print() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (phone, rt) = (Plugged::new("print-not-opened", &[("DCIM/a.png", photo())]), tokio::runtime::Runtime::new().unwrap());
+    let found = |store: &Store, id: &'static str| {
+        let gone = PhoneGone::default();
+        rt.block_on(gone.failed(store, &(id, "made up".into())));
+        (gone.why(), gone.stopped())
+    };
+    let (there, server) = (in_use(&phone), Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap()));
+    for id in crate::print::phone::NOT_OPENED {
+        assert_eq!(found(&there, id), (Some(crate::fault::tried_once(id)), true), "{id}");
+        assert_eq!(found(&server, id), (None, false), "{id}, of a server");
+    }
+    assert_eq!(found(&there, "error-no-storage").0, Some("error-no-storage-once"));
+    for id in [crate::source::NOT_FOUND, "error-detail", "error-phone-busy"] {
+        assert_eq!(found(&there, id), (None, false), "{id}");
+    }
+}
+
+/// What is said of a phone that does not open never says that EyeCanSee tries again by itself: the
+/// print does not.
+#[test]
+fn a_phone_not_opening_is_not_said_to_be_tried_again() {
+    for (lang, again) in [("en", "retries by itself"), ("it", "riprova da solo")] {
+        let i18n = crate::i18n::I18n::new(lang);
+        for id in crate::print::phone::NOT_OPENED {
+            let said = i18n.error(crate::fault::tried_once(id), "");
+            assert!(said.contains(' ') && !said.contains(again), "{lang}, {id}: {said}");
+        }
+    }
+}
+
 /// A damaged file of a phone that is there, and one a server does not give: that sheet alone is
 /// missing, the others print, and nothing is said of a phone.
 #[test]
@@ -242,7 +293,11 @@ fn the_phone_is_said_before_how_many_are_missing() {
     h.app.i18n = crate::i18n::I18n::new("it");
     let ctx = h.ctx.clone();
     let missing = "119 immagini o pagine non si sono potute leggere e non sono state stampate.";
-    let known = [(DISCONNECTED, "Il telefono è stato scollegato."), ("error-phone-timeout", "Il telefono ha smesso di rispondere: forse è stato scollegato o bloccato.")];
+    let known = [
+        (DISCONNECTED, "Il telefono è stato scollegato."),
+        ("error-phone-timeout", "Il telefono ha smesso di rispondere: forse è stato scollegato o bloccato."),
+        ("error-no-storage-once", "Il dispositivo non mostra nessuna memoria: sbloccalo e scegli \"Trasferimento file\".\nSe è già scelto, stacca e riattacca il cavo."),
+    ];
     for (id, said) in known {
         h.app.print.phone.gone(id, true);
         h.app.on_printed(&ctx, Outcome::Printed { pages: 1, unreadable: 119 });

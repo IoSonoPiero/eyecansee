@@ -10,6 +10,11 @@ use crate::mtp;
 use crate::source::{Error, File, Store};
 use crate::view_memory::{self, NotRead, Use};
 
+/// The errors of a phone that is there and does not open: locked, charging only, or held by the
+/// desktop or another program. Only opening a phone gives them (`Phone::storages`, `mtp::release`),
+/// never one of its files.
+pub(super) const NOT_OPENED: [&str; 7] = ["error-no-device", "error-not-ready", "error-no-storage", "error-use-mount", "error-device-busy", "error-device-kde", "error-device-kde-back"];
+
 /// One for each time the files are gone through, counted or printed: plugged in again meanwhile, the
 /// phone is asked again by the next one. Its clones are the same one.
 #[derive(Clone, Default)]
@@ -37,12 +42,17 @@ impl PhoneGone {
     }
 
     /// The read of a file of `store` failed with `e`: the last one, when it is of a phone gone or
-    /// answering nothing (`mtp::stops`); never so for a file damaged, or for a server.
+    /// answering nothing (`mtp::stops`), or back and not opening (`NOT_OPENED`); never so for a file
+    /// damaged, or for a server.
     pub(super) async fn failed(&self, store: &Store, e: &Error) {
-        if let Some((id, _)) = mtp::stops(&[store], e).await {
-            log!("print: nothing more read from the phone: {id}");
-            self.gone(id, true);
-        }
+        let id = match mtp::stops(&[store], e).await {
+            Some((id, _)) => id,
+            // Nothing opens it again by itself for a print.
+            None if matches!(store, Store::Mtp(_)) && NOT_OPENED.contains(&e.0) => crate::fault::tried_once(e.0),
+            None => return,
+        };
+        log!("print: nothing more read from the phone: {id}");
+        self.gone(id, true);
     }
 
     /// A sheet of a PDF not read when the pages were counted, with the error `e` of then
