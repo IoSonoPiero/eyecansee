@@ -120,13 +120,19 @@ impl Loader {
 
     /// "Save" on images of the grid: each turned in its own format and written over itself, one
     /// after the other; those that cannot be (`SKIPPED`) are left as they are. A TIFF of several
-    /// pages with all of them turned.
+    /// pages with all of them turned. With the phone gone or answering nothing (`mtp::stops`) those
+    /// left are not tried: they end with that error, as the one it went away at (P267).
     pub fn replace(&self, paths: Vec<String>, turn: crate::transform::Turn, how: source::Deletion) {
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
         self.rt.spawn(async move {
+            let mut gone: Option<source::Error> = None;
             for path in paths {
+                if let Some(e) = &gone {
+                    let _ = tx.send(Msg::Replaced(base.clone(), path, Err(e.clone())));
+                    continue;
+                }
                 // A video: only its rotation changes, the streams copied, never read here whole (#125).
-                let r = match crate::inside::is_video(&op, &path).await {
+                let mut r = match crate::inside::is_video(&op, &path).await {
                     Ok(true) => crate::video_turn::replace(&op, &path, turn.parts().1, how).await.map_err(|e| (e, None)),
                     Ok(false) => match all_turned(&op, &path, turn, crate::view_memory::anyway(&base, &path, false)).await {
                         Ok((data, seen)) => crate::kept::replace(&op, &base, &path, data, how, &seen).await,
@@ -134,9 +140,16 @@ impl Loader {
                     },
                     Err(e) => Err((e, None)),
                 };
+                if let Err((e, _)) = &mut r
+                    && let Some(why) = crate::mtp::stops(&[&op], e).await
+                {
+                    *e = why.clone();
+                    gone = Some(why);
+                }
                 let _ = tx.send(replaced(base.clone(), path, r));
                 ctx.request_repaint();
             }
+            ctx.request_repaint();
         });
     }
 }
@@ -230,5 +243,32 @@ mod tests {
             assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"another file", "{name}: written over");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// P267: the phone unplugged as the second of three pictures is read. The third is not asked for,
+    /// both end with that error, and are on the phone as they were (made-up pictures).
+    #[test]
+    fn a_phone_gone_stops_the_save() {
+        use crate::mtp::unplugged::Plugged;
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        let files = ["DCIM/a.png", "DCIM/b.png", "DCIM/c.png"];
+        let phone = Plugged::new("turn", &files.map(|f| (f, png.clone())));
+        phone.goes_when(|_, path| path.ends_with("b.png"));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let loader = Loader::new(rt.handle().clone(), phone.store.clone(), phone.base(), tx, eframe::egui::Context::default());
+        let turn = crate::transform::Turn::default().then(crate::transform::Op::Cw);
+        loader.replace(files.map(|f| phone.path(f)).to_vec(), turn, source::Deletion::Permanent);
+        let ended = files.map(|_| {
+            let Msg::Replaced(_, path, r) = rx.recv_timeout(crate::test_wait::limit(60)).unwrap() else { panic!("another message") };
+            (path, r.map_err(|e| e.0))
+        });
+        let gone = Err(crate::mtp::DISCONNECTED);
+        assert_eq!(ended, [(phone.path(files[0]), Ok(())), (phone.path(files[1]), gone), (phone.path(files[2]), gone)]);
+        assert!(!phone.asked().is_empty() && phone.asked().iter().all(|a| a.ends_with("b.png")), "{:?}", phone.asked());
+        assert_eq!(files.map(|f| std::fs::read(phone.file(f)).unwrap() == png), [false, true, true], "(turned, as it was, as it was)");
     }
 }

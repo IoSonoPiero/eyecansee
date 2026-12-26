@@ -433,6 +433,11 @@ impl Phone {
                 log!("phone {}: upload of {path}: stopped at {} bytes, EyeCanSee is closing", self.serial, upload.bytes_written());
                 return Ok(false);
             }
+            // Before the piece goes: the virtual phone makes the file of what it was given.
+            #[cfg(test)]
+            if let Some(e) = super::unplugged::cut(&self.serial) {
+                return Err((e, None));
+            }
             let piece = chunk.split_to(chunk.len().min(PIECE));
             upload.write_chunk(piece).await.map_err(|e| (e.source, e.partial))?;
             if chunk.is_empty() {

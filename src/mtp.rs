@@ -57,6 +57,8 @@ mod undo;
 #[cfg(test)]
 pub(crate) use undo::NOT_MOVED;
 mod unexplained;
+#[cfg(test)]
+pub(crate) mod unplugged;
 mod unseen;
 mod wait;
 mod whole;
@@ -66,7 +68,7 @@ pub(crate) use across::alone_limit;
 pub(crate) use cache::{READ, REFUSED};
 #[cfg(all(test, not(windows)))]
 pub(crate) use unexplained::LISTED_ONLY;
-pub(crate) use {across::unanswering, refused::{NAME_REFUSED, ends_badly, typed_badly}, unexplained::UNEXPLAINED};
+pub(crate) use {across::{stops, unanswering}, refused::{NAME_REFUSED, ends_badly, typed_badly}, unexplained::UNEXPLAINED};
 pub use across::{leave, leaving, stay, windows_gave_up};
 use busy::Waiting;
 use dates::{phone_modified, wire_date};
@@ -757,7 +759,8 @@ impl Phone {
         r
     }
 
-    /// Does the folder exist? (for cache maintenance).
+    /// Does the folder exist? (for cache maintenance). Answered from memory once the folder was
+    /// read (`locate`): it does not say whether the phone is still there (`stops`, P267).
     pub async fn check_dir(&self, dir: &str) -> Result<(), Error> {
         if dir.is_empty() { Ok(()) } else { self.locate(dir).await.map(|_| ()) }
     }

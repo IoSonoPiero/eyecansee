@@ -120,6 +120,35 @@ pub(crate) fn unanswering(e: &Error) -> bool {
     left_at_work(e) || e.0 == "error-phone-disconnected"
 }
 
+/// Why a work on many files stops at the error `e` of one of them, read or written in `places`: a
+/// phone among these is gone or answers nothing (`unanswering`), and each file left would be tried
+/// for nothing and listed with that same reason (P267, 26/12). An error that travelled as text has
+/// its id again (`turn::in_words`, `fault::job_failed`). One not known, as Windows may give, is a
+/// phone unplugged when that phone is no longer among the devices: it is asked nothing. `None`:
+/// `e` is of that file alone; always so without a phone.
+pub(crate) async fn stops(places: &[&source::Store], e: &Error) -> Option<Error> {
+    let phones: Vec<&Arc<Phone>> = places.iter().filter_map(|p| if let source::Store::Mtp(phone) = p { Some(phone) } else { None }).collect();
+    let (id, detail) = e;
+    let told = match *id {
+        "error-detail" => turn::in_words(detail).map(|id| (id, detail.clone())),
+        "batch-failed" => ["error-phone-disconnected", "error-phone-timeout"].into_iter().find(|id| detail.ends_with(&format!(": {id}\u{1}"))).map(|id| (id, String::new())),
+        _ => Some(e.clone()),
+    };
+    if let Some(told) = told.filter(|told| !phones.is_empty() && unanswering(told)) {
+        return Some(told);
+    }
+    // In mtp-rs's words an answer it has no name for: the phone may be leaving the list just now.
+    let leaving = *id == "error-no-device" || (*id == "error-detail" && detail.starts_with("device error: "));
+    for phone in phones {
+        let gone = if leaving { phone.unplugged().await } else { matches!(*id, "error-detail" | "batch-failed") && !phone.listed() };
+        if gone {
+            log!("phone {}: {id} {detail:?}, and it is no longer among the devices: unplugged", phone.serial);
+            return Some(error(mtp_rs::Error::Disconnected));
+        }
+    }
+    None
+}
+
 /// The error `e` of a wait for the phone, with the phone's events (`quiet`) left off when the
 /// phone is still at work (`Quiet::stay`).
 pub(super) fn kept_quiet(e: Error, quiet: Option<Quiet<'_>>) -> Error {

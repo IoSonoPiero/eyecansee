@@ -129,6 +129,9 @@ async fn renamed_aside(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str
         // It stays as it is, and `src` is copied over it as over any file there
         // (`replace::write_replacing`).
         Err(e) => {
+            if let Some(gone) = crate::mtp::stops(&[to], &e).await.filter(|e| e.0 == crate::mtp::DISCONNECTED) {
+                return Err(gone);
+            }
             log!("move {src:?}: {dest:?} not put aside ({e:?}), copied over it");
             return Ok((Renamed::Copy, true));
         }

@@ -109,6 +109,9 @@ pub struct Progress {
     pub staging: Mutex<Option<Staging>>,
     /// A copy the phone makes by itself inside one storage: its window is a modal (`by_phone`).
     pub by_phone: ByPhone,
+    /// From a phone to itself, any of its storages: unplugged, it may still end the file it was
+    /// given, so how many did not arrive is not known (`transfer_end::not_done`).
+    pub inside_phone: AtomicBool,
     /// What the paste did, item by item, as it went (also when it stopped halfway), for Undo (#377).
     pub did: Mutex<Vec<crate::file_undo::Did>>,
     /// The undo of this paste, made at its end (`file_undo::seal`); unset when it did nothing.

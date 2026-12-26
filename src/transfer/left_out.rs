@@ -67,10 +67,16 @@ pub(super) fn failed(path: &str, p: &Progress) -> bool {
     p.refused.lock().unwrap().iter().any(|f| f == path) || p.failed.lock().unwrap().iter().any(|(f, _)| f == path) || p.not_replaced.lock().unwrap().iter().any(|(f, _, _)| f == path)
 }
 
-/// The file `src` that could not be read, `e`: left out, and the copy goes on, unless its folder
-/// cannot be reached either (a server gone, a phone unplugged): then the copy stops with `e`, as
-/// waiting for every file left would take long and copy nothing.
+/// The file `src` that could not be read, `e`: left out, and the copy goes on, unless what it is
+/// read from is gone: then the copy stops with `e`, as waiting for every file left would take long
+/// and copy nothing. A phone says so with the error itself (`mtp::stops`), as its folder is
+/// answered from memory (P267: the copy went on, each file left tried and listed); a server and a
+/// disk when the folder of the file cannot be reached either.
 async fn left_out(from: &Store, src: &str, e: Error, p: &Progress) -> Result<(), Error> {
+    if let Some(gone) = crate::mtp::stops(&[from], &e).await {
+        log!("paste: {src:?} not read ({e:?}), the phone does not answer: stopping");
+        return Err(gone);
+    }
     if let Err(gone) = from.check_dir(&parent(src)).await {
         log!("paste: {src:?} not read ({e:?}), and its folder cannot be reached ({gone:?}): stopping");
         return Err(e);

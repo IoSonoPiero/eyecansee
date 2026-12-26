@@ -1,0 +1,326 @@
+//! A phone unplugged in the middle of a paste (P267; Piero, 26/12, with a true cable: 150 photos,
+//! and each of those left was tried and listed with "The phone was disconnected." beside it). The
+//! paste stops at the first file not read, and its window says why once, on top, then how many
+//! arrived and how many did not. The phones are `mtp::unplugged`'s; the names and the contents of
+//! the files are made up.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+use super::{Choice, Clip, Progress, run};
+use crate::mtp::unplugged::{Plugged, pull};
+use crate::save_dialogs::plain;
+use crate::source::{Error, Store, arrived::LATE};
+
+const FIVE: [&str; 5] = ["DCIM/a.jpg", "DCIM/b.jpg", "DCIM/c.jpg", "DCIM/d.jpg", "DCIM/e.jpg"];
+
+/// What is in the made-up file `path`: not the same in any two.
+fn content(path: &str) -> Vec<u8> {
+    format!("made up: {path};").repeat(9000).into_bytes()
+}
+
+fn phone(what: &str, files: &[&str]) -> Plugged {
+    Plugged::new(what, &files.iter().map(|f| (*f, content(f))).collect::<Vec<_>>())
+}
+
+/// A folder of this computer, gone when dropped.
+struct Pc(PathBuf);
+
+impl Pc {
+    fn new(what: &str) -> Pc {
+        let root = std::env::temp_dir().join(format!("eyecansee-unplugged-pc-{what}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        Pc(root)
+    }
+
+    fn store(&self) -> Store {
+        Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&self.0.to_string_lossy())).unwrap())
+    }
+}
+
+impl Drop for Pc {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Every file below `dir`, hidden ones too, by its path there with "/".
+fn below(dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let name = e.file_name().into_string().unwrap();
+        match e.path().is_dir() {
+            true => found.extend(below(&e.path()).iter().map(|f| format!("{name}/{f}"))),
+            false => found.push(name),
+        }
+    }
+    found.sort();
+    found
+}
+
+/// How a paste ended: the originals gone, the error, the progress.
+type End = (Vec<String>, Result<(), Error>, Progress);
+
+fn paste(from: (&Store, &str), paths: Vec<String>, cut: bool, to: (&Store, &str, &str)) -> End {
+    paste_over(from, paths, cut, to, &HashMap::new())
+}
+
+/// `paste`, with what was chosen for the files already there.
+fn paste_over(from: (&Store, &str), paths: Vec<String>, cut: bool, (to, base, dir): (&Store, &str, &str), choices: &HashMap<String, Choice>) -> End {
+    let clip = Clip { op: from.0.clone(), base: from.1.into(), paths, cut, text: String::new() };
+    let p = Progress::default();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let (gone, r) = rt.block_on(run(&clip, to, base, dir, choices, &p));
+    (gone, r, p)
+}
+
+/// `paths` of `phone` pasted into `pc`, the cable out as soon as `last` (its path there) arrived.
+fn to_pc(phone: &Plugged, pc: &Pc, paths: &[&str], cut: bool, last: &str) -> End {
+    let serial = phone.serial.clone();
+    LATE.lock().unwrap().push((Path::new(&format!("{serial}/{last}")).join("arrived"), Box::new(move || pull(&serial))));
+    taken(phone, pc, paths, cut)
+}
+
+/// `paths` of `phone` pasted into `pc`, in a folder named after the phone: `LATE` is one for all the
+/// tests.
+fn taken(phone: &Plugged, pc: &Pc, paths: &[&str], cut: bool) -> End {
+    let dir = format!("{}/", phone.serial);
+    std::fs::create_dir_all(pc.0.join(&dir)).unwrap();
+    paste((&phone.store, &phone.base()), paths.iter().map(|f| phone.path(f)).collect(), cut, (&pc.store(), "test-pc://", &dir))
+}
+
+/// The window at the end, in Italian: its title and its text, with no list of files under it.
+fn window(cut: bool, r: &Result<(), Error>, p: &Progress) -> (String, String) {
+    let i18n = crate::i18n::I18n::new("it");
+    assert!(crate::transfer_end::transfer_notice(&i18n, cut, ["/to/"; 2], r, p).is_none(), "a list: {:?}", p.failed.lock().unwrap());
+    let part = crate::transfer_end::quiet_copy(&i18n, cut, ["/to/"; 2], r, p);
+    let top = crate::save_dialogs::headed(&i18n.error_md(crate::mtp::DISCONNECTED, ""));
+    assert!(part.warning && part.text.starts_with(&format!("{top}\n\n")), "not on top, in bold: {}", part.text);
+    assert_eq!(part.copy.matches(GONE).count(), 1, "said again: {}", part.copy);
+    assert_eq!(part.copy, plain(&part.text));
+    (part.title, part.copy)
+}
+
+fn said(lines: &[&str]) -> String {
+    lines.join("\n\n")
+}
+
+/// The files `there`, all of them and nothing else (no hidden one half written), as on the phone.
+fn whole(pc: &Pc, phone: &Plugged, there: &[(&str, &str)]) {
+    let dir = pc.0.join(&phone.serial);
+    assert_eq!(below(&dir), there.iter().map(|(f, _)| *f).collect::<Vec<_>>());
+    for (file, original) in there {
+        assert!(std::fs::read(dir.join(file)).unwrap() == content(original), "{file} differs");
+    }
+}
+
+const GONE: &str = "Il telefono è stato scollegato.";
+const TWO: &str = "2 file su 5 copiati in /to/ prima dell'interruzione.";
+const THREE: &str = "3 file non copiati: gli originali sono rimasti dov'erano.";
+/// Of a move of the five, two of them only copied: the phone was gone before their originals went.
+const MOVED: [&str; 4] = [GONE, "0 file su 5 spostati in /to/ prima dell'interruzione.", "2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano.", "3 file non spostati: sono rimasti dov'erano."];
+
+/// Five photos chosen, and their whole folder: two arrived whole, the third is asked of the phone,
+/// and nothing after it.
+#[test]
+fn p267_a_copy_stops_at_the_first_file_not_read() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (what, paths, last, there) in [("five", &FIVE[..], "b.jpg", ["a.jpg", "b.jpg"]), ("folder", &["DCIM/"], "DCIM/b.jpg", ["DCIM/a.jpg", "DCIM/b.jpg"])] {
+        let (phone, pc) = (phone(what, &FIVE), Pc::new(what));
+        let (gone, r, p) = to_pc(&phone, &pc, paths, false, last);
+        assert_eq!(r.as_ref().map_err(|e| e.0), Err(crate::mtp::DISCONNECTED), "{what}: {:?}", p.failed.lock().unwrap());
+        assert_eq!((gone.len(), phone.asked().len()), (0, 1), "{what}: {:?}", phone.asked());
+        whole(&pc, &phone, &[(there[0], "DCIM/a.jpg"), (there[1], "DCIM/b.jpg")]);
+        assert_eq!(window(false, &r, &p), ("Copia interrotta".into(), said(&[GONE, TWO, THREE])), "{what}");
+    }
+}
+
+/// The only file: nothing arrived.
+#[test]
+fn p267_a_file_alone() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (phone, pc) = (phone("alone", &["DCIM/a.jpg"]), Pc::new("alone"));
+    phone.goes_when(|what, _| what == "download");
+    let (_, r, p) = taken(&phone, &pc, &["DCIM/a.jpg"], false);
+    whole(&pc, &phone, &[]);
+    assert_eq!(window(false, &r, &p), ("Copia interrotta".into(), said(&[GONE, "0 file su 1 copiati in /to/ prima dell'interruzione.", "1 file non copiato: l'originale è rimasto dov'era."])));
+}
+
+/// A move: no original goes that did not arrive whole; those that arrived could not be taken away
+/// from the phone, and are counted apart (D350).
+#[test]
+fn p267_a_move_leaves_the_originals() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (phone, pc) = (phone("move", &FIVE), Pc::new("move"));
+    let (gone, r, p) = to_pc(&phone, &pc, &FIVE, true, "b.jpg");
+    assert_eq!((gone.len(), below(&phone.file("DCIM")).len()), (0, 5));
+    whole(&pc, &phone, &[("a.jpg", "DCIM/a.jpg"), ("b.jpg", "DCIM/b.jpg")]);
+    assert_eq!(window(true, &r, &p), ("Spostamento interrotto".into(), said(&MOVED)));
+}
+
+/// As with Piero's cable, half way through a photo: a piece of it arrived already, and nothing of it
+/// stays, under its name or a hidden one. Into this computer, copied and moved, and into another phone.
+#[test]
+fn p267_half_way_through_a_photo() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let half_way = |phone: &Plugged| {
+        let mut pieces = 0;
+        phone.goes_when(move |what, path| {
+            pieces += usize::from(what == "next_chunk" && path.ends_with("c.jpg"));
+            pieces == 2
+        });
+    };
+    let at_a_piece = |phone: &Plugged| {
+        let asked = phone.asked();
+        assert!(asked[0].starts_with("next_chunk ") && !asked.iter().any(|a| a.contains("d.jpg") || a.contains("e.jpg")), "{asked:?}");
+    };
+    for cut in [false, true] {
+        let what = if cut { "half-moved" } else { "half-copied" };
+        let (phone, pc) = (phone(what, &FIVE), Pc::new(what));
+        half_way(&phone);
+        let (gone, r, p) = taken(&phone, &pc, &FIVE, cut);
+        at_a_piece(&phone);
+        assert_eq!((gone.len(), below(&phone.file("DCIM")).len()), (0, 5), "{what}: an original gone");
+        whole(&pc, &phone, &[("a.jpg", "DCIM/a.jpg"), ("b.jpg", "DCIM/b.jpg")]);
+        let wanted = if cut { ("Spostamento interrotto".into(), said(&MOVED)) } else { ("Copia interrotta".into(), said(&[GONE, TWO, THREE])) };
+        assert_eq!(window(cut, &r, &p), wanted, "{what}");
+    }
+
+    let (from, to) = (phone("half-from", &FIVE), phone("half-to", &[]));
+    std::fs::create_dir_all(to.file("DCIM")).unwrap();
+    half_way(&from);
+    let (_, r, p) = paste((&from.store, &from.base()), FIVE.map(|f| from.path(f)).to_vec(), false, (&to.store, &to.base(), &to.path("DCIM/")));
+    at_a_piece(&from);
+    assert_eq!(below(&to.file("DCIM")), ["a.jpg", "b.jpg"]);
+    assert!(["a.jpg", "b.jpg"].iter().all(|f| std::fs::read(to.file("DCIM").join(f)).unwrap() == content(&format!("DCIM/{f}"))));
+    assert_eq!(window(false, &r, &p), ("Copia interrotta".into(), said(&[GONE, TWO, THREE])));
+}
+
+/// Inside the phone itself, which copies and moves by itself: the paste stops there too. The phone
+/// may still end the file it was given, so the window does not say how many did not arrive.
+#[test]
+fn p267_inside_the_phone() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (cut, call, title, done) in [
+        (false, "copy", "Copia interrotta", "2 file su 5 copiati in /to/ prima dell'interruzione."),
+        (true, "move-inside", "Spostamento interrotto", "2 file su 5 spostati in /to/ prima dell'interruzione."),
+    ] {
+        let phone = phone(call, &FIVE);
+        std::fs::create_dir_all(phone.file("Arrivo")).unwrap();
+        phone.goes_when(move |what, path| what == call && path.ends_with("c.jpg"));
+        let (_, r, p) = paste((&phone.store, &phone.base()), FIVE.map(|f| phone.path(f)).to_vec(), cut, (&phone.store, &phone.base(), &phone.path("Arrivo/")));
+        assert_eq!(r.as_ref().map_err(|e| e.0), Err(crate::mtp::DISCONNECTED), "{call}: {:?}", p.failed.lock().unwrap());
+        assert!(!phone.asked().iter().any(|a| a.contains("d.jpg") || a.contains("e.jpg")), "{call}: {:?}", phone.asked());
+        assert_eq!(below(&phone.file("Arrivo")), ["a.jpg", "b.jpg"], "{call}");
+        assert_eq!(window(cut, &r, &p), (title.into(), said(&[GONE, done])), "{call}");
+        assert!(!cut || !copied(&phone), "tried as a copy too: {:?}", phone.asked());
+    }
+}
+
+/// Whether the phone was asked to copy, once the cable was out: what a move it refuses becomes.
+fn copied(phone: &Plugged) -> bool {
+    phone.asked().iter().any(|a| ["copy ", "download ", "upload "].iter().any(|call| a.starts_with(call)))
+}
+
+/// A move inside the phone over a file already there, the cable out as that one steps aside: it stays,
+/// and so does the original, which is not copied over it either (`renames::renamed_over`).
+#[test]
+fn p267_inside_the_phone_over_a_file() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let phone = phone("over", &["DCIM/a.jpg", "DCIM/b.jpg", "DCIM/c.jpg", "Arrivo/b.jpg"]);
+    phone.goes_when(|what, path| what == "rename" && path.ends_with("Arrivo/b.jpg"));
+    let paths = ["DCIM/a.jpg", "DCIM/b.jpg", "DCIM/c.jpg"].map(|f| phone.path(f)).to_vec();
+    let replace = HashMap::from([(phone.path("DCIM/b.jpg"), Choice::Replace)]);
+    let (_, r, p) = paste_over((&phone.store, &phone.base()), paths, true, (&phone.store, &phone.base(), &phone.path("Arrivo/")), &replace);
+    assert!(phone.asked().iter().any(|a| a.starts_with("rename ")), "the cable never went");
+    assert!(!copied(&phone), "tried as a copy too: {:?}", phone.asked());
+    assert_eq!((below(&phone.file("DCIM")), below(&phone.file("Arrivo"))), (vec!["b.jpg".to_string(), "c.jpg".into()], vec!["a.jpg".to_string(), "b.jpg".into()]));
+    assert!(std::fs::read(phone.file("Arrivo/b.jpg")).unwrap() == content("Arrivo/b.jpg"), "the file there changed");
+    assert_eq!(window(true, &r, &p), ("Spostamento interrotto".into(), said(&[GONE, "1 file su 3 spostati in /to/ prima dell'interruzione."])));
+}
+
+/// Photos with their sidecar: the cable goes between the first photo and its own.
+#[test]
+fn p267_a_photo_with_its_sidecar() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let files = ["DCIM/a.CR2", "DCIM/a.CR2.xmp", "DCIM/b.CR2", "DCIM/b.CR2.xmp"];
+    let (phone, pc) = (phone("sidecar", &files), Pc::new("sidecar"));
+    let (_, r, p) = to_pc(&phone, &pc, &["DCIM/a.CR2", "DCIM/b.CR2"], false, "a.CR2");
+    assert_eq!(phone.asked().len(), 1, "{:?}", phone.asked());
+    whole(&pc, &phone, &[("a.CR2", "DCIM/a.CR2")]);
+    assert_eq!(window(false, &r, &p).1, said(&[GONE, "1 file su 2 copiati in /to/ prima dell'interruzione.", "1 file non copiato: l'originale è rimasto dov'era."]));
+}
+
+/// To another phone, the one read unplugged; and from the computer, the one written.
+#[test]
+fn p267_to_a_phone() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let to = phone("to", &[]);
+    let from = phone("from", &FIVE);
+    from.goes_when(|what, path| what == "download" && path.ends_with("c.jpg"));
+    std::fs::create_dir_all(to.file("DCIM")).unwrap();
+    let dir = to.path("DCIM/");
+    let (_, r, p) = paste((&from.store, &from.base()), FIVE.map(|f| from.path(f)).to_vec(), false, (&to.store, &to.base(), &dir));
+    assert_eq!((from.asked().len(), below(&to.file("DCIM"))), (1, vec!["a.jpg".to_string(), "b.jpg".into()]), "{:?}", from.asked());
+    assert_eq!(window(false, &r, &p), ("Copia interrotta".into(), said(&[GONE, TWO, THREE])));
+
+    let (to, pc) = (phone("written", &[]), Pc::new("written"));
+    std::fs::create_dir_all(to.file("DCIM")).unwrap();
+    std::fs::create_dir_all(pc.0.join("DCIM")).unwrap();
+    FIVE.iter().for_each(|f| std::fs::write(pc.0.join(f), content(f)).unwrap());
+    to.goes_when(|what, path| what == "upload" && path.ends_with("c.jpg"));
+    let (_, r, p) = paste((&pc.store(), "test-pc://"), FIVE.map(String::from).to_vec(), false, (&to.store, &to.base(), &dir));
+    assert_eq!(to.names("DCIM"), ["a.jpg", "b.jpg"]);
+    assert!(to.names("DCIM").iter().all(|f| std::fs::read(to.file("DCIM").join(f)).unwrap() == content(&format!("DCIM/{f}"))));
+    assert_eq!(window(false, &r, &p), ("Copia interrotta".into(), said(&[GONE, TWO, THREE])));
+}
+
+/// Windows can say an unplugged phone with an error not among those known (WPD's, made up here):
+/// the phone no longer among the devices, it is the same end. Still there, that error is of the file
+/// alone, left out, and the copy goes on.
+#[test]
+fn p267_an_error_not_known() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let unknown = || mtp_rs::Error::Other { detail: "HRESULT 0x80004005: made up".into() };
+    let (gone, pc) = (phone("unknown", &FIVE), Pc::new("unknown"));
+    gone.says(unknown);
+    let (_, r, p) = to_pc(&gone, &pc, &FIVE, false, "b.jpg");
+    assert_eq!(gone.asked().len(), 1, "{:?}", gone.asked());
+    assert_eq!(window(false, &r, &p), ("Copia interrotta".into(), said(&[GONE, TWO, THREE])));
+
+    let (there, pc) = (phone("listed", &FIVE), Pc::new("listed"));
+    there.says(unknown);
+    let device = there.stays_listed();
+    let (_, r, p) = to_pc(&there, &pc, &FIVE, false, "b.jpg");
+    device.into_iter().for_each(mtp_rs::virtual_device::unregister_virtual_device);
+    assert_eq!((r, p.failed.lock().unwrap().len(), p.files.load(Ordering::Relaxed)), (Ok(()), 3, 2));
+}
+
+/// A server that does not give one file, its folder still there: that file is left out and named, the
+/// others arrive. A guard: it was so before P267 too, and whether the server is there is still asked of
+/// the folder, never told by the error (`mtp::stops`).
+#[test]
+fn p267_a_server_goes_on() {
+    use crate::audit_family_1::fake_ftp;
+    let mut tree = fake_ftp::Tree::default();
+    tree.folder("/album", &[("a.jpg", b"made up a"), ("b.jpg", b"made up b"), ("c.jpg", b"made up c")]);
+    tree.files.remove("/album/b.jpg");
+    let (target, tree) = fake_ftp::start(tree);
+    let pc = Pc::new("server");
+    let from = Store::Ftp(crate::ftp::Server::shared(target));
+    // The folder, so the sizes come from its listing, which has "b.jpg": refused only once read.
+    let (_, r, p) = paste((&from, "ftp://test/"), vec!["album/".into()], false, (&pc.store(), "test-pc://", ""));
+    let failed: Vec<String> = p.failed.lock().unwrap().iter().map(|(f, _)| f.clone()).collect();
+    assert_eq!((&r, failed, below(&pc.0)), (&Ok(()), vec!["album/b.jpg".to_string()], vec!["album/a.jpg".to_string(), "album/c.jpg".into()]));
+    let log = tree.lock().unwrap().log.clone();
+    let read = |file: &str| log.iter().position(|l| l.starts_with("RETR") && l.ends_with(file)).unwrap_or_else(|| panic!("{file}: {log:?}"));
+    assert!(log[read("b.jpg")..read("c.jpg")].iter().any(|l| l.starts_with("CWD") && l.trim_end_matches('/').ends_with("album")), "{log:?}");
+    let n = crate::transfer_end::transfer_notice(&crate::i18n::I18n::new("it"), false, ["/to/"; 2], &r, &p).unwrap();
+    assert!(n.title == "Copiato in parte" && !n.text.contains("scollegato"), "{}: {}", n.title, n.text);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    for (id, detail) in [(crate::source::SILENT, "x"), (crate::source::NETWORK_UNREACHED, ""), ("error-detail", "connection reset"), ("error-no-device", ""), ("batch-failed", "a.mp4: batch-failed-other\u{1}"), (crate::mtp::DISCONNECTED, "x")] {
+        assert_eq!(rt.block_on(crate::mtp::stops(&[&from, &pc.store()], &(id, detail.into()))), None, "{id}: no phone here");
+    }
+}

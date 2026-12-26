@@ -57,11 +57,25 @@ pub(super) trait Answer {
     fn failure(&mut self) -> Option<&mut mtp_rs::Error> {
         None
     }
+
+    /// In the tests: the answer of a call to a phone unplugged (`unplugged`), for one that can say it.
+    #[cfg(test)]
+    fn failed(_: mtp_rs::Error) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        None
+    }
 }
 
 impl<T> Answer for Result<T, mtp_rs::Error> {
     fn failure(&mut self) -> Option<&mut mtp_rs::Error> {
         self.as_mut().err()
+    }
+
+    #[cfg(test)]
+    fn failed(e: mtp_rs::Error) -> Option<Self> {
+        Some(Err(e))
     }
 }
 
@@ -91,11 +105,11 @@ pub(crate) fn in_words(text: &str) -> Option<&'static str> {
 #[cfg(test)]
 pub(super) static PULLED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// What the USB library says of a transfer cut so, for a phone in `PULLED`.
+/// What the USB library says of a transfer cut so, for a phone in `PULLED`, or `unplugged`.
 #[cfg(test)]
 pub(super) fn pulled(serial: &str) -> Option<mtp_rs::Error> {
     let pulled = PULLED.lock().unwrap().iter().any(|s| s == serial);
-    pulled.then(|| mtp_rs::Error::Io { message: "hardware fault or protocol violation".into() })
+    pulled.then(|| mtp_rs::Error::Io { message: "hardware fault or protocol violation".into() }).or_else(|| super::unplugged::cut(serial))
 }
 
 impl Phone {
@@ -119,11 +133,10 @@ impl Phone {
     /// Whether the phone is no longer among the USB devices, asked after a call failed (`heard`).
     /// Still listed, its leaving is waited for: the system's own notice, for `UNPLUG` at most,
     /// once (`WAITED`). A list that cannot be read is not an answer: not unplugged.
-    async fn unplugged(&self) -> bool {
+    pub(super) async fn unplugged(&self) -> bool {
         use futures_util::StreamExt;
         let mine = |d: &mtp_rs::mtp::MtpDeviceInfo| d.serial_number.as_deref() == Some(self.serial.as_str());
-        let listed = || MtpDevice::list_devices().map_or(true, |all| all.iter().any(mine));
-        if !listed() {
+        if !self.listed() {
             return true;
         }
         {
@@ -141,7 +154,12 @@ impl Phone {
                 }
             }
         };
-        tokio::time::timeout(UNPLUG, left).await.is_ok() || !listed()
+        tokio::time::timeout(UNPLUG, left).await.is_ok() || !self.listed()
+    }
+
+    /// Whether the phone is among the USB devices now; also when their list cannot be read.
+    pub(super) fn listed(&self) -> bool {
+        MtpDevice::list_devices().map_or(true, |all| all.iter().any(|d| d.serial_number.as_deref() == Some(self.serial.as_str())))
     }
 
     /// The phone's turn, once it comes. With EyeCanSee closing it goes straight to who waits next,
@@ -172,6 +190,13 @@ impl Phone {
         let waited = t.elapsed();
         let mut r = {
             let _waiting = Waiting::start(&self.serial, what, path);
+            #[cfg(test)]
+            let call = async {
+                match super::unplugged::refused(&self.serial, what, path).and_then(T::failed) {
+                    Some(failed) => failed,
+                    None => call.await,
+                }
+            };
             call.await
         };
         let took = t.elapsed() - waited;

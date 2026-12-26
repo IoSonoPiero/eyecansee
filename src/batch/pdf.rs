@@ -121,14 +121,14 @@ impl One {
         Ok(())
     }
 
-    /// Every picture seen: the PDF written into `dest` of `out`, under a name free there. Cancelled,
-    /// nothing is written and its pictures are not done.
+    /// Every picture seen: the PDF written into `dest` of `out`, under a name free there. Cancelled, or
+    /// with the phone of the pictures gone, nothing is written and its pictures are not done.
     pub(super) async fn write(self, p: &Progress, out: &Store, dest: &str) {
         if p.one_pdf.lock().unwrap().is_some() {
             return;
         }
         let One { name, doc, images, before, left_out_meta } = self;
-        if p.cancel.load(Ordering::Relaxed) {
+        if p.cancel.load(Ordering::Relaxed) || p.phone_gone() {
             p.done.fetch_sub(images, Ordering::Relaxed);
             return;
         }
