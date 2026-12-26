@@ -230,6 +230,20 @@ struct PassAt {
     last: [i32; 2],
 }
 
+impl PassAt {
+    /// The shader's `Pass`, byte by byte.
+    fn bytes(&self, mitchell: bool) -> Vec<u8> {
+        let mut b = Vec::with_capacity(32);
+        for v in [self.origin, self.step, filter_width(self.step, mitchell)] {
+            b.extend(v.to_le_bytes());
+        }
+        for v in [self.axis as i32, self.offset, mitchell as i32, self.last[0], self.last[1]] {
+            b.extend(v.to_le_bytes());
+        }
+        b
+    }
+}
+
 /// Where the two passes read: how many rows of the picture the rows pass reads (`rows_read`;
 /// the first is its `offset`), and each pass.
 #[derive(Debug, PartialEq)]
@@ -337,9 +351,7 @@ struct Smoother {
     rs: RenderState,
     /// To ask for another frame.
     ctx: egui::Context,
-    layout: wgpu::BindGroupLayout,
-    rows: wgpu::RenderPipeline,
-    columns: wgpu::RenderPipeline,
+    filter: Filter,
     slots: Vec<Slot>,
     next: usize,
 }
@@ -352,43 +364,107 @@ const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// every frame.
 const GRAIN: u32 = 256;
 
+/// The two passes on the graphics card, without egui.
+struct Filter {
+    layout: wgpu::BindGroupLayout,
+    rows: wgpu::RenderPipeline,
+    columns: wgpu::RenderPipeline,
+}
+
+/// One picture to filter (`Filter::passes`).
+struct Work<'a> {
+    source: &'a wgpu::TextureView,
+    /// Between the passes, at least `out[0]` × the plan's rows, and the result, at least `out`.
+    mid: &'a wgpu::TextureView,
+    result: &'a wgpu::TextureView,
+    uniforms: &'a [wgpu::Buffer; 2],
+    plan: &'a Plan,
+    out: [u32; 2],
+    mitchell: bool,
+}
+
+impl Filter {
+    fn new(device: &wgpu::Device) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("smooth"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("smooth"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("smooth"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+        let pipeline = |entry: &str, format| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("smooth"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(entry), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })] }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let (rows, columns) = (pipeline("rows", MID), pipeline("columns", OUT));
+        Filter { layout, rows, columns }
+    }
+
+    /// What the passes of one picture read their numbers from.
+    fn uniforms(device: &wgpu::Device) -> [wgpu::Buffer; 2] {
+        let uniform = || device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("smooth"), contents: &[0; 32], usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST });
+        [uniform(), uniform()]
+    }
+
+    /// The two passes of one picture, put in `encoder`.
+    fn passes(&self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, w: &Work) {
+        queue.write_buffer(&w.uniforms[0], 0, &w.plan.passes[0].bytes(w.mitchell));
+        queue.write_buffer(&w.uniforms[1], 0, &w.plan.passes[1].bytes(w.mitchell));
+        let bind = |view: &wgpu::TextureView, uniforms: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("smooth"),
+                layout: &self.layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }, wgpu::BindGroupEntry { binding: 1, resource: uniforms.as_entire_binding() }],
+            })
+        };
+        let (first_bind, second_bind) = (bind(w.source, &w.uniforms[0]), bind(w.mid, &w.uniforms[1]));
+        for (view, pipeline, group, size) in [(w.mid, &self.rows, &first_bind, [w.out[0], w.plan.rows]), (w.result, &self.columns, &second_bind, w.out)] {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("smooth"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_viewport(0.0, 0.0, size[0] as f32, size[1] as f32, 0.0, 1.0);
+            pass.set_scissor_rect(0, 0, size[0], size[1]);
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+}
+
 /// With eframe's graphics card, at the start.
 pub(crate) fn init(rs: &RenderState, ctx: &egui::Context) {
-    let device = &rs.device;
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("smooth"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("smooth"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
-                count: None,
-            },
-        ],
-    });
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("smooth"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-    let pipeline = |entry: &str, format| {
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("smooth"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(entry), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })] }),
-            multiview_mask: None,
-            cache: None,
-        })
-    };
-    let (rows, columns) = (pipeline("rows", MID), pipeline("columns", OUT));
-    *SMOOTHER.lock().unwrap() = Some(Smoother { rs: rs.clone(), ctx: ctx.clone(), layout, rows, columns, slots: Vec::new(), next: 0 });
+    *SMOOTHER.lock().unwrap() = Some(Smoother { rs: rs.clone(), ctx: ctx.clone(), filter: Filter::new(&rs.device), slots: Vec::new(), next: 0 });
 }
 
 /// At the start of each frame: the pictures of the frame before not drawn again are let go.
@@ -419,11 +495,11 @@ pub(crate) fn resampled(pic: &Picture, scale: f32, uv: egui::Rect, out: [u32; 2]
     let mitchell = filter == crate::settings::SmoothFilter::Mitchell;
     let source: &egui::TextureHandle = if filter == crate::settings::SmoothFilter::Halves { pic.texture_at(scale) } else { pic };
     let texture = s.rs.renderer.read().texture(&source.id())?.texture.clone()?;
-    let Plan { rows, passes } = plan([texture.width(), texture.height()], uv, out, mitchell);
-    if rows > max {
+    let plan = plan([texture.width(), texture.height()], uv, out, mitchell);
+    if plan.rows > max {
         return None;
     }
-    let slot = s.slot([out[0], rows], out);
+    let slot = s.slot([out[0], plan.rows], out);
     let key: Key = (source.id(), pic.version(), [uv.min.x, uv.min.y, uv.max.x, uv.max.y].map(f32::to_bits), out, mitchell);
     let extent = |o: &wgpu::Texture| egui::vec2(out[0] as f32 / o.width() as f32, out[1] as f32 / o.height() as f32);
     let ask = s.slots[slot].memo.ask_sized(key, pic.on_card(s.ctx.cumulative_frame_nr()), [texture.width(), texture.height()].map(|v| v as usize), source.resolution());
@@ -433,52 +509,13 @@ pub(crate) fn resampled(pic: &Picture, scale: f32, uv: egui::Rect, out: [u32; 2]
     if matches!(ask, Ask::Kept | Ask::Waits | Ask::Plain) {
         return (ask != Ask::Plain).then(|| (s.slots[slot].id, extent(&s.slots[slot].out.0)));
     }
-    let pass = |p: &PassAt| {
-        let mut b = Vec::with_capacity(32);
-        for v in [p.origin, p.step, filter_width(p.step, mitchell)] {
-            b.extend(v.to_le_bytes());
-        }
-        for v in [p.axis as i32, p.offset, mitchell as i32, p.last[0], p.last[1]] {
-            b.extend(v.to_le_bytes());
-        }
-        b
-    };
     let s = guard.as_mut()?;
     let slot = &s.slots[slot];
-    let queue = &s.rs.queue;
-    queue.write_buffer(&slot.uniforms[0], 0, &pass(&passes[0]));
-    queue.write_buffer(&slot.uniforms[1], 0, &pass(&passes[1]));
     let source_view = texture.create_view(&Default::default());
-    let bind = |view: &wgpu::TextureView, uniforms: &wgpu::Buffer| {
-        s.rs.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("smooth"),
-            layout: &s.layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }, wgpu::BindGroupEntry { binding: 1, resource: uniforms.as_entire_binding() }],
-        })
-    };
-    let (first_bind, second_bind) = (bind(&source_view, &slot.uniforms[0]), bind(&slot.mid.1, &slot.uniforms[1]));
     let mut encoder = s.rs.device.create_command_encoder(&Default::default());
-    for (view, pipeline, group, size) in [(&slot.mid.1, &s.rows, &first_bind, [out[0], rows]), (&slot.out.1, &s.columns, &second_bind, out)] {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("smooth"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_viewport(0.0, 0.0, size[0] as f32, size[1] as f32, 0.0, 1.0);
-        pass.set_scissor_rect(0, 0, size[0], size[1]);
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, group, &[]);
-        pass.draw(0..3, 0..1);
-    }
-    queue.submit([encoder.finish()]);
+    let work = Work { source: &source_view, mid: &slot.mid.1, result: &slot.out.1, uniforms: &slot.uniforms, plan: &plan, out, mitchell };
+    s.filter.passes(&s.rs.device, &s.rs.queue, &mut encoder, &work);
+    s.rs.queue.submit([encoder.finish()]);
     Some((slot.id, extent(&slot.out.0)))
 }
 
@@ -543,8 +580,7 @@ impl Smoother {
                     None => renderer.register_native_texture(&self.rs.device, &out.1, wgpu::FilterMode::Linear),
                 };
                 drop(renderer);
-                let uniform = || self.rs.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("smooth"), contents: &[0; 32], usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST });
-                let slot = Slot { mid, out, id, uniforms: [uniform(), uniform()], used: true, memo: Memo::default(), small: 0 };
+                let slot = Slot { mid, out, id, uniforms: Filter::uniforms(&self.rs.device), used: true, memo: Memo::default(), small: 0 };
                 if i < self.slots.len() {
                     self.slots[i] = slot;
                 } else {
