@@ -8,7 +8,7 @@
 
 use mtp_rs::mtp::{NewObjectInfo, ObjectHandle, Storage, UploadPacing};
 
-use super::{Phone, UNEXPLAINED, cache, error};
+use super::{Phone, UNEXPLAINED, cache, error, gone};
 use crate::source::{self, Error, NOT_FOUND};
 
 /// The phone does not take the name of a file (`Phone::takes_name`): said with the name; a paste
@@ -19,7 +19,7 @@ pub(crate) const NAME_REFUSED: &str = "error-phone-name-refused";
 /// gives a response code it has no meaning for as `Other`): it may be the name. Not a timeout, a
 /// phone gone or busy, a full storage: only here is the folder read again.
 fn refused_unnamed(e: &mtp_rs::Error) -> bool {
-    matches!(e, mtp_rs::Error::Other { .. })
+    matches!(e, mtp_rs::Error::Other { .. }) && !gone(e)
 }
 
 /// Whether `name` ends with a dot or a blank: a name no item of a phone is given (D322, 24/12).
@@ -75,6 +75,20 @@ impl Phone {
             Err((NOT_FOUND, _)) => Ok(()),
             free => free,
         }
+    }
+
+    /// The object `h`, at `path`, given the name `new_name`. Refused for no reason the phone names
+    /// ("device error: HRESULT 0x80004005" for "what?.jpg", Redmi Note 9 Pro on Windows, 26/12), it
+    /// is the name when it is one a phone may refuse (`part::may_be_refused`), said as for a new
+    /// file or folder (`takes_name`), unless the phone, asked for its free space, is gone.
+    pub(super) async fn give_name(&self, (storage, h): (&Storage, ObjectHandle), path: &str, new_name: &str) -> Result<(), Error> {
+        let Err(cause) = self.queued("rename", path, storage.rename(h, new_name)).await else { return Ok(()) };
+        if !refused_unnamed(&cause) || !super::part::may_be_refused(new_name) {
+            return Err(error(cause));
+        }
+        log!("phone {}: {path:?} not renamed {new_name:?} ({cause})", self.serial);
+        self.free_space(path).await?;
+        Err((NAME_REFUSED, new_name.to_string()))
     }
 
     /// The error of the upload of `path` that failed with `cause`: a half-written object it
@@ -197,6 +211,55 @@ mod tests {
         for named in [mtp_rs::Error::Timeout, mtp_rs::Error::Disconnected, mtp_rs::Error::Busy, mtp_rs::Error::StorageFull, mtp_rs::Error::NoAnswerAfterData] {
             assert!(!refused_unnamed(&named), "{named}");
         }
+        // Unplugged, in the words of Windows (26/12).
+        assert!(!refused_unnamed(&mtp_rs::Error::Other { detail: "HRESULT 0x800701b1: made up".into() }));
+    }
+
+    /// Rename with a name the phone does not take (26/12) said "device error: HRESULT 0x80004005"
+    /// on the bar: it is said as for a new file or folder, for a file, a folder, and a copy or a
+    /// move inside the phone that gives a new name, and everything stays as it was. A good name
+    /// refused keeps the phone's error; with the phone unplugged it is not the name. The virtual
+    /// phone answers GeneralError to each: to a name this computer's disk does not hold, and to one
+    /// with ".." in it.
+    #[test]
+    fn a_rename_the_phone_refuses_says_the_name() {
+        use std::sync::atomic::AtomicBool;
+        let _one = super::super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("eyecansee-rename-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in ["DCIM/album", "DCIM/other"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("DCIM/a.jpg"), "made up for the tests").unwrap();
+        let (location, op) = crate::mtp::tests::virtual_phone(&root, "rename-refused");
+        let crate::source::Store::Mtp(phone) = &op else { unreachable!() };
+        let names = |dir: &str| {
+            let mut v: Vec<String> = std::fs::read_dir(root.join(dir)).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            v.sort();
+            v
+        };
+        let bad = if cfg!(windows) { "what?.jpg".to_string() } else { "\u{e8}".repeat(200) };
+        let (file, folder, other) = ("Internal storage/DCIM/a.jpg", "Internal storage/DCIM/album/", "Internal storage/DCIM/other/");
+        let refused = Err((NAME_REFUSED, bad.clone()));
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            for path in [file, folder] {
+                assert_eq!(op.rename(path, &bad).await.map(|_| ()), refused, "{path}");
+                let good = op.rename(path, "a..b.jpg").await.unwrap_err();
+                assert_eq!(good.0, "error-detail", "{path}: a name with nothing a phone refuses: {good:?}");
+            }
+            assert_eq!(phone.move_into(file, other, &bad).await, refused, "moved");
+            for dir in ["Internal storage/DCIM/", other] {
+                assert_eq!(phone.copy_inside(file, &format!("{dir}{bad}"), &AtomicBool::new(false)).await, refused, "copied into {dir}");
+            }
+            assert_eq!((names("DCIM"), names("DCIM/other")), (["a.jpg", "album", "other"].map(String::from).to_vec(), Vec::new()));
+            super::super::turn::PULLED.lock().unwrap().push(phone.serial.clone());
+            mtp_rs::virtual_device::unregister_virtual_device(location);
+            let unplugged = op.rename(file, &bad).await.unwrap_err();
+            assert_eq!(unplugged.0, super::super::DISCONNECTED, "unplugged: {unplugged:?}");
+        });
+        super::super::turn::PULLED.lock().unwrap().retain(|s| *s != phone.serial);
+        drop(op);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// TFS (19/12): a copy to a phone whose reader stops halfway leaves nothing there: a new file

@@ -99,4 +99,40 @@ mod tests {
             assert!(!super::unnamed(&super::super::error(named)));
         }
     }
+
+    /// Unplugged during a copy to it on Windows (26/12), the phone was said to have no free space:
+    /// WPD gives the reading of a storage that failed as 0 bytes free of 0, here as of a phone in
+    /// `PULLED`. It is said unplugged, or silent while it is still listed; one with room is said to
+    /// give no reason, a full one is still said full. With the code of that day it is said
+    /// unplugged with nothing asked.
+    #[test]
+    fn a_phone_that_does_not_answer_is_not_full() {
+        use crate::mtp::{DISCONNECTED, Phone, UNEXPLAINED, error, turn::PULLED};
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("eyecansee-not-full-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("DCIM")).unwrap();
+        std::fs::write(root.join("DCIM/a.jpg"), "made up for the tests").unwrap();
+        let path = "Internal storage/DCIM/b.mp4";
+        let failed = |code: &str| mtp_rs::Error::Other { detail: format!("HRESULT {code}: made up") };
+        for (capacity, there) in [(1 << 30, UNEXPLAINED), (10, "error-phone-space")] {
+            let serial = format!("eyecansee-test-not-full-{capacity}-{}", std::process::id());
+            let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity, backing_dir: root.clone(), read_only: false };
+            let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() });
+            let phone = Phone::new(&serial);
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let storage = phone.locate("Internal storage/").await.unwrap().0;
+                let said = async |code| phone.not_uploaded(&storage, path, failed(code), None).await.0;
+                assert_eq!(said("0x80004005").await, there, "capacity {capacity}");
+                PULLED.lock().unwrap().push(serial.clone());
+                assert_eq!(said("0x80004005").await, "error-phone-timeout", "capacity {capacity}: still listed");
+                unregister_virtual_device(device.location_id);
+                assert_eq!(said("0x80004005").await, DISCONNECTED, "capacity {capacity}: no longer listed");
+                PULLED.lock().unwrap().retain(|s| *s != serial);
+                assert_eq!(said("0x800701b1").await, DISCONNECTED, "capacity {capacity}: the code of a device that is not there");
+                assert_eq!(phone.unexplained(path, error(failed("0x800701b1"))).await.0, DISCONNECTED);
+            });
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
