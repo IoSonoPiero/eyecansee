@@ -177,7 +177,10 @@ fn bring_back_told(away: &Away, trash: &Trash, half: &Half, rename: fn(&Path, &P
             if meta.len() != *size || meta.modified().ok() != *modified {
                 return Err(Why::Gone);
             }
-            rename(held, place).map_err(|e| Why::Failed(e.to_string()))?;
+            rename(held, place).map_err(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => Why::Taken,
+                _ => Why::Failed(e.to_string()),
+            })?;
             // The trash folder goes when nothing else is in it.
             if let Some(dir) = held.parent() {
                 let _ = std::fs::remove_dir(dir);

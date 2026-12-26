@@ -207,13 +207,14 @@ static SHUT: std::sync::LazyLock<Shut> = std::sync::LazyLock::new(Default::defau
 /// or "in use" (32), seen on a folder just written. Any other error comes back at once. `wait`: the
 /// pause before a new try. A folder that refuses for good does not cost a wait for each of its files:
 /// once given up, the renames from or to it (`shut`) are tried once each, until one is done; not those
-/// that give an item its name back after a failure (`always`), which would stay hidden.
+/// that give an item its name back after a failure (`always`), which would stay hidden. A `to` that was
+/// free and has an item after a wait is taken: another program put it there meanwhile.
 // ponytail: where files that go alternate with files that cannot, each of the latter waits again.
 #[cfg(any(windows, test))]
 fn patient((from, to): (&Path, &Path), (shut, always): (&Shut, bool), rename: impl Fn() -> std::io::Result<()>, wait: impl Fn(std::time::Duration)) -> std::io::Result<()> {
     let folders = || [from, to].into_iter().filter_map(Path::parent);
     let shut = || shut.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut tries = 1;
+    let (mut tries, mut free) = (1, false);
     loop {
         let Err(e) = rename() else {
             folders().for_each(|dir| _ = shut().remove(dir));
@@ -228,8 +229,11 @@ fn patient((from, to): (&Path, &Path), (shut, always): (&Shut, bool), rename: im
         #[cfg(test)]
         super::arrived::late(&from.join("refused"));
         // Asked at the first try only: another job that gives up does not cut the wait of this one.
-        if tries == 1 && !always && folders().any(|dir| shut().contains(dir)) {
-            return Err(e);
+        if tries == 1 {
+            if !always && folders().any(|dir| shut().contains(dir)) {
+                return Err(e);
+            }
+            free = to.symlink_metadata().is_err();
         }
         let Some(ms) = WAITS.get(tries - 1) else {
             log!("rename {from:?} to {to:?}: given up at try {tries}: {e}");
@@ -237,6 +241,10 @@ fn patient((from, to): (&Path, &Path), (shut, always): (&Shut, bool), rename: im
             return Err(e);
         };
         wait(std::time::Duration::from_millis(*ms));
+        if free && to.symlink_metadata().is_ok() {
+            // ERROR_ALREADY_EXISTS; EEXIST in the tests of Linux.
+            return Err(std::io::Error::from_raw_os_error(if cfg!(windows) { 183 } else { 17 }));
+        }
         tries += 1;
     }
 }
@@ -292,8 +300,10 @@ pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
 pub(super) fn rename_new(from: &Path, to: &Path, back: bool) -> Result<(), Error> {
     let detail = |e: std::io::Error| ("error-detail", e.to_string());
     let exists = || ("error-exists", to.display().to_string());
+    // Taken while it was waited for.
+    let not_named = |e: std::io::Error| if e.kind() == std::io::ErrorKind::AlreadyExists { exists() } else { detail(e) };
     if to.symlink_metadata().is_err() {
-        return rename_waiting(from, to, back).map_err(detail);
+        return rename_waiting(from, to, back).map_err(not_named);
     }
     if !only_case(from, to) {
         return Err(exists());
@@ -302,7 +312,7 @@ pub(super) fn rename_new(from: &Path, to: &Path, back: bool) -> Result<(), Error
     rename_waiting(from, &step, back).map_err(detail)?;
     rename_waiting(&step, to, back).map_err(|e| {
         let _ = rename_back(&step, from);
-        detail(e)
+        not_named(e)
     })
 }
 
@@ -877,6 +887,37 @@ mod tests {
         assert_eq!(tried(&shut, ("a/.x", "a/x"), &[5, 5]), (Some(5), 1, 0), "the folder is shut");
         assert_eq!(tried_as((&shut, true), ("a/.x", "a/x"), &never).1, WAITS.len() + 1);
         assert_eq!(tried_as((&shut, true), ("a/.x", "a/x"), &[5, 5]), (None, 3, 30));
+    }
+
+    /// WINRIN: a file another program makes under the free name while it is waited for is never
+    /// replaced; one that was there all along is, as by any rename. Made-up contents.
+    #[test]
+    fn winrin_a_name_taken_during_the_wait_is_not_replaced() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-local-winrin-{}", std::process::id()));
+        for there in [false, true] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let (from, to) = (dir.join("from"), dir.join("to"));
+            std::fs::write(&from, b"moved, made up").unwrap();
+            if there {
+                std::fs::write(&to, b"there before, made up").unwrap();
+            }
+            let tries = std::cell::Cell::new(0);
+            let rename = || {
+                tries.set(tries.get() + 1);
+                if tries.get() == 1 { Err(std::io::Error::from_raw_os_error(5)) } else { std::fs::rename(&from, &to) }
+            };
+            let r = patient((&from, &to), (&Shut::default(), false), rename, |_| std::fs::write(&to, b"come meanwhile, made up").unwrap());
+            let read = |p: &Path| std::fs::read(p).ok();
+            if there {
+                r.unwrap();
+                assert_eq!((read(&from), read(&to).unwrap()), (None, b"moved, made up".to_vec()));
+            } else {
+                assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+                assert_eq!((read(&from).unwrap(), read(&to).unwrap()), (b"moved, made up".to_vec(), b"come meanwhile, made up".to_vec()));
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// WINRIN: `Store::rename` in a folder where a rename was given up, a file of the item open
