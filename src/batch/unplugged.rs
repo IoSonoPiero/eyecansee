@@ -41,6 +41,7 @@ fn told(p: &Progress, left: usize) -> Summary {
     let o = Outcome { one_pdf: one.as_ref(), ..outcome(&failed, p.saved.lock().unwrap().len(), p.done.load(Ordering::Relaxed), p.total.load(Ordering::Relaxed)) };
     let s = summary(&i18n, "batch-title", &o, "/p/converted".into());
     let top = crate::save_dialogs::headed(&i18n.error_md(crate::mtp::DISCONNECTED, ""));
+    assert_eq!(s.title, "Conversione interrotta");
     assert!(s.warning && s.groups.is_empty() && s.text.starts_with(&format!("{top}\n\n")), "{}", s.text);
     assert_eq!(s.copy.matches("scollegato").count(), 1, "{}", s.copy);
     assert!(s.copy.contains(&format!("{left} file non fatti")), "{}", s.copy);
@@ -79,6 +80,25 @@ fn into_a_phone() {
     assert_eq!((p.saved.lock().unwrap().clone(), phone.names("out")), (vec![phone.path("out/a.jpg")], vec!["a.jpg".to_string()]));
     assert_eq!(*p.current.lock().unwrap(), "b.png", "the third begun");
     assert!(!phone.asked().is_empty() && !phone.asked().iter().any(|a| a.contains("c.jpg")), "{:?}", phone.asked());
+    told(&p, 2);
+}
+
+/// TIFFs of several pages into a phone, a file for each page, the cable out as the second page is
+/// written: the third is not even made, nor is the other TIFF begun. The page that arrived stays.
+#[test]
+fn pages_into_a_phone() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let phone = Plugged::new("pages", &[("DCIM/there.png", picture())]);
+    phone.goes_when(|what, path| what == "upload" && path.contains("(page 2)"));
+    let (dir, op) = pc("pages");
+    let two = ["one.tif", "two.tif"];
+    two.iter().for_each(|f| std::fs::write(dir.join(f), pages::tests::tiff(&[(40, 10), (60, 20), (80, 30)])).unwrap());
+    let job = Job { format: Some(Format::Jpeg), page: "page".into(), ..Default::default() };
+    let p = converted(&op, two.map(String::from).to_vec(), (&phone.store, phone.path("out/")), job);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(phone.names("out"), ["one (page 1).jpg"]);
+    assert_eq!(*p.current.lock().unwrap(), "one (page 2).tif", "the third page begun");
+    assert!(!phone.asked().is_empty() && !phone.asked().iter().any(|a| a.contains("(page 3)") || a.contains("two")), "{:?}", phone.asked());
     told(&p, 2);
 }
 

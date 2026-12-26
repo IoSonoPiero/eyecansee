@@ -172,6 +172,18 @@ fn gone<'a>(o: &Outcome<'a>) -> Option<&'a crate::source::Error> {
     o.failed.iter().find(|e| crate::mtp::unanswering(e))
 }
 
+/// The title of the command `title` when a phone gone stopped it, as "Copy stopped" (D405, D406).
+fn stopped_title(title: &str) -> &str {
+    match title {
+        "batch-title" => "batch-title-stopped",
+        "batch-title-resize" => "batch-title-resize-stopped",
+        "batch-title-copy-meta" | "batch-title-strip" => "transfer-copy-stopped",
+        "batch-title-extract" => "batch-done-stopped",
+        "drawing-title" => "model-export-stopped",
+        other => other,
+    }
+}
+
 /// What the window for `o` says over its groups, the destination said as `folder`.
 fn told(i18n: &I18n, o: &Outcome, folder: &str) -> String {
     let n = |n: usize| n.to_string();
@@ -211,7 +223,8 @@ fn told(i18n: &I18n, o: &Outcome, folder: &str) -> String {
     [gone(o).map(|(id, detail)| headed(&i18n.error_md(id, detail))).into_iter().collect(), lines, after, left].iter().filter(|b| !b.is_empty()).map(|b| b.join("\n")).collect::<Vec<_>>().join("\n\n")
 }
 
-/// The window for `o`, titled with the Fluent id `title` (that of the command); `open` the
+/// The window for `o`, titled with the Fluent id `title` (that of the command, or `stopped_title` when
+/// a phone gone stopped it); `open` the
 /// destination's address.
 pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Summary {
     let [text, whole] = o.folder.map(|folder| told(i18n, o, folder));
@@ -229,6 +242,7 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     let lists: Vec<(&str, &[String])> = all.iter().map(|g| (g.heading.as_str(), g.copied.as_slice())).collect();
     let copy = crate::notice_list::copied(&whole, &lists);
     let warning = nothing(o) || gone(o).is_some() || !all.is_empty() || matches!(o.one_pdf, Some(Err(_)));
+    let title = if gone(o).is_some() { stopped_title(title) } else { title };
     Summary { title: i18n.t(title), text, warning, groups: all, open: (o.saved + o.pages > 0 || matches!(o.one_pdf, Some(Ok(_)))).then_some(open), copy }
 }
 
@@ -345,6 +359,27 @@ pub(crate) mod tests {
 
     pub(crate) fn outcome<'a>(failed: &'a [(&'static str, String)], saved: usize, done: usize, total: usize) -> Outcome<'a> {
         Outcome { saved, done, total, failed, no_preview: &[], no_audio_tracks: &[], no_subtitles: &[], no_subtitles_not_mkv: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], pages: 0, pages_left_out: &[], one_pdf: None, in_pdf: 0, pdf_pages: 0, preset: false, folder: ["converted", "/p/converted"], took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
+    }
+
+    /// D405, D406: each command stopped by a phone gone or answering nothing says so in its title;
+    /// after any other error, as that of a server, its title is the command.
+    #[test]
+    fn a_work_stopped_by_the_phone_says_so_in_its_title() {
+        let (en, it) = (I18n::new("en"), I18n::new("it"));
+        for (command, stopped) in [
+            ("batch-title", ["Conversion stopped", "Conversione interrotta"]),
+            ("batch-title-resize", ["Resize stopped", "Ridimensionamento interrotto"]),
+            ("batch-title-copy-meta", ["Copy stopped", "Copia interrotta"]),
+            ("batch-title-strip", ["Copy stopped", "Copia interrotta"]),
+            ("batch-title-extract", ["Save stopped", "Salvataggio interrotto"]),
+            ("drawing-title", ["Export stopped", "Esportazione interrotta"]),
+        ] {
+            let titles = |id| [&en, &it].map(|i18n| summary(i18n, command, &outcome(&[(id, "made up".to_string())], 1, 1, 3), String::new()).title);
+            for id in [crate::mtp::DISCONNECTED, "error-phone-timeout"] {
+                assert_eq!(titles(id), stopped, "{command}, {id}");
+            }
+            assert_eq!(titles(crate::source::SILENT), [en.t(command), it.t(command)], "{command}: a server");
+        }
     }
 
     /// The one PDF of the pictures (#22): how many are in it, its name and where, before the other

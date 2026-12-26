@@ -409,6 +409,11 @@ transfer-not-moved-after-error = { $n ->
     [one] 1 file non spostato: è rimasto dov'era.
    *[other] { $n } file non spostati: sono rimasti dov'erano.
 }
+# Lo stesso, sotto i file copiati ma non spostati (transfer-kept-heading): gli altri.
+transfer-others-not-moved-after-error = { $n ->
+    [one] Un altro file non spostato: è rimasto dov'era.
+   *[other] Altri { $n } file non spostati: sono rimasti dov'erano.
+}
 # Annulla dell'ultimo spostamento o copia di file (#377): il suo riquadro, la sua fine.
 undo-moving-title = Annullo lo spostamento
 undo-copying-title = Annullo la copia
@@ -1543,6 +1548,8 @@ model-export-done-title = Esportazione finita
 model-export-partly-title = Esportato in parte
 model-export-none-title = Nessun modello esportato
 model-export-cancelled = Esportazione annullata
+# Anche di un disegno. Fermata perché il telefono è stato scollegato o non risponde, come transfer-copy-stopped.
+model-export-stopped = Esportazione interrotta
 model-export-pictures-heading = { $n ->
     [one] 1 modello esportato senza le sue immagini
    *[other] { $n } modelli esportati senza le loro immagini
@@ -2688,6 +2695,8 @@ batch-skipped-why = { $n ->
    *[other] Sono animate, sono foto in movimento o hanno una mappa di profondità: Salva non le riscrive.
 }
 batch-skipped-format = Salva non riscrive i file in questo formato (HEIC, RAW…).
+# Le immagini girate dalla griglia, o l'audio salvato in un file, fermati perché il telefono è stato scollegato o non risponde.
+batch-done-stopped = Salvataggio interrotto
 # $op is the id of the menu item of the change (tf-…).
 batch-done-title = { $what ->
     [videos] { $n ->
@@ -2904,6 +2913,7 @@ menu-print-about-pdf = L'immagine o il documento PDF aperto nel visore, o le imm
 menu-resize = Ridimensiona
 menu-resize-custom = Personalizzata…
 batch-title-resize = Ridimensiona
+batch-title-resize-stopped = Ridimensionamento interrotto
 batch-working-resize = Ridimensionamento in corso
 batch-start-resize = Ridimensiona
 batch-title-copy-meta = Copia con i metadati
@@ -2932,6 +2942,8 @@ menu-copy-meta = Copia con i metadati…
 menu-strip-audio = Copia senza audio…
 menu-extract-audio = Salva l'audio in un file…
 batch-title = Converti
+# Converti fermato perché il telefono è stato scollegato o non risponde, come transfer-copy-stopped.
+batch-title-stopped = Conversione interrotta
 batch-title-strip = Copia senza audio
 batch-title-extract = Salva l'audio in un file
 batch-strip-hint = Crea un video nuovo, uguale all'originale ma senza audio, nello stesso formato. L'originale non viene toccato. Immagini, sottotitoli, capitoli e metadati vengono copiati così come sono, senza perdere qualità.

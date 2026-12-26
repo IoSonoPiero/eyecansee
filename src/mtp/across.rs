@@ -137,16 +137,22 @@ pub(crate) async fn stops(places: &[&source::Store], e: &Error) -> Option<Error>
     if let Some(told) = told.filter(|told| !phones.is_empty() && unanswering(told)) {
         return Some(told);
     }
-    // In mtp-rs's words an answer it has no name for: the phone may be leaving the list just now.
-    let leaving = *id == "error-no-device" || (*id == "error-detail" && detail.starts_with("device error: "));
     for phone in phones {
-        let gone = if leaving { phone.unplugged().await } else { matches!(*id, "error-detail" | "batch-failed") && !phone.listed() };
+        let gone = if may_be_leaving(e) { phone.unplugged().await } else { matches!(*id, "error-detail" | "batch-failed") && !phone.listed() };
         if gone {
             log!("phone {}: {id} {detail:?}, and it is no longer among the devices: unplugged", phone.serial);
             return Some(error(mtp_rs::Error::Disconnected));
         }
     }
     None
+}
+
+/// Whether `e` may be of a phone leaving the list of devices just now, which is worth a wait
+/// (`Phone::unplugged`): no device, or a code of Windows mtp-rs has no name for ("HRESULT …"). Its
+/// other words after "device error: " are a response code ("GeneralError"): the phone answered, so it
+/// is there, and each file it refuses would wait for nothing.
+fn may_be_leaving((id, detail): &Error) -> bool {
+    *id == "error-no-device" || (*id == "error-detail" && detail.starts_with("device error: HRESULT "))
 }
 
 /// The error `e` of a wait for the phone, with the phone's events (`quiet`) left off when the
@@ -434,6 +440,17 @@ mod tests {
         assert!(!unanswering(&e(unseen::UNSEEN)), "the phone is done: the hidden folder of the copy is removed");
         assert!(!unanswering(&e(NOT_MADE)) && !unanswering(&e("error-cancelled")));
         assert_eq!(kept_quiet(e(NOT_MADE), None), e(NOT_MADE));
+    }
+
+    /// P267: only an error that may be a cable just pulled waits for the phone to leave the list; a
+    /// file the phone refuses with a code of its own does not (made-up text of the code of Windows).
+    #[test]
+    fn a_file_refused_by_the_phone_is_not_waited_for() {
+        let said = |detail: &str| error(mtp_rs::Error::Other { detail: detail.into() });
+        assert!(may_be_leaving(&said("HRESULT 0x80004005: made up")) && may_be_leaving(&error(mtp_rs::Error::NoDevice)));
+        for code in ["GeneralError", "IncompleteTransfer", "Unknown(41217)"] {
+            assert!(!may_be_leaving(&said(code)), "{code}");
+        }
     }
 
     /// Audit T.2 (27/11, Windows): once Windows stopped waiting for a copy inside the phone (at

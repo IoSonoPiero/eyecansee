@@ -101,7 +101,7 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre lavora, prima chiede. **Conti
 
 Il file nuovo prende il suo nome solo quando è completo. Se EyeCanSee viene chiuso a forza prima, resta solo un file nascosto, con `.eyecansee-paste-` nel nome (vedi [Copiare e spostare](copy-move.md)). Sui server FTP e nelle cartelle aperte tramite gvfs può restare mezzo file con il suo nome.
 
-Alla fine un riepilogo, con il nome del comando come titolo e il triangolo di avviso se qualcosa è rimasto fuori, dice:
+Alla fine un riepilogo, con il nome del comando come titolo (o ciò che si è fermato, per esempio **Conversione interrotta** o **Ridimensionamento interrotto**, se il telefono è stato scollegato o ha smesso di rispondere) e il triangolo di avviso se qualcosa è rimasto fuori, dice:
 
 - con **Tutte in un solo PDF**, quante immagini ci sono dentro, quante pagine ha quando sono di più (un TIFF con più pagine), come si chiama e dov'è, o perché non è stato creato;
 - quanti file sono stati salvati e in quale cartella (il nome); quanti sono stati salvati in JPEG senza una parte dei loro metadati (EXIF, XMP o IPTC) troppo grande per starci, ciascuno elencato in un gruppo con quella parte tra parentesi; quanti non sono stati fatti, se hai fermato il lavoro o il telefono è stato scollegato (un numero zero non compare);

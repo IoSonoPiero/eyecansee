@@ -120,7 +120,7 @@ const GONE: &str = "Il telefono è stato scollegato.";
 const TWO: &str = "2 file su 5 copiati in /to/ prima dell'interruzione.";
 const THREE: &str = "3 file non copiati: gli originali sono rimasti dov'erano.";
 /// Of a move of the five, two of them only copied: the phone was gone before their originals went.
-const MOVED: [&str; 4] = [GONE, "0 file su 5 spostati in /to/ prima dell'interruzione.", "2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano.", "3 file non spostati: sono rimasti dov'erano."];
+const MOVED: [&str; 4] = [GONE, "0 file su 5 spostati in /to/ prima dell'interruzione.", "2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano.", "Altri 3 file non spostati: sono rimasti dov'erano."];
 
 /// Five photos chosen, and their whole folder: two arrived whole, the third is asked of the phone,
 /// and nothing after it.
@@ -239,6 +239,43 @@ fn p267_inside_the_phone_over_a_file() {
     assert_eq!((below(&phone.file("DCIM")), below(&phone.file("Arrivo"))), (vec!["b.jpg".to_string(), "c.jpg".into()], vec!["a.jpg".to_string(), "b.jpg".into()]));
     assert!(std::fs::read(phone.file("Arrivo/b.jpg")).unwrap() == content("Arrivo/b.jpg"), "the file there changed");
     assert_eq!(window(true, &r, &p), ("Spostamento interrotto".into(), said(&[GONE, "1 file su 3 spostati in /to/ prima dell'interruzione."])));
+}
+
+/// Still plugged in and answering nothing more, as a file moves inside the phone or as the one already
+/// there steps aside: the move stops there too, and the file is not tried as a copy, which would only
+/// wait for the phone again.
+#[test]
+fn p267_a_silent_phone_is_not_asked_for_a_copy() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let three = ["DCIM/a.jpg", "DCIM/b.jpg", "DCIM/c.jpg"];
+    for (name, call, at, there) in [("silent", "move-inside", "DCIM/b.jpg", "Arrivo/z.jpg"), ("silent-over", "rename", "Arrivo/b.jpg", "Arrivo/b.jpg")] {
+        let phone = phone(name, &[&three[..], &[there]].concat());
+        phone.says(|| mtp_rs::Error::NoAnswer);
+        phone.goes_when(move |what, path| what == call && path.ends_with(at));
+        let device = phone.stays_listed();
+        let replace = HashMap::from([(phone.path("DCIM/b.jpg"), Choice::Replace)]);
+        let (_, r, p) = paste_over((&phone.store, &phone.base()), three.map(|f| phone.path(f)).to_vec(), true, (&phone.store, &phone.base(), &phone.path("Arrivo/")), &replace);
+        device.into_iter().for_each(mtp_rs::virtual_device::unregister_virtual_device);
+        assert_eq!((r.map_err(|e| e.0), p.files.load(Ordering::Relaxed)), (Err("error-phone-timeout"), 1), "{name}: {:?}", phone.asked());
+        assert!(!phone.asked().is_empty() && !copied(&phone) && !phone.asked().iter().any(|a| a.contains("c.jpg")), "{name}: {:?}", phone.asked());
+        assert_eq!(below(&phone.file("DCIM")), ["b.jpg", "c.jpg"], "{name}");
+        assert!(std::fs::read(phone.file(there)).unwrap() == content(there), "{name}: the file there changed");
+    }
+}
+
+/// Photos moved inside the phone with their sidecar, the cable out between the first photo and its
+/// own: that photo is there, and is one of those said moved.
+#[test]
+fn p267_a_photo_moved_without_its_sidecar() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let phone = phone("sidecar-moved", &["DCIM/a.CR2", "DCIM/a.CR2.xmp", "DCIM/b.CR2", "DCIM/b.CR2.xmp"]);
+    std::fs::create_dir_all(phone.file("Arrivo")).unwrap();
+    phone.goes_when(|what, path| what == "move-inside" && path.ends_with("a.CR2.xmp"));
+    let paths = ["DCIM/a.CR2", "DCIM/b.CR2"].map(|f| phone.path(f)).to_vec();
+    let (gone, r, p) = paste((&phone.store, &phone.base()), paths, true, (&phone.store, &phone.base(), &phone.path("Arrivo/")));
+    assert_eq!((gone, below(&phone.file("Arrivo"))), (vec![phone.path("DCIM/a.CR2")], vec!["a.CR2".to_string()]));
+    assert_eq!(below(&phone.file("DCIM")), ["a.CR2.xmp", "b.CR2", "b.CR2.xmp"]);
+    assert_eq!(window(true, &r, &p), ("Spostamento interrotto".into(), said(&[GONE, "1 file su 2 spostati in /to/ prima dell'interruzione."])));
 }
 
 /// Photos with their sidecar: the cable goes between the first photo and its own.

@@ -47,21 +47,23 @@ pub(super) async fn renames(clip: &Clip, (to, to_dir, same): (&Store, &str, bool
             }
             *p.current.lock().unwrap() = name(&src).to_string();
             let made = (!src.is_empty()).then(|| dest.clone());
-            let folder = src.ends_with('/');
-            match renamed_on_device(clip, (to, to_dir), (src, dest, exists, sides), (gone, p)).await? {
-                Some(entry) => {
-                    p.total.fetch_sub(size, Ordering::Relaxed);
-                    p.files_total.fetch_sub(1, Ordering::Relaxed);
-                    copies.push(entry);
-                }
-                None => {
-                    p.made.lock().unwrap().extend(made);
-                    p.files.fetch_add(1, Ordering::Relaxed);
-                    p.folders_moved.fetch_add(usize::from(folder), Ordering::Relaxed);
-                    p.done.fetch_add(size, Ordering::Relaxed);
-                    p.touched.lock().unwrap().push(to_dir.to_string());
-                }
+            let (item, folder) = (src.clone(), src.ends_with('/'));
+            let r = renamed_on_device(clip, (to, to_dir), (src, dest, exists, sides), (gone, p)).await;
+            if let Ok(Some(entry)) = r {
+                p.total.fetch_sub(size, Ordering::Relaxed);
+                p.files_total.fetch_sub(1, Ordering::Relaxed);
+                copies.push(entry);
+                continue;
             }
+            // Stopped between a photo and its sidecar (the cable, P267): the photo moved, and counts.
+            if r.is_ok() || gone.last() == Some(&item) {
+                p.made.lock().unwrap().extend(made);
+                p.files.fetch_add(1, Ordering::Relaxed);
+                p.folders_moved.fetch_add(usize::from(folder), Ordering::Relaxed);
+                p.done.fetch_add(size, Ordering::Relaxed);
+                p.touched.lock().unwrap().push(to_dir.to_string());
+            }
+            r?;
             continue;
         }
         copies.push((src, dest, exists, sides));
@@ -129,7 +131,7 @@ async fn renamed_aside(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str
         // It stays as it is, and `src` is copied over it as over any file there
         // (`replace::write_replacing`).
         Err(e) => {
-            if let Some(gone) = crate::mtp::stops(&[to], &e).await.filter(|e| e.0 == crate::mtp::DISCONNECTED) {
+            if let Some(gone) = crate::mtp::stops(&[to], &e).await {
                 return Err(gone);
             }
             log!("move {src:?}: {dest:?} not put aside ({e:?}), copied over it");

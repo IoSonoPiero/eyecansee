@@ -172,7 +172,7 @@ pub(crate) fn with_guide(i18n: &I18n, told: Notice, page: &'static str) -> Notic
 /// animated…, or in a format not written, as `replace::rewritten` names
 /// them), those too large for the memory (`large`, #177), and those that could not be read or
 /// written (`failed`), each with its error; a phone gone said once, on top, with how many it left
-/// not done (P267).
+/// not done (P267), and in the title that it stopped.
 pub(crate) fn turned(i18n: &I18n, title: String, done: &str, skipped: &[String], large: &[String], failed: &[(String, crate::source::Error)]) -> Notice {
     // Pictures: "e altre 5" in Italian, not "e altri 5" (Piero, 21/11).
     let pictures = |heading, why, names| Part { more: "list-more-images", ..Part::named(i18n, heading, why, names) };
@@ -186,6 +186,7 @@ pub(crate) fn turned(i18n: &I18n, title: String, done: &str, skipped: &[String],
     let (gone, failed): (Vec<_>, Vec<_>) = failed.iter().partition(|(_, e)| crate::mtp::unanswering(e));
     let errors = Part::of(i18n, "summary-errors", "", failed.into_iter().map(error).collect());
     let top = gone.first().map(|(_, (id, detail))| stopped_by_phone(i18n, (id, detail), done, gone.len()));
+    let title = if top.is_some() { i18n.t("batch-done-stopped") } else { title };
     let done = top.as_deref().unwrap_or(done);
     let notice = told(i18n, title, [done, done], vec![pictures("batch-skipped-heading", "batch-skipped-why", &inside), pictures("batch-skipped-heading", "batch-skipped-format", &format), pictures("summary-too-large", "", large), errors]);
     Notice { warning: notice.warning || top.is_some(), ..notice }
@@ -333,7 +334,7 @@ mod tests {
         let top = "Il telefono è stato scollegato.\n\n1 immagine ruotata.\n\n2 file non fatti: il lavoro è stato fermato.";
         let n = turned(&it, "Immagini ruotate".into(), "**1 immagine** ruotata.", &[], &[], &[gone("b.png"), gone("c.png")]);
         assert!(n.warning && n.text.starts_with("**Il telefono"), "{}", n.text);
-        assert_eq!(plain(&n.text), top);
+        assert_eq!((n.title.as_str(), plain(&n.text).as_str()), ("Salvataggio interrotto", top));
         let n = turned(&it, "Immagini ruotate".into(), "**1 immagine** ruotata.", &[], &["huge.cr3".into()], &[gone("b.png"), gone("c.png")]);
         assert_eq!(plain(&n.text), format!("{top}\n\n1 immagine troppo grande per la memoria di questo computer, esclusa\n- huge.cr3"));
     }
