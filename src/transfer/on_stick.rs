@@ -60,7 +60,8 @@ fn save_live_usbw_paste_on_a_stick() {
     let mut x = 88172645463325252u64;
     let random: Vec<u8> = (0..size / 8).flat_map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x.to_le_bytes() }).collect();
     std::fs::write(from_dir.join("big.bin"), random).unwrap();
-    std::fs::File::open(from_dir.join("big.bin")).unwrap().sync_all().unwrap();
+    // Windows flushes only a file opened to be written.
+    std::fs::File::options().write(true).open(from_dir.join("big.bin")).unwrap().sync_all().unwrap();
     let store = |d: &std::path::Path| Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(d.to_str().unwrap())).unwrap());
     let (from, to) = (store(&from_dir), store(&to_dir));
     for cancel_at in [size, size / 3] {
