@@ -193,7 +193,7 @@ pub(super) async fn list(op: &Operator, dir: &str) -> Result<Listing, Error> {
 
 /// How long, in ms, a rename Windows refuses is waited for before each new try: 1.3 s in all.
 #[cfg(any(windows, test))]
-const WAITS: &[u64] = &[];
+const WAITS: &[u64] = &[10, 20, 40, 80, 160, 320, 640];
 
 /// The folders where a rename was refused to the last try (`patient`).
 #[cfg(any(windows, test))]
