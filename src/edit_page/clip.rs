@@ -13,9 +13,10 @@ impl App {
     /// Copy (and Ctrl+C without an object selected, `edit_copy_key`): the result at full size, made in the background (`Msg::EditCopy`); with
     /// Selection, the part chosen (kept for Paste, and in the clipboard for other programs).
     pub(crate) fn edit_copy(&mut self, ctx: &egui::Context) {
-        if self.copy_part(ctx) {
+        if self.copy_part(ctx, false) {
             return;
         }
+        let blind = (self.copy_image.blind)();
         let Some(w) = &mut self.editor else { return };
         let Some(original) = w.photo() else { return };
         if w.copying {
@@ -25,7 +26,7 @@ impl App {
         // Ctrl+V pastes the last thing copied: the object kept goes (`edit::dup`).
         self.edit_held = None;
         let (doc, tx, ctx) = (w.doc.clone(), self.tx.clone(), ctx.clone());
-        let size = watch_size(w);
+        let size = watch_size(w, blind);
         crate::logging::spawn_named("edit-copy", move || {
             // A fault while it is made is said, not a Copy greyed out for ever (audit 5.15).
             let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::edit::save::result(&doc, &original, &crate::decode::usvg_options())));
@@ -69,12 +70,19 @@ impl App {
     /// 2026-11-06), as a magnifier of 1× with its objects makes it. Made in a thread aside from
     /// the document as it is now (audit 5.14: up to 8000 × 8000, the window still meanwhile), the
     /// clipboard and Paste have it once it comes (`part_copied`). `false` when there is none.
-    fn copy_part(&mut self, ctx: &egui::Context) -> bool {
+    /// Of a `cut` by our own source, `Aside::cut` is the part until it is covered.
+    fn copy_part(&mut self, ctx: &egui::Context, cut: bool) -> bool {
+        let blind = (self.copy_image.blind)();
         let Some(w) = &mut self.editor else { return false };
         let (Some(area), Some(photo)) = (w.marquee, w.photo()) else { return false };
+        // Being cut already: its image is on its way.
+        if w.aside.cut == Some(area) {
+            return true;
+        }
+        let cut = (cut && blind).then_some(area);
         let (area, mut doc) = (w.doc.on_pixels(area, w.upright()), w.doc.clone());
-        let size = watch_size(w);
-        w.aside.copying_part = true;
+        let size = watch_size(w, blind);
+        (w.aside.copying_part, w.aside.cut) = (true, cut);
         self.edit_held = None;
         w.aside(ctx, "edit-copy-part", super::work::Job::Part, move || {
             use crate::edit::doc::Pixels;
@@ -92,36 +100,35 @@ impl App {
                 let _ = size.send(n);
             }
             let shown = ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
-            super::work::Done::Part(area, pixels, shown)
+            super::work::Done::Part(area, pixels, shown, cut)
         });
         true
     }
 
     /// The part copied (`copy_part`) came: in the clipboard, kept for Paste, and pasted when a
     /// Paste waited for it.
-    pub(super) fn part_copied(&mut self, ctx: &egui::Context, w: &mut super::Window, (area, pixels, shown): (crate::edit::doc::Area, crate::edit::doc::Pixels, ColorImage)) {
-        self.copy_image.editor = Some(crate::copy_image::fingerprint_pasted(&shown));
-        ctx.copy_image(shown);
-        w.clip = Some((area, pixels));
-        w.note = Some((self.i18n.t("edit-part-copied"), ctx.input(|i| i.time) + 4.0));
-        w.aside.copying_part = false;
-        if std::mem::take(&mut w.aside.paste_after)
-            && let Some((area, pixels)) = w.clip_patch(None)
-        {
-            w.put_patch(area, pixels);
+    pub(super) fn part_copied(&mut self, ctx: &egui::Context, w: &mut super::Window, (area, pixels, shown): (crate::edit::doc::Area, crate::edit::doc::Pixels, ColorImage), cut: Option<crate::edit::doc::Area>) {
+        if self.copy_out(ctx, shown, (w.asked, "edit-part-copied", cut)) {
+            w.note = Some((self.i18n.t("edit-part-copied"), ctx.input(|i| i.time) + 4.0));
         }
+        w.clip = Some((area, pixels));
+        w.aside.copying_part = false;
+        w.paste_waiting();
     }
 
     /// Ctrl+X or Cut: the part copied, then covered with the colour of the empty corners (white
-    /// without one); a cover box, so nothing of it is left in the saved file.
+    /// without one); a cover box, so nothing of it is left in the saved file. By our own source it
+    /// is covered once the clipboard has it (`edit_copy_back`), and stays if it never does.
     pub(crate) fn edit_cut(&mut self, ctx: &egui::Context) {
-        if !self.copy_part(ctx) {
+        if !self.copy_part(ctx, true) {
             return;
         }
         let Some(w) = &mut self.editor else { return };
-        let Some(area) = w.marquee.take() else { return };
-        let color = w.doc.fill.unwrap_or([255, 255, 255]);
-        w.doc.objects.push(Obj { shape: Shape::Cover(area), style: Style { color, ..Style::default() } });
+        if w.aside.cut.is_none()
+            && let Some(area) = w.marquee
+        {
+            w.cover(area);
+        }
     }
 
     /// The editor's copy, cut and paste among the window's events (Ctrl+C, X, V and the system's
@@ -146,8 +153,8 @@ impl App {
     /// silent, as when the clipboard holds text).
     pub(crate) fn edit_paste(&mut self, ctx: &egui::Context, img: Option<std::sync::Arc<ColorImage>>) {
         let Some(w) = &mut self.editor else { return };
-        // The part being copied: the clipboard does not have it yet, the Paste waits for it.
-        if w.aside.copying_part {
+        // The part being copied, or cut: the clipboard does not have it yet, the Paste waits for it.
+        if w.aside.copying_part || w.aside.cut.is_some() {
             w.aside.paste_after = true;
             return;
         }
@@ -186,9 +193,14 @@ impl App {
         w.copying = false;
         match r {
             Ok(img) => {
-                self.copy_image.editor = Some(crate::copy_image::fingerprint_pasted(&img));
-                ctx.copy_image(img);
-                w.note = Some((self.i18n.t("edit-copied"), ctx.input(|i| i.time) + 4.0));
+                // A part cut whose image this one takes the place of stays.
+                w.aside.cut = None;
+                let page = w.asked;
+                if self.copy_out(ctx, img, (page, "edit-copied", None))
+                    && let Some(w) = &mut self.editor
+                {
+                    w.note = Some((self.i18n.t("edit-copied"), ctx.input(|i| i.time) + 4.0));
+                }
             }
             Err(e) => {
                 log!("edit: copy failed: {e}");
@@ -205,6 +217,27 @@ impl super::Window {
         let (a, p) = self.clip.as_ref().filter(|(_, p)| img.is_none_or(|i| i.resolution() == [p.image().width() as usize, p.image().height() as usize]))?;
         let step = self.long() / 40.0;
         Some((crate::edit::doc::Area { centre: Pt::new(a.centre.x + step, a.centre.y + step), ..*a }, p.clone()))
+    }
+
+    /// The part cut, `area`, covered.
+    pub(super) fn cover(&mut self, area: crate::edit::doc::Area) {
+        if self.marquee == Some(area) {
+            self.marquee = None;
+        }
+        let color = self.doc.fill.unwrap_or([255, 255, 255]);
+        self.doc.objects.push(Obj { shape: Shape::Cover(area), style: Style { color, ..Style::default() } });
+    }
+
+    /// The Paste that waited for the part (`edit_paste`), if one did; for a part cut once it is
+    /// covered, or the patch would end under the cover.
+    pub(super) fn paste_waiting(&mut self) {
+        if !self.aside.copying_part
+            && self.aside.cut.is_none()
+            && std::mem::take(&mut self.aside.paste_after)
+            && let Some((area, pixels)) = self.clip_patch(None)
+        {
+            self.put_patch(area, pixels);
+        }
     }
 
     /// A patch pasted: selected, with Select chosen to move it.
@@ -238,10 +271,11 @@ impl super::Window {
 }
 
 /// On X11, where other programs get at most about 16 MB of a copy (`clip_limit`), where to send its
-/// size when it is over: the status bar says it.
-fn watch_size(w: &mut super::Window) -> Option<std::sync::mpsc::Sender<usize>> {
+/// size when it is over: the status bar says it. Our own source has no such limit (`blind`,
+/// `own_source`).
+fn watch_size(w: &mut super::Window, blind: bool) -> Option<std::sync::mpsc::Sender<usize>> {
     w.too_big = None;
-    if !crate::edit::clip_limit::through_x11() {
+    if blind || !crate::edit::clip_limit::through_x11() {
         return None;
     }
     let (tx, rx) = std::sync::mpsc::channel();
@@ -544,7 +578,7 @@ mod tests {
         assert!(w.doc.objects.is_empty() && w.aside.paste_after, "pasted what the clipboard had before");
         let area = crate::edit::doc::Area { centre: Pt::new(0.0, 0.0), w: 30.0, h: 20.0, rot: 0.0 };
         let pixels = crate::edit::doc::Pixels::new(image::RgbaImage::new(30, 20));
-        h.app.part_copied(&h.ctx.clone(), &mut w, (area, pixels, ColorImage::filled([30, 20], egui::Color32::RED)));
+        h.app.part_copied(&h.ctx.clone(), &mut w, (area, pixels, ColorImage::filled([30, 20], egui::Color32::RED)), None);
         let patch = w.doc.objects.last().and_then(|o| if let Shape::Patch { pixels, .. } = &o.shape { Some(pixels.image().width()) } else { None });
         assert_eq!((patch, w.selected, w.aside.copying_part), (Some(30), Some(0), false));
     }

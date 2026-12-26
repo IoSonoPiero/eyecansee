@@ -170,6 +170,11 @@ impl App {
             *own = true;
             return None;
         }
+        // What is there is older than the editor's copy: V let go pastes that (`edit_paste`).
+        if editor && self.copy_image.own_source.going() {
+            log!("Ctrl + V: the editor's image on its way to the clipboard, not read");
+            return None;
+        }
         (self.copy_image.clipboard)(editor || self.clip.is_some())
     }
 }

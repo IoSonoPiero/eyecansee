@@ -11,7 +11,7 @@
 //! text. The selection is set on the queue's thread, where the focus and the serial are known: an
 //! image ready while another window has the keyboard waits for EyeCanSee's window to have it back.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use wayland_client::protocol::wl_callback::{self, WlCallback};
@@ -24,11 +24,15 @@ use super::{BOUND, State};
 /// The type the image is offered as: the one every program that pastes images reads.
 pub(crate) const PNG: &str = "image/png";
 
-/// The PNG waiting for the window to have the keyboard; whether one went on the clipboard since
-/// the app last looked (`take`).
-static PENDING: Mutex<Option<Arc<[u8]>>> = Mutex::new(None);
-static SET: AtomicBool = AtomicBool::new(false);
-/// The number of our source that is the clipboard's selection now, 0 for none: set with it, back
+/// The PNG waiting for the window to have the keyboard, and whether it is the viewer's (or the
+/// editor's, `offer`).
+static PENDING: Mutex<Option<(Arc<[u8]>, bool)>> = Mutex::new(None);
+/// What became of the editor's and of the viewer's since the app last looked (`take`): `ON` the
+/// clipboard, or `NEVER`, the other's having taken its place while it waited; 0 nothing yet.
+static SET: [AtomicU8; 2] = [const { AtomicU8::new(0) }; 2];
+const ON: u8 = 1;
+const NEVER: u8 = 2;
+/// The number of the viewer's image that is the clipboard's selection now, 0 for none: set with it, back
 /// to 0 when another copy takes its place (its `cancelled`; an older source's, arriving after a
 /// newer one is set, changes nothing). Numbers from `NEXT`.
 static HELD: AtomicU64 = AtomicU64::new(0);
@@ -38,17 +42,34 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 /// source's number (`HELD`).
 pub(super) struct Image(Arc<[u8]>, u64);
 
-/// The image offered went on the clipboard: the app is told at its next frame.
-fn tell_set() {
-    SET.store(true, Ordering::SeqCst);
+/// What became of the image offered: the app is told at its next frame.
+fn tell_set(viewers: bool, what: u8) {
+    SET[usize::from(viewers)].store(what, Ordering::SeqCst);
     if let Some(ctx) = super::CTX.get() {
         ctx.request_repaint();
     }
 }
 
-/// Whether the image offered went on the clipboard since the last frame.
-pub(crate) fn take() -> bool {
-    SET.swap(false, Ordering::SeqCst)
+/// Whether the image offered went on the clipboard since the last frame (`Some(false)`: it never
+/// will); the `viewers` or the editor's.
+pub(crate) fn take(viewers: bool) -> Option<bool> {
+    match SET[usize::from(viewers)].swap(0, Ordering::SeqCst) {
+        0 => None,
+        what => Some(what == ON),
+    }
+}
+
+/// `png` waits for the queue's thread, in place of the one before.
+fn wait(png: Arc<[u8]>, viewers: bool) -> Result<(), String> {
+    let mut pending = PENDING.lock().map_err(|_| "pending image")?;
+    // What was said of one before is not of this one.
+    SET[usize::from(viewers)].store(0, Ordering::SeqCst);
+    if let Some((_, before)) = pending.replace((png, viewers))
+        && before != viewers
+    {
+        tell_set(before, NEVER);
+    }
+    Ok(())
 }
 
 /// Whether the clipboard holds our image still, asked without reading it (#430, C3): no other
@@ -64,10 +85,11 @@ pub(crate) fn ready() -> bool {
 }
 
 /// `png` on the clipboard, from any thread: handed to the queue's thread, which sets it at once
-/// when the window has the keyboard, or when it gets it back (`take` says so then).
-pub(crate) fn offer(png: Arc<[u8]>) -> Result<(), String> {
+/// when the window has the keyboard, or when it gets it back (`take` says so then). Only the
+/// `viewers` is told by `holds`: the editor's ends a copy of files, as any other image.
+pub(crate) fn offer(png: Arc<[u8]>, viewers: bool) -> Result<(), String> {
     let b = BOUND.get().ok_or("not bound")?;
-    *PENDING.lock().map_err(|_| "pending image")? = Some(png);
+    wait(png, viewers)?;
     // An empty round trip wakes the queue's thread (`Dispatch<WlCallback>`).
     b.conn.display().sync(&b.qh, ());
     b.conn.flush().map_err(|e| format!("not sent: {e}"))
@@ -80,15 +102,15 @@ impl State {
         if !self.focus {
             return;
         }
-        let Some(png) = PENDING.lock().ok().and_then(|mut p| p.take()) else { return };
+        let Some((png, viewers)) = PENDING.lock().ok().and_then(|mut p| p.take()) else { return };
         let Some(b) = BOUND.get() else { return };
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
         let source = b.manager.create_data_source(qh, Image(png, n));
         source.offer(PNG.into());
         b.device.set_selection(Some(&source), self.latest);
-        HELD.store(n, Ordering::SeqCst);
+        HELD.store(if viewers { n } else { 0 }, Ordering::SeqCst);
         log!("clipboard image: offered (serial {})", self.latest);
-        tell_set();
+        tell_set(viewers, ON);
     }
 
     /// The serial of an input event of the window: the newest is the one a selection needs.
@@ -150,5 +172,26 @@ impl Dispatch<WlDataSource, Image> for State {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each copy is told of its own image: put on the clipboard, or never, when the other's took
+    /// its place while it waited for the keyboard; one told before a new copy is not of that one.
+    #[test]
+    fn each_is_told_of_its_own() {
+        let png = || Arc::from(&b"made up"[..]);
+        assert_eq!((take(true), take(false)), (None, None));
+        wait(png(), true).unwrap();
+        wait(png(), false).unwrap();
+        assert_eq!((take(true), take(true), take(false)), (Some(false), None, None));
+        tell_set(false, ON);
+        assert_eq!((take(true), take(false), take(false)), (None, Some(true), None));
+        tell_set(false, ON);
+        wait(png(), false).unwrap();
+        assert_eq!(take(false), None, "the one before taken for the new one");
     }
 }

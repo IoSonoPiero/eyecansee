@@ -87,8 +87,7 @@ impl App {
                 Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } => {} // folder has changed in the meantime
                 // Counted from the first event, not the last: a copy into a subfolder sends one for
                 // every file, and the folder was read again only when the copy ended.
-                Msg::Changed if self.changed_at.is_none() => self.changed_at = Some(ctx.input(|i| i.time) + 0.3),
-                Msg::Changed => {}
+                Msg::Changed => _ = self.changed_at.get_or_insert_with(|| ctx.input(|i| i.time) + 0.3),
                 Msg::Deleted(path, how, r) => self.on_deleted(path, how, r),
                 Msg::Deleting(n) => self.deleting.left += n,
                 Msg::Emptied(trash) => self.on_trash_emptied(&trash),
@@ -107,6 +106,7 @@ impl App {
                 Msg::Original(asked, r) => self.on_original(ctx, asked, r),
                 Msg::EditRead(asked, bytes, seen) => self.on_edit_read(asked, bytes, seen),
                 Msg::EditCopy(r) => self.on_edit_copy(ctx, r),
+                Msg::EditOffered(n, r) => self.on_edit_offered(n, r),
                 Msg::EditPicked(r) => self.on_edit_picked(ctx, r),
                 Msg::ClipImage(r) => self.on_clip_image(ctx, r),
                 Msg::ImageCopied(copied) => self.on_image_copied(ctx, copied),

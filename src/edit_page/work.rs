@@ -24,8 +24,9 @@ pub(super) enum Done {
     /// The photo at the size of `Scale` (`None`: the original's), its preview and the preview's
     /// halves (`mipmap`).
     Photo(Option<Scale>, Arc<Original>, ColorImage, Vec<ColorImage>),
-    /// The part chosen copied: where it was, its pixels, and as the clipboard takes them.
-    Part(Area, Pixels, ColorImage),
+    /// The part chosen copied: where it was, its pixels, and as the clipboard takes them; of a
+    /// cut not covered yet (`Aside::cut`), the part to cover.
+    Part(Area, Pixels, ColorImage, Option<Area>),
     /// The pixels of an image pasted from another program (`None`: it could not be read).
     Pasted(Option<Pixels>),
     /// The save planned again keeping the metadata as chosen (`edit_keep_changed`), from the
@@ -56,6 +57,8 @@ pub(super) struct Aside {
     /// would paste what the clipboard held before.
     pub copying_part: bool,
     pub paste_after: bool,
+    /// The part being cut, covered only once the clipboard has it (`own_source`).
+    pub cut: Option<Area>,
     /// Yes pressed in the confirmation (`.0`) while its file was planned again with the metadata
     /// chosen (`edit_keep_changed`): the save goes once that plan comes (`.1`, then the
     /// confirmation of the plan), never on a plan that failed or was lost, nor after the choice
@@ -144,7 +147,7 @@ impl Window {
         }
         match kind {
             Job::Resample(scale) if self.aside.resampling == Some(scale) => self.aside.resampling = None,
-            Job::Part => (self.aside.copying_part, self.aside.paste_after) = (false, false),
+            Job::Part => (self.aside.copying_part, self.aside.paste_after, self.aside.cut) = (false, false, None),
             // The choice of the confirmation back to the one its file was planned with.
             Job::Plan => (self.keep, self.aside.yes) = (self.planned_keep().unwrap_or(self.keep), None),
             Job::Resample(_) | Job::Paste => {}
@@ -158,7 +161,7 @@ impl App {
     pub(super) fn edit_work(&mut self, ctx: &egui::Context, w: &mut Window) {
         for done in w.arrived(ctx) {
             match done {
-                Done::Part(area, pixels, shown) => self.part_copied(ctx, w, (area, pixels, shown)),
+                Done::Part(area, pixels, shown, cut) => self.part_copied(ctx, w, (area, pixels, shown), cut),
                 Done::Pasted(pixels) => pixels.into_iter().for_each(|p| w.pasted_in(p)),
                 Done::Planned(keep, from, r) => self.edit_planned(w, (keep, &from), r),
                 Done::Photo(..) => {}
