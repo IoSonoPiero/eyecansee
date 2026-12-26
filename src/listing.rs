@@ -104,6 +104,7 @@ impl App {
                 files: l.files.iter().filter(|f| !gone.contains(f.path.as_str())).cloned().collect(),
                 trash,
                 leftovers: Vec::new(),
+                cut_short: Vec::new(),
                 trashed: l.trashed.iter().filter(|f| !gone.contains(f.path.as_str())).cloned().collect(),
                 unseen: l.unseen.clone(),
                 kinds: Default::default(),

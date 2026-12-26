@@ -598,3 +598,116 @@ fn as_the_options_of_the_app_say() {
     p.has(&[("a.jpg", "a saved")], "left hidden");
     assert_eq!(in_the_trash().len(), 1, "sent to the trash, not deleted");
 }
+
+const NEW_A: &str = ".a.jpg.eyecansee-new";
+const OLD_A: &str = ".a.jpg.eyecansee-old";
+
+/// Files of a folder, each with its content.
+type Files = &'static [(&'static str, &'static str)];
+
+/// The cases of `told_only_when_surely_as_it_was` in a folder of this computer: what each is, what is
+/// there, the photos told, and what `a.jpg` holds afterwards.
+const CUT_SHORT: [(&str, Files, &[&str], &str); 11] = [
+    ("its new file", &[("a.jpg", "a"), (NEW_A, "ha")], &["a.jpg"], "a"),
+    ("two photos", &[("a.jpg", "a"), (NEW_A, "ha"), ("b.jpg", "b"), (".b.jpg.eyecansee-new", "")], &["a.jpg", "b.jpg"], "a"),
+    // Whichever of the two is found first, the same answer: told only when the new file came first (26/12).
+    ("its original not gone yet", &[("a.jpg", "a"), (OLD_A, "a"), (NEW_A, "ha")], &[], "a"),
+    ("its original not gone yet, made after", &[("a.jpg", "a"), (NEW_A, "ha"), (OLD_A, "a")], &[], "a"),
+    ("the new file alone", &[(NEW_A, "a new")], &[], "a new"),
+    ("between the two names", &[(OLD_A, "a"), (NEW_A, "ha")], &[], "a"),
+    ("the save had worked", &[("a.jpg", "a new"), (OLD_A, "a")], &[], "a new"),
+    ("a photo that may be another", &[("a.jpg", "other"), (OLD_A, "a"), (NEW_A, "ha")], &[], "other"),
+    ("a new file of a paste", &[("a.jpg", "a"), (".a.jpg.eyecansee-paste-0123abcd", "ha")], &[], "a"),
+    ("written into", &[("a.jpg", "a n"), (".a.jpg.eyecansee-inplace", "a new"), (NEW_A, "ha")], &[], "a new"),
+    ("a move beside it", &[("a.jpg", "a"), (".a.jpg.eyecansee-moving", "moved"), (NEW_A, "ha")], &[], "a"),
+];
+
+/// The photos that a listing of the folder of `p` tells as they were before a change cut short.
+fn told(p: &Place) -> Vec<String> {
+    let mut told = p.rt.block_on(p.op.list("p/")).unwrap().cut_short;
+    told.sort();
+    told
+}
+
+/// D431: a file is told, once, only when it is surely as it was before a change cut short: in its place,
+/// its new file taken away, on a disk of this computer. Every case that may be otherwise tells nothing.
+#[test]
+fn told_only_when_surely_as_it_was() {
+    if own_folder("save_left::tests::told_only_when_surely_as_it_was") {
+        return;
+    }
+    #[cfg(unix)]
+    crate::test_skip::as_a_user();
+    let p = Place::new();
+    let has = |n: &str| p.dir.join(n).exists();
+    let mut wrong = Vec::new();
+    let mut check = |what: &str, got: Vec<String>, said: &[&str]| {
+        if got != said {
+            wrong.push(format!("{what}: {got:?}"));
+        }
+    };
+    for (what, files, said, photo) in CUT_SHORT {
+        std::fs::remove_dir_all(&p.dir).unwrap();
+        std::fs::create_dir_all(&p.dir).unwrap();
+        p.put(files);
+        check(what, told(&p), said);
+        assert!(!has(NEW_A) && std::fs::read_to_string(p.dir.join("a.jpg")).unwrap() == photo, "{what}: {:?}", p.files());
+        check(&format!("{what}, again"), told(&p), &[]);
+    }
+
+    std::fs::remove_dir_all(&p.dir).unwrap();
+    p.put(&[("a.jpg", "a"), (NEW_A, "ha")]);
+    let window = crate::save_lock::take(&p.op.local_file("p/a.jpg").unwrap()).unwrap();
+    check("saved by another window", told(&p), &[]);
+    assert!(has(NEW_A));
+    drop(window);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let set = |mode| std::fs::set_permissions(&p.dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        set(0o555);
+        check("not taken away", told(&p), &[]);
+        assert!(has(NEW_A));
+        set(0o755);
+    }
+    check("then taken away", told(&p), &["a.jpg"]);
+    // Another program saved over the photo after the change cut short: no more the file from before it.
+    p.put(&[(NEW_A, "ha")]);
+    let before = std::fs::metadata(p.dir.join("a.jpg")).unwrap().modified().unwrap() - std::time::Duration::from_secs(60);
+    std::fs::File::options().write(true).open(p.dir.join(NEW_A)).unwrap().set_modified(before).unwrap();
+    check("written since its new file was", told(&p), &[]);
+    assert!(!has(NEW_A));
+    told_nowhere_else(&p, &mut check);
+    assert!(wrong.is_empty(), "told: {wrong:#?}");
+}
+
+/// The rest of `told_only_when_surely_as_it_was`, `a.jpg` alone in the folder of `p`: nothing is told of a
+/// new file gone since the folder was read, nor on a share of the network, nor on a server.
+fn told_nowhere_else(p: &Place, check: &mut impl FnMut(&str, Vec<String>, &[&str])) {
+    let has = |n: &str| p.dir.join(n).exists();
+    let left = [File { path: format!("p/{NEW_A}"), size: 2, modified: String::new() }];
+    let later = Instant::now() + std::time::Duration::from_secs(301);
+    let mut names = Vec::new();
+    p.rt.block_on(p.op.recover_told("p/", &left, later, &mut names));
+    check("a save ended since the folder was read", std::mem::take(&mut names), &[]);
+    p.put(&[(NEW_A, "ha")]);
+    crate::trash::ON_SHARE.store(true, std::sync::atomic::Ordering::Relaxed);
+    for (now, there) in [(Instant::now(), true), (later + std::time::Duration::from_secs(60), false)] {
+        p.rt.block_on(p.op.recover_told("p/", &left, now, &mut names));
+        assert_eq!(has(NEW_A), there, "on a share");
+    }
+    check("on a share of the network", std::mem::take(&mut names), &[]);
+
+    let (server, world) = p.rt.block_on(crate::sftp::tests::fake::start(&[]));
+    let op = Store::Sftp(server);
+    p.rt.block_on(async {
+        // Beside the a.jpg it has there.
+        crate::replace::write_whole(&op, &format!("up/{NEW_A}"), "ha".into()).await.unwrap();
+        let left = [File { path: format!("up/{NEW_A}"), ..left[0].clone() }];
+        for now in [Instant::now(), later + std::time::Duration::from_secs(60)] {
+            op.recover_told("up/", &left, now, &mut names).await;
+        }
+    });
+    assert_eq!(world.up(), ["a.jpg", "full-b.jpg"], "on a server");
+    check("on a server", names, &[]);
+}

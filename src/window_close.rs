@@ -37,9 +37,12 @@ pub(crate) struct Ending {
     pub(crate) at_close: crate::update::at_close::AtClose,
     /// A close asked while the window is not shown (`hidden`).
     pub(crate) hidden: hidden::Hidden,
-    /// EyeCanSee runs in its window (`app_start::run`), which has not been closed (`closed`): dropped
-    /// like this, the window died by itself. Never in the tests, but where they set it.
+    /// EyeCanSee runs in its window (`app_start::run`) and is not ending yet: the first that ends it
+    /// waits for the saves under way (`waits_for_saves`). Never in the tests, but where they set it.
     pub(crate) running: bool,
+    /// The end has waited for saves under way, and they have ended (`waits_for_saves`): no frame has
+    /// come to take them out of `App::saving`, and their phones are free (`at_exit`).
+    pub(crate) saved_at_the_end: bool,
     /// Whether a ✕ is the end of the desktop's session (`session`).
     pub(crate) session: session::Session,
 }
@@ -255,10 +258,9 @@ impl App {
         }
     }
 
-    /// EyeCanSee ends (`eframe::App::on_exit`): the settings saved, the phones let go, the player
-    /// closed, the probe of HEIC stopped, the video copies removed, the copies of files opened from a phone or a server fitted
-    /// to their space, and what a copy through this computer left removed.
-    pub(crate) fn at_exit(&mut self) {
+    /// The first of the end, before any wait for a save, as the system may end the process meanwhile: the
+    /// settings of the close saved. No phone nor place a save is using is let go here.
+    fn first_at_exit(&mut self) {
         // First: a start from now on must not hand its address to a copy closing (#192).
         self.single = Default::default();
         // Always saved, so if "remember" is chosen later there is already a folder.
@@ -266,6 +268,12 @@ impl App {
             self.settings.last_location = Some(self.display(&self.dir));
         }
         self.settings.save_at_exit();
+    }
+
+    /// EyeCanSee ends (`eframe::App::on_exit`), after `first_at_exit`: the phones let go, the player
+    /// closed, the probe of HEIC stopped, the video copies removed, the copies of files opened from a phone or a server fitted
+    /// to their space, and what a copy through this computer left removed.
+    pub(crate) fn at_exit(&mut self) {
         crate::mtp::Phone::let_go_all();
         // After "Close EyeCanSee": the copies the phone goes on with, to remove later (#354).
         crate::mtp::at_exit();
@@ -273,12 +281,13 @@ impl App {
         self.video = None;
         crate::mpv::wait_closed(std::time::Duration::from_secs(2));
         // After the player, which may be reading from one. Not with a copy or a save still using its
-        // phone; a save left by "Close anyway" is stopped first.
+        // phone; a save left by "Close anyway" is stopped first. One that ended while the end waited
+        // for it is still in `saving`, and uses no phone any more.
         #[cfg(not(windows))]
         if self.transfer.is_none() {
             if self.ending.quit_jobs.given_up() {
                 crate::mtp::Phone::stop_and_close_all(&self.rt);
-            } else if self.saving.is_empty() {
+            } else if self.saving.is_empty() || self.ending.saved_at_the_end {
                 crate::mtp::Phone::close_all(&self.rt);
             }
         }
@@ -291,19 +300,31 @@ impl App {
 }
 
 impl crate::App {
-    /// The window is closed: what is still to start (`at_close`), `at_exit`, then the process ends
-    /// in `END_LIMIT` at most.
+    /// The window is closed, or its Wayland connection was cut as the session ended, with no ✕ before
+    /// it: the settings first, then the saves under way, what is still to start (`at_close`), `at_exit`,
+    /// and the process ends in `END_LIMIT` at most.
     pub(crate) fn closed(&mut self) {
-        self.ending.running = false;
+        log!("the window is closed");
+        self.first_at_exit();
+        self.waits_for_saves();
         self.start_once_closed();
         self.at_exit();
         crate::process_end::within(END_LIMIT);
     }
+
+    /// Before EyeCanSee ends: the saves under way are waited for (`save_end`), once, when it runs in
+    /// its window and "Close anyway" has not given them up. After any other ✕ none is under way: it
+    /// has waited for them (`quit_jobs::Job::Write`).
+    pub(crate) fn waits_for_saves(&mut self) {
+        if std::mem::take(&mut self.ending.running) && !self.ending.quit_jobs.given_up() {
+            self.ending.saved_at_the_end = crate::save_end::any() && crate::save_end::wait();
+        }
+    }
 }
 
 /// How long what is dropped after `at_exit` may hold the process: mtp-rs waits there for the call a
-/// phone is answering, which on Windows may take minutes (WPD's stall, #437). With a save too: the
-/// ✕ has waited for it, or its user has given it up (`quit_jobs`).
+/// phone is answering, which on Windows may take minutes (WPD's stall, #437). With a save too:
+/// `waits_for_saves` comes before, and one still under way is past its limit or given up.
 const END_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[cfg(test)]

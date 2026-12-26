@@ -313,6 +313,7 @@ mod replaced;
 mod rotate;
 mod edit_page;
 mod save_back;
+mod save_cut;
 mod save_dialogs;
 mod save_end;
 mod save_left;

@@ -1,17 +1,20 @@
 //! The saves over a file under way when EyeCanSee ends with no ✕ to ask about them: its window dies by
-//! itself as the session ends (X gone, or its Wayland connection cut: `Drop for App`), or SIGTERM comes
-//! (`mtp::let_go`). Cut there, the photo stayed the one from before. Their end is waited for, in one
-//! limit for the whole process: the two may come together.
+//! itself as the session ends (its Wayland connection cut: `App::closed`, from `on_exit`; X gone, a panic
+//! of winit: `Drop for App`), or SIGTERM comes (`mtp::let_go`). Cut there, the photo stayed the one from
+//! before. Their end is waited for, in one limit for the whole process: these may come together.
 //! Counted by the task that writes, as at SIGTERM no frame may be drawn any more: not Copy, Move,
 //! Convert or Save as…, nor what is not written yet. An image kept by an earlier start, being sent
 //! again by itself (`kept::start_ui`), stays kept: not counted.
 //! Nothing here may panic: a panic may be what ends EyeCanSee.
 
+#[cfg(target_os = "linux")]
+pub(crate) mod hold;
+
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The most the saves are waited for, all together.
-const LIMIT: Duration = Duration::from_secs(8);
+const LIMIT: Duration = Duration::from_secs(15);
 
 struct Saves {
     under_way: usize,
@@ -36,14 +39,22 @@ impl Drop for One {
     }
 }
 
-/// The task `save`, counted from now, before it is begun, to its end.
+/// The task `save`, counted from now, before it is begun, to its end. While it runs, a shutdown is held
+/// back for a moment (`hold`).
 pub(crate) fn under_way<F: Future>(save: F) -> impl Future<Output = F::Output> {
     saves().under_way += 1;
     let one = One;
     async move {
         let _one = one;
+        #[cfg(target_os = "linux")]
+        let _held = hold::while_saving();
         save.await
     }
+}
+
+/// Whether a save is under way.
+pub(crate) fn any() -> bool {
+    saves().under_way > 0
 }
 
 /// Until no save is under way, or the limit: whether they all ended. At once with none.

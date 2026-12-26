@@ -165,7 +165,6 @@ impl Quit {
     }
 
     /// EyeCanSee closes after "Close anyway".
-    #[cfg(not(windows))]
     pub(crate) fn given_up(&self) -> bool {
         self.given_up
     }

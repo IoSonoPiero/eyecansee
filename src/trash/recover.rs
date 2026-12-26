@@ -49,6 +49,15 @@ pub(crate) fn settled(seen: &mut BTreeMap<String, (u64, String, Instant)>, key: 
     quiet
 }
 
+/// Whether `path` is on a share of the network.
+fn on_share(path: &std::path::Path) -> bool {
+    #[cfg(test)]
+    if ON_SHARE.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    crate::devices::on_network(path)
+}
+
 impl Store {
     /// Files left by a "Save" or a paste cut short (the app closed, the phone unplugged): a new
     /// file goes, it may be incomplete; an original whose name is free takes it back. An original
@@ -64,14 +73,20 @@ impl Store {
     /// 27/11), a file or a folder, which gets its name back when it is free, and otherwise is seen
     /// under a free one; and the original of a save under a cut name whose photo nothing tells
     /// (`kept_name`). Whether it touched anything: only then is the folder worth listing again (audit 2.24).
-    pub(crate) async fn recover(&self, dir: &str, leftovers: &[File]) -> bool {
-        self.recover_at(dir, leftovers, Instant::now()).await
+    /// In `cut_short` the names of the files whose last change is so given up (`new_left`).
+    pub(crate) async fn recover(&self, dir: &str, leftovers: &[File], cut_short: &mut Vec<String>) -> bool {
+        self.recover_told(dir, leftovers, Instant::now(), cut_short).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn recover_at(&self, dir: &str, leftovers: &[File], now: Instant) -> bool {
+        self.recover_told(dir, leftovers, now, &mut Vec::new()).await
     }
 
     /// `recover`, `now` by this computer's clock. On a server a new file may be another
     /// computer's save on its way (`save_lock::saving_now` tells only this process's): it is touched only once
     /// it has stayed as it is for a while (`settled`), audit 2.29 (h).
-    pub(crate) async fn recover_at(&self, dir: &str, leftovers: &[File], now: Instant) -> bool {
+    pub(crate) async fn recover_told(&self, dir: &str, leftovers: &[File], now: Instant, cut_short: &mut Vec<String>) -> bool {
         // What a Restore with Replace of this process left aside (D320).
         let settled = crate::restore_over::settle(self, dir).await;
         let Ok(names) = self.names(dir).await else { return settled };
@@ -98,22 +113,7 @@ impl Store {
                 continue;
             }
             let Some(original) = self.owner(dir, own, &names) else {
-                // A cut name whose image is not there: a new file goes, an original is seen again when
-                // its name tells what it is, otherwise it stays hidden. On a phone the new file stays
-                // too: its original is deleted before it has the name. Under gvfs a rename can lose a
-                // file (#45); on a server the original may be of another computer's save on its way.
-                if let Some(shown) = kept_name(own)
-                    && !self.gvfs(path)
-                    && self.quiet(file, now)
-                {
-                    let r = self.shown_again(dir, path, &shown).await;
-                    log!("recover {path:?}, its image unknown, seen again: {r:?}");
-                    touched |= r.is_ok();
-                } else if own.ends_with(NEW) && inner(own).is_some() && !matches!(self, Store::Mtp(_)) {
-                    let r = self.delete(path, Deletion::Permanent).await;
-                    log!("recover {path:?}, its image unknown: {r:?}");
-                    touched = true;
-                }
+                touched |= self.unknown_left(dir, file, now).await;
                 continue;
             };
             let original = original.as_str();
@@ -136,11 +136,8 @@ impl Store {
             } else if own.ends_with(NEW) && !waiting && !names.contains(original) {
                 self.rename(path, original).await.map(|_| ())
             } else if own.ends_with(NEW) {
-                if Box::pin(self.save_in_doubt(dir, original, &names)).await {
-                    log!("recover {path:?}: its original there too, next to a photo that may be another: left");
-                    continue;
-                }
-                self.delete(path, Deletion::Permanent).await
+                let Some(r) = Box::pin(self.new_left(dir, path, original, &names, cut_short)).await else { continue };
+                r
             } else if !names.contains(original) && !(aside && own.ends_with(OLD)) {
                 self.rename(path, original).await.map(|_| ())
             } else if own.ends_with(OLD) && names.contains(original) {
@@ -157,6 +154,62 @@ impl Store {
         // Last: a new file or a save's original beside them is told by their hidden names.
         let back = !asides.is_empty() && self.asides_back(dir, asides, &names, now).await;
         touched || back
+    }
+
+    /// The hidden `file` under a cut name whose image is not there: a new file goes, an original is seen
+    /// again when its name tells what it is, otherwise it stays hidden. On a phone the new file stays
+    /// too: its original is deleted before it has the name. Under gvfs a rename can lose a file (#45); on
+    /// a server the original may be of another computer's save on its way. Whether it touched it.
+    async fn unknown_left(&self, dir: &str, file: &File, now: Instant) -> bool {
+        let (path, own) = (&file.path, name(&file.path));
+        if let Some(shown) = kept_name(own)
+            && !self.gvfs(path)
+            && self.quiet(file, now)
+        {
+            let r = self.shown_again(dir, path, &shown).await;
+            log!("recover {path:?}, its image unknown, seen again: {r:?}");
+            r.is_ok()
+        } else if own.ends_with(NEW) && inner(own).is_some() && !matches!(self, Store::Mtp(_)) {
+            let r = self.delete(path, Deletion::Permanent).await;
+            log!("recover {path:?}, its image unknown: {r:?}");
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The new file `path` of `original`, which is there or waits for its name: it goes, and `original` is
+    /// added to `cut_short` when it is surely as it was before (`as_it_was`). `None`: left.
+    async fn new_left(&self, dir: &str, path: &str, original: &str, names: &HashSet<String>, cut_short: &mut Vec<String>) -> Option<Result<(), Error>> {
+        if Box::pin(self.save_in_doubt(dir, original, names)).await {
+            log!("recover {path:?}: its original there too, next to a photo that may be another: left");
+            return None;
+        }
+        let tell = self.as_it_was(dir, path, original, names);
+        let r = self.delete(path, Deletion::Permanent).await;
+        if tell && r.is_ok() && !cut_short.iter().any(|n| n == original) {
+            cut_short.push(original.to_string());
+        }
+        Some(r)
+    }
+
+    /// Whether `original` is surely the file from before the change that left its new file `path`, on a disk
+    /// of this computer or a USB stick (D431): a file in its place, not written since that new file was, with
+    /// nothing else hidden that may have written into it or taken its name. Never with an original of a save
+    /// beside it: whether the photo is that original must be read, and the names are those of before
+    /// (`original_left` may have taken it away since: told or not by which of the two came first). The new
+    /// file still there: a save that ended since the folder was read left none, and deleting one that is not
+    /// there is no error. What cannot be read is a no.
+    fn as_it_was(&self, dir: &str, path: &str, original: &str, names: &HashSet<String>) -> bool {
+        if !names.contains(original) || [OLD, ASIDE, INPLACE, MOVING].into_iter().any(|end| hidden_there(names, original, end).is_some()) {
+            return false;
+        }
+        let (Some(new), Some(photo)) = (self.local_file(path), self.local_file(&format!("{dir}{original}"))) else { return false };
+        if self.gvfs(path) || on_share(&new) {
+            return false;
+        }
+        let written = |file: &std::path::Path| file.symlink_metadata().ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok());
+        matches!((written(&photo), written(&new)), (Some(photo), Some(new)) if photo <= new)
     }
 
     /// The copy `file` of an original that a save cut short was making (`copy_name`), perhaps half of it: it
@@ -244,14 +297,7 @@ impl Store {
     /// (a disk, a phone), on a server or a share of the network once it has stayed as it is
     /// (`settled`), or at once for an original this process left aside (`LEFT_ASIDE`).
     pub(crate) fn quiet(&self, file: &File, now: Instant) -> bool {
-        let network = |p: &std::path::Path| {
-            #[cfg(test)]
-            if ON_SHARE.load(std::sync::atomic::Ordering::Relaxed) {
-                return true;
-            }
-            crate::devices::on_network(p)
-        };
-        let Some(key) = self.shared_key(file, network) else { return true };
+        let Some(key) = self.shared_key(file, on_share) else { return true };
         if self.aside_key(&file.path).is_some_and(|k| LEFT_ASIDE.lock().unwrap().contains_key(&k)) {
             return true;
         }

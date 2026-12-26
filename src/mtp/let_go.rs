@@ -53,8 +53,9 @@ impl Phone {
     }
 
     /// `close_all` when SIGTERM comes, on a task of `rt`, once the saves under way have ended
-    /// (`save_end`); then the process ends by that signal, as without this. A second one, or one after
-    /// `rt` is gone, ends it at once.
+    /// (`save_end`); then the process ends by that signal, as without this. A second one while they are
+    /// waited for does nothing: systemd sends it as the launcher of an extracted AppImage dies of the
+    /// first, and it cut the Save. Once they have ended, or `rt` is gone, one ends it at once.
     #[cfg(target_os = "linux")]
     pub fn close_all_at_term(rt: &tokio::runtime::Runtime) {
         use tokio::signal::unix::{SignalKind, signal};
@@ -66,9 +67,9 @@ impl Phone {
         let usual = UsualTerm;
         let told = async move {
             term.recv().await;
-            drop(usual);
             log!("SIGTERM: any phone open is closed, then the end");
             crate::save_end::waited().await;
+            drop(usual);
         };
         let end = || {
             // SAFETY: a signal to this thread, its action the system's own by now: the process ends.
