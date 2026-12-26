@@ -40,6 +40,9 @@ pub(crate) struct Ending {
     /// EyeCanSee runs in its window (`app_start::run`) and is not ending yet: the first that ends it
     /// waits for the saves under way (`waits_for_saves`). Never in the tests, but where they set it.
     pub(crate) running: bool,
+    /// The end has waited for saves under way, and they have ended (`waits_for_saves`): no frame has
+    /// come to take them out of `App::saving`, and their phones are free (`at_exit`).
+    pub(crate) saved_at_the_end: bool,
     /// Whether a ✕ is the end of the desktop's session (`session`).
     pub(crate) session: session::Session,
 }
@@ -273,12 +276,13 @@ impl App {
         self.video = None;
         crate::mpv::wait_closed(std::time::Duration::from_secs(2));
         // After the player, which may be reading from one. Not with a copy or a save still using its
-        // phone; a save left by "Close anyway" is stopped first.
+        // phone; a save left by "Close anyway" is stopped first. One that ended while the end waited
+        // for it is still in `saving`, and uses no phone any more.
         #[cfg(not(windows))]
         if self.transfer.is_none() {
             if self.ending.quit_jobs.given_up() {
                 crate::mtp::Phone::stop_and_close_all(&self.rt);
-            } else if self.saving.is_empty() {
+            } else if self.saving.is_empty() || self.ending.saved_at_the_end {
                 crate::mtp::Phone::close_all(&self.rt);
             }
         }
@@ -307,7 +311,7 @@ impl crate::App {
     /// has waited for them (`quit_jobs::Job::Write`).
     pub(crate) fn waits_for_saves(&mut self) {
         if std::mem::take(&mut self.ending.running) && !self.ending.quit_jobs.given_up() {
-            crate::save_end::wait();
+            self.ending.saved_at_the_end = crate::save_end::any() && crate::save_end::wait();
         }
     }
 }

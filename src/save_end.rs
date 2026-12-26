@@ -52,6 +52,11 @@ pub(crate) fn under_way<F: Future>(save: F) -> impl Future<Output = F::Output> {
     }
 }
 
+/// Whether a save is under way.
+pub(crate) fn any() -> bool {
+    saves().under_way > 0
+}
+
 /// Until no save is under way, or the limit: whether they all ended. At once with none.
 pub(crate) fn wait() -> bool {
     let mut now = saves();

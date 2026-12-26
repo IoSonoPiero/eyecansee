@@ -91,6 +91,30 @@ fn the_connection_is_cut_during_a_save() {
     assert!(!half_way(&dir), "{:?}", names(&dir));
 }
 
+/// The connection cut during a Save to a phone: saved while the end waits for it, the photo is still in
+/// `App::saving`, no frame having come since, and for that the session of the phone was left open as
+/// EyeCanSee ended. It is closed. On mtp-rs's virtual phone, made of folders of this computer.
+#[test]
+#[cfg(not(windows))]
+fn the_phone_saved_to_at_the_end_is_let_go() {
+    if own_folder("save_dialogs::window_gone_tests::the_phone_saved_to_at_the_end_is_let_go") {
+        return;
+    }
+    let root = crate::audit_family_1::folder("cut-phone", &[]);
+    let (serial, _) = super::closing_tests::virtual_phone(&root, "cut", &image::RgbImage::new(8, 6));
+    let mut h = super::leave_tests::turned_there(Harness::open(&format!("mtp://{serial}/Internal storage/DCIM/")));
+    let store = h.app.loader.as_ref().unwrap().store();
+    let crate::source::Store::Mtp(phone) = &store else { panic!("not the phone") };
+    let write = super::closing_tests::save_shown(&mut h);
+    go_as_it_waits(vec![write]);
+    h.app.ending.running = true;
+    eframe::App::on_exit(&mut h.app);
+    // The limit only as a net.
+    let open = h.app.rt.block_on(async { tokio::time::timeout(crate::test_wait::limit(crate::test_wait::SECS), phone.session_open()).await });
+    assert_eq!(size(&root.join("phone/DCIM/a.png")), (6, 8), "the photo from before");
+    assert_eq!(open, Ok(false), "the session is still open");
+}
+
 /// With no Save under way the end waits for nothing, dropped or by `on_exit`, and asks logind nothing.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
