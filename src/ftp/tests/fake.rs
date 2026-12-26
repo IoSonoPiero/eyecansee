@@ -50,6 +50,7 @@
 //!   pyftpdlib lists it in MLSD: `a.jpg` and `.hidden`, a link to `/target/`, a folder in MLSD;
 //! - `/unsaid/` (`a.jpg`, `sub/b.jpg`): a DELE or an RMD there is done, and the connection closed
 //!   instead of the answer (24/12);
+//! - `/syn/`, as a Synology NAS (SYNFTP, 26/12): `fake/synology.rs`;
 //! - the greeting "220 test server", or the name of a server a test sets (`Seen::greeting`);
 //! - for the names a listing could mix up and for vsftpd's `LIST -a` (review of 19/12, third
 //!   round; `fake/odd.rs`): `/vs-trash/` (its `.EyeCanSee-trash/` with `a.jpg` and `sub/b.jpg`),
@@ -155,6 +156,7 @@ mod odd;
 mod proftpd;
 mod session;
 mod spaces;
+pub mod synology;
 
 use std::collections::{HashMap, HashSet};
 use std::net::TcpListener;
@@ -483,6 +485,30 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("rb-off/.EyeCanSee-trash", "zz.jpg", Kind::File(PHOTO)),
     ("", "nosize", Kind::Dir),
     ("nosize", "b.jpg", Kind::File(PHOTO)),
+    ("", "syn", Kind::Dir),
+    ("syn", "keep", Kind::Dir),
+    ("syn/keep", "target", Kind::Dir),
+    ("syn/keep/target", "precious.jpg", Kind::File(PHOTO)),
+    ("syn", "top", Kind::Dir),
+    ("syn/top", "a.jpg", Kind::File(PHOTO)),
+    ("syn/top", "link", Kind::Link("syn/keep/target")),
+    ("syn/top", "relative-link", Kind::Link("syn/keep/target")),
+    ("syn/top", "self", Kind::Link("syn/top")),
+    ("syn/top", "real", Kind::Dir),
+    ("syn/top/real", "r.jpg", Kind::File(PHOTO)),
+    ("syn/top/real", "relative-up", Kind::Link("syn/top")),
+    ("syn", "pair", Kind::Dir),
+    ("syn/pair", "real", Kind::Dir),
+    ("syn/pair/real", "p.jpg", Kind::File(PHOTO)),
+    ("syn/pair", "twin", Kind::Link("syn/pair/real")),
+    ("syn", "plain", Kind::Dir),
+    ("syn/plain", "sub", Kind::Dir),
+    ("syn/plain/sub", "s.jpg", Kind::File(PHOTO)),
+    ("syn", ".EyeCanSee-trash", Kind::Dir),
+    ("syn/.EyeCanSee-trash", "gone", Kind::Dir),
+    ("syn/.EyeCanSee-trash/gone", "g.jpg", Kind::File(PHOTO)),
+    ("syn/.EyeCanSee-trash/gone", "link", Kind::Link("syn/keep/target")),
+    ("syn/.EyeCanSee-trash", "link", Kind::Link("syn/keep/target")),
     ("", "vs-trash", Kind::Dir),
     ("vs-trash", ".EyeCanSee-trash", Kind::Dir),
     ("vs-trash/.EyeCanSee-trash", "a.jpg", Kind::File(PHOTO)),
@@ -693,6 +719,8 @@ pub struct Seen {
     /// What the server says after "220" on a new connection, its name ("test server" if none):
     /// one that names a server whose LIST writes every link as one (`tree::lists_links`).
     pub greeting: Mutex<Option<&'static str>>,
+    /// How `/syn/` answers (`fake/synology.rs`).
+    pub syn: Mutex<synology::Syn>,
     /// The pieces of `/slow/a.png`, `/slow-list/` and `/mute-list/`, given by the test.
     pub steps: crate::test_wait::Steps,
 }
@@ -809,6 +837,9 @@ impl Seen {
         if let Some(files) = self.live(&dir) {
             return Some(files.iter().map(|(name, size)| format!("-rw-r--r--    1 me       users    {size:>10} Oct 30 09:10 {name}\r\n")).collect());
         }
+        if synology::here(&dir) {
+            return Some(self.list_synology(&dir));
+        }
         let dotless = DOTLESS.contains(&dir.as_str());
         let lines = self.children(&dir).into_iter().filter(|(name, kind)| !(dotless && name.starts_with('.') || broken::off(&dir) && self.dangling(kind))).map(|(name, kind)| line(&dir, &name, kind));
         Some(lines.collect())
@@ -836,6 +867,9 @@ impl Seen {
         if dir == "disk" && self.disk_dated.load(Ordering::SeqCst) {
             let files: String = self.live(&dir)?.iter().filter_map(|(name, _)| self.disk_facts(&format!("/disk/{name}"), name)).collect();
             return Some(self.mlsd_proftpd(&dir) + &files);
+        }
+        if synology::here(&dir) {
+            return Some(self.mlsd_synology(&dir));
         }
         if proftpd::faithful(&dir) || self.tells.load(Ordering::SeqCst) {
             return Some(self.mlsd_proftpd(&dir));
@@ -873,6 +907,9 @@ impl Seen {
     /// `unique` that of where it really is (a link followed, as ProFTPD gives it). `None`: no
     /// MLST there, or nothing at `path`.
     pub(super) fn mlst(&self, path: &str) -> Option<String> {
+        if let Some(answer) = self.mlst_synology(path) {
+            return Some(answer);
+        }
         let (dir, name) = self.split(path)?;
         if !self.has_mlst(path) {
             return None;

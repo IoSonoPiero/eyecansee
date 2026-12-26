@@ -97,6 +97,8 @@ pub struct Server {
     dates: Mutex<stamp::Dates>,
     /// Its greeting names a server whose LIST writes every link as one (`tree::lists_links`).
     lists_links: AtomicBool,
+    /// It takes ".." off a path as text (`asked.rs`), once known.
+    up_by_text: std::sync::OnceLock<bool>,
 }
 
 const UNKNOWN: u8 = 0;
@@ -317,6 +319,7 @@ macro_rules! with {
 }
 
 // After `with!`, which they use.
+mod asked;
 mod lost;
 mod stamp;
 mod tree;
@@ -332,7 +335,7 @@ impl Server {
         }
         let key = format!("{}:{}", target.host, target.port);
         let tls = target.secure.then(|| tls::connector(&target.host, &key));
-        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), dates: Mutex::default(), lists_links: AtomicBool::new(false) });
+        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), dates: Mutex::default(), lists_links: AtomicBool::new(false), up_by_text: Default::default() });
         servers.push(Arc::downgrade(&s));
         s
     }
@@ -819,6 +822,7 @@ pub(crate) mod tests {
     mod broken_links;
     mod file_links;
     mod files_told;
+    mod folders_asked;
     mod hidden_live;
     mod hidden_names;
     mod links_listed;

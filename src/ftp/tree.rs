@@ -13,7 +13,9 @@
 //! ".." of a real one (first fault of the review of 19/12: deleted, it emptied that folder).
 //! Without those lines, a folder is told by LIST on the servers whose LIST writes every link as
 //! one (`lists_links`: vsftpd, pyftpdlib, SFTPGo, seen in podman and on a Storage Box, 19/12).
-//! Elsewhere, where the listings tell nothing, nothing is deleted (`Folder`). vsftpd with its
+//! Where the listings tell nothing the server itself is asked for what those lines would say, on
+//! the servers where its answers are sure (`asked.rs`: a Synology NAS, SYNFTP, 26/12). Elsewhere
+//! nothing is deleted (`Folder`). vsftpd with its
 //! default leaves the names that begin with a dot out of LIST, `.EyeCanSee-trash` too: such a
 //! folder is told by `LIST -a` of the folder holding it (`Server::told`). A name not read for sure
 //! (`Item::sure`: a space in front, " -> ", twice in a listing) is never told: a
@@ -24,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
+use super::asked::alone;
 use super::listing::{self, Dots, Item};
 use super::{Conn, Server, after, error, stopped};
 use crate::source::{Error, NOT_FOUND, SILENT, name, parent};
@@ -53,10 +56,11 @@ pub(super) fn lists_links(welcome: &str) -> bool {
 enum Folder {
     Real,
     Link,
-    /// Not told: no lines "." and "..", and a server not known to list every link as one
-    /// (`lists_links`). DELE told it before (it takes a link away, and a server refuses it for a
-    /// folder), but that no server ever deletes a folder with what is in it on DELE cannot be
-    /// shown (B2C, Piero 19/12): nothing goes, and the deletion stops (`Found::untold`).
+    /// Not told: no lines "." and "..", a server not known to list every link as one
+    /// (`lists_links`), and no sure answer to what it is asked (`asked.rs`). DELE told it before
+    /// (it takes a link away, and a server refuses it for a folder), but that no server ever
+    /// deletes a folder with what is in it on DELE cannot be shown (B2C, Piero 19/12): nothing
+    /// goes, and the deletion stops (`Found::untold`).
     Unknown,
 }
 
@@ -67,6 +71,8 @@ struct Found {
     /// Where its name is not read for sure, the one that can be mistaken for it, or it for that
     /// one (`stopped::odd_name`).
     odd: Option<String>,
+    /// The `unique` that listing gives it, where no other item there has it (`asked::alone`).
+    unique: Option<String>,
 }
 
 impl Found {
@@ -80,7 +86,7 @@ impl Found {
 /// Whether the folder whose listing gave `dots`, found in the folder whose `unique` is `above`,
 /// is a link to a folder: its ".." is not that folder, or it is that folder itself. `None`: it
 /// cannot be told (no `unique`, no ".." line, or `above` not known).
-fn link_by_dots(dots: &Dots, above: Option<&str>) -> Option<bool> {
+pub(super) fn link_by_dots(dots: &Dots, above: Option<&str>) -> Option<bool> {
     let above = above?;
     Some(dots.above.as_deref()? != above || dots.here.as_deref() == Some(above))
 }
@@ -137,7 +143,7 @@ fn told_hidden(items: &[Item], name: &str) -> Found {
         (Some(f), None) if f.sure && f.dir => Some(Told::Real),
         _ => None,
     };
-    Found { told, odd }
+    Found { told, odd, unique: None }
 }
 
 /// The folders of a listing (`items`) told by their `unique`: one with the `unique` of a folder of
@@ -223,7 +229,7 @@ impl Server {
         let (up, name, lists) = (parent(dir), name(dir), self.lists_links());
         let told = told_in(items, dots, name, lists);
         if told.is_some() || !lists || !name.starts_with('.') || items.iter().any(|f| f.name == name) {
-            return Found { told, odd: odd_beside(items, name) };
+            return Found { told, odd: odd_beside(items, name), unique: alone(items).get(name).map(|u| u.to_string()) };
         }
         match self.list_all(&up).await {
             Ok(items) => told_hidden(&items.unwrap_or_default(), name),
@@ -256,6 +262,22 @@ impl Server {
         self.lists_links.load(Ordering::Relaxed)
     }
 
+    /// What the folder `dir` is (`folder`), with its `unique` for what is below it: from `found`,
+    /// its lines "." and ".." (`dots`) and the `unique` of the folder holding it (`above`); where
+    /// none of them tells and there are no such lines, a real one if the server says so (`asked`).
+    async fn told_or_asked(&self, dir: &str, found: &Found, dots: &Dots, above: Option<&str>) -> Result<(Folder, Option<String>), Error> {
+        let what = folder(found.told, dots, above);
+        if what == Folder::Unknown
+            && found.told.is_none()
+            && found.odd.is_none()
+            && *dots == Dots::default()
+            && let Some(here) = self.asked(dir, found.unique.as_deref(), above).await?
+        {
+            return Ok((Folder::Real, Some(here)));
+        }
+        Ok((what, dots.here.clone()))
+    }
+
     /// `delete_but` of `path`, found in the folder whose `unique` is `above`; `found`: what the
     /// listing of that folder told of it (`told`); `stays`: a trash is being emptied (`empty_trash`).
     async fn delete_below(&self, path: &str, kept: &[String], above: Option<&str>, found: Found, stays: Option<&Stays>) -> Result<bool, Error> {
@@ -264,7 +286,8 @@ impl Server {
             return self.remove_link(path).await.map(|()| true);
         }
         let (items, dots) = self.entries_below(path).await?;
-        match folder(found.told, &dots, above) {
+        let (what, here) = self.told_or_asked(path, &found, &dots, above).await?;
+        match what {
             Folder::Real => {}
             Folder::Link => return self.remove_link(path).await.map(|()| true),
             Folder::Unknown => return Err(found.untold(path)),
@@ -274,7 +297,7 @@ impl Server {
             return Err(stopped::by_name(path, &stopped::odd_name(items.iter()).unwrap_or_else(|| f.name.clone())));
         }
         let seen = dots.here.iter().cloned().collect();
-        let by = by_unique(&items, &seen);
+        let (by, alone) = (by_unique(&items, &seen), alone(&items));
         let mut emptied = true;
         for f in &items {
             let child = format!("{path}{}", f.name);
@@ -283,8 +306,8 @@ impl Server {
             } else if f.dir && !f.link {
                 // A symlink is removed, never followed.
                 let folder = format!("{child}/");
-                let found = Found { told: told_by(f, &by, self.lists_links()), odd: None };
-                let below = Box::pin(self.delete_below(&folder, kept, dots.here.as_deref(), found, stays));
+                let found = Found { told: told_by(f, &by, self.lists_links()), odd: None, unique: alone.get(f.name.as_str()).map(|u| u.to_string()) };
+                let below = Box::pin(self.delete_below(&folder, kept, here.as_deref(), found, stays));
                 emptied &= below.await?;
             } else {
                 self.remove(&child, false).await?;
@@ -351,7 +374,7 @@ impl Server {
 
     /// Tells the folders of a move's originals, and those of Duplicates, from links (`Teller`).
     pub(crate) fn teller(&self) -> Teller<'_> {
-        Teller { server: self, listed: HashMap::new() }
+        Teller { server: self, listed: HashMap::new(), real: HashMap::new() }
     }
 
     /// The links to folders in `dir` that its listing shows as links (`dir` and their names, "/" at
@@ -465,6 +488,8 @@ pub(crate) struct Teller<'a> {
     server: &'a Server,
     /// The listings read, by folder.
     listed: HashMap<String, (Vec<Item>, Dots)>,
+    /// The `unique` of the folders told, by folder (`Server::told_or_asked`).
+    real: HashMap<String, String>,
 }
 
 impl Teller<'_> {
@@ -486,12 +511,15 @@ impl Teller<'_> {
             self.listed.insert(up.clone(), listing);
         }
         let (items, dots) = &self.listed[&up];
-        let (found, above) = (self.server.told(items, dots, dir).await, dots.here.clone());
+        let (found, above) = (self.server.told(items, dots, dir).await, dots.here.clone().or_else(|| self.real.get(&up).cloned()));
         if found.told == Some(Told::Link) {
             return Ok(true);
         }
         let (items, dots) = self.server.entries_below(dir).await?;
-        let f = folder(found.told, &dots, above.as_deref());
+        let (f, here) = self.server.told_or_asked(dir, &found, &dots, above.as_deref()).await?;
+        if let Some(here) = here.filter(|_| f == Folder::Real) {
+            self.real.insert(dir.to_string(), here);
+        }
         self.listed.insert(dir.to_string(), (items, dots));
         match f {
             Folder::Real => Ok(false),
