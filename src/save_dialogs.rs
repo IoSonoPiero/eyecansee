@@ -424,7 +424,10 @@ impl App {
                 self.saving.begin(&self.base, path);
                 self.save_ready = None;
             }
-            Some(false) => (self.save_ready, self.after_save) = (None, None),
+            Some(false) => {
+                (self.save_ready, self.after_save) = (None, None);
+                self.save_not_made();
+            }
             None => {}
         }
     }
@@ -790,6 +793,8 @@ pub(crate) fn md(s: &str) -> String {
     s.chars().flat_map(|c| c.is_ascii_punctuation().then_some('\\').into_iter().chain([c])).collect()
 }
 
+#[cfg(test)]
+mod closing_alone_tests;
 #[cfg(test)]
 pub(crate) mod closing_tests;
 #[cfg(test)]

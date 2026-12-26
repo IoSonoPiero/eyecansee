@@ -241,7 +241,10 @@ impl App {
                 (l.state, l.asking) = (State::Preparing, false);
                 l.loader.prepare(l.path.clone(), l.of.turn, l.of.page, l.of.seen.clone(), true);
             }
-            Some(false) => self.drop_left(at),
+            Some(false) => {
+                self.drop_left(at);
+                self.save_not_made();
+            }
             None => {}
         }
     }

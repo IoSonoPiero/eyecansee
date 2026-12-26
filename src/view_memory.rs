@@ -505,6 +505,7 @@ impl App {
             Some(false) => {
                 self.save_big = None;
                 self.after_save = None;
+                self.save_not_made();
             }
             None => {}
         }
