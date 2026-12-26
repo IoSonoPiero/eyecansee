@@ -171,8 +171,8 @@ fn a_normal_close_waits_for_no_save() {
 }
 
 /// SIGTERM during a Save, in a process of its own, which ends by it: the photo is whole, on a phone too,
-/// whose session is closed only after; with the window dying at the same time, by a panic or by
-/// `on_exit` (a Flatpak on Wayland); past the limit the
+/// whose session is closed only after; with a second signal while it is waited for; with the window
+/// dying at the same time, by a panic or by `on_exit` (a Flatpak on Wayland); past the limit the
 /// original is as it was, and what was left hidden goes when the folder is opened again.
 #[test]
 #[cfg(target_os = "linux")]
@@ -186,7 +186,7 @@ fn the_signal_comes_during_a_save() {
     if let Ok(how) = std::env::var(CHILD) {
         ends_by_the_signal(&how);
     }
-    for how in ["saved", "phone", "both", "cut", "late"] {
+    for how in ["saved", "phone", "twice", "both", "cut", "late"] {
         let out = std::process::Command::new(std::env::current_exe().unwrap()).args([NAME, "--exact", "--test-threads=1"]).env(CHILD, how).output().unwrap();
         assert_eq!(out.status.signal(), Some(libc::SIGTERM), "{how}: {}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         let dir = guard().join(how).join(if how == "phone" { "phone/DCIM" } else { "" });
@@ -219,6 +219,13 @@ fn ends_by_the_signal(how: &str) -> ! {
         // Only once both wait: the signal's wait alone does not hold `on_exit`.
         ends_in(crate::test_wait::limit(crate::test_wait::SECS));
         once(WAITS, move || once(WAITS, move || write.go()));
+    } else if how == "twice" {
+        ends_in(crate::test_wait::limit(crate::test_wait::SECS));
+        once(WAITS, move || {
+            // SAFETY: a signal to this process, listened for: it may end by it.
+            unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+            write.go();
+        });
     } else {
         go_as_it_waits(vec![write]);
     }
