@@ -23,7 +23,7 @@ use std::sync::Mutex;
 
 use eframe::egui::{self, TextureId};
 use eframe::egui_wgpu::RenderState;
-use eframe::wgpu::{self, util::DeviceExt};
+use eframe::wgpu;
 
 use crate::mipmap::Picture;
 
@@ -51,9 +51,10 @@ struct Pass {
     // The input's last pixel.
     last: vec2<i32>,
 };
+struct Passes { rows: Pass, columns: Pass };
 
 @group(0) @binding(0) var input: texture_2d<f32>;
-@group(0) @binding(1) var<uniform> p: Pass;
+@group(0) @binding(1) var<uniform> passes: Passes;
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     let x = f32((i << 1u) & 2u);
@@ -87,14 +88,14 @@ fn mitchell(t: f32) -> f32 {
     return 0.0;
 }
 
-fn kernel(t: f32) -> f32 {
-    if p.kernel == 1 {
+fn kernel(t: f32, which: i32) -> f32 {
+    if which == 1 {
         return mitchell(t);
     }
     return lanczos(t);
 }
 
-fn filtered(at: vec4<f32>) -> vec4<f32> {
+fn filtered(at: vec4<f32>, p: Pass) -> vec4<f32> {
     let px = vec2<i32>(at.xy);
     var along = px.x;
     var across = px.y;
@@ -111,7 +112,7 @@ fn filtered(at: vec4<f32>) -> vec4<f32> {
     var sum = vec4(0.0);
     var total = 0.0;
     for (var j = first; j <= end; j = j + 1) {
-        let w = kernel((f32(j) + 0.5 - centre) / p.width);
+        let w = kernel((f32(j) + 0.5 - centre) / p.width, p.kernel);
         var c = vec2(j, across);
         if p.axis == 1u {
             c = vec2(across, j);
@@ -123,12 +124,12 @@ fn filtered(at: vec4<f32>) -> vec4<f32> {
 }
 
 @fragment fn rows(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
-    return filtered(at);
+    return filtered(at, passes.rows);
 }
 
 // Premultiplied: no colour beyond its alpha, nothing beyond 0 and 1 (the filter's lobes).
 @fragment fn columns(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
-    let c = clamp(filtered(at), vec4(0.0), vec4(1.0));
+    let c = clamp(filtered(at, passes.columns), vec4(0.0), vec4(1.0));
     return vec4(min(c.rgb, vec3(c.a)), c.a);
 }
 "#;
@@ -278,7 +279,7 @@ struct Slot {
     mid: (wgpu::Texture, wgpu::TextureView),
     out: (wgpu::Texture, wgpu::TextureView),
     id: TextureId,
-    uniforms: [wgpu::Buffer; 2],
+    uniforms: wgpu::Buffer,
     used: bool,
     memo: Memo,
     /// Frames in a row it could have been made smaller (`slot_size`, `SETTLE`).
@@ -363,8 +364,13 @@ const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Sizes of the passes' pictures rounded up to this, so that zooming does not make new ones at
 /// every frame.
 const GRAIN: u32 = 256;
+/// Bytes of the shader's `Passes`: the numbers of both.
+const NUMBERS: u64 = 64;
 
-/// The two passes on the graphics card, without egui.
+/// The two passes on the graphics card, without egui. The numbers of both are in one buffer, each
+/// entry point reads its own, and its offset is dynamic (always 0) so that on DirectX 12 wgpu gives
+/// its address and not a descriptor: with a buffer and a descriptor for each pass, Windows 10's
+/// software DirectX 12 ran the first pass with the numbers of the second.
 struct Filter {
     layout: wgpu::BindGroupLayout,
     rows: wgpu::RenderPipeline,
@@ -377,7 +383,7 @@ struct Work<'a> {
     /// Between the passes, at least `out[0]` × the plan's rows, and the result, at least `out`.
     mid: &'a wgpu::TextureView,
     result: &'a wgpu::TextureView,
-    uniforms: &'a [wgpu::Buffer; 2],
+    uniforms: &'a wgpu::Buffer,
     plan: &'a Plan,
     out: [u32; 2],
     mitchell: bool,
@@ -398,7 +404,7 @@ impl Filter {
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: std::num::NonZeroU64::new(NUMBERS) },
                     count: None,
                 },
             ],
@@ -422,23 +428,21 @@ impl Filter {
     }
 
     /// What the passes of one picture read their numbers from.
-    fn uniforms(device: &wgpu::Device) -> [wgpu::Buffer; 2] {
-        let uniform = || device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("smooth"), contents: &[0; 32], usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST });
-        [uniform(), uniform()]
+    fn uniforms(device: &wgpu::Device) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor { label: Some("smooth"), size: NUMBERS, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
     }
 
     /// The two passes of one picture, put in `encoder`.
     fn passes(&self, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, w: &Work) {
-        queue.write_buffer(&w.uniforms[0], 0, &w.plan.passes[0].bytes(w.mitchell));
-        queue.write_buffer(&w.uniforms[1], 0, &w.plan.passes[1].bytes(w.mitchell));
-        let bind = |view: &wgpu::TextureView, uniforms: &wgpu::Buffer| {
+        queue.write_buffer(w.uniforms, 0, &w.plan.passes.map(|p| p.bytes(w.mitchell)).concat());
+        let bind = |view: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("smooth"),
                 layout: &self.layout,
-                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }, wgpu::BindGroupEntry { binding: 1, resource: uniforms.as_entire_binding() }],
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }, wgpu::BindGroupEntry { binding: 1, resource: w.uniforms.as_entire_binding() }],
             })
         };
-        let (first_bind, second_bind) = (bind(w.source, &w.uniforms[0]), bind(w.mid, &w.uniforms[1]));
+        let (first_bind, second_bind) = (bind(w.source), bind(w.mid));
         for (view, pipeline, group, size) in [(w.mid, &self.rows, &first_bind, [w.out[0], w.plan.rows]), (w.result, &self.columns, &second_bind, w.out)] {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("smooth"),
@@ -456,7 +460,7 @@ impl Filter {
             pass.set_viewport(0.0, 0.0, size[0] as f32, size[1] as f32, 0.0, 1.0);
             pass.set_scissor_rect(0, 0, size[0], size[1]);
             pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, group, &[]);
+            pass.set_bind_group(0, group, &[0]);
             pass.draw(0..3, 0..1);
         }
     }
