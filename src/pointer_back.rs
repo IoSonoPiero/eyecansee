@@ -2,7 +2,8 @@
 //! (Alt + Tab and back, a window closed over a button). Every click was lost until the mouse moved
 //! by a pixel: once the pointer has left the window (`WM_MOUSELEAVE`), egui drops the buttons of a
 //! mouse it does not know the place of, and winit drops a `WM_MOUSEMOVE` at the very place it had
-//! last, so the place never came back.
+//! last, so the place never came back. A finger or a pen lifted (`WM_POINTERUP`) makes egui forget
+//! the place too, and the clicks of a mouse not moved since were lost in the same way.
 //!
 //! So the messages of the main window are seen before winit (a subclass of the window), and winit is
 //! given a move a pixel away just before the message it would drop, and before a button also the true
@@ -16,6 +17,7 @@
 /// What Windows says of the mouse to the window, with the place inside it in physical pixels.
 #[derive(Clone, Copy, Debug)]
 enum Message {
+    /// The mouse left the window, or a finger or a pen was lifted from it.
     Left,
     Moved((i32, i32)),
     /// A button pressed or let go.
@@ -25,7 +27,8 @@ enum Message {
 /// The mouse as winit and egui have it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Mouse {
-    /// It left the window, and winit has told of no movement since.
+    /// egui does not know its place: it left the window, or a finger was lifted from it, and winit
+    /// has told of no movement since.
     gone: bool,
     /// The last place given to winit, which drops a move to it.
     last: Option<(i32, i32)>,
@@ -85,8 +88,8 @@ mod window {
     use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, GetMessageExtraInfo, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_RBUTTONDOWN,
-        WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
+        GetClientRect, GetMessageExtraInfo, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_POINTERUP,
+        WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
     };
 
     use super::{Message, Mouse, held, packed, place};
@@ -113,7 +116,8 @@ mod window {
     unsafe extern "system" fn messages(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
         let down = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN);
         let message = match msg {
-            WM_MOUSELEAVE => Some(Message::Left),
+            // A finger or a pen lifted: egui-winit forgets the place then, as at a leave.
+            WM_MOUSELEAVE | WM_POINTERUP => Some(Message::Left),
             WM_MOUSEMOVE => Some(Message::Moved(place(lparam))),
             WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP => Some(Message::Button(place(lparam))),
             _ if down => Some(Message::Button(place(lparam))),
@@ -166,8 +170,8 @@ mod tests {
 
     /// The main window as Windows gives it messages: `Mouse`, then the rules of winit 0.30.13
     /// (`event_loop.rs`, `WM_MOUSEMOVE`, `WM_MOUSELEAVE` and the buttons) and of egui-winit 0.38.1
-    /// (`lib.rs`, `CursorLeft`, `CursorMoved` and `on_mouse_button_input`), then egui itself with a
-    /// button as large as the window.
+    /// (`lib.rs`, `CursorLeft`, `CursorMoved`, `on_mouse_button_input` and `on_touch`), then egui
+    /// itself with a button as large as the window.
     #[derive(Default)]
     struct Window {
         mouse: Mouse,
@@ -231,6 +235,31 @@ mod tests {
                 self.button(at, pressed, false);
                 self.frame();
             }
+        }
+
+        /// A finger down and up at `at`. winit makes `Touch` events of `WM_POINTERDOWN` and
+        /// `WM_POINTERUP` (`last_position` stays as it was), egui-winit the place and the button of
+        /// the pointer, and no place at all once the finger is lifted.
+        fn tap(&mut self, at: (i32, i32)) {
+            let pos = pos2(at.0 as f32, at.1 as f32);
+            let button = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            self.pointer = Some(pos);
+            self.events.extend([Event::PointerMoved(pos), button(true)]);
+            self.frame();
+            self.events.push(button(false));
+            // `WM_POINTERUP`.
+            self.left();
+            self.frame();
+        }
+
+        /// The mouse at (200, 150), then a tap at `finger`: one click, nothing added, no place left.
+        fn tapped(finger: (i32, i32)) -> Self {
+            let mut w = Self::default();
+            w.moved((200, 150));
+            w.frame();
+            w.tap(finger);
+            assert_eq!((w.clicks, w.added.len(), w.pointer), (1, 0, None), "{finger:?}");
+            w
         }
 
         /// Clicked once at `at`, then covered by another window.
@@ -314,6 +343,60 @@ mod tests {
         w.frame();
         w.moved((0, 0));
         assert_eq!((w.frame().0, w.added.len()), (None, 0));
+    }
+
+    /// The mouse not moved since the finger was lifted, wherever each of them was.
+    #[test]
+    fn the_first_click_of_the_mouse_after_a_finger() {
+        for (finger, at, added) in [((200, 150), (200, 150), vec![(199, 150), (200, 150)]), ((90, 80), (90, 80), vec![(90, 80)]), ((90, 80), (200, 150), vec![(199, 150), (200, 150)])] {
+            let mut w = Window::tapped(finger);
+            w.click(at);
+            assert_eq!((w.clicks, &w.added, w.pointer), (2, &added, Some(pos2(at.0 as f32, at.1 as f32))), "{finger:?} {at:?}");
+        }
+    }
+
+    #[test]
+    fn a_finger_adds_nothing() {
+        let mut w = Window::default();
+        // egui gives a press to what the frame before drew.
+        w.frame();
+        for at in [(200, 150), (90, 80), (300, 20)] {
+            w.tap(at);
+        }
+        assert_eq!((w.clicks, w.added.len()), (3, 0));
+    }
+
+    #[test]
+    fn after_a_finger_the_mouse_moved() {
+        let mut w = Window::tapped((200, 150));
+        w.moved((90, 80));
+        w.click((90, 80));
+        assert_eq!((w.clicks, w.added.len()), (2, 0));
+    }
+
+    #[test]
+    fn after_a_finger_a_move_to_the_same_place() {
+        let at = (200, 150);
+        let mut w = Window::tapped(at);
+        w.moved(at);
+        assert_eq!(w.frame(), (Some(pos2(200.0, 150.0)), Vec2::ZERO));
+        assert_eq!(w.added, [(199, 150)]);
+    }
+
+    /// What Windows makes of the finger itself, or a drag: left as given, and the click after arrives.
+    #[test]
+    fn left_alone_after_a_finger() {
+        let at = (200, 150);
+        let mut w = Window::tapped(at);
+        w.before(Message::Moved(at), true);
+        w.winit_moved(at);
+        for pressed in [true, false] {
+            w.button(at, pressed, true);
+            assert_eq!(w.frame().0, None);
+        }
+        assert_eq!((w.clicks, w.added.len()), (1, 0));
+        w.click(at);
+        assert_eq!(w.clicks, 2);
     }
 
     #[test]
