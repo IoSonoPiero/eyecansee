@@ -289,6 +289,7 @@ impl App {
             w.save_as = true;
             return;
         }
+        w.place_in_use();
         let Some(job) = w.prepare_save(over, self.i18n.t("edit-copy-word")) else { return };
         let (tx, ctx, asked) = (self.tx.clone(), ctx.clone(), w.asked);
         self.rt.spawn(async move {
@@ -494,6 +495,8 @@ impl App {
     fn edit_save_confirmed(&mut self, ctx: &egui::Context, w: &mut Window, p: &Arc<Prepared>, how: Deletion, here: bool) {
         let target = p.target.clone();
         log!("edit: {:?} {target:?}", p.send);
+        // The question may have been open for long.
+        w.place_in_use();
         // Closed once written (below, or Save… on closing), over the viewer, which then shows the
         // file: its picture made with it, for the viewer to show at once, never "Loading" (RF).
         let after = self.settings.edit_after_save;
@@ -555,7 +558,7 @@ impl App {
         let convert = w.save_as_page(self.viewing.is_some());
         let (doc, size, tx, ctx, asked) = (w.doc.clone(), *size, self.tx.clone(), ctx.clone(), convert.asked);
         let jpeg = w.format == Some(crate::encode::Format::Jpeg);
-        let (store, path, bytes) = (w.place.as_ref().map(|p| p.store.clone()).filter(|_| jpeg), w.path.clone(), w.bytes.clone());
+        let (store, path, bytes) = (w.place.as_ref().map(|p| p.store.in_use()).filter(|_| jpeg), w.path.clone(), w.bytes.clone());
         self.rt.spawn(async move {
             let file = match (bytes, store) {
                 (Some(b), _) => Some(b),
@@ -644,6 +647,14 @@ impl Window {
         self.ready.as_ref().map(|Ready(p)| p.keep)
     }
 
+    /// The phone of the image unplugged and plugged in again since the page opened: its session of now,
+    /// held from here on as the one of before was (`Store::in_use`).
+    fn place_in_use(&mut self) {
+        if let Some(place) = &mut self.place {
+            place.store = place.store.in_use();
+        }
+    }
+
     /// The save of the page (`over`: over the original), prepared where its image is (`Place`),
     /// never in the place the grid shows now; `None` before the image is read.
     fn prepare_save(&self, over: bool, word: String) -> Option<impl Future<Output = Result<Prepared, source::Error>> + use<>> {
@@ -652,7 +663,12 @@ impl Window {
         let (bytes, opened, written) = (self.bytes.clone(), self.opened.clone(), if over { &self.overwritten } else { &self.copy }.done.clone());
         log!("edit: prepare {path:?}, over {over}, after {written:?}");
         let keep = self.keep;
-        Some(async move { prepare(&store, (&path, at), (&doc, original), (bytes, opened), (word, over, written, keep)).await })
+        Some(async move {
+            match prepare(&store, (&path, at), (&doc, original), (bytes, opened), (word, over, written, keep)).await {
+                Err(e) => Err(store.told(e).await),
+                prepared => prepared,
+            }
+        })
     }
 
     /// The confirmed save `p` made and sent where the image is (`Place`): on a phone or a server
@@ -677,7 +693,7 @@ impl Window {
                     if let Some(seen) = seen
                         && let Err(e) = still_seen(&store, &path, seen).await
                     {
-                        return Err((e, None));
+                        return Err((store.told(e).await, None));
                     }
                     log!("edit: made {target:?} ({} bytes)", data.len());
                     let _ = tx.send(crate::loader::Msg::EditWritten(asked, Written { page, ..Written::of(target.clone(), &data) }, over));
@@ -695,7 +711,7 @@ impl Window {
                     {
                         let _ = tx.send(crate::loader::Msg::Held(base, target, halved));
                     }
-                    sent
+                    store.told_kept(sent).await
                 }
                 Err(e) => Err((e, None)),
             }

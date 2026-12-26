@@ -27,7 +27,30 @@ impl Store {
         }
         Store::Mtp(phone)
     }
+
+    /// The error `e` of a work done with the session `in_use`, as it is said: a phone not back does not
+    /// open, and is one unplugged (`mtp::stops`), as with the session of before; one that is there and
+    /// does not open is not said to be tried again by itself, which only the grid does.
+    pub(crate) async fn told(&self, e: source::Error) -> source::Error {
+        let (id, detail) = crate::mtp::stops(&[self], &e).await.unwrap_or(e);
+        (crate::fault::tried_once(id), detail)
+    }
+
+    /// The same of a save that keeps its image (`kept`), for its window too.
+    pub(crate) async fn told_kept<T>(&self, r: Result<T, NotSent>) -> Result<T, NotSent> {
+        match r {
+            Err((e, kept)) => {
+                let e = self.told(e).await;
+                let kept = kept.map(|k| Box::new(crate::kept::Kept { error: e.clone(), ..*k }));
+                Err((e, kept))
+            }
+            sent => sent,
+        }
+    }
 }
+
+/// Why a save was not sent, with the image kept on this computer.
+type NotSent = (source::Error, Option<Box<crate::kept::Kept>>);
 
 impl App {
     /// "Try again" sent a kept image through the phone opened anew (`kept::retried`): the folder
