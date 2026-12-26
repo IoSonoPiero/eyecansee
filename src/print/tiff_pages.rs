@@ -15,6 +15,7 @@ use tiff::tags::Tag;
 
 use super::Picture;
 use super::app::Stop;
+use super::phone::PhoneGone;
 use super::sheets::Counted;
 use crate::encode::Format;
 use crate::encode::density::{Density, Unit};
@@ -25,7 +26,7 @@ use crate::view_memory::{self, Use};
 /// A page is decoded as a TIFF, whatever the name of its file.
 const NAME: &str = "page.tif";
 
-/// Images of a phone or a server whose first bytes are asked for at the same time.
+/// Images of a server whose first bytes are asked for at the same time.
 const AT_ONCE: usize = 8;
 
 /// The pages of a TIFF that print.
@@ -46,26 +47,34 @@ impl Pages {
 
 /// The pages of each file of `paths` (`listed`: as their folders list them) that is a TIFF with
 /// more than one; `None` for the others, one sheet each, and for those not looked at because of
-/// `stop`. On the print's thread, blocking.
-pub(super) fn find(rt: &tokio::runtime::Handle, store: &Store, paths: &[String], listed: &[Option<File>], stop: &Stop) -> Vec<Option<Pages>> {
+/// `stop` or of `phone`. On the print's thread, blocking.
+pub(super) fn find(rt: &tokio::runtime::Handle, store: &Store, paths: &[String], listed: &[Option<File>], stop: &Stop, phone: &PhoneGone) -> Vec<Option<Pages>> {
+    // A phone answers one call at a time: none is to be waiting when it goes away.
+    let at_once = if matches!(store, Store::Mtp(_)) { 1 } else { AT_ONCE };
     let files = || paths.iter().enumerate().map(|(i, p)| (p.as_str(), listed.get(i).and_then(Option::as_ref)));
-    let tiffs: Vec<bool> = rt.block_on(futures_util::stream::iter(files().map(|(p, l)| async move { !stop.stopped() && starts_as_tiff(store, p, l).await })).buffered(AT_ONCE).collect());
+    let tiffs: Vec<bool> = rt.block_on(futures_util::stream::iter(files().map(|(p, l)| async move { !stop.stopped() && !phone.stopped() && starts_as_tiff(store, p, l, phone).await })).buffered(at_once).collect());
     // Then the TIFFs one at a time: one of a phone or a server is read whole (its copy on this
     // computer serves the print too, `open_copy`).
-    files().zip(tiffs).map(|((path, listed), tiff)| if tiff && !stop.stopped() { of_file(rt, store, path, listed) } else { None }).collect()
+    files().zip(tiffs).map(|((path, listed), tiff)| if tiff && !stop.stopped() { of_file(rt, store, path, listed, phone) } else { None }).collect()
 }
 
 /// Whether the file is a TIFF by its first bytes, whatever its name (`inside::real_name`, #440);
 /// not one called as a RAW photo, a TIFF inside with directories of its own.
-async fn starts_as_tiff(store: &Store, path: &str, listed: Option<&File>) -> bool {
+async fn starts_as_tiff(store: &Store, path: &str, listed: Option<&File>, phone: &PhoneGone) -> bool {
     if !super::printable(path) || listed.is_some_and(|f| f.size < 8) {
         return false;
     }
-    crate::inside::head(store, path).await.is_ok_and(|head| Format::of_file(&crate::inside::real_name(&head, path)) == Some(Format::Tiff))
+    match crate::inside::head(store, path).await {
+        Ok(head) => Format::of_file(&crate::inside::real_name(&head, path)) == Some(Format::Tiff),
+        Err(e) => {
+            phone.failed(store, &e).await;
+            false
+        }
+    }
 }
 
-fn of_file(rt: &tokio::runtime::Handle, store: &Store, path: &str, listed: Option<&File>) -> Option<Pages> {
-    let read = || rt.block_on(view_memory::read(store, path, listed, Use::Whole, false)).ok();
+fn of_file(rt: &tokio::runtime::Handle, store: &Store, path: &str, listed: Option<&File>, phone: &PhoneGone) -> Option<Pages> {
+    let read = || phone.read(rt, store, path, listed);
     let (bytes, pages) = match crate::occt::local(store, path) {
         // Most have one page, found without reading the file whole.
         Some(local) => (None, pages(&mut std::io::BufReader::new(std::fs::File::open(local).ok()?))?),
@@ -95,13 +104,11 @@ pub(super) type Open = Option<(usize, Option<Vec<u8>>)>;
 
 /// Page `page` of the file `file` of the print, `path`, as it is to be printed; `None` when it
 /// cannot be read. On the print's thread.
-pub(super) fn page(rt: &tokio::runtime::Handle, store: &Store, (path, listed): (&str, Option<&File>), pages: &Pages, (file, page): (usize, u32), layout: Layout, open: &mut Open) -> Option<Picture> {
+pub(super) fn page(rt: &tokio::runtime::Handle, store: &Store, (path, listed): (&str, Option<&File>), pages: &Pages, (file, page): (usize, u32), layout: Layout, (open, phone): (&mut Open, &PhoneGone)) -> Option<Picture> {
     if open.as_ref().is_none_or(|o| o.0 != file) {
         // The one before goes first: never two in memory.
         *open = None;
-        let bytes = rt.block_on(view_memory::read(store, path, listed, Use::Whole, false));
-        let bytes = bytes.map_err(|e| log!("print: {path} not read: {}", e.message(|e| format!("{e:?}")))).ok();
-        *open = Some((file, bytes));
+        *open = Some((file, phone.read(rt, store, path, listed)));
     }
     let bytes = open.as_mut()?.1.as_mut()?;
     picture(bytes, *pages.offsets.get(page as usize)?, layout).map_err(|e| log!("print: {path}, page {page}: {e}")).ok()

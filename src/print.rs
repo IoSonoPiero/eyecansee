@@ -19,6 +19,7 @@ mod options;
 mod pdf;
 #[cfg(feature = "pdf")]
 mod pdf_pages;
+mod phone;
 mod preview;
 mod sheets;
 mod tiff_pages;

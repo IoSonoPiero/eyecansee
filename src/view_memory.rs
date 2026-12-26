@@ -154,6 +154,26 @@ pub async fn read(op: &Store, path: &str, listed: Option<&File>, what: Use, anyw
     read_for(op, path, listed.filter(|f| f.path == path), (what, anyway), (thumb_memory::ram(), ONCE)).await
 }
 
+/// `read` from the copy on this computer alone, of a file opened before and not changed since: nothing
+/// is asked of the phone or the server. `None` without one.
+#[cfg(feature = "print")]
+pub async fn read_kept(op: &Store, path: &str, listed: Option<&File>, what: Use) -> Option<Result<Vec<u8>, NotRead>> {
+    reused(op, path, listed.filter(|f| f.path == path), (what, false), thumb_memory::ram()).await
+}
+
+/// The copy on this computer (`open_copy`) of the file `listed`, the memory minded as for a file read
+/// from its phone or server.
+async fn reused(op: &Store, path: &str, listed: Option<&File>, (what, anyway): (Use, bool), ram: u64) -> Option<Result<Vec<u8>, NotRead>> {
+    let (op, f) = (op.clone(), listed?.clone());
+    let bytes = off_the_runtime(move || crate::open_copy::reuse(&op, &f)).await.flatten()?;
+    let (whole, size) = (anyway || own_limits(path), bytes.len() as u64);
+    let need = if whole { None } else { estimate(&bytes, size, path, what).over_half(bytes.len(), size, path, ram) };
+    Some(match need {
+        Some(need) => Err(NotRead::TooLarge(need)),
+        None => Ok(bytes),
+    })
+}
+
 /// 3D models, drawings and videos: read as they are, with limits of their own.
 pub fn own_limits(path: &str) -> bool {
     crate::model::is_model(path) || crate::cad::is_cad(path) || crate::decode::is_played(path)
@@ -164,19 +184,9 @@ async fn read_for(op: &Store, path: &str, listed: Option<&File>, (what, anyway):
     let whole = anyway || own_limits(path);
     let too_large = |bytes: &[u8], size| estimate(bytes, size, path, what).over_half(bytes.len(), size, path, ram);
     // Opened before and not changed since: from its copy on this computer, without asking the
-    // phone or the server anything (#357); the memory minded as for a file read from there.
-    let reused = match listed {
-        Some(f) => {
-            let (op, f) = (op.clone(), f.clone());
-            off_the_runtime(move || crate::open_copy::reuse(&op, &f)).await.flatten()
-        }
-        None => None,
-    };
-    if let Some(bytes) = reused {
-        return match if whole { None } else { too_large(&bytes, bytes.len() as u64) } {
-            Some(need) => Err(NotRead::TooLarge(need)),
-            None => Ok(bytes),
-        };
+    // phone or the server anything (#357).
+    if let Some(read) = reused(op, path, listed, (what, anyway), ram).await {
+        return read;
     }
     let r = if whole { op.read(path).await.map_err(NotRead::Failed) } else { read_within(op, path, listed.map(|f| f.size), once, too_large).await };
     // Kept on this computer, for the saves and to be opened again (`open_copy`).

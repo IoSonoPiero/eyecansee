@@ -10,6 +10,7 @@ use image::DynamicImage;
 
 pub(crate) use self::stop::Stop;
 use super::options::Choices;
+use super::phone::PhoneGone;
 use super::sheets::{Counted, Part};
 use super::tiff_pages::{self, Pages};
 use super::{Outcome, Picture, text};
@@ -151,6 +152,8 @@ pub(crate) struct State {
     /// The paper the system's print window chose, once known (`print_pages`), for the preview of the
     /// next print (`keep_paper`).
     paper: Arc<Mutex<Option<Paper>>>,
+    /// The phone the print under way reads from, once gone.
+    phone: PhoneGone,
     /// The Esc that gave up a print is still held down.
     esc_held: bool,
     /// The files left out of the print under way, the PDFs for want of the engine, and those
@@ -330,7 +333,8 @@ impl App {
         log!("print: {} files, {} sheets, {} left out, {} PDFs without the engine", job.paths.len(), job.parts.len(), job.left_out, job.no_engine);
         (self.print.running, self.print.stop) = (true, job.stop.clone());
         self.keep_left_out(&job);
-        let paper = self.print.paper.clone();
+        let (paper, phone) = (self.print.paper.clone(), PhoneGone::default());
+        self.print.phone = phone.clone();
         let (tx, ctx, rt, stop) = (self.tx.clone(), ctx.clone(), self.rt.handle().clone(), job.stop.clone());
         self.rt.spawn_blocking(move || {
             let name = super::doc_name(&job.paths);
@@ -343,7 +347,7 @@ impl App {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 #[cfg(test)]
                 fault_tests::fault(&job.paths, fault_tests::PRINTING);
-                super::print_pages(&name, job.parts.len(), said, seen, |i| sheet(&rt, &origin.store, &job, &origin.listed, i, &mut open), &job.stop)
+                super::print_pages(&name, job.parts.len(), said, seen, |i| read_sheet(&rt, &origin.store, &job, &origin.listed, i, (&mut open, &phone)), &job.stop)
             }))
             .unwrap_or_else(|payload| fault(&*payload));
             log!("print: {outcome:?}");
@@ -408,6 +412,7 @@ impl App {
         self.keep_paper();
         let (left_out, no_engine, denied) = std::mem::take(&mut self.print.left_out);
         let (locked, empty) = (std::mem::take(&mut self.print.locked), std::mem::take(&mut self.print.empty));
+        let phone = std::mem::take(&mut self.print.phone).why();
         let n = |v: usize| v.to_string();
         let mut note = Vec::new();
         match outcome {
@@ -428,7 +433,12 @@ impl App {
                     note.push(self.i18n.t_args("print-skipped-no-engine", &[("n", &n(no_engine))]));
                 }
                 note.extend(self.left_out_said(denied, empty));
-                self.error = self.not_printed(unreadable, locked, not_started).or(self.error.take());
+                let mut said = self.not_printed(unreadable, locked, not_started);
+                // The phone gone first: it is why.
+                if let (Some(said), Some(id)) = (&mut said, phone.filter(|_| unreadable > 0)) {
+                    *said = format!("{}\n{said}", self.i18n.error(id, ""));
+                }
+                self.error = said.or(self.error.take());
             }
         }
         self.status.status_note = (!note.is_empty()).then(|| note.join(" "));
@@ -463,21 +473,29 @@ fn fault(payload: &(dyn std::any::Any + Send)) -> Outcome {
 
 /// The pages of the files of `job` counted (`listed`: as their folders list them): the TIFFs with
 /// several, and the PDFs not yet read, with the engine: a copy of a phone's or a server's is kept
-/// until the print ends. Given up (`Stop`), no other file is read. On a thread of its own, blocking.
+/// until the print ends. Given up (`Stop`), or with their phone gone (`PhoneGone`), no other file is
+/// read. On a thread of its own, blocking.
 fn count(rt: &tokio::runtime::Handle, store: &Store, mut job: Job, listed: &[Option<File>]) -> Job {
     #[cfg(test)]
     drop(stop_tests::HOLD.lock());
     #[cfg(test)]
     fault_tests::fault(&job.paths, fault_tests::COUNTING);
+    let phone = PhoneGone::default();
     if job.tiffs.is_none() {
-        job.tiffs = Some(tiff_pages::find(rt, store, &job.paths, listed, &job.stop));
+        job.tiffs = Some(tiff_pages::find(rt, store, &job.paths, listed, &job.stop, &phone));
     }
     #[cfg(feature = "pdf")]
     for (i, path) in job.paths.iter().enumerate() {
         if job.stop.stopped() || job.docs[i].is_some() || !super::sheets::document(path) {
             continue;
         }
-        let doc = crate::loader::pdf_on_disk(rt, store, path, listed.get(i).and_then(Option::as_ref)).and_then(super::pdf_pages::counted);
+        let doc = if phone.stopped() {
+            Err(String::new())
+        } else {
+            crate::loader::pdf_on_disk(rt, store, path, listed.get(i).and_then(Option::as_ref), |e| rt.block_on(phone.failed(store, e))).and_then(super::pdf_pages::counted)
+        };
+        // Of a phone gone, whatever the error was: its sheet says it (`PhoneGone::not_counted`).
+        let doc = doc.map_err(|e| phone.why().map_or(e, |id| format!("{id}\u{1}")));
         if let Err(e) = &doc {
             log!("print: {path} not counted: {e}");
         }
@@ -486,21 +504,27 @@ fn count(rt: &tokio::runtime::Handle, store: &Store, mut job: Job, listed: &[Opt
     job
 }
 
+/// `read_sheet` of a sheet on its own: the phone is asked for it whatever happened to the one before.
+pub(super) fn sheet(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: &[Option<File>], i: usize, open: &mut tiff_pages::Open) -> Option<Picture> {
+    read_sheet(rt, store, job, listed, i, (open, &PhoneGone::default()))
+}
+
 /// Sheet `i` of `job` as it is to be printed: an image or a page of a TIFF read, a page of a PDF
 /// drawn; `None` when it cannot be. `open`: the TIFF of the sheet before, read once for all its
-/// pages. On the print's thread.
-pub(super) fn sheet(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: &[Option<File>], i: usize, open: &mut tiff_pages::Open) -> Option<Picture> {
+/// pages; `phone`: whether the phone of the files went away at one of the sheets before. On the
+/// print's thread.
+fn read_sheet(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: &[Option<File>], i: usize, (open, phone): (&mut tiff_pages::Open, &PhoneGone)) -> Option<Picture> {
     let part = *job.parts.get(i)?;
     if let Part::Page(f, page) = part
         && let Some(pages) = job.tiff(f)
     {
-        let picture = tiff_pages::page(rt, store, (job.paths.get(f)?, listed.get(f).and_then(Option::as_ref)), pages, (f, page), job.choices.layout(false), open)?;
+        let picture = tiff_pages::page(rt, store, (job.paths.get(f)?, listed.get(f).and_then(Option::as_ref)), pages, (f, page), job.choices.layout(false), (open, phone))?;
         // The viewer's turn is of the page it shows.
         return Some(if job.page == Some(page as usize) { turned(picture, job.turn) } else { picture });
     }
     *open = None;
     match part {
-        Part::Image(f) => picture(rt, store, job, listed.get(f).cloned().flatten(), f),
+        Part::Image(f) => picture(rt, store, job, listed.get(f).and_then(Option::as_ref), f, phone),
         #[cfg(feature = "pdf")]
         Part::Page(f, page) => match job.docs.get(f)? {
             Some(Ok(doc)) => super::pdf_pages::page(doc, page, job.hidden.as_deref(), job.choices.layout(true)),
@@ -510,6 +534,10 @@ pub(super) fn sheet(rt: &tokio::runtime::Handle, store: &Store, job: &Job, liste
         Part::Page(..) => None,
         Part::Unreadable(f) => {
             log!("print: {} cannot be read", job.paths.get(f)?);
+            #[cfg(feature = "pdf")]
+            if let Some(Some(Err(e))) = job.docs.get(f) {
+                phone.not_counted(e);
+            }
             None
         }
     }
@@ -519,15 +547,9 @@ pub(super) fn sheet(rt: &tokio::runtime::Handle, store: &Store, job: &Job, liste
 /// listing gives it), upright, turned as the viewer shows it; the frame shown in the viewer in
 /// place of the file's first, or the page shown of a TIFF, from the file. `None` when it cannot be read, or is too large for the
 /// memory. On the print's thread.
-fn picture(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: Option<File>, i: usize) -> Option<Picture> {
+fn picture(rt: &tokio::runtime::Handle, store: &Store, job: &Job, listed: Option<&File>, i: usize, phone: &PhoneGone) -> Option<Picture> {
     let path = job.paths.get(i)?;
-    let mut bytes = match rt.block_on(crate::view_memory::read(store, path, listed.as_ref(), crate::view_memory::Use::Whole, false)) {
-        Ok(b) => b,
-        Err(e) => {
-            log!("print: {path} not read: {}", e.message(|e| format!("{e:?}")));
-            return None;
-        }
-    };
+    let mut bytes = phone.read(rt, store, path, listed)?;
     if let Some(page) = job.page {
         let shown = crate::tiff_file::pages(&mut std::io::Cursor::new(&bytes)).map_err(|e| format!("{e:?}")).and_then(|p| p.list.get(page).map(|p| p.at).ok_or_else(|| "no such page".into()));
         return match shown.and_then(|at| tiff_pages::picture(&mut bytes, at, job.choices.layout(false))) {
@@ -574,6 +596,8 @@ mod empty_tests;
 mod fault_tests;
 #[cfg(all(test, feature = "pdf"))]
 mod locked_tests;
+#[cfg(test)]
+mod phone_tests;
 #[cfg(test)]
 mod stop_tests;
 #[cfg(test)]
