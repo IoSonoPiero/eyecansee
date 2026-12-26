@@ -233,3 +233,47 @@ fn synftp_an_answer_missing_or_odd() {
         assert!(seen.deles.lock().unwrap().is_empty() && !seen.deleted("syn", "plain"), "{case}: something went");
     }
 }
+
+/// The same on a real server: a link itself chosen, a folder, the trash, a cut pasted to this
+/// computer; after each, the file the links lead to is as it was. The data, made up, is made before
+/// over SFTP, the only way to make links there: in the folder of the address, `keep/target/kept.txt`,
+/// `link` to `keep/target`, `plain/sub/a.txt`, and `gone/`, `cut/` and `.EyeCanSee-trash/`, each with
+/// `a.txt`, `sub/b.txt` and the links `whole` and `relative` to `keep/target`, `beside` to `sub`.
+/// `EYECANSEE_FTP=ftp://user:password@host/folder/ cargo test synftp_live -- --ignored --nocapture`
+#[test]
+#[ignore = "needs a Synology NAS with the data made: EYECANSEE_FTP"]
+fn synftp_live() {
+    use crate::source::{Deletion, Store};
+    use crate::transfer::{Clip, Progress, run as transfer};
+    let url = std::env::var("EYECANSEE_FTP").expect("EYECANSEE_FTP not set");
+    let here = super::spaces::Folder(std::env::temp_dir().join(format!("eyecansee-synftp-live-{}", std::process::id())));
+    std::fs::create_dir_all(&here.0).unwrap();
+    run(async {
+        let s = crate::source::open(&url).unwrap();
+        let (op, top) = (&s.op, s.dir.as_str());
+        let kept = async |step: &str| {
+            let data = op.read(&format!("{top}keep/target/kept.txt")).await;
+            assert!(data.as_ref().is_ok_and(|d| !d.is_empty()), "{step}: the file behind the links: {:?}", data.map(|d| d.len()));
+            println!("{step}: the file behind the links is there");
+        };
+        kept("before").await;
+        for path in ["link/", "gone/", ".EyeCanSee-trash/"] {
+            let r = crate::sidecar_follow::delete(op, &format!("{top}{path}"), Deletion::Permanent, &mut Default::default()).await;
+            println!("delete of {path}: {r:?}");
+            kept(path).await;
+            assert_eq!(r.map(|_| ()), Ok(()), "{path}");
+            let left = op.names(top).await.unwrap();
+            assert!(!left.contains(path.trim_end_matches('/')), "{path}: still there");
+        }
+        let local = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(here.0.to_str().unwrap())).unwrap());
+        for (path, whole) in [("plain/", true), ("cut/", false)] {
+            let from = format!("{top}{path}");
+            let clip = Clip { op: op.clone(), base: s.base.clone(), paths: vec![from.clone()], cut: true, text: String::new() };
+            let (gone, r) = transfer(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &Progress::default()).await;
+            println!("move of {path}: {r:?}, all gone {}, still there {:?}", gone == [from.clone()], op.names(&from).await);
+            kept(path).await;
+            assert_eq!((r, gone == [from]), (Ok(()), whole), "{path}");
+        }
+        assert!(["plain/sub/a.txt", "cut/a.txt", "cut/sub/b.txt"].iter().all(|f| here.0.join(f).is_file()), "not all copied");
+    });
+}
