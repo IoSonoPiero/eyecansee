@@ -164,10 +164,15 @@ const FIRST_WIRE_DATE: i64 = -2_208_902_400;
 /// transfer". Windows (WPD) says it with ERROR_OPERATION_ABORTED when the phone goes away during
 /// a transfer, then with 0x802a0002 (shut down already) at every call on that session; mtp-rs
 /// 0.37.3 leaves both as `Other` (POCO X7 Pro, upload cut off, 2026-11-04; Redmi Note 9 Pro
-/// unplugged while its copy was waited for, #354, 27/11).
+/// unplugged while its copy was waited for, #354, 27/11). The others are the codes of winerror.h
+/// that mean a device no longer there, as mtp-rs's own two (1617, 4319): ERROR_DEV_NOT_EXIST (55),
+/// ERROR_NO_SUCH_DEVICE (433; the same phone taken away from Windows during a copy, 26/12) and
+/// ERROR_DEVICE_NOT_CONNECTED (1167). Not those of a device that does not work or is not ready
+/// (ERROR_GEN_FAILURE, ERROR_NOT_READY, ERROR_BAD_COMMAND): it may be there still.
 fn gone(e: &mtp_rs::Error) -> bool {
+    const CODES: [&str; 5] = ["0x800703e3", "0x802a0002", "0x80070037", "0x800701b1", "0x8007048f"];
     match e {
-        mtp_rs::Error::Other { detail } => detail.starts_with("HRESULT 0x800703e3") || detail.starts_with("HRESULT 0x802a0002"),
+        mtp_rs::Error::Other { detail } => detail.strip_prefix("HRESULT ").is_some_and(|code| CODES.iter().any(|c| code.starts_with(c))),
         e => e.is_disconnected(),
     }
 }
@@ -514,7 +519,7 @@ impl Phone {
         across::stay();
         self.own.mark(handle);
         if new_name != source::name(path) {
-            self.queued("rename", path, storage.rename(handle, new_name)).await.map_err(error)?;
+            self.give_name((&storage, handle), path, new_name).await?;
             *renamed.lock().unwrap() = Some((storage.clone(), handle));
         }
         let began = std::time::Instant::now();
@@ -549,7 +554,7 @@ impl Phone {
         left::taken(&self.serial, &to);
         self.back(&to);
         self.own.mark(handle);
-        self.queued("rename", path, storage.rename(handle, new_name)).await.map_err(error)?;
+        self.give_name((&storage, handle), path, new_name).await?;
         // The folder's paths below it are stale too: the cache fills again at the next listing.
         // A file leaves its folder's cache complete, nothing else changed there: a paste over
         // many files renames each one (#90).
@@ -697,11 +702,16 @@ impl Phone {
             let h = self.copy_object(path, &dir, cancel).await?;
             let place = async {
                 if source::name(dest) != source::name(path) {
-                    if let Err(e) = self.not_come(dest).await {
-                        self.remove_copy(&dir, source::name(path), h).await?;
+                    let named = async {
+                        self.not_come(dest).await?;
+                        self.give_name((&*self.storage_of(path).await?, h), dest, source::name(dest)).await
+                    };
+                    if let Err(e) = named.await {
+                        if !across::unanswering(&e) {
+                            self.remove_copy(&dir, source::name(path), h).await?;
+                        }
                         return Err(e);
                     }
-                    self.queued("rename", dest, self.storage_of(path).await?.rename(h, source::name(dest))).await.map_err(error)?;
                 }
                 self.handles.lock().unwrap().insert(dest.to_string(), h);
                 Ok(())
@@ -817,7 +827,13 @@ mod tests {
         let other = |d: &str| super::error(mtp_rs::Error::Other { detail: d.into() }).0;
         assert_eq!(other("HRESULT 0x800703e3: Operazione di I/O terminata"), "error-phone-disconnected");
         assert_eq!(other("HRESULT 0x802a0002: shut down"), "error-phone-disconnected");
-        assert_eq!(other("HRESULT 0x80070057: parameter"), "error-detail");
+        for (code, what) in [(55, "ERROR_DEV_NOT_EXIST"), (433, "ERROR_NO_SUCH_DEVICE"), (1167, "ERROR_DEVICE_NOT_CONNECTED")] {
+            assert_eq!(other(&format!("HRESULT {:#010x}: made up", 0x8007_0000u32 | code)), "error-phone-disconnected", "{what}");
+        }
+        for (code, what) in [(21, "ERROR_NOT_READY"), (22, "ERROR_BAD_COMMAND"), (31, "ERROR_GEN_FAILURE"), (87, "ERROR_INVALID_PARAMETER")] {
+            assert_eq!(other(&format!("HRESULT {:#010x}: made up", 0x8007_0000u32 | code)), "error-detail", "{what}");
+        }
+        assert_eq!(other("HRESULT 0x80004005: made up"), "error-detail", "E_FAIL");
     }
 
     /// Prova W5 on Windows (27/11): a 4 GiB file from the computer to the phone's FAT32 card ended

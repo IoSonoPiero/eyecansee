@@ -217,11 +217,23 @@ impl Phone {
 
     /// The free bytes of the storage of `path`, asked to the phone now (the ones read when it was
     /// opened are old): a big file through the computer checks there is room before it is read.
+    /// Windows (WPD, mtp-rs `read_storage_info`) gives a reading that failed as 0 bytes free of a
+    /// capacity of 0, and a phone unplugged during a copy was said full (Redmi Note 9 Pro, 26/12):
+    /// from a storage that had a capacity it is a call the phone did not answer (`heard`).
     pub async fn free_space(&self, path: &str) -> Result<u64, Error> {
         let (storage, _) = storages::find(self.storages().await?, path).ok_or((NOT_FOUND, path.to_string()))?;
         let (device, _) = self.open.get().ok_or((NOT_FOUND, path.to_string()))?;
-        let fresh = self.queued("storage_info", path, device.storage(storage.id())).await.map_err(error)?;
-        Ok(fresh.info().free_space)
+        let asked = async {
+            let now = device.storage(storage.id()).await?;
+            let (free, capacity) = (now.info().free_space, now.info().total_capacity);
+            #[cfg(test)]
+            let (free, capacity) = if turn::pulled(&self.serial).is_some() { (0, 0) } else { (free, capacity) };
+            if capacity == 0 && storage.info().total_capacity > 0 {
+                return Err(mtp_rs::Error::Io { message: "the storage was not read".into() });
+            }
+            Ok(free)
+        };
+        self.queued("storage_info", path, asked).await.map_err(error)
     }
 
     /// The size of `handle` (on `from`), asked to the phone.
