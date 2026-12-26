@@ -1,7 +1,7 @@
 //! The saves over a file under way when EyeCanSee ends with no ✕ to ask about them: its window dies by
-//! itself as the session ends (X gone, or its Wayland connection cut: `Drop for App`), or SIGTERM comes
-//! (`mtp::let_go`). Cut there, the photo stayed the one from before. Their end is waited for, in one
-//! limit for the whole process: the two may come together.
+//! itself as the session ends (its Wayland connection cut: `App::closed`, from `on_exit`; X gone, a panic
+//! of winit: `Drop for App`), or SIGTERM comes (`mtp::let_go`). Cut there, the photo stayed the one from
+//! before. Their end is waited for, in one limit for the whole process: these may come together.
 //! Counted by the task that writes, as at SIGTERM no frame may be drawn any more: not Copy, Move,
 //! Convert or Save as…, nor what is not written yet. An image kept by an earlier start, being sent
 //! again by itself (`kept::start_ui`), stays kept: not counted.

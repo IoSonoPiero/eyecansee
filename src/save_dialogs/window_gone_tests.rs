@@ -1,14 +1,14 @@
 //! EyeCanSee ending during a Save with no ✕ before it (`save_end`): its window dead by itself, as by
-//! winit's panic when X goes, or SIGTERM. The write is held half way (`meanwhile::held`): it goes on
-//! only once the end waits for it, so without that wait the photo stays the one from before; or never,
-//! the limit past already. No clock decides.
+//! winit's panic when X goes or `on_exit` when its Wayland connection is cut, or SIGTERM. The write is
+//! held half way (`meanwhile::held`): it goes on only once the end waits for it, so without that wait
+//! the photo stays the one from before; or never, the limit past already. No clock decides.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use super::closing_tests::{opened_again, turned_in_the_grid, writing};
+use super::closing_tests::{close_anyway, opened_again, turned_in_the_grid, writing};
 use super::leave_tests::size;
 use super::left_tests::{bytes, names};
 use crate::audit_family_1::{Harness, guard, own_folder, own_folder_phases, phase};
@@ -19,6 +19,14 @@ use crate::save_end::{WAITS, ends_in};
 fn go_as_it_waits(writes: Vec<Held>) {
     ends_in(crate::test_wait::limit(crate::test_wait::SECS));
     once(WAITS, move || writes.iter().for_each(Held::go));
+}
+
+/// Told once the end waits for the saves under way.
+fn told_of_the_wait() -> Arc<AtomicBool> {
+    let waited = Arc::new(AtomicBool::new(false));
+    let told = waited.clone();
+    once(WAITS, move || told.store(true, Ordering::SeqCst));
+    waited
 }
 
 /// Something of a.png is left hidden in `dir`.
@@ -59,25 +67,76 @@ fn the_window_dies_during_a_save() {
     }
 }
 
-/// The Save does not end within the limit: the original is whole under its name, and what was left
-/// hidden goes when the folder is opened again.
+/// The Wayland connection cut as the session ends: `on_exit` first, with no ✕ before it, then the drop.
+/// From the viewer and with three photos of the grid: every photo is whole under its name, turned.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_connection_is_cut_during_a_save() {
+    // One for each process, which ends a few seconds after `on_exit` (`process_end`).
+    if own_folder_phases("save_dialogs::window_gone_tests::the_connection_is_cut_during_a_save", &[], &["shown", "grid"]) {
+        return;
+    }
+    let (dir, mut h, writes) = if phase() == "grid" {
+        turned_in_the_grid("cut-grid")
+    } else {
+        let (dir, h, write) = writing("cut-shown");
+        (dir, h, vec![write])
+    };
+    let photos = &["a.png", "b.png", "c.png"][..writes.len()];
+    go_as_it_waits(writes);
+    h.app.ending.running = true;
+    eframe::App::on_exit(&mut h.app);
+    drop(h);
+    assert!(photos.iter().all(|n| size(&dir.join(n)) == (6, 8)), "a photo from before");
+    assert!(!half_way(&dir), "{:?}", names(&dir));
+}
+
+/// With no Save under way the end waits for nothing, dropped or by `on_exit`.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn with_no_save_the_end_is_at_once() {
+    if own_folder("save_dialogs::window_gone_tests::with_no_save_the_end_is_at_once") {
+        return;
+    }
+    let waited = told_of_the_wait();
+    // The closed one last, as below.
+    for closed in [false, true] {
+        let mut h = Harness::new(&crate::audit_family_1::folder(&format!("no-save-{closed}"), &["a.png"]));
+        h.app.ending.running = true;
+        if closed {
+            eframe::App::on_exit(&mut h.app);
+        }
+        drop(h);
+        assert!(!waited.load(Ordering::SeqCst), "closed {closed}: waited");
+    }
+}
+
+/// The Save does not end within the limit, waited for by the drop or by `on_exit`: the original is
+/// whole under its name, and what was left hidden goes when the folder is opened again.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn a_save_past_the_limit_leaves_the_original() {
-    if own_folder_phases("save_dialogs::window_gone_tests::a_save_past_the_limit_leaves_the_original", &[], &["close", "open"]) {
+    if own_folder_phases("save_dialogs::window_gone_tests::a_save_past_the_limit_leaves_the_original", &[], &["dropped", "dropped, open", "cut", "cut, open"]) {
         return;
     }
-    let file = guard().join("gone-late").join("a.png");
-    if phase() == "open" {
+    let cut = phase().starts_with("cut");
+    let name = if cut { "late-cut" } else { "late-dropped" };
+    let file = guard().join(name).join("a.png");
+    if phase().ends_with("open") {
         opened_again(&file);
         assert_eq!(size(&file), (8, 6));
         return;
     }
-    let (dir, mut h, write) = writing("gone-late");
+    let (dir, mut h, write) = writing(name);
     let before = bytes(&file);
+    let waited = told_of_the_wait();
     ends_in(Duration::ZERO);
     h.app.ending.running = true;
+    if cut {
+        eframe::App::on_exit(&mut h.app);
+    }
     drop(h);
+    assert!(waited.load(Ordering::SeqCst), "not waited for");
     assert_eq!(bytes(&file), before, "the original touched");
     assert!(half_way(&dir), "not half way: {:?}", names(&dir));
     // One limit for the process: whoever waits next does not start another.
@@ -86,7 +145,7 @@ fn a_save_past_the_limit_leaves_the_original() {
     std::mem::forget(write);
 }
 
-/// Closed as always over a save still under way ("Close anyway"), and an app of the tests, never in a
+/// "Close anyway", by the two ✕, over a save still under way, and an app of the tests, never in a
 /// window: nothing is waited for.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -94,15 +153,14 @@ fn a_normal_close_waits_for_no_save() {
     if own_folder("save_dialogs::window_gone_tests::a_normal_close_waits_for_no_save") {
         return;
     }
-    let waited = Arc::new(AtomicBool::new(false));
-    let told = waited.clone();
-    once(WAITS, move || told.store(true, Ordering::SeqCst));
+    let waited = told_of_the_wait();
     // A wait begun by mistake ends at once.
     ends_in(Duration::ZERO);
     // The closed one last: its process ends a few seconds after (`process_end`).
     for closed in [false, true] {
         let (_, mut h, write): (_, Harness, _) = writing(&format!("gone-closed-{closed}"));
         if closed {
+            close_anyway(&mut h);
             h.app.ending.running = true;
             eframe::App::on_exit(&mut h.app);
         }
@@ -113,7 +171,8 @@ fn a_normal_close_waits_for_no_save() {
 }
 
 /// SIGTERM during a Save, in a process of its own, which ends by it: the photo is whole, on a phone too,
-/// whose session is closed only after; with the window dying at the same time; past the limit the
+/// whose session is closed only after; with the window dying at the same time, by a panic or by
+/// `on_exit` (a Flatpak on Wayland); past the limit the
 /// original is as it was, and what was left hidden goes when the folder is opened again.
 #[test]
 #[cfg(target_os = "linux")]
@@ -127,7 +186,7 @@ fn the_signal_comes_during_a_save() {
     if let Ok(how) = std::env::var(CHILD) {
         ends_by_the_signal(&how);
     }
-    for how in ["saved", "phone", "both", "late"] {
+    for how in ["saved", "phone", "both", "cut", "late"] {
         let out = std::process::Command::new(std::env::current_exe().unwrap()).args([NAME, "--exact", "--test-threads=1"]).env(CHILD, how).output().unwrap();
         assert_eq!(out.status.signal(), Some(libc::SIGTERM), "{how}: {}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         let dir = guard().join(how).join(if how == "phone" { "phone/DCIM" } else { "" });
@@ -156,13 +215,20 @@ fn ends_by_the_signal(how: &str) -> ! {
     if how == "late" {
         ends_in(Duration::ZERO);
         std::mem::forget(write);
+    } else if how == "cut" {
+        // Only once both wait: the signal's wait alone does not hold `on_exit`.
+        ends_in(crate::test_wait::limit(crate::test_wait::SECS));
+        once(WAITS, move || once(WAITS, move || write.go()));
     } else {
         go_as_it_waits(vec![write]);
     }
     // SAFETY: a signal to this process, which ends by it.
     unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
-    if how == "both" {
+    if how == "both" || how == "cut" {
         h.app.ending.running = true;
+        if how == "cut" {
+            eframe::App::on_exit(&mut h.app);
+        }
         drop(h);
         // The runtime may have gone before it closed the phones: the signal is the system's own then.
         // SAFETY: as above.

@@ -383,8 +383,9 @@ impl App {
 
 /// Closing EyeCanSee: what is in the background (the decoding of a large image, the neighbours
 /// read ahead, thumbnails) gets half a second, then is left. No save is waited for here: the ✕ has
-/// waited for it before, with the window open (`quit_jobs::Job::Write`). Only a
-/// window that died by itself, with no ✕, waits here (`save_end`). The runtime waited for
+/// waited for it before, with the window open (`quit_jobs::Job::Write`), or `App::closed` has. Only a
+/// window that died by a panic (winit's when X goes), with no `on_exit`, waits here
+/// (`waits_for_saves`). The runtime waited for
 /// every one of them, and the window stayed frozen for seconds on
 /// Windows after a 45-megapixel HEIC. The video players closing on threads of their own (#276)
 /// end first, 2 s at most: mpv's threads cut off by the end of the process crashed it (a test's
@@ -392,9 +393,7 @@ impl App {
 impl Drop for crate::App {
     fn drop(&mut self) {
         log!("quitting");
-        if self.ending.running {
-            crate::save_end::wait();
-        }
+        self.waits_for_saves();
         self.video = None;
         crate::mpv::wait_closed(std::time::Duration::from_secs(2));
         if let Ok(small) = tokio::runtime::Builder::new_current_thread().build() {
