@@ -183,8 +183,7 @@ fn ffmpeg_with_this_computer_full_live() {
 /// By hand, in a folder of a real stick (`EYECANSEE_STICK`): a made-up video of 300 MB copied into
 /// another container and made again, a picture of 90 MB converted and Save as… of 100 MB, each once whole and once
 /// stopped 5 s after its start. The longest the bar stood still, and how long the stop took.
-/// Everything made is removed at the end. On Windows too, a folder of a removable disk (`E:\test`): there
-/// nothing goes through this computer (`stick::on_stick`), and what is measured is how it does without.
+/// Everything made is removed at the end. On Windows too, in a folder of the stick (`E:\test`).
 #[ignore = "needs FFmpeg and a USB stick"]
 #[test]
 fn save_live_convert_on_a_stick() {

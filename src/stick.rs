@@ -2,8 +2,9 @@
 //! file in its memory far faster than a stick writes it: a copy of 2 GB said "100%, 0 s left" for
 //! minutes, with nearly all of it still to be written, and Cancel had nothing left to stop. Every
 //! `STEP` bytes the writer waits here until they are on the stick, so what the copy box counts is
-//! there. Only sticks and cards that Linux calls removable: disks inside and USB SSDs are fast,
-//! and stay as they were.
+//! there. Only sticks and cards on USB that the system calls removable: disks inside and USB SSDs are
+//! fast, and stay as they were. Windows does the same as Linux: a converted video was all "written"
+//! in 10 s, and the bar and Cancel then waited up to 90 s for a FAT32 stick (Windows 11, 26/12).
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -35,13 +36,22 @@ impl Steps {
     }
 
     /// `wrote` for a writer that does not give its file (OpenDAL's): the wait is of the file, not
-    /// of who opened it, so the same one opened again does. Off the threads of the runtime.
+    /// of who opened it, so the same one opened again does (on Windows a handle that can write, and the
+    /// writer's lets others in). One that cannot be opened again is not waited for: the writer goes on,
+    /// and waits at its end as before. Off the threads of the runtime.
     pub(crate) async fn wrote_by_path(&mut self, n: usize) -> std::io::Result<()> {
         if !self.full(n) {
             return Ok(());
         }
         let file = self.file.clone();
-        tokio::task::spawn_blocking(move || wait(&File::options().write(true).open(&file)?, &file)).await.map_err(std::io::Error::other)?
+        let again = move || match File::options().write(true).open(&file) {
+            Ok(f) => wait(&f, &file),
+            Err(e) => {
+                log!("stick: {file:?} not opened again, not waited for: {e}");
+                Ok(())
+            }
+        };
+        tokio::task::spawn_blocking(again).await.map_err(std::io::Error::other)?
     }
 
     fn full(&mut self, n: usize) -> bool {
@@ -63,22 +73,38 @@ fn wait(f: &File, file: &Path) -> std::io::Result<()> {
 }
 
 /// Is `file` of this computer on a USB stick? Only the mount table, the links on this computer
-/// and /sys are read, never a share. Not looked for on Windows, which by default does not keep in
-/// memory what it writes on a removable disk [Unverified].
+/// and /sys are read, never a share; on Windows its drive is asked (`windows_stick`), unless it is
+/// known to be of the network.
 pub(crate) fn on_stick(file: &Path) -> bool {
     #[cfg(test)]
     if pretend::stick(file) {
         return true;
     }
-    if cfg!(windows) {
-        return false;
+    #[cfg(windows)]
+    {
+        !devices::on_network_now(file) && crate::win_root::real_root_here(file).is_some_and(|(root, _, kind)| windows_stick(&root, kind, devices::drive_disk))
     }
-    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-    stick_in(&mounts, Path::new("/sys/class/block"), &devices::real_on_this_computer(file))
+    #[cfg(not(windows))]
+    {
+        let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+        stick_in(&mounts, Path::new("/sys/class/block"), &devices::real_on_this_computer(file))
+    }
+}
+
+/// Whether the root `root` of a Windows path (`E:\`, `\\?\E:\`), of the kind `kind` (`GetDriveTypeW`,
+/// `None` for one not asked: a share), is a USB stick, or a card in a USB reader, by what `disk` tells
+/// of its letter; asked only of a removable drive. As on Linux: not a USB SSD, whose media stay in,
+/// nor a card in a slot that is not on USB. One mounted in a folder, without a letter, is not known.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_stick(root: &str, kind: Option<u32>, disk: impl Fn(char) -> Option<devices::DriveDisk>) -> bool {
+    let key = crate::win_root::root_key(root);
+    let &[letter, b':', b'\\'] = key.as_bytes() else { return false };
+    kind == Some(crate::win_root::DRIVE_REMOVABLE) && disk(letter.into()).is_some_and(|d| d.bus == devices::Bus::Usb && d.removable_media)
 }
 
 /// `on_stick` with the mount table `mounts`, and `block` in place of /sys/class/block. On USB as
 /// well as removable: a SATA disk in a hot-swap bay can be called removable too.
+#[cfg_attr(windows, allow(dead_code))]
 fn stick_in(mounts: &str, block: &Path, file: &Path) -> bool {
     let Some(dev) = devices::disk_of(mounts, &file.to_string_lossy()).and_then(|d| d.strip_prefix("/dev/")) else { return false };
     devices::external_in(block, dev) && removable(block, dev)
@@ -86,6 +112,7 @@ fn stick_in(mounts: &str, block: &Path, file: &Path) -> bool {
 
 /// What /sys says of the disk of `dev`: a partition (`sda1`) is a folder inside its disk's (`sda`),
 /// the only one with the answer.
+#[cfg_attr(windows, allow(dead_code))]
 fn removable(block: &Path, dev: &str) -> bool {
     let Ok(dir) = block.join(dev).canonicalize() else { return false };
     let said = |dir: &Path| std::fs::read_to_string(dir.join("removable")).ok();
@@ -172,6 +199,53 @@ mod tests {
         assert!(!stick("/media/gone/b.mp4"), "a disk /sys does not have");
         assert!(!stick("/media/share/b.mp4"), "a share");
         let _ = std::fs::remove_dir_all(&sys);
+    }
+
+    /// The same on Windows, by the drive of the path, written either way: a stick, or a card in a USB
+    /// reader, only; a share, a drive of the network, one that is not there and one of another kind are
+    /// not even asked what disk they are. All made up.
+    #[test]
+    fn only_a_stick_is_waited_for_on_windows() {
+        use crate::devices::{Bus, DriveDisk};
+        use crate::win_root::{DRIVE_FIXED, DRIVE_REMOVABLE};
+        let with = |bus, removable_media| move |letter: char| (letter == 'e').then_some(DriveDisk { bus, removable_media });
+        let stick = |root: &str| windows_stick(root, Some(DRIVE_REMOVABLE), with(Bus::Usb, true));
+        assert!(stick(r"E:\") && stick(r"e:\") && stick(r"\\?\E:\"), "a stick");
+        assert!(!stick(r"F:\"), "a drive that does not answer");
+        for (bus, removable) in [(Bus::Usb, false), (Bus::Sd, true), (Bus::Mmc, true), (Bus::Other, true)] {
+            assert!(!windows_stick(r"E:\", Some(DRIVE_REMOVABLE), with(bus, removable)), "{bus:?}, {removable}");
+        }
+        let never = |root: &str, kind| windows_stick(root, kind, |letter| panic!("{letter}: asked for {root}"));
+        // `GetDriveTypeW`: 1 a root that is not there, 4 a drive of the network.
+        for kind in [None, Some(1), Some(DRIVE_FIXED), Some(4)] {
+            assert!(!never(r"E:\", kind), "{kind:?}");
+        }
+        for root in [r"\\fake-host\share\", r"\\?\UNC\fake-host\share\", r"\\?\Volume{0000-1111}\", ""] {
+            assert!(!never(root, Some(DRIVE_REMOVABLE)), "{root}");
+        }
+    }
+
+    /// By hand on Windows, with a folder of a real stick (`EYECANSEE_STICK`): known as one, for a file
+    /// not there yet too, as typed and as OpenDAL writes it; the temporary folder is not.
+    #[cfg(windows)]
+    #[ignore = "needs a USB stick"]
+    #[test]
+    fn a_real_stick_known_on_windows_live() {
+        let Some(stick) = std::env::var_os("EYECANSEE_STICK").map(PathBuf::from) else { return };
+        let temp = std::env::temp_dir();
+        for (dir, is) in [(&stick, true), (&stick.canonicalize().unwrap(), true), (&temp, false), (&temp.canonicalize().unwrap(), false)] {
+            println!("{dir:?}: {}", on_stick(dir));
+            assert_eq!((on_stick(dir), on_stick(&dir.join("made up.mp4"))), (is, is), "{dir:?}");
+        }
+    }
+
+    /// A file that cannot be opened again (here it is not there) is no error of its writer.
+    #[test]
+    fn a_wait_that_cannot_be_made_stops_nothing() {
+        let file = std::env::temp_dir().join(format!("eyecansee-stick-not-there-{}", std::process::id()));
+        let mut steps = Steps { file, since: 0, stick: Some(true) };
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(steps.wrote_by_path(STEP as usize));
+        assert!(r.is_ok(), "{r:?}");
     }
 
     /// A step is waited for when it is full, whatever the size of the writes; never elsewhere.

@@ -550,10 +550,10 @@ fn drives() -> Vec<Device> {
 }
 
 /// The bus of the disk under a Windows drive, as `IOCTL_STORAGE_QUERY_PROPERTY` tells it
-/// (`STORAGE_BUS_TYPE`); only the buses that decide whether the drive is external.
+/// (`STORAGE_BUS_TYPE`); only the buses that decide whether the drive is external, or a stick (`stick`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(not(windows), allow(dead_code))]
-enum Bus {
+pub(crate) enum Bus {
     Usb,
     Sd,
     Mmc,
@@ -564,9 +564,9 @@ enum Bus {
 /// (`STORAGE_DEVICE_DESCRIPTOR.RemovableMedia`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(not(windows), allow(dead_code))]
-struct DriveDisk {
-    bus: Bus,
-    removable_media: bool,
+pub(crate) struct DriveDisk {
+    pub(crate) bus: Bus,
+    pub(crate) removable_media: bool,
 }
 
 /// Is a Windows drive external? `removable` and `fixed` are its kind (`GetDriveTypeW`), `disk`
@@ -595,7 +595,7 @@ fn wide(s: &str) -> Vec<u16> {
 /// The disk holding the drive (bus and removable media); opened without access rights, enough
 /// for the query.
 #[cfg(windows)]
-fn drive_disk(letter: char) -> Option<DriveDisk> {
+pub(crate) fn drive_disk(letter: char) -> Option<DriveDisk> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{
         BusTypeMmc, BusTypeSd, BusTypeUsb, CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
