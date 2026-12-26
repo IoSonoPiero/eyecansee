@@ -120,7 +120,7 @@ const GONE: &str = "Il telefono è stato scollegato.";
 const TWO: &str = "2 file su 5 copiati in /to/ prima dell'interruzione.";
 const THREE: &str = "3 file non copiati: gli originali sono rimasti dov'erano.";
 /// Of a move of the five, two of them only copied: the phone was gone before their originals went.
-const MOVED: [&str; 4] = [GONE, "0 file su 5 spostati in /to/ prima dell'interruzione.", "2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano.", "3 file non spostati: sono rimasti dov'erano."];
+const MOVED: [&str; 4] = [GONE, "0 file su 5 spostati in /to/ prima dell'interruzione.", "2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano.", "Altri 3 file non spostati: sono rimasti dov'erano."];
 
 /// Five photos chosen, and their whole folder: two arrived whole, the third is asked of the phone,
 /// and nothing after it.

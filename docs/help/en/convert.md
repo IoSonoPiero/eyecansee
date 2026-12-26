@@ -101,7 +101,7 @@ If you close EyeCanSee (the window's ✕) while it works, it asks first. **Keep 
 
 The new file gets its name only once it is complete. If EyeCanSee is forced to close before that, only a hidden file is left, with `.eyecansee-paste-` in its name (see [Copying and moving](copy-move.md)). On FTP servers and in folders opened through gvfs a half-written file can be left under its own name.
 
-At the end a summary, titled with the command and with the warning triangle when something was left out, says:
+At the end a summary, titled with the command (or with what stopped, for example **Conversion stopped** or **Resize stopped**, when the phone was unplugged or stopped answering) and with the warning triangle when something was left out, says:
 
 - with **All in a single PDF**, how many images are in it, how many pages it has when they are more (a TIFF with several pages), its name and where it is, or why it was not made;
 - how many files were saved, and in which folder (its name); how many were saved as JPEG without a part of their metadata (EXIF, XMP or IPTC) too large for it, each named in a group with that part in brackets; how many were not done, when you stopped the work or the phone was unplugged (a count of zero is not shown);

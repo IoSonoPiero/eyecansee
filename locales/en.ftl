@@ -410,6 +410,11 @@ transfer-not-moved-after-error = { $n ->
     [one] 1 file was not moved: it stayed where it was.
    *[other] { $n } files were not moved: they stayed where they were.
 }
+# The same, under the files copied but not moved (transfer-kept-heading): the others.
+transfer-others-not-moved-after-error = { $n ->
+    [one] 1 more file was not moved: it stayed where it was.
+   *[other] { $n } more files were not moved: they stayed where they were.
+}
 # Undo of the last move or copy of files (#377): its box, its end.
 undo-moving-title = Undoing the move
 undo-copying-title = Undoing the copy
@@ -1536,6 +1541,8 @@ model-export-done-title = Export finished
 model-export-partly-title = Partly exported
 model-export-none-title = No model exported
 model-export-cancelled = Export cancelled
+# Of a drawing too. Stopped because the phone was unplugged or does not answer, as transfer-copy-stopped.
+model-export-stopped = Export stopped
 model-export-pictures-heading = { $n ->
     [one] 1 model exported without its images
    *[other] { $n } models exported without their images
@@ -2680,6 +2687,8 @@ batch-skipped-why = { $n ->
    *[other] They are animated, are motion photos or carry a depth map: Save does not write them again.
 }
 batch-skipped-format = Save does not write over files in this format (HEIC, RAW…).
+# The pictures turned from the grid, or the audio saved to a file, stopped because the phone was unplugged or does not answer.
+batch-done-stopped = Save stopped
 # $op is the id of the menu item of the change (tf-…).
 batch-done-title = { $what ->
     [videos] { $n ->
@@ -2896,6 +2905,7 @@ menu-print-about-pdf = The image or PDF document open in the viewer, or the imag
 menu-resize = Resize
 menu-resize-custom = Custom…
 batch-title-resize = Resize
+batch-title-resize-stopped = Resize stopped
 batch-working-resize = Resizing
 batch-start-resize = Resize
 batch-title-copy-meta = Copy with the metadata
@@ -2924,6 +2934,8 @@ menu-copy-meta = Copy with the metadata…
 menu-strip-audio = Copy without audio…
 menu-extract-audio = Save the audio to a file…
 batch-title = Convert
+# Convert stopped because the phone was unplugged or does not answer, as transfer-copy-stopped.
+batch-title-stopped = Conversion stopped
 batch-title-strip = Copy without audio
 batch-title-extract = Save the audio to a file
 batch-strip-hint = Makes a new video, the same as the original but without audio, in the same format. The original is not touched. Video, subtitles, chapters and metadata are copied as they are, with no loss of quality.

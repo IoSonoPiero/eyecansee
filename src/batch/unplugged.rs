@@ -41,6 +41,7 @@ fn told(p: &Progress, left: usize) -> Summary {
     let o = Outcome { one_pdf: one.as_ref(), ..outcome(&failed, p.saved.lock().unwrap().len(), p.done.load(Ordering::Relaxed), p.total.load(Ordering::Relaxed)) };
     let s = summary(&i18n, "batch-title", &o, "/p/converted".into());
     let top = crate::save_dialogs::headed(&i18n.error_md(crate::mtp::DISCONNECTED, ""));
+    assert_eq!(s.title, "Conversione interrotta");
     assert!(s.warning && s.groups.is_empty() && s.text.starts_with(&format!("{top}\n\n")), "{}", s.text);
     assert_eq!(s.copy.matches("scollegato").count(), 1, "{}", s.copy);
     assert!(s.copy.contains(&format!("{left} file non fatti")), "{}", s.copy);

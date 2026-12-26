@@ -470,7 +470,7 @@ impl ExportSaid {
 /// (#179); both in one window, each under its heading.
 /// `exported`: how many models were. `stopped`: the line of an export stopped by Cancel, above
 /// the rest, and in the title. A phone gone is said once, on top, with how many it left not
-/// exported (P267).
+/// exported, and in the title that it stopped (P267).
 pub(crate) fn export_notice(i18n: &crate::i18n::I18n, said: &Said, exported: usize, stopped: Option<&str>) -> Option<crate::save_dialogs::Notice> {
     use crate::notice_list::{Entry, Part};
     let phone = |e: &str| crate::mtp::in_words(e).filter(|id| crate::mtp::unanswering(&(id, String::new())));
@@ -493,6 +493,7 @@ pub(crate) fn export_notice(i18n: &crate::i18n::I18n, said: &Said, exported: usi
     // "Finished" only when every model was exported (FINOP).
     let title = i18n.t(match stopped {
         Some(_) => "model-export-cancelled",
+        None if !gone.is_empty() => "model-export-stopped",
         None if !said.failed.is_empty() && exported == 0 => "model-export-none-title",
         None if !said.failed.is_empty() => "model-export-partly-title",
         None => "model-export-done-title",
@@ -770,8 +771,8 @@ mod tests {
             (n.title, crate::save_dialogs::plain(&n.text))
         };
         let (top, left) = ("Il telefono è stato scollegato.\n\n", "2 file non fatti: il lavoro è stato fermato.");
-        assert_eq!(text(1), ("Esportato in parte".into(), format!("{top}1 modello esportato.\n\n{left}")));
-        assert_eq!(text(0), ("Nessun modello esportato".into(), format!("{top}{left}")));
+        assert_eq!(text(1), ("Esportazione interrotta".into(), format!("{top}1 modello esportato.\n\n{left}")));
+        assert_eq!(text(0), ("Esportazione interrotta".into(), format!("{top}{left}")));
     }
 
     /// The models not exported, as Piero had them (21/11): a glTF without its data file, one with
