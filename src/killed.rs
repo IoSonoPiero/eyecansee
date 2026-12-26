@@ -74,11 +74,14 @@ pub(crate) struct Op {
     /// The new file the other new ones are nothing without: they are seen only when it is there, or
     /// whole and about to get its name.
     pub(crate) main: Option<&'static str>,
+    /// Set, the notes of what was on its way (`save_lock`) are gone once it is opened again, and the
+    /// original may be seen again at this path, and no other (`trash::kept_name`).
+    untold: Option<String>,
 }
 
 impl Op {
     pub(crate) fn new(test: &'static str, before: fn(&Path), work: fn(&Path)) -> Self {
-        Op { test, before, work, whole: |_, _| false, part: |_| false, left: None, main: None }
+        Op { test, before, work, whole: |_, _| false, part: |_| false, left: None, main: None, untold: None }
     }
 
     /// The Options are those the work was done with: the originals of its saves go `how`.
@@ -112,6 +115,10 @@ impl Op {
             killed += usize::from(ran.killed);
             assert!(ran.killed || ran.ok, "{}: neither killed nor done at {stop}", self.test);
             let left = tree(&dir);
+            if self.untold.is_some() {
+                notes_kept();
+                std::fs::remove_dir_all(crate::thumbcache::cache_dir().unwrap().join("saving")).unwrap();
+            }
             open_again(&dir, self.left);
             let opened = tree(&dir);
             let bad: Vec<_> = self.look(&before, &done, &left, false).into_iter().chain(self.look(&before, &done, &opened, true)).collect();
@@ -181,7 +188,8 @@ impl Op {
         for (path, content) in now.iter().filter(|(p, _)| !p.ends_with('/')) {
             // An original seen again next to the new file that took its name: "x (2).jpg" (D328).
             let second = opened && path.contains(" (2)") && before.get(&path.replace(" (2)", "")) == Some(content);
-            let as_known = second || self.kept_in_doubt(path, now, before, opened) || before.get(path) == Some(content) || done.get(path) == Some(content);
+            let untold = opened && self.untold.as_ref() == Some(path) && before.values().any(|c| c == content);
+            let as_known = second || untold || self.kept_in_doubt(path, now, before, opened) || before.get(path) == Some(content) || done.get(path) == Some(content);
             // The trash takes the name with an empty file first, then renames the item onto it. Not that
             // of an original left by a save, sent there once opened again.
             let taking = path.starts_with(IN_TRASH) && content.is_empty() && !path.contains(" (2)");

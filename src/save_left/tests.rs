@@ -100,15 +100,63 @@ fn goes_where_a_deletion_goes() {
     let back = p.rt.block_on(p.op.restore(&format!("p/{TRASH_DIR}/a.jpg"), crate::source::Conflict::Ask));
     assert_eq!(back, Ok("p/a.jpg".to_string()));
     p.has(&[(".EyeCanSee-trash/a (2).jpg", "a before"), ("a.jpg", "a")], "restored");
-    // A name cut to fit, also one byte longer, as 0.79.0 left it.
+    // A name cut to fit, also with no extension, and one byte longer, as 0.79.0 left it.
     let long = format!("{}.jpg", "x".repeat(245));
     set(as_set(true));
-    for old in [hidden(&long, OLD), hidden_in(255, &long, OLD)] {
+    for old in [hidden(&long, OLD), hidden_in(254, &long, OLD), hidden_in(255, &long, OLD)] {
         p.put(&[(long.as_str(), "long saved"), (old.as_str(), "long")]);
         p.over(&long, &old);
         p.open();
         p.has(&[(".EyeCanSee-trash/a (2).jpg", "a before"), ("a.jpg", "a"), (long.as_str(), "long saved")], "for good");
     }
+}
+
+/// NOMTAG: the original of a save cut short, its name cut in the hidden one and nothing left that tells
+/// it: seen again by what the hidden name holds, never over another file; the new file, which may be
+/// cut, goes. One left with no extension stays hidden, as before. On a server, only once it is quiet.
+#[test]
+fn an_original_under_a_cut_name_is_seen_again() {
+    if own_folder("save_left::tests::an_original_under_a_cut_name_is_seen_again") {
+        return;
+    }
+    let p = Place::new();
+    let long = format!("{}.jpg", "x".repeat(245));
+    let [old, new] = [OLD, NEW].map(|end| hidden(&long, end));
+    let (start, tag) = old[1..old.len() - OLD.len()].split_once('~').unwrap();
+    let shown = |n: &str| format!("{}~{}{n}.jpg", &start[..start.len() - 4], tag.trim_end_matches(".jpg"));
+    let (first, second) = (shown(""), shown(" (2)"));
+    p.put(&[(&old, "original")]);
+    p.open();
+    p.has(&[(&first, "original")], "alone");
+    p.put(&[(&old, "another"), (&new, "half")]);
+    p.open();
+    p.has(&[(&second, "another"), (&first, "original")], "with its new file, the name taken");
+    // Seen again, then saved and cut short: its own name comes back.
+    p.put(&[(&hidden(&second, OLD), "another")]);
+    std::fs::remove_file(p.dir.join(&second)).unwrap();
+    p.open();
+    p.has(&[(&second, "another"), (&first, "original")], "cut short again");
+    let before = [254, 255].map(|max| hidden_in(max, &long, OLD));
+    p.put(&before.each_ref().map(|n| (n.as_str(), "before")));
+    p.open();
+    assert!(before.iter().all(|n| p.dir.join(n).exists()) && p.files().len() == 4, "with no extension: {:?}", p.files());
+
+    let (server, world) = p.rt.block_on(crate::sftp::tests::fake::start(&[]));
+    let op = Store::Sftp(server);
+    p.rt.block_on(async {
+        let mut left = Vec::new();
+        for (n, text) in [(&old, "original"), (&new, "half")] {
+            crate::replace::write_whole(&op, &format!("up/{n}"), text.into()).await.unwrap();
+            left.push(File { path: format!("up/{n}"), size: text.len() as u64, modified: String::new() });
+        }
+        let start = Instant::now();
+        for (after, seen) in [(0, false), (299, false), (301, true)] {
+            op.recover_at("up/", &left, start + std::time::Duration::from_secs(after)).await;
+            let there = [&old, &new, &first].map(|n| world.up().contains(n));
+            assert_eq!(there, [!seen, !seen, seen], "after {after} seconds");
+        }
+        assert_eq!(world.wrote(&first).as_deref(), Some(&b"original"[..]));
+    });
 }
 
 /// To the trash of the system: one that is there already, by another name of the same file or, on a

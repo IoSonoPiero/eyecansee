@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::names::{hidden_there, inner};
+use super::names::{hidden_there, inner, kept_name};
 use super::{ASIDE, Deletion, INPLACE, MOVING, NEW, OLD};
 use crate::source::{local_path, name, parent, Error, File, Store};
 
@@ -58,7 +58,8 @@ impl Store {
     /// original a save left; next to its new version it is seen under a free name (`asides_back`,
     /// D328). So is the original a move put aside (`moving_name`, audit F.7 of
     /// 27/11), a file or a folder, which gets its name back when it is free, and otherwise is seen
-    /// under a free one. Whether it touched anything: only then is the folder worth listing again (audit 2.24).
+    /// under a free one; and the original of a save under a cut name whose photo nothing tells
+    /// (`kept_name`). Whether it touched anything: only then is the folder worth listing again (audit 2.24).
     pub(crate) async fn recover(&self, dir: &str, leftovers: &[File]) -> bool {
         self.recover_at(dir, leftovers, Instant::now()).await
     }
@@ -89,9 +90,18 @@ impl Store {
                 continue;
             }
             let Some(original) = self.owner(dir, own, &names) else {
-                // A cut name whose image is not there: a new file goes, an original stays hidden. On a
-                // phone the new file stays too: its original is deleted before it has the name.
-                if own.ends_with(NEW) && inner(own).is_some() && !matches!(self, Store::Mtp(_)) {
+                // A cut name whose image is not there: a new file goes, an original is seen again when
+                // its name tells what it is, otherwise it stays hidden. On a phone the new file stays
+                // too: its original is deleted before it has the name. Under gvfs a rename can lose a
+                // file (#45); on a server the original may be of another computer's save on its way.
+                if let Some(shown) = kept_name(own)
+                    && !self.gvfs(path)
+                    && self.quiet(file, now)
+                {
+                    let r = self.shown_again(dir, path, &shown).await;
+                    log!("recover {path:?}, its image unknown, seen again: {r:?}");
+                    touched |= r.is_ok();
+                } else if own.ends_with(NEW) && inner(own).is_some() && !matches!(self, Store::Mtp(_)) {
                     let r = self.delete(path, Deletion::Permanent).await;
                     log!("recover {path:?}, its image unknown: {r:?}");
                     touched = true;

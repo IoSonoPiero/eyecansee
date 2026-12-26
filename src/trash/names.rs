@@ -132,26 +132,35 @@ pub fn is_paste(name: &str) -> bool {
 
 /// ".name" + `end`; for a name too long for that (a paste over a file of 240-255 characters
 /// failed with "name not accepted"), the name cut, with "~" and a hash of the whole name, to fit.
+/// The original of a save keeps a plain extension too, after the hash: with nothing left that tells
+/// its photo it is seen again with it (`kept_name`).
 pub(crate) fn hidden(own: &str, end: &str) -> String {
-    hidden_in(HIDDEN_MAX, own, end)
+    let ext = plain_ext(own).filter(|_| end == OLD).map(|e| format!(".{e}")).unwrap_or_default();
+    cut_to(HIDDEN_MAX, own, &ext, end)
 }
 
-/// Whether `left` is the hidden name of `own` that ends in `end`; up to 0.79.0 they had one byte more.
+/// Whether `left` is the hidden name of `own` that ends in `end`, also as they were (`hidden_in`).
 fn is_hidden(left: &str, own: &str, end: &str) -> bool {
-    [HIDDEN_MAX, NAME_MAX].into_iter().any(|max| hidden_in(max, own, end) == left)
+    hidden(own, end) == left || [HIDDEN_MAX, NAME_MAX].into_iter().any(|max| hidden_in(max, own, end) == left)
 }
 
-/// The hidden name of `own` that ends in `end` among `names`, also as up to 0.79.0 (`is_hidden`).
+/// The hidden name of `own` that ends in `end` among `names`, also as they were (`is_hidden`).
 pub(crate) fn hidden_there<'a>(names: &'a HashSet<String>, own: &str, end: &str) -> Option<&'a str> {
     names.iter().find(|n| n.ends_with(end) && is_hidden(n, own, end)).map(String::as_str)
 }
 
+/// `hidden` as it was, never with an extension: up to 0.79.0 of `NAME_MAX` bytes at most, then of
+/// `HIDDEN_MAX`.
 pub(crate) fn hidden_in(max: usize, own: &str, end: &str) -> String {
+    cut_to(max, own, "", end)
+}
+
+fn cut_to(max: usize, own: &str, ext: &str, end: &str) -> String {
     let full = format!(".{own}{end}");
     if full.len() <= max {
         return full;
     }
-    let tag = format!("~{:08x}", fnv(own));
+    let tag = format!("~{:08x}{ext}", fnv(own));
     let mut cut = max - 1 - tag.len() - end.len();
     while !own.is_char_boundary(cut) {
         cut -= 1;
@@ -179,8 +188,21 @@ pub(super) fn inner(name: &str) -> Option<(&str, bool)> {
 
 /// Whether `n`, what a hidden `name` holds of the item's own, is only its beginning (`hidden`).
 fn cut(name: &str, n: &str) -> bool {
-    let tagged = n.rsplit_once('~').is_some_and(|(_, h)| h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()));
-    tagged && name.len() + 3 >= HIDDEN_MAX
+    let tagged = |n: &str| n.rsplit_once('~').is_some_and(|(_, h)| h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    // The original of a save, with its extension: never in a name as long as up to 0.79.0.
+    let before_ext = plain_ext(n).filter(|_| name.ends_with(OLD) && name.len() <= HIDDEN_MAX).map(|e| &n[..n.len() - e.len() - 1]);
+    (tagged(n) || before_ext.is_some_and(tagged)) && name.len() + 3 >= HIDDEN_MAX
+}
+
+/// The name the original of a save is seen again by when nothing tells its photo's: what its cut
+/// hidden name `name` holds, "beginning~1a2b3c4d.jpg", the beginning some letters shorter, so that
+/// the hidden name of this one is whole, and never that of its photo. `None` for any other name, and
+/// for one with no extension, as they all were up to 0.79.0: what kind of file it is is not known.
+pub(super) fn kept_name(name: &str) -> Option<String> {
+    let (n, true) = inner(name)? else { return None };
+    plain_ext(n)?;
+    let (start, tag) = n.split_at(n.rfind('~')?);
+    Some(format!("{}{tag}", &start[..start.floor_char_boundary(start.len().saturating_sub(4))]))
 }
 
 /// The image a name of `save_names`, or of `paste_name`, belongs to: an error about the hidden file

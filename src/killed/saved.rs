@@ -36,6 +36,21 @@ fn save_with_the_original_to_the_trash_folder() {
     Op::new("killed::saved::save_with_the_original_to_the_trash_folder", photo, |dir| save(dir, Deletion::TrashFolder)).sent(options(Deletion::TrashFolder)).killed_at_each_moment();
 }
 
+/// NOMTAG: a photo of 245 bytes, whose name the hidden ones hold only the beginning of, and no note of
+/// it left: with neither the photo nor its name there, the original is seen again by what its hidden
+/// name holds, its extension too.
+#[test]
+fn save_of_a_long_name_with_no_note_left() {
+    fn long() -> String {
+        format!("p/a{}.jpg", "é".repeat(120))
+    }
+    let photo = |dir: &Path| put(dir, &[(long().as_str(), 1, 900_000)]);
+    let work = |dir: &Path| block_on(crate::replace::replace_seen(&store(dir), &long(), made_up(2, BIG), Deletion::TrashFolder, false, None)).unwrap();
+    // The beginning at a whole letter, the hash of the whole name, the extension.
+    let untold = Some(format!("p/a{}~2d6d7b41.jpg", "é".repeat(110)));
+    Op { untold, ..Op::new("killed::saved::save_of_a_long_name_with_no_note_left", photo, work) }.sent(options(Deletion::TrashFolder)).killed_at_each_moment();
+}
+
 /// Not on Windows nor macOS, where it would be the trash of the user.
 #[cfg(target_os = "linux")]
 #[test]
