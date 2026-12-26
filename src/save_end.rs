@@ -7,6 +7,9 @@
 //! again by itself (`kept::start_ui`), stays kept: not counted.
 //! Nothing here may panic: a panic may be what ends EyeCanSee.
 
+#[cfg(target_os = "linux")]
+pub(crate) mod hold;
+
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -36,12 +39,15 @@ impl Drop for One {
     }
 }
 
-/// The task `save`, counted from now, before it is begun, to its end.
+/// The task `save`, counted from now, before it is begun, to its end. While it runs, a shutdown is held
+/// back for a moment (`hold`).
 pub(crate) fn under_way<F: Future>(save: F) -> impl Future<Output = F::Output> {
     saves().under_way += 1;
     let one = One;
     async move {
         let _one = one;
+        #[cfg(target_os = "linux")]
+        let _held = hold::while_saving();
         save.await
     }
 }

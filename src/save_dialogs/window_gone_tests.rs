@@ -91,7 +91,7 @@ fn the_connection_is_cut_during_a_save() {
     assert!(!half_way(&dir), "{:?}", names(&dir));
 }
 
-/// With no Save under way the end waits for nothing, dropped or by `on_exit`.
+/// With no Save under way the end waits for nothing, dropped or by `on_exit`, and asks logind nothing.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn with_no_save_the_end_is_at_once() {
@@ -108,6 +108,8 @@ fn with_no_save_the_end_is_at_once() {
         }
         drop(h);
         assert!(!waited.load(Ordering::SeqCst), "closed {closed}: waited");
+        #[cfg(target_os = "linux")]
+        assert_eq!(crate::save_end::hold::tests::asked(), 0, "closed {closed}: a shutdown held back");
     }
 }
 
