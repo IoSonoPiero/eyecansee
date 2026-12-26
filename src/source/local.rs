@@ -191,13 +191,75 @@ pub(super) async fn list(op: &Operator, dir: &str) -> Result<Listing, Error> {
     Ok(listing)
 }
 
+/// How long, in ms, a rename Windows refuses is waited for before each new try: 1.3 s in all.
+#[cfg(any(windows, test))]
+const WAITS: &[u64] = &[];
+
+/// The folders where a rename was refused to the last try (`patient`).
+#[cfg(any(windows, test))]
+type Shut = std::sync::Mutex<std::collections::HashSet<PathBuf>>;
+
+#[cfg(windows)]
+static SHUT: std::sync::LazyLock<Shut> = std::sync::LazyLock::new(Default::default);
+
+/// `rename`, of `from` to `to`, tried again on Windows, which refuses it for as long as another
+/// program (an antivirus, the search index) has the item open, or a file in it: "access denied" (5)
+/// or "in use" (32), seen on a folder just written. Any other error comes back at once. `wait`: the
+/// pause before a new try. A folder that refuses for good does not cost a wait for each of its files:
+/// once given up, the renames from or to it (`shut`) are tried once each, until one is done.
+// ponytail: where files that go alternate with files that cannot, each of the latter waits again.
+#[cfg(any(windows, test))]
+fn patient((from, to): (&Path, &Path), shut: &Shut, rename: impl Fn() -> std::io::Result<()>, wait: impl Fn(std::time::Duration)) -> std::io::Result<()> {
+    let folders = || [from, to].into_iter().filter_map(Path::parent);
+    let shut = || shut.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut tries = 1;
+    loop {
+        let Err(e) = rename() else {
+            folders().for_each(|dir| _ = shut().remove(dir));
+            if tries > 1 {
+                log!("rename {from:?} to {to:?}: done at try {tries}");
+            }
+            return Ok(());
+        };
+        if !matches!(e.raw_os_error(), Some(5 | 32)) {
+            return Err(e);
+        }
+        #[cfg(test)]
+        super::arrived::late(&from.join("refused"));
+        // Asked at the first try only: another job that gives up does not cut the wait of this one.
+        if tries == 1 && folders().any(|dir| shut().contains(dir)) {
+            return Err(e);
+        }
+        let Some(ms) = WAITS.get(tries - 1) else {
+            log!("rename {from:?} to {to:?}: given up at try {tries}: {e}");
+            shut().extend(folders().map(Path::to_path_buf));
+            return Err(e);
+        };
+        wait(std::time::Duration::from_millis(*ms));
+        tries += 1;
+    }
+}
+
+/// `std::fs::rename`, on Windows tried again when refused for a moment (`patient`). Never in the
+/// thread of the window, which would stop meanwhile.
+pub(crate) fn rename_patient(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        patient((from, to), &SHUT, || std::fs::rename(from, to), std::thread::sleep)
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(from, to)
+    }
+}
+
 /// Renames a local file or folder, over a file already there if any. On Windows that file's
 /// creation date goes to the one taking its place (#90): the rename keeps the moved file's own,
 /// while up to 0.75.0 the old file was deleted first and NTFS gave its date back (tunneling).
 pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     let created = std::fs::symlink_metadata(to).ok().filter(|m| m.is_file()).and_then(|m| m.created().ok());
-    std::fs::rename(from, to)?;
+    rename_patient(from, to)?;
     #[cfg(windows)]
     if let Some(t) = created {
         // The file is already moved: without its old date it is still whole, so a failure stays silent.
@@ -213,15 +275,15 @@ pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
 pub(super) fn rename_new(from: &Path, to: &Path) -> Result<(), Error> {
     let detail = |e: std::io::Error| ("error-detail", e.to_string());
     if to.symlink_metadata().is_err() {
-        return std::fs::rename(from, to).map_err(detail);
+        return rename_patient(from, to).map_err(detail);
     }
     if !only_case(from, to) {
         return Err(("error-exists", to.display().to_string()));
     }
     let step = (0..).map(|i| from.with_file_name(format!(".eyecansee-rename-{}-{i}", std::process::id()))).find(|p| p.symlink_metadata().is_err()).unwrap_or_default();
-    std::fs::rename(from, &step).map_err(detail)?;
-    std::fs::rename(&step, to).map_err(|e| {
-        let _ = std::fs::rename(&step, from);
+    rename_patient(from, &step).map_err(detail)?;
+    rename_patient(&step, to).map_err(|e| {
+        let _ = rename_patient(&step, from);
         detail(e)
     })
 }
@@ -247,16 +309,17 @@ pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// `rename_free`: `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` refuses a name taken; with
 /// `MOVEFILE_WRITE_THROUGH` it is asked to return once the disk has the new name (`folder_on_disk`
-/// does nothing there).
+/// does nothing there). Tried again when refused for a moment (`patient`): not in the thread of the window.
 #[cfg(windows)]
 pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
     let (a, b) = (wide(from)?, wide(to)?);
     // SAFETY: two paths ending in a zero, alive for the call.
-    match unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
+    let rename = || match unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
         true => Ok(()),
         false => Err(std::io::Error::last_os_error()),
-    }
+    };
+    patient((from, to), &SHUT, rename, std::thread::sleep)
 }
 
 /// `path` for a call of Windows, ending in a zero. A long one, which Windows does not find as it is
@@ -742,6 +805,56 @@ mod tests {
         rename_free(&dir.join("b/d"), &dir.join("free")).unwrap();
         assert!(dir.join("free/in").is_dir() && !dir.join("b/d").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `a/x` renamed `b/x` by `patient`, refused with the errors `refusals`, one a try, then done:
+    /// what came of it, how many tries, how long it waited in all (nothing is really waited for).
+    fn tried(shut: &Shut, (from, to): (&str, &str), refusals: &[i32]) -> (Option<i32>, usize, u128) {
+        let (tries, waited) = (std::cell::Cell::new(0), std::cell::Cell::new(std::time::Duration::ZERO));
+        let rename = || {
+            tries.set(tries.get() + 1);
+            refusals.get(tries.get() - 1).map_or(Ok(()), |code| Err(std::io::Error::from_raw_os_error(*code)))
+        };
+        let r = patient((Path::new(from), Path::new(to)), shut, rename, |t| waited.set(waited.get() + t));
+        (r.err().and_then(|e| e.raw_os_error()), tries.get(), waited.get().as_millis())
+    }
+
+    /// WINRIN: a rename refused for a moment ("access denied", "in use") is tried again and done.
+    #[test]
+    fn winrin_a_rename_refused_for_a_moment_is_done() {
+        let shut = Shut::default();
+        assert_eq!(tried(&shut, ("a/x", "b/x"), &[]), (None, 1, 0));
+        assert_eq!(tried(&shut, ("a/x", "b/x"), &[5]), (None, 2, 10));
+        assert_eq!(tried(&shut, ("a/x", "b/x"), &[32, 5, 32]), (None, 4, 70));
+        assert!(shut.lock().unwrap().is_empty(), "a folder that lets it is no shut one");
+    }
+
+    /// WINRIN: one refused for good ends, 1.3 s at most; the others of its folder, or to the one it
+    /// was going to, do not wait again, until one is done there.
+    #[test]
+    fn winrin_a_folder_that_refuses_is_waited_for_once() {
+        let (shut, never) = (Shut::default(), [5; 100]);
+        let (r, tries, waited) = tried(&shut, ("a/x", "b/x"), &never);
+        assert_eq!((r, tries), (Some(5), WAITS.len() + 1));
+        assert!((1000..=1300).contains(&waited), "{waited} ms");
+        for again in [("a/y", "b/y"), ("a/y", "c/y"), ("c/y", "b/y")] {
+            assert_eq!(tried(&shut, again, &never), (Some(5), 1, 0), "{again:?}");
+        }
+        assert_eq!(tried(&shut, ("c/y", "d/y"), &[32]), (None, 2, 10), "another folder waits");
+        assert_eq!(tried(&shut, ("a/y", "b/y"), &[]), (None, 1, 0));
+        assert_eq!(tried(&shut, ("a/x", "b/x"), &[5]), (None, 2, 10), "waited for again");
+    }
+
+    /// WINRIN: any other error comes back at once: a name taken (17, 183), another disk, nothing there.
+    #[test]
+    fn winrin_other_errors_are_not_waited_for() {
+        let shut = Shut::default();
+        for code in [17, 183, 2, 18] {
+            assert_eq!(tried(&shut, ("a/x", "b/x"), &[code; 100]), (Some(code), 1, 0));
+        }
+        // Another error after a wait ends it.
+        assert_eq!(tried(&shut, ("a/x", "b/x"), &[5, 183]), (Some(183), 2, 10));
+        assert!(shut.lock().unwrap().is_empty());
     }
 
     /// D16D: where the disk does not take the flag (NFS), a file is never renamed over another

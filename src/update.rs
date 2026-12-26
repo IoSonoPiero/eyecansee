@@ -606,7 +606,7 @@ fn download(
         }
         drop(out);
         signed(&part)?;
-        std::fs::rename(&part, file).map_err(|e| dl::local("update", &e))
+        crate::source::rename_patient(&part, file).map_err(|e| dl::local("update", &e))
     })();
     if r.is_err() {
         let _ = std::fs::remove_file(&part);

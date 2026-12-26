@@ -24,7 +24,7 @@ mod store;
 pub(crate) use store::tests as store_tests;
 pub(crate) use dal::{delete as dal_delete, is_folder as dal_is_folder};
 pub use listing::{File, Listing, natural};
-pub(crate) use local::{folder_on_disk, gone, local_path, rename_free, set_modified};
+pub(crate) use local::{folder_on_disk, gone, local_path, rename_free, rename_patient, set_modified};
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use local::NO_LINKS;
 use local::{bad_name, fs_gvfs, gvfs_permit, list, local_items};

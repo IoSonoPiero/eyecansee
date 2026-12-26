@@ -76,3 +76,52 @@ fn move_from_another_device() {
 fn move_from_another_device_over_files() {
     Op::new("killed::pasted::move_from_another_device_over_files", taken, |dir| paste(dir, true, true, Replaced::Into(Deletion::TrashFolder))).killed_at_each_moment();
 }
+
+/// WINRIN: a file of the folder moved is open elsewhere as the folder, named `at`, is renamed:
+/// Windows refuses. Closed at the first refusal, the move is done and leaves nothing hidden.
+#[cfg(windows)]
+fn moved_with_a_file_open(test: &str, at: &str) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    if crate::audit_family_1::own_folder(test) {
+        return;
+    }
+    let dir = crate::audit_family_1::guard().join("work");
+    taken(&dir);
+    let folder = store(&dir).local_file(at).unwrap();
+    let (open, refused) = (Arc::new(Mutex::new(None)), Arc::new(AtomicBool::new(false)));
+    let (held, was) = (open.clone(), refused.clone());
+    crate::source::arrived::LATE.lock().unwrap().push((folder.join("refused"), Box::new(move || {
+        held.lock().unwrap().take();
+        was.store(true, Ordering::Relaxed);
+    })));
+    // Opened once, as soon as the folder has that name.
+    let (file, mut done) = (folder.join("y.jpg"), false);
+    crate::aside_back::tests::at_each_step(Some(Box::new(move || {
+        if !done && let Ok(f) = std::fs::File::open(&file) {
+            *open.lock().unwrap() = Some(f);
+            done = true;
+        }
+    })));
+    paste(&dir, true, true, Replaced::Into(Deletion::TrashFolder));
+    crate::aside_back::tests::at_each_step(None);
+    assert!(refused.load(Ordering::Relaxed), "Windows let a folder with a file open be renamed: nothing was tried here");
+    let now = super::tree(&dir);
+    assert!(!now.keys().any(|p| super::hidden(p)), "left hidden: {:?}", now.keys());
+    assert!(!now.keys().any(|p| p.starts_with("a/") && p != "a/"), "not moved: {:?}", now.keys());
+    for (path, seed, len) in FROM {
+        assert!(now.get(&path.replacen('a', "b", 1)) == Some(&super::made_up(*seed, *len)), "{path} did not arrive whole: {:?}", now.keys());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn winrin_a_folder_refused_as_it_steps_aside() {
+    moved_with_a_file_open("killed::pasted::winrin_a_folder_refused_as_it_steps_aside", "a/f/");
+}
+
+#[cfg(windows)]
+#[test]
+fn winrin_a_folder_refused_as_it_gets_its_name_back() {
+    moved_with_a_file_open("killed::pasted::winrin_a_folder_refused_as_it_gets_its_name_back", "a/.f.eyecansee-moving/");
+}

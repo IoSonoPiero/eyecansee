@@ -122,14 +122,14 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
     if shared {
         // Under its own name the new file is known whole: a copy cut short is made again.
         let whole = real.with_file_name(crate::trash::in_place_name(&own));
-        if let Err(e) = std::fs::rename(&temp, &whole) {
+        if let Err(e) = source::rename_patient(&temp, &whole) {
             let _ = std::fs::remove_file(&temp);
             return Err(at(real, "replace")(e));
         }
         return super::in_place::names(&whole, real).map(|()| None);
     }
     let placed = if gone.is_some() {
-        std::fs::rename(&temp, real).inspect(|()| like.iter().for_each(|l| super::like::give(l, real)))
+        source::rename_patient(&temp, real).inspect(|()| like.iter().for_each(|l| super::like::give(l, real)))
     } else {
         put_over(&temp, real)
     };
@@ -325,11 +325,11 @@ fn put_over(temp: &Path, real: &Path) -> std::io::Result<()> {
     // ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: the original went to the backup name, the new file did
     // not take its name. The original gets it back.
     if real.symlink_metadata().is_err() && backup.symlink_metadata().is_ok() {
-        std::fs::rename(&backup, real)?;
+        source::rename_patient(&backup, real)?;
     }
     match e.raw_os_error() {
         // ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_INVALID_PARAMETER.
-        Some(1 | 50 | 87) => std::fs::rename(temp, real),
+        Some(1 | 50 | 87) => source::rename_patient(temp, real),
         _ => Err(e),
     }
 }

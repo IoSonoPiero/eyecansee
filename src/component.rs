@@ -333,7 +333,7 @@ fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) 
     let r = fetch(c, agent, &gz, done).and_then(|()| unpack(c, &gz, &staging)).and_then(|()| {
         let target = dir.join(folder(c));
         let _ = std::fs::remove_dir_all(&target);
-        std::fs::rename(&staging, &target).map_err(|e| dl::local(&what, &e))?;
+        crate::source::rename_patient(&staging, &target).map_err(|e| dl::local(&what, &e))?;
         remove_old(dir, c);
         mend(c.kind);
         Ok(())
