@@ -83,7 +83,7 @@ impl Loader {
     /// (`edit_page::save`).
     pub fn replace_with(&self, path: String, made: Made, how: source::Deletion) {
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
-        self.rt.spawn(async move {
+        self.rt.spawn(crate::save_end::under_way(async move {
             let still = match made.seen.as_ref().and_then(|s| s.sha) {
                 Some(sha) => pages::still(&op, &path, sha).await,
                 None => Ok(true),
@@ -95,13 +95,13 @@ impl Loader {
             };
             let _ = tx.send(replaced(base, path, r));
             ctx.request_repaint();
-        });
+        }));
     }
 
     /// A kept image sent again ("Try again" of its window), to the place it was going.
     pub fn replace_kept(&self, k: crate::kept::Kept) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        self.rt.spawn(async move {
+        self.rt.spawn(crate::save_end::under_way(async move {
             let store = crate::kept::retry_store(&k);
             // The phone opened here: the open folder of that phone may still hold the session that
             // broke (#40).
@@ -115,7 +115,7 @@ impl Loader {
                 let _ = tx.send(msg);
             }
             ctx.request_repaint();
-        });
+        }));
     }
 
     /// "Save" on images of the grid: each turned in its own format and written over itself, one
@@ -124,7 +124,7 @@ impl Loader {
     /// left are not tried: they end with that error, as the one it went away at (P267).
     pub fn replace(&self, paths: Vec<String>, turn: crate::transform::Turn, how: source::Deletion) {
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
-        self.rt.spawn(async move {
+        self.rt.spawn(crate::save_end::under_way(async move {
             let mut gone: Option<source::Error> = None;
             for path in paths {
                 if let Some(e) = &gone {
@@ -150,7 +150,7 @@ impl Loader {
                 ctx.request_repaint();
             }
             ctx.request_repaint();
-        });
+        }));
     }
 }
 

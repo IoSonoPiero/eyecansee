@@ -287,11 +287,11 @@ impl App {
         self.saving.begin(&self.base, path.clone());
         self.note_original(&base, &path);
         self.frames.removing(&path, Some(gone));
-        self.rt.spawn(async move {
+        self.rt.spawn(crate::save_end::under_way(async move {
             let r = pages_jobs::remove(&op, &base, &path, seq, keep, how).await;
             let _ = tx.send(crate::loader::replaced(base, path, r));
             ctx.request_repaint();
-        });
+        }));
         true
     }
 }

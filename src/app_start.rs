@@ -100,6 +100,7 @@ pub(crate) fn run() -> eframe::Result {
             }
             let mut app = App::new(&cc.egui_ctx, settings, arg).with_gpu(cc).with_clipboard(cc).with_single(&cc.egui_ctx, inbox).with_term();
             app.maximize_at_start();
+            app.ending.running = true;
             Ok(Box::new(app))
         }),
     );

@@ -8,6 +8,7 @@ use eframe::egui;
 use crate::App;
 
 pub(crate) mod hidden;
+mod session;
 
 /// The ✕ and the closes held back by a copy, a phone, a conversion or the editor: part of `App`
 /// (moved out of `main.rs` on 2026-12-15, audit A.3).
@@ -36,6 +37,11 @@ pub(crate) struct Ending {
     pub(crate) at_close: crate::update::at_close::AtClose,
     /// A close asked while the window is not shown (`hidden`).
     pub(crate) hidden: hidden::Hidden,
+    /// EyeCanSee runs in its window (`app_start::run`), which has not been closed (`closed`): dropped
+    /// like this, the window died by itself. Never in the tests, but where they set it.
+    pub(crate) running: bool,
+    /// Whether a ✕ is the end of the desktop's session (`session`).
+    pub(crate) session: session::Session,
 }
 
 /// What is in front when the ✕ is clicked.
@@ -179,7 +185,12 @@ impl App {
     /// the close waits for a question, a save or the editor. The pages over the window read it
     /// (`theme::page_title`).
     pub(crate) fn quit_held_back(&mut self, ctx: &egui::Context, asked: bool) {
-        let waiting = self.after_turn.is_some() || self.after_save.is_some() || self.save_ready.is_some() || self.ending.quit_after_editor.is_some() || self.pdf_pages_wait();
+        if asked {
+            self.close_of_the_session(ctx);
+        }
+        // Asked about a save being written: the question closes EyeCanSee by itself (`quit_jobs`).
+        let saving = self.after_save.is_some() && !self.ending.quit_jobs.waits();
+        let waiting = self.after_turn.is_some() || saving || self.save_ready.is_some() || self.ending.quit_after_editor.is_some() || self.pdf_pages_wait();
         let later = self.ending.quitting.is_some_and(|at| ctx.cumulative_frame_nr() > at);
         if later && !asked && !waiting {
             self.stays_open();
@@ -220,6 +231,12 @@ impl App {
     /// viewer's turned image (the editor started from it), so it is not asked again. Cancelled, or
     /// a save that failed, and the editor stays open: nothing more.
     pub(crate) fn quit_after_editor(&mut self, ctx: &egui::Context) {
+        // Save as… over the editor would let the close of EyeCanSee through over the drawing not saved:
+        // it goes, and the editor under it takes that close. Not one a job has held back already.
+        let held = ctx.viewport(|v| v.commands.contains(&egui::ViewportCommand::CancelClose));
+        if self.ending.quitting.is_some() && self.editor.is_some() && !held && ctx.input(|i| i.viewport().close_requested()) {
+            self.convert = None;
+        }
         let Some(asked) = self.ending.quit_after_editor else { return };
         match &self.editor {
             None => {
@@ -277,6 +294,7 @@ impl crate::App {
     /// The window is closed: what is still to start (`at_close`), `at_exit`, then the process ends
     /// in `END_LIMIT` at most.
     pub(crate) fn closed(&mut self) {
+        self.ending.running = false;
         self.start_once_closed();
         self.at_exit();
         crate::process_end::within(END_LIMIT);

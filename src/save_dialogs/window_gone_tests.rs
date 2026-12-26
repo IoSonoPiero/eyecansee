@@ -1,0 +1,174 @@
+//! EyeCanSee ending during a Save with no ✕ before it (`save_end`): its window dead by itself, as by
+//! winit's panic when X goes, or SIGTERM. The write is held half way (`meanwhile::held`): it goes on
+//! only once the end waits for it, so without that wait the photo stays the one from before; or never,
+//! the limit past already. No clock decides.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use super::closing_tests::{opened_again, turned_in_the_grid, writing};
+use super::leave_tests::size;
+use super::left_tests::{bytes, names};
+use crate::audit_family_1::{Harness, guard, own_folder, own_folder_phases, phase};
+use crate::replace::seen::meanwhile::{Held, once};
+use crate::save_end::{WAITS, ends_in};
+
+/// `writes` go on once the end waits for them, and have the time they need.
+fn go_as_it_waits(writes: Vec<Held>) {
+    ends_in(crate::test_wait::limit(crate::test_wait::SECS));
+    once(WAITS, move || writes.iter().for_each(Held::go));
+}
+
+/// Something of a.png is left hidden in `dir`.
+fn half_way(dir: &Path) -> bool {
+    names(dir).iter().any(|n| n.starts_with(".a.png"))
+}
+
+/// The app dropped, by a panic too (one more inside the drop would end this process), and with three
+/// photos of the grid, two of them not begun: every photo is whole under its name, turned.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_window_dies_during_a_save() {
+    if own_folder("save_dialogs::window_gone_tests::the_window_dies_during_a_save") {
+        return;
+    }
+    for how in ["dropped", "panic", "grid"] {
+        let name = format!("gone-{how}");
+        let (dir, mut h, writes) = if how == "grid" {
+            turned_in_the_grid(&name)
+        } else {
+            let (dir, h, write) = writing(&name);
+            (dir, h, vec![write])
+        };
+        let photos = &["a.png", "b.png", "c.png"][..writes.len()];
+        go_as_it_waits(writes);
+        h.app.ending.running = true;
+        if how == "panic" {
+            let gone = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let _h = h;
+                panic!("made up: the display is gone");
+            }));
+            assert!(gone.is_err());
+        } else {
+            drop(h);
+        }
+        assert!(photos.iter().all(|n| size(&dir.join(n)) == (6, 8)), "{how}: a photo from before");
+        assert!(!half_way(&dir), "{how}: {:?}", names(&dir));
+    }
+}
+
+/// The Save does not end within the limit: the original is whole under its name, and what was left
+/// hidden goes when the folder is opened again.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_save_past_the_limit_leaves_the_original() {
+    if own_folder_phases("save_dialogs::window_gone_tests::a_save_past_the_limit_leaves_the_original", &[], &["close", "open"]) {
+        return;
+    }
+    let file = guard().join("gone-late").join("a.png");
+    if phase() == "open" {
+        opened_again(&file);
+        assert_eq!(size(&file), (8, 6));
+        return;
+    }
+    let (dir, mut h, write) = writing("gone-late");
+    let before = bytes(&file);
+    ends_in(Duration::ZERO);
+    h.app.ending.running = true;
+    drop(h);
+    assert_eq!(bytes(&file), before, "the original touched");
+    assert!(half_way(&dir), "not half way: {:?}", names(&dir));
+    // One limit for the process: whoever waits next does not start another.
+    assert!(!crate::save_end::wait());
+    // The write never goes on, as with the process ended.
+    std::mem::forget(write);
+}
+
+/// Closed as always over a save still under way ("Close anyway"), and an app of the tests, never in a
+/// window: nothing is waited for.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_normal_close_waits_for_no_save() {
+    if own_folder("save_dialogs::window_gone_tests::a_normal_close_waits_for_no_save") {
+        return;
+    }
+    let waited = Arc::new(AtomicBool::new(false));
+    let told = waited.clone();
+    once(WAITS, move || told.store(true, Ordering::SeqCst));
+    // A wait begun by mistake ends at once.
+    ends_in(Duration::ZERO);
+    // The closed one last: its process ends a few seconds after (`process_end`).
+    for closed in [false, true] {
+        let (_, mut h, write): (_, Harness, _) = writing(&format!("gone-closed-{closed}"));
+        if closed {
+            h.app.ending.running = true;
+            eframe::App::on_exit(&mut h.app);
+        }
+        drop(h);
+        assert!(!waited.load(Ordering::SeqCst), "closed {closed}: waited");
+        std::mem::forget(write);
+    }
+}
+
+/// SIGTERM during a Save, in a process of its own, which ends by it: the photo is whole, on a phone too,
+/// whose session is closed only after; with the window dying at the same time; past the limit the
+/// original is as it was, and what was left hidden goes when the folder is opened again.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_signal_comes_during_a_save() {
+    use std::os::unix::process::ExitStatusExt;
+    const NAME: &str = "save_dialogs::window_gone_tests::the_signal_comes_during_a_save";
+    const CHILD: &str = "EYECANSEE_SIGNAL_DURING_SAVE_CHILD";
+    if own_folder(NAME) {
+        return;
+    }
+    if let Ok(how) = std::env::var(CHILD) {
+        ends_by_the_signal(&how);
+    }
+    for how in ["saved", "phone", "both", "late"] {
+        let out = std::process::Command::new(std::env::current_exe().unwrap()).args([NAME, "--exact", "--test-threads=1"]).env(CHILD, how).output().unwrap();
+        assert_eq!(out.status.signal(), Some(libc::SIGTERM), "{how}: {}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let dir = guard().join(how).join(if how == "phone" { "phone/DCIM" } else { "" });
+        let file = dir.join("a.png");
+        assert_eq!((size(&file), half_way(&dir)), if how == "late" { ((8, 6), true) } else { ((6, 8), false) }, "{how}: {:?}", names(&dir));
+        if how == "late" {
+            opened_again(&file);
+            assert_eq!(size(&file), (8, 6), "opened again");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn ends_by_the_signal(how: &str) -> ! {
+    let (mut h, write) = if how == "phone" {
+        let root = crate::audit_family_1::folder(how, &[]);
+        let (serial, _) = super::closing_tests::virtual_phone(&root, how, &image::RgbImage::new(8, 6));
+        let mut h = super::leave_tests::turned_there(Harness::open(&format!("mtp://{serial}/Internal storage/DCIM/")));
+        let write = super::closing_tests::save_shown(&mut h);
+        (h, write)
+    } else {
+        let (_, h, write) = writing(how);
+        (h, write)
+    };
+    crate::mtp::Phone::close_all_at_term(&h.app.rt);
+    if how == "late" {
+        ends_in(Duration::ZERO);
+        std::mem::forget(write);
+    } else {
+        go_as_it_waits(vec![write]);
+    }
+    // SAFETY: a signal to this process, which ends by it.
+    unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+    if how == "both" {
+        h.app.ending.running = true;
+        drop(h);
+        // The runtime may have gone before it closed the phones: the signal is the system's own then.
+        // SAFETY: as above.
+        unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+    }
+    // Only a net: ended before.
+    std::thread::sleep(crate::test_wait::limit(crate::test_wait::SECS));
+    std::process::exit(3);
+}

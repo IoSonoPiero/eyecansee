@@ -8,7 +8,8 @@
 //! out of file transfer. The file is stopped between two windows, what the phone had of it removed,
 //! and then the session closed (`stop_and_close_all`).
 //! At the end of the desktop's session, on Linux, SIGTERM comes instead of the ✕ (SESTEL): the phones
-//! are closed the same way, then the signal does what it always did.
+//! are closed the same way, then the signal does what it always did. A Save under way ends first, or its
+//! limit does (`save_end`): it may be going to one of those phones.
 //! Not on Windows, where the WPD driver answers for the phone.
 
 use super::*;
@@ -51,8 +52,9 @@ impl Phone {
         rt.block_on(Phone::close_these(Phone::all_open()));
     }
 
-    /// `close_all` when SIGTERM comes, on a task of `rt`; then the process ends by that signal, as
-    /// without this. A second one, or one after `rt` is gone, ends it at once.
+    /// `close_all` when SIGTERM comes, on a task of `rt`, once the saves under way have ended
+    /// (`save_end`); then the process ends by that signal, as without this. A second one, or one after
+    /// `rt` is gone, ends it at once.
     #[cfg(target_os = "linux")]
     pub fn close_all_at_term(rt: &tokio::runtime::Runtime) {
         use tokio::signal::unix::{SignalKind, signal};
@@ -66,6 +68,7 @@ impl Phone {
             term.recv().await;
             drop(usual);
             log!("SIGTERM: any phone open is closed, then the end");
+            crate::save_end::waited().await;
         };
         let end = || {
             // SAFETY: a signal to this thread, its action the system's own by now: the process ends.

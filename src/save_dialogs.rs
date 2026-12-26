@@ -807,6 +807,8 @@ mod left_tests;
 mod two_places_tests;
 #[cfg(test)]
 mod under_way_tests;
+#[cfg(test)]
+mod window_gone_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

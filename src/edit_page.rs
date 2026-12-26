@@ -531,7 +531,7 @@ impl Window {
     /// Esc, one thing at a time (Esc after placing a text closed the page): the
     /// eyedropper or a drag stops (`cancel_drag`), a text being typed or just placed is done (and goes if empty),
     /// the selection goes. `false` when there was nothing of it: Esc closes the page then.
-    fn escape(&mut self) -> bool {
+    pub(crate) fn escape(&mut self) -> bool {
         if std::mem::take(&mut self.picking) {
             return true;
         }

@@ -737,7 +737,7 @@ fn a_save_as_to_a_phone_closed_anyway() {
 /// A phone made of the folder "phone" of `root`, `picture` in it as DCIM/a.png: its serial number, made
 /// up (of no phone), and what to unregister it by.
 #[cfg(not(windows))]
-fn virtual_phone(root: &Path, how: &str, picture: &image::RgbImage) -> (String, u64) {
+pub(super) fn virtual_phone(root: &Path, how: &str, picture: &image::RgbImage) -> (String, u64) {
     use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device};
     let dcim = root.join("phone/DCIM");
     std::fs::create_dir_all(&dcim).unwrap();

@@ -428,3 +428,51 @@ fn the_close_goes_through_the_editor() {
     h.frame(Vec::new());
     assert!(h.app.editor.is_some() && !closing(&h), "Cancel closed it");
 }
+
+/// The desktop's session ends with the editor open, "goes back to the grid" on (USCSES): the editor
+/// closes, then EyeCanSee. A drawing not saved is asked about first, also with the eyedropper on, which
+/// a ✕ only stops, and under Save as…. Cancel and the log out cancelled: the ✕ closes the editor alone.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_session_ends_over_the_editor() {
+    if crate::audit_family_1::own_folder("edit_page::save::audit::the_session_ends_over_the_editor") {
+        return;
+    }
+    let mut h = Harness::new(&folder("edit-session", &["a.png"]));
+    editor(&mut h, "a.png");
+    h.app.ending.session.ends = || Some(true);
+    crate::save_dialogs::closing_tests::goes(&mut h);
+    for how in ["drawn", "picking", "save-as"] {
+        let mut h = Harness::new(&folder(&format!("edit-session-{how}"), &["a.png"]));
+        h.keep_painted = true;
+        editor(&mut h, "a.png");
+        let mut w = h.app.editor.take().unwrap();
+        w.doc.objects.push(cover(0.0, [255, 0, 0]));
+        w.picking = how == "picking";
+        w.saving_as = how == "save-as" && h.app.rotate_save_as(&h.ctx.clone(), &w);
+        h.app.editor = Some(w);
+        if how == "save-as" {
+            h.until(|a| a.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… over the editor");
+        }
+        let asks = |h: &mut Harness, ending: fn() -> Option<bool>| {
+            h.app.ending.session.ends = ending;
+            assert!(!h.close(), "{how}: closed over the drawing");
+            (0..3).for_each(|_| h.frame(Vec::new()));
+            let w = h.app.editor.as_ref().expect("the editor closed");
+            assert!(w.leaving && w.doc.objects.len() == 1 && h.app.convert.is_none(), "{how}: not asked about");
+            h.app.ending.quit_after_editor.is_some()
+        };
+        assert!(asks(&mut h, || Some(true)), "{how}: EyeCanSee would stay open");
+        h.key(egui::Key::Escape);
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        assert!(h.app.editor.is_some() && h.app.ending.quitting.is_none(), "{how}: Cancel");
+        assert!(!asks(&mut h, || Some(false)), "{how}: a real ✕ would close EyeCanSee");
+        h.key(egui::Key::Escape);
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        assert!(asks(&mut h, || Some(true)), "{how}: the second time");
+        let no = h.app.i18n.t("rc-discard");
+        let at = h.painted.iter().rev().find(|(t, _)| *t == no).unwrap_or_else(|| panic!("no Don't save: {:?}", h.painted)).1.center();
+        h.click(at);
+        assert!(h.app.editor.is_none() && h.commands.contains(&egui::ViewportCommand::Close) && h.close(), "{how}: still open after Don't save");
+    }
+}
