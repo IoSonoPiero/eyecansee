@@ -480,7 +480,7 @@ impl crate::App {
         let stop = crate::save_stop::Stop::default();
         let sent = match (w.dest_store(), &self.loader) {
             _ if let Some(to) = to.as_ref().filter(|_| self.convert_whole(w)) => self.save_all_pages(ctx, w, (to.clone(), base.clone()), path.clone(), stop.clone()),
-            (Some(store), _) => self.save_in_place(ctx, store.clone(), base.clone(), path.clone(), bytes, stop.clone()),
+            (Some(store), _) => self.save_in_place(ctx, store, base.clone(), path.clone(), bytes, stop.clone()),
             (None, Some(loader)) if self.convert_free(w, dir, final_name).is_some() => {
                 loader.save(path.clone(), bytes, stop.clone());
                 true
@@ -527,7 +527,10 @@ impl crate::App {
     pub(crate) fn save_in_place(&self, ctx: &egui::Context, store: crate::source::Store, base: String, path: String, data: Arc<Vec<u8>>, stop: crate::save_stop::Stop) -> bool {
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         self.rt.spawn(async move {
-            let r = crate::save_stop::write_free(&store, &path, data.to_vec(), &stop).await;
+            let r = match crate::save_stop::write_free(&store, &path, data.to_vec(), &stop).await {
+                Err(e) => Err(store.told(e).await),
+                saved => saved,
+            };
             let _ = tx.send(crate::loader::Msg::Saved(base, path, r));
             ctx.request_repaint();
         });
@@ -716,6 +719,8 @@ fn failed_line(what: &str, path: &str, id: &str, detail: &str) -> String {
 
 #[cfg(test)]
 mod pdf_tests;
+#[cfg(test)]
+mod phone_tests;
 
 #[cfg(test)]
 mod tests {

@@ -66,10 +66,10 @@ impl Window {
         self.folder.as_ref().map_or_else(|| source::parent(&self.path), |f| f.dir.clone())
     }
 
-    /// The store the new file is written to by the page itself; `None`: the source open
-    /// (`Loader::save`).
-    pub(crate) fn dest_store(&self) -> Option<&Store> {
-        self.folder.as_ref().map(|f| &f.store).or(self.place.as_ref().map(|p| &p.store))
+    /// The store the new file is written to by the page itself, a phone with its session of now;
+    /// `None`: the source open (`Loader::save`).
+    pub(crate) fn dest_store(&self) -> Option<Store> {
+        self.folder.as_ref().map(|f| &f.store).or(self.place.as_ref().map(|p| &p.store)).map(Store::in_use)
     }
 
     /// The folder chooser, or the question on a picture too large for the memory, is open over

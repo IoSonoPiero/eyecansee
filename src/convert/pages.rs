@@ -140,7 +140,7 @@ fn page(bytes: &[u8], name: &str, shown: bool, work: &Work, ram: u64) -> Result<
 
 /// Where the file of the page goes: the folder chosen, or the open place.
 pub(super) fn destination(w: &Window, app: &App) -> Option<Store> {
-    w.dest_store().cloned().or_else(|| app.loader.as_ref().map(crate::loader::Loader::store))
+    w.dest_store().or_else(|| app.loader.as_ref().map(crate::loader::Loader::store))
 }
 
 #[cfg(test)]
