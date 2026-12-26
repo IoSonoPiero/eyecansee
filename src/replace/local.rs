@@ -312,15 +312,22 @@ fn put_over(temp: &Path, real: &Path) -> std::io::Result<()> {
     crate::aside_back::make_way_here(real)?;
     let (r, t, b) = (wide(real), wide(temp), wide(&backup));
     let flags = REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS;
-    // SAFETY: three paths ending in a zero, alive for the call; the reserved pointers are null.
-    let done = unsafe { ReplaceFileW(r.as_ptr(), t.as_ptr(), b.as_ptr(), flags, std::ptr::null(), std::ptr::null()) } != 0;
-    if done {
+    let replace = || {
+        // SAFETY: three paths ending in a zero, alive for the call; the reserved pointers are null.
+        if unsafe { ReplaceFileW(r.as_ptr(), t.as_ptr(), b.as_ptr(), flags, std::ptr::null(), std::ptr::null()) } != 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        // Asked again only with both files under their names: without its code it is not.
+        let as_before = real.symlink_metadata().is_ok() && backup.symlink_metadata().is_err();
+        Err(if !as_before && matches!(e.raw_os_error(), Some(5 | 32)) { std::io::Error::other(e) } else { e })
+    };
+    let Err(e) = source::patiently((temp, real), false, replace) else {
         if let Err(e) = std::fs::remove_file(&backup) {
             log!("replace {real:?}: the original left as {backup:?}: {e}");
         }
         return Ok(());
-    }
-    let e = std::io::Error::last_os_error();
+    };
     log!("replace {real:?}: ReplaceFileW: {e}");
     // ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: the original went to the backup name, the new file did
     // not take its name. The original gets it back.
@@ -572,6 +579,33 @@ mod tests {
         rt.block_on(write_whole(&op, &long, b"new".to_vec())).unwrap();
         assert_eq!(std::fs::read(dir.join(&long)).unwrap(), b"new");
         assert_eq!(names(&dir), [long]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// WINRIN: another program has the old file open, lending all but its deletion, until Windows
+    /// first refuses the new one its name: the new one takes it then, nothing hidden is left.
+    #[cfg(windows)]
+    #[test]
+    fn winrin_a_file_replaced_once_it_is_let_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("eyecansee-replace-winrin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.jpg"), b"old, made up").unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let (file, refused) = (op.local_file("a.jpg").unwrap(), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        // FILE_SHARE_READ and FILE_SHARE_WRITE, not FILE_SHARE_DELETE.
+        let open = std::fs::OpenOptions::new().read(true).share_mode(3).open(&file).unwrap();
+        let (new, was) = (file.with_file_name(crate::source::save_names("a.jpg").0), refused.clone());
+        crate::source::arrived::LATE.lock().unwrap().push((new.join("refused"), Box::new(move || {
+            drop(open);
+            was.store(true, std::sync::atomic::Ordering::Relaxed);
+        })));
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(write_whole(&op, "a.jpg", b"new, made up".to_vec()));
+        assert!(refused.load(std::sync::atomic::Ordering::Relaxed), "Windows did not refuse with 5 or 32: {r:?}");
+        r.unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new, made up");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "something hidden left");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
