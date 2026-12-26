@@ -35,7 +35,7 @@ Alcune dashcam tengono la traccia GPS in un file `gps.sqlite` sulla scheda, e i 
 
 ## Mentre lavora
 
-Il riquadro in basso a destra mostra a che punto è; la barra avanza anche durante un video lungo. **Annulla** ferma subito il lavoro ed elimina il video fatto a metà. I video su un telefono o su un server vengono prima copiati in un file temporaneo su questo computer. Quando la destinazione è su un telefono, su un server o, su Linux, su una chiavetta USB, il video nuovo viene fatto in un file temporaneo su questo computer e mandato lì alla fine.
+Il riquadro in basso a destra mostra a che punto è; la barra avanza anche durante un video lungo. **Annulla** ferma subito il lavoro ed elimina il video fatto a metà. I video su un telefono o su un server vengono prima copiati in un file temporaneo su questo computer. Quando la destinazione è su un telefono, su un server o su una chiavetta USB, il video nuovo viene fatto in un file temporaneo su questo computer e mandato lì alla fine.
 
 Se chiudi EyeCanSee (la ✕ della finestra) mentre lavora su video o file audio, prima chiede. **Continua la conversione** (per Copia senza audio e Copia con i metadati **Continua la copia**; evidenziato, anche **Esc**) lascia andare avanti il lavoro. **Chiudi EyeCanSee** lo annulla come **Annulla**: FFmpeg si ferma, il file fatto a metà viene eliminato, i file già finiti restano, ed EyeCanSee si chiude appena il lavoro si è fermato.
 

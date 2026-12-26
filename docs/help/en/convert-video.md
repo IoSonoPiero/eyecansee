@@ -35,7 +35,7 @@ Some dashcams keep the GPS track in a `gps.sqlite` file on the card, and DJI dro
 
 ## While it works
 
-The box at the bottom right shows the progress; the bar moves during a long video too. **Cancel** stops at once and deletes the half-made video. Videos on a phone or a server are first copied into a temporary file on this computer. When the destination is on a phone, on a server or, on Linux, on a USB stick, the new video is made in a temporary file on this computer and sent there at the end.
+The box at the bottom right shows the progress; the bar moves during a long video too. **Cancel** stops at once and deletes the half-made video. Videos on a phone or a server are first copied into a temporary file on this computer. When the destination is on a phone, on a server or on a USB stick, the new video is made in a temporary file on this computer and sent there at the end.
 
 If you close EyeCanSee (the window's ✕) while it works on videos or audio files, it asks first. **Keep converting** (**Keep copying** for Copy without audio and Copy with the metadata; highlighted, also **Esc**) lets the work go on. **Close EyeCanSee** cancels it as **Cancel** does: FFmpeg stops, the half-made file is deleted, the files already finished stay, and EyeCanSee closes as soon as the work has stopped.
 
