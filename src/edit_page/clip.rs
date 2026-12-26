@@ -415,6 +415,37 @@ mod tests {
         assert_eq!((objects(&h.app), reads.get()), (1, 1), "read while the image goes on the clipboard");
     }
 
+    /// FLACLI: with no clipboard for egui's reader, the PNG another program offers on Wayland, read by
+    /// our own device, is pasted in the editor by Ctrl + V, once and at its size.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_png_from_our_own_device_is_pasted() {
+        use crate::audit_family_1::{Harness, own_folder};
+        use crate::drag_out::{wayland_clip, wayland_paste};
+        if own_folder("edit_page::clip::tests::a_png_from_our_own_device_is_pasted") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("ctrl-v-own-device"));
+        super::super::defects::editor(&mut h, "a.png", super::super::Tool::Select);
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(8, 6, image::Rgba([255, 0, 0, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        h.app.copy_image.clipboard = Box::new(move |image| {
+            let ours = |image: bool| image.then(|| wayland_paste::pasted(wayland_clip::PNG, &png)).flatten();
+            crate::clip_keys::system_first(Some(String::new()), image, || None, ours)
+        });
+        h.frame(vec![v_down(Modifiers::COMMAND)]);
+        h.frame(vec![v_up(Modifiers::COMMAND)]);
+        let sizes = |a: &crate::App| -> Vec<(u32, u32)> {
+            let objects = &a.editor.as_ref().unwrap().doc.objects;
+            objects.iter().filter_map(|o| if let Shape::Patch { pixels, .. } = &o.shape { Some((pixels.image().width(), pixels.image().height())) } else { None }).collect()
+        };
+        h.until(|a| !sizes(a).is_empty(), "the image pasted");
+        for _ in 0..5 {
+            h.frame(Vec::new());
+        }
+        assert_eq!(sizes(&h.app), [(8, 6)]);
+    }
+
     /// P101W (Piero, Windows): an object copied, then Ctrl and V pressed almost together with
     /// nothing on the clipboard of the system. The press of Ctrl + V is taken for a paste, which
     /// gives nothing then; Ctrl was up before V, so V came let go without Ctrl: it pasted nothing.

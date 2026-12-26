@@ -122,12 +122,12 @@ fn rewrite_id() -> egui::Id {
 /// Items taken out of the copy: the clipboard is written again with `new`, the items left (empty
 /// once everything is out, Piero, 5/12: the file manager would still paste those files, and move
 /// them after a cut), only if it still holds the copy's `old` text: something copied in another
-/// program since stays (audit 6/12, F.3). It is read as Ctrl+V reads it (`RequestPaste`), and
+/// program since stays (audit 6/12, F.3). It is read as Ctrl+V reads it (`App::request_paste`), and
 /// `rewrite_clipboard` writes it. A rewrite still waiting keeps its `old`: the clipboard holds that.
-fn ask_to_rewrite(ctx: &egui::Context, old: String, new: String) {
+fn ask_to_rewrite(app: &App, ctx: &egui::Context, old: String, new: String) {
     let old = ctx.data(|d| d.get_temp::<Rewrite>(rewrite_id())).map_or(old, |w| w.old);
     ctx.data_mut(|d| d.insert_temp(rewrite_id(), Rewrite { old, new, at: std::time::Instant::now() }));
-    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+    app.request_paste(ctx);
 }
 
 /// Before the frame (`raw_input_hook`): the clipboard read for `ask_to_rewrite` arrives as a
@@ -221,7 +221,7 @@ impl App {
         if self.own_image_held() {
             log!("take out: the viewer's image still on the clipboard, left as it is");
         } else {
-            ask_to_rewrite(ctx, clip.text.clone(), left.as_ref().map(|l| l.text.clone()).unwrap_or_default());
+            ask_to_rewrite(self, ctx, clip.text.clone(), left.as_ref().map(|l| l.text.clone()).unwrap_or_default());
         }
         self.clip = left;
     }
@@ -244,7 +244,7 @@ impl App {
         if self.own_image_held() {
             log!("take out: the viewer's image still on the clipboard, left as it is");
         } else {
-            ask_to_rewrite(ctx, clip.text, String::new());
+            ask_to_rewrite(self, ctx, clip.text, String::new());
         }
         let cut = if clip.cut { "yes" } else { "no" };
         self.status.status_note = Some(self.i18n.t_args("status-taken-out", &[("cut", cut), ("n", &n)]));

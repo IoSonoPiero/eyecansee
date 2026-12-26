@@ -43,11 +43,14 @@ pub(crate) struct State {
     /// The clipboard read for Ctrl + V (`clip_keys`) and before a copy of the image
     /// (`App::forget_clip_before_image`); the tests put their own.
     pub(crate) clipboard: crate::clip_keys::Read,
+    /// Whether a paste from a menu is read by `clipboard` too, eframe having nothing to read it
+    /// with (`clip_keys::eframe_blind`; the tests put their own answer).
+    pub(crate) blind: fn() -> bool,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { asked: None, busy: false, frame: false, offered: None, own: None, editor: None, still: copy_image::still_ours, alone: cfg!(windows), clipboard: crate::clip_keys::no_clipboard() }
+        Self { asked: None, busy: false, frame: false, offered: None, own: None, editor: None, still: copy_image::still_ours, alone: cfg!(windows), clipboard: crate::clip_keys::no_clipboard(), blind: crate::clip_keys::eframe_blind }
     }
 }
 

@@ -21,7 +21,7 @@ impl App {
         // editor (`edit::dup`).
         self.note_window_left(&raw_input.events);
         // Ctrl + C, X and V, and their like, before anything reads the events (`clip_keys`).
-        let own_paste = self.clip_keys(raw_input);
+        let own_paste = self.clip_keys(ctx, raw_input);
         // Before the scenes add theirs: what the keyboard and the mouse gave, in the diagnostic log.
         input_log::write(ctx, raw_input);
         // winit does not read the desktop's theme on Linux (#100), and on Windows it follows a

@@ -67,6 +67,68 @@ fn the_keys_are_those_of_egui() {
     }
 }
 
+/// FLACLI: what egui's reader gives is the paste, and ours is not read; nor when arboard says there
+/// is nothing (X11, KDE, Windows: as before). Only an empty text, no clipboard to read, asks ours,
+/// for an image too when one is wanted.
+#[test]
+fn ours_is_read_after_the_systems() {
+    let picture = || egui::ColorImage::filled([8, 6], egui::Color32::RED);
+    let system = |text: Option<&str>, image, there: bool| system_first(text.map(String::from), image, || there.then(picture), |_| unreachable!("ours read too"));
+    for image in [false, true] {
+        assert_eq!(system(Some("a\r\nb"), image, true), text("a\nb"));
+        assert_eq!(system(None, image, false), None);
+    }
+    assert_eq!(system(None, true, true), Some(Event::PasteImage(Arc::new(picture()))));
+    assert_eq!(system(None, false, true), None);
+    for image in [false, true] {
+        let mut asked = None;
+        let got = system_first(Some(String::new()), image, || unreachable!("no arboard to ask"), |i| {
+            asked = Some(i);
+            text("made up")
+        });
+        assert_eq!((got, asked), (text("made up"), Some(image)));
+    }
+}
+
+/// FLACLI: where eframe has no clipboard to read, a paste from a menu is read by our reader at the
+/// next frame, once, and eframe is not asked: Edit > Paste pastes the files, and with everything
+/// taken out of the copy the clipboard is emptied.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_paste_from_a_menu_without_eframes_reader() {
+    if own_folder("clip_keys::tests::a_paste_from_a_menu_without_eframes_reader") {
+        return;
+    }
+    let mut h = grid("clip-keys-menu");
+    let asked = |h: &Harness| h.commands.contains(&egui::ViewportCommand::RequestPaste);
+    h.app.copy_image.blind = || true;
+    h.frame(vec![Event::Copy]);
+    let copied = h.app.clip.as_ref().map(|c| c.text.clone()).expect("a file copied");
+    let reads = clipboard(&mut h, text(&copied));
+    h.app.act = Some(Act::Paste(None));
+    h.frame(Vec::new());
+    assert!(!asked(&h), "eframe asked");
+    h.until(|a| a.paste_ask.is_none() && a.transfer.is_none() && a.files().len() == 3, "a.png pasted beside itself");
+    assert_eq!(*reads.borrow(), [true], "read once");
+    // A copy pasted is over: another.
+    h.frame(vec![Event::Copy]);
+    let copied = h.app.clip.as_ref().map(|c| c.text.clone()).expect("a file copied again");
+    let reads = clipboard(&mut h, text(&copied));
+    h.app.act = Some(Act::TakeOutAll);
+    h.frame(Vec::new());
+    assert!(!asked(&h) && h.app.clip.is_none());
+    h.frame(Vec::new());
+    assert_eq!((h.copied.as_deref(), reads.borrow().len()), (Some(""), 1), "the clipboard emptied, times read");
+    // With eframe's reader, eframe is asked and ours reads nothing.
+    h.app.copy_image.blind = || false;
+    h.frame(vec![Event::Copy]);
+    h.app.act = Some(Act::Paste(None));
+    h.frame(Vec::new());
+    assert!(asked(&h), "eframe not asked");
+    h.frame(Vec::new());
+    assert_eq!(reads.borrow().len(), 1, "read here too");
+}
+
 /// C9-21: files copied, then an image in the viewer: Ctrl + V in the grid pastes the files at once,
 /// the clipboard not read (egui-winit read the whole image back at the key; over ~134 MP it gave
 /// nothing on Linux, and nothing was pasted). Once something else is there it is read, and the
