@@ -78,7 +78,7 @@ impl App {
             self.paste(Some(dir));
         } else if self.can_paste(&dir) && !self.clipboard_taken() {
             self.paste_to = Some((dir, std::time::Instant::now()));
-            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            self.request_paste(ctx);
         }
     }
 

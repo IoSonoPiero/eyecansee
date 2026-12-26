@@ -181,7 +181,7 @@ impl App {
         if paste && !self.clipboard_taken() {
             self.address.clear();
             ui.ctx().memory_mut(|m| m.request_focus(address_id()));
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            self.request_paste(ui.ctx());
         }
         if self.viewing.is_none() {
             let desc = self.settings.sort_desc;

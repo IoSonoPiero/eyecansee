@@ -70,6 +70,8 @@ pub enum Msg {
     /// The editor's result for the clipboard.
     /// The result for Copy, or why it could not be made (audit 5.15).
     EditCopy(Result<ColorImage, String>),
+    /// The editor's copy of this number offered to the compositor, or why not (`edit_page::own_source`).
+    EditOffered(u64, Result<(), String>),
     /// The colour the editor's eyedropper took from the screen (`eyedropper::pick`).
     EditPicked(Result<[u8; 3], String>),
     /// The viewer's image put on the clipboard, offered to the compositor, or why not (#430).

@@ -45,6 +45,7 @@ mod not_ready;
 mod open;
 #[cfg(test)]
 mod options_open;
+mod own_source;
 mod page;
 mod pages;
 mod patch;
@@ -66,6 +67,7 @@ const ZOOM_MOST: f32 = 64.0;
 const ZOOM_SALT: &str = "editor-zoom";
 pub(crate) use save::{Prepared, Written};
 pub(crate) use open::Animated;
+pub(crate) use own_source::OwnSource;
 pub(crate) use pages::page_too_large;
 #[cfg(test)]
 pub(crate) use tools::every_tool_keys;

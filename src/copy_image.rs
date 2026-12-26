@@ -160,7 +160,7 @@ pub(crate) enum Copied {
 pub(crate) fn put(image: &RgbaImage, way: Way) -> Copied {
     let print = fingerprint_rgba(image);
     match way {
-        Way::Wayland => match png(image).and_then(|png| offer(png.into())) {
+        Way::Wayland => match png(image).and_then(|png| offer(png.into(), true)) {
             Ok(()) => Copied::Offered(print),
             Err(e) => Copied::Not(Failure::Failed(e)),
         },
@@ -173,17 +173,22 @@ pub(crate) fn put(image: &RgbaImage, way: Way) -> Copied {
 }
 
 #[cfg(target_os = "linux")]
-fn offer(png: std::sync::Arc<[u8]>) -> Result<(), String> {
-    crate::drag_out::wayland_clip::offer(png)
+fn offer(png: std::sync::Arc<[u8]>, viewers: bool) -> Result<(), String> {
+    crate::drag_out::wayland_clip::offer(png, viewers)
 }
 
 #[cfg(not(target_os = "linux"))]
-fn offer(_png: std::sync::Arc<[u8]>) -> Result<(), String> {
+fn offer(_png: std::sync::Arc<[u8]>, _viewers: bool) -> Result<(), String> {
     Err("no Wayland here".into())
 }
 
+/// The editor's PNG on the clipboard by our own source (`edit_page::own_source`).
+pub(crate) fn offer_editors(png: std::sync::Arc<[u8]>) -> Result<(), String> {
+    offer(png, false)
+}
+
 /// The PNG of `image`, made fast (a large photo is copied in seconds, not in a minute).
-fn png(image: &RgbaImage) -> Result<Vec<u8>, String> {
+pub(crate) fn png(image: &RgbaImage) -> Result<Vec<u8>, String> {
     use image::ImageEncoder as _;
     use image::codecs::png::{CompressionType, FilterType, PngEncoder};
     let mut out = Vec::new();

@@ -36,6 +36,9 @@ mod x11;
 /// The image copied in the viewer offered on the clipboard on Wayland (#430).
 #[cfg(target_os = "linux")]
 pub(crate) use wayland::clip as wayland_clip;
+/// The clipboard read from the same device, where egui's reader cannot (FLACLI).
+#[cfg(target_os = "linux")]
+pub(crate) use wayland::paste as wayland_paste;
 
 /// The format the other programs read: the `file://` addresses of the items.
 #[cfg(target_os = "linux")]
