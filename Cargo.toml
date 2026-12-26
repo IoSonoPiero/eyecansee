@@ -194,8 +194,8 @@ mtp-rs = { version = "=0.43.1", features = ["unstable-raw"] }
 # (Win32_System_DataExchange).
 # The PDF engine's box (REC, pdf_engine/appcontainer.rs): the AppContainer's SID (Win32_Security_Isolation) and the
 # pipes to the engine in it (Win32_System_Pipes).
-# The pointer back over the window without a movement (pointer_back.rs): the buttons held (Win32_UI_Input_KeyboardAndMouse).
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_NetworkManagement_WNet", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_Storage_Xps", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+# The pointer back over the window without a movement (pointer_back.rs): the window's messages seen before winit (Win32_UI_Shell).
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_NetworkManagement_WNet", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_Storage_Xps", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The single instance (single.rs, S.6): the user SID of a process (Win32_System_Threading), as text
 # (Win32_Security_Authorization), in the rights of the pipe; interprocess takes them as UTF-16 text.
 widestring = "1.2.1"

@@ -17,12 +17,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SendMessa
 /// The main window, known once eframe has made it.
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
-/// Keeps the main window's handle, as eframe has just made it (still hidden), and gives it its
-/// bar: `dark` from the Options, or the system's (`None` when not known yet: winit's then).
+/// Keeps the main window's handle, as eframe has just made it (still hidden), has the messages of
+/// its mouse seen (`pointer_back`), and gives it its bar: `dark` from the Options, or the system's (`None` when not known yet: winit's then).
 pub fn remember(cc: &eframe::CreationContext, dark: Option<bool>) {
     use eframe::egui_wgpu::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
     if let Ok(RawWindowHandle::Win32(handle)) = cc.window_handle().map(|h| h.as_raw()) {
         WINDOW.store(handle.hwnd.get(), Ordering::SeqCst);
+        crate::pointer_back::watch(handle.hwnd.get() as HWND);
         if let Some(dark) = dark {
             set(handle.hwnd.get() as HWND, dark);
         }

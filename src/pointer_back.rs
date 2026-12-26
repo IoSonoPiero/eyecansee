@@ -1,75 +1,66 @@
 //! Windows: the pointer known again when what covered the window goes and the mouse stays still
 //! (Alt + Tab and back, a window closed over a button). Every click was lost until the mouse moved
-//! by a pixel: winit tells of the pointer that left the window, but not of one back at the very
-//! place it left (a `WM_MOUSEMOVE` without a movement is dropped), and egui drops the buttons of a
-//! mouse it does not know the place of.
+//! by a pixel: once the pointer has left the window (`WM_MOUSELEAVE`), egui drops the buttons of a
+//! mouse it does not know the place of, and winit drops a `WM_MOUSEMOVE` at the very place it had
+//! last, so the place never came back.
 //!
-//! So, while the pointer is gone for egui and Windows has it over our window, the window is sent two
-//! moves (`WM_MOUSEMOVE`): one a pixel away, for winit to take the next as a movement, and the true
-//! one. The pointer on the screen does not move. Messages posted come before the clicks still in the
-//! queue and before the next frame, so egui sees both moves in one pass: from no place to the true
-//! one, which is no movement (`PointerState::delta`), and the bar of a video at full screen stays
-//! hidden.
-//!
-//! The frame in which it is seen is there already: egui draws one when the window takes the keyboard
-//! and when winit says the pointer entered, which it does for the message it drops too.
+//! So the messages of the main window are seen before winit (a subclass of the window), and winit is
+//! given a move a pixel away just before the message it would drop, and before a button also the true
+//! place. Only from inside a message of the mouse that Windows has just given: moves sent on our own
+//! at another time (when the window took the keyboard) were answered with another `WM_MOUSELEAVE`,
+//! as Windows did not have the pointer over the window yet. The pointer on the screen does not move,
+//! nothing runs on a timer and no frame is asked for. egui gets the moves in one pass: from no place
+//! to the true one, which is no movement (`PointerState::delta`), and the bar of a video at full
+//! screen stays hidden.
 
-use eframe::egui::{Event, TouchPhase};
-
-/// The least time between two askings, in seconds. A pointer that Windows says gone again at once
-/// (held by another window) must not keep the window drawing.
-const AGAIN: f64 = 0.5;
-
-/// What is kept from a frame to the next.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Pointer {
-    /// The mouse left the window, and has not moved over it since.
-    gone: bool,
-    /// When the moves were last sent.
-    asked: Option<f64>,
-}
-
-impl Pointer {
-    /// What winit and egui said in `events`. A finger lifted from the screen is a pointer gone too,
-    /// but not of the mouse, which stays where it was: nothing is asked for it.
-    fn note(&mut self, events: &[Event]) {
-        let mut lifted = false;
-        for e in events {
-            match e {
-                Event::Touch { phase, .. } => lifted = matches!(phase, TouchPhase::End | TouchPhase::Cancel),
-                Event::PointerMoved(_) => self.gone = false,
-                Event::PointerGone => self.gone = !std::mem::take(&mut lifted),
-                _ => {}
-            }
-        }
-    }
-
-    /// How long to wait at `now` before the moves are sent again, in seconds; 0 when they may be.
-    fn wait(&self, now: f64) -> f64 {
-        self.asked.map_or(0.0, |at| (at + AGAIN - now).clamp(0.0, AGAIN))
-    }
-}
-
-/// The pointer as Windows has it.
+/// What Windows says of the mouse to the window, with the place inside it in physical pixels.
 #[derive(Clone, Copy, Debug)]
-struct Seen {
-    /// In physical pixels from the corner of the inside of our window, and how large that is.
-    at: (i32, i32),
-    size: (i32, i32),
-    /// The window under the pointer is ours: not covered there.
-    ours: bool,
-    /// A button of the mouse is held: a drag, ours or of another program.
-    held: bool,
-    /// Hidden by Windows since a finger touched the screen.
-    touch: bool,
+enum Message {
+    Left,
+    Moved((i32, i32)),
+    /// A button pressed or let go.
+    Button((i32, i32)),
 }
 
-/// Where the two moves go, a pixel away and then the true place; `None` when nothing is sent.
-fn moves(seen: Seen) -> Option<[(i32, i32); 2]> {
-    let ((x, y), (width, height)) = (seen.at, seen.size);
-    let inside = (0..width).contains(&x) && (0..height).contains(&y);
-    let beside = if x > 0 { x - 1 } else { x + 1 };
-    (inside && seen.ours && !seen.held && !seen.touch).then_some([(beside, y), (x, y)])
+/// The mouse as winit and egui have it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Mouse {
+    /// It left the window, and winit has told of no movement since.
+    gone: bool,
+    /// The last place given to winit, which drops a move to it.
+    last: Option<(i32, i32)>,
+}
+
+impl Mouse {
+    /// The moves winit is given before `message`, in order. With `alone` none is added (a button
+    /// held, a finger, a place outside the window).
+    fn before(&mut self, message: Message, alone: bool) -> [Option<(i32, i32)>; 2] {
+        let (at, button) = match message {
+            Message::Left => {
+                self.gone = true;
+                return [None; 2];
+            }
+            Message::Moved(at) => (at, false),
+            Message::Button(at) => (at, true),
+        };
+        let same = self.last == Some(at);
+        let taken = !button && !same;
+        // winit sends itself a move to the corner at a click on the title bar: not the mouse.
+        let corner = !button && at == (0, 0);
+        if !taken && (!self.gone || alone || corner) {
+            return [None; 2];
+        }
+        *self = Self { gone: false, last: Some(at) };
+        // On the side where it stays inside the window: winit takes one outside as another leave.
+        let beside = (if at.0 > 0 { at.0 - 1 } else { at.0 + 1 }, at.1);
+        [(!taken && same).then_some(beside), button.then_some(at)]
+    }
+}
+
+/// Another button of the mouse is held (a drag): `keys` as the message has them (`MK_LBUTTON` and
+/// its like), with the button of the message itself among them when it is pressed (`down`).
+fn held(keys: usize, down: bool) -> bool {
+    (keys & 0x73).count_ones() > u32::from(down)
 }
 
 /// A place in a mouse message: x in the low 16 bits, y in the high ones.
@@ -77,163 +68,266 @@ fn packed((x, y): (i32, i32)) -> isize {
     ((y & 0xFFFF) << 16 | (x & 0xFFFF)) as isize
 }
 
-/// Before each frame, with the events as egui got them from the window.
-#[cfg(windows)]
-pub(crate) fn before_frame(ctx: &eframe::egui::Context, raw: &eframe::egui::RawInput) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_MOUSEMOVE};
-
-    let id = eframe::egui::Id::unique("pointer-back");
-    let mut pointer = ctx.data(|d| d.get_temp::<Pointer>(id)).unwrap_or_default();
-    pointer.note(&raw.events);
-    let hwnd = crate::system_theme::caption::handle();
-    if pointer.gone
-        && !hwnd.is_null()
-        && let Some(to) = seen(hwnd).and_then(moves)
-    {
-        let now = raw.time.unwrap_or_else(|| ctx.input(|i| i.time));
-        let wait = pointer.wait(now);
-        if wait > 0.0 {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
-        } else {
-            log!("pointer back over the window without a movement: at {:?}", to[1]);
-            pointer.asked = Some(now);
-            for at in to {
-                // SAFETY: a message with two plain numbers to this process's main window, alive
-                // while the app runs.
-                unsafe { PostMessageW(hwnd, WM_MOUSEMOVE, 0, packed(at)) };
-            }
-        }
-    }
-    ctx.data_mut(|d| d.insert_temp(id, pointer));
+/// The place in a mouse message, as winit reads it: x and y as signed 16-bit numbers.
+fn place(l: isize) -> (i32, i32) {
+    let l = l as u32;
+    (i32::from(l as u16 as i16), i32::from((l >> 16) as u16 as i16))
 }
 
-/// The pointer now, for our window `hwnd`.
 #[cfg(windows)]
-fn seen(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<Seen> {
-    use windows_sys::Win32::Foundation::RECT;
-    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_XBUTTON1, VK_XBUTTON2};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{CURSOR_SUPPRESSED, CURSORINFO, GetClientRect, GetCursorInfo, WindowFromPoint};
+pub(crate) use window::watch;
 
-    let mut info = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
-    let mut inside = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-    // SAFETY: `hwnd` is this process's main window, alive while the app runs; the structures are
-    // plain data on the stack, `info` with its size as asked.
-    unsafe {
-        if GetCursorInfo(&mut info) == 0 {
-            return None;
+#[cfg(windows)]
+mod window {
+    use std::cell::Cell;
+
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, GetMessageExtraInfo, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_RBUTTONDOWN,
+        WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
+    };
+
+    use super::{Message, Mouse, held, packed, place};
+
+    /// The number of our subclass, told from others of the same procedure: there is one.
+    const ID: usize = 1;
+
+    thread_local! {
+        /// The mouse over the main window: its messages all come on the thread that made it.
+        static MOUSE: Cell<Mouse> = const { Cell::new(Mouse { gone: false, last: None }) };
+    }
+
+    /// Sees the messages of the main window from now on. On the thread that made it, before it is shown.
+    pub(crate) fn watch(hwnd: HWND) {
+        // SAFETY: `hwnd` is this process's main window, just made on this thread (null is refused);
+        // `messages` lives as long as the program and takes itself away when the window goes.
+        if unsafe { SetWindowSubclass(hwnd, Some(messages), ID, 0) } == 0 {
+            log!("pointer back: the messages of the window cannot be seen");
         }
-        let mut at = info.ptScreenPos;
-        let ours = WindowFromPoint(at) == hwnd;
-        if ScreenToClient(hwnd, &mut at) == 0 || GetClientRect(hwnd, &mut inside) == 0 {
-            return None;
+    }
+
+    /// Every message of the window, before winit: all go on to it as they are. Nothing in here
+    /// panics, and nothing is held while `DefSubclassProc` runs: it may come back in here.
+    unsafe extern "system" fn messages(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
+        let down = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN);
+        let message = match msg {
+            WM_MOUSELEAVE => Some(Message::Left),
+            WM_MOUSEMOVE => Some(Message::Moved(place(lparam))),
+            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP => Some(Message::Button(place(lparam))),
+            _ if down => Some(Message::Button(place(lparam))),
+            _ => None,
+        };
+        if let Some(message) = message {
+            let alone = held(wparam, down) || by_touch() || !inside(hwnd, place(lparam));
+            let mut mouse = MOUSE.get();
+            let moves = mouse.before(message, alone);
+            // Kept before winit is called.
+            MOUSE.set(mouse);
+            if moves != [None; 2] {
+                log!("pointer back over the window without a movement: {message:?}");
+            }
+            for at in moves.into_iter().flatten() {
+                // SAFETY: called from the subclass procedure of `hwnd`, with a message of two plain numbers.
+                unsafe { DefSubclassProc(hwnd, WM_MOUSEMOVE, 0, packed(at)) };
+            }
         }
-        // The high bit, so a negative number: held now.
-        let held = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2].into_iter().any(|b| GetAsyncKeyState(i32::from(b)) < 0);
-        Some(Seen { at: (at.x, at.y), size: (inside.right, inside.bottom), ours, held, touch: info.flags & CURSOR_SUPPRESSED != 0 })
+        if msg == WM_NCDESTROY {
+            // SAFETY: the subclass set by `watch`, taken away on the window's thread at its last message.
+            unsafe { RemoveWindowSubclass(hwnd, Some(messages), ID) };
+        }
+        // SAFETY: called from the subclass procedure of `hwnd`, with the message as it came.
+        unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+    }
+
+    /// The message being served was made by Windows from a finger or a pen (`MI_WP_SIGNATURE`), which
+    /// winit reads by themselves.
+    fn by_touch() -> bool {
+        // SAFETY: takes nothing, and gives a number kept for this thread.
+        let extra = unsafe { GetMessageExtraInfo() };
+        extra as u32 & 0xFFFF_FF00 == 0xFF51_5700
+    }
+
+    fn inside(hwnd: HWND, (x, y): (i32, i32)) -> bool {
+        let mut area = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: the window being given a message, and plain data on the stack.
+        unsafe { GetClientRect(hwnd, &mut area) != 0 && (0..area.right).contains(&x) && (0..area.bottom).contains(&y) }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, TouchDeviceId, TouchId, TouchPhase, pos2, vec2};
+    use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, Vec2, pos2, vec2};
 
-    use super::{AGAIN, Pointer, Seen, moves, packed};
+    use super::{Message, Mouse, held, packed, place};
 
-    /// Over the middle of a window of 800 × 600, nothing over it, no button held.
-    const OVER: Seen = Seen { at: (400, 300), size: (800, 600), ours: true, held: false, touch: false };
+    const SIZE: (i32, i32) = (400, 300);
 
+    /// The main window as Windows gives it messages: `Mouse`, then the rules of winit 0.30.13
+    /// (`event_loop.rs`, `WM_MOUSEMOVE`, `WM_MOUSELEAVE` and the buttons) and of egui-winit 0.38.1
+    /// (`lib.rs`, `CursorLeft`, `CursorMoved` and `on_mouse_button_input`), then egui itself with a
+    /// button as large as the window.
+    #[derive(Default)]
+    struct Window {
+        mouse: Mouse,
+        /// winit: the last place it was given.
+        last_position: Option<(i32, i32)>,
+        /// egui-winit: where the pointer is, if known.
+        pointer: Option<Pos2>,
+        events: Vec<Event>,
+        /// The moves that `Mouse` added.
+        added: Vec<(i32, i32)>,
+        ctx: egui::Context,
+        clicks: u32,
+    }
+
+    impl Window {
+        fn winit_moved(&mut self, at: (i32, i32)) {
+            if self.last_position.replace(at) != Some(at) {
+                let to = pos2(at.0 as f32, at.1 as f32);
+                self.pointer = Some(to);
+                self.events.push(Event::PointerMoved(to));
+            }
+        }
+
+        fn before(&mut self, message: Message, alone: bool) {
+            for at in self.mouse.before(message, alone).into_iter().flatten() {
+                self.added.push(at);
+                self.winit_moved(at);
+            }
+        }
+
+        fn left(&mut self) {
+            self.before(Message::Left, false);
+            self.pointer = None;
+            self.events.push(Event::PointerGone);
+        }
+
+        fn moved(&mut self, at: (i32, i32)) {
+            self.before(Message::Moved(at), false);
+            self.winit_moved(at);
+        }
+
+        fn button(&mut self, at: (i32, i32), pressed: bool, alone: bool) {
+            self.before(Message::Button(at), alone);
+            if let Some(pos) = self.pointer {
+                self.events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+            }
+        }
+
+        /// A frame: where egui has the pointer, and how far it says it moved.
+        fn frame(&mut self) -> (Option<Pos2>, Vec2) {
+            let screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(SIZE.0 as f32, SIZE.1 as f32)));
+            let raw = egui::RawInput { events: std::mem::take(&mut self.events), screen_rect, ..Default::default() };
+            let clicks = &mut self.clicks;
+            let mut out = self.ctx.run_ui(raw, |ui| *clicks += u32::from(ui.allocate_rect(ui.max_rect(), egui::Sense::click()).clicked()));
+            out.textures_delta.clear();
+            self.ctx.input(|i| (i.pointer.latest_pos(), i.pointer.delta()))
+        }
+
+        fn click(&mut self, at: (i32, i32)) {
+            for pressed in [true, false] {
+                self.button(at, pressed, false);
+                self.frame();
+            }
+        }
+
+        /// Clicked once at `at`, then covered by another window.
+        fn covered(at: (i32, i32)) -> Self {
+            let mut w = Self::default();
+            w.moved(at);
+            w.frame();
+            w.click(at);
+            assert_eq!((w.clicks, w.added.len()), (1, 0));
+            w.left();
+            assert_eq!(w.frame().0, None);
+            w
+        }
+    }
+
+    /// Back with the mouse still: Windows gives a move to the same place, then the click. For egui the
+    /// pointer is there again without having moved (`video::bar_shown` shows the bar for a movement).
     #[test]
-    fn a_pixel_away_and_then_the_true_place() {
-        assert_eq!(moves(OVER), Some([(399, 300), (400, 300)]));
-        // In every corner both are inside the window: winit takes one outside as the pointer that leaves.
-        for at in [(0, 0), (799, 0), (0, 599), (799, 599)] {
-            let [beside, to] = moves(Seen { at, ..OVER }).expect("inside the window");
-            assert!(to == at && beside != at && (0..800).contains(&beside.0) && beside.1 == at.1, "{at:?}: {beside:?}, {to:?}");
+    fn the_first_click_after_the_window_was_covered() {
+        // In every corner the pixel beside is inside the window.
+        for at in [(200, 150), (1, 1), (399, 0), (0, 299), (399, 299)] {
+            let mut w = Window::covered(at);
+            w.moved(at);
+            assert_eq!(w.frame(), (Some(pos2(at.0 as f32, at.1 as f32)), Vec2::ZERO), "{at:?}");
+            w.click(at);
+            assert_eq!(w.clicks, 2, "{at:?}");
+            assert!(matches!(w.added[..], [(x, y)] if (0..SIZE.0).contains(&x) && (x - at.0).abs() == 1 && y == at.1), "{at:?}: {:?}", w.added);
+        }
+    }
+
+    /// The click is the first thing Windows says after the leave: it brings its own place.
+    #[test]
+    fn a_click_without_a_move_before_it() {
+        for (at, added) in [((200, 150), vec![(199, 150), (200, 150)]), ((0, 0), vec![(1, 0), (0, 0)]), ((210, 150), vec![(210, 150)])] {
+            let mut w = Window::covered(if at.0 == 210 { (200, 150) } else { at });
+            w.click(at);
+            assert_eq!((w.clicks, &w.added, w.pointer), (2, &added, Some(pos2(at.0 as f32, at.1 as f32))));
         }
     }
 
     #[test]
-    fn nothing_where_the_pointer_is_not_ours() {
-        for (what, seen) in [
-            ("another window over it", Seen { ours: false, ..OVER }),
-            ("a button held", Seen { held: true, ..OVER }),
-            ("a finger used last", Seen { touch: true, ..OVER }),
-            ("on the title bar", Seen { at: (400, -10), ..OVER }),
-            ("left of the inside", Seen { at: (-1, 300), ..OVER }),
-            ("on the right border", Seen { at: (800, 300), ..OVER }),
-            ("below", Seen { at: (400, 600), ..OVER }),
-            ("a minimized window", Seen { at: (0, 0), size: (0, 0), ..OVER }),
-        ] {
-            assert_eq!(moves(seen), None, "{what}");
+    fn nothing_added_when_winit_takes_the_message() {
+        // Never left: moves to the same place are dropped as they were.
+        let mut w = Window::default();
+        for at in [(200, 150), (200, 150), (201, 150), (0, 0), (0, 0)] {
+            w.moved(at);
+            w.frame();
+            w.click(at);
+        }
+        assert_eq!((w.clicks, w.added.len()), (5, 0));
+        // Back somewhere else.
+        let mut w = Window::covered((200, 150));
+        w.moved((90, 80));
+        w.click((90, 80));
+        assert_eq!((w.clicks, w.added.len()), (2, 0));
+    }
+
+    /// A drag, a finger or a pen, a place outside the window: as Windows gave them, and the first click
+    /// of the mouse after them still arrives.
+    #[test]
+    fn left_alone() {
+        let at = (200, 150);
+        let mut w = Window::covered(at);
+        w.before(Message::Moved(at), true);
+        w.winit_moved(at);
+        for pressed in [true, false] {
+            w.button(at, pressed, true);
+            assert_eq!(w.frame().0, None);
+        }
+        assert_eq!((w.clicks, w.added.len()), (1, 0));
+        w.click(at);
+        assert_eq!(w.clicks, 2);
+    }
+
+    /// The move to the corner that winit sends itself at each click on the title bar.
+    #[test]
+    fn the_corner_is_not_the_mouse() {
+        let mut w = Window::covered((200, 150));
+        w.moved((0, 0));
+        w.left();
+        w.frame();
+        w.moved((0, 0));
+        assert_eq!((w.frame().0, w.added.len()), (None, 0));
+    }
+
+    #[test]
+    fn buttons_held() {
+        // Left 1, right 2, Shift 4, Ctrl 8, middle 16, the two others 32 and 64; the high half says which of those two.
+        for (keys, down, is) in [(0, false, false), (1, false, true), (1, true, false), (3, true, true), (12, false, false), (13, true, false), (64, false, true), (0x2_0040, true, false), (0x2_0000, false, false)] {
+            assert_eq!(held(keys, down), is, "{keys:#x} {down}");
         }
     }
 
-    /// As winit reads it: x and y as signed 16-bit numbers.
     #[test]
     fn a_place_in_a_message() {
-        for at in [(0, 0), (1, 0), (0, 1), (399, 300), (7679, 4319)] {
-            let l = packed(at) as u32;
-            assert_eq!((i32::from(l as u16 as i16), i32::from((l >> 16) as u16 as i16)), at);
+        for at in [(0, 0), (1, 0), (0, 1), (399, 300), (7679, 4319), (-1, 5), (5, -1), (-3840, -2160)] {
+            assert_eq!(place(packed(at)), at);
         }
-    }
-
-    fn touch(phase: TouchPhase) -> Event {
-        Event::Touch { device_id: TouchDeviceId(1), id: TouchId(1), phase, pos: pos2(5.0, 5.0), force: None }
-    }
-
-    fn button(pressed: bool) -> Event {
-        Event::PointerButton { pos: pos2(5.0, 5.0), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
-    }
-
-    #[test]
-    fn gone_is_of_the_mouse_alone() {
-        let moved = || Event::PointerMoved(pos2(5.0, 5.0));
-        // As egui gives them: the touch, then the mouse it makes of it.
-        let tap = || vec![touch(TouchPhase::Start), moved(), button(true), touch(TouchPhase::End), button(false), Event::PointerGone];
-        for (what, before, events, gone) in [
-            ("at the start", false, vec![], false),
-            ("left", false, vec![moved(), Event::PointerGone], true),
-            ("still gone", true, vec![Event::WindowFocused(true)], true),
-            ("back", true, vec![moved()], false),
-            ("left and back in one frame", false, vec![Event::PointerGone, moved()], false),
-            ("a tap", false, tap(), false),
-            ("a finger lifted alone", false, vec![touch(TouchPhase::End), button(false), Event::PointerGone], false),
-            ("a touch taken away", false, vec![touch(TouchPhase::Cancel), Event::PointerGone], false),
-            ("a tap, then the mouse that leaves", false, [tap(), vec![moved(), Event::PointerGone]].concat(), true),
-        ] {
-            let mut p = Pointer { gone: before, asked: None };
-            p.note(&events);
-            assert_eq!(p.gone, gone, "{what}");
-        }
-    }
-
-    #[test]
-    fn not_asked_again_at_once() {
-        let mut p = Pointer::default();
-        assert_eq!(p.wait(10.0), 0.0);
-        p.asked = Some(10.0);
-        assert_eq!((p.wait(10.0), p.wait(10.0 + AGAIN / 2.0), p.wait(10.0 + AGAIN)), (AGAIN, AGAIN / 2.0, 0.0));
-    }
-
-    /// The two moves in a pass, after the pointer left: egui knows the pointer again and the click
-    /// arrives, and it has not moved (`video::bar_shown` shows the bar for a movement).
-    #[test]
-    fn egui_sees_the_pointer_and_no_movement() {
-        let ctx = egui::Context::default();
-        let at = pos2(5.0, 5.0);
-        let mut clicks = 0;
-        let mut pass = |events: Vec<Event>| {
-            let raw = egui::RawInput { events, screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))), ..Default::default() };
-            let mut out = ctx.run_ui(raw, |ui| clicks += u32::from(ui.allocate_rect(ui.max_rect(), egui::Sense::click()).clicked()));
-            out.textures_delta.clear();
-            ctx.input(|i| (i.pointer.latest_pos(), i.pointer.delta()))
-        };
-        pass(vec![Event::PointerMoved(at)]);
-        assert_eq!(pass(vec![Event::PointerGone]).0, None);
-        assert_eq!(pass(vec![Event::PointerMoved(at - vec2(1.0, 0.0)), Event::PointerMoved(at)]), (Some(at), egui::Vec2::ZERO));
-        pass(vec![button(true)]);
-        pass(vec![button(false)]);
-        assert_eq!(clicks, 1);
     }
 }
