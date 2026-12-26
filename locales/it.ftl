@@ -506,6 +506,11 @@ name-refused-heading = { $n ->
     [one] 1 elemento non copiato per il nome
    *[other] { $n } elementi non copiati per il nome
 }
+# Lo stesso in uno spostamento.
+move-name-refused-heading = { $n ->
+    [one] 1 elemento non spostato per il nome
+   *[other] { $n } elementi non spostati per il nome
+}
 name-refused-why = { $n ->
     [one] Il suo nome non si può usare: è rimasto dov'era.
    *[other] I loro nomi non si possono usare: sono rimasti dov'erano.

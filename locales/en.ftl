@@ -512,6 +512,11 @@ name-refused-heading = { $n ->
     [one] 1 item not copied because of its name
    *[other] { $n } items not copied because of their names
 }
+# The same in a move.
+move-name-refused-heading = { $n ->
+    [one] 1 item not moved because of its name
+   *[other] { $n } items not moved because of their names
+}
 name-refused-why = { $n ->
     [one] Its name cannot be used: it stayed where it was.
    *[other] Their names cannot be used: they stayed where they were.

@@ -223,7 +223,7 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
     let untried = untried.map(|n| i18n.t_args(if cut { "move-stopped-not-whole" } else { "copy-stopped-not-whole" }, &[("n", &n.to_string())]));
     let parts = vec![
         Part::of(i18n, "transfer-links-heading", if cut { "transfer-links-why-moved" } else { "transfer-links-why" }, named(&links)),
-        Part::of(i18n, "name-refused-heading", "name-refused-why", named(&names)),
+        Part::of(i18n, if cut { "move-name-refused-heading" } else { "name-refused-heading" }, "name-refused-why", named(&names)),
         Part::of(i18n, "move-left-heading", "move-left-why", named(&left)),
         Part::of(i18n, "transfer-empty-heading", "transfer-empty-why", named(empty)).because(why),
         // Beside files copied and not moved ("2 files not moved" over them), those not even copied.
@@ -652,14 +652,14 @@ mod tests {
         assert_eq!(blocks.len(), 10, "{}", all.text);
         assert_eq!(blocks[0], "In /arrivo/");
         assert_eq!(blocks[1], "1 collegamento a una cartella saltato\n- c/self");
-        assert_eq!(blocks[3..5], ["1 elemento non copiato per il nome\n- c/a:b.jpg", "Il suo nome non si può usare: è rimasto dov'era."]);
+        assert_eq!(blocks[3..5], ["1 elemento non spostato per il nome\n- c/a:b.jpg", "Il suo nome non si può usare: è rimasto dov'era."]);
         assert_eq!(blocks[5..7], ["1 elemento non spostato\n- c/late.jpg", "È arrivato durante lo spostamento, o qui non si vede: è rimasto dov'era, con la sua cartella."]);
         assert_eq!(blocks[7..9], ["1 file non spostato\n- c/x.jpg", "L'originale è rimasto dov'era."]);
         assert_eq!(blocks[9], "Altro nella guida (F1).");
         // Every heading in bold, and the folder (Piero, 28/11); nothing else.
         assert_eq!(all.text.matches("**").count(), 10, "{}", all.text);
         let copy = all.copy.unwrap();
-        assert!(copy.starts_with("In /arrivo/\n\n1 collegamento") && copy.contains("\n\n1 elemento non copiato per il nome\n- c/a:b.jpg\n\nIl suo nome") && copy.ends_with("\n- c/x.jpg: timeout\n\nL'originale è rimasto dov'era.\n\nAltro nella guida (F1)."), "{copy}");
+        assert!(copy.starts_with("In /arrivo/\n\n1 collegamento") && copy.contains("\n\n1 elemento non spostato per il nome\n- c/a:b.jpg\n\nIl suo nome") && copy.ends_with("\n- c/x.jpg: timeout\n\nL'originale è rimasto dov'era.\n\nAltro nella guida (F1)."), "{copy}");
         // The copy stopped at an error (said in the error bar): the title says so, the links
         // are not said, the rest is.
         let after_error = end("it", false, "/arrivo/", stopped.clone(), everything, &failed).unwrap();
@@ -1036,6 +1036,22 @@ mod tests {
         assert!(broken.text.contains(&format!("- a\u{FFFD}b{}\n\n", md(".jpg"))), "{}", broken.text);
     }
 
+    /// SPONOM: in a move the names left out are not moved, one and many; in a copy, not copied.
+    #[test]
+    fn refused_names_are_not_moved_in_a_move() {
+        for (lang, cut, one, two) in [
+            ("en", true, "1 item not moved because of its name", "2 items not moved because of their names"),
+            ("en", false, "1 item not copied because of its name", "2 items not copied because of their names"),
+            ("it", true, "1 elemento non spostato per il nome", "2 elementi non spostati per il nome"),
+            ("it", false, "1 elemento non copiato per il nome", "2 elementi non copiati per il nome"),
+        ] {
+            for (names, heading) in [(&["a:b.jpg"][..], one), (&["a:b.jpg", "c:d.jpg"], two)] {
+                let text = plain(&end(lang, cut, "/in/", Ok(()), [&[], names, &[]], &[]).unwrap().text);
+                assert_eq!(text.lines().nth(2), Some(heading), "{text}");
+            }
+        }
+    }
+
     /// What a move left in its folders (#194): counted and named as the names left out, in one
     /// window with them when both happened.
     /// MNT (#424, Piero, 7/12): a move stopped by `error-move-not-told` stops before anything is
@@ -1058,7 +1074,7 @@ mod tests {
         assert_eq!(plain(&one.text), "In /arrivo/\n\n1 elemento non spostato\n- DCIM/Camera/late.jpg\n\nÈ arrivato durante lo spostamento, o qui non si vede: è rimasto dov'era, con la sua cartella.");
         let en = end("en", true, "/in/", Ok(()), [&[], &["album/a:b.jpg"], &["b.jpg", "a.jpg"]], &[]).unwrap();
         assert_eq!(en.title, "Partly moved");
-        assert_eq!(plain(&en.text), "To /in/\n\n1 item not copied because of its name\n- album/a:b.jpg\n\nIts name cannot be used: it stayed where it was.\n\n2 items not moved\n- a.jpg\n- b.jpg\n\nThey arrived during the move, or they are not shown here: they stayed where they were, with their folders.");
+        assert_eq!(plain(&en.text), "To /in/\n\n1 item not moved because of its name\n- album/a:b.jpg\n\nIts name cannot be used: it stayed where it was.\n\n2 items not moved\n- a.jpg\n- b.jpg\n\nThey arrived during the move, or they are not shown here: they stayed where they were, with their folders.");
         assert_eq!(en.copy.as_deref(), Some(plain(&en.text).as_str()));
     }
 
@@ -1200,10 +1216,10 @@ mod tests {
         assert!(tree.lock().unwrap().files.contains_key("/album/a.jpg"), "the original went");
         let en = plain(&super::transfer_notice(&crate::i18n::I18n::new("en"), true, ["/pc/"; 2], &r, &p).unwrap().text);
         assert!(!en.contains("moved to"), "said moved, its folder stayed whole: {en}");
-        assert!(en.starts_with("2 files copied to /pc/.\n\n2 files not moved\nThey were copied, but the originals stayed where they were.\n\n1 item not copied because of its name\n"), "{en}");
+        assert!(en.starts_with("2 files copied to /pc/.\n\n2 files not moved\nThey were copied, but the originals stayed where they were.\n\n1 item not moved because of its name\n"), "{en}");
         assert!(!en.contains("this computer"), "{en}");
         let it = plain(&super::transfer_notice(&crate::i18n::I18n::new("it"), true, ["/pc/"; 2], &r, &p).unwrap().text);
-        assert!(it.starts_with("2 file copiati in /pc/.\n\n2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano.\n\n1 elemento non copiato per il nome\n- album/x\\y.jpg\n\nIl suo nome non si può usare: è rimasto dov'era."), "{it}");
+        assert!(it.starts_with("2 file copiati in /pc/.\n\n2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano.\n\n1 elemento non spostato per il nome\n- album/x\\y.jpg\n\nIl suo nome non si può usare: è rimasto dov'era."), "{it}");
     }
 
     /// The part of a quiet copy, in English and Italian: finished, moved, cancelled, stopped.
