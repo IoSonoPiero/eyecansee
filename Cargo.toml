@@ -213,7 +213,8 @@ libc = "0.2"
 
 [target."cfg(target_os = \"linux\")".dependencies]
 # The desktop's portal (eyedropper.rs, system_theme/portal.rs, print/linux.rs, gpu_start.rs): the
-# editor's eyedropper on the whole screen, the theme, printing, a notice. zbus 6 with its own runtime
+# editor's eyedropper on the whole screen, the theme, printing, a notice; and Plasma's end of the
+# session (window_close/session.rs). zbus 6 with its own runtime
 # (`default-rt`) and `Proxy` (`proxy`); the accessibility of egui (accesskit) still builds zbus 5.
 zbus = { version = "6.8.0", default-features = false, features = ["default-rt", "proxy"] }
 # SIGTERM, at the end of the desktop's session (mtp/let_go.rs).
