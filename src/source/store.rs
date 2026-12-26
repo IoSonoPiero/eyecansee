@@ -227,7 +227,7 @@ impl Store {
     pub async fn link_or_copy(&self, from: &str, to: &str) -> Result<(), Error> {
         crate::place_watch::watched(self.place(from), async {
             let Store::Dal(op) = self else { return Err(("error-detail", from.to_string())) };
-            let hidden = local_path(op, &crate::trash::paste_name(from));
+            let hidden = local_path(op, &crate::trash::copy_name(from));
             let (from, to) = (local_path(op, from), local_path(op, to));
             tokio::task::spawn_blocking(move || local::link_or_copy(&from, &to, &hidden)).await.map_err(|e| ("error-detail", e.to_string()))?.map_err(|e| ("error-detail", e.to_string()))
         })

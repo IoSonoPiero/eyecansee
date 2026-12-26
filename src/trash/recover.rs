@@ -6,13 +6,17 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::names::{hidden_there, inner, kept_name};
+use super::names::{copy_end, copy_of, hidden_there, inner, kept_name};
 use super::{ASIDE, Deletion, INPLACE, MOVING, NEW, OLD};
 use crate::source::{local_path, name, parent, Error, File, Store};
 
 /// How long the new file of a save on a server must stay as it is, same size and same date,
 /// before it is taken for the rest of a save cut short (audit 2.29 (h)).
 const QUIET: Duration = Duration::from_secs(5 * 60);
+
+/// Tests: the folders of this computer are on a share of the network (`Store::quiet`).
+#[cfg(test)]
+pub(crate) static ON_SHARE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The new files of saves seen on servers (`Store::quiet`): server and path, size and date, and
 /// when this process first saw them so.
@@ -84,6 +88,10 @@ impl Store {
                 }
                 continue;
             }
+            if copy_end(own).is_some() {
+                touched |= self.copy_left(dir, file, &names, now).await;
+                continue;
+            }
             // An original a move put aside on a server may be another computer's move on its way.
             if (own.ends_with(NEW) || own.ends_with(MOVING)) && !self.quiet(file, now) {
                 log!("recover {path:?}: a server's new file or original put aside, still changing or seen for the first time: left");
@@ -151,6 +159,27 @@ impl Store {
         touched || back
     }
 
+    /// The copy `file` of an original that a save cut short was making (`copy_name`), perhaps half of it: it
+    /// never takes a name, and goes only with the original in its place, which that save had not touched
+    /// yet: the one item there, a file with something in it, that such a name is of. Whether it went. It
+    /// stays while that photo may be being saved, and when it is not one of ours: a link, a folder, or on
+    /// a phone, a server or gvfs, where none is made.
+    async fn copy_left(&self, dir: &str, file: &File, names: &HashSet<String>, now: Instant) -> bool {
+        let mut of = names.iter().filter(|n| copy_of(name(&file.path), n));
+        let (Some(own), None) = (of.next(), of.next()) else { return false };
+        let photo = format!("{dir}{own}");
+        let made_here = self.local_file(&file.path).is_some_and(|f| f.symlink_metadata().is_ok_and(|m| m.is_file()));
+        if !made_here || self.gvfs(&file.path) || !self.quiet(file, now) || !self.has_content(&photo).await {
+            return false;
+        }
+        if crate::save_lock::saving_now(self, &photo) || crate::save_lock::being_saved_at(self, &photo) {
+            return false;
+        }
+        let r = self.delete(&file.path, Deletion::Permanent).await;
+        log!("recover {:?}, the copy of an original cut short: {r:?}", file.path);
+        r.is_ok()
+    }
+
     /// The hidden original `old` of `dir`, whose name `own` another item has, seen again as "name (2)".
     pub(crate) async fn shown_again(&self, dir: &str, old: &str, own: &str) -> Result<(), Error> {
         let free = self.free_name(&self.names(dir).await?, own);
@@ -215,7 +244,14 @@ impl Store {
     /// (a disk, a phone), on a server or a share of the network once it has stayed as it is
     /// (`settled`), or at once for an original this process left aside (`LEFT_ASIDE`).
     pub(crate) fn quiet(&self, file: &File, now: Instant) -> bool {
-        let Some(key) = self.shared_key(file, crate::devices::on_network) else { return true };
+        let network = |p: &std::path::Path| {
+            #[cfg(test)]
+            if ON_SHARE.load(std::sync::atomic::Ordering::Relaxed) {
+                return true;
+            }
+            crate::devices::on_network(p)
+        };
+        let Some(key) = self.shared_key(file, network) else { return true };
         if self.aside_key(&file.path).is_some_and(|k| LEFT_ASIDE.lock().unwrap().contains_key(&k)) {
             return true;
         }

@@ -28,6 +28,8 @@ const BACK: &str = ".eyecansee-back";
 const PART: &str = ".eyecansee-part";
 /// The ending of a file being pasted (`paste_name`), before its 8 hexadecimal digits.
 const PASTE: &str = ".eyecansee-paste-";
+/// The ending of the second name of an original while it is copied (`copy_name`), before as many.
+const COPY: &str = ".eyecansee-copy-";
 
 /// The longest hidden name, in bytes: a phone takes and tells 254 UTF-16 units at most (MTP), and
 /// refused the save over a file whose name has 240-254 characters (24/12). Up to 0.79.0 it was
@@ -105,11 +107,36 @@ pub fn paste_name(path: &str) -> String {
 /// `paste_name` with `.ext` after it (at most 10 letters and digits), for a file FFmpeg writes: it
 /// picks the kind of the file by its extension.
 pub fn paste_name_ending(path: &str, ext: Option<&str>) -> String {
+    let ext = ext.map(|e| format!(".{e}")).unwrap_or_default();
+    format!("{}{}", parent(path), hidden(name(path), &format!("{PASTE}{:08x}{ext}", next())))
+}
+
+/// The number of the next `paste_name` or `copy_name`.
+fn next() -> u32 {
     use std::hash::{BuildHasher, RandomState};
     use std::sync::atomic::{AtomicU32, Ordering};
     static NEXT: std::sync::LazyLock<AtomicU32> = std::sync::LazyLock::new(|| AtomicU32::new(RandomState::new().hash_one(std::process::id()) as u32));
-    let ext = ext.map(|e| format!(".{e}")).unwrap_or_default();
-    format!("{}{}", parent(path), hidden(name(path), &format!("{PASTE}{:08x}{ext}", NEXT.fetch_add(1, Ordering::Relaxed))))
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The hidden path the original `path` of a save is copied under, until the copy is whole and takes the
+/// name of a second one of it, on a disk without hard links (`Store::link_or_copy`). Another each time,
+/// as `paste_name`: two windows, or two computers, that save one photo never touch the copy of the
+/// other, nor any item there. Unlike a paste's, one left by a crash goes (`Store::copy_left`).
+pub(crate) fn copy_name(path: &str) -> String {
+    format!("{}{}", parent(path), hidden(name(path), &format!("{COPY}{:08x}", next())))
+}
+
+/// The ending of `name` when it is one of `copy_name`.
+pub(super) fn copy_end(name: &str) -> Option<&str> {
+    let end = &name[name.starts_with('.').then(|| name.rfind(COPY)).flatten()?..];
+    let digits = &end[COPY.len()..];
+    (digits.len() == 8 && digits.bytes().all(|b| b.is_ascii_hexdigit())).then_some(end)
+}
+
+/// Whether `name` is one of `copy_name` for the item `own`, as this version makes them.
+pub(super) fn copy_of(name: &str, own: &str) -> bool {
+    copy_end(name).is_some_and(|end| hidden(own, end) == name)
 }
 
 /// The extension of `name` when it is a plain one: at most 10 letters and digits.
@@ -173,9 +200,9 @@ fn fnv(text: &str) -> u32 {
     text.bytes().fold(0x811c_9dc5, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
 }
 
-/// Is this name one of `save_names`?
+/// Is this name one of `save_names`, or of `copy_name`?
 pub fn leftover(name: &str) -> bool {
-    name.starts_with('.') && ENDS.iter().any(|end| name.ends_with(end))
+    name.starts_with('.') && ENDS.iter().any(|end| name.ends_with(end)) || copy_end(name).is_some()
 }
 
 /// The name between "." and the ending of a name of `save_names`, and whether it was cut

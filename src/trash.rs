@@ -15,6 +15,8 @@ mod names;
 mod recover;
 
 pub use names::*;
+#[cfg(test)]
+pub(crate) use recover::ON_SHARE;
 pub(crate) use recover::settled;
 
 /// The longest name disks take: 255 bytes on Linux, 255 UTF-16 units on Windows (never more
