@@ -384,7 +384,7 @@ async fn put_back(e: &Entry, u: &Arc<Undoing>) -> Result<(), Option<Why>> {
 }
 
 fn back(from: &Path, to: &Path, u: &Undoing) -> Result<(), Option<Why>> {
-    back_with(from, to, u, |a, b| std::fs::rename(a, b))
+    back_with(from, to, u, crate::source::rename_patient)
 }
 
 /// `back`, with `rename`: a file from the trash is given one of its own (`replaced`), the tests one that

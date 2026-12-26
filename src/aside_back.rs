@@ -82,7 +82,7 @@ pub(crate) fn make_way_here(real: &std::path::Path) -> std::io::Result<()> {
     }
     let names = std::fs::read_dir(dir)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     for (old, new) in in_the_way(Count::HERE, &names, &own) {
-        let r = std::fs::rename(dir.join(&old), dir.join(&new));
+        let r = source::rename_patient(&dir.join(&old), &dir.join(&new));
         log!("aside: {old:?}, left there before, now {new:?}: {r:?}");
         r?;
     }

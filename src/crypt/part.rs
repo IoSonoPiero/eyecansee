@@ -100,7 +100,7 @@ impl Part {
     /// `to`, a file made here, replaced by this one, whole now (`mp4::tags`): until then `to` stays
     /// as it is.
     pub(crate) fn replace(mut self, to: &Path) -> std::io::Result<()> {
-        std::fs::rename(&self.path, to)?;
+        crate::source::rename_patient(&self.path, to)?;
         self.published = true;
         Ok(())
     }
@@ -256,7 +256,7 @@ pub(super) fn note_again(note: &Path, text: &str) {
         f.write_all(text.as_bytes())?;
         f.sync_all()
     });
-    if let Err(e) = written.and_then(|()| std::fs::rename(&new, note)) {
+    if let Err(e) = written.and_then(|()| crate::source::rename_patient(&new, note)) {
         log!("crypt: {note:?} not written again: {e}");
         forget(Some(&new));
     }

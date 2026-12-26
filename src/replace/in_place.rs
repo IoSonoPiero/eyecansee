@@ -92,7 +92,7 @@ fn ready(real: &Path) -> Result<(Metadata, Held, File), Error> {
 /// with the bytes of before not back, it takes the name `real`.
 pub(super) fn names(whole: &Path, real: &Path) -> Result<(), Error> {
     let r = over(whole, real);
-    let done = if matches!(r, Err((_, false))) { std::fs::rename(whole, real) } else { std::fs::remove_file(whole) };
+    let done = if matches!(r, Err((_, false))) { source::rename_patient(whole, real) } else { std::fs::remove_file(whole) };
     if let Err(e) = done {
         log!("replace {real:?}: {whole:?} left: {e}");
     }

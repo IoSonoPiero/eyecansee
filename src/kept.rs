@@ -480,7 +480,7 @@ fn copy_whole(file: &Path, to: &Path) -> Result<(), source::Error> {
     };
     let r = std::io::copy(&mut from, &mut out).and_then(|_| out.sync_all());
     drop(out);
-    let r = r.and_then(|()| std::fs::rename(&tmp, to));
+    let r = r.and_then(|()| source::rename_patient(&tmp, to));
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
