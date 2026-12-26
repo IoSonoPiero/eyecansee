@@ -285,6 +285,8 @@ mod pdf_text;
 #[cfg(feature = "pdf")]
 mod pdf_view;
 mod place_watch;
+#[cfg(any(windows, test))]
+mod pointer_back;
 mod presets;
 #[cfg(feature = "print")]
 mod print;
@@ -773,6 +775,9 @@ struct App {
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        // First, on the events as the window gave them: the pointer back without a movement.
+        #[cfg(windows)]
+        pointer_back::before_frame(ctx, raw_input);
         self.raw_input(ctx, raw_input);
         double_click::before_frame(ctx, raw_input, self.settings.double_click_ms);
     }
