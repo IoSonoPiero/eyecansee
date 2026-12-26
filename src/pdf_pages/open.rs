@@ -94,7 +94,7 @@ impl App {
                 let doc = match doc {
                     Some(doc) => doc,
                     None => {
-                        let file = crate::loader::pdf_on_disk(&rt, &store, &at, listed.as_ref())?;
+                        let file = crate::loader::pdf_on_disk(&rt, &store, &at, listed.as_ref(), |_| {})?;
                         crate::pdf_engine::for_viewer(|| {
                             crate::pdf_password::open(&file, &(base, at.clone()))?;
                             file.opened().map(|(_, doc)| Arc::new(doc))

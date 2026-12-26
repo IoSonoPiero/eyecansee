@@ -50,7 +50,7 @@ Con più di 200 fogli la finestra dice che prepararli può essere lento e usare 
 - Di un'immagine animata il visore stampa il fotogramma mostrato, la griglia il primo.
 - Di un TIFF con più pagine, la griglia stampa tutte le pagine, una per foglio; dal visore all'inizio è scelta solo la pagina mostrata, e nella finestra Stampa puoi scegliere le altre. Ogni pagina esce con la sua misura e il suo verso.
 - Le miniature dentro un TIFF non contano come pagine. Di un file RAW o DNG si stampa un foglio solo.
-- Se una pagina non si può leggere, le altre si stampano lo stesso e un messaggio dice quante mancano.
+- Se una pagina non si può leggere, le altre si stampano lo stesso e un messaggio dice quante mancano. Se il telefono con i file viene scollegato o smette di rispondere, i fogli già letti si stampano, e il messaggio dice perché e quante immagini o pagine non sono state stampate.
 - I video, i file audio, i modelli 3D e i disegni CAD non si stampano: quando sono tra i file selezionati restano fuori, e la barra di stato dice quanti sono. Per stampare un modello o un disegno, salvalo prima come immagine con **Salva come…** (vedi [Salva come](save-as.md)).
 - Un'immagine aperta nell'editor si stampa dopo averla salvata e aver chiuso l'editor.
 - I PDF protetti da una password non si stampano dalla griglia, ed EyeCanSee lo dice: aprili nel visore, scrivi la password e stampali da lì.

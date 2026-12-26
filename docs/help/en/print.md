@@ -50,7 +50,7 @@ With more than 200 sheets the window says that getting them ready can be slow an
 - Of an animated image, the viewer prints the frame shown, the grid the first one.
 - Of a TIFF with several pages, the grid prints every page, one per sheet; from the viewer only the page shown is chosen at first, and in the Print window you can choose the others. Each page keeps its own size and orientation.
 - Thumbnails inside a TIFF do not count as pages. A RAW or DNG file prints as a single sheet.
-- If a page cannot be read, the others are still printed and a message says how many are missing.
+- If a page cannot be read, the others are still printed and a message says how many are missing. If the phone with the files is unplugged or stops answering, the sheets already read are printed, and the message says why and how many images or pages were not printed.
 - Videos, audio files, 3D models and CAD drawings are not printed: when they are among the files selected, they are left out and the status bar says how many. To print a model or a drawing, save it as an image first with **Save as…** (see [Save as](save-as.md)).
 - An image open in the editor is printed after saving it and closing the editor.
 - PDFs protected by a password are not printed from the grid, and EyeCanSee says so: open them in the viewer, type the password and print them from there.
