@@ -48,6 +48,8 @@ mod options_open;
 mod own_source;
 mod page;
 mod pages;
+#[cfg(test)]
+mod phone_tests;
 mod patch;
 mod pick;
 mod previews;

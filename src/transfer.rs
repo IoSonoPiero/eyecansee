@@ -286,8 +286,12 @@ pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: 
     // Also of a paste stopped: the files already there stay.
     let written = p.on_disk(to).await;
     let r = match r {
-        // A phone unplugged said as that, also with an error of its own not known (`mtp::stops`).
-        Err(e) => Err(crate::mtp::stops(&[&clip.op, to], &e).await.unwrap_or(e)),
+        // A phone unplugged said as that, also with an error of its own not known (`mtp::stops`); one
+        // that does not open without "retries by itself": no paste does.
+        Err(e) => {
+            let (id, detail) = crate::mtp::stops(&[&clip.op, to], &e).await.unwrap_or(e);
+            Err((crate::fault::tried_once(id), detail))
+        }
         Ok(()) => written,
     };
     (gone, r)
@@ -334,7 +338,8 @@ fn left_below(src: &str, p: &Progress) -> bool {
 /// one storage (`by_phone`), told to `p` as soon as the paste is asked, before `run` starts: its
 /// window is the one in the middle from its first frame (the copy box in the corner showed for a
 /// second while the files were counted; Piero, 26/11). Nothing is asked of the phone for it.
-/// The same session as `copy_file` tells it: a phone plugged in again between copy and paste is another.
+/// The same phone is the same session, as `copy_file` tells it: one plugged in again between copy and
+/// paste has its new one on both sides (`Store::in_use`, in `App::paste`).
 pub fn announce(clip: &Clip, to: &Store, to_dir: &str, p: &Progress) {
     let same_phone = matches!((&clip.op, to), (Store::Mtp(a), Store::Mtp(b)) if std::sync::Arc::ptr_eq(a, b));
     p.inside_phone.store(same_phone, Ordering::Relaxed);

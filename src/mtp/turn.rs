@@ -192,7 +192,7 @@ impl Phone {
             let _waiting = Waiting::start(&self.serial, what, path);
             #[cfg(test)]
             let call = async {
-                match super::unplugged::refused(&self.serial, what, path).and_then(T::failed) {
+                match super::unplugged::refused(self, what, path).and_then(T::failed) {
                     Some(failed) => failed,
                     None => call.await,
                 }

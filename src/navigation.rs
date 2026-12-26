@@ -189,6 +189,8 @@ impl App {
         // Save chosen on leaving an image of the place left: it goes on there.
         self.leave_the_save();
         (self.save_ready, self.after_save, self.after_turn, self.ffmpeg_ask) = (None, None, None, None);
+        // Before the counts of the place left go.
+        let pages = self.convert.as_ref().and_then(|w| self.convert_page_count(w));
         self.forget_by_path();
         if let Some(w) = self.duplicates.take() {
             w.stop();
@@ -200,6 +202,8 @@ impl App {
             && w.place.is_none()
         {
             w.place = Some(crate::edit_page::Place { store: loader.store(), base: self.base.clone() });
+            // The box of all the pages stays as it was (D430).
+            w.pages = pages;
         }
     }
 

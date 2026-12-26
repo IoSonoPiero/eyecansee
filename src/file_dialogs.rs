@@ -88,10 +88,13 @@ impl App {
         if !self.can_paste(&dir) {
             return;
         }
-        let (Some(loader), Some(clip)) = (&self.loader, &self.clip) else { return };
+        let (Some(loader), Some(clip)) = (&self.loader, &mut self.clip) else { return };
         log!("paste into {dir:?}");
-        let to = transfer::Dest { op: loader.store(), base: self.base.clone(), dir, home: false };
-        self.check_paste(clip.clone(), to, false);
+        // The phone may have been unplugged and plugged in again since the copy: the session of now,
+        // which is the grid's when the paste stays inside it (`transfer::announce`).
+        clip.op = clip.op.in_use();
+        let (clip, to) = (clip.clone(), transfer::Dest { op: loader.store(), base: self.base.clone(), dir, home: false });
+        self.check_paste(clip, to, false);
     }
 
     /// The items dragged onto a folder (#362), `clip` (not the clipboard's: that one stays), into
@@ -1092,5 +1095,44 @@ mod tests {
         h.until(|app| app.transfer.is_none(), "the paste ended");
         assert_eq!(std::fs::read(dir.join("b/a.png")).unwrap(), b"there before", "b/a.png replaced without an answer");
         assert!(dir.join("b/a (2).png").is_file(), "the copy not beside it: {:?}", std::fs::read_dir(dir.join("b")).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
+    }
+
+    /// TELRIC, in the app: a photo copied or cut on a phone, the phone unplugged and plugged in again,
+    /// and opened again in another folder. Ctrl+V there pastes with the grid's session, not with the
+    /// dead one of the copy: the photo arrives whole, and only a move takes the original away.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_paste_after_the_phone_came_back() {
+        use crate::audit_family_1::{Harness, own_folder};
+        use crate::mtp::unplugged::Plugged;
+        use crate::source::Store;
+        if own_folder("file_dialogs::tests::a_paste_after_the_phone_came_back") {
+            return;
+        }
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let png = |w: u32| {
+            let mut png = Vec::new();
+            image::DynamicImage::new_rgb8(w, 6).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+            png
+        };
+        for cut in [false, true] {
+            let phone = Plugged::new(if cut { "app-cut" } else { "app-copy" }, &[("DCIM/a.png", png(8)), ("Arrivo/there.png", png(9))]);
+            let mut h = Harness::open(&format!("{}{}", phone.base(), phone.path("DCIM/")));
+            let (ctx, a) = (h.ctx.clone(), h.app.files()[0].path.clone());
+            h.app.clip(&ctx, Some(a), cut);
+            let old = h.app.clip.as_ref().unwrap().op.clone();
+            phone.lost_in(&mut h);
+            phone.back_in(&mut h, &old);
+            h.app.open_source(&ctx, &format!("{}{}", phone.base(), phone.path("Arrivo/")));
+            h.until(|a| a.base.starts_with("mtp://") && !a.files().is_empty(), "the phone opened again");
+            h.app.paste(None);
+            let grid = h.app.loader.as_ref().unwrap().store();
+            assert!(matches!((&h.app.clip.as_ref().unwrap().op, &grid), (Store::Mtp(a), Store::Mtp(b)) if std::sync::Arc::ptr_eq(a, b)), "cut {cut}: not the session of the grid");
+            h.until(|a| a.paste_ask.is_none() && a.transfer.is_none(), "the paste ended");
+            assert!(h.app.error.is_none() && h.app.notice.is_none(), "cut {cut}: {:?}", h.app.error);
+            assert_eq!(phone.names("Arrivo"), ["a.png", "there.png"], "cut {cut}");
+            assert!(std::fs::read(phone.file("Arrivo/a.png")).unwrap() == png(8), "cut {cut}: not whole");
+            assert_eq!(phone.names("DCIM"), if cut { vec![] } else { vec!["a.png"] });
+        }
     }
 }

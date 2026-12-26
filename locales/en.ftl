@@ -3725,6 +3725,9 @@ status-printed = { $n ->
 }
 print-failed = Cannot print: { $detail }
 print-failed-other = Cannot print: the print stopped because of an error.
+# Why a print stopped, instead of the sentences of the grid, which name F5 or a button of its own.
+print-phone-busy = Another program is using the phone. Open the phone in EyeCanSee, then print again.
+print-phone-not-opened = The phone could not be opened. Open it in EyeCanSee, then print again.
 print-unreadable = { $n ->
     [one] 1 image or page could not be read and was not printed.
    *[other] { $n } images or pages could not be read and were not printed.

@@ -7,9 +7,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use super::{Choice, Clip, Progress, run};
 use crate::mtp::unplugged::{Plugged, pull};
+use crate::mtp::{DISCONNECTED, Phone};
 use crate::save_dialogs::plain;
 use crate::source::{Error, Store, arrived::LATE};
 
@@ -243,6 +245,150 @@ fn p267_inside_the_phone_over_a_file() {
     assert_eq!((below(&phone.file("DCIM")), below(&phone.file("Arrivo"))), (vec!["b.jpg".to_string(), "c.jpg".into()], vec!["a.jpg".to_string(), "b.jpg".into()]));
     assert!(std::fs::read(phone.file("Arrivo/b.jpg")).unwrap() == content("Arrivo/b.jpg"), "the file there changed");
     assert_eq!(window(true, &r, &p), ("Spostamento interrotto".into(), said(&[GONE, "1 file su 3 spostati in /to/ prima dell'interruzione."])));
+}
+
+/// What the clipboard holds of `phone` once it was unplugged and seen gone (`App::on_devices`): the
+/// session of the copy, used before, dead from now on.
+fn gone_after_the_copy(phone: &Plugged) -> Store {
+    let old = Store::Mtp(Phone::shared(&phone.serial));
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(old.list(&phone.path("DCIM/"))).unwrap();
+    pull(&phone.serial);
+    Phone::forget(&phone.serial);
+    old
+}
+
+/// `gone_after_the_copy`, the phone plugged in again: a session of before does not come back to life.
+fn back_after_the_copy(phone: &Plugged) -> Store {
+    let old = gone_after_the_copy(phone);
+    phone.plugged_again();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    assert_eq!(rt.block_on(old.list(&phone.path("DCIM/"))).map(|_| ()).map_err(|e| e.0), Err(DISCONNECTED), "the session of before answers");
+    old
+}
+
+/// The names of the calls made to `phone` from now on.
+fn calls(phone: &Plugged) -> Arc<Mutex<Vec<String>>> {
+    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+    let list = calls.clone();
+    phone.goes_when(move |what, _| {
+        list.lock().unwrap().push(what.to_string());
+        false
+    });
+    calls
+}
+
+/// TELRIC: the phone unplugged and plugged in again between Ctrl+C or Ctrl+X and Ctrl+V. With the
+/// session in use, as `App::paste` takes it, a paste inside the phone is made by the phone, as if it
+/// had never gone: the files whole, the originals of a move gone, nothing else in the folders.
+#[test]
+fn telric_inside_the_phone_after_it_came_back() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for cut in [false, true] {
+        let phone = phone(if cut { "back-moved" } else { "back-copied" }, &FIVE[..2]);
+        std::fs::create_dir_all(phone.file("Arrivo")).unwrap();
+        let old = back_after_the_copy(&phone);
+        let (from, grid, asked) = (old.in_use(), Store::Mtp(Phone::shared(&phone.serial)), calls(&phone));
+        let (gone, r, p) = paste((&from, &phone.base()), FIVE[..2].iter().map(|f| phone.path(f)).collect(), cut, (&grid, &phone.base(), &phone.path("Arrivo/")));
+        assert_eq!((&r, gone.len()), (&Ok(()), if cut { 2 } else { 0 }), "{:?}", p.failed.lock().unwrap());
+        assert!(p.inside_phone.load(Ordering::Relaxed), "taken for two phones");
+        assert_eq!(below(&phone.file("Arrivo")), ["a.jpg", "b.jpg"]);
+        for f in &FIVE[..2] {
+            assert!(std::fs::read(phone.file(&f.replace("DCIM", "Arrivo"))).unwrap() == content(f), "{f} differs");
+            assert!(cut || std::fs::read(phone.file(f)).unwrap() == content(f), "{f}: the original changed");
+        }
+        assert_eq!(below(&phone.file("DCIM")).len(), if cut { 0 } else { 2 });
+        let asked = asked.lock().unwrap();
+        assert!(!asked.iter().any(|call| call == "download" || call == "upload"), "through the computer: {asked:?}");
+    }
+}
+
+/// The same, moved to the computer: the files arrive whole, and only then their originals go.
+#[test]
+fn telric_moved_to_the_computer_after_it_came_back() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (phone, pc) = (phone("back-to-pc", &FIVE), Pc::new("back-to-pc"));
+    let from = back_after_the_copy(&phone).in_use();
+    let dir = format!("{}/", phone.serial);
+    std::fs::create_dir_all(pc.0.join(&dir)).unwrap();
+    let (gone, r, p) = paste((&from, &phone.base()), FIVE.map(|f| phone.path(f)).to_vec(), true, (&pc.store(), "test-pc://", &dir));
+    assert_eq!((&r, gone.len()), (&Ok(()), 5), "{:?}", p.failed.lock().unwrap());
+    whole(&pc, &phone, &FIVE.map(|f| (&f[5..], f)));
+    assert!(below(&phone.file("DCIM")).is_empty());
+}
+
+/// The same, moved inside the phone over a file already there: the original has its place, and the
+/// one put aside for it is not left behind.
+#[test]
+fn telric_moved_over_a_file_after_it_came_back() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let phone = phone("back-over", &["DCIM/b.jpg", "Arrivo/b.jpg"]);
+    let from = back_after_the_copy(&phone).in_use();
+    let (grid, replace) = (Store::Mtp(Phone::shared(&phone.serial)), HashMap::from([(phone.path("DCIM/b.jpg"), Choice::Replace)]));
+    let (gone, r, p) = paste_over((&from, &phone.base()), vec![phone.path("DCIM/b.jpg")], true, (&grid, &phone.base(), &phone.path("Arrivo/")), &replace);
+    assert_eq!((&r, gone.len()), (&Ok(()), 1), "{:?}", p.failed.lock().unwrap());
+    assert_eq!(below(&phone.file("")), ["Arrivo/b.jpg"]);
+    assert!(std::fs::read(phone.file("Arrivo/b.jpg")).unwrap() == content("DCIM/b.jpg"), "not the original");
+}
+
+/// The phone not back, alone or with another one in its place that has the same names: the paste stops,
+/// said as ever, nothing goes and nothing is asked of the other one.
+#[test]
+fn telric_a_phone_not_back_stops_the_paste() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (what, replaced) in [("not-back", false), ("another", true)] {
+        for cut in [false, true] {
+            let what = format!("{what}-{cut}");
+            let (gone_one, pc) = (phone(&what, &FIVE), Pc::new(&what));
+            let from = gone_after_the_copy(&gone_one).in_use();
+            let other = replaced.then(|| Plugged::new(&format!("{what}-other"), &FIVE.map(|f| (f, b"made up, of another phone".to_vec()))));
+            let asked = other.as_ref().map(calls);
+            let dir = format!("{}/", gone_one.serial);
+            std::fs::create_dir_all(pc.0.join(&dir)).unwrap();
+            let (gone, r, _) = paste((&from, &gone_one.base()), FIVE.map(|f| gone_one.path(f)).to_vec(), cut, (&pc.store(), "test-pc://", &dir));
+            assert_eq!((r.map_err(|e| e.0), gone.len()), (Err(DISCONNECTED), 0), "{what}");
+            whole(&pc, &gone_one, &[]);
+            assert!(FIVE.iter().all(|f| std::fs::read(gone_one.file(f)).unwrap() == content(f)), "{what}: an original touched");
+            if let (Some(other), Some(asked)) = (other, asked) {
+                assert!(asked.lock().unwrap().is_empty(), "{what}: asked of another phone");
+                assert!(FIVE.iter().all(|f| std::fs::read(other.file(f)).unwrap() == b"made up, of another phone"), "{what}: the other phone touched");
+            }
+        }
+    }
+}
+
+/// Back and not opening (charging only): the move stops with the originals where they were, and the
+/// reason is not that EyeCanSee tries again by itself.
+#[cfg(all(feature = "print", feature = "pdf"))]
+#[test]
+fn telric_a_phone_back_that_does_not_open() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (phone, pc) = (phone("back-shut", &FIVE), Pc::new("back-shut"));
+    let from = gone_after_the_copy(&phone).in_use();
+    phone.plugged_not_opening();
+    let (gone, r, _) = paste((&from, &phone.base()), FIVE.map(|f| phone.path(f)).to_vec(), true, (&pc.store(), "test-pc://", ""));
+    assert_eq!((r.map_err(|e| e.0), gone.len()), (Err("error-not-ready-once"), 0));
+    assert!(below(&pc.0).is_empty() && FIVE.iter().all(|f| std::fs::read(phone.file(f)).unwrap() == content(f)));
+}
+
+/// The defences under all of this, without the session in use: the phone taken for two, the original's
+/// session dead. A move stops with the original where it was; over a file already there, that one has
+/// its name and its content too.
+#[test]
+fn telric_a_dead_session_moves_nothing() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for over in [false, true] {
+        let files = ["DCIM/b.jpg", "Arrivo/b.jpg"];
+        let phone = phone(if over { "dead-over" } else { "dead" }, &files[..if over { 2 } else { 1 }]);
+        std::fs::create_dir_all(phone.file("Arrivo")).unwrap();
+        let (old, grid) = (back_after_the_copy(&phone), Store::Mtp(Phone::shared(&phone.serial)));
+        let choices = if over { HashMap::from([(phone.path("DCIM/b.jpg"), Choice::Replace)]) } else { HashMap::new() };
+        let (gone, r, _) = paste_over((&old, &phone.base()), vec![phone.path("DCIM/b.jpg")], true, (&grid, &phone.base(), &phone.path("Arrivo/")), &choices);
+        assert_eq!((r.map_err(|e| e.0), gone.len()), (Err(DISCONNECTED), 0), "over a file: {over}");
+        assert!(std::fs::read(phone.file("DCIM/b.jpg")).unwrap() == content("DCIM/b.jpg"), "the original lost, over a file: {over}");
+        assert_eq!(below(&phone.file("Arrivo")), if over { vec!["b.jpg"] } else { vec![] }, "over a file: {over}");
+        assert!(!over || std::fs::read(phone.file("Arrivo/b.jpg")).unwrap() == content("Arrivo/b.jpg"), "the file there lost");
+    }
 }
 
 /// Still plugged in and answering nothing more, as a file moves inside the phone or as the one already

@@ -14,6 +14,7 @@ use crate::pdf::fake;
 use crate::pdf_pages::order::Order;
 
 mod live;
+mod phone;
 
 /// The new PDFs the engine has made, or failed to, and handed over: also those given up meanwhile.
 pub(super) static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

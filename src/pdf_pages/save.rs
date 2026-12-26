@@ -444,6 +444,8 @@ impl App {
     pub(super) fn pdf_pages_write(&mut self, ctx: &egui::Context, job: Box<Job>, made: Made) {
         let (tx, ctx, undo, work) = (self.tx.clone(), ctx.clone(), Arc::new(OnceLock::new()), job.clone());
         let Place { path, base, store } = job.to.clone();
+        // A phone may have been unplugged and plugged in again since the page opened.
+        let store = store.in_use();
         // Begun since the question: the page stays with its changes.
         if job.what == What::Save && self.told_held(&base, &path) {
             return;
@@ -455,7 +457,7 @@ impl App {
             self.note_original(&base, &path);
             self.rt.spawn(crate::save_end::under_way(async move {
                 let same: crate::replace::Still = Arc::new(move |now| still(&work.doc.file, &work.seen, now).then_some(()).ok_or(work.changed()));
-                let r = crate::kept::replace_pdf(&store, &base, &path, made.bytes, how, same).await;
+                let r = store.told_kept(crate::kept::replace_pdf(&store, &base, &path, made.bytes, how, same).await).await;
                 let r = r.map(|away| _ = slot.set(crate::file_undo::saved::last(&store, &base, &path, away)));
                 let _ = tx.send(crate::loader::replaced(base, path, r));
                 ctx.request_repaint();
@@ -465,7 +467,10 @@ impl App {
             log!("pdf pages: {:?} into {path:?}", job.what);
             self.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { base: base.clone(), path: path.clone(), phone: matches!(store, Store::Mtp(_)), stop: stop.clone() });
             self.rt.spawn(async move {
-                let r = crate::save_stop::write_free(&store, &path, made.bytes.into(), &stop).await;
+                let r = match crate::save_stop::write_free(&store, &path, made.bytes.into(), &stop).await {
+                    Err(e) => Err(store.told(e).await),
+                    saved => saved,
+                };
                 let _ = tx.send(crate::loader::Msg::Saved(base, path, r));
                 ctx.request_repaint();
             });

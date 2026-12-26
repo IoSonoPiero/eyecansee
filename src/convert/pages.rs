@@ -38,10 +38,10 @@ struct Work {
 }
 
 impl App {
-    /// How many pages the TIFF of the page `w` has, when it is one of several; not the picture
-    /// of the editor, which is that page alone.
-    pub(super) fn convert_page_count(&self, w: &Window) -> Option<usize> {
-        self.page_count(&w.path).filter(|n| *n > 1 && w.place.is_none())
+    /// How many pages the TIFF of the page `w` has, when it is one of several, also once its place was
+    /// left; not the picture of the editor, which is that page alone.
+    pub(crate) fn convert_page_count(&self, w: &Window) -> Option<usize> {
+        if w.place.is_some() { w.pages } else { self.page_count(&w.path) }.filter(|n| *n > 1)
     }
 
     /// All the pages go in the new file.
@@ -70,10 +70,13 @@ impl App {
 
     /// Save pressed with all the pages: the original read again, its pages made one after the
     /// other and written as the new file `path` of `to`, the place `base`, under a name free there. `true`: started.
+    /// The original is where it was opened, also once that place was left (D430): one not there, or
+    /// with fewer pages than the box said, saves nothing, never one page or some of them in silence.
     pub(super) fn save_all_pages(&self, ctx: &egui::Context, w: &Window, (to, base): (Store, String), path: String, stop: Stop) -> bool {
-        let Some(loader) = &self.loader else { return false };
-        let (from, original) = (loader.store(), w.path.clone());
-        let (options, shown, anyway) = (w.options, w.at.unwrap_or(0), crate::view_memory::anyway(&self.base, &w.path, false));
+        let left = w.place.as_ref().map(|p| p.store.in_use());
+        let Some(from) = left.or_else(|| self.loader.as_ref().map(crate::loader::Loader::store)) else { return false };
+        let (original, asked) = (w.path.clone(), self.convert_page_count(w).unwrap_or(0));
+        let (options, shown, anyway) = (w.options, w.at.unwrap_or(0), crate::view_memory::anyway(w.original_base(&self.base), &w.path, false));
         let file = crate::source::name(&path).to_string();
         let (tx, ctx, mark) = (self.tx.clone(), ctx.clone(), w.original.as_ref().and_then(|r| r.as_ref().ok()).and_then(|(o, ..)| o.mark));
         self.rt.spawn(async move {
@@ -82,11 +85,18 @@ impl App {
                 let sidecar = crate::sidecar::read(&from, &original).await.map(|s| s.xmp);
                 let work = Work { options, shown, mark, sidecar, anyway, stop: stop.clone(), file, limit: pdf::LIMIT };
                 let name = original.clone();
-                tokio::task::spawn_blocking(move || all_pages(&bytes, &name, &work)).await.unwrap_or_else(|e| Err(crate::ffmpeg_files::failed(crate::source::name(&original), e.to_string())))
+                let pages = move || match rewrite::whole(&bytes) {
+                    Ok(there) if there < asked => Err((crate::save_back::pages::changed(true), crate::source::name(&name).to_string())),
+                    _ => all_pages(&bytes, &name, &work),
+                };
+                tokio::task::spawn_blocking(pages).await.unwrap_or_else(|e| Err(crate::ffmpeg_files::failed(crate::source::name(&original), e.to_string())))
             };
             let r = match made.await {
-                Ok(data) => crate::save_stop::write_free(&to, &path, data, &stop).await,
-                Err(e) => Err(e),
+                Ok(data) => match crate::save_stop::write_free(&to, &path, data, &stop).await {
+                    Err(e) => Err(to.told(e).await),
+                    saved => saved,
+                },
+                Err(e) => Err(from.told(e).await),
             };
             let _ = tx.send(crate::loader::Msg::Saved(base, path, r));
             ctx.request_repaint();
@@ -140,7 +150,7 @@ fn page(bytes: &[u8], name: &str, shown: bool, work: &Work, ram: u64) -> Result<
 
 /// Where the file of the page goes: the folder chosen, or the open place.
 pub(super) fn destination(w: &Window, app: &App) -> Option<Store> {
-    w.dest_store().cloned().or_else(|| app.loader.as_ref().map(crate::loader::Loader::store))
+    w.dest_store().or_else(|| app.loader.as_ref().map(crate::loader::Loader::store))
 }
 
 #[cfg(test)]

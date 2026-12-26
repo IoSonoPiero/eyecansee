@@ -7,9 +7,13 @@
 //! Two limits: only a call that ends in `Result<_, mtp_rs::Error>` fails here before it is made
 //! (`turn::Answer::failed`); the others (a file begun, or given up) still reach the virtual phone,
 //! and count in `asked` all the same. What is written fails at its first piece (`cut`).
+//!
+//! Plugged in again (`plugged_again`), a session of before stays dead, as the true phone's (TELRIA,
+//! 26/12): mtp-rs's virtual phone goes on answering it. A session is known from its first request.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
 
@@ -22,6 +26,9 @@ type When = Box<dyn FnMut(&str, &str) -> bool + Send>;
 /// The error a call fails with.
 type Failure = fn() -> mtp_rs::Error;
 
+/// A session of the phone: its `Phone::handles`, held so that no other one takes its address.
+type Session = Arc<Mutex<HashMap<String, mtp_rs::mtp::ObjectHandle>>>;
+
 struct Cable {
     serial: String,
     when: Option<When>,
@@ -33,12 +40,25 @@ struct Cable {
     once: Option<(&'static str, Failure)>,
     /// The requests made once the cable was out.
     asked: Vec<String>,
+    /// How many times the cable was put back in, and how many were over at each session's first request.
+    plugs: u32,
+    seen: Vec<(Session, u32)>,
 }
 
 impl Cable {
     fn pull(&mut self) {
         self.out = true;
         self.listed.take().into_iter().for_each(unregister_virtual_device);
+    }
+
+    /// Whether the session of `phone` is one of before the cable was last put back in.
+    fn dead(&mut self, phone: &Phone) -> bool {
+        let since = self.seen.iter().find(|(s, _)| Arc::ptr_eq(s, &phone.handles)).map(|(_, since)| *since);
+        let since = since.unwrap_or_else(|| {
+            self.seen.push((phone.handles.clone(), self.plugs));
+            self.plugs
+        });
+        since < self.plugs
     }
 }
 
@@ -48,9 +68,13 @@ fn cable<T>(serial: &str, f: impl FnOnce(&mut Cable) -> T) -> Option<T> {
     CABLES.lock().unwrap().iter_mut().find(|c| c.serial == serial).map(f)
 }
 
-/// The error of the request `what` for `path`, with the cable of the phone out.
-pub(super) fn refused(serial: &str, what: &str, path: &str) -> Option<mtp_rs::Error> {
-    cable(serial, |c| {
+/// The error of the request `what` for `path`, with the cable of `phone` out, or put back in since its
+/// session was opened.
+pub(super) fn refused(phone: &Phone, what: &str, path: &str) -> Option<mtp_rs::Error> {
+    cable(&phone.serial, |c| {
+        if c.dead(phone) {
+            return Some(mtp_rs::Error::Disconnected);
+        }
         if let Some((_, error)) = c.once.take_if(|(call, _)| *call == what) {
             return Some(error());
         }
@@ -74,10 +98,13 @@ pub(crate) fn pull(serial: &str) {
     cable(serial, Cable::pull);
 }
 
-/// The phone `serial`, made of the folder `root`, among the devices: where it is there.
-fn plug(serial: &str, root: &std::path::Path) -> u64 {
+/// The phone `serial`, made of the folder `root`, among the devices: where it is there. Not `opens`:
+/// it is given no storage, and mtp-rs's virtual phone then refuses to open (`open_virtual`, 0.43.1):
+/// a phone not ready ("error-not-ready"), as a true one charging only. It cannot open and show no
+/// storage ("error-no-storage"), as a true one locked does.
+fn plug(serial: &str, root: &std::path::Path, opens: bool) -> u64 {
     let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.to_path_buf(), read_only: false };
-    let config = VirtualDeviceConfig { serial: serial.into(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+    let config = VirtualDeviceConfig { serial: serial.into(), storages: if opens { vec![storage] } else { Vec::new() }, watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
     register_virtual_device(&config).location_id
 }
 
@@ -99,10 +126,10 @@ impl Plugged {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, data).unwrap();
         }
-        let listed = Some(plug(&serial, &root));
+        let listed = Some(plug(&serial, &root, true));
         let error = || mtp_rs::Error::Io { message: "hardware fault or protocol violation".into() };
-        CABLES.lock().unwrap().push(Cable { serial: serial.clone(), when: None, out: false, listed, error, once: None, asked: Vec::new() });
-        Plugged { store: Store::Mtp(std::sync::Arc::new(Phone::new(&serial))), serial, root }
+        CABLES.lock().unwrap().push(Cable { serial: serial.clone(), when: None, out: false, listed, error, once: None, asked: Vec::new(), plugs: 0, seen: Vec::new() });
+        Plugged { store: Store::Mtp(Arc::new(Phone::new(&serial))), serial, root }
     }
 
     pub(crate) fn base(&self) -> String {
@@ -143,11 +170,43 @@ impl Plugged {
         cable(&self.serial, |c| c.when = Some(Box::new(when)));
     }
 
-    /// The cable back in, with what is on the phone now: the phone opened anew.
+    /// The cable back in, with what is on the phone now: the phone opened anew. The sessions of before
+    /// stay dead.
     pub(crate) fn plugged_again(&self) -> Store {
-        let listed = plug(&self.serial, &self.root);
-        cable(&self.serial, |c| (c.when, c.out, c.listed) = (None, false, Some(listed)));
-        Store::Mtp(std::sync::Arc::new(Phone::new(&self.serial)))
+        self.back(true)
+    }
+
+    /// The cable out, and the app of `h`, on this phone or with a page of it, seeing it gone by itself:
+    /// its session forgotten, the home folder open (`App::on_devices`).
+    pub(crate) fn lost_in(&self, h: &mut crate::audit_family_1::Harness) {
+        h.until(|a| self.seen_by(a), "the phone among the devices");
+        pull(&self.serial);
+        h.until(|a| !self.seen_by(a) && !a.base.starts_with("mtp://") && a.loader.is_some(), "the phone seen gone, the home folder open");
+    }
+
+    /// The cable back in after `lost_in`, and seen: the app opens nothing of it by itself. `old`, a
+    /// session of before, is still dead.
+    pub(crate) fn back_in(&self, h: &mut crate::audit_family_1::Harness, old: &Store) {
+        self.plugged_again();
+        h.until(|a| self.seen_by(a), "the phone among the devices again");
+        let through_old = h.app.rt.block_on(old.list(&self.path("DCIM/"))).map(|_| ()).map_err(|e| e.0);
+        assert_eq!(through_old, Err(super::DISCONNECTED), "the session of before answers");
+    }
+
+    fn seen_by(&self, a: &crate::App) -> bool {
+        a.devices.iter().any(|d| d.serial.as_deref() == Some(self.serial.as_str()))
+    }
+
+    /// `plugged_again`, the phone not ready: it is among the devices and does not open (`plug`).
+    #[cfg(all(feature = "print", feature = "pdf"))]
+    pub(crate) fn plugged_not_opening(&self) {
+        self.back(false);
+    }
+
+    fn back(&self, opens: bool) -> Store {
+        let listed = plug(&self.serial, &self.root, opens);
+        cable(&self.serial, |c| (c.when, c.out, c.listed, c.plugs) = (None, false, Some(listed), c.plugs + 1));
+        Store::Mtp(Arc::new(Phone::new(&self.serial)))
     }
 
     /// The calls fail with `error` then.

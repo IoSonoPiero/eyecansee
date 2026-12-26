@@ -1,13 +1,29 @@
 //! The phone the files of a print are on, unplugged or answering nothing while they are read (D411;
 //! 120 photos, the cable out with the system's print window open: each was tried, and the message
 //! did not name the phone). Nothing more is asked of it, what was read already prints, and why is
-//! said before how many sheets are missing.
+//! said before how many sheets are missing. Plugged in again before the files are read, it is read
+//! as the grid would: with a new session.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::mtp;
 use crate::source::{Error, File, Store};
 use crate::view_memory::{self, NotRead, Use};
+
+/// The errors of a phone that is there and does not open: locked, charging only, or held by the
+/// desktop or another program. Only opening a phone gives them (`Phone::storages`, `mtp::release`),
+/// never one of its files.
+pub(super) const NOT_OPENED: [&str; 7] = ["error-no-device", "error-not-ready", "error-no-storage", "error-use-mount", "error-device-busy", "error-device-kde", "error-device-kde-back"];
+
+/// What a print says of a phone that does not open with `id` (`NOT_OPENED`): nothing opens it again by
+/// itself for a print, and there is no F5 to press or button to release it, as in the grid (D432).
+pub(super) fn said(id: &'static str) -> &'static str {
+    match id {
+        "error-device-busy" | "error-device-kde" | "error-device-kde-back" => "print-phone-busy",
+        "error-use-mount" => "print-phone-not-opened",
+        _ => crate::fault::tried_once(id),
+    }
+}
 
 /// One for each time the files are gone through, counted or printed: plugged in again meanwhile, the
 /// phone is asked again by the next one. Its clones are the same one.
@@ -20,6 +36,8 @@ struct Found {
     why: Option<&'static str>,
     /// Nothing more is asked of it.
     stop: bool,
+    /// Where the files are read from now (`Store::in_use`), kept for the whole print.
+    now: Option<Store>,
 }
 
 impl PhoneGone {
@@ -34,12 +52,16 @@ impl PhoneGone {
     }
 
     /// The read of a file of `store` failed with `e`: the last one, when it is of a phone gone or
-    /// answering nothing (`mtp::stops`); never so for a file damaged, or for a server.
+    /// answering nothing (`mtp::stops`), or back and not opening (`NOT_OPENED`); never so for a file
+    /// damaged, or for a server.
     pub(super) async fn failed(&self, store: &Store, e: &Error) {
-        if let Some((id, _)) = mtp::stops(&[store], e).await {
-            log!("print: nothing more read from the phone: {id}");
-            self.gone(id, true);
-        }
+        let id = match mtp::stops(&[store], e).await {
+            Some((id, _)) => id,
+            None if matches!(store, Store::Mtp(_)) && NOT_OPENED.contains(&e.0) => said(e.0),
+            None => return,
+        };
+        log!("print: nothing more read from the phone: {id}");
+        self.gone(id, true);
     }
 
     /// A sheet of a PDF not read when the pages were counted, with the error `e` of then
@@ -62,6 +84,7 @@ impl PhoneGone {
     /// The bytes of `path` (`listed`: as its folder lists it) to print; `None` when it cannot be read.
     /// With the phone gone, only from the copy on this computer of a file read before. Blocking.
     pub(super) fn read(&self, rt: &tokio::runtime::Handle, store: &Store, path: &str, listed: Option<&File>) -> Option<Vec<u8>> {
+        let store = &self.found().now.get_or_insert_with(|| store.in_use()).clone();
         rt.block_on(async {
             let read = if self.stopped() { view_memory::read_kept(store, path, listed, Use::Whole).await? } else { view_memory::read(store, path, listed, Use::Whole, false).await };
             let e = match read {

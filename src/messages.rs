@@ -669,8 +669,9 @@ impl App {
         // that of a share of the Network block, which is no device.
         let share = |k: &String| self.shares.network.iter().any(|s| s.path == *k);
         self.last_dirs.retain(|k, _| !k.starts_with('/') || k == "/" || d.iter().any(|e| e.path == *k) || share(k));
-        // A phone unplugged: its session is broken; whoever still holds it (the clip of a copy,
-        // the viewer) keeps it, the next opening gets a new one (audit 27/11 T.3, #40).
+        // A phone unplugged: its session is broken; whoever still holds it (the clip of a copy, a page,
+        // a print) takes the new one when it goes on (`Store::in_use`), as the next opening does
+        // (audit 27/11 T.3, #40).
         for s in self.devices.iter().filter_map(|e| e.serial.as_deref()).filter(|s| !has(&d, s)) {
             log!("phone {s}: unplugged, its session forgotten");
             crate::mtp::Phone::forget(s);
