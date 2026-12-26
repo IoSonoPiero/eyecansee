@@ -176,6 +176,27 @@ impl Plugged {
         self.back(true)
     }
 
+    /// The cable out, and the app of `h`, on this phone or with a page of it, seeing it gone by itself:
+    /// its session forgotten, the home folder open (`App::on_devices`).
+    pub(crate) fn lost_in(&self, h: &mut crate::audit_family_1::Harness) {
+        h.until(|a| self.seen_by(a), "the phone among the devices");
+        pull(&self.serial);
+        h.until(|a| !self.seen_by(a) && !a.base.starts_with("mtp://") && a.loader.is_some(), "the phone seen gone, the home folder open");
+    }
+
+    /// The cable back in after `lost_in`, and seen: the app opens nothing of it by itself. `old`, a
+    /// session of before, is still dead.
+    pub(crate) fn back_in(&self, h: &mut crate::audit_family_1::Harness, old: &Store) {
+        self.plugged_again();
+        h.until(|a| self.seen_by(a), "the phone among the devices again");
+        let through_old = h.app.rt.block_on(old.list(&self.path("DCIM/"))).map(|_| ()).map_err(|e| e.0);
+        assert_eq!(through_old, Err(super::DISCONNECTED), "the session of before answers");
+    }
+
+    fn seen_by(&self, a: &crate::App) -> bool {
+        a.devices.iter().any(|d| d.serial.as_deref() == Some(self.serial.as_str()))
+    }
+
     /// `plugged_again`, the phone not ready: it is among the devices and does not open (`plug`).
     #[cfg(all(feature = "print", feature = "pdf"))]
     pub(crate) fn plugged_not_opening(&self) {
