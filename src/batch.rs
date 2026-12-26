@@ -23,6 +23,8 @@ pub(crate) mod pdf;
 mod videos;
 #[cfg(test)]
 mod on_stick;
+#[cfg(all(test, target_os = "linux"))]
+mod stick_full;
 #[cfg(test)]
 mod unplugged;
 

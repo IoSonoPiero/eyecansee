@@ -62,7 +62,13 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec
             let went = match across::file(clip, &from, (to, &dest, existed), size, way, p).await {
                 Ok(went) => went,
                 Err(fail) => {
-                    not_copied(&clip.op, &from, (to, &dest), fail, p).await?;
+                    // The `.xmp` of a photo that has just arrived: whether one was there is known already.
+                    let parted = existed.filter(|_| couples.follows(&from, i >= photos));
+                    not_copied(&clip.op, &from, (to, &dest), fail, p).await.inspect_err(|_| match parted {
+                        Some(true) => p.old_xmp.store(1, Ordering::Relaxed),
+                        Some(false) => p.without_xmp.store(1, Ordering::Relaxed),
+                        None => {}
+                    })?;
                     left(i, &from, size, was);
                     // A photo not copied: its sidecars stay with it, not copied either.
                     if i < photos && !sides.is_empty() {

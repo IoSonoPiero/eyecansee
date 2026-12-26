@@ -262,6 +262,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A copy inside the phone that gets a new name is made under its original's first (`copy_free`).
+    /// With no room left as it is named, the phone is said full, and the copy goes. With the cable out
+    /// by then the phone is asked nothing more, and the copy stays under that name, whole.
+    #[test]
+    fn a_copy_inside_the_phone_not_named_goes() {
+        let _one = super::super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let made_up = b"made up for the tests";
+        for (what, id, left) in [("name-full", "error-phone-full", &[][..]), ("name-gone", super::super::DISCONNECTED, &["a.jpg"])] {
+            let plugged = super::super::unplugged::Plugged::new(what, &[("DCIM/a.jpg", made_up.to_vec())]);
+            std::fs::create_dir_all(plugged.file("Arrived")).unwrap();
+            match id {
+                "error-phone-full" => plugged.refuses_once("rename", || mtp_rs::Error::StorageFull),
+                _ => plugged.goes_when(|call, _| call == "rename"),
+            }
+            let crate::source::Store::Mtp(phone) = &plugged.store else { unreachable!() };
+            let (from, to) = (plugged.path("DCIM/a.jpg"), plugged.path("Arrived/b.jpg"));
+            let r = tokio::runtime::Runtime::new().unwrap().block_on(phone.copy_inside(&from, &to, &std::sync::atomic::AtomicBool::new(false)));
+            assert_eq!(r.map_err(|e| e.0), Err(id), "{what}");
+            let gone = id == super::super::DISCONNECTED;
+            assert_eq!(plugged.asked(), if gone { vec![format!("rename {to}")] } else { Vec::new() }, "{what}: asked with the cable out");
+            assert_eq!(plugged.names("Arrived"), left, "{what}");
+            for file in left.iter().map(|f| format!("Arrived/{f}")).chain(["DCIM/a.jpg".to_string()]) {
+                assert_eq!(std::fs::read(plugged.file(&file)).unwrap(), made_up, "{what}: {file}");
+            }
+        }
+    }
+
     /// TFS (19/12): a copy to a phone whose reader stops halfway leaves nothing there: a new file
     /// goes (the half-written object deleted, `not_uploaded`), a file it was replacing stays as it
     /// was, nothing hidden is left; then a whole write over it replaces it. Checked by hand until

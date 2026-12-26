@@ -375,6 +375,8 @@ async fn copy_via(dir: &Path, from: &Store, src: &str, (to, dest, existed): (&St
 mod tests {
     use super::*;
 
+    mod phone_full;
+
     /// A big file goes through the computer between the two storages and in a copy inside one;
     /// a move inside one storage stays a change of folder on the phone; small files stay the phone's.
     #[test]

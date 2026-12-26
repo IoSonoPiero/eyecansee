@@ -415,6 +415,16 @@ transfer-others-not-moved-after-error = { $n ->
     [one] 1 more file was not moved: it stayed where it was.
    *[other] { $n } more files were not moved: they stayed where they were.
 }
+# A phone gone between a photo and its .xmp file, which was not copied.
+transfer-xmp-missing = { $n ->
+    [one] The .xmp file of 1 photo is missing: it stayed where it was.
+   *[other] The .xmp file of { $n } photos is missing: it stayed where it was.
+}
+# The same, with an .xmp file already there, not replaced.
+transfer-xmp-old = { $n ->
+    [one] Next to 1 photo there is still the old .xmp file: the new one did not arrive.
+   *[other] Next to { $n } photos there is still the old .xmp file: the new one did not arrive.
+}
 # Undo of the last move or copy of files (#377): its box, its end.
 undo-moving-title = Undoing the move
 undo-copying-title = Undoing the copy
@@ -501,6 +511,11 @@ error-phone-name-refused = The phone does not accept the name **"{ $detail }"**:
 name-refused-heading = { $n ->
     [one] 1 item not copied because of its name
    *[other] { $n } items not copied because of their names
+}
+# The same in a move.
+move-name-refused-heading = { $n ->
+    [one] 1 item not moved because of its name
+   *[other] { $n } items not moved because of their names
 }
 name-refused-why = { $n ->
     [one] Its name cannot be used: it stayed where it was.
