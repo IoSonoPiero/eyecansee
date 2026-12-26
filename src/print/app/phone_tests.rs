@@ -4,8 +4,8 @@
 //! are `mtp::unplugged`'s; the files and their names are made up.
 
 use super::*;
-use crate::mtp::DISCONNECTED;
 use crate::mtp::unplugged::Plugged;
+use crate::mtp::{DISCONNECTED, Phone};
 
 const FIVE: [&str; 5] = ["DCIM/a.png", "DCIM/b.png", "DCIM/c.png", "DCIM/d.png", "DCIM/e.png"];
 
@@ -24,6 +24,11 @@ fn chosen(files: &[(String, Vec<u8>)]) -> (Job, Vec<Option<File>>) {
 /// `chosen` of the files of `phone`.
 fn of_phone(phone: &Plugged, files: &[(&str, Vec<u8>)]) -> (Job, Vec<Option<File>>) {
     chosen(&files.iter().map(|(name, data)| (phone.path(name), data.clone())).collect::<Vec<_>>())
+}
+
+/// `phone` as the app has it: the session in use with its serial.
+fn in_use(phone: &Plugged) -> Store {
+    Store::Mtp(Phone::shared(&phone.serial))
 }
 
 /// The sheets of `job` read one after the other for one print: whether each prints, and what is said
@@ -49,15 +54,15 @@ fn a_phone_gone_halfway_is_asked_nothing_more() {
         let files = FIVE.map(|f| (f, photo()));
         let phone = Plugged::new(what, &files);
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let (job, listed) = of_phone(&phone, &files);
-        let job = count(rt.handle(), &phone.store, job, &listed).counted();
+        let (store, (job, listed)) = (in_use(&phone), of_phone(&phone, &files));
+        let job = count(rt.handle(), &store, job, &listed).counted();
         assert_eq!(job.parts, (0..5).map(Part::Image).collect::<Vec<_>>());
         let device = silent.then(|| {
             phone.says(|| mtp_rs::Error::NoAnswer);
             phone.stays_listed()
         });
         phone.goes_when(|_, path| path.ends_with("c.png"));
-        let got = printed(&rt, &phone.store, &job, &listed);
+        let got = printed(&rt, &store, &job, &listed);
         device.flatten().into_iter().for_each(mtp_rs::virtual_device::unregister_virtual_device);
         assert_eq!(got, (vec![true, true, false, false, false], Some(id)), "{what}");
         asked_only(&phone, "c.png");
@@ -76,11 +81,11 @@ fn pages_already_read_print_without_the_phone() {
     let files = [("DCIM/a.png", photo()), ("DCIM/b.tif", tiff.clone()), ("DCIM/c.pdf", pdf.clone()), ("DCIM/d.png", photo()), ("DCIM/e.tif", tiff), ("DCIM/f.pdf", pdf), ("DCIM/g.png", photo())];
     let phone = Plugged::new("print-pages", &files);
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let (job, listed) = of_phone(&phone, &files);
-    let job = count(rt.handle(), &phone.store, job, &listed).counted();
+    let (store, (job, listed)) = (in_use(&phone), of_phone(&phone, &files));
+    let job = count(rt.handle(), &store, job, &listed).counted();
     assert_eq!(job.parts.len(), 11);
     phone.goes_when(|_, path| path.ends_with("d.png"));
-    let got = printed(&rt, &phone.store, &job, &listed);
+    let got = printed(&rt, &store, &job, &listed);
     let there: Vec<bool> = job.parts.iter().map(|p| !matches!(p, Part::Image(3 | 6))).collect();
     assert_eq!(got, (there, Some(DISCONNECTED)));
     asked_only(&phone, "d.png");
@@ -97,29 +102,109 @@ fn a_phone_gone_while_the_pages_are_counted() {
     let files = [("DCIM/a.tif", tiff.clone()), ("DCIM/b.png", photo()), ("DCIM/c.tif", tiff.clone()), ("DCIM/d.pdf", pdf.clone()), ("DCIM/e.pdf", pdf.clone())];
     let phone = Plugged::new("print-count", &files);
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let (job, listed) = of_phone(&phone, &files);
+    let (store, (job, listed)) = (in_use(&phone), of_phone(&phone, &files));
     phone.goes_when(|_, path| path.ends_with("b.png"));
-    let mut job = count(rt.handle(), &phone.store, job, &listed).counted();
+    let mut job = count(rt.handle(), &store, job, &listed).counted();
     asked_only(&phone, "b.png");
     assert_eq!(job.parts, [Part::Image(0), Part::Image(1), Part::Image(2), Part::Unreadable(3), Part::Unreadable(4)]);
     // Printed all the same: the phone, which may be back, is asked for the first file alone.
     let before = phone.asked().len();
-    assert_eq!(printed(&rt, &phone.store, &job, &listed), (vec![false; 5], Some(DISCONNECTED)));
+    assert_eq!(printed(&rt, &store, &job, &listed), (vec![false; 5], Some(DISCONNECTED)));
     assert!(phone.asked()[before..].iter().all(|a| a.ends_with("a.tif")), "{:?}", phone.asked());
     // The PDFs alone: nothing is asked for them, and the phone is said.
     let before = phone.asked().len();
     job.parts.retain(|p| matches!(p, Part::Unreadable(_)));
-    assert_eq!(printed(&rt, &phone.store, &job, &listed), (vec![false; 2], Some(DISCONNECTED)));
+    assert_eq!(printed(&rt, &store, &job, &listed), (vec![false; 2], Some(DISCONNECTED)));
     assert_eq!(phone.asked().len(), before);
 
     let files = [("DCIM/a.tif", tiff), ("DCIM/d.pdf", pdf.clone()), ("DCIM/e.pdf", pdf)];
     let phone = Plugged::new("print-count-pdf", &files);
-    let (job, listed) = of_phone(&phone, &files);
+    let (store, (job, listed)) = (in_use(&phone), of_phone(&phone, &files));
     phone.goes_when(|_, path| path.ends_with("d.pdf"));
-    let job = count(rt.handle(), &phone.store, job, &listed).counted();
+    let job = count(rt.handle(), &store, job, &listed).counted();
     assert_eq!(job.parts, [Part::Page(0, 0), Part::Page(0, 1), Part::Unreadable(1), Part::Unreadable(2)]);
-    assert_eq!(printed(&rt, &phone.store, &job, &listed), (vec![true, true, false, false], Some(DISCONNECTED)));
+    assert_eq!(printed(&rt, &store, &job, &listed), (vec![true, true, false, false], Some(DISCONNECTED)));
     asked_only(&phone, "d.pdf");
+}
+
+/// A photo, a TIFF and a PDF of two pages each, a photo.
+#[cfg(feature = "pdf")]
+fn mixed() -> [(&'static str, Vec<u8>); 4] {
+    [("DCIM/a.png", photo()), ("DCIM/b.tif", tiff_tests::grey_pages(2)), ("DCIM/c.pdf", crate::pdf::fake::file(2, None)), ("DCIM/d.png", photo())]
+}
+
+/// The print of `mixed` on `phone` with the system's window open, and the cable pulled then: the
+/// session the print was asked with, the pages counted, and the phone seen gone (`App::on_devices`).
+#[cfg(feature = "pdf")]
+fn pulled_with_the_window_open(rt: &tokio::runtime::Runtime, phone: &Plugged) -> (Store, Job, Vec<Option<File>>) {
+    let (old, (job, listed)) = (in_use(phone), of_phone(phone, &mixed()));
+    let job = count(rt.handle(), &old, job, &listed).counted();
+    assert_eq!(job.parts, [Part::Image(0), Part::Page(1, 0), Part::Page(1, 1), Part::Page(2, 0), Part::Page(2, 1), Part::Image(3)]);
+    crate::mtp::unplugged::pull(&phone.serial);
+    Phone::forget(&phone.serial);
+    (old, job, listed)
+}
+
+/// The pages of `mixed` already on this computer print, the photos do not.
+#[cfg(feature = "pdf")]
+const PAGES_ALONE: [bool; 6] = [false, true, true, true, true, false];
+
+/// TELRIA (Redmi Note 9 Pro, 26/12): the cable out and in again with the system's window open. The
+/// session the print was asked with is dead for ever, and the phone is there: every sheet prints.
+#[cfg(feature = "pdf")]
+#[test]
+fn a_phone_plugged_in_again_prints_every_sheet() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _engine = crate::pdf::pretend_engine();
+    let (phone, rt) = (Plugged::new("print-again", &mixed()), tokio::runtime::Runtime::new().unwrap());
+    let (old, job, listed) = pulled_with_the_window_open(&rt, &phone);
+    phone.plugged_again();
+    let through_old = rt.block_on(old.read(&phone.path("DCIM/a.png")));
+    assert_eq!(through_old.map_err(|e| e.0), Err(DISCONNECTED), "the session of before is still dead");
+    assert_eq!(printed(&rt, &old, &job, &listed), (vec![true; 6], None));
+}
+
+/// The phone opened again in the grid meanwhile: the print reads with the grid's session, not with
+/// one of its own, which would find the phone busy.
+#[cfg(all(feature = "pdf", not(windows)))]
+#[test]
+fn a_phone_open_again_in_the_grid_is_read_with_its_session() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _engine = crate::pdf::pretend_engine();
+    let (phone, rt) = (Plugged::new("print-grid", &mixed()), tokio::runtime::Runtime::new().unwrap());
+    let (old, job, listed) = pulled_with_the_window_open(&rt, &phone);
+    phone.plugged_again();
+    let grid = Phone::shared(&phone.serial);
+    assert_eq!(printed(&rt, &old, &job, &listed), (vec![true; 6], None));
+    assert!(rt.block_on(grid.session_open()), "read with another session");
+}
+
+/// The phone not back, alone or with another one in its place, with files of the same names: the
+/// print stops as ever at the first photo, and nothing is asked of the other.
+#[cfg(feature = "pdf")]
+#[test]
+fn a_phone_not_back_stops_the_print_also_with_another_in_its_place() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _engine = crate::pdf::pretend_engine();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    for (what, replaced) in [("print-gone", false), ("print-replaced", true)] {
+        let phone = Plugged::new(what, &mixed());
+        let (old, job, listed) = pulled_with_the_window_open(&rt, &phone);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let _other = replaced.then(|| {
+            let other = Plugged::new("print-other", &mixed().map(|(name, _)| (name, b"made up, of another phone".to_vec())));
+            let calls = calls.clone();
+            other.goes_when(move |_, _| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                false
+            });
+            other
+        });
+        assert_eq!(printed(&rt, &old, &job, &listed), (PAGES_ALONE.to_vec(), Some(DISCONNECTED)), "{what}");
+        assert!(phone.asked().iter().all(|a| a.ends_with("a.png")), "{what}: {:?}", phone.asked());
+        assert_eq!(calls.load(Ordering::Relaxed), 0, "{what}: asked of another phone");
+    }
 }
 
 /// A damaged file of a phone that is there, and one a server does not give: that sheet alone is
@@ -130,9 +215,9 @@ fn a_file_not_read_leaves_the_others() {
     let files = [("DCIM/a.png", photo()), ("DCIM/b.png", b"made up, not a picture".to_vec()), ("DCIM/c.png", photo())];
     let phone = Plugged::new("print-damaged", &files);
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let (job, listed) = of_phone(&phone, &files);
-    let job = count(rt.handle(), &phone.store, job, &listed).counted();
-    assert_eq!(printed(&rt, &phone.store, &job, &listed), (vec![true, false, true], None));
+    let (store, (job, listed)) = (in_use(&phone), of_phone(&phone, &files));
+    let job = count(rt.handle(), &store, job, &listed).counted();
+    assert_eq!(printed(&rt, &store, &job, &listed), (vec![true, false, true], None));
 
     let dal = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
     let files = ["a.png", "missing.png", "c.png"].map(|f| (f.to_string(), photo()));

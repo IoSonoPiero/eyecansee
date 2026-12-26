@@ -7,9 +7,13 @@
 //! Two limits: only a call that ends in `Result<_, mtp_rs::Error>` fails here before it is made
 //! (`turn::Answer::failed`); the others (a file begun, or given up) still reach the virtual phone,
 //! and count in `asked` all the same. What is written fails at its first piece (`cut`).
+//!
+//! Plugged in again (`plugged_again`), a session of before stays dead, as the true phone's (TELRIA,
+//! 26/12): mtp-rs's virtual phone goes on answering it. A session is known from its first request.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
 
@@ -22,6 +26,9 @@ type When = Box<dyn FnMut(&str, &str) -> bool + Send>;
 /// The error a call fails with.
 type Failure = fn() -> mtp_rs::Error;
 
+/// A session of the phone: its `Phone::handles`, held so that no other one takes its address.
+type Session = Arc<Mutex<HashMap<String, mtp_rs::mtp::ObjectHandle>>>;
+
 struct Cable {
     serial: String,
     when: Option<When>,
@@ -33,12 +40,25 @@ struct Cable {
     once: Option<(&'static str, Failure)>,
     /// The requests made once the cable was out.
     asked: Vec<String>,
+    /// How many times the cable was put back in, and how many were over at each session's first request.
+    plugs: u32,
+    seen: Vec<(Session, u32)>,
 }
 
 impl Cable {
     fn pull(&mut self) {
         self.out = true;
         self.listed.take().into_iter().for_each(unregister_virtual_device);
+    }
+
+    /// Whether the session of `phone` is one of before the cable was last put back in.
+    fn dead(&mut self, phone: &Phone) -> bool {
+        let since = self.seen.iter().find(|(s, _)| Arc::ptr_eq(s, &phone.handles)).map(|(_, since)| *since);
+        let since = since.unwrap_or_else(|| {
+            self.seen.push((phone.handles.clone(), self.plugs));
+            self.plugs
+        });
+        since < self.plugs
     }
 }
 
@@ -48,9 +68,13 @@ fn cable<T>(serial: &str, f: impl FnOnce(&mut Cable) -> T) -> Option<T> {
     CABLES.lock().unwrap().iter_mut().find(|c| c.serial == serial).map(f)
 }
 
-/// The error of the request `what` for `path`, with the cable of the phone out.
-pub(super) fn refused(serial: &str, what: &str, path: &str) -> Option<mtp_rs::Error> {
-    cable(serial, |c| {
+/// The error of the request `what` for `path`, with the cable of `phone` out, or put back in since its
+/// session was opened.
+pub(super) fn refused(phone: &Phone, what: &str, path: &str) -> Option<mtp_rs::Error> {
+    cable(&phone.serial, |c| {
+        if c.dead(phone) {
+            return Some(mtp_rs::Error::Disconnected);
+        }
         if let Some((_, error)) = c.once.take_if(|(call, _)| *call == what) {
             return Some(error());
         }
@@ -101,8 +125,8 @@ impl Plugged {
         }
         let listed = Some(plug(&serial, &root));
         let error = || mtp_rs::Error::Io { message: "hardware fault or protocol violation".into() };
-        CABLES.lock().unwrap().push(Cable { serial: serial.clone(), when: None, out: false, listed, error, once: None, asked: Vec::new() });
-        Plugged { store: Store::Mtp(std::sync::Arc::new(Phone::new(&serial))), serial, root }
+        CABLES.lock().unwrap().push(Cable { serial: serial.clone(), when: None, out: false, listed, error, once: None, asked: Vec::new(), plugs: 0, seen: Vec::new() });
+        Plugged { store: Store::Mtp(Arc::new(Phone::new(&serial))), serial, root }
     }
 
     pub(crate) fn base(&self) -> String {
@@ -143,11 +167,12 @@ impl Plugged {
         cable(&self.serial, |c| c.when = Some(Box::new(when)));
     }
 
-    /// The cable back in, with what is on the phone now: the phone opened anew.
+    /// The cable back in, with what is on the phone now: the phone opened anew. The sessions of before
+    /// stay dead.
     pub(crate) fn plugged_again(&self) -> Store {
         let listed = plug(&self.serial, &self.root);
-        cable(&self.serial, |c| (c.when, c.out, c.listed) = (None, false, Some(listed)));
-        Store::Mtp(std::sync::Arc::new(Phone::new(&self.serial)))
+        cable(&self.serial, |c| (c.when, c.out, c.listed, c.plugs) = (None, false, Some(listed), c.plugs + 1));
+        Store::Mtp(Arc::new(Phone::new(&self.serial)))
     }
 
     /// The calls fail with `error` then.
