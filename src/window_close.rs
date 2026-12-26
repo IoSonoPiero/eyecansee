@@ -258,10 +258,9 @@ impl App {
         }
     }
 
-    /// EyeCanSee ends (`eframe::App::on_exit`): the settings saved, the phones let go, the player
-    /// closed, the probe of HEIC stopped, the video copies removed, the copies of files opened from a phone or a server fitted
-    /// to their space, and what a copy through this computer left removed.
-    pub(crate) fn at_exit(&mut self) {
+    /// The first of the end, before any wait for a save, as the system may end the process meanwhile: the
+    /// settings of the close saved. No phone nor place a save is using is let go here.
+    fn first_at_exit(&mut self) {
         // First: a start from now on must not hand its address to a copy closing (#192).
         self.single = Default::default();
         // Always saved, so if "remember" is chosen later there is already a folder.
@@ -269,6 +268,12 @@ impl App {
             self.settings.last_location = Some(self.display(&self.dir));
         }
         self.settings.save_at_exit();
+    }
+
+    /// EyeCanSee ends (`eframe::App::on_exit`), after `first_at_exit`: the phones let go, the player
+    /// closed, the probe of HEIC stopped, the video copies removed, the copies of files opened from a phone or a server fitted
+    /// to their space, and what a copy through this computer left removed.
+    pub(crate) fn at_exit(&mut self) {
         crate::mtp::Phone::let_go_all();
         // After "Close EyeCanSee": the copies the phone goes on with, to remove later (#354).
         crate::mtp::at_exit();
@@ -296,10 +301,11 @@ impl App {
 
 impl crate::App {
     /// The window is closed, or its Wayland connection was cut as the session ended, with no ✕ before
-    /// it: the saves under way first, then what is still to start (`at_close`), `at_exit`, and the
-    /// process ends in `END_LIMIT` at most.
+    /// it: the settings first, then the saves under way, what is still to start (`at_close`), `at_exit`,
+    /// and the process ends in `END_LIMIT` at most.
     pub(crate) fn closed(&mut self) {
         log!("the window is closed");
+        self.first_at_exit();
         self.waits_for_saves();
         self.start_once_closed();
         self.at_exit();

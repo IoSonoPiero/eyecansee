@@ -115,6 +115,31 @@ fn the_phone_saved_to_at_the_end_is_let_go() {
     assert_eq!(open, Ok(false), "the session is still open");
 }
 
+/// The system may end the process while a Save is waited for: the last folder is in the settings by then.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_last_folder_is_kept_before_the_wait() {
+    if own_folder("save_dialogs::window_gone_tests::the_last_folder_is_kept_before_the_wait") {
+        return;
+    }
+    let (_, mut h, write) = writing("cut-settings");
+    let settings = crate::settings::config_path("settings.json").unwrap();
+    // Whatever was saved until now.
+    let _ = std::fs::remove_file(&settings);
+    let kept = Arc::new(std::sync::Mutex::new(None));
+    let seen = kept.clone();
+    ends_in(crate::test_wait::limit(crate::test_wait::SECS));
+    once(WAITS, move || {
+        let text = std::fs::read(&settings).unwrap_or_default();
+        *seen.lock().unwrap() = serde_json::from_slice::<serde_json::Value>(&text).ok().map(|s| s["last_location"].clone());
+        write.go();
+    });
+    h.app.ending.running = true;
+    let folder = h.app.display(&h.app.dir);
+    eframe::App::on_exit(&mut h.app);
+    assert_eq!(*kept.lock().unwrap(), Some(folder.into()), "not in the settings as the end waits");
+}
+
 /// With no Save under way the end waits for nothing, dropped or by `on_exit`, and asks logind nothing.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
