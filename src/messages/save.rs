@@ -52,6 +52,7 @@ impl App {
 
     /// The message of `save_failed`, also for a picture left (`save_dialogs::left`).
     pub(crate) fn tell_save_failed(&mut self, e: source::Error, save_as: Option<Act>) {
+        self.save_not_made();
         match e {
             (loader::SKIPPED, detail) => {
                 // Say exactly what would be lost, from what the file is, not from its name (#440).

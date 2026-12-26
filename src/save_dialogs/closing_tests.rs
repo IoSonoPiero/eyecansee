@@ -18,7 +18,7 @@ use crate::replace::seen::meanwhile::{Held, held};
 use crate::transform::Op;
 
 /// a.png turned in the viewer, Ctrl+S and Save: being written, held half way.
-fn writing(name: &str) -> (PathBuf, Harness, Held) {
+pub(super) fn writing(name: &str) -> (PathBuf, Harness, Held) {
     let (dir, mut h) = turned(name);
     let write = save_shown(&mut h);
     (dir, h, write)
@@ -39,11 +39,11 @@ pub(crate) fn save_shown(h: &mut Harness) -> Held {
     write
 }
 
-fn frames(h: &mut Harness) {
+pub(super) fn frames(h: &mut Harness) {
     (0..3).for_each(|_| h.frame(Vec::new()));
 }
 
-fn closing(h: &Harness) -> bool {
+pub(super) fn closing(h: &Harness) -> bool {
     h.commands.contains(&ViewportCommand::Close)
 }
 
@@ -180,7 +180,7 @@ fn photos_of_the_grid_not_written_yet() {
 }
 
 /// Three photos of the grid turned with its command, the write of each held half way, the first begun.
-fn turned_in_the_grid(name: &str) -> (PathBuf, Harness, Vec<Held>) {
+pub(super) fn turned_in_the_grid(name: &str) -> (PathBuf, Harness, Vec<Held>) {
     let dir = folder(name, &["a.png", "b.png", "c.png"]);
     let mut h = Harness::new(&dir);
     let writes: Vec<Held> = h.app.files().iter().map(|f| held(&f.path)).collect();
@@ -294,7 +294,7 @@ fn the_x_over_another_page() {
 }
 
 /// Another program writes over the file while it is saved: nothing of ours is written.
-fn changed_meanwhile(file: &Path) -> Vec<u8> {
+pub(super) fn changed_meanwhile(file: &Path) -> Vec<u8> {
     image::DynamicImage::new_rgb8(20, 10).save(file).unwrap();
     bytes(file)
 }

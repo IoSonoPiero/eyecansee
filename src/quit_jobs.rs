@@ -13,7 +13,9 @@
 //! offers to close anyway (`Quit::stuck`). An encryption or a decryption is cancelled as by its
 //! Cancel, waited for as an export; originals being destroyed, to the end of the file under way (#19). One that fails by itself calls the close off, its
 //! error on the page. The others stop with EyeCanSee, not waited for (a print given up first, so that
-//! nothing comes out). "Keep …" changes nothing. A copy, an undo or a
+//! nothing comes out). "Keep …" changes nothing. Files being saved that are all written before the
+//! answer: EyeCanSee closes by itself, the ✕ was pressed already (D399, 26/12); with one that failed
+//! it stays open, and at the end of any other job. A copy, an undo or a
 //! conversion under way ask their own question first; this one comes when theirs closes.
 
 use std::sync::Arc;
@@ -69,6 +71,11 @@ impl Job {
         matches!(self, Job::Export | Job::Encrypt | Job::Destroy | Job::Decrypt | Job::Write | Job::SaveAs)
     }
 
+    /// A file being saved: the question goes on to close by itself once it is written (`Quit::of_saves`).
+    fn saves(self) -> bool {
+        matches!(self, Job::Write | Job::SaveAs | Job::Save)
+    }
+
     /// The text of the question, its button "Keep …", and the page of the guide (F1).
     fn texts(self) -> (&'static str, &'static str, &'static str) {
         match self {
@@ -108,6 +115,14 @@ pub(crate) struct SaveAs {
 pub(crate) struct Quit {
     /// The question is open.
     pub asking: bool,
+    /// The question open is about files being saved, the first of the jobs under way (`Job::saves`):
+    /// EyeCanSee closes by itself once they are written (D399).
+    of_saves: bool,
+    /// Another job was under way beside them since the question opened: what it says at its end is
+    /// to be read before EyeCanSee closes by itself.
+    beside: bool,
+    /// A save failed, or was given up, since the question opened: EyeCanSee does not close by itself.
+    not_saved: bool,
     /// "Close EyeCanSee" answered (egui's clock): EyeCanSee closes once the jobs it waits for
     /// (`Job::waited`) have ended, or `CLOSE_AT_MOST` later all the same.
     answered: Option<f64>,
@@ -245,9 +260,8 @@ impl App {
         if self.end_the_wait(ctx, ctx.input(|i| i.time), &jobs) {
             return false;
         }
-        let q = &mut self.ending.quit_jobs;
+        self.question_follows(ctx, &jobs);
         if jobs.is_empty() {
-            q.asking = false;
             return false;
         }
         if self.jobs_let_go(&jobs) || others || !ctx.input(|i| i.viewport().close_requested()) {
@@ -261,9 +275,12 @@ impl App {
         let q = &mut self.ending.quit_jobs;
         if q.answered.is_none() {
             log!("close during a job: {jobs:?}, asking first");
-            q.asking = true;
+            if !std::mem::replace(&mut q.asking, true) {
+                (q.beside, q.not_saved) = (false, false);
+            }
             // This close is of these jobs now, no more of a copy left to its phone.
             self.ending.quit_after_transfer = false;
+            self.question_follows(ctx, &jobs);
         } else if no_limit && !q.stuck {
             log!("close during a job: asked again with a file still being saved");
             q.stuck = true;
@@ -276,6 +293,39 @@ impl App {
             }
         });
         true
+    }
+
+    /// The question open follows the jobs still under way. None left: it goes, and if it was about
+    /// files being saved, all of them written, EyeCanSee closes as by the ✕ pressed already (D399);
+    /// what else the ✕ asks about (changes not saved, a copy) is asked then. Not under the question of a
+    /// copy, an undo or a conversion, whose answer says whether to close.
+    fn question_follows(&mut self, ctx: &egui::Context, jobs: &[Job]) {
+        let other = self.other_quit_question();
+        let q = &mut self.ending.quit_jobs;
+        if !q.asking {
+            return;
+        }
+        if let Some(first) = jobs.first() {
+            q.of_saves = first.saves();
+            q.beside |= !jobs.iter().all(|j| j.saves());
+            return;
+        }
+        q.asking = false;
+        if !q.of_saves || q.not_saved || other {
+            return;
+        }
+        if q.beside && (self.error.is_some() || self.answering()) {
+            return;
+        }
+        log!("close during a job: every file saved before the answer, closing now");
+        // As after an answer (`quit_question`): over the editor the ✕ would only end a typing.
+        crate::confirm::keyboard_off_buttons(ctx);
+        self.quit(ctx);
+    }
+
+    /// The question of the ✕ during a copy, an undo or a conversion is open: it comes first.
+    fn other_quit_question(&self) -> bool {
+        self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.undo_quit_asking()
     }
 
     /// After "Close EyeCanSee" (`jobs` under way, `now` egui's clock): `true` once EyeCanSee closes.
@@ -311,9 +361,17 @@ impl App {
 
     /// The same with the window not shown, no frame drawn (`window_close::hidden`), `now` the clock of
     /// this pass: what the jobs send back is read here, or EyeCanSee would close only once its window
-    /// is shown again. `true` when a save failed, and EyeCanSee stays open to say so.
+    /// is shown again. The question about files being saved still open too: closed once they are
+    /// written. `true` when a save failed, and EyeCanSee stays open to say so.
     pub(crate) fn end_the_wait_hidden(&mut self, ctx: &egui::Context, now: f64) -> bool {
-        if self.ending.quit_jobs.answered.is_none() {
+        let q = &self.ending.quit_jobs;
+        if q.asking && q.of_saves {
+            let before = q.not_saved;
+            self.receive(ctx);
+            self.question_follows(ctx, &self.quit_jobs());
+            return self.ending.quit_jobs.not_saved && !before;
+        }
+        if q.answered.is_none() {
             return false;
         }
         self.receive(ctx);
@@ -343,14 +401,22 @@ impl App {
 
     /// A Save as… (`convert_saved`) or a Save (`on_replaced`) failed: a close waiting for it after
     /// "Close EyeCanSee" is called off, as if never asked, so that the error is read and nothing
-    /// (the editor's drawing) is lost; the reviewer, 19/12, point 1.
+    /// (the editor's drawing) is lost; the reviewer, 19/12, point 1. With the question still open
+    /// EyeCanSee does not close by itself.
     pub(crate) fn a_save_failed(&mut self) {
+        self.save_not_made();
         if self.ending.quit_jobs.answered.take().is_some() {
             self.ending.quit_jobs.stuck = false;
             // The turn of the picture shown is asked about again (`drop_saves_prepared`).
             self.ending.quit_dropped_turn = false;
             log!("close during a job: a save failed, EyeCanSee stays open");
         }
+    }
+
+    /// A save came to nothing, failed or given up, one only prepared too: with the question of the ✕
+    /// open, EyeCanSee does not close by itself at the end of the others.
+    pub(crate) fn save_not_made(&mut self) {
+        self.ending.quit_jobs.not_saved = true;
     }
 
     /// EyeCanSee closes, the jobs still under way stopping with it.
@@ -371,9 +437,9 @@ impl App {
     /// copy, an undo or a conversion it waits for that one. "Close EyeCanSee": the export cancelled,
     /// the Save as… stopped, the print given up, and EyeCanSee closed, at once or once the export or
     /// the Save as… has ended (`close_during_jobs`). "Keep …" (the one highlighted, and Esc): nothing changes.
+    /// No answer, and every file saved: closed too (`question_follows`).
     pub(crate) fn quit_jobs_window(&mut self, ctx: &egui::Context) {
-        let other = self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.undo_quit_asking();
-        if other {
+        if self.other_quit_question() {
             return;
         }
         if self.ending.quit_jobs.stuck {
@@ -383,6 +449,8 @@ impl App {
             return;
         }
         let jobs = self.quit_jobs();
+        // Here too, not only at the next ✕ or frame: nothing else may ask for one.
+        self.question_follows(ctx, &jobs);
         let Some(&job) = jobs.first() else { return };
         let (ask, no, _) = job.texts();
         let (to, n) = self.saves_told(&jobs);
