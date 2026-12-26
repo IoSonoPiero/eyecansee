@@ -37,6 +37,9 @@ pub(crate) struct Ending {
     pub(crate) at_close: crate::update::at_close::AtClose,
     /// A close asked while the window is not shown (`hidden`).
     pub(crate) hidden: hidden::Hidden,
+    /// EyeCanSee runs in its window (`app_start::run`), which has not been closed (`closed`): dropped
+    /// like this, the window died by itself. Never in the tests, but where they set it.
+    pub(crate) running: bool,
     /// Whether a ✕ is the end of the desktop's session (`session`).
     pub(crate) session: session::Session,
 }
@@ -291,6 +294,7 @@ impl crate::App {
     /// The window is closed: what is still to start (`at_close`), `at_exit`, then the process ends
     /// in `END_LIMIT` at most.
     pub(crate) fn closed(&mut self) {
+        self.ending.running = false;
         self.start_once_closed();
         self.at_exit();
         crate::process_end::within(END_LIMIT);

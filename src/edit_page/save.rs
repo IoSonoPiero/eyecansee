@@ -529,11 +529,11 @@ impl App {
         // Where it goes, at once (the button waits while it is sent); what it wrote once
         // the file is made (`Msg::EditWritten`); the file written once sent (`edit_saved`).
         if p.over { &mut w.overwritten } else { &mut w.copy }.start(target.clone());
-        self.rt.spawn(async move {
+        self.rt.spawn(crate::save_end::under_way(async move {
             let r = job.await;
             let _ = tx.send(crate::loader::replaced(base, target, r));
             ctx.request_repaint();
-        });
+        }));
         w.ready = None;
         // Saved: closing asks nothing until something changes again (the page stays
         // open after an overwrite too, user 2026-11-06). What counts as saved is the

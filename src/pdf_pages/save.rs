@@ -453,13 +453,13 @@ impl App {
             log!("pdf pages: save {path:?}, {how:?}");
             self.saving.begin(&base, path.clone());
             self.note_original(&base, &path);
-            self.rt.spawn(async move {
+            self.rt.spawn(crate::save_end::under_way(async move {
                 let same: crate::replace::Still = Arc::new(move |now| still(&work.doc.file, &work.seen, now).then_some(()).ok_or(work.changed()));
                 let r = crate::kept::replace_pdf(&store, &base, &path, made.bytes, how, same).await;
                 let r = r.map(|away| _ = slot.set(crate::file_undo::saved::last(&store, &base, &path, away)));
                 let _ = tx.send(crate::loader::replaced(base, path, r));
                 ctx.request_repaint();
-            });
+            }));
         } else {
             let stop = Stop::default();
             log!("pdf pages: {:?} into {path:?}", job.what);
