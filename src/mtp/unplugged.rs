@@ -19,13 +19,18 @@ use crate::source::Store;
 /// Whether the cable goes at this call: what it is, and its path.
 type When = Box<dyn FnMut(&str, &str) -> bool + Send>;
 
+/// The error a call fails with.
+type Failure = fn() -> mtp_rs::Error;
+
 struct Cable {
     serial: String,
     when: Option<When>,
     out: bool,
     /// Where the phone is among the devices, which it leaves as the cable goes; `None`: it stays.
     listed: Option<u64>,
-    error: fn() -> mtp_rs::Error,
+    error: Failure,
+    /// The next call of this kind fails so, the cable still in.
+    once: Option<(&'static str, Failure)>,
     /// The requests made once the cable was out.
     asked: Vec<String>,
 }
@@ -46,6 +51,9 @@ fn cable<T>(serial: &str, f: impl FnOnce(&mut Cable) -> T) -> Option<T> {
 /// The error of the request `what` for `path`, with the cable of the phone out.
 pub(super) fn refused(serial: &str, what: &str, path: &str) -> Option<mtp_rs::Error> {
     cable(serial, |c| {
+        if let Some((_, error)) = c.once.take_if(|(call, _)| *call == what) {
+            return Some(error());
+        }
         if !c.out && c.when.as_mut().is_some_and(|when| when(what, path)) {
             c.pull();
         }
@@ -66,6 +74,13 @@ pub(crate) fn pull(serial: &str) {
     cable(serial, Cable::pull);
 }
 
+/// The phone `serial`, made of the folder `root`, among the devices: where it is there.
+fn plug(serial: &str, root: &std::path::Path) -> u64 {
+    let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.to_path_buf(), read_only: false };
+    let config = VirtualDeviceConfig { serial: serial.into(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
+    register_virtual_device(&config).location_id
+}
+
 /// A phone with files, plugged in until it is told otherwise.
 pub(crate) struct Plugged {
     pub(crate) store: Store,
@@ -84,11 +99,9 @@ impl Plugged {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, data).unwrap();
         }
-        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.clone(), read_only: false };
-        let config = VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, event_poll_interval: std::time::Duration::from_millis(50), ..Default::default() };
-        let listed = Some(register_virtual_device(&config).location_id);
+        let listed = Some(plug(&serial, &root));
         let error = || mtp_rs::Error::Io { message: "hardware fault or protocol violation".into() };
-        CABLES.lock().unwrap().push(Cable { serial: serial.clone(), when: None, out: false, listed, error, asked: Vec::new() });
+        CABLES.lock().unwrap().push(Cable { serial: serial.clone(), when: None, out: false, listed, error, once: None, asked: Vec::new() });
         Plugged { store: Store::Mtp(std::sync::Arc::new(Phone::new(&serial))), serial, root }
     }
 
@@ -130,9 +143,21 @@ impl Plugged {
         cable(&self.serial, |c| c.when = Some(Box::new(when)));
     }
 
+    /// The cable back in, with what is on the phone now: the phone opened anew.
+    pub(crate) fn plugged_again(&self) -> Store {
+        let listed = plug(&self.serial, &self.root);
+        cable(&self.serial, |c| (c.when, c.out, c.listed) = (None, false, Some(listed)));
+        Store::Mtp(std::sync::Arc::new(Phone::new(&self.serial)))
+    }
+
     /// The calls fail with `error` then.
     pub(crate) fn says(&self, error: fn() -> mtp_rs::Error) {
         cable(&self.serial, |c| c.error = error);
+    }
+
+    /// The next call `what` is refused with `error`, once: the phone answers all the others.
+    pub(crate) fn refuses_once(&self, what: &'static str, error: Failure) {
+        cable(&self.serial, |c| c.once = Some((what, error)));
     }
 
     /// The phone stays among the devices, answering nothing: the device to take away at the end.

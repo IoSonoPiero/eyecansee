@@ -119,6 +119,8 @@ fn whole(pc: &Pc, phone: &Plugged, there: &[(&str, &str)]) {
 const GONE: &str = "Il telefono è stato scollegato.";
 const TWO: &str = "2 file su 5 copiati in /to/ prima dell'interruzione.";
 const THREE: &str = "3 file non copiati: gli originali sono rimasti dov'erano.";
+/// A photo and its sidecar.
+const PAIR: [&str; 2] = ["DCIM/a.CR2", "DCIM/a.CR2.xmp"];
 /// Of a move of the five, two of them only copied: the phone was gone before their originals went.
 const MOVED: [&str; 4] = [GONE, "0 file su 5 spostati in /to/ prima dell'interruzione.", "2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano.", "Altri 3 file non spostati: sono rimasti dov'erano."];
 
@@ -288,6 +290,29 @@ fn p267_a_photo_with_its_sidecar() {
     assert_eq!(phone.asked().len(), 1, "{:?}", phone.asked());
     whole(&pc, &phone, &[("a.CR2", "DCIM/a.CR2")]);
     assert_eq!(window(false, &r, &p).1, said(&[GONE, "1 file su 2 copiati in /to/ prima dell'interruzione.", "1 file non copiato: l'originale è rimasto dov'era."]));
+}
+
+/// A sidecar pasted over the old one of a phone, the cable out once the old one is deleted and before
+/// the new one, whole under its hidden name, has its own (`Phone::put_in_place`): it takes it as the
+/// folder is opened again (`Store::recover`).
+#[test]
+fn a_new_file_left_hidden_on_a_phone_takes_its_name() {
+    let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (to, pc) = (phone("hidden-new", &PAIR[1..]), Pc::new("hidden-new"));
+    std::fs::create_dir_all(pc.0.join("DCIM")).unwrap();
+    PAIR.iter().for_each(|f| std::fs::write(pc.0.join(f), format!("made up, new: {f}")).unwrap());
+    let mut deleted = false;
+    to.goes_when(move |what, path| {
+        deleted |= what == "delete" && path.ends_with("/a.CR2.xmp");
+        deleted && what == "rename"
+    });
+    let (_, r, _) = paste((&pc.store(), "test-pc://"), vec![PAIR[0].into()], false, (&to.store, &to.base(), &to.path("DCIM/")));
+    assert_eq!(r.map_err(|e| e.0), Err(crate::mtp::DISCONNECTED));
+    assert_eq!(below(&to.file("DCIM")), [".a.CR2.xmp.eyecansee-new", "a.CR2"]);
+    let again = to.plugged_again();
+    tokio::runtime::Runtime::new().unwrap().block_on(again.list(&to.path("DCIM/"))).unwrap();
+    assert_eq!(below(&to.file("DCIM")), ["a.CR2", "a.CR2.xmp"]);
+    assert_eq!(std::fs::read_to_string(to.file(PAIR[1])).unwrap(), format!("made up, new: {}", PAIR[1]));
 }
 
 /// To another phone, the one read unplugged; and from the computer, the one written.
