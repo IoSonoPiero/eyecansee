@@ -44,6 +44,18 @@ fn two_requests_at_once_open_two_connections() {
     });
 }
 
+/// DUEVIE: a server connected to by its name is known by its number too, to hold back a second save of
+/// a file (`save_dialogs::saving`).
+#[test]
+fn a_server_by_its_name_and_by_its_number() {
+    let (target, _seen) = fake::start();
+    let server = crate::ftp::Server::shared(crate::ftp::Target { host: "localhost".into(), ..target });
+    assert_eq!(tokio::runtime::Runtime::new().unwrap().block_on(server.size("loop/a.jpg")), Ok(10));
+    let mut saving = crate::save_dialogs::saving::Saving::default();
+    saving.begin("ftp://tester@localhost/", "loop/a.jpg");
+    assert!(saving.holds("ftp://tester@127.0.0.1/", "loop/a.jpg"));
+}
+
 /// Audit 6/12 T.6 (2.31): what `with!` does after an operation, as a plain function (`after`):
 /// the connection kept or dropped, the operation tried again or not. Again only on a connection
 /// taken from the pool that turned out broken; once more on a new one would loop.

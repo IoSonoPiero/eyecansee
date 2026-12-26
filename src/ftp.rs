@@ -362,7 +362,7 @@ impl Server {
         self.lists_links.store(tree::lists_links(s.get_welcome_msg().unwrap_or_default()), Ordering::Relaxed);
         // EPSV in IPv6, where PASV cannot work (a Storage Box answers it with 421); PASV in IPv4,
         // where old servers may lack EPSV.
-        if s.get_ref().await.peer_addr().is_ok_and(|a| a.is_ipv6()) {
+        if s.get_ref().await.peer_addr().inspect(|a| crate::save_dialogs::saving::reached(&t.host, a.ip())).is_ok_and(|a| a.is_ipv6()) {
             s.set_mode(Mode::ExtendedPassive);
         } else {
             s.set_mode(Mode::Passive);
