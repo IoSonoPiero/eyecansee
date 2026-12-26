@@ -26,7 +26,7 @@ struct Found {
     why: Option<&'static str>,
     /// Nothing more is asked of it.
     stop: bool,
-    /// The phone as it is reached now (`place`).
+    /// Where the files are read from now (`Store::in_use`), kept for the whole print.
     now: Option<Store>,
 }
 
@@ -72,25 +72,10 @@ impl PhoneGone {
         found.stop |= stop;
     }
 
-    /// Where the files of `store` are read from now: of a phone, the session in use with its serial
-    /// (`Phone::shared`, as the grid takes it), kept for the whole print. The one of when the print was
-    /// asked is dead for ever once the phone was unplugged, also with the phone back (TELRIA, 26/12).
-    fn place(&self, store: &Store) -> Store {
-        let Store::Mtp(asked) = store else { return store.clone() };
-        let now = || {
-            let phone = mtp::Phone::shared(asked.serial());
-            if !Arc::ptr_eq(asked, &phone) {
-                log!("print: phone {}: read with the session in use now, not with the one the print was asked with", phone.serial());
-            }
-            Store::Mtp(phone)
-        };
-        self.found().now.get_or_insert_with(now).clone()
-    }
-
     /// The bytes of `path` (`listed`: as its folder lists it) to print; `None` when it cannot be read.
     /// With the phone gone, only from the copy on this computer of a file read before. Blocking.
     pub(super) fn read(&self, rt: &tokio::runtime::Handle, store: &Store, path: &str, listed: Option<&File>) -> Option<Vec<u8>> {
-        let store = &self.place(store);
+        let store = &self.found().now.get_or_insert_with(|| store.in_use()).clone();
         rt.block_on(async {
             let read = if self.stopped() { view_memory::read_kept(store, path, listed, Use::Whole).await? } else { view_memory::read(store, path, listed, Use::Whole, false).await };
             let e = match read {
