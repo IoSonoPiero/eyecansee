@@ -73,6 +73,9 @@ pub struct Window {
     pub(crate) at: Option<usize>,
     /// All the pages of a TIFF go in the new one (`pages`), not only the page shown.
     pub(crate) all_pages: bool,
+    /// How many pages the file had when its place was left (`App::leave_source`), whose counts go with
+    /// it; `None` of the picture of the editor, which is one page alone.
+    pub(crate) pages: Option<usize>,
     /// The number of the picture this page asked for (`ask`): another is not its own (#200).
     pub(crate) asked: u64,
     /// The frame of a video with its subtitles on (#193): whether they are in it (the box With
@@ -146,6 +149,7 @@ impl Window {
             frame: None,
             at: None,
             all_pages: true,
+            pages: None,
             asked: ask(),
             subtitles: None,
             grabbing: false,
@@ -590,7 +594,7 @@ impl crate::App {
         let size_text = |(w, h): (u32, u32)| i18n.t_args("convert-pixels", &[("w", &w.to_string()), ("h", &h.to_string())]);
         // The other frames or pages are not in the new file shown: its size says nothing beside
         // that of the whole original.
-        let one_of_more = w.place.is_none() && self.animated.contains(&w.path) && self.page_count(&w.path) != Some(1);
+        let one_of_more = self.convert_page_count(w).is_some() || w.place.is_none() && self.animated.contains(&w.path) && self.page_count(&w.path) != Some(1);
         let shown = panel::Shown {
             original: &original.0,
             // As the preview shows it: turned as in the viewer, the numbers of the new one.
