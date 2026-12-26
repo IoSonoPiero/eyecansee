@@ -61,7 +61,9 @@ fn an_encrypted_pdf_saved_over_itself_live() {
     h.key(Key::Enter);
     ended(&mut h);
     assert_eq!((h.app.error.take(), names(file.parent().unwrap())), (None, vec!["a.png".to_string(), "doc.pdf".into()]));
-    assert!(trashed() == [FILE], "the original not in the trash");
+    // Windows has one trash, not the run's: only what came from this file.
+    let gone = if cfg!(windows) { crate::replaced::trashed_from(&file).iter().map(|f| std::fs::read(f).unwrap()).collect() } else { trashed() };
+    assert!(gone == [FILE], "the original not in the trash");
     let saved = std::fs::read(&file).unwrap();
     assert!(saved != FILE && saved.windows(8).any(|w| w == b"/Encrypt"), "not saved, or no longer encrypted");
 

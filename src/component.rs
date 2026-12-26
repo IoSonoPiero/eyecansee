@@ -109,16 +109,16 @@ pub const OCCT: Option<Component> = Some(Component {
 });
 
 /// The same on Windows, built by `tools/build-occt-windows.ps1` (static C runtime, only system DLLs:
-/// 8 MB compressed).
+/// 8 MB compressed) on 26/12 from the same `tools/occt`.
 #[cfg(windows)]
 pub const OCCT: Option<Component> = Some(Component {
     kind: "occt",
-    version: "8.0.2-2",
+    version: "8.0.2-3",
     file: crate::occt_engine::PROGRAM,
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-windows-x64-8.0.2-2.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-windows-x64-8.0.2-3.tar.gz",
     archive: true,
-    sha256: "4b31e3f9bcfbb53a0bf9fc6c1eb788fb79c4dc5765f4cf781f7544d554332e53",
-    size: 7_854_917,
+    sha256: "460b95c2a9d643fdbf5e8268d5d2a56dd11515a0191664b2610b8dd6bf3adc0e",
+    size: 7_886_584,
     shown: "2.0",
 });
 
@@ -150,21 +150,21 @@ pub const PDF: Option<Component> = Some(Component {
 });
 
 /// The engine on Windows, with pdfium.dll next to it, built on Windows 11 by
-/// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-3, PDFium chromium/8206 as 8206-1 (the fix
-/// of CVE-2026-153142), engine 1.5 with protocol 2: it takes the PDFs as bytes, so it works in its
+/// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-4, PDFium chromium/8206 as 8206-1 (the fix
+/// of CVE-2026-153142), engine 1.6 with protocol 3, as Linux's: it takes the PDFs as bytes, so it works in its
 /// box (`pdf_engine/appcontainer.rs`), and still shuts itself in before it reads one
 /// (`pdf-engine/src/fence_windows.rs`); Japanese and Korean not in the PDF are drawn with the fonts
-/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built on Windows 11 from 3a3cb086, which its
+/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built on 26/12 from 71a80891, which its
 /// LICENSES-PDF.txt names. Shown as 1.1, like Linux's.
 #[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8206-3",
+    version: "8206-4",
     file: "eyecansee-pdf-engine.exe",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8206-3.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8206-4.tar.gz",
     archive: true,
-    sha256: "62326ac389b683b9923bba6abeb9a880bfb46d1d463800d753037b005c0a9583",
-    size: 7_389_879,
+    sha256: "8911c07c71cbfe9f481b94834c4d4e26764ee1aee777cff94a01df174e85dac4",
+    size: 7_391_969,
     shown: "1.1",
 });
 
