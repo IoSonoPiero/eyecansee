@@ -75,13 +75,16 @@ impl From<File> for Item {
 }
 
 /// A line of LIST as `suppaftp` reads it: a link with Go's letter ("Lrwxrwxrwx") as one with the
-/// usual "l". Only an "L" followed by the nine letters of the permissions.
+/// usual "l", and without the sign `ls` puts right after the permissions, "+" (an ACL), "."
+/// (SELinux) or "@" (macOS): `suppaftp` refused the line, and the item was not seen (26/12,
+/// FTPLST). Only a letter followed by the nine of the permissions; nothing after the sign changes.
 fn usual(line: &str) -> std::borrow::Cow<'_, str> {
-    let perms = line.get(1..10).is_some_and(|p| p.chars().all(|c| "-rwxsStT".contains(c)));
-    match line.strip_prefix('L') {
-        Some(rest) if perms => format!("l{rest}").into(),
-        _ => line.into(),
+    if !line.get(1..10).is_some_and(|p| p.chars().all(|c| "-rwxsStT".contains(c))) {
+        return line.into();
     }
+    let (mode, rest) = line.split_at(10);
+    let rest = rest.strip_prefix(['+', '.', '@']).unwrap_or(rest);
+    format!("{}{rest}", mode.replace('L', "l")).into()
 }
 
 /// A line of MLSD as `suppaftp` reads it: a link as ProFTPD ("type=OS.unix=symlink",
@@ -545,5 +548,53 @@ mod tests {
         }
         // A line with no facts is its name, whole.
         assert_eq!(items(" type=OS.unix=symlink;UNIX.mode=0777; x", true)[0].name, "type=OS.unix=symlink;UNIX.mode=0777; x");
+    }
+
+    /// 26/12, FTPLST: LIST of a server that runs `ls` puts a sign right after the permissions, "+"
+    /// (an ACL), "." (SELinux) or "@" (macOS), which `suppaftp` refuses: the item was not listed.
+    /// Read as without it, its name for sure or not (`Item::sure`) as before, Go's links too.
+    #[test]
+    fn signs_after_the_permissions_of_list() {
+        let at = "2 me       users        4096 Oct 30 09:10";
+        for (mode, name, read, link, sure) in [
+            ("drwxr-xr-x", "made-up", "made-up", false, true),
+            ("-rw-r--r--", "made-up.jpg", "made-up.jpg", false, true),
+            ("drwxrwsr-t", "made-up", "made-up", false, true),
+            ("lrwxrwxrwx", "made-up -> /target", "made-up", true, true),
+            ("lrwxrwxrwx", "a -> b -> /target", "a", true, false),
+            ("Lrwxrwxrwx", "made-up", "made-up", true, true),
+            // Alone, with a space in front: `items` takes it for the server's, and never for sure.
+            ("drwxr-xr-x", " made-up", "made-up", false, false),
+        ] {
+            let line = |sign: &str| format!("{mode}{sign} {at} {name}");
+            let without = items(&line(""), false);
+            assert!(matches!(&without[..], [f] if f.name == read && f.dir == mode.starts_with('d') && f.link == link && f.sure == sure && f.size == 4096), "{mode} {name}: {without:?}");
+            for sign in ["+", ".", "@"] {
+                assert_eq!(items(&line(sign), false), without, "{mode}{sign} {name}");
+                // Before the spaces are told as well (`Item::front`).
+                assert_eq!(super::read(&line(sign), false), super::read(&line(""), false), "{mode}{sign} {name}");
+            }
+        }
+        // The name as the line writes it is still there to be said (`Item::written`).
+        assert_eq!(items(&format!("drwxr-xr-x+ {at}  made-up"), false)[0].written.as_deref(), Some(" made-up"));
+        // A folder beside a link whose name could be read as its own: neither for sure.
+        let beside = items(&format!("drwxr-xr-x+ {at}  x\r\nlrwxrwxrwx. {at} x -> /target\r\n"), false);
+        assert_eq!(beside.iter().map(|f| (f.name.as_str(), f.link, f.sure)).collect::<Vec<_>>(), [(" x", false, false), ("x", true, false)]);
+    }
+
+    /// 26/12, FTPLST: only one sign, right after the ten characters of the permissions, is left
+    /// out: those of a name stay, and a line with anything else there is not read, as before.
+    #[test]
+    fn other_signs_of_list_are_kept() {
+        let at = "2 me       users        4096 Oct 30 09:10";
+        for name in ["a+b.jpg", "+", ".made-up", "@made-up.jpg", "a. b+ c@.jpg", "drwxr-xr-x+ x"] {
+            for mode in ["-rw-r--r--", "-rw-r--r--+", "-rw-r--r--."] {
+                let found = items(&format!("{mode} {at} {name}"), false);
+                assert!(matches!(&found[..], [f] if f.name == name && f.sure && f.written.is_none()), "{mode} {name}: {found:?}");
+            }
+        }
+        for mode in ["drwxr-xr-x++", "drwxr-xr-x*", "drwxr-xr-x +", "drwxr-xr+-x", "+drwxr-xr-x"] {
+            assert_eq!(parse(&format!("{mode} {at} made-up"), false), None, "{mode}");
+        }
     }
 }
