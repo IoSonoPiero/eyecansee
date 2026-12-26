@@ -85,7 +85,7 @@ pub fn put_away(file: &Path, how: Deletion) -> Result<Away, Error> {
         std::fs::create_dir_all(&trash).map_err(|e| failed(&e))?;
         let taken = std::fs::read_dir(&trash).map_err(|e| failed(&e))?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         let held = trash.join(crate::source::free_name(&taken, &own));
-        std::fs::rename(file, &held).map_err(|e| failed(&e))?;
+        crate::source::rename_patient(file, &held).map_err(|e| failed(&e))?;
         return Ok(Away::Folder { place: file.to_path_buf(), held, size: meta.len(), modified: meta.modified().ok() });
     }
     let (place, from) = (as_kept(file), now());
@@ -176,7 +176,7 @@ fn bring_back_told(away: &Away, trash: &Trash, half: &Half) -> Result<(), Why> {
             if meta.len() != *size || meta.modified().ok() != *modified {
                 return Err(Why::Gone);
             }
-            std::fs::rename(held, place).map_err(|e| Why::Failed(e.to_string()))?;
+            crate::source::rename_patient(held, place).map_err(|e| Why::Failed(e.to_string()))?;
             // The trash folder goes when nothing else is in it.
             if let Some(dir) = held.parent() {
                 let _ = std::fs::remove_dir(dir);
