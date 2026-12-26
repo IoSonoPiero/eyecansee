@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// `GetDriveTypeW`'s answers.
 #[cfg_attr(not(windows), allow(dead_code))]
-const DRIVE_REMOVABLE: u32 = 2;
+pub(crate) const DRIVE_REMOVABLE: u32 = 2;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) const DRIVE_FIXED: u32 = 3;
 #[cfg_attr(not(windows), allow(dead_code))]

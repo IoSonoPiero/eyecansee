@@ -300,6 +300,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `save_live_excluded` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
 - `save_live_lossless` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
 - `save_live_readonly` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
+- `a_real_stick_known_on_windows_live` (src/stick.rs): Windows, needs a USB stick: EYECANSEE_STICK=<a folder of it>, TEMP on a disk inside
 - `save_live_usbw_paste_on_a_stick` (src/transfer/on_stick.rs): needs a USB stick: EYECANSEE_STICK
 - `save_live_recover` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
 - `save_live_trash_leftover` (src/loader.rs): uses the real system trash

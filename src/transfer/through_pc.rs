@@ -110,7 +110,8 @@ pub(crate) fn room_for(size: u64, stick: &Path) -> bool {
 }
 
 /// An empty file in `folder`, with the extension of `name`, which FFmpeg reads: for a video on its way
-/// to a USB stick (`ffmpeg_files`). Left by force, it goes as the others (`remove_left`).
+/// to a USB stick (`ffmpeg_files`). Left by force, it goes as the others (`remove_left`). By its real path:
+/// FFmpeg, started by the Microsoft Store copy, does not see that copy's cache folder (`for_a_child`).
 pub(crate) fn new_file_for(name: &str) -> std::io::Result<PathBuf> {
     let dir = folder().ok_or_else(|| std::io::Error::other("no cache folder"))?;
     let ext = crate::trash::plain_ext(name).map_or_else(String::new, |e| format!(".{e}"));
@@ -121,7 +122,7 @@ pub(crate) fn new_file_for(name: &str) -> std::io::Result<PathBuf> {
         std::fs::remove_file(&file)?;
         std::os::unix::fs::symlink("/dev/full", &file)?;
     }
-    Ok(file)
+    Ok(crate::win_root::for_a_child(file))
 }
 
 /// What the names in `folder` of the files that stay there start with (`Held::keep`).
