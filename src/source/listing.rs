@@ -77,6 +77,9 @@ pub struct Listing {
     /// Hidden files of an interrupted "Save" (`save_names`), for `Store::recover`: their size and
     /// date tell whether one is still being written.
     pub leftovers: Vec<File>,
+    /// Files whose last change was cut short, given up by this reading: they are as they were before
+    /// it (`Store::recover`), and it is said once (`App::save_cut_said`).
+    pub cut_short: Vec<String>,
     /// Files in Android's trash (`android_trashed`): shown in the folder's trash, not here.
     pub trashed: Vec<File>,
     /// Names of what the grid leaves out: files that are not media, hidden items (a name starting

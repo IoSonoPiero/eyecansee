@@ -2681,6 +2681,13 @@ save-animated = Le modifiche non si possono salvare sopra **{ $detail }**.
     È un'immagine animata: salvandoci sopra resterebbe solo il primo fotogramma.
 # Under the question of Save, and of Overwrite in the editor, on a TIFF of several pages.
 save-one-page = Cambierà solo la pagina **{ $page }** di { $total }: le altre resteranno come sono.
+# In the error bar, once, as a folder is opened again: the rest of a change cut short was taken away.
+save-cut-short = { $n ->
+    [one] L'ultima modifica a { $name } non è stata completata.
+        Il file è com'era prima.
+   *[other] L'ultima modifica a { $n } file non è stata completata.
+        I file sono com'erano prima.
+}
 # Not saved: the file of several pages (a TIFF, a PDF) was written meanwhile by another program.
 save-file-changed = **{ $detail }** nel frattempo è cambiato, e forse le sue pagine non sono più le stesse: non è stato salvato niente.
 # The same for a file without pages: any photo, a TIFF or a PDF of one page.

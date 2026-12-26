@@ -94,7 +94,7 @@ fn d16d_a_paste_killed_halfway_leaves_no_file_with_its_name() {
         let listing = op.list("").await.unwrap();
         assert!(listing.files.is_empty() && listing.leftovers.is_empty(), "shown, or taken for the rest of a save");
         let file = source::File { path: left[0].clone(), size: PIECE as u64, modified: String::new() };
-        assert!(!op.recover("", &[file]).await, "touched by recover");
+        assert!(!op.recover("", &[file], &mut Vec::new()).await, "touched by recover");
 
         assert_eq!(whole(&op, "new.jpg", WHOLE.len() as u64, WHOLE).await, Ok(()));
         assert!(std::fs::read(dir.join("new.jpg")).unwrap() == WHOLE);

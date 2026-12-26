@@ -162,8 +162,29 @@ fn with_no_save_the_end_is_at_once() {
     }
 }
 
+/// The folder of `file` opened again, or `file` itself (`shown`), after a Save cut short: the error bar
+/// says that the file is as it was, to a screen reader too, until its ✕; read again, no more (D431).
+fn said_once(file: &Path, shown: bool) {
+    use crate::folder_gone::tests::LISTED;
+    let dir = file.parent().unwrap();
+    let mut h = Harness::start(&if shown { file.display().to_string() } else { format!("{}/", dir.display()) });
+    h.ctx.enable_accesskit();
+    h.until(|a| if shown { a.viewing.is_some() && a.zoom_of == a.viewing } else { !a.files().is_empty() }, "opened again");
+    super::closing_tests::frames(&mut h);
+    let said = h.app.i18n.t_plain("save-cut-short", &[("n", "1"), ("name", "a.png")]);
+    assert_eq!(h.app.error.as_ref(), Some(&said), "shown {shown}");
+    assert!(h.announced.contains(&said), "not to a screen reader: {:?}", h.announced);
+    assert!(!half_way(dir), "{:?}", names(dir));
+    h.app.error = None;
+    let before = LISTED.get();
+    h.app.tx.send(crate::loader::Msg::Changed).unwrap();
+    h.until(|_| LISTED.get() > before, "read again");
+    super::closing_tests::frames(&mut h);
+    assert_eq!(h.app.error, None, "said again");
+}
+
 /// The Save does not end within the limit, waited for by the drop or by `on_exit`: the original is
-/// whole under its name, and what was left hidden goes when the folder is opened again.
+/// whole under its name, and what was left hidden goes when the folder is opened again, which is said.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn a_save_past_the_limit_leaves_the_original() {
@@ -174,7 +195,7 @@ fn a_save_past_the_limit_leaves_the_original() {
     let name = if cut { "late-cut" } else { "late-dropped" };
     let file = guard().join(name).join("a.png");
     if phase().ends_with("open") {
-        opened_again(&file);
+        said_once(&file, cut);
         assert_eq!(size(&file), (8, 6));
         return;
     }

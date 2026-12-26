@@ -273,6 +273,7 @@ impl App {
             return;
         }
         let mut r = r;
+        let cut_short = r.as_mut().map(|l| std::mem::take(&mut l.cut_short)).unwrap_or_default();
         if let Ok(l) = &mut r {
             // What View > Show leaves out is taken all the same: Save frame… of a video wrote
             // over the photo with its name beside it (audit 6/12 F.1, `convert_free`).
@@ -320,6 +321,7 @@ impl App {
             self.start_found();
             self.pixels_again();
         }
+        self.save_cut_said(&dir, &cut_short);
     }
 
     /// The file asked to be shown at the start (`start`: an image opened, or the one in the viewer

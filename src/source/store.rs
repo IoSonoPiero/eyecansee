@@ -122,20 +122,25 @@ impl Store {
     /// read while a file of it was being saved over, and was not there for a moment, is read again
     /// once that save has ended (SALVGR).
     pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
+        // Told by the reading that gave them up, whichever is the one kept.
+        let mut cut_short = Vec::new();
         // Each time for another save: a few, never for ever.
         for _ in 0..5 {
             let saves = crate::save_lock::watch();
             // On the heap: held in the futures of all that lists, it is too much for a thread's stack.
-            let listing = Box::pin(self.list_tidied(dir)).await?;
+            let mut listing = Box::pin(self.list_tidied(dir, &mut cut_short)).await?;
             // Out of `watched`: waiting for a save is no silence of the place.
             if !Box::pin(saves.read_too_soon(self, dir, &listing)).await {
+                listing.cut_short = cut_short;
                 return Ok(listing);
             }
         }
-        Box::pin(self.list_tidied(dir)).await
+        let mut listing = Box::pin(self.list_tidied(dir, &mut cut_short)).await?;
+        listing.cut_short = cut_short;
+        Ok(listing)
     }
 
-    async fn list_tidied(&self, dir: &str) -> Result<Listing, Error> {
+    async fn list_tidied(&self, dir: &str, cut_short: &mut Vec<String>) -> Result<Listing, Error> {
         crate::place_watch::watched(self.place(dir), async {
             if is_trash(dir) {
                 // Android's trashed files of the folder show up in its trash, with the trash folder's
@@ -153,7 +158,7 @@ impl Store {
             let mut listing = self.list_aside(dir).await?;
             // The hidden files of a save on its way are left as they are: no need to read the names.
             let waiting: Vec<File> = listing.leftovers.iter().filter(|f| !crate::trash::being_saved(self, dir, f)).cloned().collect();
-            if !waiting.is_empty() && self.recover(dir, &waiting).await {
+            if !waiting.is_empty() && self.recover(dir, &waiting, cut_short).await {
                 listing = self.list_aside(dir).await?;
             }
             if !listing.trashed.is_empty() {
