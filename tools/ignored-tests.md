@@ -109,6 +109,7 @@ In the Windows test machine, with the test executable built there (`--no-default
 - `quoted_paths_run_in_powershell_live` (src/update.rs): runs PowerShell
 - `zip_script_runs_in_powershell_live` (src/update.rs): runs PowerShell
 - `desktop_icon_live` (src/desktop_icon_win.rs): Windows shell, in a VM
+- `smooth_live_passes_as_the_processor` (src/smooth_gpu/live.rs): the filter of pictures shown smaller, on every card DirectX 12 lists, the software one too: in Windows 10 and 11, --nocapture for the names of the cards (on Linux with Vulkan)
 - `registry_live` (src/system_theme/registry.rs): reads this PC's registry
 - `mtp_wpd_copy_probe_live` (src/mtp/probe.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
 - `mtp_wpd_copy_inside_live` (src/mtp/probe.rs): needs the phone, EYECANSEE_MTP=<serial> and EYECANSEE_MTP_BIG
