@@ -835,10 +835,9 @@ pub(crate) mod tests {
         h.frame(Vec::new());
         let left = cells(&h).iter().map(|c| c.left()).fold(f32::MAX, f32::min);
         assert!(left < 500.0, "the left panel as wide as the last folder's path: the grid starts at {left}");
-        let home = local.display().to_string();
         let target_of = |h: &Harness| {
             let d = h.app.drag.now.as_ref().expect("a drag under way");
-            d.seen.iter().find(|(_, t)| matches!(&t.to, To::Address(a) if a.trim_end_matches('/') == home)).map(|(r, _)| r.center()).unwrap_or_else(|| panic!("the computer's folder not a place to drop: {:?}", d.seen))
+            d.seen.iter().find(|(_, t)| matches!(&t.to, To::Address(a) if std::path::Path::new(a) == local)).map(|(r, _)| r.center()).unwrap_or_else(|| panic!("the computer's folder not a place to drop: {:?}", d.seen))
         };
         let c = cells(&h);
         drag_to(&mut h, c[0].center(), c[0].center() + vec2(40.0, 40.0));
@@ -1023,10 +1022,9 @@ pub(crate) mod tests {
         h.app.open_source(&ctx, &address);
         h.until(|a| a.base.starts_with("sftp://") && a.files().len() == 2, "the folder on the server listed");
         h.frame(Vec::new());
-        let home = local.display().to_string();
         let at_home = |h: &Harness| {
             let d = h.app.drag.now.as_ref().expect("a drag under way");
-            d.seen.iter().find(|(_, t)| matches!(&t.to, To::Address(a) if a.trim_end_matches('/') == home)).map(|(r, _)| r.center()).expect("the computer's folder not a place to drop")
+            d.seen.iter().find(|(_, t)| matches!(&t.to, To::Address(a) if std::path::Path::new(a) == local)).map(|(r, _)| r.center()).expect("the computer's folder not a place to drop")
         };
         for (i, (name, mods)) in [("a.png", Modifiers::NONE), ("b.png", Modifiers::SHIFT)].into_iter().enumerate() {
             let c = cells(&h);
