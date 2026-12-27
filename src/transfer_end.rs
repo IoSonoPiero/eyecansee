@@ -216,7 +216,9 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
     // Not replaced (#377): the file there, and the system's words; the whole sentence in Copy.
     let kept = kept.iter().map(|(_, dest, e)| failing(into, dest, e.1.split_once('\u{1}').map_or(e.1.as_str(), |(_, raw)| raw).to_string(), e));
     let folder = failed.iter().any(|(path, _)| path.ends_with('/'));
-    let failed = failed.iter().map(|(path, e)| failing(from, path, i18n.brief(e.0, &e.1).unwrap_or_default(), e));
+    // Of a file gone a phone gives only the path.
+    let brief = |(id, detail): &source::Error| i18n.brief(id, detail).or_else(|| (*id == source::NOT_FOUND).then(|| i18n.t("fault-not-found-brief"))).unwrap_or_default();
+    let failed = failed.iter().map(|(path, e)| failing(from, path, brief(e), e));
     let done = Done::of(p, cut);
     let why = done.why.filter(|_| done.kept == 0).and_then(|e| crate::ftp::stopped::kept(i18n, e));
     // Stopped by files that did not arrive whole, one after the other: those not even tried (D347).

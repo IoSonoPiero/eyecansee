@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
-use super::{Clip, List, Planned, Progress};
+use super::{Clip, List, Planned, Progress, vanished};
 use crate::source::{Deletion, Error, NOT_FOUND, SILENT, Store, given_back, name, parent};
 
 /// Before a move writes over an item there or into a folder there (`super::checked`, before
@@ -26,7 +26,13 @@ pub(super) async fn not_onto_itself(clip: &Clip, (to, to_base, same): (&Store, &
     let mut told = HashSet::new();
     for item in plan.iter().filter(|c| c.2 && !c.0.is_empty() && !super::left_below(&c.0, p)) {
         let Some(list) = copied.get(&item.0) else {
-            if places_unknown(to) && told.insert(parent(&item.0)) {
+            let dir = parent(&item.0);
+            if places_unknown(to) && !told.contains(&dir) {
+                // Gone since the copy, it cannot be put aside: nor is it renamed (`vanished`).
+                if vanished::went(&clip.op, &item.0, &clip.op.names(&dir).await.unwrap_or_default()).await {
+                    continue;
+                }
+                told.insert(dir);
                 not_the_same(&clip.op, &item.0, to, &item.1).await?;
             }
             continue;

@@ -55,6 +55,7 @@ mod through_pc;
 mod trashes;
 #[cfg(test)]
 mod unplugged;
+mod vanished;
 #[cfg(test)]
 pub use by_phone::LONG_SECS;
 pub use by_phone::{Bar, Data, Leave, Note, Seen, view};
@@ -69,6 +70,7 @@ use left_out::{failed, make_folder};
 use names::Names;
 use renames::renames;
 use trashes::{place, trash_left};
+use vanished::Vanished;
 #[cfg(test)]
 use {item::{copy_file, writing_guard}, left_out::Fail, renames::renamed_on_device, std::sync::atomic::AtomicBool};
 
@@ -237,6 +239,10 @@ async fn sidecars(clip: &Clip) -> HashMap<String, Vec<String>> {
         if !folders.contains_key(&dir) {
             folders.insert(dir.clone(), clip.op.names(&dir).await.unwrap_or_default());
         }
+        // Gone since the copy (D436.1): its sidecar stays, one it shared is of the other photo alone.
+        if vanished::went(&clip.op, src, &folders[&dir]).await {
+            continue;
+        }
         let mut found = Vec::new();
         for (side, shared) in crate::sidecar_follow::its_sidecars(&clip.op, src, &folders[&dir]).await {
             // TD13: one shared with another photo goes in a move only with all of them.
@@ -367,7 +373,8 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     // Everything to copy, with sizes for the progress bar; a photo's sidecars after it. What is
     // copied for sure first, then every check, before anything is renamed, deleted or made.
     let start = Instant::now();
-    let (sure, stops) = checked(clip, (to, to_base, same), &plan, p).await?;
+    let mut vanished = Vanished::default();
+    let (sure, stops) = checked(clip, (to, to_base, same), &mut plan, (p, &mut vanished)).await?;
     let looked = start.elapsed();
 
     // On the same device a move is a rename, unless a folder has to merge into an existing one;
@@ -378,14 +385,10 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     copies.retain(|e| exact::item(clip, to, e, p));
 
     let start = Instant::now();
-    let lists = lists_after(clip, (to, to_base), &copies, sure, !stops, p).await?;
+    let (copies, lists) = lists_after(clip, (to, to_base), copies, sure, !stops, (p, &mut vanished)).await?;
+    vanished.tell(copies.is_empty() && gone.is_empty(), p)?;
     last_look::dates_agree(clip, &lists, p).await;
-    // Counted as the files chosen: a photo with its sidecars is one.
-    let files = || lists.iter().zip(&copies).flat_map(|(l, c)| &l[..l.len() - c.3.len()]).filter(|(s, _, _)| !s.ends_with('/'));
-    // Added to the renames counted above, if any.
-    p.files_total.fetch_add(files().count(), Ordering::Relaxed);
-    p.to_come.store(files().count(), Ordering::Relaxed);
-    p.total.fetch_add(lists.iter().flatten().filter(|(s, _, _)| !s.ends_with('/')).map(|(_, _, size)| size).sum(), Ordering::Relaxed);
+    count(&copies, &lists, p);
     *p.looked.lock().unwrap() = (looked + start.elapsed()).as_secs_f64();
     let _ = p.started.set(Instant::now());
 
@@ -433,6 +436,15 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     leaving.leave(clip, to, p, gone).await
 }
 
+/// What is to be copied (`lists`, of the items `copies`), added to the renames counted before it, if
+/// any. Counted as the files chosen: a photo with its sidecars is one.
+fn count(copies: &[Planned], lists: &[List], p: &Progress) {
+    let files = lists.iter().zip(copies).flat_map(|(l, c)| &l[..l.len() - c.3.len()]).filter(|(s, _, _)| !s.ends_with('/')).count();
+    p.files_total.fetch_add(files, Ordering::Relaxed);
+    p.to_come.store(files, Ordering::Relaxed);
+    p.total.fetch_add(lists.iter().flatten().filter(|(s, _, _)| !s.ends_with('/')).map(|(_, _, size)| size).sum(), Ordering::Relaxed);
+}
+
 /// Everything to copy of one item of the plan: (source, destination, size), as `lists_of` reads it.
 type List = Vec<(String, String, u64)>;
 
@@ -444,54 +456,72 @@ type List = Vec<(String, String, u64)>;
 /// after the copy, the file was written over itself). A check made after a rename or a folder
 /// made left them there when it stopped the move. Returns those lists by source, and whether a
 /// check could stop the move: then no folder is made before it is copied, here and after the
-/// renames (`lists_after`); otherwise one shows up at once, as it is listed.
-async fn checked(clip: &Clip, (to, to_base, same): (&Store, &str, bool), plan: &[Planned], p: &Progress) -> Result<(HashMap<String, List>, bool), Error> {
+/// renames (`lists_after`); otherwise one shows up at once, as it is listed. The items found gone
+/// (`Vanished`) are taken off `plan`.
+async fn checked(clip: &Clip, (to, to_base, same): (&Store, &str, bool), plan: &mut Vec<Planned>, (p, vanished): (&Progress, &mut Vanished)) -> Result<(HashMap<String, List>, bool), Error> {
     let stops = clip.cut && plan.iter().any(|e| e.2 && !e.0.is_empty());
     let sure: Vec<Planned> = plan.iter().filter(|e| !renames::renamed(clip, same, e)).cloned().collect();
-    let lists = lists_of(clip, to, &sure, p, !stops).await?;
-    let sure: HashMap<String, List> = sure.into_iter().map(|e| e.0).zip(lists).collect();
+    let lists = lists_of(clip, to, &sure, (p, vanished), !stops).await?;
+    let sure: HashMap<String, List> = sure.into_iter().zip(lists).filter_map(|(e, list)| Some((e.0, list?))).collect();
+    plan.retain(|e| renames::renamed(clip, same, e) || sure.contains_key(&e.0));
     originals::not_onto_itself(clip, (to, to_base, same), plan, &sure, p).await?;
     Ok((sure, stops))
 }
 
-/// The lists of `copies`, what is left to copy after the renames (`paste`), in their order: those
+/// What is left to copy after the renames (`paste`), `copies` without the items found gone
+/// (`Vanished`), and the list of each, in their order: those
 /// read before the checks (`sure`, by source), and for what a rename could not move (another
 /// disk), read now (`make`: its folder made at once) and checked by the real places
 /// (`originals::within`), known only once the rename was tried. Never `not_the_same`: the items
 /// told apart that way are never renamed (`originals::not_onto_itself`).
-async fn lists_after(clip: &Clip, (to, to_base): (&Store, &str), copies: &[Planned], mut sure: HashMap<String, List>, make: bool, p: &Progress) -> Result<Vec<List>, Error> {
-    let mut lists = Vec::new();
+async fn lists_after(clip: &Clip, (to, to_base): (&Store, &str), copies: Vec<Planned>, mut sure: HashMap<String, List>, make: bool, (p, vanished): (&Progress, &mut Vanished)) -> Result<(Vec<Planned>, Vec<List>), Error> {
+    let (mut there, mut lists) = (Vec::new(), Vec::new());
     for c in copies {
-        if let Some(list) = sure.remove(&c.0) {
-            lists.push(list);
-            continue;
-        }
-        let list = lists_of(clip, to, std::slice::from_ref(c), p, make).await?.remove(0);
-        if clip.cut && c.2 && !c.0.is_empty() && !left_below(&c.0, p) {
-            originals::within(clip, (to, to_base), &c.0, &list).await?;
-        }
+        let list = match sure.remove(&c.0) {
+            Some(list) => list,
+            None => {
+                let Some(list) = lists_of(clip, to, std::slice::from_ref(&c), (p, vanished), make).await?.remove(0) else { continue };
+                if clip.cut && c.2 && !c.0.is_empty() && !left_below(&c.0, p) {
+                    originals::within(clip, (to, to_base), &c.0, &list).await?;
+                }
+                list
+            }
+        };
+        there.push(c);
         lists.push(list);
     }
-    Ok(lists)
+    Ok((there, lists))
 }
 
 /// Everything to copy of each item of `copies` (`paste`), with sizes for the progress bar: a
 /// folder's items (`folder_items`; `make`: the folder made at once), a photo's sidecars after it.
-async fn lists_of(clip: &Clip, to: &Store, copies: &[Planned], p: &Progress, make: bool) -> Result<Vec<List>, Error> {
+/// `None` for an item gone (`Vanished`), a photo with its sidecars.
+async fn lists_of(clip: &Clip, to: &Store, copies: &[Planned], (p, vanished): (&Progress, &mut Vanished), make: bool) -> Result<Vec<Option<List>>, Error> {
     let mut lists = Vec::new();
     for (src, dest, _, sides) in copies {
         // No photo: sidecars whose photo moved already (`renamed_on_device`).
-        let mut list = if src.is_empty() {
-            Vec::new()
+        let found = if src.is_empty() {
+            Some(Vec::new())
         } else if src.ends_with('/') {
-            folder_items(clip, to, (src, dest, make), p).await?
+            // Asked first: OpenDAL gives a folder that is not there as an empty one. Any other error is
+            // for the walk to say.
+            let there = clip.op.check_dir(src).await.or_else(|e| if crate::source::is_gone(&e) { Err(e) } else { Ok(()) });
+            match vanished.look(&clip.op, src, there).await? {
+                Some(()) => Some(folder_items(clip, to, (src, dest, make), p).await?),
+                None => None,
+            }
         } else {
-            vec![(src.clone(), dest.clone(), last_look::size(clip, src, to, p).await?)]
+            let size = last_look::size(clip, src, to, p).await;
+            vanished.look(&clip.op, src, size).await?.map(|size| vec![(src.clone(), dest.clone(), size)])
+        };
+        let Some(mut list) = found else {
+            lists.push(None);
+            continue;
         };
         for (s, d, _) in sides {
             list.push((s.clone(), d.clone(), last_look::size(clip, s, to, p).await?));
         }
-        lists.push(list);
+        lists.push(Some(list));
     }
     Ok(lists)
 }
