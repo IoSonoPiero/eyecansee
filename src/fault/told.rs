@@ -107,7 +107,8 @@ pub(crate) const JOB_UNREADABLE: &str = "batch-failed-unreadable";
 /// va nel registro"). The raw text to the log.
 pub(crate) fn job_failed(name: &str, e: &str) -> source::Error {
     let (id, value) = e.split_once('\u{1}').unwrap_or((e, ""));
-    if TOLD.iter().any(|(k, _)| *k == id) {
+    // The disk gone while FFmpeg read or wrote on it (`stick::told`): that is the reason.
+    if TOLD.iter().any(|(k, _)| *k == id) && !e.contains(crate::stick::GONE) {
         return ("batch-failed", format!("{name}: {id}\u{1}{value}"));
     }
     // Its sentence names the new file: said as for a picture (`batch::saved_picture`).

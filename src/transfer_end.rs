@@ -127,8 +127,9 @@ fn in_folder(to: [&str; 2], say: impl Fn(&str) -> String) -> [String; 2] {
 /// unplugged; the error bar that said it, a change of place clears). The same with a list under it
 /// (audit F.6 (b) of 27/11: that one said only where). Under the count, the files only copied, their
 /// originals still there (D350, `only_copied`). Last, the files a move replaced (`in_trash`). For a
-/// phone gone the error comes first, alone, and after the count how many did not arrive (P267,
-/// Piero, 26/12: "in evidenza in alto"); gone before the files were counted, there is nothing else.
+/// phone gone, or a disk unplugged (D434), the error comes first, alone, and after the count how many
+/// did not arrive (P267, Piero, 26/12: "in evidenza in alto"); gone before the files were counted,
+/// there is nothing else.
 fn stopped_lines(i18n: &crate::i18n::I18n, cut: bool, dir: &str, (id, detail): &source::Error, p: &transfer::Progress) -> String {
     let kept = Done::of(p, cut);
     let (files, total) = (p.files.load(Ordering::Relaxed).saturating_sub(kept.kept), p.files_total.load(Ordering::Relaxed));
@@ -140,7 +141,7 @@ fn stopped_lines(i18n: &crate::i18n::I18n, cut: bool, dir: &str, (id, detail): &
     };
     let error = crate::save_dialogs::headed(&i18n.error_md(id, detail));
     let copied = only_copied(i18n, &kept);
-    let lines = match crate::mtp::unanswering(&(*id, String::new())) {
+    let lines = match crate::mtp::unanswering(&(*id, detail.clone())) {
         true => [Some(error), (total > 0).then_some(done), copied, not_done(i18n, cut, p), xmp_missing(i18n, p)],
         false => [Some(done), copied, Some(error), None, None],
     };

@@ -399,7 +399,7 @@ static NETWORK_ROOTS: std::sync::Mutex<std::collections::BTreeSet<String>> = std
 
 /// `GetDriveTypeW`: a root that is not there, a drive of the network.
 #[cfg_attr(not(windows), allow(dead_code))]
-const DRIVE_NO_ROOT_DIR: u32 = 1;
+pub(crate) const DRIVE_NO_ROOT_DIR: u32 = 1;
 #[cfg_attr(not(windows), allow(dead_code))]
 const DRIVE_REMOTE: u32 = 4;
 

@@ -121,7 +121,8 @@ impl Loader {
     /// "Save" on images of the grid: each turned in its own format and written over itself, one
     /// after the other; those that cannot be (`SKIPPED`) are left as they are. A TIFF of several
     /// pages with all of them turned. With the phone gone or answering nothing (`mtp::stops`) those
-    /// left are not tried: they end with that error, as the one it went away at (P267).
+    /// left are not tried: they end with that error, as the one it went away at (P267). A disk
+    /// unplugged is said of each file, by name (D434).
     pub fn replace(&self, paths: Vec<String>, turn: crate::transform::Turn, how: source::Deletion) {
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
         self.rt.spawn(crate::save_end::under_way(async move {
@@ -140,11 +141,13 @@ impl Loader {
                     },
                     Err(e) => Err((e, None)),
                 };
-                if let Err((e, _)) = &mut r
-                    && let Some(why) = crate::mtp::stops(&[&op], e).await
-                {
-                    *e = why.clone();
-                    gone = Some(why);
+                if let Err((e, _)) = &mut r {
+                    if let Some(why) = crate::mtp::stops(&[&op], e).await {
+                        *e = why.clone();
+                        gone = Some(why);
+                    } else if let Some(why) = crate::stick::stops(&[(&op, &path)], e, Some(source::name(&path))) {
+                        *e = why;
+                    }
                 }
                 let _ = tx.send(replaced(base.clone(), path, r));
                 ctx.request_repaint();
@@ -270,5 +273,32 @@ mod tests {
         assert_eq!(ended, [(phone.path(files[0]), Ok(())), (phone.path(files[1]), gone), (phone.path(files[2]), gone)]);
         assert!(!phone.asked().is_empty() && phone.asked().iter().all(|a| a.ends_with("b.png")), "{:?}", phone.asked());
         assert_eq!(files.map(|f| std::fs::read(phone.file(f)).unwrap() == png), [false, true, true], "(turned, as it was, as it was)");
+    }
+
+    /// D434: Save on a picture and a video whose disk was unplugged says so, with the name of each; on
+    /// ones deleted from a disk that is there, that they are not there. Made-up names.
+    #[test]
+    fn a_disk_unplugged_is_said_of_each_file() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-turn-unplugged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("disk")).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let op = source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let loader = Loader::new(rt.handle().clone(), op, "/".into(), tx, eframe::egui::Context::default());
+        let turn = crate::transform::Turn::default().then(crate::transform::Op::Cw);
+        let said = || {
+            loader.replace(vec!["disk/a.png".into(), "disk/b.mp4".into()], turn, source::Deletion::Permanent);
+            [(); 2].map(|()| {
+                let Msg::Replaced(_, _, Err((id, detail))) = rx.recv_timeout(crate::test_wait::limit(60)).unwrap() else { panic!("another message") };
+                ["en", "it"].map(|lang| crate::i18n::I18n::new(lang).error(id, &detail))
+            })
+        };
+        let there = said();
+        assert!(there.iter().flatten().all(|s| !s.contains("disconnected") && !s.contains("scollegato")), "{there:?}");
+        crate::stick::pretend::pull(&dir.canonicalize().unwrap().join("disk"));
+        let gone = said();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(gone, ["a.png", "b.mp4"].map(|n| [format!("{n}: the disk was disconnected"), format!("{n}: il disco è stato scollegato")]));
     }
 }

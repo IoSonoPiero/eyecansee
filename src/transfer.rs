@@ -286,10 +286,13 @@ pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: 
     // Also of a paste stopped: the files already there stay.
     let written = p.on_disk(to).await;
     let r = match r {
-        // A phone unplugged said as that, also with an error of its own not known (`mtp::stops`); one
-        // that does not open without "retries by itself": no paste does.
+        // A phone unplugged said as that, also with an error of its own not known (`mtp::stops`), and so
+        // a disk; one that does not open without "retries by itself": no paste does.
         Err(e) => {
-            let (id, detail) = crate::mtp::stops(&[&clip.op, to], &e).await.unwrap_or(e);
+            let first = clip.paths.first().map_or("", String::as_str);
+            let alone = (clip.paths.len() < 2 && p.files_total.load(Ordering::Relaxed) < 2).then(|| name(first));
+            let why = crate::mtp::stops(&[&clip.op, to], &e).await.or_else(|| crate::stick::stops(&[(&clip.op, first), (to, to_dir)], &e, alone));
+            let (id, detail) = why.unwrap_or(e);
             Err((crate::fault::tried_once(id), detail))
         }
         Ok(()) => written,

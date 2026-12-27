@@ -1,8 +1,9 @@
 //! A phone unplugged in the middle of a paste (P267; Piero, 26/12, with a true cable: 150 photos,
 //! and each of those left was tried and listed with "The phone was disconnected." beside it). The
 //! paste stops at the first file not read, and its window says why once, on top, then how many
-//! arrived and how many did not. The phones are `mtp::unplugged`'s; the names and the contents of
-//! the files are made up.
+//! arrived and how many did not. The same for a disk or a stick (D434). The phones are
+//! `mtp::unplugged`'s, the disks folders pulled by `stick::pretend`; the names and the contents of the
+//! files are made up.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -95,12 +96,17 @@ fn taken(phone: &Plugged, pc: &Pc, paths: &[&str], cut: bool) -> End {
 
 /// The window at the end, in Italian: its title and its text, with no list of files under it.
 fn window(cut: bool, r: &Result<(), Error>, p: &Progress) -> (String, String) {
+    window_of(cut, r, p, GONE)
+}
+
+/// `window`, whose first line, in bold, is `why`.
+fn window_of(cut: bool, r: &Result<(), Error>, p: &Progress, why: &str) -> (String, String) {
     let i18n = crate::i18n::I18n::new("it");
     assert!(crate::transfer_end::transfer_notice(&i18n, cut, ["/to/"; 2], r, p).is_none(), "a list: {:?}", p.failed.lock().unwrap());
     let part = crate::transfer_end::quiet_copy(&i18n, cut, ["/to/"; 2], r, p);
-    let top = crate::save_dialogs::headed(&i18n.error_md(crate::mtp::DISCONNECTED, ""));
+    let top = crate::save_dialogs::headed(why);
     assert!(part.warning && part.text.starts_with(&format!("{top}\n\n")), "not on top, in bold: {}", part.text);
-    assert_eq!(part.copy.matches(GONE).count(), 1, "said again: {}", part.copy);
+    assert_eq!(part.copy.matches(why).count(), 1, "said again: {}", part.copy);
     assert_eq!(part.copy, plain(&part.text));
     (part.title, part.copy)
 }
@@ -630,4 +636,65 @@ fn p267_a_server_goes_on() {
     for (id, detail) in [(crate::source::SILENT, "x"), (crate::source::NETWORK_UNREACHED, ""), ("error-detail", "connection reset"), ("error-no-device", ""), ("batch-failed", "a.mp4: batch-failed-other\u{1}"), (crate::mtp::DISCONNECTED, "x")] {
         assert_eq!(rt.block_on(crate::mtp::stops(&[&from, &pc.store()], &(id, detail.into()))), None, "{id}: no phone here");
     }
+}
+
+const DISK: &str = "Il disco è stato scollegato.";
+
+/// `FIVE` pasted (`cut`: moved) from the folder "from-<what>" to "to-<what>", the disk of the folder
+/// `out` of the two pulled out once the file `last` arrived.
+fn disk_out(what: &str, cut: bool, (out, last): (&str, &str)) -> (Pc, End) {
+    let (pc, from, to) = (Pc::new(&format!("disk-{what}")), format!("from-{what}/"), format!("to-{what}/"));
+    std::fs::create_dir_all(pc.0.join(&from).join("DCIM")).unwrap();
+    std::fs::create_dir_all(pc.0.join(&to)).unwrap();
+    FIVE.iter().for_each(|f| std::fs::write(pc.0.join(&from).join(f), content(f)).unwrap());
+    let disk = pc.0.canonicalize().unwrap().join(format!("{out}-{what}"));
+    LATE.lock().unwrap().push((Path::new(&format!("{to}{last}")).join("arrived"), Box::new(move || crate::stick::pretend::pull(&disk))));
+    let store = pc.store();
+    // Two places, or a move would be a rename.
+    let end = paste((&store, "test-from://"), FIVE.iter().map(|f| format!("{from}{f}")).collect(), cut, (&store, "test-to://", &to));
+    (pc, end)
+}
+
+/// The files in the folder `dir`, each whole.
+fn whole_in(dir: &Path, files: &[&str]) {
+    assert_eq!(below(dir), files);
+    files.iter().for_each(|f| assert!(std::fs::read(dir.join(f)).unwrap() == content(&format!("DCIM/{f}")), "{f} differs"));
+}
+
+/// D434: the stick a paste goes to, unplugged once two of five files are there. It stops at the third,
+/// with the window of a phone, and the two are whole on the stick. In a move (one file there: its
+/// original may go once a second has passed) every original is where it was.
+#[test]
+fn d434_to_a_disk() {
+    let (pc, (_, r, p)) = disk_out("copy", false, ("to", "b.jpg"));
+    whole_in(&pc.0.join("to-copy.away"), &["a.jpg", "b.jpg"]);
+    assert_eq!(window_of(false, &r, &p, DISK), ("Copia interrotta".into(), said(&[DISK, TWO, THREE])));
+
+    let (pc, (gone, r, p)) = disk_out("move", true, ("to", "a.jpg"));
+    whole_in(&pc.0.join("from-move/DCIM"), &FIVE.map(|f| &f[5..]));
+    assert!(gone.is_empty(), "{gone:?}");
+    let moved = [DISK, MOVED[1], "1 file non spostato\nÈ stato copiato, ma l'originale è rimasto dov'era.", "Altri 4 file non spostati: sono rimasti dov'erano."];
+    assert_eq!(window_of(true, &r, &p, DISK), ("Spostamento interrotto".into(), said(&moved)));
+}
+
+/// The disk a paste is read from: the same.
+#[test]
+fn d434_from_a_disk() {
+    let (pc, (_, r, p)) = disk_out("read", false, ("from", "b.jpg"));
+    whole_in(&pc.0.join("to-read"), &["a.jpg", "b.jpg"]);
+    assert_eq!(window_of(false, &r, &p, DISK), ("Copia interrotta".into(), said(&[DISK, TWO, THREE])));
+}
+
+/// One file alone: its name in the sentence, as before D434; and a file gone from a disk that is there
+/// is still that.
+#[test]
+fn d434_one_file() {
+    let pc = Pc::new("disk-one");
+    std::fs::create_dir_all(pc.0.join("disk")).unwrap();
+    let one = || paste((&pc.store(), "test-pc://"), vec!["disk/a.jpg".into()], false, (&pc.store(), "test-pc://", "")).1.unwrap_err();
+    let said = |(id, detail): Error| ["en", "it"].map(|lang| crate::i18n::I18n::new(lang).error(id, &detail));
+    let there = said(one());
+    assert!(!there[0].contains("disconnected") && !there[1].contains("scollegato"), "{there:?}");
+    crate::stick::pretend::pull(&pc.0.canonicalize().unwrap().join("disk"));
+    assert_eq!(said(one()), ["a.jpg: the disk was disconnected", "a.jpg: il disco è stato scollegato"]);
 }
