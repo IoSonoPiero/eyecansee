@@ -64,6 +64,46 @@ impl Steps {
     }
 }
 
+/// After the raw text of an error whose disk is no longer there (`told`), for `fault::recognise`.
+pub(crate) const GONE: &str = " [its disk is no longer there]";
+
+/// The text `e` of a write of `file` that failed, with `GONE` after it when the disk was unplugged.
+/// Linux says only "input/output error" of a stick pulled out (EIO, a real one on Fedora 45, 27/12),
+/// the same as of a disk that fails: asked here at once, where the whole path is known, only for
+/// that error. FFmpeg gives it without its code. On Windows the code says it (`fault::recognise`).
+pub(crate) fn told(file: &Path, e: String) -> String {
+    let unsure = cfg!(target_os = "linux") && (e.contains("(os error 5)") || e.contains("Input/output error"));
+    if unsure && gone(file) { e + GONE } else { e }
+}
+
+/// Whether the disk that held `file` is no longer there. Never of a share or a phone, which are not
+/// even asked: they may not answer.
+#[cfg(target_os = "linux")]
+fn gone(file: &Path) -> bool {
+    if devices::gvfs_device(&file.to_string_lossy()) || devices::on_network(file) {
+        return false;
+    }
+    let folder = file.parent().map(|dir| dir.metadata().map(|m| std::os::unix::fs::MetadataExt::dev(&m)));
+    folder.is_some_and(|dev| gone_in(Path::new("/sys"), dev))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn gone(_: &Path) -> bool {
+    false
+}
+
+/// `gone` by the device `dev` of the folder, with `sys` in place of /sys: the folder went with its
+/// mount, or is still there (for a second) and its disk is not. Of a device that is no disk (major 0:
+/// btrfs, a share, a disk in memory), or without the list of the disks, nothing is known.
+#[cfg(target_os = "linux")]
+fn gone_in(sys: &Path, dev: std::io::Result<u64>) -> bool {
+    let disks = sys.join("dev/block");
+    match dev {
+        Ok(dev) => libc::major(dev) != 0 && disks.is_dir() && !disks.join(format!("{}:{}", libc::major(dev), libc::minor(dev))).exists(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 fn wait(f: &File, file: &Path) -> std::io::Result<()> {
     #[cfg(test)]
     pretend::waited(f, file);
@@ -237,6 +277,46 @@ mod tests {
             println!("{dir:?}: {}", on_stick(dir));
             assert_eq!((on_stick(dir), on_stick(&dir.join("made up.mp4"))), (is, is), "{dir:?}");
         }
+    }
+
+    /// Piero, 27/12: a stick pulled out, told from a disk that fails by what /sys has, in a folder made
+    /// as it; nothing is said of a device that is no disk, nor where /sys cannot tell. Made-up numbers.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_disk_gone_is_told_from_one_that_fails() {
+        let sys = std::env::temp_dir().join(format!("eyecansee-gone-sys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&sys);
+        std::fs::create_dir_all(sys.join("dev/block/8:1")).unwrap();
+        let of = |sys: &Path, major, minor| gone_in(sys, Ok(libc::makedev(major, minor)));
+        let said = [of(&sys, 8, 1), of(&sys, 8, 17), of(&sys, 0, 45), of(&sys.join("none"), 8, 17)];
+        let errors = [libc::ENOENT, libc::EIO, libc::EACCES].map(|code| gone_in(&sys, Err(std::io::Error::from_raw_os_error(code))));
+        std::fs::remove_dir_all(&sys).unwrap();
+        assert_eq!(said, [false, true, false, false], "there, gone, no disk, no list of the disks");
+        assert_eq!(errors, [true, false, false], "the folder gone, not read, refused");
+    }
+
+    /// `told` marks only an input/output error, FFmpeg's too, of a file whose folder went away; not where
+    /// it is still there, nor under gvfs, a phone or a share.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_an_input_output_error_is_told_gone() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-gone-told-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let marked = |file: &Path, e: &str| {
+            let said = told(file, e.to_string());
+            assert!(said.starts_with(e), "the raw text stays: {said}");
+            said.ends_with(GONE)
+        };
+        let (raw, ffmpeg) = ("made up (os error 5)", "Error writing trailer: Input/output error");
+        let away = dir.join("stick/a.jpg");
+        assert!(marked(&away, raw) && marked(&away, ffmpeg));
+        assert!(!marked(&away, "made up (os error 28)") && !marked(&away, "made up"));
+        assert!(!marked(&dir.join("a.jpg"), raw), "its folder is there");
+        for phone in ["mtp:host=FAKE_PHONE", "gphoto2:host=FAKE_CAMERA"] {
+            assert!(!marked(Path::new(&format!("/run/user/0/gvfs/{phone}/DCIM/a.jpg")), raw), "{phone}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A file that cannot be opened again (here it is not there) is no error of its writer.

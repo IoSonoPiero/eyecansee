@@ -195,7 +195,7 @@ fn in_trash(i18n: &crate::i18n::I18n, cut: bool, p: &transfer::Progress) -> Opti
 /// in the bar (Piero, 20/11: "non si capisce niente"), then a window for each. `None` with
 /// nothing to say, or when it was cancelled (`tell_transfer` then).
 pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2], r: &Result<(), source::Error>, p: &transfer::Progress) -> Option<Notice> {
-    use crate::notice_list::{Entry, Part, told, with_guide};
+    use crate::notice_list::{Entry, Part, past_name, told, with_guide};
     if r.as_ref().is_err_and(|(id, _)| *id == "error-cancelled") {
         return None;
     }
@@ -211,7 +211,7 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
     // Each named from the folder pasted on (Piero, 23/12), its whole path in Copy.
     let [from, into] = p.tops.get().map_or(["", ""], |[from, into]| [from.as_str(), into.as_str()]);
     let named = |paths: &[String]| paths.iter().map(|path| Entry::below(from, path)).collect::<Vec<_>>();
-    let failing = |top: &str, path: &str, why: String, (id, detail): &source::Error| Entry { why, whole: Some(format!("{path}: {}", i18n.error(id, detail).replace('\n', " "))), ..Entry::below(top, path) };
+    let failing = |top: &str, path: &str, why: String, (id, detail): &source::Error| Entry { why, whole: Some(format!("{path}: {}", past_name(source::name(path), &i18n.error(id, detail)).replace('\n', " "))), ..Entry::below(top, path) };
     // Not replaced (#377): the file there, and the system's words; the whole sentence in Copy.
     let kept = kept.iter().map(|(_, dest, e)| failing(into, dest, e.1.split_once('\u{1}').map_or(e.1.as_str(), |(_, raw)| raw).to_string(), e));
     let folder = failed.iter().any(|(path, _)| path.ends_with('/'));
@@ -375,6 +375,12 @@ mod tests {
         assert_eq!(two.title, "No file moved");
         assert_eq!(plain(&two.text), "To /in/\n\n2 files not moved\n- a/b.jpg: the server stopped sending it before the end\n- a/c.jpg\n\nThe originals stayed where they were.");
         assert!(two.copy.unwrap().contains("\n- a/c.jpg: timeout\n\n"));
+        // The disk pulled out (27/12): the name once, in Copy too.
+        let raw = format!("write, context: {{ path: c.jpg }} => made up (os error {})", if cfg!(windows) { 433 } else { 19 });
+        for (lang, why) in [("en", "the disk was disconnected"), ("it", "il disco è stato scollegato")] {
+            let gone = end(lang, false, "/in/", Ok(()), [&[], &[], &[]], &[("a/c.jpg", ("error-detail", raw.clone()))]).unwrap();
+            assert!([plain(&gone.text), gone.copy.unwrap()].iter().all(|t| t.contains(&format!("\n- a/c.jpg: {why}\n"))), "{lang}: {}", gone.text);
+        }
         // Not made by a phone that gives no reason (24/12): in the same list, not among the names.
         let phone = |lang| end(lang, false, "/in/", Ok(()), [&[], &[], &[]], &[("a/b.jpg", (crate::mtp::UNEXPLAINED, "b.jpg".into()))]).unwrap();
         assert_eq!(plain(&phone("it").text), "In /in/\n\n1 elemento non copiato\n- a/b.jpg: il telefono non l'ha creato e non dice perché\n\nL'originale è rimasto dov'era.");

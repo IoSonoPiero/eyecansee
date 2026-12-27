@@ -134,6 +134,8 @@ pub(crate) enum Kind {
     Exists,
     InUse,
     BadName,
+    /// The disk or the stick gone (`disk_gone`), not a phone nor the disk of a server.
+    Unplugged,
     /// A phone gone or answering no more, with the id that says it, whole also where a few words
     /// go (`mtp::in_words`).
     Phone(&'static str),
@@ -152,6 +154,7 @@ impl Kind {
             Kind::Exists => "fault-exists",
             Kind::InUse => "fault-in-use",
             Kind::BadName => "fault-bad-name",
+            Kind::Unplugged => "fault-unplugged",
             Kind::Phone(id) => id,
         }
     }
@@ -168,6 +171,7 @@ impl Kind {
             Kind::Exists => "fault-exists-brief",
             Kind::InUse => "fault-in-use-brief",
             Kind::BadName => "fault-bad-name-brief",
+            Kind::Unplugged => "fault-unplugged-brief",
             Kind::Phone(id) => id,
         }
     }
@@ -210,7 +214,12 @@ pub(crate) fn recognise(text: &str) -> Option<(Kind, Option<String>)> {
     if let Some(id) = crate::mtp::in_words(text) {
         return Some((Kind::Phone(id), None));
     }
-    let mut kind = os_code(text).and_then(of_code).or_else(|| of_hresult(text)).or_else(|| Kind::of_dal(text))?;
+    let gone = text.contains(crate::stick::GONE).then_some(Kind::Unplugged);
+    let mut kind = gone.or_else(|| os_code(text).and_then(of_code)).or_else(|| of_hresult(text)).or_else(|| Kind::of_dal(text))?;
+    // OpenDAL names its service: the disk of a server is not one of this computer.
+    if kind == Kind::Unplugged && text.split_once("service: ").is_some_and(|(_, service)| service.split([',', ' ']).next() != Some("fs")) {
+        return None;
+    }
     let path = context_path(text);
     let own = path.as_deref().map(source::name).unwrap_or_default();
     if kind == Kind::NoSpace && source::leftover(own) {
@@ -232,7 +241,23 @@ fn of_code(code: i32) -> Option<Kind> {
     if cfg!(windows) && matches!(code, 32 | 33 | 1175) {
         return Some(Kind::InUse);
     }
+    if disk_gone(cfg!(windows), code) {
+        return Some(Kind::Unplugged);
+    }
     Kind::of_io(std::io::Error::from_raw_os_error(code).kind())
+}
+
+/// Whether the system's error code `code` (`windows`: Windows', whose codes are other) says that the
+/// disk is no longer there (Piero, 27/12): on Windows, by winerror.h, ERROR_NO_SUCH_DEVICE (433, a
+/// stick pulled out while a video was written on it, Windows 11, 27/12), ERROR_DEVICE_NOT_CONNECTED
+/// (1167) and ERROR_DEVICE_REMOVED (1617); on Linux ENODEV (19), which the kernel gives for a disk
+/// that is offline (BLK_STS_OFFLINE). Not the codes that may be something else, left as they were:
+/// a disk failing (EIO, looked into where the file is written, `stick::told`; ERROR_GEN_FAILURE, 31;
+/// ERROR_IO_DEVICE, 1117), a named pipe or a socket (ENXIO), a drive without its disk (ENOMEDIUM;
+/// ERROR_NOT_READY, 21; ERROR_NO_MEDIA_IN_DRIVE, 1112), a disk written by others
+/// (ERROR_FILE_INVALID, 1006), a share (ERROR_DEV_NOT_EXIST, 55).
+fn disk_gone(windows: bool, code: i32) -> bool {
+    if windows { matches!(code, 433 | 1167 | 1617) } else { code == 19 }
 }
 
 /// The kind of a Windows error as the `trash` crate gives it: "Os { code: -2147024894,
@@ -793,6 +818,62 @@ mod tests {
         }
     }
 
+    /// Piero, 27/12: a disk or a stick pulled out while it is written, by the code of the system: its
+    /// sentence, in every place that shows an error, and never the code. The words around the code are
+    /// in the language of the system. Made-up path.
+    #[test]
+    fn a_disk_unplugged_is_said_in_words() {
+        let code = if cfg!(windows) { 433 } else { 19 };
+        let dal = format!("Unexpected (temporary) at write, context: {{ service: fs, path: made-up/.video.mkv.eyecansee-new, size: 1048576, written: 3145728 }} => uncategorized error, source: made up (os error {code})");
+        // As the replace of a file of this computer words it (`replace::local::at`).
+        let local = format!("write, context: {{ path: .video.mkv.eyecansee-new }} => made up (os error {code})");
+        // A stick pulled out on Linux: EIO, looked into where the file is written.
+        let marked = format!("write, context: {{ path: .video.mkv.eyecansee-new }} => made up (os error 5){}", crate::stick::GONE);
+        for (lang, said, brief, alone, cannot) in [
+            ("en", "video.mkv: the disk was disconnected", "the disk was disconnected", "The disk was disconnected.", "Cannot save."),
+            ("it", "video.mkv: il disco è stato scollegato", "il disco è stato scollegato", "Il disco è stato scollegato.", "Impossibile salvare."),
+        ] {
+            let i18n = I18n::new(lang);
+            for raw in [&dal, &local, &marked] {
+                assert_eq!(recognise(raw), Some((Kind::Unplugged, Some("video.mkv".into()))));
+                assert_eq!(i18n.error("error-detail", raw), said, "{lang}");
+                assert_eq!(crate::save_dialogs::plain(&i18n.error_md("error-detail", raw)), said, "{lang}");
+                assert_eq!(i18n.save_failed(&("error-detail", raw.clone())), format!("{cannot}\n{said}"), "{lang}");
+                assert_eq!(i18n.brief("error-detail", raw).as_deref(), Some(brief), "{lang}");
+                // A file of a job, and a video turned.
+                let (id, detail) = job_failed("video.mkv", raw);
+                assert_eq!((i18n.error(id, &detail), i18n.error_md(id, &detail)), (said.to_string(), md(said)), "{lang}");
+            }
+            assert_eq!(i18n.error("error-detail", &format!("made up (os error {code})")), alone, "{lang}");
+        }
+        // The disk still there: as before.
+        #[cfg(unix)]
+        assert_eq!(recognise(marked.strip_suffix(crate::stick::GONE).unwrap()), None);
+        // A server's own disk, and a phone: as before.
+        for service in ["sftp", "ftp", "webdav"] {
+            assert_eq!(recognise(&dal.replace("service: fs", &format!("service: {service}"))), None, "{service}");
+        }
+        assert_eq!(recognise("device disconnected"), Some((Kind::Phone(crate::mtp::DISCONNECTED), None)));
+    }
+
+    /// Only the codes that say the disk is gone, each system its own; none of a share out of reach
+    /// (`unreached`).
+    #[test]
+    fn codes_of_a_disk_unplugged() {
+        let said = |windows| (0..=20_000).filter(|c| disk_gone(windows, *c)).collect::<Vec<_>>();
+        assert_eq!((said(true), said(false)), (vec![433, 1167, 1617], vec![19]));
+        for windows in [true, false] {
+            assert!(said(windows).iter().all(|c| !super::unreached(windows, &format!("(os error {c})"))));
+        }
+        #[cfg(unix)]
+        assert_eq!(libc::ENODEV, 19);
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::{ERROR_DEVICE_NOT_CONNECTED, ERROR_DEVICE_REMOVED, ERROR_NO_SUCH_DEVICE};
+            assert_eq!([ERROR_NO_SUCH_DEVICE, ERROR_DEVICE_NOT_CONNECTED, ERROR_DEVICE_REMOVED], [433, 1167, 1617]);
+        }
+    }
+
     /// A full disk as Windows says it: ERROR_DISK_FULL (112) and ERROR_HANDLE_DISK_FULL (39), the
     /// two codes Rust calls `StorageFull`; 28 is ERROR_OUT_OF_PAPER there, not a full disk.
     #[cfg(windows)]
@@ -885,7 +966,7 @@ mod tests {
         assert!(trash.contains("trash") && trash.contains("Orchid") && !trash.contains("PermissionDenied"), "{trash}");
         // Not recognised: as before.
         assert_eq!(i18n.error("error-detail", "timeout"), "timeout");
-        for kind in [Kind::Denied, Kind::ReadOnly, Kind::NoSpace, Kind::NoSpaceToReplace, Kind::TooLarge, Kind::NotFound, Kind::Exists, Kind::InUse, Kind::BadName] {
+        for kind in [Kind::Denied, Kind::ReadOnly, Kind::NoSpace, Kind::NoSpaceToReplace, Kind::TooLarge, Kind::NotFound, Kind::Exists, Kind::InUse, Kind::BadName, Kind::Unplugged] {
             for lang in ["en", "it"] {
                 let i18n = I18n::new(lang);
                 let (named, unnamed) = (i18n.fault(kind, Some("x.jpg")), i18n.fault(kind, None));

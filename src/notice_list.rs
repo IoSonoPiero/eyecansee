@@ -21,6 +21,12 @@ pub(crate) fn item(name: &str) -> String {
     md(&name.chars().map(|c| if c.is_control() { '\u{FFFD}' } else { c }).collect::<String>())
 }
 
+/// `said`, an error of the file `name`, to go after its name: without it when it starts with it
+/// ("a.mkv: the file is damaged…"), which showed it twice (Piero, 27/12).
+pub(crate) fn past_name<'a>(name: &str, said: &'a str) -> &'a str {
+    said.strip_prefix(name).and_then(|rest| rest.strip_prefix(": ")).unwrap_or(said)
+}
+
 /// `name` (a path shown) in the quotes of the names in the other windows when it starts or ends
 /// with a space, or its last item does: it was not seen, and it is why the file was left out.
 fn spaces_seen(name: &str) -> String {
@@ -180,7 +186,7 @@ pub(crate) fn turned(i18n: &I18n, title: String, done: &str, skipped: &[String],
     let names = |files: Vec<(&str, &str)>| files.into_iter().map(|(name, _)| name.to_string()).collect::<Vec<_>>();
     let (inside, format) = (names(inside), names(format));
     let error = |(name, (id, detail)): &(String, crate::source::Error)| {
-        let said = i18n.error(id, detail).replace('\n', " ");
+        let said = past_name(name, &i18n.error(id, detail)).replace('\n', " ");
         Entry { name: name.clone(), why: i18n.brief(id, detail).unwrap_or_else(|| said.clone()), whole: Some(format!("{name}: {said}")) }
     };
     let (gone, failed): (Vec<_>, Vec<_>) = failed.iter().partition(|(_, e)| crate::mtp::unanswering(e));
@@ -337,6 +343,32 @@ mod tests {
         assert_eq!((n.title.as_str(), plain(&n.text).as_str()), ("Salvataggio interrotto", top));
         let n = turned(&it, "Immagini ruotate".into(), "**1 immagine** ruotata.", &[], &["huge.cr3".into()], &[gone("b.png"), gone("c.png")]);
         assert_eq!(plain(&n.text), format!("{top}\n\n1 immagine troppo grande per la memoria di questo computer, esclusa\n- huge.cr3"));
+    }
+
+    /// Piero, 27/12: a video that failed in a turn from the grid is named once, in the window and in
+    /// Copy, whatever error it is: its own sentence with the name (`ffmpeg_files::failed`, a video that
+    /// holds no rotation, FFmpeg missing), or what the system said. Made-up name.
+    #[test]
+    fn a_failed_file_is_named_once() {
+        let (name, code) = ("video.mkv", if cfg!(windows) { 433 } else { 19 });
+        let unplugged = format!("write, context: {{ path: .{name}.eyecansee-new }} => made up (os error {code})");
+        let cases = [
+            (crate::ffmpeg_files::failed(name, crate::fault::JOB_UNREADABLE.to_string()), ["the file is damaged or cannot be read", "il file è rovinato o non si legge"]),
+            (crate::ffmpeg_files::failed(name, "made up".to_string()), ["unexpected error", "errore imprevisto"]),
+            (crate::ffmpeg_files::failed(name, unplugged.clone()), ["the disk was disconnected", "il disco è stato scollegato"]),
+            (("error-detail", unplugged), ["the disk was disconnected", "il disco è stato scollegato"]),
+            ((crate::batch::SKIP_VIDEO, name.to_string()), ["a video, and FFmpeg is missing.", "è un video e manca FFmpeg."]),
+            ((crate::video_turn::NO_ROTATION, name.to_string()), ["only MP4, MOV, MKV and WebM videos can be rotated this way. To rotate it, use Convert…", "così si ruotano solo i video MP4, MOV, MKV e WebM. Per ruotarlo usa Converti…"]),
+        ];
+        for (error, words) in cases {
+            for ((lang, heading), why) in [("en", "1 error"), ("it", "1 errore")].into_iter().zip(words) {
+                let n = turned(&I18n::new(lang), "Title".into(), "Done.", &[], &[], &[(name.to_string(), error.clone())]);
+                let said = format!("Done.\n\n{heading}\n- {name}: {why}");
+                assert_eq!((plain(&n.text), n.copy), (said.clone(), Some(said)), "{lang} {error:?}");
+            }
+        }
+        // Only its own name, at the start.
+        assert_eq!((past_name("a.mkv", "a.mkv.old: x"), past_name("a.mkv", "of a.mkv: x")), ("a.mkv.old: x", "of a.mkv: x"));
     }
 
     /// A message with parts (`told`), as the end of an export has it: the heading of each part in

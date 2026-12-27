@@ -72,16 +72,17 @@ impl Input {
     }
 
     /// Whether the error `e` of the work is this computer's disk that filled up under a file on its way
-    /// to a USB stick (`aside`): nothing else is tried there, `again_on_stick` follows.
+    /// to a USB stick (`aside`): nothing else is tried there, `again_on_stick` follows. Nor is it
+    /// where the disk of the new file is no longer there (`stick::GONE`): that is the error to say.
     pub(crate) fn filled(&self, e: &str) -> bool {
-        self.aside && !self.cancelled() && crate::fault::no_space(e)
+        !self.cancelled() && (e.contains(crate::stick::GONE) || self.aside && crate::fault::no_space(e))
     }
 
     /// Whether the work that ended with `r` is to be done again: this computer's disk filled up
     /// (`filled`), and now the new files are written on the stick itself, as where there was no room
     /// from the start (`through_this_computer`). Once only: they no longer pass by here.
     pub(crate) fn again_on_stick<T>(&mut self, r: &Result<T, String>) -> bool {
-        if !r.as_ref().is_err_and(|e| self.filled(e)) {
+        if !self.aside || !r.as_ref().is_err_and(|e| self.filled(e)) {
             return false;
         }
         log!("ffmpeg: {}: this computer's disk is full, made again on the USB stick itself", self.name);
@@ -110,7 +111,12 @@ impl Input {
     pub(crate) async fn ffmpeg(&self, program: &Path, args: Vec<String>) -> Result<(), String> {
         log!("ffmpeg {args:?}");
         let (program, ph, first) = (program.to_path_buf(), self.phases.clone(), self.copy as u32);
-        tokio::task::spawn_blocking(move || crate::ffmpeg::run(&program, &args, |f| ph.set(first, f), &ph.p.cancel)).await.unwrap_or_else(|e| Err(e.to_string()))
+        let run = move || {
+            let r = crate::ffmpeg::run(&program, &args, |f| ph.set(first, f), &ph.p.cancel);
+            // The new file is the last argument.
+            r.map_err(|e| crate::stick::told(Path::new(args.last().map_or("", String::as_str)), e))
+        };
+        tokio::task::spawn_blocking(run).await.unwrap_or_else(|e| Err(e.to_string()))
     }
 }
 
@@ -663,6 +669,34 @@ mod tests {
         assert_eq!(cut, (Err(("batch-failed", "a.mp4: batch-failed-unreadable\u{1}".to_string())), Vec::new()));
         assert_eq!(kept, (Ok(()), vec!["a.mkv".to_string()]));
         assert_eq!(original, b"first half, second half");
+    }
+
+    /// Piero, 27/12: FFmpeg writes on a disk pulled out meanwhile, its folder gone: said so, and nothing
+    /// is tried again there; as before where the folder is still there. A made-up FFmpeg.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_disk_pulled_out_under_ffmpeg_is_said() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-ffmpeg-pulled-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("disk")).unwrap();
+        std::fs::write(dir.join("a.mp4"), b"a video").unwrap();
+        let op = local(&dir);
+        let mut input = tokio::runtime::Runtime::new().unwrap().block_on(Input::fetch(&op, "a.mp4", (&op, "disk/"), &progress())).unwrap();
+        let mut made = |pull: &str| {
+            let script = format!("{pull}; echo 'av_interleaved_write_frame(): Input/output error' >&2; for i in 1 2 3 4 5 6 7 8 9; do echo \"made up $i\" >&2; done; exit 1");
+            let args = vec!["-c".into(), script, "sh".into(), dir.join("disk/new.mkv").to_string_lossy().into_owned()];
+            let r = tokio::runtime::Runtime::new().unwrap().block_on(input.ffmpeg(Path::new("sh"), args));
+            let (e, again) = (r.clone().unwrap_err(), input.again_on_stick(&r));
+            (input.filled(&e), again, failed("new.mkv", e))
+        };
+        let (failing, pulled) = (made("true"), made("rm -r \"$(dirname \"$1\")\""));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((failing.0, failing.1), (false, false));
+        assert_eq!(failing.2.1, format!("new.mkv: {}\u{1}", crate::fault::JOB_FAILED_OTHER));
+        assert_eq!((pulled.0, pulled.1), (true, false), "(nothing tried again, not made again)");
+        for (lang, said) in [("en", "new.mkv: the disk was disconnected"), ("it", "new.mkv: il disco è stato scollegato")] {
+            assert_eq!(crate::i18n::I18n::new(lang).error(pulled.2.0, &pulled.2.1), said);
+        }
     }
 
     /// The "command" run as ffmpeg is: `cp` in place of FFmpeg, and `false` for one that fails.

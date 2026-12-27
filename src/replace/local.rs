@@ -75,7 +75,7 @@ fn store_path(op: &Store, real: &Path) -> Option<String> {
 /// the image's name (`fault::recognise`).
 pub(super) fn at(file: &Path, what: &'static str) -> impl Fn(std::io::Error) -> Error {
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    move |e| ("error-detail", format!("{what}, context: {{ path: {name} }} => {e}"))
+    move |e| ("error-detail", crate::stick::told(file, format!("{what}, context: {{ path: {name} }} => {e}")))
 }
 
 /// The work of `write_over`, in a thread where waiting on the disk is fine. `file` is the path
@@ -383,6 +383,21 @@ mod tests {
         let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         v.sort();
         v
+    }
+
+    /// Piero, 27/12: a file replaced on a stick pulled out meanwhile, its folder gone: said so, with the
+    /// file's name; as before where the folder is still there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_stick_pulled_out_is_said() {
+        let (dir, _, _) = setup("pulled");
+        let of = |file: &Path| super::at(file, "write")(std::io::Error::from_raw_os_error(libc::EIO));
+        let (pulled, failing) = (of(&dir.join("stick/.a.jpg.eyecansee-new")), of(&dir.join(".a.jpg.eyecansee-new")));
+        std::fs::remove_dir_all(&dir).unwrap();
+        for (lang, said) in [("en", "a.jpg: the disk was disconnected"), ("it", "a.jpg: il disco è stato scollegato")] {
+            assert_eq!(crate::i18n::I18n::new(lang).error(pulled.0, &pulled.1), said);
+        }
+        assert!(failing.1.ends_with("(os error 5)"), "{failing:?}");
     }
 
     /// A file replaced keeps its permissions and extended attributes; the folder is not read;

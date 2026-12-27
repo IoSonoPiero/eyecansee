@@ -649,8 +649,9 @@ pub fn run(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &Ato
             let mut t = t.lock().unwrap();
             t.push(line);
             if t.len() > 8 {
-                // A full disk is said before what an encoder counts at its end (libx264, 18 lines).
-                let at = t.iter().position(|l| !disk_full(l)).unwrap_or(0);
+                // A full disk, or one gone, is said before what an encoder counts at its end (libx264,
+                // 18 lines).
+                let at = t.iter().position(|l| !disk_full(l) && !l.contains("Input/output error")).unwrap_or(0);
                 t.remove(at);
             }
         }
