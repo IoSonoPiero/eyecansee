@@ -133,12 +133,21 @@ const MOVED: [&str; 4] = [GONE, "0 file su 5 spostati in /to/ prima dell'interru
 #[test]
 fn p267_a_copy_stops_at_the_first_file_not_read() {
     let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    for (what, paths, last, there) in [("five", &FIVE[..], "b.jpg", ["a.jpg", "b.jpg"]), ("folder", &["DCIM/"], "DCIM/b.jpg", ["DCIM/a.jpg", "DCIM/b.jpg"])] {
+    for (what, paths, dir) in [("five", &FIVE[..], ""), ("folder", &["DCIM/"], "DCIM/")] {
         let (phone, pc) = (phone(what, &FIVE), Pc::new(what));
-        let (gone, r, p) = to_pc(&phone, &pc, paths, false, last);
+        // A whole folder goes in the order the disk lists it, not by name everywhere (tmpfs).
+        let mut first: Vec<String> = match dir {
+            "" => FIVE.iter().map(|f| crate::source::name(f).to_string()).collect(),
+            _ => std::fs::read_dir(phone.file(dir)).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect(),
+        };
+        first.truncate(2);
+        let last = format!("{dir}{}", first[1]);
+        first.sort();
+        let (gone, r, p) = to_pc(&phone, &pc, paths, false, &last);
         assert_eq!(r.as_ref().map_err(|e| e.0), Err(crate::mtp::DISCONNECTED), "{what}: {:?}", p.failed.lock().unwrap());
         assert_eq!((gone.len(), phone.asked().len()), (0, 1), "{what}: {:?}", phone.asked());
-        whole(&pc, &phone, &[(there[0], "DCIM/a.jpg"), (there[1], "DCIM/b.jpg")]);
+        let there = first.iter().map(|f| (format!("{dir}{f}"), format!("DCIM/{f}"))).collect::<Vec<_>>();
+        whole(&pc, &phone, &there.iter().map(|(f, o)| (f.as_str(), o.as_str())).collect::<Vec<_>>());
         assert_eq!(window(false, &r, &p), ("Copia interrotta".into(), said(&[GONE, TWO, THREE])), "{what}");
     }
 }
