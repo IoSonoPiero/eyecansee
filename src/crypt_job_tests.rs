@@ -209,6 +209,16 @@ fn the_cache_forgets_the_files_destroyed() {
     assert!(erase_traces("mtp://made-up/", &Destroyed::default()));
 }
 
+/// On Windows the files have "\\?\" before them, and the place they were seen in has not: still in it.
+/// Only text: tried the same on Linux.
+#[test]
+fn listed_without_the_prefix_of_windows() {
+    let (base, file) = if cfg!(windows) { (r"C:\", r"C:\made-up\a.png") } else { ("/", "/made-up/a.png") };
+    for path in [file.to_string(), format!(r"\\?\{file}")] {
+        assert_eq!(listed(base, Path::new(&path)).as_deref(), Some("made-up/a.png"), "{path}");
+    }
+}
+
 /// The password is in no `Debug` of the job, nor in an error.
 #[test]
 fn the_password_is_never_shown() {

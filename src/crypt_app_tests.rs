@@ -253,7 +253,6 @@ pub(crate) fn made_up(h: &Harness, phase: Phase) -> Job {
 /// its button; the original out of the grid, the encrypted file in it, the report. The password in
 /// no file of the run and not in the log.
 #[test]
-#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn encrypted_and_destroyed() {
     let log = std::env::temp_dir().join(format!("eyecansee-crypt-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&log);
