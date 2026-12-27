@@ -285,7 +285,9 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
         made = true;
         arrived::whole(op, path, wrote).await
     }
-    .await;
+    .await
+    // Before what was written is deleted, which could make the folder again.
+    .map_err(|(id, e)| (id, crate::stick::told(&local_path(op, path), e)));
     if let Err(e) = &r {
         // Never a folder that took the name meanwhile: `delete` removes an empty one.
         if made && !matches!(dal::is_folder(op, path).await, Ok(true)) {
@@ -622,6 +624,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(folder, [("bytes", true, true), ("closing", true, true), ("no bytes", true, true)], "(failed, the folder still there)");
         assert!(held.is_err() && !left, "{held:?}, the file that held the name left: {left}");
+    }
+
+    /// Piero, 27/12: a stick pulled out while a new file is written on it (a save, a picture converted, a
+    /// paste), its folder gone with it: said so, and no longer with the code Linux gives. The folder is
+    /// removed once the file is open; the error is the one the kernel gives then.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_write_on_a_stick_pulled_out_says_so() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-pulled-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let op = Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let write = |pulled: bool| {
+            std::fs::create_dir_all(dir.join("stick")).unwrap();
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let stick = dir.join("stick");
+            let feed = async move {
+                tx.send(Ok(Bytes::from_static(b"12345"))).await.unwrap();
+                while !stick.join("new.jpg").exists() {
+                    tokio::task::yield_now().await;
+                }
+                if pulled {
+                    std::fs::remove_dir_all(&stick).unwrap();
+                }
+                tx.send(Err(std::io::Error::from_raw_os_error(libc::EIO))).await.unwrap();
+            };
+            let write = async { tokio::join!(op.write_chunks("stick/new.jpg", 10, rx), feed).0 };
+            let r = tokio::runtime::Runtime::new().unwrap().block_on(async { tokio::time::timeout(std::time::Duration::from_secs(60), write).await });
+            r.expect("the file never made").unwrap_err()
+        };
+        let (pulled, failing) = (write(true), write(false));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(pulled.1.contains("(os error 5)"), "the raw error stays for the log: {pulled:?}");
+        for (lang, said) in [("en", "The disk was disconnected."), ("it", "Il disco è stato scollegato.")] {
+            assert_eq!(crate::i18n::I18n::new(lang).error(pulled.0, &pulled.1), said);
+        }
+        assert!(failing.1.ends_with("(os error 5)"), "a disk that fails, as before: {failing:?}");
     }
 
     /// Audit F.11 (27/11): a phone gives a file's size in 32 bits, and one that does not tell the

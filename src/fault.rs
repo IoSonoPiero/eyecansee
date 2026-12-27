@@ -214,7 +214,8 @@ pub(crate) fn recognise(text: &str) -> Option<(Kind, Option<String>)> {
     if let Some(id) = crate::mtp::in_words(text) {
         return Some((Kind::Phone(id), None));
     }
-    let mut kind = os_code(text).and_then(of_code).or_else(|| of_hresult(text)).or_else(|| Kind::of_dal(text))?;
+    let gone = text.contains(crate::stick::GONE).then_some(Kind::Unplugged);
+    let mut kind = gone.or_else(|| os_code(text).and_then(of_code)).or_else(|| of_hresult(text)).or_else(|| Kind::of_dal(text))?;
     // OpenDAL names its service: the disk of a server is not one of this computer.
     if kind == Kind::Unplugged && text.split_once("service: ").is_some_and(|(_, service)| service.split([',', ' ']).next() != Some("fs")) {
         return None;
@@ -251,9 +252,10 @@ fn of_code(code: i32) -> Option<Kind> {
 /// stick pulled out while a video was written on it, Windows 11, 27/12), ERROR_DEVICE_NOT_CONNECTED
 /// (1167) and ERROR_DEVICE_REMOVED (1617); on Linux ENODEV (19), which the kernel gives for a disk
 /// that is offline (BLK_STS_OFFLINE). Not the codes that may be something else, left as they were:
-/// a disk failing (EIO; ERROR_GEN_FAILURE, 31; ERROR_IO_DEVICE, 1117), a named pipe or a socket
-/// (ENXIO), a drive without its disk (ENOMEDIUM; ERROR_NOT_READY, 21; ERROR_NO_MEDIA_IN_DRIVE,
-/// 1112), a disk written by others (ERROR_FILE_INVALID, 1006), a share (ERROR_DEV_NOT_EXIST, 55).
+/// a disk failing (EIO, looked into where the file is written, `stick::told`; ERROR_GEN_FAILURE, 31;
+/// ERROR_IO_DEVICE, 1117), a named pipe or a socket (ENXIO), a drive without its disk (ENOMEDIUM;
+/// ERROR_NOT_READY, 21; ERROR_NO_MEDIA_IN_DRIVE, 1112), a disk written by others
+/// (ERROR_FILE_INVALID, 1006), a share (ERROR_DEV_NOT_EXIST, 55).
 fn disk_gone(windows: bool, code: i32) -> bool {
     if windows { matches!(code, 433 | 1167 | 1617) } else { code == 19 }
 }
@@ -825,12 +827,14 @@ mod tests {
         let dal = format!("Unexpected (temporary) at write, context: {{ service: fs, path: made-up/.video.mkv.eyecansee-new, size: 1048576, written: 3145728 }} => uncategorized error, source: made up (os error {code})");
         // As the replace of a file of this computer words it (`replace::local::at`).
         let local = format!("write, context: {{ path: .video.mkv.eyecansee-new }} => made up (os error {code})");
+        // A stick pulled out on Linux: EIO, looked into where the file is written.
+        let marked = format!("write, context: {{ path: .video.mkv.eyecansee-new }} => made up (os error 5){}", crate::stick::GONE);
         for (lang, said, brief, alone, cannot) in [
             ("en", "video.mkv: the disk was disconnected", "the disk was disconnected", "The disk was disconnected.", "Cannot save."),
             ("it", "video.mkv: il disco è stato scollegato", "il disco è stato scollegato", "Il disco è stato scollegato.", "Impossibile salvare."),
         ] {
             let i18n = I18n::new(lang);
-            for raw in [&dal, &local] {
+            for raw in [&dal, &local, &marked] {
                 assert_eq!(recognise(raw), Some((Kind::Unplugged, Some("video.mkv".into()))));
                 assert_eq!(i18n.error("error-detail", raw), said, "{lang}");
                 assert_eq!(crate::save_dialogs::plain(&i18n.error_md("error-detail", raw)), said, "{lang}");
@@ -842,6 +846,9 @@ mod tests {
             }
             assert_eq!(i18n.error("error-detail", &format!("made up (os error {code})")), alone, "{lang}");
         }
+        // The disk still there: as before.
+        #[cfg(unix)]
+        assert_eq!(recognise(marked.strip_suffix(crate::stick::GONE).unwrap()), None);
         // A server's own disk, and a phone: as before.
         for service in ["sftp", "ftp", "webdav"] {
             assert_eq!(recognise(&dal.replace("service: fs", &format!("service: {service}"))), None, "{service}");
