@@ -1375,6 +1375,27 @@ mod tests {
         }
     }
 
+    /// A stick pulled out while a move wrote on it, said by Windows with 55 (Windows 11, 27/12: 12 files,
+    /// 5 moved, 1 only copied, 6 not reached): once told of its disk (`stick::told`), the work stops as
+    /// with 433, and the window has every line, the files not moved too. Made-up name.
+    #[test]
+    fn a_move_stopped_by_a_disk_gone_has_every_line() {
+        let raw = "Unexpected (temporary) at write, context: { service: fs, path: to/a.jpg, size: 1048576, written: 6291456 } => uncategorized error, source: made up (os error 55)";
+        let told = ("error-detail", format!("{raw}{}", crate::stick::GONE));
+        let stopped: Result<(), Error> = Err(crate::stick::stops(&[], &told, None).unwrap());
+        let p = crate::transfer::Progress::default();
+        p.files.store(6, Ordering::Relaxed);
+        p.files_total.store(12, Ordering::Relaxed);
+        p.kept.store(1, Ordering::Relaxed);
+        for (lang, title, lines) in [
+            ("en", "Move stopped", ["The disk was disconnected.", "5 of 12 files moved to /to/ before it stopped.", "1 file not moved\nIt was copied, but the original stayed where it was.", "6 more files were not moved: they stayed where they were."]),
+            ("it", "Spostamento interrotto", ["Il disco è stato scollegato.", "5 file su 12 spostati in /to/ prima dell'interruzione.", "1 file non spostato\nÈ stato copiato, ma l'originale è rimasto dov'era.", "Altri 6 file non spostati: sono rimasti dov'erano."]),
+        ] {
+            let part = super::quiet_copy(&crate::i18n::I18n::new(lang), true, ["/to/"; 2], &stopped, &p);
+            assert_eq!((part.title.as_str(), part.copy.replace(crate::human::NBSP, " ")), (title, lines.join("\n\n")), "{lang}");
+        }
+    }
+
     /// P267: one file alone not moved, under one only copied, and with none copied.
     #[test]
     fn one_file_not_moved_by_a_phone_gone() {
