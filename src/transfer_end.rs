@@ -216,6 +216,8 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
     // Not replaced (#377): the file there, and the system's words; the whole sentence in Copy.
     let kept = kept.iter().map(|(_, dest, e)| failing(into, dest, e.1.split_once('\u{1}').map_or(e.1.as_str(), |(_, raw)| raw).to_string(), e));
     let folder = failed.iter().any(|(path, _)| path.ends_with('/'));
+    // No original stayed where it was when all of them went away (D437).
+    let failed_why = if failed.iter().all(|(_, e)| source::is_gone(e)) { "" } else { "copy-failed-why" };
     // Of a file gone a phone gives only the path.
     let brief = |(id, detail): &source::Error| i18n.brief(id, detail).or_else(|| (*id == source::NOT_FOUND).then(|| i18n.t("fault-not-found-brief"))).unwrap_or_default();
     let failed = failed.iter().map(|(path, e)| failing(from, path, brief(e), e));
@@ -230,7 +232,7 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
         Part::of(i18n, "move-left-heading", "move-left-why", named(&left)),
         Part::of(i18n, "transfer-empty-heading", "transfer-empty-why", named(empty)).because(why),
         // Beside files copied and not moved ("2 files not moved" over them), those not even copied.
-        Part::of(i18n, failed_heading(cut && done.kept == 0, folder), "copy-failed-why", failed.collect()).because(untried),
+        Part::of(i18n, failed_heading(cut && done.kept == 0, folder), failed_why, failed.collect()).because(untried),
         Part::of(i18n, "not-replaced-heading", "not-replaced-why", kept.collect()),
     ];
     // On top what the copy says without a list: done (#356), or stopped (audit F.6 (b)).

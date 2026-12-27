@@ -175,7 +175,12 @@ mod tests {
             let (title, first, list) = if cut { ("Partly moved", "4 files moved to /to/.", "1 file not moved") } else { ("Partly copied", "4 files copied to /to/.", "1 item not copied") };
             let told = crate::transfer_end::transfer_notice(&crate::i18n::I18n::new("en"), cut, ["/to/"; 2], &r, &p).unwrap();
             assert_eq!((told.title.as_str(), told.warning), (title, true));
-            assert!(plain(&told.text).starts_with(&format!("{first}\n\n{list}\n- c.jpg: no longer there\n")), "{what}: {}", plain(&told.text));
+            assert!(plain(&told.text).starts_with(&format!("{first}\n\n{list}\n- c.jpg: no longer there")), "{what}: {}", plain(&told.text));
+            // D437: it did not stay where it was; one not read for another reason did.
+            assert!(!told.text.contains("stayed where"), "{what}: {}", plain(&told.text));
+            p.failed.lock().unwrap().push((FIVE[3].into(), ("error-permission", "made up".into())));
+            let told = crate::transfer_end::transfer_notice(&crate::i18n::I18n::new("en"), cut, ["/to/"; 2], &r, &p).unwrap();
+            assert!(told.text.contains("stayed where"), "{what}: {}", plain(&told.text));
         }
     }
 
@@ -261,7 +266,7 @@ mod tests {
             let there = if inside { phone.names("Arrivo") } else { pc.names("to") };
             assert_eq!(there, ["a.jpg", "c.jpg"], "{what}");
             let told = crate::transfer_end::transfer_notice(&crate::i18n::I18n::new("en"), inside, ["/to/"; 2], &r, &p).unwrap();
-            assert!(plain(&told.text).contains("- b.jpg: no longer there\n"), "{what}: {}", plain(&told.text));
+            assert!(plain(&told.text).ends_with("- b.jpg: no longer there"), "{what}: {}", plain(&told.text));
         }
     }
 
