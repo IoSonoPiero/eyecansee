@@ -5,6 +5,7 @@ use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2};
 use super::{AT_FIRST, LIMITS, before_frame, within};
 use crate::audit_family_1::{Harness, folder, own_folder};
 use crate::grid_list::View;
+use crate::input_hook::tests::finger;
 use crate::settings::Settings;
 
 /// Two clicks at `at`, `gap` seconds from one to the other, the first `after` seconds from now.
@@ -132,16 +133,23 @@ fn at_first_as_egui() {
     assert_eq!(ctx.options(|o| o.input_options), own);
 }
 
+/// `counts_after`, every click of the mouse.
+fn counts(clicks: &[(f64, f32)], ms: Option<u32>) -> Vec<u32> {
+    counts_after(false, clicks, ms)
+}
+
 /// egui's count (1, 2, 3) of each click of `clicks`, `(time, x)`, let go 0.05 seconds after its
 /// press, with the time `ms`; `None`: egui alone, without a word from EyeCanSee. The clicks far
 /// from each other in x are far for egui. In every frame egui has the time chosen.
-fn counts(clicks: &[(f64, f32)], ms: Option<u32>) -> Vec<u32> {
+/// `tap`: the first is a finger's.
+fn counts_after(tap: bool, clicks: &[(f64, f32)], ms: Option<u32>) -> Vec<u32> {
     let ctx = egui::Context::default();
     let mut found = Vec::new();
     let mut frame = |time: f64, events: Vec<Event>| {
         let raw = egui::RawInput { time: Some(time), events, screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 300.0))), ..Default::default() };
         if let Some(ms) = ms {
             before_frame(&ctx, &raw, ms);
+            crate::input_hook::note_press(&ctx, &raw.events);
         }
         let mut out = ctx.run_ui(raw, |ui| {
             let r = ui.allocate_rect(ui.max_rect(), egui::Sense::click());
@@ -153,10 +161,12 @@ fn counts(clicks: &[(f64, f32)], ms: Option<u32>) -> Vec<u32> {
         assert_eq!(ctx.options(|o| o.input_options.max_double_click_delay), ms.map_or(0.3, |ms| f64::from(ms) / 1000.0));
     };
     frame(0.0, vec![Event::PointerMoved(egui::pos2(50.0, 100.0))]);
-    for &(t, x) in clicks {
-        let button = |pressed| Event::PointerButton { pos: egui::pos2(x, 100.0), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-        frame(t - 0.05, vec![button(true)]);
-        frame(t, vec![button(false)]);
+    for (n, &(t, x)) in clicks.iter().enumerate() {
+        let at = egui::pos2(x, 100.0);
+        let button = |pressed| vec![Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
+        let [press, release] = if tap && n == 0 { [egui::TouchPhase::Start, egui::TouchPhase::End].map(|phase| finger(phase, at)) } else { [true, false].map(button) };
+        frame(t - 0.05, press);
+        frame(t, release);
         frame(t + 0.01, Vec::new());
     }
     found
@@ -178,6 +188,20 @@ fn clicks_in_a_row() {
     for pause in [0.45, 0.65, 5.0] {
         let next = 1.5 + pause;
         assert_eq!(counts(&[(1.0, 50.0), (1.5, 50.0), (next, 50.0), (next + 0.5, 50.0)], Some(600)), [1, 2, 1, 2], "two slow double clicks, {pause} s between");
+    }
+}
+
+/// A double click of the mouse just after a tap elsewhere is a double one, not a triple one, which
+/// opened nothing. In the place of the tap, and with the mouse alone, all is egui's own.
+#[test]
+fn a_double_click_after_a_tap_elsewhere() {
+    for ms in [300, 600] {
+        for after in [0.1, 0.2, 0.29] {
+            let clicks = |x| [(1.0, 50.0), (1.0 + after, x), (1.15 + after, x)];
+            assert_eq!(counts_after(true, &clicks(200.0), Some(ms)), [1, 1, 2], "{ms} ms, {after} s after the tap");
+            assert_eq!(counts_after(true, &clicks(50.0), Some(ms)), [1, 2, 3], "{ms} ms, {after} s after a tap in the same place");
+            assert_eq!(counts(&clicks(200.0), Some(ms)), [1, 1, 3], "{ms} ms, {after} s after a click");
+        }
     }
 }
 

@@ -181,8 +181,8 @@ enum Plan {
 
 impl App {
     /// A drag from the cell of item `i` (`path`): from its picture or name (`grip`) the items
-    /// selected, or this one alone if it is not selected; from the rest of the cell the selection
-    /// rectangle, as from the empty space.
+    /// selected, or this one alone if it is not selected, with the mouse alone; from the rest of the
+    /// cell the selection rectangle, as from the empty space.
     pub(crate) fn cell_drag(&mut self, ui: &Ui, response: &egui::Response, grip: Rect, i: usize, path: &str) {
         if !response.drag_started() {
             return;
@@ -190,6 +190,11 @@ impl App {
         let origin = ui.input(|p| p.pointer.press_origin());
         if !origin.is_some_and(|o| grip.contains(o)) {
             self.drag.band = true;
+            return;
+        }
+        // The mouse alone carries files: a finger that meant to scroll moved a folder into another,
+        // without a question.
+        if crate::input_hook::pressed_by_finger(ui.ctx()) {
             return;
         }
         let selected = if self.marked.is_empty() { self.cursor && self.selected == i } else { self.marked.contains(path) };
@@ -519,6 +524,51 @@ pub(crate) mod tests {
         h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && dir.join("sub/b.png").exists(), "b.png copied into sub/");
         assert!(dir.join("b.png").exists(), "b.png was moved, not copied");
         assert!(h.app.clip.is_none(), "the drag went through the clipboard");
+    }
+
+    /// A finger dragged from a file or a folder onto a folder carries nothing, in the cells and in the
+    /// rows; the mouse does, in the very next frame after the finger too.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_finger_carries_no_files() {
+        use crate::grid_list::View;
+        use crate::input_hook::tests::finger;
+        use eframe::egui::TouchPhase::{End, Move, Start};
+        if own_folder("drag::tests::a_finger_carries_no_files") {
+            return;
+        }
+        let dir = folder("drag-finger", &["a.png", "b.png"]);
+        for sub in ["one", "two", "three"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 2 && a.listing_dirs() == 3, "the folder listed");
+        h.keep_painted = true;
+        // The name of an item in its cell or in its row.
+        let at = |h: &Harness, name: &str| {
+            let grid = h.app.grid_rect.unwrap();
+            h.painted.iter().find(|(t, r)| t.starts_with(name) && grid.contains_rect(*r)).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("no {name} in the grid"))
+        };
+        for (view, photo, sub) in [(View::Grid, "a.png", "one"), (View::Details, "b.png", "three")] {
+            h.app.settings.view = view;
+            h.frame(Vec::new());
+            h.frame(Vec::new());
+            for name in [photo, sub] {
+                let (from, two) = (at(&h, name), at(&h, "two"));
+                for events in [finger(Start, from), finger(Move, from + vec2(12.0, 12.0)), finger(Move, two), finger(Move, two), finger(End, two)] {
+                    h.frame(events);
+                    assert!(h.app.drag.now.is_none() && !h.app.drag.band, "{view:?}: a finger carries {name}");
+                }
+                assert!(h.app.transfer.is_none() && h.app.paste_ask.is_none() && dir.join(name).exists(), "{view:?}: a finger moved {name}");
+                // The mouse, right after the finger.
+                drag_to(&mut h, from, two);
+                assert!(h.app.drag.now.is_some(), "{view:?}: the mouse does not carry {name} after a finger");
+                drop_at(&mut h, two, Modifiers::NONE);
+                h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && dir.join("two").join(name).exists() && !dir.join(name).exists(), "moved with the mouse");
+                h.until(|a| (0..a.items()).filter_map(|i| a.item_path(i)).all(|p| p.trim_end_matches('/').rsplit('/').next() != Some(name)), "gone from the grid");
+                h.frame(Vec::new());
+            }
+        }
     }
 
     /// The names of what is marked in the grid, in order.

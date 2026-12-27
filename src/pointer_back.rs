@@ -3,13 +3,15 @@
 //! by a pixel: once the pointer has left the window (`WM_MOUSELEAVE`), egui drops the buttons of a
 //! mouse it does not know the place of, and winit drops a `WM_MOUSEMOVE` at the very place it had
 //! last, so the place never came back. A finger or a pen lifted (`WM_POINTERUP`) makes egui forget
-//! the place too, and the clicks of a mouse not moved since were lost in the same way.
+//! the place too, and the clicks of a mouse not moved since were lost in the same way. The wheel then
+//! reaches egui, as winit gives it no place, but it turned nothing: egui looks for what is under a
+//! pointer it knows.
 //!
 //! So the messages of the main window are seen before winit (a subclass of the window), and winit is
-//! given a move a pixel away just before the message it would drop, and before a button also the true
-//! place. Only from inside a message of the mouse that Windows has just given: moves sent on our own
-//! at another time (when the window took the keyboard) were answered with another `WM_MOUSELEAVE`,
-//! as Windows did not have the pointer over the window yet. The pointer on the screen does not move,
+//! given a move a pixel away just before the message it would drop, and before a button or the wheel
+//! also the true place. Only from inside a message of the mouse that Windows has just given: moves
+//! sent on our own at another time (when the window took the keyboard) were answered with another
+//! `WM_MOUSELEAVE`, as Windows did not have the pointer over the window yet. The pointer on the screen does not move,
 //! nothing runs on a timer and no frame is asked for. egui gets the moves in one pass: from no place
 //! to the true one, which is no movement (`PointerState::delta`), and the bar of a video at full
 //! screen stays hidden.
@@ -20,7 +22,7 @@ enum Message {
     /// The mouse left the window, or a finger or a pen was lifted from it.
     Left,
     Moved((i32, i32)),
-    /// A button pressed or let go.
+    /// A button pressed or let go, or the wheel turned.
     Button((i32, i32)),
 }
 
@@ -61,7 +63,8 @@ impl Mouse {
 }
 
 /// Another button of the mouse is held (a drag): `keys` as the message has them (`MK_LBUTTON` and
-/// its like), with the button of the message itself among them when it is pressed (`down`).
+/// its like), with the button of the message itself among them when it is pressed (`down`). The wheel
+/// has how far it turned in the high half.
 fn held(keys: usize, down: bool) -> bool {
     (keys & 0x73).count_ones() > u32::from(down)
 }
@@ -84,12 +87,13 @@ pub(crate) use window::watch;
 mod window {
     use std::cell::Cell;
 
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
     use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetClientRect, GetMessageExtraInfo, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_POINTERUP,
-        WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
+        GetClientRect, GetMessageExtraInfo, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+        WM_NCDESTROY, WM_POINTERUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
     };
 
     use super::{Message, Mouse, held, packed, place};
@@ -115,16 +119,19 @@ mod window {
     /// panics, and nothing is held while `DefSubclassProc` runs: it may come back in here.
     unsafe extern "system" fn messages(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
         let down = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN);
+        let wheel = matches!(msg, WM_MOUSEWHEEL | WM_MOUSEHWHEEL);
+        // The wheel brings the place of the mouse on the screen, the other messages the one in the window.
+        let at = if wheel { in_window(hwnd, place(lparam)) } else { place(lparam) };
         let message = match msg {
             // A finger or a pen lifted: egui-winit forgets the place then, as at a leave.
             WM_MOUSELEAVE | WM_POINTERUP => Some(Message::Left),
-            WM_MOUSEMOVE => Some(Message::Moved(place(lparam))),
-            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP => Some(Message::Button(place(lparam))),
-            _ if down => Some(Message::Button(place(lparam))),
+            WM_MOUSEMOVE => Some(Message::Moved(at)),
+            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP => Some(Message::Button(at)),
+            _ if down || wheel => Some(Message::Button(at)),
             _ => None,
         };
         if let Some(message) = message {
-            let alone = held(wparam, down) || by_touch() || !inside(hwnd, place(lparam));
+            let alone = held(wparam, down) || by_touch() || !inside(hwnd, at);
             let mut mouse = MOUSE.get();
             let moves = mouse.before(message, alone);
             // Kept before winit is called.
@@ -153,6 +160,13 @@ mod window {
         extra as u32 & 0xFFFF_FF00 == 0xFF51_5700
     }
 
+    /// A place on the screen as one in the window; one outside it when Windows cannot say.
+    pub(super) fn in_window(hwnd: HWND, (x, y): (i32, i32)) -> (i32, i32) {
+        let mut point = POINT { x, y };
+        // SAFETY: the window being given a message, and plain data on the stack.
+        if unsafe { ScreenToClient(hwnd, &mut point) } == 0 { (-1, -1) } else { (point.x, point.y) }
+    }
+
     fn inside(hwnd: HWND, (x, y): (i32, i32)) -> bool {
         let mut area = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         // SAFETY: the window being given a message, and plain data on the stack.
@@ -170,8 +184,8 @@ mod tests {
 
     /// The main window as Windows gives it messages: `Mouse`, then the rules of winit 0.30.13
     /// (`event_loop.rs`, `WM_MOUSEMOVE`, `WM_MOUSELEAVE` and the buttons) and of egui-winit 0.38.1
-    /// (`lib.rs`, `CursorLeft`, `CursorMoved`, `on_mouse_button_input` and `on_touch`), then egui
-    /// itself with a button as large as the window.
+    /// (`lib.rs`, `CursorLeft`, `CursorMoved`, `on_mouse_button_input`, `on_mouse_wheel` and
+    /// `on_touch`), then egui itself with a button as large as the window.
     #[derive(Default)]
     struct Window {
         mouse: Mouse,
@@ -184,6 +198,8 @@ mod tests {
         added: Vec<(i32, i32)>,
         ctx: egui::Context,
         clicks: u32,
+        /// The notches of the wheel that reached what is under the pointer.
+        notches: u32,
     }
 
     impl Window {
@@ -220,12 +236,32 @@ mod tests {
             }
         }
 
+        /// A notch of the wheel: winit gives it no place, and egui-winit hands it on whether it knows
+        /// where the pointer is or not.
+        fn wheel(&mut self, at: (i32, i32), alone: bool) {
+            self.before(Message::Button(at), alone);
+            self.events.push(Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: vec2(0.0, -1.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Modifiers::NONE,
+            });
+        }
+
         /// A frame: where egui has the pointer, and how far it says it moved.
         fn frame(&mut self) -> (Option<Pos2>, Vec2) {
             let screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(SIZE.0 as f32, SIZE.1 as f32)));
             let raw = egui::RawInput { events: std::mem::take(&mut self.events), screen_rect, ..Default::default() };
-            let clicks = &mut self.clicks;
-            let mut out = self.ctx.run_ui(raw, |ui| *clicks += u32::from(ui.allocate_rect(ui.max_rect(), egui::Sense::click()).clicked()));
+            let (clicks, notches) = (&mut self.clicks, &mut self.notches);
+            let mut out = self.ctx.run_ui(raw, |ui| {
+                let all = ui.allocate_rect(ui.max_rect(), egui::Sense::click());
+                *clicks += u32::from(all.clicked());
+                // As the viewer (`wheel_input`) and the scroll areas of egui take the wheel.
+                if all.hovered() && ui.rect_contains_pointer(all.rect) {
+                    *notches += ui.input(|i| i.events.iter().filter(|e| matches!(e, Event::MouseWheel { .. })).count()) as u32;
+                }
+            });
             out.textures_delta.clear();
             self.ctx.input(|i| (i.pointer.latest_pos(), i.pointer.delta()))
         }
@@ -355,6 +391,57 @@ mod tests {
         }
     }
 
+    /// The wheel with the mouse not moved since the finger was lifted: every notch arrives, once, and
+    /// the click after it.
+    #[test]
+    fn the_wheel_of_the_mouse_after_a_finger() {
+        for (finger, at, added) in [((200, 150), (200, 150), vec![(199, 150), (200, 150)]), ((90, 80), (90, 80), vec![(90, 80)]), ((90, 80), (200, 150), vec![(199, 150), (200, 150)])] {
+            let mut w = Window::tapped(finger);
+            let place = Some(pos2(at.0 as f32, at.1 as f32));
+            for notches in [1, 2] {
+                w.wheel(at, false);
+                assert_eq!(w.frame(), (place, Vec2::ZERO), "{finger:?} {at:?}");
+                assert_eq!((w.notches, &w.added), (notches, &added), "{finger:?} {at:?}");
+            }
+            w.click(at);
+            assert_eq!((w.clicks, w.notches, &w.added), (2, 2, &added), "{finger:?} {at:?}");
+        }
+    }
+
+    #[test]
+    fn the_wheel_after_the_window_was_covered() {
+        let at = (200, 150);
+        let mut w = Window::covered(at);
+        w.wheel(at, false);
+        assert_eq!(w.frame(), (Some(pos2(200.0, 150.0)), Vec2::ZERO));
+        assert_eq!((w.notches, w.clicks), (1, 1));
+    }
+
+    #[test]
+    fn the_wheel_adds_nothing_when_the_pointer_is_known() {
+        let at = (200, 150);
+        let mut w = Window::default();
+        w.moved(at);
+        w.frame();
+        for _ in 0..3 {
+            w.wheel(at, false);
+            w.frame();
+        }
+        assert_eq!((w.notches, w.added.len()), (3, 0));
+    }
+
+    /// A button held, or the mouse outside the window: as Windows gave it, and the wheel after arrives.
+    #[test]
+    fn the_wheel_left_alone() {
+        let at = (200, 150);
+        let mut w = Window::tapped(at);
+        w.wheel(at, true);
+        assert_eq!((w.frame().0, w.notches, w.added.len()), (None, 0, 0));
+        w.wheel(at, false);
+        w.frame();
+        assert_eq!(w.notches, 1);
+    }
+
     #[test]
     fn a_finger_adds_nothing() {
         let mut w = Window::default();
@@ -405,6 +492,10 @@ mod tests {
         for (keys, down, is) in [(0, false, false), (1, false, true), (1, true, false), (3, true, true), (12, false, false), (13, true, false), (64, false, true), (0x2_0040, true, false), (0x2_0000, false, false)] {
             assert_eq!(held(keys, down), is, "{keys:#x} {down}");
         }
+        // The wheel, a notch away and a notch back: alone, with Ctrl, with the left button.
+        for (keys, is) in [(0x0078_0000, false), (0xFF88_0000, false), (0xFF88_0008, false), (0xFF88_0001, true)] {
+            assert_eq!(held(keys, false), is, "{keys:#x}");
+        }
     }
 
     #[test]
@@ -412,5 +503,36 @@ mod tests {
         for at in [(0, 0), (1, 0), (0, 1), (399, 300), (7679, 4319), (-1, 5), (5, -1), (-3840, -2160)] {
             assert_eq!(place(packed(at)), at);
         }
+    }
+
+    /// The wheel on a screen to the left of the main one and above it: two signed halves, whatever
+    /// Windows has in the bits over the 32.
+    #[test]
+    fn a_place_on_a_screen_left_and_above() {
+        let l = 0xFDA8_FC7C_u32;
+        for (l, at) in [(l as isize, (-900, -600)), (l as i32 as isize, (-900, -600)), (0x0032_FC7C, (-900, 50)), (0xFDA8_0032_u32 as isize, (50, -600))] {
+            assert_eq!(place(l), at, "{l:#x}");
+        }
+    }
+
+    /// The same place in a window over there: a real one, never shown.
+    #[cfg(windows)]
+    #[test]
+    fn a_place_on_the_screen_in_the_window() {
+        use std::ptr::{null, null_mut};
+
+        use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP};
+
+        use super::window::in_window;
+
+        // SAFETY: a window of a class of the system, without a parent, a menu or data.
+        let hwnd = unsafe { CreateWindowExW(0, windows_sys::w!("STATIC"), null(), WS_POPUP, -1000, -700, 400, 300, null_mut(), null_mut(), null_mut(), null()) };
+        assert!(!hwnd.is_null());
+        let places = [(-900, -600), (-1000, -700), (-1001, 50)].map(|at| in_window(hwnd, place(packed(at))));
+        // SAFETY: the window made above, on this thread.
+        unsafe { DestroyWindow(hwnd) };
+        assert_eq!(places, [(100, 100), (0, 0), (-1, 750)]);
+        // The window is not there any more: a place outside it.
+        assert_eq!(in_window(hwnd, (-900, -600)), (-1, -1));
     }
 }

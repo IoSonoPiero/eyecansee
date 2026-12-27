@@ -243,6 +243,35 @@ pub(crate) fn at_move(ctx: &egui::Context) -> egui::Modifiers {
     moved.unwrap_or_else(|| ctx.input(|i| i.modifiers))
 }
 
+/// Whether the last button pressed among `events` was a finger on a touch screen (or a pen on
+/// Windows): egui-winit gives the touch, then the pointer pressed at its very place. `None`: none was.
+pub(crate) fn finger_press(events: &[egui::Event]) -> Option<bool> {
+    let (mut touched, mut finger) = (None, None);
+    for e in events {
+        match e {
+            egui::Event::Touch { phase: egui::TouchPhase::Start, pos, .. } => touched = Some(*pos),
+            egui::Event::PointerButton { pos, pressed: true, .. } => finger = Some(touched.take() == Some(*pos)),
+            _ => {}
+        }
+    }
+    finger
+}
+
+const BY_FINGER: &str = "the last press by a finger";
+
+/// Before the pass: whether the last press was a finger's, for `pressed_by_finger`. Every press says it
+/// anew, so nothing of a finger is left when the mouse is pressed, not even one whose end never came.
+pub(crate) fn note_press(ctx: &egui::Context, events: &[egui::Event]) {
+    if let Some(finger) = finger_press(events) {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(BY_FINGER), finger));
+    }
+}
+
+/// Whether the press under way, or the last one, is a finger's and not the mouse's.
+pub(crate) fn pressed_by_finger(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(egui::Id::unique(BY_FINGER))).unwrap_or(false)
+}
+
 /// Whether `e` is the cut of Shift + Del (`clip_keys`), with `mods` as the events before it left
 /// them, and after it as it leaves them.
 fn shift_del(e: &egui::Event, mods: &mut egui::Modifiers, windows: bool) -> bool {
@@ -253,8 +282,8 @@ fn shift_del(e: &egui::Event, mods: &mut egui::Modifiers, windows: bool) -> bool
 }
 
 #[cfg(test)]
-mod tests {
-    use eframe::egui::{Event, Modifiers};
+pub(crate) mod tests {
+    use eframe::egui::{Event, Modifiers, PointerButton, Pos2, TouchDeviceId, TouchId, TouchPhase, pos2};
 
     use crate::audit_family_1::{Harness, folder, own_folder};
 
@@ -274,6 +303,40 @@ mod tests {
         assert!(h.app.clip.is_none() && h.copied.is_none(), "Ctrl+C copied the file: {:?}, the clipboard {:?}", h.app.clip.as_ref().map(|c| &c.paths), h.copied);
         h.frame(vec![Event::Cut]);
         assert!(h.app.clip.as_ref().is_some_and(|c| c.paths == [b.clone()] && c.cut), "Ctrl+X did not cut b.png");
+    }
+
+    /// What egui-winit gives for a finger put down at `at`, moved there or lifted (`on_touch`).
+    pub(crate) fn finger(phase: TouchPhase, at: Pos2) -> Vec<Event> {
+        let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let mut events = vec![Event::Touch { device_id: TouchDeviceId(1), id: TouchId(1), phase, pos: at, force: None }];
+        events.extend(match phase {
+            TouchPhase::Start => vec![Event::PointerMoved(at), button(true)],
+            TouchPhase::Move => vec![Event::PointerMoved(at)],
+            TouchPhase::End => vec![button(false), Event::PointerGone],
+            TouchPhase::Cancel => vec![Event::PointerGone],
+        });
+        events
+    }
+
+    /// The finger and the mouse told apart by the last press, also in one slow frame, with a finger
+    /// still down, or with one that is no pointer (the second).
+    #[test]
+    fn a_press_of_a_finger() {
+        let (here, there) = (pos2(50.0, 60.0), pos2(200.0, 90.0));
+        let mouse = |pressed| vec![Event::PointerMoved(there), Event::PointerButton { pos: there, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
+        let (down, up) = (finger(TouchPhase::Start, here), finger(TouchPhase::End, here));
+        for (what, events, by) in [
+            ("a finger down", vec![down.clone()], Some(true)),
+            ("a finger moved", vec![finger(TouchPhase::Move, there)], None),
+            ("a finger lifted", vec![up.clone()], None),
+            ("the mouse", vec![mouse(true)], Some(false)),
+            ("a tap, then the mouse", vec![down.clone(), up.clone(), mouse(true)], Some(false)),
+            ("the mouse, a finger still down", vec![down.clone(), mouse(true)], Some(false)),
+            ("a second finger, then the mouse", vec![down[..1].to_vec(), mouse(true)], Some(false)),
+            ("a click, then a finger", vec![mouse(true), mouse(false), down], Some(true)),
+        ] {
+            assert_eq!(super::finger_press(&events.concat()), by, "{what}");
+        }
     }
 
     /// CTRLAL: on Windows Shift + Del comes as a cut. In a slow frame, with Shift down and up again
