@@ -238,11 +238,14 @@ fn of_code(code: i32) -> Option<Kind> {
 /// The kind of a Windows error as the `trash` crate gives it: "Os { code: -2147024894,
 /// description: "windows error: Impossibile trovare il file specificato. (0x80070002)" }". The
 /// description is in the language of Windows: the code is read, the HRESULT of "file not found"
-/// (0x80070002) or "path not found" (0x80070003) of an item gone meanwhile (#207). On any system:
-/// the text is Windows' whoever reads it.
+/// (0x80070002) or "path not found" (0x80070003) of an item gone meanwhile (#207), or of a file
+/// held by another program: ERROR_SHARING_VIOLATION (0x80070020) and, from the Recycle Bin,
+/// COPYENGINE_E_SHARING_VIOLATION_SRC (0x80270027; Windows 11, 27/12). On any system: the text is
+/// Windows' whoever reads it.
 fn of_hresult(text: &str) -> Option<Kind> {
     match hresult(text)? {
         0x8007_0002 | 0x8007_0003 => Some(Kind::NotFound),
+        0x8007_0020 | 0x8027_0027 => Some(Kind::InUse),
         _ => None,
     }
 }
@@ -1013,6 +1016,20 @@ mod tests {
         // Another error of Windows: as before.
         let other = r#"Error during a `trash` operation: Os { code: -2147467259, description: "windows error: Errore non specificato (0x80004005)" }"#;
         assert_eq!(recognise(other), None);
+    }
+
+    /// The `trash` crate on Windows, a photo saved while another program holds it (Windows 11, 27/12):
+    /// said in words, not as the code came. The path is made up.
+    #[test]
+    fn windows_trash_in_use() {
+        let bin = r#"Error during a `trash` operation: Os { code: -2144927705, description: "windows error: C:\\a.jpg: the source is in use by another process (0x80270027)" }"#;
+        let system = r#"Error during a `trash` operation: Os { code: -2147024864, description: "windows error: made up (0x80070020)" }"#;
+        for t in [bin, system] {
+            assert_eq!(recognise(t), Some((Kind::InUse, None)), "{t}");
+            assert!(!gone(t) && !cancelled(t), "{t}");
+            let i18n = I18n::new("it");
+            assert_eq!(i18n.error("error-detail", t), i18n.fault(Kind::InUse, None));
+        }
     }
 
     /// The ids of the errors and of what the system said (`error-…`, `fault-…`), from the English
