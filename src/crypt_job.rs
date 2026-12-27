@@ -154,9 +154,12 @@ fn erase_traces(base: &str, did: &Destroyed) -> bool {
 }
 
 /// `path` as the listings of the place `base` write it: from there on, with "/", what is not text
-/// in it as they show it. `None`: not in that place.
+/// in it as they show it. `None`: not in that place. On Windows `path` has "\\?\" before it (it comes
+/// from `Store::local_file`) and `base` has not.
 fn listed(base: &str, path: &Path) -> Option<String> {
-    let parts: Vec<_> = path.strip_prefix(base).ok()?.components().map(|c| c.as_os_str().to_string_lossy()).collect();
+    let path = path.to_string_lossy();
+    let path = crate::source::shown_path(&path);
+    let parts: Vec<_> = Path::new(&*path).strip_prefix(base).ok()?.components().map(|c| c.as_os_str().to_string_lossy()).collect();
     Some(parts.join("/"))
 }
 

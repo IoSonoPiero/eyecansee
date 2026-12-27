@@ -364,12 +364,13 @@ fn settle(note: &Path, followed: Option<(i64, u32)>, wait: impl Fn(&One) -> bool
 }
 
 /// The thumbnails and the data of those of `over` that are gone, out of the cache: the job that was to
-/// do it at its end (`crypt_job`) was cut short. By the names the cache has: the note has none.
+/// do it at its end (`crypt_job`) was cut short. By the names the cache has: the note has none, and on
+/// Windows its folders have the "\\?\" that those of the cache have not.
 fn erase_traces(print: &str, over: &[One]) {
     let names: HashSet<&Print> = over.iter().map(|one| &one.name).collect();
-    let folders: HashSet<&Path> = over.iter().filter_map(|one| one.path.parent()).collect();
+    let folders: HashSet<PathBuf> = over.iter().filter_map(|one| one.path.parent()).map(|dir| PathBuf::from(&*crate::source::shown_path(&dir.to_string_lossy()))).collect();
     let ours = |path: &String| Path::new(path).file_name().is_some_and(|name| names.contains(&name_print(print, name))) && part::gone(Path::new(path));
-    let paths: Vec<String> = folders.into_iter().flat_map(crate::thumbcache::kept_of).filter(ours).collect();
+    let paths: Vec<String> = folders.iter().flat_map(|dir| crate::thumbcache::kept_of(dir)).filter(ours).collect();
     if !paths.is_empty() {
         let n = paths.len();
         crate::thumbcache::erase("", paths, move |ok| log!("crypt: the thumbnails and data of {n} originals of a destruction cut short erased: {ok}"));
