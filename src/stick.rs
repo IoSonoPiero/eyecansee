@@ -78,6 +78,15 @@ pub(crate) fn told(file: &Path, e: String) -> String {
     if !e.contains(GONE) && (unsure && gone(file) || lost(file)) { e + GONE } else { e }
 }
 
+/// The error of a read of `path` of `op`, said of its disk when that was unplugged (`told`; D434,
+/// 27/12): "damaged or cannot be read" and "not there any more" are for a disk that is there.
+pub(crate) fn unread(op: &Store, path: &str, (id, e): Error) -> Error {
+    match op.local_file(path).filter(|_| matches!(id, "error-detail" | crate::source::NOT_FOUND)) {
+        Some(file) => (id, told(&file, e)),
+        None => (id, e),
+    }
+}
+
 /// Why a work stops at the error `e` of one of its files, read or written in `places` (each a file or
 /// a folder), when a disk was unplugged (D434, 27/12): each file left would be tried for nothing, as
 /// with a phone (`mtp::stops`, asked first). It is `GONE` alone, without a name, which
@@ -437,6 +446,32 @@ mod tests {
             let i18n = crate::i18n::I18n::new(lang);
             let said = |(id, detail): Error| i18n.error(id, &detail);
             assert_eq!((said(fault::job_failed("a.mp4", &format!("batch-failed-unreadable\u{1}{GONE}"))), said(many.clone().unwrap())), (one.to_string(), all.to_string()));
+        }
+    }
+
+    /// D434: a file read from a disk that was unplugged, whole or in part, is said of the disk, in the
+    /// viewer too; one deleted from a disk that is there is not. Made-up names.
+    #[test]
+    fn a_read_from_a_disk_gone() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-disk-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("disk")).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let read = || [rt.block_on(op.read("disk/a.jpg")).unwrap_err(), rt.block_on(op.read_range("disk/a.jpg", 0, 9)).unwrap_err()];
+        let there = read();
+        assert!(there.iter().all(|(id, e)| *id == crate::source::NOT_FOUND && !e.contains(GONE)), "{there:?}");
+        pretend::pull(&dir.canonicalize().unwrap().join("disk"));
+        let gone = read();
+        std::fs::remove_dir_all(&dir).unwrap();
+        for (lang, said, viewer) in [
+            ("en", "a.jpg: the disk was disconnected", "Cannot open a.jpg\nThe disk was disconnected."),
+            ("it", "a.jpg: il disco è stato scollegato", "Impossibile aprire a.jpg\nIl disco è stato scollegato."),
+        ] {
+            let i18n = crate::i18n::I18n::new(lang);
+            for (id, e) in &gone {
+                assert_eq!((i18n.error(id, e).as_str(), i18n.cannot_load("a.jpg", e).as_str()), (said, viewer));
+            }
         }
     }
 

@@ -574,6 +574,7 @@ impl I18n {
     /// compares it).
     pub(crate) fn load_error(&self, e: &str) -> String {
         match e.split_once('\u{1}') {
+            _ if e.contains(crate::stick::GONE) => self.fault(Kind::Unplugged, None),
             _ if e == crate::occt::MISSING => self.t("cad-engine-missing"),
             _ if e == crate::decode::MAGICK_MISSING => self.t("magick-missing"),
             Some((id, detail)) => self.error(id, detail),
