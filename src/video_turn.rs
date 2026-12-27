@@ -171,7 +171,7 @@ async fn turned_copy(op: &crate::source::Store, path: &str, output: &Path, quart
     if local.is_none() {
         crate::batch::download(op, path, output, || false, |_| {}).await.map_err(|e| ("error-detail", e.to_string()))?;
     }
-    let output = output.to_path_buf();
+    let (output, from) = (output.to_path_buf(), local.clone());
     let turn = move || {
         let mut copy = std::fs::File::options().read(true).write(true).open(&output)?;
         if let Some(file) = local {
@@ -182,7 +182,7 @@ async fn turned_copy(op: &crate::source::Store, path: &str, output: &Path, quart
     match tokio::task::spawn_blocking(turn).await.unwrap_or_else(|e| Err(std::io::Error::other(e))) {
         Ok(true) => Ok(()),
         Ok(false) => Err(crate::ffmpeg_files::failed(name, crate::fault::JOB_UNREADABLE.to_string())),
-        Err(e) => Err(crate::ffmpeg_files::failed(name, e.to_string())),
+        Err(e) => Err(crate::ffmpeg_files::failed(name, from.map_or_else(|| e.to_string(), |from| crate::stick::told(&from, e.to_string())))),
     }
 }
 
@@ -205,7 +205,9 @@ async fn by_ffmpeg(op: &crate::source::Store, path: &str, real: &str, output: &P
     };
     let (from, to) = (input.0.clone(), output.to_path_buf());
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    let written = tokio::task::spawn_blocking(move || write(&program, &from, &to, quarters, &cancel, |_| {})).await.unwrap_or_else(|e| Err(e.to_string()));
+    // The disk of the original unplugged as FFmpeg read it, which it may take for a success (VIDTRO).
+    let work = move || write(&program, &from, &to, quarters, &cancel, |_| {}).map_err(|e| crate::stick::told(&from, e));
+    let written = tokio::task::spawn_blocking(work).await.unwrap_or_else(|e| Err(e.to_string()));
     if input.1 {
         let _ = std::fs::remove_file(&input.0);
     }
@@ -536,6 +538,14 @@ esac"#;
         std::fs::write(dir.join("whole.mkv"), video(b"matroska")).unwrap();
         rt.block_on(replace(&op, "whole.mkv", 1, Deletion::TrashFolder)).unwrap();
         assert!(dir.join(crate::trash::TRASH_DIR).join("whole.mkv").is_file(), "the made-up FFmpeg saves nothing: the rest proves nothing");
+        // Its disk pulled out, the folder still answering, as on Windows for a moment: said of the disk.
+        std::fs::write(dir.join("cut.mkv"), video(b"matroska")).unwrap();
+        crate::stick::pretend::pull(&dir);
+        std::fs::remove_file(&dir).unwrap();
+        std::fs::rename(dir.with_extension("away"), &dir).unwrap();
+        let saved = rt.block_on(replace(&op, "cut.mkv", 1, Deletion::TrashFolder));
+        assert_eq!(saved, Err(("batch-failed", "cut.mkv: fault-unplugged-brief\u{1}".to_string())));
+        assert!(std::fs::read(dir.join("cut.mkv")).unwrap() == video(b"matroska"), "the original is no longer whole");
     }
 
     /// Piero, 12/12 (#440): a video under the name of another format keeps its own container, its

@@ -255,8 +255,8 @@ fn of_code(code: i32) -> Option<Kind> {
 /// a disk failing (EIO, looked into where the file is written, `stick::told`; ERROR_GEN_FAILURE, 31;
 /// ERROR_IO_DEVICE, 1117), a named pipe or a socket (ENXIO), a drive without its disk (ENOMEDIUM;
 /// ERROR_NOT_READY, 21; ERROR_NO_MEDIA_IN_DRIVE, 1112), a disk written by others
-/// (ERROR_FILE_INVALID, 1006), a share (ERROR_DEV_NOT_EXIST, 55).
-fn disk_gone(windows: bool, code: i32) -> bool {
+/// (ERROR_FILE_INVALID, 1006), a share (55): on Windows `stick::root_gone` looks into them.
+pub(crate) fn disk_gone(windows: bool, code: i32) -> bool {
     if windows { matches!(code, 433 | 1167 | 1617) } else { code == 19 }
 }
 
@@ -313,7 +313,7 @@ pub(crate) fn unreached(windows: bool, detail: &str) -> bool {
 }
 
 /// N in "(os error N)".
-fn os_code(text: &str) -> Option<i32> {
+pub(crate) fn os_code(text: &str) -> Option<i32> {
     let (_, after) = text.rsplit_once("(os error ")?;
     after.split_once(')')?.0.trim().parse().ok()
 }

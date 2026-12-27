@@ -71,11 +71,12 @@ pub(crate) const GONE: &str = " [its disk is no longer there]";
 /// The text `e` of a write of `file` that failed, with `GONE` after it when the disk was unplugged.
 /// Linux says only "input/output error" of a stick pulled out (EIO, a real one on Fedora 45, 27/12),
 /// the same as of a disk that fails: asked here at once, where the whole path is known. FFmpeg gives
-/// it without its code. On Windows the code says it (`fault::recognise`) of the file under way; of
-/// those after it, as on Linux once the mount is gone, only that they are not there (`lost`).
+/// it without its code. On Windows the code says it (`fault::recognise`) of the file under way, or
+/// `DEV_NOT_EXIST`, of a disk of this computer; of those after it, as on Linux once the mount is gone,
+/// only that they are not there (`lost`).
 pub(crate) fn told(file: &Path, e: String) -> String {
     let unsure = cfg!(target_os = "linux") && (e.contains("(os error 5)") || e.contains("Input/output error"));
-    if !e.contains(GONE) && (unsure && gone(file) || lost(file)) { e + GONE } else { e }
+    if !e.contains(GONE) && (unsure && gone(file) || lost(file, fault::os_code(&e))) { e + GONE } else { e }
 }
 
 /// The error of a read of `path` of `op`, said of its disk when that was unplugged (`told`; D434,
@@ -91,10 +92,11 @@ pub(crate) fn unread(op: &Store, path: &str, (id, e): Error) -> Error {
 /// a folder), when a disk was unplugged (D434, 27/12): each file left would be tried for nothing, as
 /// with a phone (`mtp::stops`, asked first). It is `GONE` alone, without a name, which
 /// `mtp::unanswering` knows; of a work on one file only, `alone` its name, the sentence with a name.
-/// `None`: `e` is of that file alone, its disk there, or Cancel.
+/// `None`: `e` is of that file alone, its disk there, or Cancel. Its code is not looked at here, where
+/// it may be of any of the places, a share too: `told` did, knowing the file.
 pub(crate) fn stops(places: &[(&Store, &str)], e: &Error, alone: Option<&str>) -> Option<Error> {
     let said = fault::recognise(&e.1).is_some_and(|(kind, _)| kind == fault::Kind::Unplugged) || e.1.ends_with(": fault-unplugged-brief\u{1}");
-    if e.0 == "error-cancelled" || !said && !places.iter().any(|(op, path)| op.local_file(path).is_some_and(|file| lost(&file))) {
+    if e.0 == "error-cancelled" || !said && !places.iter().any(|(op, path)| op.local_file(path).is_some_and(|file| lost(&file, None))) {
         return None;
     }
     log!("a disk unplugged stops the work: {e:?}");
@@ -108,15 +110,17 @@ pub(crate) fn stops(places: &[(&Store, &str)], e: &Error, alone: Option<&str>) -
 /// Whether the disk of `file`, a file or a folder of this computer, is no longer there, whatever error
 /// it gave: a file or a folder deleted, its disk there, is not. Never of a share or a phone, as `gone`.
 /// On Linux by the first folder above still there: on a disk /sys no longer has, or the one where the
-/// desktop had mounted it.
-fn lost(file: &Path) -> bool {
+/// desktop had mounted it. `said`: the code of an error of `file` itself, for Windows (`root_gone`).
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn lost(file: &Path, said: Option<i32>) -> bool {
     #[cfg(test)]
     if pretend::pulled(file) {
         return true;
     }
     #[cfg(windows)]
     {
-        !devices::on_network_now(file) && crate::win_root::real_root_here(file).is_some_and(|(root, _, kind)| root_gone(&root, kind))
+        let ask = |root: &str| std::fs::metadata(root).inspect_err(|e| log!("{root:?} asked after an error: {e}")).err()?.raw_os_error();
+        !devices::on_network_now(file) && crate::win_root::real_root_here(file).is_some_and(|(root, _, kind)| root_gone(&root, kind, said, ask))
     }
     #[cfg(target_os = "linux")]
     {
@@ -134,11 +138,27 @@ fn lost(file: &Path) -> bool {
     }
 }
 
-/// Whether the root `root` of a Windows path, of the kind `kind` (`GetDriveTypeW`; `None`: not asked, a
-/// share), is a drive letter that is no longer there.
+/// ERROR_DEV_NOT_EXIST: what Windows may say, in place of 433, of a stick pulled out while it is
+/// written (a move, Windows 11, 27/12); also of a share out of reach.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn root_gone(root: &str, kind: Option<u32>) -> bool {
-    kind == Some(devices::DRIVE_NO_ROOT_DIR) && matches!(crate::win_root::root_key(root).as_bytes(), [_, b':', b'\\'])
+const DEV_NOT_EXIST: i32 = 55;
+
+/// Whether the root `root` of a Windows path, of the kind `kind` (`GetDriveTypeW`; `None`: not asked, a
+/// share), is a drive letter whose disk is no longer there. The letter may stay for a moment after
+/// the disk (27/12): then by `said`, the code of the error met, or by the one the root gives, asked
+/// once (`ask`) and not waited for. So a code that may be of a disk failing (31, 1117, 21, 1006, 1112), or
+/// an error without one (FFmpeg's), counts only if the disk went. Never of a drive of the network.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn root_gone(root: &str, kind: Option<u32>, said: Option<i32>, ask: impl Fn(&str) -> Option<i32>) -> bool {
+    use crate::win_root::{DRIVE_FIXED, DRIVE_REMOVABLE, root_key};
+    let gone = |code: i32| code == DEV_NOT_EXIST || fault::disk_gone(true, code);
+    matches!(root_key(root).as_bytes(), [_, b':', b'\\'])
+        && match kind {
+            Some(devices::DRIVE_NO_ROOT_DIR) => true,
+            // Not found (2, 3), of the root itself: the letter went since its kind was asked.
+            Some(DRIVE_REMOVABLE | DRIVE_FIXED) => said.is_some_and(gone) || ask(root).is_some_and(|c| matches!(c, 2 | 3) || gone(c)),
+            _ => false,
+        }
 }
 
 /// Whether the disk that held `file` is no longer there. Never of a share or a phone, which are not
@@ -405,14 +425,64 @@ mod tests {
     #[test]
     fn a_windows_drive_gone() {
         use crate::win_root::{DRIVE_FIXED, DRIVE_REMOVABLE};
-        assert!(root_gone(r"E:\", Some(1)) && root_gone(r"\\?\E:\", Some(1)));
+        let never = |root: &str| -> Option<i32> { panic!("{root}: asked") };
+        assert!(root_gone(r"E:\", Some(1), None, never) && root_gone(r"\\?\E:\", Some(1), None, never));
+        for kind in [DRIVE_REMOVABLE, DRIVE_FIXED] {
+            assert!(!root_gone(r"E:\", Some(kind), None, |_| None), "{kind}: it answers");
+        }
         // 4: a drive of the network.
-        for kind in [None, Some(DRIVE_REMOVABLE), Some(DRIVE_FIXED), Some(4)] {
-            assert!(!root_gone(r"E:\", kind), "{kind:?}");
+        for kind in [None, Some(4)] {
+            assert!(!root_gone(r"E:\", kind, None, never), "{kind:?}");
         }
         for root in [r"\\fake-host\share\", r"\\?\UNC\fake-host\share\", r"\\?\Volume{0000-1111}\", ""] {
-            assert!(!root_gone(root, Some(1)), "{root}");
+            assert!(!root_gone(root, Some(1), None, never), "{root}");
         }
+    }
+
+    /// A stick pulled out whose letter is still there: 55 is enough of a disk of this computer (as 433),
+    /// the root not asked; not of a share or a drive of the network, which are not asked either.
+    #[test]
+    fn a_windows_letter_left_with_55() {
+        use crate::win_root::{DRIVE_FIXED, DRIVE_REMOVABLE};
+        let never = |root: &str| -> Option<i32> { panic!("{root}: asked") };
+        for code in [55, 433] {
+            for (root, kind) in [(r"E:\", DRIVE_REMOVABLE), (r"\\?\E:\", DRIVE_FIXED)] {
+                assert!(root_gone(root, Some(kind), Some(code), never), "{root}, {code}");
+            }
+            for (root, kind) in [(r"Z:\", Some(4)), (r"\\fake-host\share\", None), (r"\\fake-host\share\", Some(4)), (r"\\?\UNC\fake-host\share\", Some(DRIVE_FIXED))] {
+                assert!(!root_gone(root, kind, Some(code), never), "{root}, {kind:?}, {code}");
+            }
+        }
+    }
+
+    /// The codes that may be of a disk that fails, or of a file deleted (2, 3), and an error without one:
+    /// gone only if the root says so, asked once, itself not found too (the letter just went); one that
+    /// answers, or gives a doubtful code, is there.
+    #[test]
+    fn a_windows_letter_left_with_another_code() {
+        for code in [Some(31), Some(1117), Some(21), Some(1006), Some(1112), Some(2), Some(3), None] {
+            for (says, gone) in [(None, false), (Some(31), false), (Some(1117), false), (Some(21), false), (Some(5), false), (Some(2), true), (Some(3), true), (Some(55), true), (Some(433), true), (Some(1167), true), (Some(1617), true)] {
+                let asked = std::cell::Cell::new(0);
+                let ask = |_: &str| {
+                    asked.set(asked.get() + 1);
+                    says
+                };
+                assert_eq!((root_gone(r"E:\", Some(crate::win_root::DRIVE_REMOVABLE), code, ask), asked.get()), (gone, 1), "{code:?}, the root {says:?}");
+            }
+        }
+    }
+
+    /// The same on Windows, by the whole path: a file of a disk that is there, and one of a share.
+    #[cfg(windows)]
+    #[test]
+    fn a_code_told_on_windows() {
+        let here = std::env::temp_dir().join("eyecansee-made-up.jpg");
+        let marked = |file: &Path, code: i32| told(file, format!("made up (os error {code})")).ends_with(GONE);
+        assert!(marked(&here, 55));
+        for code in [31, 1117, 21, 1006, 1112, 2, 3] {
+            assert!(!marked(&here, code), "{code}: the disk is there");
+        }
+        assert!(!marked(Path::new(r"\\fake-host\share\a.jpg"), 55), "a share");
     }
 
     /// D434: any error of a file whose disk is gone is of the disk: without a name for a work on many
