@@ -175,6 +175,17 @@ mod tests {
         assert_eq!(failed_told(&en, "error-detail", &said(crate::ffmpeg::SILENT, 1)), None);
     }
 
+    /// VIDTRO: an FFmpeg that could not read the original to its end (`ffmpeg::run`), as a file of a
+    /// job has it: the name, then the words of a file that cannot be read, in the user's language.
+    #[test]
+    fn an_original_not_read_to_its_end_said() {
+        for (lang, want) in [("en", "clip: 1.mkv: the file is damaged or cannot be read"), ("it", "clip: 1.mkv: il file è rovinato o non si legge")] {
+            let i18n = I18n::new(lang);
+            let (id, detail) = crate::ffmpeg_files::failed("clip: 1.mkv", said(JOB_UNREADABLE, ""));
+            assert_eq!((i18n.error(id, &detail), i18n.error_md(id, &detail)), (want.to_string(), md(want)), "{lang}");
+        }
+    }
+
     /// Blocco 4, voce 10: a file of a job that failed (`job_failed`) keeps its name in the
     /// summary; a refusal of the system is said in brief after it, ours as they are, and a
     /// library's or FFmpeg's English never: "unexpected error", the raw text in the log. Before,
