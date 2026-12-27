@@ -830,10 +830,12 @@ pub(crate) mod tests {
         assert_eq!(say("it", 1, 1, "tf-rotate-cw"), ("Video ruotato".into(), "1 video è stato ruotato di 90° in senso orario e salvato sopra l'originale.".into()));
         assert_eq!(say("it", 2, 2, "tf-rotate-cw").1, "2 video sono stati ruotati di 90° in senso orario e salvati sopra gli originali.");
         assert_eq!(say("it", 3, 1, "tf-rotate-cw").0, "Immagini e video ruotati");
-        assert_eq!(say("it", 0, 0, "tf-rotate-cw").1, "Nessuna immagine è stata salvata.");
+        assert_eq!(say("it", 0, 0, "tf-rotate-cw").1, "Nessun file è stato salvato.");
+        assert_eq!(say("en", 0, 0, "tf-rotate-cw").1, "No file was saved.");
         // FINOP: the title too, whatever was asked ("Images rotated" stood over "No image was saved").
+        // Files, not images: nothing says whether they were videos (Piero, 27/12).
         for op in ["tf-rotate-cw", "tf-flip-h", "tf-flip-v"] {
-            assert_eq!((say("it", 0, 0, op).0.as_str(), say("en", 0, 0, op).0.as_str()), ("Nessuna immagine salvata", "No image saved"), "{op}");
+            assert_eq!((say("it", 0, 0, op).0.as_str(), say("en", 0, 0, op).0.as_str()), ("Nessun file salvato", "No file saved"), "{op}");
         }
     }
 
@@ -853,7 +855,7 @@ pub(crate) mod tests {
         h.keep_painted = true;
         let paths: Vec<String> = h.app.files().iter().map(|f| f.path.clone()).collect();
         paths.iter().for_each(|p| h.app.saving.begin(&h.app.base, p.clone()));
-        for (lang, all, said) in [("en", true, "A save of these 2 images is still in progress."), ("it", true, "Il salvataggio di queste 2 immagini è ancora in corso."), ("en", false, "A save of a.png is still in progress."), ("it", false, "Un salvataggio di a.png è ancora in corso.")] {
+        for (lang, all, said) in [("en", true, "A save of these 2 files is still in progress."), ("it", true, "Il salvataggio di questi 2 file è ancora in corso."), ("en", false, "A save of a.png is still in progress."), ("it", false, "Un salvataggio di a.png è ancora in corso.")] {
             h.app.i18n = crate::i18n::I18n::new(lang);
             h.app.focus = crate::Focus::Grid;
             if all {

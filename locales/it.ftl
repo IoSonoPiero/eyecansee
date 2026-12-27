@@ -2516,6 +2516,10 @@ fault-bad-name = { $known ->
     [yes] Il nome **"{ $name }"** non è accettato lì: è troppo lungo o ha caratteri che questo disco non permette.
    *[no] Il nome non è accettato lì: è troppo lungo o ha caratteri che questo disco non permette.
 }
+fault-unplugged = { $known ->
+    [yes] **{ $name }**: il disco è stato scollegato
+   *[no] Il disco è stato scollegato.
+}
 # As the sentences above, in a few words after a file's name in the list of a message.
 fault-denied-brief = accesso negato
 fault-read-only-brief = disco o cartella in sola lettura
@@ -2526,6 +2530,7 @@ fault-not-found-brief = non c'è più
 fault-exists-brief = lì c'è già un elemento con questo nome
 fault-in-use-brief = aperto in un altro programma
 fault-bad-name-brief = nome non accettato lì
+fault-unplugged-brief = il disco è stato scollegato
 ## Titles of the message and confirmation windows.
 save-title = Salva sopra l'originale
 save-not-possible = Impossibile salvare sopra l'originale
@@ -2662,12 +2667,12 @@ batch-skipped = { $n ->
 batch-none = Nessuna di queste **{ $n } immagini** si può salvare sopra l'originale: Salva non riscrive i file in questo formato (HEIC, RAW…).
 
     Aprile una alla volta e usa **Salva come…**.
-# A turn or a flip from the grid of images all still being saved: { $n } of them, { $name } the name of the one.
+# A turn or a flip from the grid of images and videos all still being saved: { $n } of them, { $name } the name of the one.
 batch-busy = { $n ->
     [one] Un salvataggio di **{ $name }** è ancora in corso.
 
         Riprova appena quel salvataggio finisce.
-   *[other] Il salvataggio di queste **{ $n } immagini** è ancora in corso.
+   *[other] Il salvataggio di questi **{ $n } file** è ancora in corso.
 
         Riprova appena quel salvataggio finisce.
 }
@@ -2730,17 +2735,17 @@ batch-done-title = { $what ->
     [mixed] Immagini e video ruotati
    *[other] { $op ->
         [tf-flip-h] { $n ->
-            [0] Nessuna immagine salvata
+            [0] Nessun file salvato
             [one] Immagine riflessa
            *[other] Immagini riflesse
         }
         [tf-flip-v] { $n ->
-            [0] Nessuna immagine salvata
+            [0] Nessun file salvato
             [one] Immagine riflessa
            *[other] Immagini riflesse
         }
        *[other] { $n ->
-            [0] Nessuna immagine salvata
+            [0] Nessun file salvato
             [one] Immagine ruotata
            *[other] Immagini ruotate
         }
@@ -2765,7 +2770,7 @@ batch-done = { $what ->
        *[other] ruotati di 180°
     } e salvati sopra gli originali.
    *[other] { $n ->
-        [0] Nessuna immagine è stata salvata.
+        [0] Nessun file è stato salvato.
         [one] 1 immagine è stata { $op ->
             [tf-flip-h] riflessa orizzontalmente
             [tf-flip-v] riflessa verticalmente

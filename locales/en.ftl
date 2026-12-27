@@ -2508,6 +2508,10 @@ fault-bad-name = { $known ->
     [yes] The name **"{ $name }"** is not accepted there: it is too long, or has characters this disk does not allow.
    *[no] The name is not accepted there: it is too long, or has characters this disk does not allow.
 }
+fault-unplugged = { $known ->
+    [yes] **{ $name }**: the disk was disconnected
+   *[no] The disk was disconnected.
+}
 # As the sentences above, in a few words after a file's name in the list of a message.
 fault-denied-brief = access denied
 fault-read-only-brief = read-only disk or folder
@@ -2518,6 +2522,7 @@ fault-not-found-brief = no longer there
 fault-exists-brief = an item with this name is already there
 fault-in-use-brief = open in another program
 fault-bad-name-brief = name not accepted there
+fault-unplugged-brief = the disk was disconnected
 ## Titles of the message and confirmation windows.
 save-title = Save over the original
 save-not-possible = Cannot save over the original
@@ -2654,12 +2659,12 @@ batch-skipped = { $n ->
 batch-none = None of these **{ $n } images** can be saved over its original: Save does not write over files in this format (HEIC, RAW…).
 
     Open them one at a time and use **Save as…**.
-# A turn or a flip from the grid of images all still being saved: { $n } of them, { $name } the name of the one.
+# A turn or a flip from the grid of images and videos all still being saved: { $n } of them, { $name } the name of the one.
 batch-busy = { $n ->
     [one] A save of **{ $name }** is still in progress.
 
         Try again as soon as that save ends.
-   *[other] A save of these **{ $n } images** is still in progress.
+   *[other] A save of these **{ $n } files** is still in progress.
 
         Try again as soon as that save ends.
 }
@@ -2722,17 +2727,17 @@ batch-done-title = { $what ->
     [mixed] Images and videos rotated
    *[other] { $op ->
         [tf-flip-h] { $n ->
-            [0] No image saved
+            [0] No file saved
             [one] Image flipped
            *[other] Images flipped
         }
         [tf-flip-v] { $n ->
-            [0] No image saved
+            [0] No file saved
             [one] Image flipped
            *[other] Images flipped
         }
        *[other] { $n ->
-            [0] No image saved
+            [0] No file saved
             [one] Image rotated
            *[other] Images rotated
         }
@@ -2757,7 +2762,7 @@ batch-done = { $what ->
        *[other] rotated 180°
     } and saved over their originals.
    *[other] { $n ->
-        [0] No image was saved.
+        [0] No file was saved.
         [one] 1 image was { $op ->
             [tf-flip-h] flipped horizontally
             [tf-flip-v] flipped vertically
