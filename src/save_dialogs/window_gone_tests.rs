@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use super::closing_tests::{close_anyway, opened_again, turned_in_the_grid, writing};
+use super::closing_tests::{close_anyway, turned_in_the_grid, writing};
 use super::leave_tests::size;
 use super::left_tests::{bytes, names};
 use crate::audit_family_1::{Harness, guard, own_folder, own_folder_phases, phase};
@@ -265,7 +265,7 @@ fn the_signal_comes_during_a_save() {
         let file = dir.join("a.png");
         assert_eq!((size(&file), half_way(&dir)), if how == "late" { ((8, 6), true) } else { ((6, 8), false) }, "{how}: {:?}", names(&dir));
         if how == "late" {
-            opened_again(&file);
+            super::closing_tests::opened_again(&file);
             assert_eq!(size(&file), (8, 6), "opened again");
         }
     }
