@@ -67,13 +67,13 @@ pub(super) fn failed(path: &str, p: &Progress) -> bool {
     p.refused.lock().unwrap().iter().any(|f| f == path) || p.failed.lock().unwrap().iter().any(|(f, _)| f == path) || p.not_replaced.lock().unwrap().iter().any(|(f, _, _)| f == path)
 }
 
-/// The file `src` that could not be read, `e`: left out, and the copy goes on, unless what it is
-/// read from is gone: then the copy stops with `e`, as waiting for every file left would take long
-/// and copy nothing. A phone says so with the error itself (`mtp::stops`), as its folder is
+/// The error `e` of the item `src`, that could not be read, when it is of that item alone. An error when
+/// what it is read from is gone: then the copy stops with `e`, as waiting for every file left would take
+/// long and copy nothing. A phone says so with the error itself (`mtp::stops`), as its folder is
 /// answered from memory (P267: the copy went on, each file left tried and listed); a disk unplugged
 /// too, whose folder may still answer for a moment (`stick::stops`); a server and a disk when the
 /// folder of the file cannot be reached either.
-async fn left_out(from: &Store, src: &str, e: Error, p: &Progress) -> Result<(), Error> {
+pub(super) async fn reached(from: &Store, src: &str, e: Error) -> Result<Error, Error> {
     if let Some(gone) = crate::mtp::stops(&[from], &e).await {
         log!("paste: {src:?} not read ({e:?}), the phone does not answer: stopping");
         return Err(gone);
@@ -86,6 +86,13 @@ async fn left_out(from: &Store, src: &str, e: Error, p: &Progress) -> Result<(),
         log!("paste: {src:?} not read ({e:?}), and its folder cannot be reached ({gone:?}): stopping");
         return Err(e);
     }
+    Ok(e)
+}
+
+/// The file `src` that could not be read, `e`: left out, and the copy goes on, unless what it is read
+/// from is gone (`reached`).
+async fn left_out(from: &Store, src: &str, e: Error, p: &Progress) -> Result<(), Error> {
+    let e = reached(from, src, e).await?;
     log!("paste: {src:?} left out, not read: {e:?}");
     p.failed.lock().unwrap().push((src.to_string(), e));
     Ok(())
