@@ -492,6 +492,52 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// VIDTRO: an MKV or a WebM saved turned while it can no longer be read half way, its folder still
+    /// there: FFmpeg ends with 0 and the new file, cut, has the rotation asked, and it took the place of
+    /// the original. Now the original stays where it was, whole, however it would have gone, and
+    /// nothing else is left. The control: the same FFmpeg that reads it all saves it.
+    #[cfg(unix)]
+    #[test]
+    fn an_original_not_read_to_its_end_stays() {
+        use crate::source::Deletion;
+        // Stands for FFmpeg: its version and decoders, the rotation of a file (that asked for a new one),
+        // and the copy, of half the file when its name says so.
+        const FAKE: &str = r#"prev=
+for a; do [ "$prev" = -i ] && input=$a; prev=$a; last=$a; done
+case "$*" in
+-decoders) echo 'ffmpeg version 9.0 made-up' >&2; printf ' ------\n V..... h264 made-up\n V..... hevc made-up\n' ;;
+*-display_rotation*)
+    case "$input" in
+    */cut.*) head -c 1000 "$input" > "$last"; echo '[in#0/matroska,webm @ 0x5] Error during demuxing: Input/output error' >&2 ;;
+    *) cat "$input" > "$last" ;;
+    esac ;;
+*-turn-out-*) echo 'displaymatrix: rotation of -90.00 degrees' >&2; exit 1 ;;
+*) echo 'no rotation' >&2; exit 1 ;;
+esac"#;
+        if crate::audit_family_1::own_folder_with_ffmpeg("video_turn::tests::an_original_not_read_to_its_end_stays", FAKE) {
+            return;
+        }
+        let dir = crate::audit_family_1::folder("not-read-to-its-end", &[]);
+        let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let names = |dir: &Path| std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let video = |mark: &[u8]| [&b"\x1A\x45\xDF\xA3\x9F\x42\x82\x88"[..], mark, &[7; 4000]].concat();
+        for (name, mark) in [("cut.mkv", &b"matroska"[..]), ("cut.webm", b"webm")] {
+            for how in [Deletion::TrashFolder, Deletion::Permanent] {
+                std::fs::write(dir.join(name), video(mark)).unwrap();
+                let saved = rt.block_on(replace(&op, name, 1, how));
+                assert_eq!(names(&dir), [name], "{name}: something else left, or the original gone");
+                assert!(std::fs::read(dir.join(name)).unwrap() == video(mark), "{name}: the original is no longer whole");
+                assert_eq!(saved, Err(("batch-failed", format!("{name}: batch-failed-unreadable\u{1}"))));
+                std::fs::remove_file(dir.join(name)).unwrap();
+            }
+        }
+        assert!(names(&std::env::temp_dir()).iter().all(|n| !n.contains("-turn-out-")), "the new file left");
+        std::fs::write(dir.join("whole.mkv"), video(b"matroska")).unwrap();
+        rt.block_on(replace(&op, "whole.mkv", 1, Deletion::TrashFolder)).unwrap();
+        assert!(dir.join(crate::trash::TRASH_DIR).join("whole.mkv").is_file(), "the made-up FFmpeg saves nothing: the rest proves nothing");
+    }
+
     /// Piero, 12/12 (#440): a video under the name of another format keeps its own container, its
     /// name and every track; FFmpeg wrote the container of the name. An AVI called ".mp4", which
     /// holds no rotation, is not written over.
