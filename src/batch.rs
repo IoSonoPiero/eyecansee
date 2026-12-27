@@ -22,6 +22,8 @@ pub(crate) mod pages;
 pub(crate) mod pdf;
 mod videos;
 #[cfg(test)]
+mod damaged;
+#[cfg(test)]
 mod on_stick;
 #[cfg(all(test, target_os = "linux"))]
 mod stick_full;
@@ -321,7 +323,12 @@ struct Prepared {
 /// left out. `page`: as in `picture_made`.
 fn prepared(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling, page: bool) -> Result<Prepared, (&'static str, String)> {
     let real = &*crate::inside::real_name(bytes, name);
-    let mut image = crate::decode::decode_full_with(bytes, name, sibling).map_err(|e| match e.split_once('\u{1}') {
+    let mut image = crate::decode::decode_full_with(bytes, name, sibling).map_err(|crate::decode::Failed { text: e, damaged }| match e.split_once('\u{1}') {
+        // As a video FFmpeg cannot read, the library's text only in the log (D436).
+        _ if damaged => {
+            log!("job: {name} is damaged: {e}");
+            crate::fault::job_failed(name, crate::fault::JOB_UNREADABLE)
+        }
         Some((_, size)) if crate::pixel_limit::is_too_large(&e) => (crate::pixel_limit::TOO_LARGE, format!("{name}, {size}")),
         Some((id, file)) if crate::model_gltf::is_error(id) => crate::model_gltf::convert_error(id, file, name),
         _ => crate::fault::not_opened(name, e),

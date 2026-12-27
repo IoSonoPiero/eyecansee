@@ -474,14 +474,11 @@ pub(crate) mod tests {
     }
 
     /// The files that do not decode, as Convert… leaves them out, in the order of their names: a
-    /// PNG cut in half, with a name to escape, and a RAW photo full of zeros.
+    /// text called .png, with a name to escape, and a RAW photo full of zeros. One damaged for
+    /// certain is said so (`batch::damaged`).
     fn not_decoded() -> Vec<(&'static str, String)> {
-        let noise = image::RgbImage::from_fn(64, 64, |x, y| image::Rgb([(x * 7 + y * 13) as u8, (x * y) as u8, (x ^ y) as u8]));
-        let mut png = Vec::new();
-        noise.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
-        png.truncate(png.len() / 2);
         let job = crate::batch::Job { format: Some(crate::encode::Format::Jpeg), ..Default::default() };
-        [(png, "a_b*.png"), (vec![0; 4096], "huge.cr3")].iter().map(|(bytes, name)| crate::batch::convert(bytes, name, &job).unwrap_err()).collect()
+        [(b"made up".to_vec(), "a_b*.png"), (vec![0; 4096], "huge.cr3")].iter().map(|(bytes, name)| crate::batch::convert(bytes, name, &job).unwrap_err()).collect()
     }
 
     /// A file that does not decode is said as the viewer says it (`cannot_load`, the same words):

@@ -37,6 +37,10 @@ pub(crate) mod desktop_types;
 // JPEG 2000, its colour profile applied (hayro-jpeg2000 0.5 and later): in `decode/jp2.rs`.
 mod jp2;
 
+// Why a picture was not decoded, a damaged file apart (D436): in `decode/damaged.rs`.
+pub(crate) mod damaged;
+pub use damaged::Failed;
+
 // The size of a picture as it is shown (D238): in `decode/shown_size.rs`.
 mod shown_size;
 pub use shown_size::{header_shown, quarter};
@@ -217,19 +221,20 @@ pub fn decode_full_noted(bytes: &[u8], name: &str, sibling: crate::model::Siblin
         let mesh = crate::model::parse_with(bytes, name, sibling)?;
         return Ok((mesh_picture(&mesh, 1920, 1440), mesh.warnings));
     }
-    decode_full_with(bytes, name, sibling).map(|image| (image, Vec::new()))
+    Ok((decode_full_with(bytes, name, sibling)?, Vec::new()))
 }
 
 /// As `decode_full`, reading through `sibling` the files next to a 3D model (a glTF's `.bin`,
-/// an OBJ's `.mtl`, VRML inlines) or a CAD drawing (its pictures).
-pub fn decode_full_with(bytes: &[u8], name: &str, sibling: crate::model::Sibling) -> std::result::Result<DynamicImage, String> {
+/// an OBJ's `.mtl`, VRML inlines) or a CAD drawing (its pictures). Also says of a picture that
+/// was not decoded whether its file is damaged.
+pub fn decode_full_with(bytes: &[u8], name: &str, sibling: crate::model::Sibling) -> std::result::Result<DynamicImage, Failed> {
     if crate::model::is_model(name) {
-        return model_picture_with(bytes, name, 1920, 1440, sibling);
+        return Ok(model_picture_with(bytes, name, 1920, 1440, sibling)?);
     }
     if crate::cad::is_cad(name) {
         return Ok(DynamicImage::ImageRgba8(cad_render(&crate::cad::read_model(bytes, name, sibling)?, CAD_SIDE, None)?));
     }
-    decode_full(bytes, name)
+    decode_whole(bytes, name)
 }
 
 /// Recognises from the content the formats that `image` cannot identify by itself.
@@ -357,17 +362,21 @@ pub fn preview(img: &DynamicImage) -> ColorImage {
 /// Whole image, at full size and upright: for saving in another format. Like `decode`, as a file
 /// of its real format (a RAW called ".jpg" is developed, #440).
 pub fn decode_full(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, String> {
+    Ok(decode_whole(bytes, name)?)
+}
+
+fn decode_whole(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Failed> {
     let name = &*crate::inside::real_name(bytes, name);
     // A lossless JPEG: only libjpeg-turbo reads it (the viewer uses it first).
     decode_any(bytes, name).or_else(|e| if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) { jpeg_scaled(bytes, u32::MAX).map_err(|_| e) } else { Err(e) })
 }
 
-fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, String> {
+fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Failed> {
     if crate::model::is_model(name) {
-        return model_picture(bytes, name, 1920, 1440);
+        return Ok(model_picture(bytes, name, 1920, 1440)?);
     }
     if crate::cad::is_cad(name) {
-        return cad_picture(bytes, name, CAD_SIDE);
+        return Ok(cad_picture(bytes, name, CAD_SIDE)?);
     }
     let kind = kind(name).unwrap_or(Kind::Image);
     // Wrong extension (e.g. an iPhone HEIC saved as .jpg): look at the content, then try
@@ -383,7 +392,7 @@ fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Str
             _ => Err(e),
         })
         .or_else(|e| magick_after(e, bytes, None, false))
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Failed::of(&*e, bytes))?;
     Ok(img)
 }
 

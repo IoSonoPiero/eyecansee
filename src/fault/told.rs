@@ -97,7 +97,8 @@ pub(crate) fn said(id: &str, value: impl std::fmt::Display) -> String {
 /// What a file of a job that failed says when its error is not recognised (`job_failed`).
 pub(crate) const JOB_FAILED_OTHER: &str = "batch-failed-other";
 
-/// What a file of a job says when FFmpeg could not read it (`ffmpeg_said`).
+/// What a file of a job says when FFmpeg could not read it (`ffmpeg_said`), or when it is a damaged
+/// picture (`decode::Failed`).
 pub(crate) const JOB_UNREADABLE: &str = "batch-failed-unreadable";
 
 /// The error of a file `name` of a job (Convert…, Resize…, a video turned) that failed with the
