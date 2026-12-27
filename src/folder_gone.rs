@@ -13,7 +13,7 @@ use crate::source::{self, Error, Listing};
 /// disks (`above` is the first folder still there, as `Listing::above`): `/run/media/me/Disk/`.
 /// `mount`: where what holds `above` is mounted; `above` itself, it is a disk still there
 /// (`/media/Disk`, of fstab).
-fn desktop_mount(above: &str, dir: &str, mount: Option<&str>) -> Option<String> {
+pub(crate) fn desktop_mount(above: &str, dir: &str, mount: Option<&str>) -> Option<String> {
     if mount.is_some_and(|m| m.trim_matches('/') == above.trim_matches('/')) {
         return None;
     }

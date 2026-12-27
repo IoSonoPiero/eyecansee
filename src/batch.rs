@@ -531,14 +531,17 @@ impl Progress {
     }
 
     /// The file under way not made for `e`, an error of one of `places`: said in the summary. That
-    /// of a phone gone or answering nothing stops the work (`phone_gone`).
-    async fn not_made(&self, places: &[&Store], e: source::Error) {
-        let e = crate::mtp::stops(places, &e).await.unwrap_or(e);
-        self.failed.lock().unwrap().push(e);
+    /// of a phone gone or answering nothing, or of a disk unplugged, stops the work (`phone_gone`); a
+    /// disk unplugged with one file to make is said of it, by name.
+    async fn not_made(&self, places: &[(&Store, &str)], e: source::Error) {
+        let stores: Vec<&Store> = places.iter().map(|(op, _)| *op).collect();
+        let alone = (self.total.load(Ordering::Relaxed) < 2).then(|| self.current.lock().unwrap().clone());
+        let why = crate::mtp::stops(&stores, &e).await.or_else(|| crate::stick::stops(places, &e, alone.as_deref()));
+        self.failed.lock().unwrap().push(why.unwrap_or(e));
     }
 
-    /// A phone of the work is gone or answers nothing (`not_made`): the files left are not tried, as
-    /// after Cancel (P267: each was, and was listed with that same reason).
+    /// A phone of the work is gone or answers nothing, or a disk of it is unplugged (`not_made`): the
+    /// files left are not tried, as after Cancel (P267: each was, and was listed with that same reason).
     fn phone_gone(&self) -> bool {
         self.failed.lock().unwrap().iter().any(crate::mtp::unanswering)
     }
@@ -612,7 +615,7 @@ async fn work(op: &Store, paths: Vec<String>, (out, dest): (&Store, &str), job: 
                     p.saved.lock().unwrap().extend(saved);
                 }
                 Err(_) if p.cancel.load(Ordering::Relaxed) => break,
-                Err(e) => p.not_made(&[op, out], e).await,
+                Err(e) => p.not_made(&[(op, &path), (out, dest)], e).await,
             }
             p.done.fetch_add(1, Ordering::Relaxed);
             continue;
@@ -632,7 +635,7 @@ async fn work(op: &Store, paths: Vec<String>, (out, dest): (&Store, &str), job: 
                 }
                 // Cancelled: neither saved nor "left out", the summary says where it stopped.
                 Err(_) if p.cancel.load(Ordering::Relaxed) => break,
-                Err(e) => p.not_made(&[op, out], e).await,
+                Err(e) => p.not_made(&[(op, &path), (out, dest)], e).await,
             }
             p.done.fetch_add(1, Ordering::Relaxed);
             continue;
@@ -644,7 +647,7 @@ async fn work(op: &Store, paths: Vec<String>, (out, dest): (&Store, &str), job: 
         match done {
             Ok(()) => {}
             Err(_) if p.cancel.load(Ordering::Relaxed) => break,
-            Err(e) => p.not_made(&[op, out], e).await,
+            Err(e) => p.not_made(&[(op, &path), (out, dest)], e).await,
         }
         p.done.fetch_add(1, Ordering::Relaxed);
     }
@@ -703,7 +706,7 @@ async fn saved_picture(p: &Arc<Progress>, end: u32, (out, dest, taken): (&Store,
         }
         Err(_) if p.cancel.load(Ordering::Relaxed) => Err(stopped()),
         Err(e) => {
-            p.not_made(&[out], e).await;
+            p.not_made(&[(out, &path)], e).await;
             Ok(false)
         }
     }

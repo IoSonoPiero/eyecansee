@@ -9,7 +9,8 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use crate::devices;
+use crate::source::{Error, Store};
+use crate::{devices, fault};
 
 /// Bytes written between two waits. A file smaller than this never waits before its end, where it
 /// always did (`sync_all` when it is closed): a thousand photos take the time they took. Larger,
@@ -69,11 +70,66 @@ pub(crate) const GONE: &str = " [its disk is no longer there]";
 
 /// The text `e` of a write of `file` that failed, with `GONE` after it when the disk was unplugged.
 /// Linux says only "input/output error" of a stick pulled out (EIO, a real one on Fedora 45, 27/12),
-/// the same as of a disk that fails: asked here at once, where the whole path is known, only for
-/// that error. FFmpeg gives it without its code. On Windows the code says it (`fault::recognise`).
+/// the same as of a disk that fails: asked here at once, where the whole path is known. FFmpeg gives
+/// it without its code. On Windows the code says it (`fault::recognise`) of the file under way; of
+/// those after it, as on Linux once the mount is gone, only that they are not there (`lost`).
 pub(crate) fn told(file: &Path, e: String) -> String {
     let unsure = cfg!(target_os = "linux") && (e.contains("(os error 5)") || e.contains("Input/output error"));
-    if unsure && gone(file) { e + GONE } else { e }
+    if !e.contains(GONE) && (unsure && gone(file) || lost(file)) { e + GONE } else { e }
+}
+
+/// Why a work stops at the error `e` of one of its files, read or written in `places` (each a file or
+/// a folder), when a disk was unplugged (D434, 27/12): each file left would be tried for nothing, as
+/// with a phone (`mtp::stops`, asked first). It is `GONE` alone, without a name, which
+/// `mtp::unanswering` knows; of a work on one file only, `alone` its name, the sentence with a name.
+/// `None`: `e` is of that file alone, its disk there, or Cancel.
+pub(crate) fn stops(places: &[(&Store, &str)], e: &Error, alone: Option<&str>) -> Option<Error> {
+    let said = fault::recognise(&e.1).is_some_and(|(kind, _)| kind == fault::Kind::Unplugged) || e.1.ends_with(": fault-unplugged-brief\u{1}");
+    if e.0 == "error-cancelled" || !said && !places.iter().any(|(op, path)| op.local_file(path).is_some_and(|file| lost(&file))) {
+        return None;
+    }
+    log!("a disk unplugged stops the work: {e:?}");
+    Some(match alone {
+        Some(_) if said => e.clone(),
+        Some(name) => fault::job_failed(name, GONE),
+        None => ("error-detail", GONE.to_string()),
+    })
+}
+
+/// Whether the disk of `file`, a file or a folder of this computer, is no longer there, whatever error
+/// it gave: a file or a folder deleted, its disk there, is not. Never of a share or a phone, as `gone`.
+/// On Linux by the first folder above still there: on a disk /sys no longer has, or the one where the
+/// desktop had mounted it.
+fn lost(file: &Path) -> bool {
+    #[cfg(test)]
+    if pretend::pulled(file) {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        !devices::on_network_now(file) && crate::win_root::real_root_here(file).is_some_and(|(root, _, kind)| root_gone(&root, kind))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if devices::gvfs_device(&file.to_string_lossy()) || devices::on_network(file) {
+            return false;
+        }
+        let file = devices::real_on_this_computer(file);
+        let Some((above, there)) = file.ancestors().find_map(|dir| Some((dir, dir.metadata().ok()?))) else { return false };
+        let above = format!("{}/", above.to_string_lossy().trim_end_matches('/'));
+        gone_in(Path::new("/sys"), Ok(std::os::unix::fs::MetadataExt::dev(&there))) || crate::folder_gone::desktop_mount(&above, &file.to_string_lossy(), devices::mount_of(&above).as_deref()).is_some()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        false
+    }
+}
+
+/// Whether the root `root` of a Windows path, of the kind `kind` (`GetDriveTypeW`; `None`: not asked, a
+/// share), is a drive letter that is no longer there.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn root_gone(root: &str, kind: Option<u32>) -> bool {
+    kind == Some(devices::DRIVE_NO_ROOT_DIR) && matches!(crate::win_root::root_key(root).as_bytes(), [_, b':', b'\\'])
 }
 
 /// Whether the disk that held `file` is no longer there. Never of a share or a phone, which are not
@@ -167,6 +223,7 @@ pub(crate) mod pretend {
 
     static STICKS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     static WAITS: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
+    static PULLED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     type Seen = std::sync::Arc<dyn Fn() + Send + Sync>;
     static SEEN: Mutex<Vec<(PathBuf, Seen)>> = Mutex::new(Vec::new());
 
@@ -177,6 +234,21 @@ pub(crate) mod pretend {
 
     pub(super) fn stick(file: &Path) -> bool {
         STICKS.lock().unwrap().iter().any(|s| file.starts_with(s))
+    }
+
+    /// The disk `dir` (a real path) is pulled out, once: what is on it goes to `<dir>.away`, and no
+    /// folder can be made there again, as where the desktop mounts disks.
+    pub(crate) fn pull(dir: &Path) {
+        let mut pulled = PULLED.lock().unwrap();
+        if !pulled.iter().any(|d| d == dir) {
+            std::fs::rename(dir, dir.with_extension("away")).unwrap();
+            std::fs::write(dir, "").unwrap();
+            pulled.push(dir.to_path_buf());
+        }
+    }
+
+    pub(super) fn pulled(file: &Path) -> bool {
+        PULLED.lock().unwrap().iter().any(|d| file.starts_with(d))
     }
 
     pub(super) fn waited(f: &File, file: &Path) {
@@ -317,6 +389,55 @@ mod tests {
             assert!(!marked(Path::new(&format!("/run/user/0/gvfs/{phone}/DCIM/a.jpg")), raw), "{phone}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// D434: a letter that is no longer there is a disk unplugged; not one that is, a share, nor a volume
+    /// without a letter. As `GetDriveTypeW` says it; all made up.
+    #[test]
+    fn a_windows_drive_gone() {
+        use crate::win_root::{DRIVE_FIXED, DRIVE_REMOVABLE};
+        assert!(root_gone(r"E:\", Some(1)) && root_gone(r"\\?\E:\", Some(1)));
+        // 4: a drive of the network.
+        for kind in [None, Some(DRIVE_REMOVABLE), Some(DRIVE_FIXED), Some(4)] {
+            assert!(!root_gone(r"E:\", kind), "{kind:?}");
+        }
+        for root in [r"\\fake-host\share\", r"\\?\UNC\fake-host\share\", r"\\?\Volume{0000-1111}\", ""] {
+            assert!(!root_gone(root, Some(1)), "{root}");
+        }
+    }
+
+    /// D434: any error of a file whose disk is gone is of the disk: without a name for a work on many
+    /// files, with it for one. With the disk there, or after Cancel, the error stays; and one that says
+    /// so already is enough.
+    #[test]
+    fn a_disk_gone_stops_a_work() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-disk-stops-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("disk/album")).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let places = [(&op, "a.jpg"), (&op, "disk/album/")];
+        let many = Some(("error-detail", GONE.to_string()));
+        let errors = [("error-detail", "made up (os error 3)"), (crate::source::NOT_FOUND, "made up"), ("batch-failed", "a.mp4: batch-failed-unreadable\u{1}")].map(|(id, e)| (id, e.to_string()));
+        for e in &errors {
+            assert_eq!((stops(&places, e, None), stops(&places, e, Some("a.mp4"))), (None, None), "{e:?}: the disk is there");
+        }
+        for said in [("error-detail", format!("made up{GONE}")), fault::job_failed("a.mp4", GONE)] {
+            assert_eq!((stops(&places, &said, None), stops(&places, &said, Some("b.mp4"))), (many.clone(), Some(said.clone())));
+        }
+        std::fs::remove_dir(dir.join("disk/album")).unwrap();
+        assert_eq!(stops(&places, &errors[0], None), None, "a folder deleted, its disk there");
+        pretend::pull(&dir.canonicalize().unwrap().join("disk"));
+        for e in &errors {
+            assert_eq!((stops(&places, e, None), stops(&places, e, Some("a.mp4"))), (many.clone(), Some(fault::job_failed("a.mp4", GONE))), "{e:?}");
+            assert_eq!(stops(&places[..1], e, None), None, "{e:?}: another disk");
+        }
+        assert_eq!(stops(&places, &("error-cancelled", String::new()), None), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        for (lang, one, all) in [("en", "a.mp4: the disk was disconnected", "The disk was disconnected."), ("it", "a.mp4: il disco è stato scollegato", "Il disco è stato scollegato.")] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let said = |(id, detail): Error| i18n.error(id, &detail);
+            assert_eq!((said(fault::job_failed("a.mp4", &format!("batch-failed-unreadable\u{1}{GONE}"))), said(many.clone().unwrap())), (one.to_string(), all.to_string()));
+        }
     }
 
     /// A file that cannot be opened again (here it is not there) is no error of its writer.

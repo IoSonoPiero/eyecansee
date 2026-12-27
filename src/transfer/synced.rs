@@ -121,7 +121,7 @@ impl Progress {
                 crate::source::folder_on_disk(dir).map(drop).map_err(|e| {
                     let own = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     log!("paste: the names in {dir:?} not written to the disk: {e}");
-                    ("error-detail", format!("sync, context: {{ path: {} }} => {e}", name(&own)))
+                    ("error-detail", crate::stick::told(dir, format!("sync, context: {{ path: {} }} => {e}", name(&own))))
                 })
             })
         });

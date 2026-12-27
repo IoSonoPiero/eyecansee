@@ -56,7 +56,7 @@ Good to know:
 - A **TIFF with several pages** puts all its pages in the PDF, one after the other. If one of them cannot be read none of that TIFF goes in, and the summary says which page it is.
 - An image that cannot be read, or is animated, is left out: the PDF is made with the others, and the summary names the ones missing.
 - Videos and audio files chosen with the images do not go in the PDF: each is converted into its own file. PDFs chosen with them are left out, and the summary names them.
-- The PDF is written at the end, once all its pages are ready: if you cancel, or the phone with the images is unplugged before then, there is no PDF.
+- The PDF is written at the end, once all its pages are ready: if you cancel, or the phone or the disk with the images is unplugged before then, there is no PDF.
 - The PDF can be 1 GB at most. If it would be larger it is not made, and the summary says so: choose fewer images, a smaller size or a lower quality.
 
 ## Rotate and flip
@@ -101,10 +101,10 @@ If you close EyeCanSee (the window's ✕) while it works, it asks first. **Keep 
 
 The new file gets its name only once it is complete. If EyeCanSee is forced to close before that, only a hidden file is left, with `.eyecansee-paste-` in its name (see [Copying and moving](copy-move.md)). On FTP servers and in folders opened through gvfs a half-written file can be left under its own name.
 
-At the end a summary, titled with the command (or with what stopped, for example **Conversion stopped** or **Resize stopped**, when the phone was unplugged or stopped answering) and with the warning triangle when something was left out, says:
+At the end a summary, titled with the command (or with what stopped, for example **Conversion stopped** or **Resize stopped**, when the phone or the disk was unplugged, or the phone stopped answering) and with the warning triangle when something was left out, says:
 
 - with **All in a single PDF**, how many images are in it, how many pages it has when they are more (a TIFF with several pages), its name and where it is, or why it was not made;
-- how many files were saved, and in which folder (its name); how many were saved as JPEG without a part of their metadata (EXIF, XMP or IPTC) too large for it, each named in a group with that part in brackets; how many were not done, when you stopped the work or the phone was unplugged (a count of zero is not shown);
+- how many files were saved, and in which folder (its name); how many were saved as JPEG without a part of their metadata (EXIF, XMP or IPTC) too large for it, each named in a group with that part in brackets; how many were not done, when you stopped the work or the phone or the disk was unplugged (a count of zero is not shown);
 - for TIFF files with several pages, how many pages were saved each in a file of its own, and which pages could not be, with the reason: the count of the files is always that of the originals;
 - how long it took and, when files were saved, their size on disk before and after, with the percentage;
 - the files left out, counted and grouped by reason (another kind of file, a format EyeCanSee cannot write, already of that size, animated, too large for the memory of this computer, FFmpeg missing, an error), each group with its file names, in order. A group of more than five files is collapsed: click its line to expand it. A long summary scrolls; the title and the buttons stay in place. ![Copy the message](icon://copy) at the right of the buttons copies the summary with the whole path of the folder and every file left out, including those in collapsed groups.

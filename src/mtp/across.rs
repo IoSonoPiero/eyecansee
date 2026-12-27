@@ -115,9 +115,10 @@ fn left_at_work(e: &Error) -> bool {
 }
 
 /// Whether `e` is of a phone that answers nothing now: left at work, or gone. Nothing more is
-/// asked of it to tidy up (each call would wait for it again, 30 s or more).
+/// asked of it to tidy up (each call would wait for it again, 30 s or more). Or the disk unplugged that
+/// stopped a work on many files (`stick::stops`), said in the same places.
 pub(crate) fn unanswering(e: &Error) -> bool {
-    left_at_work(e) || e.0 == "error-phone-disconnected"
+    left_at_work(e) || e.0 == "error-phone-disconnected" || e.1 == crate::stick::GONE
 }
 
 /// Why a work on many files stops at the error `e` of one of them, read or written in `places`: a

@@ -1,6 +1,7 @@
-//! A phone unplugged in the middle of a Convert (P267): it stops at the file under way, and its
-//! summary says why once, on top, with how many files were not done. The phones are
-//! `mtp::unplugged`'s; the pictures and their names are made up.
+//! A phone, or a disk (D434), unplugged in the middle of a Convert (P267): it stops at the file under
+//! way, and its summary says why once, on top, with how many files were not done. The phones are
+//! `mtp::unplugged`'s, the disks folders pulled by `stick::pretend`; the pictures and their names are
+//! made up.
 
 use std::path::PathBuf;
 
@@ -36,11 +37,15 @@ fn converted(op: &Store, paths: Vec<String>, (out, dir): (&Store, String), job: 
 /// The summary of `p`, in Italian: why it stopped is on top, in bold, and nowhere else; `left` files
 /// were not done, and none is listed.
 fn told(p: &Progress, left: usize) -> Summary {
+    told_of(p, left, "Il telefono è stato scollegato.")
+}
+
+fn told_of(p: &Progress, left: usize, why: &str) -> Summary {
     let i18n = crate::i18n::I18n::new("it");
     let (failed, one) = (p.failed.lock().unwrap(), p.one_pdf.lock().unwrap());
     let o = Outcome { one_pdf: one.as_ref(), ..outcome(&failed, p.saved.lock().unwrap().len(), p.done.load(Ordering::Relaxed), p.total.load(Ordering::Relaxed)) };
     let s = summary(&i18n, "batch-title", &o, "/p/converted".into());
-    let top = crate::save_dialogs::headed(&i18n.error_md(crate::mtp::DISCONNECTED, ""));
+    let top = crate::save_dialogs::headed(why);
     assert_eq!(s.title, "Conversione interrotta");
     assert!(s.warning && s.groups.is_empty() && s.text.starts_with(&format!("{top}\n\n")), "{}", s.text);
     assert_eq!(s.copy.matches("scollegato").count(), 1, "{}", s.copy);
@@ -117,4 +122,68 @@ fn no_pdf_of_a_part() {
     assert!(p.one_pdf.lock().unwrap().is_none());
     assert!(phone.asked().iter().all(|a| a.ends_with("b.png")), "{:?}", phone.asked());
     assert!(told(&p, 3).open.is_none());
+}
+
+const DISK: &str = "Il disco è stato scollegato.";
+
+/// Not compressed, and large enough (17.6 MB) for a wait of the stick while it is written.
+fn to_tiff() -> Job {
+    let options = Options { format: Format::Tiff, tiff: crate::encode::TiffCompression::None, ..Options::default() };
+    Job { format: Some(Format::Tiff), options, ..Default::default() }
+}
+
+/// `names` of the folder "from" converted into the folder "stick", the disk of the folder `out` pulled
+/// out as the large one, "b.bmp", is written there; what is left on it goes to "stick.away".
+fn stick_out(what: &str, names: &[&str], out: &str) -> (PathBuf, Arc<Progress>) {
+    let (dir, op) = pc(what);
+    let real = dir.canonicalize().unwrap();
+    for folder in ["from", "stick"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    for name in names {
+        let (w, h) = if *name == "b.bmp" { (2800, 2100) } else { (3, 2) };
+        image::DynamicImage::new_rgb8(w, h).save(dir.join("from").join(name)).unwrap();
+    }
+    crate::stick::pretend::plug(&real.join("stick"));
+    let disk = real.join(out);
+    crate::stick::pretend::at_waits(&real.join("stick"), move || crate::stick::pretend::pull(&disk));
+    let p = converted(&op, names.iter().map(|n| format!("from/{n}")).collect(), (&op, "stick/".into()), to_tiff());
+    (dir, p)
+}
+
+/// D434 (Windows 11, 27/12, twelve pictures: one line right, and nine "no longer there" with no name):
+/// the stick they go to, unplugged as the second is written. The third is not tried, the first is whole
+/// on the stick, the second has no name of a picture there, and the originals are as they were.
+#[test]
+#[cfg_attr(windows, ignore = "a folder with an open file is not renamed there")]
+fn into_a_disk() {
+    let names = ["a.bmp", "b.bmp", "c.bmp"];
+    let (dir, p) = stick_out("disk", &names, "stick");
+    let there: Vec<_> = std::fs::read_dir(dir.join("stick.away")).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).filter(|n| !n.starts_with('.')).collect();
+    let originals = names.map(|n| crate::decode::decode_full(&std::fs::read(dir.join("from").join(n)).unwrap(), n).is_ok());
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!((p.saved.lock().unwrap().clone(), there, originals), (vec!["stick/a.tif".to_string()], vec!["a.tif".to_string()], [true; 3]));
+    assert_eq!((p.current.lock().unwrap().as_str(), p.failed.lock().unwrap().len()), ("b.bmp", 1), "the third tried");
+    told_of(&p, 2, DISK);
+}
+
+/// The disk the pictures are read from: what was read already is written whole, and it stops at the next.
+#[test]
+#[cfg_attr(windows, ignore = "a folder with an open file is not renamed there")]
+fn from_a_disk() {
+    let (dir, p) = stick_out("from-disk", &["a.bmp", "b.bmp", "c.bmp", "d.bmp"], "from");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!((p.saved.lock().unwrap().len(), p.current.lock().unwrap().as_str()), (2, "c.bmp"), "the fourth tried");
+    told_of(&p, 2, DISK);
+}
+
+/// One picture alone: the sentence with a name, that of the new file, in its group, as before D434.
+#[test]
+#[cfg_attr(windows, ignore = "a folder with an open file is not renamed there")]
+fn one_picture_into_a_disk() {
+    let (dir, p) = stick_out("one", &["b.bmp"], "stick");
+    std::fs::remove_dir_all(&dir).unwrap();
+    let failed = p.failed.lock().unwrap();
+    let said = ["en", "it"].map(|lang| failed.iter().map(|(id, detail)| crate::i18n::I18n::new(lang).error(id, detail)).collect::<Vec<_>>());
+    assert_eq!(said, [["b.tif: the disk was disconnected"], ["b.tif: il disco è stato scollegato"]]);
 }
