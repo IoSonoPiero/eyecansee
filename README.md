@@ -105,7 +105,11 @@ What it was tried with: [servers](docs/servers.md) and [phones](docs/phones.md).
 
 ## About
 
-I have been using computers since MS-DOS 3.22 and have worked in IT for over 25 years. I started as a developer, writing banking software and later a management system for land registry records, then moved to Linux servers, Docker and networks. In the last years I installed and ran software for companies in the space, defence and industrial sectors, also in environments with no internet access. I needed a photo and video viewer that just opens, without importing or cataloguing anything, and that treats folders, disks, servers and the phone the same way, on both Linux and Windows, so I started thinking about something of my own. I decide what EyeCanSee does, I try it on real devices and I direct the work.
+I have worked in IT for over 25 years. I wrote software for banks, where a wrong figure is a real problem, and I designed from scratch management programs used every day by people who are not technical. I design and run Linux and Docker infrastructure in production: automated releases, tested backups, security. I worked for companies in the space and defence sectors, in closed, offline environments, where every change must be traced and tested before it goes in.
+
+I needed a photo and video viewer that just opens, without importing or cataloguing anything, and that treats folders, disks, servers and the phone the same way, on both Linux and Windows, so I started thinking about something of my own.
+
+EyeCanSee is made with the same method. I decide what it does and how it behaves, and the code is written by an AI agent under my direction. Every version goes through thousands of automated tests on Linux and Windows and my trials on real devices; scheduled versions also go through a security audit of the code. Every release is signed, and nothing is released without my go-ahead.
 
 Bug reports and suggestions are welcome in the [issues](https://github.com/IoSonoPiero/eyecansee/issues).
 
