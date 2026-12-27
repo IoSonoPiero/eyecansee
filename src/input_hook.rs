@@ -245,7 +245,7 @@ pub(crate) fn at_move(ctx: &egui::Context) -> egui::Modifiers {
 
 /// Whether the last button pressed among `events` was a finger on a touch screen (or a pen on
 /// Windows): egui-winit gives the touch, then the pointer pressed at its very place. `None`: none was.
-fn finger_press(events: &[egui::Event]) -> Option<bool> {
+pub(crate) fn finger_press(events: &[egui::Event]) -> Option<bool> {
     let (mut touched, mut finger) = (None, None);
     for e in events {
         match e {

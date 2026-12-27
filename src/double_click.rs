@@ -9,6 +9,7 @@ use std::ops::RangeInclusive;
 use eframe::egui;
 
 use crate::i18n::I18n;
+use crate::input_hook::{finger_press, pressed_by_finger};
 
 /// The limits and the value at first, in milliseconds: whole numbers in settings.json.
 pub(crate) const LIMITS: RangeInclusive<u32> = 200..=600;
@@ -25,12 +26,14 @@ fn seconds(ms: u32) -> f64 {
     f64::from(ms) / 1000.0
 }
 
-/// The last click egui counted: when, where, and whether it ended a double click (or a triple one).
+/// The last click egui counted: when, where, whether it ended a double click (or a triple one), and
+/// whether it was a finger's.
 #[derive(Clone, Copy)]
 struct Last {
     time: f64,
     pos: egui::Pos2,
     double: bool,
+    finger: bool,
 }
 
 /// Before each frame reads its clicks: egui counts the double clicks with `ms`.
@@ -41,15 +44,19 @@ struct Last {
 /// anew, later than the time at first after the click before it, finds no click before it. Sooner,
 /// all is egui's own: a triple click still selects a line; and with 0.3 seconds or less this never
 /// does anything. The time given to egui is always the one chosen.
+///
+/// The mouse pressed elsewhere after a tap starts anew at once, whatever the time: a double click
+/// just after the finger was a third click too, and opened nothing.
 pub(crate) fn before_frame(ctx: &egui::Context, raw: &egui::RawInput, ms: u32) {
     ctx.options_mut(|o| o.input_options.max_double_click_delay = seconds(ms));
     let id = egui::Id::unique("double-click-last");
-    // The input is still that of the frame before.
+    // The input is still that of the frame before, and so is the last press (`note_press` comes after).
+    let finger = pressed_by_finger(ctx);
     let clicked = ctx.input(|i| {
         let p = &i.pointer;
         let left = egui::PointerButton::Primary;
         let double = p.button_double_clicked(left) || p.button_triple_clicked(left);
-        p.any_click().then(|| p.interact_pos()).flatten().map(|pos| Last { time: i.time, pos, double })
+        p.any_click().then(|| p.interact_pos()).flatten().map(|pos| Last { time: i.time, pos, double, finger })
     });
     if let Some(last) = clicked {
         ctx.data_mut(|d| d.insert_temp(id, last));
@@ -58,7 +65,9 @@ pub(crate) fn before_frame(ctx: &egui::Context, raw: &egui::RawInput, ms: u32) {
     let (Some(at), Some(last)) = (press, ctx.data(|d| d.get_temp::<Last>(id))) else { return };
     let since = raw.time.unwrap_or_else(|| ctx.input(|i| i.time)) - last.time;
     let far = last.pos.distance(at) >= ctx.options(|o| o.input_options.max_click_dist);
-    if (seconds(AT_FIRST)..seconds(ms)).contains(&since) && (last.double || far) && !ctx.input(|i| i.pointer.any_down()) {
+    let anew = since >= seconds(AT_FIRST) && (last.double || far);
+    let after_a_tap = last.finger && far && finger_press(&raw.events) == Some(false);
+    if since < seconds(ms) && (anew || after_a_tap) && !ctx.input(|i| i.pointer.any_down()) {
         ctx.input_mut(|i| i.pointer = egui::PointerState::default());
     }
 }
