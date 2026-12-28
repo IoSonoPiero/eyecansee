@@ -10,13 +10,11 @@
 |---|---|---|
 | POCO X7 Pro (Android 16, HyperOS 3) | Fedora 44, Windows | All features; the phone used for most of the testing |
 | POCO X6 Pro (Android 16, HyperOS 3) | Fedora 44, Windows | All features |
-| Samsung Galaxy A57 5G (Android 16, One UI 8.5) | Windows 11, Fedora 44 | Browsing, copying and video conversion on Windows; on Windows, after a driver error (`0x8007001f`) the phone has to be unplugged and plugged in again |
+| Samsung Galaxy A57 5G (Android 16, One UI 8.5) | Windows 11, Fedora 44 | Browsing, copying and video conversion on Windows |
 | Samsung Galaxy A56 5G (Android 16, One UI 8.5) | Fedora 44, Windows | Connection, listing and transfer tests of the MTP library |
 | Samsung Galaxy Tab S11 5G (Android 16, One UI 8.5) | Fedora 44, Windows | Connection, listing and transfer tests of the MTP library |
 
 Other Android phones open directly when mtp-rs supports them, otherwise through the file manager's mount, slower (see the guide: [English](help/en/index.md), [Italiano](help/it/index.md)). iPhones open through the file manager's mount only.
-
-On Windows, Windows' own MTP driver can stall for minutes after a photo is taken or a file deleted on the phone: after 15 s EyeCanSee says so and explains what to do ([docs/phone-stall.en.md](phone-stall.en.md)).
 
 ## The MTP library
 
