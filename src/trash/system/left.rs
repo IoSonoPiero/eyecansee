@@ -2,7 +2,8 @@
 //! two names are exchanged there (`fat`), and with the program killed, or the stick pulled out, before the
 //! empty one goes, the folder has an empty photo and the trash the real one. It goes when the folder is
 //! opened, if it is surely ours: it has the date of the photo, which `fat` gives it, and the trash of that
-//! disk has a file with something in it, of that date, whose note says that very place. Any doubt: it stays.
+//! disk has a file with something in it, of that date, whose note says that very place. Any doubt: it stays,
+//! as when the photo went within 2 seconds of its date: an empty one made then would have the same.
 //! A photo with two names is never touched: neither of them is empty.
 
 use std::fs::{File, Metadata};
@@ -72,6 +73,10 @@ fn in_trash(bin: &Path, item: &Path, top: &Path, (date, disk): (SystemTime, u64)
         let photo = opened(&held)?;
         // A place is said from the top of the disk, or whole in the trash of the home folder.
         let place = place(&std::fs::read(note.path()).ok()?)?;
+        let sent = note.metadata().ok()?.modified().ok()?;
+        if sent.duration_since(date).ok()? < DATES {
+            return None;
+        }
         (top.join(place) == item && whole(&photo.metadata().ok()?) && is(&photo, &held)).then_some((photo, held))
     })
 }
@@ -83,9 +88,12 @@ fn place(note: &[u8]) -> Option<PathBuf> {
     Some(std::ffi::OsString::from_vec(percent_encoding::percent_decode(path).collect()).into())
 }
 
-/// The same date, on a disk that may keep it to 2 seconds, and give it whole until it is mounted again.
+/// How far apart two dates may be and be the same: FAT keeps them to 2 seconds, and may give them whole until it
+/// is mounted again.
+const DATES: Duration = Duration::from_secs(2);
+
 fn same_date(a: SystemTime, b: SystemTime) -> bool {
-    a.duration_since(b).unwrap_or_else(|e| e.duration()) < Duration::from_secs(2)
+    a.duration_since(b).unwrap_or_else(|e| e.duration()) < DATES
 }
 
 /// Not a link, nor a pipe waited on.

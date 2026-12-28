@@ -103,6 +103,10 @@ fn in_any_doubt_it_stays() {
         assert_eq!((shown.is_empty(), item.exists()), (case.7, !case.7), "{}", case.0);
         assert_eq!(std::fs::read_to_string(files.join(case.3)).unwrap(), case.4, "{}", case.0);
     }
+    // Sent to the trash as soon as it was made: an empty one made then has the same date.
+    let now = SystemTime::now();
+    put(("made and gone at once", "", now, "x.jpg", "made up", now, "work/x.jpg", false));
+    assert_eq!(opened(&rt, &op), ["x.jpg"]);
     // A folder in the trash, and a link in the folder.
     put(cases[0]);
     std::fs::remove_file(files.join("x.jpg")).unwrap();
