@@ -22,7 +22,7 @@
 - No import and no database: you open a folder and the photos are there.
 - Folders, disks and SFTP and FTP servers are browsed the same way.
 - Opens modern and camera formats: HEIC, AVIF, JPEG XL, Camera RAW, PSD and videos.
-- Photo and video conversion, on the graphics card.
+- Photo and video conversion; videos are encoded on the graphics card.
 - PDF documents: pages, text to copy and search, layers; PDFs and images can be printed.
 - An image editor to annotate images and cover private data, also on servers.
 - An illustrated guide inside the program: F1 opens the page of what is on screen.
