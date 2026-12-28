@@ -371,7 +371,7 @@ async fn rewritten<T: Send + 'static>(bytes: Vec<u8>, path: &str, make: impl FnO
 /// new image leaves its name again and the original gets it back: nothing changed, and the error
 /// says why (otherwise it stays hidden, and goes at the next start or the next save: `save_left`).
 pub(crate) async fn replace_seen(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion, strict: bool, seen: Option<&Seen>) -> Result<(), source::Error> {
-    can_replace(op, path)?;
+    can_replace(op, path).await?;
     let data = bytes::Bytes::from(data);
     // One whose pages are not all there does not even leave this computer.
     let reread = if tiff_file::is_tiff(&data) { Some(Reread::tiff(data.clone(), tiff_file::rewrite::whole(&data).map_err(|e| e.source())?)) } else { None };
@@ -394,7 +394,7 @@ pub(crate) async fn replace_keeping(op: &Store, path: &str, data: Vec<u8>, how: 
 /// As `replace_seen`, the new file a local `file`, sent a MB at a time: a video turned (#125), too
 /// large to hold in memory.
 pub(crate) async fn replace_with_file(op: &Store, path: &str, file: &std::path::Path, how: source::Deletion, seen: &Seen) -> Result<(), source::Error> {
-    can_replace(op, path)?;
+    can_replace(op, path).await?;
     let write = |new: String| async move { crate::batch::upload(op, &new, file, || false, |_| {}).await.map_err(|e| crate::fault::refused_name(&e.to_string()).unwrap_or_else(|| ("error-detail", e.to_string()))) };
     swap(op, path, write, None, how, false, Some((seen, None))).await.map(|_| ())
 }
@@ -422,7 +422,7 @@ pub(crate) async fn replace_checked(op: &Store, path: &str, data: bytes::Bytes, 
 }
 
 async fn replace_read_again(op: &Store, path: &str, data: bytes::Bytes, how: source::Deletion, still: Option<Still>) -> Result<Option<crate::replaced::Away>, source::Error> {
-    can_replace(op, path)?;
+    can_replace(op, path).await?;
     let (size, reread) = (data.len() as u64, Reread::bytes(data.clone(), still));
     swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, Some(reread), how, true, None).await
 }
@@ -477,7 +477,7 @@ async fn untouched(op: &Store, path: &str, still: &Still) -> Result<(), source::
 }
 
 /// Whether `path` can be saved over here (`replace`).
-fn can_replace(op: &Store, path: &str) -> Result<(), source::Error> {
+async fn can_replace(op: &Store, path: &str) -> Result<(), source::Error> {
     // Only the tests' stores (OpenDAL's memory) cannot rename: the program opens `fs` only.
     if !op.can_rename() {
         return Err(("error-detail", path.to_string()));
@@ -490,7 +490,7 @@ fn can_replace(op: &Store, path: &str) -> Result<(), source::Error> {
         return Err(("error-save-temp-copy", path.to_string()));
     }
     if let Some(file) = op.local_file(path) {
-        local::writable(&file)?;
+        local::writable(&file).await?;
     }
     Ok(())
 }

@@ -376,7 +376,7 @@ impl crate::App {
             Err((id, detail)) => {
                 log!("{}", failed_line("save as: write", asked, id, &detail));
                 self.a_save_failed();
-                self.error = Some(self.i18n.save_failed(&(id, detail)));
+                self.say_failed(&[crate::navigation::shown(base, asked)], self.i18n.save_failed(&(id, detail)));
             }
         }
     }
@@ -416,10 +416,12 @@ impl crate::App {
         {
             // The editor's result that could not be made (audit 5.15): said as such, not as a
             // file that does not open.
-            self.error = Some(match e.split_once('\u{1}').filter(|(id, _)| *id == crate::edit_page::RESULT_FAILED) {
+            let at = crate::navigation::shown(w.place.as_ref().map_or(&self.base, |p| &p.base), &w.path);
+            let said = match e.split_once('\u{1}').filter(|(id, _)| *id == crate::edit_page::RESULT_FAILED) {
                 Some((_, detail)) => crate::edit_page::result_failed(&self.i18n, detail),
                 None => self.i18n.cannot_load(crate::source::name(&w.path), e),
-            });
+            };
+            self.say_failed(&[at], said);
             return;
         }
         self.start_encoding(&mut w, ctx);

@@ -131,7 +131,7 @@ impl App {
             Err((replace::TOO_LARGE, need)) if let Ok(need) = need.parse() => self.left_saves[at].state = State::TooLarge(need),
             Err(e) => {
                 self.drop_left(at);
-                self.tell_save_failed(e, None);
+                self.tell_save_failed(crate::navigation::shown(base, path), e, None);
             }
         }
         None

@@ -700,7 +700,7 @@ impl App {
             open &= !self.edit_page_shown(ui, &mut w, tex);
         } else if let Some(e) = self.edit_unreadable(&w) {
             // As Close at once, the message in the bar (a whole page for one line, Piero 20/11).
-            self.error = Some(e);
+            self.say_failed(&[w.address()], e);
             open = false;
         } else {
             open &= self.edit_not_ready(ui, &w);

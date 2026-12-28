@@ -445,6 +445,261 @@ pub(crate) mod tests {
         assert_eq!(h.app.status.status_note, None, "two messages");
     }
 
+    /// The error of a disk pulled out, as Linux gives it.
+    fn eio() -> crate::source::Error {
+        ("error-detail", "Input/output error (os error 5)".into())
+    }
+
+    /// The app on a folder of a made-up stick, with the devices once it is unplugged.
+    fn on_a_stick() -> (Harness, std::path::PathBuf, Vec<Device>) {
+        let (mut h, dir) = on("mounts/MADE-UP-STICK/photos", &["a.png"]);
+        let without = h.app.devices.clone();
+        h.app.devices.push(Device { name: "Made-up stick".into(), path: format!("{}/", dir.parent().unwrap().display()), phone: false, serial: None, block: None, internal: false });
+        (h, dir, without)
+    }
+
+    /// The stick that holds the open folder `dir` goes, the devices `without` it: the home folder open,
+    /// and what the bar says there, also some frames later (`error_leaves_with_page`).
+    fn unplugged(h: &mut Harness, dir: &Path, without: Vec<Device>) -> Option<String> {
+        // Its own disk, not that of the temporary folder, where the home folder of the test is too.
+        h.app.watched.as_mut().unwrap().mount = Some(dir.parent().unwrap().to_string_lossy().into_owned());
+        h.app.tx.send(Msg::Devices(without)).unwrap();
+        h.until(|a| a.dir == dir_of(&std::env::home_dir().unwrap()), "the home folder");
+        let said = h.app.error.clone();
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        assert_eq!(h.app.error, said, "it did not stay");
+        said
+    }
+
+    /// The sentence of the home folder opened in place of the made-up stick.
+    fn home_said(h: &Harness) -> String {
+        h.app.i18n.t_plain("place-unreached-home", &[("place", "Made-up stick")])
+    }
+
+    /// D439 (Piero, 27/12): a work on a stick pulled out failed, and a moment later the home folder
+    /// opened and its sentence took the place of the error, never seen. Both are said, the work first:
+    /// from the viewer too, and for each work that tells its error in the bar.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_work_failed_stays_over_the_home_sentence() {
+        if own_folder("folder_gone::tests::a_work_failed_stays_over_the_home_sentence") {
+            return;
+        }
+        for work in ["save", "save from the viewer", "save as", "kept", "delete", "delete gone", "restore", "rename", "new folder"] {
+            let (mut h, dir, without) = on_a_stick();
+            let (base, path) = (h.app.base.clone(), h.app.files()[0].path.clone());
+            if work == "save from the viewer" {
+                h.app.viewing = Some(0);
+                h.frame(Vec::new());
+            }
+            let msg = match work {
+                "save as" => Msg::Saved(base, format!("{}b.png", h.app.dir), Err(eio())),
+                "kept" => Msg::KeptSaved("/made-up/kept.png".into(), dir.join("b.png"), Err(eio())),
+                "delete" => Msg::Deleted(path, Deletion::Permanent, Err(eio())),
+                "delete gone" => Msg::Deleted(path, Deletion::Permanent, Err((crate::source::NOT_FOUND, "NotFound (permanent) at delete => made up".into()))),
+                "restore" => Msg::Restored(path, Err(eio())),
+                "rename" => Msg::Renamed(path, Err(eio())),
+                "new folder" => Msg::MadeFolder(format!("{}made up/", h.app.dir), Err(eio())),
+                _ => Msg::Replaced(base, path, Err(eio())),
+            };
+            h.app.tx.send(msg).unwrap();
+            h.until(|a| a.error.is_some(), work);
+            let failed = h.app.error.clone().unwrap();
+            if work.starts_with("save") {
+                assert_eq!(failed, h.app.i18n.save_failed(&eio()), "{work}");
+            }
+            let said = unplugged(&mut h, &dir, without);
+            assert_eq!(said, Some(format!("{failed}\n{}", home_said(&h))), "{work}");
+        }
+    }
+
+    /// The other way round: the home folder opens first, and the save fails after it. It said only
+    /// the save, and no longer why the home folder was open. A second error of the stick takes the place
+    /// of the first, not of that sentence; one of another place, of both, as ever.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_work_failing_after_home_keeps_the_home_sentence() {
+        if own_folder("folder_gone::tests::a_work_failing_after_home_keeps_the_home_sentence") {
+            return;
+        }
+        let (mut h, dir, without) = on_a_stick();
+        let (base, path) = (h.app.base.clone(), h.app.files()[0].path.clone());
+        let home = home_said(&h);
+        assert_eq!(unplugged(&mut h, &dir, without), Some(home.clone()));
+        h.app.tx.send(Msg::Replaced(base, path.clone(), Err(eio()))).unwrap();
+        h.until(|a| a.error.as_ref() != Some(&home), "the save said");
+        assert_eq!(h.app.error, Some(format!("{}\n{home}", h.app.i18n.save_failed(&eio()))));
+        let first = h.app.error.clone();
+        h.app.tx.send(Msg::Renamed(path, Err(eio()))).unwrap();
+        h.until(|a| a.error != first, "the rename said");
+        let renamed = h.app.i18n.error("error-detail", &eio().1);
+        assert_eq!(h.app.error, Some(format!("{renamed}\n{home}")));
+        h.app.tx.send(Msg::Renamed(format!("{}a.png", h.app.dir), Err(eio()))).unwrap();
+        h.until(|a| a.error.as_ref() == Some(&renamed), "the rename in the home folder said alone");
+    }
+
+    /// The same on a phone and on a server, whose answers come with their place (`Msg::At`) and, once
+    /// it was left, were dropped without a word. Still dropped: what is no error or asks a question,
+    /// what is of another place left, and all of them once the bar no longer shows that sentence.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_work_failing_on_a_phone_or_a_server_after_home() {
+        if own_folder("folder_gone::tests::a_work_failing_on_a_phone_or_a_server_after_home") {
+            return;
+        }
+        // Made-up places.
+        for base in ["mtp://FAKE-SERIAL/", "sftp://demo@nas.example.com/"] {
+            for case in ["delete", "delete gone", "restore", "rename", "new folder", "renamed", "restore taken", "another place", "closed"] {
+                let (mut h, _) = on("place-left", &[]);
+                (h.app.base, h.app.dir) = (base.into(), "DCIM/".into());
+                let ctx = h.ctx.clone();
+                h.app.go_home_lost(&ctx, "Made-up place");
+                h.until(crate::place_watch::tests::at_home, "the home folder");
+                let home = h.app.i18n.t_plain("place-unreached-home", &[("place", "Made-up place")]);
+                assert_eq!(h.app.error.as_ref(), Some(&home));
+                if case == "closed" {
+                    h.app.error = None;
+                }
+                let path = "DCIM/a.png".to_string();
+                let not_there = "NotFound (permanent) at delete => made up".to_string();
+                let msg = match case {
+                    "delete" => Msg::Deleted(path, Deletion::Permanent, Err(eio())),
+                    "delete gone" => Msg::Deleted(path, Deletion::Permanent, Err((crate::source::NOT_FOUND, not_there))),
+                    "restore" => Msg::Restored(path, Err(eio())),
+                    "restore taken" => Msg::Restored(path, Err(("error-exists", "DCIM/a.png".into()))),
+                    "new folder" => Msg::MadeFolder("DCIM/made up/".into(), Err(eio())),
+                    "renamed" => Msg::Renamed(path, Ok("DCIM/b.png".into())),
+                    _ => Msg::Renamed(path, Err(eio())),
+                };
+                let of = if case == "another place" { "mtp://FAKE-OTHER/" } else { base };
+                h.app.tx.send(Msg::At(of.into(), Box::new(msg))).unwrap();
+                for _ in 0..3 {
+                    h.frame(Vec::new());
+                }
+                let failed = match case {
+                    "delete" | "restore" | "rename" | "new folder" => Some(h.app.i18n.error("error-detail", &eio().1)),
+                    "delete gone" => Some(h.app.i18n.fault(crate::fault::Kind::NotFound, Some("a.png"))),
+                    _ => None,
+                };
+                let says = failed.map_or_else(|| home.clone(), |failed| format!("{failed}\n{home}"));
+                assert_eq!(h.app.error, (case != "closed").then_some(says), "{base}, {case}");
+            }
+        }
+    }
+
+    /// A paste from the stick to another disk, its error in the bar and not in a window: it is of the
+    /// stick too, whichever comes first, the error or the home folder.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_paste_from_a_stick_pulled_out() {
+        if own_folder("folder_gone::tests::a_paste_from_a_stick_pulled_out") {
+            return;
+        }
+        for home_first in [false, true] {
+            let (mut h, dir, without) = on_a_stick();
+            let to = dir_of(&folder("paste-arrival", &[]));
+            let op = h.app.loader.as_ref().unwrap().store();
+            let clip = crate::transfer::Clip { op: op.clone(), base: h.app.base.clone(), paths: vec![h.app.files()[0].path.clone()], cut: false, text: String::new() };
+            let p = crate::transfer::Progress::default();
+            // The paste itself, for what it notes of its two folders; its error is made up below.
+            h.app.rt.block_on(crate::transfer::run(&clip, &op, &h.app.base, &to, &Default::default(), &p)).1.unwrap();
+            h.app.transfer = Some((std::sync::Arc::new(p), false, h.app.base.clone(), to));
+            // No window tells its end when EyeCanSee was to close after it (`tell_transfer`).
+            h.app.ending.quit_after_transfer = true;
+            let failed = h.app.i18n.error("error-detail", &eio().1);
+            let pasted = Msg::Pasted(Vec::new(), Err(eio()));
+            if home_first {
+                assert_eq!(unplugged(&mut h, &dir, without), Some(home_said(&h)));
+                h.app.tx.send(pasted).unwrap();
+                h.until(|a| a.transfer.is_none(), "the end of the paste");
+            } else {
+                h.app.tx.send(pasted).unwrap();
+                h.until(|a| a.error.as_ref() == Some(&failed), "the paste said");
+                unplugged(&mut h, &dir, without);
+            }
+            assert_eq!(h.app.error, Some(format!("{failed}\n{}", home_said(&h))), "home first: {home_first}");
+        }
+    }
+
+    /// `say_failed` itself: the sentence of the home folder stays under an error of the place left, also
+    /// when only one of its addresses is there, as long as the bar still shows it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_error_of_a_work_and_the_home_sentence() {
+        if own_folder("folder_gone::tests::an_error_of_a_work_and_the_home_sentence") {
+            return;
+        }
+        let (mut h, _) = on("say-failed", &[]);
+        let [on_it, elsewhere] = ["/made-up/STICK/a.png", "/made-up/other/b.png"].map(String::from);
+        h.app.status.home_said = Some(("made-up home".into(), "/made-up/STICK".into()));
+        for (bar, at, says) in [
+            (Some("made-up home"), vec![on_it.clone()], "made-up error\nmade-up home"),
+            (Some("before\nmade-up home"), vec![elsewhere.clone(), on_it.clone()], "made-up error\nmade-up home"),
+            (Some("made-up home"), vec![elsewhere], "made-up error"),
+            (Some("another"), vec![on_it.clone()], "made-up error"),
+            (None, vec![on_it], "made-up error"),
+        ] {
+            h.app.error = bar.map(String::from);
+            h.app.say_failed(&at, "made-up error".into());
+            assert_eq!(h.app.error.as_deref(), Some(says), "{bar:?}, {at:?}");
+        }
+    }
+
+    /// Only the error of a work on the stick, and only while the bar shows it: not one of something
+    /// else, one closed with the ✕, one another took the place of, one of a folder left meanwhile, or
+    /// one of another place that came with the stick open.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_error_no_longer_shown_does_not_come_back_at_home() {
+        if own_folder("folder_gone::tests::an_error_no_longer_shown_does_not_come_back_at_home") {
+            return;
+        }
+        for case in ["not of a work", "closed", "another", "folder left", "another place"] {
+            let (mut h, dir, without) = on_a_stick();
+            if case != "not of a work" {
+                let path = if case == "another place" { "made-up/elsewhere/a.png".into() } else { h.app.files()[0].path.clone() };
+                h.app.tx.send(Msg::Replaced(h.app.base.clone(), path, Err(eio()))).unwrap();
+                h.until(|a| a.error.is_some(), "the save said");
+                h.frame(Vec::new());
+            }
+            let mut open = dir.clone();
+            match case {
+                "another place" => {}
+                "closed" => h.app.error = None,
+                "folder left" => {
+                    // A folder inside the open one, so that the stick is that of the others.
+                    open = dir.join("inside");
+                    std::fs::create_dir(&open).unwrap();
+                    h.app.set_dir(dir_of(&open));
+                    h.until(|a| a.error.is_none(), "the error gone with its folder");
+                }
+                _ => h.app.error = Some("made-up old error".into()),
+            }
+            let said = unplugged(&mut h, &open, without);
+            assert_eq!(said, Some(home_said(&h)), "{case}");
+        }
+    }
+
+    /// As `a_work_failed_stays_over_the_home_sentence`, the disk found unmounted by the reading of its
+    /// folder (`leave_gone`), before the list of the devices.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_save_failed_stays_when_its_folder_is_found_gone() {
+        if own_folder("folder_gone::tests::a_save_failed_stays_when_its_folder_is_found_gone") {
+            return;
+        }
+        let (mut h, dir) = on("disks/MADE-UP-DISK/photos", &["a.png"]);
+        h.app.tx.send(Msg::Replaced(h.app.base.clone(), h.app.files()[0].path.clone(), Err(eio()))).unwrap();
+        h.until(|a| a.error.is_some(), "the save said");
+        h.app.watched.as_mut().unwrap().mount = Some(dir.parent().unwrap().to_string_lossy().into_owned());
+        std::fs::remove_dir_all(&dir).unwrap();
+        h.until(|a| a.dir == dir_of(&std::env::home_dir().unwrap()), "the home folder");
+        let home = h.app.i18n.t_plain("place-unreached-home", &[("place", "MADE-UP-DISK")]);
+        assert_eq!(h.app.error, Some(format!("{}\n{home}", h.app.i18n.save_failed(&eio()))));
+    }
+
     /// The folder of a share, gone or the share out of reach: the rule of the places
     /// (`place_watch`), also with F5.
     #[test]

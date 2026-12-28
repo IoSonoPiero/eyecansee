@@ -151,7 +151,7 @@ impl App {
                         w.groups = Some(groups);
                     }
                     Err((id, detail)) => {
-                        self.error = Some(self.i18n.error(id, &detail));
+                        self.say_failed(&[self.display(&w.dir)], self.i18n.error(id, &detail));
                         open = false;
                     }
                 }

@@ -163,7 +163,7 @@ async fn named(op: &Store, path: &str, hidden: &str) -> Result<Option<Error>, Er
     match off(rename).await {
         Ok(()) => Ok(None),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(taken(path)),
-        Err(e) => Ok(Some(super::local::at(&file, "rename")(e))),
+        Err(e) => Ok(Some(super::local::at_aside(&file, "rename", e).await)),
     }
 }
 
@@ -223,7 +223,7 @@ pub(crate) async fn give(op: &Store, path: &str, hidden: &str) -> Result<(), Err
         let written = file.clone();
         if let Err(e) = off(move || std::fs::File::options().write(true).open(written)?.sync_all()).await {
             cleared(op, path, hidden).await;
-            return Err(super::local::at(&op.local_file(path).unwrap_or(file), "write")(e));
+            return Err(super::local::at_aside(&op.local_file(path).unwrap_or(file), "write", e).await);
         }
     }
     call(op, path, hidden).await?;

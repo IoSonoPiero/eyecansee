@@ -24,6 +24,7 @@ use crate::transform::Turn;
 /// their folders list them. Another place can open before it is printed, with other files at the
 /// same paths (#197).
 pub(super) struct Origin {
+    base: String,
     store: Store,
     listed: Vec<Option<File>>,
 }
@@ -76,6 +77,11 @@ pub(crate) struct Job {
 }
 
 impl Job {
+    /// The addresses of its files, for the error of the print (`App::say_failed`).
+    fn at(&self) -> Vec<String> {
+        self.origin.iter().flat_map(|o| self.paths.iter().map(|p| crate::navigation::shown(&o.base, p))).collect()
+    }
+
     fn new(paths: Vec<String>, turn: Turn, frame: Option<Arc<ColorImage>>, left_out: usize, no_engine: usize) -> Job {
         #[cfg(feature = "pdf")]
         let docs = vec![None; paths.len()];
@@ -163,6 +169,8 @@ pub(crate) struct State {
     locked: usize,
     /// The PDFs left out of it because they have no pages (D5).
     empty: usize,
+    /// The addresses of its files (`Job::at`).
+    at: Vec<String>,
 }
 
 impl App {
@@ -258,7 +266,7 @@ impl App {
     fn placed(&self, mut job: Job) -> Job {
         if let (None, Some(loader)) = (&job.origin, &self.loader) {
             let listed = job.paths.iter().map(|p| self.listed(p)).collect();
-            job.origin = Some(Arc::new(Origin { store: loader.store(), listed }));
+            job.origin = Some(Arc::new(Origin { base: self.base.clone(), store: loader.store(), listed }));
         }
         job
     }
@@ -317,8 +325,8 @@ impl App {
                 self.status.status_note = note;
                 self.status.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
             }
-            if !job.viewer {
-                self.error = self.not_printed(0, job.locked, false).or(self.error.take());
+            if !job.viewer && let Some(said) = self.not_printed(0, job.locked, false) {
+                self.say_failed(&job.at(), said);
             }
             return;
         }
@@ -372,7 +380,7 @@ impl App {
     /// What `job` leaves out, said when its print ends.
     fn keep_left_out(&mut self, job: &Job) {
         self.print.left_out = (job.left_out, job.no_engine, job.denied);
-        (self.print.locked, self.print.empty) = (job.locked, job.empty);
+        (self.print.locked, self.print.empty, self.print.at) = (job.locked, job.empty, job.at());
     }
 
     /// What the status bar says of the PDFs left out because their owners forbid printing them
@@ -406,21 +414,22 @@ impl App {
     }
 
     /// The print ended: how many pages went, the files left out, the images not read; an error
-    /// in the error bar.
+    /// in the error bar, with why the home folder opened when the place of the files went
+    /// (`say_failed`; a phone unplugged, Piero, 27/12).
     pub(crate) fn on_printed(&mut self, ctx: &egui::Context, outcome: Outcome) {
         (self.print.running, self.print.waiting, self.print.sending) = (false, None, false);
         self.keep_paper();
         let (left_out, no_engine, denied) = std::mem::take(&mut self.print.left_out);
         let (locked, empty) = (std::mem::take(&mut self.print.locked), std::mem::take(&mut self.print.empty));
-        let phone = std::mem::take(&mut self.print.phone).why();
+        let (phone, at) = (std::mem::take(&mut self.print.phone).why(), std::mem::take(&mut self.print.at));
         let n = |v: usize| v.to_string();
         let mut note = Vec::new();
-        match outcome {
-            Outcome::Cancelled => {}
-            Outcome::NoPortal => self.error = Some(self.i18n.t("print-no-portal")),
-            Outcome::NoPrinter => self.error = Some(self.i18n.t("print-no-printer")),
+        let error = match outcome {
+            Outcome::Cancelled => None,
+            Outcome::NoPortal => Some(self.i18n.t("print-no-portal")),
+            Outcome::NoPrinter => Some(self.i18n.t("print-no-printer")),
             // Never English in the sentence: in brackets under it (audit 15/12, E.2).
-            Outcome::Failed(detail) => self.error = Some(self.i18n.told_plainly_under("print-failed", &detail, "print-failed-other")),
+            Outcome::Failed(detail) => Some(self.i18n.told_plainly_under("print-failed", &detail, "print-failed-other")),
             Outcome::Printed { pages, unreadable } => {
                 if pages > 0 {
                     note.push(self.i18n.t_args("status-printed", &[("n", &n(pages))]));
@@ -438,8 +447,12 @@ impl App {
                 if let (Some(said), Some(id)) = (&mut said, phone.filter(|_| unreadable > 0)) {
                     *said = format!("{}\n{said}", self.i18n.error(id, ""));
                 }
-                self.error = said.or(self.error.take());
+                said
             }
+        };
+        // None: the error already in the bar stays.
+        if let Some(error) = error {
+            self.say_failed(&at, error);
         }
         self.status.status_note = (!note.is_empty()).then(|| note.join(" "));
         self.status.note_until = self.status.status_note.is_some().then(|| ctx.input(|i| i.time) + crate::watch::NOTE_SECS);

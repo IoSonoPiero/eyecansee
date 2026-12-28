@@ -18,6 +18,12 @@ pub(crate) struct Status {
     /// The video that said `status_note` and what it said (subtitles chosen, frames kept): the
     /// note goes once the viewer leaves that video (`video_subs::video_note_left`).
     pub(crate) video_note: Option<(String, String)>,
+    /// The error of a work that failed, as the error bar was given it, and the addresses it is of
+    /// (`App::say_failed`).
+    pub(crate) failed_said: Option<(String, Vec<String>)>,
+    /// What the error bar said last of the home folder opened in place of one out of reach, and the
+    /// address of that place (`App::go_home_saying`, `place_root`).
+    pub(crate) home_said: Option<(String, String)>,
 }
 
 impl App {

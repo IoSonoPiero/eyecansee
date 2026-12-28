@@ -419,21 +419,24 @@ impl App {
         self.rt.spawn(async move {
             let Some(to) = dialog.save_file().await else { return };
             let to = to.path().to_path_buf();
-            let r = dir().ok_or_else(|| said(std::io::ErrorKind::NotFound.into())).and_then(|root| moved_out(&root, &file, &to)).map(|()| to.display().to_string());
+            // Off the threads of the runtime: an error of a disk may be waited on (`stick::told`).
+            let (from, dest) = (file.clone(), to.clone());
+            let work = move || dir().ok_or_else(|| said(std::io::ErrorKind::NotFound.into())).and_then(|root| moved_out(&root, &from, &dest)).map(|()| dest.display().to_string());
+            let r = tokio::task::spawn_blocking(work).await.unwrap_or_else(|e| Err(("error-detail", e.to_string())));
             log!("kept copy {file:?} saved as {to:?}: {r:?}");
-            let _ = tx.send(crate::loader::Msg::KeptSaved(file, r));
+            let _ = tx.send(crate::loader::Msg::KeptSaved(file, to, r));
             ctx.request_repaint();
         });
     }
 
-    pub(crate) fn on_kept_saved(&mut self, file: &Path, r: Result<String, source::Error>) {
+    pub(crate) fn on_kept_saved(&mut self, file: &Path, asked: &Path, r: Result<String, source::Error>) {
         match r {
             Ok(to) => {
                 self.kept.retain(|k| k.file != file);
                 self.kept_start.forget(file);
                 self.tell_saved_as("kept-saved-title", "kept-saved", &to);
             }
-            Err((id, detail)) => self.error = Some(self.i18n.save_failed(&(id, detail))),
+            Err((id, detail)) => self.say_failed(&[asked.display().to_string()], self.i18n.save_failed(&(id, detail))),
         }
     }
 }

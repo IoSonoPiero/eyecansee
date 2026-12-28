@@ -407,12 +407,13 @@ impl App {
             Ok(made) => self.pdf_pages_write(ctx, job, made),
             Err(e) => {
                 log!("pdf pages: {:?} not made: ERROR {e}", job.to.path);
+                let at = [&job.place, &job.to].map(|p| crate::navigation::shown(&p.base, &p.path));
                 match e.split_once('\u{1}') {
                     Some((id, name)) if id == job.changed() => {
-                        self.error = Some(self.i18n.save_failed(&(job.changed(), name.to_string())));
+                        self.say_failed(&at, self.i18n.save_failed(&(job.changed(), name.to_string())));
                         self.pdf_pages_stale(&job.place.base, job.path());
                     }
-                    _ => self.error = Some(self.i18n.t_args("save-failed", &[("detail", &self.i18n.load_error(&e))])),
+                    _ => self.say_failed(&at, self.i18n.t_args("save-failed", &[("detail", &self.i18n.load_error(&e))])),
                 }
             }
         }
@@ -538,7 +539,7 @@ impl App {
                 // After "Close EyeCanSee" (a file a phone is given whole): it stays open, the
                 // error to be read, as after any Save as… that failed.
                 self.a_save_failed();
-                self.error = Some(self.i18n.save_failed(&(id, detail.clone())));
+                self.say_failed(&[crate::navigation::shown(base, asked)], self.i18n.save_failed(&(id, detail.clone())));
             }
         }
         true

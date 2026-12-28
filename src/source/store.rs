@@ -38,8 +38,8 @@ impl Store {
     /// (`bad_name`) or a disk unplugged (`stick::unread`) said as such. Not one being saved over while
     /// it was read (`saves`), nor one EyeCanSee itself has just deleted on a phone
     /// (`Phone::just_gone`).
-    fn noticed<T>(&self, r: Result<T, Error>, path: &str, saves: &crate::save_lock::Watch) -> Result<T, Error> {
-        match r.map_err(|e| crate::stick::unread(self, path, e)) {
+    async fn noticed<T>(&self, r: Result<T, Error>, path: &str, saves: &crate::save_lock::Watch) -> Result<T, Error> {
+        match crate::stick::unread(self, path, r).await {
             Err((NOT_FOUND, _)) if matches!(self, Store::Dal(op) if bad_name(op, path)) => Err((BAD_NAME, name(path).to_string())),
             Err(e) if is_gone(&e) && !saves.saw(self, path) && !matches!(self, Store::Mtp(phone) if phone.just_gone(path)) => {
                 mark_gone(path.to_string());
@@ -257,7 +257,7 @@ impl Store {
             };
             #[cfg(test)]
             counted(&r);
-            self.noticed(r, path, &saves)
+            self.noticed(r, path, &saves).await
         })
         .await
     }
@@ -284,7 +284,7 @@ impl Store {
             };
             #[cfg(test)]
             counted(&r);
-            self.noticed(r, path, &saves)
+            self.noticed(r, path, &saves).await
         })
         .await
     }
@@ -498,7 +498,7 @@ impl Store {
                 Store::Sftp(server) => server.size_and_date(path).await,
                 Store::Ftp(server) => server.size(path).await.map(|size| (size, String::new())),
             };
-            self.noticed(r, path, &saves)
+            self.noticed(r, path, &saves).await
         })
         .await
     }
@@ -624,7 +624,7 @@ impl Store {
         crate::place_watch::watched_counting(self.place(path), done, async {
             crate::open_copy::forget(self, path);
             // Also what a phone on Windows answers after a stale handle (the whole copy of a video).
-            let r = self.noticed(self.send(path, (size, whole), &out, done, cancel).await, path, &saves);
+            let r = self.noticed(self.send(path, (size, whole), &out, done, cancel).await, path, &saves).await;
             if let Err((_, detail)) = &r {
                 let _ = out.send(Err(std::io::Error::other(detail.clone()))).await;
             }

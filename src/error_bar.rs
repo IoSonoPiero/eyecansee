@@ -116,6 +116,24 @@ impl App {
         p.hline(r.x_range(), r.min.y + 0.5, egui::Stroke::new(1.0, c.line));
     }
 
+    /// The error `failed` of a work (a save, a deletion, a paste…) in the bar; `at`: the addresses of
+    /// what it was on. The place of one of them may be the reason, left for the home folder a moment
+    /// before or after: both are said, the work first (Piero, 27/12: the error of a save on a stick
+    /// pulled out was never seen). Before, the sentence of the home folder is still in the bar here;
+    /// after, `go_home_saying` finds this one there. An error of another place takes its place, as ever.
+    pub(crate) fn say_failed(&mut self, at: &[String], failed: String) {
+        self.error = Some(self.home_said_of(at).map_or_else(|| failed.clone(), |home| format!("{failed}\n{home}")));
+        self.status.failed_said = Some((failed, at.to_vec()));
+    }
+
+    /// The sentence of the home folder, if the bar still shows it and the place left for that folder
+    /// is the one of an address of `at`.
+    pub(crate) fn home_said_of(&self, at: &[String]) -> Option<&str> {
+        let (home, left) = self.status.home_said.as_ref()?;
+        let shown = self.error.as_ref().is_some_and(|e| e.ends_with(home));
+        (shown && at.iter().any(|a| crate::place_watch::under(left, a))).then_some(home)
+    }
+
     /// The settings could not be read at start (`Settings::not_read`): what is changed now is lost
     /// at exit, said until the ✕.
     fn settings_unread(&self) -> Option<String> {

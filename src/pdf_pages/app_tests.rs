@@ -578,7 +578,7 @@ fn the_errors_of_the_engine_in_words() {
         let come = |h: &mut Harness, read| {
             let (tx, come) = std::sync::mpsc::channel();
             tx.send(read).unwrap();
-            h.app.pdf_pages.opening = Some(super::open::Opening { path: "doc.pdf".into(), shown: None, come });
+            h.app.pdf_pages.opening = Some(super::open::Opening { path: "doc.pdf".into(), at: h.app.display("doc.pdf"), shown: None, come });
             h.frame(Vec::new());
         };
         come(&mut h, Err(error.clone()));
@@ -593,6 +593,28 @@ fn the_errors_of_the_engine_in_words() {
         assert!(barred.starts_with(said) && !barred.contains("pdf-engine-failed"), "{lang}: {barred:?}");
         h.app.close_pdf_pages();
     }
+}
+
+/// A PDF of a phone unplugged while it was read for the page: its error is of the phone, over the
+/// sentence of the home folder opened in its place.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn not_read_after_the_home_folder_opened() {
+    if own("not_read_after_the_home_folder_opened") {
+        return;
+    }
+    let mut h = on_pdf("pages-phone-left", &fake::file(3, None));
+    // A made-up phone.
+    (h.app.base, h.app.dir) = ("mtp://FAKE-SERIAL/".into(), "DCIM/".into());
+    let (tx, come) = std::sync::mpsc::channel();
+    h.app.pdf_pages.opening = Some(super::open::Opening { path: "DCIM/doc.pdf".into(), at: h.app.display("DCIM/doc.pdf"), shown: None, come });
+    let ctx = h.ctx.clone();
+    h.app.go_home_lost(&ctx, "Made-up phone");
+    h.until(crate::place_watch::tests::at_home, "the home folder");
+    let home = h.app.error.clone().expect("nothing said");
+    tx.send(Err("pdf-engine-failed\u{1}made up".into())).unwrap();
+    h.until(|a| !a.pdf_pages_shown(), "the PDF not read");
+    assert_eq!(h.app.error, Some(format!("{}\n{home}", h.app.i18n.load_error("pdf-engine-failed\u{1}made up"))));
 }
 
 /// The commands of the Keys list, each asked by its key and by no other: Ctrl + Shift + R is not

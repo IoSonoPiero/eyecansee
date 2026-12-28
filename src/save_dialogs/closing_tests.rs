@@ -36,6 +36,9 @@ pub(crate) fn save_shown(h: &mut Harness) -> Held {
     }
     h.key(enter());
     h.until(|_| write.begun(), "being written");
+    // Often begun within the frame of Enter: egui has the question on top till the next one, and
+    // the viewer leaves it the key that comes then (`viewer_keys`).
+    h.frame(Vec::new());
     write
 }
 
@@ -113,6 +116,7 @@ fn the_end_comes_after_the_save() {
     }
     let (dir, mut h, write) = writing("closing-end");
     h.key(Key::Escape);
+    assert!(h.app.viewing.is_none(), "Esc did not leave it");
     if h.close() {
         // Closed over it: the write goes on once the runtime is being shut down, as it did.
         struct GoesAtTheEnd(Held);

@@ -8,6 +8,8 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::{sync::Mutex, time::Duration, time::Instant};
 
 use crate::source::{Error, Store};
 use crate::{devices, fault};
@@ -70,21 +72,44 @@ pub(crate) const GONE: &str = " [its disk is no longer there]";
 
 /// The text `e` of a write of `file` that failed, with `GONE` after it when the disk was unplugged.
 /// Linux says only "input/output error" of a stick pulled out (EIO, a real one on Fedora 45, 27/12),
-/// the same as of a disk that fails: asked here at once, where the whole path is known. FFmpeg gives
-/// it without its code. On Windows the code says it (`fault::recognise`) of the file under way, or
-/// `DEV_NOT_EXIST`, of a disk of this computer; of those after it, as on Linux once the mount is gone,
-/// only that they are not there (`lost`).
+/// the same as of a disk that fails (`unsure`): asked here, where the whole path is known, for as long
+/// as `gone` waits, so off the threads of the runtime (`told_aside`). On Windows the code says it
+/// (`fault::recognise`) of the file under way, or `DEV_NOT_EXIST`, of a disk of this computer; of those
+/// after it, as on Linux once the mount is gone, only that they are not there (`lost`).
 pub(crate) fn told(file: &Path, e: String) -> String {
-    let unsure = cfg!(target_os = "linux") && (e.contains("(os error 5)") || e.contains("Input/output error"));
-    if !e.contains(GONE) && (unsure && gone(file) || lost(file, fault::os_code(&e))) { e + GONE } else { e }
+    told_of(file, None, e)
 }
 
-/// The error of a read of `path` of `op`, said of its disk when that was unplugged (`told`; D434,
+/// `told` of a work that writes `file` and reads `other` too, its error being of either (FFmpeg's).
+/// A code in it is taken as of `file`.
+pub(crate) fn told_of(file: &Path, other: Option<&Path>, e: String) -> String {
+    let went = !e.contains(GONE) && (lost(file, fault::os_code(&e)) || other.is_some_and(|f| lost(f, None)) || unsure(&e) && gone(file, other));
+    if went { e + GONE } else { e }
+}
+
+/// `told` from a task of the runtime: an error that may be waited on (`gone`) is looked into in a
+/// thread where that is fine.
+pub(crate) async fn told_aside(file: &Path, e: String) -> String {
+    if !unsure(&e) {
+        return told(file, e);
+    }
+    let (file, raw) = (file.to_path_buf(), e.clone());
+    tokio::task::spawn_blocking(move || told(&file, raw)).await.unwrap_or(e)
+}
+
+/// Whether Linux gives the error `e` both for a disk pulled out and for one that fails: EIO, which
+/// FFmpeg says without its code, or not at all when it takes it for the end of the original
+/// (`ffmpeg::run`).
+fn unsure(e: &str) -> bool {
+    cfg!(target_os = "linux") && (e.contains("(os error 5)") || e.contains("Input/output error") || e.starts_with(fault::JOB_UNREADABLE))
+}
+
+/// The result of a read of `path` of `op`, its error said of its disk when that was unplugged (`told`; D434,
 /// 27/12): "damaged or cannot be read" and "not there any more" are for a disk that is there.
-pub(crate) fn unread(op: &Store, path: &str, (id, e): Error) -> Error {
-    match op.local_file(path).filter(|_| matches!(id, "error-detail" | crate::source::NOT_FOUND)) {
-        Some(file) => (id, told(&file, e)),
-        None => (id, e),
+pub(crate) async fn unread<T>(op: &Store, path: &str, r: Result<T, Error>) -> Result<T, Error> {
+    match (r, op.local_file(path)) {
+        (Err((id @ ("error-detail" | crate::source::NOT_FOUND), e)), Some(file)) => Err((id, told_aside(&file, e).await)),
+        (r, _) => r,
     }
 }
 
@@ -161,19 +186,72 @@ fn root_gone(root: &str, kind: Option<u32>, said: Option<i32>, ask: impl Fn(&str
         }
 }
 
-/// Whether the disk that held `file` is no longer there. Never of a share or a phone, which are not
-/// even asked: they may not answer.
+/// How many times more a disk still there is looked at after an error that may be of one pulled out
+/// (`gone_soon`), and how long after one another: the error comes first, and /sys loses the disk up to
+/// 0.3 s later (Kubuntu, 27/12: a save was said as of a disk that fails). About 2 s in all.
 #[cfg(target_os = "linux")]
-fn gone(file: &Path) -> bool {
-    if devices::gvfs_device(&file.to_string_lossy()) || devices::on_network(file) {
-        return false;
+const LOOKS: u32 = 20;
+#[cfg(target_os = "linux")]
+const PAUSE: Duration = Duration::from_millis(100);
+
+/// For how long a disk that was still there after all the looks is not waited for again: on one that
+/// fails, each file of a work would wait as long.
+#[cfg(target_os = "linux")]
+const STAYS: Duration = Duration::from_secs(10);
+
+/// Whether the disk that held `file`, or `other`, is no longer there, or goes in a moment
+/// (`gone_soon`: this waits). Never of a share or a phone, which are not even asked: they may not
+/// answer.
+#[cfg(target_os = "linux")]
+fn gone(file: &Path, other: Option<&Path>) -> bool {
+    let files = || std::iter::once(file).chain(other);
+    #[cfg(test)]
+    if let Some((sys, between)) = files().find_map(pretend::looked_at) {
+        return gone_soon(&[(sys, libc::makedev(8, 17))], Instant::now(), &*between);
     }
-    let folder = file.parent().map(|dir| dir.metadata().map(|m| std::os::unix::fs::MetadataExt::dev(&m)));
-    folder.is_some_and(|dev| gone_in(Path::new("/sys"), dev))
+    let sys = Path::new("/sys");
+    let mut disks = Vec::new();
+    for dir in files().filter(|f| !devices::gvfs_device(&f.to_string_lossy()) && !devices::on_network(f)).filter_map(Path::parent) {
+        let dev = dir.metadata().map(|m| std::os::unix::fs::MetadataExt::dev(&m));
+        if let Ok(dev) = dev {
+            disks.push((sys.to_path_buf(), dev));
+        } else if gone_in(sys, dev) {
+            return true;
+        }
+    }
+    // No test waits: those of a disk that goes have their own pause (`pretend::on_disk`).
+    gone_soon(&disks, Instant::now(), || if !cfg!(test) { std::thread::sleep(PAUSE) })
 }
 
 #[cfg(not(target_os = "linux"))]
-fn gone(_: &Path) -> bool {
+fn gone(_: &Path, _: Option<&Path>) -> bool {
+    false
+}
+
+/// Whether one of `disks` (the folder /sys and the device) is no longer there, or goes while it is
+/// looked at again, `LOOKS` times with a `pause` before each. Not waited for: a device of which nothing
+/// can be known (`gone_in`), and a disk that stayed through all the looks less than `STAYS` before `now`.
+#[cfg(target_os = "linux")]
+fn gone_soon(disks: &[(PathBuf, u64)], now: Instant, mut pause: impl FnMut()) -> bool {
+    static STAYED: Mutex<Vec<(PathBuf, u64, Instant)>> = Mutex::new(Vec::new());
+    let gone = || disks.iter().any(|(sys, dev)| gone_in(sys, Ok(*dev)));
+    if gone() {
+        return true;
+    }
+    let stayed = |sys: &Path, dev: u64| STAYED.lock().unwrap().iter().any(|(s, d, at)| s == sys && *d == dev && now.saturating_duration_since(*at) < STAYS);
+    if !disks.iter().any(|(sys, dev)| libc::major(*dev) != 0 && sys.join("dev/block").is_dir() && !stayed(sys, *dev)) {
+        return false;
+    }
+    for _ in 0..LOOKS {
+        pause();
+        if gone() {
+            log!("a disk went a moment after an input/output error on it");
+            return true;
+        }
+    }
+    let mut stayed = STAYED.lock().unwrap();
+    stayed.retain(|(sys, dev, _)| !disks.iter().any(|(s, d)| s == sys && d == dev));
+    stayed.extend(disks.iter().map(|(sys, dev)| (sys.clone(), *dev, Instant::now())));
     false
 }
 
@@ -255,6 +333,31 @@ pub(crate) mod pretend {
     static PULLED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     type Seen = std::sync::Arc<dyn Fn() + Send + Sync>;
     static SEEN: Mutex<Vec<(PathBuf, Seen)>> = Mutex::new(Vec::new());
+    #[cfg(target_os = "linux")]
+    static LOOKED_AT: Mutex<Vec<(PathBuf, PathBuf, Seen)>> = Mutex::new(Vec::new());
+
+    /// What is below `dir` is from now on on the disk 8:17 of a folder made here as /sys, given back:
+    /// the disk is there until the test removes it (`gone_from`). `between` is called in place of each
+    /// pause between two looks at it.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn on_disk(dir: &Path, between: impl Fn(&Path) + Send + Sync + 'static) -> PathBuf {
+        let sys = dir.with_extension("sys");
+        std::fs::create_dir_all(sys.join("dev/block/8:17")).unwrap();
+        let made = sys.clone();
+        LOOKED_AT.lock().unwrap().push((dir.to_path_buf(), sys.clone(), std::sync::Arc::new(move || between(&made))));
+        sys
+    }
+
+    /// The disk of `on_disk` goes from its /sys, as when it is pulled out.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn gone_from(sys: &Path) {
+        std::fs::remove_dir(sys.join("dev/block/8:17")).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn looked_at(file: &Path) -> Option<(PathBuf, Seen)> {
+        LOOKED_AT.lock().unwrap().iter().find(|(dir, ..)| file.starts_with(dir)).map(|(_, sys, between)| (sys.clone(), between.clone()))
+    }
 
     /// `dir` is a stick from now on.
     pub(crate) fn plug(dir: &Path) {
@@ -394,6 +497,70 @@ mod tests {
         std::fs::remove_dir_all(&sys).unwrap();
         assert_eq!(said, [false, true, false, false], "there, gone, no disk, no list of the disks");
         assert_eq!(errors, [true, false, false], "the folder gone, not read, refused");
+    }
+
+    /// D440 (Kubuntu, 27/12): the disk goes from /sys a moment after the error, here between two looks at
+    /// it: gone. One that stays is one that fails, waited for once, not again for each file until
+    /// `STAYS` later; nor is a device of which nothing can be known. Made-up numbers.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_disk_gone_a_moment_after_its_error() {
+        let sys = std::env::temp_dir().join(format!("eyecansee-gone-soon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&sys);
+        for disk in ["8:17", "8:33"] {
+            std::fs::create_dir_all(sys.join("dev/block").join(disk)).unwrap();
+        }
+        // Whether the disk is gone, and the pauses made; it goes in the pause `goes`.
+        let looked = |minors: &[u32], now, goes| {
+            let disks: Vec<_> = minors.iter().map(|minor| (sys.clone(), libc::makedev(8, *minor))).collect();
+            let mut pauses = 0u32;
+            let gone = gone_soon(&disks, now, || {
+                pauses += 1;
+                if pauses == goes {
+                    std::fs::remove_dir(sys.join("dev/block/8:17")).unwrap();
+                }
+            });
+            (gone, pauses)
+        };
+        let now = Instant::now();
+        let stays = [looked(&[33], now, 0), looked(&[33], now, 0), looked(&[33], Instant::now() + STAYS, 0)];
+        // With the one that stays beside it: a video converted from one disk to another.
+        let goes = [looked(&[33, 17], now, 3), looked(&[17], now, 0)];
+        let unknown = [(sys.clone(), libc::makedev(0, 45)), (sys.join("none"), libc::makedev(8, 17))].map(|disk| gone_soon(&[disk], now, || panic!("waited for")));
+        std::fs::remove_dir_all(&sys).unwrap();
+        assert_eq!(stays, [(false, LOOKS), (false, 0), (false, LOOKS)], "one that fails");
+        assert_eq!(goes, [(true, 3), (true, 0)], "one pulled out");
+        assert_eq!(unknown, [false, false]);
+    }
+
+    /// The same by the whole path, of a file read (`unread`) and of one written (`told`), their folder
+    /// still answering. Another error is not waited on.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_stick_gone_a_moment_after_is_said() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-gone-moment-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let eio = "made up (os error 5)";
+        for how in ["read", "written", "stays", "another"] {
+            let stick = dir.join(how);
+            std::fs::create_dir_all(&stick).unwrap();
+            pretend::on_disk(&stick, move |sys| match how {
+                "another" => panic!("waited on"),
+                "stays" => {}
+                _ => pretend::gone_from(sys),
+            });
+            let said = match how {
+                "written" => told(&stick.join("a.jpg"), eio.into()),
+                "another" => told(&stick.join("a.jpg"), "made up (os error 28)".into()),
+                _ => rt.block_on(unread(&op, &format!("{how}/a.jpg"), Err::<(), _>(("error-detail", eio.into())))).unwrap_err().1,
+            };
+            assert_eq!(said.ends_with(GONE), matches!(how, "read" | "written"), "{how}: {said}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// `told` marks only an input/output error, FFmpeg's too, of a file whose folder went away; not where

@@ -12,6 +12,8 @@ use crate::pdf_password::locked;
 /// A PDF being read for the page.
 pub(super) struct Opening {
     pub(super) path: String,
+    /// Its address: the place may be left for the home folder while it is read.
+    pub(super) at: String,
     /// The page shown in the viewer (from 0): chosen when the page opens.
     pub(super) shown: Option<usize>,
     pub(super) come: Receiver<Result<Page, String>>,
@@ -106,7 +108,7 @@ impl App {
             let _ = tx.send(read());
             ctx.request_repaint();
         });
-        self.pdf_pages.opening = Some(Opening { path, shown, come });
+        self.pdf_pages.opening = Some(Opening { at: self.display(&path), path, shown, come });
     }
 
     /// The PDF read: the page opens on it, or its error is said over where it was asked from.
@@ -128,7 +130,7 @@ impl App {
             }
             Err(e) => {
                 log!("pdf pages: {:?}: ERROR {e}", opening.path);
-                self.error = Some(if locked(&e) { self.i18n.t("pdfpages-password") } else { self.i18n.load_error(&e) });
+                self.say_failed(&[opening.at], if locked(&e) { self.i18n.t("pdfpages-password") } else { self.i18n.load_error(&e) });
             }
         }
     }

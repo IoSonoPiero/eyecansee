@@ -182,7 +182,13 @@ async fn turned_copy(op: &crate::source::Store, path: &str, output: &Path, quart
     match tokio::task::spawn_blocking(turn).await.unwrap_or_else(|e| Err(std::io::Error::other(e))) {
         Ok(true) => Ok(()),
         Ok(false) => Err(crate::ffmpeg_files::failed(name, crate::fault::JOB_UNREADABLE.to_string())),
-        Err(e) => Err(crate::ffmpeg_files::failed(name, from.map_or_else(|| e.to_string(), |from| crate::stick::told(&from, e.to_string())))),
+        Err(e) => {
+            let e = match &from {
+                Some(from) => crate::stick::told_aside(from, e.to_string()).await,
+                None => e.to_string(),
+            };
+            Err(crate::ffmpeg_files::failed(name, e))
+        }
     }
 }
 

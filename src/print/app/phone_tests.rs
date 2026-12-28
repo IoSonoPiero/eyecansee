@@ -318,3 +318,43 @@ fn the_phone_is_said_before_how_many_are_missing() {
         assert_eq!(h.app.error.take(), None);
     }
 }
+
+/// A print of a phone unplugged (27/12: its error was covered after 1.5 s by the sentence of the home
+/// folder, opened in place of the phone's): both are said, the print first, also when it ends after the
+/// home folder opened. The error of a print of another place, ended then, is alone.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_print_failed_stays_over_the_home_sentence() {
+    use crate::audit_family_1::{Harness, folder, own_folder};
+    use crate::place_watch::tests::at_home;
+    if own_folder("print::app::phone_tests::a_print_failed_stays_over_the_home_sentence") {
+        return;
+    }
+    for case in ["before", "after", "another place"] {
+        let mut h = Harness::new(&folder("print-phone-home", &["a.png"]));
+        let ctx = h.ctx.clone();
+        let print = |a: &App| a.placed(Job::new(vec![format!("{}a.png", a.dir)], Turn::default(), None, 0, 0));
+        let here = print(&h.app);
+        (h.app.base, h.app.dir) = ("mtp://FAKE-SERIAL/".into(), "DCIM/".into());
+        let job = if case == "another place" { here } else { print(&h.app) };
+        h.app.keep_left_out(&job);
+        h.app.print.phone.gone(DISCONNECTED, true);
+        let missing = h.app.i18n.t_args(text::UNREADABLE, &[("n", "37")]);
+        let failed = format!("{}\n{missing}", h.app.i18n.error(DISCONNECTED, ""));
+        let home = h.app.i18n.t_plain("place-unreached-home", &[("place", "Made-up phone")]);
+        let ended = Outcome::Printed { pages: 3, unreadable: 37 };
+        if case == "before" {
+            h.app.on_printed(&ctx, ended);
+            assert_eq!(h.app.error.as_ref(), Some(&failed));
+            h.app.go_home_lost(&ctx, "Made-up phone");
+        } else {
+            h.app.go_home_lost(&ctx, "Made-up phone");
+            h.until(at_home, "the home folder");
+            assert_eq!(h.app.error.as_ref(), Some(&home));
+            h.app.on_printed(&ctx, ended);
+        }
+        h.until(at_home, "the home folder");
+        h.frame(Vec::new());
+        assert_eq!(h.app.error, Some(if case == "another place" { failed } else { format!("{failed}\n{home}") }), "{case}");
+    }
+}
