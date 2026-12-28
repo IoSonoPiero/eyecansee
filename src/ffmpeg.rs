@@ -666,11 +666,12 @@ fn ran(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &AtomicB
             if let Some(d) = line.trim().strip_prefix("Duration: ").and_then(|d| clock(d.split(',').next()?)) {
                 l.lock().unwrap().get_or_insert(d);
             }
-            if let Some(why) = unread::cut_short(&line, &input) {
-                // Here, not only with the last lines: an encoder may count its work after it.
+            let (why, mut c) = (unread::cut_short(&line, &input), c.lock().unwrap());
+            if why > *c {
+                // Here, not only with the last lines: an encoder may count its work after it. Not each of
+                // the same kind: a damaged file may give thousands.
                 log!("ffmpeg could not read its input to the end: {line}");
-                let mut c = c.lock().unwrap();
-                *c = c.take().max(Some(why));
+                *c = why;
             }
             let mut t = t.lock().unwrap();
             t.push(line);
