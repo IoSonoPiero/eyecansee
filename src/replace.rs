@@ -33,6 +33,8 @@ pub(crate) use in_place::over;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use {fresh::takes_none, in_place::tests::unplug};
 pub(crate) use local::{closed_folder, copy_in_place};
+#[cfg(target_os = "linux")]
+pub(crate) use local::keep;
 
 /// Writes a file whole: as `write_file`, nothing half written left at a failure. The program
 /// writes new files with `write_new` and `write_beside` (D17); the tests put their files so.

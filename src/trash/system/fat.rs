@@ -2,12 +2,13 @@
 //! name (28/12/2026): its name exchanged with that of an empty file made in the trash
 //! (`fat_names::swap`), both written, and only then the empty one goes. The trash, the name and the note
 //! are those the `trash` crate (5.4.2, `freedesktop.rs`) gives: Restore, Undo and the desktop find the
-//! item as always. Where the names cannot be exchanged (exFAT, Linux before 6.0) a rename to a free
-//! name, which writes nothing by itself; what cannot be done here is left to the crate.
+//! item as always. Where the names cannot be exchanged (exFAT, FUSE, Linux before 6.0) a file up to
+//! `COPIED` is copied there, and goes once the copy is on the disk (D461); a larger one and a folder are
+//! renamed to a free name, which writes nothing by itself. What cannot be done here is left to the crate.
 
 use std::ffi::OsStr;
-use std::fs::File;
-use std::io::{ErrorKind, Result, Write};
+use std::fs::{File, Metadata};
+use std::io::{ErrorKind, Result, Seek, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -15,6 +16,11 @@ use std::path::{Path, PathBuf};
 use super::linux::{note, whole, written};
 use crate::source::fat_names::{self, is, swap};
 use crate::source::{flag_refused, folder_on_disk, rename_flagged};
+
+/// The largest file copied to the trash where names cannot be exchanged (D461, 28/12/2026): a copy alone is
+/// never without a whole name there, but it takes the time and the room of the whole file. A photo
+/// is nothing of either; a long video would be minutes on a slow stick, for a moment of danger as short.
+const COPIED: u64 = 256 << 20;
 
 /// `item`, open as `file`, sent to the trash. `None`: not from here, it is in its place and nothing of ours
 /// is left in the trash. An error: it is in its place too, or, when not even that could be written, in
@@ -40,13 +46,18 @@ pub(super) fn send(item: &Path, file: &File) -> Option<Result<()>> {
     };
     match swap((file, &item), (&seat.file, &seat.held)) {
         Ok(()) => Some(seat.left(file, &item)),
-        Err((e, true)) if flag_refused(&e) => match seat.renamed_to(&item) {
-            Ok(()) => {
-                let new = if new { vec![bin] } else { Vec::new() };
-                Some(written(file, &item, parent(&item), &new))
+        Err((e, true)) if flag_refused(&e) => {
+            if let Some(sent) = seat.copied(file, &item) {
+                return Some(sent);
             }
-            Err(e) => not_here(e),
-        },
+            match seat.renamed_to(&item) {
+                Ok(()) => {
+                    let new = if new { vec![bin] } else { Vec::new() };
+                    Some(written(file, &item, parent(&item), &new))
+                }
+                Err(e) => not_here(e),
+            }
+        }
         Err((e, true)) => {
             seat.clear();
             not_here(e)
@@ -124,6 +135,83 @@ impl Seat {
         folder_on_disk(parent(item)).map(drop)
     }
 
+    /// `item` copied into the empty file, and gone once the copy is on the disk. `None`: not copied. Too large,
+    /// or maybe with a second name (`shared`), the empty file still has the name (`renamed_to` takes it away);
+    /// refused, half a copy goes at once. An error of the disk leaves `item` alone.
+    fn copied(&self, file: &File, item: &Path) -> Option<Result<()>> {
+        // One that may share its bytes with a hidden file is not deleted: renamed.
+        let was = file.metadata().ok().filter(|m| copies(m) && !fat_names::shared(item, None))?;
+        let files = parent(&self.held);
+        let given_up = |e: std::io::Error| {
+            log!("{item:?} not copied to {:?}: {e}", self.held);
+            self.uncopied();
+        };
+        let copy = self.filled(file, item, &was).map_err(given_up).ok()?;
+        let safe = fat_names::written(&copy, &self.held).and_then(|()| folder_on_disk(files).map(drop));
+        // Closed before the original goes: a disk mounted with `flush` writes at the closing too.
+        drop(copy);
+        let gone = safe.and_then(|()| {
+            #[cfg(test)]
+            fat_names::steps::note("removed", item)?;
+            // Written to since it was read: not whole in the trash.
+            if same(file, item, &was) { std::fs::remove_file(item) } else { Err(ErrorKind::ResourceBusy.into()) }
+        });
+        match gone {
+            // Gone all the same: the copy is the only one.
+            Err(e) if item.symlink_metadata().is_err() => {
+                log!("{item:?} copied to {:?}, and no longer there: {e}", self.held);
+                Some(Err(e))
+            }
+            // The disk was full after all, or the file is being written: without a copy.
+            Err(e) if matches!(e.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded | ErrorKind::ResourceBusy) => {
+                given_up(e);
+                None
+            }
+            Err(e) => {
+                log!("{item:?} copied to {:?}, not on the disk: {e}", self.held);
+                self.uncopied();
+                self.clear();
+                Some(Err(e))
+            }
+            Ok(()) => Some(folder_on_disk(parent(item)).map(drop)),
+        }
+    }
+
+    /// The empty file with all that `item` is, `was` its state: its bytes, permissions and dates.
+    fn filled(&self, mut file: &File, item: &Path, was: &Metadata) -> Result<File> {
+        #[cfg(test)]
+        fat_names::steps::note("copied", &self.held)?;
+        if crate::transfer::free_space(parent(&self.held)).is_some_and(|free| free < was.len()) {
+            return Err(ErrorKind::StorageFull.into());
+        }
+        let copy = File::options().write(true).custom_flags(libc::O_NOFOLLOW).open(&self.held)?;
+        if !is(&copy, &self.held) || !is(&self.file, &self.held) {
+            return Err(ErrorKind::ResourceBusy.into());
+        }
+        file.rewind()?;
+        let bytes = std::io::copy(&mut file, &mut &copy)?;
+        if bytes != was.len() || !same(file, item, was) {
+            return Err(ErrorKind::ResourceBusy.into());
+        }
+        crate::replace::keep(&copy, item, was);
+        let dates = std::fs::FileTimes::new().set_accessed(was.accessed()?).set_modified(was.modified()?);
+        copy.set_times(dates)?;
+        Ok(copy)
+    }
+
+    /// Our copy, or half of it, gone from the trash: the item is in its place.
+    fn uncopied(&self) {
+        if is(&self.file, &self.held) {
+            let remove = || {
+                #[cfg(test)]
+                fat_names::steps::note("uncopied", &self.held)?;
+                std::fs::remove_file(&self.held)
+            };
+            let gone = remove();
+            log!("{:?}, a copy given up, removed: {gone:?}", self.held);
+        }
+    }
+
     /// `item` renamed to the name taken, given free for it. An error leaves nothing.
     fn renamed_to(&self, item: &Path) -> Result<()> {
         let done = remove_empty(&self.file, &self.held).and_then(|()| rename_flagged(item, &self.held, libc::RENAME_NOREPLACE));
@@ -135,12 +223,26 @@ impl Seat {
         done
     }
 
-    /// The name given up, the item in its place.
+    /// The name given up, the item in its place. A copy that could not go (`uncopied`) keeps its note, without
+    /// which nothing would show it.
     fn clear(&self) {
         let gone = remove_empty(&self.file, &self.held);
         log!("{:?}, taken in the trash, given up: {gone:?}", self.held);
+        if is(&self.file, &self.held) && self.file.metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return;
+        }
         let _ = std::fs::remove_file(&self.note);
     }
+}
+
+/// Whether an item so is copied to the trash of a disk that cannot exchange names.
+pub(super) fn copies(meta: &Metadata) -> bool {
+    meta.is_file() && meta.len() <= COPIED
+}
+
+/// Whether `item` is still the `file` open, as it `was`.
+fn same(file: &File, item: &Path, was: &Metadata) -> bool {
+    is(file, item) && file.metadata().is_ok_and(|m| m.len() == was.len() && m.modified().ok() == was.modified().ok())
 }
 
 /// An empty file, or folder, made as `path` where nothing is. The file is open to read alone: closed after

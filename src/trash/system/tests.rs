@@ -73,8 +73,8 @@ fn an_item_not_written_is_not_said_deleted() {
     assert_eq!((std::fs::read(run.join("work/x.jpg")).unwrap(), held(&run)), (b"made up".to_vec(), Default::default()));
 }
 
-/// A disk that does not exchange names (exFAT): renamed to the name made free, nothing over it, and then
-/// written as any rename.
+/// A disk that does not exchange names (exFAT): a file is copied, and goes once the copy is on the disk; a
+/// folder is renamed to the name made free, nothing over it, and then written as any rename.
 #[test]
 fn a_disk_that_does_not_exchange_names() {
     if own_folder("trash::system::tests::a_disk_that_does_not_exchange_names") {
@@ -85,7 +85,14 @@ fn a_disk_that_does_not_exchange_names() {
     steps::no_swap(&run);
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
+    std::fs::write(run.join("work/copied.jpg"), "made up").unwrap();
     steps::watch(&run);
+    rt.block_on(op.delete("copied.jpg", Deletion::SystemTrash)).unwrap();
+    let steps = steps::taken(&run);
+    assert_eq!(steps[4..], ["swapped data/Trash/files/copied.jpg", "copied data/Trash/files/copied.jpg", "item data/Trash/files/copied.jpg", "folder data/Trash/files", "removed work/copied.jpg", "folder work"]);
+    for d in ["files/copied.jpg", "info/copied.jpg.trashinfo"] {
+        std::fs::remove_file(run.join("data/Trash").join(d)).unwrap();
+    }
     rt.block_on(op.delete("album/", Deletion::SystemTrash)).unwrap();
     let steps = steps::taken(&run);
     assert_eq!(steps[4..], ["swapped data/Trash/files/album", "removed data/Trash/files/album", "trashed work/album", "item data/Trash/files/album", "item data/Trash/info/album.trashinfo", "folder data/Trash/files", "folder data/Trash/info", "folder work"]);
@@ -139,8 +146,131 @@ fn an_error_at_each_step_loses_nothing() {
     rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
 }
 
-/// What the `trash` crate makes and what we make, of the same items one after the other: the same names,
-/// permissions and notes, and the date in the same form. Names twice, not UTF-8, with signs, a link.
+/// The same where a file is copied: the copy refused (4), it goes by a rename; its error, or that of the
+/// original that does not go (5, 6, 7), leaves the original alone; its old folder not written (8), it is
+/// in the trash. With all the steps after it refused too, what was given up may stay, a copy with its note.
+#[test]
+fn an_error_at_each_step_of_a_copy_loses_nothing() {
+    if own_folder("trash::system::tests::an_error_at_each_step_of_a_copy_loses_nothing") {
+        return;
+    }
+    let (run, op) = work(&[]);
+    crate::crypt::pretend::mount(&run, "exfat");
+    steps::no_swap(&run);
+    steps::watch(&run);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (item, there) = (run.join("work/x.jpg"), run.join("data/Trash/files/x.jpg"));
+    for (n, on) in (0..9).flat_map(|n| [(n, false), (n, true)]) {
+        let _ = (std::fs::remove_dir_all(run.join("work")), std::fs::remove_dir_all(run.join("data/Trash")));
+        work(&["x.jpg"]);
+        for d in ["files", "info"] {
+            std::fs::create_dir_all(run.join("data/Trash").join(d)).unwrap();
+        }
+        steps::taken(&run);
+        steps::fail(&run, n, on);
+        let r = rt.block_on(op.delete("x.jpg", Deletion::SystemTrash));
+        let (what, held) = (format!("step {n} {on}: {:?}", steps::taken(&run)), held(&run));
+        assert_eq!(r.is_ok(), n == 4 && !on, "{what}: {r:?}");
+        let whole = |p: &Path| std::fs::read(p).is_ok_and(|b| b == b"made up");
+        assert!(whole(&item) || whole(&there) && held[1].len() == 1, "{what}: lost");
+        assert_eq!(whole(&item), n < 8 && (n != 4 || on), "{what}: {held:?}");
+        if whole(&item) && !on {
+            assert_eq!(held, <[Vec<String>; 2]>::default(), "{what}");
+        }
+        noted(&run, &what);
+        assert!(!(5..8).contains(&n) || !on || whole(&there), "{what}: the copy that could not go is not there");
+    }
+    // No step after those: the last one is the ninth.
+    let _ = (std::fs::remove_dir_all(run.join("work")), std::fs::remove_dir_all(run.join("data/Trash/files")), std::fs::remove_dir_all(run.join("data/Trash/info")));
+    work(&["x.jpg"]);
+    for d in ["files", "info"] {
+        std::fs::create_dir_all(run.join("data/Trash").join(d)).unwrap();
+    }
+    steps::fail(&run, 9, false);
+    rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
+}
+
+/// What has something in it in the trash has a note: without one nothing shows it, nor empties it.
+fn noted(run: &Path, what: &str) {
+    for file in std::fs::read_dir(run.join("data/Trash/files")).unwrap().map(|f| f.unwrap()) {
+        let mut note = file.file_name();
+        note.push(".trashinfo");
+        assert!(file.metadata().unwrap().len() == 0 || run.join("data/Trash/info").join(&note).exists(), "{what}: {note:?} not there");
+    }
+}
+
+/// The rename after a copy refused half way (a limit of the process), an error at each of its steps: the
+/// half that does not go (5) keeps its name and its note, and the item goes under the next one; the name
+/// not made free (6, or 5 with all after it), the item is in its place; once renamed (7 on), it is in the
+/// trash whatever fails.
+#[test]
+fn an_error_at_each_step_after_a_copy_refused_loses_nothing() {
+    if own_folder("trash::system::tests::an_error_at_each_step_after_a_copy_refused_loses_nothing") {
+        return;
+    }
+    let (run, op) = work(&[]);
+    crate::crypt::pretend::mount(&run, "exfat");
+    steps::no_swap(&run);
+    steps::watch(&run);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let photo: Vec<u8> = (0..300_000).map(|i| (i % 251) as u8).collect();
+    let (item, trash) = (run.join("work/x.jpg"), run.join("data/Trash"));
+    for (n, on) in (5..14).flat_map(|n| [(n, false), (n, true)]) {
+        let _ = (std::fs::remove_dir_all(run.join("work")), std::fs::remove_dir_all(&trash));
+        for d in ["work", "data/Trash/files", "data/Trash/info"] {
+            std::fs::create_dir_all(run.join(d)).unwrap();
+        }
+        std::fs::write(&item, &photo).unwrap();
+        steps::taken(&run);
+        steps::fail(&run, n, on);
+        crate::test_skip::limit(100_000);
+        let r = rt.block_on(op.delete("x.jpg", Deletion::SystemTrash));
+        crate::test_skip::limit(u64::MAX);
+        let (what, held) = (format!("step {n} {on}: {:?}", steps::taken(&run)), held(&run));
+        assert_eq!(r.is_ok(), n == 13 || !on && (n == 5 || n == 7), "{what}: {r:?}");
+        let stays = n == 6 || n == 5 && on;
+        let there = trash.join("files").join(if n == 5 { "x.jpg.2" } else { "x.jpg" });
+        let whole = |p: &Path| std::fs::read(p).is_ok_and(|b| b == photo);
+        assert_eq!((whole(&item), whole(&there)), (stays, !stays), "{what}: {held:?}");
+        noted(&run, &what);
+        if !on && n != 5 {
+            let one = |own: &str| if n == 6 { Vec::new() } else { vec![own.to_string()] };
+            assert_eq!(held, [one("x.jpg"), one("x.jpg.trashinfo")], "{what}");
+        }
+    }
+}
+
+/// A copy the disk has no room for, written by half (a limit of the process): gone, and the item is in the
+/// trash whole by a rename. Up to 256 MB a file is copied, a larger one and a folder never.
+#[test]
+fn a_copy_without_room_is_a_rename() {
+    if own_folder("trash::system::tests::a_copy_without_room_is_a_rename") {
+        return;
+    }
+    let (run, op) = work(&["large.jpg"]);
+    crate::crypt::pretend::mount(&run, "exfat");
+    steps::no_swap(&run);
+    let size = |len| {
+        let file = std::fs::File::create(run.join("work/size")).unwrap();
+        file.set_len(len).unwrap();
+        super::fat::copies(&file.metadata().unwrap())
+    };
+    assert_eq!([size(0), size(256 << 20), size((256 << 20) + 1)], [true, true, false]);
+    assert!(!super::fat::copies(&run.join("work").metadata().unwrap()));
+    let photo: Vec<u8> = (0..300_000).map(|i| (i % 251) as u8).collect();
+    std::fs::write(run.join("work/large.jpg"), &photo).unwrap();
+    crate::test_skip::limit(100_000);
+    steps::watch(&run);
+    tokio::runtime::Runtime::new().unwrap().block_on(op.delete("large.jpg", Deletion::SystemTrash)).unwrap();
+    let steps = steps::taken(&run);
+    assert!(steps.contains(&"copied data/Trash/files/large.jpg".into()) && steps.contains(&"trashed work/large.jpg".into()), "{steps:?}");
+    assert_eq!((std::fs::read(run.join("data/Trash/files/large.jpg")).unwrap(), held(&run)), (photo, [vec!["large.jpg".to_string()], vec!["large.jpg.trashinfo".into()]]));
+    assert!(!run.join("work/large.jpg").exists());
+}
+
+/// What the `trash` crate makes and what we make, by an exchange and by a copy, of the same items one after
+/// the other: the same names, permissions, dates and notes, and the date in the note in the same form.
+/// Names twice, not UTF-8, with signs, a link.
 #[test]
 fn the_same_trash_as_the_crate() {
     use std::os::unix::ffi::OsStringExt;
@@ -157,7 +287,12 @@ fn the_same_trash_as_the_crate() {
             match own.to_str() {
                 Some("album") => std::fs::create_dir(&item).unwrap(),
                 Some("link.jpg") => std::os::unix::fs::symlink("nowhere", &item).unwrap(),
-                _ => std::fs::write(&item, "made up").unwrap(),
+                _ => {
+                    std::fs::write(&item, "made up").unwrap();
+                    let file = std::fs::File::options().write(true).open(&item).unwrap();
+                    file.set_permissions(std::fs::Permissions::from_mode(0o440)).unwrap();
+                    file.set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)).unwrap();
+                }
             }
             how(&item);
             assert!(item.symlink_metadata().is_err(), "{own:?}");
@@ -171,7 +306,9 @@ fn the_same_trash_as_the_crate() {
                 // The digits of the date alone.
                 let (path, date) = text.split_once("DeletionDate=").unwrap_or_default();
                 let date: String = date.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
-                all.push((f.path().strip_prefix(&trash).unwrap().to_path_buf(), f.metadata().unwrap().permissions().mode(), format!("{path}{date}")));
+                let meta = f.metadata().unwrap();
+                let dated = if d == "files" && meta.is_file() { format!("{:?}", meta.modified().unwrap()) } else { String::new() };
+                all.push((f.path().strip_prefix(&trash).unwrap().to_path_buf(), meta.permissions().mode(), format!("{path}{date}{dated}")));
             }
         }
         all.sort();
@@ -187,7 +324,10 @@ fn the_same_trash_as_the_crate() {
     let theirs = made(&|item| ::trash::delete(item).unwrap());
     let ours = made(&|item| super::delete(item).unwrap());
     assert_eq!((theirs.0.len(), theirs.1.len()), (2 + 2 * 3 * names.len(), 3 * names.len()));
-    assert_eq!(ours, theirs);
+    assert_eq!(ours, theirs, "exchanged");
+    steps::no_swap(&run);
+    let ours = made(&|item| super::delete(item).unwrap());
+    assert_eq!(ours, theirs, "copied");
 }
 
 /// Undo of a paste, and Restore, find what we sent there; the item is back whole, its note gone.
