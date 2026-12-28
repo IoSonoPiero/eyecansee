@@ -398,11 +398,18 @@ pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
 /// then loses the first one; where files have one name only (FAT), `to` is taken with an empty
 /// file of ours, refused in the same way (`create_new`), and the rename replaces that one.
 #[cfg(not(windows))]
-fn rename_unflagged(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_unflagged(from: &Path, to: &Path) -> std::io::Result<()> {
     if !from.symlink_metadata()?.is_file() {
         return rename_looked(from, to);
     }
-    match std::fs::hard_link(from, to) {
+    let link = || {
+        #[cfg(test)]
+        if NO_LINKS.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
+        std::fs::hard_link(from, to)
+    };
+    match link() {
         Ok(()) => {
             if let Err(e) = std::fs::remove_file(from) {
                 log!("rename {from:?}: whole under its new name, the first one stays: {e}");

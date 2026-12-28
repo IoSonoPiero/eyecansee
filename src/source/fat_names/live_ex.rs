@@ -81,7 +81,14 @@ fn find(entries: &[u8], own: &str) -> Option<Item> {
     })
 }
 
-/// Delete of a file, 20 times: the file with all that is in it is at each moment in its folder or in the trash.
+/// Where each file that has something in it starts, in a folder that has `entries` in it.
+fn starts(entries: &[u8]) -> Vec<u32> {
+    let file = |at: &usize| entries[*at] == 0x85 && entries[at + 4] & 0x10 == 0 && entries.get(at + 32) == Some(&0xC0);
+    (0..entries.len()).step_by(32).filter(file).map(|at| number(&entries[at + 52..at + 56]) as u32).filter(|start| *start != 0).collect()
+}
+
+/// Delete of a file, 20 times: the file with all that is in it is at each moment in its folder or in the trash, and no
+/// two names have the same bytes.
 /// A plain deletion, last, is seen: the count is not of something never looked at.
 #[test]
 #[ignore = "needs an exFAT image mounted: EYECANSEE_EXFAT_DIR, EYECANSEE_EXFAT_IMAGE"]
@@ -97,46 +104,52 @@ fn never_without_a_copy_on_a_real_exfat_live() {
     emptied(&disk.dir);
     all_written(&disk.top);
     let on_disk = |p: &Path| image.folder(p.strip_prefix(&disk.top).unwrap());
-    let (from, bin) = (on_disk(&disk.dir), on_disk(&disk.trash.join("files")));
-    let there = |own: &str, data: &[u8]| {
-        // Its old place first: it leaves that one last.
-        let (here, held) = (image.read(&from), image.read(&bin));
+    let (from, bin, top) = (on_disk(&disk.dir), on_disk(&disk.trash.join("files")), on_disk(&disk.trash));
+    let look = |own: &str, data: &[u8]| {
+        // Its old place first: it leaves that one last. The top of the trash last: a copy leaves that one first.
+        let (here, held, made) = (image.read(&from), image.read(&bin), image.read(&top));
         let whole = |entries: &[u8]| find(entries, own).is_some_and(|i| (i.len, i.valid) == (data.len() as u64, data.len() as u64) && image.read(&i) == data);
         let there = whole(&here) || whole(&held);
-        (there || (image.read(&from), image.read(&bin)) == (here, held)).then_some(there)
+        let mut all: Vec<u32> = [&here, &held, &made].into_iter().flat_map(|e| starts(e)).collect();
+        let many = all.len();
+        all.sort_unstable();
+        all.dedup();
+        let twice = all.len() < many;
+        (there && !twice || (image.read(&from), image.read(&bin), image.read(&top)) == (here, held, made)).then_some((there, twice))
     };
-    let mut with_gaps = 0;
+    let (mut with_gaps, mut with_two) = (0, 0);
     for n in 0..21 {
         let (own, data) = (format!("photo-{n:02}.jpg"), made(n, 95_775));
         let item = disk.dir.join(&own);
         std::fs::write(&item, &data).unwrap();
         all_written(&disk.top);
-        let (gaps, looks) = gaps(&disk.top, &|| there(&own, &data), || if n < 20 { disk.deleted(&item) } else { std::fs::remove_file(&item).unwrap() });
+        let [gaps, twice, looks] = gaps(&disk.top, &|| look(&own, &data), || if n < 20 { disk.deleted(&item) } else { std::fs::remove_file(&item).unwrap() });
         if n == 20 {
             assert!(gaps > 0, "a plain deletion not seen, looked at {looks} times");
             break;
         }
-        println!("{own}: {gaps} moments without a whole copy, looked at {looks} times");
+        println!("{own}: {gaps} moments without a whole copy, {twice} with two names of the same bytes, looked at {looks} times");
         assert_eq!(std::fs::read(disk.trash.join("files").join(&own)).unwrap(), data);
         with_gaps += usize::from(gaps > 0);
+        with_two += usize::from(twice > 0);
         emptied(&disk.dir);
     }
-    println!("runs of 20 with a moment without a whole copy: {with_gaps}");
-    assert_eq!(with_gaps, 0);
+    println!("runs of 20 with a moment without a whole copy: {with_gaps}, with two names of the same bytes: {with_two}");
+    assert_eq!((with_gaps, with_two), (0, 0));
 }
 
-/// A measure: 20 photos of 5 MB and a video of 200 MB sent to the trash, and the same photos and video as the
-/// `trash` crate alone does it, which copies nothing.
+/// A measure: 20 photos of 5 MB, 200 of 200 KB and a video of 200 MB sent to the trash, and the same as the `trash`
+/// crate alone does it, which copies nothing.
 #[test]
-#[ignore = "a measure, on an exFAT image mounted: EYECANSEE_EXFAT_DIR"]
-fn times_of_a_copy_on_a_real_exfat_live() {
-    if own_folder("source::fat_names::live_ex::times_of_a_copy_on_a_real_exfat_live") {
+#[ignore = "a measure, on a FAT32 or exFAT image mounted: EYECANSEE_FAT_DIR"]
+fn times_to_the_trash_live() {
+    if own_folder("source::fat_names::live_ex::times_to_the_trash_live") {
         return;
     }
-    let disk = Disk::of("EYECANSEE_EXFAT_DIR", "eyecansee-times-ex");
-    for (what, files, size) in [("20 photos of 5 MB", 20, 5_000_000), ("a video of 200 MB", 1, 200_000_000)] {
+    let disk = Disk::of("EYECANSEE_FAT_DIR", "eyecansee-times");
+    for (what, files, size) in [("20 photos of 5 MB", 20, 5_000_000), ("200 photos of 200 KB", 200, 200_000), ("a video of 200 MB", 1, 200_000_000)] {
         for ours in [true, false] {
-            let items: Vec<_> = (0..files).map(|n| disk.dir.join(format!("made-up-{n:02}.jpg"))).collect();
+            let items: Vec<_> = (0..files).map(|n| disk.dir.join(format!("made-up-{n:03}.jpg"))).collect();
             items.iter().enumerate().for_each(|(n, item)| std::fs::write(item, made(n, size)).unwrap());
             all_written(&disk.top);
             let start = std::time::Instant::now();

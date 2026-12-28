@@ -233,7 +233,8 @@ impl Store {
         match (self, how) {
             (Store::Dal(op), Deletion::SystemTrash) => {
                 let full = local_path(op, path);
-                tokio::task::spawn_blocking(move || system::delete(&full)).await.map_err(|e| detail(&e))?.map_err(|e| detail(&e))
+                let stop = system::stop();
+                tokio::task::spawn_blocking(move || system::delete_until(&full, &stop)).await.map_err(|e| detail(&e))?.map_err(|e| detail(&e))
             }
             (Store::Dal(op), Deletion::Permanent) => {
                 #[cfg(all(test, target_os = "linux"))]

@@ -15,7 +15,7 @@ use crate::notice_list::{Entry, Part, told};
 use crate::save_dialogs::{Notice, md};
 
 /// Seconds an undo runs before its box shows: a rename is done before.
-const BOX_AFTER: f64 = 0.5;
+pub(crate) const BOX_AFTER: f64 = 0.5;
 
 /// Seconds after the ✕ during an undo before EyeCanSee closes anyway, the undo not stopped: as a
 /// copy after "Close EyeCanSee" (`quit_phone::AT_MOST`).

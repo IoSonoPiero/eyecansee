@@ -173,17 +173,24 @@ fn the_empty_file_left_goes_on_a_real_fat_live() {
     let disk = Disk::of("EYECANSEE_FAT_DIR", "eyecansee-left");
     let (item, dir) = (disk.dir.join("x.jpg"), format!("{}/", Disk::path(&disk.dir)));
     let opened = || disk.rt.block_on(disk.op.list(&dir)).unwrap().files.len();
-    // It makes the trash, where it is not there: a step more.
-    std::fs::write(&item, FIRST).unwrap();
-    disk.deleted(&item);
+    // A file is exchanged when it cannot be copied. The first makes the trash, where it is not there: a step more.
+    steps::never(&disk.top, "copied", libc::ENOSPC);
+    steps::watch(&disk.top);
+    let mut removed = 0;
+    for _ in 0..2 {
+        std::fs::write(&item, FIRST).unwrap();
+        steps::taken(&disk.top);
+        disk.deleted(&item);
+        removed = steps::taken(&disk.top).iter().position(|s| s == "removed eyecansee-left/x.jpg").unwrap();
+    }
     // An odd second.
     std::fs::write(&item, SECOND).unwrap();
     let date = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_001_700);
     std::fs::File::options().write(true).open(&item).unwrap().set_modified(date).unwrap();
-    steps::fail(&disk.top, 9, true);
+    steps::fail(&disk.top, removed, true);
     disk.rt.block_on(disk.op.delete(&Disk::path(&item), Deletion::SystemTrash)).unwrap_err();
     steps::fail(&disk.top, usize::MAX, false);
-    let held = disk.trash.join("files/x.jpg.2");
+    let held = disk.trash.join("files/x.jpg.3");
     println!("the empty one {:?}, the photo {:?}", item.metadata().unwrap().modified(), held.metadata().unwrap().modified());
     assert_eq!((item.metadata().unwrap().len(), opened(), item.exists()), (0, 0, false));
     assert_eq!(std::fs::read(&held).unwrap(), SECOND);

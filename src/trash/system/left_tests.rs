@@ -43,10 +43,15 @@ fn it_goes_when_the_folder_is_opened() {
     }
     let (run, op, rt) = disk("vfat");
     let (item, held) = (run.join("work/a photo é.jpg"), run.join("data/Trash/files/a photo é.jpg"));
-    dated(&item, "made up", date());
     steps::watch(&run);
+    // A file is exchanged when it cannot be copied.
+    steps::never(&run, "copied", libc::ENOSPC);
+    dated(&run.join("work/first.jpg"), "made up", date());
+    rt.block_on(op.delete("first.jpg", Deletion::SystemTrash)).unwrap();
+    let removed = steps::taken(&run).iter().position(|s| s == "removed work/first.jpg").unwrap();
+    dated(&item, "made up", date());
     // From the removal of the empty one on, nothing is done any more.
-    steps::fail(&run, 9, true);
+    steps::fail(&run, removed, true);
     rt.block_on(op.delete("a photo é.jpg", Deletion::SystemTrash)).unwrap_err();
     steps::fail(&run, usize::MAX, false);
     let meta = item.metadata().unwrap();

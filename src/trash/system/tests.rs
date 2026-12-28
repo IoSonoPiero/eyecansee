@@ -3,12 +3,20 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use super::copied_tests::copied;
 use super::linux::Seats;
 use crate::audit_family_1::{guard, own_folder};
 use crate::source::{Deletion, Store, fat_names::steps};
 
-/// "work/" with `files`, and its store.
-fn work(files: &[&str]) -> (PathBuf, Store) {
+/// "work/" with `files`, on a disk that is pulled out, and its store.
+pub(super) fn work(files: &[&str]) -> (PathBuf, Store) {
+    let (run, op) = internal(files);
+    crate::stick::pretend::plug(&run);
+    (run, op)
+}
+
+/// `work` on a disk that is not.
+fn internal(files: &[&str]) -> (PathBuf, Store) {
     let run = guard();
     for f in files {
         let f = run.join("work").join(f);
@@ -19,40 +27,72 @@ fn work(files: &[&str]) -> (PathBuf, Store) {
     (run, Store::Dal(op))
 }
 
-/// What is written to a FAT disk as `own` of "work/" goes to a trash that is there: the note and the empty
-/// file made for it, the two names exchanged, the item, and only then the empty one, which goes.
-fn sent(own: &str) -> Vec<String> {
+/// What is written to a FAT disk as the folder `own` of "work/", or a file that is not copied, goes to a trash that
+/// is there: the note and the empty one made for it, the two names exchanged, the item, and only then the empty one, which goes.
+pub(super) fn sent(own: &str) -> Vec<String> {
     let (held, bin, info) = (format!("data/Trash/files/{own}"), "folder data/Trash/files", "folder data/Trash/info");
     [&format!("item data/Trash/info/{own}.trashinfo"), &format!("item {held}"), bin, info, &format!("swapped {held}"), &format!("item {held}"), bin, &format!("item work/{own}"), "folder work", &format!("removed work/{own}"), "folder work"].map(String::from).to_vec()
 }
 
-/// The item is written in the trash before anything is under its old name, also with a folder and the
-/// file a paste replaces; the folders of a trash just made, before it goes there.
+/// The item is written in the trash before anything is under its old name, a folder and a file, also the one
+/// a paste replaces; the folders of a trash just made, before it goes there.
 #[test]
 fn a_trashed_item_is_written_to_a_fat_disk() {
     if own_folder("trash::system::tests::a_trashed_item_is_written_to_a_fat_disk") {
         return;
     }
     crate::test_skip::as_a_user();
-    let (run, op) = work(&["x.jpg", "album/in.jpg", "over.jpg", "closed.jpg"]);
+    let (run, op) = work(&["x.jpg", "album/in.jpg", "over.jpg", "full.jpg", "closed.jpg"]);
     crate::crypt::pretend::mount(&run, "vfat");
     steps::watch(&run);
     let rt = tokio::runtime::Runtime::new().unwrap();
-    rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
-    let mut first = sent("x.jpg");
+    rt.block_on(op.delete("album/", Deletion::SystemTrash)).unwrap();
+    let mut first = sent("album");
     first.splice(4..4, ["folder data/Trash", "folder data"].map(String::from));
     assert_eq!(steps::taken(&run), first);
-    rt.block_on(op.delete("album/", Deletion::SystemTrash)).unwrap();
-    assert_eq!(steps::taken(&run), sent("album"));
     assert!(run.join("data/Trash/files/album/in.jpg").exists() && !run.join("work/album").exists());
+    rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
+    assert_eq!(steps::taken(&run), copied("x.jpg"));
     // The file a paste replaces.
     crate::replaced::put_away(&run.join("work/over.jpg"), Deletion::SystemTrash).unwrap();
-    assert_eq!(steps::taken(&run), sent("over.jpg"));
+    assert_eq!(steps::taken(&run), copied("over.jpg"));
+    // Over the size, and with no room for a copy: as a folder.
+    std::fs::File::create(run.join("work/long.mp4")).unwrap().set_len((256 << 20) + 1).unwrap();
+    rt.block_on(op.delete("long.mp4", Deletion::SystemTrash)).unwrap();
+    assert_eq!(steps::taken(&run), sent("long.mp4"));
+    steps::never(&run, "copied", libc::ENOSPC);
+    rt.block_on(op.delete("full.jpg", Deletion::SystemTrash)).unwrap();
+    let hidden = "data/Trash/(hidden)";
+    assert_eq!(steps::taken(&run), [[format!("made {hidden}"), format!("copied {hidden}"), format!("cleared {hidden}")].to_vec(), sent("full.jpg")].concat());
     // One that cannot be read goes as it always did.
     std::fs::set_permissions(run.join("work/closed.jpg"), std::fs::Permissions::from_mode(0o000)).unwrap();
     rt.block_on(op.delete("closed.jpg", Deletion::SystemTrash)).unwrap();
     assert_eq!(steps::taken(&run), ["trashed work/closed.jpg"]);
     assert!(run.join("data/Trash/files/closed.jpg").exists());
+}
+
+/// An internal FAT or exFAT disk, which is not pulled out: nothing is copied (D463).
+#[test]
+fn on_an_internal_fat_disk_nothing_is_copied() {
+    if own_folder("trash::system::tests::on_an_internal_fat_disk_nothing_is_copied") {
+        return;
+    }
+    let (run, op) = internal(&["first.jpg", "x.jpg", "over.jpg", "ex.jpg"]);
+    crate::crypt::pretend::mount(&run, "vfat");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(op.delete("first.jpg", Deletion::SystemTrash)).unwrap();
+    steps::watch(&run);
+    rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
+    assert_eq!(steps::taken(&run), sent("x.jpg"));
+    crate::replaced::put_away(&run.join("work/over.jpg"), Deletion::SystemTrash).unwrap();
+    assert_eq!(steps::taken(&run), sent("over.jpg"));
+    assert!(!super::by_copy(&run.join("work")));
+    steps::no_swap(&run);
+    rt.block_on(op.delete("ex.jpg", Deletion::SystemTrash)).unwrap();
+    let steps = steps::taken(&run);
+    assert!(steps.contains(&"trashed work/ex.jpg".into()) && !steps.iter().any(|s| s.contains("(hidden)")), "{steps:?}");
+    crate::stick::pretend::plug(&run);
+    assert!(super::by_copy(&run.join("work")));
 }
 
 /// The stick pulled out before the item is written: said of the disk (D458), never "deleted".
@@ -88,8 +128,7 @@ fn a_disk_that_does_not_exchange_names() {
     std::fs::write(run.join("work/copied.jpg"), "made up").unwrap();
     steps::watch(&run);
     rt.block_on(op.delete("copied.jpg", Deletion::SystemTrash)).unwrap();
-    let steps = steps::taken(&run);
-    assert_eq!(steps[4..], ["swapped data/Trash/files/copied.jpg", "copied data/Trash/files/copied.jpg", "item data/Trash/files/copied.jpg", "folder data/Trash/files", "removed work/copied.jpg", "folder work"]);
+    assert_eq!(steps::taken(&run), copied("copied.jpg"));
     for d in ["files/copied.jpg", "info/copied.jpg.trashinfo"] {
         std::fs::remove_file(run.join("data/Trash").join(d)).unwrap();
     }
@@ -101,174 +140,7 @@ fn a_disk_that_does_not_exchange_names() {
     assert!(run.join("data/Trash/files/album/in.jpg").exists() && std::fs::read_dir(run.join("work")).unwrap().next().is_none());
 }
 
-/// The disk fails at each step in turn, once or from there on, as when it is pulled out: never "deleted",
-/// and the item is whole somewhere. Failing once, it is in its place with nothing of ours in the trash,
-/// or, when only its old folder was not written, in the trash.
-#[test]
-fn an_error_at_each_step_loses_nothing() {
-    if own_folder("trash::system::tests::an_error_at_each_step_loses_nothing") {
-        return;
-    }
-    let (run, op) = work(&[]);
-    crate::crypt::pretend::mount(&run, "vfat");
-    steps::watch(&run);
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    for (path, inside) in [("x.jpg", ""), ("album/", "in.jpg")] {
-        let (item, there) = (run.join("work").join(path), run.join("data/Trash/files").join(path));
-        for (n, on) in (0..11).flat_map(|n| [(n, false), (n, true)]) {
-            let _ = (std::fs::remove_dir_all(run.join("work")), std::fs::remove_dir_all(run.join("data/Trash")));
-            work(&[&format!("{path}{inside}")]);
-            for d in ["files", "info"] {
-                std::fs::create_dir_all(run.join("data/Trash").join(d)).unwrap();
-            }
-            steps::taken(&run);
-            steps::fail(&run, n, on);
-            let r = rt.block_on(op.delete(path, Deletion::SystemTrash));
-            let (what, held) = (format!("{path} step {n} {on}: {:?}", steps::taken(&run)), held(&run));
-            assert!(r.as_ref().is_err_and(|e| crate::fault::os_code(&e.1) == Some(5)), "{what}: {r:?}");
-            let whole = |p: &Path| std::fs::read(if inside.is_empty() { p.to_path_buf() } else { p.join(inside) }).is_ok_and(|b| b == b"made up");
-            assert!(whole(&item) || whole(&there) && held[1].len() == 1, "{what}: lost");
-            if n < 10 && !on {
-                assert!(whole(&item) && held == <[Vec<String>; 2]>::default(), "{what}: {held:?}");
-            }
-            if n < 5 {
-                assert!(whole(&item), "{what}: {held:?}");
-            }
-        }
-    }
-    // No step after those: the last one is the eleventh.
-    let _ = (std::fs::remove_dir_all(run.join("work")), std::fs::remove_dir_all(run.join("data/Trash/files")), std::fs::remove_dir_all(run.join("data/Trash/info")));
-    work(&["x.jpg"]);
-    for d in ["files", "info"] {
-        std::fs::create_dir_all(run.join("data/Trash").join(d)).unwrap();
-    }
-    steps::fail(&run, 11, false);
-    rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
-}
-
-/// The same where a file is copied: the copy refused (4), it goes by a rename; its error, or that of the
-/// original that does not go (5, 6, 7), leaves the original alone; its old folder not written (8), it is
-/// in the trash. With all the steps after it refused too, what was given up may stay, a copy with its note.
-#[test]
-fn an_error_at_each_step_of_a_copy_loses_nothing() {
-    if own_folder("trash::system::tests::an_error_at_each_step_of_a_copy_loses_nothing") {
-        return;
-    }
-    let (run, op) = work(&[]);
-    crate::crypt::pretend::mount(&run, "exfat");
-    steps::no_swap(&run);
-    steps::watch(&run);
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let (item, there) = (run.join("work/x.jpg"), run.join("data/Trash/files/x.jpg"));
-    for (n, on) in (0..9).flat_map(|n| [(n, false), (n, true)]) {
-        let _ = (std::fs::remove_dir_all(run.join("work")), std::fs::remove_dir_all(run.join("data/Trash")));
-        work(&["x.jpg"]);
-        for d in ["files", "info"] {
-            std::fs::create_dir_all(run.join("data/Trash").join(d)).unwrap();
-        }
-        steps::taken(&run);
-        steps::fail(&run, n, on);
-        let r = rt.block_on(op.delete("x.jpg", Deletion::SystemTrash));
-        let (what, held) = (format!("step {n} {on}: {:?}", steps::taken(&run)), held(&run));
-        assert_eq!(r.is_ok(), n == 4 && !on, "{what}: {r:?}");
-        let whole = |p: &Path| std::fs::read(p).is_ok_and(|b| b == b"made up");
-        assert!(whole(&item) || whole(&there) && held[1].len() == 1, "{what}: lost");
-        assert_eq!(whole(&item), n < 8 && (n != 4 || on), "{what}: {held:?}");
-        if whole(&item) && !on {
-            assert_eq!(held, <[Vec<String>; 2]>::default(), "{what}");
-        }
-        noted(&run, &what);
-        assert!(!(5..8).contains(&n) || !on || whole(&there), "{what}: the copy that could not go is not there");
-    }
-    // No step after those: the last one is the ninth.
-    let _ = (std::fs::remove_dir_all(run.join("work")), std::fs::remove_dir_all(run.join("data/Trash/files")), std::fs::remove_dir_all(run.join("data/Trash/info")));
-    work(&["x.jpg"]);
-    for d in ["files", "info"] {
-        std::fs::create_dir_all(run.join("data/Trash").join(d)).unwrap();
-    }
-    steps::fail(&run, 9, false);
-    rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
-}
-
-/// What has something in it in the trash has a note: without one nothing shows it, nor empties it.
-fn noted(run: &Path, what: &str) {
-    for file in std::fs::read_dir(run.join("data/Trash/files")).unwrap().map(|f| f.unwrap()) {
-        let mut note = file.file_name();
-        note.push(".trashinfo");
-        assert!(file.metadata().unwrap().len() == 0 || run.join("data/Trash/info").join(&note).exists(), "{what}: {note:?} not there");
-    }
-}
-
-/// The rename after a copy refused half way (a limit of the process), an error at each of its steps: the
-/// half that does not go (5) keeps its name and its note, and the item goes under the next one; the name
-/// not made free (6, or 5 with all after it), the item is in its place; once renamed (7 on), it is in the
-/// trash whatever fails.
-#[test]
-fn an_error_at_each_step_after_a_copy_refused_loses_nothing() {
-    if own_folder("trash::system::tests::an_error_at_each_step_after_a_copy_refused_loses_nothing") {
-        return;
-    }
-    let (run, op) = work(&[]);
-    crate::crypt::pretend::mount(&run, "exfat");
-    steps::no_swap(&run);
-    steps::watch(&run);
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    let photo: Vec<u8> = (0..300_000).map(|i| (i % 251) as u8).collect();
-    let (item, trash) = (run.join("work/x.jpg"), run.join("data/Trash"));
-    for (n, on) in (5..14).flat_map(|n| [(n, false), (n, true)]) {
-        let _ = (std::fs::remove_dir_all(run.join("work")), std::fs::remove_dir_all(&trash));
-        for d in ["work", "data/Trash/files", "data/Trash/info"] {
-            std::fs::create_dir_all(run.join(d)).unwrap();
-        }
-        std::fs::write(&item, &photo).unwrap();
-        steps::taken(&run);
-        steps::fail(&run, n, on);
-        crate::test_skip::limit(100_000);
-        let r = rt.block_on(op.delete("x.jpg", Deletion::SystemTrash));
-        crate::test_skip::limit(u64::MAX);
-        let (what, held) = (format!("step {n} {on}: {:?}", steps::taken(&run)), held(&run));
-        assert_eq!(r.is_ok(), n == 13 || !on && (n == 5 || n == 7), "{what}: {r:?}");
-        let stays = n == 6 || n == 5 && on;
-        let there = trash.join("files").join(if n == 5 { "x.jpg.2" } else { "x.jpg" });
-        let whole = |p: &Path| std::fs::read(p).is_ok_and(|b| b == photo);
-        assert_eq!((whole(&item), whole(&there)), (stays, !stays), "{what}: {held:?}");
-        noted(&run, &what);
-        if !on && n != 5 {
-            let one = |own: &str| if n == 6 { Vec::new() } else { vec![own.to_string()] };
-            assert_eq!(held, [one("x.jpg"), one("x.jpg.trashinfo")], "{what}");
-        }
-    }
-}
-
-/// A copy the disk has no room for, written by half (a limit of the process): gone, and the item is in the
-/// trash whole by a rename. Up to 256 MB a file is copied, a larger one and a folder never.
-#[test]
-fn a_copy_without_room_is_a_rename() {
-    if own_folder("trash::system::tests::a_copy_without_room_is_a_rename") {
-        return;
-    }
-    let (run, op) = work(&["large.jpg"]);
-    crate::crypt::pretend::mount(&run, "exfat");
-    steps::no_swap(&run);
-    let size = |len| {
-        let file = std::fs::File::create(run.join("work/size")).unwrap();
-        file.set_len(len).unwrap();
-        super::fat::copies(&file.metadata().unwrap())
-    };
-    assert_eq!([size(0), size(256 << 20), size((256 << 20) + 1)], [true, true, false]);
-    assert!(!super::fat::copies(&run.join("work").metadata().unwrap()));
-    let photo: Vec<u8> = (0..300_000).map(|i| (i % 251) as u8).collect();
-    std::fs::write(run.join("work/large.jpg"), &photo).unwrap();
-    crate::test_skip::limit(100_000);
-    steps::watch(&run);
-    tokio::runtime::Runtime::new().unwrap().block_on(op.delete("large.jpg", Deletion::SystemTrash)).unwrap();
-    let steps = steps::taken(&run);
-    assert!(steps.contains(&"copied data/Trash/files/large.jpg".into()) && steps.contains(&"trashed work/large.jpg".into()), "{steps:?}");
-    assert_eq!((std::fs::read(run.join("data/Trash/files/large.jpg")).unwrap(), held(&run)), (photo, [vec!["large.jpg".to_string()], vec!["large.jpg.trashinfo".into()]]));
-    assert!(!run.join("work/large.jpg").exists());
-}
-
-/// What the `trash` crate makes and what we make, by an exchange and by a copy, of the same items one after
+/// What the `trash` crate makes and what we make, by a copy, an exchange and a rename, of the same items one after
 /// the other: the same names, permissions, dates and notes, and the date in the note in the same form.
 /// Names twice, not UTF-8, with signs, a link.
 #[test]
@@ -323,11 +195,14 @@ fn the_same_trash_as_the_crate() {
     };
     let theirs = made(&|item| ::trash::delete(item).unwrap());
     let ours = made(&|item| super::delete(item).unwrap());
+    assert_eq!(ours, theirs, "copied");
+    steps::never(&run, "copied", libc::ENOSPC);
+    let ours = made(&|item| super::delete(item).unwrap());
     assert_eq!((theirs.0.len(), theirs.1.len()), (2 + 2 * 3 * names.len(), 3 * names.len()));
     assert_eq!(ours, theirs, "exchanged");
     steps::no_swap(&run);
     let ours = made(&|item| super::delete(item).unwrap());
-    assert_eq!(ours, theirs, "copied");
+    assert_eq!(ours, theirs, "renamed");
 }
 
 /// Undo of a paste, and Restore, find what we sent there; the item is back whole, its note gone.
@@ -407,7 +282,7 @@ fn only_a_fat_disk_is_written() {
 }
 
 /// The names in "files" and "info" of the trash of `run`, sorted.
-fn held(run: &Path) -> [Vec<String>; 2] {
+pub(super) fn held(run: &Path) -> [Vec<String>; 2] {
     ["files", "info"].map(|d| {
         let mut names: Vec<_> = std::fs::read_dir(run.join("data/Trash").join(d)).into_iter().flatten().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();

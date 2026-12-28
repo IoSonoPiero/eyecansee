@@ -7,16 +7,58 @@
 //! an empty file, which stays when the item cannot be moved over it.
 
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+tokio::task_local! {
+    /// Cancel of the deletion this task does.
+    static STOP: Arc<AtomicBool>;
+}
+
+/// The detail of the error of an item left in its place by Cancel (`fault::cancelled`).
+pub(crate) const STOPPED: &str = "EyeCanSee: stopped by Cancel";
+
+/// `job`, a deletion, with `stop` its Cancel (D463): the file being copied (`copied`) stops too, and stays in its place.
+pub(crate) async fn stopped_by<T>(stop: Arc<AtomicBool>, job: impl Future<Output = T>) -> T {
+    STOP.scope(stop, job).await
+}
+
+/// The Cancel of the deletion this task does; of any other work, one never pressed.
+pub(crate) fn stop() -> Arc<AtomicBool> {
+    STOP.try_with(Arc::clone).unwrap_or_default()
+}
+
+/// Whether a file of the folder `dir` sent to the trash is copied there, which takes a while (`copied`): on a FAT or
+/// exFAT disk that is pulled out.
+pub(crate) fn by_copy(dir: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    return fat::pulled_out(dir) && crate::crypt::late_names(dir);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = dir;
+        false
+    }
+}
 
 /// `item` sent to the system trash. An error can also be of an item that is there, not known to be
 /// written to its disk.
 pub(crate) fn delete(item: &Path) -> Result<(), ::trash::Error> {
-    #[cfg(target_os = "linux")]
-    return linux::delete(item);
-    #[cfg(not(target_os = "linux"))]
-    ::trash::delete(item)
+    delete_until(item, &AtomicBool::new(false))
 }
 
+/// `delete`, given up if `stop` comes while `item` is copied.
+pub(crate) fn delete_until(item: &Path, stop: &AtomicBool) -> Result<(), ::trash::Error> {
+    #[cfg(target_os = "linux")]
+    return linux::delete(item, stop);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = stop;
+        ::trash::delete(item)
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod copied;
 #[cfg(target_os = "linux")]
 mod fat;
 #[cfg(target_os = "linux")]
@@ -33,14 +75,14 @@ mod linux {
 
     use crate::source::{fat_names, folder_on_disk};
 
-    pub(super) fn delete(item: &Path) -> Result<(), ::trash::Error> {
+    pub(super) fn delete(item: &Path, stop: &std::sync::atomic::AtomicBool) -> Result<(), ::trash::Error> {
         let dir = item.parent().unwrap_or(item);
         // Opened before it goes: wherever it is after, this is the item. One that cannot be read goes as
         // it always did; a link is not followed, a pipe not waited on.
         let open = || File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(item).inspect_err(|e| log!("{item:?} not opened, so not written to the disk: {e}"));
         let late = if crate::crypt::late_names(dir) { open().ok().map(|file| (file, bins(item).into_iter().filter(|bin| !whole(bin)).collect::<Vec<_>>())) } else { None };
         if let Some((file, _)) = &late
-            && let Some(sent) = super::fat::send(item, file)
+            && let Some(sent) = super::fat::send(item, file, stop)
         {
             return sent.map_err(|source| {
                 log!("{item:?} not sent to the trash of its disk: {source}");
@@ -159,6 +201,8 @@ mod linux {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod copied_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod left_tests;
 #[cfg(all(test, target_os = "linux"))]

@@ -196,8 +196,9 @@ async fn delete_with(op: &Store, path: &str, how: Deletion, sides: &[String], na
     let side_names = names_of(sides);
     if how != Deletion::TrashFolder {
         op.delete(path, how).await?;
+        // With the photo gone they follow it, also after Cancel.
         for s in sides {
-            op.delete(s, how).await?;
+            crate::trash::system::stopped_by(Default::default(), op.delete(s, how)).await?;
         }
         return Ok(());
     }

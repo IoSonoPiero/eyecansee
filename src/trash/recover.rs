@@ -156,17 +156,22 @@ impl Store {
         touched || back
     }
 
-    /// Of `files`, those a folder shows, the empty ones a deletion cut short left on a FAT disk of Linux
-    /// (`system::left`) go. Whether one did.
-    pub(crate) async fn empties_gone(&self, files: &[File]) -> bool {
+    /// Of `files`, those the folder `dir` shows, the empty ones a deletion cut short left on a FAT disk of Linux
+    /// (`system::left`) go; whether one did. And what it left of them in the trash, which the folder does not show.
+    pub(crate) async fn deletions_left(&self, dir: &str, files: &[File]) -> bool {
         #[cfg(target_os = "linux")]
         {
             let empty: Vec<_> = files.iter().filter(|f| f.size == 0).filter_map(|f| self.local_file(&f.path)).collect();
-            !empty.is_empty() && tokio::task::spawn_blocking(move || super::system::left::clear(&empty)).await.unwrap_or(false)
+            let Some(dir) = self.local_file(dir).filter(|_| !files.is_empty() && !self.gvfs(dir)) else { return false };
+            let clear = move || {
+                super::system::left::clear_copies(&dir);
+                super::system::left::clear(&empty)
+            };
+            tokio::task::spawn_blocking(clear).await.unwrap_or(false)
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = files;
+            let _ = (dir, files);
             false
         }
     }

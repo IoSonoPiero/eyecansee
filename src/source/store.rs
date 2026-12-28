@@ -159,7 +159,7 @@ impl Store {
             let mut listing = self.list_aside(dir).await?;
             // The hidden files of a save on its way are left as they are: no need to read the names.
             let waiting: Vec<File> = listing.leftovers.iter().filter(|f| !crate::trash::being_saved(self, dir, f)).cloned().collect();
-            let empties = self.empties_gone(&listing.files).await;
+            let empties = self.deletions_left(dir, &listing.files).await;
             if !waiting.is_empty() && self.recover(dir, &waiting, cut_short).await || empties {
                 listing = self.list_aside(dir).await?;
             }
