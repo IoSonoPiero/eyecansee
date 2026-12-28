@@ -88,11 +88,13 @@ impl Seat {
                 name.push(format!(".{n}"));
             }
             let (note, held) = (note(bin, &name), files.join(&name));
-            let paper = match File::options().write(true).create_new(true).open(&note) {
+            let mut paper = match File::options().write(true).create_new(true).open(&note) {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
                 made => made?,
             };
-            let file = match empty(&held, was.is_dir()) {
+            // What it says before the name is there: GNOME reads it once, as it sees the name, and has no place to
+            // put the item back to if it is still empty.
+            let file = match paper.write_all(text(place).as_bytes()).and_then(|()| empty(&held, was.is_dir())) {
                 Err(e) => {
                     let _ = std::fs::remove_file(&note);
                     if e.kind() == ErrorKind::AlreadyExists {
@@ -111,7 +113,7 @@ impl Seat {
             let seat = Self { note, file, held };
             let above = if new { vec![bin, parent(bin)] } else { Vec::new() };
             let folders = || [files.as_path(), &info].into_iter().chain(above).try_for_each(|d| folder_on_disk(d).map(drop));
-            return match seat.on_disk(paper, place).and_then(|()| folders()) {
+            return match seat.on_disk(&paper).and_then(|()| folders()) {
                 Ok(()) => Ok(seat),
                 Err(e) => {
                     seat.clear();
@@ -122,10 +124,9 @@ impl Seat {
         Err(ErrorKind::AlreadyExists.into())
     }
 
-    /// The note, still open and empty, written, and the empty one with it.
-    fn on_disk(&self, mut note: File, place: &Path) -> Result<()> {
-        note.write_all(text(place).as_bytes())?;
-        fat_names::written(&note, &self.note)?;
+    /// The note, still open, on the disk, and the empty one with it.
+    fn on_disk(&self, note: &File) -> Result<()> {
+        fat_names::written(note, &self.note)?;
         fat_names::written(&self.file, &self.held)
     }
 

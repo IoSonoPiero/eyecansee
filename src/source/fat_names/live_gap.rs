@@ -143,7 +143,7 @@ impl Item {
 
 /// How many times nothing whole had a name (`there`, `None` when not known) during `command` on the disk
 /// mounted at `top`, and until all is written; and how many times it was looked at.
-fn gaps(top: &Path, there: &(dyn Fn() -> Option<bool> + Sync), command: impl FnOnce()) -> (usize, usize) {
+pub(super) fn gaps(top: &Path, there: &(dyn Fn() -> Option<bool> + Sync), command: impl FnOnce()) -> (usize, usize) {
     assert_eq!(there(), Some(true), "not on the disk before the command");
     let (over, ready) = (AtomicBool::new(false), Barrier::new(2));
     std::thread::scope(|s| {
@@ -170,32 +170,36 @@ fn gaps(top: &Path, there: &(dyn Fn() -> Option<bool> + Sync), command: impl FnO
     })
 }
 
-fn all_written(top: &Path) {
+pub(super) fn all_written(top: &Path) {
     let top = File::open(top).unwrap();
     // SAFETY: a folder open for the call.
     assert_eq!(unsafe { libc::syncfs(top.as_raw_fd()) }, 0);
 }
 
 /// What is in the trash from `dir` goes, for good.
-fn emptied(dir: &Path) {
+pub(super) fn emptied(dir: &Path) {
     let ours = ::trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path().starts_with(dir));
     ::trash::os_limited::purge_all(ours).unwrap();
 }
 
-/// The folder of a test, new, on the disk of the variable `folder`; the image of that disk.
-struct Disk {
-    dir: PathBuf,
-    image: PathBuf,
-    top: PathBuf,
-    trash: PathBuf,
+/// The path a variable has.
+pub(crate) fn var(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} not set"))).canonicalize().unwrap()
+}
+
+/// The folder of a test, new, on the disk of the variable `folder`. It goes at the end, with what the trash
+/// has from it.
+pub(crate) struct Disk {
+    pub(crate) dir: PathBuf,
+    pub(crate) top: PathBuf,
+    pub(crate) trash: PathBuf,
     had_trash: bool,
-    op: Store,
-    rt: tokio::runtime::Runtime,
+    pub(crate) op: Store,
+    pub(crate) rt: tokio::runtime::Runtime,
 }
 
 impl Disk {
-    fn of(folder: &str, image: &str, own: &str) -> Self {
-        let var = |name: &str| PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} not set"))).canonicalize().unwrap();
+    pub(crate) fn of(folder: &str, own: &str) -> Self {
         let dir = var(folder).join(own);
         std::fs::create_dir(&dir).expect("a folder left by another run: delete it");
         assert!(crate::crypt::late_names(&dir), "{dir:?} is not on a FAT disk");
@@ -203,14 +207,14 @@ impl Disk {
         // SAFETY: a number of this process, always given.
         let trash = top.join(format!(".Trash-{}", unsafe { libc::getuid() }));
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root("/")).unwrap());
-        Self { dir, image: var(image), had_trash: trash.exists(), top, trash, op, rt: tokio::runtime::Runtime::new().unwrap() }
+        Self { dir, had_trash: trash.exists(), top, trash, op, rt: tokio::runtime::Runtime::new().unwrap() }
     }
 
-    fn path(item: &Path) -> String {
+    pub(crate) fn path(item: &Path) -> String {
         item.to_str().unwrap().trim_start_matches('/').to_string()
     }
 
-    fn deleted(&self, item: &Path) {
+    pub(crate) fn deleted(&self, item: &Path) {
         let end = if item.is_dir() { "/" } else { "" };
         self.rt.block_on(self.op.delete(&format!("{}{end}", Self::path(item)), Deletion::SystemTrash)).unwrap();
         assert!(item.symlink_metadata().is_err());
@@ -219,14 +223,16 @@ impl Disk {
 
 impl Drop for Disk {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        // Nothing fails here: the test may have failed already.
+        let left = ::trash::os_limited::list().unwrap_or_default().into_iter().filter(|i| i.original_path().starts_with(&self.dir));
+        let _ = (::trash::os_limited::purge_all(left), std::fs::remove_dir_all(&self.dir));
         if !self.had_trash {
             ["files", "info", ""].iter().for_each(|d| _ = std::fs::remove_dir(self.trash.join(d)));
         }
     }
 }
 
-fn made(n: usize, len: usize) -> Vec<u8> {
+pub(super) fn made(n: usize, len: usize) -> Vec<u8> {
     (0..len).map(|i| (i % 251) as u8 ^ n as u8).collect()
 }
 
@@ -238,8 +244,8 @@ fn never_without_a_name_on_a_real_fat_live() {
     if own_folder("source::fat_names::live_gap::never_without_a_name_on_a_real_fat_live") {
         return;
     }
-    let disk = Disk::of("EYECANSEE_FAT_DIR", "EYECANSEE_FAT_IMAGE", "eyecansee-gap");
-    let image = Image::open(&disk.image);
+    let disk = Disk::of("EYECANSEE_FAT_DIR", "eyecansee-gap");
+    let image = Image::open(&var("EYECANSEE_FAT_IMAGE"));
     let find = |p: &Path| image.find(p.strip_prefix(&disk.top).unwrap()).unwrap_or_else(|| panic!("{p:?} not on the disk"));
     // It makes the trash, where it is not there.
     std::fs::write(disk.dir.join("first.jpg"), "made up").unwrap();

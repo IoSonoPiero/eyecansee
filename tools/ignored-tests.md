@@ -298,6 +298,10 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `reading_times_live` (src/read_live.rs): a measure on the phone (EYECANSEE_MTP) or a real server (EYECANSEE_SFTP)
 - `names_on_a_real_fat_live` (src/source/fat_names/live.rs): needs mtools and a FAT32 image mounted where you can write, read again from its file after each command (D460): EYECANSEE_FAT_DIR, EYECANSEE_FAT_IMAGE
 - `never_without_a_name_on_a_real_fat_live` (src/source/fat_names/live_gap.rs): the same image, read while Delete and Save run, 20 times each: no moment with nothing whole under a name: EYECANSEE_FAT_DIR, EYECANSEE_FAT_IMAGE
+- `never_without_a_copy_on_a_real_exfat_live` (src/source/fat_names/live_ex.rs): an exFAT image mounted where you can write, read while Delete copies a file to its trash, 20 times (D461): EYECANSEE_EXFAT_DIR, EYECANSEE_EXFAT_IMAGE
+- `times_of_a_copy_on_a_real_exfat_live` (src/source/fat_names/live_ex.rs): a measure, 20 photos of 5 MB and a video of 200 MB: EYECANSEE_EXFAT_DIR
+- `the_trash_shared_with_gio_live` (src/trash/system/live.rs): `gio` in a session of the desktop (it keeps a `gio monitor` of its own open meanwhile), and a disk mounted where you can write, once with FAT32 and once with exFAT; only what comes from its own folder is touched in the trash: EYECANSEE_FAT_DIR
+- `the_empty_file_left_goes_on_a_real_fat_live` (src/trash/system/live.rs): the FAT32 image: EYECANSEE_FAT_DIR
 - `rename_only_case_caseless_live` (src/source.rs): needs a folder on FAT or exFAT: EYECANSEE_CASELESS_DIR
 - `render_speed_live` (src/mpv.rs): a measure: libmpv and EYECANSEE_VIDEO, in --release
 - `same_as_whole_live` (src/meta_read/tests.rs): files of your own: EYECANSEE_SAMPLES

@@ -104,7 +104,10 @@ pub(crate) fn swap((item, from): (&std::fs::File, &Path), (other, to): (&std::fs
     let exchange = || {
         #[cfg(test)]
         steps::note("swapped", to)?;
-        super::rename_flagged(from, to, libc::RENAME_EXCHANGE)
+        // `to` first: the kernel tells the programs that watch the folders of each of the two moves, that of the
+        // name given first before the other. The other way round the last it said of the trash was that `item`
+        // had left it, and GNOME no longer showed it (28/12/2026). On the disk it is the same.
+        super::rename_flagged(to, from, libc::RENAME_EXCHANGE)
     };
     // One after the other: the first is whole under its name before the other name is written.
     let both = |first: &Path, then: &Path| {
@@ -297,7 +300,9 @@ pub(crate) mod steps {
 #[cfg(all(test, target_os = "linux"))]
 mod live;
 #[cfg(all(test, target_os = "linux"))]
-mod live_gap;
+mod live_ex;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) mod live_gap;
 #[cfg(all(test, target_os = "linux"))]
 mod shared_tests;
 #[cfg(all(test, target_os = "linux"))]
