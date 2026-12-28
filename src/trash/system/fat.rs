@@ -28,8 +28,8 @@ const COPIED: u64 = 256 << 20;
 pub(super) fn send(item: &Path, file: &File) -> Option<Result<()>> {
     // As the crate: a link in the way is followed, the item itself never.
     let item = item.parent()?.canonicalize().ok()?.join(item.file_name()?);
-    let kind = file.metadata().ok()?.file_type();
-    if !(kind.is_file() || kind.is_dir()) || !is(file, &item) {
+    let meta = file.metadata().ok()?;
+    if !(meta.is_file() || meta.is_dir()) || !is(file, &item) {
         return None;
     }
     let (bin, place) = bin_of(&item)?;
@@ -40,7 +40,7 @@ pub(super) fn send(item: &Path, file: &File) -> Option<Result<()>> {
         log!("{item:?} not sent to {bin:?} from here: {e}");
         (e.raw_os_error() == Some(libc::EIO)).then_some(Err(e))
     };
-    let seat = match Seat::take(&item, kind.is_dir(), &bin, &place, new) {
+    let seat = match Seat::take(&item, &meta, &bin, &place, new) {
         Ok(seat) => seat,
         Err(e) => return not_here(e),
     };
@@ -76,8 +76,8 @@ struct Seat {
 
 impl Seat {
     /// The first name free for `item` in `bin`, as the crate looks for it, with its note, on the disk. An
-    /// error leaves nothing. `new`: the trash is not there yet.
-    fn take(item: &Path, folder: bool, bin: &Path, place: &Path, new: bool) -> Result<Self> {
+    /// error leaves nothing. `was`: what `item` is; `new`: the trash is not there yet.
+    fn take(item: &Path, was: &Metadata, bin: &Path, place: &Path, new: bool) -> Result<Self> {
         let (files, info) = (bin.join("files"), bin.join("info"));
         std::fs::create_dir_all(&files)?;
         std::fs::create_dir_all(&info)?;
@@ -92,7 +92,7 @@ impl Seat {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
                 made => made?,
             };
-            let file = match empty(&held, folder) {
+            let file = match empty(&held, was.is_dir()) {
                 Err(e) => {
                     let _ = std::fs::remove_file(&note);
                     if e.kind() == ErrorKind::AlreadyExists {
@@ -102,6 +102,12 @@ impl Seat {
                 }
                 Ok(file) => file,
             };
+            // The date of the photo: left in its place by a deletion cut short, it is told by that (`left`).
+            if was.is_file()
+                && let Err(e) = was.modified().and_then(|date| file.set_modified(date))
+            {
+                log!("{held:?}, taken in the trash, without the date of {item:?}: {e}");
+            }
             let seat = Self { note, file, held };
             let above = if new { vec![bin, parent(bin)] } else { Vec::new() };
             let folders = || [files.as_path(), &info].into_iter().chain(above).try_for_each(|d| folder_on_disk(d).map(drop));

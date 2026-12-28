@@ -19,6 +19,8 @@ pub(crate) fn delete(item: &Path) -> Result<(), ::trash::Error> {
 
 #[cfg(target_os = "linux")]
 mod fat;
+#[cfg(target_os = "linux")]
+pub(super) mod left;
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -137,7 +139,7 @@ mod linux {
 
     /// The trashes the crate may send `item` to, there or not, as real paths: the user's, and the two
     /// of the top folder of its disk.
-    fn bins(item: &Path) -> Vec<PathBuf> {
+    pub(super) fn bins(item: &Path) -> Vec<PathBuf> {
         let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
         let home = var("XDG_DATA_HOME").or_else(|| Some(var("HOME")?.join(".local/share")));
         let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
@@ -157,5 +159,7 @@ mod linux {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod left_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

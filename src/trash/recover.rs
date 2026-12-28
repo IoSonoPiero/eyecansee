@@ -156,6 +156,21 @@ impl Store {
         touched || back
     }
 
+    /// Of `files`, those a folder shows, the empty ones a deletion cut short left on a FAT disk of Linux
+    /// (`system::left`) go. Whether one did.
+    pub(crate) async fn empties_gone(&self, files: &[File]) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            let empty: Vec<_> = files.iter().filter(|f| f.size == 0).filter_map(|f| self.local_file(&f.path)).collect();
+            !empty.is_empty() && tokio::task::spawn_blocking(move || super::system::left::clear(&empty)).await.unwrap_or(false)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = files;
+            false
+        }
+    }
+
     /// The hidden `file` under a cut name whose image is not there: a new file goes, an original is seen
     /// again when its name tells what it is, otherwise it stays hidden. On a phone the new file stays
     /// too: its original is deleted before it has the name. Under gvfs a rename can lose a file (#45); on
