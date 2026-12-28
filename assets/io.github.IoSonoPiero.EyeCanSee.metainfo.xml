@@ -104,7 +104,7 @@
           <li>Details view (Ctrl+2): name, type, size, resolution and date, sorted with a click on name, type, size or date</li>
           <li>Converting a video keeps every audio track, the subtitles where the format can hold them, and the camera's data tracks in MP4 and MOV</li>
           <li>Clearer messages at the end of copies and other jobs</li>
-          <li>Leaving a rotated photo, Save saves at once</li>
+          <li>Leaving a rotated photo, Save saves at once, usually without a second question</li>
           <li>Closing during a long job asks first</li>
           <li>The PDF and CAD engines are new: EyeCanSee offers to download them again</li>
           <li>Linux: with X11 too, files can be dragged out of the window into other applications</li>

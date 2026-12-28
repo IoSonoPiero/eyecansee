@@ -12,7 +12,7 @@ Everything else is an open idea or request: an [open issue with the enhancement 
 - A details view in the grid, with a small thumbnail and columns to sort by ([#449](https://github.com/IoSonoPiero/eyecansee/issues/449)).
 - On Linux with X11 too, drag files from the grid to other applications ([#448](https://github.com/IoSonoPiero/eyecansee/issues/448)).
 - One look for the messages at the end of a copy, a move or another job ([#454](https://github.com/IoSonoPiero/eyecansee/issues/454)).
-- Leaving a rotated photo, Save saves at once ([#455](https://github.com/IoSonoPiero/eyecansee/issues/455)).
+- Leaving a rotated photo, Save saves at once, usually without a second question ([#455](https://github.com/IoSonoPiero/eyecansee/issues/455)).
 - CAD models (STEP, IGES, BREP) read by a program of its own, with a time and memory limit ([#175](https://github.com/IoSonoPiero/eyecansee/issues/175)).
 
 ## Planned
