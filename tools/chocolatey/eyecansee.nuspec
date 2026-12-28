@@ -15,7 +15,7 @@
     <projectSourceUrl>https://github.com/IoSonoPiero/eyecansee</projectSourceUrl>
     <docsUrl>https://github.com/IoSonoPiero/eyecansee/blob/main/docs/help/en/index.md</docsUrl>
     <bugTrackerUrl>https://github.com/IoSonoPiero/eyecansee/issues</bugTrackerUrl>
-    <tags>eyecansee photo-manager file-manager image-viewer photo-viewer video 3d cad heic avif jpeg-xl raw image-editor foss gpl</tags>
+    <tags>eyecansee image-viewer photo-viewer video 3d cad heic avif jpeg-xl raw image-editor foss gpl</tags>
     <summary>One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are.</summary>
     <description><![CDATA[One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are: view, edit, convert and organize them, on computers, disks, servers and phones. For Linux and Windows. Written in Rust. Free and open source (GPL-3.0-or-later).
 
