@@ -2,7 +2,7 @@
 
 **Photos, videos, 3D, CAD and PDFs: one program.**
 
-A viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor, for Linux and Windows, written in Rust. It browses them on computers, disks, servers and phones, copies and moves them from one device to another, finds duplicate files, and converts images, videos, 3D models and drawings to other formats. The editor annotates images and covers private data in them. Free and open source.
+One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are. For Linux and Windows, written in Rust. It browses them on computers, disks, servers and phones, copies and moves them from one device to another, finds duplicate files, and converts images, videos, 3D models and drawings to other formats. The editor annotates images and covers private data in them. Free and open source.
 
 <p>
   <a href="#windows"><img src="https://img.shields.io/badge/Microsoft_Store-1D3557?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0id2hpdGUiIGQ9Ik04IDdWNmE0IDQgMCAwIDEgOCAwdjFoNGwtMSAxNUg1TDQgN3ptMiAwaDRWNmEyIDIgMCAwIDAtNCAweiIvPjwvc3ZnPgo%3D" height="28" alt="Microsoft Store"/></a>

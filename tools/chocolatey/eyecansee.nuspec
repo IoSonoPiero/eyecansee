@@ -15,9 +15,9 @@
     <projectSourceUrl>https://github.com/IoSonoPiero/eyecansee</projectSourceUrl>
     <docsUrl>https://github.com/IoSonoPiero/eyecansee/blob/main/docs/help/en/index.md</docsUrl>
     <bugTrackerUrl>https://github.com/IoSonoPiero/eyecansee/issues</bugTrackerUrl>
-    <tags>eyecansee image-viewer photo-viewer video 3d cad heic avif jpeg-xl raw image-editor foss gpl</tags>
-    <summary>Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor.</summary>
-    <description><![CDATA[EyeCanSee is a viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor, for Linux and Windows, written in Rust. It browses them on computers, disks and servers, copies and moves them from one device to another, finds duplicate files, and converts images, videos, 3D models and drawings to other formats. The editor annotates images and covers private data in them. Free and open source (GPL-3.0-or-later).
+    <tags>eyecansee photo-manager file-manager image-viewer photo-viewer video 3d cad heic avif jpeg-xl raw image-editor foss gpl</tags>
+    <summary>One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are.</summary>
+    <description><![CDATA[One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are. For Linux and Windows, written in Rust. EyeCanSee browses them on computers, disks and servers, copies and moves them from one device to another, finds duplicate files, and converts images, videos, 3D models and drawings to other formats. The editor annotates images and covers private data in them. Free and open source (GPL-3.0-or-later).
 
 - No import and no database: you open a folder and the photos are there.
 - Folders, disks and SFTP and FTP servers are browsed the same way.
