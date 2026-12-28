@@ -552,7 +552,7 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
     };
     if let Err(e) = named {
         undo(op, path, &new, &old).await;
-        return Err(e);
+        return crate::stick::undone(op, path, Err(e)).await;
     }
     let back_if_refused = strict && how == source::Deletion::TrashFolder;
     if !back_if_refused {
@@ -587,7 +587,8 @@ async fn leave(op: &Store, path: &str, old: &str, how: source::Deletion, strict:
     match how {
         source::Deletion::SystemTrash => {
             op.link_or_copy(path, old).await?;
-            let r = op.delete(path, how).await;
+            // The library of the trash says a stick pulled out in its own words.
+            let r = crate::stick::undone(op, path, op.delete(path, how).await).await;
             if r.is_err() && op.exists(path).await {
                 let gone = op.delete(old, source::Deletion::Permanent).await;
                 log!("save {path:?}: refused by the trash, second name {old:?} removed: {gone:?}");

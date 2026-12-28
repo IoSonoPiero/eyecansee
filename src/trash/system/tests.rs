@@ -113,6 +113,35 @@ fn an_item_not_written_is_not_said_deleted() {
     assert_eq!((std::fs::read(run.join("work/x.jpg")).unwrap(), held(&run)), (b"made up".to_vec(), Default::default()));
 }
 
+/// The stick pulled out as a save sends the original to the trash: said of the disk, never in the words of the library
+/// (Kubuntu, 28/12/2026: "Error during a `trash` operation"). The original stays, and nothing hidden.
+#[test]
+fn a_save_says_that_the_stick_went() {
+    if own_folder("trash::system::tests::a_save_says_that_the_stick_went") {
+        return;
+    }
+    let (run, op) = work(&["x.jpg"]);
+    crate::crypt::pretend::mount(&run, "vfat");
+    for d in ["files", "info"] {
+        std::fs::create_dir_all(run.join("data/Trash").join(d)).unwrap();
+    }
+    steps::never(&run.join("data/Trash"), "item", libc::EIO);
+    crate::stick::pretend::gone_from(&crate::stick::pretend::on_disk(&run.join("work"), |_| {}));
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    for lang in ["en", "it"] {
+        let i18n = crate::i18n::I18n::new(lang);
+        let went = i18n.t_args("fault-unplugged", &[("known", "no"), ("name", "")]);
+        let e = rt.block_on(crate::replace::replace(&op, "x.jpg", b"new".to_vec(), Deletion::SystemTrash)).unwrap_err();
+        assert_eq!(i18n.save_failed(&e), i18n.t_args("save-failed", &[("detail", &went)]), "{e:?}");
+        // The editor's Overwrite.
+        let e = rt.block_on(crate::replace::replace_keeping(&op, "x.jpg", b"new".to_vec(), Deletion::SystemTrash)).unwrap_err();
+        assert_eq!(e, ("error-trash-failed", crate::stick::GONE.to_string()));
+        assert!(!i18n.save_failed(&e).contains("FileSystem"), "{}", i18n.save_failed(&e));
+    }
+    let left: Vec<_> = std::fs::read_dir(run.join("work")).unwrap().map(|f| f.unwrap().file_name()).collect();
+    assert_eq!((left, std::fs::read(run.join("work/x.jpg")).unwrap(), held(&run)), (vec!["x.jpg".into()], b"made up".to_vec(), Default::default()));
+}
+
 /// A disk that does not exchange names (exFAT): a file is copied, and goes once the copy is on the disk; a
 /// folder is renamed to the name made free, nothing over it, and then written as any rename.
 #[test]
