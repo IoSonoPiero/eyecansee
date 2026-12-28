@@ -25,6 +25,7 @@ fn a_trashed_item_is_written_to_a_fat_disk() {
     if own_folder("trash::system::tests::a_trashed_item_is_written_to_a_fat_disk") {
         return;
     }
+    crate::test_skip::as_a_user();
     let (run, op) = work(&["x.jpg", "album/in.jpg", "over.jpg", "closed.jpg"]);
     crate::crypt::pretend::mount(&run, "vfat");
     steps::watch(&run);
@@ -91,6 +92,7 @@ fn a_refused_deletion_leaves_nothing_in_the_trash() {
     if own_folder("trash::system::tests::a_refused_deletion_leaves_nothing_in_the_trash") {
         return;
     }
+    crate::test_skip::as_a_user();
     let (run, op) = work(&["d/x.jpg", "x.jpg"]);
     let closed = |mode| std::fs::set_permissions(run.join("work/d"), std::fs::Permissions::from_mode(mode)).unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
