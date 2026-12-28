@@ -632,11 +632,7 @@ fn parse_list(list: &str, kind: char) -> Vec<String> {
 /// end, which FFmpeg takes for a success: in doubt it is read again (`unread`), and a damaged one is
 /// converted as far as it goes.
 pub fn run(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &AtomicBool) -> Result<(), String> {
-    run_and(program, args, progress, cancel, |cut| match cut {
-        Cut::Damaged => true,
-        Cut::Unsure(_) => unread::damaged(program, args, cut, cancel),
-        Cut::Unread => false,
-    })
+    run_and(program, args, progress, cancel, |cut| unread::keeps(program, args, cut, cancel))
 }
 
 /// `run` for a new file that takes the place of its input: one not read to its end is an error, damaged
@@ -1255,7 +1251,7 @@ mod tests {
         for line in ["[in#0/avi @ 0x5] Error during demuxing: Input/output error", "/made-up/clip.mkv: Input/output error"] {
             assert_eq!(ran(line), Err(crate::fault::said(crate::fault::JOB_UNREADABLE, "")), "{line}");
         }
-        for line in ["nothing wrong", "[in#0/avi @ 0x5] Error during demuxing: Invalid data found when processing input"] {
+        for line in ["nothing wrong", "[in#0/avi @ 0x5] Error during demuxing: Cannot allocate memory"] {
             assert_eq!(ran(line), Ok(()), "{line}");
         }
     }

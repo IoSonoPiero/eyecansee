@@ -17,37 +17,68 @@ pub(super) enum Cut {
     Unread,
 }
 
-/// The reasons of a damaged file: its data, and a size in it that is more than the memory there is
-/// (both seen on files damaged for the test).
-const DAMAGED: [&str; 2] = ["Invalid data found when processing input", "Cannot allocate memory"];
+/// The reasons of a damaged file: a size in it that is more than the memory there is, and an Ogg that goes on
+/// with another kind of track (seen on files made for the test, never with a read that fails).
+const DAMAGED: [&str; 2] = ["Cannot allocate memory", "Not yet implemented in FFmpeg, patches welcome"];
 
 /// The reasons of a disk, a share or a device that no longer gives the file. Any other is looked into
-/// (`damaged`): "Invalid argument" is what Windows gives for a stick pulled out.
-const UNREAD: [&str; 6] = ["Input/output error", "No such device", "No such device or address", "Transport endpoint is not connected", "Stale file handle", "Remote I/O error"];
+/// (`damaged`): "Invalid data found when processing input", of a damaged file and of an AAC whose disk has a
+/// sector that cannot be read, or "Invalid argument", which Windows gives for a stick pulled out and FFmpeg
+/// for two Ogg files joined.
+const UNREAD: [&str; 16] = [
+    "Input/output error",
+    "No such device",
+    "No such device or address",
+    "Transport endpoint is not connected",
+    "Host is down",
+    "Stale file handle",
+    "Connection reset by peer",
+    "Connection timed out",
+    "Software caused connection abort",
+    "No route to host",
+    "Network is unreachable",
+    "Network is down",
+    "Remote I/O error",
+    "No medium found",
+    "No data available",
+    "Structure needs cleaning",
+];
 
 /// Whether a line of FFmpeg says that it could not go on reading `input` (a stick or a share gone, a
 /// sector that cannot be read): it ends with 0 all the same, the new file cut there. In the words of
-/// 6.1 and later, then of 6.0. Those before name the file, and only the reasons of `UNREAD` count there
-/// (4.4 and 5.1 tried in containers on 2026-12-27); of an MP4 or a MOV 4.4 never gives it: there it
-/// stays unseen.
+/// 6.1 and later, then of 6.0. Those before name the file, as they do in warnings and of a damaged file
+/// they go on with: only the reasons of `UNREAD` count there (4.4 and 5.1 tried in containers on
+/// 2026-12-27); of an MP4 or a MOV 4.4 never gives one of them: there it stays unseen.
 pub(super) fn cut_short(line: &str, input: &str) -> Option<Cut> {
-    if line.strip_prefix(input).and_then(|l| l.strip_prefix(": ")).is_some_and(|why| UNREAD.contains(&why)) {
+    // Inside a line that begins with "[" too: after "[in#0/avi @ 0x5] ", or after a warning written without
+    // its end of line ("[aac @ 0x5] Clipped noise gain (197 -> 155)Error during demuxing: ...", 9.1). A
+    // title with the same words is in a line that begins with spaces.
+    let after = |words: &str| if line.starts_with('[') { line.rsplit_once(words).map(|(_, why)| why) } else { line.strip_prefix(words) };
+    if !input.is_empty() && after(&format!("{input}: ")).is_some_and(|why| UNREAD.contains(&why)) {
         return Some(Cut::Unread);
     }
-    // After "[in#0/avi @ 0x5]" or nothing: a title with the same words has its name before them.
-    let said = line.strip_prefix('[').and_then(|l| l.split_once("] ")).map_or(line, |(_, said)| said);
-    let before_6_1 = || said.strip_prefix("Error demuxing input file ")?.split_once(": ").map(|(_, why)| why);
-    match said.strip_prefix("Error during demuxing: ").or_else(before_6_1)? {
+    let before_6_1 = || after("Error demuxing input file ")?.split_once(": ").map(|(_, why)| why);
+    match after("Error during demuxing: ").or_else(before_6_1)? {
         why if DAMAGED.contains(&why) => Some(Cut::Damaged),
         why if UNREAD.contains(&why) => Some(Cut::Unread),
         why => Some(Cut::Unsure(why.to_string())),
     }
 }
 
+/// Whether the new file of the FFmpeg `program` with `args`, cut short for `cut`, is good: that of a damaged
+/// original, converted as far as it goes, as 0.79.0 did.
+pub(super) fn keeps(program: &Path, args: &[String], cut: &Cut, cancel: &AtomicBool) -> bool {
+    match cut {
+        Cut::Damaged => true,
+        Cut::Unsure(_) => damaged(program, args, cut, cancel),
+        Cut::Unread => false,
+    }
+}
+
 /// Whether what stopped the FFmpeg `program` with `args` (`cut`) is in the original itself: all of it can be
 /// read again, and FFmpeg reading it again, without converting it, stops for the same reason. One that
 /// goes on to the end now had its disk away for a moment (D453). `cancel` stops both: not damaged.
-pub(super) fn damaged(program: &Path, args: &[String], cut: &Cut, cancel: &AtomicBool) -> bool {
+fn damaged(program: &Path, args: &[String], cut: &Cut, cancel: &AtomicBool) -> bool {
     let input = args.iter().position(|a| a == "-i").map_or(0, |i| i + 1);
     if !args.get(input).is_some_and(|file| reads_whole(Path::new(file), cancel)) {
         return false;
@@ -91,7 +122,8 @@ mod tests {
     use super::super::{ran, run, run_and, run_over};
     use super::*;
 
-    const DAMAGE: &str = "[in#0/avi @ 0x5] Error during demuxing: Invalid data found when processing input";
+    const DAMAGE: &str = "[in#0/avi @ 0x5] Error during demuxing: Cannot allocate memory";
+    const INVALID_DATA: &str = "[in#0/aac @ 0x5] Error during demuxing: Invalid data found when processing input";
     const GONE: &str = "[in#0/avi @ 0x5] Error during demuxing: Input/output error";
     /// As Windows 11 said it of a stick pulled out (FFmpeg 9.1), and as a damaged file may.
     const UNSURE: &str = "[in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 0x5] Error during demuxing: Invalid argument";
@@ -115,19 +147,23 @@ mod tests {
             "[in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 000002baf0ddab40] Error during demuxing: Invalid argument",
             "[in#0/avi @ 0x5622ffc41880] Error during demuxing: A made-up reason",
             "Error demuxing input file 0: Invalid argument",
+            "[in#0/avi @ 0x5622ffc41880] Error during demuxing: Invalid data found when processing input",
+            "Error demuxing input file 0: Invalid data found when processing input",
         ] {
             assert!(matches!(said(line), Some(Cut::Unsure(why)) if line.ends_with(&why)), "{line}");
         }
         for line in [
             "[in#0/avi @ 0x5622ffc41880] Error during demuxing: Cannot allocate memory",
-            "[in#0/avi @ 0x5622ffc41880] Error during demuxing: Invalid data found when processing input",
-            "Error demuxing input file 0: Invalid data found when processing input",
+            "[in#0/ogg @ 0x5622ffc41880] Error during demuxing: Not yet implemented in FFmpeg, patches welcome",
+            "Error demuxing input file 0: Cannot allocate memory",
         ] {
             assert_eq!(said(line), Some(Cut::Damaged), "{line}");
         }
         for line in [
+            // 4.4, of files that 0.79.0 converted.
             "/made-up/clip.mkv: Invalid data found when processing input",
             "/made-up/clip.mkv: Cannot allocate memory",
+            "/made-up/clip.mkv: Invalid argument",
             "/made-up/clip.mkv: corrupt input packet in stream 0",
             "[in#0/matroska,webm @ 0x558d916b7540] Read error",
             "[mov,mp4,m4a,3gp,3g2,mj2 @ 0x55707d79d200] stream 1, offset 0x566a1: partial file",
@@ -140,6 +176,27 @@ mod tests {
         assert_eq!(cut_short("/made-up/clip.mkv: Input/output error", ""), None, "no input");
         let unsure = || Cut::Unsure("made up".into());
         assert!(Cut::Unread > unsure() && unsure() > Cut::Damaged && Some(Cut::Damaged) > None, "the one that counts more");
+    }
+
+    /// VIDMOT: a reason written right after a warning without its end of line, as 9.1 did ("Cannot allocate
+    /// memory" there), counts as on a line of its own; the same words in a title or another tag do not.
+    #[test]
+    fn a_reason_after_a_warning_is_told() {
+        let warned = |reason: &str| cut_short(&format!("[aac @ 0x5622ffc41880] Clipped noise gain (197 -> 155){reason}"), "/made-up/clip.mkv");
+        for reason in ["Error during demuxing: Input/output error", "Error demuxing input file 0: Input/output error", "/made-up/clip.mkv: Input/output error"] {
+            assert_eq!(warned(reason), Some(Cut::Unread), "{reason}");
+        }
+        assert_eq!(warned("Error during demuxing: Cannot allocate memory"), Some(Cut::Damaged));
+        let invalid = "Invalid data found when processing input";
+        assert_eq!(warned(&format!("Error during demuxing: {invalid}")), Some(Cut::Unsure(invalid.into())));
+        assert_eq!(warned(&format!("/made-up/clip.mkv: {invalid}")), None);
+        for tag in [
+            "    title           : [aac @ 0x5622ffc41880] Error during demuxing: Input/output error",
+            "    comment         : /made-up/clip.mkv: Input/output error",
+        ] {
+            assert_eq!(cut_short(tag, "/made-up/clip.mkv"), None, "{tag}");
+        }
+        assert_eq!(cut_short("[aac @ 0x5622ffc41880] A made-up warning: Input/output error", ""), None, "no input");
     }
 
     /// This program run again as an FFmpeg that ends with 0 (`made_up`), on Windows too, where there is no
@@ -197,10 +254,11 @@ mod tests {
         });
         let back = ["nothing wrong", GONE, DAMAGE, "[in#0/avi @ 0x5] Error during demuxing: A made-up reason"].map(|again| said(&clip, UNSURE, again));
         // A folder opens on Linux and gives an error when it is read; on Windows it does not open.
-        let got = [(&clip, "nothing wrong"), (&missing, DAMAGE), (&clip, GONE), (&clip, UNSURE), (&missing, UNSURE), (&dir, UNSURE), (&on_disk, UNSURE)].map(|(input, line)| said(input, line, line));
+        let got = [(&clip, "nothing wrong"), (&missing, DAMAGE), (&clip, GONE), (&clip, UNSURE), (&clip, INVALID_DATA), (&missing, UNSURE), (&missing, INVALID_DATA), (&dir, UNSURE), (&on_disk, UNSURE)].map(|(input, line)| said(input, line, line));
         std::fs::remove_dir_all(&dir).unwrap();
         let refused = Err(crate::fault::said(crate::fault::JOB_UNREADABLE, ""));
-        assert_eq!(got, [Ok(()), Ok(()), refused.clone(), Ok(()), refused.clone(), refused.clone(), refused.clone()]);
+        assert_eq!(got[..5], [Ok(()), Ok(()), refused.clone(), Ok(()), Ok(())]);
+        assert!(got[5..].iter().all(|r| *r == refused), "{got:?}");
         assert_eq!(over, [Ok(()), refused.clone(), refused.clone(), refused.clone()], "in the place of the original");
         assert_eq!(back, [refused.clone(), refused.clone(), refused.clone(), refused], "not stopped again as it was");
     }
@@ -238,6 +296,50 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(reading, Err("cancelled".to_string()));
         assert_eq!(ffmpeg, Err("cancelled".to_string()));
+    }
+
+    /// `cargo test damaged_files_live -- --ignored --nocapture`: every file of the folder `EYECANSEE_DAMAGED`,
+    /// damaged or not, converted and copied by the `ffmpeg` of `PATH`: whatever ends with 0, as 0.79.0
+    /// asked, is kept, as long as it was before `keeps` looked into it. One conversion only: FFmpeg does not
+    /// always decode the same frames out of damaged data, and two may differ in length by themselves.
+    #[test]
+    #[ignore = "needs FFmpeg and a folder of damaged files: EYECANSEE_DAMAGED"]
+    fn damaged_files_live() {
+        use crate::ffmpeg::{CONTAINERS, Quality, Video, args};
+        let (ffmpeg, out) = (Path::new("ffmpeg"), folder("damaged-live"));
+        let new = out.join("new.mkv").to_string_lossy().into_owned();
+        let container = CONTAINERS.iter().position(|c| c.muxer == "matroska").unwrap();
+        let size = || std::fs::metadata(&new).map_or(0, |m| m.len());
+        let (go, mut reasons, mut wrong) = (AtomicBool::new(false), std::collections::BTreeMap::<String, u32>::new(), Vec::new());
+        for file in std::fs::read_dir(std::env::var("EYECANSEE_DAMAGED").unwrap()).unwrap().flatten().map(|e| e.path()) {
+            let input = file.to_string_lossy();
+            let video = |encoder| {
+                let v = Video { container, encoder, quality: Quality::Medium, audio: true, meta: true };
+                args(&v, crate::batch::Size::Same, false, Default::default(), false, (&input, &new), &["aac".into()], (&[], &Default::default()))
+            };
+            let sound = crate::audio_convert::Sound { format: 3, quality: Quality::Medium };
+            let flac = crate::audio_convert::args(sound, (&input, &new), true);
+            for a in [video("mpeg4"), video("copy"), flac] {
+                let mut cut_short = None;
+                let r = run_and(ffmpeg, &a, |_| {}, &go, |cut| {
+                    let before = size();
+                    let kept = keeps(ffmpeg, &a, cut, &go);
+                    cut_short = Some((format!("{cut:?}"), before, size()));
+                    kept
+                });
+                if let Some((said, before, after)) = &cut_short
+                    && (r.is_err() || before != after)
+                {
+                    wrong.push(format!("{input}: {said}, {before} bytes, then {after}, {r:?}"));
+                }
+                let said = cut_short.map_or(if r.is_ok() { "whole" } else { "not converted" }.to_string(), |(said, ..)| said);
+                *reasons.entry(said).or_default() += 1;
+            }
+        }
+        std::fs::remove_dir_all(&out).unwrap();
+        println!("{reasons:#?}");
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert!(reasons.keys().any(|said| !["whole", "not converted"].contains(&said.as_str())), "no file cut short in the folder");
     }
 
     /// A file that gives less than it holds, without an error, or an error half way, is not read whole.

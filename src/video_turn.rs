@@ -519,7 +519,7 @@ case "$*" in
 *-display_rotation*)
     case "$input" in
     */cut.*) head -c 1000 "$input" > "$last"; echo '[in#0/matroska,webm @ 0x5] Error during demuxing: Input/output error' >&2 ;;
-    */damaged.*) head -c 1000 "$input" > "$last"; echo '[in#0/matroska,webm @ 0x5] Error during demuxing: Invalid data found when processing input' >&2 ;;
+    */damaged.*) head -c 1000 "$input" > "$last"; echo '[in#0/matroska,webm @ 0x5] Error during demuxing: Cannot allocate memory' >&2 ;;
     */unsure.*) head -c 1000 "$input" > "$last"; echo '[in#0/matroska,webm @ 0x5] Error during demuxing: Invalid argument' >&2 ;;
     *) cat "$input" > "$last" ;;
     esac ;;
