@@ -586,7 +586,7 @@ error-too-deep = Copy stopped: too many folders one inside another in **{ $detai
 menu-about = About EyeCanSee
 menu-meta = Metadata boxes
 about-slogan = Photos, videos, 3D, CAD and PDFs: one program.
-about-tagline = Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor, for Linux and Windows
+about-tagline = One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are.
 about-license = Free software under the GNU General Public License, version 3 or later.
 about-warranty =
     It comes with no warranty, to the extent permitted by law: you use it at your own risk.

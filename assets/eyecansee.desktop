@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=EyeCanSee
-GenericName=Image and Video Viewer and Manager
-GenericName[it]=Visualizzatore e gestore di immagini e video
-Comment=Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor
-Comment[it]=Visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini
+GenericName=Multimedia Manager
+GenericName[it]=Gestore multimediale
+Comment=One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are.
+Comment[it]=Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano.
 Exec=eyecansee %f
 Icon=eyecansee
 StartupWMClass=eyecansee

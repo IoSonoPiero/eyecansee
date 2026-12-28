@@ -10,7 +10,7 @@ AppId={{26C8D984-C1DA-4C83-BE57-0DACFF7F2232}
 AppName=EyeCanSee
 AppVersion={#AppVersion}
 AppPublisher=Pierluigi Montinaro
-AppComments=A viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor
+AppComments=A multimedia manager for Linux and Windows. One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are.
 AppPublisherURL=https://github.com/IoSonoPiero/eyecansee
 AppSupportURL=https://github.com/IoSonoPiero/eyecansee/issues
 AppUpdatesURL=https://github.com/IoSonoPiero/eyecansee/releases
@@ -40,8 +40,8 @@ Name: "it"; MessagesFile: "compiler:Languages\Italian.isl"; InfoBeforeFile: "ins
 ; The name of the right-click entry and the description in Default apps, in the language of the installer.
 en.OpenWithEyeCanSee=Open with EyeCanSee
 it.OpenWithEyeCanSee=Apri con EyeCanSee
-en.AppDescription=Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor
-it.AppDescription=Visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini
+en.AppDescription=One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are.
+it.AppDescription=Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"

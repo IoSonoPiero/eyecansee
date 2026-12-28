@@ -3,7 +3,7 @@ name = "eyecansee"
 version = "0.80.0"
 edition = "2024"
 rust-version = "1.95"
-description = "A viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor, for Linux and Windows"
+description = "A multimedia manager for Linux and Windows. One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are."
 license = "GPL-3.0-or-later"
 repository = "https://github.com/IoSonoPiero/eyecansee"
 

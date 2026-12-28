@@ -584,7 +584,7 @@ error-too-deep = Copia fermata: troppe cartelle una dentro l'altra in **{ $detai
 menu-about = Informazioni su EyeCanSee
 menu-meta = Riquadri dei metadati
 about-slogan = Foto, video, 3D, CAD e PDF: un programma solo.
-about-tagline = Visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini, per Linux e Windows
+about-tagline = Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano.
 about-license = Software libero con licenza GNU General Public License, versione 3 o successiva.
 about-warranty =
     È distribuito senza alcuna garanzia, nei limiti consentiti dalla legge: lo usi a tuo rischio.
