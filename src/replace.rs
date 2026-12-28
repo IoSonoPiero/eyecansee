@@ -509,6 +509,7 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
     let mut saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let own = source::name(path);
     let (new, old) = source::save_names(path);
+    let new = op.local_file(path).map_or(new, |photo| format!("{}{}", source::parent(path), source::fat_names::new_name(&photo, own)));
     // A failed write leaves nothing (`Store::write_chunks`), the original untouched.
     // A phone that refuses the name (24/12): that of the file saved, not the hidden one.
     write(new.clone()).await.map_err(|e| if [crate::mtp::NAME_REFUSED, crate::mtp::UNEXPLAINED].contains(&e.0) { (e.0, own.to_string()) } else { e })?;
@@ -681,6 +682,7 @@ async fn make_room(op: &Store, path: &str, old: &str, how: source::Deletion) -> 
 async fn put_away(op: &Store, old: &str, own: &str, how: source::Deletion) -> Result<(), source::Error> {
     match how {
         source::Deletion::TrashFolder => op.to_trash_folder(old, own).await,
+        _ if op.local_file(old).is_some_and(|old| source::fat_names::shared(&old, None)) => Ok(()),
         _ => op.delete(old, source::Deletion::Permanent).await,
     }
 }

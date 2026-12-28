@@ -326,19 +326,31 @@ pub(super) fn rename_by_step(from: &Path, to: &Path, back: bool) -> std::io::Res
 /// its new name (`fat_names`); its folder is by the caller (`folder_on_disk`).
 #[cfg(target_os = "linux")]
 pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    match rename_flagged(from, to, libc::RENAME_NOREPLACE) {
+        Err(e) if flag_refused(&e) => rename_unflagged(from, to)?,
+        done => done?,
+    }
+    super::fat_names::on_disk(from, to, false)
+}
+
+/// `renameat2` with `flags`, and nothing more.
+#[cfg(target_os = "linux")]
+pub(crate) fn rename_flagged(from: &Path, to: &Path, flags: libc::c_uint) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
     let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
     let (a, b) = (c(from)?, c(to)?);
     // SAFETY: two paths ending in a zero, alive for the call.
-    if unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) } == 0 {
-        return super::fat_names::on_disk(from, to, false);
+    match unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), flags) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
     }
-    let e = std::io::Error::last_os_error();
-    match e.raw_os_error() {
-        // A disk that does not take the flag (NFS, disks through FUSE [Unverified]).
-        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => rename_unflagged(from, to).and_then(|()| super::fat_names::on_disk(from, to, false)),
-        _ => Err(e),
-    }
+}
+
+/// Whether `rename_flagged` failed as its disk, or the kernel, does not take the flag (NFS, disks through
+/// FUSE [Unverified]; an exchange on exFAT, and on FAT before Linux 6.0).
+#[cfg(target_os = "linux")]
+pub(crate) fn flag_refused(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP))
 }
 
 /// `rename_free`: `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` refuses a name taken; with
@@ -454,7 +466,7 @@ pub(crate) fn folder_on_disk(dir: &Path) -> std::io::Result<bool> {
     #[cfg(unix)]
     {
         #[cfg(all(test, target_os = "linux"))]
-        let _ = super::fat_names::steps::note("folder", dir);
+        super::fat_names::steps::note("folder", dir)?;
         let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
         match std::fs::File::open(dir).and_then(|d| d.sync_all()) {
             Err(e) if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS | libc::EBADF | libc::EACCES)) => Err(e),

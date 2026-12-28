@@ -9,6 +9,11 @@
 //! So each rename (`local::rename_free`, `local::rename_patient` and those made with them) ends here:
 //! the item, then the folder it is in, then the one it left. Before "done" is said, and before an
 //! original goes. On Linux, on those disks alone: on any other one call of the system (`crypt::late_names`).
+//!
+//! That is not enough when `to` has an item already (28/12/2026): the kernel itself writes the old name
+//! erased within the rename, as it throws away the item replaced on a disk mounted with `flush` (as the
+//! desktops do), and the new one only when we ask. Pulled out between the two, the file had no name
+//! at all. There the two names are exchanged instead (`swap`), and nothing goes until both are written.
 //! What Windows does there was not looked at: it stays as it was.
 
 use std::path::Path;
@@ -54,14 +59,20 @@ fn item(path: &Path) -> std::io::Result<()> {
     if !kind.is_file() && !kind.is_dir() {
         return Ok(());
     }
-    let open = std::fs::File::open(path).or_else(|e| if e.kind() == PermissionDenied { std::fs::File::options().write(true).open(path) } else { Err(e) });
-    match open {
+    match opened(path) {
         Err(e) if e.kind() == PermissionDenied => {
             log!("{path:?} not opened, so not written to the disk: {e}");
             Ok(())
         }
         open => written(&open?, path),
     }
+}
+
+/// `path` open to be written to its disk: to read, or to write where only that is allowed.
+#[cfg(target_os = "linux")]
+fn opened(path: &Path) -> std::io::Result<std::fs::File> {
+    let denied = |e: &std::io::Error| e.kind() == std::io::ErrorKind::PermissionDenied;
+    std::fs::File::open(path).or_else(|e| if denied(&e) { std::fs::File::options().write(true).open(path) } else { Err(e) })
 }
 
 /// The file or folder open as `file`, now `path`, written to its disk; one that cannot do it when asked is
@@ -73,6 +84,105 @@ pub(crate) fn written(file: &std::fs::File, path: &Path) -> std::io::Result<()> 
     #[cfg(not(test))]
     let _ = path;
     file.sync_all().or_else(|e| if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS)) { Ok(()) } else { Err(e) })
+}
+
+/// Whether `path` is the item open as `file`.
+#[cfg(target_os = "linux")]
+pub(crate) fn is(file: &std::fs::File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |m: std::fs::Metadata| (m.dev(), m.ino());
+    file.metadata().ok().map(id).is_some_and(|own| path.symlink_metadata().ok().map(id) == Some(own))
+}
+
+/// `item`, open, goes from the name `from` to `to`, of the same disk, and `other`, which has that one, to
+/// `from`: in one step, then written so that at each moment the disk has `item` under one of the two, and
+/// a file of the name `to`. At the end both are on the disk, their folders too.
+/// An error: whether each has the name it had, surely on the disk too, so that `other` may be what is
+/// kept, or what goes. If not, neither may be deleted. `source::flag_refused` of it: nothing was done.
+#[cfg(target_os = "linux")]
+pub(crate) fn swap((item, from): (&std::fs::File, &Path), (other, to): (&std::fs::File, &Path)) -> Result<(), (std::io::Error, bool)> {
+    let exchange = || {
+        #[cfg(test)]
+        steps::note("swapped", to)?;
+        super::rename_flagged(from, to, libc::RENAME_EXCHANGE)
+    };
+    // One after the other: the first is whole under its name before the other name is written.
+    let both = |first: &Path, then: &Path| {
+        written(item, first)?;
+        super::folder_on_disk(parent(first))?;
+        written(other, then)?;
+        super::folder_on_disk(parent(then)).map(drop)
+    };
+    exchange().map_err(|e| (e, true))?;
+    both(to, from).map_err(|e| {
+        // Never what another program put there meanwhile.
+        let back = if is(item, to) && is(other, from) { exchange().and_then(|()| both(from, to)) } else { Err(std::io::ErrorKind::NotFound.into()) };
+        log!("{from:?} and {to:?} exchanged, not written to the disk: {e}; given back: {back:?}");
+        (e, back.is_ok())
+    })
+}
+
+/// The new file `temp`, whole on the disk, takes the name of `real`, which goes (`swap`). `None`: not on a
+/// FAT disk, or one that does not exchange names, and nothing was done. An error: `temp` is gone, unless
+/// it may be the only whole one.
+#[cfg(target_os = "linux")]
+pub(crate) fn take_over(temp: &Path, real: &Path) -> Option<std::io::Result<()>> {
+    if !late(parent(real)) {
+        return None;
+    }
+    let (new, old) = (opened(temp).ok()?, opened(real).ok()?);
+    match swap((&new, temp), (&old, real)) {
+        Err((e, _)) if super::flag_refused(&e) => return None,
+        Err((e, sure)) => {
+            if sure {
+                let _ = std::fs::remove_file(temp);
+            }
+            return Some(Err(e));
+        }
+        Ok(()) => {}
+    }
+    let remove = || {
+        #[cfg(test)]
+        steps::note("removed", temp)?;
+        std::fs::remove_file(temp)
+    };
+    if is(&old, temp)
+        && !shared(temp, None)
+        && let Err(e) = remove()
+    {
+        log!("replace {real:?}: the original left as {temp:?}: {e}");
+    }
+    Some(super::folder_on_disk(parent(real)).map(drop))
+}
+
+/// Whether the hidden `file` may be a second name of the bytes of `photo`, or of another file hidden next to
+/// it: of the same size and date, on a FAT disk. A rename writes the new name before the old one is
+/// erased: pulled out between the two, the disk has both, and nothing says so. One of them deleted or
+/// written over, the other is lost: it stays as it is, hidden (28/12/2026). A copy has a date of its own,
+/// and what the disk itself knows for one file with two names is no such thing.
+pub(crate) fn shared(file: &Path, photo: Option<&Path>) -> bool {
+    if !late(parent(file)) {
+        return false;
+    }
+    #[cfg(unix)]
+    let number = |m: &std::fs::Metadata| std::os::unix::fs::MetadataExt::ino(m);
+    #[cfg(not(unix))]
+    let number = |_: &std::fs::Metadata| 0;
+    let what = |p: &Path| p.symlink_metadata().ok().filter(|m| m.is_file() && m.len() > 0).map(|m| (m.len(), m.modified().ok(), number(&m)));
+    let (Some(own), Ok(items)) = (what(file), std::fs::read_dir(parent(file))) else { return false };
+    let hidden = items.flatten().filter(|i| super::leftover(&i.file_name().to_string_lossy())).map(|i| i.path());
+    let twin = hidden.chain(photo.map(Path::to_path_buf)).find(|p| what(p).is_some_and(|w| (w.0, w.1) == (own.0, own.1) && w.2 != own.2));
+    if let Some(twin) = &twin {
+        log!("{file:?} has the size and date of {twin:?}: maybe the same bytes on the disk, left hidden");
+    }
+    twin.is_some()
+}
+
+/// The hidden name, with no folder, under which the new version of `photo`, named `own`, is written: that of
+/// `save_names`, or another one (`copy_name`) when a file has it that must not be written over (`shared`).
+pub(crate) fn new_name(photo: &Path, own: &str) -> String {
+    let new = super::save_names(own).0;
+    if shared(&photo.with_file_name(&new), Some(photo)) { crate::trash::copy_name(own) } else { new }
 }
 
 /// Every folder of the item `top`, just copied, and the one that holds it, written to a FAT disk:
@@ -127,6 +237,8 @@ pub(crate) mod steps {
 
     static WATCHED: Mutex<Vec<(PathBuf, Vec<String>)>> = Mutex::new(Vec::new());
     static REFUSED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    static NO_SWAP: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    static FAILS: Mutex<Vec<(PathBuf, usize, bool)>> = Mutex::new(Vec::new());
 
     /// What happens below `dir`, a real path, is noted from now on.
     pub(crate) fn watch(dir: &Path) {
@@ -138,11 +250,35 @@ pub(crate) mod steps {
         REFUSED.lock().unwrap().push(dir.to_path_buf());
     }
 
+    /// The disk of `dir` does not exchange names, as exFAT.
+    pub(crate) fn no_swap(dir: &Path) {
+        NO_SWAP.lock().unwrap().push(dir.to_path_buf());
+    }
+
+    /// The step `n` below `dir` from now, the first being 0, fails: EIO. With `on` all those after it too.
+    pub(crate) fn fail(dir: &Path, n: usize, on: bool) {
+        let mut fails = FAILS.lock().unwrap();
+        fails.retain(|(d, ..)| d != dir);
+        fails.push((dir.to_path_buf(), n, on));
+    }
+
     pub(crate) fn note(what: &str, path: &Path) -> std::io::Result<()> {
         if let Some((dir, steps)) = WATCHED.lock().unwrap().iter_mut().find(|(dir, _)| path.starts_with(dir)) {
             steps.push(format!("{what} {}", path.strip_prefix(dir).unwrap().display()));
         }
-        match what == "item" && REFUSED.lock().unwrap().iter().any(|dir| path.starts_with(dir)) {
+        let below = |dirs: &Mutex<Vec<PathBuf>>| dirs.lock().unwrap().iter().any(|dir| path.starts_with(dir));
+        if what == "swapped" && below(&NO_SWAP) {
+            return Err(std::io::Error::from_raw_os_error(libc::EINVAL));
+        }
+        let mut fails = FAILS.lock().unwrap();
+        let at = fails.iter().position(|(dir, ..)| path.starts_with(dir));
+        let now = at.is_some_and(|at| fails[at].1 == 0);
+        match at {
+            Some(at) if now && !fails[at].2 => _ = fails.remove(at),
+            Some(at) => fails[at].1 = fails[at].1.saturating_sub(1),
+            None => {}
+        }
+        match now || what == "item" && below(&REFUSED) {
             true => Err(std::io::Error::from_raw_os_error(libc::EIO)),
             false => Ok(()),
         }
@@ -160,5 +296,9 @@ pub(crate) mod steps {
 
 #[cfg(all(test, target_os = "linux"))]
 mod live;
+#[cfg(all(test, target_os = "linux"))]
+mod live_gap;
+#[cfg(all(test, target_os = "linux"))]
+mod shared_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

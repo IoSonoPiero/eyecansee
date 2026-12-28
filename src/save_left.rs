@@ -86,7 +86,7 @@ impl Store {
         let (old, photo) = (file.path.as_str(), format!("{dir}{own}"));
         let there = |end| hidden_there(names, own, end).is_some();
         // Under gvfs a rename can lose a file (#45); a copy in place may have cut the photo.
-        if self.gvfs(old) || there(INPLACE) {
+        if self.gvfs(old) || there(INPLACE) || self.shared(old, &photo) {
             return None;
         }
         if !self.quiet(file, now) {

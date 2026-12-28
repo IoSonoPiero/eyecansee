@@ -1,6 +1,8 @@
 //! An item of this computer sent to the system trash (the `trash` crate), and on a FAT disk of Linux
 //! what goes there written to the disk before it is said deleted (D460, `source::fat_names`): the crate
 //! only renames it, and a stick pulled out within half a minute had an empty file in its trash.
+//! There, when the trash is on the same disk, the item is moved by `fat` and not by the crate, whose rename
+//! goes over an empty file: for a moment the disk had the item under no name (28/12/2026).
 //! And what a refused deletion leaves in the trash taken away (CESVUO): the crate takes the name there with
 //! an empty file, which stays when the item cannot be moved over it.
 
@@ -14,6 +16,9 @@ pub(crate) fn delete(item: &Path) -> Result<(), ::trash::Error> {
     #[cfg(not(target_os = "linux"))]
     ::trash::delete(item)
 }
+
+#[cfg(target_os = "linux")]
+mod fat;
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -32,6 +37,14 @@ mod linux {
         // it always did; a link is not followed, a pipe not waited on.
         let open = || File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(item).inspect_err(|e| log!("{item:?} not opened, so not written to the disk: {e}"));
         let late = if crate::crypt::late_names(dir) { open().ok().map(|file| (file, bins(item).into_iter().filter(|bin| !whole(bin)).collect::<Vec<_>>())) } else { None };
+        if let Some((file, _)) = &late
+            && let Some(sent) = super::fat::send(item, file)
+        {
+            return sent.map_err(|source| {
+                log!("{item:?} not sent to the trash of its disk: {source}");
+                ::trash::Error::FileSystem { path: item.into(), source }
+            });
+        }
         let seats = Seats::before(item);
         ::trash::delete(item).inspect_err(|_| seats.iter().for_each(Seats::clear))?;
         #[cfg(test)]
@@ -45,7 +58,7 @@ mod linux {
 
     /// `file`, which was `item` of the folder `dir`, written to the disk where it is now, with what the
     /// trash needs to show it: its note and their folders, those of a trash just made (`new`) too.
-    fn written(file: &File, item: &Path, dir: &Path, new: &[PathBuf]) -> std::io::Result<()> {
+    pub(super) fn written(file: &File, item: &Path, dir: &Path, new: &[PathBuf]) -> std::io::Result<()> {
         // Gone from there: the trash is on another disk, and it was copied.
         let now = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok().filter(|p| p.symlink_metadata().is_ok());
         fat_names::written(file, now.as_deref().unwrap_or(item))?;
@@ -116,7 +129,7 @@ mod linux {
     }
 
     /// The note of `name` in the trash `bin`.
-    fn note(bin: &Path, name: &OsStr) -> PathBuf {
+    pub(super) fn note(bin: &Path, name: &OsStr) -> PathBuf {
         let mut own = name.to_os_string();
         own.push(".trashinfo");
         bin.join("info").join(own)
@@ -139,7 +152,7 @@ mod linux {
     }
 
     /// Whether the trash `bin` is there with its two folders.
-    fn whole(bin: &Path) -> bool {
+    pub(super) fn whole(bin: &Path) -> bool {
         bin.join("files").is_dir() && bin.join("info").is_dir()
     }
 }

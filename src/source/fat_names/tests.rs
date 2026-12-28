@@ -211,6 +211,46 @@ fn a_rename_through_a_hidden_name_gives_it_back() {
     assert!(names.len() == 2 && from.exists(), "{names:?}");
 }
 
+/// Save over a file, which goes for good: the new one has its name on the disk before the old one goes.
+/// On a disk that does not exchange names, one rename as before.
+#[test]
+fn a_save_over_a_file_exchanges_the_names() {
+    let s = stick("exchange");
+    let save = |text: &str| s.rt.block_on(crate::replace::write_file(&s.op, "stick/a/x.jpg", text.len() as u64, crate::replace::whole(text.as_bytes().to_vec()), Some(true)));
+    save("saved, made up").unwrap();
+    assert_eq!(s.steps(), ["swapped stick/a/x.jpg", "item stick/a/x.jpg", "folder stick/a", "item stick/a/(hidden)", "folder stick/a", "removed stick/a/(hidden)", "folder stick/a"]);
+    let names = || std::fs::read_dir(s.dir.join("stick/a")).unwrap().count();
+    assert_eq!((s.holds("stick/a/x.jpg").as_deref(), names()), (Some("saved, made up"), 2));
+    // The disk fails at each step, once or from there on: a whole file has the name, the old one while
+    // the new one is not surely written, and nothing hidden is left if the disk goes on.
+    for (n, on) in (0..7).flat_map(|n| [(n, false), (n, true)]) {
+        std::fs::write(s.dir.join("stick/a/x.jpg"), "before").unwrap();
+        steps::fail(&s.dir, n, on);
+        let r = save("after, made up");
+        let (what, now) = (format!("step {n} {on}: {:?}", s.steps()), s.holds("stick/a/x.jpg").unwrap());
+        // Not removed (5), and the disk going on: saved all the same.
+        assert_eq!(r.is_err(), n != 5 || on, "{what}: {r:?}");
+        let mut all: Vec<_> = std::fs::read_dir(s.dir.join("stick/a")).unwrap().map(|f| f.unwrap().path()).filter(|p| p.is_file()).collect();
+        all.retain(|p| *p != s.dir.join("stick/a/x.jpg"));
+        match (n, on) {
+            (0, _) | (1..=4, false) => assert_eq!((now.as_str(), all.len()), ("before", 0), "{what}"),
+            // Both are there, whole.
+            (1..=4, true) => {
+                let mut both = vec![now, std::fs::read_to_string(&all[0]).unwrap()];
+                both.sort();
+                assert_eq!((both, all.len()), (vec!["after, made up".to_string(), "before".into()], 1), "{what}");
+            }
+            _ => assert_eq!(now, "after, made up", "{what}"),
+        }
+        all.iter().for_each(|p| std::fs::remove_file(p).unwrap());
+    }
+    steps::fail(&s.dir, usize::MAX, false);
+    steps::no_swap(&s.dir);
+    save("again, made up").unwrap();
+    assert_eq!(s.steps(), ["swapped stick/a/x.jpg", "renamed stick/a/x.jpg", "item stick/a/x.jpg", "folder stick/a"]);
+    assert_eq!((s.holds("stick/a/x.jpg").as_deref(), names()), (Some("again, made up"), 2));
+}
+
 /// exFAT too, and a disk whose kind is not known; on any other nothing more is written than before.
 #[test]
 fn only_on_the_disks_that_need_it() {

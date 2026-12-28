@@ -472,7 +472,7 @@ fn checked(root: &Path, file: &Path, to: &Path) -> std::io::Result<()> {
 fn copy_whole(file: &Path, to: &Path) -> Result<(), source::Error> {
     let mut from = std::fs::File::open(file).map_err(said)?;
     let own = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = to.with_file_name(source::save_names(&own).0);
+    let tmp = to.with_file_name(source::fat_names::new_name(to, &own));
     let mut out = match std::fs::File::create(&tmp) {
         Ok(f) => f,
         Err(e) if crate::replace::closed_folder(&e) && std::fs::OpenOptions::new().write(true).open(to).is_ok() => {
