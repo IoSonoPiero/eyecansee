@@ -135,11 +135,88 @@ fn never_without_a_copy_on_a_real_exfat_live() {
         emptied(&disk.dir);
     }
     println!("runs of 20 with a moment without a whole copy: {with_gaps}, with two names of the same bytes: {with_two}");
+    super::live_gap::told(&format!("exFAT, runs of 20 with a moment without a whole copy: {with_gaps}, with two names of the same bytes: {with_two}"));
     assert_eq!((with_gaps, with_two), (0, 0));
 }
 
+/// Where the map of the clusters taken is.
+fn map(image: &Image) -> u64 {
+    let top = image.read(&Item { start: image.root, len: 1 << 20, valid: 0, in_a_row: false });
+    let at = (0..top.len()).step_by(32).find(|at| top[*at] == 0x81).expect("no map of the clusters");
+    image.heap + (number(&top[at + 20..at + 24]) - 2) * image.cluster
+}
+
+/// Whether a name of `folders` is on clusters that the map says free. The names are read before and after the map:
+/// one is counted only if it was there both times.
+fn broken(image: &Image, map: u64, folders: &[Item]) -> bool {
+    // The beginning of each folder: few names are in them, and a look must be shorter than a writing.
+    let head = |f: &Item| {
+        let mut b = [0u8; 1024];
+        image.file.read_exact_at(&mut b, image.heap + u64::from(f.start - 2) * image.cluster).unwrap();
+        let end = (0..b.len()).step_by(32).find(|at| b[*at] == 0).unwrap_or(b.len());
+        starts(&b[..end])
+    };
+    let names = || folders.iter().flat_map(head).collect::<Vec<u32>>();
+    let taken = |c: &u32| {
+        let mut b = [0u8; 1];
+        image.file.read_exact_at(&mut b, map + u64::from(c - 2) / 8).unwrap();
+        b[0] & 1 << ((c - 2) % 8) != 0
+    };
+    let free: Vec<u32> = names().into_iter().filter(|c| !taken(c)).collect();
+    !free.is_empty() && {
+        let after = names();
+        free.iter().any(|c| after.contains(c))
+    }
+}
+
+/// Delete of a file, and Save over a file, 20 times each, in a folder made since the disk was mounted: at no
+/// moment has the disk a name, of the file, of its copy or of its note, on clusters that the map says free. Plain
+/// deletions, last, are seen.
+#[test]
+#[ignore = "needs an exFAT image mounted: EYECANSEE_EXFAT_DIR, EYECANSEE_EXFAT_IMAGE"]
+fn never_a_name_on_free_clusters_on_a_real_exfat_live() {
+    if own_folder("source::fat_names::live_ex::never_a_name_on_free_clusters_on_a_real_exfat_live") {
+        return;
+    }
+    let disk = Disk::of("EYECANSEE_EXFAT_DIR", "eyecansee-broken-ex");
+    let image = Image::open(&var("EYECANSEE_EXFAT_IMAGE"));
+    std::fs::write(disk.dir.join("first.jpg"), "made up").unwrap();
+    disk.deleted(&disk.dir.join("first.jpg"));
+    emptied(&disk.dir);
+    all_written(&disk.top);
+    let on_disk = |p: &Path| image.folder(p.strip_prefix(&disk.top).unwrap());
+    let map = map(&image);
+    let mut with = [0; 3];
+    let start_at = std::time::Instant::now();
+    for (kind, name) in ["photo", "save", "plain"].iter().enumerate() {
+        for n in 0..20 {
+            let dir = disk.dir.join(format!("{name}-{n:02}"));
+            std::fs::create_dir(&dir).unwrap();
+            let (item, new) = (dir.join("x.jpg"), made(n + 1, 120_001));
+            std::fs::write(&item, made(n, 95_775)).unwrap();
+            all_written(&disk.top);
+            let folders = [on_disk(&dir), on_disk(&disk.trash), on_disk(&disk.trash.join("files")), on_disk(&disk.trash.join("info"))];
+            let [gaps, _, looks] = gaps(&disk.top, &|| Some((!broken(&image, map, &folders), false)), || match kind {
+                0 => disk.deleted(&item),
+                1 => disk.saved(&item, &new),
+                _ => std::fs::remove_file(&item).unwrap(),
+            });
+            assert!(kind != 1 || std::fs::read(&item).unwrap() == new);
+            println!("{name} {n}: {gaps} moments with a name on free clusters, looked at {looks} times");
+            with[kind] += usize::from(gaps > 0);
+            emptied(&disk.dir);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+    let said = format!("exFAT, runs of 20 with a name on free clusters: a file deleted {}, a save over a file {}, a plain deletion {}; {:.1} s", with[0], with[1], with[2], start_at.elapsed().as_secs_f64());
+    println!("{said}");
+    super::live_gap::told(&said);
+    assert!(with[2] > 0, "a plain deletion not seen");
+    assert_eq!(with[..2], [0, 0]);
+}
+
 /// A measure: 20 photos of 5 MB, 200 of 200 KB and a video of 200 MB sent to the trash, and the same as the `trash`
-/// crate alone does it, which copies nothing.
+/// crate alone does it, which copies nothing. And Save over a photo of 5 MB, 20 times.
 #[test]
 #[ignore = "a measure, on a FAT32 or exFAT image mounted: EYECANSEE_FAT_DIR"]
 fn times_to_the_trash_live() {
@@ -158,4 +235,10 @@ fn times_to_the_trash_live() {
             emptied(&disk.dir);
         }
     }
+    let (item, new) = (disk.dir.join("made-up.jpg"), made(1, 5_000_000));
+    std::fs::write(&item, made(0, 5_000_000)).unwrap();
+    all_written(&disk.top);
+    let start = std::time::Instant::now();
+    (0..20).for_each(|_| disk.saved(&item, &new));
+    println!("20 saves over a photo of 5 MB: {:.2} s", start.elapsed().as_secs_f64());
 }

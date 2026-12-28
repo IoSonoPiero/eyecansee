@@ -86,6 +86,43 @@ pub(crate) fn written(file: &std::fs::File, path: &Path) -> std::io::Result<()> 
     file.sync_all().or_else(|e| if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS)) { Ok(()) } else { Err(e) })
 }
 
+/// The clusters of a file just written, on a FAT disk as taken before its name has them: the FAT of Linux writes
+/// the name of a file, with its size, before the table, and a stick pulled out between the two had a name on
+/// clusters not taken, which cannot be read. Any folder `dir` of the disk, written, takes the table with it; the
+/// one of the new name writes that too, empty until the file is written.
+pub(crate) fn table_first(dir: &Path) -> std::io::Result<()> {
+    if late(dir) { super::folder_on_disk(dir).map(drop) } else { Ok(()) }
+}
+
+/// Every name changed on the disk of `dir` written to it, then `dir` itself (`folder_on_disk`): for a name that
+/// goes. The folder alone is not enough on the FAT of Linux: the first cluster of a folder made since the disk
+/// was mounted is written with the folder it was made in, not with its own, and a name erased there was still on
+/// the disk after the folder was written (28/12/2026). The file that goes is kept open by the caller until this
+/// returns: its clusters are given back as it is closed, so never before its name is off the disk. Pulled out
+/// between the two, a stick had the name on clusters given back: it cannot be read, and the kernel sets the whole
+/// disk read-only when it is deleted. A disk that cannot do it when asked is no error.
+#[cfg(target_os = "linux")]
+pub(crate) fn names_on_disk(dir: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    steps::note("disk", dir)?;
+    // A folder the tests say is such a disk is on the disk of the tests: not all of that one.
+    #[cfg(test)]
+    let real = crate::crypt::pretend::said(dir).is_none();
+    #[cfg(not(test))]
+    let real = true;
+    if real && late(dir) {
+        let folder = std::fs::File::open(dir)?;
+        // SAFETY: a folder open for the call.
+        if unsafe { libc::syncfs(std::os::fd::AsRawFd::as_raw_fd(&folder)) } != 0 {
+            let e = std::io::Error::last_os_error();
+            if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS)) {
+                return Err(e);
+            }
+        }
+    }
+    super::folder_on_disk(dir).map(drop)
+}
+
 /// Whether `path` is the item open as `file`.
 #[cfg(target_os = "linux")]
 pub(crate) fn is(file: &std::fs::File, path: &Path) -> bool {
@@ -155,7 +192,8 @@ pub(crate) fn take_over(temp: &Path, real: &Path) -> Option<std::io::Result<()>>
     {
         log!("replace {real:?}: the original left as {temp:?}: {e}");
     }
-    Some(super::folder_on_disk(parent(real)).map(drop))
+    // `old` is open until its name is off the disk.
+    Some(names_on_disk(parent(real)))
 }
 
 /// Whether the hidden `file` may be a second name of the bytes of `photo`, or of another file hidden next to

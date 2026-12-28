@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::fat::{empty, make, not_here, numbered, parent, same, text};
-use super::linux::{note, whole};
+use super::linux::note;
 use crate::source::fat_names::{self, is};
 use crate::source::{flag_refused, folder_on_disk, rename_flagged, rename_unflagged};
 
@@ -59,7 +59,8 @@ pub(super) fn send((file, item, was): (&File, &Path, &Metadata), bin: &Path, (pl
         // Written to since it was read: not whole in the trash.
         if same(file, item, was) { std::fs::remove_file(item) } else { Err(ErrorKind::ResourceBusy.into()) }
     });
-    let Err(e) = sent else { return Some(folder_on_disk(parent(item)).map(drop)) };
+    // `file` is open until the name is off the disk: only then its clusters are given back (`names_on_disk`).
+    let Err(e) = sent else { return Some(fat_names::names_on_disk(parent(item))) };
     // Not there, or not known to be: the copy may be the only one.
     if copy.whole && item.symlink_metadata().is_err() {
         log!("{item:?} copied to {:?}, and no longer seen there: {e}", copy.at);
@@ -84,12 +85,11 @@ struct Copy<'a> {
 impl<'a> Copy<'a> {
     /// The empty file, never one that is there.
     fn made(bin: &'a Path, mark: &str) -> Result<Self> {
-        let new = !whole(bin);
         make(bin)?;
-        // What is written in a new one is of the folder above until that is written once.
-        if new {
-            folder_on_disk(parent(bin))?;
-        }
+        // What is written in a folder made since the disk was mounted is of the folder above until that is written
+        // once: always, as another program may have made the trash. Otherwise the hidden name erased by the rename
+        // stayed on the disk next to the new one.
+        folder_on_disk(parent(bin))?;
         for n in 1.. {
             let at = bin.join(format!("{HIDDEN}{mark}-{n}"));
             #[cfg(test)]
@@ -139,6 +139,8 @@ impl<'a> Copy<'a> {
         }
         crate::replace::keep(&copy, item, was);
         copy.set_times(FileTimes::new().set_accessed(was.accessed()?).set_modified(was.modified()?))?;
+        // Not the folder of the hidden name, which would be on the disk empty.
+        fat_names::table_first(&self.bin.join("files"))?;
         fat_names::written(&copy, &self.at)?;
         // Closed before anything else is changed: a disk mounted with `flush` writes at the closing too.
         drop(copy);
@@ -166,6 +168,7 @@ impl<'a> Copy<'a> {
             if let Err(e) = was.modified().and_then(|date| paper.set_modified(date)) {
                 log!("{note:?} without the date of {item:?}: {e}");
             }
+            fat_names::table_first(&files)?;
             fat_names::written(&paper, &note)?;
             drop(paper);
             folder_on_disk(&info)?;
@@ -204,7 +207,10 @@ impl<'a> Copy<'a> {
         };
         let copy = || if is(&self.file, &self.at) { remove(&self.at) } else { self.at.symlink_metadata().is_err() };
         let note = || self.note.as_deref().is_none_or(remove);
-        if self.at.parent() == Some(self.bin) { note() & copy() } else { copy() && note() }
+        let gone = if self.at.parent() == Some(self.bin) { note() & copy() } else { copy() && note() };
+        // The copy is open until its name is off the disk.
+        let off = fat_names::names_on_disk(parent(&self.at)).inspect_err(|e| log!("{:?}, made for the trash and given up: its name not known to be off the disk: {e}", self.at));
+        gone && off.is_ok()
     }
 }
 

@@ -156,14 +156,21 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
 
 /// The file of `chunks` written into `f`, just made as `to`, flushed to the disk (as OpenDAL's
 /// writer did: a full disk or a network share that fails says so here at the latest) and, with
-/// `like`, given what the file it replaces has (`keep`). Deleted at any failure, and by `cancel`.
+/// `like`, given what the file it replaces has (`keep`). On a FAT disk of Linux its clusters are written
+/// as taken first (`fat_names::table_first`). Deleted at any failure, and by `cancel`.
 fn write_new(mut f: File, to: &Path, (chunks, cancel): (&mut Chunks, &Cancel), like: Option<(&Path, &Metadata)>) -> Result<(), Error> {
     let disk = at(to, "write");
     let r = fill(&mut f, to, (chunks, cancel), &disk).and_then(|()| {
         if let Some((real, meta)) = like {
             keep(&f, real, meta);
         }
-        f.sync_all().map_err(&disk)
+        let on_disk = || {
+            source::fat_names::table_first(to.parent().unwrap_or(to))?;
+            #[cfg(all(test, target_os = "linux"))]
+            source::fat_names::steps::note("new", to)?;
+            f.sync_all()
+        };
+        on_disk().map_err(&disk)
     });
     if r.is_err() {
         drop(f);

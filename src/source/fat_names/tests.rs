@@ -211,31 +211,32 @@ fn a_rename_through_a_hidden_name_gives_it_back() {
     assert!(names.len() == 2 && from.exists(), "{names:?}");
 }
 
-/// Save over a file, which goes for good: the new one has its name on the disk before the old one goes.
+/// Save over a file, which goes for good: the clusters of the new one are taken on the disk before its hidden
+/// name has them (`table_first`), and it has its own name there before the old one goes.
 /// On a disk that does not exchange names, one rename as before.
 #[test]
 fn a_save_over_a_file_exchanges_the_names() {
     let s = stick("exchange");
     let save = |text: &str| s.rt.block_on(crate::replace::write_file(&s.op, "stick/a/x.jpg", text.len() as u64, crate::replace::whole(text.as_bytes().to_vec()), Some(true)));
     save("saved, made up").unwrap();
-    assert_eq!(s.steps(), ["swapped stick/a/x.jpg", "item stick/a/x.jpg", "folder stick/a", "item stick/a/(hidden)", "folder stick/a", "removed stick/a/(hidden)", "folder stick/a"]);
+    assert_eq!(s.steps(), ["folder stick/a", "new stick/a/(hidden)", "swapped stick/a/x.jpg", "item stick/a/x.jpg", "folder stick/a", "item stick/a/(hidden)", "folder stick/a", "removed stick/a/(hidden)", "disk stick/a", "folder stick/a"]);
     let names = || std::fs::read_dir(s.dir.join("stick/a")).unwrap().count();
     assert_eq!((s.holds("stick/a/x.jpg").as_deref(), names()), (Some("saved, made up"), 2));
     // The disk fails at each step, once or from there on: a whole file has the name, the old one while
     // the new one is not surely written, and nothing hidden is left if the disk goes on.
-    for (n, on) in (0..7).flat_map(|n| [(n, false), (n, true)]) {
+    for (n, on) in (0..10).flat_map(|n| [(n, false), (n, true)]) {
         std::fs::write(s.dir.join("stick/a/x.jpg"), "before").unwrap();
         steps::fail(&s.dir, n, on);
         let r = save("after, made up");
         let (what, now) = (format!("step {n} {on}: {:?}", s.steps()), s.holds("stick/a/x.jpg").unwrap());
-        // Not removed (5), and the disk going on: saved all the same.
-        assert_eq!(r.is_err(), n != 5 || on, "{what}: {r:?}");
+        // Not removed (7), and the disk going on: saved all the same.
+        assert_eq!(r.is_err(), n != 7 || on, "{what}: {r:?}");
         let mut all: Vec<_> = std::fs::read_dir(s.dir.join("stick/a")).unwrap().map(|f| f.unwrap().path()).filter(|p| p.is_file()).collect();
         all.retain(|p| *p != s.dir.join("stick/a/x.jpg"));
         match (n, on) {
-            (0, _) | (1..=4, false) => assert_eq!((now.as_str(), all.len()), ("before", 0), "{what}"),
+            (0..=2, _) | (3..=6, false) => assert_eq!((now.as_str(), all.len()), ("before", 0), "{what}"),
             // Both are there, whole.
-            (1..=4, true) => {
+            (3..=6, true) => {
                 let mut both = vec![now, std::fs::read_to_string(&all[0]).unwrap()];
                 both.sort();
                 assert_eq!((both, all.len()), (vec!["after, made up".to_string(), "before".into()], 1), "{what}");
@@ -247,11 +248,12 @@ fn a_save_over_a_file_exchanges_the_names() {
     steps::fail(&s.dir, usize::MAX, false);
     steps::no_swap(&s.dir);
     save("again, made up").unwrap();
-    assert_eq!(s.steps(), ["swapped stick/a/x.jpg", "renamed stick/a/x.jpg", "item stick/a/x.jpg", "folder stick/a"]);
+    assert_eq!(s.steps(), ["folder stick/a", "new stick/a/(hidden)", "swapped stick/a/x.jpg", "renamed stick/a/x.jpg", "item stick/a/x.jpg", "folder stick/a"]);
     assert_eq!((s.holds("stick/a/x.jpg").as_deref(), names()), (Some("again, made up"), 2));
 }
 
-/// exFAT too, and a disk whose kind is not known; on any other nothing more is written than before.
+/// exFAT too, and a disk whose kind is not known; on any other nothing more is written than before, and of a
+/// Save over a file the new file alone.
 #[test]
 fn only_on_the_disks_that_need_it() {
     for (kind, writes) in [("exfat", true), ("fuseblk", true), ("ext4", false), ("btrfs", false), ("xfs", false), ("ntfs3", false)] {
@@ -259,5 +261,12 @@ fn only_on_the_disks_that_need_it() {
         s.rt.block_on(s.op.rename("stick/a/x.jpg", "z.jpg")).unwrap();
         create_dirs(&s.dir.join("stick/c/d")).unwrap();
         assert_eq!(!s.steps().is_empty(), writes, "{kind}");
+        s.rt.block_on(crate::replace::write_file(&s.op, "stick/b/there.jpg", 5, crate::replace::whole(b"saved".to_vec()), Some(true))).unwrap();
+        let steps = s.steps();
+        if writes {
+            assert_eq!(steps[..2], ["folder stick/b", "new stick/b/(hidden)"], "{kind}: {steps:?}");
+        } else {
+            assert_eq!(steps, ["new stick/b/(hidden)"], "{kind}");
+        }
     }
 }

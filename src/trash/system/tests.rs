@@ -63,7 +63,8 @@ fn a_trashed_item_is_written_to_a_fat_disk() {
     steps::never(&run, "copied", libc::ENOSPC);
     rt.block_on(op.delete("full.jpg", Deletion::SystemTrash)).unwrap();
     let hidden = "data/Trash/(hidden)";
-    assert_eq!(steps::taken(&run), [[format!("made {hidden}"), format!("copied {hidden}"), format!("cleared {hidden}")].to_vec(), sent("full.jpg")].concat());
+    let given_up = ["folder data".into(), format!("made {hidden}"), format!("copied {hidden}"), format!("cleared {hidden}"), "disk data/Trash".into(), "folder data/Trash".into()];
+    assert_eq!(steps::taken(&run), [given_up.to_vec(), sent("full.jpg")].concat());
     // One that cannot be read goes as it always did.
     std::fs::set_permissions(run.join("work/closed.jpg"), std::fs::Permissions::from_mode(0o000)).unwrap();
     rt.block_on(op.delete("closed.jpg", Deletion::SystemTrash)).unwrap();
