@@ -37,9 +37,9 @@ Recommends:     mpv-libs
 %global _lto_cflags %{nil}
 
 %description
-One place to manage your photos, videos, 3D models, CAD drawings and PDFs,
-wherever they are: view, edit, convert and organize them, on computers, disks, servers and
-phones. For Linux and Windows. Written in Rust.
+A multimedia manager for Linux and Windows. One place to manage your photos, videos,
+3D models, CAD drawings and PDFs, wherever they are: view, edit, convert and organize them,
+on computers, disks, servers and phones. Free and open source. Written in Rust.
 
 %prep
 %autosetup
