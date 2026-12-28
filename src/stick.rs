@@ -113,14 +113,21 @@ pub(crate) async fn unread<T>(op: &Store, path: &str, r: Result<T, Error>) -> Re
     }
 }
 
+/// Whether the disk of `file` was unplugged, by an error `e` of a command on it that may be of a stick
+/// pulled out whatever it says (`undone`). It waits, as `gone`: off the threads of the runtime.
+pub(crate) fn out(file: &Path, e: &str) -> bool {
+    lost(file, fault::os_code(e)) || goes(file)
+}
+
 /// The result `r` of a command on `path` of `op` (Delete, Restore, Rename, New folder, the names asked
-/// before a paste), said of its disk alone when that was unplugged, the error in the log (D458, Kubuntu
-/// 28/12). `unread` waits only on an input/output error; here any may be of a stick pulled out: the
-/// library of the trash and a rename say that the file is not there (2). Not a name taken.
+/// before a paste, a folder made by a paste or by Convert), said of its disk alone when that was
+/// unplugged, the error in the log (D458, Kubuntu 28/12; D459). `unread` waits only on an input/output
+/// error; here any may be of a stick pulled out: the library of the trash and a rename say that the file
+/// is not there (2). Not a name taken.
 pub(crate) async fn undone<T>(op: &Store, path: &str, r: Result<T, Error>) -> Result<T, Error> {
     let (Err((id @ ("error-detail" | crate::source::NOT_FOUND), e)), Some(file)) = (&r, op.local_file(path)) else { return r };
-    let code = fault::os_code(e);
-    if !tokio::task::spawn_blocking(move || lost(&file, code) || goes(&file)).await.unwrap_or(false) {
+    let raw = e.clone();
+    if !tokio::task::spawn_blocking(move || out(&file, &raw)).await.unwrap_or(false) {
         return r;
     }
     log!("{path:?}: its disk is no longer there: {id} {e}");
@@ -130,7 +137,8 @@ pub(crate) async fn undone<T>(op: &Store, path: &str, r: Result<T, Error>) -> Re
 /// Why a work stops at the error `e` of one of its files, read or written in `places` (each a file or
 /// a folder), when a disk was unplugged (D434, 27/12): each file left would be tried for nothing, as
 /// with a phone (`mtp::stops`, asked first). It is `GONE` alone, without a name, which
-/// `mtp::unanswering` knows; of a work on one file only, `alone` its name, the sentence with a name.
+/// `mtp::unanswering` knows; of a work on one file only, `alone` its name, the sentence with a name
+/// (also when `e` is `GONE` alone, by `undone`).
 /// `None`: `e` is of that file alone, its disk there, or Cancel. Its code is not looked at here, where
 /// it may be of any of the places, a share too: `told` did, knowing the file.
 pub(crate) fn stops(places: &[(&Store, &str)], e: &Error, alone: Option<&str>) -> Option<Error> {
@@ -140,7 +148,7 @@ pub(crate) fn stops(places: &[(&Store, &str)], e: &Error, alone: Option<&str>) -
     }
     log!("a disk unplugged stops the work: {e:?}");
     Some(match alone {
-        Some(_) if said => e.clone(),
+        Some(_) if said && e.1 != GONE => e.clone(),
         Some(name) => fault::job_failed(name, GONE),
         None => ("error-detail", GONE.to_string()),
     })

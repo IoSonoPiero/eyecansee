@@ -377,7 +377,10 @@ fn undone_notice(i18n: &crate::i18n::I18n, cut: bool, intro: &[String; 2], repor
         let named = left.iter().filter(|(_, why)| f(why));
         named
             .map(|(path, why)| match why {
-                Why::Failed(e) if !e.is_empty() => Entry { why: e.clone(), whole: Some(format!("{path}: {e}")), ..Entry::below(top, path) },
+                Why::Failed(e) if !e.is_empty() => {
+                    let why = i18n.undo_failed(e);
+                    Entry { whole: Some(format!("{path}: {why}")), why, ..Entry::below(top, path) }
+                }
                 _ => Entry::below(top, path),
             })
             .collect()
@@ -893,6 +896,25 @@ pub(crate) mod tests {
             assert_eq!((said(2, 2), said(1, 0)), (copies.clone(), back.clone()));
             assert_eq!(said(3, 2), format!("{back} {copies}"));
             assert_eq!(said(0, 0), undone_text(&i18n, true, 0, "a"));
+        }
+    }
+
+    /// D459: why an item was not undone is said in words, in the list and in Copy: the disk unplugged, a
+    /// refusal of the system; anything else is "unexpected error", never the text as it came, but what
+    /// Windows says of its Recycle Bin. Made-up paths.
+    #[test]
+    fn an_error_of_an_undo_is_said_in_words() {
+        let denied = "Permission denied (os error 13)".to_string();
+        let [other, bin] = [crate::fault::tests::trash_unsaid_texts()[0].clone(), crate::fault::tests::trash_hresult_texts()[0].clone()];
+        for (lang, disk, access, unexpected) in [("en", "the disk was disconnected", "access denied", "unexpected error"), ("it", "il disco è stato scollegato", "accesso negato", "errore imprevisto")] {
+            let i18n = I18n::new(lang);
+            for (raw, said) in [(crate::stick::GONE.to_string(), disk), (denied.clone(), access), (other.clone(), unexpected), ("made up".into(), unexpected), (bin.clone(), &bin)] {
+                let left = vec![(PathBuf::from("/d/b/x.jpg"), Why::Failed(raw)), (PathBuf::from("/d/b/w.jpg"), Why::InTrash)];
+                let n = undone_notice(&i18n, false, &Default::default(), &Report { left, ..Report::default() });
+                let (text, copy) = (plain(&n.text), n.copy.unwrap());
+                let heading = plain(&i18n.t_args("undo-failed-heading", &[("n", "1")]));
+                assert!(text.contains(&format!("{heading}\n- x.jpg: {said}")) && copy.contains(&format!("- /d/b/x.jpg: {said}")), "{lang}: {text}\n{copy}");
+            }
         }
     }
 

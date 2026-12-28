@@ -306,7 +306,8 @@ pub async fn undo(rec: Record, how: Option<Deletion>, u: Arc<Undoing>) -> Report
         // A move whose original stayed, both as they were: the copy goes, as after a copy. The
         // original gone since: the copy is all there is, put back; changed: nothing is touched.
         let stayed = rec.cut && original_there(&e).await;
-        let r = if rec.cut && !stayed { put_back(&e, &u).await } else { trash_copy(&rec.to, &e, how).await };
+        let back = rec.cut && !stayed;
+        let r = if back { put_back(&e, &u).await } else { trash_copy(&rec.to, &e, how).await };
         report.left.append(&mut u.stayed.lock().unwrap());
         match r {
             Ok(()) => {
@@ -315,10 +316,14 @@ pub async fn undo(rec: Record, how: Option<Deletion>, u: Arc<Undoing>) -> Report
                 if let Some(a) = &e.replaced
                     && let Err(why) = crate::replaced::back_from_trash(a, &trash, &u.half).await
                 {
-                    report.left.push((a.place().to_path_buf(), why));
+                    report.left.push((a.place().to_path_buf(), unplugged(why, vec![a.place().to_path_buf()]).await));
                 }
             }
-            Err(Some(why)) => left(&mut report, &e, why),
+            Err(Some(why)) => {
+                // An error of the way back may be of either disk.
+                let from = (back && matches!(why, Why::Failed(_))).then(|| e.from.clone());
+                left(&mut report, &e, unplugged(why, std::iter::once(e.to.clone()).chain(from).collect()).await);
+            }
             // Cancel in the middle of a file copied back: the item stays where it was put.
             Err(None) => {
                 report.rest = std::iter::once(e).chain(items).chain(dirs).collect();
@@ -336,6 +341,24 @@ pub async fn undo(rec: Record, how: Option<Deletion>, u: Arc<Undoing>) -> Report
         let _ = std::fs::remove_dir(&e.to);
     }
     report
+}
+
+/// `why` an item was left, said of its disk alone when that of one of `places`, its paths, was unplugged,
+/// the error in the log (D459): "changed since", "not in the trash" and the system's own words are for a
+/// disk that is there. It is waited for (`stick::out`), but not for an item changed and still in its place.
+async fn unplugged(why: Why, places: Vec<PathBuf>) -> Why {
+    let raw = match &why {
+        Why::Failed(raw) => raw.clone(),
+        Why::Changed | Why::Gone => String::new(),
+        _ => return why,
+    };
+    log!("undo: {places:?} left: {why:?}");
+    let changed = why == Why::Changed;
+    let out = move |file: &PathBuf| if changed && file.symlink_metadata().is_ok() { crate::stick::lost(file, None) } else { crate::stick::out(file, &raw) };
+    match tokio::task::spawn_blocking(move || places.iter().any(out)).await {
+        Ok(true) => Why::Failed(crate::stick::GONE.to_string()),
+        _ => why,
+    }
 }
 
 /// The item `e` left as it was, and the file it replaced left in the trash, said in the report
@@ -767,6 +790,68 @@ mod tests {
     fn run_how(rt: &tokio::runtime::Runtime, last: Last, how: Deletion) -> Report {
         let Last::Local(rec) = last else { panic!("no undo of a local paste") };
         rt.block_on(undo(rec, Some(how), Arc::new(Undoing::default())))
+    }
+
+    /// D459: the undo of a copy and of a move with the stick pulled out, the one they went to or, of a move,
+    /// the one they came from: said of the disk, not "changed since" nor in the system's words. With the
+    /// disk there, as before: the item gone is "changed", the place that cannot be made is an error.
+    #[test]
+    fn an_undo_on_a_stick_pulled_out_says_the_disk() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for (cut, out) in [(false, "b"), (true, "b"), (true, "a")] {
+            for pulled in [true, false] {
+                let dir = folder(&format!("stick-{cut}-{out}-{pulled}"));
+                let op = store(&dir);
+                let last = paste(&rt, &op, &["a/x.jpg", "a/sub/"], cut, HashMap::new());
+                if pulled {
+                    crate::stick::pretend::pull(&op.local_file(out).unwrap());
+                } else {
+                    std::fs::remove_dir_all(dir.join(out)).unwrap();
+                    std::fs::write(dir.join(out), "").unwrap();
+                }
+                let report = run(&rt, last);
+                let _ = std::fs::remove_dir_all(&dir);
+                assert_eq!((report.done, report.left.len(), report.rest.len()), (0, 3, 0), "{cut} {out} {pulled}: {report:?}");
+                for (path, why) in &report.left {
+                    let gone = *why == Why::Failed(crate::stick::GONE.into());
+                    assert_eq!(gone, pulled, "{cut} {out}: {path:?} {why:?}");
+                    assert!(pulled || if out == "b" { *why == Why::Changed } else { matches!(why, Why::Failed(_)) }, "{path:?} {why:?}");
+                }
+            }
+        }
+    }
+
+    /// D459: the disk goes a moment after the error, the files still seen: the trash that refuses a copy,
+    /// and a file replaced not found in the trash. One that stays: the error as it came, and "not in the
+    /// trash".
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn an_undo_whose_disk_goes_a_moment_later_says_the_disk() {
+        use crate::stick::pretend;
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for goes in [true, false] {
+            let dir = folder(&format!("stick-soon-{goes}")).canonicalize().unwrap();
+            std::fs::write(dir.join("b/x.jpg"), b"old").unwrap();
+            std::fs::write(dir.join("a/w.jpg"), b"w").unwrap();
+            let op = store(&dir);
+            let last = paste_as(&rt, &op, (&["a/x.jpg"], false, replace(&["a/x.jpg"])), TO_TRASH).unwrap();
+            std::fs::remove_dir_all(dir.join("b").join(TRASH_DIR)).unwrap();
+            pretend::on_disk(&dir.join("b"), move |sys| {
+                if goes && sys.join("dev/block/8:17").exists() {
+                    pretend::gone_from(sys);
+                }
+            });
+            let gone = Why::Failed(crate::stick::GONE.into());
+            let report = run(&rt, last);
+            let left: Vec<_> = report.left.iter().map(|(p, w)| (last_two(p), w.clone())).collect();
+            assert_eq!(left, [("b/x.jpg".into(), if goes { gone.clone() } else { Why::Gone })], "goes: {goes}");
+            let last = paste(&rt, &op, &["a/w.jpg"], false, HashMap::new());
+            std::fs::write(dir.join("b").join(TRASH_DIR), b"a file where the trash folder goes").unwrap();
+            let report = run_how(&rt, last, Deletion::TrashFolder);
+            assert_eq!(read(&dir, "b/w.jpg"), "w");
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(matches!(&report.left[..], [(_, Why::Failed(e))] if (Why::Failed(e.clone()) == gone) == goes), "goes: {goes}: {report:?}");
+        }
     }
 
     /// D245: the folder `a/sub/` moved into `b/`, merged into the one there (`b/sub/y.mp4`

@@ -187,3 +187,31 @@ fn one_picture_into_a_disk() {
     let said = ["en", "it"].map(|lang| failed.iter().map(|(id, detail)| crate::i18n::I18n::new(lang).error(id, detail)).collect::<Vec<_>>());
     assert_eq!(said, [["b.tif: the disk was disconnected"], ["b.tif: il disco è stato scollegato"]]);
 }
+
+/// D459: the folder the new files go into, not made as its stick was pulled out: said on top, no picture
+/// tried; with the disk there (a file where the folder's own goes) the error is of the folder, as before.
+#[test]
+fn a_folder_not_made_on_a_stick_pulled_out_says_the_disk() {
+    for pulled in [true, false] {
+        let (dir, op) = pc(&format!("made-{pulled}"));
+        std::fs::write(dir.join("a.png"), picture()).unwrap();
+        std::fs::write(dir.join("b.png"), picture()).unwrap();
+        if pulled {
+            std::fs::create_dir(dir.join("stick")).unwrap();
+            crate::stick::pretend::pull(&op.local_file("stick").unwrap());
+        } else {
+            std::fs::write(dir.join("stick"), "").unwrap();
+        }
+        let p = converted(&op, vec!["a.png".into(), "b.png".into()], (&op, "stick/out/".into()), Job { format: Some(Format::Jpeg), ..Default::default() });
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(p.finished.load(Ordering::Relaxed) && p.saved.lock().unwrap().is_empty() && p.current.lock().unwrap().is_empty());
+        let failed = p.failed.lock().unwrap().clone();
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        for (lang, said) in [("en", "The disk was disconnected."), ("it", DISK)] {
+            assert_eq!(crate::i18n::I18n::new(lang).error(failed[0].0, &failed[0].1) == said, pulled, "{lang}: {failed:?}");
+        }
+        if pulled {
+            told_of(&p, 2, DISK);
+        }
+    }
+}
