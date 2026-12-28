@@ -302,6 +302,12 @@ pub(crate) async fn renamed(from: &Store, src: &str, (to, to_dir, dest): (&Store
         Aside::Nothing => None,
     };
     if let Err(e) = from.move_into(src, to_dir, name(dest)).await {
+        // It went, but the disk did not write it (`fat_names`): nothing is left here to copy. Not
+        // there any more before it was renamed (2), it is said by the copy.
+        let at = |op: &Store, path| op.local_file(path).filter(|_| !op.gvfs(path)).map(|f| f.symlink_metadata().is_ok());
+        if crate::fault::os_code(&e.1) != Some(2) && (at(from, src), at(to, dest)) == (Some(false), Some(true)) {
+            return Err(e);
+        }
         if let Some(a) = away {
             let why = e.1.clone();
             if let Ok(Some(e)) = tokio::task::spawn_blocking(move || not_back(&a, &why)).await {

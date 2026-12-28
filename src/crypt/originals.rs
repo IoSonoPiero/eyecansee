@@ -328,7 +328,10 @@ fn remove(_: &Path, file: &File) -> Result<(), Left> {
 /// given its own back.
 #[cfg(unix)]
 pub(super) fn hide(path: &Path, hidden: &Path, file: &File) -> Result<(), Left> {
-    named(hidden, || crate::source::rename_free(path, hidden))?;
+    if let Err(left) = named(hidden, || crate::source::rename_free(path, hidden)) {
+        // Renamed, but not written to the disk (`source::fat_names`): its own name back.
+        return Err(if disk::is_at(file, hidden) { show(path, hidden, file, left) } else { left });
+    }
     if disk::is_at(file, hidden) { Ok(()) } else { Err(show(path, hidden, file, Left::Changed)) }
 }
 

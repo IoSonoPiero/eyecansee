@@ -400,7 +400,7 @@ pub(crate) fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Pa
         return Err(Some(Why::Taken));
     }
     if let Some(dir) = from.parent() {
-        std::fs::create_dir_all(dir).map_err(failed)?;
+        crate::source::fat_names::create_dirs(dir).map_err(failed)?;
     }
     match rename(to, from) {
         Ok(()) => return Ok(()),
@@ -427,7 +427,7 @@ pub(crate) fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Pa
     let mut made = Vec::new();
     *u.half.lock().unwrap() = Some(hidden.clone());
     let copied = copy_all(to, &hidden, u, &mut made);
-    let named = matches!(copied, Ok(true)).then(|| rename_free(&hidden, from));
+    let named = matches!(copied, Ok(true)).then(|| rename_free(&hidden, from).and_then(|()| crate::source::fat_names::tree_on_disk(from)));
     if !matches!(named, Some(Ok(()))) {
         take_back(&made);
     }

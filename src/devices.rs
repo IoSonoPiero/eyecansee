@@ -199,6 +199,13 @@ fn is_external(dev: &str) -> bool {
     external_in(Path::new("/sys/class/block"), dev)
 }
 
+/// Whether `path` is on an external disk, by the mount table and /sys alone.
+#[cfg(target_os = "linux")]
+pub(crate) fn on_external(path: &Path) -> bool {
+    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    disk_of(&mounts, &real_on_this_computer(path).to_string_lossy()).and_then(|d| d.strip_prefix("/dev/")).is_some_and(is_external)
+}
+
 /// `is_external` with `block` in place of /sys/class/block (a folder made by a test). A disk on
 /// USB, or a card in a slot: the memory card driver tells its kind in `device/type`, "SD" for a
 /// card, "MMC" for an eMMC, the memory soldered inside cheap laptops and mini PCs, which is no

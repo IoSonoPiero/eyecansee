@@ -234,7 +234,11 @@ impl Store {
                 let full = local_path(op, path);
                 tokio::task::spawn_blocking(move || ::trash::delete(&full)).await.map_err(|e| detail(&e))?.map_err(|e| detail(&e))
             }
-            (Store::Dal(op), Deletion::Permanent) => dal_delete(op, path).await,
+            (Store::Dal(op), Deletion::Permanent) => {
+                #[cfg(all(test, target_os = "linux"))]
+                let _ = crate::source::fat_names::steps::note("deleted", &local_path(op, path));
+                dal_delete(op, path).await
+            }
             (_, Deletion::TrashFolder) => self.to_trash_folder(path, name(path)).await,
             (Store::Mtp(phone), _) => phone.delete(path).await,
             (Store::Sftp(server), _) => server.delete(path).await,

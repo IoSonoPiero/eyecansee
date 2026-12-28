@@ -338,7 +338,7 @@ impl Store {
                 Store::Dal(op) if op.info().scheme() == "fs" => {
                     let (from, dir, dest) = (local_path(op, path), local_path(op, to_dir), local_path(op, &to));
                     tokio::task::spawn_blocking(move || {
-                        std::fs::create_dir_all(&dir)?;
+                        fat_names::create_dirs(&dir)?;
                         local::rename(&from, &dest)
                     })
                     .await

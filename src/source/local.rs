@@ -274,7 +274,8 @@ fn rename_waiting(from: &Path, to: &Path, always: bool) -> std::io::Result<()> {
     #[cfg(not(windows))]
     {
         let _ = always;
-        std::fs::rename(from, to)
+        std::fs::rename(from, to)?;
+        super::fat_names::on_disk(from, to, true)
     }
 }
 
@@ -308,16 +309,21 @@ pub(super) fn rename_new(from: &Path, to: &Path, back: bool) -> Result<(), Error
     if !only_case(from, to) {
         return Err(exists());
     }
+    rename_by_step(from, to, back).map_err(not_named)
+}
+
+/// `rename_new` of the capitals alone, through a hidden name: `from` has its own back at an error.
+pub(super) fn rename_by_step(from: &Path, to: &Path, back: bool) -> std::io::Result<()> {
     let step = (0..).map(|i| from.with_file_name(format!(".eyecansee-rename-{}-{i}", std::process::id()))).find(|p| p.symlink_metadata().is_err()).unwrap_or_default();
-    rename_waiting(from, &step, back).map_err(detail)?;
-    rename_waiting(&step, to, back).map_err(|e| {
+    // Also the first can fail once done, not written to the disk (`fat_names`).
+    rename_waiting(from, &step, back).and_then(|()| rename_waiting(&step, to, back)).inspect_err(|_| {
         let _ = rename_back(&step, from);
-        not_named(e)
     })
 }
 
 /// `from` renamed to `to` in the same folder, never over an item there (a plain rename replaces a
-/// file, and on Linux an empty folder): `AlreadyExists` then.
+/// file, and on Linux an empty folder): `AlreadyExists` then. On a FAT disk the item is written under
+/// its new name (`fat_names`); its folder is by the caller (`folder_on_disk`).
 #[cfg(target_os = "linux")]
 pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
@@ -325,12 +331,12 @@ pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
     let (a, b) = (c(from)?, c(to)?);
     // SAFETY: two paths ending in a zero, alive for the call.
     if unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) } == 0 {
-        return Ok(());
+        return super::fat_names::on_disk(from, to, false);
     }
     let e = std::io::Error::last_os_error();
     match e.raw_os_error() {
         // A disk that does not take the flag (NFS, disks through FUSE [Unverified]).
-        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => rename_unflagged(from, to),
+        Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) => rename_unflagged(from, to).and_then(|()| super::fat_names::on_disk(from, to, false)),
         _ => Err(e),
     }
 }
@@ -447,6 +453,8 @@ pub(super) fn link_or_copy(from: &Path, to: &Path, hidden: &Path) -> std::io::Re
 pub(crate) fn folder_on_disk(dir: &Path) -> std::io::Result<bool> {
     #[cfg(unix)]
     {
+        #[cfg(all(test, target_os = "linux"))]
+        let _ = super::fat_names::steps::note("folder", dir);
         let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
         match std::fs::File::open(dir).and_then(|d| d.sync_all()) {
             Err(e) if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS | libc::EBADF | libc::EACCES)) => Err(e),

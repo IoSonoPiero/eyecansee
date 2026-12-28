@@ -303,7 +303,7 @@ fn xattr_bytes(call: impl Fn(*mut u8, usize) -> isize) -> Option<Vec<u8>> {
 /// The new file `temp` takes the name of `real` in one step; `real` is gone.
 #[cfg(not(windows))]
 fn put_over(temp: &Path, real: &Path) -> std::io::Result<()> {
-    std::fs::rename(temp, real)
+    source::rename_patient(temp, real)
 }
 
 /// `ReplaceFileW`: the new file takes the name and what is not content (attributes, creation
@@ -369,7 +369,7 @@ pub(crate) fn copy_in_place(temp: &Path, real: &Path) -> std::io::Result<()> {
         Ok(()) => std::fs::remove_file(temp),
         Err(e) => {
             log!("replace {real:?} in place: {e}, the new file takes the name");
-            std::fs::rename(temp, real).and(Err(e))
+            std::fs::rename(temp, real).and_then(|()| source::fat_names::on_disk(temp, real, true)).and(Err(e))
         }
     }
 }
