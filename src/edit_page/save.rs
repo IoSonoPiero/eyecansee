@@ -324,7 +324,8 @@ impl App {
             }
             Err(e) => {
                 w.closing = false;
-                self.save_failed(e, Some(Act::RotateSaveAs));
+                let at = w.address();
+                self.save_failed(at, e, Some(Act::RotateSaveAs));
             }
         }
     }
@@ -485,7 +486,8 @@ impl App {
             }
             Err(e) => {
                 w.keep = w.planned_keep().unwrap_or(w.keep);
-                self.save_failed(e, Some(Act::RotateSaveAs));
+                let at = w.address();
+                self.save_failed(at, e, Some(Act::RotateSaveAs));
             }
         }
     }
@@ -721,6 +723,11 @@ impl Window {
     /// The image is of the place `base`, whatever the grid shows now.
     pub(crate) fn placed_in(&self, base: &str) -> bool {
         self.place.as_ref().is_some_and(|p| crate::save_dialogs::saving::same_place(&p.base, base))
+    }
+
+    /// The address of the image, in its place.
+    pub(super) fn address(&self) -> String {
+        crate::navigation::shown(self.place.as_ref().map_or("", |p| &p.base), &self.path)
     }
 
     /// The file `path` of the place `base` is one this page saves.

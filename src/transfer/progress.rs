@@ -104,6 +104,9 @@ pub struct Progress {
     /// The deepest folder that holds every item pasted, and the folder of arrival: the message at
     /// the end names the files from there on (`notice_list::common_folder`). Unset: whole.
     pub tops: OnceLock<[String; 2]>,
+    /// The address of the first of the two (`navigation::shown`): it may be of another place than the
+    /// folder of arrival.
+    pub from: OnceLock<String>,
     /// A big file of a phone on its way to the same phone through this computer, which half
     /// (`through_pc`): the copy box says it.
     pub staging: Mutex<Option<Staging>>,

@@ -250,7 +250,7 @@ impl App {
                 let text = self.i18n.save_failed(&(id, detail.clone()));
                 match &mut self.page_choice.window {
                     Some(w) => w.error = Some(text),
-                    None => self.error = Some(text),
+                    None => self.say_failed(&[crate::navigation::shown(base, asked)], text),
                 }
             }
         }

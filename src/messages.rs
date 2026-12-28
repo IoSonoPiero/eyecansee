@@ -141,7 +141,7 @@ impl App {
                 Msg::Replaced(base, path, r) => self.on_replaced(ctx, &base, path, r),
                 Msg::NotReplaced(kept) => self.on_not_replaced(ctx, kept),
                 Msg::Renewed(base, store) => self.on_renewed(base, store),
-                Msg::KeptSaved(file, r) => self.on_kept_saved(&file, r),
+                Msg::KeptSaved(file, to, r) => self.on_kept_saved(&file, &to, r),
                 Msg::Forgotten(paths) => self.on_forgotten(paths),
                 Msg::NoNewWindow => self.error = Some(self.i18n.t("new-window-failed")),
                 Msg::Purged(purged) => self.on_purged(&purged),
@@ -166,12 +166,38 @@ impl App {
         match msg {
             Msg::At(base, m) if base != self.base => {
                 self.answer_of_place_left(&base, &m);
-                log!("dropped, of a source left: {}", without_password(&base));
+                if !self.failed_on_place_left(&base, &m) {
+                    log!("dropped, of a source left: {}", without_password(&base));
+                }
                 None
             }
             Msg::At(_, m) => Some(*m),
             m => Some(m),
         }
+    }
+
+    /// The error `m` of a deletion, a Restore, a Rename or a New folder on a phone or a server (on
+    /// Windows a disk too), come after the home folder opened in its place: said over the sentence of
+    /// that folder, while the bar shows it (`say_failed`; Piero, 27/12). Of any other place left it
+    /// stays unsaid (`false`), and so does a deletion on a share out of reach, which has its own words
+    /// (`share_wait`).
+    fn failed_on_place_left(&mut self, base: &str, m: &Msg) -> bool {
+        let share = !base.contains("://");
+        let (path, (id, detail)) = match m {
+            Msg::Deleted(path, _, Err(e)) if !crate::fault::cancelled(&e.1) && !(share && crate::fault::unreached(cfg!(windows), &e.1)) => (path, e),
+            Msg::Restored(path, Err(e)) if e.0 != "error-exists" => (path, e),
+            Msg::Renamed(path, Err(e)) | Msg::MadeFolder(path, Err(e)) => (path, e),
+            _ => return false,
+        };
+        let at = [crate::navigation::shown(base, path)];
+        if self.home_said_of(&at).is_none() {
+            return false;
+        }
+        log!("{path:?} of the place left: ERROR {id} {detail}");
+        let gone = matches!(m, Msg::Deleted(..)) && crate::fault::gone(detail);
+        let failed = if gone { self.i18n.fault(crate::fault::Kind::NotFound, Some(source::shown(path))) } else { self.i18n.error(id, detail) };
+        self.say_failed(&at, failed);
+        true
     }
 
     /// What an error of the listing of `dir` asks for: a confirmation, a password, another
@@ -429,14 +455,14 @@ impl App {
                     let why = gone.unwrap_or_else(|| self.i18n.error(id, &detail));
                     return self.say_emptying_stopped(trash, &why);
                 }
-                if gone.is_some() {
+                if let Some(gone) = gone {
                     // Not marked any more: Delete again would ask for it first, and stop there.
                     self.marked.remove(&path);
-                    self.error = gone;
+                    self.say_failed(&[self.display(&path)], gone);
                     self.relist(source::listed_in(&path));
                     return;
                 }
-                self.error = Some(self.i18n.error(id, &detail));
+                self.say_failed(&[self.display(&path)], self.i18n.error(id, &detail));
             }
         }
     }
@@ -468,7 +494,7 @@ impl App {
                 self.relist(source::restore_place(&path).0);
                 self.delete_restore.restore_busy = false;
                 self.delete_restore.restore_queue.clear();
-                self.error = Some(self.i18n.error(id, &detail));
+                self.say_failed(&[self.display(&path)], self.i18n.error(id, &detail));
             }
         }
     }
@@ -481,7 +507,7 @@ impl App {
             }
             (old, Err((id, detail))) => {
                 log!("rename {old:?}: ERROR {id} {detail}");
-                self.error = Some(self.i18n.error(id, &detail));
+                self.say_failed(&[self.display(&old)], self.i18n.error(id, &detail));
             }
         }
     }
@@ -501,8 +527,9 @@ impl App {
             }
             Err((id, detail)) => {
                 log!("paste: ERROR {id} {detail}");
-                self.paste_ask = None;
-                self.error = Some(self.i18n.error(crate::fault::tried_once(id), &detail));
+                let ask = self.paste_ask.take();
+                let at = ask.map(|ask| ask.dropped.map_or_else(|| self.display(&ask.dir), |(_, to)| crate::navigation::shown(&to.base, &to.dir)));
+                self.say_failed(at.as_slice(), self.i18n.error(crate::fault::tried_once(id), &detail));
             }
         }
     }
@@ -557,7 +584,9 @@ impl App {
             && id != "error-cancelled"
             && !told
         {
-            self.error = Some(self.i18n.error(id, &detail));
+            // The disk that went may be the one copied from.
+            let at: Vec<String> = [Some(&to), p.from.get()].into_iter().flatten().cloned().collect();
+            self.say_failed(&at, self.i18n.error(id, &detail));
         }
     }
 

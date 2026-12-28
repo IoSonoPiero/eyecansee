@@ -534,14 +534,33 @@ impl App {
         self.go_home_saying(ctx, said);
     }
 
-    /// Back to the home folder from the place shown, `said` in the bar (`go_home_lost`).
+    /// Back to the home folder from the place shown, `said` in the bar (`go_home_lost`), under the
+    /// error of a work that failed there, if the bar still shows it (`say_failed`): not of one on
+    /// another place, that ended with this one open.
     pub(crate) fn go_home_saying(&mut self, ctx: &egui::Context, said: String) {
+        // Before the home folder opens, which empties the bar.
+        let left = self.place_root();
+        let failed = self.status.failed_said.take().filter(|(failed, at)| self.error.as_ref() == Some(failed) && at.iter().any(|a| under(&left, a)));
         self.network_folders.waiting = None;
         let emptying = self.emptying_left();
         self.drop_deletion_wait();
         self.turn = Default::default();
         self.open_source(ctx, &crate::navigation::home_or("/"));
-        self.error = Some(emptying.into_iter().fold(said, |said, e| format!("{said}\n{e}")));
+        let home = emptying.into_iter().fold(said, |said, e| format!("{said}\n{e}"));
+        self.error = Some(failed.map_or_else(|| home.clone(), |(failed, _)| format!("{failed}\n{home}")));
+        self.status.home_said = Some((home, left));
+    }
+
+    /// The address the place shown starts with (`under`): the server's or the phone's, the top of the
+    /// share, or where the disk was mounted when its folder opened (a drive on Windows). Nothing is
+    /// asked of the place, which may be gone.
+    fn place_root(&self) -> String {
+        if self.base.contains("://") {
+            return self.base.clone();
+        }
+        let dir = crate::watch::watch_path(&self.base, &self.dir);
+        let mount = || self.watched.as_ref().and_then(|w| w.mount.clone()).filter(|m| dir.starts_with(m));
+        share_of(&dir).or_else(mount).unwrap_or_else(|| dir.ancestors().last().unwrap_or(&dir).to_string_lossy().into_owned())
     }
 
     /// The place shown as the left panel names it (`place_name_of`).
@@ -585,6 +604,16 @@ impl App {
         }
         crate::servers::find(address).map_or_else(|| crate::address::without_password(address), |s| s.name)
     }
+}
+
+/// Whether `address` (`navigation::shown`) is in the place that starts with `root` (`App::place_root`);
+/// a server's may come with its password or with "***" in place of it.
+pub(crate) fn under(root: &str, address: &str) -> bool {
+    if !root.contains("://") {
+        return Path::new(address).starts_with(root);
+    }
+    let [root, address] = [root, address].map(|a| format!("{}/", crate::address::without_password(a).trim_end_matches('/')));
+    address.starts_with(&root)
 }
 
 /// The name of the folder at `address`; `None` at the top of a disk or of a server.
@@ -915,6 +944,43 @@ pub(crate) mod tests {
         h.until(at_home, "back home");
         h.until(|a| matches!(a.listings.get(&a.dir), Some(Ok(_))), "home listed");
         assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status.status_note, h.app.error);
+    }
+
+    /// The place of an address: another disk, another server or a name that only starts the same is
+    /// not it. All made up.
+    #[test]
+    fn an_address_under_a_place() {
+        for (root, inside, outside) in [
+            ("/run/media/someone/MADE-UP", "/run/media/someone/MADE-UP/photos/a.png", "/run/media/someone/MADE-UP 2/a.png"),
+            ("/", "/home/someone/a.png", "mtp://FAKE-SERIAL/DCIM/a.png"),
+            ("mtp://FAKE-SERIAL/", "mtp://FAKE-SERIAL/DCIM/a.png", "mtp://FAKE-SERIAL-2/DCIM/a.png"),
+            ("sftp://someone:made-up@fake-host", "sftp://someone:***@fake-host/photos/a.png", "/photos/a.png"),
+            ("sftp://someone@fake-host", "sftp://someone@fake-host/a.png", "sftp://someone@fake-host-2/a.png"),
+        ] {
+            let with = |address| super::under(root, address);
+            assert_eq!((with(inside), with(outside)), (true, false), "{root}");
+        }
+    }
+
+    /// D439 (Piero, 27/12): a save that failed on the share is still said once the home folder opens
+    /// in its place, over the sentence that says so.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_save_failed_on_a_share_lost_is_still_said_at_home() {
+        if crate::audit_family_1::own_folder("place_watch::tests::a_save_failed_on_a_share_lost_is_still_said_at_home") {
+            return;
+        }
+        let (mut h, dir) = on_share("lost-save", &["a.png"]);
+        let eio: Error = ("error-detail", "Input/output error (os error 5)".into());
+        let failed = h.app.i18n.save_failed(&eio);
+        h.app.tx.send(crate::loader::Msg::Replaced(h.app.base.clone(), h.app.files()[0].path.clone(), Err(eio))).unwrap();
+        h.until(|a| a.error.is_some(), "the save said");
+        assert_eq!(h.app.error.as_ref(), Some(&failed));
+        let home = h.app.i18n.t_plain("place-unreached-home", &[("place", &h.app.place_name())]);
+        let _held = hold(&dir, Held::Failing);
+        h.app.relist(h.app.dir.clone());
+        h.until(at_home, "back home");
+        assert_eq!(h.app.error, Some(format!("{failed}\n{home}")));
     }
 
     /// A subfolder of the share entered from the share itself, no answer: the folder above is of

@@ -37,21 +37,21 @@ impl App {
             Err(e) => {
                 // Not under the name of a video, whose Save as… saves its frame (#16).
                 let save_as = (self.viewed(&path) && !self.viewing_video()).then_some(Act::Convert(None));
-                self.save_failed(e, save_as);
+                self.save_failed(crate::navigation::shown(base, &path), e, save_as);
             }
         }
     }
 
-    /// Why an image could not be prepared for saving over itself: what would be lost, or the
-    /// error. `save_as`: what the message's Save as… does, if it can be offered.
-    pub(crate) fn save_failed(&mut self, e: source::Error, save_as: Option<Act>) {
+    /// Why the image at the address `at` could not be prepared for saving over itself: what would be
+    /// lost, or the error. `save_as`: what the message's Save as… does, if it can be offered.
+    pub(crate) fn save_failed(&mut self, at: String, e: source::Error, save_as: Option<Act>) {
         // Save chosen on the way out of the image and not possible: the image stays.
         self.after_save = None;
-        self.tell_save_failed(e, save_as);
+        self.tell_save_failed(at, e, save_as);
     }
 
     /// The message of `save_failed`, also for a picture left (`save_dialogs::left`).
-    pub(crate) fn tell_save_failed(&mut self, e: source::Error, save_as: Option<Act>) {
+    pub(crate) fn tell_save_failed(&mut self, at: String, e: source::Error, save_as: Option<Act>) {
         self.save_not_made();
         match e {
             (loader::SKIPPED, detail) => {
@@ -76,7 +76,7 @@ impl App {
                 // A PSD saved over itself without the additional formats (`psd::encode` says so
                 // while the picture is prepared): the menu bar offers them.
                 self.downloads.magick_wanted |= detail == crate::decode::MAGICK_MISSING;
-                self.error = Some(self.i18n.save_failed(&(id, detail)));
+                self.say_failed(&[at], self.i18n.save_failed(&(id, detail)));
             }
         }
     }
@@ -117,7 +117,7 @@ impl App {
             // Not of the grid's save, which may be under way too.
             Err(e) if left => {
                 if !kept {
-                    self.tell_save_failed(e, None);
+                    self.tell_save_failed(crate::navigation::shown(base, &path), e, None);
                 }
             }
             Err((loader::SKIPPED, detail)) => self.grid_save.skipped.push(detail),
@@ -125,7 +125,7 @@ impl App {
             // As the editor was writing it.
             Err(e) if e.0 == crate::save_back::pages::changed(false) && self.editor.as_ref().is_some_and(|w| w.path == path && w.placed_in(base)) => {
                 if !kept {
-                    self.tell_save_failed(e, Some(Act::RotateSaveAs));
+                    self.tell_save_failed(crate::navigation::shown(base, &path), e, Some(Act::RotateSaveAs));
                 }
             }
             Err((id, detail)) => {
@@ -136,7 +136,7 @@ impl App {
                 } else if self.grid_save.batch_saved.is_some() {
                     self.grid_save.not_turned.push((source::name(&path).to_string(), (id, detail)));
                 } else {
-                    self.error = Some(self.i18n.save_failed(&(id, detail)));
+                    self.say_failed(&[crate::navigation::shown(base, &path)], self.i18n.save_failed(&(id, detail)));
                 }
             }
         }

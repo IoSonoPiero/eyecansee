@@ -421,19 +421,19 @@ impl App {
             let to = to.path().to_path_buf();
             let r = dir().ok_or_else(|| said(std::io::ErrorKind::NotFound.into())).and_then(|root| moved_out(&root, &file, &to)).map(|()| to.display().to_string());
             log!("kept copy {file:?} saved as {to:?}: {r:?}");
-            let _ = tx.send(crate::loader::Msg::KeptSaved(file, r));
+            let _ = tx.send(crate::loader::Msg::KeptSaved(file, to, r));
             ctx.request_repaint();
         });
     }
 
-    pub(crate) fn on_kept_saved(&mut self, file: &Path, r: Result<String, source::Error>) {
+    pub(crate) fn on_kept_saved(&mut self, file: &Path, asked: &Path, r: Result<String, source::Error>) {
         match r {
             Ok(to) => {
                 self.kept.retain(|k| k.file != file);
                 self.kept_start.forget(file);
                 self.tell_saved_as("kept-saved-title", "kept-saved", &to);
             }
-            Err((id, detail)) => self.error = Some(self.i18n.save_failed(&(id, detail))),
+            Err((id, detail)) => self.say_failed(&[asked.display().to_string()], self.i18n.save_failed(&(id, detail))),
         }
     }
 }
