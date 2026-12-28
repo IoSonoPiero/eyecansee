@@ -35,6 +35,8 @@ mod unfinished;
 mod verify;
 
 pub(crate) use disk::{FAT_MOST, file_system, holds};
+#[cfg(target_os = "linux")]
+pub(crate) use disk::late_names;
 #[cfg(test)]
 pub(crate) use disk::pretend;
 pub(crate) use part::{Part, tidy, tidying};

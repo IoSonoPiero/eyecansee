@@ -13,6 +13,7 @@ use opendal::Operator;
 
 pub(crate) mod arrived;
 mod dal;
+pub(crate) mod fat_names;
 pub(crate) mod grown;
 mod listing;
 mod local;

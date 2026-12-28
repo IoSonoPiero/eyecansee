@@ -40,6 +40,43 @@ fn is_fat(kind: Option<&str>) -> bool {
     matches!(kind, Some("vfat" | "msdos" | "fat" | "fat32"))
 }
 
+/// Whether the disk of the folder `dir` may write the item just renamed long after its new name
+/// (`source::fat_names`, which asks at each rename): FAT, exFAT, and an external disk whose file system
+/// is not known, as exFAT or NTFS through FUSE. One call of the system on any other. gvfs is not asked:
+/// it would ask the phone.
+#[cfg(target_os = "linux")]
+pub(crate) fn late_names(dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    #[cfg(test)]
+    if let Some(kind) = pretend::said(dir) {
+        return is_fat(Some(kind)) || matches!(kind, "exfat" | "fuseblk");
+    }
+    let Ok(path) = std::ffi::CString::new(folder(dir).as_os_str().as_bytes()) else { return false };
+    if crate::source::in_gvfs("", &dir.to_string_lossy()) {
+        return false;
+    }
+    // SAFETY: a path ending in a zero and a plain structure filled by the call, both alive for it.
+    unsafe {
+        let mut fs: libc::statfs = std::mem::zeroed();
+        libc::statfs(path.as_ptr(), &mut fs) == 0 && late_kind(&fs, || crate::devices::on_external(dir))
+    }
+}
+
+/// `late_names` of the file system `fs`; `external` is asked only of one not known.
+#[cfg(target_os = "linux")]
+fn late_kind(fs: &libc::statfs, external: impl FnOnce() -> bool) -> bool {
+    /// The NTFS of the kernel, which `libc` does not name.
+    const NTFS3: libc::__fsword_t = 0x7366_746e;
+    let known = matches!(fs.f_type, libc::EXT4_SUPER_MAGIC | libc::BTRFS_SUPER_MAGIC | libc::XFS_SUPER_MAGIC | NTFS3);
+    fat_magic(fs) || (!known && external())
+}
+
+/// MSDOS_SUPER_MAGIC, EXFAT_SUPER_MAGIC.
+#[cfg(target_os = "linux")]
+fn fat_magic(fs: &libc::statfs) -> bool {
+    matches!(fs.f_type, 0x4d44 | 0x2011_bab0)
+}
+
 /// "" is the current folder.
 fn folder(dir: &Path) -> &Path {
     if dir.as_os_str().is_empty() { Path::new(".") } else { dir }
@@ -129,8 +166,7 @@ pub(super) fn node(file: &File) -> std::io::Result<Option<Node>> {
             let mut fs: libc::statfs = std::mem::zeroed();
             (libc::fstatfs(std::os::fd::AsRawFd::as_raw_fd(file), &mut fs) == 0, fs)
         };
-        // MSDOS_SUPER_MAGIC, EXFAT_SUPER_MAGIC.
-        if ok && matches!(fs.f_type, 0x4d44 | 0x2011_bab0) {
+        if ok && fat_magic(&fs) {
             return Ok(None);
         }
     }
@@ -360,7 +396,7 @@ pub(crate) mod pretend {
     use std::sync::Mutex;
 
     /// Each folder, its file system, and how many times it was asked.
-    static DISKS: Mutex<Vec<(PathBuf, &str, usize)>> = Mutex::new(Vec::new());
+    static DISKS: Mutex<Vec<(PathBuf, &'static str, usize)>> = Mutex::new(Vec::new());
 
     /// `dir`, a real path, is on a disk of `kind` from now on.
     pub(crate) fn mount(dir: &Path, kind: &'static str) {
@@ -386,6 +422,12 @@ pub(crate) mod pretend {
         Some(disk.1.to_string())
     }
 
+    /// `kind`, not counted as asked.
+    #[cfg(target_os = "linux")]
+    pub(super) fn said(dir: &Path) -> Option<&'static str> {
+        DISKS.lock().unwrap().iter().find(|d| dir.starts_with(&d.0)).map(|d| d.1)
+    }
+
     /// How many times the file system of `dir` was asked.
     pub(crate) fn asked(dir: &Path) -> usize {
         DISKS.lock().unwrap().iter().find(|d| d.0 == dir).map_or(0, |d| d.2)
@@ -395,6 +437,25 @@ pub(crate) mod pretend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D460: FAT and exFAT always, the disks of a computer never, and never asked where they are; one
+    /// not known (FUSE here) if it is external.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_disks_whose_names_come_late() {
+        let fs = |kind| {
+            // SAFETY: a plain structure, valid with every byte zero.
+            let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
+            fs.f_type = kind;
+            fs
+        };
+        for (kind, late) in [(0x4d44, true), (0x2011_bab0, true), (0xef53, false), (0x9123_683e, false), (0x5846_5342, false), (0x7366_746e, false)] {
+            assert_eq!(late_kind(&fs(kind), || panic!("{kind:x}: asked where it is")), late, "{kind:x}");
+        }
+        for external in [true, false] {
+            assert_eq!(late_kind(&fs(0x6573_5546), || external), external);
+        }
+    }
 
     #[test]
     fn room_asked_before_starting() {
