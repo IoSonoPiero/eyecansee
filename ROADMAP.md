@@ -1,6 +1,6 @@
 # Roadmap
 
-This page lists what is being worked on and what is decided. It has no dates and promises no version: we do not know when each feature will be ready. What each version brings is in its [release notes](https://github.com/IoSonoPiero/eyecansee/releases).
+This page lists what is being worked on and what is decided. What each version brings is in its [release notes](https://github.com/IoSonoPiero/eyecansee/releases).
 
 Everything else is an open idea or request: an [open issue with the enhancement label](https://github.com/IoSonoPiero/eyecansee/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement+sort%3Areactions-%2B1-desc), here sorted by votes. Vote for the ones you want with a 👍 reaction, or open an issue to ask for something new.
 

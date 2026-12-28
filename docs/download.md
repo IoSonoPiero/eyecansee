@@ -35,7 +35,7 @@ However it is installed, EyeCanSee downloads its add-ons only when you ask for t
 
 ### Flatpak
 
-Any distribution, Fedora Atomic included. EyeCanSee has its own Flatpak repository, signed by the developer (key `11F7D1A7D8D356D2FDE8AC47D54E92F7B64C427D`); it is not on Flathub. Open [eyecansee.flatpakref](https://flatpak.eyecansee.app/eyecansee.flatpakref) with your software center, or in a terminal:
+Any distribution, Fedora Atomic included. EyeCanSee has its own Flatpak repository, signed by the developer (key `11F7D1A7D8D356D2FDE8AC47D54E92F7B64C427D`). Open [eyecansee.flatpakref](https://flatpak.eyecansee.app/eyecansee.flatpakref) with your software center, or in a terminal:
 
 ```bash
 flatpak install https://flatpak.eyecansee.app/eyecansee.flatpakref
@@ -43,7 +43,7 @@ flatpak install https://flatpak.eyecansee.app/eyecansee.flatpakref
 
 The runtime it needs comes from Flathub, added for you if it is missing. Updates come with `flatpak update` or your software center. Flatpak not set up yet? Follow [the guide for your distribution](https://flathub.org/setup) first. More on the [Flatpak page](https://flatpak.eyecansee.app/).
 
-Tried on Fedora Workstation, Fedora Silverblue, Fedora KDE, Linux Mint and Kubuntu 24.04; not yet on Ubuntu with GNOME and its App Center.
+Tried on Fedora Workstation, Fedora Silverblue, Fedora KDE, Linux Mint and Kubuntu 24.04.
 
 - **H.264 and HEVC** video conversion needs `org.freedesktop.Platform.codecs-extra`, which Flatpak installs with the runtime; AV1, VP9 and the audio formats work without it.
 - **Separate settings**: the Flatpak has its own settings, so the list of servers starts empty and is apart from the AppImage's and the Fedora package's. Trusted SSH server keys (`~/.ssh/known_hosts`) are shared.
