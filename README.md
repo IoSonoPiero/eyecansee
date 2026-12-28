@@ -15,8 +15,6 @@ A viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with 
 
 Website: [eyecansee.app](https://eyecansee.app/)
 
-It is under active development. This page lists only what works now: new features arrive step by step, each one only when it is ready and tested.
-
 - No import and no database: you open a folder and the photos are there.
 - Folders, disks, SFTP and FTP servers and Android phones are browsed the same way.
 - Opens modern and camera formats: HEIC, AVIF, JPEG XL, Camera RAW, PSD and videos.
@@ -88,7 +86,7 @@ In full: [docs/features.md](docs/features.md). The guide: [English](docs/help/en
 
 - **By default, Delete goes to a trash.** On the computer it is the system trash. On phones and servers, on Windows also on USB sticks, memory cards and network drives, and on Linux on network folders opened through the file manager, it is a `.EyeCanSee-trash` folder next to the files, and EyeCanSee restores from it. The confirmation button says what happens: **Move to trash**, or **Delete** when it is for good.
 - **A copy or a move does not replace a file without asking.** When the name is already there, EyeCanSee asks what to do: replace (merge, for a folder), skip or keep both.
-- **A copy or a save that fails is made to leave nothing half-written.** The file being written is removed, and a file it was replacing stays until the new one is whole. A device unplugged, or EyeCanSee closed by force, in the middle of a file can leave part of it behind.
+- **A copy or a save that fails is made to leave nothing half-written.** The file being written is removed, and a file it was replacing stays until the new one is whole.
 - **A move takes away only what was copied.** A file that could not be copied stays where it was.
 - **The editor does not change the original unless you ask.** **Save copy** writes a new file next to it, and conversions write new files too.
 - **In the duplicates, at least one copy of every group always stays.**
@@ -121,10 +119,6 @@ EyeCanSee is developed with [Claude Code](https://claude.com/claude-code), Anthr
 - **Releases**: a stable version every second Monday; the code is frozen on the Thursday before, and from then on only corrections go in. Each one is built by GitHub Actions, which also installs and starts the Windows packages. The packages and the self-update are then tried in Linux and Windows virtual machines, and I sign every release with a key that is not on GitHub.
 - **Known limits**: the guide says what is known not to work ([Known limits](docs/help/en/limits.md)).
 
-## Why another image and video manager?
-
-EyeCanSee does not do heavy photo retouching or catalogues. What it does is browse, view, convert, annotate and clean up photos and videos on whatever device they are on, the computer, an external disk, a server or a phone, without a database to build first: you open a folder and the photos are there. It works the same way on Linux and Windows, and it is open source. On Linux it talks to the phone directly over USB, so a folder with hundreds of photos that took minutes through the file manager opens in seconds.
-
 <a name="linux-fedora"></a><a name="windows-1"></a>
 
 ## Build
@@ -156,8 +150,8 @@ EyeCanSee collects no personal data. It connects only to GitHub (optional compon
 
 ## License
 
-EyeCanSee is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE: see [LICENSE](LICENSE). Keep a backup of the files you care about.
+EyeCanSee is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE: see [LICENSE](LICENSE).
 
 ## Trademarks
 
-All product and company names mentioned here (Windows, Microsoft Store, Android, AutoCAD, DWG, Lightroom and the others) are trademarks of their respective owners. EyeCanSee is an independent project, not affiliated with, sponsored or endorsed by any of them.
+All product and company names mentioned here (Windows, Microsoft Store, Android, AutoCAD, DWG, Lightroom and the others) are trademarks of their respective owners. EyeCanSee is not affiliated with, sponsored or endorsed by any of them.
