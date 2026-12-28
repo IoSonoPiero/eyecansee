@@ -682,13 +682,14 @@ mod tests {
         std::fs::create_dir_all(dir.join("out")).unwrap();
         std::fs::write(dir.join("a.mp4"), b"first half, second half").unwrap();
         let op = local(&dir);
-        let made = |from: &Store, line: &'static str, after: &str| {
+        let made = |from: &Store, line: &str, after: &str| {
             tokio::runtime::Runtime::new().unwrap().block_on(async {
                 let input = Input::fetch(from, "a.mp4", (&op, "out/"), &progress()).await.unwrap();
                 let mut output = Output::free(&op, "out/", "a.mkv", "a.mp4", false).await.unwrap();
-                // The new file last, as the program gives it to FFmpeg (`Input::ffmpeg`).
-                let script = format!("head -c 10 \"$2\" > \"$4\"; echo \"$3\" >&2; {after}");
-                let args = vec!["-c".into(), script, "sh".into(), "-i".into(), input.file.to_string_lossy().into_owned(), line.into(), output.file.to_string_lossy().into_owned()];
+                // The new file last, as the program gives it to FFmpeg (`Input::ffmpeg`); none when the
+                // original is only read again.
+                let script = format!("echo \"$0\" >&2; [ \"$3\" = -c ] && exit; head -c 10 \"$2\" > \"$3\"; {after}");
+                let args = vec!["-c".into(), script, line.into(), "-i".into(), input.file.to_string_lossy().into_owned(), output.file.to_string_lossy().into_owned()];
                 let r = input.ffmpeg(Path::new("sh"), args).await.map_err(|e| failed("a.mp4", e));
                 assert_eq!(std::fs::read(&output.file).unwrap(), b"first half", "the made-up FFmpeg did not write");
                 send(&op, std::slice::from_mut(&mut output), &input.phases, r, |e| failed("a.mkv", e)).await

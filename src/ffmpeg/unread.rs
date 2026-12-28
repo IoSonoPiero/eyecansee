@@ -6,11 +6,13 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// A new file cut short: `Unread` counts more, whichever is said first.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+/// A new file cut short: the one that counts more is the last here, whichever is said first.
+#[derive(PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(super) enum Cut {
-    /// For a reason that a damaged file gives as well as a disk that went.
-    Unsure,
+    /// The original is damaged.
+    Damaged,
+    /// For this reason, that a damaged file gives as well as a disk that went.
+    Unsure(String),
     /// The original can no longer be read.
     Unread,
 }
@@ -20,14 +22,14 @@ pub(super) enum Cut {
 const DAMAGED: [&str; 2] = ["Invalid data found when processing input", "Cannot allocate memory"];
 
 /// The reasons of a disk, a share or a device that no longer gives the file. Any other is looked into
-/// (`reads_whole`): "Invalid argument" is what Windows gives for a stick pulled out.
+/// (`damaged`): "Invalid argument" is what Windows gives for a stick pulled out.
 const UNREAD: [&str; 6] = ["Input/output error", "No such device", "No such device or address", "Transport endpoint is not connected", "Stale file handle", "Remote I/O error"];
 
 /// Whether a line of FFmpeg says that it could not go on reading `input` (a stick or a share gone, a
 /// sector that cannot be read): it ends with 0 all the same, the new file cut there. In the words of
-/// 6.1 and later, then of 6.0. Those before name the file, for damaged ones too, and only the reasons
-/// of `UNREAD` tell them apart (4.4 and 5.1 tried in containers on 2026-12-27); of an MP4 or a MOV 4.4
-/// never gives it: there it stays unseen. `None` too for a damaged file.
+/// 6.1 and later, then of 6.0. Those before name the file, and only the reasons of `UNREAD` count there
+/// (4.4 and 5.1 tried in containers on 2026-12-27); of an MP4 or a MOV 4.4 never gives it: there it
+/// stays unseen.
 pub(super) fn cut_short(line: &str, input: &str) -> Option<Cut> {
     if line.strip_prefix(input).and_then(|l| l.strip_prefix(": ")).is_some_and(|why| UNREAD.contains(&why)) {
         return Some(Cut::Unread);
@@ -36,16 +38,31 @@ pub(super) fn cut_short(line: &str, input: &str) -> Option<Cut> {
     let said = line.strip_prefix('[').and_then(|l| l.split_once("] ")).map_or(line, |(_, said)| said);
     let before_6_1 = || said.strip_prefix("Error demuxing input file ")?.split_once(": ").map(|(_, why)| why);
     match said.strip_prefix("Error during demuxing: ").or_else(before_6_1)? {
-        why if DAMAGED.contains(&why) => None,
+        why if DAMAGED.contains(&why) => Some(Cut::Damaged),
         why if UNREAD.contains(&why) => Some(Cut::Unread),
-        _ => Some(Cut::Unsure),
+        why => Some(Cut::Unsure(why.to_string())),
     }
 }
 
-/// Whether `input` can be read again to its end, so that what stopped FFmpeg is in the file itself.
-/// From its disk, not from what the system keeps in memory of it, and the disk still there after it.
+/// Whether what stopped the FFmpeg `program` with `args` (`cut`) is in the original itself: all of it can be
+/// read again, and FFmpeg reading it again, without converting it, stops for the same reason. One that
+/// goes on to the end now had its disk away for a moment (D453). `cancel` stops both: not damaged.
+pub(super) fn damaged(program: &Path, args: &[String], cut: &Cut, cancel: &AtomicBool) -> bool {
+    let input = args.iter().position(|a| a == "-i").map_or(0, |i| i + 1);
+    if !args.get(input).is_some_and(|file| reads_whole(Path::new(file), cancel)) {
+        return false;
+    }
+    // Opened as it was, with the same tracks: those left out are skipped, and may hide the damage.
+    let maps = args.windows(2).filter(|a| a[0] == "-map").flatten();
+    let again: Vec<String> = args[..=input].iter().chain(maps).cloned().chain(["-c", "copy", "-f", "null", "-"].map(String::from)).collect();
+    let r = super::ran(program, &again, |_| {}, cancel);
+    log!("ffmpeg: read again without converting: {r:?}");
+    r.is_ok_and(|r| r.as_ref() == Some(cut))
+}
+
+/// Whether `input` can be read again to its end, from its disk, not from what the system keeps in memory of it, and the disk still there after it.
 /// `cancel` stops it: not read.
-pub(super) fn reads_whole(input: &Path, cancel: &AtomicBool) -> bool {
+fn reads_whole(input: &Path, cancel: &AtomicBool) -> bool {
     crate::crypt::forget_cached(input);
     let read = File::open(input).and_then(|mut file| {
         let size = file.metadata()?.len();
@@ -71,7 +88,7 @@ fn to_its_end(file: &mut impl Read, size: u64, cancel: &AtomicBool) -> std::io::
 
 #[cfg(test)]
 mod tests {
-    use super::super::{run, run_and, run_over};
+    use super::super::{ran, run, run_and, run_over};
     use super::*;
 
     const DAMAGE: &str = "[in#0/avi @ 0x5] Error during demuxing: Invalid data found when processing input";
@@ -99,12 +116,16 @@ mod tests {
             "[in#0/avi @ 0x5622ffc41880] Error during demuxing: A made-up reason",
             "Error demuxing input file 0: Invalid argument",
         ] {
-            assert_eq!(said(line), Some(Cut::Unsure), "{line}");
+            assert!(matches!(said(line), Some(Cut::Unsure(why)) if line.ends_with(&why)), "{line}");
         }
         for line in [
             "[in#0/avi @ 0x5622ffc41880] Error during demuxing: Cannot allocate memory",
             "[in#0/avi @ 0x5622ffc41880] Error during demuxing: Invalid data found when processing input",
             "Error demuxing input file 0: Invalid data found when processing input",
+        ] {
+            assert_eq!(said(line), Some(Cut::Damaged), "{line}");
+        }
+        for line in [
             "/made-up/clip.mkv: Invalid data found when processing input",
             "/made-up/clip.mkv: Cannot allocate memory",
             "/made-up/clip.mkv: corrupt input packet in stream 0",
@@ -117,22 +138,27 @@ mod tests {
             assert_eq!(said(line), None, "{line}");
         }
         assert_eq!(cut_short("/made-up/clip.mkv: Input/output error", ""), None, "no input");
-        assert!(Some(Cut::Unread) > Some(Cut::Unsure) && Some(Cut::Unsure) > None, "the one that counts more");
+        let unsure = || Cut::Unsure("made up".into());
+        assert!(Cut::Unread > unsure() && unsure() > Cut::Damaged && Some(Cut::Damaged) > None, "the one that counts more");
     }
 
     /// This program run again as an FFmpeg that ends with 0 (`made_up`), on Windows too, where there is no
-    /// `sh`: it says its last argument. Without `-i`, among all the tests, it does nothing.
+    /// `sh`: it says the first argument after "--", and the second one when it only reads its input again.
+    /// Without `-i`, among all the tests, it does nothing.
     #[test]
     fn a_made_up_ffmpeg() {
         let args: Vec<String> = std::env::args().collect();
         if args.iter().any(|a| a == "-i") {
-            eprintln!("{}", args.last().unwrap());
+            let said = args.iter().position(|a| a == "--").unwrap() + 1;
+            let again = args.ends_with(&["-map", "0:V:0", "-c", "copy", "-f", "null", "-"].map(String::from));
+            eprintln!("{}", args[said + again as usize]);
         }
     }
 
-    /// The program and the arguments of an FFmpeg that says `line` of `input` and ends with 0.
-    fn made_up(input: &Path, line: &str) -> (std::path::PathBuf, Vec<String>) {
-        let args = ["ffmpeg::unread::tests::a_made_up_ffmpeg", "--exact", "--nocapture", "--", "-i", &input.to_string_lossy(), line].map(String::from);
+    /// The program and the arguments of an FFmpeg that says `line` of `input`, then `again` when it reads it
+    /// again, and ends with 0.
+    fn made_up(input: &Path, line: &str, again: &str) -> (std::path::PathBuf, Vec<String>) {
+        let args = ["ffmpeg::unread::tests::a_made_up_ffmpeg", "--exact", "--nocapture", "--", line, again, "-i", &input.to_string_lossy(), "-map", "0:V:0", "-c:v", "made-up", "new.mkv"].map(String::from);
         (std::env::current_exe().unwrap(), args.to_vec())
     }
 
@@ -148,7 +174,9 @@ mod tests {
     /// VIDMOT: FFmpeg ends with 0, the new file cut short. A damaged file is converted, one that can no
     /// longer be read is not. For any other reason the original decides: read again to its end it is
     /// damaged; not there any more, not readable, or on a disk that went while the system still
-    /// had it in memory, it is refused. Always refused where the new file takes its place.
+    /// had it in memory, it is refused. Always refused where the new file takes its place, damaged too.
+    /// D453: a disk that went and came back gives it all, and FFmpeg no longer stops, or no longer for
+    /// the same reason: refused.
     #[test]
     fn an_original_cut_short_is_read_again_when_in_doubt() {
         let dir = folder("cut-short");
@@ -159,22 +187,26 @@ mod tests {
         std::fs::remove_file(dir.join("disk")).unwrap();
         std::fs::create_dir(dir.join("disk")).unwrap();
         std::fs::write(&on_disk, b"a made-up video").unwrap();
-        let ran = |input: &Path, line: &str| {
-            let (program, args) = made_up(input, line);
+        let said = |input: &Path, line: &str, again: &str| {
+            let (program, args) = made_up(input, line, again);
             run(&program, &args, |_| {}, &AtomicBool::new(false))
         };
-        let (program, args) = made_up(&clip, UNSURE);
-        let over = run_over(&program, &args, |_| {}, &AtomicBool::new(false));
+        let over = ["nothing wrong", DAMAGE, UNSURE, GONE].map(|line| {
+            let (program, args) = made_up(&clip, line, line);
+            run_over(&program, &args, |_| {}, &AtomicBool::new(false))
+        });
+        let back = ["nothing wrong", GONE, DAMAGE, "[in#0/avi @ 0x5] Error during demuxing: A made-up reason"].map(|again| said(&clip, UNSURE, again));
         // A folder opens on Linux and gives an error when it is read; on Windows it does not open.
-        let got = [(&clip, "nothing wrong"), (&missing, DAMAGE), (&clip, GONE), (&clip, UNSURE), (&missing, UNSURE), (&dir, UNSURE), (&on_disk, UNSURE)].map(|(input, line)| ran(input, line));
+        let got = [(&clip, "nothing wrong"), (&missing, DAMAGE), (&clip, GONE), (&clip, UNSURE), (&missing, UNSURE), (&dir, UNSURE), (&on_disk, UNSURE)].map(|(input, line)| said(input, line, line));
         std::fs::remove_dir_all(&dir).unwrap();
         let refused = Err(crate::fault::said(crate::fault::JOB_UNREADABLE, ""));
         assert_eq!(got, [Ok(()), Ok(()), refused.clone(), Ok(()), refused.clone(), refused.clone(), refused.clone()]);
-        assert_eq!(over, refused, "in the place of the original");
+        assert_eq!(over, [Ok(()), refused.clone(), refused.clone(), refused.clone()], "in the place of the original");
+        assert_eq!(back, [refused.clone(), refused.clone(), refused.clone(), refused], "not stopped again as it was");
     }
 
-    /// VIDMOT: Cancel while the original is read again stops the reading at the next piece, and the
-    /// job as cancelled, not as a file that cannot be read.
+    /// VIDMOT: Cancel while the original is read again stops the reading at the next piece, and FFmpeg as it
+    /// reads it, and the job as cancelled, not as a file that cannot be read.
     #[test]
     fn cancel_stops_the_reading_again() {
         struct Endless<'a>(&'a AtomicBool, u32);
@@ -189,14 +221,23 @@ mod tests {
         let cancel = AtomicBool::new(false);
         assert!(!to_its_end(&mut Endless(&cancel, 0), 0, &cancel).unwrap());
         let dir = folder("cut-cancel");
-        let (program, args) = made_up(&dir.join("clip.mp4"), UNSURE);
-        let cancel = AtomicBool::new(false);
-        let r = run_and(&program, &args, |_| {}, &cancel, |input| {
-            cancel.store(true, Ordering::Relaxed);
-            reads_whole(input, &cancel)
+        let clip = dir.join("clip.mp4");
+        let (program, args) = made_up(&clip, UNSURE, UNSURE);
+        let cancelled = |then: &dyn Fn(&AtomicBool) -> bool| {
+            let cancel = AtomicBool::new(false);
+            run_and(&program, &args, |_| {}, &cancel, |_| {
+                cancel.store(true, Ordering::Relaxed);
+                then(&cancel)
+            })
+        };
+        let reading = cancelled(&|cancel| reads_whole(&clip, cancel));
+        let ffmpeg = cancelled(&|cancel| {
+            assert_eq!(ran(&program, &args, |_| {}, cancel), Err("cancelled".to_string()));
+            true
         });
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(r, Err("cancelled".to_string()));
+        assert_eq!(reading, Err("cancelled".to_string()));
+        assert_eq!(ffmpeg, Err("cancelled".to_string()));
     }
 
     /// A file that gives less than it holds, without an error, or an error half way, is not read whole.

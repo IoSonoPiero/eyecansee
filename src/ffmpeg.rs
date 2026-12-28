@@ -23,6 +23,7 @@ pub(crate) use system::WAITED;
 use system::{MIN_VERSION, parse_version, system, version_text};
 pub(crate) use system::{downloaded, system_known, system_looked_up, system_path, system_version};
 pub use system::{copier, program, status};
+use unread::Cut;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Codec {
@@ -631,25 +632,39 @@ fn parse_list(list: &str, kind: char) -> Vec<String> {
 /// end, which FFmpeg takes for a success: in doubt it is read again (`unread`), and a damaged one is
 /// converted as far as it goes.
 pub fn run(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &AtomicBool) -> Result<(), String> {
-    run_and(program, args, progress, cancel, |input| unread::reads_whole(input, cancel))
+    run_and(program, args, progress, cancel, |cut| match cut {
+        Cut::Damaged => true,
+        Cut::Unsure(_) => unread::damaged(program, args, cut, cancel),
+        Cut::Unread => false,
+    })
 }
 
-/// `run` for a new file that takes the place of its input: in doubt it is an error, and the original stays.
+/// `run` for a new file that takes the place of its input: one not read to its end is an error, damaged
+/// too, and the original stays.
 pub fn run_over(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &AtomicBool) -> Result<(), String> {
     run_and(program, args, progress, cancel, |_| false)
 }
 
-/// `run`, with `damaged` telling, when FFmpeg's reason does not, whether the input it could not read to
-/// its end is damaged and not out of reach.
-fn run_and(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &AtomicBool, damaged: impl FnOnce(&Path) -> bool) -> Result<(), String> {
+/// `run`, with `keeps` telling whether a new file cut short is good.
+fn run_and(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &AtomicBool, keeps: impl FnOnce(&Cut) -> bool) -> Result<(), String> {
+    let Some(cut) = ran(program, args, progress, cancel)? else { return Ok(()) };
+    let kept = keeps(&cut);
+    // Also while it was read again.
+    if cancel.load(Ordering::Relaxed) {
+        return Err("cancelled".into());
+    }
+    if kept { Ok(()) } else { Err(crate::fault::said(crate::fault::JOB_UNREADABLE, "")) }
+}
+
+/// FFmpeg run to its end (`run`): why it did not read its input to the end, if it says so.
+fn ran(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &AtomicBool) -> Result<Option<Cut>, String> {
     let mut child = command(program).args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     // stderr: the length of the input ("Duration: 00:01:02.03"), and the last lines for an error.
     let length = Arc::new(Mutex::new(None::<f64>));
     let tail = Arc::new(Mutex::new(Vec::<String>::new()));
-    let cut = Arc::new(Mutex::new(None::<unread::Cut>));
+    let cut = Arc::new(Mutex::new(None::<Cut>));
     let input = args.iter().skip_while(|a| *a != "-i").nth(1).cloned().unwrap_or_default();
     let (l, t, c, err) = (length.clone(), tail.clone(), cut.clone(), child.stderr.take().expect("piped"));
-    let original = PathBuf::from(&input);
     let reader = crate::logging::spawn_named("ffmpeg-stderr", move || {
         for line in lossy_lines(err) {
             if let Some(d) = line.trim().strip_prefix("Duration: ").and_then(|d| clock(d.split(',').next()?)) {
@@ -659,7 +674,7 @@ fn run_and(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &Ato
                 // Here, not only with the last lines: an encoder may count its work after it.
                 log!("ffmpeg could not read its input to the end: {line}");
                 let mut c = c.lock().unwrap();
-                *c = (*c).max(Some(why));
+                *c = c.take().max(Some(why));
             }
             let mut t = t.lock().unwrap();
             t.push(line);
@@ -690,17 +705,11 @@ fn run_and(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &Ato
     }
     let tail = tail.lock().unwrap();
     if status.success() {
-        let Some(why) = *cut.lock().unwrap() else { return Ok(()) };
-        log!("ffmpeg ended with 0, the new file is cut short ({why:?}): {}", tail.join("\n"));
-        let damaged = why == unread::Cut::Unsure && damaged(&original);
-        // Also while it was read again.
-        if cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".into());
+        let cut = cut.lock().unwrap().take();
+        if let Some(why) = &cut {
+            log!("ffmpeg ended with 0, the new file is cut short ({why:?}): {}", tail.join("\n"));
         }
-        if damaged {
-            return Ok(());
-        }
-        return Err(crate::fault::said(crate::fault::JOB_UNREADABLE, ""));
+        return Ok(cut);
     }
     // Nothing written (a crash, a process killed): said in the user's words, with the exit code
     // ("none" when a signal stopped it) (Q40).
