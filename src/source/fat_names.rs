@@ -159,4 +159,6 @@ pub(crate) mod steps {
 }
 
 #[cfg(all(test, target_os = "linux"))]
+mod live;
+#[cfg(all(test, target_os = "linux"))]
 mod tests;

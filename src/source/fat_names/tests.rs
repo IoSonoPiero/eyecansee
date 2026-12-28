@@ -1,5 +1,5 @@
 //! What each command writes to a FAT disk, in order (D460). The disk is a folder the test calls so
-//! (`crypt::pretend`), so the size it would keep is not seen here.
+//! (`crypt::pretend`), so the size it would keep is not seen here: `live` does, on an image.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

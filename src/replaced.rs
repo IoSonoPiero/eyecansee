@@ -91,7 +91,7 @@ pub fn put_away(file: &Path, how: Deletion) -> Result<Away, Error> {
         return Ok(Away::Folder { place: file.to_path_buf(), held, size: meta.len(), modified: meta.modified().ok() });
     }
     let (place, from) = (as_kept(file), now());
-    ::trash::delete(file).inspect_err(|e| log!("paste: {file:?} refused by the trash: {e}")).map_err(|e| failed(&e))?;
+    crate::trash::system::delete(file).inspect_err(|e| log!("paste: {file:?} refused by the trash: {e}")).map_err(|e| failed(&e))?;
     log!("paste: {file:?}, replaced, sent to the trash");
     #[cfg(test)]
     crate::source::arrived::late(&file.join("away"));
