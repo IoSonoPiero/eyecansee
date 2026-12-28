@@ -89,6 +89,32 @@ pub fn turned(rotation: f64, quarters: u8) -> i32 {
     if r > 180 { r - 360 } else { r }
 }
 
+/// The DocType of a Matroska or a WebM, as far as `head` holds its EBML header: the element 0x4282, up to
+/// its first zero byte. Not the word anywhere in the first bytes: a title may hold it. `None` without one,
+/// or when `head` is cut before it: a Matroska then, which takes the tracks of a WebM too.
+fn doc_type(head: &[u8]) -> Option<&[u8]> {
+    // An EBML number at `at`, an id with its length mark or a size without, and where it ends.
+    let number = |at: usize, id: bool| {
+        let first = *head.get(at)?;
+        let len = first.leading_zeros() as usize + 1;
+        let rest = head.get(at + 1..at + len).filter(|_| len <= 8)?;
+        let start = if id { first as u64 } else { first as u64 & (0xFF >> len) };
+        Some((rest.iter().fold(start, |n, b| n << 8 | *b as u64), at + len))
+    };
+    let (size, mut at) = number(4, false)?;
+    let end = at.saturating_add(usize::try_from(size).unwrap_or(usize::MAX));
+    while at < end {
+        let (id, size_at) = number(at, true)?;
+        let (size, data) = number(size_at, false)?;
+        let next = data.checked_add(usize::try_from(size).ok()?)?;
+        if id == 0x4282 {
+            return head.get(data..next.min(end))?.split(|b| *b == 0).next();
+        }
+        at = next;
+    }
+    None
+}
+
 /// The extension of the container a video is in, by its first bytes and not by its name (#440):
 /// "mkv", "webm", or "mp4" for an MP4 or a MOV, which may start with any of its boxes (`mp4::
 /// turn_file` writes nothing over what is not one). `None`: one that holds no rotation (AVI, WMV,
@@ -97,7 +123,7 @@ fn container(head: &[u8]) -> Option<&'static str> {
     // The packets of an MPEG stream, each with its mark; those of an M2TS after four bytes.
     let packets = |at: usize| head.get(at) == Some(&0x47) && head.get(2 * at + 188) == Some(&0x47);
     match head {
-        [0x1A, 0x45, 0xDF, 0xA3, ..] if head.windows(4).any(|w| w == b"webm") => Some("webm"),
+        [0x1A, 0x45, 0xDF, 0xA3, ..] if doc_type(head) == Some(b"webm") => Some("webm"),
         [0x1A, 0x45, 0xDF, 0xA3, ..] => Some("mkv"),
         [b'R', b'I', b'F', b'F', _, _, _, _, b'A', b'V', b'I', b' ', ..] => None,
         [0x30, 0x26, 0xB2, 0x75, ..] | [b'F', b'L', b'V', ..] | [b'O', b'g', b'g', b'S', ..] | [0, 0, 1, 0xBA | 0xB3, ..] => None,
@@ -533,8 +559,9 @@ esac"#;
         let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let rt = tokio::runtime::Runtime::new().unwrap();
         let names = |dir: &Path| std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
-        let video = |mark: &[u8]| [&b"\x1A\x45\xDF\xA3\x9F\x42\x82\x88"[..], mark, &[7; 4000]].concat();
-        for (name, mark) in [("cut.mkv", &b"matroska"[..]), ("cut.webm", b"webm"), ("unsure.mkv", b"matroska"), ("damaged.mkv", b"matroska"), ("damaged.webm", b"webm")] {
+        let video = |mark: &[u8]| [&b"\x1A\x45\xDF\xA3\x9F\x42\x82"[..], mark, &[7; 4000]].concat();
+        let (mkv, webm) = (&b"\x88matroska"[..], &b"\x84webm"[..]);
+        for (name, mark) in [("cut.mkv", mkv), ("cut.webm", webm), ("unsure.mkv", mkv), ("damaged.mkv", mkv), ("damaged.webm", webm)] {
             for how in [Deletion::TrashFolder, Deletion::Permanent] {
                 std::fs::write(dir.join(name), video(mark)).unwrap();
                 let saved = rt.block_on(replace(&op, name, 1, how));
@@ -545,17 +572,17 @@ esac"#;
             }
         }
         assert!(names(&std::env::temp_dir()).iter().all(|n| !n.contains("-turn-out-")), "the new file left");
-        std::fs::write(dir.join("whole.mkv"), video(b"matroska")).unwrap();
+        std::fs::write(dir.join("whole.mkv"), video(mkv)).unwrap();
         rt.block_on(replace(&op, "whole.mkv", 1, Deletion::TrashFolder)).unwrap();
         assert!(dir.join(crate::trash::TRASH_DIR).join("whole.mkv").is_file(), "the made-up FFmpeg saves nothing: the rest proves nothing");
         // Its disk pulled out, the folder still answering, as on Windows for a moment: said of the disk.
-        std::fs::write(dir.join("cut.mkv"), video(b"matroska")).unwrap();
+        std::fs::write(dir.join("cut.mkv"), video(mkv)).unwrap();
         crate::stick::pretend::pull(&dir);
         std::fs::remove_file(&dir).unwrap();
         std::fs::rename(dir.with_extension("away"), &dir).unwrap();
         let saved = rt.block_on(replace(&op, "cut.mkv", 1, Deletion::TrashFolder));
         assert_eq!(saved, Err(("batch-failed", "cut.mkv: fault-unplugged-brief\u{1}".to_string())));
-        assert!(std::fs::read(dir.join("cut.mkv")).unwrap() == video(b"matroska"), "the original is no longer whole");
+        assert!(std::fs::read(dir.join("cut.mkv")).unwrap() == video(mkv), "the original is no longer whole");
     }
 
     /// Piero, 12/12 (#440): a video under the name of another format keeps its own container, its
@@ -604,12 +631,88 @@ esac"#;
         for head in without {
             assert_eq!(container(head), None, "{head:?}");
         }
-        assert_eq!(container(b"\x1A\x45\xDF\xA3\x9F\x42\x82\x84webm"), Some("webm"));
-        assert_eq!(container(b"\x1A\x45\xDF\xA3\x9F\x42\x82\x88matroska"), Some("mkv"));
         // One that starts with its media, its size beginning as the packets of a stream do.
         for head in [&b"\0\0\0\x18ftypmp42"[..], b"\x47\0\0\x10mdat", b"\0\0\0\x08wide", b""] {
             assert_eq!(container(head), Some("mp4"), "{head:?}");
         }
+    }
+
+    /// D456: a Matroska or a WebM by what its EBML header says it is, not by the word "webm" anywhere in the
+    /// first bytes: a title may hold it.
+    #[test]
+    fn matroska_told_by_its_header() {
+        let start = b"\x1A\x45\xDF\xA3";
+        let rest = b"\x42\x87\x81\x04\x42\x85\x81\x02\x18\x53\x80\x67\x01\0\0\0\0\0\0\x20webm webm";
+        let with = |size: &[u8], inside: &[u8]| [&start[..], size, inside, &rest[..]].concat();
+        let webm: [(&str, Vec<u8>); 9] = [
+            ("as the tests had it, cut after the word", b"\x1A\x45\xDF\xA3\x9F\x42\x82\x84webm".to_vec()),
+            ("as FFmpeg writes it", with(b"\x9F", b"\x42\x86\x81\x01\x42\xF7\x81\x01\x42\xF2\x81\x04\x42\xF3\x81\x08\x42\x82\x84webm")),
+            ("the size of the header in eight bytes", with(b"\x01\0\0\0\0\0\0\x1F", b"\x42\x86\x81\x01\x42\xF7\x81\x01\x42\xF2\x81\x04\x42\xF3\x81\x08\x42\x82\x84webm")),
+            ("the size of the header unknown", with(b"\xFF", b"\x42\x86\x81\x01\x42\x82\x84webm")),
+            ("zero bytes after the word", with(b"\xA3", b"\x42\x86\x81\x01\x42\xF7\x81\x01\x42\xF2\x81\x04\x42\xF3\x81\x08\x42\x82\x88webm\0\0\0\0")),
+            ("the size of the word in two bytes", with(b"\xA0", b"\x42\x86\x81\x01\x42\xF7\x81\x01\x42\xF2\x81\x04\x42\xF3\x81\x08\x42\x82\x40\x04webm")),
+            ("a long header: a Void of 150 bytes and a CRC before the word", with(b"\x40\xBE", &[&b"\xBF\x84\x01\x02\x03\x04\xEC\x40\x96"[..], &[0; 150], b"\x42\x86\x81\x01\x42\x82\x84webm"].concat())),
+            ("the word first", with(b"\x9F", b"\x42\x82\x84webm\x42\x86\x81\x01\x42\xF7\x81\x01\x42\xF2\x81\x04\x42\xF3\x81\x08")),
+            ("the header cut right after the word", b"\x1A\x45\xDF\xA3\xA3\x42\x86\x81\x01\x42\x82\x84webm".to_vec()),
+        ];
+        for (what, head) in &webm {
+            assert_eq!(container(head), Some("webm"), "{what}");
+        }
+        let mkv: [(&str, Vec<u8>); 12] = [
+            ("matroska, webm in what follows", with(b"\xA3", b"\x42\x86\x81\x01\x42\xF7\x81\x01\x42\xF2\x81\x04\x42\xF3\x81\x08\x42\x82\x88matroska")),
+            ("matroska cut", b"\x1A\x45\xDF\xA3\x9F\x42\x82\x88matroska".to_vec()),
+            ("no word in the header, webm after it", with(b"\x84", b"\x42\x86\x81\x01")),
+            ("webm in another element of the header", with(b"\x8B", b"\x42\x86\x81\x01\x42\x99\x84webm")),
+            ("the bytes of the id inside another element", with(b"\x8D", b"\x42\x99\x8Amatro\x42\x82\x84web")),
+            ("another word that starts the same", with(b"\x88", b"\x42\x82\x85webmx")),
+            ("capitals", with(b"\x87", b"\x42\x82\x84WEBM")),
+            ("only the mark", start.to_vec()),
+            ("not a video", b"\x1A\x45\xDF\xA3 made-up, not a video".to_vec()),
+            ("the word past the first bytes", with(b"\x41\x10", &[&b"\xEC\x41\x00"[..], &[0; 256], b"\x42\x82\x84webm"].concat())[..256].to_vec()),
+            ("a size past the file", with(b"\x9F", b"\x42\x86\x01\xFF\xFF\xFF\xFF\xFF\xFF\xFF\x42\x82\x84webm")),
+            ("the word cut half way", b"\x1A\x45\xDF\xA3\x9F\x42\x82\x84we".to_vec()),
+        ];
+        for (what, head) in &mkv {
+            assert_eq!(container(head), Some("mkv"), "{what}");
+        }
+        // Every start of each, and bytes that are no header: never a panic.
+        for (_, head) in webm.iter().chain(&mkv) {
+            for end in 0..head.len() {
+                let _ = container(&head[..end]);
+            }
+        }
+        for b in 0..=255u8 {
+            for n in 0..12 {
+                let _ = container(&[&start[..], &vec![b; n]].concat());
+            }
+        }
+    }
+
+    /// D456: an MKV of H.264 with "webm" at the start of its title was taken for a WebM, which FFmpeg does
+    /// not write with H.264: it was not saved turned. A WebM with "matroska" there stays a WebM.
+    #[test]
+    fn a_title_with_the_word_webm() {
+        if !crate::test_skip::ffmpeg_turns("a.mkv") {
+            return;
+        }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["libvpx"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        let Some((dir, op)) = clip("a.mkv", &["-metadata", "title=webm, a made-up title"]) else { return };
+        let web = ["-v", "error", "-y", "-i", "a.mkv", "-c:v", "libvpx", "-metadata", "title=matroska, a made-up title", "a.webm"];
+        assert!(std::process::Command::new("ffmpeg").current_dir(&dir).args(web).status().unwrap().success());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let first = |file: &Path| std::fs::read(file).unwrap()[..256].to_vec();
+        for (name, word, real) in [("a.mkv", &b"webm"[..], "mkv"), ("a.webm", b"matroska", "webm")] {
+            let file = dir.join(name);
+            assert!(first(&file).windows(word.len()).any(|w| w == word), "{name}: the word is not in its first bytes, this proves nothing");
+            let before = streams(&file);
+            rt.block_on(replace(&op, name, 1, crate::source::Deletion::Permanent)).unwrap();
+            assert_eq!((streams(&file), container(&first(&file))), (before, Some(real)), "{name}");
+            assert_eq!(turned(read_rotation(Path::new("ffmpeg"), &file).unwrap(), 0), -90, "{name}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// An MP4 that is not understood (cut, or no MP4 at all): an error that says so, nothing
