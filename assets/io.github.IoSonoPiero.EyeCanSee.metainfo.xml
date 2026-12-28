@@ -107,7 +107,7 @@
           <li>Leaving a rotated photo, Save saves at once, usually without a second question</li>
           <li>Closing during a long job asks first</li>
           <li>The PDF and CAD engines are new: EyeCanSee offers to download them again</li>
-          <li>FTP servers: fixes where moving or deleting could lose files</li>
+          <li>FTP servers: moving and deleting now stop where files could be lost</li>
           <li>Linux: with X11 too, files can be dragged out of the window into other applications</li>
           <li>Linux: with X11, the window opens maximized when it should</li>
           <li>Linux: copying to a USB stick, the percentage, the time left and Cancel follow what is really written</li>
