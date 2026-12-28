@@ -945,7 +945,8 @@ mod tests {
     }
 
     /// D458: an error of the trash that nothing says in words, in the bar in both languages, also come
-    /// after the home folder opened in place of the folder: never the text of the `trash` crate.
+    /// after the home folder opened in place of the folder: never the text of the `trash` crate, but for
+    /// what Windows says.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_trash_error_without_words_in_the_bar() {
@@ -957,12 +958,15 @@ mod tests {
         let a = format!("{}a.png", h.app.dir);
         for (lang, said) in [("en", "a.png: unexpected error"), ("it", "a.png: errore imprevisto")] {
             h.app.i18n = crate::i18n::I18n::new(lang);
-            for raw in crate::fault::tests::trash_unsaid_texts() {
+            let unsaid = crate::fault::tests::trash_unsaid_texts().map(|raw| (raw, said.to_string()));
+            // What Windows says of an HRESULT that is not known: shown as it came.
+            let windows = crate::fault::tests::trash_hresult_texts().map(|raw| (raw.clone(), raw));
+            for (raw, said) in unsaid.into_iter().chain(windows) {
                 let failed = || Msg::Deleted(a.clone(), crate::source::Deletion::SystemTrash, Err(("error-detail", raw.clone())));
                 h.app.error = None;
                 h.app.tx.send(failed()).unwrap();
                 h.frame(Vec::new());
-                assert_eq!(h.app.error.as_deref(), Some(said), "{raw}");
+                assert_eq!(h.app.error.as_ref(), Some(&said), "{raw}");
                 h.app.error = Some("made-up home".into());
                 h.app.status.home_said = Some(("made-up home".into(), "mtp://FAKE-SERIAL/".into()));
                 h.app.tx.send(Msg::At("mtp://FAKE-SERIAL/".into(), Box::new(failed()))).unwrap();

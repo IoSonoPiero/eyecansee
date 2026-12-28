@@ -540,7 +540,7 @@ impl I18n {
     }
 
     /// The error of the deletion of `path`: `error`, but an error of the trash that nothing says is, after
-    /// the name, "unexpected error" as for a file of a job (D458). Not `error-trash-failed`, which calls
+    /// the name, "unexpected error" as for a file of a job (D458, `trash_unsaid`). Not `error-trash-failed`, which calls
     /// the file the original: it may be a copy, or a sidecar whose photo went. The caller logs the text.
     pub(crate) fn deletion_failed(&self, path: &str, id: &str, detail: &str) -> String {
         if trash_unsaid(detail) { format!("{}: {}", source::shown(path), self.t(JOB_FAILED_OTHER)) } else { self.error(id, detail) }
@@ -1116,17 +1116,36 @@ pub(crate) mod tests {
         assert_eq!(os_code(r#"Os { code: -2147024894, description: "windows error: made up (0x80070002)" }"#), None);
     }
 
-    /// The errors of the `trash` crate that have no sentence: without a code of the system, and one of
-    /// Windows. Made-up paths.
+    /// The errors of the `trash` crate that have no sentence: without a code of the system, and with one
+    /// that is not known. Made-up paths.
     pub(crate) fn trash_unsaid_texts() -> [String; 4] {
         let unknown = ::trash::Error::Unknown { description: "No mount points were found in \"/made-up\".".into() };
         let path = ::trash::Error::CanonicalizePath { original: "/made-up/a.jpg".into() };
         let unusable = r#"Error during a `trash` operation: FileSystem { path: "/made-up/a.jpg", source: Custom { kind: InvalidInput, error: "source must be below its mount point" } }"#;
-        let windows = r#"Error during a `trash` operation: Os { code: -2147467259, description: "windows error: made up (0x80004005)" }"#;
-        [unknown.to_string(), path.to_string(), unusable.into(), windows.into()]
+        let code = r#"Error during a `trash` operation: FileSystem { path: "/made-up/a.jpg", source: Os { code: 20, kind: NotADirectory, message: "Not a directory" } }"#;
+        [unknown.to_string(), path.to_string(), unusable.into(), code.into()]
     }
 
-    /// D458: such an error is never shown as it came, on any system: after a deletion the name and
+    /// The errors of the Recycle Bin whose HRESULT is not known, the words of Windows made up.
+    pub(crate) fn trash_hresult_texts() -> [String; 2] {
+        [(-2147024891, "0x80070005"), (-2147467259, "0x80004005")].map(|(code, hex)| format!(r#"Error during a `trash` operation: Os {{ code: {code}, description: "windows error: parole inventate ({hex})" }}"#))
+    }
+
+    /// D458 is of Linux: what Windows says of an HRESULT that is not known, in the user's language, is
+    /// shown as before, after a deletion and under the sentence of a file that a paste would replace.
+    #[test]
+    fn an_unknown_hresult_is_shown_as_windows_says_it() {
+        for raw in trash_hresult_texts() {
+            for (lang, sentence) in [("en", "\"a.jpg\" was already there and could not be moved to the trash: it was not replaced and is unchanged."), ("it", "\"a.jpg\" c'era già e non si è potuto spostare nel cestino: non è stato sostituito ed è intatto.")] {
+                let (i18n, detail) = (I18n::new(lang), format!("a.jpg\u{1}{raw}"));
+                assert_eq!(i18n.deletion_failed("made-up/a.jpg", "error-detail", &raw), raw);
+                assert_eq!(i18n.error(REPLACED_TRASH, &detail), format!("{sentence}\n({raw})"));
+                assert_eq!(crate::save_dialogs::plain(&i18n.error_md(REPLACED_TRASH, &detail)), format!("{sentence}\n({raw})"));
+            }
+        }
+    }
+
+    /// D458: such an error is never shown as it came: after a deletion the name and
     /// "unexpected error"; of a file that a paste would replace its sentence alone. Any other as before.
     #[test]
     fn a_trash_error_without_words_is_not_shown_raw() {

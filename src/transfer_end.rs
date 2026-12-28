@@ -642,6 +642,14 @@ mod tests {
                 assert!(copy.contains("b/x.jpg: \"x.jpg\"") && !copy.contains("made-up") && !copy.contains("operation"), "{copy}");
             }
         }
+        // What Windows says of an HRESULT that is not known: as before.
+        for raw in crate::fault::tests::trash_hresult_texts() {
+            let p = crate::transfer::Progress::default();
+            p.not_replaced.lock().unwrap().push(("a/x.jpg".into(), "b/x.jpg".into(), (crate::fault::REPLACED_TRASH, format!("x.jpg\u{1}{raw}"))));
+            let n = super::transfer_notice(&crate::i18n::I18n::new("it"), false, ["/b/"; 2], &Ok(()), &p).unwrap();
+            let (text, copy) = (plain(&n.text), n.copy.unwrap());
+            assert!(text.contains(&format!("- b/x.jpg: {raw}")) && copy.contains(&format!("({raw})")), "{text}\n{copy}");
+        }
     }
 
     /// #432: a file there that the paste did not replace because the user said No to Windows'

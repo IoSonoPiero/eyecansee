@@ -34,9 +34,10 @@ pub(crate) fn cancelled(detail: &str) -> bool {
 }
 
 /// Whether `raw` is an error of the `trash` crate, in its words, that `recognise` does not know: one
-/// without a code of the system (`Unknown`, `CanonicalizePath`, a trash it cannot use), or with another.
+/// without a code of the system (`Unknown`, `CanonicalizePath`, a trash it cannot use), or with another
+/// of Linux. Not an HRESULT: its description is Windows' own, in the user's language, and is shown.
 pub(super) fn trash_unsaid(raw: &str) -> bool {
-    raw.starts_with("Error during a `trash` operation: ") && recognise(raw).is_none()
+    raw.starts_with("Error during a `trash` operation: ") && recognise(raw).is_none() && (os_code(raw).is_some() || hresult(raw).is_none())
 }
 
 /// N in "(os error N)", or in "Os { code: N, kind: …": the system's error inside one of the `trash`
