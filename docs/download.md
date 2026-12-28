@@ -69,7 +69,7 @@ With [AppMan](https://github.com/ivan-hc/AM), the version of AM that works witho
 
 ### Desktops
 
-On Linux it is tested on GNOME, Cinnamon (Linux Mint) and KDE Plasma 5 and 6. Other desktops that use gvfs for phones (Xfce, MATE) should work the same way, but they have not been tried. On KDE, opening a phone asks first: KDE holds it in its kiod service, and closing that service also makes KDE forget the passwords of network folders open in Dolphin.
+On Linux it is tested on GNOME, Cinnamon (Linux Mint) and KDE Plasma 5 and 6. On KDE, opening a phone asks first: KDE holds it in its kiod service, and closing that service also makes KDE forget the passwords of network folders open in Dolphin.
 
 ## Updates
 
