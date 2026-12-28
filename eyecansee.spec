@@ -38,11 +38,8 @@ Recommends:     mpv-libs
 
 %description
 One place to manage your photos, videos, 3D models, CAD drawings and PDFs,
-wherever they are. Written in Rust, with an image editor, EyeCanSee browses them in local
-folders, on external disks, on SFTP and FTP servers and on Android phones connected directly
-over USB (MTP), with thumbnails and a full-screen viewer; it copies and moves them from one
-device to another, finds duplicate files, converts images, videos, 3D models and drawings to
-other formats, and prints images and PDFs.
+wherever they are: view, edit, convert and organize them, on computers, disks, servers and
+phones. For Linux and Windows. Written in Rust.
 
 %prep
 %autosetup
