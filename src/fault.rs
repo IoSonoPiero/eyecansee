@@ -300,6 +300,12 @@ pub(crate) fn cancelled(detail: &str) -> bool {
     matches!(hresult(detail), Some(0x8027_0000 | 0x8027_0001))
 }
 
+/// Whether `raw` is an error of the `trash` crate, in its words, that `recognise` does not know: one
+/// without a code of the system (`Unknown`, `CanonicalizePath`, a trash it cannot use), or with another.
+fn trash_unsaid(raw: &str) -> bool {
+    raw.starts_with("Error during a `trash` operation: ") && recognise(raw).is_none()
+}
+
 /// Whether an error of a file of a share of the network says the share is out of reach, by the
 /// code of the system (`windows`: Windows', whose codes are other): on Windows ERROR_BAD_NETPATH
 /// (53), which io calls "not found", from a NAS switched off (Windows 11, 9/12); on Linux the network
@@ -316,10 +322,12 @@ pub(crate) fn unreached(windows: bool, detail: &str) -> bool {
     os_code(detail).is_some_and(|c| codes.contains(&c)) || (windows && WINDOWS.iter().any(|c| detail.contains(&format!("(0x{:08X})", 0x8007_0000u32 | *c as u32))))
 }
 
-/// N in "(os error N)".
+/// N in "(os error N)", or in "Os { code: N, kind: …": the system's error inside one of the `trash`
+/// crate on Linux (D458). On Windows the crate writes an HRESULT, with no kind (`hresult`).
 pub(crate) fn os_code(text: &str) -> Option<i32> {
-    let (_, after) = text.rsplit_once("(os error ")?;
-    after.split_once(')')?.0.trim().parse().ok()
+    let said = text.rsplit_once("(os error ").and_then(|(_, after)| after.split_once(')'));
+    let inside = || text.rsplit_once("Os { code: ").and_then(|(_, after)| after.split_once(", kind: "));
+    said.or_else(inside)?.0.trim().parse().ok()
 }
 
 /// The path of an OpenDAL error's context: "context: { service: fs, path: a/b, c.jpg, size: 1 }".
@@ -553,6 +561,7 @@ impl I18n {
         }
         if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| with_name(id)) {
             let text = self.t_plain(id, &[("name", name)]);
+            let raw = self.why_under(id, raw);
             return if raw.is_empty() { text } else { format!("{text}\n({raw})") };
         }
         // A detail sent with its own id (`id\u{1}detail`): a picture too large (`pixel_limit`).
@@ -569,6 +578,24 @@ impl I18n {
         log!("error {id}, said as {kind:?}: {detail}");
         let plain = self.fault(kind, name.as_deref());
         if WRAPPERS.contains(&id) { plain } else { self.t_plain(id, &[("detail", &plain)]) }
+    }
+
+    /// The error of the deletion of `path`: `error`, but an error of the trash that nothing says is, after
+    /// the name, "unexpected error" as for a file of a job (D458). Not `error-trash-failed`, which calls
+    /// the file the original: it may be a copy, or a sidecar whose photo went. The caller logs the text.
+    pub(crate) fn deletion_failed(&self, path: &str, id: &str, detail: &str) -> String {
+        if trash_unsaid(detail) { format!("{}: {}", source::shown(path), self.t(JOB_FAILED_OTHER)) } else { self.error(id, detail) }
+    }
+
+    /// The text `raw` under the sentence of `with_name`: why the trash refused a file (`REPLACED_TRASH`)
+    /// in the user's language when it can be said (D458), as the others came.
+    /// Nothing for an error of the trash that nothing says: the sentence is enough, the text is in the log.
+    pub(crate) fn why_under(&self, id: &str, raw: &str) -> String {
+        if id == REPLACED_TRASH && trash_unsaid(raw) {
+            return String::new();
+        }
+        let said = if id == REPLACED_TRASH { self.told_known(raw) } else { None };
+        said.unwrap_or_else(|| raw.to_string())
     }
 
     /// A failed load as shown. The fixed sentences the grid recognises (`occt::MISSING`) stay
@@ -673,7 +700,8 @@ impl I18n {
         }
         if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| with_name(id)) {
             let text = self.t_args(id, &[("name", &md(name))]);
-            return if raw.is_empty() { text } else { format!("{text}\n({})", md(raw)) };
+            let raw = self.why_under(id, raw);
+            return if raw.is_empty() { text } else { format!("{text}\n({})", md(&raw)) };
         }
         let special = detail.contains('\u{1}') || detail == crate::decode::MAGICK_MISSING || id == crate::model_gltf::CUT_SIZES || crate::model_limit::is_said(id) || crate::occt_engine::is_said(id) || id == crate::batch::SKIP_WOULD_LOSE || crate::model_gltf::cut_text(self, id, detail).is_some();
         if special {
@@ -775,7 +803,7 @@ fn detail_under_md(text: String, raw: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// The save into a folder without write permission, as the user saw it (2026-11-10).
@@ -1102,6 +1130,63 @@ mod tests {
         // Another error of Windows: as before.
         let other = r#"Error during a `trash` operation: Os { code: -2147467259, description: "windows error: Errore non specificato (0x80004005)" }"#;
         assert_eq!(recognise(other), None);
+    }
+
+    /// D458: the errors of the system as the `trash` crate gives them on Linux: the code is read on any
+    /// system, and on Linux, whose codes they are, said with the sentences there were; so for a file that a
+    /// paste would replace. The path is made up.
+    #[test]
+    fn linux_trash_said_in_words() {
+        let cases = [(2, "NotFound", "No such file or directory", Kind::NotFound), (13, "PermissionDenied", "Permission denied", Kind::Denied), (28, "StorageFull", "No space left on device", Kind::NoSpace), (30, "ReadOnlyFilesystem", "Read-only file system", Kind::ReadOnly)];
+        for (code, name, message, kind) in cases {
+            let t = format!(r#"Error during a `trash` operation: FileSystem {{ path: "/made-up/a.jpg", source: Os {{ code: {code}, kind: {name}, message: "{message}" }} }}"#);
+            assert_eq!((os_code(&t), cancelled(&t)), (Some(code), false), "{t}");
+            #[cfg(target_os = "linux")]
+            assert_eq!(::trash::Error::FileSystem { path: "/made-up/a.jpg".into(), source: std::io::Error::from_raw_os_error(code) }.to_string(), t);
+            if cfg!(target_os = "linux") {
+                assert_eq!(recognise(&t), Some((kind, None)), "{t}");
+                for lang in ["en", "it"] {
+                    let i18n = I18n::new(lang);
+                    assert_eq!(i18n.error("error-detail", &t), i18n.fault(kind, None), "{lang}: {t}");
+                    let replaced = i18n.error(REPLACED_TRASH, &format!("a.jpg\u{1}{t}"));
+                    assert!(replaced.ends_with(&format!("\n({})", i18n.t(kind.brief_id()))), "{lang}: {replaced}");
+                }
+            }
+        }
+        // An HRESULT is not a code of the system.
+        assert_eq!(os_code(r#"Os { code: -2147024894, description: "windows error: made up (0x80070002)" }"#), None);
+    }
+
+    /// The errors of the `trash` crate that have no sentence: without a code of the system, and one of
+    /// Windows. Made-up paths.
+    pub(crate) fn trash_unsaid_texts() -> [String; 4] {
+        let unknown = ::trash::Error::Unknown { description: "No mount points were found in \"/made-up\".".into() };
+        let path = ::trash::Error::CanonicalizePath { original: "/made-up/a.jpg".into() };
+        let unusable = r#"Error during a `trash` operation: FileSystem { path: "/made-up/a.jpg", source: Custom { kind: InvalidInput, error: "source must be below its mount point" } }"#;
+        let windows = r#"Error during a `trash` operation: Os { code: -2147467259, description: "windows error: made up (0x80004005)" }"#;
+        [unknown.to_string(), path.to_string(), unusable.into(), windows.into()]
+    }
+
+    /// D458: such an error is never shown as it came, on any system: after a deletion the name and
+    /// "unexpected error"; of a file that a paste would replace its sentence alone. Any other as before.
+    #[test]
+    fn a_trash_error_without_words_is_not_shown_raw() {
+        for raw in trash_unsaid_texts() {
+            for (lang, deleted, replaced) in [
+                ("en", "a.jpg: unexpected error", "\"a.jpg\" was already there and could not be moved to the trash: it was not replaced and is unchanged."),
+                ("it", "a.jpg: errore imprevisto", "\"a.jpg\" c'era già e non si è potuto spostare nel cestino: non è stato sostituito ed è intatto."),
+            ] {
+                let i18n = I18n::new(lang);
+                assert_eq!(i18n.deletion_failed("made-up/a.jpg", "error-detail", &raw), deleted, "{raw}");
+                let detail = format!("a.jpg\u{1}{raw}");
+                assert_eq!(i18n.error(REPLACED_TRASH, &detail), replaced, "{raw}");
+                assert_eq!(crate::save_dialogs::plain(&i18n.error_md(REPLACED_TRASH, &detail)), replaced, "{raw}");
+            }
+        }
+        let i18n = I18n::new("en");
+        for other in [DENIED, "timeout", crate::stick::GONE] {
+            assert_eq!(i18n.deletion_failed("made-up/a.jpg", "error-detail", other), i18n.error("error-detail", other));
+        }
     }
 
     /// The `trash` crate on Windows, a photo saved while another program holds it (Windows 11, 27/12):

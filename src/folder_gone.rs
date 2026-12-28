@@ -540,6 +540,60 @@ pub(crate) mod tests {
         h.until(|a| a.error.as_ref() == Some(&renamed), "the rename in the home folder said alone");
     }
 
+    /// D458 (Kubuntu, 28/12): Delete, its three ways, Restore, Rename, New folder and the names asked
+    /// before a paste, each run on a stick that goes a moment after its error: the bar said the library's
+    /// English, or a file not there. The folder asked for is a file, so each fails with the system's own
+    /// words, whoever runs the test.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_command_on_a_stick_pulled_out_says_the_disk() {
+        use crate::source::TRASH_DIR;
+        use crate::stick::pretend;
+        if own_folder("folder_gone::tests::a_command_on_a_stick_pulled_out_says_the_disk") {
+            return;
+        }
+        let texts = [
+            ("en", "The disk was disconnected.", "Made-up stick can't be reached: it is disconnected or not answering. The home folder is open now."),
+            ("it", "Il disco è stato scollegato.", "Made-up stick non si raggiunge: è scollegato o non risponde. Ora è aperta la cartella home."),
+        ];
+        for (lang, gone, home) in texts {
+            for work in ["system trash", "trash folder", "permanent", "restore", "rename", "new folder", "paste"] {
+                for home_first in [false, true] {
+                    let (mut h, dir, without) = on_a_stick();
+                    h.app.i18n = I18n::new(lang);
+                    pretend::on_disk(dir.parent().unwrap(), pretend::gone_from);
+                    let (photo, under) = (h.app.files()[0].path.clone(), format!("{}/", h.app.files()[0].path));
+                    if home_first {
+                        assert_eq!(unplugged(&mut h, &dir, without.clone()).as_deref(), Some(home));
+                    }
+                    let loader = h.app.loader.as_ref().unwrap();
+                    let delete = |how| loader.delete(vec![format!("{under}b.png")], how);
+                    match work {
+                        "system trash" => delete(Deletion::SystemTrash),
+                        "trash folder" => delete(Deletion::TrashFolder),
+                        "permanent" => delete(Deletion::Permanent),
+                        "restore" => loader.restore(format!("{under}{TRASH_DIR}/b.png"), crate::source::Conflict::Ask, true),
+                        "rename" => loader.rename(format!("{under}b.png"), "c.png".into()),
+                        "new folder" => loader.make_folder(format!("{under}made up/")),
+                        _ => {
+                            h.app.clip = Some(crate::transfer::Clip { op: loader.store(), base: h.app.base.clone(), paths: vec![photo], cut: false, text: String::new() });
+                            h.app.paste(Some(under));
+                        }
+                    }
+                    let both = format!("{gone}\n{home}");
+                    if home_first {
+                        h.until(|a| a.error.as_deref() != Some(home), work);
+                    } else {
+                        h.until(|a| a.error.is_some(), work);
+                        assert_eq!(h.app.error.as_deref(), Some(gone), "{lang}, {work}");
+                        unplugged(&mut h, &dir, without);
+                    }
+                    assert_eq!(h.app.error, Some(both), "{lang}, {work}, home first: {home_first}");
+                }
+            }
+        }
+    }
+
     /// The same on a phone and on a server, whose answers come with their place (`Msg::At`) and, once
     /// it was left, were dropped without a word. Still dropped: what is no error or asks a question,
     /// what is of another place left, and all of them once the bar no longer shows that sentence.

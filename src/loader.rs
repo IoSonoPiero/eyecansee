@@ -247,7 +247,7 @@ impl Loader {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
             let r = match transfer::dest_dir(&to).await {
-                Ok(dir) => transfer::conflicts(&clip, &to.op, &to.base, &dir).await.map(|found| (dir, found)),
+                Ok(dir) => crate::stick::undone(&to.op, &dir, transfer::conflicts(&clip, &to.op, &to.base, &dir).await).await.map(|found| (dir, found)),
                 Err(e) => Err(e),
             };
             let _ = tx.send(Msg::PasteCheck(check, r));
@@ -290,7 +290,7 @@ impl Loader {
     pub fn rename(&self, path: String, new_name: String) {
         let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
-            let r = crate::sidecar_follow::rename(&op, &path, &new_name).await;
+            let r = crate::stick::undone(&op, &path, crate::sidecar_follow::rename(&op, &path, &new_name).await).await;
             let _ = tx.send(at(&base, Msg::Renamed(path, r)));
             ctx.request_repaint();
         });
@@ -299,7 +299,7 @@ impl Loader {
     pub fn make_folder(&self, path: String) {
         let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
-            let r = op.create_dir(&path).await;
+            let r = crate::stick::undone(&op, &path, op.create_dir(&path).await).await;
             let _ = tx.send(at(&base, Msg::MadeFolder(path, r)));
             ctx.request_repaint();
         });

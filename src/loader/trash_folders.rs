@@ -26,7 +26,7 @@ impl Loader {
     pub fn trash_items(&self, trash: String) {
         let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
-            let m = match op.children(&trash).await {
+            let m = match crate::stick::undone(&op, &trash, op.children(&trash).await).await {
                 Ok(paths) => Msg::TrashItems(paths),
                 Err(e) => Msg::Restored(trash, Err(e)),
             };
@@ -46,6 +46,7 @@ async fn restore_item(op: &Store, base: &str, path: String, conflict: source::Co
         folders.clear();
     }
     drop(folders);
+    let r = crate::stick::undone(op, &path, r).await;
     let trash = source::trash_of(&path);
     let _ = tx.send(at(base, Msg::Restored(path, r)));
     if ok && last {
