@@ -20,9 +20,9 @@ Website: [eyecansee.app](https://eyecansee.app/)
 - Opens modern and camera formats: HEIC, AVIF, JPEG XL, Camera RAW, PSD and videos.
 - Photo and video conversion, on the graphics card when it can.
 - An image editor to annotate images and cover private data, also on phones and servers.
-- By default, Delete goes to a trash on every device, and a copy or a save that fails is made to leave nothing half-written.
+- By default, Delete goes to a trash on every device.
 - An illustrated guide inside the program: F1 opens the page of what is on screen.
-- Signed releases that update themselves. Before each scheduled release the code is audited area by area: [how](SECURITY.md).
+- Signed releases that update themselves.
 
 ## Download
 
@@ -79,30 +79,11 @@ In full: [docs/features.md](docs/features.md). The guide: [English](docs/help/en
 - **CAD drawings**: DWG, DXF and HP-GL.
 - **PDF documents**, with an engine downloaded once.
 
-[All the formats](docs/help/en/formats.md) and [files to try them](docs/features.md#formats).
-
-## How EyeCanSee handles your files
-
-- **By default, Delete goes to a trash.** On the computer it is the system trash. On phones and servers, on Windows also on USB sticks, memory cards and network drives, and on Linux on network folders opened through the file manager, it is a `.EyeCanSee-trash` folder next to the files, and EyeCanSee restores from it. The confirmation button says what happens: **Move to trash**, or **Delete** when it is for good.
-- **A copy or a move does not replace a file without asking.** When the name is already there, EyeCanSee asks what to do: replace (merge, for a folder), skip or keep both.
-- **A copy or a save that fails is made to leave nothing half-written.** The file being written is removed, and a file it was replacing stays until the new one is whole.
-- **A move takes away only what was copied.** A file that could not be copied stays where it was.
-- **The editor does not change the original unless you ask.** **Save copy** writes a new file next to it, and conversions write new files too.
-- **In the duplicates, at least one copy of every group always stays.**
-
-Each of these rules has its automated tests. The details are in the guide: [Deleting and the trash](docs/help/en/delete.md), [Copying and moving](docs/help/en/copy-move.md), [Saving an edited image](docs/help/en/editor-save.md), [Converting and resizing images](docs/help/en/convert.md), [Finding duplicates](docs/help/en/duplicates.md).
-
-<a name="servers"></a><a name="phones"></a>
-
-## Devices
-
-What it was tried with: [servers](docs/servers.md) and [phones](docs/phones.md).
+[All the formats](docs/help/en/formats.md).
 
 ## About
 
 I have worked in IT for over 25 years. I wrote software for banks, where a wrong figure is a real problem, and I designed from scratch management programs used every day by people who are not technical. I design and run Linux and Docker infrastructure in production: automated releases, tested backups, security. I worked for companies in the space and defence sectors, in closed, offline environments, where every change must be traced and tested before it goes in.
-
-I needed a photo and video viewer that just opens, without importing or cataloguing anything, and that treats folders, disks, servers and the phone the same way, on both Linux and Windows, so I started thinking about something of my own.
 
 EyeCanSee is made with the same method. I decide what it does and how it behaves. Every version goes through thousands of automated tests on Linux and Windows and my trials on real devices; scheduled versions also go through a security audit of the code. Every release is signed, and nothing is released without my go-ahead.
 
@@ -125,7 +106,7 @@ On Fedora and on Windows: [docs/build.md](docs/build.md).
 
 ## Built on
 
-The phones are read with [mtp-rs](https://github.com/vdavid/mtp-rs), a pure Rust MTP library by vdavid, to which I contributed ([details](docs/phones.md#the-mtp-library)).
+The phones are read with [mtp-rs](https://github.com/vdavid/mtp-rs), a pure Rust MTP library by vdavid.
 
 ## Translations
 
@@ -141,15 +122,6 @@ EyeCanSee collects no personal data. It connects only to GitHub (optional compon
 <a href="https://appimage.github.io/EyeCanSee/"><img src="site/img/appimage-badge.svg" width="244" height="83" alt="EyeCanSee | AppImage catalog"></a>&nbsp;&nbsp;&nbsp;
 <a href="https://portable-linux-apps.github.io/en/app/eyecansee.html"><img src="site/img/portable-linux-apps-badge.svg" width="244" height="83" alt="EyeCanSee | Portable Linux Apps"></a>
 
-## Articles and reviews
-
-- [EyeCanSee il visualizzatore multimediale open source per Linux](https://www.linuxeasy.org/eyecansee-il-visualizzatore-multimediale-open-source-per-linux/), Linux Easy, by Roberto Ferramosca, in Italian, 26 November 2026.
-- Review by embrace909 in the image viewer comparison thread on forum.ru-board.com, in Russian, 14 November 2026 ([post](https://forum.ru-board.com/topic.cgi?forum=5&topic=14959&start=1900#11)).
-
 ## License
 
 EyeCanSee is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE: see [LICENSE](LICENSE).
-
-## Trademarks
-
-All product and company names mentioned here (Windows, Microsoft Store, Android, AutoCAD, DWG, Lightroom and the others) are trademarks of their respective owners. EyeCanSee is not affiliated with, sponsored or endorsed by any of them.

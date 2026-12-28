@@ -67,11 +67,11 @@ To have it in the applications menu (and in "Open with" for images and videos), 
 
 ### Desktops
 
-On Linux it is tested on GNOME, Cinnamon (Linux Mint) and KDE Plasma 5 and 6. On KDE, opening a phone asks first: KDE holds it in its kiod service, and closing that service also makes KDE forget the passwords of network folders open in Dolphin.
+On Linux it is tested on GNOME, Cinnamon (Linux Mint) and KDE Plasma 5 and 6.
 
 ## Updates
 
-The Microsoft Store version is updated by the Store, on Fedora updates come from `dnf` (from `rpm-ostree` on Fedora Atomic, where the package is layered), and the Flatpak is updated by `flatpak update` or your software center. The copy installed with Scoop is updated by `scoop update eyecansee`. The Windows installer, the zip and the AppImage update themselves: at startup EyeCanSee checks the latest release on GitHub in the background, downloads the new version, checks its SHA-256 and its signature, and offers to install it with one click. Only files signed with the developer's [minisign](https://jedisct1.github.io/minisign/) key are installed; the key is not on GitHub, so whoever could upload files to a release could not ship an update. The check can be turned off in Options.
+The Microsoft Store version is updated by the Store, on Fedora updates come from `dnf` (from `rpm-ostree` on Fedora Atomic, where the package is layered), and the Flatpak is updated by `flatpak update` or your software center. The copy installed with Scoop is updated by `scoop update eyecansee`. The Windows installer, the zip and the AppImage update themselves: at startup EyeCanSee checks the latest release on GitHub in the background, downloads the new version, checks its SHA-256 and its signature, and offers to install it with one click. Only files signed with the developer's [minisign](https://jedisct1.github.io/minisign/) key are installed. The check can be turned off in Options.
 
 ## Checking the signatures
 

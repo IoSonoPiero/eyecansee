@@ -78,7 +78,7 @@
       <div class="how">
         <a class="store" href="https://apps.microsoft.com/detail/9PK1598MXLBK"><picture><source srcset="img/store-badge-en-light.svg" media="(prefers-color-scheme: dark)"><img src="img/store-badge-en.svg" width="176" height="48" alt="Download from the Microsoft Store"></picture></a>
         <a class="store" href="https://eyecansee.en.uptodown.com/windows"><img src="img/uptodown-badge.png" width="135" height="48" alt="Get it on Uptodown"></a>
-        <p>The Microsoft Store is the recommended way: the package is signed by Microsoft, so Windows shows no SmartScreen warning, and the Store keeps it up to date.</p>
+        <p>The Microsoft Store is the recommended way: the package is signed by Microsoft, and the Store keeps it up to date.</p>
         <p>On Uptodown you get the same installer as the release.</p>
         <p>Or, from the <a href="https://github.com/IoSonoPiero/eyecansee/releases/latest">latest release</a>, the installer (<code>-setup.exe</code>, no administrator rights needed) or the zip to extract anywhere; both update themselves.</p>
         <p>With <a href="https://scoop.sh">Scoop</a>:</p>
@@ -121,9 +121,9 @@ sudo dnf install eyecansee</code></pre>
 <section id="features">
   <h2>What it does</h2>
   <div class="cards">
-    <div class="card"><h3>Browse everything the same way</h3><p>Folders, external disks and USB sticks, SFTP, FTP and FTPS servers, Android phones and cameras over USB. No import and no database: open a folder and the photos are there. Bookmarks bring any of them back with one click. What it was tried with is on GitHub: <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/servers.md">servers</a> and <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phones.md">phones</a>, with the measured times.</p></div>
-    <div class="card"><h3>Viewer</h3><p>Zoom, preloading, so the next image is usually ready, animated GIF, WebP and PNG played, the pages of TIFF files turned, the short video of motion photos played, photo details (camera, exposure, date, place on a map), videos with audio, smooth from a server too when the connection is fast enough, and a full-screen slideshow.</p></div>
-    <div class="card"><h3>Copy between devices</h3><p>Copy and move from the phone to a disk or a server and back, rename, delete with a trash on every device. Downloads from a distant SFTP server come close to FileZilla's speed on the same computer: about 15 MB/s from a Hetzner Storage Box.</p></div>
+    <div class="card"><h3>Browse everything the same way</h3><p>Folders, external disks and USB sticks, SFTP, FTP and FTPS servers, Android phones and cameras over USB. No import and no database: open a folder and the photos are there. Bookmarks bring any of them back with one click.</p></div>
+    <div class="card"><h3>Viewer</h3><p>Zoom, preloading, so the next image is usually ready, animated GIF, WebP and PNG played, the pages of TIFF files turned, the short video of motion photos played, photo details (camera, exposure, date, place on a map), videos with audio, and a full-screen slideshow.</p></div>
+    <div class="card"><h3>Copy between devices</h3><p>Copy and move from the phone to a disk or a server and back, rename, delete with a trash on every device.</p></div>
     <div class="card"><h3>Convert</h3><p>Images to JPEG, PNG, WebP, AVIF, TIFF and more, one or many at once, into any folder, also on a phone or a server; videos with FFmpeg, on the graphics card when it can, keeping the metadata and the GPS track of dashcams and drones; audio files to MP3, AAC, Opus, FLAC, WAV or Ogg Vorbis, keeping their tags. A video turned in the viewer or the grid is saved in seconds, without encoding it again. Many photos resized in one click from the right-click menu, at sizes you set in Options: the copies go next to the originals, in their format and with their metadata.</p></div>
     <div class="card"><h3>Duplicates</h3><p>Finds identical photos, videos and audio files in a folder and its subfolders, on any device, and always keeps at least one copy.</p></div>
     <div class="card"><h3>Formats</h3><p>HEIC, AVIF, JPEG XL, PSD, Camera RAW from many brands, and less common formats through ImageMagick. English and Italian, light and dark theme.</p></div>
@@ -137,10 +137,10 @@ sudo dnf install eyecansee</code></pre>
 <section id="editor">
   <h2>Image editor</h2>
   <img class="shot" src="img/editor.png" width="800" height="533" loading="lazy" alt="The image editor on a mountain photo: a speech bubble, a red ellipse round a hiker, two numbered steps joined by a dashed line, a text and a check mark stamp, with the tools in a column on the left">
-  <p>Ctrl+E opens an image in the editor, also one on a phone or a server. Saving makes a copy next to the original with its metadata, or overwrites the original after putting it in a trash; on a phone or a server, if sending fails, the result stays on the computer. You choose which of the two Ctrl+S does, and whether the editor stays open after saving or takes you back to the thumbnails or the viewer. Ctrl+C copies it to paste in another app.</p>
+  <p>Ctrl+E opens an image in the editor, also one on a phone or a server. Saving makes a copy next to the original with its metadata, or overwrites the original after putting it in a trash. You choose which of the two Ctrl+S does, and whether the editor stays open after saving or takes you back to the thumbnails or the viewer. Ctrl+C copies it to paste in another app.</p>
   <div class="cards">
     <div class="card"><h3>Mark up</h3><p>Lines and arrows (also curved), rectangles, ellipses, freehand, highlighter, spotlight, text (also along a curve), speech bubbles, numbered steps, stamps and a magnifier.</p></div>
-    <div class="card"><h3>Cover private data</h3><p>Solid boxes: nothing of what they cover is left in the saved image. The photo's details, such as the place where it was taken, are a separate choice when you save. Blur and pixelate too, with a warning that they are not enough to hide text.</p></div>
+    <div class="card"><h3>Cover private data</h3><p>Solid boxes: nothing of what they cover is left in the saved image. The photo's details, such as the place where it was taken, are a separate choice when you save.</p></div>
     <div class="card"><h3>Change, then save</h3><p>Filters on a part or on the whole image, a selection to copy, cut and paste, crop and rotate by any angle, an eyedropper. Everything can be moved and undone until you save.</p></div>
   </div>
 </section>
@@ -178,11 +178,8 @@ sudo dnf install eyecansee</code></pre>
   <h2>Trust</h2>
   <ul class="trust">
     <li>The installer, the zip and the AppImage of every release are signed with <a href="https://jedisct1.github.io/minisign/">minisign</a>, the Flatpak in its own repository, and the app installs only updates with a valid signature.</li>
-    <li>By default, what you delete goes to a trash, on the computer, on phones and on servers, and from there you can restore it.</li>
-    <li>A save or a paste that fails, for example on a full disk, is made to leave no half-written file: a file being replaced stays as it was until the new one is complete.</li>
     <li>Free and open source, <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/LICENSE">GPL-3.0-or-later</a>.</li>
     <li>No ads, no account, and the app collects no personal data. Only if you say yes, it counts the copies in use: at most once a day it reads a small file on GitHub, one for each version and kind of copy. The website counts its visits without cookies: see the <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/PRIVACY.md">privacy policy</a>.</li>
-    <li>Before each scheduled release the code is audited area by area, security included, and more than 3,000 automated tests on Linux and more than 2,300 on Windows run at every push to main: <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/SECURITY.md">how the code is checked</a>.</li>
     <li>I have worked in IT for over 25 years, from software for banks to Linux and Docker infrastructure in production. I decide what EyeCanSee does and how it behaves, and I try every version on real devices. <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/README.md#use-of-ai">How EyeCanSee is made</a>.</li>
   </ul>
 </section>
@@ -201,7 +198,6 @@ sudo dnf install eyecansee</code></pre>
     <a href="https://notes.montinaro.info/eyecansee/">The story behind it</a>
     <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/PRIVACY.md">Privacy</a>
   </nav>
-  <p>All product and company names mentioned here (Windows, Microsoft Store, Android, AutoCAD, DWG, FileZilla and the others) are trademarks of their respective owners. EyeCanSee is not affiliated with, sponsored or endorsed by any of them.</p>
 </footer>
 </body>
 </html>
