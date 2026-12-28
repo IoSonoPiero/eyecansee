@@ -12,8 +12,8 @@
   <launchable type="desktop-id">eyecansee.desktop</launchable>
 
   <description>
-    <p>One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are. Browse them on computers, disks, servers and phones, copy and move them from one device to another, find duplicate files, and convert images, videos, 3D models and drawings to other formats.</p>
-    <p xml:lang="it">Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano. Sfogliali su computer, dischi, server e telefoni, copiali e spostali da un dispositivo all'altro, trova i file doppi, e converti immagini, video, modelli 3D e disegni in altri formati.</p>
+    <p>One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are: view, edit, convert and organize them, on computers, disks, servers and phones. For Linux and Windows.</p>
+    <p xml:lang="it">Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano: li guardi, li modifichi, li converti e li ordini, su computer, dischi, server e telefoni. Per Linux e Windows.</p>
     <ul>
       <li>Folders on the computer, external disks, USB sticks and SD cards, with cached thumbnails</li>
       <li xml:lang="it">Cartelle del computer, dischi esterni, chiavette USB e schede SD, con le miniature in cache</li>
