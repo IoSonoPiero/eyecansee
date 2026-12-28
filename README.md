@@ -25,7 +25,7 @@ It is under active development. This page lists only what works now: new feature
 - An image editor to annotate images and cover private data, also on phones and servers.
 - By default, Delete goes to a trash on every device, and a copy or a save that fails is made to leave nothing half-written.
 - An illustrated guide inside the program: F1 opens the page of what is on screen.
-- Signed releases that update themselves. Before each scheduled release, AI agents audit the code.
+- Signed releases that update themselves. Before each scheduled release the code is audited area by area: [how](SECURITY.md).
 
 ## Download
 
@@ -109,7 +109,7 @@ I have worked in IT for over 25 years. I wrote software for banks, where a wrong
 
 I needed a photo and video viewer that just opens, without importing or cataloguing anything, and that treats folders, disks, servers and the phone the same way, on both Linux and Windows, so I started thinking about something of my own.
 
-EyeCanSee is made with the same method. I decide what it does and how it behaves, and the code is written by an AI agent under my direction. Every version goes through thousands of automated tests on Linux and Windows and my trials on real devices; scheduled versions also go through a security audit of the code. Every release is signed, and nothing is released without my go-ahead.
+EyeCanSee is made with the same method. I decide what it does and how it behaves. Every version goes through thousands of automated tests on Linux and Windows and my trials on real devices; scheduled versions also go through a security audit of the code. Every release is signed, and nothing is released without my go-ahead.
 
 Bug reports and suggestions are welcome in the [issues](https://github.com/IoSonoPiero/eyecansee/issues).
 
