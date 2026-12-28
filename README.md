@@ -2,7 +2,7 @@
 
 **Photos, videos, 3D, CAD and PDFs: one program.**
 
-One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are: view, edit, convert and organize them, on computers, disks, servers and phones. For Linux and Windows. Free and open source, written in Rust.
+A multimedia manager for Linux and Windows. One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are: view, edit, convert and organize them, on computers, disks, servers and phones. Free and open source.
 
 <p>
   <a href="#windows"><img src="https://img.shields.io/badge/Microsoft_Store-1D3557?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0id2hpdGUiIGQ9Ik04IDdWNmE0IDQgMCAwIDEgOCAwdjFoNGwtMSAxNUg1TDQgN3ptMiAwaDRWNmEyIDIgMCAwIDAtNCAweiIvPjwvc3ZnPgo%3D" height="28" alt="Microsoft Store"/></a>
@@ -15,15 +15,44 @@ One place to manage your photos, videos, 3D models, CAD drawings and PDFs, where
 
 Website: [eyecansee.app](https://eyecansee.app/)
 
-- No import and no database: you open a folder and the photos are there.
-- Folders, disks, SFTP and FTP servers and Android phones are browsed the same way.
-- Opens modern and camera formats: HEIC, AVIF, JPEG XL, Camera RAW, PSD and videos.
-- Small to download: the video engine, FFmpeg, the CAD engine, the PDF engine and, on Windows, the less common formats are add-ons, downloaded only if you need them.
-- Photo and video conversion, on the graphics card when it can.
-- An image editor to annotate images and cover private data, also on phones and servers.
-- By default, Delete goes to a trash on every device.
-- An illustrated guide inside the program: F1 opens the page of what is on screen.
-- Signed releases that update themselves.
+## Features
+
+### Photos
+
+- [View](docs/help/en/viewer.md) them with zoom, in a [slideshow](docs/help/en/slideshow.md) and with their [details](docs/help/en/metadata.md), animated images, motion photos, 360° panoramas and multi-page TIFF files included.
+- [Edit](docs/help/en/editor.md) them, also on servers and phones: crop, apply filters and add annotations.
+- [Convert and resize](docs/help/en/convert.md) one or many, also into a PDF, keeping the metadata, and [rotate](docs/help/en/rotate.md) them.
+
+![The image editor: a speech bubble, an ellipse, numbered steps, a text and a stamp on a photo](docs/screenshots/editor.png)
+
+### Videos
+
+- [Play](docs/help/en/video.md) videos and audio files, and save the frame shown as an image.
+- [Convert](docs/help/en/convert-video.md) both with FFmpeg, on the graphics card.
+- Rotate MP4, MOV, MKV and WebM videos by quarter turns, without encoding them again.
+
+### 3D models and CAD drawings
+
+- Turn [3D models](docs/help/en/model-3d.md) with the mouse, measure them, cut them with a section plane and convert them.
+- Open [CAD drawings](docs/help/en/cad.md) with their layers, measure them, compare two versions one over the other and export them.
+
+![A 3D model with its textures](docs/screenshots/model-3d.png)
+
+### PDF documents
+
+- [Read](docs/help/en/pdf.md) the pages one under another, copy and search the text, and turn the layers on and off.
+- Rotate, move, remove or extract the pages.
+- Print documents and images, one or many at once.
+
+### Wherever your files are
+
+- [Browse](docs/help/en/grid.md) folders, external disks, [SFTP, FTP and FTPS servers](docs/help/en/servers.md), cameras and Android phones the same way, with thumbnails, a details view and [bookmarks](docs/help/en/bookmarks.md), no import and no database.
+- [Copy and move](docs/help/en/copy-move.md) files from one device to another, rename them, find the [duplicates](docs/help/en/duplicates.md) among photos, videos and audio files, and [delete](docs/help/en/delete.md), with a trash on every device.
+- Press F1 to open the illustrated guide at the page of what is on screen.
+
+![The illustrated guide inside the program: its contents and the page about the image editor](docs/screenshots/guide.webp)
+
+In full: [docs/features.md](docs/features.md). The guide: [English](docs/help/en/index.md), [Italiano](docs/help/it/index.md). Planned: [ROADMAP.md](ROADMAP.md).
 
 ## Download
 
@@ -49,31 +78,9 @@ From the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/late
 
 The Windows installer, the zip and the AppImage update themselves and are signed with minisign: [updates](docs/download.md#updates), [checking the signatures](docs/download.md#checking-the-signatures). On Linux it is tested on GNOME, Cinnamon and KDE Plasma: [desktops](docs/download.md#desktops).
 
-## What it does today
+Small to download: the video engine, FFmpeg, the CAD engine, the PDF engine and, on Windows, the less common formats are add-ons, downloaded only if you need them.
 
-- **[Browsing](docs/help/en/grid.md)** of folders, external disks, servers, cameras and Android phones, with thumbnails, a details view and [bookmarks](docs/help/en/bookmarks.md).
-- **[Viewer](docs/help/en/viewer.md)** with zoom, animated images, motion photos, 360° panoramas, multi-page TIFF files, [photo details](docs/help/en/metadata.md) and a [slideshow](docs/help/en/slideshow.md).
-- **[File management](docs/help/en/copy-move.md)**: copy and move, also from one device to another, rename and delete, with a [trash](docs/help/en/delete.md).
-- **[Videos](docs/help/en/video.md)**: thumbnails in the grid, playback in the viewer, the frame shown saved as an image; audio files are played too.
-- **[Duplicates](docs/help/en/duplicates.md)**: identical photos, videos and audio files found on any device.
-- **[Image editor](docs/help/en/editor.md)**: annotations, solid boxes over private data, filters, crop, rotation, resizing.
-- **[Rotating](docs/help/en/rotate.md)** of images, without loss where the format allows it, and of videos.
-- **[3D models](docs/help/en/model-3d.md)** turned, measured, cut with a section plane and converted.
-- **[CAD drawings](docs/help/en/cad.md)** with their layers, measured, compared and exported.
-- **[PDF documents](docs/help/en/pdf.md)**: pages, text to copy and search, layers; pages rotated, moved, removed or extracted. PDFs and images can be printed.
-- **[Converting and resizing](docs/help/en/convert.md)** of images, one or many, also into a PDF, keeping the metadata.
-- **[Video conversion](docs/help/en/convert-video.md)** with FFmpeg, also of audio files.
-- **[Servers](docs/help/en/servers.md)**: SFTP, FTP and FTPS.
-
-In full: [docs/features.md](docs/features.md). The guide: [English](docs/help/en/index.md), [Italiano](docs/help/it/index.md). Planned: [ROADMAP.md](ROADMAP.md).
-
-![The image editor: a speech bubble, an ellipse, numbered steps, a text and a stamp on a photo](docs/screenshots/editor.png)
-
-![A 3D model with its textures](docs/screenshots/model-3d.png)
-
-![The illustrated guide inside the program: its contents and the page about the image editor](docs/screenshots/guide.webp)
-
-### Formats
+## Formats
 
 - **Images**: JPEG, PNG, WebP, GIF, BMP, TIFF, HEIC, AVIF, JPEG XL, SVG, PSD, Camera RAW and others.
 - **3D models**: STL, 3MF, OBJ, PLY, glTF, FBX, IFC, STEP and others.
