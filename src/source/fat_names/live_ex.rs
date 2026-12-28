@@ -169,8 +169,9 @@ fn broken(image: &Image, map: u64, folders: &[Item]) -> bool {
     }
 }
 
-/// Delete of a file, 20 times, each in a folder made since the disk was mounted: at no moment has the disk a name,
-/// of the file, of its copy or of its note, on clusters that the map says free. Plain deletions, last, are seen.
+/// Delete of a file, and Save over a file, 20 times each, in a folder made since the disk was mounted: at no
+/// moment has the disk a name, of the file, of its copy or of its note, on clusters that the map says free. Plain
+/// deletions, last, are seen.
 #[test]
 #[ignore = "needs an exFAT image mounted: EYECANSEE_EXFAT_DIR, EYECANSEE_EXFAT_IMAGE"]
 fn never_a_name_on_free_clusters_on_a_real_exfat_live() {
@@ -185,32 +186,37 @@ fn never_a_name_on_free_clusters_on_a_real_exfat_live() {
     all_written(&disk.top);
     let on_disk = |p: &Path| image.folder(p.strip_prefix(&disk.top).unwrap());
     let map = map(&image);
-    let mut with = [0; 2];
+    let mut with = [0; 3];
     let start_at = std::time::Instant::now();
-    for (kind, name) in ["photo", "plain"].iter().enumerate() {
+    for (kind, name) in ["photo", "save", "plain"].iter().enumerate() {
         for n in 0..20 {
             let dir = disk.dir.join(format!("{name}-{n:02}"));
             std::fs::create_dir(&dir).unwrap();
-            let item = dir.join("x.jpg");
+            let (item, new) = (dir.join("x.jpg"), made(n + 1, 120_001));
             std::fs::write(&item, made(n, 95_775)).unwrap();
             all_written(&disk.top);
             let folders = [on_disk(&dir), on_disk(&disk.trash), on_disk(&disk.trash.join("files")), on_disk(&disk.trash.join("info"))];
-            let [gaps, _, looks] = gaps(&disk.top, &|| Some((!broken(&image, map, &folders), false)), || if kind == 0 { disk.deleted(&item) } else { std::fs::remove_file(&item).unwrap() });
+            let [gaps, _, looks] = gaps(&disk.top, &|| Some((!broken(&image, map, &folders), false)), || match kind {
+                0 => disk.deleted(&item),
+                1 => disk.saved(&item, &new),
+                _ => std::fs::remove_file(&item).unwrap(),
+            });
+            assert!(kind != 1 || std::fs::read(&item).unwrap() == new);
             println!("{name} {n}: {gaps} moments with a name on free clusters, looked at {looks} times");
             with[kind] += usize::from(gaps > 0);
             emptied(&disk.dir);
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
-    let said = format!("exFAT, runs of 20 with a name on free clusters: a file deleted {}, a plain deletion {}; {:.1} s", with[0], with[1], start_at.elapsed().as_secs_f64());
+    let said = format!("exFAT, runs of 20 with a name on free clusters: a file deleted {}, a save over a file {}, a plain deletion {}; {:.1} s", with[0], with[1], with[2], start_at.elapsed().as_secs_f64());
     println!("{said}");
     super::live_gap::told(&said);
-    assert!(with[1] > 0, "a plain deletion not seen");
-    assert_eq!(with[0], 0);
+    assert!(with[2] > 0, "a plain deletion not seen");
+    assert_eq!(with[..2], [0, 0]);
 }
 
 /// A measure: 20 photos of 5 MB, 200 of 200 KB and a video of 200 MB sent to the trash, and the same as the `trash`
-/// crate alone does it, which copies nothing.
+/// crate alone does it, which copies nothing. And Save over a photo of 5 MB, 20 times.
 #[test]
 #[ignore = "a measure, on a FAT32 or exFAT image mounted: EYECANSEE_FAT_DIR"]
 fn times_to_the_trash_live() {
@@ -229,4 +235,10 @@ fn times_to_the_trash_live() {
             emptied(&disk.dir);
         }
     }
+    let (item, new) = (disk.dir.join("made-up.jpg"), made(1, 5_000_000));
+    std::fs::write(&item, made(0, 5_000_000)).unwrap();
+    all_written(&disk.top);
+    let start = std::time::Instant::now();
+    (0..20).for_each(|_| disk.saved(&item, &new));
+    println!("20 saves over a photo of 5 MB: {:.2} s", start.elapsed().as_secs_f64());
 }

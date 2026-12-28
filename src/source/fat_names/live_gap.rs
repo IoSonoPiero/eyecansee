@@ -254,6 +254,11 @@ impl Disk {
         self.rt.block_on(self.op.delete(&format!("{}{end}", Self::path(item)), Deletion::SystemTrash)).unwrap();
         assert!(item.symlink_metadata().is_err());
     }
+
+    /// Save over `item`, which goes for good.
+    pub(super) fn saved(&self, item: &Path, new: &[u8]) {
+        self.rt.block_on(crate::replace::write_file(&self.op, &Self::path(item), new.len() as u64, crate::replace::whole(new.to_vec()), Some(true))).unwrap();
+    }
 }
 
 impl Drop for Disk {
@@ -284,10 +289,10 @@ fn broken(image: &Image, folders: &[u32]) -> bool {
     }
 }
 
-/// Delete of a file by a copy, 20 times, the file in a folder made since the disk was mounted whose folder above
-/// nobody writes (as one copied to a stick, then opened): at no moment has the disk a name, of the file, of its
-/// copy or of its note, on clusters that the table says free. Plain deletions, last, are seen: the count is not
-/// of something never looked at.
+/// Delete of a file by a copy, and Save over a file, 20 times each, the file in a folder made since the disk was
+/// mounted whose folder above nobody writes (as one copied to a stick, then opened): at no moment has the disk a
+/// name, of the file, of its copy or of its note, on clusters that the table says free. Plain deletions, last, are
+/// seen: the count is not of something never looked at.
 #[test]
 #[ignore = "needs a FAT32 image mounted with flush: EYECANSEE_FAT_DIR, EYECANSEE_FAT_IMAGE"]
 fn never_a_name_on_free_clusters_on_a_real_fat_live() {
@@ -303,28 +308,33 @@ fn never_a_name_on_free_clusters_on_a_real_fat_live() {
     emptied(&disk.dir);
     all_written(&disk.top);
     let bin = [find(&disk.trash), find(&disk.trash.join("files")), find(&disk.trash.join("info"))];
-    let mut with = [0; 2];
+    let mut with = [0; 3];
     let start_at = std::time::Instant::now();
-    for (kind, name) in ["photo", "plain"].iter().enumerate() {
+    for (kind, name) in ["photo", "save", "plain"].iter().enumerate() {
         for n in 0..20 {
             let dir = disk.dir.join(format!("{name}-{n:02}"));
             std::fs::create_dir(&dir).unwrap();
-            let item = dir.join("x.jpg");
+            let (item, new) = (dir.join("x.jpg"), made(n + 1, 120_001));
             std::fs::write(&item, made(n, 95_775)).unwrap();
             all_written(&disk.top);
             let folders = [find(&dir), bin[0], bin[1], bin[2]];
-            let [gaps, _, looks] = gaps(&disk.top, &|| Some((!broken(&image, &folders), false)), || if kind == 0 { disk.deleted(&item) } else { std::fs::remove_file(&item).unwrap() });
+            let [gaps, _, looks] = gaps(&disk.top, &|| Some((!broken(&image, &folders), false)), || match kind {
+                0 => disk.deleted(&item),
+                1 => disk.saved(&item, &new),
+                _ => std::fs::remove_file(&item).unwrap(),
+            });
+            assert!(kind != 1 || std::fs::read(&item).unwrap() == new);
             println!("{name} {n}: {gaps} moments with a name on free clusters, looked at {looks} times");
             with[kind] += usize::from(gaps > 0);
             emptied(&disk.dir);
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
-    let said = format!("FAT32, runs of 20 with a name on free clusters: a file deleted {}, a plain deletion {}; {:.1} s", with[0], with[1], start_at.elapsed().as_secs_f64());
+    let said = format!("FAT32, runs of 20 with a name on free clusters: a file deleted {}, a save over a file {}, a plain deletion {}; {:.1} s", with[0], with[1], with[2], start_at.elapsed().as_secs_f64());
     println!("{said}");
     told(&said);
-    assert!(with[1] > 0, "a plain deletion not seen");
-    assert_eq!(with[0], 0);
+    assert!(with[2] > 0, "a plain deletion not seen");
+    assert_eq!(with[..2], [0, 0]);
 }
 
 /// A line for who runs the test: one that passes in a folder of its own shows nothing.
@@ -376,7 +386,7 @@ fn never_without_a_name_on_a_real_fat_live() {
                 _ => Item { at, start: None, data: vec![data.clone(), new.clone()], bin: None },
             };
             let [gaps, twice, looks] = gaps(&disk.top, &|| watched.look(&image, top), || match kind {
-                2 => disk.rt.block_on(crate::replace::write_file(&disk.op, &Disk::path(&item), new.len() as u64, crate::replace::whole(new.clone()), Some(true))).unwrap(),
+                2 => disk.saved(&item, &new),
                 _ => disk.deleted(&item),
             });
             assert!(kind != 2 || std::fs::read(&item).unwrap() == new);

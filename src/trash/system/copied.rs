@@ -139,7 +139,8 @@ impl<'a> Copy<'a> {
         }
         crate::replace::keep(&copy, item, was);
         copy.set_times(FileTimes::new().set_accessed(was.accessed()?).set_modified(was.modified()?))?;
-        self.table_first()?;
+        // Not the folder of the hidden name, which would be on the disk empty.
+        fat_names::table_first(&self.bin.join("files"))?;
         fat_names::written(&copy, &self.at)?;
         // Closed before anything else is changed: a disk mounted with `flush` writes at the closing too.
         drop(copy);
@@ -167,7 +168,7 @@ impl<'a> Copy<'a> {
             if let Err(e) = was.modified().and_then(|date| paper.set_modified(date)) {
                 log!("{note:?} without the date of {item:?}: {e}");
             }
-            self.table_first()?;
+            fat_names::table_first(&files)?;
             fat_names::written(&paper, &note)?;
             drop(paper);
             folder_on_disk(&info)?;
@@ -188,14 +189,6 @@ impl<'a> Copy<'a> {
             return Ok(());
         }
         Err(ErrorKind::AlreadyExists.into())
-    }
-
-    /// The clusters of a file just written, on the disk as taken before its name has them: the FAT of Linux writes
-    /// the name of a file, with its size, before the table, and a stick pulled out between the two had a name on
-    /// clusters not taken, which cannot be read. Any folder written takes the table with it; not the folder of the
-    /// new name, which would be on the disk empty.
-    fn table_first(&self) -> Result<()> {
-        folder_on_disk(&self.bin.join("files")).map(drop)
     }
 
     /// What was made taken away, the item being in its place. Under the hidden name the note goes first: what
