@@ -95,8 +95,6 @@ In full: [docs/features.md](docs/features.md). The guide: [English](docs/help/en
 
 Each of these rules has its automated tests. The details are in the guide: [Deleting and the trash](docs/help/en/delete.md), [Copying and moving](docs/help/en/copy-move.md), [Saving an edited image](docs/help/en/editor-save.md), [Converting and resizing images](docs/help/en/convert.md), [Finding duplicates](docs/help/en/duplicates.md).
 
-The cases where a rule does not hold yet are listed in the [known limitations](ROADMAP.md#known-limitations).
-
 <a name="servers"></a><a name="phones"></a>
 
 ## Devices
@@ -121,7 +119,7 @@ EyeCanSee is developed with [Claude Code](https://claude.com/claude-code), Anthr
 - **Automated tests**: more than 3,000 on Linux and more than 2,300 on Windows, run at every push to `main` together with Clippy (warnings are errors) and `cargo deny` (known vulnerabilities and licences), which also runs every Monday: see the [Actions](https://github.com/IoSonoPiero/eyecansee/actions). A defect that a test can reproduce gets its test first, which must fail before the fix.
 - **Code audits**: since version 0.77.0, before each scheduled release separate AI agents, in sessions of their own, read the code area by area (ten areas today, one of them security) and report what they find, without changing anything. Every finding is written down and followed until it is closed, and a defect is fixed together with its test. The rule today: a security defect found by an audit is corrected before the release goes out. Each version's release notes say what was fixed, under **Security**; the whole method is in [SECURITY.md](SECURITY.md).
 - **Releases**: a stable version every second Monday; the code is frozen on the Thursday before, and from then on only corrections go in. Each one is built by GitHub Actions, which also installs and starts the Windows packages. The packages and the self-update are then tried in Linux and Windows virtual machines, and I sign every release with a key that is not on GitHub.
-- **Known limits**: the guide says what is known not to work ([Known limits](docs/help/en/limits.md)), and so does the [roadmap](ROADMAP.md#known-limitations).
+- **Known limits**: the guide says what is known not to work ([Known limits](docs/help/en/limits.md)).
 
 ## Why another image and video manager?
 

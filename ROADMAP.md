@@ -24,15 +24,6 @@ Decided, not started yet. The order of the list means nothing.
 - Encrypting and decrypting files and folders with a password, in the age format that opens also without EyeCanSee ([#19](https://github.com/IoSonoPiero/eyecansee/issues/19)).
 - Save the pages of a PDF as images ([#22](https://github.com/IoSonoPiero/eyecansee/issues/22)).
 
-## Known limitations
-
-- Windows: a file owned by another account (for example created as administrator) and replaced with Paste > Replace gets the current user as owner. Its content is right; files owned by the user are not affected ([#93](https://github.com/IoSonoPiero/eyecansee/issues/93)).
-- A photo saved from a 10-bit or HDR HEIC (such as an iPhone HDR photo) becomes an 8-bit photo without HDR and loses the auxiliary images, such as the HDR gain map and the depth map.
-- Converted Camera RAW photos do not keep the maker note, the camera maker's own data ([#41](https://github.com/IoSonoPiero/eyecansee/issues/41)).
-- GIMP files (XCF) keep only their colour profile when converted: GIMP stores EXIF, XMP and IPTC as text of its own, which ImageMagick does not read ([#42](https://github.com/IoSonoPiero/eyecansee/issues/42)).
-- Windows: after a photo is taken or a file is deleted on the phone, the Windows MTP driver can stop answering for a few minutes. See [docs/phone-stall.en.md](docs/phone-stall.en.md) ([#36](https://github.com/IoSonoPiero/eyecansee/issues/36)).
-- Xiaomi phones: photos deleted from the Xiaomi Gallery go to the Gallery's own private trash, which EyeCanSee cannot see ([#39](https://github.com/IoSonoPiero/eyecansee/issues/39)).
-
 ## Not planned
 
 - Blender .blend files: their layout changes with every Blender version. Export the model from Blender to glTF, FBX or OBJ, which EyeCanSee opens ([#352](https://github.com/IoSonoPiero/eyecansee/issues/352)).

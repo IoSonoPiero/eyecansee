@@ -1,6 +1,6 @@
 # Known limits
 
-What EyeCanSee does not do yet, or does only in part. The up-to-date list of the known problems that touch your files or come up often is in the "Known limitations" section of the [roadmap](https://github.com/IoSonoPiero/eyecansee/blob/main/ROADMAP.md).
+What EyeCanSee does not do yet, or does only in part.
 
 ## Images
 
@@ -12,17 +12,23 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of the
 - A TIFF of more than 1000 pages, or of more than 256 MB once decoded, shows only its first page (see [Viewing images](viewer.md)).
 - For a Photoshop file, the viewer shows only the merged image, not its layers.
 - Ultra HDR photos are shown as normal photos, even on a screen that supports HDR ([#124](https://github.com/IoSonoPiero/eyecansee/issues/124)).
+- EyeCanSee saves a photo from a 10-bit or HDR HEIC (such as an iPhone HDR photo) as an 8-bit photo without HDR: the auxiliary images, such as the gain map and the depth map, are lost.
 - EyeCanSee cannot save JPEG XL files, and saves HEIC only through FFmpeg (the system's or the one it downloads once): see [Supported formats](formats.md).
+- EyeCanSee saves an SVG edited in the image editor as a PNG ([#56](https://github.com/IoSonoPiero/eyecansee/issues/56)).
 - Converted Camera RAW photos do not keep the maker note, the camera maker's own data.
+- EyeCanSee keeps only the colour profile of a GIMP file (XCF) it converts: GIMP stores EXIF, XMP and IPTC in a form of its own, which is not read.
 - A TIFF with the name of a RAW photo (for example `.nef` or `.dng`) is treated as a RAW: Save does not write over it, and rotating from the grid skips it.
 - Sigma X3F files (Foveon sensors) do not open.
 - Phase One P40+ files open at full size only where ImageMagick can read them (the Fedora package); in the AppImage and the Flatpak they show their small preview.
 - Sony DSC-F828 files (SRF) open with a strong cyan cast: the camera has a four-colour sensor.
 - **Copying an image to the clipboard**: in an X11 session an image larger than about 16 MB (as PNG) cannot go on the clipboard, and EyeCanSee says so; save it with **Save as…** and open the file in the other program. On Wayland and on Windows there is no such limit, except for copies made in the editor on GNOME: there other programs receive at most about 16 MB, and a larger copy pastes only in EyeCanSee. On Linux the image stays on the clipboard after EyeCanSee is closed only if the desktop keeps a copy of it (GNOME does). On Wayland the image goes on the clipboard only while the EyeCanSee window is in front. Wait for **Image copied** in the status bar before switching to the other program: if you switch earlier, you paste there what was already on the clipboard, and the image arrives only when you come back to EyeCanSee, in place of anything you copied in the meantime.
+- Below 100%, a picture with a regular pattern of lines two or more pixels wide can show stripes at some zooms (lines two pixels wide between 40% and 48%), as with any Lanczos-3 resize; lines one pixel wide come out an even grey.
 
 ## Videos
 
+- EyeCanSee draws video frames with the processor: at 4K and 60 frames per second a slow computer may drop frames ([#17](https://github.com/IoSonoPiero/eyecansee/issues/17)).
 - **Copy without audio** and **Convert…** do not bring every track of the video into the new file: what is left out is written in [Converting videos](convert-video.md).
+- EyeCanSee does not carry the data track of Parrot drones into a converted video or a copy without audio.
 
 ## Browsing
 
@@ -33,7 +39,9 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of the
 ## Phones
 
 - On Windows, right after you take a photo or delete a file on the phone, Windows' own driver can stop talking to the phone for about six minutes. Unplugging the cable and plugging it in again frees it at once. More in [Windows stops talking to the phone](https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phone-stall.en.md).
+- On GNOME, if EyeCanSee is killed while it reads a phone, the phone can leave file transfer mode: choose **File transfer** again on the phone.
 - Sometimes a phone does not answer a request for a long time (seen on Windows, deleting files just created). The status bar says so, with the seconds and the file, and EyeCanSee carries on by itself as soon as the phone answers.
+- While a phone writes a large file, its folders and thumbnails wait until the write ends; the status bar says so while that phone is open (see [Android phones](phone.md)).
 - A phone opened through the file manager's connection is slower than the direct one: in folders with hundreds of files about one thumbnail per second.
 - Photos deleted from the Xiaomi Gallery go to the Gallery's own private trash, which EyeCanSee cannot see.
 - A phone that is switched off but still connected by its cable keeps showing its folders and photos until you press **F5**.
@@ -41,10 +49,16 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of the
 ## Disks and servers
 
 - On Linux, on **NTFS** disks (for example an external disk also used with Windows) the Files app cannot restore from the trash, not even files it deleted itself. The files are still in the trash and can be restored from a terminal: `gio trash --list` shows what is there, `gio trash --restore "<trash:/// address from that line>"` puts it back.
+- In a folder where new files cannot be created, EyeCanSee writes over the file itself: if it is forced to close or the power goes off in that moment, the file can be damaged.
 - On Windows, CDs and DVDs do not appear in the panel: open them with **File > Open address…**.
 - Copying from a phone or a server: an item whose name no file can have here (a name with `/`, `\`, `..`, a drive such as `C:` or control characters, which would lead out of the folder it is pasted into) is left out, and the copy ends with a message that names it (the first ten, then how many more; ![Copy the message](icon://copy) copies every name). A moved folder that holds such an item stays where it was: its files are copied, not moved, and the message says so. On Windows the same happens to a name Windows cannot write, which a phone or a server allows: one with `:` or one of `< > " | ? *`, one ending in a dot or a space, or a name Windows keeps for its devices, such as `CON`, `NUL` or `COM1`, also with an extension (`NUL.jpg`).
 - FTPS: a server that wants the data connection to resume the TLS session of the control connection may never send the data.
 - SFTP: ProxyJump and ProxyCommand of `~/.ssh/config` are not supported.
+- A **Save as…**, a conversion or an export cut off by a forced close can leave, on FTP servers and in folders opened through the file manager (gvfs), a cut-short file under its real name.
+- On an FTP server that does not list hidden files, after **Close anyway** the original can stay hidden on the server: its name starts with a dot and ends with `.eyecansee-old`.
+- If EyeCanSee is forced to close, or a phone is unplugged, between a photo copied with **Keep both** and its `.xmp` file, doing the copy again does not bring the two together. No photo is lost.
+- If EyeCanSee is forced to close between a photo pasted with **Replace** and its `.xmp` file, the new photo has the old `.xmp` file next to it until you do the copy again.
+- On a few unusual disks (some FUSE file systems without hard links), if EyeCanSee is forced to close at the very moment a new file gets its name, an empty file can stay under that name. The whole file is next to it, hidden: its name starts with a dot and contains `.eyecansee-paste-`. Rename it to get it back.
 - Copying a folder from a server: on FTP a link to a folder is left out, as FTP does not say where it leads; on SFTP it is copied only when it leads outside the folders already copied, never to the folder itself, to a folder above or to one inside. In a move a link left out stays where it was, with the folders that hold it. At the end of the copy a message says how many links were left out, and names them (see [Copying and moving](copy-move.md)).
 
 ## 3D models and CAD drawings
@@ -59,12 +73,21 @@ What EyeCanSee does not do yet, or does only in part. The up-to-date list of the
 - PDF documents made only of scans have no text to select or search.
 - PDF files larger than 1 GB do not open.
 - The layers of a PDF with a password cannot be changed: it is shown with the layers that are on to begin with.
+- In a PDF protected by a password or by its author, or badly made, what was written in the form fields of a page left out can stay: EyeCanSee says so before saving.
+
+## Linux desktops
+
+- On GNOME, and on KDE with X11, logging out or shutting down closes EyeCanSee without asking: a rotation or an edit not saved yet is lost. The photo stays as it was.
+- On KDE Plasma, if you choose **Cancel** in EyeCanSee while the session is ending, Plasma still ends the session after two minutes unless you cancel it there too.
+- On KDE with X11, **Move here** in Dolphin or on the desktop moves the originals dragged out of EyeCanSee.
 
 ## Windows
 
 - If EyeCanSee closes by itself at every start, before its window is shown, the graphics card's Vulkan driver may be what stops it (seen with an Intel driver). EyeCanSee draws with DirectX 12 unless Vulkan is chosen in **Tools > Options… > Appearance**, and from version 0.78 a start with Vulkan that stops before the window is shown makes the next start go back to DirectX 12 by itself (see [Options](options.md)). With an older version, or if it still does not start, do any one of these: set the environment variable `WGPU_BACKEND` to `dx12` (search for "environment variables" in the Start menu, add it to your account's variables) and start EyeCanSee again; remove the line `"graphics": "vulkan"` from `settings.json` (`%APPDATA%\eyecansee\settings.json` for the zip and the installer); for the copy from the Microsoft Store, **Settings > Apps > Installed apps > EyeCanSee > Advanced options > Reset**, which also clears all of EyeCanSee's settings and thumbnails.
 - If the graphics card's driver closes EyeCanSee and the card cannot draw with DirectX 12 either (from version 0.78), EyeCanSee draws without the graphics card, with Windows' own software renderer: everything works, but more slowly, above all large images, videos and 3D models. It says so at the start that finds it; after that, **Help > About EyeCanSee** shows the processor as the graphics card in use. Update the driver from the website of the computer's maker (for a laptop or a ready-made computer) or of the graphics card's maker (Intel, AMD, NVIDIA), then choose **Vulkan** in **Tools > Options… > Appearance** to try the card again; if after an update the card draws with DirectX 12, EyeCanSee goes back to it by itself. If the window cannot be opened at all, a Windows message says to update the driver.
+- If you installed EyeCanSee for all users in a folder you chose (not in Program Files) with 0.77 or 0.78, the automatic update of those versions makes a second copy for your user only. Run the installer of the new version once and choose **Install for all users**, then remove the second copy, **EyeCanSee** in `%LOCALAPPDATA%\Programs\EyeCanSee`, from **Control Panel > Programs and Features** (Settings > Apps shows only one of the two).
 - When the Microsoft Store copy is uninstalled, the icon it put on the desktop (from the first-start window or with **Tools > Create desktop icon**) stays there: Windows removes what is inside the Store package and the app's own data, not the files the app wrote elsewhere. Delete the icon by hand.
+- When you paste a file with **Replace** over one that belongs to another account (for example one made by a program run as administrator), the new file belongs to your account: Windows does not let a program give a file to someone else without administrator rights. Its content is right.
 
 ## Graphics card
 
