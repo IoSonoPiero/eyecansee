@@ -142,15 +142,14 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
         return super::in_place::names(&whole, real).map(|()| None);
     }
     let placed = if gone.is_some() {
-        source::rename_patient(&temp, real).inspect(|()| like.iter().for_each(|l| super::like::give(l, real)))
+        source::rename_patient(&temp, real).inspect(|()| like.iter().for_each(|l| super::like::give(l, real))).inspect_err(|_| _ = std::fs::remove_file(&temp))
     } else {
-        put_over(&temp, real)
+        placed_over(&temp, real)
     };
-    if let Err(e) = &placed {
-        let _ = std::fs::remove_file(&temp);
-        if let Some(e) = gone.as_ref().and_then(|a| crate::replaced::not_back(a, &e.to_string())) {
-            return Err(e);
-        }
+    if let Err(e) = &placed
+        && let Some(e) = gone.as_ref().and_then(|a| crate::replaced::not_back(a, &e.to_string()))
+    {
+        return Err(e);
     }
     placed.map(|()| gone).map_err(at(real, "replace"))
 }
@@ -298,6 +297,16 @@ fn xattr_bytes(call: impl Fn(*mut u8, usize) -> isize) -> Option<Vec<u8>> {
         }
     }
     None
+}
+
+/// `put_over`, on a FAT disk of Linux with a whole file under the name of `real` at each moment
+/// (`fat_names::take_over`). An error: `temp` is gone, unless it may be the only whole one.
+fn placed_over(temp: &Path, real: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if let Some(done) = source::fat_names::take_over(temp, real) {
+        return done;
+    }
+    put_over(temp, real).inspect_err(|_| _ = std::fs::remove_file(temp))
 }
 
 /// The new file `temp` takes the name of `real` in one step; `real` is gone.

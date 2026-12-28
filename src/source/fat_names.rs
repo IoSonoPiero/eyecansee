@@ -122,6 +122,38 @@ pub(crate) fn swap((item, from): (&std::fs::File, &Path), (other, to): (&std::fs
     })
 }
 
+/// The new file `temp`, whole on the disk, takes the name of `real`, which goes (`swap`). `None`: not on a
+/// FAT disk, or one that does not exchange names, and nothing was done. An error: `temp` is gone, unless
+/// it may be the only whole one.
+#[cfg(target_os = "linux")]
+pub(crate) fn take_over(temp: &Path, real: &Path) -> Option<std::io::Result<()>> {
+    if !late(parent(real)) {
+        return None;
+    }
+    let (new, old) = (opened(temp).ok()?, opened(real).ok()?);
+    match swap((&new, temp), (&old, real)) {
+        Err((e, _)) if super::flag_refused(&e) => return None,
+        Err((e, sure)) => {
+            if sure {
+                let _ = std::fs::remove_file(temp);
+            }
+            return Some(Err(e));
+        }
+        Ok(()) => {}
+    }
+    let remove = || {
+        #[cfg(test)]
+        steps::note("removed", temp)?;
+        std::fs::remove_file(temp)
+    };
+    if is(&old, temp)
+        && let Err(e) = remove()
+    {
+        log!("replace {real:?}: the original left as {temp:?}: {e}");
+    }
+    Some(super::folder_on_disk(parent(real)).map(drop))
+}
+
 /// Every folder of the item `top`, just copied, and the one that holds it, written to a FAT disk:
 /// before what it was copied from goes. Its files are already, each as it was made.
 pub(crate) fn tree_on_disk(top: &Path) -> std::io::Result<()> {
@@ -233,5 +265,7 @@ pub(crate) mod steps {
 
 #[cfg(all(test, target_os = "linux"))]
 mod live;
+#[cfg(all(test, target_os = "linux"))]
+mod live_gap;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

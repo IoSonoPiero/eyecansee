@@ -297,6 +297,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `raw_samples_live` (src/raw_size.rs): the private collection, every RAW under EYECANSEE_SAMPLES (read only): no real file is refused for its counts, and one line each (`RAW <name>`: the size of the metadata panel, the picture's size and a sum of its pixels, or its error) to compare before and after a change to `raw_size.rs`, `raw_counts.rs`, `raw_meta.rs` or to rawler's version: `EYECANSEE_SAMPLES=<folder> cargo test --profile prova raw_samples_live -- --ignored --nocapture | grep '^RAW ' > <file>`, then `diff` of the two files
 - `reading_times_live` (src/read_live.rs): a measure on the phone (EYECANSEE_MTP) or a real server (EYECANSEE_SFTP)
 - `names_on_a_real_fat_live` (src/source/fat_names/live.rs): needs mtools and a FAT32 image mounted where you can write, read again from its file after each command (D460): EYECANSEE_FAT_DIR, EYECANSEE_FAT_IMAGE
+- `never_without_a_name_on_a_real_fat_live` (src/source/fat_names/live_gap.rs): the same image, read while Delete and Save run, 20 times each: no moment with nothing whole under a name: EYECANSEE_FAT_DIR, EYECANSEE_FAT_IMAGE
 - `rename_only_case_caseless_live` (src/source.rs): needs a folder on FAT or exFAT: EYECANSEE_CASELESS_DIR
 - `render_speed_live` (src/mpv.rs): a measure: libmpv and EYECANSEE_VIDEO, in --release
 - `same_as_whole_live` (src/meta_read/tests.rs): files of your own: EYECANSEE_SAMPLES
