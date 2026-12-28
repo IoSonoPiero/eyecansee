@@ -40,7 +40,7 @@ pub(super) async fn make_folder(to: &Store, (from, dest): (&str, &str), merge: O
         new = below && there.has(to, dest).await == Some(false);
         there.made(to, dest).await;
     }
-    let made = to.create_dir(dest).await;
+    let made = crate::stick::undone(to, dest, to.create_dir(dest).await).await;
     if let Err(e) = &made
         && left_to_say((from, dest), e, p)
     {
@@ -114,4 +114,37 @@ pub(super) async fn not_copied(op: &Store, from: &str, (to, dest): (&Store, &str
         Fail::Source(e) => left_out(op, from, e, p).await?,
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// D459: a folder that a paste makes on a stick pulled out: the paste stops there, as before, said of
+    /// the disk, with the name of the item when it is alone; with the disk there, as it came.
+    #[test]
+    fn a_folder_not_made_on_a_stick_pulled_out_says_the_disk() {
+        for pulled in [true, false] {
+            let dir = std::env::temp_dir().join(format!("eyecansee-paste-folder-{pulled}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("stick")).unwrap();
+            let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+            if pulled {
+                crate::stick::pretend::pull(&op.local_file("stick").unwrap());
+            } else {
+                std::fs::remove_dir(dir.join("stick")).unwrap();
+                std::fs::write(dir.join("stick"), "").unwrap();
+            }
+            let p = Progress::default();
+            let made = tokio::runtime::Runtime::new().unwrap().block_on(make_folder(&op, ("a/album/", "stick/album/"), None, &p));
+            std::fs::remove_dir_all(&dir).unwrap();
+            let e = made.unwrap_err();
+            assert_eq!(e == ("error-detail", crate::stick::GONE.to_string()), pulled, "{e:?}");
+            assert!(p.failed.lock().unwrap().is_empty() && p.refused.lock().unwrap().is_empty());
+            for (lang, all, alone) in [("en", "The disk was disconnected.", "album: the disk was disconnected"), ("it", "Il disco è stato scollegato.", "album: il disco è stato scollegato")] {
+                let said = [None, Some("album")].map(|name| crate::stick::stops(&[], &e, name).map(|(id, detail)| crate::i18n::I18n::new(lang).error(id, &detail)));
+                assert_eq!(said, if pulled { [Some(all.to_string()), Some(alone.to_string())] } else { [None, None] }, "{lang}");
+            }
+        }
+    }
 }

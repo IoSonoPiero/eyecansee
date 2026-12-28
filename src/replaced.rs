@@ -75,10 +75,16 @@ pub(crate) fn as_kept(file: &Path) -> PathBuf {
 }
 
 /// The file (or link) `file` sent `how`: to the system trash, or to the `.EyeCanSee-trash` of its
-/// folder under a free name. Refused: `fault::REPLACED_TRASH`, and the file stays where it is.
+/// folder under a free name. Refused: `fault::REPLACED_TRASH`, and the file stays where it is; its disk
+/// unplugged is why, with `stick::GONE` (D459), and the paste goes on as with any other refusal.
 pub fn put_away(file: &Path, how: Deletion) -> Result<Away, Error> {
     let own = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let failed = |e: &dyn std::fmt::Display| (crate::fault::REPLACED_TRASH, format!("{own}\u{1}{e}"));
+    let failed = |e: &dyn std::fmt::Display| {
+        let raw = e.to_string();
+        log!("paste: {file:?} refused by the trash: {raw}");
+        let why = if crate::stick::out(file, &raw) { crate::stick::GONE } else { &raw };
+        (crate::fault::REPLACED_TRASH, format!("{own}\u{1}{why}"))
+    };
     let meta = file.symlink_metadata().map_err(|e| failed(&e))?;
     if how == Deletion::TrashFolder {
         let trash = file.with_file_name(TRASH_DIR);
@@ -91,7 +97,7 @@ pub fn put_away(file: &Path, how: Deletion) -> Result<Away, Error> {
         return Ok(Away::Folder { place: file.to_path_buf(), held, size: meta.len(), modified: meta.modified().ok() });
     }
     let (place, from) = (as_kept(file), now());
-    ::trash::delete(file).inspect_err(|e| log!("paste: {file:?} refused by the trash: {e}")).map_err(|e| failed(&e))?;
+    ::trash::delete(file).map_err(|e| failed(&e))?;
     log!("paste: {file:?}, replaced, sent to the trash");
     #[cfg(test)]
     crate::source::arrived::late(&file.join("away"));
@@ -377,6 +383,65 @@ mod tests {
         std::fs::remove_file(dir.join(TRASH_DIR).join("x.jpg")).unwrap();
         assert_eq!(bring_back(&away, &none), Err(Why::Gone));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D459: a file to replace on a stick pulled out: the refusal is of the disk, in the list of the files
+    /// not replaced and in Copy; one that is not there with the disk there is still that.
+    #[test]
+    fn a_file_to_replace_on_a_stick_pulled_out_says_the_disk() {
+        for pulled in [true, false] {
+            let dir = std::env::temp_dir().join(format!("eyecansee-replaced-stick-{pulled}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("stick")).unwrap();
+            if pulled {
+                crate::stick::pretend::pull(&dir.join("stick"));
+            }
+            let (id, detail) = put_away(&dir.join("stick/x.jpg"), Deletion::TrashFolder).unwrap_err();
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!((id, detail == format!("x.jpg\u{1}{}", crate::stick::GONE)), (crate::fault::REPLACED_TRASH, pulled), "{detail}");
+            let p = Progress::default();
+            p.not_replaced.lock().unwrap().push(("a/x.jpg".into(), "b/x.jpg".into(), (id, detail)));
+            for (lang, disk, missing) in [("en", "the disk was disconnected", "fault-not-found-brief"), ("it", "il disco è stato scollegato", "fault-not-found-brief")] {
+                let i18n = crate::i18n::I18n::new(lang);
+                let n = crate::transfer_end::transfer_notice(&i18n, false, ["/b/"; 2], &Ok(()), &p).unwrap();
+                let (said, text, copy) = (if pulled { disk.to_string() } else { i18n.t(missing) }, crate::save_dialogs::plain(&n.text), n.copy.unwrap());
+                assert!(text.contains(&format!("- b/x.jpg: {said}")) && copy.contains(&said), "{text}\n{copy}");
+            }
+        }
+    }
+
+    /// D459: a paste whose first file to replace is refused by the trash, its disk gone a moment later: it
+    /// goes on and tells the same files as with a disk that stays, only why changes. A copy and a move.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_paste_goes_on_as_before_after_a_refusal_of_a_disk_gone() {
+        use crate::stick::pretend;
+        for (cut, goes) in [(false, true), (false, false), (true, true), (true, false)] {
+            let dir = std::env::temp_dir().join(format!("eyecansee-replaced-soon-{cut}-{goes}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            for d in ["a", "b"] {
+                std::fs::create_dir_all(dir.join(d)).unwrap();
+                std::fs::write(dir.join(d).join("x.jpg"), d).unwrap();
+            }
+            let dir = dir.canonicalize().unwrap();
+            std::fs::write(dir.join("a/y.jpg"), "y").unwrap();
+            std::fs::write(dir.join("b").join(TRASH_DIR), "a file where the trash folder goes").unwrap();
+            pretend::on_disk(&dir.join("b"), move |sys| {
+                if goes && sys.join("dev/block/8:17").exists() {
+                    pretend::gone_from(sys);
+                }
+            });
+            let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+            let clip = crate::transfer::Clip { op: op.clone(), base: "/".into(), paths: vec!["a/x.jpg".into(), "a/y.jpg".into()], cut, text: String::new() };
+            let p = Progress { replaced: Replaced::Into(Deletion::TrashFolder), ..Default::default() };
+            let choices = std::collections::HashMap::from([("a/x.jpg".to_string(), crate::transfer::Choice::Replace)]);
+            let (_, r) = tokio::runtime::Runtime::new().unwrap().block_on(crate::transfer::run(&clip, &op, "/", "b/", &choices, &p));
+            let there = ["a/x.jpg", "b/x.jpg", "b/y.jpg"].map(|f| std::fs::read_to_string(dir.join(f)).unwrap());
+            std::fs::remove_dir_all(&dir).unwrap();
+            let kept = p.not_replaced.lock().unwrap().clone();
+            assert_eq!((r, there), (Ok(()), ["a", "b", "y"].map(String::from)), "cut {cut}, goes {goes}");
+            assert_eq!(kept.iter().map(|(src, dest, e)| (src.as_str(), dest.as_str(), e.0, e.1.ends_with(crate::stick::GONE))).collect::<Vec<_>>(), [("a/x.jpg", "b/x.jpg", crate::fault::REPLACED_TRASH, goes)]);
+        }
     }
 
     /// RIMSOS: a move whose rename fails (a folder took the place) with the file it replaces already in the

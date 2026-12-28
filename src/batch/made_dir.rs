@@ -14,7 +14,7 @@ pub(super) async fn made(out: &Store, dest: String, create: bool, home: bool) ->
     };
     let new = create && absent(out, &dest).await;
     if create {
-        out.create_dir(&dest).await?;
+        crate::stick::undone(out, &dest, out.create_dir(&dest).await).await?;
     }
     Ok((dest, new))
 }

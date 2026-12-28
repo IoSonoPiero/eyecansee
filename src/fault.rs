@@ -546,6 +546,13 @@ impl I18n {
         if trash_unsaid(detail) { format!("{}: {}", source::shown(path), self.t(JOB_FAILED_OTHER)) } else { self.error(id, detail) }
     }
 
+    /// Why an item was not undone, after its name: in words when it can be said, as Windows says it of its
+    /// Recycle Bin (`trash_unsaid`), otherwise "unexpected error" (D459). The text is in the log.
+    pub(crate) fn undo_failed(&self, e: &str) -> String {
+        let bin = e.starts_with("Error during a `trash` operation: ") && !trash_unsaid(e);
+        self.told_known(e).unwrap_or_else(|| if bin { e.to_string() } else { self.t(JOB_FAILED_OTHER) })
+    }
+
     /// The text `raw` under the sentence of `with_name`: why the trash refused a file (`REPLACED_TRASH`)
     /// in the user's language when it can be said (D458), as the others came.
     /// Nothing for an error of the trash that nothing says: the sentence is enough, the text is in the log.
