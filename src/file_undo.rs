@@ -232,6 +232,11 @@ pub enum Why {
     InTrash,
     /// A file replaced, no longer in the trash as it went there (removed, or put back).
     Gone,
+    /// The undo of a save: neither the original nor the version saved came back to the place, and
+    /// both are in the trash.
+    BothInTrash,
+    /// The same, with only one of the two in the trash.
+    OneInTrash,
     /// The copy's deletion cancelled in Windows' own question (No on a file too big for the
     /// Recycle Bin, #432): the copy stays, nothing said.
     Cancelled,

@@ -87,9 +87,13 @@ pub(crate) const RENAME_LEFT_FOLDER: &str = "error-rename-left-folder";
 /// before again: "name\u{1}path", the path of the whole copy of it kept on this computer.
 pub(crate) const REPLACE_LOST: &str = "error-replace-lost";
 
+/// A file already in the trash whose new one could not take its place, and which did not come back
+/// (`replaced::not_back`): "name\u{1}detail", as `REPLACED_TRASH`.
+pub(crate) const REPLACED_NOT_BACK: &str = "error-replaced-not-back";
+
 /// Errors sent as "name\u{1}detail": the name goes in the sentence, the detail under it.
 fn with_name(id: &str) -> bool {
-    [SERVER_CUT, REPLACED_TRASH, TRANSFER_LOST, FILE_SHRANK, FILE_GREW, FILE_CHANGED, NOT_A_LINK, RENAME_LEFT, RENAME_LEFT_FOLDER, crate::edit::save::ANIMATED].contains(&id)
+    [SERVER_CUT, REPLACED_TRASH, REPLACED_NOT_BACK, TRANSFER_LOST, FILE_SHRANK, FILE_GREW, FILE_CHANGED, NOT_A_LINK, RENAME_LEFT, RENAME_LEFT_FOLDER, crate::edit::save::ANIMATED].contains(&id)
 }
 
 /// The errors sent as "name\u{1}bytes" (`LONGER_THAN_SAID`): their sentence with the name and the
