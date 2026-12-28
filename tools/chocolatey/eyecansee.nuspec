@@ -27,8 +27,6 @@
 - An image editor to annotate images and cover private data, also on servers.
 - An illustrated guide inside the program: F1 opens the page of what is on screen.
 
-Almost all of EyeCanSee is written with Claude Code, an AI coding agent, on the author's instructions: see "Use of AI" in the README.
-
 ### Package notes
 
 - The package downloads the official installer from the GitHub release, checks its SHA-256 and installs EyeCanSee silently for all users in `C:\Program Files\EyeCanSee`.
