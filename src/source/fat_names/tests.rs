@@ -218,12 +218,12 @@ fn a_save_over_a_file_exchanges_the_names() {
     let s = stick("exchange");
     let save = |text: &str| s.rt.block_on(crate::replace::write_file(&s.op, "stick/a/x.jpg", text.len() as u64, crate::replace::whole(text.as_bytes().to_vec()), Some(true)));
     save("saved, made up").unwrap();
-    assert_eq!(s.steps(), ["swapped stick/a/x.jpg", "item stick/a/x.jpg", "folder stick/a", "item stick/a/(hidden)", "folder stick/a", "removed stick/a/(hidden)", "folder stick/a"]);
+    assert_eq!(s.steps(), ["swapped stick/a/x.jpg", "item stick/a/x.jpg", "folder stick/a", "item stick/a/(hidden)", "folder stick/a", "removed stick/a/(hidden)", "disk stick/a", "folder stick/a"]);
     let names = || std::fs::read_dir(s.dir.join("stick/a")).unwrap().count();
     assert_eq!((s.holds("stick/a/x.jpg").as_deref(), names()), (Some("saved, made up"), 2));
     // The disk fails at each step, once or from there on: a whole file has the name, the old one while
     // the new one is not surely written, and nothing hidden is left if the disk goes on.
-    for (n, on) in (0..7).flat_map(|n| [(n, false), (n, true)]) {
+    for (n, on) in (0..8).flat_map(|n| [(n, false), (n, true)]) {
         std::fs::write(s.dir.join("stick/a/x.jpg"), "before").unwrap();
         steps::fail(&s.dir, n, on);
         let r = save("after, made up");

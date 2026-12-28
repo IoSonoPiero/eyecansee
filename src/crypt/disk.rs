@@ -424,7 +424,7 @@ pub(crate) mod pretend {
 
     /// `kind`, not counted as asked.
     #[cfg(target_os = "linux")]
-    pub(super) fn said(dir: &Path) -> Option<&'static str> {
+    pub(crate) fn said(dir: &Path) -> Option<&'static str> {
         DISKS.lock().unwrap().iter().find(|d| dir.starts_with(&d.0)).map(|d| d.1)
     }
 

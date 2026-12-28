@@ -167,7 +167,8 @@ fn copies_of(dir: &Path, top: &Path, bin: &Path) {
     for (path, file, item) in held {
         let same = item.symlink_metadata().ok().and_then(|m| item_mark(item, &m));
         if is(&file, &path) && same.as_deref() == path.file_name().and_then(|n| marked(n.to_str()?)) {
-            let gone = std::fs::remove_file(&path);
+            // `file` is open until its name is off the disk (`names_on_disk`).
+            let gone = std::fs::remove_file(&path).and_then(|()| fat_names::names_on_disk(bin));
             log!("{path:?}, the copy of a deletion of {item:?} cut short, removed: {gone:?}");
         }
     }

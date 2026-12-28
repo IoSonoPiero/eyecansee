@@ -12,15 +12,19 @@ use super::tests::{held, sent, work};
 use crate::audit_family_1::own_folder;
 use crate::source::{Deletion, Error, Store, fat_names::steps};
 
-/// What is written to a disk as the file `own` of "work/" goes to its trash: the copy under a hidden name; only then
-/// its note; then its name, the hidden one first off the disk; only then the file goes.
+/// What is written to a disk as the file `own` of "work/" goes to its trash: the folder above the trash; the copy
+/// under a hidden name, the table before its name; only then its note, the same; then its name, the hidden one
+/// first off the disk; only then the file goes, and the names of the whole disk are written before it is closed.
 pub(super) fn copied(own: &str) -> Vec<String> {
     let (hidden, held, bin, files) = ("data/Trash/(hidden)", format!("data/Trash/files/{own}"), "folder data/Trash", "folder data/Trash/files");
     [
+        "folder data",
         &format!("made {hidden}"),
         &format!("copied {hidden}"),
+        files,
         &format!("item {hidden}"),
         bin,
+        files,
         &format!("item data/Trash/info/{own}.trashinfo"),
         "folder data/Trash/info",
         &format!("named {held}"),
@@ -28,6 +32,7 @@ pub(super) fn copied(own: &str) -> Vec<String> {
         &format!("item {held}"),
         files,
         &format!("removed work/{own}"),
+        "disk work",
         "folder work",
     ]
     .map(String::from)
@@ -167,13 +172,14 @@ fn an_error_at_each_step_of_a_copy_loses_nothing() {
         }
         let all = disk.all("x.jpg");
         assert_eq!(all, copied("x.jpg"), "{kind}");
-        let last = all.len() - 1;
+        // Gone from there on: what fails is the writing of its name erased.
+        let last = at(&all, "disk work");
         disk.each("x.jpg", &all, |n, on, r, what| {
             let what = format!("{kind}: {what}");
             assert!(r.as_ref().is_err_and(|e| crate::fault::os_code(&e.1) == Some(5)), "{what}: {r:?}");
             assert_eq!(disk.whole("x.jpg", "x.jpg").0, n < last, "{what}");
             disk.nothing_by_half(&what);
-            if n == last {
+            if n >= last {
                 assert_eq!(held(&disk.run)[0], ["x.jpg"], "{what}");
             } else if !on {
                 assert_eq!((held(&disk.run), disk.hidden()), (Default::default(), Vec::new()), "{what}");
@@ -223,15 +229,17 @@ fn an_error_at_each_step_after_a_copy_refused_loses_nothing() {
     let disk = Disk::of("exfat", &photo);
     disk.delete_limited(None).unwrap();
     let all = steps::taken(&disk.run);
-    let (cleared, renamed) = (at(&all, "cleared data/Trash/(hidden)"), at(&all, "trashed work/x.jpg"));
-    assert!(cleared < renamed);
+    let (made, cleared, renamed) = (at(&all, "made data/Trash/(hidden)"), at(&all, "cleared data/Trash/(hidden)"), at(&all, "trashed work/x.jpg"));
+    // The name of the copy given up written off the disk: an error there ends it, the file in its place.
+    let off = at(&all, "folder data/Trash");
+    assert!(cleared < off && off < renamed);
     for (n, on) in (0..all.len()).flat_map(|n| [(n, false), (n, true)]) {
         let r = disk.delete_limited(Some((n, on)));
         let what = format!("{:?} fails, those after it too: {on}: {:?}", all[n], steps::taken(&disk.run));
         // That step only tells the tests of the rename.
         assert_eq!(r.is_ok(), n == renamed && !on, "{what}: {r:?}");
         assert_eq!(disk.whole("x.jpg", "x.jpg"), (n < renamed, n >= renamed), "{what}");
-        if on && n > cleared && n < renamed {
+        if on && n > off && n < renamed {
             // The empty one that could not go keeps its note.
             let empty = disk.run.join("data/Trash/files/x.jpg").metadata().unwrap().len();
             assert_eq!((held(&disk.run), empty), ([vec!["x.jpg".to_string()], vec!["x.jpg.trashinfo".to_string()]], 0), "{what}");
@@ -239,12 +247,38 @@ fn an_error_at_each_step_after_a_copy_refused_loses_nothing() {
             disk.nothing_by_half(&what);
             assert!(n >= renamed || held(&disk.run) == <[Vec<String>; 2]>::default(), "{what}");
         }
-        assert_eq!(disk.hidden().len(), usize::from(n == cleared || on && n < cleared && n > 0), "{what}");
+        assert_eq!(disk.hidden().len(), usize::from(n == cleared || on && n < cleared && n > made), "{what}");
         assert_eq!((disk.opened(), disk.hidden().len()), (usize::from(n < renamed), 0), "{what}");
     }
 }
 
-/// The folder above a trash just made is written, once: not when the trash is there.
+/// The file is open until its name is off the disk: its clusters are given back as it is closed. And before that the
+/// whole disk is asked for its names, not the folder alone (`fat_names::names_on_disk`).
+#[test]
+fn the_file_is_held_until_its_name_is_off_the_disk() {
+    if own_folder("trash::system::copied_tests::the_file_is_held_until_its_name_is_off_the_disk") {
+        return;
+    }
+    use std::sync::{Arc, Mutex};
+    let disk = Disk::of("vfat", PHOTO);
+    let work = disk.run.join("work").canonicalize().unwrap();
+    // Whether this process has the file gone open, at each step after it went.
+    let held_at: Arc<Mutex<Vec<(&str, bool)>>> = Default::default();
+    for step in ["disk", "folder"] {
+        let (seen, gone) = (held_at.clone(), format!("{} (deleted)", work.join("x.jpg").display()));
+        steps::then(&disk.run.join("work"), step, move || {
+            let open = std::fs::read_dir("/proc/self/fd").unwrap().flatten().any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to.to_string_lossy() == gone));
+            seen.lock().unwrap().push((step, open));
+        });
+    }
+    disk.delete("x.jpg").unwrap();
+    let all = steps::taken(&disk.run);
+    assert_eq!(all[at(&all, "removed work/x.jpg")..], ["removed work/x.jpg", "disk work", "folder work"], "{all:?}");
+    assert_eq!(*held_at.lock().unwrap(), [("disk", true), ("folder", true)]);
+}
+
+/// The folder above the trash is written at each deletion, the trash just made or not: another program may have made it
+/// since the disk was mounted.
 #[test]
 fn a_new_trash_is_written_to_the_disk() {
     if own_folder("trash::system::copied_tests::a_new_trash_is_written_to_the_disk") {
@@ -253,7 +287,7 @@ fn a_new_trash_is_written_to_the_disk() {
     let disk = Disk::of("vfat", PHOTO);
     std::fs::remove_dir_all(disk.run.join("data/Trash")).unwrap();
     disk.delete("x.jpg").unwrap();
-    assert_eq!(steps::taken(&disk.run), [vec!["folder data".to_string()], copied("x.jpg")].concat());
+    assert_eq!(steps::taken(&disk.run), copied("x.jpg"));
     put(&disk.run.join("work/y.jpg"), PHOTO, date());
     disk.delete("y.jpg").unwrap();
     assert_eq!(steps::taken(&disk.run), copied("y.jpg"));

@@ -267,6 +267,74 @@ impl Drop for Disk {
     }
 }
 
+/// The names alive in the folders that start at `folders`, of files with something in them: where each is, and its entry.
+fn files_in(image: &Image, folders: &[u32]) -> Vec<Entry> {
+    let file = |e: &[u8; 32]| ![0, 0xE5].contains(&e[0]) && e[11] != 0x0F && e[11] & 0x18 == 0 && start(e) != 0 && e[28..32] != [0; 4];
+    folders.iter().flat_map(|f| image.entries(*f)).filter(|(_, e)| file(e)).collect()
+}
+
+/// Whether a name of `folders` is on clusters that the table says free. The names are read before and after the
+/// table: one is counted only if it was there both times, the same.
+fn broken(image: &Image, folders: &[u32]) -> bool {
+    let before = files_in(image, folders);
+    let free: Vec<&Entry> = before.iter().filter(|(_, e)| image.chain(start(e), 1).is_empty()).collect();
+    !free.is_empty() && {
+        let after = files_in(image, folders);
+        free.iter().any(|e| after.contains(e))
+    }
+}
+
+/// Delete of a file by a copy, 20 times, the file in a folder made since the disk was mounted whose folder above
+/// nobody writes (as one copied to a stick, then opened): at no moment has the disk a name, of the file, of its
+/// copy or of its note, on clusters that the table says free. Plain deletions, last, are seen: the count is not
+/// of something never looked at.
+#[test]
+#[ignore = "needs a FAT32 image mounted with flush: EYECANSEE_FAT_DIR, EYECANSEE_FAT_IMAGE"]
+fn never_a_name_on_free_clusters_on_a_real_fat_live() {
+    if own_folder("source::fat_names::live_gap::never_a_name_on_free_clusters_on_a_real_fat_live") {
+        return;
+    }
+    let disk = Disk::of("EYECANSEE_FAT_DIR", "eyecansee-broken");
+    let image = Image::open(&var("EYECANSEE_FAT_IMAGE"));
+    let find = |p: &Path| start(&image.find(p.strip_prefix(&disk.top).unwrap()).unwrap_or_else(|| panic!("{p:?} not on the disk")).1);
+    // It makes the trash, where it is not there.
+    std::fs::write(disk.dir.join("first.jpg"), "made up").unwrap();
+    disk.deleted(&disk.dir.join("first.jpg"));
+    emptied(&disk.dir);
+    all_written(&disk.top);
+    let bin = [find(&disk.trash), find(&disk.trash.join("files")), find(&disk.trash.join("info"))];
+    let mut with = [0; 2];
+    let start_at = std::time::Instant::now();
+    for (kind, name) in ["photo", "plain"].iter().enumerate() {
+        for n in 0..20 {
+            let dir = disk.dir.join(format!("{name}-{n:02}"));
+            std::fs::create_dir(&dir).unwrap();
+            let item = dir.join("x.jpg");
+            std::fs::write(&item, made(n, 95_775)).unwrap();
+            all_written(&disk.top);
+            let folders = [find(&dir), bin[0], bin[1], bin[2]];
+            let [gaps, _, looks] = gaps(&disk.top, &|| Some((!broken(&image, &folders), false)), || if kind == 0 { disk.deleted(&item) } else { std::fs::remove_file(&item).unwrap() });
+            println!("{name} {n}: {gaps} moments with a name on free clusters, looked at {looks} times");
+            with[kind] += usize::from(gaps > 0);
+            emptied(&disk.dir);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+    let said = format!("FAT32, runs of 20 with a name on free clusters: a file deleted {}, a plain deletion {}; {:.1} s", with[0], with[1], start_at.elapsed().as_secs_f64());
+    println!("{said}");
+    told(&said);
+    assert!(with[1] > 0, "a plain deletion not seen");
+    assert_eq!(with[0], 0);
+}
+
+/// A line for who runs the test: one that passes in a folder of its own shows nothing.
+pub(super) fn told(line: &str) {
+    use std::io::Write;
+    if let Some(out) = std::env::var_os("EYECANSEE_LIVE_OUT") {
+        let _ = std::fs::File::options().append(true).create(true).open(out).and_then(|mut f| writeln!(f, "{line}"));
+    }
+}
+
 pub(super) fn made(n: usize, len: usize) -> Vec<u8> {
     (0..len).map(|i| (i % 251) as u8 ^ n as u8).collect()
 }
@@ -320,6 +388,7 @@ fn never_without_a_name_on_a_real_fat_live() {
     }
     println!("runs of 20 with a moment without a whole name: a file {}, a folder {}, a save over a file {}", with_gaps[0], with_gaps[1], with_gaps[2]);
     println!("with a moment with two names of the same bytes: a file {}, a save over a file {}", with_two[0], with_two[2]);
+    told(&format!("FAT32, runs of 20 with a moment without a whole name: a file {}, a folder {}, a save over a file {}; with two names of the same bytes: a file {}, a save over a file {}", with_gaps[0], with_gaps[1], with_gaps[2], with_two[0], with_two[2]));
     // A file is copied. A save exchanges two names, and says so (D462).
     assert_eq!((with_gaps, with_two[0]), ([0; 3], 0));
 }
