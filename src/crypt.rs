@@ -39,7 +39,7 @@ pub(crate) use disk::{FAT_MOST, file_system, holds};
 pub(crate) use disk::pretend;
 pub(crate) use part::{Part, tidy, tidying};
 pub(crate) use unfinished::{Remaining, keep};
-pub(crate) use verify::Checked;
+pub(crate) use verify::{Checked, forget_cached};
 
 /// The ending of an encrypted file.
 pub(crate) const AGE: &str = ".age";
