@@ -51,8 +51,11 @@ pub(super) async fn write_over(op: &Store, path: &str, file: PathBuf, (size, chu
 /// Can the file be written? As `replace` asks before a paste over it: a read-only file is not
 /// saved over by the editor either, the same on every path (renaming it aside worked, and the
 /// original then could not be deleted on Windows).
-pub(super) fn writable(file: &Path) -> Result<(), Error> {
-    OpenOptions::new().write(true).open(file).map(drop).map_err(at(file, "open"))
+pub(super) async fn writable(file: &Path) -> Result<(), Error> {
+    match OpenOptions::new().write(true).open(file) {
+        Ok(_) => Ok(()),
+        Err(e) => Err(at_aside(file, "open", e).await),
+    }
 }
 
 /// The file a link leads to; any other file as it is.
@@ -72,10 +75,20 @@ fn store_path(op: &Store, real: &Path) -> Option<String> {
 }
 
 /// An error of the disk about `file`, as OpenDAL words it: the error bar says it plainly with
-/// the image's name (`fault::recognise`).
+/// the image's name (`fault::recognise`). Off the threads of the runtime, as it may wait
+/// (`stick::told`); from a task of it, `at_aside`.
 pub(super) fn at(file: &Path, what: &'static str) -> impl Fn(std::io::Error) -> Error {
+    move |e| ("error-detail", crate::stick::told(file, worded(file, what, &e)))
+}
+
+/// The error `e` as `at` says it, from a task of the runtime.
+pub(super) async fn at_aside(file: &Path, what: &str, e: std::io::Error) -> Error {
+    ("error-detail", crate::stick::told_aside(file, worded(file, what, &e)).await)
+}
+
+fn worded(file: &Path, what: &str, e: &std::io::Error) -> String {
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    move |e| ("error-detail", crate::stick::told(file, format!("{what}, context: {{ path: {name} }} => {e}")))
+    format!("{what}, context: {{ path: {name} }} => {e}")
 }
 
 /// The work of `write_over`, in a thread where waiting on the disk is fine. `file` is the path

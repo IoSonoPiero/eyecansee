@@ -285,9 +285,12 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
         made = true;
         arrived::whole(op, path, wrote).await
     }
-    .await
+    .await;
     // Before what was written is deleted, which could make the folder again.
-    .map_err(|(id, e)| (id, crate::stick::told(&local_path(op, path), e)));
+    let r = match r {
+        Err((id, e)) => Err((id, crate::stick::told_aside(&local_path(op, path), e).await)),
+        r => r,
+    };
     if let Err(e) = &r {
         // Never a folder that took the name meanwhile: `delete` removes an empty one.
         if made && !matches!(dal::is_folder(op, path).await, Ok(true)) {
@@ -660,6 +663,49 @@ mod tests {
             assert_eq!(crate::i18n::I18n::new(lang).error(pulled.0, &pulled.1), said);
         }
         assert!(failing.1.ends_with("(os error 5)"), "a disk that fails, as before: {failing:?}");
+    }
+
+    /// D440 (Kubuntu, 27/12): a save on a stick pulled out failed about 0.3 s before the system let the
+    /// disk go, and was said as of a disk that fails, in the words of the library. Its end waits for
+    /// that, and holds no thread of the runtime meanwhile: here there is one only, and the disk goes
+    /// by a task on it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_write_that_fails_before_its_stick_goes_says_so() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-goes-after-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("stick")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let op = Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let (looked, mut waits) = tokio::sync::mpsc::unbounded_channel();
+        let (went, gone) = std::sync::mpsc::channel();
+        let gone = Mutex::new(gone);
+        let sys = crate::stick::pretend::on_disk(&dir.join("stick"), move |_| {
+            looked.send(()).unwrap();
+            gone.lock().unwrap().recv_timeout(crate::test_wait::limit(60)).expect("the runtime was held");
+        });
+        let (tx, rx) = tokio::sync::mpsc::channel(2);
+        tx.try_send(Ok(Bytes::from_static(b"12345"))).unwrap();
+        tx.try_send(Err(std::io::Error::from_raw_os_error(libc::EIO))).unwrap();
+        let pull = async {
+            waits.recv().await;
+            crate::stick::pretend::gone_from(&sys);
+            went.send(()).unwrap();
+            std::future::pending::<()>().await;
+        };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let r = rt.block_on(async {
+            tokio::select! {
+                r = op.write_chunks("stick/new.jpg", 10, rx) => r,
+                () = pull => unreachable!(),
+            }
+        });
+        let left = dir.join("stick/new.jpg").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        let (id, detail) = r.unwrap_err();
+        assert!(detail.contains("(os error 5)"), "the raw error stays for the log: {detail}");
+        assert_eq!(crate::i18n::I18n::new("en").error(id, &detail), "The disk was disconnected.");
+        assert!(!left, "what was written of it stays");
     }
 
     /// Audit F.11 (27/11): a phone gives a file's size in 32 bits, and one that does not tell the

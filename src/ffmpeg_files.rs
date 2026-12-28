@@ -111,10 +111,12 @@ impl Input {
     pub(crate) async fn ffmpeg(&self, program: &Path, args: Vec<String>) -> Result<(), String> {
         log!("ffmpeg {args:?}");
         let (program, ph, first) = (program.to_path_buf(), self.phases.clone(), self.copy as u32);
+        // The disk of the original may be the one that went.
+        let original = (!self.copy).then(|| self.file.clone());
         let run = move || {
             let r = crate::ffmpeg::run(&program, &args, |f| ph.set(first, f), &ph.p.cancel);
             // The new file is the last argument.
-            r.map_err(|e| crate::stick::told(Path::new(args.last().map_or("", String::as_str)), e))
+            r.map_err(|e| crate::stick::told_of(Path::new(args.last().map_or("", String::as_str)), original.as_deref(), e))
         };
         tokio::task::spawn_blocking(run).await.unwrap_or_else(|e| Err(e.to_string()))
     }
@@ -333,6 +335,34 @@ mod tests {
     /// ffmpeg's work, done here: the input copied into the output.
     fn convert(input: &Input, output: &Output) -> Result<(), String> {
         std::fs::copy(&input.file, &output.file).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// D440 (27/12): the stick of the original, or of the new file, goes a moment after FFmpeg's error:
+    /// said of the disk, also where FFmpeg takes it for the end of the original. A shell stands for
+    /// FFmpeg.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_stick_gone_a_moment_after_ffmpeg_failed() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-ffmpeg-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let (op, rt) = (local(&dir), tokio::runtime::Runtime::new().unwrap());
+        let (failed, cut) = ("echo 'Error: Input/output error' >&2; exit 1", "echo 'Error during demuxing: Input/output error' >&2");
+        for (n, (stick, script)) in [("in", failed), ("in", cut), ("out", failed)].into_iter().enumerate() {
+            let run = dir.join(n.to_string());
+            for sub in ["in", "out"] {
+                std::fs::create_dir_all(run.join(sub)).unwrap();
+            }
+            std::fs::write(run.join("in/a.mp4"), b"made up").unwrap();
+            crate::stick::pretend::on_disk(&run.join(stick), crate::stick::pretend::gone_from);
+            let r = rt.block_on(async {
+                let input = Input::fetch(&op, &format!("{n}/in/a.mp4"), (&op, &format!("{n}/out/")), &progress()).await.unwrap();
+                input.ffmpeg(Path::new("/bin/sh"), vec!["-c".into(), script.into(), run.join("out/b.mp4").display().to_string()]).await
+            });
+            assert!(r.as_ref().is_err_and(|e| e.ends_with(crate::stick::GONE)), "{stick}, {script}: {r:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -654,8 +684,9 @@ mod tests {
             tokio::runtime::Runtime::new().unwrap().block_on(async {
                 let input = Input::fetch(&op, "a.mp4", (&op, "out/"), &progress()).await.unwrap();
                 let mut output = Output::free(&op, "out/", "a.mkv", "a.mp4", false).await.unwrap();
-                let script = "head -c 10 \"$2\" > \"$3\"; echo \"$4\" >&2".to_string();
-                let args = vec!["-c".into(), script, "sh".into(), "-i".into(), input.file.to_string_lossy().into_owned(), output.file.to_string_lossy().into_owned(), line.into()];
+                // The new file last, as the program gives it to FFmpeg (`Input::ffmpeg`).
+                let script = "head -c 10 \"$2\" > \"$4\"; echo \"$3\" >&2".to_string();
+                let args = vec!["-c".into(), script, "sh".into(), "-i".into(), input.file.to_string_lossy().into_owned(), line.into(), output.file.to_string_lossy().into_owned()];
                 let r = input.ffmpeg(Path::new("sh"), args).await.map_err(|e| failed("a.mp4", e));
                 assert_eq!(std::fs::read(&output.file).unwrap(), b"first half", "the made-up FFmpeg did not write");
                 send(&op, std::slice::from_mut(&mut output), &input.phases, r, |e| failed("a.mkv", e)).await
