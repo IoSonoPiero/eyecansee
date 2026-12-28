@@ -89,9 +89,9 @@ pub(crate) fn written(file: &std::fs::File, path: &Path) -> std::io::Result<()> 
 /// The clusters of a file just written, on a FAT disk as taken before its name has them: the FAT of Linux writes
 /// the name of a file, with its size, before the table, and a stick pulled out between the two had a name on
 /// clusters not taken, which cannot be read. Any folder `dir` of the disk, written, takes the table with it; the
-/// one of the new name writes that too, empty until the file is written.
+/// one of the new name writes that too, empty until the file is written. Nothing on an internal disk (`goes`).
 pub(crate) fn table_first(dir: &Path) -> std::io::Result<()> {
-    if late(dir) { super::folder_on_disk(dir).map(drop) } else { Ok(()) }
+    if goes(dir) { super::folder_on_disk(dir).map(drop) } else { Ok(()) }
 }
 
 /// Every name changed on the disk of `dir` written to it, then `dir` itself (`folder_on_disk`): for a name that
@@ -100,17 +100,19 @@ pub(crate) fn table_first(dir: &Path) -> std::io::Result<()> {
 /// the disk after the folder was written (28/12/2026). The file that goes is kept open by the caller until this
 /// returns: its clusters are given back as it is closed, so never before its name is off the disk. Pulled out
 /// between the two, a stick had the name on clusters given back: it cannot be read, and the kernel sets the whole
-/// disk read-only when it is deleted. A disk that cannot do it when asked is no error.
+/// disk read-only when it is deleted. A disk that cannot do it when asked is no error. On an internal disk
+/// `dir` alone (`goes`).
 #[cfg(target_os = "linux")]
 pub(crate) fn names_on_disk(dir: &Path) -> std::io::Result<()> {
+    let all = goes(dir);
     #[cfg(test)]
-    steps::note("disk", dir)?;
+    if all {
+        steps::note("disk", dir)?;
+    }
     // A folder the tests say is such a disk is on the disk of the tests: not all of that one.
     #[cfg(test)]
-    let real = crate::crypt::pretend::said(dir).is_none();
-    #[cfg(not(test))]
-    let real = true;
-    if real && late(dir) {
+    let all = all && crate::crypt::pretend::said(dir).is_none();
+    if all {
         let folder = std::fs::File::open(dir)?;
         // SAFETY: a folder open for the call.
         if unsafe { libc::syncfs(std::os::fd::AsRawFd::as_raw_fd(&folder)) } != 0 {
@@ -264,6 +266,12 @@ fn late(dir: &Path) -> bool {
         let _ = dir;
         false
     }
+}
+
+/// Whether `dir` is on a FAT disk that is pulled out, as the trash asks before it copies: on an internal one
+/// nothing more is written than the names (D466). Asked of a FAT disk alone, as it reads the mounts.
+fn goes(dir: &Path) -> bool {
+    late(dir) && crate::trash::system::by_copy(dir)
 }
 
 fn parent(path: &Path) -> &Path {
