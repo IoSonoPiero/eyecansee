@@ -56,6 +56,16 @@ impl Image {
         all
     }
 
+    /// The first `len` bytes of the clusters `chain`.
+    fn read(&self, chain: &[u32], len: usize) -> Vec<u8> {
+        let mut all = vec![0u8; chain.len() * self.cluster as usize];
+        for (c, b) in chain.iter().zip(all.chunks_mut(self.cluster as usize)) {
+            self.file.read_exact_at(b, self.data + u64::from(c - 2) * self.cluster).unwrap();
+        }
+        all.truncate(len);
+        all
+    }
+
     fn entry(&self, at: u64) -> [u8; 32] {
         let mut e = [0u8; 32];
         self.file.read_exact_at(&mut e, at).unwrap();
@@ -117,9 +127,10 @@ fn start(e: &[u8; 32]) -> u32 {
 struct Item {
     /// Where its entry is.
     at: u64,
-    /// The first cluster; `None`: any, the file is written anew.
+    /// The first cluster of a folder; `None`: any, the file is copied or written anew.
     start: Option<u32>,
-    sizes: Vec<u32>,
+    /// What the file may have in it, all of it; a folder has no size.
+    data: Vec<Vec<u8>>,
     /// The first cluster of the folder it may go to.
     bin: Option<u32>,
 }
@@ -128,36 +139,58 @@ impl Item {
     fn whole(&self, image: &Image, e: &[u8; 32]) -> bool {
         let size = u32::from_le_bytes([e[28], e[29], e[30], e[31]]);
         let clusters = u64::from(size).div_ceil(image.cluster).max(1) as usize;
-        let named = ![0, 0xE5].contains(&e[0]) && e[11] != 0x0F && self.sizes.contains(&size) && self.start.is_none_or(|s| s == start(e));
-        named && image.chain(start(e), clusters + 1).len() == clusters
+        if [0, 0xE5].contains(&e[0]) || e[11] == 0x0F || self.start.is_some_and(|s| s != start(e) || size != 0) {
+            return false;
+        }
+        let chain = || Some(image.chain(start(e), clusters + 1)).filter(|c| c.len() == clusters);
+        match self.start {
+            Some(_) => chain().is_some(),
+            None => self.data.iter().filter(|d| d.len() == size as usize).any(|d| chain().is_some_and(|c| image.read(&c, d.len()) == *d)),
+        }
     }
 
-    /// Whether the disk has it now. `None`: its entry changed while it was read.
-    fn there(&self, image: &Image) -> Option<bool> {
+    /// What the disk has now. `None`: its entry changed while it was read. `top`: the first cluster of the trash, where a
+    /// copy is made.
+    fn look(&self, image: &Image, top: u32) -> Option<Look> {
         let e = image.entry(self.at);
-        // Its old place first: it leaves that one last.
-        let there = self.whole(image, &e) || self.bin.is_some_and(|bin| image.entries(bin).iter().any(|(_, e)| self.whole(image, e)));
-        (there || image.entry(self.at) == e).then_some(there)
+        // Its old place first: it leaves that one last. The top of the trash last: a copy leaves that one first.
+        let held = self.bin.map(|bin| image.entries(bin)).unwrap_or_default();
+        let made = image.entries(top);
+        let there = self.whole(image, &e) || held.iter().any(|(_, e)| self.whole(image, e));
+        // Files with something in them, by where they start.
+        let file = |e: &&[u8; 32]| ![0, 0xE5].contains(&e[0]) && e[11] & 0x18 == 0 && start(e) != 0;
+        let mut starts: Vec<u32> = std::iter::once(&e).chain(held.iter().chain(&made).map(|(_, e)| e)).filter(file).map(start).collect();
+        let all = starts.len();
+        starts.sort_unstable();
+        starts.dedup();
+        ((there && starts.len() == all) || image.entry(self.at) == e).then_some((there, starts.len() < all))
     }
 }
 
-/// How many times nothing whole had a name (`there`, `None` when not known) during `command` on the disk
-/// mounted at `top`, and until all is written; and how many times it was looked at.
-fn gaps(top: &Path, there: &(dyn Fn() -> Option<bool> + Sync), command: impl FnOnce()) -> (usize, usize) {
-    assert_eq!(there(), Some(true), "not on the disk before the command");
+/// What a look at the disk found: whether something whole has a name, and whether two names have the same bytes.
+pub(super) type Look = (bool, bool);
+
+/// How many times nothing whole had a name, and how many two names had the same bytes (`look`, `None` when not known),
+/// during `command` on the disk mounted at `top`, and until all is written; and how many times it was looked at.
+pub(super) fn gaps(top: &Path, look: &(dyn Fn() -> Option<Look> + Sync), command: impl FnOnce()) -> [usize; 3] {
+    assert_eq!(look(), Some((true, false)), "not on the disk before the command");
     let (over, ready) = (AtomicBool::new(false), Barrier::new(2));
     std::thread::scope(|s| {
         let watch = s.spawn(|| {
             ready.wait();
-            let (mut gaps, mut looks, mut was) = (0, 0, true);
-            while !over.load(Ordering::Relaxed) {
-                if let Some(there) = there() {
-                    gaps += usize::from(was && !there);
-                    was = there;
+            let ([mut gaps, mut twice, mut looks], mut was) = ([0; 3], (true, false));
+            // The last look is at what is there once all is written.
+            let mut last = false;
+            while !last {
+                last = over.load(Ordering::Relaxed);
+                if let Some(now) = look() {
+                    gaps += usize::from(was.0 && !now.0);
+                    twice += usize::from(!was.1 && now.1);
+                    was = now;
                 }
                 looks += 1;
             }
-            (gaps, looks)
+            [gaps, twice, looks]
         });
         ready.wait();
         // Also when the command fails: the thread ends.
@@ -170,47 +203,53 @@ fn gaps(top: &Path, there: &(dyn Fn() -> Option<bool> + Sync), command: impl FnO
     })
 }
 
-fn all_written(top: &Path) {
+pub(super) fn all_written(top: &Path) {
     let top = File::open(top).unwrap();
     // SAFETY: a folder open for the call.
     assert_eq!(unsafe { libc::syncfs(top.as_raw_fd()) }, 0);
 }
 
 /// What is in the trash from `dir` goes, for good.
-fn emptied(dir: &Path) {
+pub(super) fn emptied(dir: &Path) {
     let ours = ::trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path().starts_with(dir));
     ::trash::os_limited::purge_all(ours).unwrap();
 }
 
-/// The folder of a test, new, on the disk of the variable `folder`; the image of that disk.
-struct Disk {
-    dir: PathBuf,
-    image: PathBuf,
-    top: PathBuf,
-    trash: PathBuf,
+/// The path a variable has.
+pub(crate) fn var(name: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} not set"))).canonicalize().unwrap()
+}
+
+/// The folder of a test, new, on the disk of the variable `folder`. It goes at the end, with what the trash
+/// has from it.
+pub(crate) struct Disk {
+    pub(crate) dir: PathBuf,
+    pub(crate) top: PathBuf,
+    pub(crate) trash: PathBuf,
     had_trash: bool,
-    op: Store,
-    rt: tokio::runtime::Runtime,
+    pub(crate) op: Store,
+    pub(crate) rt: tokio::runtime::Runtime,
 }
 
 impl Disk {
-    fn of(folder: &str, image: &str, own: &str) -> Self {
-        let var = |name: &str| PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} not set"))).canonicalize().unwrap();
+    pub(crate) fn of(folder: &str, own: &str) -> Self {
         let dir = var(folder).join(own);
         std::fs::create_dir(&dir).expect("a folder left by another run: delete it");
         assert!(crate::crypt::late_names(&dir), "{dir:?} is not on a FAT disk");
         let top = PathBuf::from(crate::devices::mount_of(&dir.to_string_lossy()).unwrap());
+        // An image is not on USB.
+        crate::stick::pretend::plug(&top);
         // SAFETY: a number of this process, always given.
         let trash = top.join(format!(".Trash-{}", unsafe { libc::getuid() }));
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root("/")).unwrap());
-        Self { dir, image: var(image), had_trash: trash.exists(), top, trash, op, rt: tokio::runtime::Runtime::new().unwrap() }
+        Self { dir, had_trash: trash.exists(), top, trash, op, rt: tokio::runtime::Runtime::new().unwrap() }
     }
 
-    fn path(item: &Path) -> String {
+    pub(crate) fn path(item: &Path) -> String {
         item.to_str().unwrap().trim_start_matches('/').to_string()
     }
 
-    fn deleted(&self, item: &Path) {
+    pub(crate) fn deleted(&self, item: &Path) {
         let end = if item.is_dir() { "/" } else { "" };
         self.rt.block_on(self.op.delete(&format!("{}{end}", Self::path(item)), Deletion::SystemTrash)).unwrap();
         assert!(item.symlink_metadata().is_err());
@@ -219,14 +258,16 @@ impl Disk {
 
 impl Drop for Disk {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        // Nothing fails here: the test may have failed already.
+        let left = ::trash::os_limited::list().unwrap_or_default().into_iter().filter(|i| i.original_path().starts_with(&self.dir));
+        let _ = (::trash::os_limited::purge_all(left), std::fs::remove_dir_all(&self.dir));
         if !self.had_trash {
             ["files", "info", ""].iter().for_each(|d| _ = std::fs::remove_dir(self.trash.join(d)));
         }
     }
 }
 
-fn made(n: usize, len: usize) -> Vec<u8> {
+pub(super) fn made(n: usize, len: usize) -> Vec<u8> {
     (0..len).map(|i| (i % 251) as u8 ^ n as u8).collect()
 }
 
@@ -238,17 +279,17 @@ fn never_without_a_name_on_a_real_fat_live() {
     if own_folder("source::fat_names::live_gap::never_without_a_name_on_a_real_fat_live") {
         return;
     }
-    let disk = Disk::of("EYECANSEE_FAT_DIR", "EYECANSEE_FAT_IMAGE", "eyecansee-gap");
-    let image = Image::open(&disk.image);
+    let disk = Disk::of("EYECANSEE_FAT_DIR", "eyecansee-gap");
+    let image = Image::open(&var("EYECANSEE_FAT_IMAGE"));
     let find = |p: &Path| image.find(p.strip_prefix(&disk.top).unwrap()).unwrap_or_else(|| panic!("{p:?} not on the disk"));
     // It makes the trash, where it is not there.
     std::fs::write(disk.dir.join("first.jpg"), "made up").unwrap();
     disk.deleted(&disk.dir.join("first.jpg"));
     emptied(&disk.dir);
     all_written(&disk.top);
-    let bin = start(&find(&disk.trash.join("files")).1);
+    let (top, bin) = (start(&find(&disk.trash).1), start(&find(&disk.trash.join("files")).1));
 
-    let mut with_gaps = [0; 3];
+    let (mut with_gaps, mut with_two) = ([0; 3], [0; 3]);
     for n in 0..20 {
         for (kind, name) in ["photo", "album", "save"].iter().enumerate() {
             let (item, data) = (disk.dir.join(format!("{name}-{n:02}{}", if kind == 1 { "" } else { ".jpg" })), made(n, 95_775));
@@ -262,19 +303,23 @@ fn never_without_a_name_on_a_real_fat_live() {
             let (at, e) = find(&item);
             let new = made(n + 1, 120_001);
             let watched = match kind {
-                2 => Item { at, start: None, sizes: vec![data.len() as u32, new.len() as u32], bin: None },
-                _ => Item { at, start: Some(start(&e)), sizes: vec![if kind == 1 { 0 } else { data.len() as u32 }], bin: Some(bin) },
+                0 => Item { at, start: None, data: vec![data.clone()], bin: Some(bin) },
+                1 => Item { at, start: Some(start(&e)), data: Vec::new(), bin: Some(bin) },
+                _ => Item { at, start: None, data: vec![data.clone(), new.clone()], bin: None },
             };
-            let (gaps, looks) = gaps(&disk.top, &|| watched.there(&image), || match kind {
+            let [gaps, twice, looks] = gaps(&disk.top, &|| watched.look(&image, top), || match kind {
                 2 => disk.rt.block_on(crate::replace::write_file(&disk.op, &Disk::path(&item), new.len() as u64, crate::replace::whole(new.clone()), Some(true))).unwrap(),
                 _ => disk.deleted(&item),
             });
             assert!(kind != 2 || std::fs::read(&item).unwrap() == new);
-            println!("{name} {n}: {gaps} moments without a whole name, looked at {looks} times");
+            println!("{name} {n}: {gaps} moments without a whole name, {twice} with two of the same bytes, looked at {looks} times");
             with_gaps[kind] += usize::from(gaps > 0);
+            with_two[kind] += usize::from(twice > 0);
             emptied(&disk.dir);
         }
     }
     println!("runs of 20 with a moment without a whole name: a file {}, a folder {}, a save over a file {}", with_gaps[0], with_gaps[1], with_gaps[2]);
-    assert_eq!(with_gaps, [0; 3]);
+    println!("with a moment with two names of the same bytes: a file {}, a save over a file {}", with_two[0], with_two[2]);
+    // A file is copied. A save exchanges two names, and says so (D462).
+    assert_eq!((with_gaps, with_two[0]), ([0; 3], 0));
 }

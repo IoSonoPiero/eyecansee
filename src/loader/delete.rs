@@ -11,6 +11,7 @@ use super::trash_folders::{self, drop_left_trash, trash_contents};
 use super::{Loader, Msg, at};
 use crate::source::{self, Store};
 use crate::thumbcache;
+use crate::trash::system;
 
 impl Loader {
     /// Reads the first level of each folder of `dirs`, about to be deleted, for something the grid
@@ -28,15 +29,16 @@ impl Loader {
     /// `delete_each`, all the items one way (the tests).
     #[cfg(test)]
     pub fn delete(&self, paths: Vec<String>, how: source::Deletion) {
-        self.delete_each(paths.into_iter().map(|p| (p, how)).collect());
+        self.delete_each(paths.into_iter().map(|p| (p, how)).collect(), Default::default());
     }
 
     /// Deletes in the background, one item after the other, each its own way (items on different
     /// disks, #432 c; on a phone they share the trash folder being created), stopping at the
-    /// first error but a No in Windows' own question (`goes_on`); the thumbnails go too.
-    pub fn delete_each(&self, items: Vec<(String, source::Deletion)>) {
+    /// first error but a No in Windows' own question (`goes_on`); the thumbnails go too. After `stop` each
+    /// item left is told as after that No, and stays.
+    pub fn delete_each(&self, items: Vec<(String, source::Deletion)>, stop: Arc<std::sync::atomic::AtomicBool>) {
         let (op, base, tx, ctx, run) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone(), self.restoring.clone());
-        self.rt.spawn(async move { delete_items(&op, &base, items, &tx, &ctx, &run).await });
+        self.rt.spawn(system::stopped_by(stop, async move { delete_items(&op, &base, items, &tx, &ctx, &run).await }));
     }
 }
 
@@ -75,7 +77,13 @@ pub(super) async fn delete_items(op: &Store, base: &str, items: Vec<(String, sou
             }
             // What a Restore all read is no longer true (`trash_folders::Run`).
             let mut restoring = run.lock().await;
-            let r = if missing && source::is_trash(&path) { Ok(()) } else { crate::sidecar_follow::delete(op, &path, how, &mut folders).await };
+            let r = if system::stop().load(Ordering::Relaxed) {
+                Err(("error-detail", system::STOPPED.to_string()))
+            } else if missing && source::is_trash(&path) {
+                Ok(())
+            } else {
+                crate::sidecar_follow::delete(op, &path, how, &mut folders).await
+            };
             restoring.clear();
             drop(restoring);
             // The end of an emptying has its own words, as they were (D440).

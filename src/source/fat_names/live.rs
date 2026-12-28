@@ -58,6 +58,7 @@ fn names_on_a_real_fat_live() {
     std::fs::create_dir_all(&pc).unwrap();
     let mut fat = Fat { image: var("EYECANSEE_FAT_IMAGE"), copy: guard().join("copy.img"), top: crate::devices::mount_of(&dir.to_string_lossy()).unwrap().into(), wrong: Vec::new() };
     // Each file its own content, and its own size.
+    crate::stick::pretend::plug(&fat.top);
     let data = |n: u8| (0..90_000 + usize::from(n) * 1000).map(|i| (i % 251) as u8 ^ n).collect::<Vec<u8>>();
     let put = |file: PathBuf, n| {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();

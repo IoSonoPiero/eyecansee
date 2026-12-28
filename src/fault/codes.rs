@@ -28,9 +28,10 @@ fn hresult(text: &str) -> Option<u32> {
 
 /// Whether an error of a deletion to the Recycle Bin says that it was cancelled: No to Windows'
 /// own question, whether to delete for good a file too big for the Recycle Bin (#432; Windows 11,
-/// 11/12): COPYENGINE_E_USER_CANCELLED (0x80270000) and COPYENGINE_E_CANCELLED (0x80270001).
+/// 11/12): COPYENGINE_E_USER_CANCELLED (0x80270000) and COPYENGINE_E_CANCELLED (0x80270001). Or that
+/// Cancel was pressed in the box of a deletion (`deletion_box`).
 pub(crate) fn cancelled(detail: &str) -> bool {
-    matches!(hresult(detail), Some(0x8027_0000 | 0x8027_0001))
+    matches!(hresult(detail), Some(0x8027_0000 | 0x8027_0001)) || detail.contains(crate::trash::system::STOPPED)
 }
 
 /// Whether `raw` is an error of the `trash` crate, in its words, that `recognise` does not know: one

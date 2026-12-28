@@ -1,0 +1,161 @@
+//! As `live_gap`, on a real exFAT, which does not exchange names: a file sent to the trash is copied there
+//! (D461). While it goes, another thread reads the two folders from the file of the image, over and over,
+//! and counts the times neither has the file with all that is in it. And how long it takes.
+
+use std::fs::File;
+use std::os::unix::fs::FileExt;
+use std::path::Path;
+
+use super::live_gap::{Disk, all_written, emptied, gaps, made, var};
+use crate::audit_family_1::own_folder;
+
+/// The image of an exFAT disk, read as it is.
+struct Image {
+    file: File,
+    fat: u64,
+    heap: u64,
+    cluster: u64,
+    root: u32,
+}
+
+/// A file or folder, as its entries say.
+struct Item {
+    start: u32,
+    len: u64,
+    valid: u64,
+    /// Its clusters are one after the other, and the table says nothing of them.
+    in_a_row: bool,
+}
+
+fn number(b: &[u8]) -> u64 {
+    b.iter().rev().fold(0, |n, x| n << 8 | u64::from(*x))
+}
+
+impl Image {
+    fn open(path: &Path) -> Self {
+        let file = File::open(path).unwrap();
+        let mut b = [0u8; 512];
+        file.read_exact_at(&mut b, 0).unwrap();
+        assert_eq!(&b[3..11], b"EXFAT   ");
+        let (sector, cluster) = (1u64 << b[108], 1u64 << (b[108] + b[109]));
+        Self { file, fat: number(&b[80..84]) * sector, heap: number(&b[88..92]) * sector, cluster, root: number(&b[96..100]) as u32 }
+    }
+
+    /// What `item` has in it; shorter when its clusters lead nowhere.
+    fn read(&self, item: &Item) -> Vec<u8> {
+        let (mut all, mut now) = (Vec::new(), item.start);
+        while (all.len() as u64) < item.len && (2..0xFFFF_FFF7).contains(&now) {
+            let mut b = vec![0u8; self.cluster.min(item.len - all.len() as u64) as usize];
+            if self.file.read_exact_at(&mut b, self.heap + u64::from(now - 2) * self.cluster).is_err() {
+                break;
+            }
+            all.extend(b);
+            let mut next = [0u8; 4];
+            now = if item.in_a_row { now + 1 } else { self.file.read_exact_at(&mut next, self.fat + u64::from(now) * 4).map_or(0, |()| u32::from_le_bytes(next)) };
+        }
+        all
+    }
+
+    /// The folder `path`, from the top of the disk.
+    fn folder(&self, path: &Path) -> Item {
+        // The top one: as long as the table says.
+        let mut folder = Item { start: self.root, len: 1 << 20, valid: 0, in_a_row: false };
+        for own in path {
+            folder = find(&self.read(&folder), own.to_str().unwrap()).unwrap_or_else(|| panic!("{path:?} not on the disk"));
+        }
+        folder
+    }
+}
+
+/// The item `own` of a folder that has `entries` in it: its first entry (0x85) says how many follow, the
+/// place (0xC0) and the name (0xC1); a set whose sum is wrong is none.
+fn find(entries: &[u8], own: &str) -> Option<Item> {
+    let sum = |set: &[u8]| set.iter().enumerate().filter(|(i, _)| ![2, 3].contains(i)).fold(0u16, |s, (_, b)| s.rotate_right(1).wrapping_add(u16::from(*b)));
+    (0..entries.len()).step_by(32).filter(|at| entries[*at] == 0x85).find_map(|at| {
+        let set = entries.get(at..at + 32 * (usize::from(entries[at + 1]) + 1))?;
+        let place = set.get(32..64).filter(|e| e[0] == 0xC0)?;
+        let units: Vec<u16> = set[64..].as_chunks::<32>().0.iter().filter(|e| e[0] == 0xC1).flat_map(|e| e[2..].as_chunks::<2>().0).map(|u| u16::from_le_bytes(*u)).collect();
+        let name = String::from_utf16_lossy(units.get(..usize::from(place[3]))?);
+        let item = Item { start: number(&place[20..24]) as u32, len: number(&place[24..32]), valid: number(&place[8..16]), in_a_row: place[1] & 2 != 0 };
+        (name == own && u64::from(sum(set)) == number(&set[2..4])).then_some(item)
+    })
+}
+
+/// Where each file that has something in it starts, in a folder that has `entries` in it.
+fn starts(entries: &[u8]) -> Vec<u32> {
+    let file = |at: &usize| entries[*at] == 0x85 && entries[at + 4] & 0x10 == 0 && entries.get(at + 32) == Some(&0xC0);
+    (0..entries.len()).step_by(32).filter(file).map(|at| number(&entries[at + 52..at + 56]) as u32).filter(|start| *start != 0).collect()
+}
+
+/// Delete of a file, 20 times: the file with all that is in it is at each moment in its folder or in the trash, and no
+/// two names have the same bytes.
+/// A plain deletion, last, is seen: the count is not of something never looked at.
+#[test]
+#[ignore = "needs an exFAT image mounted: EYECANSEE_EXFAT_DIR, EYECANSEE_EXFAT_IMAGE"]
+fn never_without_a_copy_on_a_real_exfat_live() {
+    if own_folder("source::fat_names::live_ex::never_without_a_copy_on_a_real_exfat_live") {
+        return;
+    }
+    let disk = Disk::of("EYECANSEE_EXFAT_DIR", "eyecansee-gap-ex");
+    let image = Image::open(&var("EYECANSEE_EXFAT_IMAGE"));
+    // It makes the trash, where it is not there.
+    std::fs::write(disk.dir.join("first.jpg"), "made up").unwrap();
+    disk.deleted(&disk.dir.join("first.jpg"));
+    emptied(&disk.dir);
+    all_written(&disk.top);
+    let on_disk = |p: &Path| image.folder(p.strip_prefix(&disk.top).unwrap());
+    let (from, bin, top) = (on_disk(&disk.dir), on_disk(&disk.trash.join("files")), on_disk(&disk.trash));
+    let look = |own: &str, data: &[u8]| {
+        // Its old place first: it leaves that one last. The top of the trash last: a copy leaves that one first.
+        let (here, held, made) = (image.read(&from), image.read(&bin), image.read(&top));
+        let whole = |entries: &[u8]| find(entries, own).is_some_and(|i| (i.len, i.valid) == (data.len() as u64, data.len() as u64) && image.read(&i) == data);
+        let there = whole(&here) || whole(&held);
+        let mut all: Vec<u32> = [&here, &held, &made].into_iter().flat_map(|e| starts(e)).collect();
+        let many = all.len();
+        all.sort_unstable();
+        all.dedup();
+        let twice = all.len() < many;
+        (there && !twice || (image.read(&from), image.read(&bin), image.read(&top)) == (here, held, made)).then_some((there, twice))
+    };
+    let (mut with_gaps, mut with_two) = (0, 0);
+    for n in 0..21 {
+        let (own, data) = (format!("photo-{n:02}.jpg"), made(n, 95_775));
+        let item = disk.dir.join(&own);
+        std::fs::write(&item, &data).unwrap();
+        all_written(&disk.top);
+        let [gaps, twice, looks] = gaps(&disk.top, &|| look(&own, &data), || if n < 20 { disk.deleted(&item) } else { std::fs::remove_file(&item).unwrap() });
+        if n == 20 {
+            assert!(gaps > 0, "a plain deletion not seen, looked at {looks} times");
+            break;
+        }
+        println!("{own}: {gaps} moments without a whole copy, {twice} with two names of the same bytes, looked at {looks} times");
+        assert_eq!(std::fs::read(disk.trash.join("files").join(&own)).unwrap(), data);
+        with_gaps += usize::from(gaps > 0);
+        with_two += usize::from(twice > 0);
+        emptied(&disk.dir);
+    }
+    println!("runs of 20 with a moment without a whole copy: {with_gaps}, with two names of the same bytes: {with_two}");
+    assert_eq!((with_gaps, with_two), (0, 0));
+}
+
+/// A measure: 20 photos of 5 MB, 200 of 200 KB and a video of 200 MB sent to the trash, and the same as the `trash`
+/// crate alone does it, which copies nothing.
+#[test]
+#[ignore = "a measure, on a FAT32 or exFAT image mounted: EYECANSEE_FAT_DIR"]
+fn times_to_the_trash_live() {
+    if own_folder("source::fat_names::live_ex::times_to_the_trash_live") {
+        return;
+    }
+    let disk = Disk::of("EYECANSEE_FAT_DIR", "eyecansee-times");
+    for (what, files, size) in [("20 photos of 5 MB", 20, 5_000_000), ("200 photos of 200 KB", 200, 200_000), ("a video of 200 MB", 1, 200_000_000)] {
+        for ours in [true, false] {
+            let items: Vec<_> = (0..files).map(|n| disk.dir.join(format!("made-up-{n:03}.jpg"))).collect();
+            items.iter().enumerate().for_each(|(n, item)| std::fs::write(item, made(n, size)).unwrap());
+            all_written(&disk.top);
+            let start = std::time::Instant::now();
+            items.iter().for_each(|item| if ours { disk.deleted(item) } else { ::trash::delete(item).unwrap() });
+            println!("{what}, {}: {:.2} s", if ours { "copied" } else { "the crate alone" }, start.elapsed().as_secs_f64());
+            emptied(&disk.dir);
+        }
+    }
+}

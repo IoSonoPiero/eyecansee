@@ -3,12 +3,20 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use super::copied_tests::copied;
 use super::linux::Seats;
 use crate::audit_family_1::{guard, own_folder};
 use crate::source::{Deletion, Store, fat_names::steps};
 
-/// "work/" with `files`, and its store.
-fn work(files: &[&str]) -> (PathBuf, Store) {
+/// "work/" with `files`, on a disk that is pulled out, and its store.
+pub(super) fn work(files: &[&str]) -> (PathBuf, Store) {
+    let (run, op) = internal(files);
+    crate::stick::pretend::plug(&run);
+    (run, op)
+}
+
+/// `work` on a disk that is not.
+fn internal(files: &[&str]) -> (PathBuf, Store) {
     let run = guard();
     for f in files {
         let f = run.join("work").join(f);
@@ -19,40 +27,72 @@ fn work(files: &[&str]) -> (PathBuf, Store) {
     (run, Store::Dal(op))
 }
 
-/// What is written to a FAT disk as `own` of "work/" goes to a trash that is there: the note and the empty
-/// file made for it, the two names exchanged, the item, and only then the empty one, which goes.
-fn sent(own: &str) -> Vec<String> {
+/// What is written to a FAT disk as the folder `own` of "work/", or a file that is not copied, goes to a trash that
+/// is there: the note and the empty one made for it, the two names exchanged, the item, and only then the empty one, which goes.
+pub(super) fn sent(own: &str) -> Vec<String> {
     let (held, bin, info) = (format!("data/Trash/files/{own}"), "folder data/Trash/files", "folder data/Trash/info");
     [&format!("item data/Trash/info/{own}.trashinfo"), &format!("item {held}"), bin, info, &format!("swapped {held}"), &format!("item {held}"), bin, &format!("item work/{own}"), "folder work", &format!("removed work/{own}"), "folder work"].map(String::from).to_vec()
 }
 
-/// The item is written in the trash before anything is under its old name, also with a folder and the
-/// file a paste replaces; the folders of a trash just made, before it goes there.
+/// The item is written in the trash before anything is under its old name, a folder and a file, also the one
+/// a paste replaces; the folders of a trash just made, before it goes there.
 #[test]
 fn a_trashed_item_is_written_to_a_fat_disk() {
     if own_folder("trash::system::tests::a_trashed_item_is_written_to_a_fat_disk") {
         return;
     }
     crate::test_skip::as_a_user();
-    let (run, op) = work(&["x.jpg", "album/in.jpg", "over.jpg", "closed.jpg"]);
+    let (run, op) = work(&["x.jpg", "album/in.jpg", "over.jpg", "full.jpg", "closed.jpg"]);
     crate::crypt::pretend::mount(&run, "vfat");
     steps::watch(&run);
     let rt = tokio::runtime::Runtime::new().unwrap();
-    rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
-    let mut first = sent("x.jpg");
+    rt.block_on(op.delete("album/", Deletion::SystemTrash)).unwrap();
+    let mut first = sent("album");
     first.splice(4..4, ["folder data/Trash", "folder data"].map(String::from));
     assert_eq!(steps::taken(&run), first);
-    rt.block_on(op.delete("album/", Deletion::SystemTrash)).unwrap();
-    assert_eq!(steps::taken(&run), sent("album"));
     assert!(run.join("data/Trash/files/album/in.jpg").exists() && !run.join("work/album").exists());
+    rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
+    assert_eq!(steps::taken(&run), copied("x.jpg"));
     // The file a paste replaces.
     crate::replaced::put_away(&run.join("work/over.jpg"), Deletion::SystemTrash).unwrap();
-    assert_eq!(steps::taken(&run), sent("over.jpg"));
+    assert_eq!(steps::taken(&run), copied("over.jpg"));
+    // Over the size, and with no room for a copy: as a folder.
+    std::fs::File::create(run.join("work/long.mp4")).unwrap().set_len((256 << 20) + 1).unwrap();
+    rt.block_on(op.delete("long.mp4", Deletion::SystemTrash)).unwrap();
+    assert_eq!(steps::taken(&run), sent("long.mp4"));
+    steps::never(&run, "copied", libc::ENOSPC);
+    rt.block_on(op.delete("full.jpg", Deletion::SystemTrash)).unwrap();
+    let hidden = "data/Trash/(hidden)";
+    assert_eq!(steps::taken(&run), [[format!("made {hidden}"), format!("copied {hidden}"), format!("cleared {hidden}")].to_vec(), sent("full.jpg")].concat());
     // One that cannot be read goes as it always did.
     std::fs::set_permissions(run.join("work/closed.jpg"), std::fs::Permissions::from_mode(0o000)).unwrap();
     rt.block_on(op.delete("closed.jpg", Deletion::SystemTrash)).unwrap();
     assert_eq!(steps::taken(&run), ["trashed work/closed.jpg"]);
     assert!(run.join("data/Trash/files/closed.jpg").exists());
+}
+
+/// An internal FAT or exFAT disk, which is not pulled out: nothing is copied (D463).
+#[test]
+fn on_an_internal_fat_disk_nothing_is_copied() {
+    if own_folder("trash::system::tests::on_an_internal_fat_disk_nothing_is_copied") {
+        return;
+    }
+    let (run, op) = internal(&["first.jpg", "x.jpg", "over.jpg", "ex.jpg"]);
+    crate::crypt::pretend::mount(&run, "vfat");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(op.delete("first.jpg", Deletion::SystemTrash)).unwrap();
+    steps::watch(&run);
+    rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
+    assert_eq!(steps::taken(&run), sent("x.jpg"));
+    crate::replaced::put_away(&run.join("work/over.jpg"), Deletion::SystemTrash).unwrap();
+    assert_eq!(steps::taken(&run), sent("over.jpg"));
+    assert!(!super::by_copy(&run.join("work")));
+    steps::no_swap(&run);
+    rt.block_on(op.delete("ex.jpg", Deletion::SystemTrash)).unwrap();
+    let steps = steps::taken(&run);
+    assert!(steps.contains(&"trashed work/ex.jpg".into()) && !steps.iter().any(|s| s.contains("(hidden)")), "{steps:?}");
+    crate::stick::pretend::plug(&run);
+    assert!(super::by_copy(&run.join("work")));
 }
 
 /// The stick pulled out before the item is written: said of the disk (D458), never "deleted".
@@ -73,8 +113,37 @@ fn an_item_not_written_is_not_said_deleted() {
     assert_eq!((std::fs::read(run.join("work/x.jpg")).unwrap(), held(&run)), (b"made up".to_vec(), Default::default()));
 }
 
-/// A disk that does not exchange names (exFAT): renamed to the name made free, nothing over it, and then
-/// written as any rename.
+/// The stick pulled out as a save sends the original to the trash: said of the disk, never in the words of the library
+/// (Kubuntu, 28/12/2026: "Error during a `trash` operation"). The original stays, and nothing hidden.
+#[test]
+fn a_save_says_that_the_stick_went() {
+    if own_folder("trash::system::tests::a_save_says_that_the_stick_went") {
+        return;
+    }
+    let (run, op) = work(&["x.jpg"]);
+    crate::crypt::pretend::mount(&run, "vfat");
+    for d in ["files", "info"] {
+        std::fs::create_dir_all(run.join("data/Trash").join(d)).unwrap();
+    }
+    steps::never(&run.join("data/Trash"), "item", libc::EIO);
+    crate::stick::pretend::gone_from(&crate::stick::pretend::on_disk(&run.join("work"), |_| {}));
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    for lang in ["en", "it"] {
+        let i18n = crate::i18n::I18n::new(lang);
+        let went = i18n.t_args("fault-unplugged", &[("known", "no"), ("name", "")]);
+        let e = rt.block_on(crate::replace::replace(&op, "x.jpg", b"new".to_vec(), Deletion::SystemTrash)).unwrap_err();
+        assert_eq!(i18n.save_failed(&e), i18n.t_args("save-failed", &[("detail", &went)]), "{e:?}");
+        // The editor's Overwrite.
+        let e = rt.block_on(crate::replace::replace_keeping(&op, "x.jpg", b"new".to_vec(), Deletion::SystemTrash)).unwrap_err();
+        assert_eq!(e, ("error-trash-failed", crate::stick::GONE.to_string()));
+        assert!(!i18n.save_failed(&e).contains("FileSystem"), "{}", i18n.save_failed(&e));
+    }
+    let left: Vec<_> = std::fs::read_dir(run.join("work")).unwrap().map(|f| f.unwrap().file_name()).collect();
+    assert_eq!((left, std::fs::read(run.join("work/x.jpg")).unwrap(), held(&run)), (vec!["x.jpg".into()], b"made up".to_vec(), Default::default()));
+}
+
+/// A disk that does not exchange names (exFAT): a file is copied, and goes once the copy is on the disk; a
+/// folder is renamed to the name made free, nothing over it, and then written as any rename.
 #[test]
 fn a_disk_that_does_not_exchange_names() {
     if own_folder("trash::system::tests::a_disk_that_does_not_exchange_names") {
@@ -85,7 +154,13 @@ fn a_disk_that_does_not_exchange_names() {
     steps::no_swap(&run);
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
+    std::fs::write(run.join("work/copied.jpg"), "made up").unwrap();
     steps::watch(&run);
+    rt.block_on(op.delete("copied.jpg", Deletion::SystemTrash)).unwrap();
+    assert_eq!(steps::taken(&run), copied("copied.jpg"));
+    for d in ["files/copied.jpg", "info/copied.jpg.trashinfo"] {
+        std::fs::remove_file(run.join("data/Trash").join(d)).unwrap();
+    }
     rt.block_on(op.delete("album/", Deletion::SystemTrash)).unwrap();
     let steps = steps::taken(&run);
     assert_eq!(steps[4..], ["swapped data/Trash/files/album", "removed data/Trash/files/album", "trashed work/album", "item data/Trash/files/album", "item data/Trash/info/album.trashinfo", "folder data/Trash/files", "folder data/Trash/info", "folder work"]);
@@ -94,53 +169,9 @@ fn a_disk_that_does_not_exchange_names() {
     assert!(run.join("data/Trash/files/album/in.jpg").exists() && std::fs::read_dir(run.join("work")).unwrap().next().is_none());
 }
 
-/// The disk fails at each step in turn, once or from there on, as when it is pulled out: never "deleted",
-/// and the item is whole somewhere. Failing once, it is in its place with nothing of ours in the trash,
-/// or, when only its old folder was not written, in the trash.
-#[test]
-fn an_error_at_each_step_loses_nothing() {
-    if own_folder("trash::system::tests::an_error_at_each_step_loses_nothing") {
-        return;
-    }
-    let (run, op) = work(&[]);
-    crate::crypt::pretend::mount(&run, "vfat");
-    steps::watch(&run);
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    for (path, inside) in [("x.jpg", ""), ("album/", "in.jpg")] {
-        let (item, there) = (run.join("work").join(path), run.join("data/Trash/files").join(path));
-        for (n, on) in (0..11).flat_map(|n| [(n, false), (n, true)]) {
-            let _ = (std::fs::remove_dir_all(run.join("work")), std::fs::remove_dir_all(run.join("data/Trash")));
-            work(&[&format!("{path}{inside}")]);
-            for d in ["files", "info"] {
-                std::fs::create_dir_all(run.join("data/Trash").join(d)).unwrap();
-            }
-            steps::taken(&run);
-            steps::fail(&run, n, on);
-            let r = rt.block_on(op.delete(path, Deletion::SystemTrash));
-            let (what, held) = (format!("{path} step {n} {on}: {:?}", steps::taken(&run)), held(&run));
-            assert!(r.as_ref().is_err_and(|e| crate::fault::os_code(&e.1) == Some(5)), "{what}: {r:?}");
-            let whole = |p: &Path| std::fs::read(if inside.is_empty() { p.to_path_buf() } else { p.join(inside) }).is_ok_and(|b| b == b"made up");
-            assert!(whole(&item) || whole(&there) && held[1].len() == 1, "{what}: lost");
-            if n < 10 && !on {
-                assert!(whole(&item) && held == <[Vec<String>; 2]>::default(), "{what}: {held:?}");
-            }
-            if n < 5 {
-                assert!(whole(&item), "{what}: {held:?}");
-            }
-        }
-    }
-    // No step after those: the last one is the eleventh.
-    let _ = (std::fs::remove_dir_all(run.join("work")), std::fs::remove_dir_all(run.join("data/Trash/files")), std::fs::remove_dir_all(run.join("data/Trash/info")));
-    work(&["x.jpg"]);
-    for d in ["files", "info"] {
-        std::fs::create_dir_all(run.join("data/Trash").join(d)).unwrap();
-    }
-    steps::fail(&run, 11, false);
-    rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
-}
-
-/// What the `trash` crate makes and what we make, of the same items one after the other: the same names,
-/// permissions and notes, and the date in the same form. Names twice, not UTF-8, with signs, a link.
+/// What the `trash` crate makes and what we make, by a copy, an exchange and a rename, of the same items one after
+/// the other: the same names, permissions, dates and notes, and the date in the note in the same form.
+/// Names twice, not UTF-8, with signs, a link.
 #[test]
 fn the_same_trash_as_the_crate() {
     use std::os::unix::ffi::OsStringExt;
@@ -157,7 +188,12 @@ fn the_same_trash_as_the_crate() {
             match own.to_str() {
                 Some("album") => std::fs::create_dir(&item).unwrap(),
                 Some("link.jpg") => std::os::unix::fs::symlink("nowhere", &item).unwrap(),
-                _ => std::fs::write(&item, "made up").unwrap(),
+                _ => {
+                    std::fs::write(&item, "made up").unwrap();
+                    let file = std::fs::File::options().write(true).open(&item).unwrap();
+                    file.set_permissions(std::fs::Permissions::from_mode(0o440)).unwrap();
+                    file.set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)).unwrap();
+                }
             }
             how(&item);
             assert!(item.symlink_metadata().is_err(), "{own:?}");
@@ -171,7 +207,9 @@ fn the_same_trash_as_the_crate() {
                 // The digits of the date alone.
                 let (path, date) = text.split_once("DeletionDate=").unwrap_or_default();
                 let date: String = date.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
-                all.push((f.path().strip_prefix(&trash).unwrap().to_path_buf(), f.metadata().unwrap().permissions().mode(), format!("{path}{date}")));
+                let meta = f.metadata().unwrap();
+                let dated = if d == "files" && meta.is_file() { format!("{:?}", meta.modified().unwrap()) } else { String::new() };
+                all.push((f.path().strip_prefix(&trash).unwrap().to_path_buf(), meta.permissions().mode(), format!("{path}{date}{dated}")));
             }
         }
         all.sort();
@@ -186,8 +224,14 @@ fn the_same_trash_as_the_crate() {
     };
     let theirs = made(&|item| ::trash::delete(item).unwrap());
     let ours = made(&|item| super::delete(item).unwrap());
+    assert_eq!(ours, theirs, "copied");
+    steps::never(&run, "copied", libc::ENOSPC);
+    let ours = made(&|item| super::delete(item).unwrap());
     assert_eq!((theirs.0.len(), theirs.1.len()), (2 + 2 * 3 * names.len(), 3 * names.len()));
-    assert_eq!(ours, theirs);
+    assert_eq!(ours, theirs, "exchanged");
+    steps::no_swap(&run);
+    let ours = made(&|item| super::delete(item).unwrap());
+    assert_eq!(ours, theirs, "renamed");
 }
 
 /// Undo of a paste, and Restore, find what we sent there; the item is back whole, its note gone.
@@ -267,7 +311,7 @@ fn only_a_fat_disk_is_written() {
 }
 
 /// The names in "files" and "info" of the trash of `run`, sorted.
-fn held(run: &Path) -> [Vec<String>; 2] {
+pub(super) fn held(run: &Path) -> [Vec<String>; 2] {
     ["files", "info"].map(|d| {
         let mut names: Vec<_> = std::fs::read_dir(run.join("data/Trash").join(d)).into_iter().flatten().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();

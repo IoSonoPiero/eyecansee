@@ -236,7 +236,7 @@ pub(crate) fn by_handle(file: &File) -> std::io::Result<windows_sys::Win32::Stor
 /// give a file away; a group of the user's own is allowed), then the permissions (a change of
 /// owner clears setuid), then the extended attributes. What the disk refuses is skipped.
 #[cfg(unix)]
-fn keep(f: &File, real: &Path, meta: &Metadata) {
+pub(crate) fn keep(f: &File, real: &Path, meta: &Metadata) {
     use std::os::unix::fs::MetadataExt;
     if let Ok(mine) = f.metadata()
         && (mine.uid(), mine.gid()) != (meta.uid(), meta.gid())

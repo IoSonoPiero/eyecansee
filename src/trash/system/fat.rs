@@ -1,17 +1,20 @@
-//! An item sent to the trash of its own FAT disk so that at each moment the disk has it whole under a
-//! name (28/12/2026): its name exchanged with that of an empty file made in the trash
-//! (`fat_names::swap`), both written, and only then the empty one goes. The trash, the name and the note
-//! are those the `trash` crate (5.4.2, `freedesktop.rs`) gives: Restore, Undo and the desktop find the
-//! item as always. Where the names cannot be exchanged (exFAT, Linux before 6.0) a rename to a free
-//! name, which writes nothing by itself; what cannot be done here is left to the crate.
+//! An item sent to the trash of its own FAT or exFAT disk so that at each moment the disk has it whole under a
+//! name (28/12/2026). On a disk that is pulled out a file up to 256 MB is copied (`copied`). A larger one, a folder, a
+//! file the disk has no room to copy, and any item of an internal disk have their name exchanged with that of an empty one made in the trash
+//! (`fat_names::swap`), both written, and only then the empty one goes; where the names cannot be exchanged
+//! (exFAT, FUSE, Linux before 6.0) they are renamed to a free name, which writes nothing by itself. The
+//! trash, the name and the note are those the `trash` crate (5.4.2, `freedesktop.rs`) gives: Restore, Undo and
+//! the desktop find the item as always. What cannot be done here is left to the crate.
 
-use std::ffi::OsStr;
-use std::fs::File;
+use std::ffi::{OsStr, OsString};
+use std::fs::{File, Metadata};
 use std::io::{ErrorKind, Result, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
+use super::copied;
 use super::linux::{note, whole, written};
 use crate::source::fat_names::{self, is, swap};
 use crate::source::{flag_refused, folder_on_disk, rename_flagged};
@@ -19,34 +22,40 @@ use crate::source::{flag_refused, folder_on_disk, rename_flagged};
 /// `item`, open as `file`, sent to the trash. `None`: not from here, it is in its place and nothing of ours
 /// is left in the trash. An error: it is in its place too, or, when not even that could be written, in
 /// the trash with its note.
-pub(super) fn send(item: &Path, file: &File) -> Option<Result<()>> {
+pub(super) fn send(item: &Path, file: &File, stop: &AtomicBool) -> Option<Result<()>> {
     // As the crate: a link in the way is followed, the item itself never.
     let item = item.parent()?.canonicalize().ok()?.join(item.file_name()?);
-    let kind = file.metadata().ok()?.file_type();
-    if !(kind.is_file() || kind.is_dir()) || !is(file, &item) {
+    let meta = file.metadata().ok()?;
+    if !(meta.is_file() || meta.is_dir()) || !is(file, &item) {
         return None;
     }
     let (bin, place) = bin_of(&item)?;
+    // One that may share its bytes with a hidden file is not deleted: moved.
+    if copied::copies(&meta)
+        && pulled_out(&item)
+        && !fat_names::shared(&item, None)
+        && let Some(mark) = item_mark(&item, &meta)
+        && let Some(sent) = copied::send((file, &item, &meta), &bin, (&place, &mark), stop)
+    {
+        return Some(sent);
+    }
     let new = !whole(&bin);
-    // An error of the disk is the answer; with any other the crate has its own ways (the trash of the
-    // home folder), or the same error.
-    let not_here = |e: std::io::Error| {
-        log!("{item:?} not sent to {bin:?} from here: {e}");
-        (e.raw_os_error() == Some(libc::EIO)).then_some(Err(e))
-    };
-    let seat = match Seat::take(&item, kind.is_dir(), &bin, &place, new) {
+    let not_here = |e| not_here(&item, &bin, e);
+    let seat = match Seat::take(&item, &meta, &bin, &place, new) {
         Ok(seat) => seat,
         Err(e) => return not_here(e),
     };
     match swap((file, &item), (&seat.file, &seat.held)) {
         Ok(()) => Some(seat.left(file, &item)),
-        Err((e, true)) if flag_refused(&e) => match seat.renamed_to(&item) {
-            Ok(()) => {
-                let new = if new { vec![bin] } else { Vec::new() };
-                Some(written(file, &item, parent(&item), &new))
+        Err((e, true)) if flag_refused(&e) => {
+            match seat.renamed_to(&item) {
+                Ok(()) => {
+                    let new = if new { vec![bin] } else { Vec::new() };
+                    Some(written(file, &item, parent(&item), &new))
+                }
+                Err(e) => not_here(e),
             }
-            Err(e) => not_here(e),
-        },
+        }
         Err((e, true)) => {
             seat.clear();
             not_here(e)
@@ -65,23 +74,20 @@ struct Seat {
 
 impl Seat {
     /// The first name free for `item` in `bin`, as the crate looks for it, with its note, on the disk. An
-    /// error leaves nothing. `new`: the trash is not there yet.
-    fn take(item: &Path, folder: bool, bin: &Path, place: &Path, new: bool) -> Result<Self> {
+    /// error leaves nothing. `was`: what `item` is; `new`: the trash is not there yet.
+    fn take(item: &Path, was: &Metadata, bin: &Path, place: &Path, new: bool) -> Result<Self> {
         let (files, info) = (bin.join("files"), bin.join("info"));
-        std::fs::create_dir_all(&files)?;
-        std::fs::create_dir_all(&info)?;
-        let own = item.file_name().unwrap_or_default();
+        make(bin)?;
         for n in 1.. {
-            let mut name = own.to_os_string();
-            if n > 1 {
-                name.push(format!(".{n}"));
-            }
+            let name = numbered(item, n);
             let (note, held) = (note(bin, &name), files.join(&name));
-            let paper = match File::options().write(true).create_new(true).open(&note) {
+            let mut paper = match File::options().write(true).create_new(true).open(&note) {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
                 made => made?,
             };
-            let file = match empty(&held, folder) {
+            // What it says before the name is there: GNOME reads it once, as it sees the name, and has no place to
+            // put the item back to if it is still empty.
+            let file = match paper.write_all(text(place).as_bytes()).and_then(|()| empty(&held, was.is_dir())) {
                 Err(e) => {
                     let _ = std::fs::remove_file(&note);
                     if e.kind() == ErrorKind::AlreadyExists {
@@ -91,10 +97,16 @@ impl Seat {
                 }
                 Ok(file) => file,
             };
+            // The date of the photo: left in its place by a deletion cut short, it is told by that (`left`).
+            if was.is_file()
+                && let Err(e) = was.modified().and_then(|date| file.set_modified(date))
+            {
+                log!("{held:?}, taken in the trash, without the date of {item:?}: {e}");
+            }
             let seat = Self { note, file, held };
             let above = if new { vec![bin, parent(bin)] } else { Vec::new() };
             let folders = || [files.as_path(), &info].into_iter().chain(above).try_for_each(|d| folder_on_disk(d).map(drop));
-            return match seat.on_disk(paper, place).and_then(|()| folders()) {
+            return match seat.on_disk(&paper).and_then(|()| folders()) {
                 Ok(()) => Ok(seat),
                 Err(e) => {
                     seat.clear();
@@ -105,10 +117,9 @@ impl Seat {
         Err(ErrorKind::AlreadyExists.into())
     }
 
-    /// The note, still open and empty, written, and the empty one with it.
-    fn on_disk(&self, mut note: File, place: &Path) -> Result<()> {
-        note.write_all(text(place).as_bytes())?;
-        fat_names::written(&note, &self.note)?;
+    /// The note, still open, on the disk, and the empty one with it.
+    fn on_disk(&self, note: &File) -> Result<()> {
+        fat_names::written(note, &self.note)?;
         fat_names::written(&self.file, &self.held)
     }
 
@@ -139,8 +150,49 @@ impl Seat {
     fn clear(&self) {
         let gone = remove_empty(&self.file, &self.held);
         log!("{:?}, taken in the trash, given up: {gone:?}", self.held);
-        let _ = std::fs::remove_file(&self.note);
+        // Our empty one that could not go keeps its note: a name with none says no place, and nothing tells whose it is.
+        if !is(&self.file, &self.held) {
+            let _ = std::fs::remove_file(&self.note);
+        }
     }
+}
+
+/// The answer to `item` not sent to `bin` from here, nothing of ours left there: an error of the disk; with any
+/// other the crate has its own ways (the trash of the home folder), or the same error.
+pub(super) fn not_here(item: &Path, bin: &Path, e: std::io::Error) -> Option<Result<()>> {
+    log!("{item:?} not sent to {bin:?} from here: {e}");
+    (e.raw_os_error() == Some(libc::EIO)).then_some(Err(e))
+}
+
+/// Whether the disk of `item` is one that is pulled out: on USB, or a card in a slot (D463).
+pub(super) fn pulled_out(item: &Path) -> bool {
+    crate::devices::on_external(item) || crate::stick::on_stick(item)
+}
+
+/// The `copied::mark` of the file `item`, a real path.
+pub(super) fn item_mark(item: &Path, was: &Metadata) -> Option<String> {
+    let top = crate::devices::mount_of(&item.to_string_lossy())?;
+    copied::mark(item.strip_prefix(top).ok()?, was)
+}
+
+/// The two folders of the trash `bin`, made if needed.
+pub(super) fn make(bin: &Path) -> Result<()> {
+    std::fs::create_dir_all(bin.join("files"))?;
+    std::fs::create_dir_all(bin.join("info"))
+}
+
+/// The `n`-th name the crate gives `item` in the trash: "x.jpg", then "x.jpg.2".
+pub(super) fn numbered(item: &Path, n: usize) -> OsString {
+    let mut name = item.file_name().unwrap_or_default().to_os_string();
+    if n > 1 {
+        name.push(format!(".{n}"));
+    }
+    name
+}
+
+/// Whether `item` is still the `file` open, as it `was`.
+pub(super) fn same(file: &File, item: &Path, was: &Metadata) -> bool {
+    is(file, item) && file.metadata().is_ok_and(|m| m.len() == was.len() && m.modified().ok() == was.modified().ok())
 }
 
 /// An empty file, or folder, made as `path` where nothing is. The file is open to read alone: closed after
@@ -203,7 +255,7 @@ pub(super) fn disk_bin(top: &Path, uid: u32) -> Result<PathBuf> {
 }
 
 /// The note of an item that was at `place`, deleted now.
-fn text(place: &Path) -> String {
+pub(super) fn text(place: &Path) -> String {
     /// What the crate leaves as it is, and "/".
     const KEPT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~').remove(b'/');
     let named = || jiff::tz::TimeZone::get(std::fs::read_to_string("/etc/timezone").ok()?.trim()).ok();
@@ -212,6 +264,6 @@ fn text(place: &Path) -> String {
     format!("[Trash Info]\nPath={}\nDeletionDate={}\n", percent_encoding::percent_encode(OsStr::as_bytes(place.as_os_str()), KEPT), now.strftime("%Y-%m-%dT%H:%M:%S"))
 }
 
-fn parent(path: &Path) -> &Path {
+pub(super) fn parent(path: &Path) -> &Path {
     path.parent().unwrap_or(path)
 }

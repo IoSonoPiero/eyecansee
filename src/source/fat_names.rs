@@ -104,7 +104,10 @@ pub(crate) fn swap((item, from): (&std::fs::File, &Path), (other, to): (&std::fs
     let exchange = || {
         #[cfg(test)]
         steps::note("swapped", to)?;
-        super::rename_flagged(from, to, libc::RENAME_EXCHANGE)
+        // `to` first: the kernel tells the programs that watch the folders of each of the two moves, that of the
+        // name given first before the other. The other way round the last it said of the trash was that `item`
+        // had left it, and GNOME no longer showed it (28/12/2026). On the disk it is the same.
+        super::rename_flagged(to, from, libc::RENAME_EXCHANGE)
     };
     // One after the other: the first is whole under its name before the other name is written.
     let both = |first: &Path, then: &Path| {
@@ -237,8 +240,10 @@ pub(crate) mod steps {
 
     static WATCHED: Mutex<Vec<(PathBuf, Vec<String>)>> = Mutex::new(Vec::new());
     static REFUSED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-    static NO_SWAP: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    static NEVER: Mutex<Vec<(PathBuf, &str, i32)>> = Mutex::new(Vec::new());
     static FAILS: Mutex<Vec<(PathBuf, usize, bool)>> = Mutex::new(Vec::new());
+    type Then = std::sync::Arc<dyn Fn() + Send + Sync>;
+    static THEN: Mutex<Vec<(PathBuf, &str, Then)>> = Mutex::new(Vec::new());
 
     /// What happens below `dir`, a real path, is noted from now on.
     pub(crate) fn watch(dir: &Path) {
@@ -252,7 +257,13 @@ pub(crate) mod steps {
 
     /// The disk of `dir` does not exchange names, as exFAT.
     pub(crate) fn no_swap(dir: &Path) {
-        NO_SWAP.lock().unwrap().push(dir.to_path_buf());
+        never(dir, "swapped", libc::EINVAL);
+    }
+
+    /// Below `dir` the step `what` always fails, with the error `code` of the system: "copied" with ENOSPC, the disk has
+    /// room for no copy; "named" with EINVAL, it cannot be asked not to rename over a file, as one through FUSE.
+    pub(crate) fn never(dir: &Path, what: &'static str, code: i32) {
+        NEVER.lock().unwrap().push((dir.to_path_buf(), what, code));
     }
 
     /// The step `n` below `dir` from now, the first being 0, fails: EIO. With `on` all those after it too.
@@ -262,14 +273,18 @@ pub(crate) mod steps {
         fails.push((dir.to_path_buf(), n, on));
     }
 
+    /// `act` is called before each step `what` below `path`, or of it.
+    pub(crate) fn then(path: &Path, what: &'static str, act: impl Fn() + Send + Sync + 'static) {
+        THEN.lock().unwrap().push((path.to_path_buf(), what, std::sync::Arc::new(act)));
+    }
+
     pub(crate) fn note(what: &str, path: &Path) -> std::io::Result<()> {
+        let acts: Vec<Then> = THEN.lock().unwrap().iter().filter(|(p, w, _)| *w == what && path.starts_with(p)).map(|(.., act)| act.clone()).collect();
+        acts.iter().for_each(|act| act());
         if let Some((dir, steps)) = WATCHED.lock().unwrap().iter_mut().find(|(dir, _)| path.starts_with(dir)) {
             steps.push(format!("{what} {}", path.strip_prefix(dir).unwrap().display()));
         }
         let below = |dirs: &Mutex<Vec<PathBuf>>| dirs.lock().unwrap().iter().any(|dir| path.starts_with(dir));
-        if what == "swapped" && below(&NO_SWAP) {
-            return Err(std::io::Error::from_raw_os_error(libc::EINVAL));
-        }
         let mut fails = FAILS.lock().unwrap();
         let at = fails.iter().position(|(dir, ..)| path.starts_with(dir));
         let now = at.is_some_and(|at| fails[at].1 == 0);
@@ -278,9 +293,12 @@ pub(crate) mod steps {
             Some(at) => fails[at].1 = fails[at].1.saturating_sub(1),
             None => {}
         }
-        match now || what == "item" && below(&REFUSED) {
-            true => Err(std::io::Error::from_raw_os_error(libc::EIO)),
-            false => Ok(()),
+        if now || what == "item" && below(&REFUSED) {
+            return Err(std::io::Error::from_raw_os_error(libc::EIO));
+        }
+        match NEVER.lock().unwrap().iter().find(|(dir, never, _)| *never == what && path.starts_with(dir)) {
+            Some((.., code)) => Err(std::io::Error::from_raw_os_error(*code)),
+            None => Ok(()),
         }
     }
 
@@ -297,7 +315,9 @@ pub(crate) mod steps {
 #[cfg(all(test, target_os = "linux"))]
 mod live;
 #[cfg(all(test, target_os = "linux"))]
-mod live_gap;
+mod live_ex;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) mod live_gap;
 #[cfg(all(test, target_os = "linux"))]
 mod shared_tests;
 #[cfg(all(test, target_os = "linux"))]

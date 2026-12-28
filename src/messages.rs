@@ -27,6 +27,8 @@ pub(crate) struct Deleting {
     pub(crate) left: usize,
     pub(crate) relist: std::collections::BTreeSet<String>,
     pub(crate) emptying: crate::emptying::Emptying,
+    /// The box with the items done and Cancel, of a deletion that copies them.
+    pub(crate) shown: Option<crate::deletion_box::DeletionBox>,
     pub(crate) wait: Option<crate::share_wait::DeletionWait>,
     pub(crate) late: crate::share_wait::Late,
     /// Items deleted while a reading of their folder was on its way (`App::deleted_while_read`).

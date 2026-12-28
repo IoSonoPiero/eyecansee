@@ -76,6 +76,7 @@ mod debug_shot;
 mod decode;
 mod default_app;
 mod delete_plan;
+mod deletion_box;
 mod desktop_icon;
 #[cfg(windows)]
 mod desktop_icon_win;

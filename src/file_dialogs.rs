@@ -480,7 +480,9 @@ impl App {
         self.deleting.left += items.len();
         self.deleting.emptying = crate::emptying::Emptying::of(&items);
         let paths = items.iter().map(|(p, _)| p.clone()).collect();
-        loader.delete_each(items);
+        let shown = crate::deletion_box::DeletionBox::of(&loader.store(), &items);
+        loader.delete_each(items, shown.as_ref().map(|b| b.stop.clone()).unwrap_or_default());
+        self.deleting.shown = shown;
         self.wait_for_deletion(paths);
     }
 
