@@ -78,7 +78,7 @@
       <div class="how">
         <a class="store" href="https://apps.microsoft.com/detail/9PK1598MXLBK"><picture><source srcset="../img/store-badge-it-light.svg" media="(prefers-color-scheme: dark)"><img src="../img/store-badge-it.svg" width="176" height="48" alt="Scarica da Microsoft Store"></picture></a>
         <a class="store" href="https://eyecansee.it.uptodown.com/windows"><img src="../img/uptodown-badge.png" width="135" height="48" alt="Get it on Uptodown"></a>
-        <p>Lo Store è la strada consigliata: il pacchetto è firmato da Microsoft, quindi Windows non mostra l'avviso di SmartScreen, e lo Store lo tiene aggiornato.</p>
+        <p>Lo Store è la strada consigliata: il pacchetto è firmato da Microsoft, e lo Store lo tiene aggiornato.</p>
         <p>Su Uptodown trovi lo stesso installer della release.</p>
         <p>In alternativa, dall'<a href="https://github.com/IoSonoPiero/eyecansee/releases/latest">ultima release</a>, l'installer (<code>-setup.exe</code>, senza diritti di amministratore) o lo zip da estrarre dove vuoi; entrambi si aggiornano da soli.</p>
         <p>Con <a href="https://scoop.sh">Scoop</a>:</p>
@@ -121,9 +121,9 @@ sudo dnf install eyecansee</code></pre>
 <section id="features">
   <h2>Cosa fa</h2>
   <div class="cards">
-    <div class="card"><h3>Tutto si sfoglia allo stesso modo</h3><p>Cartelle, dischi esterni e chiavette, server SFTP, FTP e FTPS, telefoni Android e fotocamere via USB. Niente importazione e nessun database: apri una cartella e le foto sono lì. Con i segnalibri ci torni con un clic. Con cosa è stato provato è su GitHub (in inglese): <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/servers.md">server</a> e <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phones.md">telefoni</a>, coi tempi misurati.</p></div>
-    <div class="card"><h3>Visore</h3><p>Zoom, immagini precaricate, così la successiva di solito è già pronta, GIF, WebP e PNG animate che si muovono, pagine dei TIFF da sfogliare, il breve video delle foto in movimento, dati dello scatto (fotocamera, esposizione, data, posizione sulla mappa), video con l'audio, fluidi anche da un server quando la connessione è abbastanza veloce, e carosello a tutto schermo.</p></div>
-    <div class="card"><h3>Copia tra dispositivi</h3><p>Copia e sposta dal telefono a un disco o a un server e ritorno, rinomina, elimina con un cestino su ogni dispositivo. Da un server SFTP lontano scarica a una velocità vicina a quella di FileZilla sullo stesso computer: circa 15 MB/s da una Storage Box Hetzner.</p></div>
+    <div class="card"><h3>Tutto si sfoglia allo stesso modo</h3><p>Cartelle, dischi esterni e chiavette, server SFTP, FTP e FTPS, telefoni Android e fotocamere via USB. Niente importazione e nessun database: apri una cartella e le foto sono lì. Con i segnalibri ci torni con un clic.</p></div>
+    <div class="card"><h3>Visore</h3><p>Zoom, immagini precaricate, così la successiva di solito è già pronta, GIF, WebP e PNG animate che si muovono, pagine dei TIFF da sfogliare, il breve video delle foto in movimento, dati dello scatto (fotocamera, esposizione, data, posizione sulla mappa), video con l'audio, e carosello a tutto schermo.</p></div>
+    <div class="card"><h3>Copia tra dispositivi</h3><p>Copia e sposta dal telefono a un disco o a un server e ritorno, rinomina, elimina con un cestino su ogni dispositivo.</p></div>
     <div class="card"><h3>Converti</h3><p>Immagini in JPEG, PNG, WebP, AVIF, TIFF e altri formati, una o tante alla volta, in qualunque cartella, anche su un telefono o un server; video con FFmpeg, sulla scheda video quando può, conservando i metadati e la traccia GPS di dashcam e droni; file audio in MP3, AAC, Opus, FLAC, WAV od Ogg Vorbis, conservando i tag. Un video ruotato nel visore o nella griglia si salva in pochi secondi, senza ricodificarlo. Tante foto ridimensionate con un clic dal menù del clic destro, alle misure che scegli nelle Opzioni: le copie vanno accanto agli originali, nel loro formato e con i loro metadati.</p></div>
     <div class="card"><h3>Doppioni</h3><p>Trova foto, video e file audio identici in una cartella e nelle sue sottocartelle, su qualsiasi dispositivo, e ne tiene sempre almeno una copia.</p></div>
     <div class="card"><h3>Formati</h3><p>HEIC, AVIF, JPEG XL, PSD, RAW delle fotocamere di molte marche e i formati meno comuni con ImageMagick. Leggero da scaricare: motore video, FFmpeg, motore CAD, motore PDF e, su Windows, formati meno comuni sono componenti aggiuntivi, che scarichi solo se ti servono. In italiano e in inglese, tema chiaro e scuro.</p></div>
@@ -137,10 +137,10 @@ sudo dnf install eyecansee</code></pre>
 <section id="editor">
   <h2>Editor delle immagini</h2>
   <img class="shot" src="../img/editor.png" width="800" height="533" loading="lazy" alt="L'editor delle immagini su una foto di montagna: un fumetto, un'ellisse rossa attorno a un escursionista, due numeri di passaggio uniti da una linea tratteggiata, un testo e un timbro con il segno di spunta, con gli strumenti in una colonna a sinistra">
-  <p>Ctrl+E apre un'immagine nell'editor, anche su un telefono o un server. Il salvataggio scrive una copia accanto all'originale con i suoi metadati, oppure sovrascrive l'originale dopo averlo messo in un cestino; su un telefono o un server, se l'invio non riesce, il risultato resta sul computer. Scegli tu quale dei due fa Ctrl+S, e se dopo il salvataggio l'editor resta aperto o ti riporta alle miniature o al visore. Ctrl+C lo copia per incollarlo in un'altra app.</p>
+  <p>Ctrl+E apre un'immagine nell'editor, anche su un telefono o un server. Il salvataggio scrive una copia accanto all'originale con i suoi metadati, oppure sovrascrive l'originale dopo averlo messo in un cestino. Scegli tu quale dei due fa Ctrl+S, e se dopo il salvataggio l'editor resta aperto o ti riporta alle miniature o al visore. Ctrl+C lo copia per incollarlo in un'altra app.</p>
   <div class="cards">
     <div class="card"><h3>Annota</h3><p>Linee e frecce (anche curve), rettangoli, ellissi, mano libera, evidenziatore, riflettore, testo (anche lungo una curva), fumetti, numeri di passaggio, timbri e una lente.</p></div>
-    <div class="card"><h3>Copri i dati sensibili</h3><p>Riquadri pieni: nell'immagine salvata non resta niente di ciò che coprono. I dati della foto, come il luogo dello scatto, si scelgono a parte quando salvi. Anche sfocatura e pixel grossi, con l'avviso che non bastano a nascondere un testo.</p></div>
+    <div class="card"><h3>Copri i dati sensibili</h3><p>Riquadri pieni: nell'immagine salvata non resta niente di ciò che coprono. I dati della foto, come il luogo dello scatto, si scelgono a parte quando salvi.</p></div>
     <div class="card"><h3>Modifica, poi salva</h3><p>Filtri su una parte o su tutta l'immagine, selezione per copiare, tagliare e incollare, ritaglio e rotazione di qualsiasi angolo, contagocce. Tutto si sposta e si annulla finché non salvi.</p></div>
   </div>
 </section>
@@ -172,18 +172,14 @@ sudo dnf install eyecansee</code></pre>
     <figure><a href="../img/servers.png"><img class="shot" src="../img/servers.webp" width="800" height="533" loading="lazy" alt="La gestione dei server: un server FTP salvato e la password principale che cifra i server salvati"></a><figcaption>La gestione dei server</figcaption></figure>
     <figure><a href="../img/guide-search.png"><img class="shot" src="../img/guide-search.webp" width="800" height="533" loading="lazy" alt="Una ricerca nella guida: le pagine trovate elencate a sinistra e le parole trovate evidenziate nella pagina"></a><figcaption>Cercare nella guida</figcaption></figure>
   </div>
-  <p class="caption">Le schermate mostrano l'interfaccia in inglese; il programma è anche in italiano.</p>
 </section>
 
 <section id="trust">
   <h2>Fiducia</h2>
   <ul class="trust">
     <li>L'installer, lo zip e l'AppImage di ogni release sono firmati con <a href="https://jedisct1.github.io/minisign/">minisign</a>, il Flatpak nel suo repository, e il programma installa solo aggiornamenti con una firma valida.</li>
-    <li>In modo predefinito, ciò che elimini va in un cestino, sul computer, sui telefoni e sui server, e da lì si ripristina.</li>
-    <li>Un salvataggio o una copia che non riesce, per esempio col disco pieno, è fatto per non lasciare file scritti a metà: il file che si sta sostituendo resta com'era finché quello nuovo non è completo.</li>
     <li>Gratuito e open source, licenza <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/LICENSE">GPL-3.0-or-later</a>.</li>
     <li>Niente pubblicità, nessun account, e l'app non raccoglie dati personali. Solo se dici sì, conta le copie in uso: al massimo una volta al giorno legge un piccolo file su GitHub, uno per ogni versione e tipo di copia. Il sito conta le visite senza cookie: vedi l'<a href="https://github.com/IoSonoPiero/eyecansee/blob/main/PRIVACY.md">informativa sulla privacy</a> (in inglese).</li>
-    <li>Prima di ogni versione in calendario il codice viene controllato area per area, sicurezza compresa, e più di 3.000 test automatici su Linux e più di 2.300 su Windows girano a ogni push su main: <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/SECURITY.md">come viene controllato il codice</a> (in inglese).</li>
     <li>Lavoro nell'informatica da oltre 25 anni, dal software per le banche alle infrastrutture Linux e Docker in produzione. Decido io cosa fa EyeCanSee e come si comporta, e provo ogni versione su dispositivi veri. <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/README.md#use-of-ai">Come è fatto EyeCanSee</a> (in inglese).</li>
   </ul>
 </section>
@@ -202,7 +198,6 @@ sudo dnf install eyecansee</code></pre>
     <a href="https://notes.montinaro.info/eyecansee/">La storia (in inglese)</a>
     <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/PRIVACY.md">Privacy</a>
   </nav>
-  <p>Tutti i nomi di prodotti e aziende citati qui (Windows, Microsoft Store, Android, AutoCAD, DWG, FileZilla e gli altri) sono marchi dei rispettivi titolari. EyeCanSee non è collegato a loro, né sponsorizzato o approvato da loro.</p>
 </footer>
 </body>
 </html>

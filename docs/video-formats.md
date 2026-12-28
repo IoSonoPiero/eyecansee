@@ -43,7 +43,7 @@ The list in the window shows the graphics card ones first. A graphics card is mu
 | ProRes | | FFmpeg's own (`prores_ks`) |
 | GIF | | FFmpeg's own (`gif`) |
 
-Processor encoders, from the fastest to the slowest at their settings in EyeCanSee: SVT-AV1 and x264, then x265 and libvpx, then libaom. VA-API uses the first graphics device (`/dev/dri/renderD128`): on a computer with two graphics cards it may be the one without VA-API encoding.
+Processor encoders, from the fastest to the slowest at their settings in EyeCanSee: SVT-AV1 and x264, then x265 and libvpx, then libaom. VA-API uses the first graphics device (`/dev/dri/renderD128`).
 
 ## Quality
 

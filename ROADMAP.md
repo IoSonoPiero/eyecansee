@@ -19,7 +19,5 @@ Being finished and tested:
 
 ## Planned
 
-Decided, not started yet. The order of the list means nothing.
-
 - Encrypting and decrypting files and folders with a password, in the age format that opens also without EyeCanSee ([#19](https://github.com/IoSonoPiero/eyecansee/issues/19)).
 - Save the pages of a PDF as images ([#22](https://github.com/IoSonoPiero/eyecansee/issues/22)).

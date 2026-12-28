@@ -27,8 +27,8 @@
       <li xml:lang="it">Modelli 3D e disegni CAD nella griglia e nel visore, esportati in altri formati</li>
       <li>PDF documents in the grid and in the viewer, with text to copy and search, and printing of images and PDFs</li>
       <li xml:lang="it">Documenti PDF nella griglia e nel visore, con il testo da copiare e cercare, e stampa di immagini e PDF</li>
-      <li>Android phones and cameras opened directly over USB, much faster than through the file manager</li>
-      <li xml:lang="it">Telefoni Android e fotocamere aperti direttamente via USB, molto più veloce che dal file manager</li>
+      <li>Android phones and cameras opened directly over USB</li>
+      <li xml:lang="it">Telefoni Android e fotocamere aperti direttamente via USB</li>
       <li>SFTP, FTP and FTPS servers browsed like any folder, saved with password or SSH key</li>
       <li xml:lang="it">Server SFTP, FTP e FTPS sfogliati come qualunque cartella, salvati con password o chiave SSH</li>
       <li>Image editor: arrows, shapes, text, highlighter, numbered steps, stamps, magnifier, cover boxes, filters, crop and rotate, saved as a copy with the metadata, also on phones and servers</li>
