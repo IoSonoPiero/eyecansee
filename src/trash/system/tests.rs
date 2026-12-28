@@ -19,7 +19,15 @@ fn work(files: &[&str]) -> (PathBuf, Store) {
     (run, Store::Dal(op))
 }
 
-/// The item, its note, their folders, those of a trash just made, and then the folder it left.
+/// What is written to a FAT disk as `own` of "work/" goes to a trash that is there: the note and the empty
+/// file made for it, the two names exchanged, the item, and only then the empty one, which goes.
+fn sent(own: &str) -> Vec<String> {
+    let (held, bin, info) = (format!("data/Trash/files/{own}"), "folder data/Trash/files", "folder data/Trash/info");
+    [&format!("item data/Trash/info/{own}.trashinfo"), &format!("item {held}"), bin, info, &format!("swapped {held}"), &format!("item {held}"), bin, &format!("item work/{own}"), "folder work", &format!("removed work/{own}"), "folder work"].map(String::from).to_vec()
+}
+
+/// The item is written in the trash before anything is under its old name, also with a folder and the
+/// file a paste replaces; the folders of a trash just made, before it goes there.
 #[test]
 fn a_trashed_item_is_written_to_a_fat_disk() {
     if own_folder("trash::system::tests::a_trashed_item_is_written_to_a_fat_disk") {
@@ -30,14 +38,16 @@ fn a_trashed_item_is_written_to_a_fat_disk() {
     crate::crypt::pretend::mount(&run, "vfat");
     steps::watch(&run);
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let there = |own: &str| [format!("trashed work/{own}"), format!("item data/Trash/files/{own}"), format!("item data/Trash/info/{own}.trashinfo"), "folder data/Trash/files".into(), "folder data/Trash/info".into()].to_vec();
     rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
-    assert_eq!(steps::taken(&run), [there("x.jpg"), ["folder data/Trash", "folder data", "folder work"].map(String::from).to_vec()].concat());
+    let mut first = sent("x.jpg");
+    first.splice(4..4, ["folder data/Trash", "folder data"].map(String::from));
+    assert_eq!(steps::taken(&run), first);
     rt.block_on(op.delete("album/", Deletion::SystemTrash)).unwrap();
-    assert_eq!(steps::taken(&run), [there("album"), vec!["folder work".into()]].concat());
+    assert_eq!(steps::taken(&run), sent("album"));
+    assert!(run.join("data/Trash/files/album/in.jpg").exists() && !run.join("work/album").exists());
     // The file a paste replaces.
     crate::replaced::put_away(&run.join("work/over.jpg"), Deletion::SystemTrash).unwrap();
-    assert_eq!(steps::taken(&run), [there("over.jpg"), vec!["folder work".into()]].concat());
+    assert_eq!(steps::taken(&run), sent("over.jpg"));
     // One that cannot be read goes as it always did.
     std::fs::set_permissions(run.join("work/closed.jpg"), std::fs::Permissions::from_mode(0o000)).unwrap();
     rt.block_on(op.delete("closed.jpg", Deletion::SystemTrash)).unwrap();
@@ -60,6 +70,186 @@ fn an_item_not_written_is_not_said_deleted() {
     let r = rt.block_on(op.delete("x.jpg", Deletion::SystemTrash));
     assert!(r.as_ref().is_err_and(|e| crate::fault::os_code(&e.1) == Some(5)), "{r:?}");
     assert_eq!(rt.block_on(crate::stick::undone(&op, "x.jpg", r)), Err(("error-detail", crate::stick::GONE.to_string())));
+    assert_eq!((std::fs::read(run.join("work/x.jpg")).unwrap(), held(&run)), (b"made up".to_vec(), Default::default()));
+}
+
+/// A disk that does not exchange names (exFAT): renamed to the name made free, nothing over it, and then
+/// written as any rename.
+#[test]
+fn a_disk_that_does_not_exchange_names() {
+    if own_folder("trash::system::tests::a_disk_that_does_not_exchange_names") {
+        return;
+    }
+    let (run, op) = work(&["x.jpg", "album/in.jpg"]);
+    crate::crypt::pretend::mount(&run, "exfat");
+    steps::no_swap(&run);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
+    steps::watch(&run);
+    rt.block_on(op.delete("album/", Deletion::SystemTrash)).unwrap();
+    let steps = steps::taken(&run);
+    assert_eq!(steps[4..], ["swapped data/Trash/files/album", "removed data/Trash/files/album", "trashed work/album", "item data/Trash/files/album", "item data/Trash/info/album.trashinfo", "folder data/Trash/files", "folder data/Trash/info", "folder work"]);
+    assert_eq!(held(&run), [["album", "x.jpg"].map(String::from).to_vec(), ["album.trashinfo", "x.jpg.trashinfo"].map(String::from).to_vec()]);
+    assert_eq!(std::fs::read(run.join("data/Trash/files/x.jpg")).unwrap(), b"made up");
+    assert!(run.join("data/Trash/files/album/in.jpg").exists() && std::fs::read_dir(run.join("work")).unwrap().next().is_none());
+}
+
+/// The disk fails at each step in turn, once or from there on, as when it is pulled out: never "deleted",
+/// and the item is whole somewhere. Failing once, it is in its place with nothing of ours in the trash,
+/// or, when only its old folder was not written, in the trash.
+#[test]
+fn an_error_at_each_step_loses_nothing() {
+    if own_folder("trash::system::tests::an_error_at_each_step_loses_nothing") {
+        return;
+    }
+    let (run, op) = work(&[]);
+    crate::crypt::pretend::mount(&run, "vfat");
+    steps::watch(&run);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    for (path, inside) in [("x.jpg", ""), ("album/", "in.jpg")] {
+        let (item, there) = (run.join("work").join(path), run.join("data/Trash/files").join(path));
+        for (n, on) in (0..11).flat_map(|n| [(n, false), (n, true)]) {
+            let _ = (std::fs::remove_dir_all(run.join("work")), std::fs::remove_dir_all(run.join("data/Trash")));
+            work(&[&format!("{path}{inside}")]);
+            for d in ["files", "info"] {
+                std::fs::create_dir_all(run.join("data/Trash").join(d)).unwrap();
+            }
+            steps::taken(&run);
+            steps::fail(&run, n, on);
+            let r = rt.block_on(op.delete(path, Deletion::SystemTrash));
+            let (what, held) = (format!("{path} step {n} {on}: {:?}", steps::taken(&run)), held(&run));
+            assert!(r.as_ref().is_err_and(|e| crate::fault::os_code(&e.1) == Some(5)), "{what}: {r:?}");
+            let whole = |p: &Path| std::fs::read(if inside.is_empty() { p.to_path_buf() } else { p.join(inside) }).is_ok_and(|b| b == b"made up");
+            assert!(whole(&item) || whole(&there) && held[1].len() == 1, "{what}: lost");
+            if n < 10 && !on {
+                assert!(whole(&item) && held == <[Vec<String>; 2]>::default(), "{what}: {held:?}");
+            }
+            if n < 5 {
+                assert!(whole(&item), "{what}: {held:?}");
+            }
+        }
+    }
+    // No step after those: the last one is the eleventh.
+    let _ = (std::fs::remove_dir_all(run.join("work")), std::fs::remove_dir_all(run.join("data/Trash/files")), std::fs::remove_dir_all(run.join("data/Trash/info")));
+    work(&["x.jpg"]);
+    for d in ["files", "info"] {
+        std::fs::create_dir_all(run.join("data/Trash").join(d)).unwrap();
+    }
+    steps::fail(&run, 11, false);
+    rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
+}
+
+/// What the `trash` crate makes and what we make, of the same items one after the other: the same names,
+/// permissions and notes, and the date in the same form. Names twice, not UTF-8, with signs, a link.
+#[test]
+fn the_same_trash_as_the_crate() {
+    use std::os::unix::ffi::OsStringExt;
+    if own_folder("trash::system::tests::the_same_trash_as_the_crate") {
+        return;
+    }
+    let (run, _) = work(&[]);
+    crate::crypt::pretend::mount(&run, "vfat");
+    let names: Vec<std::ffi::OsString> = vec!["x.jpg".into(), "100% ~a_b-c (1)+é#?&=.jpg".into(), std::ffi::OsString::from_vec(b"made\xffup.jpg".to_vec()), "album".into(), "link.jpg".into()];
+    let made = |how: &dyn Fn(&Path)| {
+        for own in names.iter().chain(&names).chain(&names) {
+            let item = run.join("work/a b").join(own);
+            std::fs::create_dir_all(item.parent().unwrap()).unwrap();
+            match own.to_str() {
+                Some("album") => std::fs::create_dir(&item).unwrap(),
+                Some("link.jpg") => std::os::unix::fs::symlink("nowhere", &item).unwrap(),
+                _ => std::fs::write(&item, "made up").unwrap(),
+            }
+            how(&item);
+            assert!(item.symlink_metadata().is_err(), "{own:?}");
+        }
+        let trash = run.join("data/Trash");
+        let mut all = Vec::new();
+        for d in ["files", "info"] {
+            all.push((PathBuf::from(d), trash.join(d).metadata().unwrap().permissions().mode(), String::new()));
+            for f in std::fs::read_dir(trash.join(d)).unwrap().map(|f| f.unwrap()) {
+                let text = if d == "info" { std::fs::read_to_string(f.path()).unwrap() } else { String::new() };
+                // The digits of the date alone.
+                let (path, date) = text.split_once("DeletionDate=").unwrap_or_default();
+                let date: String = date.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+                all.push((f.path().strip_prefix(&trash).unwrap().to_path_buf(), f.metadata().unwrap().permissions().mode(), format!("{path}{date}")));
+            }
+        }
+        all.sort();
+        let listed = ::trash::os_limited::list().unwrap();
+        let near = jiff::Timestamp::now().as_second();
+        assert!(listed.iter().all(|i| (near - 600..=near + 1).contains(&i.time_deleted)), "{listed:?}");
+        let mut from: Vec<_> = listed.iter().map(|i| i.original_path()).collect();
+        from.sort();
+        std::fs::remove_dir_all(&trash).unwrap();
+        (all, from)
+    };
+    let theirs = made(&|item| ::trash::delete(item).unwrap());
+    let ours = made(&|item| super::delete(item).unwrap());
+    assert_eq!((theirs.0.len(), theirs.1.len()), (2 + 2 * 3 * names.len(), 3 * names.len()));
+    assert_eq!(ours, theirs);
+}
+
+/// Undo of a paste, and Restore, find what we sent there; the item is back whole, its note gone.
+#[test]
+fn what_we_send_is_found_again() {
+    if own_folder("trash::system::tests::what_we_send_is_found_again") {
+        return;
+    }
+    let (run, _) = work(&["x.jpg"]);
+    crate::crypt::pretend::mount(&run, "vfat");
+    let item = run.join("work/x.jpg");
+    let away = crate::replaced::put_away(&item, Deletion::SystemTrash).unwrap();
+    assert!(!item.exists() && crate::replaced::trashed_from(&item) == [run.join("data/Trash/files/x.jpg")]);
+    crate::replaced::back_now(&away).unwrap();
+    assert_eq!((std::fs::read(&item).unwrap(), held(&run)), (b"made up".to_vec(), Default::default()));
+}
+
+/// Only our own empty one is removed: not what another program wrote in it, nor another empty file of that
+/// name, nor a folder with something in it.
+#[test]
+fn only_our_own_empty_file_goes() {
+    let dir = std::env::temp_dir().join(format!("eyecansee-fat-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("x.jpg");
+    let ours = super::fat::empty(&path, false).unwrap();
+    assert!(super::fat::empty(&path, false).is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists));
+    std::fs::write(&path, "theirs").unwrap();
+    super::fat::remove_empty(&ours, &path).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"theirs");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, "").unwrap();
+    super::fat::remove_empty(&ours, &path).unwrap();
+    assert!(path.exists(), "another empty file");
+    let ours = super::fat::empty(&dir.join("album"), true).unwrap();
+    std::fs::write(dir.join("album/in.jpg"), "theirs").unwrap();
+    super::fat::remove_empty(&ours, &dir.join("album")).unwrap();
+    assert!(dir.join("album/in.jpg").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The trash of a disk: the administrator's only if sticky, no link, and with a folder of the user.
+#[test]
+fn the_trash_of_a_disk_is_the_one_of_the_crate() {
+    let top = std::env::temp_dir().join(format!("eyecansee-fat-bin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&top);
+    std::fs::create_dir_all(top.join("shared/7")).unwrap();
+    let bin = || super::fat::disk_bin(&top, 7).unwrap().strip_prefix(&top).unwrap().to_path_buf();
+    let mode = |dir: &str, mode| std::fs::set_permissions(top.join(dir), std::fs::Permissions::from_mode(mode)).unwrap();
+    assert_eq!(bin(), Path::new(".Trash-7"));
+    assert!(top.join(".Trash-7").is_dir());
+    mode("shared", 0o1777);
+    std::os::unix::fs::symlink("shared", top.join(".Trash")).unwrap();
+    assert_eq!(bin(), Path::new(".Trash-7"), "a link");
+    std::fs::remove_file(top.join(".Trash")).unwrap();
+    std::fs::rename(top.join("shared"), top.join(".Trash")).unwrap();
+    assert_eq!(bin(), Path::new(".Trash/7"));
+    mode(".Trash", 0o777);
+    assert_eq!(bin(), Path::new(".Trash-7"), "not sticky");
+    mode(".Trash", 0o1777);
+    std::fs::remove_dir(top.join(".Trash/7")).unwrap();
+    assert_eq!(bin(), Path::new(".Trash-7"), "none of the user");
+    std::fs::remove_dir_all(&top).unwrap();
 }
 
 /// On another disk nothing more is written than before.
@@ -93,7 +283,15 @@ fn a_refused_deletion_leaves_nothing_in_the_trash() {
         return;
     }
     crate::test_skip::as_a_user();
+    refused_leaves_nothing("ext4");
+    let _ = (std::fs::remove_dir_all(guard().join("data/Trash")), std::fs::remove_dir_all(guard().join("work")));
+    refused_leaves_nothing("vfat");
+}
+
+/// With "work/" and the trash on a disk of `kind`.
+fn refused_leaves_nothing(kind: &'static str) {
     let (run, op) = work(&["d/x.jpg", "x.jpg"]);
+    crate::crypt::pretend::mount(&run, kind);
     let closed = |mode| std::fs::set_permissions(run.join("work/d"), std::fs::Permissions::from_mode(mode)).unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
     let refused = || {

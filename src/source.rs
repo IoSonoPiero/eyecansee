@@ -25,6 +25,8 @@ mod store;
 pub(crate) use store::tests as store_tests;
 pub(crate) use dal::{delete as dal_delete, is_folder as dal_is_folder};
 pub use listing::{File, Listing, natural};
+#[cfg(target_os = "linux")]
+pub(crate) use local::{flag_refused, rename_flagged};
 pub(crate) use local::{folder_on_disk, gone, local_path, rename_back, rename_free, rename_patient, set_modified};
 #[cfg(windows)]
 pub(crate) use local::patiently;
