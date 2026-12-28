@@ -672,6 +672,8 @@ mod tests {
     /// VIDTRO: the original can no longer be read half way (a stick pulled out): FFmpeg writes what it
     /// has, says so and ends with 0. The file fails with its name, no new file is left, neither its
     /// own nor the hidden one, and the original is as it was. The same FFmpeg without that line: kept.
+    /// VIDMOT: with a reason that may be of a damaged file, kept when the original is read again to its end,
+    /// also in its copy from a phone or a server; not when it went meanwhile.
     #[cfg(unix)]
     #[test]
     fn an_original_not_read_to_its_end_leaves_no_new_file() {
@@ -680,25 +682,39 @@ mod tests {
         std::fs::create_dir_all(dir.join("out")).unwrap();
         std::fs::write(dir.join("a.mp4"), b"first half, second half").unwrap();
         let op = local(&dir);
-        let made = |line: &'static str| {
+        let made = |from: &Store, line: &str, after: &str| {
             tokio::runtime::Runtime::new().unwrap().block_on(async {
-                let input = Input::fetch(&op, "a.mp4", (&op, "out/"), &progress()).await.unwrap();
+                let input = Input::fetch(from, "a.mp4", (&op, "out/"), &progress()).await.unwrap();
                 let mut output = Output::free(&op, "out/", "a.mkv", "a.mp4", false).await.unwrap();
-                // The new file last, as the program gives it to FFmpeg (`Input::ffmpeg`).
-                let script = "head -c 10 \"$2\" > \"$4\"; echo \"$3\" >&2".to_string();
-                let args = vec!["-c".into(), script, "sh".into(), "-i".into(), input.file.to_string_lossy().into_owned(), line.into(), output.file.to_string_lossy().into_owned()];
+                // The new file last, as the program gives it to FFmpeg (`Input::ffmpeg`); none when the
+                // original is only read again.
+                let script = format!("echo \"$0\" >&2; [ \"$3\" = -c ] && exit; head -c 10 \"$2\" > \"$3\"; {after}");
+                let args = vec!["-c".into(), script, line.into(), "-i".into(), input.file.to_string_lossy().into_owned(), output.file.to_string_lossy().into_owned()];
                 let r = input.ffmpeg(Path::new("sh"), args).await.map_err(|e| failed("a.mp4", e));
                 assert_eq!(std::fs::read(&output.file).unwrap(), b"first half", "the made-up FFmpeg did not write");
                 send(&op, std::slice::from_mut(&mut output), &input.phases, r, |e| failed("a.mkv", e)).await
             })
         };
         let left = || std::fs::read_dir(dir.join("out")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
-        let cut = (made("[in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 0x5] Error during demuxing: Input/output error"), left());
-        let kept = (made("nothing wrong"), left());
+        let unsure = "[in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 0x5] Error during demuxing: Invalid argument";
+        let cut = (made(&op, "[in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 0x5] Error during demuxing: Input/output error", "true"), left());
+        let went = (made(&op, unsure, "mv \"$2\" \"$2.away\""), left());
+        std::fs::rename(dir.join("a.mp4.away"), dir.join("a.mp4")).unwrap();
+        let server = remote();
+        tokio::runtime::Runtime::new().unwrap().block_on(put(&server, "a.mp4", b"first half, second half"));
+        let again = || {
+            let names = left();
+            names.iter().for_each(|n| std::fs::remove_file(dir.join("out").join(n)).unwrap());
+            names
+        };
+        let kept = [(&op, "nothing wrong"), (&op, unsure), (&server, unsure)].map(|(from, line)| (made(from, line, "true"), again()));
         let original = std::fs::read(dir.join("a.mp4")).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(cut, (Err(("batch-failed", "a.mp4: batch-failed-unreadable\u{1}".to_string())), Vec::new()));
-        assert_eq!(kept, (Ok(()), vec!["a.mkv".to_string()]));
+        assert_eq!(went, cut, "gone meanwhile");
+        for kept in kept {
+            assert_eq!(kept, (Ok(()), vec!["a.mkv".to_string()]));
+        }
         assert_eq!(original, b"first half, second half");
     }
 

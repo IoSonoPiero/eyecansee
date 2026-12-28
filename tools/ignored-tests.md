@@ -202,6 +202,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `mp4_tags_live` (src/mp4/tags_tests.rs): videos of your own: EYECANSEE_TAGS_IN, EYECANSEE_TAGS_OUT
 - `count_time_live` (src/model_limit.rs): a measure: EYECANSEE_COUNT_FILES, in --release
 - `counted_live` (src/model_gltf.rs): models of your own: EYECANSEE_GLTF
+- `damaged_files_live` (src/ffmpeg/unread.rs): needs FFmpeg and a folder of videos and audio files, damaged or not (read only): EYECANSEE_DAMAGED; every one FFmpeg ends with 0 is kept, whole or cut short (VIDMOT)
 - `declared_is_the_picture_live` (src/raw_size.rs): the private collection, every RAW under EYECANSEE_SAMPLES (read only): for the CR2, CR3, CRW, MRW and IIQ files the first size read before rawler (the one checked against the limit) is the size of the picture rawler gives; fails if one of the five formats has no file: `EYECANSEE_SAMPLES=<folder> cargo test declared_is_the_picture_live -- --ignored --nocapture`
 - `crw_portrait_live` (src/raw_meta.rs): a RAW of the private collection
 - `cups_margins_live` (src/print/cups.rs): needs CUPS on this computer and a print queue: EYECANSEE_PRINTER (and EYECANSEE_PAPER, EYECANSEE_PAPER_MM for a paper other than A4); reads only, prints nothing
