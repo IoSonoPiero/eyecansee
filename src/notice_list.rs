@@ -38,11 +38,18 @@ fn spaces_seen(name: &str) -> String {
 /// item, in line with the names, said with the Fluent id `more_id` (`list-more`, or
 /// `list-more-images` where the names are pictures: "e altre 5" in Italian).
 pub(crate) fn shortened(i18n: &I18n, items: &[String], more_id: &str) -> String {
-    let mut lines: Vec<String> = items.iter().take(LISTED).map(|i| format!("- {i}")).collect();
-    if let Some(more) = items.len().checked_sub(LISTED).filter(|&more| more > 0) {
-        lines.push(format!("- {}", i18n.t_args(more_id, &[("n", &more.to_string())])));
-    }
-    lines.join("\n")
+    first_of(i18n, items, 0, more_id)
+}
+
+/// `shortened`, with `unnamed` more that have no name to show.
+fn first_of(i18n: &I18n, items: &[String], unnamed: usize, more_id: &str) -> String {
+    let more = and_more(i18n, more_id, items.len().saturating_sub(LISTED) + unnamed);
+    items.iter().take(LISTED).chain(&more).map(|i| format!("- {i}")).collect::<Vec<_>>().join("\n")
+}
+
+/// "and N more" (`more_id`), the last item of a list; `None` for none.
+fn and_more(i18n: &I18n, more_id: &str, n: usize) -> Option<String> {
+    (n > 0).then(|| i18n.t_args(more_id, &[("n", &n.to_string())]))
 }
 
 /// What Copy puts on the clipboard: `intro` (Markdown) as it reads, then each list under its
@@ -110,6 +117,9 @@ pub(crate) struct Part {
     entries: Vec<Entry>,
     /// The Fluent id of "and N more" (`shortened`).
     more: &'static str,
+    /// Files the heading counts beside `entries`, whose names are not known (`counting`): in "and N
+    /// more" too, also in Copy.
+    unnamed: usize,
 }
 
 impl Part {
@@ -119,7 +129,16 @@ impl Part {
         let n = entries.len().to_string();
         let say = |id: &str| if id.is_empty() { String::new() } else { i18n.t_args(id, &[("n", n.as_str())]) };
         entries.sort_by(|a, b| crate::source::natural(&a.name, &b.name));
-        Part { heading: say(heading), why: say(why), entries, more: "list-more" }
+        Part { heading: say(heading), why: say(why), entries, more: "list-more", unnamed: 0 }
+    }
+
+    /// `self` under `heading` (plain text), if any, which counts `files` in all: its names and others
+    /// not known (D441).
+    pub(crate) fn counting(self, heading: Option<String>, files: usize) -> Part {
+        match heading {
+            Some(heading) => Part { heading, unnamed: files.saturating_sub(self.entries.len()), ..self },
+            None => self,
+        }
     }
 
     /// `of`, about names alone.
@@ -138,13 +157,14 @@ impl Part {
     /// As the window shows it (Markdown).
     fn shown(&self, i18n: &I18n) -> String {
         let lines: Vec<String> = self.entries.iter().map(Entry::shown).collect();
-        self.with_why(format!("**{}**\n{}", md(&self.heading), shortened(i18n, &lines, self.more)), &self.why)
+        self.with_why(format!("**{}**\n{}", md(&self.heading), first_of(i18n, &lines, self.unnamed, self.more)), &self.why)
     }
 
     /// As Copy takes it: every name, the whole reasons.
-    fn copied(&self) -> String {
+    fn copied(&self, i18n: &I18n) -> String {
         // `copied` takes its lines as Markdown: that of a name is put back for it.
-        let lines: Vec<String> = self.entries.iter().map(|e| e.whole.as_deref().map_or_else(|| e.shown(), md)).collect();
+        let lines = self.entries.iter().map(|e| e.whole.as_deref().map_or_else(|| e.shown(), md));
+        let lines: Vec<String> = lines.chain(and_more(i18n, self.more, self.unnamed)).collect();
         self.with_why(copied("", &[(&self.heading, &lines)]), &plain(&self.why))
     }
 
@@ -161,7 +181,7 @@ pub(crate) fn told(i18n: &I18n, title: String, [intro, whole]: [&str; 2], parts:
     let parts: Vec<Part> = parts.into_iter().filter(|p| !p.entries.is_empty()).collect();
     let join = |intro: String, parts: Vec<String>| Some(intro).filter(|i| !i.is_empty()).into_iter().chain(parts).collect::<Vec<_>>().join("\n\n");
     let text = join(intro.to_string(), parts.iter().map(|p| p.shown(i18n)).collect());
-    let copy = (!parts.is_empty() || whole != intro).then(|| join(plain(whole), parts.iter().map(Part::copied).collect()));
+    let copy = (!parts.is_empty() || whole != intro).then(|| join(plain(whole), parts.iter().map(|p| p.copied(i18n)).collect()));
     Notice { copy, warning: !parts.is_empty(), ended: true, ..Notice::new(title, text) }
 }
 
@@ -299,6 +319,27 @@ mod tests {
             let want = format!("x\n\n1 item not copied\n- a.jpg\n\n{sentence}Made up.");
             assert_eq!((plain(&n.text), n.copy.unwrap()), (want.clone(), want));
         }
+    }
+
+    /// D441: files a heading counts without their names are in "and N more", with the names not shown
+    /// in the window, alone in Copy; with none the list is as before. Made-up names.
+    #[test]
+    fn files_without_a_name_are_counted() {
+        let it = I18n::new("it");
+        let last = |n: usize, files: usize| {
+            let part = Part::named(&it, "copy-failed-heading", "", &names(n)).counting(Some("Made up".into()), files);
+            let n = told(&it, String::new(), [""; 2], vec![part]);
+            assert!(n.text.starts_with("**Made up**\n- "), "{}", n.text);
+            [plain(&n.text), n.copy.unwrap()].map(|said| (said.matches("\n- ").count(), said.lines().last().unwrap().to_string()))
+        };
+        assert_eq!(last(3, 49), [(4, "- e altri 46".to_string()), (4, "- e altri 46".to_string())]);
+        assert_eq!(last(13, 59), [(11, "- e altri 49".to_string()), (14, "- e altri 46".to_string())]);
+        assert_eq!(last(3, 4), [(4, "- e un altro".to_string()), (4, "- e un altro".to_string())]);
+        assert_eq!(last(3, 3), [(3, "- dir_3/a*3.jpg".to_string()), (3, "- dir_3/a*3.jpg".to_string())]);
+        assert_eq!(last(13, 13), [(11, "- e altri 3".to_string()), (13, "- dir_13/a*13.jpg".to_string())]);
+        // No heading of its own: the part as it was.
+        let n = told(&it, String::new(), [""; 2], vec![Part::named(&it, "copy-failed-heading", "", &names(2)).counting(None, 9)]);
+        assert!(n.text.starts_with("**2 elementi non copiati**\n- ") && !n.text.contains("altri"), "{}", n.text);
     }
 
     /// The pictures left out of a turn in the grid: a part under each heading with its count, an

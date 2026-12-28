@@ -111,7 +111,7 @@ pub(crate) fn quiet_copy(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2], r: 
         Err(_) if cancelled => i18n.t_args(if cut { "transfer-moved-before-cancel" } else { "transfer-done-before-cancel" }, &[("n", &files.to_string()), ("total", &total.to_string()), ("dir", dir)]),
         // How many files and folders, where; how much, in how long; the items skipped (#356).
         Ok(()) => ended_lines(i18n, &done, dir),
-        Err(e) => stopped_lines(i18n, cut, dir, e, p),
+        Err(e) => stopped_lines(i18n, cut, dir, e, p, false),
     });
     let warning = !cancelled && (r.is_err() || done.kept > 0);
     Part { title: i18n.t(end_title(r, cut, done.kept > 0, nothing_arrived(p))), copy: plain(&whole), text, groups: Vec::new(), warning, help: None, folder: None }
@@ -128,9 +128,9 @@ fn in_folder(to: [&str; 2], say: impl Fn(&str) -> String) -> [String; 2] {
 /// (audit F.6 (b) of 27/11: that one said only where). Under the count, the files only copied, their
 /// originals still there (D350, `only_copied`). Last, the files a move replaced (`in_trash`). For a
 /// phone gone, or a disk unplugged (D434), the error comes first, alone, and after the count how many
-/// did not arrive (P267, Piero, 26/12: "in evidenza in alto"); gone before the files were counted,
-/// there is nothing else.
-fn stopped_lines(i18n: &crate::i18n::I18n, cut: bool, dir: &str, (id, detail): &source::Error, p: &transfer::Progress) -> String {
+/// did not arrive (P267, Piero, 26/12: "in evidenza in alto"), unless they are `listed` below under
+/// that count (D441); gone before the files were counted, there is nothing else.
+fn stopped_lines(i18n: &crate::i18n::I18n, cut: bool, dir: &str, (id, detail): &source::Error, p: &transfer::Progress, listed: bool) -> String {
     let kept = Done::of(p, cut);
     let (files, total) = (p.files.load(Ordering::Relaxed).saturating_sub(kept.kept), p.files_total.load(Ordering::Relaxed));
     let done = if total > 0 {
@@ -141,27 +141,31 @@ fn stopped_lines(i18n: &crate::i18n::I18n, cut: bool, dir: &str, (id, detail): &
     };
     let error = crate::save_dialogs::headed(&i18n.error_md(id, detail));
     let copied = only_copied(i18n, &kept);
+    // Without those left out before it for a reason of their own, which have their own count below.
+    let rest = if listed { 0 } else { not_arrived(p).saturating_sub(p.left_files.load(Ordering::Relaxed)) };
     let lines = match crate::mtp::unanswering(&(*id, detail.clone())) {
-        true => [Some(error), (total > 0).then_some(done), copied, not_done(i18n, cut, p), xmp_missing(i18n, p)],
+        true => [Some(error), (total > 0).then_some(done), copied, not_done(i18n, cut, p, rest), xmp_missing(i18n, p)],
         false => [Some(done), copied, Some(error), None, None],
     };
     lines.into_iter().flatten().chain(in_trash(i18n, cut, p)).collect::<Vec<_>>().join("\n\n")
 }
 
-/// How many files of a copy (`cut`: a move) stopped by a phone gone did not arrive: with those that
-/// did, moved or only copied, and those left out before it for a reason of their own, which are in
-/// the list below, all of them. "More" under those only copied (`only_copied`), which begin with the
-/// same words. `None` for none, and inside one phone, which may still end the file
-/// it was given.
-fn not_done(i18n: &crate::i18n::I18n, cut: bool, p: &transfer::Progress) -> Option<String> {
-    let told = p.files.load(Ordering::Relaxed) + p.left_files.load(Ordering::Relaxed);
-    let n = p.files_total.load(Ordering::Relaxed).saturating_sub(told);
+/// How many files of a copy stopped by a phone gone did not arrive: with those that did, moved or only
+/// copied, all of them. 0 inside one phone, which may still end the file it was given.
+fn not_arrived(p: &transfer::Progress) -> usize {
+    let n = p.files_total.load(Ordering::Relaxed).saturating_sub(p.files.load(Ordering::Relaxed));
+    if p.inside_phone.load(Ordering::Relaxed) { 0 } else { n }
+}
+
+/// That `n` files of a copy (`cut`: a move) stopped by a phone gone did not arrive (`not_arrived`).
+/// "More" under those only copied (`only_copied`), which begin with the same words. `None` for none.
+fn not_done(i18n: &crate::i18n::I18n, cut: bool, p: &transfer::Progress, n: usize) -> Option<String> {
     let id = match cut {
         true if Done::of(p, cut).kept > 0 => "transfer-others-not-moved-after-error",
         true => "transfer-not-moved-after-error",
         false => "transfer-not-done-after-error",
     };
-    (n > 0 && !p.inside_phone.load(Ordering::Relaxed)).then(|| i18n.t_args(id, &[("n", &n.to_string())]))
+    (n > 0).then(|| i18n.t_args(id, &[("n", &n.to_string())]))
 }
 
 /// The photos that arrived without their `.xmp`, the phone gone between the two (XMPDET): none is
@@ -192,7 +196,8 @@ fn in_trash(i18n: &crate::i18n::I18n, cut: bool, p: &transfer::Progress) -> Opti
 /// the items left out for their name (`transfer::allowed`: #203, #205); what a move left in its
 /// folders, arrived while it ran (#194); the empty folders it could not remove (FTPVUO), and why
 /// unless `only_copied` says it; the files that could not be read (L17 of 2026-11-21),
-/// each with why in a few words when it is known, the whole sentence in Copy. It was a long error
+/// each with why in a few words when it is known, the whole sentence in Copy; stopped by a phone or
+/// a disk gone, first, under one count of all the files that did not arrive (D441). It was a long error
 /// in the bar (Piero, 20/11: "non si capisce niente"), then a window for each. `None` with
 /// nothing to say, or when it was cancelled (`tell_transfer` then).
 pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2], r: &Result<(), source::Error>, p: &transfer::Progress) -> Option<Notice> {
@@ -209,6 +214,15 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
     if links.is_empty() && names.is_empty() && left.is_empty() && failed.is_empty() && kept.is_empty() && empty.is_empty() {
         return None;
     }
+    // Stopped by a phone or a disk gone, the files it never came to and those listed as failed are told
+    // under one count (D441: 46 over 13, the originals said twice). Not with one that went away, which
+    // did not stay where it was, nor beside others left out, which that count would take in; nor with
+    // more names than files, as a photo and its `.xmp`.
+    let missing = not_arrived(p);
+    let alone = names.is_empty() && kept.is_empty() && p.never_tried.load(Ordering::Relaxed) == 0;
+    let whole = !failed.is_empty() && failed.len() <= missing && !failed.iter().any(|(_, e)| source::is_gone(e));
+    let count = r.as_ref().is_err_and(crate::mtp::unanswering) && alone && whole;
+    let count = count.then(|| not_done(i18n, cut, p, missing)).flatten();
     // Each named from the folder pasted on (Piero, 23/12), its whole path in Copy.
     let [from, into] = p.tops.get().map_or(["", ""], |[from, into]| [from.as_str(), into.as_str()]);
     let named = |paths: &[String]| paths.iter().map(|path| Entry::below(from, path)).collect::<Vec<_>>();
@@ -216,8 +230,8 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
     // Not replaced (#377): the file there, and the system's words; the whole sentence in Copy.
     let kept = kept.iter().map(|(_, dest, e)| failing(into, dest, e.1.split_once('\u{1}').map_or(e.1.as_str(), |(_, raw)| raw).to_string(), e));
     let folder = failed.iter().any(|(path, _)| path.ends_with('/'));
-    // No original stayed where it was when all of them went away (D437).
-    let failed_why = if failed.iter().all(|(_, e)| source::is_gone(e)) { "" } else { "copy-failed-why" };
+    // No original stayed where it was when all of them went away (D437); `count` says it already.
+    let failed_why = if count.is_some() || failed.iter().all(|(_, e)| source::is_gone(e)) { "" } else { "copy-failed-why" };
     // Of a file gone a phone gives only the path.
     let brief = |(id, detail): &source::Error| i18n.brief(id, detail).or_else(|| (*id == source::NOT_FOUND).then(|| i18n.t("fault-not-found-brief"))).unwrap_or_default();
     let failed = failed.iter().map(|(path, e)| failing(from, path, brief(e), e));
@@ -226,19 +240,22 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
     // Stopped by files that did not arrive whole, one after the other: those not even tried (D347).
     let untried = Some(p.never_tried.load(Ordering::Relaxed)).filter(|n| *n > 0);
     let untried = untried.map(|n| i18n.t_args(if cut { "move-stopped-not-whole" } else { "copy-stopped-not-whole" }, &[("n", &n.to_string())]));
-    let parts = vec![
+    let listed = count.is_some();
+    // Beside files copied and not moved ("2 files not moved" over them), those not even copied.
+    let failed = Part::of(i18n, failed_heading(cut && done.kept == 0, folder), failed_why, failed.collect()).because(untried).counting(count, missing);
+    let mut parts = vec![
         Part::of(i18n, "transfer-links-heading", if cut { "transfer-links-why-moved" } else { "transfer-links-why" }, named(&links)),
         Part::of(i18n, if cut { "move-name-refused-heading" } else { "name-refused-heading" }, "name-refused-why", named(&names)),
         Part::of(i18n, "move-left-heading", "move-left-why", named(&left)),
         Part::of(i18n, "transfer-empty-heading", "transfer-empty-why", named(empty)).because(why),
-        // Beside files copied and not moved ("2 files not moved" over them), those not even copied.
-        Part::of(i18n, failed_heading(cut && done.kept == 0, folder), failed_why, failed.collect()).because(untried),
         Part::of(i18n, "not-replaced-heading", "not-replaced-why", kept.collect()),
     ];
+    // The one count follows what was done; the files not replaced come last.
+    parts.insert(if listed { 0 } else { parts.len() - 1 }, failed);
     // On top what the copy says without a list: done (#356), or stopped (audit F.6 (b)).
     let to = in_folder(to, |dir| match r {
         Ok(()) => ended_lines(i18n, &done, dir),
-        Err(e) => stopped_lines(i18n, cut, dir, e, p),
+        Err(e) => stopped_lines(i18n, cut, dir, e, p, listed),
     });
     let told = told(i18n, i18n.t(end_title(r, cut, true, nothing_arrived(p))), [&to[0], &to[1]], parts);
     Some(if links.is_empty() { told } else { with_guide(i18n, told, "help:copy-move") })
@@ -1072,9 +1089,9 @@ mod tests {
     fn a_move_not_told_says_nothing_moved() {
         let p = crate::transfer::Progress::default();
         let not_told = ("error-move-not-told", "a.jpg".to_string());
-        let it = super::stopped_lines(&crate::i18n::I18n::new("it"), true, "/arrivo/", &not_told, &p);
+        let it = super::stopped_lines(&crate::i18n::I18n::new("it"), true, "/arrivo/", &not_told, &p, false);
         assert_eq!(plain(&it), "In /arrivo/\n\nSpostamento fermato prima di copiare a.jpg: è rimasto dov'era.\nEyeCanSee non è riuscito a capire se l'elemento da sostituire e l'originale erano la stessa cosa.");
-        let en = super::stopped_lines(&crate::i18n::I18n::new("en"), true, "/in/", &not_told, &p);
+        let en = super::stopped_lines(&crate::i18n::I18n::new("en"), true, "/in/", &not_told, &p, false);
         assert_eq!(plain(&en), "To /in/\n\nMove stopped before copying a.jpg: it stayed where it was.\nEyeCanSee could not tell whether the item to replace and the original were the same.");
     }
 
@@ -1192,8 +1209,10 @@ mod tests {
             for cut in [false, true] {
                 let n = super::transfer_notice(&i18n, cut, ["/in/"; 2], &gone, &p).unwrap();
                 let alone = super::quiet_copy(&i18n, cut, ["/in/"; 2], &gone, &p);
-                assert!(n.text.starts_with(&format!("{}\n\n", alone.text)), "{lang}: why it stopped is not said: {}", n.text);
-                assert!(n.copy.as_deref().is_some_and(|c| c.starts_with(&format!("{}\n\n", alone.copy))), "{lang}: {:?}", n.copy);
+                // Its last line, how many did not arrive, is the heading of the list (D441).
+                let (top, count) = alone.text.rsplit_once("\n\n").unwrap();
+                assert!(n.text.starts_with(&format!("{top}\n\n**{}**\n- ", md(count))), "{lang}: why it stopped is not said: {}", n.text);
+                assert!(n.copy.as_deref().is_some_and(|c| c.starts_with(&format!("{}\n- ", alone.copy))), "{lang}: {:?}", n.copy);
             }
         }
     }
@@ -1306,11 +1325,11 @@ mod tests {
         let part = quiet_copy(&i18n, false, ["/to/"; 2], &gone, &p);
         assert_eq!(part.title, "Copia interrotta");
         assert_eq!(part.copy, "Il telefono è stato scollegato.\n\n2 file su 5 copiati in /to/ prima dell'interruzione.\n\n3 file non copiati: gli originali sono rimasti dov'erano.");
-        // One left out before, for a reason of its own: in the list below, not counted here too.
+        // One left out before, for a reason of its own: named under the one count of all (D441).
         p.left_files.store(1, Ordering::Relaxed);
         p.failed.lock().unwrap().push(("a.jpg".into(), ("error-detail", "made up".into())));
         let listed = super::transfer_notice(&i18n, false, ["/to/"; 2], &gone, &p).unwrap().copy.unwrap();
-        assert!(listed.contains("\n\n2 file non copiati: gli originali sono rimasti dov'erano.\n\n1 elemento non copiato\n- a.jpg"), "{listed}");
+        assert!(listed.ends_with("\n\n3 file non copiati: gli originali sono rimasti dov'erano.\n- a.jpg: made up\n- e altri 2"), "{listed}");
     }
 
     /// FINOP (Piero's P188, 23/12): the window of a move of which one file moved and one was only
@@ -1347,8 +1366,8 @@ mod tests {
 
     /// D350: a move on an FTP server stopped by an error, some files only copied: why their originals
     /// stayed is said right under them, before the error, and once; also with a list of files not
-    /// copied below. A phone gone is said first, and last how many did not arrive (P267). Made-up
-    /// folder and names.
+    /// copied below. A phone gone is said first, and last how many did not arrive (P267), over that list
+    /// (D441). Made-up folder and names.
     #[test]
     fn a_stopped_move_says_why_its_originals_stayed() {
         for (lang, top, kept, why, left) in [
@@ -1373,7 +1392,8 @@ mod tests {
                 assert_eq!(alone, wanted, "{lang}: alone");
                 p.failed.lock().unwrap().push(("sposta/a.jpg".into(), ("error-source", "made up".into())));
                 let listed = super::transfer_notice(&i18n, true, ["Made-up", "/to/"], &stopped, &p).unwrap().copy.unwrap().replace(crate::human::NBSP, " ");
-                assert!(listed.starts_with(&format!("{wanted}\n\n")) && listed.contains("a.jpg"), "{lang}: {listed}");
+                let list = if id == crate::mtp::DISCONNECTED { "\n- " } else { "\n\n" };
+                assert!(listed.starts_with(&format!("{wanted}{list}")) && listed.contains("a.jpg"), "{lang}: {listed}");
                 assert_eq!(listed.matches(why).count(), 1, "{lang}: said again: {listed}");
             }
         }
@@ -1416,6 +1436,118 @@ mod tests {
                 let copy = super::quiet_copy(&crate::i18n::I18n::new(lang), true, ["/to/"; 2], &gone, &p).copy;
                 assert_eq!(copy.rsplit("\n\n").next(), Some(wanted), "{lang}, {kept} only copied: {copy}");
             }
+        }
+    }
+
+    /// A paste that brought `files` of its `total` files and left out `failed`, as it writes them down.
+    fn left_out_of(files: usize, total: usize, failed: &[(&str, Error)]) -> crate::transfer::Progress {
+        let p = crate::transfer::Progress::default();
+        p.files.store(files, Ordering::Relaxed);
+        p.files_total.store(total, Ordering::Relaxed);
+        p.left_files.store(failed.len(), Ordering::Relaxed);
+        *p.failed.lock().unwrap() = failed.iter().map(|(path, e)| (path.to_string(), e.clone())).collect();
+        p
+    }
+
+    /// The error of a paste stopped by a disk unplugged (`stick::stops`).
+    fn disk_gone() -> Error {
+        ("error-detail", crate::stick::GONE.to_string())
+    }
+
+    fn unread() -> Error {
+        ("error-detail", "made up".to_string())
+    }
+
+    /// D441 (27/12, a stick unplugged halfway): the window said "46 files not copied" over "13 items not
+    /// copied", with the originals said twice. The files not copied are counted once: with those copied
+    /// they make the total, and the names shown with "and N more" make that count, in Copy too. Copies
+    /// and moves, a disk and a phone. Made-up names.
+    #[test]
+    fn d441_the_files_not_copied_are_counted_once() {
+        let names: Vec<String> = (1..=13).map(|i| format!("made-up-{i:02}.jpg")).collect();
+        let failed: Vec<(&str, Error)> = names.iter().map(|n| (n.as_str(), unread())).collect();
+        let p = left_out_of(21, 80, &failed);
+        for (lang, cut, not, items, stayed, title) in [
+            ("en", false, "not copied", "items not", "stayed where they were", "59 files were not copied: the originals stayed where they were."),
+            ("en", true, "not moved", "13 files not", "stayed where they were", "59 files were not moved: they stayed where they were."),
+            ("it", false, "non copiat", "elementi non", "rimasti dov'erano", "59 file non copiati: gli originali sono rimasti dov'erano."),
+            ("it", true, "non spostat", "13 file non", "rimasti dov'erano", "59 file non spostati: sono rimasti dov'erano."),
+        ] {
+            for error in [disk_gone(), (crate::mtp::DISCONNECTED, "made up".to_string())] {
+                let n = super::transfer_notice(&crate::i18n::I18n::new(lang), cut, ["/to/"; 2], &Err(error), &p).unwrap();
+                assert!(n.text.contains(&format!("\n\n**{}**\n- ", md(title))), "{}", n.text);
+                for (said, shown, why) in [(plain(&n.text), 10, ""), (n.copy.unwrap(), 13, ": made up")] {
+                    let told: Vec<&str> = said.lines().filter(|l| l.contains(not)).collect();
+                    assert_eq!(told, [title], "{said}");
+                    let first = |line: &str| line.split(' ').find_map(|w| w.parse::<usize>().ok()).unwrap();
+                    assert!(said.lines().any(|l| l.contains("80") && first(l) == 21) && 21 + first(told[0]) == 80, "{said}");
+                    assert!(!said.contains(items) && said.matches(stayed).count() == 1, "{said}");
+                    let list: Vec<&str> = said.lines().filter_map(|l| l.strip_prefix("- ")).collect();
+                    let (more, listed) = list.split_last().unwrap();
+                    let wanted: Vec<String> = names[..shown].iter().map(|name| format!("{name}{why}")).collect();
+                    assert_eq!(listed, wanted, "{said}");
+                    assert_eq!(listed.len() + first(more), 59, "{said}");
+                    assert!(said.ends_with(more), "{said}");
+                }
+            }
+        }
+    }
+
+    /// D441: with no file left but those listed the count is said once, with no "and N more"; one file
+    /// alone in the singular. Under the files a move only copied, "more" files. Made-up names.
+    #[test]
+    fn d441_only_the_files_listed() {
+        let it = crate::i18n::I18n::new("it");
+        let said = |cut, p: &crate::transfer::Progress| super::transfer_notice(&it, cut, ["/to/"; 2], &Err(disk_gone()), p).unwrap().copy.unwrap().replace(crate::human::NBSP, " ");
+        let three = left_out_of(2, 5, &[("c.jpg", unread()), ("a.jpg", unread()), ("b.jpg", unread())]);
+        assert_eq!(said(false, &three), "Il disco è stato scollegato.\n\n2 file su 5 copiati in /to/ prima dell'interruzione.\n\n3 file non copiati: gli originali sono rimasti dov'erano.\n- a.jpg: made up\n- b.jpg: made up\n- c.jpg: made up");
+        let one = left_out_of(2, 3, &[("a.jpg", unread())]);
+        assert!(said(false, &one).ends_with("\n\n1 file non copiato: l'originale è rimasto dov'era.\n- a.jpg: made up"), "{}", said(false, &one));
+        // The photo without its .xmp is told before the count, which has the list under it.
+        three.kept.store(1, Ordering::Relaxed);
+        three.without_xmp.store(1, Ordering::Relaxed);
+        assert_eq!(said(true, &three), "Il disco è stato scollegato.\n\n1 file su 5 spostati in /to/ prima dell'interruzione.\n\n1 file non spostato\nÈ stato copiato, ma l'originale è rimasto dov'era.\n\nDi 1 foto manca il file .xmp: è rimasto dov'era.\n\nAltri 3 file non spostati: sono rimasti dov'erano.\n- a.jpg: made up\n- b.jpg: made up\n- c.jpg: made up");
+    }
+
+    /// D441: under the one count each file keeps its reason, in a few words in the window and whole in Copy.
+    #[test]
+    fn d441_the_reasons_stay() {
+        let p = left_out_of(1, 6, &[("a/c.jpg", unread()), ("a/b.jpg", (crate::fault::SERVER_CUT, "b.jpg\u{1}made up".into()))]);
+        let n = super::transfer_notice(&crate::i18n::I18n::new("en"), false, ["/to/"; 2], &Err(disk_gone()), &p).unwrap();
+        let title = "\n\n5 files were not copied: the originals stayed where they were.\n";
+        assert!(plain(&n.text).ends_with(&format!("{title}- a/b.jpg: the server stopped sending it before the end\n- a/c.jpg\n- and 3 more")), "{}", n.text);
+        let copy = n.copy.unwrap();
+        assert!(copy.contains(&format!("{title}- a/b.jpg: The server stopped sending ")) && copy.ends_with("(made up)\n- a/c.jpg: made up\n- and 3 more"), "{copy}");
+    }
+
+    /// D441, a guard: where the files not copied are not all of one kind, or are not all counted, the
+    /// window is the one of before: inside one phone, with a file gone (it did not stay where it was),
+    /// stopped by a server, at the end of the copy, with names refused, files not replaced, files never
+    /// tried, or more names than files counted (a photo with its `.xmp`). Made-up names.
+    #[test]
+    fn d441_the_other_windows_as_before() {
+        type Set<'a> = &'a dyn Fn(&crate::transfer::Progress);
+        let it = crate::i18n::I18n::new("it");
+        let (done, disk) = ("2 file su 5 copiati in /to/ prima dell'interruzione.", "Il disco è stato scollegato.");
+        let (rest, one) = ("2 file non copiati: gli originali sono rimasti dov'erano.", "1 elemento non copiato\n- a.jpg\n\nL'originale è rimasto dov'era.");
+        let gone = || Err(disk_gone());
+        let cases: [(Result<(), Error>, Set, Vec<&str>); 8] = [
+            (gone(), &|p| p.inside_phone.store(true, Ordering::Relaxed), vec![disk, done, one]),
+            (gone(), &|p| p.failed.lock().unwrap()[0].1 = (crate::source::NOT_FOUND, "a.jpg".into()), vec![disk, done, rest, "1 elemento non copiato\n- a.jpg: non c'è più"]),
+            (Err((crate::source::SILENT, "nas.example".into())), &|_| {}, vec![done, "Il server nas.example non risponde: controlla che sia acceso e raggiungibile, poi riprova.", one]),
+            (Ok(()), &|_| {}, vec!["2 file copiati in /to/.", one]),
+            (gone(), &|p| p.refused.lock().unwrap().push("x:y.jpg".into()), vec![disk, done, rest, "1 elemento non copiato per il nome\n- x:y.jpg\n\nIl suo nome non si può usare: è rimasto dov'era.", one]),
+            (gone(), &|p| p.not_replaced.lock().unwrap().push(("z.jpg".into(), "to/z.jpg".into(), unread())), vec![disk, done, rest, one]),
+            (gone(), &|p| p.never_tried.store(2, Ordering::Relaxed), vec![disk, done, rest, one, "La copia si è fermata dopo tre file di fila non arrivati interi: altri 2 file non sono stati copiati."]),
+            (gone(), &|p| { p.files.store(4, Ordering::Relaxed); p.failed.lock().unwrap().push(("a.jpg.xmp".into(), unread())) }, vec![disk, "4 file su 5 copiati in /to/ prima dell'interruzione.", "2 elementi non copiati\n- a.jpg\n- a.jpg.xmp\n\nGli originali sono rimasti dov'erano."]),
+        ];
+        for (i, (r, set, blocks)) in cases.into_iter().enumerate() {
+            let p = left_out_of(2, 5, &[("a.jpg", unread())]);
+            set(&p);
+            let text = plain(&super::transfer_notice(&it, false, ["/to/"; 2], &r, &p).unwrap().text).replace(crate::human::NBSP, " ");
+            let wanted = blocks.join("\n\n").replace("dov'era.\n\nLa copia", "dov'era.\nLa copia");
+            // The files not replaced have their own part after this one.
+            if i == 5 { assert!(text.starts_with(&format!("{wanted}\n\n")), "{text}") } else { assert_eq!(text, wanted, "case {i}") }
         }
     }
 
