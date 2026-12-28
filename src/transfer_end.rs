@@ -628,6 +628,22 @@ mod tests {
         }
     }
 
+    /// D458: a refusal of the trash that nothing says in words: the name alone under the heading, which
+    /// says that it could not go to the trash, and the whole sentence in Copy.
+    #[test]
+    fn files_not_replaced_without_words() {
+        for raw in crate::fault::tests::trash_unsaid_texts() {
+            for (lang, heading) in [("en", "1 file not replaced"), ("it", "1 file non sostituito")] {
+                let p = crate::transfer::Progress::default();
+                p.not_replaced.lock().unwrap().push(("a/x.jpg".into(), "b/x.jpg".into(), (crate::fault::REPLACED_TRASH, format!("x.jpg\u{1}{raw}"))));
+                let n = super::transfer_notice(&crate::i18n::I18n::new(lang), false, ["/b/"; 2], &Ok(()), &p).unwrap();
+                let (text, copy) = (plain(&n.text), n.copy.unwrap());
+                assert!(text.contains(&format!("{heading}\n")) && text.lines().any(|l| l == "- b/x.jpg"), "{text}");
+                assert!(copy.contains("b/x.jpg: \"x.jpg\"") && !copy.contains("made-up") && !copy.contains("operation"), "{copy}");
+            }
+        }
+    }
+
     /// #432: a file there that the paste did not replace because the user said No to Windows'
     /// question (too big for the Recycle Bin): only cancelled, not said with the raw error of the
     /// `trash` crate; with nothing else to say, no message.

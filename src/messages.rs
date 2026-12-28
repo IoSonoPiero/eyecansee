@@ -195,7 +195,7 @@ impl App {
         }
         log!("{path:?} of the place left: ERROR {id} {detail}");
         let gone = matches!(m, Msg::Deleted(..)) && crate::fault::gone(detail);
-        let failed = if gone { self.i18n.fault(crate::fault::Kind::NotFound, Some(source::shown(path))) } else { self.i18n.error(id, detail) };
+        let failed = if gone { self.i18n.fault(crate::fault::Kind::NotFound, Some(source::shown(path))) } else { self.i18n.deletion_failed(path, id, detail) };
         self.say_failed(&at, failed);
         true
     }
@@ -462,7 +462,7 @@ impl App {
                     self.relist(source::listed_in(&path));
                     return;
                 }
-                self.say_failed(&[self.display(&path)], self.i18n.error(id, &detail));
+                self.say_failed(&[self.display(&path)], self.i18n.deletion_failed(&path, id, &detail));
             }
         }
     }
@@ -942,6 +942,35 @@ mod tests {
         h.frame(Vec::new());
         assert_eq!(h.app.error, None, "the raw error of a deletion cancelled in Windows' own question");
         assert!(h.app.files().iter().any(|f| f.path == a), "the file left in the grid");
+    }
+
+    /// D458: an error of the trash that nothing says in words, in the bar in both languages, also come
+    /// after the home folder opened in place of the folder: never the text of the `trash` crate.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_trash_error_without_words_in_the_bar() {
+        if own_folder("messages::tests::a_trash_error_without_words_in_the_bar") {
+            return;
+        }
+        let mut h = Harness::new(&folder("trash-unsaid", &["a.png"]));
+        h.until(|app| app.files().len() == 1, "the folder listed");
+        let a = format!("{}a.png", h.app.dir);
+        for (lang, said) in [("en", "a.png: unexpected error"), ("it", "a.png: errore imprevisto")] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            for raw in crate::fault::tests::trash_unsaid_texts() {
+                let failed = || Msg::Deleted(a.clone(), crate::source::Deletion::SystemTrash, Err(("error-detail", raw.clone())));
+                h.app.error = None;
+                h.app.tx.send(failed()).unwrap();
+                h.frame(Vec::new());
+                assert_eq!(h.app.error.as_deref(), Some(said), "{raw}");
+                h.app.error = Some("made-up home".into());
+                h.app.status.home_said = Some(("made-up home".into(), "mtp://FAKE-SERIAL/".into()));
+                h.app.tx.send(Msg::At("mtp://FAKE-SERIAL/".into(), Box::new(failed()))).unwrap();
+                h.frame(Vec::new());
+                assert_eq!(h.app.error, Some(format!("{said}\nmade-up home")), "{raw}");
+                h.app.status.home_said = None;
+            }
+        }
     }
 
     /// #432 (b), Piero 11/12: with more items, No to Windows' question on one leaves the others
