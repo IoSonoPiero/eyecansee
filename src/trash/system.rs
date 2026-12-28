@@ -1,6 +1,8 @@
 //! An item of this computer sent to the system trash (the `trash` crate), and on a FAT disk of Linux
 //! what goes there written to the disk before it is said deleted (D460, `source::fat_names`): the crate
 //! only renames it, and a stick pulled out within half a minute had an empty file in its trash.
+//! And what a refused deletion leaves in the trash taken away (CESVUO): the crate takes the name there with
+//! an empty file, which stays when the item cannot be moved over it.
 
 use std::path::Path;
 
@@ -15,9 +17,11 @@ pub(crate) fn delete(item: &Path) -> Result<(), ::trash::Error> {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::fs::File;
+    use std::ffi::{OsStr, OsString};
+    use std::fs::{File, Metadata};
+    use std::io::ErrorKind::NotFound;
     use std::os::fd::AsRawFd;
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     use std::path::{Path, PathBuf};
 
     use crate::source::{fat_names, folder_on_disk};
@@ -28,7 +32,8 @@ mod linux {
         // it always did; a link is not followed, a pipe not waited on.
         let open = || File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(item).inspect_err(|e| log!("{item:?} not opened, so not written to the disk: {e}"));
         let late = if crate::crypt::late_names(dir) { open().ok().map(|file| (file, bins(item).into_iter().filter(|bin| !whole(bin)).collect::<Vec<_>>())) } else { None };
-        ::trash::delete(item)?;
+        let seats = Seats::before(item);
+        ::trash::delete(item).inspect_err(|_| seats.iter().for_each(Seats::clear))?;
         #[cfg(test)]
         let _ = fat_names::steps::note("trashed", item);
         let Some((file, new)) = late else { return Ok(()) };
@@ -46,9 +51,7 @@ mod linux {
         fat_names::written(file, now.as_deref().unwrap_or(item))?;
         let bin = now.as_deref().and_then(|p| Some((p.file_name()?, p.parent()?.parent()?)));
         if let Some((own, bin)) = bin {
-            let mut note = own.to_os_string();
-            note.push(".trashinfo");
-            let note = bin.join("info").join(note);
+            let note = note(bin, own);
             fat_names::written(&File::open(&note)?, &note)?;
             folder_on_disk(&bin.join("files"))?;
             folder_on_disk(&bin.join("info"))?;
@@ -58,6 +61,65 @@ mod linux {
             }
         }
         folder_on_disk(dir).map(drop)
+    }
+
+    /// The names that the crate may take for a file in the trashes, all free before it does.
+    pub(super) struct Seats {
+        /// The file, and how it was.
+        file: PathBuf,
+        was: Metadata,
+        /// Each trash, and the first name free there.
+        free: Vec<(PathBuf, OsString)>,
+    }
+
+    impl Seats {
+        /// `None` for a folder: the crate takes its name with a folder.
+        pub(super) fn before(item: &Path) -> Option<Self> {
+            let was = item.symlink_metadata().ok().filter(|m| !m.is_dir())?;
+            let own = item.file_name()?;
+            // The names in the order of the crate. One that cannot be asked of: that trash is left alone.
+            let free = |bin: PathBuf| {
+                for n in 1.. {
+                    let mut name = own.to_os_string();
+                    if n > 1 {
+                        name.push(format!(".{n}"));
+                    }
+                    let there = |p: PathBuf| match p.symlink_metadata() {
+                        Ok(_) => Some(true),
+                        Err(e) => (e.kind() == NotFound).then_some(false),
+                    };
+                    if !there(note(&bin, &name))? && !there(bin.join("files").join(&name))? {
+                        return Some((bin, name));
+                    }
+                }
+                None
+            };
+            Some(Seats { file: item.into(), was, free: bins(item).into_iter().filter_map(free).collect() })
+        }
+
+        /// After an error: the empty file under each of those names goes, if the item is still in its
+        /// place. The name is held meanwhile as the trash asks, by a new note: one that is there is of
+        /// another program, or of what the crate could not take back, and then nothing is touched.
+        pub(super) fn clear(&self) {
+            let same = |m: Metadata| (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec()) == (self.was.dev(), self.was.ino(), self.was.len(), self.was.mtime(), self.was.mtime_nsec());
+            for (bin, name) in &self.free {
+                let (held, note) = (bin.join("files").join(name), note(bin, name));
+                let ours = || held.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0) && self.file.symlink_metadata().is_ok_and(same);
+                if !ours() || File::options().write(true).create_new(true).open(&note).is_err() {
+                    continue;
+                }
+                let gone = if ours() { std::fs::remove_file(&held) } else { Ok(()) };
+                log!("{:?} not deleted, its empty file in the trash {held:?} removed: {gone:?}", self.file);
+                let _ = std::fs::remove_file(&note);
+            }
+        }
+    }
+
+    /// The note of `name` in the trash `bin`.
+    fn note(bin: &Path, name: &OsStr) -> PathBuf {
+        let mut own = name.to_os_string();
+        own.push(".trashinfo");
+        bin.join("info").join(own)
     }
 
     /// The trashes the crate may send `item` to, there or not, as real paths: the user's, and the two

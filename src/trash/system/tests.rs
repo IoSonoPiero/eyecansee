@@ -1,8 +1,9 @@
 //! In a trash of their own (`own_folder`), on a folder said to be a FAT disk. Made-up names and contents.
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use super::linux::Seats;
 use crate::audit_family_1::{guard, own_folder};
 use crate::source::{Deletion, Store, fat_names::steps};
 
@@ -71,4 +72,69 @@ fn only_a_fat_disk_is_written() {
     steps::watch(&run);
     tokio::runtime::Runtime::new().unwrap().block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
     assert_eq!(steps::taken(&run), ["trashed work/x.jpg"]);
+}
+
+/// The names in "files" and "info" of the trash of `run`, sorted.
+fn held(run: &Path) -> [Vec<String>; 2] {
+    ["files", "info"].map(|d| {
+        let mut names: Vec<_> = std::fs::read_dir(run.join("data/Trash").join(d)).into_iter().flatten().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    })
+}
+
+/// A file in a folder that cannot be written (CESVUO): refused, whole in its place, and nothing left of it
+/// in the trash, from Delete and from a paste over it. What was there with its name stays: a file
+/// with its note, and an empty one without.
+#[test]
+fn a_refused_deletion_leaves_nothing_in_the_trash() {
+    if own_folder("trash::system::tests::a_refused_deletion_leaves_nothing_in_the_trash") {
+        return;
+    }
+    let (run, op) = work(&["d/x.jpg", "x.jpg"]);
+    let closed = |mode| std::fs::set_permissions(run.join("work/d"), std::fs::Permissions::from_mode(mode)).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let refused = || {
+        closed(0o555);
+        let r = rt.block_on(op.delete("d/x.jpg", Deletion::SystemTrash));
+        let pasted = crate::replaced::put_away(&run.join("work/d/x.jpg"), Deletion::SystemTrash);
+        closed(0o755);
+        assert!(r.is_err() && pasted.is_err(), "{r:?}");
+        assert_eq!(std::fs::read(run.join("work/d/x.jpg")).unwrap(), b"made up");
+    };
+    refused();
+    assert_eq!(held(&run), [Vec::<String>::new(), Vec::new()]);
+    rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
+    std::fs::write(run.join("data/Trash/files/x.jpg.2"), "").unwrap();
+    refused();
+    assert_eq!(held(&run), [vec!["x.jpg".to_string(), "x.jpg.2".into()], vec!["x.jpg.trashinfo".into()]]);
+    assert_eq!(std::fs::read(run.join("data/Trash/files/x.jpg")).unwrap(), b"made up");
+}
+
+/// Nothing is touched when one of the three is not so: the file there is not empty, the item is not in its
+/// place, or as it was; nor when another program has a note of that name.
+#[test]
+fn a_file_of_the_trash_that_may_be_of_others_stays() {
+    if own_folder("trash::system::tests::a_file_of_the_trash_that_may_be_of_others_stays") {
+        return;
+    }
+    let (run, _) = work(&["x.jpg"]);
+    for d in ["files", "info"] {
+        std::fs::create_dir_all(run.join("data/Trash").join(d)).unwrap();
+    }
+    let (item, there, note) = (run.join("work/x.jpg"), run.join("data/Trash/files/x.jpg"), run.join("data/Trash/info/x.jpg.trashinfo"));
+    for what in ["not empty", "gone", "changed", "noted", "ours"] {
+        std::fs::write(&item, "made up").unwrap();
+        let seats = Seats::before(&item).unwrap();
+        std::fs::write(&there, if what == "not empty" { "theirs" } else { "" }).unwrap();
+        match what {
+            "gone" => std::fs::remove_file(&item).unwrap(),
+            "changed" => std::fs::write(&item, "made up, longer").unwrap(),
+            "noted" => std::fs::write(&note, "theirs").unwrap(),
+            _ => {}
+        }
+        seats.clear();
+        assert_eq!((there.exists(), note.exists()), (what != "ours", what == "noted"), "{what}");
+        let _ = (std::fs::remove_file(&there), std::fs::remove_file(&note));
+    }
 }
