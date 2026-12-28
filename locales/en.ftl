@@ -173,6 +173,7 @@ trash-emptying-stopped = Emptying the trash has stopped: the files that were not
 error-trash-folder-stays = **{ $detail }** stayed in the trash: it holds something the server does not show, perhaps a broken link.
 error-trash-stays = The trash still holds something the server does not show, perhaps a broken link.
 error-replaced-trash = **"{ $name }"** was already there and could not be moved to the trash: it was not replaced and is unchanged.
+error-replaced-not-back = **"{ $name }"** could be neither replaced nor put back in its place: it is in the trash.
 error-not-found = Not found: **{ $detail }**
 error-bad-name = The name of **"{ $detail }"** has characters EyeCanSee cannot read.
     Rename it in the file manager to open it.
@@ -2456,6 +2457,8 @@ undo-save-done = **{ $name }** is as it was before the save. The version saved i
 undo-save-changed = **{ $name }** was left as it is: it was changed, renamed or removed after the save.
 undo-save-gone = **{ $name }** was left as it is: the original is no longer in the trash.
 undo-save-failed = The save of **{ $name }** was not undone: the file is as it was saved.
+undo-save-not-back = **"{ $name }"** could not be put back in its place: the original and the saved version are in the trash.
+undo-save-one-left = **"{ $name }"** could not be put back in its place: only one of the two versions is in the trash.
 
 ## Pages of a PDF: errors of the engine (src/pdf_engine/write.rs)
 pdf-error-write = The PDF engine could not make the new PDF. The original is as it was.

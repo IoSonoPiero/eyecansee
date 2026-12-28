@@ -306,6 +306,8 @@ impl App {
             Why::Cancelled => return,
             Why::Changed | Why::Arrived => "undo-save-changed",
             Why::Gone | Why::InTrash => "undo-save-gone",
+            Why::BothInTrash => "undo-save-not-back",
+            Why::OneInTrash => "undo-save-one-left",
             Why::Taken | Why::Failed(_) => "undo-save-failed",
         };
         let mut text = self.i18n.t_args(id, &[("name", &name)]);
@@ -453,6 +455,30 @@ pub(crate) mod tests {
         let ctx = h.ctx.clone();
         h.app.undone_save(&ctx, rec, &Report { left: vec![(PathBuf::from("a.png"), Why::Changed)], ..Report::default() });
         assert!(h.app.notice.as_ref().is_some_and(|n| n.warning && n.title == h.app.i18n.t("menu-undo-save")));
+    }
+
+    /// RIMSOS: neither version of a save undone came back: the message says whether both are in the trash.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_save_that_does_not_come_back_is_told() {
+        if crate::audit_family_1::own_folder("file_undo_app::tests::a_save_that_does_not_come_back_is_told") {
+            return;
+        }
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("undo-save-both", &["a.png"]));
+        let ctx = h.ctx.clone();
+        let cases = [
+            ("en", Why::BothInTrash, "could not be put back in its place: the original and the saved version are in the trash."),
+            ("it", Why::BothInTrash, "non si è potuto rimettere al suo posto: l'originale e la versione salvata sono nel cestino."),
+            ("en", Why::OneInTrash, "could not be put back in its place: only one of the two versions is in the trash."),
+            ("it", Why::OneInTrash, "non si è potuto rimettere al suo posto: nel cestino c'è solo una delle due versioni."),
+        ];
+        for (lang, why, sentence) in cases {
+            let Last::Local(rec) = record(false) else { unreachable!() };
+            h.app.i18n = I18n::new(lang);
+            h.app.notice = None;
+            h.app.undone_save(&ctx, rec, &Report { left: vec![(PathBuf::from("a.png"), why)], ..Report::default() });
+            assert!(h.app.notice.as_ref().is_some_and(|n| n.warning && plain(&n.text).ends_with(sentence)), "{lang}");
+        }
     }
 
     /// The whole app: a file cut and pasted into a folder, then Ctrl+Z in the grid puts it back,

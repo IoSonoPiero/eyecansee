@@ -256,7 +256,7 @@ pub(super) async fn take_back(to: &Store, path: &str, p: &Progress) -> bool {
         }
     }
     let back = match away {
-        Some(away) => tokio::task::spawn_blocking(move || crate::replaced::back_now(&away)).await.unwrap_or(false),
+        Some(away) => tokio::task::spawn_blocking(move || crate::replaced::back_now(&away)).await.is_ok_and(|r| r.is_ok()),
         None => true,
     };
     p.did.lock().unwrap().retain(|d| match d {

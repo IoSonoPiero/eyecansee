@@ -172,6 +172,7 @@ trash-emptying-stopped = Lo svuotamento del cestino si è fermato: i file non el
 error-trash-folder-stays = **{ $detail }** è rimasta nel cestino: contiene qualcosa che il server non mostra, forse un collegamento rotto.
 error-trash-stays = Il cestino contiene ancora qualcosa che il server non mostra, forse un collegamento rotto.
 error-replaced-trash = **"{ $name }"** c'era già e non si è potuto spostare nel cestino: non è stato sostituito ed è intatto.
+error-replaced-not-back = **"{ $name }"** non si è potuto né sostituire né rimettere al suo posto: è nel cestino.
 error-not-found = Non trovato: **{ $detail }**
 error-bad-name = Il nome di **"{ $detail }"** ha caratteri che EyeCanSee non sa leggere.
     Rinominalo nel file manager per aprirlo.
@@ -2464,6 +2465,8 @@ undo-save-done = **{ $name }** è tornato com'era prima del salvataggio. La vers
 undo-save-changed = **{ $name }** è rimasto com'è: è stato cambiato, rinominato o tolto dopo il salvataggio.
 undo-save-gone = **{ $name }** è rimasto com'è: l'originale non è più nel cestino.
 undo-save-failed = Il salvataggio di **{ $name }** non è stato annullato: il file è come l'hai salvato.
+undo-save-not-back = **"{ $name }"** non si è potuto rimettere al suo posto: l'originale e la versione salvata sono nel cestino.
+undo-save-one-left = **"{ $name }"** non si è potuto rimettere al suo posto: nel cestino c'è solo una delle due versioni.
 
 ## Pagine di un PDF: errori del motore (src/pdf_engine/write.rs)
 pdf-error-write = Il motore PDF non è riuscito a fare il PDF nuovo. L'originale è rimasto com'era.

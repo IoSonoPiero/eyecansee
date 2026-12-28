@@ -86,11 +86,15 @@ pub fn put_away(file: &Path, how: Deletion) -> Result<Away, Error> {
         let taken = std::fs::read_dir(&trash).map_err(|e| failed(&e))?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         let held = trash.join(crate::source::free_name(&taken, &own));
         crate::source::rename_patient(file, &held).map_err(|e| failed(&e))?;
+        #[cfg(test)]
+        crate::source::arrived::late(&file.join("away"));
         return Ok(Away::Folder { place: file.to_path_buf(), held, size: meta.len(), modified: meta.modified().ok() });
     }
     let (place, from) = (as_kept(file), now());
     ::trash::delete(file).map_err(|e| failed(&e))?;
     log!("paste: {file:?}, replaced, sent to the trash");
+    #[cfg(test)]
+    crate::source::arrived::late(&file.join("away"));
     Ok(Away::System { place, size: meta.len(), from, to: now() })
 }
 
@@ -240,12 +244,21 @@ pub async fn back_from_trash(away: &Away, trash: &Arc<Trash>, half: &Half) -> Re
     tokio::task::spawn_blocking(move || bring_back_told(&away, &trash, &half, crate::source::rename_patient)).await.unwrap_or_else(|e| Err(Why::Failed(e.to_string())))
 }
 
-/// A replaced file whose new one could not take its name after all: back at once.
-/// Whether it is back.
-pub fn back_now(away: &Away) -> bool {
-    let r = bring_back(away, &Trash::read(std::iter::once(away)));
+/// A replaced file whose new one could not take its name after all: back at once. When it does not
+/// come back: `InTrash` if it is still in the trash (looked at again), otherwise `Gone`.
+pub fn back_now(away: &Away) -> Result<(), Why> {
+    let trash = || Trash::read(std::iter::once(away));
+    let r = bring_back(away, &trash());
     log!("paste: {:?} back from the trash, the new file not in its place: {r:?}", away.place());
-    r.is_ok()
+    r.map_err(|_| if there(away, &trash()) { Why::InTrash } else { Why::Gone })
+}
+
+/// `back_now`, the new file refused its name with the system's words `why`: the error that stops the
+/// paste when the file replaced stays in the trash, nothing in its place (RIMSOS). `None`: it is back,
+/// or no longer in the trash.
+pub(crate) fn not_back(away: &Away, why: &str) -> Option<Error> {
+    let own = away.place().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    (back_now(away) == Err(Why::InTrash)).then(|| (crate::fault::REPLACED_NOT_BACK, format!("{own}\u{1}{why}")))
 }
 
 /// What is at the place of a rename over a file (`renamed`).
@@ -270,7 +283,8 @@ pub(crate) enum Renamed {
 /// A move on the same device: `src` of `from` renamed `dest` (in `to_dir` of `to`); `there`: an
 /// item is there, which a rename on this computer replaces. When the paste sends replaced files to
 /// the trash (`Progress::replaced`) that file goes there first, and comes back if the rename fails;
-/// across disks the rename is not tried. `Err`: also a phone gone, or answering nothing, meanwhile.
+/// across disks the rename is not tried. `Err`: also a phone gone, or answering nothing, meanwhile, and
+/// a file that did not come back (`not_back`): the move stops, `src` where it was.
 pub(crate) async fn renamed(from: &Store, src: &str, (to, to_dir, dest): (&Store, &str, &str), there: bool, p: &Progress) -> Result<Renamed, Error> {
     let aside = match p.replaced.how(to, dest).filter(|_| there) {
         Some(how) => match aside(from, src, to, dest, how).await {
@@ -289,7 +303,10 @@ pub(crate) async fn renamed(from: &Store, src: &str, (to, to_dir, dest): (&Store
     };
     if let Err(e) = from.move_into(src, to_dir, name(dest)).await {
         if let Some(a) = away {
-            let _ = tokio::task::spawn_blocking(move || back_now(&a)).await;
+            let why = e.1.clone();
+            if let Ok(Some(e)) = tokio::task::spawn_blocking(move || not_back(&a, &why)).await {
+                return Err(e);
+            }
         }
         // With the phone gone or answering nothing the copy would only wait for it again (P267).
         return match crate::mtp::stops(&[from], &e).await {
@@ -360,6 +377,44 @@ mod tests {
         std::fs::remove_file(dir.join(TRASH_DIR).join("x.jpg")).unwrap();
         assert_eq!(bring_back(&away, &none), Err(Why::Gone));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// RIMSOS: a move whose rename fails (a folder took the place) with the file it replaces already in the
+    /// trash, which cannot come back: the move stops there and says so, the original where it was. With
+    /// that file no longer in the trash the sentence would be false: the copy is tried, as before.
+    #[test]
+    fn a_file_that_does_not_come_back_is_told() {
+        for in_trash in [true, false] {
+            let dir = std::env::temp_dir().join(format!("eyecansee-replaced-not-back-{in_trash}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            for d in ["a", "b"] {
+                std::fs::create_dir_all(dir.join(d)).unwrap();
+                std::fs::write(dir.join(d).join("x.jpg"), d).unwrap();
+            }
+            let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+            let place = op.local_file("b/x.jpg").unwrap();
+            let taken = place.clone();
+            crate::source::arrived::LATE.lock().unwrap().push((place.join("away"), Box::new(move || {
+                std::fs::create_dir(&taken).unwrap();
+                if !in_trash {
+                    std::fs::remove_dir_all(taken.with_file_name(TRASH_DIR)).unwrap();
+                }
+            })));
+            let clip = crate::transfer::Clip { op: op.clone(), base: "/".into(), paths: vec!["a/x.jpg".into()], cut: true, text: String::new() };
+            let p = Progress { replaced: Replaced::Into(Deletion::TrashFolder), ..Default::default() };
+            let choices = std::collections::HashMap::from([("a/x.jpg".to_string(), crate::transfer::Choice::Replace)]);
+            let (_, r) = tokio::runtime::Runtime::new().unwrap().block_on(crate::transfer::run(&clip, &op, "/", "b/", &choices, &p));
+            let (original, held) = (std::fs::read(dir.join("a/x.jpg")), std::fs::read(dir.join("b").join(TRASH_DIR).join("x.jpg")));
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(original.unwrap(), b"a", "in the trash: {in_trash}");
+            assert_eq!(held.ok(), in_trash.then(|| b"b".to_vec()));
+            assert_eq!(r.as_ref().unwrap_err().0 == crate::fault::REPLACED_NOT_BACK, in_trash, "{r:?}");
+            let sentences = [("en", "\"x.jpg\" could be neither replaced nor put back in its place: it is in the trash."), ("it", "\"x.jpg\" non si è potuto né sostituire né rimettere al suo posto: è nel cestino.")];
+            for (lang, sentence) in sentences {
+                let said = crate::transfer_end::quiet_copy(&crate::i18n::I18n::new(lang), true, ["b", "b"], &r, &p).copy;
+                assert_eq!(said.contains(sentence), in_trash, "{said}");
+            }
+        }
     }
 
     /// 25/12: the hidden copy that brings a replaced item back from a trash on another disk is told in the

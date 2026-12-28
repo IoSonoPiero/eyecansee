@@ -146,10 +146,10 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
     } else {
         put_over(&temp, real)
     };
-    if placed.is_err() {
+    if let Err(e) = &placed {
         let _ = std::fs::remove_file(&temp);
-        if let Some(a) = &gone {
-            crate::replaced::back_now(a);
+        if let Some(e) = gone.as_ref().and_then(|a| crate::replaced::not_back(a, &e.to_string())) {
+            return Err(e);
         }
     }
     placed.map(|()| gone).map_err(at(real, "replace"))
@@ -472,6 +472,23 @@ mod tests {
             assert_eq!(&buf[..n.max(0) as usize], b"kept");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// RIMSOS: the new file of a copy finds a folder in its place, the one before already in the trash:
+    /// the error says it is there, and nothing hidden is left.
+    #[test]
+    fn a_file_replaced_that_stays_in_the_trash_is_told() {
+        let (dir, op, rt) = setup("not-back");
+        let place = op.local_file("a.jpg").unwrap();
+        std::fs::write(&place, b"old").unwrap();
+        let taken = place.clone();
+        crate::source::arrived::LATE.lock().unwrap().push((place.join("away"), Box::new(move || std::fs::create_dir(taken).unwrap())));
+        let r = rt.block_on(super::super::write_replacing(&op, "a.jpg", 3, super::super::whole(b"new".to_vec()), Some(true), Some(crate::source::Deletion::TrashFolder), None));
+        let (left, held) = (names(&dir), std::fs::read(dir.join(crate::source::TRASH_DIR).join("a.jpg")));
+        std::fs::remove_dir_all(&dir).unwrap();
+        let e = r.unwrap_err();
+        assert!(e.0 == crate::fault::REPLACED_NOT_BACK && e.1.starts_with("a.jpg\u{1}"), "{e:?}");
+        assert_eq!((left, held.unwrap()), (vec![crate::source::TRASH_DIR.to_string(), "a.jpg".to_string()], b"old".to_vec()));
     }
 
     /// #377 (Piero, 30/11): a file replaced by a paste goes to the trash (here the `.EyeCanSee-trash`
