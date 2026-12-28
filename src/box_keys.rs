@@ -79,6 +79,32 @@ pub(crate) fn f6(ctx: &egui::Context, raw_input: &mut egui::RawInput) {
     focus(ctx, boxes[at.map_or(0, |i| (i + 1) % boxes.len())]);
 }
 
+/// The box `name` of a work under way, in the corner, titled `title`: the item it is on, the counts, the bar at
+/// `fraction` and Cancel, grey once pressed (`cancelling`). Whether Cancel was pressed now.
+pub(crate) fn work_box(ctx: &egui::Context, i18n: &crate::i18n::I18n, (name, title): (&'static str, &str), (current, counts): (&str, &str), fraction: f32, cancelling: bool) -> bool {
+    let shown = egui::Window::new(i18n.t(title))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::RIGHT_BOTTOM, offset(ctx, name))
+        .show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.add(egui::Label::new(egui::RichText::new(current).family(egui::FontFamily::Name(crate::BOLD.into()))).truncate());
+            ui.label(counts);
+            ui.scope(|ui| {
+                ui.visuals_mut().extreme_bg_color = ui.visuals().widgets.inactive.bg_fill;
+                let fill = crate::theme::accent(ui.visuals());
+                ui.add(egui::ProgressBar::new(fraction).fill(fill).desired_height(16.0).show_percentage());
+            });
+            let cancel = ui.add_enabled(!cancelling, egui::Button::new(i18n.t("delete-no")));
+            mark(&cancel);
+            cancel.clicked()
+        });
+    shown.is_some_and(|r| {
+        drawn(ctx, name, r.response.rect.height());
+        r.inner == Some(true)
+    })
+}
+
 impl App {
     /// Before the frame, on the grid: with the keyboard on a control of a box, Tab goes to the next one, or
     /// from the last one to the first item of the grid; Shift+Tab to the one before, or from the

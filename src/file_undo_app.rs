@@ -236,27 +236,8 @@ impl App {
         let counts = self.i18n.t_args("undo-counts", &[("n", &done.to_string()), ("total", &total.to_string())]);
         let current = u.current.lock().unwrap().clone();
         let cancelling = u.cancel.load(Ordering::Relaxed);
-        let shown = egui::Window::new(self.i18n.t(title))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::RIGHT_BOTTOM, crate::box_keys::offset(ctx, "undo"))
-            .show(ctx, |ui| {
-                ui.set_width(360.0);
-                ui.add(egui::Label::new(egui::RichText::new(current).family(egui::FontFamily::Name(crate::BOLD.into()))).truncate());
-                ui.label(counts);
-                ui.scope(|ui| {
-                    ui.visuals_mut().extreme_bg_color = ui.visuals().widgets.inactive.bg_fill;
-                    let fill = crate::theme::accent(ui.visuals());
-                    ui.add(egui::ProgressBar::new(fraction).fill(fill).desired_height(16.0).show_percentage());
-                });
-                let cancel = ui.add_enabled(!cancelling, egui::Button::new(self.i18n.t("delete-no")));
-                crate::box_keys::mark(&cancel);
-                if cancel.clicked() {
-                    u.cancel.store(true, Ordering::Relaxed);
-                }
-            });
-        if let Some(r) = shown {
-            crate::box_keys::drawn(ctx, "undo", r.response.rect.height());
+        if crate::box_keys::work_box(ctx, &self.i18n, ("undo", title), (&current, &counts), fraction, cancelling) {
+            u.cancel.store(true, Ordering::Relaxed);
         }
     }
 
