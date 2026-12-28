@@ -78,6 +78,8 @@ pub(super) async fn delete_items(op: &Store, base: &str, items: Vec<(String, sou
             let r = if missing && source::is_trash(&path) { Ok(()) } else { crate::sidecar_follow::delete(op, &path, how, &mut folders).await };
             restoring.clear();
             drop(restoring);
+            // The end of an emptying has its own words, as they were (D440).
+            let r = if emptying { r } else { crate::stick::undone(op, &path, r).await };
             let (failed, stop) = (r.is_err(), !goes_on(&r));
             if failed {
                 // Before the error, as when it was asked after each item.

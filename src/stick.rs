@@ -113,6 +113,20 @@ pub(crate) async fn unread<T>(op: &Store, path: &str, r: Result<T, Error>) -> Re
     }
 }
 
+/// The result `r` of a command on `path` of `op` (Delete, Restore, Rename, New folder, the names asked
+/// before a paste), said of its disk alone when that was unplugged, the error in the log (D458, Kubuntu
+/// 28/12). `unread` waits only on an input/output error; here any may be of a stick pulled out: the
+/// library of the trash and a rename say that the file is not there (2). Not a name taken.
+pub(crate) async fn undone<T>(op: &Store, path: &str, r: Result<T, Error>) -> Result<T, Error> {
+    let (Err((id @ ("error-detail" | crate::source::NOT_FOUND), e)), Some(file)) = (&r, op.local_file(path)) else { return r };
+    let code = fault::os_code(e);
+    if !tokio::task::spawn_blocking(move || lost(&file, code) || goes(&file)).await.unwrap_or(false) {
+        return r;
+    }
+    log!("{path:?}: its disk is no longer there: {id} {e}");
+    Err(("error-detail", GONE.to_string()))
+}
+
 /// Why a work stops at the error `e` of one of its files, read or written in `places` (each a file or
 /// a folder), when a disk was unplugged (D434, 27/12): each file left would be tried for nothing, as
 /// with a phone (`mtp::stops`, asked first). It is `GONE` alone, without a name, which
@@ -225,6 +239,21 @@ fn gone(file: &Path, other: Option<&Path>) -> bool {
 
 #[cfg(not(target_os = "linux"))]
 fn gone(_: &Path, _: Option<&Path>) -> bool {
+    false
+}
+
+/// `gone` of `file` after an error that may be of it alone, its folder deleted too: by the first folder
+/// still there, as `lost`, asked again in case its mount went between the two.
+#[cfg(target_os = "linux")]
+fn goes(file: &Path) -> bool {
+    if devices::gvfs_device(&file.to_string_lossy()) || devices::on_network(file) {
+        return false;
+    }
+    file.ancestors().find(|dir| dir.is_dir()).is_some_and(|dir| gone(&dir.join("any"), None)) || lost(file, None)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn goes(_: &Path) -> bool {
     false
 }
 
@@ -560,6 +589,76 @@ mod tests {
             };
             assert_eq!(said.ends_with(GONE), matches!(how, "read" | "written"), "{how}: {said}");
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The errors of a stick pulled out, as they came (Kubuntu, 28/12): the library of the trash, a
+    /// rename, a new folder. Made-up names.
+    const PULLED_OUT: [&str; 3] = [
+        r#"Error during a `trash` operation: FileSystem { path: "/made-up/a.jpg", source: Os { code: 2, kind: NotFound, message: "No such file or directory" } }"#,
+        "No such file or directory (os error 2)",
+        "Unexpected (temporary) at create_dir, context: { service: fs, path: made-up/new/ } => uncategorized error, source: Input/output error (os error 5)",
+    ];
+
+    /// D458: a command on a stick pulled out says so, whatever its error, also when the disk goes only
+    /// between two looks at it; the error stays as it came with the disk there, its folder deleted too.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_command_on_a_stick_pulled_out_says_so() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let dir = std::env::temp_dir().join(format!("eyecansee-undone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut n = 0;
+        for how in ["at once", "between two looks", "stays", "folder deleted"] {
+            for raw in PULLED_OUT {
+                for id in ["error-detail", crate::source::NOT_FOUND] {
+                    n += 1;
+                    let (stick, looks) = (dir.join(format!("stick{n}")), AtomicU32::new(0));
+                    std::fs::create_dir_all(&stick).unwrap();
+                    let sys = pretend::on_disk(&stick, move |sys| {
+                        if how == "between two looks" && looks.fetch_add(1, Ordering::Relaxed) == 2 {
+                            pretend::gone_from(sys);
+                        }
+                    });
+                    if how == "at once" {
+                        pretend::gone_from(&sys);
+                    }
+                    let path = if how == "folder deleted" { "deleted/a.jpg" } else { "a.jpg" };
+                    let came = Err::<(), _>((id, raw.to_string()));
+                    let said = rt.block_on(undone(&op, &format!("stick{n}/{path}"), came.clone()));
+                    let gone = matches!(how, "at once" | "between two looks");
+                    assert_eq!(said, if gone { Err(("error-detail", GONE.to_string())) } else { came }, "{how}: {raw}");
+                }
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The same on every system, by `lost`: a name taken, what was done, a phone and a server are left as
+    /// they are.
+    #[test]
+    fn only_a_command_that_failed_on_a_disk_is_looked_into() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-undone-pulled-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&dir);
+        std::fs::create_dir_all(dir.join("stick")).unwrap();
+        let disk = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        pretend::pull(&dir.join("stick"));
+        let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new("eyecansee-test-no-phone")));
+        let server = Store::Ftp(crate::ftp::Server::shared(crate::ftp::tests::fake::start().0));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let after = |op: &Store, r: Result<(), Error>| rt.block_on(undone(op, "stick/a.jpg", r));
+        for raw in PULLED_OUT {
+            let came = Err(("error-detail", raw.to_string()));
+            assert_eq!(after(&disk, came.clone()), Err(("error-detail", GONE.to_string())), "{raw}");
+            assert_eq!([after(&phone, came.clone()), after(&server, came.clone())], [came.clone(), came], "{raw}");
+        }
+        let taken = Err(("error-exists", "a.jpg".to_string()));
+        assert_eq!([after(&disk, taken.clone()), after(&disk, Ok(()))], [taken, Ok(())]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

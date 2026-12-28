@@ -227,8 +227,8 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
     let [from, into] = p.tops.get().map_or(["", ""], |[from, into]| [from.as_str(), into.as_str()]);
     let named = |paths: &[String]| paths.iter().map(|path| Entry::below(from, path)).collect::<Vec<_>>();
     let failing = |top: &str, path: &str, why: String, (id, detail): &source::Error| Entry { why, whole: Some(format!("{path}: {}", past_name(source::name(path), &i18n.error(id, detail)).replace('\n', " "))), ..Entry::below(top, path) };
-    // Not replaced (#377): the file there, and the system's words; the whole sentence in Copy.
-    let kept = kept.iter().map(|(_, dest, e)| failing(into, dest, e.1.split_once('\u{1}').map_or(e.1.as_str(), |(_, raw)| raw).to_string(), e));
+    // Not replaced (#377): the file there, and why; the whole sentence in Copy.
+    let kept = kept.iter().map(|(_, dest, e)| failing(into, dest, i18n.why_under(e.0, e.1.split_once('\u{1}').map_or(e.1.as_str(), |(_, raw)| raw)), e));
     let folder = failed.iter().any(|(path, _)| path.ends_with('/'));
     // No original stayed where it was when all of them went away (D437); `count` says it already.
     let failed_why = if count.is_some() || failed.iter().all(|(_, e)| source::is_gone(e)) { "" } else { "copy-failed-why" };
@@ -610,6 +610,21 @@ mod tests {
             let text = plain(&n.text);
             assert!(n.warning && text.contains(heading) && text.contains("- b/x.jpg: Permission denied"), "{text}");
             assert!(n.copy.unwrap().contains("b/x.jpg: \"x.jpg\""), "the whole sentence in Copy");
+        }
+    }
+
+    /// D458: why the trash of Linux refused it, in words, in the list and in Copy.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn files_not_replaced_told_in_words() {
+        let raw = ::trash::Error::FileSystem { path: "/made-up/x.jpg".into(), source: std::io::Error::from_raw_os_error(28) };
+        for (lang, why) in [("en", "no space left on the disk"), ("it", "sul disco non c'è più spazio")] {
+            let p = crate::transfer::Progress::default();
+            p.not_replaced.lock().unwrap().push(("a/x.jpg".into(), "b/x.jpg".into(), (crate::fault::REPLACED_TRASH, format!("x.jpg\u{1}{raw}"))));
+            let n = super::transfer_notice(&crate::i18n::I18n::new(lang), false, ["/b/"; 2], &Ok(()), &p).unwrap();
+            let (text, copy) = (plain(&n.text), n.copy.unwrap());
+            assert!(text.contains(&format!("- b/x.jpg: {why}")) && copy.contains(why), "{text}\n{copy}");
+            assert!(!text.contains("Os {") && !copy.contains("Os {"), "{text}\n{copy}");
         }
     }
 
