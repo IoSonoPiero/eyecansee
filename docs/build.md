@@ -15,7 +15,7 @@ cargo build --release
 ./target/release/eyecansee ~/Pictures
 ```
 
-This is built and tested on Fedora. On other distributions the packages have other names.
+This is built and tested on Fedora.
 
 `./install-linux.sh` builds and installs it for the current user (applications menu, "Open with"), without `sudo`. `./install-linux.sh --uninstall` removes it.
 
@@ -27,7 +27,7 @@ The tests:
 cargo test
 ```
 
-The tests of the videos need three more things, or they skip themselves: libmpv (`sudo dnf install mpv-libs`), an `ffmpeg` that has the `libx264` encoder (Fedora's own `ffmpeg-free` does not: the `ffmpeg` of [RPM Fusion](https://rpmfusion.org/Configuration) does), and a sound output.
+The tests of the videos need three more things: libmpv (`sudo dnf install mpv-libs`), an `ffmpeg` that has the `libx264` encoder (Fedora's own `ffmpeg-free` does not: the `ffmpeg` of [RPM Fusion](https://rpmfusion.org/Configuration) does), and a sound output.
 
 ## Windows
 
@@ -83,6 +83,6 @@ cargo build --release --no-default-features --features heif,magick,pdf,print
 .\target\release\eyecansee.exe $env:USERPROFILE\Pictures
 ```
 
-The four variables hold only for that PowerShell window: set them again in a new one, or the build stops with an error about `pkg-config`. The first build takes about 10 minutes and about 4.5 GB.
+The four variables hold only for that PowerShell window: set them again in a new one. The first build takes about 10 minutes and about 4.5 GB.
 
 `cargo test` runs the tests, with the same variables set (about 15 GB in all). The tests of the videos skip themselves without libmpv and FFmpeg, and say so: the Windows job in [`ci.yml`](../.github/workflows/ci.yml) shows where to put them.

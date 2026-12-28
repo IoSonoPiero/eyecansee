@@ -21,8 +21,8 @@
       <li xml:lang="it">Visore con zoom, dettagli della foto (fotocamera, esposizione, data, posizione) e presentazione</li>
       <li>Copy, move, rename and delete, also between devices, with a trash on every device</li>
       <li xml:lang="it">Copia, sposta, rinomina ed elimina, anche tra dispositivi, con un cestino su ogni dispositivo</li>
-      <li>Videos with thumbnails, playback with sound, their details, and conversion with FFmpeg (MP4, MKV, WebM, H.264, HEVC, AV1, VP9…), on the graphics card when it can</li>
-      <li xml:lang="it">Video con miniature, riproduzione con l'audio, dettagli e conversione con FFmpeg (MP4, MKV, WebM, H.264, HEVC, AV1, VP9…), sulla scheda video quando può</li>
+      <li>Videos with thumbnails, playback with sound, their details, and conversion with FFmpeg (MP4, MKV, WebM, H.264, HEVC, AV1, VP9…), on the graphics card</li>
+      <li xml:lang="it">Video con miniature, riproduzione con l'audio, dettagli e conversione con FFmpeg (MP4, MKV, WebM, H.264, HEVC, AV1, VP9…), sulla scheda video</li>
       <li>3D models and CAD drawings in the grid and in the viewer, exported to other formats</li>
       <li xml:lang="it">Modelli 3D e disegni CAD nella griglia e nel visore, esportati in altri formati</li>
       <li>PDF documents in the grid and in the viewer, with text to copy and search, and printing of images and PDFs</li>
@@ -108,7 +108,7 @@
           <li>Ctrl+C copies the image shown, or the frame of a video, to paste it into another program</li>
           <li>EyeCanSee asks once whether to count this copy among those in use; it is off unless you say yes</li>
           <li>A file whose name says another format is saved as what it is, and rotating an MP4 or MOV keeps every track</li>
-          <li>Network folders update by themselves, and one that stops answering no longer freezes the window</li>
+          <li>Network folders update by themselves</li>
           <li>Windows: EyeCanSee is in Default apps with all its formats, and a button opens that page</li>
           <li>Windows: with the Recycle Bin turned off for a disk, Delete says the file goes for good</li>
           <li>Linux: on Wayland a file opened from the file manager brings EyeCanSee to the front</li>
@@ -125,17 +125,16 @@
           <li>Videos: the time under the pointer shows on the timeline, and . and , step one frame forward and back</li>
           <li>A picture opened from a phone or a server is not downloaded again to save it</li>
           <li>Every window that asks something can be used with the keyboard: Tab, the arrows, Enter and Space; F6 reaches Cancel of a job under way</li>
-          <li>Phones: copies and moves to the memory card now end up there, and a big file copied inside the phone no longer ends with an error or leaves EyeCanSee waiting forever</li>
+          <li>Phones: copies and moves to the memory card now end up there</li>
           <li>The left panel shows the folder last opened on each phone, server or disk, and going back to it reopens that folder</li>
-          <li>Windows: if the Vulkan driver stops EyeCanSee at startup, the next start goes back to DirectX 12 by itself</li>
-          <li>Linux: without a dedicated graphics card EyeCanSee draws with the integrated one, and a window that cannot be opened is told in a message</li>
+          <li>Linux: without a dedicated graphics card EyeCanSee draws with the integrated one</li>
           <li>Export as a 3D model keeps textures and materials in OBJ, shows its progress and can be cancelled</li>
           <li>The CAD engine is now Open CASCADE 8.0.2</li>
           <li>Messages put each sentence on a line of its own and show names and folders in bold, and lists of names can be copied whole</li>
           <li>Faster with large folders, 3D models, drawings and the editor; many fixes in saving, metadata, copies and videos</li>
           <li>Security: crafted pictures, 3D models, drawings and servers can no longer close EyeCanSee or fill the memory, and downloads are checked before they are unpacked</li>
           <li>Linux: the temporary copies of videos and of CAD models can no longer be read by other users of the computer</li>
-          <li>Linux: in rare cases a video could crash EyeCanSee while mpv first tried Vulkan decoding; mpv now goes straight to the graphics card's own decoders</li>
+          <li>Linux: mpv now goes straight to the graphics card's own decoders</li>
         </ul>
       </description>
     </release>
@@ -147,12 +146,12 @@
           <li>Videos can be rotated without being encoded again; Save frame as… saves the current frame; in full screen the controls hide until the mouse moves</li>
           <li>Convert… also converts audio files, to MP3, AAC, Opus, FLAC, WAV or Ogg Vorbis, keeping their tags and cover art; Resize in the right-click menu, with ready-made sizes</li>
           <li>Save as… lets you choose the folder; Save as, Convert and the editor can leave out the GPS position, or all the metadata</li>
-          <li>Saving DSC_0001.JPG as JPEG no longer replaces the original: names that differ only in upper or lower case count as one</li>
+          <li>Saving DSC_0001.JPG as JPEG: names that differ only in upper or lower case count as one</li>
           <li>The .xmp file of Lightroom or darktable next to a photo is read, kept in copies and goes with the photo</li>
           <li>Image editor: resize the image, rotate objects with a handle, rotate and flip a pasted piece, and File &gt; Open from clipboard</li>
           <li>CAD drawings and 3D models: Measure, a Layers panel, Compare drawings, the title block in the details, and a section view of models</li>
           <li>Thumbnails: size, dimensions, date or duration under each one</li>
-          <li>Windows: entering full screen no longer makes the screen flash; EyeCanSee now draws with DirectX 12</li>
+          <li>Windows: EyeCanSee now draws with DirectX 12</li>
           <li>A tip at startup, once a day</li>
           <li>Security: a crafted compressed glTF or GLB 3D model is now refused</li>
         </ul>
