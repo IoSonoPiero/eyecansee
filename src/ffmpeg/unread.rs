@@ -1,0 +1,216 @@
+//! What FFmpeg says of an original it could not read to its end, ending with 0 all the same: whether
+//! the file is damaged, and converted as far as it goes, or its disk no longer gives it (VIDTRO, VIDMOT).
+
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// A new file cut short: `Unread` counts more, whichever is said first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) enum Cut {
+    /// For a reason that a damaged file gives as well as a disk that went.
+    Unsure,
+    /// The original can no longer be read.
+    Unread,
+}
+
+/// The reasons of a damaged file: its data, and a size in it that is more than the memory there is
+/// (both seen on files damaged for the test).
+const DAMAGED: [&str; 2] = ["Invalid data found when processing input", "Cannot allocate memory"];
+
+/// The reasons of a disk, a share or a device that no longer gives the file. Any other is looked into
+/// (`reads_whole`): "Invalid argument" is what Windows gives for a stick pulled out.
+const UNREAD: [&str; 6] = ["Input/output error", "No such device", "No such device or address", "Transport endpoint is not connected", "Stale file handle", "Remote I/O error"];
+
+/// Whether a line of FFmpeg says that it could not go on reading `input` (a stick or a share gone, a
+/// sector that cannot be read): it ends with 0 all the same, the new file cut there. In the words of
+/// 6.1 and later, then of 6.0. Those before name the file, for damaged ones too, and only the reasons
+/// of `UNREAD` tell them apart (4.4 and 5.1 tried in containers on 2026-12-27); of an MP4 or a MOV 4.4
+/// never gives it: there it stays unseen. `None` too for a damaged file.
+pub(super) fn cut_short(line: &str, input: &str) -> Option<Cut> {
+    if line.strip_prefix(input).and_then(|l| l.strip_prefix(": ")).is_some_and(|why| UNREAD.contains(&why)) {
+        return Some(Cut::Unread);
+    }
+    // After "[in#0/avi @ 0x5]" or nothing: a title with the same words has its name before them.
+    let said = line.strip_prefix('[').and_then(|l| l.split_once("] ")).map_or(line, |(_, said)| said);
+    let before_6_1 = || said.strip_prefix("Error demuxing input file ")?.split_once(": ").map(|(_, why)| why);
+    match said.strip_prefix("Error during demuxing: ").or_else(before_6_1)? {
+        why if DAMAGED.contains(&why) => None,
+        why if UNREAD.contains(&why) => Some(Cut::Unread),
+        _ => Some(Cut::Unsure),
+    }
+}
+
+/// Whether `input` can be read again to its end, so that what stopped FFmpeg is in the file itself.
+/// From its disk, not from what the system keeps in memory of it, and the disk still there after it.
+/// `cancel` stops it: not read.
+pub(super) fn reads_whole(input: &Path, cancel: &AtomicBool) -> bool {
+    crate::crypt::forget_cached(input);
+    let read = File::open(input).and_then(|mut file| {
+        let size = file.metadata()?.len();
+        to_its_end(&mut file, size, cancel)
+    });
+    log!("ffmpeg: {input:?} read again to its end: {read:?}");
+    read.unwrap_or(false) && !crate::stick::lost(input, None)
+}
+
+/// Whether `file` gives all of its `size` bytes before its end, and `cancel` did not stop it.
+fn to_its_end(file: &mut impl Read, size: u64, cancel: &AtomicBool) -> std::io::Result<bool> {
+    let (mut piece, mut done) = (vec![0; 1 << 20], 0);
+    while !cancel.load(Ordering::Relaxed) {
+        match file.read(&mut piece) {
+            Ok(0) => return Ok(done >= size),
+            Ok(n) => done += n as u64,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{run, run_and, run_over};
+    use super::*;
+
+    const DAMAGE: &str = "[in#0/avi @ 0x5] Error during demuxing: Invalid data found when processing input";
+    const GONE: &str = "[in#0/avi @ 0x5] Error during demuxing: Input/output error";
+    /// As Windows 11 said it of a stick pulled out (FFmpeg 9.1), and as a damaged file may.
+    const UNSURE: &str = "[in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 0x5] Error during demuxing: Invalid argument";
+
+    /// VIDTRO: the lines of an FFmpeg that could not read its input to the end, as they were written on
+    /// Windows 11 with the stick pulled out (9.1) and on Linux with a read that fails (9.0, 4.4); not
+    /// those of a file cut or damaged, nor the same words in a title. That of 6.0 from its sources.
+    /// VIDMOT: a reason that says neither is told apart.
+    #[test]
+    fn an_input_not_read_to_its_end_is_told() {
+        let said = |line: &str| cut_short(line, "/made-up/clip.mkv");
+        for line in [
+            "[in#0/matroska,webm @ 0x558d916b7240] Error during demuxing: Input/output error",
+            "[in#0/matroska,webm @ 0x558d916b7240] Error during demuxing: No such device",
+            "Error demuxing input file 0: Input/output error",
+            "/made-up/clip.mkv: Input/output error",
+        ] {
+            assert_eq!(said(line), Some(Cut::Unread), "{line}");
+        }
+        for line in [
+            "[in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 000002baf0ddab40] Error during demuxing: Invalid argument",
+            "[in#0/avi @ 0x5622ffc41880] Error during demuxing: A made-up reason",
+            "Error demuxing input file 0: Invalid argument",
+        ] {
+            assert_eq!(said(line), Some(Cut::Unsure), "{line}");
+        }
+        for line in [
+            "[in#0/avi @ 0x5622ffc41880] Error during demuxing: Cannot allocate memory",
+            "[in#0/avi @ 0x5622ffc41880] Error during demuxing: Invalid data found when processing input",
+            "Error demuxing input file 0: Invalid data found when processing input",
+            "/made-up/clip.mkv: Invalid data found when processing input",
+            "/made-up/clip.mkv: Cannot allocate memory",
+            "/made-up/clip.mkv: corrupt input packet in stream 0",
+            "[in#0/matroska,webm @ 0x558d916b7540] Read error",
+            "[mov,mp4,m4a,3gp,3g2,mj2 @ 0x55707d79d200] stream 1, offset 0x566a1: partial file",
+            "[aist#0:1/aac @ 0x557d5d235e40] [dec:aac @ 0x557d5d29d840] Error submitting packet to decoder: Invalid data found when processing input",
+            "    title           : Error during demuxing: Input/output error",
+            "",
+        ] {
+            assert_eq!(said(line), None, "{line}");
+        }
+        assert_eq!(cut_short("/made-up/clip.mkv: Input/output error", ""), None, "no input");
+        assert!(Some(Cut::Unread) > Some(Cut::Unsure) && Some(Cut::Unsure) > None, "the one that counts more");
+    }
+
+    /// This program run again as an FFmpeg that ends with 0 (`made_up`), on Windows too, where there is no
+    /// `sh`: it says its last argument. Without `-i`, among all the tests, it does nothing.
+    #[test]
+    fn a_made_up_ffmpeg() {
+        let args: Vec<String> = std::env::args().collect();
+        if args.iter().any(|a| a == "-i") {
+            eprintln!("{}", args.last().unwrap());
+        }
+    }
+
+    /// The program and the arguments of an FFmpeg that says `line` of `input` and ends with 0.
+    fn made_up(input: &Path, line: &str) -> (std::path::PathBuf, Vec<String>) {
+        let args = ["ffmpeg::unread::tests::a_made_up_ffmpeg", "--exact", "--nocapture", "--", "-i", &input.to_string_lossy(), line].map(String::from);
+        (std::env::current_exe().unwrap(), args.to_vec())
+    }
+
+    /// A folder of this test with a made-up video in it, "clip.mp4".
+    fn folder(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("eyecansee-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("clip.mp4"), b"a made-up video").unwrap();
+        dir
+    }
+
+    /// VIDMOT: FFmpeg ends with 0, the new file cut short. A damaged file is converted, one that can no
+    /// longer be read is not. For any other reason the original decides: read again to its end it is
+    /// damaged; not there any more, not readable, or on a disk that went while the system still
+    /// had it in memory, it is refused. Always refused where the new file takes its place.
+    #[test]
+    fn an_original_cut_short_is_read_again_when_in_doubt() {
+        let dir = folder("cut-short");
+        let (clip, missing) = (dir.join("clip.mp4"), dir.join("missing.mp4"));
+        let on_disk = dir.join("disk").join("clip.mp4");
+        std::fs::create_dir(dir.join("disk")).unwrap();
+        crate::stick::pretend::pull(&dir.join("disk"));
+        std::fs::remove_file(dir.join("disk")).unwrap();
+        std::fs::create_dir(dir.join("disk")).unwrap();
+        std::fs::write(&on_disk, b"a made-up video").unwrap();
+        let ran = |input: &Path, line: &str| {
+            let (program, args) = made_up(input, line);
+            run(&program, &args, |_| {}, &AtomicBool::new(false))
+        };
+        let (program, args) = made_up(&clip, UNSURE);
+        let over = run_over(&program, &args, |_| {}, &AtomicBool::new(false));
+        // A folder opens on Linux and gives an error when it is read; on Windows it does not open.
+        let got = [(&clip, "nothing wrong"), (&missing, DAMAGE), (&clip, GONE), (&clip, UNSURE), (&missing, UNSURE), (&dir, UNSURE), (&on_disk, UNSURE)].map(|(input, line)| ran(input, line));
+        std::fs::remove_dir_all(&dir).unwrap();
+        let refused = Err(crate::fault::said(crate::fault::JOB_UNREADABLE, ""));
+        assert_eq!(got, [Ok(()), Ok(()), refused.clone(), Ok(()), refused.clone(), refused.clone(), refused.clone()]);
+        assert_eq!(over, refused, "in the place of the original");
+    }
+
+    /// VIDMOT: Cancel while the original is read again stops the reading at the next piece, and the
+    /// job as cancelled, not as a file that cannot be read.
+    #[test]
+    fn cancel_stops_the_reading_again() {
+        struct Endless<'a>(&'a AtomicBool, u32);
+        impl Read for Endless<'_> {
+            fn read(&mut self, piece: &mut [u8]) -> std::io::Result<usize> {
+                self.1 += 1;
+                assert!(self.1 < 3, "read on after Cancel");
+                self.0.store(self.1 == 2, Ordering::Relaxed);
+                Ok(piece.len())
+            }
+        }
+        let cancel = AtomicBool::new(false);
+        assert!(!to_its_end(&mut Endless(&cancel, 0), 0, &cancel).unwrap());
+        let dir = folder("cut-cancel");
+        let (program, args) = made_up(&dir.join("clip.mp4"), UNSURE);
+        let cancel = AtomicBool::new(false);
+        let r = run_and(&program, &args, |_| {}, &cancel, |input| {
+            cancel.store(true, Ordering::Relaxed);
+            reads_whole(input, &cancel)
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(r, Err("cancelled".to_string()));
+    }
+
+    /// A file that gives less than it holds, without an error, or an error half way, is not read whole.
+    #[test]
+    fn less_than_the_whole_file_is_not_whole() {
+        struct Fails;
+        impl Read for Fails {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("made-up error"))
+            }
+        }
+        let go = AtomicBool::new(false);
+        assert!(to_its_end(&mut &b"made up"[..], 7, &go).unwrap());
+        assert!(!to_its_end(&mut &b"made up"[..], 8, &go).unwrap());
+        assert!(to_its_end(&mut b"made up".chain(Fails), 7, &go).is_err());
+    }
+}

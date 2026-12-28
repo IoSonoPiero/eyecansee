@@ -15,6 +15,7 @@ use crate::ffmpeg_tracks::Tracks;
 use crate::transform::Turn;
 
 mod system;
+mod unread;
 
 #[cfg(all(test, unix))]
 pub(crate) use system::WAITED;
@@ -626,25 +627,39 @@ fn parse_list(list: &str, kind: char) -> Vec<String> {
 }
 
 /// Runs ffmpeg with `args`; `progress` gets 0 to 1. `cancel` stops it: the caller removes what
-/// was written. The error is ffmpeg's last lines; one too when the input was not read to its end
-/// (`read_failed`), which FFmpeg takes for a success.
+/// was written. The error is ffmpeg's last lines; one too when the input can no longer be read to its
+/// end, which FFmpeg takes for a success: in doubt it is read again (`unread`), and a damaged one is
+/// converted as far as it goes.
 pub fn run(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &AtomicBool) -> Result<(), String> {
+    run_and(program, args, progress, cancel, |input| unread::reads_whole(input, cancel))
+}
+
+/// `run` for a new file that takes the place of its input: in doubt it is an error, and the original stays.
+pub fn run_over(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &AtomicBool) -> Result<(), String> {
+    run_and(program, args, progress, cancel, |_| false)
+}
+
+/// `run`, with `damaged` telling, when FFmpeg's reason does not, whether the input it could not read to
+/// its end is damaged and not out of reach.
+fn run_and(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &AtomicBool, damaged: impl FnOnce(&Path) -> bool) -> Result<(), String> {
     let mut child = command(program).args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     // stderr: the length of the input ("Duration: 00:01:02.03"), and the last lines for an error.
     let length = Arc::new(Mutex::new(None::<f64>));
     let tail = Arc::new(Mutex::new(Vec::<String>::new()));
-    let cut = Arc::new(AtomicBool::new(false));
+    let cut = Arc::new(Mutex::new(None::<unread::Cut>));
     let input = args.iter().skip_while(|a| *a != "-i").nth(1).cloned().unwrap_or_default();
     let (l, t, c, err) = (length.clone(), tail.clone(), cut.clone(), child.stderr.take().expect("piped"));
+    let original = PathBuf::from(&input);
     let reader = crate::logging::spawn_named("ffmpeg-stderr", move || {
         for line in lossy_lines(err) {
             if let Some(d) = line.trim().strip_prefix("Duration: ").and_then(|d| clock(d.split(',').next()?)) {
                 l.lock().unwrap().get_or_insert(d);
             }
-            if read_failed(&line, &input) {
+            if let Some(why) = unread::cut_short(&line, &input) {
                 // Here, not only with the last lines: an encoder may count its work after it.
                 log!("ffmpeg could not read its input to the end: {line}");
-                c.store(true, Ordering::Relaxed);
+                let mut c = c.lock().unwrap();
+                *c = (*c).max(Some(why));
             }
             let mut t = t.lock().unwrap();
             t.push(line);
@@ -675,10 +690,16 @@ pub fn run(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &Ato
     }
     let tail = tail.lock().unwrap();
     if status.success() {
-        if !cut.load(Ordering::Relaxed) {
+        let Some(why) = *cut.lock().unwrap() else { return Ok(()) };
+        log!("ffmpeg ended with 0, the new file is cut short ({why:?}): {}", tail.join("\n"));
+        let damaged = why == unread::Cut::Unsure && damaged(&original);
+        // Also while it was read again.
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
+        if damaged {
             return Ok(());
         }
-        log!("ffmpeg ended with 0, the new file is cut short: {}", tail.join("\n"));
         return Err(crate::fault::said(crate::fault::JOB_UNREADABLE, ""));
     }
     // Nothing written (a crash, a process killed): said in the user's words, with the exit code
@@ -687,24 +708,6 @@ pub fn run(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &Ato
         return Err(crate::fault::said(SILENT, status.code().map_or_else(|| "none".to_string(), |c| c.to_string())));
     }
     Err(tail.join("\n"))
-}
-
-/// Whether a line of FFmpeg says that it could not go on reading `input` (a stick or a share gone, a
-/// sector that cannot be read): it ends with 0 all the same, the new file cut there. In the words of
-/// 6.1 and later, then of 6.0, whatever the reason: it changes with the system. Those before name
-/// the file, for damaged ones too, and only the system's own error tells them apart (4.4 and 5.1 tried
-/// in containers on 2026-12-27); of an MP4 or a MOV 4.4 never gives it: there it stays unseen.
-fn read_failed(line: &str, input: &str) -> bool {
-    // Of a damaged file, which is converted as far as it goes: its data, and a size in it that is
-    // more than the memory there is (both seen on files damaged for the test).
-    const DAMAGED: [&str; 2] = ["Invalid data found when processing input", "Cannot allocate memory"];
-    if line.strip_prefix(input).is_some_and(|why| why == ": Input/output error") {
-        return true;
-    }
-    // After "[in#0/avi @ 0x5]" or nothing: a title with the same words has its name before them.
-    let said = line.strip_prefix('[').and_then(|l| l.split_once("] ")).map_or(line, |(_, said)| said);
-    let before_6_1 = || said.strip_prefix("Error demuxing input file ")?.split_once(": ").map(|(_, why)| why);
-    said.strip_prefix("Error during demuxing: ").or_else(before_6_1).is_some_and(|why| !DAMAGED.contains(&why))
 }
 
 /// Whether a line of FFmpeg, or an error, says that the disk is full: the system's words, always in
@@ -1227,38 +1230,6 @@ mod tests {
         let script = "echo 'Error writing trailer: No space left on device' >&2; for n in 1 2 3 4 5 6 7 8 9; do echo \"count $n\" >&2; done; exit 1";
         let e = super::run(Path::new("sh"), &["-c".to_string(), script.to_string()], |_| {}, &AtomicBool::new(false)).unwrap_err();
         assert!(e.contains("No space left on device") && e.ends_with("count 9") && e.lines().count() == 8, "{e}");
-    }
-
-    /// VIDTRO: the lines of an FFmpeg that could not read its input to the end, as they were written on
-    /// Windows 11 with the stick pulled out (9.1) and on Linux with a read that fails (9.0, 4.4); not
-    /// those of a file cut or damaged, nor the same words in a title. That of 6.0 from its sources.
-    #[test]
-    fn an_input_not_read_to_its_end_is_told() {
-        let failed = |line: &str| read_failed(line, "/made-up/clip.mkv");
-        for line in [
-            "[in#0/mov,mp4,m4a,3gp,3g2,mj2 @ 000002baf0ddab40] Error during demuxing: Invalid argument",
-            "[in#0/matroska,webm @ 0x558d916b7240] Error during demuxing: Input/output error",
-            "Error demuxing input file 0: Input/output error",
-            "/made-up/clip.mkv: Input/output error",
-        ] {
-            assert!(failed(line), "{line}");
-        }
-        for line in [
-            "[in#0/avi @ 0x5622ffc41880] Error during demuxing: Cannot allocate memory",
-            "[in#0/avi @ 0x5622ffc41880] Error during demuxing: Invalid data found when processing input",
-            "Error demuxing input file 0: Invalid data found when processing input",
-            "/made-up/clip.mkv: Invalid data found when processing input",
-            "/made-up/clip.mkv: Cannot allocate memory",
-            "/made-up/clip.mkv: corrupt input packet in stream 0",
-            "[in#0/matroska,webm @ 0x558d916b7540] Read error",
-            "[mov,mp4,m4a,3gp,3g2,mj2 @ 0x55707d79d200] stream 1, offset 0x566a1: partial file",
-            "[aist#0:1/aac @ 0x557d5d235e40] [dec:aac @ 0x557d5d29d840] Error submitting packet to decoder: Invalid data found when processing input",
-            "    title           : Error during demuxing: Input/output error",
-            "",
-        ] {
-            assert!(!failed(line), "{line}");
-        }
-        assert!(!read_failed("/made-up/clip.mkv: Input/output error", ""), "no input");
     }
 
     /// VIDTRO: FFmpeg ends with 0 when its input can no longer be read, the new file cut there: an

@@ -131,7 +131,7 @@ pub fn write(program: &Path, input: &Path, output: &Path, quarters: u8, cancel: 
     let rotation = turned(read_rotation(program, input)?, quarters);
     let a = args(&input.to_string_lossy(), &output.to_string_lossy(), rotation);
     log!("ffmpeg {a:?}");
-    crate::ffmpeg::run(program, &a, &progress, cancel)?;
+    crate::ffmpeg::run_over(program, &a, &progress, cancel)?;
     let got = read_rotation(program, output)?;
     if turned(got, 0) == rotation { Ok(()) } else { Err(format!("rotation {got} written, {rotation} wanted")) }
 }
@@ -503,7 +503,8 @@ mod tests {
     /// VIDTRO: an MKV or a WebM saved turned while it can no longer be read half way, its folder still
     /// there: FFmpeg ends with 0 and the new file, cut, has the rotation asked, and it took the place of
     /// the original. Now the original stays where it was, whole, however it would have gone, and
-    /// nothing else is left. The control: the same FFmpeg that reads it all saves it.
+    /// nothing else is left. The control: the same FFmpeg that reads it all saves it. VIDMOT: also for a
+    /// reason that may be of a damaged file, the original being there to be read.
     #[cfg(unix)]
     #[test]
     fn an_original_not_read_to_its_end_stays() {
@@ -517,6 +518,7 @@ case "$*" in
 *-display_rotation*)
     case "$input" in
     */cut.*) head -c 1000 "$input" > "$last"; echo '[in#0/matroska,webm @ 0x5] Error during demuxing: Input/output error' >&2 ;;
+    */unsure.*) head -c 1000 "$input" > "$last"; echo '[in#0/matroska,webm @ 0x5] Error during demuxing: Invalid argument' >&2 ;;
     *) cat "$input" > "$last" ;;
     esac ;;
 *-turn-out-*) echo 'displaymatrix: rotation of -90.00 degrees' >&2; exit 1 ;;
@@ -530,7 +532,7 @@ esac"#;
         let rt = tokio::runtime::Runtime::new().unwrap();
         let names = |dir: &Path| std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
         let video = |mark: &[u8]| [&b"\x1A\x45\xDF\xA3\x9F\x42\x82\x88"[..], mark, &[7; 4000]].concat();
-        for (name, mark) in [("cut.mkv", &b"matroska"[..]), ("cut.webm", b"webm")] {
+        for (name, mark) in [("cut.mkv", &b"matroska"[..]), ("cut.webm", b"webm"), ("unsure.mkv", b"matroska")] {
             for how in [Deletion::TrashFolder, Deletion::Permanent] {
                 std::fs::write(dir.join(name), video(mark)).unwrap();
                 let saved = rt.block_on(replace(&op, name, 1, how));

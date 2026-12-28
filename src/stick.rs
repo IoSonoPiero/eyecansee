@@ -137,7 +137,7 @@ pub(crate) fn stops(places: &[(&Store, &str)], e: &Error, alone: Option<&str>) -
 /// On Linux by the first folder above still there: on a disk /sys no longer has, or the one where the
 /// desktop had mounted it. `said`: the code of an error of `file` itself, for Windows (`root_gone`).
 #[cfg_attr(not(windows), allow(unused_variables))]
-fn lost(file: &Path, said: Option<i32>) -> bool {
+pub(crate) fn lost(file: &Path, said: Option<i32>) -> bool {
     #[cfg(test)]
     if pretend::pulled(file) {
         return true;

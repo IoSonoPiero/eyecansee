@@ -120,7 +120,7 @@ fn full(from: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
 
 /// Asks the system to let go of what it keeps in memory of `path`, already on the disk: the next
 /// read comes from the disk, and tells one that took the data and did not keep it.
-fn forget_cached(path: &Path) {
+pub(crate) fn forget_cached(path: &Path) {
     #[cfg(target_os = "linux")]
     if let Ok(file) = File::open(path) {
         // SAFETY: a plain call on a file open for its length.
