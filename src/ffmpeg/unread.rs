@@ -9,6 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// A new file cut short: the one that counts more is the last here, whichever is said first.
 #[derive(PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(super) enum Cut {
+    /// Something in the original is damaged and FFmpeg went on past it: only an original that would be
+    /// replaced counts it (`run_over`, D454).
+    Flawed,
     /// The original is damaged.
     Damaged,
     /// For this reason, that a damaged file gives as well as a disk that went.
@@ -44,21 +47,48 @@ const UNREAD: [&str; 16] = [
     "Structure needs cleaning",
 ];
 
+/// What the reader of Matroska and WebM says of a damaged file and goes on, maybe with less of it: in 922 of
+/// the 983 files damaged for the test whose copy came out shorter, in none of the 82 sound ones (4.4, 9.0
+/// and 9.1, 2026-12-28). Not "Unknown-sized element ... inside parent with finite size": a sound file of
+/// GStreamer may give it.
+const FLAWED: [&str; 9] = [
+    "invalid as first byte of an EBML number",
+    "indicated by an EBML number's first byte",
+    "exceeds containing master element",
+    "File ended prematurely",
+    "Invalid track number",
+    "Duplicate element",
+    "for which no syntax for parsing is available",
+    "Error parsing frame sizes",
+    "EBML header parsing failed",
+];
+
+/// The reasons that an FFmpeg before 6.1 gives with the name of the file, of a damaged one it went on with.
+const FLAWED_BEFORE: [&str; 3] = ["Invalid data found when processing input", "Invalid argument", "Cannot allocate memory"];
+
 /// Whether a line of FFmpeg says that it could not go on reading `input` (a stick or a share gone, a
 /// sector that cannot be read): it ends with 0 all the same, the new file cut there. In the words of
 /// 6.1 and later, then of 6.0. Those before name the file, as they do in warnings and of a damaged file
-/// they go on with: only the reasons of `UNREAD` count there (4.4 and 5.1 tried in containers on
-/// 2026-12-27); of an MP4 or a MOV 4.4 never gives one of them: there it stays unseen.
+/// they go on with: only the reasons of `UNREAD` say it there, those of `FLAWED_BEFORE` that it went on
+/// (4.4 and 5.1 tried in containers on 2026-12-27); of an MP4 or a MOV 4.4 never gives one of `UNREAD`:
+/// there it stays unseen. A line of `FLAWED` says that it went on too.
 pub(super) fn cut_short(line: &str, input: &str) -> Option<Cut> {
     // Inside a line that begins with "[" too: after "[in#0/avi @ 0x5] ", or after a warning written without
     // its end of line ("[aac @ 0x5] Clipped noise gain (197 -> 155)Error during demuxing: ...", 9.1). A
     // title with the same words is in a line that begins with spaces.
     let after = |words: &str| if line.starts_with('[') { line.rsplit_once(words).map(|(_, why)| why) } else { line.strip_prefix(words) };
-    if !input.is_empty() && after(&format!("{input}: ")).is_some_and(|why| UNREAD.contains(&why)) {
-        return Some(Cut::Unread);
+    match after(&format!("{input}: ")).filter(|_| !input.is_empty()) {
+        Some(why) if UNREAD.contains(&why) => return Some(Cut::Unread),
+        Some(why) if FLAWED_BEFORE.contains(&why) => return Some(Cut::Flawed),
+        _ => {}
     }
     let before_6_1 = || after("Error demuxing input file ")?.split_once(": ").map(|(_, why)| why);
-    match after("Error during demuxing: ").or_else(before_6_1)? {
+    let Some(why) = after("Error during demuxing: ").or_else(before_6_1) else {
+        // "[matroska,webm @ 0x5] ", "[in#0/matroska,webm @ 0x5] " or "[in#0 @ 0x5] ", by the version.
+        let matroska = line.starts_with('[') && (line.contains("matroska,webm @ ") || line.contains("[in#0 @ "));
+        return (matroska && FLAWED.iter().any(|words| line.contains(words))).then_some(Cut::Flawed);
+    };
+    match why {
         why if DAMAGED.contains(&why) => Some(Cut::Damaged),
         why if UNREAD.contains(&why) => Some(Cut::Unread),
         why => Some(Cut::Unsure(why.to_string())),
@@ -69,7 +99,7 @@ pub(super) fn cut_short(line: &str, input: &str) -> Option<Cut> {
 /// original, converted as far as it goes, as 0.79.0 did.
 pub(super) fn keeps(program: &Path, args: &[String], cut: &Cut, cancel: &AtomicBool) -> bool {
     match cut {
-        Cut::Damaged => true,
+        Cut::Flawed | Cut::Damaged => true,
         Cut::Unsure(_) => damaged(program, args, cut, cancel),
         Cut::Unread => false,
     }
@@ -160,10 +190,6 @@ mod tests {
             assert_eq!(said(line), Some(Cut::Damaged), "{line}");
         }
         for line in [
-            // 4.4, of files that 0.79.0 converted.
-            "/made-up/clip.mkv: Invalid data found when processing input",
-            "/made-up/clip.mkv: Cannot allocate memory",
-            "/made-up/clip.mkv: Invalid argument",
             "/made-up/clip.mkv: corrupt input packet in stream 0",
             "[in#0/matroska,webm @ 0x558d916b7540] Read error",
             "[mov,mp4,m4a,3gp,3g2,mj2 @ 0x55707d79d200] stream 1, offset 0x566a1: partial file",
@@ -175,7 +201,58 @@ mod tests {
         }
         assert_eq!(cut_short("/made-up/clip.mkv: Input/output error", ""), None, "no input");
         let unsure = || Cut::Unsure("made up".into());
-        assert!(Cut::Unread > unsure() && unsure() > Cut::Damaged && Some(Cut::Damaged) > None, "the one that counts more");
+        assert!(Cut::Unread > unsure() && unsure() > Cut::Damaged && Cut::Damaged > Cut::Flawed && Some(Cut::Flawed) > None, "the one that counts more");
+    }
+
+    /// D454: the lines of the reader of Matroska on damaged files, as 9.1, 9.0 and 4.4 write them, and the
+    /// reasons before 6.1; not what it says of a sound file, nor the same words in a title.
+    #[test]
+    fn a_damage_ffmpeg_went_past_is_told() {
+        let said = |line: &str| cut_short(line, "/made-up/clip.mkv");
+        for line in [
+            "0x00 at pos 5 (0x5) invalid as first byte of an EBML number",
+            "Length 5 indicated by an EBML number's first byte 0x08 at pos 5 (0x5) exceeds max length 4.",
+            "Element at 0x5 ending at 0x55 exceeds containing master element ending at 0x50",
+            "File ended prematurely at pos. 5 (0x5)",
+            "Invalid track number 5",
+            "Duplicate element",
+            "Found unknown-length element with ID 0x5 at pos. 0x5 for which no syntax for parsing is available.",
+            "Error parsing frame sizes",
+            "EBML header parsing failed",
+        ] {
+            for from in ["[matroska,webm @ 0x5]", "[in#0/matroska,webm @ 000002baf0ddab40]", "[in#0 @ 0x5]"] {
+                assert_eq!(said(&format!("{from} {line}")), Some(Cut::Flawed), "{from} {line}");
+            }
+            for from in ["    title           :", "    title           : [matroska,webm @ 0x5]", "[mp3 @ 0x5]", "[out#0/matroska @ 0x5]"] {
+                assert_eq!(said(&format!("{from} {line}")), None, "{from} {line}");
+            }
+        }
+        for why in FLAWED_BEFORE {
+            assert_eq!(said(&format!("/made-up/clip.mkv: {why}")), Some(Cut::Flawed), "{why}");
+        }
+        for line in [
+            "Unknown-sized element at 0xff inside parent with finite size",
+            "Found unknown-length element 0x5 other than a cluster at 0x5. Spec-incompliant, but parsing will nevertheless be attempted.",
+            "The tags at index 5 refer to a non-existent track 5.",
+            "Could not find codec parameters for stream 0 (Audio: vorbis): unspecified number of channels",
+        ] {
+            assert_eq!(said(&format!("[in#0/matroska,webm @ 0x5] {line}")), None, "{line}");
+        }
+    }
+
+    /// D454: a damage FFmpeg went past is refused where the new file takes the place of the original, and
+    /// converted as before anywhere else.
+    #[test]
+    fn a_damage_ffmpeg_went_past_counts_only_over_the_original() {
+        let dir = folder("cut-flawed");
+        let clip = dir.join("clip.mp4");
+        for line in ["[matroska,webm @ 0x5] File ended prematurely".to_string(), format!("{}: Invalid data found when processing input", clip.display())] {
+            let (program, args) = made_up(&clip, &line, "nothing wrong");
+            let go = AtomicBool::new(false);
+            assert_eq!(run(&program, &args, |_| {}, &go), Ok(()), "{line}");
+            assert_eq!(run_over(&program, &args, |_| {}, &go), Err(crate::fault::said(crate::fault::JOB_UNREADABLE, "")), "{line}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// VIDMOT: a reason written right after a warning without its end of line, as 9.1 did ("Cannot allocate
@@ -189,7 +266,8 @@ mod tests {
         assert_eq!(warned("Error during demuxing: Cannot allocate memory"), Some(Cut::Damaged));
         let invalid = "Invalid data found when processing input";
         assert_eq!(warned(&format!("Error during demuxing: {invalid}")), Some(Cut::Unsure(invalid.into())));
-        assert_eq!(warned(&format!("/made-up/clip.mkv: {invalid}")), None);
+        assert_eq!(warned(&format!("/made-up/clip.mkv: {invalid}")), Some(Cut::Flawed));
+        assert_eq!(warned("[matroska,webm @ 0x5622ffc41880] File ended prematurely"), Some(Cut::Flawed));
         for tag in [
             "    title           : [aac @ 0x5622ffc41880] Error during demuxing: Input/output error",
             "    comment         : /made-up/clip.mkv: Input/output error",

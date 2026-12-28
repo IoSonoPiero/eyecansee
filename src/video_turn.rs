@@ -833,4 +833,51 @@ esac"#;
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// `cargo test damaged_matroska_turned_live -- --ignored --nocapture`: MKV and WebM made here as people
+    /// have them, saved turned: every sound one is, a damaged one is refused, the original as it was and no
+    /// file more in its folder (D454). With the `ffmpeg` of `PATH`, 6.1 or later.
+    #[test]
+    #[ignore = "needs FFmpeg"]
+    fn damaged_matroska_turned_live() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-matroska-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        println!("{:?}, {:?}", program("a.mkv").expect("an FFmpeg that writes the rotation"), crate::ffmpeg::system_version());
+        // The words of a damaged file, in a title: they do not count.
+        let title = "title=[in#0 @ 0x5] File ended prematurely";
+        let (x264, vp9) = ("-c:v libx264 -preset ultrafast -g 25", "-c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 25");
+        let made = [
+            ("plain.mkv", format!("{x264} -c:a aac")),
+            ("live.mkv", format!("{x264} -c:a libopus -live 1")),
+            ("index-first.mkv", format!("{x264} -c:a flac -cues_to_front 1")),
+            ("tracks.mkv", format!("-map 0 -map 1 -map 1 {x264} -c:a:0 aac -c:a:1 libopus")),
+            ("plain.webm", format!("{vp9} -c:a libopus")),
+            ("live.webm", format!("{vp9} -c:a libopus -live 1")),
+        ];
+        let save = |name: &str| rt.block_on(replace(&op, name, 1, crate::source::Deletion::Permanent));
+        let files = || std::fs::read_dir(&dir).unwrap().count();
+        for (name, how) in &made {
+            let file = dir.join(name);
+            let mut make = std::process::Command::new("ffmpeg");
+            make.args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=8", "-f", "lavfi", "-i", "sine=duration=8", "-pix_fmt", "yuv420p"]);
+            assert!(make.args(how.split(' ')).args(["-metadata", title]).arg(&file).status().unwrap().success(), "{name}");
+            let sound = std::fs::read(&file).unwrap();
+            assert_eq!(save(name), Ok(()), "{name}, sound");
+            let (size, hole) = (sound.len(), sound.len() / 8);
+            let zeros = [&sound[..size / 2], &vec![0; hole], &sound[size / 2 + hole..]].concat();
+            // Cut half way, and with a hole.
+            for damaged in [&sound[..size / 2], &zeros] {
+                std::fs::write(&file, damaged).unwrap();
+                let r = save(name);
+                assert!(r.as_ref().is_err_and(|e| format!("{e:?}").contains(crate::fault::JOB_UNREADABLE)), "{name}, {} bytes of {size}: {r:?}", damaged.len());
+                assert!(std::fs::read(&file).unwrap() == damaged, "{name}: the original changed");
+                assert_eq!(files(), 1, "{name}: a file more");
+            }
+            std::fs::remove_file(&file).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

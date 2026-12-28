@@ -33,6 +33,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 - `heic_live` (src/heic_write/live.rs): needs FFmpeg with libx265 or libkvazaar
 - `video_turn_live` (src/video_turn.rs): needs FFmpeg
 - `video_saved_turned_live` (src/video_turn.rs): needs FFmpeg
+- `damaged_matroska_turned_live` (src/video_turn.rs): needs FFmpeg 6.1 or later, with libx264, libvpx and libopus; makes its own files (D454)
 - `cc_close_during_a_conversion_live` (src/quit_convert.rs): needs FFmpeg with an AV1 or VP9 encoder
 - `track_choice_as_before_live` (src/mpv_player.rs): needs libmpv and FFmpeg
 - `tracks_live` (src/mpv_tracks.rs): needs libmpv and FFmpeg
