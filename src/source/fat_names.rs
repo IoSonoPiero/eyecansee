@@ -147,11 +147,42 @@ pub(crate) fn take_over(temp: &Path, real: &Path) -> Option<std::io::Result<()>>
         std::fs::remove_file(temp)
     };
     if is(&old, temp)
+        && !shared(temp, None)
         && let Err(e) = remove()
     {
         log!("replace {real:?}: the original left as {temp:?}: {e}");
     }
     Some(super::folder_on_disk(parent(real)).map(drop))
+}
+
+/// Whether the hidden `file` may be a second name of the bytes of `photo`, or of another file hidden next to
+/// it: of the same size and date, on a FAT disk. A rename writes the new name before the old one is
+/// erased: pulled out between the two, the disk has both, and nothing says so. One of them deleted or
+/// written over, the other is lost: it stays as it is, hidden (28/12/2026). A copy has a date of its own,
+/// and what the disk itself knows for one file with two names is no such thing.
+pub(crate) fn shared(file: &Path, photo: Option<&Path>) -> bool {
+    if !late(parent(file)) {
+        return false;
+    }
+    #[cfg(unix)]
+    let number = |m: &std::fs::Metadata| std::os::unix::fs::MetadataExt::ino(m);
+    #[cfg(not(unix))]
+    let number = |_: &std::fs::Metadata| 0;
+    let what = |p: &Path| p.symlink_metadata().ok().filter(|m| m.is_file() && m.len() > 0).map(|m| (m.len(), m.modified().ok(), number(&m)));
+    let (Some(own), Ok(items)) = (what(file), std::fs::read_dir(parent(file))) else { return false };
+    let hidden = items.flatten().filter(|i| super::leftover(&i.file_name().to_string_lossy())).map(|i| i.path());
+    let twin = hidden.chain(photo.map(Path::to_path_buf)).find(|p| what(p).is_some_and(|w| (w.0, w.1) == (own.0, own.1) && w.2 != own.2));
+    if let Some(twin) = &twin {
+        log!("{file:?} has the size and date of {twin:?}: maybe the same bytes on the disk, left hidden");
+    }
+    twin.is_some()
+}
+
+/// The hidden name, with no folder, under which the new version of `photo`, named `own`, is written: that of
+/// `save_names`, or another one (`copy_name`) when a file has it that must not be written over (`shared`).
+pub(crate) fn new_name(photo: &Path, own: &str) -> String {
+    let new = super::save_names(own).0;
+    if shared(&photo.with_file_name(&new), Some(photo)) { crate::trash::copy_name(own) } else { new }
 }
 
 /// Every folder of the item `top`, just copied, and the one that holds it, written to a FAT disk:
@@ -267,5 +298,7 @@ pub(crate) mod steps {
 mod live;
 #[cfg(all(test, target_os = "linux"))]
 mod live_gap;
+#[cfg(all(test, target_os = "linux"))]
+mod shared_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

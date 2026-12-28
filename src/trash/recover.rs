@@ -178,9 +178,17 @@ impl Store {
         }
     }
 
+    /// `fat_names::shared` of the hidden `path` of `photo`: it stays.
+    pub(crate) fn shared(&self, path: &str, photo: &str) -> bool {
+        self.local_file(path).zip(self.local_file(photo)).is_some_and(|(file, photo)| crate::source::fat_names::shared(&file, Some(&photo)))
+    }
+
     /// The new file `path` of `original`, which is there or waits for its name: it goes, and `original` is
     /// added to `cut_short` when it is surely as it was before (`as_it_was`). `None`: left.
     async fn new_left(&self, dir: &str, path: &str, original: &str, names: &HashSet<String>, cut_short: &mut Vec<String>) -> Option<Result<(), Error>> {
+        if self.shared(path, &format!("{dir}{original}")) {
+            return None;
+        }
         if Box::pin(self.save_in_doubt(dir, original, names)).await {
             log!("recover {path:?}: its original there too, next to a photo that may be another: left");
             return None;
@@ -222,7 +230,7 @@ impl Store {
         let (Some(own), None) = (of.next(), of.next()) else { return false };
         let photo = format!("{dir}{own}");
         let made_here = self.local_file(&file.path).is_some_and(|f| f.symlink_metadata().is_ok_and(|m| m.is_file()));
-        if !made_here || self.gvfs(&file.path) || !self.quiet(file, now) || !self.has_content(&photo).await {
+        if !made_here || self.gvfs(&file.path) || !self.quiet(file, now) || self.shared(&file.path, &photo) || !self.has_content(&photo).await {
             return false;
         }
         if crate::save_lock::saving_now(self, &photo) || crate::save_lock::being_saved_at(self, &photo) {

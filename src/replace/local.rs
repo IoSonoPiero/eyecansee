@@ -109,7 +109,7 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
     let shared = links(&original, &meta) > 1;
     drop(original);
     let own = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let temp = real.with_file_name(source::save_names(&own).0);
+    let temp = real.with_file_name(source::fat_names::new_name(real, &own));
     let f = match new_file(&temp, !shared) {
         Ok(f) => f,
         // The file opened for writing above: it can take the new content in place.
