@@ -2,7 +2,7 @@
 
 ## Where the security corrections come from
 
-EyeCanSee looks for its own defects. Since version 0.77.0, before each scheduled release, AI agents in sessions of their own read the code and report what they find.
+EyeCanSee looks for its own defects. Since version 0.77.0, before each scheduled release, the code is read area by area in separate sessions, and what is found is reported.
 
 The release notes from 0.75.0 to 0.79.0 list 35 security corrections:
 
