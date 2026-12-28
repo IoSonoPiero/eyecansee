@@ -25,7 +25,7 @@ With [Chocolatey](https://community.chocolatey.org/packages/eyecansee), from a t
 choco install eyecansee
 ```
 
-Update it with `choco upgrade eyecansee`. Each new version reaches Chocolatey after its moderators approve it, so it can come some days after the release.
+Update it with `choco upgrade eyecansee`.
 
 On [Uptodown](https://eyecansee.en.uptodown.com/windows) you get the same installer as the release, which then updates itself.
 
@@ -41,7 +41,7 @@ Any distribution, Fedora Atomic included. EyeCanSee has its own Flatpak reposito
 flatpak install https://flatpak.eyecansee.app/eyecansee.flatpakref
 ```
 
-The runtime it needs comes from Flathub, added for you if it is missing. Updates come with `flatpak update` or your software center. Flatpak not set up yet? Follow [the guide for your distribution](https://flathub.org/setup) first. More on the [Flatpak page](https://flatpak.eyecansee.app/).
+The runtime it needs comes from Flathub, added for you if it is missing. Updates come with `flatpak update` or your software center. Flatpak not set up? Follow [the guide for your distribution](https://flathub.org/setup) first. More on the [Flatpak page](https://flatpak.eyecansee.app/).
 
 Tried on Fedora Workstation, Fedora Silverblue, Fedora KDE, Linux Mint and Kubuntu 24.04.
 

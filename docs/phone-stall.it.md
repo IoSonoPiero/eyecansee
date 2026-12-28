@@ -6,7 +6,7 @@
 
 Su Windows, mentre un telefono è aperto in EyeCanSee, ogni operazione su di esso può fermarsi per circa **sei minuti**: la cartella non si carica, una copia non va avanti, ed EyeCanSee dice "Windows ha perso il collegamento con il telefono". Anche gli altri programmi che aprono il telefono in quei minuti restano in attesa. Poi tutto riparte da solo.
 
-Succede subito dopo un cambiamento fatto sul telefono stesso: una foto appena scattata (la fotocamera la salva in più passaggi), un file cancellato dalla galleria. È stato visto con telefoni Xiaomi e Samsung.
+Succede subito dopo un cambiamento fatto sul telefono stesso: una foto appena scattata (la fotocamera la salva in più passaggi), un file cancellato dalla galleria.
 
 ## Cosa fare
 
@@ -17,7 +17,7 @@ Il telefono e i file sono a posto. Solo un file che stava venendo copiato **vers
 
 ## Perché
 
-Su Windows i programmi raggiungono il telefono attraverso il driver di Windows (Windows Portable Devices, lo stesso che usa Esplora file). È quel driver a smettere di rispondere, e nessun programma senza diritti di amministratore può farlo ripartire: staccare il cavo è il modo per azzerarlo. Microsoft non ne ha documentato la causa. Blocchi simili di cinque o sei minuti, anche in Esplora file, sono segnalati da anni dopo aver rinominato o cancellato file su un telefono.
+Su Windows i programmi raggiungono il telefono attraverso il driver di Windows (Windows Portable Devices, lo stesso che usa Esplora file). È quel driver a smettere di rispondere, e nessun programma senza diritti di amministratore può farlo ripartire: staccare il cavo è il modo per azzerarlo.
 
 Su Linux EyeCanSee comunica con il telefono direttamente via USB, senza quel driver.
 
