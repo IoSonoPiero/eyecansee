@@ -97,6 +97,7 @@
     <release version="0.80.0" date="YYYY-MM-DD">
       <description>
         <ul>
+          <li>Encrypt files and folders with a password, in the open age format</li>
           <li>PDF documents: rotate, move, remove and extract pages (Ctrl+E), then save</li>
           <li>TIFF files with several pages: extract or remove pages, turn and edit them, convert them keeping every page</li>
           <li>Save images as PDF, also many in one file</li>

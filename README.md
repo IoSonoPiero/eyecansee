@@ -48,6 +48,7 @@ Website: [eyecansee.app](https://eyecansee.app/)
 
 - [Browse](docs/help/en/grid.md) folders, external disks, [SFTP, FTP and FTPS servers](docs/help/en/servers.md), cameras and Android phones the same way, with thumbnails, a details view and [bookmarks](docs/help/en/bookmarks.md), no import and no database.
 - [Copy and move](docs/help/en/copy-move.md) files from one device to another, rename them, find the [duplicates](docs/help/en/duplicates.md) among photos, videos and audio files, and [delete](docs/help/en/delete.md), with a trash on every device.
+- [Encrypt](docs/help/en/encrypt.md) files and folders with a password, in the open age format.
 - Press F1 to open the illustrated guide at the page of what is on screen.
 
 ![The illustrated guide inside the program: its contents and the page about the image editor](docs/screenshots/guide.webp)
