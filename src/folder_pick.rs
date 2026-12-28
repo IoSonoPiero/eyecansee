@@ -147,7 +147,7 @@ impl Picker {
         let (made, ctx, path) = (self.made.clone(), ctx.clone(), format!("{}{name}/", self.dir));
         (self.naming, self.made_error) = (None, None);
         rt.spawn(async move {
-            let r = store.create_dir(&path).await.map(|()| path.clone());
+            let r = crate::stick::undone(&store, &path, store.create_dir(&path).await).await.map(|()| path.clone());
             log!("pick: new folder {path:?}: {:?}", r.as_ref().err());
             *made.lock().unwrap() = Some(r);
             ctx.request_repaint();
@@ -467,6 +467,42 @@ mod tests {
         assert_eq!(wait(&p).len(), 3, "a, b and the new c");
         assert_eq!(std::path::Path::new(&p.address()).canonicalize().unwrap(), root.canonicalize().unwrap());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// D458: New folder of the chooser on a stick pulled out says the disk, as that of the grid; with the
+    /// stick there, not. The folder looked at becomes a file, so it fails whoever runs the test.
+    #[test]
+    fn a_new_folder_on_a_stick_pulled_out_says_the_disk() {
+        for pulled in [true, false] {
+            let root = std::env::temp_dir().join(format!("eyecansee-pick-stick-{pulled}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("stick")).unwrap();
+            let (rt, ctx) = (tokio::runtime::Runtime::new().unwrap(), egui::Context::default());
+            let mut p = Picker::open(&root.join("stick").to_string_lossy(), rt.handle(), &ctx);
+            while !p.dirs_listed() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let stick = p.store.as_ref().unwrap().local_file(&p.dir).unwrap();
+            if pulled {
+                crate::stick::pretend::pull(&stick);
+            } else {
+                std::fs::remove_dir(&stick).unwrap();
+                std::fs::write(&stick, "").unwrap();
+            }
+            p.make("made up", rt.handle(), &ctx);
+            while p.made.lock().unwrap().is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            p.settle(None, rt.handle(), &ctx);
+            std::fs::remove_dir_all(&root).unwrap();
+            for (lang, said) in [("en", "The disk was disconnected."), ("it", "Il disco è stato scollegato.")] {
+                let i18n = I18n::new(lang);
+                let seen = crate::theme::tests::texts_pointed(egui::pos2(150.0, 200.0), |ui| folders_ui(ui, &mut p, &i18n, rt.handle()));
+                assert_eq!(seen.iter().any(|s| s == said), pulled, "{lang}: {seen:?}");
+                assert!(!pulled || !seen.iter().any(|s| s.contains("os error") || s.contains("Unexpected")), "{lang}: {seen:?}");
+            }
+            assert!(p.made_error.is_some());
+        }
     }
 
     /// Audit 1.14: the chooser draws the subfolders without copying their list at every frame.

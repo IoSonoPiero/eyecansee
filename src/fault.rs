@@ -10,7 +10,10 @@ use crate::i18n::I18n;
 use crate::save_dialogs::md;
 use crate::source::{self, NOT_FOUND};
 
+mod codes;
 mod told;
+pub(crate) use codes::{cancelled, os_code};
+use codes::{of_hresult, trash_unsaid};
 use told::{OWN_LINE, failed_told};
 pub(crate) use told::{JOB_FAILED_OTHER, JOB_UNREADABLE, REFUSED_NAME, TOLD, job_failed, refused_name, said};
 
@@ -264,46 +267,10 @@ pub(crate) fn disk_gone(windows: bool, code: i32) -> bool {
     if windows { matches!(code, 433 | 1167 | 1617) } else { code == 19 }
 }
 
-/// The kind of a Windows error as the `trash` crate gives it: "Os { code: -2147024894,
-/// description: "windows error: Impossibile trovare il file specificato. (0x80070002)" }". The
-/// description is in the language of Windows: the code is read, the HRESULT of "file not found"
-/// (0x80070002) or "path not found" (0x80070003) of an item gone meanwhile (#207), or of a file
-/// held by another program: ERROR_SHARING_VIOLATION (0x80070020) and, from the Recycle Bin,
-/// COPYENGINE_E_SHARING_VIOLATION_SRC (0x80270027; Windows 11, 27/12). On any system: the text is
-/// Windows' whoever reads it.
-fn of_hresult(text: &str) -> Option<Kind> {
-    match hresult(text)? {
-        0x8007_0002 | 0x8007_0003 => Some(Kind::NotFound),
-        0x8007_0020 | 0x8027_0027 => Some(Kind::InUse),
-        _ => None,
-    }
-}
-
-/// The HRESULT of a Windows error as the `trash` crate gives it: its `code`, or the last
-/// "(0x…)" of its description.
-fn hresult(text: &str) -> Option<u32> {
-    let code = text.split_once("Os { code: ").and_then(|(_, after)| after.split(|c: char| c != '-' && !c.is_ascii_digit()).next()?.parse::<i32>().ok());
-    let hex = text.rsplit_once("(0x").and_then(|(_, after)| u32::from_str_radix(after.get(..8)?, 16).ok());
-    code.map(|c| c as u32).or(hex)
-}
-
 /// Whether an error of a deletion says that the item is not there any more (deleted or moved by
 /// another program meanwhile): the grid had it still (#207).
 pub(crate) fn gone(detail: &str) -> bool {
     matches!(recognise(detail), Some((Kind::NotFound, _)))
-}
-
-/// Whether an error of a deletion to the Recycle Bin says that it was cancelled: No to Windows'
-/// own question, whether to delete for good a file too big for the Recycle Bin (#432; Windows 11,
-/// 11/12): COPYENGINE_E_USER_CANCELLED (0x80270000) and COPYENGINE_E_CANCELLED (0x80270001).
-pub(crate) fn cancelled(detail: &str) -> bool {
-    matches!(hresult(detail), Some(0x8027_0000 | 0x8027_0001))
-}
-
-/// Whether `raw` is an error of the `trash` crate, in its words, that `recognise` does not know: one
-/// without a code of the system (`Unknown`, `CanonicalizePath`, a trash it cannot use), or with another.
-fn trash_unsaid(raw: &str) -> bool {
-    raw.starts_with("Error during a `trash` operation: ") && recognise(raw).is_none()
 }
 
 /// Whether an error of a file of a share of the network says the share is out of reach, by the
@@ -320,14 +287,6 @@ pub(crate) fn unreached(windows: bool, detail: &str) -> bool {
     const WINDOWS: [i32; 5] = [53, 59, 64, 67, 1231];
     let codes: &[i32] = if windows { &WINDOWS } else { &[5, 100, 101, 112, 113] };
     os_code(detail).is_some_and(|c| codes.contains(&c)) || (windows && WINDOWS.iter().any(|c| detail.contains(&format!("(0x{:08X})", 0x8007_0000u32 | *c as u32))))
-}
-
-/// N in "(os error N)", or in "Os { code: N, kind: …": the system's error inside one of the `trash`
-/// crate on Linux (D458). On Windows the crate writes an HRESULT, with no kind (`hresult`).
-pub(crate) fn os_code(text: &str) -> Option<i32> {
-    let said = text.rsplit_once("(os error ").and_then(|(_, after)| after.split_once(')'));
-    let inside = || text.rsplit_once("Os { code: ").and_then(|(_, after)| after.split_once(", kind: "));
-    said.or_else(inside)?.0.trim().parse().ok()
 }
 
 /// The path of an OpenDAL error's context: "context: { service: fs, path: a/b, c.jpg, size: 1 }".
@@ -581,7 +540,7 @@ impl I18n {
     }
 
     /// The error of the deletion of `path`: `error`, but an error of the trash that nothing says is, after
-    /// the name, "unexpected error" as for a file of a job (D458). Not `error-trash-failed`, which calls
+    /// the name, "unexpected error" as for a file of a job (D458, `trash_unsaid`). Not `error-trash-failed`, which calls
     /// the file the original: it may be a copy, or a sidecar whose photo went. The caller logs the text.
     pub(crate) fn deletion_failed(&self, path: &str, id: &str, detail: &str) -> String {
         if trash_unsaid(detail) { format!("{}: {}", source::shown(path), self.t(JOB_FAILED_OTHER)) } else { self.error(id, detail) }
@@ -1157,17 +1116,36 @@ pub(crate) mod tests {
         assert_eq!(os_code(r#"Os { code: -2147024894, description: "windows error: made up (0x80070002)" }"#), None);
     }
 
-    /// The errors of the `trash` crate that have no sentence: without a code of the system, and one of
-    /// Windows. Made-up paths.
+    /// The errors of the `trash` crate that have no sentence: without a code of the system, and with one
+    /// that is not known. Made-up paths.
     pub(crate) fn trash_unsaid_texts() -> [String; 4] {
         let unknown = ::trash::Error::Unknown { description: "No mount points were found in \"/made-up\".".into() };
         let path = ::trash::Error::CanonicalizePath { original: "/made-up/a.jpg".into() };
         let unusable = r#"Error during a `trash` operation: FileSystem { path: "/made-up/a.jpg", source: Custom { kind: InvalidInput, error: "source must be below its mount point" } }"#;
-        let windows = r#"Error during a `trash` operation: Os { code: -2147467259, description: "windows error: made up (0x80004005)" }"#;
-        [unknown.to_string(), path.to_string(), unusable.into(), windows.into()]
+        let code = r#"Error during a `trash` operation: FileSystem { path: "/made-up/a.jpg", source: Os { code: 20, kind: NotADirectory, message: "Not a directory" } }"#;
+        [unknown.to_string(), path.to_string(), unusable.into(), code.into()]
     }
 
-    /// D458: such an error is never shown as it came, on any system: after a deletion the name and
+    /// The errors of the Recycle Bin whose HRESULT is not known, the words of Windows made up.
+    pub(crate) fn trash_hresult_texts() -> [String; 2] {
+        [(-2147024891, "0x80070005"), (-2147467259, "0x80004005")].map(|(code, hex)| format!(r#"Error during a `trash` operation: Os {{ code: {code}, description: "windows error: parole inventate ({hex})" }}"#))
+    }
+
+    /// D458 is of Linux: what Windows says of an HRESULT that is not known, in the user's language, is
+    /// shown as before, after a deletion and under the sentence of a file that a paste would replace.
+    #[test]
+    fn an_unknown_hresult_is_shown_as_windows_says_it() {
+        for raw in trash_hresult_texts() {
+            for (lang, sentence) in [("en", "\"a.jpg\" was already there and could not be moved to the trash: it was not replaced and is unchanged."), ("it", "\"a.jpg\" c'era già e non si è potuto spostare nel cestino: non è stato sostituito ed è intatto.")] {
+                let (i18n, detail) = (I18n::new(lang), format!("a.jpg\u{1}{raw}"));
+                assert_eq!(i18n.deletion_failed("made-up/a.jpg", "error-detail", &raw), raw);
+                assert_eq!(i18n.error(REPLACED_TRASH, &detail), format!("{sentence}\n({raw})"));
+                assert_eq!(crate::save_dialogs::plain(&i18n.error_md(REPLACED_TRASH, &detail)), format!("{sentence}\n({raw})"));
+            }
+        }
+    }
+
+    /// D458: such an error is never shown as it came: after a deletion the name and
     /// "unexpected error"; of a file that a paste would replace its sentence alone. Any other as before.
     #[test]
     fn a_trash_error_without_words_is_not_shown_raw() {
