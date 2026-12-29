@@ -9,6 +9,10 @@
 AppId={{26C8D984-C1DA-4C83-BE57-0DACFF7F2232}
 AppName=EyeCanSee
 AppVersion={#AppVersion}
+; In the properties of the installer's own file (without it, version 0.0.0.0). Numbers and dots only,
+; as VERSION is. The company, the description and the product version follow from the lines around.
+VersionInfoVersion={#AppVersion}
+VersionInfoProductName=EyeCanSee
 AppPublisher=Pierluigi Montinaro
 AppComments=A multimedia manager for Linux and Windows. One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are.
 AppPublisherURL=https://github.com/IoSonoPiero/eyecansee

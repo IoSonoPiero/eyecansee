@@ -4,4 +4,8 @@
 
 EyeCanSee copia, sposta, converte e cancella file quando glielo chiedi: tieni una copia dei file a cui tieni.
 
+Informativa sulla privacy: https://github.com/IoSonoPiero/eyecansee/blob/main/PRIVACY.md
+
+L'installazione aggiunge EyeCanSee ad "Apri con", alle App predefinite e al menu del tasto destro per i file che apre. I tuoi programmi predefiniti restano quelli di prima.
+
 La licenza (LICENSE.txt) e le licenze delle librerie (THIRD-PARTY-LICENSES.txt) vengono installate col programma.
