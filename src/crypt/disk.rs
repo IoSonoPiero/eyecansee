@@ -46,19 +46,36 @@ fn is_fat(kind: Option<&str>) -> bool {
 /// it would ask the phone.
 #[cfg(target_os = "linux")]
 pub(crate) fn late_names(dir: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt;
     #[cfg(test)]
     if let Some(kind) = pretend::said(dir) {
         return is_fat(Some(kind)) || matches!(kind, "exfat" | "fuseblk");
     }
-    let Ok(path) = std::ffi::CString::new(folder(dir).as_os_str().as_bytes()) else { return false };
+    said_by_the_system(dir).is_some_and(|fs| late_kind(&fs, || crate::devices::on_external(dir)))
+}
+
+/// Whether the disk of `dir` is a FAT or exFAT of the kernel, all written by one `syncfs`: that call says nothing to
+/// the program behind a disk through FUSE.
+#[cfg(target_os = "linux")]
+pub(crate) fn written_whole(dir: &Path) -> bool {
+    #[cfg(test)]
+    if let Some(kind) = pretend::said(dir) {
+        return is_fat(Some(kind)) || kind == "exfat";
+    }
+    said_by_the_system(dir).is_some_and(|fs| fat_magic(&fs))
+}
+
+/// The file system of `dir`; never one of gvfs.
+#[cfg(target_os = "linux")]
+fn said_by_the_system(dir: &Path) -> Option<libc::statfs> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(folder(dir).as_os_str().as_bytes()).ok()?;
     if crate::source::in_gvfs("", &dir.to_string_lossy()) {
-        return false;
+        return None;
     }
     // SAFETY: a path ending in a zero and a plain structure filled by the call, both alive for it.
     unsafe {
         let mut fs: libc::statfs = std::mem::zeroed();
-        libc::statfs(path.as_ptr(), &mut fs) == 0 && late_kind(&fs, || crate::devices::on_external(dir))
+        (libc::statfs(path.as_ptr(), &mut fs) == 0).then_some(fs)
     }
 }
 

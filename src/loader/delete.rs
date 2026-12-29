@@ -33,7 +33,8 @@ impl Loader {
     }
 
     /// Deletes in the background, one item after the other, each its own way (items on different
-    /// disks, #432 c; on a phone they share the trash folder being created), stopping at the
+    /// disks, #432 c; on a phone they share the trash folder being created), files of a FAT stick many at a
+    /// time (`delete_together`), stopping at the
     /// first error but a No in Windows' own question (`goes_on`); the thumbnails go too. After `stop` each
     /// item left is told as after that No, and stays.
     pub fn delete_each(&self, items: Vec<(String, source::Deletion)>, stop: Arc<std::sync::atomic::AtomicBool>) {
@@ -46,8 +47,10 @@ impl Loader {
 /// items end, not after each, which was a listing of the trash for each (audit 28/11, R9).
 pub(super) async fn delete_items(op: &Store, base: &str, items: Vec<(String, source::Deletion)>, tx: &Sender<Msg>, ctx: &Context, run: &trash_folders::Run) {
     let mut folders = crate::sidecar_follow::Folders::new();
-    let mut left = None;
-    'all: for (path, how) in items {
+    let (mut left, mut items, mut sent) = (None, std::collections::VecDeque::from(items), super::delete_together::Sent::default());
+    'all: loop {
+        sent.next(op, &mut items, &mut folders, run).await;
+        let Some((path, how)) = items.pop_front() else { break };
         // Emptying a trash: the folder, if it is there at all, before Android's trashed files of its
         // folder, as something put in the trash meanwhile would go with it. Told after them
         // (`last`): the window leaves the trash then and reads the folder, which between two
@@ -77,7 +80,9 @@ pub(super) async fn delete_items(op: &Store, base: &str, items: Vec<(String, sou
             }
             // What a Restore all read is no longer true (`trash_folders::Run`).
             let mut restoring = run.lock().await;
-            let r = if system::stop().load(Ordering::Relaxed) {
+            let r = if let Some(r) = sent.take(&path) {
+                r
+            } else if system::stop().load(Ordering::Relaxed) {
                 Err(("error-detail", system::STOPPED.to_string()))
             } else if missing && source::is_trash(&path) {
                 Ok(())

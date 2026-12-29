@@ -17,11 +17,14 @@ struct Stick {
     rt: tokio::runtime::Runtime,
 }
 
-/// "pc/", and "stick/", a FAT disk, with photos made up.
+/// "pc/", and "stick/", a FAT disk that is pulled out, with photos made up.
 fn stick(what: &str) -> Stick {
-    on(what, "vfat")
+    let s = on(what, "vfat");
+    crate::stick::pretend::plug(&s.dir.join("stick"));
+    s
 }
 
+/// The same, "stick/" being an internal disk of `kind`.
 fn on(what: &str, kind: &'static str) -> Stick {
     let dir = std::env::temp_dir().join(format!("eyecansee-fat-names-{what}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -253,20 +256,27 @@ fn a_save_over_a_file_exchanges_the_names() {
 }
 
 /// exFAT too, and a disk whose kind is not known; on any other nothing more is written than before, and of a
-/// Save over a file the new file alone.
+/// Save over a file the new file alone. The table before the name and the names of the whole disk (D466) only on a
+/// disk that is pulled out: on an internal FAT32 or exFAT the names are written, and nothing more.
 #[test]
 fn only_on_the_disks_that_need_it() {
-    for (kind, writes) in [("exfat", true), ("fuseblk", true), ("ext4", false), ("btrfs", false), ("xfs", false), ("ntfs3", false)] {
-        let s = on(kind, kind);
+    let kinds = [("vfat", true), ("exfat", true), ("fuseblk", true), ("ext4", false), ("btrfs", false), ("xfs", false), ("ntfs3", false)];
+    for ((kind, writes), out) in kinds.into_iter().flat_map(|k| [(k, false), (k, true)]) {
+        let s = on(&format!("{kind}-{out}"), kind);
+        if out {
+            crate::stick::pretend::plug(&s.dir.join("stick"));
+        }
         s.rt.block_on(s.op.rename("stick/a/x.jpg", "z.jpg")).unwrap();
         create_dirs(&s.dir.join("stick/c/d")).unwrap();
         assert_eq!(!s.steps().is_empty(), writes, "{kind}");
         s.rt.block_on(crate::replace::write_file(&s.op, "stick/b/there.jpg", 5, crate::replace::whole(b"saved".to_vec()), Some(true))).unwrap();
         let steps = s.steps();
-        if writes {
-            assert_eq!(steps[..2], ["folder stick/b", "new stick/b/(hidden)"], "{kind}: {steps:?}");
-        } else {
-            assert_eq!(steps, ["new stick/b/(hidden)"], "{kind}");
-        }
+        let names = ["swapped stick/b/there.jpg", "item stick/b/there.jpg", "folder stick/b", "item stick/b/(hidden)", "folder stick/b", "removed stick/b/(hidden)"];
+        let want = match (writes, out) {
+            (true, true) => [&["folder stick/b", "new stick/b/(hidden)"][..], &names, &["disk stick/b", "folder stick/b"]].concat(),
+            (true, false) => [&["new stick/b/(hidden)"][..], &names, &["folder stick/b"]].concat(),
+            (false, _) => vec!["new stick/b/(hidden)"],
+        };
+        assert_eq!(steps, want, "{kind}, pulled out: {out}");
     }
 }

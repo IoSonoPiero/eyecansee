@@ -57,12 +57,32 @@ pub(crate) fn delete_until(item: &Path, stop: &AtomicBool) -> Result<(), ::trash
     }
 }
 
+/// `items`, files of a folder that is `by_group`, sent to its trash together (`together`). `None`: that one is to be sent
+/// by itself, it is as it was.
+pub(crate) fn delete_together(items: &[std::path::PathBuf]) -> Vec<Option<Result<(), ::trash::Error>>> {
+    #[cfg(target_os = "linux")]
+    return items.iter().zip(together::send(items)).map(|(item, sent)| Some(sent?.map_err(|e| linux::not_sent(item, e)))).collect();
+    #[cfg(not(target_os = "linux"))]
+    items.iter().map(|_| None).collect()
+}
+
+/// Whether the files of the folder `dir` can go to the trash many at a time: those copied there, on a disk all written
+/// by one call.
+pub(crate) fn by_group(dir: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    return by_copy(dir) && crate::crypt::written_whole(dir);
+    #[cfg(not(target_os = "linux"))]
+    by_copy(dir)
+}
+
 #[cfg(target_os = "linux")]
 mod copied;
 #[cfg(target_os = "linux")]
 mod fat;
 #[cfg(target_os = "linux")]
 pub(super) mod left;
+#[cfg(target_os = "linux")]
+mod together;
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -77,17 +97,11 @@ mod linux {
 
     pub(super) fn delete(item: &Path, stop: &std::sync::atomic::AtomicBool) -> Result<(), ::trash::Error> {
         let dir = item.parent().unwrap_or(item);
-        // Opened before it goes: wherever it is after, this is the item. One that cannot be read goes as
-        // it always did; a link is not followed, a pipe not waited on.
-        let open = || File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(item).inspect_err(|e| log!("{item:?} not opened, so not written to the disk: {e}"));
-        let late = if crate::crypt::late_names(dir) { open().ok().map(|file| (file, bins(item).into_iter().filter(|bin| !whole(bin)).collect::<Vec<_>>())) } else { None };
+        let late = if crate::crypt::late_names(dir) { opened(item).map(|file| (file, bins(item).into_iter().filter(|bin| !whole(bin)).collect::<Vec<_>>())) } else { None };
         if let Some((file, _)) = &late
             && let Some(sent) = super::fat::send(item, file, stop)
         {
-            return sent.map_err(|source| {
-                log!("{item:?} not sent to the trash of its disk: {source}");
-                ::trash::Error::FileSystem { path: item.into(), source }
-            });
+            return sent.map_err(|e| not_sent(item, e));
         }
         let seats = Seats::before(item);
         ::trash::delete(item).inspect_err(|_| seats.iter().for_each(Seats::clear))?;
@@ -98,6 +112,17 @@ mod linux {
             log!("{item:?} in the trash, not written to the disk: {source}");
             ::trash::Error::FileSystem { path: item.into(), source }
         })
+    }
+
+    /// `item` opened before it goes: wherever it is after, this is the item. One that cannot be read goes as
+    /// it always did; a link is not followed, a pipe not waited on.
+    pub(super) fn opened(item: &Path) -> Option<File> {
+        File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(item).inspect_err(|e| log!("{item:?} not opened, so not written to the disk: {e}")).ok()
+    }
+
+    pub(super) fn not_sent(item: &Path, source: std::io::Error) -> ::trash::Error {
+        log!("{item:?} not sent to the trash of its disk: {source}");
+        ::trash::Error::FileSystem { path: item.into(), source }
     }
 
     /// `file`, which was `item` of the folder `dir`, written to the disk where it is now, with what the
@@ -209,3 +234,5 @@ mod left_tests;
 mod live;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
+#[cfg(all(test, target_os = "linux"))]
+mod together_tests;

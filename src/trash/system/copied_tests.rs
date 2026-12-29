@@ -12,13 +12,27 @@ use super::tests::{held, sent, work};
 use crate::audit_family_1::own_folder;
 use crate::source::{Deletion, Error, Store, fat_names::steps};
 
-/// What is written to a disk as the file `own` of "work/" goes to its trash: the folder above the trash; the copy
+/// What is written to a disk before something goes to a trash that is there: all that another program may have just made.
+pub(super) const THERE: [&str; 2] = ["disk data", "folder data"];
+
+/// What is written as a trash is made for the item `own` of "work/": that first, so that the table can be written
+/// alone; then one folder at a time, its cluster taken before the folder above is written, which has its name.
+pub(super) fn trash_made(own: &str) -> Vec<String> {
+    let mut all = vec![format!("item work/{own}")];
+    for (dir, above) in [("data/Trash", "data"), ("data/Trash/files", "data/Trash"), ("data/Trash/info", "data/Trash")] {
+        all.extend([format!("folder made {dir}"), format!("table {dir}"), format!("folder {above}")]);
+    }
+    all
+}
+
+/// What is written to a disk as the file `own` of "work/" goes to its trash, which is there (`THERE`): the copy
 /// under a hidden name, the table before its name; only then its note, the same; then its name, the hidden one
 /// first off the disk; only then the file goes, and the names of the whole disk are written before it is closed.
 pub(super) fn copied(own: &str) -> Vec<String> {
     let (hidden, held, bin, files) = ("data/Trash/(hidden)", format!("data/Trash/files/{own}"), "folder data/Trash", "folder data/Trash/files");
     [
-        "folder data",
+        THERE[0],
+        THERE[1],
         &format!("made {hidden}"),
         &format!("copied {hidden}"),
         files,
@@ -233,13 +247,15 @@ fn an_error_at_each_step_after_a_copy_refused_loses_nothing() {
     // The name of the copy given up written off the disk: an error there ends it, the file in its place.
     let off = at(&all, "folder data/Trash");
     assert!(cleared < off && off < renamed);
+    // The name taken in the trash for the rename: nothing of it is there before.
+    let taken = at(&all, "item data/Trash/info/x.jpg.trashinfo");
     for (n, on) in (0..all.len()).flat_map(|n| [(n, false), (n, true)]) {
         let r = disk.delete_limited(Some((n, on)));
         let what = format!("{:?} fails, those after it too: {on}: {:?}", all[n], steps::taken(&disk.run));
         // That step only tells the tests of the rename.
         assert_eq!(r.is_ok(), n == renamed && !on, "{what}: {r:?}");
         assert_eq!(disk.whole("x.jpg", "x.jpg"), (n < renamed, n >= renamed), "{what}");
-        if on && n > off && n < renamed {
+        if on && n >= taken && n < renamed {
             // The empty one that could not go keeps its note.
             let empty = disk.run.join("data/Trash/files/x.jpg").metadata().unwrap().len();
             assert_eq!((held(&disk.run), empty), ([vec!["x.jpg".to_string()], vec!["x.jpg.trashinfo".to_string()]], 0), "{what}");
@@ -277,20 +293,61 @@ fn the_file_is_held_until_its_name_is_off_the_disk() {
     assert_eq!(*held_at.lock().unwrap(), [("disk", true), ("folder", true)]);
 }
 
-/// The folder above the trash is written at each deletion, the trash just made or not: another program may have made it
-/// since the disk was mounted.
+/// Each folder of a new trash is whole on the disk before its name (`fat::make`). What the disk has not yet written is, at
+/// each deletion: another program may have made the trash since the disk was mounted, or in this moment.
 #[test]
 fn a_new_trash_is_written_to_the_disk() {
     if own_folder("trash::system::copied_tests::a_new_trash_is_written_to_the_disk") {
         return;
     }
     let disk = Disk::of("vfat", PHOTO);
-    std::fs::remove_dir_all(disk.run.join("data/Trash")).unwrap();
+    let trash = disk.run.join("data/Trash");
+    std::fs::remove_dir_all(&trash).unwrap();
     disk.delete("x.jpg").unwrap();
-    assert_eq!(steps::taken(&disk.run), copied("x.jpg"));
+    assert_eq!(steps::taken(&disk.run), [trash_made("x.jpg"), copied("x.jpg")[2..].to_vec()].concat());
     put(&disk.run.join("work/y.jpg"), PHOTO, date());
     disk.delete("y.jpg").unwrap();
     assert_eq!(steps::taken(&disk.run), copied("y.jpg"));
+    // One of its folders missing, as after a stick pulled out while they were made.
+    disk.anew("x.jpg");
+    std::fs::remove_dir(trash.join("info")).unwrap();
+    disk.delete("x.jpg").unwrap();
+    let info = &trash_made("x.jpg")[7..];
+    assert_eq!(steps::taken(&disk.run), [&THERE.map(String::from), info, &copied("x.jpg")[2..]].concat());
+    // Made by another program as we make it.
+    disk.anew("x.jpg");
+    std::fs::remove_dir_all(&trash).unwrap();
+    steps::then(&trash.clone(), "folder made", move || _ = std::fs::create_dir(&trash));
+    disk.delete("x.jpg").unwrap();
+    let ours = trash_made("x.jpg");
+    assert_eq!(steps::taken(&disk.run), [&ours[..2], &THERE.map(String::from), &ours[4..], &copied("x.jpg")[2..]].concat());
+}
+
+/// The disk fails at each step as the trash is made, for a file that is copied and for a folder, which is not: it is whole in
+/// its place, what is there of the trash is empty, and the next deletion makes the rest.
+#[test]
+fn an_error_as_the_trash_is_made_loses_nothing() {
+    if own_folder("trash::system::copied_tests::an_error_as_the_trash_is_made_loses_nothing") {
+        return;
+    }
+    let disk = Disk::of("vfat", PHOTO);
+    for path in ["x.jpg", "album/"] {
+        let own = path.trim_end_matches('/');
+        let all = trash_made(own);
+        for (n, on) in (0..all.len()).flat_map(|n| [(n, false), (n, true)]) {
+            disk.anew(path);
+            std::fs::remove_dir_all(disk.run.join("data/Trash")).unwrap();
+            steps::fail(&disk.run, n, on);
+            let r = disk.delete(path);
+            steps::fail(&disk.run, usize::MAX, false);
+            let what = format!("{path}: {:?} fails, those after it too: {on}: {r:?}", all[n]);
+            assert_eq!(steps::taken(&disk.run), all[..=n], "{what}");
+            assert!(r.is_err_and(|e| crate::fault::os_code(&e.1) == Some(5)), "{what}");
+            assert_eq!((disk.whole(path, own), held(&disk.run)), ((true, false), Default::default()), "{what}");
+            disk.delete(path).unwrap();
+            assert_eq!((disk.whole(path, own), disk.hidden()), ((false, true), Vec::new()), "{what}");
+        }
+    }
 }
 
 /// The file no longer seen once its copy is whole, by an error that is not "not found": the copy stays, with its note.

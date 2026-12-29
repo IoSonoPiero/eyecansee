@@ -61,33 +61,34 @@ mod tests {
     use crate::audit_family_1::{Harness, folder, guard, own_folder};
     use crate::source::fat_names::steps;
 
-    /// The whole app, five made-up images of a FAT stick deleted: the box says how many are done; Cancel while the second
-    /// goes: the two are in the trash, the others in their place and in the grid, nothing said. On an internal disk no box.
+    /// The whole app, 70 made-up images of a FAT stick deleted, 32 at a time: the box says how many are done; Cancel while
+    /// the second 32 go: the 64 are in the trash, the others in their place and in the grid, nothing said. On an
+    /// internal disk no box.
     #[test]
     fn cancel_in_the_box_leaves_the_others() {
         if own_folder("deletion_box::tests::cancel_in_the_box_leaves_the_others") {
             return;
         }
-        let names = ["a.png", "b.png", "c.png", "d.png", "e.png"];
-        let dir = folder("delete-box", &names);
+        let names: Vec<String> = (0..70).map(|n| format!("{n:02}.png")).collect();
+        let dir = folder("delete-box", &names.iter().map(String::as_str).collect::<Vec<_>>());
         crate::crypt::pretend::mount(&guard(), "vfat");
         let mut h = Harness::new(&dir);
-        h.until(|a| a.files().len() == 5 && a.listing_pending.is_empty(), "the folder listed");
+        h.until(|a| a.files().len() == 70 && a.listing_pending.is_empty(), "the folder listed");
         let items: Vec<_> = names.iter().map(|n| (format!("{}{n}", h.app.dir), Deletion::SystemTrash)).collect();
         assert!(DeletionBox::of(&h.app.loader.as_ref().unwrap().store(), &items).is_none(), "an internal disk");
         crate::stick::pretend::plug(&guard());
-        // The second waits, its copy whole, for the test.
+        // The first of the second 32 waits, its copy whole, for the test.
         let files = guard().join("data/Trash/files");
         let (go, wait) = channel::<()>();
         let wait = Mutex::new(wait);
-        steps::then(&files.join("b.png"), "named", move || _ = wait.lock().unwrap().recv());
+        steps::then(&files.join("32.png"), "named", move || _ = wait.lock().unwrap().recv());
         h.app.start_delete_each(items);
-        h.until(|a| a.deleting.left == 4, "the first deleted");
+        h.until(|a| a.deleting.left == 38, "the first 32 deleted");
         h.app.deleting.shown.as_mut().unwrap().since -= Duration::from_secs(1);
         h.keep_painted = true;
         h.frame(Vec::new());
         h.frame(Vec::new());
-        let words = [h.app.i18n.t("delete-title-trash"), h.app.i18n.t_args("undo-counts", &[("n", "1"), ("total", "5")]), "b.png".into()];
+        let words = [h.app.i18n.t("delete-title-trash"), h.app.i18n.t_args("undo-counts", &[("n", "32"), ("total", "70")]), "32.png".into()];
         words.iter().for_each(|w| assert!(h.painted.iter().any(|(t, _)| t == w), "{w:?} not in {:?}", h.painted));
         let no = h.app.i18n.t("delete-no");
         let at = h.painted.iter().find(|(t, _)| *t == no).expect("no Cancel").1.center();
@@ -98,8 +99,8 @@ mod tests {
         h.frame(Vec::new());
         assert!(h.app.deleting.shown.is_none() && h.app.error.is_none() && h.app.notice.is_none(), "{:?}", h.app.error);
         for (i, n) in names.iter().enumerate() {
-            assert_eq!((dir.join(n).exists(), files.join(n).exists()), (i > 1, i < 2), "{n}");
+            assert_eq!((dir.join(n).exists(), files.join(n).exists()), (i >= 64, i < 64), "{n}");
         }
-        assert_eq!(h.app.files().len(), 3);
+        assert_eq!(h.app.files().len(), 6);
     }
 }

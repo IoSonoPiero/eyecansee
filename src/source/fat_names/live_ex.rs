@@ -7,6 +7,7 @@ use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 use super::live_gap::{Disk, all_written, emptied, gaps, made, var};
+use super::live_group::Name;
 use crate::audit_family_1::own_folder;
 
 /// The image of an exFAT disk, read as it is.
@@ -58,12 +59,16 @@ impl Image {
 
     /// The folder `path`, from the top of the disk.
     fn folder(&self, path: &Path) -> Item {
+        self.there(path).unwrap_or_else(|| panic!("{path:?} not on the disk"))
+    }
+
+    fn there(&self, path: &Path) -> Option<Item> {
         // The top one: as long as the table says.
         let mut folder = Item { start: self.root, len: 1 << 20, valid: 0, in_a_row: false };
         for own in path {
-            folder = find(&self.read(&folder), own.to_str().unwrap()).unwrap_or_else(|| panic!("{path:?} not on the disk"));
+            folder = find(&self.read(&folder), own.to_str().unwrap())?;
         }
-        folder
+        Some(folder)
     }
 }
 
@@ -146,6 +151,46 @@ fn map(image: &Image) -> u64 {
     image.heap + (number(&top[at + 20..at + 24]) - 2) * image.cluster
 }
 
+/// Whether the `map` says the cluster `c` taken; one that is not of the disk is not.
+fn taken(image: &Image, map: u64, c: u32) -> bool {
+    let mut b = [0u8; 1];
+    c >= 2 && image.file.read_exact_at(&mut b, map + u64::from(c - 2) / 8).is_ok() && b[0] & 1 << ((c - 2) % 8) != 0
+}
+
+/// The disk of `live_group`: the image, where its folders are, and its map.
+pub(super) struct ExFat(Image, [Item; 4], u64);
+
+impl ExFat {
+    pub(super) fn open(image: &Path, top: &Path, folders: [&Path; 4]) -> Self {
+        let image = Image::open(image);
+        let (at, map) = (folders.map(|f| image.folder(f.strip_prefix(top).unwrap())), map(&image));
+        Self(image, at, map)
+    }
+}
+
+impl super::live_group::Reader for ExFat {
+    fn names(&self, folder: usize) -> Vec<Name> {
+        let entries = self.0.read(&self.1[folder]);
+        let end = (0..entries.len()).step_by(32).find(|at| entries[*at] == 0).unwrap_or(entries.len());
+        let file = |at: &usize| entries[*at] == 0x85 && entries[at + 4] & 0x10 == 0 && entries.get(at + 32) == Some(&0xC0);
+        let name = |at: usize| {
+            let place = &entries[at + 32..at + 64];
+            // One not written to its end is not whole: of no size.
+            let len = if number(&place[8..16]) == number(&place[24..32]) { number(&place[24..32]) } else { 0 };
+            Name { start: number(&place[20..24]) as u32, len, in_a_row: place[1] & 2 != 0 }
+        };
+        (0..end).step_by(32).filter(file).map(name).filter(|n| n.start != 0).collect()
+    }
+
+    fn data(&self, name: &Name) -> Vec<u8> {
+        self.0.read(&Item { start: name.start, len: name.len, valid: name.len, in_a_row: name.in_a_row })
+    }
+
+    fn free(&self, name: &Name) -> bool {
+        !taken(&self.0, self.2, name.start)
+    }
+}
+
 /// Whether a name of `folders` is on clusters that the map says free. The names are read before and after the map:
 /// one is counted only if it was there both times.
 fn broken(image: &Image, map: u64, folders: &[Item]) -> bool {
@@ -157,12 +202,7 @@ fn broken(image: &Image, map: u64, folders: &[Item]) -> bool {
         starts(&b[..end])
     };
     let names = || folders.iter().flat_map(head).collect::<Vec<u32>>();
-    let taken = |c: &u32| {
-        let mut b = [0u8; 1];
-        image.file.read_exact_at(&mut b, map + u64::from(c - 2) / 8).unwrap();
-        b[0] & 1 << ((c - 2) % 8) != 0
-    };
-    let free: Vec<u32> = names().into_iter().filter(|c| !taken(c)).collect();
+    let free: Vec<u32> = names().into_iter().filter(|c| !taken(image, map, *c)).collect();
     !free.is_empty() && {
         let after = names();
         free.iter().any(|c| after.contains(c))
@@ -215,8 +255,36 @@ fn never_a_name_on_free_clusters_on_a_real_exfat_live() {
     assert_eq!(with[..2], [0, 0]);
 }
 
-/// A measure: 20 photos of 5 MB, 200 of 200 KB and a video of 200 MB sent to the trash, and the same as the `trash`
-/// crate alone does it, which copies nothing. And Save over a photo of 5 MB, 20 times.
+/// The trash is made by the first deletion. A measure of the moments with a folder of it under a name and its cluster not
+/// written, or free by the map: any forced write of an exFAT is of the whole disk from its beginning, names first, so
+/// they are there, and short. What must be: a trash whole once all is written, with what is in it.
+#[test]
+#[ignore = "needs an exFAT image mounted, with no trash: EYECANSEE_EXFAT_DIR, EYECANSEE_EXFAT_IMAGE"]
+fn a_new_trash_is_whole_on_a_real_exfat_live() {
+    if own_folder("source::fat_names::live_ex::a_new_trash_is_whole_on_a_real_exfat_live") {
+        return;
+    }
+    let disk = Disk::of("EYECANSEE_EXFAT_DIR", "eyecansee-new-trash-ex");
+    let image = Image::open(&var("EYECANSEE_EXFAT_IMAGE"));
+    let (bin, map) = (disk.trash.strip_prefix(&disk.top).unwrap(), map(&image));
+    let names = || ["", "files", "info"].map(|d| image.there(&bin.join(d)));
+    // Entries of a folder up to its end, and not what the cluster had before; all zeros is an empty one.
+    let whole = |folder: &Item| {
+        let entries = image.read(folder);
+        let kinds = entries.iter().step_by(32).take_while(|kind| **kind != 0);
+        taken(&image, map, folder.start) && !entries.is_empty() && kinds.into_iter().all(|kind| [0x85, 0xC0, 0xC1, 0x05, 0x40, 0x41].contains(kind))
+    };
+    let starts = |names: &[Option<Item>; 3]| names.each_ref().map(|n| n.as_ref().map(|n| n.start));
+    let look = || {
+        let seen = names();
+        let good = seen.iter().flatten().all(whole);
+        (good || starts(&names()) == starts(&seen)).then_some((good, false))
+    };
+    super::live_gap::new_trash("exFAT", &disk, &look);
+}
+
+/// A measure: 20 photos of 5 MB, 200 of 200 KB and a video of 200 MB sent to the trash, many at a time as Delete does
+/// it, one by one, and the same as the `trash` crate alone does it, which copies nothing. And Save over a photo of 5 MB, 20 times.
 #[test]
 #[ignore = "a measure, on a FAT32 or exFAT image mounted: EYECANSEE_FAT_DIR"]
 fn times_to_the_trash_live() {
@@ -225,13 +293,19 @@ fn times_to_the_trash_live() {
     }
     let disk = Disk::of("EYECANSEE_FAT_DIR", "eyecansee-times");
     for (what, files, size) in [("20 photos of 5 MB", 20, 5_000_000), ("200 photos of 200 KB", 200, 200_000), ("a video of 200 MB", 1, 200_000_000)] {
-        for ours in [true, false] {
+        for way in ["together", "one by one", "the crate alone"] {
             let items: Vec<_> = (0..files).map(|n| disk.dir.join(format!("made-up-{n:03}.jpg"))).collect();
             items.iter().enumerate().for_each(|(n, item)| std::fs::write(item, made(n, size)).unwrap());
             all_written(&disk.top);
             let start = std::time::Instant::now();
-            items.iter().for_each(|item| if ours { disk.deleted(item) } else { ::trash::delete(item).unwrap() });
-            println!("{what}, {}: {:.2} s", if ours { "copied" } else { "the crate alone" }, start.elapsed().as_secs_f64());
+            match way {
+                "together" => disk.deleted_together(&items),
+                "one by one" => items.iter().for_each(|item| disk.deleted(item)),
+                _ => items.iter().for_each(|item| ::trash::delete(item).unwrap()),
+            }
+            let said = format!("{what}, {way}: {:.2} s", start.elapsed().as_secs_f64());
+            println!("{said}");
+            super::live_gap::told(&said);
             emptied(&disk.dir);
         }
     }

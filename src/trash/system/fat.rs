@@ -23,25 +23,16 @@ use crate::source::{flag_refused, folder_on_disk, rename_flagged};
 /// is left in the trash. An error: it is in its place too, or, when not even that could be written, in
 /// the trash with its note.
 pub(super) fn send(item: &Path, file: &File, stop: &AtomicBool) -> Option<Result<()>> {
-    // As the crate: a link in the way is followed, the item itself never.
-    let item = item.parent()?.canonicalize().ok()?.join(item.file_name()?);
-    let meta = file.metadata().ok()?;
-    if !(meta.is_file() || meta.is_dir()) || !is(file, &item) {
-        return None;
-    }
+    let (item, meta) = seen(item, file)?;
     let (bin, place) = bin_of(&item)?;
-    // One that may share its bytes with a hidden file is not deleted: moved.
-    if copied::copies(&meta)
-        && pulled_out(&item)
-        && !fat_names::shared(&item, None)
-        && let Some(mark) = item_mark(&item, &meta)
+    if let Some(mark) = mark_to_copy(&item, &meta)
         && let Some(sent) = copied::send((file, &item, &meta), &bin, (&place, &mark), stop)
     {
         return Some(sent);
     }
     let new = !whole(&bin);
     let not_here = |e| not_here(&item, &bin, e);
-    let seat = match Seat::take(&item, &meta, &bin, &place, new) {
+    let seat = match Seat::take((file, &item, &meta), &bin, &place, new) {
         Ok(seat) => seat,
         Err(e) => return not_here(e),
     };
@@ -64,6 +55,19 @@ pub(super) fn send(item: &Path, file: &File, stop: &AtomicBool) -> Option<Result
     }
 }
 
+/// `item`, open as `file`: its real path and its state; `None`: it is not a file or a folder, or no longer that one.
+pub(super) fn seen(item: &Path, file: &File) -> Option<(PathBuf, Metadata)> {
+    // As the crate: a link in the way is followed, the item itself never.
+    let item = item.parent()?.canonicalize().ok()?.join(item.file_name()?);
+    let meta = file.metadata().ok()?;
+    ((meta.is_file() || meta.is_dir()) && is(file, &item)).then_some((item, meta))
+}
+
+/// The `item_mark` of an item that is copied. One that may share its bytes with a hidden file is not deleted: moved.
+pub(super) fn mark_to_copy(item: &Path, meta: &Metadata) -> Option<String> {
+    if copied::copies(meta) && pulled_out(item) && !fat_names::shared(item, None) { item_mark(item, meta) } else { None }
+}
+
 /// A name taken in the trash.
 struct Seat {
     note: PathBuf,
@@ -74,10 +78,10 @@ struct Seat {
 
 impl Seat {
     /// The first name free for `item` in `bin`, as the crate looks for it, with its note, on the disk. An
-    /// error leaves nothing. `was`: what `item` is; `new`: the trash is not there yet.
-    fn take(item: &Path, was: &Metadata, bin: &Path, place: &Path, new: bool) -> Result<Self> {
+    /// error leaves nothing. `item` is open, and `was` what it is; `new`: the trash is not there yet.
+    fn take((open, item, was): (&File, &Path, &Metadata), bin: &Path, place: &Path, new: bool) -> Result<Self> {
         let (files, info) = (bin.join("files"), bin.join("info"));
-        make(bin)?;
+        make(open, item, bin)?;
         for n in 1.. {
             let name = numbered(item, n);
             let (note, held) = (note(bin, &name), files.join(&name));
@@ -175,10 +179,48 @@ pub(super) fn item_mark(item: &Path, was: &Metadata) -> Option<String> {
     copied::mark(item.strip_prefix(top).ok()?, was)
 }
 
-/// The two folders of the trash `bin`, made if needed.
-pub(super) fn make(bin: &Path) -> Result<()> {
-    std::fs::create_dir_all(bin.join("files"))?;
-    std::fs::create_dir_all(bin.join("info"))
+/// The trash `bin` and its two folders, made if needed, before `item`, open as `file`, goes there. On a disk that is
+/// pulled out each is whole on the disk before its name (29/12/2026): the kernel keeps the cluster of a new folder with
+/// the folder above until that is written, and made all together "files" and "info" were names of what their clusters
+/// had before, as long as the photo was being copied. So one at a time: the table, by `file`, which has nothing else
+/// left to be written, then the folder above, which has the new cluster first and then the name. On exFAT any forced
+/// write is of the whole disk, the name first: for a moment. Pulled out in between, the disk has no trash, or one with
+/// a folder missing, which is made the next time.
+pub(super) fn make(file: &File, item: &Path, bin: &Path) -> Result<()> {
+    let above = parent(bin);
+    // That of the home folder: what it is in may not be there yet.
+    if bin.file_name() == Some(OsStr::new("Trash")) {
+        std::fs::create_dir_all(above)?;
+    }
+    let goes = fat_names::goes(above);
+    if goes {
+        // One that is there may have been made by another program just now, and not be on the disk.
+        if bin.is_dir() { fat_names::names_on_disk(above)? } else { fat_names::written(file, item)? }
+    }
+    for dir in [bin.to_path_buf(), bin.join("files"), bin.join("info")] {
+        if dir.is_dir() {
+            continue;
+        }
+        #[cfg(test)]
+        if goes {
+            fat_names::steps::note("folder made", &dir)?;
+        }
+        match std::fs::create_dir(&dir) {
+            Ok(()) if goes => {
+                fat_names::table_alone(file, &dir)?;
+                folder_on_disk(parent(&dir))?;
+            }
+            Ok(()) => {}
+            // Made meanwhile by another program.
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                if goes {
+                    fat_names::names_on_disk(parent(&dir))?;
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 /// The `n`-th name the crate gives `item` in the trash: "x.jpg", then "x.jpg.2".
@@ -222,7 +264,7 @@ pub(super) fn remove_empty(file: &File, path: &Path) -> Result<()> {
 
 /// The trash the crate sends `item` to, a real path, and the place its note says: whole in the trash of
 /// the home folder, from the top of the disk in the disk's own.
-fn bin_of(item: &Path) -> Option<(PathBuf, PathBuf)> {
+pub(super) fn bin_of(item: &Path) -> Option<(PathBuf, PathBuf)> {
     let top = |p: &Path| crate::devices::mount_of(&p.to_string_lossy()).map(PathBuf::from);
     let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = var("XDG_DATA_HOME").or_else(|| Some(var("HOME")?.join(".local/share")))?.join("Trash");
@@ -237,7 +279,7 @@ fn bin_of(item: &Path) -> Option<(PathBuf, PathBuf)> {
 }
 
 /// The trash of the user `uid` on the disk mounted at `top`: in the `.Trash` the administrator made for
-/// all, if it is as it must be (no link, sticky) and has one, otherwise `.Trash-<uid>`, made if needed.
+/// all, if it is as it must be (no link, sticky) and has one, otherwise `.Trash-<uid>`, there or not (`make`).
 pub(super) fn disk_bin(top: &Path, uid: u32) -> Result<PathBuf> {
     let shared = top.join(".Trash");
     if shared.is_dir() {
@@ -247,11 +289,7 @@ pub(super) fn disk_bin(top: &Path, uid: u32) -> Result<PathBuf> {
             return Ok(own);
         }
     }
-    let own = top.join(format!(".Trash-{uid}"));
-    if !own.is_dir() {
-        std::fs::create_dir(&own)?;
-    }
-    Ok(own)
+    Ok(top.join(format!(".Trash-{uid}")))
 }
 
 /// The note of an item that was at `place`, deleted now.

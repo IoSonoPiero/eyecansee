@@ -83,15 +83,32 @@ pub(crate) fn written(file: &std::fs::File, path: &Path) -> std::io::Result<()> 
     steps::note("item", path)?;
     #[cfg(not(test))]
     let _ = path;
-    file.sync_all().or_else(|e| if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS)) { Ok(()) } else { Err(e) })
+    file.sync_all().or_else(cannot)
+}
+
+/// The clusters taken on a FAT disk written to it, and no name: `file`, open, has been `written`, and nothing of it is
+/// left. For the new folder `dir`, before the one above has its name written.
+#[cfg(target_os = "linux")]
+pub(crate) fn table_alone(file: &std::fs::File, dir: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    steps::note("table", dir)?;
+    #[cfg(not(test))]
+    let _ = dir;
+    file.sync_data().or_else(cannot)
+}
+
+/// No error, when `e` is of a disk that cannot write when asked.
+#[cfg(target_os = "linux")]
+fn cannot(e: std::io::Error) -> std::io::Result<()> {
+    if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS)) { Ok(()) } else { Err(e) }
 }
 
 /// The clusters of a file just written, on a FAT disk as taken before its name has them: the FAT of Linux writes
 /// the name of a file, with its size, before the table, and a stick pulled out between the two had a name on
 /// clusters not taken, which cannot be read. Any folder `dir` of the disk, written, takes the table with it; the
-/// one of the new name writes that too, empty until the file is written.
+/// one of the new name writes that too, empty until the file is written. Nothing on an internal disk (`goes`).
 pub(crate) fn table_first(dir: &Path) -> std::io::Result<()> {
-    if late(dir) { super::folder_on_disk(dir).map(drop) } else { Ok(()) }
+    if goes(dir) { super::folder_on_disk(dir).map(drop) } else { Ok(()) }
 }
 
 /// Every name changed on the disk of `dir` written to it, then `dir` itself (`folder_on_disk`): for a name that
@@ -100,17 +117,19 @@ pub(crate) fn table_first(dir: &Path) -> std::io::Result<()> {
 /// the disk after the folder was written (28/12/2026). The file that goes is kept open by the caller until this
 /// returns: its clusters are given back as it is closed, so never before its name is off the disk. Pulled out
 /// between the two, a stick had the name on clusters given back: it cannot be read, and the kernel sets the whole
-/// disk read-only when it is deleted. A disk that cannot do it when asked is no error.
+/// disk read-only when it is deleted. A disk that cannot do it when asked is no error. On an internal disk
+/// `dir` alone (`goes`).
 #[cfg(target_os = "linux")]
 pub(crate) fn names_on_disk(dir: &Path) -> std::io::Result<()> {
+    let all = goes(dir);
     #[cfg(test)]
-    steps::note("disk", dir)?;
+    if all {
+        steps::note("disk", dir)?;
+    }
     // A folder the tests say is such a disk is on the disk of the tests: not all of that one.
     #[cfg(test)]
-    let real = crate::crypt::pretend::said(dir).is_none();
-    #[cfg(not(test))]
-    let real = true;
-    if real && late(dir) {
+    let all = all && crate::crypt::pretend::said(dir).is_none();
+    if all {
         let folder = std::fs::File::open(dir)?;
         // SAFETY: a folder open for the call.
         if unsafe { libc::syncfs(std::os::fd::AsRawFd::as_raw_fd(&folder)) } != 0 {
@@ -266,6 +285,12 @@ fn late(dir: &Path) -> bool {
     }
 }
 
+/// Whether `dir` is on a FAT disk that is pulled out, as the trash asks before it copies: on an internal one
+/// nothing more is written than the names (D466). Asked of a FAT disk alone, as it reads the mounts.
+pub(crate) fn goes(dir: &Path) -> bool {
+    late(dir) && crate::trash::system::by_copy(dir)
+}
+
 fn parent(path: &Path) -> &Path {
     path.parent().unwrap_or(path)
 }
@@ -356,6 +381,8 @@ mod live;
 mod live_ex;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) mod live_gap;
+#[cfg(all(test, target_os = "linux"))]
+mod live_group;
 #[cfg(all(test, target_os = "linux"))]
 mod shared_tests;
 #[cfg(all(test, target_os = "linux"))]
