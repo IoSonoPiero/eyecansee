@@ -10,6 +10,14 @@ The recommended way: the [Microsoft Store](https://apps.microsoft.com/detail/9PK
 
 As an alternative, from the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest), either run the installer (`-setup.exe`: Start menu entry, optional desktop shortcut, EyeCanSee in Default apps and in "Open with" for images, videos, 3D models, CAD drawings and PDFs, without changing your default programs, removal from Settings, no administrator rights needed) or download the zip, extract the whole folder anywhere and run `eyecansee.exe` (it needs the files next to it). These files are not signed with a Windows certificate, so Windows may warn you the first time: click **More info**, then **Run anyway**. They update themselves (see [Updates](#updates)).
 
+With [winget](https://learn.microsoft.com/windows/package-manager/winget/), from a terminal; the package runs the release's installer for your user, checked with its SHA-256:
+
+```pwsh
+winget install --id IoSonoPiero.EyeCanSee -e
+```
+
+Update it with `winget upgrade --id IoSonoPiero.EyeCanSee -e`.
+
 With [Scoop](https://scoop.sh), from the developer's own bucket, which installs the same zip as the release, checked with its SHA-256:
 
 ```pwsh

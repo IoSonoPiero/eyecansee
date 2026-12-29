@@ -74,13 +74,16 @@
   <h2>Download</h2>
   <div class="get">
     <div class="way" id="windows">
-      <div class="who"><h3>Windows</h3><p>Microsoft Store, Uptodown, installer, zip, Scoop or Chocolatey</p></div>
+      <div class="who"><h3>Windows</h3><p>Microsoft Store, Uptodown, installer, zip, winget, Scoop or Chocolatey</p></div>
       <div class="how">
         <a class="store" href="https://apps.microsoft.com/detail/9PK1598MXLBK"><picture><source srcset="img/store-badge-en-light.svg" media="(prefers-color-scheme: dark)"><img src="img/store-badge-en.svg" width="176" height="48" alt="Download from the Microsoft Store"></picture></a>
         <a class="store" href="https://eyecansee.en.uptodown.com/windows"><img src="img/uptodown-badge.png" width="135" height="48" alt="Get it on Uptodown"></a>
         <p>The Microsoft Store is the recommended way: the package is signed by Microsoft, and the Store keeps it up to date.</p>
         <p>On Uptodown you get the same installer as the release.</p>
         <p>Or, from the <a href="https://github.com/IoSonoPiero/eyecansee/releases/latest">latest release</a>, the installer (<code>-setup.exe</code>, no administrator rights needed) or the zip to extract anywhere; both update themselves.</p>
+        <p>With <a href="https://learn.microsoft.com/windows/package-manager/winget/">winget</a>:</p>
+<pre><code>winget install --id IoSonoPiero.EyeCanSee -e</code></pre>
+        <p><code>winget upgrade --id IoSonoPiero.EyeCanSee -e</code> updates it.</p>
         <p>With <a href="https://scoop.sh">Scoop</a>:</p>
 <pre><code>scoop bucket add iosonopiero https://github.com/IoSonoPiero/scoop-bucket
 scoop install iosonopiero/eyecansee</code></pre>
