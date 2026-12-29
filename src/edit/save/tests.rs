@@ -12,6 +12,7 @@ use crate::transform::Op;
 
 mod beyond;
 mod embedded;
+mod gain;
 mod objects;
 mod preview;
 

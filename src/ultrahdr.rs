@@ -155,7 +155,8 @@ fn keep_video_xmp(photo: &mut Vec<u8>, old: &[u8]) -> Result<(), String> {
 /// The photo after "Rotate and crop" (`image`: decoded upright and already edited) written back
 /// as Ultra HDR: the gain map gets the same edits, scaled to its size, so the photo stays HDR.
 /// `holes` (left, top, right, bottom in pixels of the edited photo: the editor's cover boxes and
-/// opaque objects) get the lowest gain on every pixel of the gain map they touch even in part.
+/// opaque objects) get the lowest gain on every pixel of the gain map they touch even in part, and
+/// on those next to them mixed with what was there.
 /// `size`: the photo resized in the editor (#114) to this size, upright, before the edits: the
 /// gain map is resized as Convert and resize does it (`resized`). `from`: the sidecar, and whether
 /// the editor changed the picture, as `rebuilt` takes them.
@@ -177,20 +178,31 @@ fn edited_with(b: &[u8], image: DynamicImage, edits: &[Edit], holes: &[[f32; 4]]
     turn.apply(&mut g);
     // Long side to long side: the same whatever the orientation.
     let mut k = g.width().max(g.height()) as f32 / w.max(h) as f32;
+    // How far from a hole a pixel of the gain map can still have something of what is in it.
+    let mut edge = 0.0f32;
     if let Some((w, h)) = size {
         // Its share of the photo kept, smooth as in `resized`.
         let side = |v: u32| ((v as f32 * k).round() as u32).max(1);
+        let old = g.width();
         g = g.resize_exact(side(w), side(h), image::imageops::FilterType::Triangle);
+        edge += (g.width() as f32 / old as f32).max(1.0);
         k = g.width().max(g.height()) as f32 / w.max(h) as f32;
     }
     for e in edits {
         let crop = Crop { cx: e.crop.cx * k, cy: e.crop.cy * k, w: e.crop.w * k, h: e.crop.h * k };
         // ponytail: corners outside the photo take the lowest gain (0), no boost when GainMapMin
         // is 0 as on the phones seen; read hdrgm:GainMapMin if a photo has another one.
+        let whole = if e.turn.sideways() { (g.height(), g.width()) } else { (g.width(), g.height()) };
         Edit { crop, fill: Some([0; 3]), ..*e }.apply(&mut g);
+        // Its pixels no longer lie on whole pixels of the photo: one for the rounding of the crop,
+        // one mixed with its neighbours by the angle.
+        if e.angle != 0.0 || (e.crop.cx, e.crop.cy) != (0.0, 0.0) || (g.width(), g.height()) != whole {
+            edge += 2.0;
+        }
     }
     let (kx, ky) = (g.width() as f32 / image.width() as f32, g.height() as f32 / image.height() as f32);
-    lowest_gain(&mut g, holes, kx, ky);
+    let holes: Vec<_> = holes.iter().map(|&[l, t, r, b]| [l - edge / kx, t - edge / ky, r + edge / kx, b + edge / ky]).collect();
+    lowest_gain(&mut g, &holes, kx, ky);
     rebuilt(photo, image, o, gain, g, gray, from)
 }
 
@@ -496,6 +508,11 @@ pub(crate) mod tests {
         write_u32(&mut photo, m.table + 16 + 8, (len - m.tiff) as u32, true);
         photo.extend_from_slice(&gain);
         photo
+    }
+
+    /// The Ultra HDR `file` with the gain map `gain`, a JPEG, in place of its own.
+    pub(crate) fn with_gain(file: &[u8], gain: &[u8]) -> Vec<u8> {
+        assemble(split(file).unwrap().0.to_vec(), gain).unwrap()
     }
 
     /// The XMP of a phone's Ultra HDR photo (the gain map described as a Pixel does it), with

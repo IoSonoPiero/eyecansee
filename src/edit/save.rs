@@ -368,7 +368,7 @@ fn earlier_copy<'a>(stem: &'a str, word: &str) -> Option<&'a str> {
 /// The filters, highlighters and spotlights on the photo, then cover boxes into the pixels and
 /// the other objects over them, in their order (a lens with its picture made from `photo` at
 /// full size, the filters and the cover boxes on it). Returns the boxes whose gain an Ultra HDR photo sets to the lowest: every cover
-/// box, every object drawn and the filters that hide (left, top, right, bottom in pixels of the
+/// box, every object drawn and the filters, highlighters and spotlights that hide (left, top, right, bottom in pixels of the
 /// result).
 fn paint(doc: &Doc, photo: &DynamicImage, img: &mut DynamicImage, options: &usvg::Options) -> Vec<[f32; 4]> {
     let size = (photo.width(), photo.height());
@@ -383,24 +383,30 @@ fn paint(doc: &Doc, photo: &DynamicImage, img: &mut DynamicImage, options: &usvg
     for o in &doc.objects {
         if let Shape::Filter { area, filter, amount, .. } = &o.shape {
             let b = filter_in_place(img, area, doc.angle, corner, *filter, *amount);
-            if filter.hides() {
+            if filter.hides() || filter.flattens(*amount) {
                 holes.push(b);
             }
         }
     }
-    // The highlighters, multiplied into the pixels; an Ultra HDR photo keeps its gain there.
+    // The highlighters, multiplied into the pixels; an Ultra HDR photo keeps its gain there, unless
+    // the colour is so dark that it hides them.
     for o in &doc.objects {
         if let Shape::Highlight { area, .. } = &o.shape {
-            highlight_in_place(img, area, doc.angle, corner, super::photo::highlight_factor(o.style.color, o.style.opacity));
+            let f = super::photo::highlight_factor(o.style.color, o.style.opacity);
+            let b = highlight_in_place(img, area, doc.angle, corner, f);
+            if f.iter().all(|&f| f <= FAINT) {
+                holes.push(b);
+            }
         }
     }
     // The spotlights over the whole result, the transparent pixels left as they are; an Ultra HDR
-    // photo keeps its gain there (darkened, the HDR one is darkened as much).
+    // photo keeps its gain there (darkened, the HDR one is darkened as much), unless they hide it.
     let spots: Vec<Obj> = doc.objects.iter().filter(|o| matches!(o.shape, Shape::Spotlight(_))).cloned().collect();
     if !spots.is_empty() {
         let all = Doc { turn: doc.turn, angle: doc.angle, crop: doc.crop, fill: doc.fill, objects: spots, scale: doc.scale };
         if let Some(p) = render::render(&all, size, &View { x: 0.0, y: 0.0, w: img.width(), h: img.height(), scale: 1.0 }, options) {
             over(img, &p, 0, 0, true);
+            hidden_by(&p, &mut holes);
         }
     }
     // In the order they were drawn: a cover box hides what was drawn before it, what comes after
@@ -423,6 +429,24 @@ fn paint(doc: &Doc, photo: &DynamicImage, img: &mut DynamicImage, options: &usvg
         holes.push(b);
     }
     holes
+}
+
+/// What is left of the light of the photo, at most, where a dark layer hides it.
+const FAINT: f32 = 0.1;
+
+/// The parts of the photo that the spotlights `p`, as large as it, darken until nothing is seen,
+/// added to `holes` row by row: they are all that is around boxes and ellipses, turned too.
+fn hidden_by(p: &tiny_skia::Pixmap, holes: &mut Vec<[f32; 4]>) {
+    let dark = ((1.0 - FAINT) * 255.0) as u8;
+    for (y, row) in p.pixels().chunks_exact(p.width() as usize).enumerate() {
+        let mut x = 0;
+        for run in row.chunk_by(|a, b| (a.alpha() >= dark) == (b.alpha() >= dark)) {
+            if run[0].alpha() >= dark {
+                holes.push([x as f32, y as f32, (x + run.len()) as f32, y as f32 + 1.0]);
+            }
+            x += run.len();
+        }
+    }
 }
 
 /// The object `i` as drawn in the saved file: a lens with its picture at full size, the filters on
@@ -566,13 +590,14 @@ fn pixelate_turned(img: &mut DynamicImage, area: &Area, placed: &Placed, amount:
 }
 
 /// The highlighter multiplied into the pixels of the result whose centre is inside its box, in
-/// the image's own depth (`f` from `photo::highlight_factor`).
-fn highlight_in_place(img: &mut DynamicImage, area: &Area, angle: f32, corner: (f32, f32), f: [f32; 3]) {
+/// the image's own depth (`f` from `photo::highlight_factor`); returns its box.
+fn highlight_in_place(img: &mut DynamicImage, area: &Area, angle: f32, corner: (f32, f32), f: [f32; 3]) -> [f32; 4] {
     let placed = Placed::new(area, angle, corner, area.rot + angle);
     let (xs, ys) = placed.range(img);
     for (x, y) in pixels(xs, ys).filter(|&(x, y)| placed.inside(x, y, 0.0).is_some()) {
         times(img, x, y, f);
     }
+    placed.bounds()
 }
 
 /// The colours of the pixel at `x`, `y` times `f`, its alpha as it was.
