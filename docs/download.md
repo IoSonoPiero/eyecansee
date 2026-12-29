@@ -10,7 +10,7 @@ The recommended way: the [Microsoft Store](https://apps.microsoft.com/detail/9PK
 
 As an alternative, from the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest), either run the installer (`-setup.exe`: Start menu entry, optional desktop shortcut, EyeCanSee in Default apps and in "Open with" for images, videos, 3D models, CAD drawings and PDFs, without changing your default programs, removal from Settings, no administrator rights needed) or download the zip, extract the whole folder anywhere and run `eyecansee.exe` (it needs the files next to it). These files are not signed with a Windows certificate, so Windows may warn you the first time: click **More info**, then **Run anyway**. They update themselves (see [Updates](#updates)).
 
-To remove the zip copy, close EyeCanSee and delete its folder. The settings and saved servers are in `%APPDATA%\eyecansee`, the thumbnails and add-ons in `%LOCALAPPDATA%\eyecansee`: delete these two folders too if you do not want to keep them.
+To remove the zip copy, close EyeCanSee and delete its folder. The settings and saved servers are in `%APPDATA%\eyecansee`; the thumbnails, the add-ons, the edited images waiting to be sent to a phone or a server (`edits`) and the files recovered from an interrupted copy (`recovered`) are in `%LOCALAPPDATA%\eyecansee`. Delete these two folders too, unless you also use the installed copy, which shares them.
 
 With [winget](https://learn.microsoft.com/windows/package-manager/winget/), from a terminal; the package runs the release's installer for your user, checked with its SHA-256:
 
