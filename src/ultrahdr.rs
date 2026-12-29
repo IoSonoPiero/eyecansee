@@ -210,7 +210,8 @@ fn edited_with(b: &[u8], image: DynamicImage, edits: &[Edit], holes: &[[f32; 4]]
 /// `cut` (left, top, width, height of the turned photo) and resized) written as JPEG with `o`
 /// and still Ultra HDR (#65): the gain map turned and cut the same way and resized by the same
 /// factor (bilinear: a smooth picture, no halos), at its own quality. The video of a Motion Photo
-/// is not written: the copy is a new, smaller file. `sidecar` as `rebuilt` takes it.
+/// is not written: the copy is a new, smaller file. Cut, no picture of the whole original goes with
+/// it (`Original::edited`). `sidecar` as `rebuilt` takes it.
 pub fn resized(b: &[u8], image: DynamicImage, turn: Turn, cut: Option<(u32, u32, u32, u32)>, o: &Options, sidecar: Option<&[u8]>) -> Result<Vec<u8>, String> {
     let (photo, gain) = split(b).ok_or("not Ultra HDR")?;
     let (w, h) = image::ImageReader::new(std::io::Cursor::new(photo)).with_guessed_format().map_err(|e| e.to_string())?.into_dimensions().map_err(|e| e.to_string())?;
@@ -229,7 +230,7 @@ pub fn resized(b: &[u8], image: DynamicImage, turn: Turn, cut: Option<(u32, u32,
     if (gw, gh) != (g.width(), g.height()) {
         g = g.resize_exact(gw, gh, image::imageops::FilterType::Triangle);
     }
-    rebuilt(photo, image, o, gain, g, gray, (sidecar, false))
+    rebuilt(photo, image, o, gain, g, gray, (sidecar, cut.is_some()))
 }
 
 /// An Ultra HDR original as "Save in another format" needs it to write a JPEG still Ultra HDR

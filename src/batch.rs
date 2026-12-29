@@ -379,20 +379,23 @@ fn encoded(bytes: &[u8], name: &str, job: &Job, image: image::DynamicImage, cut:
         };
         return Ok((out, crate::ultrahdr::resized(bytes, image, job.turn, cut, &options, sidecar).map_err(failed)?, LeftOut::default()));
     }
+    // Cut, no picture of the whole original goes with it (`Original::edited`).
+    let cut = cut.is_some();
     // Encoded again, the file is the picture alone: the XMP of a gain map or a motion photo
-    // video it no longer has goes (`Original::alone`); a JPEG keeps Samsung's small trailer.
+    // video it no longer has goes (`Original::alone`); a JPEG not cut keeps Samsung's small trailer.
     let (out, options) = match job.format {
         // As "Save" writes them, at the original's quality (which would refuse a phone JPEG: it
         // writes over the original).
         None if jpeg => (name.to_string(), crate::encode::jpeg_quality::like(bytes, Options::default())),
         // Its small copy, if it has one, is of the picture before: `encoded_beside` refuses it.
         None if real == Some(Format::Tiff) => (name.to_string(), Options { format: Format::Tiff, ..Options::default() }),
-        None => return crate::save_back::encoded_beside(bytes, name, image, sidecar, job.turn).map(|(data, _)| (name.to_string(), data, LeftOut::default())).map_err(|e| inside_or_missing(name, &e)),
+        None => return crate::save_back::encoded_beside(bytes, name, image, sidecar, job.turn, cut).map(|(data, _)| (name.to_string(), data, LeftOut::default())).map_err(|e| inside_or_missing(name, &e)),
         Some(format) => (with_ext(name, format), Options { format, turn: Turn::default(), ..job.options }),
     };
-    let original = encode::Original::with_meta_beside(image, bytes, name, sidecar).alone().turned(job.turn);
+    let original = encode::Original::with_meta_beside(image, bytes, name, sidecar).changed(cut).alone().turned(job.turn);
     let data = original.encode(&options).map_err(|e| pdf::refused(&out, name, e))?;
-    Ok((out, crate::save_back::with_samsung_tail_as(data, bytes, &options), original.left_out(&options)))
+    let data = if cut { data } else { crate::save_back::with_samsung_tail_as(data, bytes, &options) };
+    Ok((out, data, original.left_out(&options)))
 }
 
 /// Why a picture turned in its own format was not written: what it holds would be lost, or, for a

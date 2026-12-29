@@ -116,9 +116,9 @@ fn too_large_not_missing() {
 #[test]
 fn psd_save_needs_it_turning_keeps_the_reader_error() {
     let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(30, 20, |x, _| image::Rgb([(x * 8) as u8, 100, 200])));
-    let psd = crate::psd::encode(&img, b"").unwrap();
+    let psd = crate::psd::encode(&img, b"", false).unwrap();
     let _missing = pretend_missing();
-    assert_eq!(crate::psd::encode(&img, &psd).unwrap_err(), MISSING);
+    assert_eq!(crate::psd::encode(&img, &psd, false).unwrap_err(), MISSING);
     assert_eq!(crate::save_back::encoded_back(&psd, "a.psd", img.clone()).unwrap_err(), MISSING);
     // This PSD (layers compressed by ImageMagick) its own reader cannot open: turned, it says
     // that reader's error, as any picture with a reader of its own (`magick_after`).

@@ -1504,7 +1504,7 @@ pub(crate) mod tests {
                 let m = magick_meta(&bytes);
                 format!("exif {} xmp {} irb {} icc {}", m.exif.is_some(), m.xmp.is_some(), m.irb.is_some(), m.icc.is_some())
             } else if crate::psd::is_psd(&name) {
-                let written = decode_full(&bytes, &name).map_err(|e| e.to_string()).and_then(|img| crate::psd::encode(&img, &bytes));
+                let written = decode_full(&bytes, &name).map_err(|e| e.to_string()).and_then(|img| crate::psd::encode(&img, &bytes, false));
                 format!("written again {}", written.is_ok())
             } else {
                 String::new()

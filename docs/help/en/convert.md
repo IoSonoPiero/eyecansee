@@ -75,7 +75,7 @@ Choose the kind of size from the list; next to it are the numbers to write for t
 - **Percent of the original** (50% by default).
 - **Inside** a box of pixels (1920 × 1080 by default): each image is made as large as will fit in the box, keeping its proportions, after the rotation.
 - **Long side**, **Short side**, **Width** or **Height** of a given number of pixels, keeping the proportions: a long side of 1920 makes landscape and portrait photos alike 1920 pixels on their longer side.
-- **Exactly, cropped in the middle**: exactly the size written; what does not fit the proportions is cut off equally on both sides.
+- **Exactly, cropped in the middle**: exactly the size written; what does not fit the proportions is cut off equally on both sides. A cropped image keeps the metadata listed in [Saving an edited image](editor-save.md).
 - **Exactly, stretched**: exactly the size written, with the image stretched or squeezed to fit.
 - With videos among the selected files, only **Unchanged**, **Percent of the original** and **Inside** can be chosen: the other sizes are for images only, and are greyed out in the list.
 - **Enlarge smaller files too**, there once a size is chosen: off by default, so images already smaller than the size asked stay as they are (with an exact size, no side grows larger than the original's). In the format **Same as the original**, an image that would come out the same as the original gets no copy, and the message names it.

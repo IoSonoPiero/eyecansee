@@ -75,7 +75,7 @@ Scegli il tipo di misura dall'elenco; accanto ci sono i numeri da scrivere per q
 - **Percentuale dell'originale** (50 % come valore predefinito).
 - **Entro** un riquadro di pixel (1920 × 1080 come valore predefinito): ogni immagine diventa grande quanto entra nel riquadro, con le sue proporzioni, dopo la rotazione.
 - **Lato lungo**, **Lato corto**, **Larghezza** o **Altezza** di tanti pixel, con le proporzioni: un lato lungo di 1920 porta le foto orizzontali e quelle verticali a 1920 pixel sul loro lato più lungo.
-- **Misura esatta, tagliata al centro**: esattamente la misura scritta; ciò che non entra nelle proporzioni viene tagliato in parti uguali dai due lati.
+- **Misura esatta, tagliata al centro**: esattamente la misura scritta; ciò che non entra nelle proporzioni viene tagliato in parti uguali dai due lati. Un'immagine ritagliata conserva i metadati elencati in [Salvare un'immagine modificata](editor-save.md).
 - **Misura esatta, deformata**: esattamente la misura scritta, con l'immagine allungata o schiacciata.
 - Se tra i file selezionati ci sono dei video, si possono scegliere solo **Invariate**, **Percentuale dell'originale** ed **Entro**: le altre misure valgono solo per le immagini, e nell'elenco sono grigie.
 - **Ingrandisci anche i file più piccoli**, che compare quando è scelta una misura: spenta in modo predefinito, così le immagini già più piccole della misura chiesta restano come sono (con una misura esatta, nessun lato diventa più grande di quello dell'originale). Con il formato **Uguale all'originale**, per un'immagine che verrebbe uguale all'originale non si fa nessuna copia, e il messaggio la elenca.

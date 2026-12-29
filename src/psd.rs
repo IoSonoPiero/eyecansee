@@ -242,9 +242,10 @@ fn layer_simple(c: &mut Cur) -> Option<bool> {
 
 /// `img` as a PSD, with the colour profile, EXIF (now upright, sizes of `img`, no thumbnail), XMP
 /// (made to fit, `xmp::fit`) and IPTC of `original`. The result is checked to be a PSD
-/// (ImageMagick may write another format without saying so).
+/// (ImageMagick may write another format without saying so). `cut`: `img` is a part of the original,
+/// and no picture of the whole goes with it (`Original::edited`).
 #[cfg(feature = "magick")]
-pub fn encode(img: &DynamicImage, original: &[u8]) -> Result<Vec<u8>, String> {
+pub fn encode(img: &DynamicImage, original: &[u8], cut: bool) -> Result<Vec<u8>, String> {
     // The door to ImageMagick first: without it nothing to prepare.
     crate::decode::magick_init()?;
     let info = read(original).unwrap_or_default();
@@ -266,13 +267,14 @@ pub fn encode(img: &DynamicImage, original: &[u8]) -> Result<Vec<u8>, String> {
     // In a PSD ImageMagick writes only the image resources it gets as one "8bim" block (tried:
     // "exif" and "xmp" profiles were dropped), so EXIF and XMP go back as resources 1058 and 1060.
     // The IPTC and the resources that go with it come first, as Photoshop writes them.
-    let mut resources = info.irb;
-    if let Some(mut exif) = info.exif {
+    let mut resources = if cut { crate::meta_write::irb_without_pictures(&info.irb).unwrap_or_default() } else { info.irb };
+    if let Some(mut exif) = if cut { info.exif.as_deref().and_then(crate::meta::exif_of_fields) } else { info.exif } {
         let _ = Orientation::remove_from_exif_chunk(&mut exif);
         crate::meta::fit_exif(&mut exif, img.width(), img.height());
         resources.extend(crate::meta_write::resource(1058, &exif));
     }
-    if let Some(xmp) = crate::xmp::fit(info.xmp.as_deref(), img.width(), img.height(), None) {
+    let (own, w, h) = (info.xmp.as_deref(), img.width(), img.height());
+    if let Some(xmp) = if cut { crate::xmp::fit_edited(own, w, h, (None, &[]), None, false) } else { crate::xmp::fit(own, w, h, None) } {
         resources.extend(crate::meta_write::resource(1060, &xmp));
     }
     if !resources.is_empty() {
@@ -288,7 +290,7 @@ pub fn encode(img: &DynamicImage, original: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(not(feature = "magick"))]
-pub fn encode(_: &DynamicImage, _: &[u8]) -> Result<Vec<u8>, String> {
+pub fn encode(_: &DynamicImage, _: &[u8], _: bool) -> Result<Vec<u8>, String> {
     Err("ImageMagick: not included in this build".into())
 }
 
@@ -381,7 +383,7 @@ mod tests {
     #[test]
     fn written_back() {
         let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(30, 20, |x, _| image::Rgb([(x * 8) as u8, 100, 200])));
-        let out = encode(&img, &psd(1, &[], false)).unwrap();
+        let out = encode(&img, &psd(1, &[], false), false).unwrap();
         assert!(simple(&out));
         let back = crate::decode::decode_full(&out, "x.psd").unwrap().to_rgb8();
         assert_eq!(back.dimensions(), (30, 20));
@@ -405,7 +407,7 @@ mod tests {
         let mut file = psd(1, &[], false);
         file.splice(30..34, [&(resources.len() as u32).to_be_bytes()[..], &resources].concat());
         let img = DynamicImage::ImageRgb8(image::RgbImage::new(30, 20));
-        let out = encode(&img, &file).unwrap();
+        let out = encode(&img, &file, false).unwrap();
         let back = metadata(&out).unwrap();
         assert_eq!(back.irb.as_deref().and_then(crate::meta_write::iim), Some(iim.as_slice()));
         let e = exif::Reader::new().read_raw(back.exif.unwrap()).unwrap();

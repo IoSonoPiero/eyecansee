@@ -13,6 +13,8 @@ use super::*;
 use crate::binary::find;
 use crate::meta_write::{JPEG_PHOTOSHOP, JPEG_XMP, JPEG_XMP_EXT, irb_of_iim, resource};
 
+mod converted;
+
 const GIMAGE: &str = "http://ns.google.com/photos/1.0/image/";
 const GDEPTH: &str = "http://ns.google.com/photos/1.0/depthmap/";
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -337,24 +339,31 @@ fn small_trailer_keeps_no_picture() {
     none_left(left(&bytes, "a.jpg", None, &[("a picture in a small trailer ending as Samsung's", &tiny)]));
 }
 
-/// An Ultra HDR photo keeps the segments of its original the encoder does not write
-/// (`ultrahdr::keep_segments`), but once edited only those it needs to stay one, the MPF and the
-/// data of ISO 21496-1. Saved as JPEG by Save as… too.
-#[test]
-fn ultra_hdr_copy_keeps_no_picture() {
-    let p = pictures(70, 5);
+/// An Ultra HDR photo with the pictures `p` in the segments `OTHER` and in its XMP, and with the
+/// segment of ISO 21496-1 given too.
+fn ultra_hdr_with(p: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>) {
     let sample = crate::ultrahdr::tests::sample(64, 32);
     // The whole picture in its XMP too, as `xmp_keeps_no_picture` has it in a plain photo.
     let (_, s, e) = crate::jpeg_segments::segments(&sample).into_iter().find(|&(m, s, e)| m == 0xE1 && sample[s + 4..e].starts_with(JPEG_XMP)).unwrap();
     let xmp = String::from_utf8(sample[s + 4 + JPEG_XMP.len()..e].to_vec()).unwrap().replacen("<rdf:Description", &format!("<rdf:Description xmlns:GImage=\"{GIMAGE}\" GImage:Data=\"{}\"", b64(&p[4])), 1);
     let iso = segment(0xE2, b"urn:iso:std:iso:ts:21496:-1\0made up");
-    let extra = [other_segments(&p).concat(), iso.clone(), xmp_segment(&xmp)].concat();
+    let extra = [other_segments(p).concat(), iso.clone(), xmp_segment(&xmp)].concat();
     let mut bytes = [&sample[..2], &extra[..], &sample[2..s], &sample[e..]].concat();
     // The MPF says how long the photo is (little-endian, its table 26 bytes after its header).
     let length = find(&bytes, b"MPF\0").unwrap() + 4 + 26 + 4;
     let longer = u32::from_le_bytes(bytes[length..length + 4].try_into().unwrap()) + (extra.len() - (e - s)) as u32;
     bytes[length..length + 4].copy_from_slice(&longer.to_le_bytes());
     assert!(crate::ultrahdr::is(&bytes), "still Ultra HDR with the segments added");
+    (bytes, iso)
+}
+
+/// An Ultra HDR photo keeps the segments of its original the encoder does not write
+/// (`ultrahdr::keep_segments`), but once edited only those it needs to stay one, the MPF and the
+/// data of ISO 21496-1. Saved as JPEG by Save as… too.
+#[test]
+fn ultra_hdr_copy_keeps_no_picture() {
+    let p = pictures(70, 5);
+    let (bytes, iso) = ultra_hdr_with(&p);
     let mut named: Vec<(&str, &[u8])> = OTHER.iter().zip(&p).map(|(what, p)| (*what, &p[..])).collect();
     named.push(("GImage:Data in the XMP", &p[4]));
     let mut all: Vec<_> = left(&bytes, "a.jpg", None, &named).into_iter().map(|l| format!("Ultra HDR, {l}")).collect();

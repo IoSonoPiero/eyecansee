@@ -310,7 +310,7 @@ pub struct Original {
     pub samsung_tail: Option<Vec<u8>>,
     /// Which page of a TIFF it is (#439): what saves over that file finds it there by this.
     pub mark: Option<crate::tiff_file::mark::Mark>,
-    /// The editor changed the picture (more than flips and quarter turns): no picture of the
+    /// The editor changed the picture (more than flips and quarter turns), or Convert cut it: no picture of the
     /// original goes with the metadata, in none of their blocks (`blocks`), nor what may hold one
     /// and cannot be told: what a cover box hides, or a crop leaves out, could be seen there.
     pub edited: bool,
@@ -418,7 +418,7 @@ impl Original {
         Original { image, exif, icc, xmp, irb, xmp_ext, jpeg: self.jpeg, density: self.density, hdr: self.hdr.clone(), sidecar: self.sidecar.clone(), notes: self.notes.clone(), texts, samsung_tail: self.samsung_tail.clone(), mark: self.mark, edited: self.edited }
     }
 
-    /// Changed by the editor or not (`edited`).
+    /// Changed by the editor, or cut by Convert, or not (`edited`).
     pub fn changed(mut self, edited: bool) -> Original {
         self.edited = edited;
         self
@@ -809,7 +809,7 @@ pub(crate) mod tests {
         {
             // The PNG handed to ImageMagick is made by `image`, and counted.
             let own = crate::test_alloc::peak(|| rgb.write_to(&mut Cursor::new(Vec::new()), image::ImageFormat::Png).unwrap()).1;
-            let (r, most) = crate::test_alloc::peak(|| crate::psd::encode(&rgb, &[]).map(|f| f.len()));
+            let (r, most) = crate::test_alloc::peak(|| crate::psd::encode(&rgb, &[], false).map(|f| f.len()));
             r.unwrap();
             let one = rgb.as_bytes().len();
             println!("PSD: {most} bytes at most, {:.2} copies of the picture beside the PNG's own {own}", most.saturating_sub(own) as f64 / one as f64);

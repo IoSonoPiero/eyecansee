@@ -54,7 +54,7 @@ pub fn turned_file_beside(bytes: &[u8], name: &str, turn: Turn, sidecar: Option<
         return Ok((out, false));
     }
     turn.apply(&mut img);
-    encoded_beside(bytes, name, img, sidecar, turn)
+    encoded_beside(bytes, name, img, sidecar, turn, false)
 }
 
 /// Whether turning the file `bytes` (all of it) by `turn`, as `turned_file_beside` does it,
@@ -93,7 +93,7 @@ pub fn edited_file(bytes: &[u8], name: &str, edit: impl FnOnce(&mut DynamicImage
 /// with its metadata, as `edited_file`; the file itself is not decoded again.
 #[cfg(test)]
 pub fn encoded_back(bytes: &[u8], name: &str, image: DynamicImage) -> Result<(Vec<u8>, bool), String> {
-    encoded_beside(bytes, name, image, None, Turn::default())
+    encoded_beside(bytes, name, image, None, Turn::default(), false)
 }
 
 /// The bytes of a WebP written without loss (its `VP8L` chunk): written again without loss.
@@ -103,12 +103,13 @@ pub(crate) fn lossless_webp(bytes: &[u8]) -> bool {
 
 /// As `encoded_back`, with the XMP of the photo's `sidecar` added (#24): for a copy in the same
 /// format (Convert and resize), not for the file itself, which keeps its sidecar beside it.
-/// `turn`: how `image` was turned from the file (upside down, the Photo Sphere tags go, #188).
-pub fn encoded_beside(bytes: &[u8], name: &str, image: DynamicImage, sidecar: Option<&[u8]>, turn: Turn) -> Result<(Vec<u8>, bool), String> {
+/// `turn`: how `image` was turned from the file (upside down, the Photo Sphere tags go, #188);
+/// `cut`: a part of it was cut away, and no picture of the whole goes with it (`Original::edited`).
+pub fn encoded_beside(bytes: &[u8], name: &str, image: DynamicImage, sidecar: Option<&[u8]>, turn: Turn, cut: bool) -> Result<(Vec<u8>, bool), String> {
     let name = &*crate::inside::real_name(bytes, name);
     // A PSD comes back flattened: "lossy" when there was more than one plain layer.
     if crate::psd::is_psd(name) {
-        return Ok((crate::psd::encode(&image, bytes)?, !crate::psd::simple(bytes)));
+        return Ok((crate::psd::encode(&image, bytes, cut)?, !crate::psd::simple(bytes)));
     }
     let format = Format::of_file(name).filter(|_| can_turn_in_place(bytes, name)).ok_or_else(|| name.to_string())?;
     let webp_lossless = format == Format::Webp && lossless_webp(bytes);
@@ -117,8 +118,8 @@ pub fn encoded_beside(bytes: &[u8], name: &str, image: DynamicImage, sidecar: Op
     let o = if format == Format::Jpeg { crate::encode::jpeg_quality::like(bytes, o) } else { o };
     // GIF too: its colours are chosen again (at most 256).
     let lossy = matches!(format, Format::Jpeg | Format::Avif | Format::Gif) || (format == Format::Webp && !webp_lossless);
-    let out = Original::with_meta_beside(image, bytes, name, sidecar).upside(turn).encode(&o)?;
-    Ok((if format == Format::Jpeg { with_samsung_tail(out, bytes) } else { out }, lossy))
+    let out = Original::with_meta_beside(image, bytes, name, sidecar).changed(cut).upside(turn).encode(&o)?;
+    Ok((if format == Format::Jpeg && !cut { with_samsung_tail(out, bytes) } else { out }, lossy))
 }
 
 /// Can the file be turned and written back over itself, losing at most a little quality? Its

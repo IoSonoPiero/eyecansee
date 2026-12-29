@@ -163,7 +163,7 @@ fn jxl_boxes_after_the_codestream() {
 #[cfg(feature = "magick")]
 #[test]
 fn psd_from_its_resources() {
-    let bytes = crate::psd::encode(&noise(500, 400), &jpeg(64, 64, true)).unwrap();
+    let bytes = crate::psd::encode(&noise(500, 400), &jpeg(64, 64, true), false).unwrap();
     same_from_pieces("a.psd", &bytes);
 }
 
