@@ -177,12 +177,23 @@ pub(crate) fn lost(file: &Path, said: Option<i32>) -> bool {
         let file = devices::real_on_this_computer(file);
         let Some((above, there)) = file.ancestors().find_map(|dir| Some((dir, dir.metadata().ok()?))) else { return false };
         let above = format!("{}/", above.to_string_lossy().trim_end_matches('/'));
-        gone_in(Path::new("/sys"), Ok(std::os::unix::fs::MetadataExt::dev(&there))) || crate::folder_gone::desktop_mount(&above, &file.to_string_lossy(), devices::mount_of(&above).as_deref()).is_some()
+        let empty = || std::fs::read_dir(&above).is_ok_and(|mut d| d.next().is_none());
+        gone_in(Path::new("/sys"), Ok(std::os::unix::fs::MetadataExt::dev(&there))) || unmounted(&above, &file.to_string_lossy(), devices::mount_of(&above).as_deref(), empty)
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
         false
     }
+}
+
+/// Whether the disk of `file` went from where the desktop had mounted it: `above`, the first folder still there, is what held
+/// its folder (`folder_gone::desktop_mount`), or that folder itself, `empty`, which the desktop removes a moment after it has
+/// unmounted the disk (Kubuntu, 29/12: a deletion failed in between, and was said "unexpected error").
+#[cfg(target_os = "linux")]
+fn unmounted(above: &str, file: &str, mount: Option<&str>, empty: impl FnOnce() -> bool) -> bool {
+    use crate::folder_gone::desktop_mount;
+    let there = |at: &str| mount.is_some_and(|m| m.trim_matches('/') == at.trim_matches('/'));
+    desktop_mount(above, file, mount).is_some() || !there(above) && desktop_mount(&crate::source::parent(above), above, mount).is_some() && empty()
 }
 
 /// ERROR_DEV_NOT_EXIST: what Windows may say, in place of 433, of a stick pulled out while it is
@@ -569,6 +580,23 @@ mod tests {
         assert_eq!(stays, [(false, LOOKS), (false, 0), (false, LOOKS)], "one that fails");
         assert_eq!(goes, [(true, 3), (true, 0)], "one pulled out");
         assert_eq!(unknown, [false, false]);
+    }
+
+    /// Kubuntu, 29/12: a disk just unmounted, its folder left empty for a moment. Not one still mounted there, nor a folder
+    /// with something in it, nor an empty one of a disk that is there. Made-up names.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_disk_unmounted_with_its_folder_still_there() {
+        let gone = |above: &str, mount: &str, empty: bool| unmounted(above, &format!("{above}photos/a.jpg"), Some(mount), || empty);
+        for at in ["/run/media/someone/MADE-UP/", "/media/someone/MADE-UP/"] {
+            assert!(gone(at, "/run", true) && gone(at, "/", true), "{at}: just unmounted");
+            assert!(!gone(at, "/", false), "{at}: a folder with something in it");
+            assert!(!gone(at, at.trim_end_matches('/'), true), "{at}: mounted");
+            assert!(!gone(&format!("{at}empty/"), at.trim_end_matches('/'), true), "{at}: an empty folder on it");
+        }
+        assert!(gone("/run/media/someone/", "/run", false), "its folder gone too");
+        assert!(!gone("/media/MADE-UP/empty/", "/media/MADE-UP", true), "an empty folder on a disk of fstab");
+        assert!(!gone("/home/someone/empty/", "/", true));
     }
 
     /// D475: only a disk that can be pulled out is waited for: one on USB, encrypted too, and one of which it is not known; not
