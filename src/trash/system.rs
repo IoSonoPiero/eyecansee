@@ -77,17 +77,11 @@ mod linux {
 
     pub(super) fn delete(item: &Path, stop: &std::sync::atomic::AtomicBool) -> Result<(), ::trash::Error> {
         let dir = item.parent().unwrap_or(item);
-        // Opened before it goes: wherever it is after, this is the item. One that cannot be read goes as
-        // it always did; a link is not followed, a pipe not waited on.
-        let open = || File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(item).inspect_err(|e| log!("{item:?} not opened, so not written to the disk: {e}"));
-        let late = if crate::crypt::late_names(dir) { open().ok().map(|file| (file, bins(item).into_iter().filter(|bin| !whole(bin)).collect::<Vec<_>>())) } else { None };
+        let late = if crate::crypt::late_names(dir) { opened(item).map(|file| (file, bins(item).into_iter().filter(|bin| !whole(bin)).collect::<Vec<_>>())) } else { None };
         if let Some((file, _)) = &late
             && let Some(sent) = super::fat::send(item, file, stop)
         {
-            return sent.map_err(|source| {
-                log!("{item:?} not sent to the trash of its disk: {source}");
-                ::trash::Error::FileSystem { path: item.into(), source }
-            });
+            return sent.map_err(|e| not_sent(item, e));
         }
         let seats = Seats::before(item);
         ::trash::delete(item).inspect_err(|_| seats.iter().for_each(Seats::clear))?;
@@ -98,6 +92,17 @@ mod linux {
             log!("{item:?} in the trash, not written to the disk: {source}");
             ::trash::Error::FileSystem { path: item.into(), source }
         })
+    }
+
+    /// `item` opened before it goes: wherever it is after, this is the item. One that cannot be read goes as
+    /// it always did; a link is not followed, a pipe not waited on.
+    pub(super) fn opened(item: &Path) -> Option<File> {
+        File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(item).inspect_err(|e| log!("{item:?} not opened, so not written to the disk: {e}")).ok()
+    }
+
+    pub(super) fn not_sent(item: &Path, source: std::io::Error) -> ::trash::Error {
+        log!("{item:?} not sent to the trash of its disk: {source}");
+        ::trash::Error::FileSystem { path: item.into(), source }
     }
 
     /// `file`, which was `item` of the folder `dir`, written to the disk where it is now, with what the

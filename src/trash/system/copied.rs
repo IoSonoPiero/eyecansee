@@ -49,47 +49,49 @@ pub(super) fn marked(name: &str) -> Option<&str> {
 /// not by a copy (no room, one that cannot be read, or is being written), it is as it was and nothing of ours is left.
 /// With `stop` before the copy is on the disk it is given up, as after an error.
 pub(super) fn send((file, item, was): (&File, &Path, &Metadata), bin: &Path, (place, mark): (&Path, &str), stop: &AtomicBool) -> Option<Result<()>> {
-    let mut copy = match Copy::made(bin, mark) {
+    let mut copy = match ready(bin).and_then(|()| Copy::made(bin, mark)) {
         Ok(copy) => copy,
         Err(e) => return not_here(item, bin, e),
     };
-    let sent = copy.filled((file, item, was), stop).and_then(|()| copy.named(item, place, was)).and_then(|()| {
-        #[cfg(test)]
-        fat_names::steps::note("removed", item)?;
-        // Written to since it was read: not whole in the trash.
-        if same(file, item, was) { std::fs::remove_file(item) } else { Err(ErrorKind::ResourceBusy.into()) }
-    });
-    // `file` is open until the name is off the disk: only then its clusters are given back (`names_on_disk`).
-    let Err(e) = sent else { return Some(fat_names::names_on_disk(parent(item))) };
-    // Not there, or not known to be: the copy may be the only one.
-    if copy.whole && item.symlink_metadata().is_err() {
-        log!("{item:?} copied to {:?}, and no longer seen there: {e}", copy.at);
-        return Some(Err(e));
+    let sent = copy.filled((file, item, was), stop).and_then(|()| copy.named(item, place, was)).and_then(|()| removed(file, item, was));
+    match sent {
+        // `file` is open until the name is off the disk: only then its clusters are given back (`names_on_disk`).
+        Ok(()) => Some(fat_names::names_on_disk(parent(item))),
+        Err(e) => copy.given_up(item, e),
     }
-    let cancelled = e.get_ref().is_some_and(|e| e.to_string() == super::STOPPED);
-    if copy.cleared() && !cancelled { not_here(item, bin, e) } else { Some(Err(e)) }
+}
+
+/// The trash `bin`, made if needed, before a copy is made in it.
+pub(super) fn ready(bin: &Path) -> Result<()> {
+    make(bin)?;
+    // What is written in a folder made since the disk was mounted is of the folder above until that is written
+    // once: always, as another program may have made the trash. Otherwise the hidden name erased by the rename
+    // stayed on the disk next to the new one.
+    folder_on_disk(parent(bin)).map(drop)
+}
+
+/// `item`, whole in the trash, goes from its place; not one written to since it was read.
+pub(super) fn removed(file: &File, item: &Path, was: &Metadata) -> Result<()> {
+    #[cfg(test)]
+    fat_names::steps::note("removed", item)?;
+    if same(file, item, was) { std::fs::remove_file(item) } else { Err(ErrorKind::ResourceBusy.into()) }
 }
 
 /// A copy being made in the trash `bin`.
-struct Copy<'a> {
+pub(super) struct Copy<'a> {
     bin: &'a Path,
     /// Open to read alone, and held (`flock`) as long as it is worked on: `left::clear_copies` leaves it.
-    file: File,
+    pub(super) file: File,
     /// Its name now: the hidden one, then that of the trash.
-    at: PathBuf,
-    note: Option<PathBuf>,
+    pub(super) at: PathBuf,
+    pub(super) note: Option<PathBuf>,
     /// Under its name in the trash, all of it and its note on the disk.
-    whole: bool,
+    pub(super) whole: bool,
 }
 
 impl<'a> Copy<'a> {
-    /// The empty file, never one that is there.
-    fn made(bin: &'a Path, mark: &str) -> Result<Self> {
-        make(bin)?;
-        // What is written in a folder made since the disk was mounted is of the folder above until that is written
-        // once: always, as another program may have made the trash. Otherwise the hidden name erased by the rename
-        // stayed on the disk next to the new one.
-        folder_on_disk(parent(bin))?;
+    /// The empty file, never one that is there, in a trash that is `ready`.
+    pub(super) fn made(bin: &'a Path, mark: &str) -> Result<Self> {
         for n in 1.. {
             let at = bin.join(format!("{HIDDEN}{mark}-{n}"));
             #[cfg(test)]
@@ -108,8 +110,19 @@ impl<'a> Copy<'a> {
     }
 
     /// All that `item` is, `was` its state: its bytes, permissions and dates, on the disk.
-    fn filled(&self, (mut file, item, was): (&File, &Path, &Metadata), stop: &AtomicBool) -> Result<()> {
-        let go_on = || if stop.load(Ordering::Relaxed) { Err(std::io::Error::other(super::STOPPED)) } else { Ok(()) };
+    fn filled(&self, item: (&File, &Path, &Metadata), stop: &AtomicBool) -> Result<()> {
+        let copy = self.poured(item, stop)?;
+        // Not the folder of the hidden name, which would be on the disk empty.
+        fat_names::table_first(&self.bin.join("files"))?;
+        fat_names::written(&copy, &self.at)?;
+        // Closed before anything else is changed: a disk mounted with `flush` writes at the closing too.
+        drop(copy);
+        folder_on_disk(self.bin)?;
+        go_on(stop)
+    }
+
+    /// The same, not yet written to the disk: the copy, open.
+    pub(super) fn poured(&self, (mut file, item, was): (&File, &Path, &Metadata), stop: &AtomicBool) -> Result<File> {
         #[cfg(test)]
         fat_names::steps::note("copied", &self.at)?;
         if crate::transfer::free_space(self.bin).is_some_and(|free| free < was.len()) {
@@ -122,7 +135,7 @@ impl<'a> Copy<'a> {
         file.rewind()?;
         let (mut buf, mut len) = (vec![0; 1 << 20], 0);
         loop {
-            go_on()?;
+            go_on(stop)?;
             // One that cannot be read can still be renamed: not an error of the disk for `not_here`.
             let n = match file.read(&mut buf) {
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
@@ -139,35 +152,16 @@ impl<'a> Copy<'a> {
         }
         crate::replace::keep(&copy, item, was);
         copy.set_times(FileTimes::new().set_accessed(was.accessed()?).set_modified(was.modified()?))?;
-        // Not the folder of the hidden name, which would be on the disk empty.
-        fat_names::table_first(&self.bin.join("files"))?;
-        fat_names::written(&copy, &self.at)?;
-        // Closed before anything else is changed: a disk mounted with `flush` writes at the closing too.
-        drop(copy);
-        folder_on_disk(self.bin)?;
-        go_on()
+        Ok(copy)
     }
 
     /// The first name free in the trash for `item`, as the crate looks for it: its note, on the disk, then the
     /// copy under that name, never over anything.
     fn named(&mut self, item: &Path, place: &Path, was: &Metadata) -> Result<()> {
         let (files, info) = (self.bin.join("files"), self.bin.join("info"));
-        for n in 1.. {
-            let name = numbered(item, n);
-            let (note, held) = (note(self.bin, &name), files.join(&name));
-            if held.symlink_metadata().is_ok() {
-                continue;
-            }
-            let mut paper = match File::options().write(true).create_new(true).open(&note) {
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-                made => made?,
-            };
-            self.note = Some(note.clone());
-            paper.write_all(text(place).as_bytes())?;
-            // The date of the file: a note of ours left with no file is told by that (`left`).
-            if let Err(e) = was.modified().and_then(|date| paper.set_modified(date)) {
-                log!("{note:?} without the date of {item:?}: {e}");
-            }
+        let mut n = 1;
+        loop {
+            let (paper, note, held) = self.noted((item, was), place, &mut n)?;
             fat_names::table_first(&files)?;
             fat_names::written(&paper, &note)?;
             drop(paper);
@@ -188,7 +182,41 @@ impl<'a> Copy<'a> {
             self.whole = true;
             return Ok(());
         }
-        Err(ErrorKind::AlreadyExists.into())
+    }
+
+    /// The first name free in the trash for `item`, from the `n`-th on: taken by its note, open, not yet written to
+    /// the disk. The note, its path and that name; `n` is then the next.
+    pub(super) fn noted(&mut self, (item, was): (&Path, &Metadata), place: &Path, n: &mut usize) -> Result<(File, PathBuf, PathBuf)> {
+        loop {
+            let name = numbered(item, *n);
+            *n += 1;
+            let (note, held) = (note(self.bin, &name), self.bin.join("files").join(&name));
+            if held.symlink_metadata().is_ok() {
+                continue;
+            }
+            let mut paper = match File::options().write(true).create_new(true).open(&note) {
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                made => made?,
+            };
+            self.note = Some(note.clone());
+            paper.write_all(text(place).as_bytes())?;
+            // The date of the file: a note of ours left with no file is told by that (`left`).
+            if let Err(e) = was.modified().and_then(|date| paper.set_modified(date)) {
+                log!("{note:?} without the date of {item:?}: {e}");
+            }
+            return Ok((paper, note, held));
+        }
+    }
+
+    /// The answer to `item` not sent, after the error `e`, as `send`: what was made is taken away.
+    pub(super) fn given_up(&self, item: &Path, e: std::io::Error) -> Option<Result<()>> {
+        // Not there, or not known to be: the copy may be the only one.
+        if self.whole && item.symlink_metadata().is_err() {
+            log!("{item:?} copied to {:?}, and no longer seen there: {e}", self.at);
+            return Some(Err(e));
+        }
+        let cancelled = e.get_ref().is_some_and(|e| e.to_string() == super::STOPPED);
+        if self.cleared() && !cancelled { not_here(item, self.bin, e) } else { Some(Err(e)) }
     }
 
     /// What was made taken away, the item being in its place. Under the hidden name the note goes first: what
@@ -214,9 +242,14 @@ impl<'a> Copy<'a> {
     }
 }
 
+/// An error once `stop` has come.
+fn go_on(stop: &AtomicBool) -> Result<()> {
+    if stop.load(Ordering::Relaxed) { Err(std::io::Error::other(super::STOPPED)) } else { Ok(()) }
+}
+
 /// `from` renamed to `to`, of the same disk, never over anything: also where the disk cannot be asked for that.
 /// `to` is not written to the disk.
-fn name_free(from: &Path, to: &Path) -> Result<()> {
+pub(super) fn name_free(from: &Path, to: &Path) -> Result<()> {
     let rename = || {
         #[cfg(test)]
         fat_names::steps::note("named", to)?;

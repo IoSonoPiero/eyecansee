@@ -23,18 +23,9 @@ use crate::source::{flag_refused, folder_on_disk, rename_flagged};
 /// is left in the trash. An error: it is in its place too, or, when not even that could be written, in
 /// the trash with its note.
 pub(super) fn send(item: &Path, file: &File, stop: &AtomicBool) -> Option<Result<()>> {
-    // As the crate: a link in the way is followed, the item itself never.
-    let item = item.parent()?.canonicalize().ok()?.join(item.file_name()?);
-    let meta = file.metadata().ok()?;
-    if !(meta.is_file() || meta.is_dir()) || !is(file, &item) {
-        return None;
-    }
+    let (item, meta) = seen(item, file)?;
     let (bin, place) = bin_of(&item)?;
-    // One that may share its bytes with a hidden file is not deleted: moved.
-    if copied::copies(&meta)
-        && pulled_out(&item)
-        && !fat_names::shared(&item, None)
-        && let Some(mark) = item_mark(&item, &meta)
+    if let Some(mark) = mark_to_copy(&item, &meta)
         && let Some(sent) = copied::send((file, &item, &meta), &bin, (&place, &mark), stop)
     {
         return Some(sent);
@@ -62,6 +53,19 @@ pub(super) fn send(item: &Path, file: &File, stop: &AtomicBool) -> Option<Result
         }
         Err((e, false)) => Some(Err(e)),
     }
+}
+
+/// `item`, open as `file`: its real path and its state; `None`: it is not a file or a folder, or no longer that one.
+pub(super) fn seen(item: &Path, file: &File) -> Option<(PathBuf, Metadata)> {
+    // As the crate: a link in the way is followed, the item itself never.
+    let item = item.parent()?.canonicalize().ok()?.join(item.file_name()?);
+    let meta = file.metadata().ok()?;
+    ((meta.is_file() || meta.is_dir()) && is(file, &item)).then_some((item, meta))
+}
+
+/// The `item_mark` of an item that is copied. One that may share its bytes with a hidden file is not deleted: moved.
+pub(super) fn mark_to_copy(item: &Path, meta: &Metadata) -> Option<String> {
+    if copied::copies(meta) && pulled_out(item) && !fat_names::shared(item, None) { item_mark(item, meta) } else { None }
 }
 
 /// A name taken in the trash.
@@ -222,7 +226,7 @@ pub(super) fn remove_empty(file: &File, path: &Path) -> Result<()> {
 
 /// The trash the crate sends `item` to, a real path, and the place its note says: whole in the trash of
 /// the home folder, from the top of the disk in the disk's own.
-fn bin_of(item: &Path) -> Option<(PathBuf, PathBuf)> {
+pub(super) fn bin_of(item: &Path) -> Option<(PathBuf, PathBuf)> {
     let top = |p: &Path| crate::devices::mount_of(&p.to_string_lossy()).map(PathBuf::from);
     let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = var("XDG_DATA_HOME").or_else(|| Some(var("HOME")?.join(".local/share")))?.join("Trash");

@@ -105,16 +105,21 @@ async fn of(op: &Store, path: &str, cache: &mut Folders) -> (Vec<String>, HashSe
     if crate::sidecar::names(path).is_empty() {
         return (Vec::new(), HashSet::new());
     }
+    let names = names_near(op, path, cache).await;
+    (following(op, path, &names).await, names)
+}
+
+/// The names in the folder of `path`, from `cache` if read already.
+async fn names_near(op: &Store, path: &str, cache: &mut Folders) -> HashSet<String> {
     let dir = parent(path);
-    let names = match cache.get(&dir) {
+    match cache.get(&dir) {
         Some(names) => names.clone(),
         // A folder that could not be read is not kept as empty: the next file reads it again.
         None => match op.names(&dir).await {
             Ok(names) => cache.entry(dir).or_insert(names).clone(),
             Err(_) => HashSet::new(),
         },
-    };
-    (following(op, path, &names).await, names)
+    }
 }
 
 /// New names for the photos among the files `files` of the folder `dir` (names) and for their
