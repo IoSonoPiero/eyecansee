@@ -160,7 +160,7 @@ fn copies_of(dir: &Path, top: &Path, bin: &Path) {
         let note = super::linux::note(bin, &name);
         // Asked last: its file may have come meanwhile.
         if bin.join("files").join(&name).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-            let gone = std::fs::remove_file(&note);
+            let gone = fat_names::remove(&note);
             log!("{note:?}, the note of a deletion of {item:?} cut short, removed: {gone:?}");
         }
     }

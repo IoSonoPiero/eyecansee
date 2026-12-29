@@ -126,7 +126,7 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
     let like = away.map(|_| super::like::take(real, &temp));
     let gone = match away.map(|how| crate::replaced::put_away(real, how)) {
         Some(Err(e)) => {
-            let _ = std::fs::remove_file(&temp);
+            let _ = source::fat_names::remove(&temp);
             return Err(e);
         }
         Some(Ok(a)) => Some(a),
@@ -174,7 +174,7 @@ fn write_new(mut f: File, to: &Path, (chunks, cancel): (&mut Chunks, &Cancel), l
     });
     if r.is_err() {
         drop(f);
-        let _ = std::fs::remove_file(to);
+        let _ = source::fat_names::remove(to);
     }
     r
 }
@@ -306,14 +306,10 @@ fn xattr_bytes(call: impl Fn(*mut u8, usize) -> isize) -> Option<Vec<u8>> {
     None
 }
 
-/// `put_over`, on a FAT disk of Linux with a whole file under the name of `real` at each moment
-/// (`fat_names::take_over`). An error: `temp` is gone, unless it may be the only whole one.
+/// `put_over`, on a FAT disk of Linux with a whole file under the name of `real` at each moment, where it can
+/// (`fat_names::over`). An error: `temp` is gone, unless it may be the only whole one.
 fn placed_over(temp: &Path, real: &Path) -> std::io::Result<()> {
-    #[cfg(target_os = "linux")]
-    if let Some(done) = source::fat_names::take_over(temp, real) {
-        return done;
-    }
-    put_over(temp, real).inspect_err(|_| _ = std::fs::remove_file(temp))
+    source::fat_names::over(temp, real, || put_over(temp, real))
 }
 
 /// The new file `temp` takes the name of `real` in one step; `real` is gone.

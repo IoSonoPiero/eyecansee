@@ -281,6 +281,12 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
         // In the tests: Cancel once the last piece is written.
         #[cfg(test)]
         crate::paste_stop::asked();
+        if op.info().scheme() == "fs"
+            && let Err(e) = fat_names::table_before_close(local_path(op, path), wrote).await
+        {
+            made = made || held && is_open(&mut writer).await;
+            return Err(("error-detail", format!("write, context: {{ path: {path} }} => {e}")));
+        }
         if let Err(e) = writer.close().await {
             made = made || held && is_open(&mut writer).await;
             return Err(dal_error(e));

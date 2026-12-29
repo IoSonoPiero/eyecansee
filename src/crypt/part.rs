@@ -178,7 +178,7 @@ thread_local! {
 fn remove(path: &Path) -> bool {
     let removed = match path.symlink_metadata() {
         Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
-        Ok(_) => std::fs::remove_file(path),
+        Ok(_) => crate::source::fat_names::remove(path),
         Err(e) => Err(e),
     };
     // Looked at again, whatever was answered: Windows can say yes and wait for who has it open.

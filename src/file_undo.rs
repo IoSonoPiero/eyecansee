@@ -494,16 +494,20 @@ fn dress_folders(to: &Path, from: &Path, hidden: &Path, made: &[PathBuf]) {
 /// only if left empty. What another program put or changed there meanwhile stays, as in the move
 /// itself (#194): there is no other copy of it (24/12, SPA).
 fn take_moved(to: &Path, hidden: &Path, made: &[PathBuf], was: &Stamp) -> std::io::Result<()> {
+    // On a stick their names are written off the disk together, at the end.
+    let going = crate::source::fat_names::going();
     for copy in made.iter().rev() {
         let Ok(rel) = copy.strip_prefix(hidden) else { continue };
         let at = below(to, rel);
         let Ok(meta) = at.symlink_metadata() else { continue };
         let r = match meta.is_dir() {
-            true => std::fs::remove_dir(&at),
             // Not a pipe or a socket: it holds nothing to lose, and its date changes as it is read.
             false if (meta.is_file() || meta.is_symlink()) && was.mark(rel) != Some(&Some((meta.len(), meta.modified().ok()))) => continue,
-            // On Windows a link to a folder goes as a folder.
-            false => std::fs::remove_file(&at).or_else(|e| if meta.is_symlink() { std::fs::remove_dir(&at) } else { Err(e) }),
+            dir => going.delete(&at, false).unwrap_or_else(|| match dir {
+                true => std::fs::remove_dir(&at),
+                // On Windows a link to a folder goes as a folder.
+                false => std::fs::remove_file(&at).or_else(|e| if meta.is_symlink() { std::fs::remove_dir(&at) } else { Err(e) }),
+            }),
         };
         match r {
             Err(e) if e.kind() != std::io::ErrorKind::DirectoryNotEmpty && e.kind() != std::io::ErrorKind::NotFound => return Err(e),
@@ -555,7 +559,7 @@ fn copy_all(from: &Path, to: &Path, u: &Undoing, made: &mut Vec<PathBuf>) -> std
     if !meta.is_dir() {
         return copy_file(from, to, u, made);
     }
-    std::fs::create_dir(to)?;
+    crate::source::fat_names::make_dir(to)?;
     made.push(to.to_path_buf());
     for item in std::fs::read_dir(from)? {
         let item = item?;
@@ -580,9 +584,10 @@ fn link(target: &Path, at: &Path) -> std::io::Result<()> {
 /// folders deepest first, each only if empty. What another program put there meanwhile stays,
 /// with the folders that hold it.
 fn take_back(made: &[PathBuf]) {
+    let going = crate::source::fat_names::going();
     for p in made.iter().rev() {
         let dir = p.symlink_metadata().is_ok_and(|m| m.is_dir());
-        if let Err(e) = if dir { std::fs::remove_dir(p) } else { std::fs::remove_file(p) } {
+        if let Err(e) = going.delete(p, false).unwrap_or_else(|| if dir { std::fs::remove_dir(p) } else { std::fs::remove_file(p) }) {
             log!("undo: {p:?} of a copy back stopped, left: {e}");
         }
     }
@@ -606,7 +611,7 @@ fn copy_file(from: &Path, to: &Path, u: &Undoing, made: &mut Vec<PathBuf>) -> st
         steps.wrote(&dst, n)?;
         u.bytes.fetch_add(n as u64, Ordering::Relaxed);
     }
-    dst.sync_all()?;
+    crate::source::fat_names::new_on_disk(&dst, to)?;
     if let Ok(meta) = from.metadata() {
         // What the disk refuses (FAT, gvfs) is skipped.
         if u.own {

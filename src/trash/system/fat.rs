@@ -93,7 +93,7 @@ impl Seat {
             // put the item back to if it is still empty.
             let file = match paper.write_all(text(place).as_bytes()).and_then(|()| empty(&held, was.is_dir())) {
                 Err(e) => {
-                    let _ = std::fs::remove_file(&note);
+                    let _ = fat_names::remove(&note);
                     if e.kind() == ErrorKind::AlreadyExists {
                         continue;
                     }
@@ -156,7 +156,7 @@ impl Seat {
         log!("{:?}, taken in the trash, given up: {gone:?}", self.held);
         // Our empty one that could not go keeps its note: a name with none says no place, and nothing tells whose it is.
         if !is(&self.file, &self.held) {
-            let _ = std::fs::remove_file(&self.note);
+            let _ = fat_names::remove(&self.note);
         }
     }
 }

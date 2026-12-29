@@ -319,8 +319,8 @@ fn gone_in(sys: &Path, dev: std::io::Result<u64>) -> bool {
 fn wait(f: &File, file: &Path) -> std::io::Result<()> {
     #[cfg(test)]
     pretend::waited(f, file);
-    #[cfg(not(test))]
-    let _ = file;
+    // Its clusters before its name has them.
+    crate::source::fat_names::table_first(file.parent().unwrap_or(file))?;
     f.sync_data()
 }
 

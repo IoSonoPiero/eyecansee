@@ -168,7 +168,8 @@ fn folder(path: &Path, p: &Progress) -> Result<(), Left> {
     if !path.symlink_metadata().map_err(refused)?.is_dir() {
         return Err(Left::Changed);
     }
-    std::fs::remove_dir(path).map_err(|e| if e.kind() == std::io::ErrorKind::DirectoryNotEmpty { Left::NotEmpty } else { refused(e) })
+    let gone = crate::source::fat_names::going().delete(path, false).unwrap_or_else(|| std::fs::remove_dir(path));
+    gone.map_err(|e| if e.kind() == std::io::ErrorKind::DirectoryNotEmpty { Left::NotEmpty } else { refused(e) })
 }
 
 fn refused(e: std::io::Error) -> Left {
@@ -314,7 +315,7 @@ fn remove(path: &Path, file: &File) -> Result<(), Left> {
     if !disk::is_at(file, path) {
         return Err(Left::Changed);
     }
-    std::fs::remove_file(path).map_err(refused)
+    crate::source::fat_names::remove(path).map_err(refused)
 }
 
 /// Deletes the file open as `file` (`to_destroy`), whatever is now at its path.

@@ -66,12 +66,12 @@ impl Drop for Stick {
     }
 }
 
-/// A copy and a move from another disk: the new file, then its folder, then only for the move the
-/// original goes.
+/// A copy and a move from another disk: the clusters of the new file (`table_first`), the file, then its folder, then only for
+/// the move the original goes.
 #[test]
 fn a_paste_writes_the_file_after_its_name() {
     let s = stick("paste");
-    let new = ["renamed stick/b/new.jpg", "item stick/b/new.jpg", "folder stick/b"];
+    let new = ["folder stick/b", "renamed stick/b/new.jpg", "item stick/b/new.jpg", "folder stick/b"];
     s.paste("pc/new.jpg", "stick/b/", false, false).1.unwrap();
     assert_eq!(s.steps(), new, "copy");
     std::fs::remove_file(s.dir.join("stick/b/new.jpg")).unwrap();
@@ -116,7 +116,7 @@ fn rename_delete_and_restore_write_the_item() {
     let held = format!("stick/a/{TRASH_DIR}");
     let steps = s.steps();
     // Before them, the name of the trash folder itself, just made.
-    assert_eq!(steps[0], "folder stick/a", "{steps:?}");
+    assert_eq!(steps[..4], ["disk stick/a".to_string(), "folder stick/a".into(), format!("table {held}"), "folder stick/a".into()], "{steps:?}");
     assert!(steps.ends_with(&[format!("item {held}/z.jpg"), format!("folder {held}"), "folder stick/a".into()]), "{steps:?}");
     s.rt.block_on(s.op.restore(&format!("{held}/z.jpg"), Conflict::Ask)).unwrap();
     assert_eq!(s.steps()[..4], ["renamed stick/a/z.jpg".to_string(), "item stick/a/z.jpg".into(), "folder stick/a".into(), format!("folder {held}")]);
@@ -135,7 +135,9 @@ fn a_save_writes_the_new_file_before_the_original_goes() {
         let gone = if how == Deletion::Permanent { "deleted ".to_string() } else { format!("item stick/a/{TRASH_DIR}/") };
         assert!(steps.iter().position(|s| s.starts_with(&gone)).is_some_and(|at| at > new), "{how:?}: {steps:?}");
     }
-    let new = |name: &str| [format!("renamed stick/a/{name}"), format!("item stick/a/{name}"), "folder stick/a".into()];
+    // The clusters of what we write first (`table_first`); FFmpeg writes its file itself.
+    let given = |name: &str| [format!("renamed stick/a/{name}"), format!("item stick/a/{name}"), "folder stick/a".into()];
+    let new = |name: &str| [&["folder stick/a".to_string()][..], &given(name)].concat();
     s.rt.block_on(crate::replace::write_new(&s.op, "stick/a/as.jpg", b"new".to_vec())).unwrap();
     assert_eq!(s.steps(), new("as.jpg"));
     s.rt.block_on(crate::replace::write_beside(&s.op, "stick/a/small.jpg", b"new".to_vec())).unwrap();
@@ -145,7 +147,7 @@ fn a_save_writes_the_new_file_before_the_original_goes() {
         std::fs::write(s.dir.join(&hidden), "converted, made up").unwrap();
         crate::replace::give(&s.op, "stick/a/v.mp4", &hidden).await.unwrap();
     });
-    assert_eq!(s.steps(), new("v.mp4"));
+    assert_eq!(s.steps(), given("v.mp4"));
 }
 
 /// Undo of a move from another disk: the folder is copied back to the stick, and all of it is written
@@ -161,6 +163,11 @@ fn an_undo_writes_the_copy_back_before_the_item_goes() {
     crate::file_undo::BACK.lock().unwrap().push((to.clone(), Box::new(move || steps::note("going", &there.join("pc/sub")).unwrap())));
     crate::file_undo::back_with(&from, &to, &Arc::default(), other).unwrap();
     let steps = s.steps();
+    let at = steps.iter().position(|s| s == "renamed stick/b/sub").unwrap();
+    // Each new folder whole before its name, and the clusters of the photo before it.
+    let (first, steps) = steps.split_at(at);
+    assert_eq!((first[0].as_str(), first[1].as_str()), ("table stick/b/(hidden)", "folder stick/b"));
+    assert_eq!(first.iter().filter(|s| s.starts_with("table ")).count(), 2, "{first:?}");
     assert_eq!(steps[..2], ["renamed stick/b/sub", "item stick/b/sub"]);
     assert_eq!(steps[2..6], ["folder stick/b/sub", "folder stick/b/sub/in", "folder stick/b", "going pc/sub"], "{steps:?}");
     assert_eq!((s.holds("stick/b/sub/in/y.jpg").as_deref(), to.exists()), (Some("moved, made up"), false));
@@ -174,9 +181,10 @@ fn an_encrypted_file_is_written_before_the_original_goes() {
     let password = "made up for this test".to_string().into();
     let p = crate::crypt::Progress::default();
     let done = crate::crypt::encrypt(std::slice::from_ref(&photo), &s.dir.join("stick/a/x.jpg.age"), &password, true, &p).unwrap();
-    assert_eq!(s.steps()[..3], ["renamed stick/a/x.jpg.age", "item stick/a/x.jpg.age", "folder stick/a"]);
+    assert_eq!(s.steps()[..4], ["folder stick/a", "renamed stick/a/x.jpg.age", "item stick/a/x.jpg.age", "folder stick/a"]);
     let did = crate::crypt::destroy(done.checked.unwrap(), &p);
     assert_eq!((did.gone.len(), did.left.len(), photo.exists()), (1, 0, false));
+    assert_eq!(s.steps().iter().filter(|s| *s == "disk stick/a").count(), 1, "the original not held until its name is off the disk");
 }
 
 /// The disk refuses to write the file once it has its name: never "done", and the original stays.
@@ -216,7 +224,7 @@ fn a_rename_through_a_hidden_name_gives_it_back() {
 
 /// Save over a file, which goes for good: the clusters of the new one are taken on the disk before its hidden
 /// name has them (`table_first`), and it has its own name there before the old one goes.
-/// On a disk that does not exchange names, one rename as before.
+/// On a disk that does not exchange names, one rename, the old one held until its name is off the disk.
 #[test]
 fn a_save_over_a_file_exchanges_the_names() {
     let s = stick("exchange");
@@ -251,7 +259,7 @@ fn a_save_over_a_file_exchanges_the_names() {
     steps::fail(&s.dir, usize::MAX, false);
     steps::no_swap(&s.dir);
     save("again, made up").unwrap();
-    assert_eq!(s.steps(), ["folder stick/a", "new stick/a/(hidden)", "swapped stick/a/x.jpg", "renamed stick/a/x.jpg", "item stick/a/x.jpg", "folder stick/a"]);
+    assert_eq!(s.steps(), ["folder stick/a", "new stick/a/(hidden)", "swapped stick/a/x.jpg", "renamed stick/a/x.jpg", "item stick/a/x.jpg", "folder stick/a", "disk stick/a", "folder stick/a"]);
     assert_eq!((s.holds("stick/a/x.jpg").as_deref(), names()), (Some("again, made up"), 2));
 }
 
@@ -279,4 +287,189 @@ fn only_on_the_disks_that_need_it() {
         };
         assert_eq!(steps, want, "{kind}, pulled out: {out}");
     }
+}
+
+/// Whether the item that had the name `own` is held open by this process, deleted.
+fn held_open(own: &str) -> bool {
+    let gone = format!("/{own} (deleted)");
+    std::fs::read_dir("/proc/self/fd").unwrap().flatten().filter_map(|fd| std::fs::read_link(fd.path()).ok()).any(|at| at.to_string_lossy().ends_with(&gone))
+}
+
+/// `names`, each to be held open, deleted, at the first writing of the whole of "stick/" from now on (NOMROT): whether they
+/// were, and are let go now.
+fn all_held(s: &Stick, names: &'static [&'static str]) -> impl Fn() -> bool {
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let saw = seen.clone();
+    steps::then(&s.dir.join("stick"), "disk", move || _ = saw.lock().unwrap().get_or_insert_with(|| names.iter().all(|n| held_open(n))));
+    move || *seen.lock().unwrap() == Some(true) && !names.iter().any(|n| held_open(n))
+}
+
+/// A file and a folder deleted for good from a stick: held open until their names are off the disk, then let go. One that
+/// is not there is no error, as before.
+#[test]
+fn what_is_deleted_for_good_is_held_until_its_name_is_off_the_disk() {
+    let s = stick("for-good");
+    let held = all_held(&s, &["held-one.jpg"]);
+    std::fs::rename(s.dir.join("stick/a/x.jpg"), s.dir.join("stick/a/held-one.jpg")).unwrap();
+    let gone = |path: &str| s.rt.block_on(s.op.delete(path, Deletion::Permanent));
+    gone("stick/a/held-one.jpg").unwrap();
+    assert_eq!(s.steps(), ["deleted stick/a/held-one.jpg", "disk stick/a", "folder stick/a"]);
+    assert!(held(), "not held, or not let go");
+    gone("stick/a/held-one.jpg").unwrap();
+    assert_eq!(s.steps(), ["deleted stick/a/held-one.jpg"]);
+    let s = stick("for-good-folder");
+    std::fs::rename(s.dir.join("stick/a/sub"), s.dir.join("stick/a/held-sub")).unwrap();
+    std::fs::rename(s.dir.join("stick/a/held-sub/y.jpg"), s.dir.join("stick/a/held-sub/held-in.jpg")).unwrap();
+    let held = all_held(&s, &["held-sub", "held-in.jpg"]);
+    s.rt.block_on(s.op.delete("stick/a/held-sub/", Deletion::Permanent)).unwrap();
+    assert_eq!(s.steps(), ["deleted stick/a/held-sub", "disk stick/a", "folder stick/a"]);
+    assert!(held() && !s.dir.join("stick/a/held-sub").exists() && s.dir.join("stick/a/x.jpg").exists());
+    // Without the "/" at its end only an empty one goes.
+    assert!(s.rt.block_on(s.op.delete("stick/a", Deletion::Permanent)).is_err());
+    assert!(s.dir.join("stick/a/x.jpg").exists());
+}
+
+/// An empty folder removed by itself, as a move does with those it leaves; one with something in it stays.
+#[test]
+fn an_empty_folder_removed_is_held_too() {
+    let s = stick("empty");
+    std::fs::create_dir(s.dir.join("stick/a/held-empty")).unwrap();
+    let held = all_held(&s, &["held-empty"]);
+    s.rt.block_on(s.op.remove_empty_dir("stick/a/held-empty/")).unwrap();
+    assert_eq!(s.steps(), ["disk stick/a", "folder stick/a"]);
+    assert!(held() && !s.dir.join("stick/a/held-empty").exists());
+    assert!(s.rt.block_on(s.op.remove_empty_dir("stick/b/")).is_err());
+    assert!(s.steps().is_empty() && s.dir.join("stick/b/there.jpg").exists());
+}
+
+/// An error on an item says it, those before it deleted and written off; and a job given up halfway writes off too.
+#[test]
+fn a_deletion_for_good_stopped_halfway_is_written_off() {
+    crate::test_skip::as_a_user();
+    use std::os::unix::fs::PermissionsExt;
+    let s = stick("for-good-stopped");
+    let mode = |m| std::fs::set_permissions(s.dir.join("stick/a"), std::fs::Permissions::from_mode(m)).unwrap();
+    std::fs::rename(s.dir.join("stick/a/x.jpg"), s.dir.join("stick/a/held-half.jpg")).unwrap();
+    mode(0o500);
+    let r = s.rt.block_on(super::together(async {
+        s.op.delete("stick/b/there.jpg", Deletion::Permanent).await.unwrap();
+        s.op.delete("stick/a/held-half.jpg", Deletion::Permanent).await
+    }));
+    mode(0o700);
+    assert!(r.as_ref().is_err_and(|e| crate::fault::os_code(&e.1) == Some(13)), "{r:?}");
+    assert_eq!(s.steps(), ["deleted stick/b/there.jpg", "deleted stick/a/held-half.jpg", "disk stick/b", "folder stick/b"]);
+    let held = all_held(&s, &["held-half.jpg"]);
+    s.rt.block_on(async {
+        let (went, mut gone) = tokio::sync::oneshot::channel();
+        let mut job = std::pin::pin!(super::together(async {
+            s.op.delete("stick/a/held-half.jpg", Deletion::Permanent).await.unwrap();
+            went.send(()).unwrap();
+            std::future::pending::<()>().await
+        }));
+        tokio::select! {
+            () = &mut job => unreachable!(),
+            r = &mut gone => r.unwrap(),
+        }
+        assert!(held_open("held-half.jpg") && s.steps() == ["deleted stick/a/held-half.jpg"]);
+    });
+    assert!(held(), "given up, its name not written off before it is let go");
+}
+
+/// Many files deleted for good, and the originals of a move to another disk: the whole disk is written once for many of
+/// them, at most `MOST`.
+#[test]
+fn many_deleted_for_good_are_written_off_together() {
+    let s = stick("for-good-many");
+    let names: Vec<String> = (0..super::going::MOST + 5).map(|n| format!("stick/b/{n:03}.jpg")).collect();
+    let made = || names.iter().for_each(|n| std::fs::write(s.dir.join(n), "made up").unwrap());
+    let written = || s.steps().iter().filter(|s| s.starts_with("disk ")).count();
+    made();
+    let gone = s.rt.block_on(super::together(async {
+        for n in &names {
+            s.op.delete(n, Deletion::Permanent).await?;
+        }
+        Ok::<_, Error>(())
+    }));
+    assert_eq!((gone, written()), (Ok(()), 2));
+    assert!(names.iter().all(|n| !s.dir.join(n).exists()));
+    made();
+    let clip = Clip { op: s.op.clone(), base: "made up".into(), paths: names.clone(), cut: true, text: String::new() };
+    let (gone, r) = s.rt.block_on(run(&clip, &s.op, "another, made up", "pc/", &HashMap::new(), &Progress::default()));
+    assert_eq!((gone.len(), r), (names.len(), Ok(())));
+    // Groups of 50 at most, more of them if the copies take long.
+    let written = written();
+    assert!((2..names.len()).contains(&written), "written {written} times");
+}
+
+/// The clusters of a new file are all taken before its name has them: when the table is written the file has its whole
+/// size, also in one piece, which its writer keeps until the end. Its bytes are the ones given.
+#[test]
+fn a_new_file_has_all_its_clusters_before_its_name() {
+    let s = stick("clusters");
+    let (dir, sizes) = (s.dir.join("stick/b"), Arc::new(std::sync::Mutex::new(Vec::new())));
+    let (at, seen) = (dir.clone(), sizes.clone());
+    steps::then(&dir, "folder", move || {
+        let hidden = std::fs::read_dir(&at).unwrap().flatten().filter(|i| i.file_name().to_string_lossy().contains(".eyecansee-"));
+        seen.lock().unwrap().extend(hidden.map(|i| i.metadata().unwrap().len()));
+    });
+    let photo: Vec<u8> = (0..300_001).map(|n: u32| (n % 251) as u8).collect();
+    std::fs::write(s.dir.join("pc/new.jpg"), &photo).unwrap();
+    s.paste("pc/new.jpg", "stick/b/", false, false).1.unwrap();
+    assert_eq!(sizes.lock().unwrap().first(), Some(&300_001));
+    assert!(std::fs::read(dir.join("new.jpg")).unwrap() == photo);
+}
+
+/// The other removals of ours on a stick are held too: the undo of a move, all together, a file given up, and the
+/// file a kept version takes the name of.
+#[test]
+fn what_we_take_away_is_held_too() {
+    let s = stick("take-away");
+    std::fs::rename(s.dir.join("stick/a/x.jpg"), s.dir.join("stick/a/sub/held-x.jpg")).unwrap();
+    std::fs::rename(s.dir.join("stick/a/sub"), s.dir.join("stick/b/held-moved")).unwrap();
+    let held = all_held(&s, &["held-moved", "held-x.jpg"]);
+    let other = |_: &Path, _: &Path| Err(std::io::ErrorKind::CrossesDevices.into());
+    crate::file_undo::back_with(&s.dir.join("pc/back"), &s.dir.join("stick/b/held-moved"), &Arc::default(), other).unwrap();
+    assert!(held() && s.dir.join("pc/back/held-x.jpg").exists() && !s.dir.join("stick/b/held-moved").exists());
+    assert_eq!(s.steps().iter().filter(|s| s.starts_with("disk stick")).count(), 1);
+    let s = stick("take-away-one");
+    std::fs::write(s.dir.join("stick/a/held-given-up"), "made up").unwrap();
+    let held = all_held(&s, &["held-given-up"]);
+    super::remove(&s.dir.join("stick/a/held-given-up")).unwrap();
+    assert!(held());
+    assert_eq!(s.steps(), ["disk stick/a", "folder stick/a"]);
+    crate::kept::copy_whole(&s.dir.join("pc/new.jpg"), &s.dir.join("stick/b/there.jpg")).unwrap();
+    let steps = s.steps();
+    assert_eq!(s.holds("stick/b/there.jpg").as_deref(), Some("pc/new.jpg"));
+    assert!(steps[0] == "folder stick/b" && steps[1] == "swapped stick/b/there.jpg" && steps.contains(&"disk stick/b".to_string()), "{steps:?}");
+}
+
+/// Nothing changes elsewhere: internal disks, those that are not FAT, and those behind FUSE.
+#[test]
+fn a_deletion_for_good_elsewhere_is_as_before() {
+    for (kind, out) in [("vfat", false), ("exfat", false), ("ext4", false), ("btrfs", true), ("fuseblk", true)] {
+        let s = on(&format!("for-good-{kind}-{out}"), kind);
+        if out {
+            crate::stick::pretend::plug(&s.dir.join("stick"));
+        }
+        s.rt.block_on(s.op.delete("stick/a/x.jpg", Deletion::Permanent)).unwrap();
+        s.rt.block_on(s.op.delete("stick/a/sub/", Deletion::Permanent)).unwrap();
+        assert_eq!(s.steps(), ["deleted stick/a/x.jpg", "deleted stick/a/sub"], "{kind}, pulled out: {out}");
+        assert_eq!(std::fs::read_dir(s.dir.join("stick/a")).unwrap().count(), 0);
+    }
+}
+
+/// New folders on a stick, one in the other: each has its cluster taken on the disk before its name, and its name before
+/// the next is made in it. On an internal disk the names alone, as before.
+#[test]
+fn new_folders_are_whole_before_their_names() {
+    let s = stick("dirs");
+    create_dirs(&s.dir.join("stick/b/one/two")).unwrap();
+    assert_eq!(s.steps(), ["disk stick/b", "folder stick/b", "table stick/b/one", "folder stick/b", "table stick/b/one/two", "folder stick/b/one"]);
+    create_dirs(&s.dir.join("stick/b/one/two")).unwrap();
+    assert!(s.steps().is_empty(), "nothing new, and something written");
+    crate::replaced::put_away(&s.dir.join("stick/a/x.jpg"), Deletion::TrashFolder).unwrap();
+    assert_eq!(s.steps()[..4], ["disk stick/a".to_string(), "folder stick/a".into(), format!("table stick/a/{TRASH_DIR}"), "folder stick/a".into()]);
+    let s = on("dirs-inside", "vfat");
+    create_dirs(&s.dir.join("stick/b/one/two")).unwrap();
+    assert_eq!(s.steps(), ["folder stick/b", "folder stick/b/one"]);
 }

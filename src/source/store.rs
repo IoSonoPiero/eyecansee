@@ -567,9 +567,12 @@ impl Store {
             match self {
                 Store::Dal(op) if op.info().scheme() == "fs" => {
                     let full = local_path(op, dir);
-                    tokio::task::spawn_blocking(move || match std::fs::remove_dir(&full) {
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                        r => r,
+                    let going = super::fat_names::going();
+                    tokio::task::spawn_blocking(move || {
+                        going.delete(&full, false).unwrap_or_else(|| match std::fs::remove_dir(&full) {
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                            r => r,
+                        })
                     })
                     .await
                     .map_err(|e| ("error-detail", e.to_string()))?
