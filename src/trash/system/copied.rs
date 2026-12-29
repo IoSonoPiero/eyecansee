@@ -224,10 +224,11 @@ impl<'a> Copy<'a> {
             log!("{path:?}, made for the trash and given up, removed: {gone:?}");
             gone.is_ok() || path.symlink_metadata().is_err_and(|e| e.kind() == ErrorKind::NotFound)
         };
+        // Open until its name is off the disk, as the copy is.
+        let _held = self.note.as_deref().map(fat_names::held);
         let copy = || if is(&self.file, &self.at) { remove(&self.at) } else { self.at.symlink_metadata().is_err() };
         let note = || self.note.as_deref().is_none_or(remove);
         let gone = if self.at.parent() == Some(self.bin) { note() & copy() } else { copy() && note() };
-        // The copy is open until its name is off the disk.
         let off = fat_names::names_on_disk(parent(&self.at)).inspect_err(|e| log!("{:?}, made for the trash and given up: its name not known to be off the disk: {e}", self.at));
         gone && off.is_ok()
     }

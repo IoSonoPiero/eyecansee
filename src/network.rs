@@ -336,6 +336,10 @@ pub fn network_letter(letter: char) -> bool {
 /// Checks every 2 s, as `devices::watch`, in a thread of its own (a share that does not answer
 /// holds only this one), and tells the UI only when the list changes.
 pub fn watch(tx: Sender<Msg>, ctx: Context) {
+    #[cfg(test)]
+    if crate::devices::UNWATCHED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let _ = std::thread::Builder::new().name("network".into()).spawn(move || {
         let mut last = None;
         loop {

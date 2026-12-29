@@ -39,7 +39,7 @@ impl Loader {
     /// item left is told as after that No, and stays.
     pub fn delete_each(&self, items: Vec<(String, source::Deletion)>, stop: Arc<std::sync::atomic::AtomicBool>) {
         let (op, base, tx, ctx, run) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone(), self.restoring.clone());
-        self.rt.spawn(system::stopped_by(stop, async move { delete_items(&op, &base, items, &tx, &ctx, &run).await }));
+        self.rt.spawn(system::stopped_by(stop, async move { source::fat_names::together(delete_items(&op, &base, items, &tx, &ctx, &run)).await }));
     }
 }
 

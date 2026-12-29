@@ -1,0 +1,263 @@
+//! The other ways a file leaves a stick, or comes to it, besides Delete to its trash and Save (`live_gap`): what the disk
+//! would have, pulled out at any moment (29/12/2026). While each runs, another thread reads from the file of the image
+//! every name below its folder and in the trash, and counts those on clusters that the disk says free, and the
+//! folders under a name whose cluster is not that folder yet.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use super::live_ex::ExFatTree;
+use super::live_gap::{Disk, FatTree, all_written, emptied, gaps, made, told, var};
+use crate::audit_family_1::own_folder;
+use crate::source::Deletion;
+use crate::transfer::{Clip, Progress};
+
+/// A disk read from its image: some of its folders, with all they hold.
+pub(super) trait Tree: Sync {
+    /// Where the names start that are on free clusters, or on one that is not that folder yet.
+    fn wrong(&self) -> Vec<u32>;
+}
+
+/// The names are read twice: one is counted only if it was wrong both times.
+fn sound(tree: &dyn Tree) -> bool {
+    let first = tree.wrong();
+    first.is_empty() || {
+        let again = tree.wrong();
+        !first.iter().any(|start| again.contains(start))
+    }
+}
+
+struct Run<'a> {
+    disk: &'a Disk,
+    /// New on the stick.
+    dir: PathBuf,
+    /// New on another disk.
+    pc: PathBuf,
+}
+
+impl Run<'_> {
+    fn photo(&self, n: usize) -> PathBuf {
+        self.dir.join(format!("photo-{n:02}.jpg"))
+    }
+
+    fn photos(&self, many: usize) {
+        (0..many).for_each(|n| std::fs::write(self.photo(n), made(n, 20_000 + 9_001 * (n % 9))).unwrap());
+    }
+
+    /// A folder with one in it and two photos in each, below `dir`.
+    fn album(dir: &Path) -> PathBuf {
+        let album = dir.join("album");
+        std::fs::create_dir_all(album.join("in")).unwrap();
+        ["a.jpg", "b.jpg", "in/c.jpg", "in/d.jpg"].iter().enumerate().for_each(|(n, own)| std::fs::write(album.join(own), made(n, 70_001 + n)).unwrap());
+        album
+    }
+
+    fn for_good(&self, item: &Path) {
+        let end = if item.is_dir() { "/" } else { "" };
+        self.disk.rt.block_on(self.disk.op.delete(&format!("{}{end}", Disk::path(item)), Deletion::Permanent)).unwrap();
+        assert!(item.symlink_metadata().is_err());
+    }
+
+    /// `items` moved to the other disk.
+    fn moved(&self, items: &[PathBuf]) {
+        self.pasted(items, &self.pc, true);
+        assert!(items.iter().all(|i| i.symlink_metadata().is_err()));
+    }
+
+    fn pasted(&self, items: &[PathBuf], to: &Path, cut: bool) {
+        let paths = items.iter().map(|i| format!("{}{}", Disk::path(i), if i.is_dir() { "/" } else { "" })).collect();
+        let clip = Clip { op: self.disk.op.clone(), base: "made up".into(), paths, cut, text: String::new() };
+        let (choices, p) = (Default::default(), Progress::default());
+        let to = format!("{}/", Disk::path(to));
+        let (gone, r) = self.disk.rt.block_on(crate::transfer::run(&clip, &self.disk.op, "another, made up", &to, &choices, &p));
+        r.unwrap();
+        assert_eq!(gone.len(), if cut { items.len() } else { 0 });
+    }
+
+    /// The photo written over, or a new one, from a source that ends badly.
+    fn cut_short(&self, item: &Path, existed: bool) {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        tx.try_send(Ok(made(3, 300_001).into())).unwrap();
+        tx.try_send(Err(std::io::Error::other("made up"))).unwrap();
+        drop(tx);
+        let path = Disk::path(item);
+        let wrote = crate::replace::write_replacing(&self.disk.op, &path, 600_000, rx, Some(existed), None, None);
+        assert!(self.disk.rt.block_on(wrote).is_err());
+    }
+
+    /// What was moved from `from` to `to` back.
+    fn undone(from: &Path, to: &Path, done: bool) {
+        let r = crate::file_undo::back_with(from, to, &Arc::default(), crate::source::rename_patient);
+        assert_eq!((r.is_ok(), from.exists(), to.exists()), (done, done, !done));
+    }
+}
+
+/// What is done before, and the command.
+type Way = (&'static str, fn(&Run), fn(&Run));
+
+const WAYS: [Way; 25] = [
+    ("a file deleted for good", |r| r.photos(1), |r| r.for_good(&r.photo(0))),
+    ("a folder deleted for good", |r| _ = Run::album(&r.dir), |r| r.for_good(&r.dir.join("album"))),
+    ("40 files deleted for good", |r| r.photos(40), |r| r.disk.deleted_each(&(0..40).map(|n| r.photo(n)).collect::<Vec<_>>(), Deletion::Permanent)),
+    ("5 files moved to another disk", |r| r.photos(5), |r| r.moved(&(0..5).map(|n| r.photo(n)).collect::<Vec<_>>())),
+    ("a folder moved to another disk", |r| _ = Run::album(&r.dir), |r| r.moved(&[r.dir.join("album")])),
+    ("a file pasted over another", |r| {
+        r.photos(1);
+        std::fs::write(r.pc.join("photo-00.jpg"), made(5, 120_001)).unwrap();
+    }, |r| {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        tx.try_send(Ok(made(5, 120_001).into())).unwrap();
+        drop(tx);
+        r.disk.rt.block_on(crate::replace::write_replacing(&r.disk.op, &Disk::path(&r.photo(0)), 120_001, rx, Some(true), None, None)).unwrap();
+    }),
+    ("two new folders, one in the other", |_| {}, |r| super::create_dirs(&r.dir.join("one/two")).unwrap()),
+    ("a file replaced put in a new trash folder", |r| r.photos(1), |r| _ = crate::replaced::put_away(&r.photo(0), Deletion::TrashFolder).unwrap()),
+    ("a save, the original for good", |r| r.photos(1), |r| {
+        r.disk.rt.block_on(crate::replace::replace(&r.disk.op, &Disk::path(&r.photo(0)), made(5, 120_001), Deletion::Permanent)).unwrap();
+    }),
+    ("a new file", |_| {}, |r| r.disk.rt.block_on(crate::replace::write_new(&r.disk.op, &Disk::path(&r.photo(0)), made(5, 120_001))).unwrap()),
+    ("a new file of 20 MB", |_| {}, |r| r.disk.rt.block_on(crate::replace::write_new(&r.disk.op, &Disk::path(&r.photo(0)), made(5, 20_000_001))).unwrap()),
+    ("a new file cut short", |_| {}, |r| r.cut_short(&r.photo(0), false)),
+    ("a save over a file cut short", |r| r.photos(1), |r| r.cut_short(&r.photo(0), true)),
+    ("a kept version saved as a new file", |r| std::fs::write(r.pc.join("kept"), made(5, 120_001)).unwrap(), |r| crate::kept::copy_whole(&r.pc.join("kept"), &r.photo(0)).unwrap()),
+    ("a kept version saved over a file", |r| {
+        r.photos(1);
+        std::fs::write(r.pc.join("kept"), made(5, 120_001)).unwrap();
+    }, |r| crate::kept::copy_whole(&r.pc.join("kept"), &r.photo(0)).unwrap()),
+    ("the undo of a move to the stick", |r| _ = Run::album(&r.dir), |r| Run::undone(&r.pc.join("back"), &r.dir.join("album"), true)),
+    ("the undo of a move from the stick", |r| _ = Run::album(&r.pc), |r| Run::undone(&r.dir.join("back"), &r.pc.join("album"), true)),
+    ("the same, that fails", |r| {
+        use std::os::unix::fs::PermissionsExt;
+        let shut = Run::album(&r.pc).join("shut.jpg");
+        std::fs::write(&shut, "made up").unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+    }, |r| Run::undone(&r.dir.join("back"), &r.pc.join("album"), false)),
+    ("a file encrypted and destroyed", |r| r.photos(1), |r| {
+        let (p, password) = (crate::crypt::Progress::default(), "made up for this test".to_string().into());
+        let done = crate::crypt::encrypt(&[r.photo(0)], &r.dir.join("photo.age"), &password, true, &p).unwrap();
+        assert_eq!(crate::crypt::destroy(done.checked.unwrap(), &p).gone.len(), 1);
+    }),
+    ("a folder encrypted and destroyed", |r| _ = Run::album(&r.dir), |r| {
+        let (p, password) = (crate::crypt::Progress::default(), "made up for this test".to_string().into());
+        let done = crate::crypt::encrypt(&[r.dir.join("album")], &r.dir.join("album.zip.age"), &password, true, &p).unwrap();
+        assert!(crate::crypt::destroy(done.checked.unwrap(), &p).left.is_empty() && !r.dir.join("album").exists());
+    }),
+    ("a file decrypted", |r| {
+        std::fs::write(r.pc.join("photo.jpg"), made(5, 120_001)).unwrap();
+        let (p, password) = (crate::crypt::Progress::default(), "made up for this test".to_string().into());
+        crate::crypt::encrypt(&[r.pc.join("photo.jpg")], &r.pc.join("photo.jpg.age"), &password, false, &p).unwrap();
+    }, |r| {
+        let (p, password) = (crate::crypt::Progress::default(), "made up for this test".to_string().into());
+        crate::crypt::decrypt(&r.pc.join("photo.jpg.age"), &r.dir, &password, &p).unwrap();
+    }),
+    ("a file cut short decrypted", |r| {
+        std::fs::write(r.pc.join("photo.jpg"), made(5, 300_001)).unwrap();
+        let (p, password) = (crate::crypt::Progress::default(), "made up for this test".to_string().into());
+        crate::crypt::encrypt(&[r.pc.join("photo.jpg")], &r.pc.join("photo.jpg.age"), &password, false, &p).unwrap();
+        std::fs::File::options().write(true).open(r.pc.join("photo.jpg.age")).unwrap().set_len(200_000).unwrap();
+    }, |r| {
+        let (p, password) = (crate::crypt::Progress::default(), "made up for this test".to_string().into());
+        assert!(crate::crypt::decrypt(&r.pc.join("photo.jpg.age"), &r.dir, &password, &p).is_err());
+    }),
+    ("the note of a deletion cut short", |r| {
+        r.photos(1);
+        let (item, note) = (r.photo(0), r.disk.trash.join("info/photo-00.jpg.trashinfo"));
+        let place = item.strip_prefix(&r.disk.top).unwrap().display().to_string();
+        std::fs::write(&note, format!("[Trash Info]\nPath={place}\nDeletionDate=2001-02-03T04:05:06\n")).unwrap();
+        crate::source::set_modified(&note, item.metadata().unwrap().modified().unwrap()).unwrap();
+    }, |r| {
+        // As when the folder is opened.
+        let dir = format!("{}/", Disk::path(&r.dir));
+        r.disk.rt.block_on(async { r.disk.op.deletions_left(&dir, &r.disk.op.list(&dir).await.unwrap().files).await });
+        assert!(!r.disk.trash.join("info/photo-00.jpg.trashinfo").exists());
+    }),
+    // The step is refused from here on.
+    ("a deletion to the trash that fails", |r| {
+        r.photos(1);
+        super::steps::never(&r.disk.trash, "named", libc::EIO);
+    }, |r| _ = r.disk.rt.block_on(r.disk.op.delete(&Disk::path(&r.photo(0)), Deletion::SystemTrash))),
+    ("a plain deletion", |r| r.photos(40), |r| (0..40).for_each(|n| std::fs::remove_file(r.photo(n)).unwrap())),
+];
+
+/// Each of `WAYS` 20 times, or those with `EYECANSEE_LIVE_WAY` in their name.
+fn each_way(kind: &str, disk: &Disk, open: &dyn Fn(&[&Path]) -> Box<dyn Tree>) {
+    std::fs::write(disk.dir.join("first.jpg"), "made up").unwrap();
+    disk.deleted(&disk.dir.join("first.jpg"));
+    emptied(&disk.dir);
+    let only = std::env::var("EYECANSEE_LIVE_WAY").unwrap_or_default();
+    let mut wrong = Vec::new();
+    for (at, (what, before, command)) in WAYS.iter().enumerate().filter(|(_, w)| w.0.contains(&only)) {
+        let (mut with, mut looked) = (0, 0);
+        for n in 0..20 {
+            let run = Run { disk, dir: disk.dir.join(format!("{at:02}-{n:02}")), pc: crate::audit_family_1::guard().join(format!("{at:02}-{n:02}")) };
+            [&run.dir, &run.pc].iter().for_each(|d| std::fs::create_dir_all(d).unwrap());
+            before(&run);
+            all_written(&disk.top);
+            let tree = open(&[&run.dir, &disk.trash]);
+            let [moments, _, looks] = gaps(&disk.top, &|| Some((sound(&*tree), false)), || command(&run));
+            with += usize::from(moments > 0);
+            looked += looks;
+            let _ = (std::fs::remove_dir_all(&run.dir), std::fs::remove_dir_all(&run.pc));
+        }
+        told(&format!("{kind}, {what}: {with} runs of 20 with a name on free clusters, looked at {looked} times"));
+        // The last is the system's own, and shows that such a moment is seen.
+        if (with > 0) != (at + 1 == WAYS.len()) {
+            wrong.push((*what, with));
+        }
+    }
+    assert!(wrong.is_empty() || kind == "exFAT", "{kind}: {wrong:?}");
+}
+
+#[test]
+#[ignore = "needs a FAT32 image mounted with flush: EYECANSEE_FAT_DIR, EYECANSEE_FAT_IMAGE"]
+fn no_way_leaves_a_name_on_free_clusters_on_a_real_fat_live() {
+    if own_folder("source::fat_names::live_ways::no_way_leaves_a_name_on_free_clusters_on_a_real_fat_live") {
+        return;
+    }
+    let (disk, image) = (Disk::of("EYECANSEE_FAT_DIR", "eyecansee-ways"), var("EYECANSEE_FAT_IMAGE"));
+    each_way("FAT32", &disk, &|dirs| Box::new(FatTree::open(&image, &disk.top, dirs)));
+}
+
+#[test]
+#[ignore = "needs an exFAT image mounted: EYECANSEE_EXFAT_DIR, EYECANSEE_EXFAT_IMAGE"]
+fn ways_that_leave_a_name_on_free_clusters_on_a_real_exfat_live() {
+    if own_folder("source::fat_names::live_ways::ways_that_leave_a_name_on_free_clusters_on_a_real_exfat_live") {
+        return;
+    }
+    let (disk, image) = (Disk::of("EYECANSEE_EXFAT_DIR", "eyecansee-ways-ex"), var("EYECANSEE_EXFAT_IMAGE"));
+    each_way("exFAT", &disk, &|dirs| Box::new(ExFatTree::open(&image, &disk.top, dirs)));
+}
+
+/// A measure: 200 photos of 200 KB and 20 of 5 MB deleted for good, moved to another disk, and copied from it, five times
+/// each.
+#[test]
+#[ignore = "a measure, on a FAT32 or exFAT image mounted: EYECANSEE_FAT_DIR"]
+fn times_for_good_live() {
+    if own_folder("source::fat_names::live_ways::times_for_good_live") {
+        return;
+    }
+    let disk = Disk::of("EYECANSEE_FAT_DIR", "eyecansee-times-good");
+    for (files, size) in [(200, 200_000), (20, 5_000_000)] {
+        for how in ["deleted for good", "moved to another disk", "copied from it"] {
+            let times: Vec<String> = (0..5).map(|n| {
+                let name = format!("{files}-{}-{n}", &how[..2]);
+                let run = Run { disk: &disk, dir: disk.dir.join(&name), pc: crate::audit_family_1::guard().join(&name) };
+                [&run.dir, &run.pc].iter().for_each(|d| std::fs::create_dir_all(d).unwrap());
+                let there = if how == "copied from it" { &run.pc } else { &run.dir };
+                let items: Vec<PathBuf> = (0..files).map(|n| there.join(format!("photo-{n:03}.jpg"))).collect();
+                items.iter().enumerate().for_each(|(n, item)| std::fs::write(item, made(n, size)).unwrap());
+                all_written(&disk.top);
+                let start = std::time::Instant::now();
+                match how {
+                    "deleted for good" => disk.deleted_each(&items, Deletion::Permanent),
+                    "copied from it" => run.pasted(&items, &run.dir, false),
+                    _ => run.moved(&items),
+                }
+                let took = start.elapsed().as_secs_f64();
+                let _ = (std::fs::remove_dir_all(&run.dir), std::fs::remove_dir_all(&run.pc));
+                format!("{took:.2}")
+            }).collect();
+            told(&format!("{files} photos of {size} bytes {how}: {} s", times.join(" ")));
+        }
+    }
+}

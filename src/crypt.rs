@@ -222,7 +222,7 @@ fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretStr
         // The date of the original, which decrypting gives back; an archive has its own of each file.
         list.items[0].date(&file);
     }
-    file.sync_all().map_err(Error::Write)?;
+    crate::source::fat_names::new_on_disk(&file, &part.path).map_err(Error::Write)?;
     drop(file);
     let skipped = std::mem::take(&mut list.skipped);
     let files = list.items.iter().filter(|i| !i.dir).count();
@@ -266,7 +266,7 @@ pub(crate) fn decrypt(file: &Path, dir: &Path, password: &SecretString, p: &Prog
     if let Ok(date) = std::fs::metadata(file).and_then(|m| m.modified()) {
         let _ = new.set_modified(date);
     }
-    new.sync_all().map_err(Error::Write)?;
+    crate::source::fat_names::new_on_disk(&new, &part.path).map_err(Error::Write)?;
     drop(new);
     p.stopped()?;
     Ok(Decrypted { path: part.publish(&wanted)?, wanted })

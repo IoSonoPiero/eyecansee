@@ -18,6 +18,38 @@
 
 use std::path::Path;
 
+#[cfg(target_os = "linux")]
+mod going;
+#[cfg(target_os = "linux")]
+pub(crate) use going::held;
+pub(crate) use going::{going, together};
+
+/// Elsewhere than on Linux nothing is held as it is deleted.
+#[cfg(not(target_os = "linux"))]
+mod going {
+    #[derive(Default)]
+    pub(crate) struct Going;
+
+    impl Going {
+        pub(crate) fn delete(&self, _: &std::path::Path, _: bool) -> Option<std::io::Result<()>> {
+            None
+        }
+    }
+
+    pub(crate) fn going() -> std::sync::Arc<Going> {
+        Default::default()
+    }
+
+    pub(crate) async fn together<T>(job: impl Future<Output = T>) -> T {
+        job.await
+    }
+}
+
+/// The file `path`, or the link, deleted; on a stick held until its name is off the disk (`Going`).
+pub(crate) fn remove(path: &Path) -> std::io::Result<()> {
+    going().delete(path, false).unwrap_or_else(|| std::fs::remove_file(path))
+}
+
 /// `from`, just renamed `to` by us, written to the disk under its new name, with the two folders of a
 /// move. `alone`: with its folder too when it stays in it; otherwise the caller writes that one, once for all
 /// the files that came into it (`transfer::synced`). An error: `to` has the name, but the disk may
@@ -111,6 +143,38 @@ pub(crate) fn table_first(dir: &Path) -> std::io::Result<()> {
     if goes(dir) { super::folder_on_disk(dir).map(drop) } else { Ok(()) }
 }
 
+/// `file`, just written whole as the new `path`, on the disk: its clusters as taken first (`table_first`).
+pub(crate) fn new_on_disk(file: &std::fs::File, path: &Path) -> std::io::Result<()> {
+    table_first(parent(path))?;
+    file.sync_all()
+}
+
+/// `table_first` of the new file `path`, before its writer closes it, which writes its name. The writer of OpenDAL keeps
+/// the last piece until then: the file is given its `size` here, so that all its clusters are taken, and the piece comes
+/// into them.
+pub(crate) async fn table_before_close(path: std::path::PathBuf, size: u64) -> std::io::Result<()> {
+    let first = move || {
+        if !goes(parent(&path)) {
+            return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        longer(&path, size)?;
+        #[cfg(not(target_os = "linux"))]
+        let _ = size;
+        table_first(parent(&path))
+    };
+    tokio::task::spawn_blocking(first).await.map_err(std::io::Error::other)?
+}
+
+/// The file `path` given its `size` without being opened: a disk mounted with `flush`, as the desktops do, holds for a tenth
+/// of a second whoever closes a file open for writing.
+#[cfg(target_os = "linux")]
+fn longer(path: &Path, size: u64) -> std::io::Result<()> {
+    let own = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()))?;
+    // SAFETY: a path ended by a zero, for the call.
+    if unsafe { libc::truncate(own.as_ptr(), size.try_into().map_err(std::io::Error::other)?) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
 /// Every name changed on the disk of `dir` written to it, then `dir` itself (`folder_on_disk`): for a name that
 /// goes. The folder alone is not enough on the FAT of Linux: the first cluster of a folder made since the disk
 /// was mounted is written with the folder it was made in, not with its own, and a name erased there was still on
@@ -185,7 +249,7 @@ pub(crate) fn swap((item, from): (&std::fs::File, &Path), (other, to): (&std::fs
 /// FAT disk, or one that does not exchange names, and nothing was done. An error: `temp` is gone, unless
 /// it may be the only whole one.
 #[cfg(target_os = "linux")]
-pub(crate) fn take_over(temp: &Path, real: &Path) -> Option<std::io::Result<()>> {
+fn take_over(temp: &Path, real: &Path) -> Option<std::io::Result<()>> {
     if !late(parent(real)) {
         return None;
     }
@@ -213,6 +277,25 @@ pub(crate) fn take_over(temp: &Path, real: &Path) -> Option<std::io::Result<()>>
     }
     // `old` is open until its name is off the disk.
     Some(names_on_disk(parent(real)))
+}
+
+/// The new file `temp`, whole on the disk, takes the name of `real`: by `take_over`, or where the two cannot be exchanged
+/// by `rename`, `real` held on a stick until its name is off the disk. An error: as of `take_over`.
+pub(crate) fn over(temp: &Path, real: &Path, rename: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if let Some(done) = take_over(temp, real) {
+        return done;
+    }
+    #[cfg(target_os = "linux")]
+    let old = if goes(parent(real)) { held(real).ok() } else { None };
+    #[cfg(not(target_os = "linux"))]
+    let _ = real;
+    rename().inspect_err(|_| _ = std::fs::remove_file(temp))?;
+    #[cfg(target_os = "linux")]
+    if old.is_some() {
+        return names_on_disk(parent(real));
+    }
+    Ok(())
 }
 
 /// Whether the hidden `file` may be a second name of the bytes of `photo`, or of another file hidden next to
@@ -264,14 +347,39 @@ pub(crate) fn tree_on_disk(top: &Path) -> std::io::Result<()> {
 }
 
 /// `std::fs::create_dir_all`, the names of the folders it makes written to a FAT disk: something is
-/// about to be moved into `dir`, and to leave the place it has.
+/// about to be moved into `dir`, and to leave the place it has. On one that is pulled out each is whole on the
+/// disk before its name (`new_dir`), and before the next is made in it.
 pub(crate) fn create_dirs(dir: &Path) -> std::io::Result<()> {
     let new: Vec<&Path> = dir.ancestors().take_while(|d| !d.as_os_str().is_empty() && d.symlink_metadata().is_err()).collect();
+    #[cfg(target_os = "linux")]
+    if let Some(above) = new.last().map(|d| parent(d)).filter(|above| goes(above)) {
+        // It may be new itself, made by another program and not written yet.
+        names_on_disk(above)?;
+        return new.iter().rev().try_for_each(|made| new_dir(made));
+    }
     std::fs::create_dir_all(dir)?;
     if !new.is_empty() && late(dir) {
         new.iter().rev().try_for_each(|made| super::folder_on_disk(parent(made)).map(drop))?;
     }
     Ok(())
+}
+
+/// `std::fs::create_dir`, the new folder whole before its name on a disk that is pulled out (`new_dir`).
+pub(crate) fn make_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if goes(parent(dir)) {
+        return new_dir(dir);
+    }
+    std::fs::create_dir(dir)
+}
+
+/// The folder `dir` made, or found made meanwhile: its cluster on the disk first, and taken in the table, then its name. The
+/// FAT of Linux writes the name before the table when it is asked for the folder above alone (29/12/2026).
+#[cfg(target_os = "linux")]
+fn new_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(dir).or_else(|e| if dir.is_dir() { Ok(()) } else { Err(e) })?;
+    table_alone(&std::fs::File::open(dir)?, dir)?;
+    super::folder_on_disk(parent(dir)).map(drop)
 }
 
 /// `crypt::late_names`; "FAT" in this file is any disk it says so of.
@@ -383,6 +491,8 @@ mod live_ex;
 pub(crate) mod live_gap;
 #[cfg(all(test, target_os = "linux"))]
 mod live_group;
+#[cfg(all(test, target_os = "linux"))]
+mod live_ways;
 #[cfg(all(test, target_os = "linux"))]
 mod shared_tests;
 #[cfg(all(test, target_os = "linux"))]

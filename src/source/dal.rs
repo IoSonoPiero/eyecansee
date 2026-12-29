@@ -77,6 +77,13 @@ pub(super) async fn rename(op: &Operator, from: &str, to: &str) -> Result<(), Er
 /// folders: it works by prefix, "a.jpg" would also take "a.jpg.bak".
 pub(crate) async fn delete(op: &Operator, path: &str) -> Result<(), Error> {
     exact(path)?;
+    if op.info().scheme() == "fs" && !super::fs_gvfs(op, path) {
+        let (full, whole, going) = (local_path(op, path), path.ends_with('/'), super::fat_names::going());
+        let gone = tokio::task::spawn_blocking(move || going.delete(&full, whole)).await.map_err(|e| ("error-detail", e.to_string()))?;
+        if let Some(r) = gone {
+            return r.map_err(|e| dal_error(opendal::raw::new_std_io_error(e).with_operation("delete").with_context("path", path)));
+        }
+    }
     match path.ends_with('/') {
         true => op.delete_with(path).recursive(true).await.map_err(dal_error),
         false => op.delete(path).await.map_err(dal_error),

@@ -191,6 +191,47 @@ impl super::live_group::Reader for ExFat {
     }
 }
 
+/// The disk of `live_ways`: the image, its folders, and its map.
+pub(super) struct ExFatTree(Image, Vec<Item>, u64);
+
+impl ExFatTree {
+    pub(super) fn open(image: &Path, top: &Path, folders: &[&Path]) -> Self {
+        let image = Image::open(image);
+        let (at, map) = (folders.iter().map(|f| image.folder(f.strip_prefix(top).unwrap())).collect(), map(&image));
+        Self(image, at, map)
+    }
+}
+
+impl super::live_ways::Tree for ExFatTree {
+    fn wrong(&self) -> Vec<u32> {
+        let (image, mut wrong) = (&self.0, Vec::new());
+        let mut todo: Vec<Vec<u8>> = self.1.iter().map(|f| image.read(f)).collect();
+        while let Some(entries) = todo.pop() {
+            let end = (0..entries.len()).step_by(32).find(|at| entries[*at] == 0).unwrap_or(entries.len());
+            for at in (0..end).step_by(32).filter(|at| entries[*at] == 0x85 && entries.get(at + 32) == Some(&0xC0) && at + 64 <= entries.len()) {
+                let place = &entries[at + 32..at + 64];
+                let item = Item { start: number(&place[20..24]) as u32, len: number(&place[24..32]), valid: 0, in_a_row: place[1] & 2 != 0 };
+                if item.start == 0 {
+                    continue;
+                }
+                if !taken(image, self.2, item.start) {
+                    wrong.push(item.start);
+                } else if entries[at + 4] & 0x10 != 0 {
+                    let inside = image.read(&item);
+                    if of_a_folder(&inside) { todo.push(inside) } else { wrong.push(item.start) }
+                }
+            }
+        }
+        wrong
+    }
+}
+
+/// Entries of a folder up to its end, and not what the cluster had before; all zeros is an empty one.
+fn of_a_folder(entries: &[u8]) -> bool {
+    let kinds = entries.iter().step_by(32).take_while(|kind| **kind != 0);
+    !entries.is_empty() && kinds.into_iter().all(|kind| [0x85, 0xC0, 0xC1, 0x05, 0x40, 0x41].contains(kind))
+}
+
 /// Whether a name of `folders` is on clusters that the map says free. The names are read before and after the map:
 /// one is counted only if it was there both times.
 fn broken(image: &Image, map: u64, folders: &[Item]) -> bool {
@@ -268,12 +309,7 @@ fn a_new_trash_is_whole_on_a_real_exfat_live() {
     let image = Image::open(&var("EYECANSEE_EXFAT_IMAGE"));
     let (bin, map) = (disk.trash.strip_prefix(&disk.top).unwrap(), map(&image));
     let names = || ["", "files", "info"].map(|d| image.there(&bin.join(d)));
-    // Entries of a folder up to its end, and not what the cluster had before; all zeros is an empty one.
-    let whole = |folder: &Item| {
-        let entries = image.read(folder);
-        let kinds = entries.iter().step_by(32).take_while(|kind| **kind != 0);
-        taken(&image, map, folder.start) && !entries.is_empty() && kinds.into_iter().all(|kind| [0x85, 0xC0, 0xC1, 0x05, 0x40, 0x41].contains(kind))
-    };
+    let whole = |folder: &Item| taken(&image, map, folder.start) && of_a_folder(&image.read(folder));
     let starts = |names: &[Option<Item>; 3]| names.each_ref().map(|n| n.as_ref().map(|n| n.start));
     let look = || {
         let seen = names();

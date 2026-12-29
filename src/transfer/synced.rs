@@ -61,10 +61,15 @@ impl<'a> Leaving<'a> {
             r = still_there(copies.collect()).await;
         }
         p.last.going(items.as_slice().iter().flat_map(|((src, _, _, sides), _)| std::iter::once(src).chain(sides.iter().map(|(s, _, _)| s))).map(String::as_str));
-        while r.is_ok() {
-            let Some((item, copied)) = items.next() else { break };
-            r = self.one((clip, to), item, &copied, p, gone).await;
-        }
+        // On a stick their names are written off the disk once for all of them.
+        let r = crate::source::fat_names::together(async {
+            while r.is_ok() {
+                let Some((item, copied)) = items.next() else { break };
+                r = self.one((clip, to), item, &copied, p, gone).await;
+            }
+            r
+        })
+        .await;
         let stay = items.map(|((src, ..), copied)| if src.ends_with('/') { copied.iter().filter(|c| !c.ends_with('/')).count() } else { usize::from(!src.is_empty()) });
         p.kept.fetch_add(stay.sum(), Ordering::Relaxed);
         (self.bytes, self.last) = (0, Instant::now());

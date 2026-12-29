@@ -469,7 +469,7 @@ fn checked(root: &Path, file: &Path, to: &Path) -> std::io::Result<()> {
 /// the end: a copy that fails (a full disk) leaves nothing, and a file it replaces stays as it was
 /// (#90). In a folder where no file can be made, a file `to` that can be written is written in
 /// place, and has its bytes back at a failure (`replace::over`, SOSCHI).
-fn copy_whole(file: &Path, to: &Path) -> Result<(), source::Error> {
+pub(crate) fn copy_whole(file: &Path, to: &Path) -> Result<(), source::Error> {
     let mut from = std::fs::File::open(file).map_err(said)?;
     let own = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = to.with_file_name(source::fat_names::new_name(to, &own));
@@ -481,11 +481,17 @@ fn copy_whole(file: &Path, to: &Path) -> Result<(), source::Error> {
         }
         Err(e) => return Err(said(e)),
     };
-    let r = std::io::copy(&mut from, &mut out).and_then(|_| out.sync_all());
+    let r = std::io::copy(&mut from, &mut out).and_then(|_| source::fat_names::new_on_disk(&out, &tmp));
     drop(out);
-    let r = r.and_then(|()| source::rename_patient(&tmp, to));
+    let named = || source::rename_patient(&tmp, to);
+    let r = match r {
+        Err(e) => Err(e),
+        // On a stick the file it replaces keeps its bytes until its name is off the disk.
+        Ok(()) if source::fat_names::goes(to.parent().unwrap_or(to)) => return source::fat_names::over(&tmp, to, named).map_err(said),
+        Ok(()) => named(),
+    };
     if r.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = source::fat_names::remove(&tmp);
     }
     r.map_err(said)
 }
