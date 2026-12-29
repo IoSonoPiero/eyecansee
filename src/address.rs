@@ -395,6 +395,40 @@ pub(crate) fn without_password(address: &str) -> String {
     }
 }
 
+/// An address for the log, also one typed that cannot be read as a URL (a "#", "/" or "?" in the
+/// password, a wrong port, no "ftp://"): what may be a password becomes "***". A path of this
+/// computer stays as it is, with an "@" in it too.
+pub(crate) fn for_log(address: &str) -> String {
+    let address = without_password(address);
+    if let Some(at) = address.find("://") {
+        // No "@" yet, and what follows the ":" is not a port: a password half typed.
+        let (scheme, rest) = address.split_at(at + 3);
+        return match rest.split_once(':') {
+            Some((user, _)) if !rest.contains('@') && crate::vault_page::remote(&address) && url::Url::parse(address.trim()).is_err() => format!("{scheme}{user}:***"),
+            _ => covered(&address).into_owned(),
+        };
+    }
+    let path = address.trim_start();
+    let drive = matches!(path.as_bytes(), [d, b':', b'/' | b'\\', ..] if d.is_ascii_alphabetic());
+    let local = drive || path.starts_with(r"\\?\") || (path.starts_with('/') && !path.starts_with("//"));
+    if local { address } else { cover(&address, 0).unwrap_or(address) }
+}
+
+/// A line of the log (`logging::line`: all of them, the libraries' errors too) with the password
+/// of an address in it covered. Where the address ends is not known, so all from its first ":" to
+/// the last "@" of the line goes. A `file:///` address has no password.
+pub(crate) fn covered(line: &str) -> std::borrow::Cow<'_, str> {
+    let after = line.match_indices("://").map(|(at, s)| at + s.len()).find(|&from| !(line[..from].ends_with("file://") && line[from..].starts_with('/')));
+    after.and_then(|from| cover(line, from)).map_or(line.into(), Into::into)
+}
+
+/// `text` with "***" between the first ":" from `from` on and the last "@"; `None` without them.
+fn cover(text: &str, from: usize) -> Option<String> {
+    let colon = from + text[from..].find(':')?;
+    let at = text.rfind('@').filter(|at| *at > colon)?;
+    Some(format!("{}:***{}", &text[..colon], &text[at..]))
+}
+
 #[cfg(test)]
 mod tests {
     /// The window has the name of the menu item that opens it, without the "…", in every
@@ -672,5 +706,88 @@ mod tests {
         assert_eq!(super::without_password("ftp://me:secret@nas.lan/Foto/"), "ftp://me:***@nas.lan/Foto/");
         assert_eq!(super::without_password("ftp://nas.lan/"), "ftp://nas.lan/");
         assert_eq!(super::without_password("C:\\Foto"), "C:\\Foto");
+    }
+
+    /// Addresses that cannot be read as a URL, or are read as something else, with a password in
+    /// two made-up halves, `made-up` and `secret-word`, on a server that does not exist.
+    const UNREADABLE: [&str; 10] = [
+        "ftp://mario:made-up#secret-word@nas.example/",
+        "ftp://mario:made-up/secret-word@nas.example/Foto/",
+        "ftp://mario:made-up?secret-word@nas.example/",
+        "sftp://mario:made-up@#secret-word@nas.example/",
+        "ftp://mario:made-up secret-word@nas.example:99999/",
+        "ftps://mario@home.example:made-up/secret-word@nas.example:port/",
+        "ftp://mario:made-up#secret-word",
+        "mario:made-up#secret-word@nas.example/Foto",
+        "//mario:made-up/secret-word@nas.example/",
+        "sftp:/mario:made-up/secret-word@nas.example/",
+    ];
+
+    #[test]
+    fn a_password_never_in_the_log() {
+        for a in UNREADABLE {
+            // As the log has it: covered where it is written, or by the line alone with "://".
+            let mut told = vec![super::for_log(a), super::for_log(&format!("{a}: File name too long (os error 36)"))];
+            if a.contains("://") && a.contains("nas") {
+                told.push(super::covered(&format!("bookmark {a:?} of \"/home/x/a@b\" cannot be opened")).into_owned());
+            }
+            for t in told {
+                assert!(!t.contains("made-up") && !t.contains("secret-word"), "{a}: {t}");
+                assert!(t.contains(":***"), "{a}: {t}");
+            }
+        }
+        // The server is still told, and a second time nothing more is covered.
+        let told = super::for_log(UNREADABLE[0]);
+        assert_eq!(told, "ftp://mario:***@nas.example/");
+        assert_eq!(super::for_log(&told), told);
+        // Read as a URL, but only up to the first "@" or "/": the rest may be the password.
+        for a in ["ftp://mario:made-up@x/secret-word@nas.example/", "sftp://mario:12/secret-word@nas.example/"] {
+            assert_eq!(super::for_log(a), format!("{}://mario:***@nas.example/", a.split_once(':').unwrap().0));
+        }
+    }
+
+    #[test]
+    fn other_addresses_in_the_log_as_before() {
+        // Those read as a URL: as `without_password` gives them.
+        for (a, told) in [
+            ("ftp://me:not-a-real-password@nas.example/Foto/", "ftp://me:***@nas.example/Foto/"),
+            ("sftp://me@nas.example/a@b/", "sftp://me@nas.example/a@b/"),
+            ("ftp://nas.example:2121/Foto/", "ftp://nas.example:2121/Foto/"),
+            ("mtp://MADE-UP-SERIAL/DCIM/a@b.jpg", "mtp://MADE-UP-SERIAL/DCIM/a@b.jpg"),
+        ] {
+            assert_eq!((super::for_log(a).as_str(), &*super::covered(told)), (told, told));
+        }
+        // Paths of this computer: as they are.
+        for a in [r"C:\Foto @casa", "C:/Foto @casa/a@b.jpg", r"\\?\C:\Foto @casa", r"\\nas-example\foto\a@b", "/home/x/a@b", "/home/x/12:30 a@b.jpg", "file:///C:/Foto%20@casa/", "Foto", ""] {
+            assert_eq!((super::for_log(a).as_str(), &*super::covered(a)), (a, a));
+        }
+        assert_eq!(super::covered("saved as \"/home/x/12:30 a@b.jpg\""), "saved as \"/home/x/12:30 a@b.jpg\"");
+    }
+
+    /// The log of the program itself, with those addresses typed, given from outside and in a
+    /// bookmark.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn addresses_opened_with_the_log_on() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        let log = std::env::temp_dir().join(format!("eyecansee-address-log-{}.log", std::process::id()));
+        if own_folder_with("address::tests::addresses_opened_with_the_log_on", &[("EYECANSEE_LOG", log.as_os_str())]) {
+            let _ = std::fs::remove_file(&log);
+            return;
+        }
+        let mut h = Harness::new(&folder("address-log", &["a.png"]));
+        let ctx = h.ctx.clone();
+        for a in UNREADABLE {
+            h.app.open_source(&ctx, a);
+            h.app.open_outside(&ctx, a);
+            let b = crate::bookmarks::Bookmark { name: "made up".into(), address: a.into() };
+            h.app.tell_missing_bookmark(&b, "bm-missing-place");
+            h.app.notice = None;
+            h.frame(Vec::new());
+        }
+        let log = std::fs::read_to_string(std::env::var_os("EYECANSEE_LOG").unwrap()).unwrap();
+        assert!(log.matches("open source").count() >= UNREADABLE.len() && log.contains("open failed") && log.contains("cannot be opened"), "{log}");
+        let told: Vec<&str> = log.lines().filter(|l| l.contains("made-up") || l.contains("secret-word")).collect();
+        assert!(told.is_empty(), "{told:#?}");
     }
 }

@@ -1,13 +1,14 @@
 //! What the program receives from the keyboard and the mouse, in the diagnostic log: keys
 //! with their modifiers and physical key, buttons with where, the wheel, copy, cut and paste, the
 //! window's focus. A shortcut that "does nothing" then shows whether its keys arrived at all
-//! (29/11/2026: Ctrl+Shift+I had been pressed, not Ctrl+Alt+I). Never what is typed: while a text
-//! field has the keyboard, keys that make a character are not named, and text only counts.
+//! (29/11/2026: Ctrl+Shift+I had been pressed, not Ctrl+Alt+I). Never what is typed, in a field or to
+//! find a name in the grid: a key that writes a character is named only as a shortcut with Ctrl, Alt
+//! or Cmd outside the fields, and text only counts.
 
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
 
 /// The lines of the log for `events`. `typing`: a text field has the keyboard (a name, a path, a
-/// password), so keys that write a character are not named.
+/// password), so keys that write a character are not named, not even with Ctrl or Alt.
 pub(crate) fn lines(events: &[Event], typing: bool) -> Vec<String> {
     events.iter().filter_map(|e| line(e, typing)).collect()
 }
@@ -25,7 +26,11 @@ pub(crate) fn write(ctx: &egui::Context, raw: &egui::RawInput) {
 fn line(e: &Event, typing: bool) -> Option<String> {
     Some(match e {
         Event::Key { key, physical_key, pressed, repeat, modifiers } => {
-            let hidden = typing && writes(*key) && !modifiers.ctrl && !modifiers.alt && !modifiers.command;
+            // Without Ctrl or Alt it may be text also outside a field: the grid finds a name by its
+            // letters, and a field has the keyboard only from the frame after. Its release never:
+            // it comes when the field may have closed (Enter), or with a Ctrl pressed since.
+            let shortcut = *pressed && !typing && (modifiers.ctrl || modifiers.alt || modifiers.command || modifiers.mac_cmd);
+            let hidden = writes(*key) && !shortcut;
             let name = |k: Key| if hidden { "a character key".to_string() } else { k.name().to_string() };
             let physical = physical_key.filter(|p| p != key).map(|p| format!(" ({})", name(p))).unwrap_or_default();
             format!("KEY {}{physical} {}{}{}", name(*key), if *pressed { "down" } else { "up" }, if *repeat { " repeat" } else { "" }, held(modifiers))
@@ -54,7 +59,7 @@ fn writes(key: Key) -> bool {
     key.name().chars().count() == 1
         || matches!(
             key,
-            Space | Colon | Comma | Minus | Period | Plus | Equals | Semicolon | Backslash | Slash | Pipe | Questionmark | Exclamationmark | OpenBracket | CloseBracket | OpenCurlyBracket | CloseCurlyBracket | Backtick | Quote
+            Space | Colon | Comma | Minus | Period | Plus | Equals | Semicolon | Backslash | Slash | Pipe | Questionmark | Exclamationmark | OpenBracket | CloseBracket | OpenCurlyBracket | CloseCurlyBracket | Backtick | Quote | IntlBackslash
         )
 }
 
@@ -90,7 +95,35 @@ mod tests {
         let l = lines(&[key(Key::I, Key::I, ctrl_alt), key(Key::I, Key::I, ctrl_shift)], false);
         assert_eq!(l, ["KEY I down, ctrl+alt", "KEY I down, ctrl+shift"]);
         // The key the layout gives, and the physical one when it differs.
-        assert_eq!(lines(&[key(Key::Z, Key::Y, Modifiers::NONE)], false), ["KEY Z (Y) down"]);
+        let ctrl = Modifiers { ctrl: true, command: true, ..Default::default() };
+        assert_eq!(lines(&[key(Key::Z, Key::Y, ctrl), key(Key::C, Key::C, ctrl)], false), ["KEY Z (Y) down, ctrl", "KEY C down, ctrl"]);
+        // Keys that write nothing keep their names, their release too.
+        let f1 = |pressed| Event::Key { key: Key::F1, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        assert_eq!(lines(&[f1(true), f1(false)], false), ["KEY F1 down", "KEY F1 up"]);
+    }
+
+    /// Text is typed outside the fields too (a name found in the grid by its letters), and around
+    /// them: the first letter before the field has the keyboard, the release of the last one after
+    /// Enter closed it, also with a Ctrl pressed meanwhile.
+    #[test]
+    fn a_letter_typed_is_never_named() {
+        let up = |k: Key, modifiers| Event::Key { key: k, physical_key: Some(k), pressed: false, repeat: false, modifiers };
+        let ctrl = Modifiers { ctrl: true, command: true, ..Default::default() };
+        let events = [key(Key::Q, Key::W, Modifiers::NONE), key(Key::Q, Key::Q, Modifiers::SHIFT), up(Key::Q, Modifiers::NONE), up(Key::Q, ctrl)];
+        assert_eq!(
+            lines(&events, false),
+            ["KEY a character key (a character key) down", "KEY a character key down, shift", "KEY a character key up", "KEY a character key up, ctrl"]
+        );
+        // The key of "<" and ">" beside the left Shift of a European keyboard.
+        assert_eq!(lines(&[key(Key::IntlBackslash, Key::IntlBackslash, Modifiers::NONE)], false), ["KEY a character key down"]);
+    }
+
+    /// In a field Alt with a number, and AltGr (Ctrl+Alt), write characters.
+    #[test]
+    fn nor_with_alt_in_a_field() {
+        let alt_gr = Modifiers { ctrl: true, alt: true, command: true, ..Default::default() };
+        let l = lines(&[key(Key::Num6, Key::Num6, Modifiers::ALT), key(Key::Q, Key::Q, Modifiers::ALT), key(Key::Q, Key::Q, alt_gr)], true);
+        assert_eq!(l, ["KEY a character key down, alt", "KEY a character key down, alt", "KEY a character key down, ctrl+alt"]);
     }
 
     #[test]
@@ -107,10 +140,10 @@ mod tests {
             assert!(!l.split(|c: char| !c.is_alphanumeric()).any(|w| w == word), "{word:?} in the log:\n{l}");
         }
         assert!(l.contains("TEXT 9 characters") && l.contains("PASTE 6 characters"), "{l}");
-        // A shortcut, and keys that write nothing, keep their names in a field too.
+        // Keys that write nothing keep their names in a field too; of a shortcut only what is held.
         let ctrl = Modifiers { ctrl: true, command: true, ..Default::default() };
         let l = lines(&[key(Key::A, Key::A, ctrl), key(Key::Enter, Key::Enter, Modifiers::NONE), key(Key::ArrowLeft, Key::ArrowLeft, Modifiers::NONE)], true);
-        assert_eq!(l, ["KEY A down, ctrl", "KEY Enter down", "KEY Left down"]);
+        assert_eq!(l, ["KEY a character key down, ctrl", "KEY Enter down", "KEY Left down"]);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 
 use eframe::egui;
 
-use crate::address::{AddressForm, without_password};
+use crate::address::{AddressForm, for_log, without_password};
 use crate::{App, devices, source, update, version};
 use crate::loader::Msg;
 use crate::source::Listing;
@@ -622,7 +622,7 @@ impl App {
     }
 
     fn on_open(&mut self, ctx: &egui::Context, address: String) {
-        log!("handed over: {:?}", without_password(&address));
+        log!("handed over: {:?}", for_log(&address));
         if let Some(address) = crate::navigation::hold(self.holds_outside(), &mut self.held_open, address)
             && !address.is_empty()
         {

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use crate::App;
+use crate::address::for_log;
 use crate::source::{self, Source};
 
 /// What `source::open` gave.
@@ -163,7 +164,7 @@ impl App {
         match job.first(FIRST_WAIT) {
             Some(opened) => self.opened(ctx, address, back, opened),
             None => {
-                log!("opening {trimmed:?}: no answer yet, the window goes on");
+                log!("opening {:?}: no answer yet, the window goes on", for_log(trimmed));
                 self.address = trimmed.to_string();
                 let chosen = self.shares.network_chosen.take();
                 let (network, since) = (crate::share_wait::network_address(trimmed), Instant::now());
@@ -178,13 +179,13 @@ impl App {
         let Some(p) = &self.opening else { return };
         let Some(opened) = p.job.ready() else { return self.opening_waited(ctx) };
         let Some(mut p) = self.opening.take() else { return };
-        log!("opening {:?}: done", p.address);
+        log!("opening {:?}: done", for_log(&p.address));
         self.shares.network_chosen = p.chosen.take();
         if self.viewing.is_some() && self.hold_for_turn(crate::save_dialogs::After::Open(p.address.clone())) {
             return;
         }
         if p.quiet && let Err((id, detail)) = &opened {
-            log!("opening {:?} failed, not said: {id} {detail}", p.address);
+            log!("opening {:?} failed, not said: {id} {}", for_log(&p.address), for_log(detail));
             self.address = self.display(&self.dir);
             return;
         }
@@ -205,7 +206,7 @@ impl App {
             return ctx.request_repaint_after(left);
         }
         let Some(mut p) = self.opening.take() else { return };
-        log!("opening {:?}: no answer in {:?}, given up", p.address, crate::share_wait::GIVE_UP);
+        log!("opening {:?}: no answer in {:?}, given up", for_log(&p.address), crate::share_wait::GIVE_UP);
         self.shares.network_chosen = p.chosen.take();
         if p.quiet {
             self.address = self.display(&self.dir);
@@ -237,7 +238,7 @@ impl App {
     pub(crate) fn or_home(&mut self, ctx: &egui::Context, home: &str, keep: bool) {
         match self.opening.take() {
             Some(mut p) => {
-                log!("start: {:?} behind {:?} still opening", home, p.address);
+                log!("start: {:?} behind {:?} still opening", home, for_log(&p.address));
                 // At once, not left to wait in its turn: home is of this computer.
                 let opened = open_here(home, self.rt.handle());
                 self.opened(ctx, home, false, opened);

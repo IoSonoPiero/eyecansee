@@ -148,7 +148,7 @@ pub(crate) fn log_line(text: &str) {
 }
 
 fn line(seconds: f64, process: u32, text: &str) -> String {
-    format!("[{seconds:8.3} {process}] {text}\n")
+    format!("[{seconds:8.3} {process}] {}\n", crate::address::covered(text))
 }
 
 pub(crate) fn log_enabled() -> bool {
@@ -395,6 +395,8 @@ mod tests {
     #[test]
     fn each_line_says_its_process() {
         assert_eq!(super::line(1.5, 4321, "started"), "[   1.500 4321] started\n");
+        // The password of an address, made up here, in no line whoever writes it.
+        assert_eq!(super::line(1.5, 4321, "ERROR ftp://mario:not-a-real/password@nas.example/: gone"), "[   1.500 4321] ERROR ftp://mario:***@nas.example/: gone\n");
     }
 
     #[test]

@@ -95,7 +95,7 @@ impl Picker {
     }
 
     fn place(&mut self, address: &str, rt: &Handle, ctx: &egui::Context) {
-        log!("pick place {:?}", crate::address::without_password(address));
+        log!("pick place {:?}", crate::address::for_log(address));
         match source::open(address) {
             Ok(s) => {
                 (self.base, self.store) = (s.base, Some(s.op));

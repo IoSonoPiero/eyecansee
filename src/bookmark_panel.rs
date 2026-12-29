@@ -61,7 +61,7 @@ impl App {
                     self.folder_said(&r, b.label());
                 }
                 if r.clicked() {
-                    log!("panel: bookmark {:?}", b.address);
+                    log!("panel: bookmark {:?}", crate::address::for_log(&b.address));
                     self.focus = Focus::Bookmarks(i);
                     chosen = Some(Act::Bookmark(i));
                 }

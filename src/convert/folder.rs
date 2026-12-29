@@ -39,7 +39,7 @@ impl Folder {
     /// `dir`), which needs nothing more.
     pub(crate) fn chosen(address: &str, base: &str, dir: &str, rt: &tokio::runtime::Handle, ctx: &egui::Context) -> Result<Option<Folder>, source::Error> {
         let folder = other_folder(address, base, dir)?;
-        log!("save as: folder {:?}", crate::address::without_password(address));
+        log!("save as: folder {:?}", crate::address::for_log(address));
         Ok(folder.map(|s| Folder::new(s, rt, ctx)))
     }
 
