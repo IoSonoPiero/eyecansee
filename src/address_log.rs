@@ -39,8 +39,9 @@ fn met() -> std::sync::MutexGuard<'static, Met> {
 
 /// `address` for the log: whole, without its password, once its place has opened, and a path of this
 /// computer that is there; otherwise only its scheme (`\\…` for a path on the network or written as
-/// one, "//server/share" too, never looked at here: it could wait for ever), and its parts stay out of
-/// the lines after it.
+/// one, "//server/share" too, never looked at here: it could wait for ever; nor is, on Windows, a
+/// drive not found on this computer yet, `win_root::seen_here`), and its parts stay out of the lines
+/// after it.
 /// Only for `log!(told: …)`, or the line would be taken for one that names it.
 pub(crate) fn for_log(address: &str) -> String {
     let address = address.trim();
@@ -48,9 +49,9 @@ pub(crate) fn for_log(address: &str) -> String {
     let base = url.as_ref().and_then(crate::source::server_base);
     let path = url.as_ref().filter(|u| u.scheme() == "file").and_then(|u| u.to_file_path().ok()).unwrap_or_else(|| PathBuf::from(address));
     let network = base.is_none() && (slashes(address).starts_with("//") || crate::source::in_gvfs("", &path.to_string_lossy()) || crate::share_wait::network_address(address));
-    let there = base.is_none() && !network && path.exists();
+    let there = base.is_none() && !network && crate::win_root::seen_here(&path) && path.exists();
     let place = match (&base, &url) {
-        (Some(base), Some(url)) => format!("{base}{}", crate::source::server_folder(url)),
+        (Some(base), Some(url)) => server_place(base, &crate::source::server_folder(url)),
         _ => folder_here(&path.to_string_lossy()),
     };
     let mut met = met();
@@ -78,7 +79,7 @@ pub(crate) fn opening(address: &str) {
 pub(crate) fn opened(base: &str, dir: &str) {
     if crate::logging::log_enabled() {
         let whole = format!("{base}{dir}");
-        let place = if base.contains("://") { whole.clone() } else { folder_here(&whole) };
+        let place = if base.contains("://") { server_place(base, dir) } else { folder_here(&whole) };
         let mut met = met();
         met.unopened.retain(|u| !under(&place, &u.place));
         let read = parts(&whole, None);
@@ -89,10 +90,12 @@ pub(crate) fn opened(base: &str, dir: &str) {
 
 /// The reason in `detail`, an error's, for the log: without the server or the path before it. An
 /// address that cannot be read is its own detail, and what it has after a ": " no reason: asked alone,
-/// as "/word" counts only at the start of a line (`hides`).
+/// as "/word" counts only at the start of a line (`hides`), and without its "/", as a server that
+/// answered may quote a whole path ("550 /word: …").
 pub(crate) fn log_cause(detail: &str) {
     if let Some((_, cause)) = detail.split_once(": ")
         && !hides(cause.trim())
+        && !hides(&cause.replace('/', " "))
     {
         log!("cause: {cause}");
     }
@@ -107,10 +110,22 @@ fn slashes(path: &str) -> String {
     path.replace('\\', "/")
 }
 
-/// The folder a path opens, not a server's; empty if it does not start from a root.
+/// The folder `folder` of the server `base`, to compare: the server's name in small letters, as it is
+/// the same in capitals; its user and its folders as they are.
+fn server_place(base: &str, folder: &str) -> String {
+    let name = base.rfind('@').map_or(base.find("://").map_or(0, |at| at + 3), |at| at + 1);
+    format!("{}{}{folder}", &base[..name], base[name..].to_lowercase())
+}
+
+/// The folder a path opens, not a server's, to compare; empty if it does not start from a root.
 fn folder_here(path: &str) -> String {
-    let rooted = of_this_computer(path) || slashes(path).starts_with('/');
-    if rooted { crate::source::split(&slashes(path)).0 } else { String::new() }
+    let path = slashes(path);
+    if !(of_this_computer(&path) || path.starts_with('/')) {
+        return String::new();
+    }
+    let folder = crate::source::split(&path).0;
+    // A share or a drive, Windows' own: the same in capitals.
+    if path.starts_with("//") || !path.starts_with('/') { folder.to_lowercase() } else { folder }
 }
 
 /// `/home/…`, `C:\…`: not `\\server\…`, nor an address.
@@ -487,5 +502,26 @@ mod tests {
         opened("ftp://h0st.invalid/", "");
         let told = for_log("ftp://h0st.invalid:/w0rd@nas.mov");
         assert_eq!(covered(&format!("open source {told}")), "open source \"ftp://h0st.invalid:***@nas.mov\"");
+        // A server that answered may quote a path in its error: a folder of an address not opened is
+        // no reason, after a "/" either.
+        *met() = Met::default();
+        for_log("ftp://u5er:12/q7x/zk9w@nas.example/");
+        log_cause("u5er:12: [550] /q7x: made-up words of a server");
+        log_cause("u5er:12: Connection refused (os error 111)");
+        let text = text();
+        assert!(text.contains("cause: Connection refused") && named(&text).is_empty(), "{text}");
+    }
+
+    /// A share or a drive of Windows, and the name of a server, are the same place in capitals; a
+    /// user, a folder of a server and a path of Linux are not.
+    #[test]
+    fn the_same_place_in_capitals() {
+        assert_eq!(folder_here(r"\\H0ST.invalid\Foto\2024"), folder_here(r"\\h0st.invalid\foto\2024\"));
+        assert!(under(&folder_here("//h0st.invalid/foto/2024/"), &folder_here(r"\\H0ST.invalid\Foto")));
+        assert_eq!(folder_here(r"C:\Foto"), folder_here("c:/foto/"));
+        assert_ne!(folder_here("/home/Foto"), folder_here("/home/foto"));
+        assert_eq!(server_place("sftp://u5er@H0ST.invalid:2222/", "Foto/"), "sftp://u5er@h0st.invalid:2222/Foto/");
+        assert_eq!(server_place("ftp://H0ST.invalid/", ""), "ftp://h0st.invalid/");
+        assert_ne!(server_place("sftp://U5er@h0st.invalid/", ""), server_place("sftp://u5er@h0st.invalid/", ""));
     }
 }
