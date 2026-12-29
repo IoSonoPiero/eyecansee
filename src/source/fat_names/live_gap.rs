@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::live_group::Name;
 use crate::audit_family_1::own_folder;
 use crate::source::{Deletion, Store};
 
@@ -255,6 +256,20 @@ impl Disk {
         assert!(item.symlink_metadata().is_err());
     }
 
+    /// `items` deleted as Delete does it, many at a time.
+    pub(super) fn deleted_together(&self, items: &[PathBuf]) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let loader = crate::loader::Loader::new(self.rt.handle().clone(), self.op.clone(), String::new(), tx, eframe::egui::Context::default());
+        loader.delete_each(items.iter().map(|i| (Self::path(i), Deletion::SystemTrash)).collect(), Default::default());
+        for _ in items {
+            // Nothing else is asked of this loader.
+            let crate::loader::Msg::At(_, m) = rx.recv().unwrap() else { panic!("not of the deletion") };
+            let crate::loader::Msg::Deleted(path, _, r) = *m else { panic!("not of the deletion") };
+            r.unwrap_or_else(|e| panic!("{path}: {e:?}"));
+        }
+        assert!(items.iter().all(|i| i.symlink_metadata().is_err()));
+    }
+
     /// Save over `item`, which goes for good.
     pub(super) fn saved(&self, item: &Path, new: &[u8]) {
         self.rt.block_on(crate::replace::write_file(&self.op, &Self::path(item), new.len() as u64, crate::replace::whole(new.to_vec()), Some(true))).unwrap();
@@ -286,6 +301,34 @@ fn broken(image: &Image, folders: &[u32]) -> bool {
     !free.is_empty() && {
         let after = files_in(image, folders);
         free.iter().any(|e| after.contains(e))
+    }
+}
+
+/// The disk of `live_group`: the image, and where its folders start.
+pub(super) struct Fat(Image, [u32; 4]);
+
+impl Fat {
+    pub(super) fn open(image: &Path, top: &Path, folders: [&Path; 4]) -> Self {
+        let image = Image::open(image);
+        let at = folders.map(|f| start(&image.find(f.strip_prefix(top).unwrap()).unwrap_or_else(|| panic!("{f:?} not on the disk")).1));
+        Self(image, at)
+    }
+}
+
+impl super::live_group::Reader for Fat {
+    fn names(&self, folder: usize) -> Vec<Name> {
+        let name = |(_, e): Entry| Name { start: start(&e), len: u32::from_le_bytes([e[28], e[29], e[30], e[31]]).into(), in_a_row: false };
+        files_in(&self.0, &[self.1[folder]]).into_iter().map(name).collect()
+    }
+
+    fn data(&self, name: &Name) -> Vec<u8> {
+        let clusters = name.len.div_ceil(self.0.cluster) as usize;
+        let chain = self.0.chain(name.start, clusters + 1);
+        if chain.len() == clusters { self.0.read(&chain, name.len as usize) } else { Vec::new() }
+    }
+
+    fn free(&self, name: &Name) -> bool {
+        self.0.chain(name.start, 1).is_empty()
     }
 }
 

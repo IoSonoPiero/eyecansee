@@ -365,6 +365,8 @@ mod live_ex;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) mod live_gap;
 #[cfg(all(test, target_os = "linux"))]
+mod live_group;
+#[cfg(all(test, target_os = "linux"))]
 mod shared_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
