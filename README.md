@@ -28,7 +28,7 @@ Website: [eyecansee.app](https://eyecansee.app/)
 ### Videos
 
 - [Play](docs/help/en/video.md) videos and audio files, and save the frame shown as an image.
-- [Convert](docs/help/en/convert-video.md) both with FFmpeg, on the graphics card.
+- [Convert](docs/help/en/convert-video.md) both with FFmpeg, videos on the graphics card.
 - Rotate MP4, MOV, MKV and WebM videos by quarter turns, without encoding them again.
 
 ### 3D models and CAD drawings

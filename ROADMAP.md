@@ -14,8 +14,9 @@ Everything else is an open idea or request: an [open issue with the enhancement 
 - One look for the messages at the end of a copy, a move or another job ([#454](https://github.com/IoSonoPiero/eyecansee/issues/454)).
 - Leaving a rotated photo, Save saves at once, usually without a second question ([#455](https://github.com/IoSonoPiero/eyecansee/issues/455)).
 - CAD models (STEP, IGES, BREP) read by a program of its own, with a time and memory limit ([#175](https://github.com/IoSonoPiero/eyecansee/issues/175)).
+- Encrypt files and folders with a password, in the open age format ([#19](https://github.com/IoSonoPiero/eyecansee/issues/19)).
+- A Print window that shows each sheet before printing ([#385](https://github.com/IoSonoPiero/eyecansee/issues/385)).
 
 ## Planned
 
-- Encrypting and decrypting files and folders with a password, in the age format that opens also without EyeCanSee ([#19](https://github.com/IoSonoPiero/eyecansee/issues/19)).
 - Save the pages of a PDF as images ([#22](https://github.com/IoSonoPiero/eyecansee/issues/22)).
