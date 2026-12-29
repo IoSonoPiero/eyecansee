@@ -202,8 +202,10 @@ fn each_way(kind: &str, disk: &Disk, open: &dyn Fn(&[&Path]) -> Box<dyn Tree>) {
             let _ = (std::fs::remove_dir_all(&run.dir), std::fs::remove_dir_all(&run.pc));
         }
         told(&format!("{kind}, {what}: {with} runs of 20 with a name on free clusters, looked at {looked} times"));
-        // The last is the system's own: its number, told, shows that such a moment is seen.
-        if with > 0 && at + 1 != WAYS.len() {
+        // The last is the system's own, and on a FAT32 has to have such moments: none, and those of the others may not be seen
+        // either. On an exFAT they are few, and only told.
+        let bad = if at + 1 == WAYS.len() { with == 0 && kind == "FAT32" } else { with > 0 };
+        if bad {
             wrong.push((*what, with));
         }
     }
