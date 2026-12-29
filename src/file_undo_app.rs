@@ -885,7 +885,7 @@ pub(crate) mod tests {
     /// Windows says of its Recycle Bin. Made-up paths.
     #[test]
     fn an_error_of_an_undo_is_said_in_words() {
-        let denied = "Permission denied (os error 13)".to_string();
+        let denied = format!("Permission denied (os error {})", if cfg!(windows) { 5 } else { 13 });
         let [other, bin] = [crate::fault::tests::trash_unsaid_texts()[0].clone(), crate::fault::tests::trash_hresult_texts()[0].clone()];
         for (lang, disk, access, unexpected) in [("en", "the disk was disconnected", "access denied", "unexpected error"), ("it", "il disco è stato scollegato", "accesso negato", "errore imprevisto")] {
             let i18n = I18n::new(lang);

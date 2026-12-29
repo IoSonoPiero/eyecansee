@@ -719,7 +719,8 @@ mod tests {
         let _ = std::fs::remove_file(&dir);
         std::fs::create_dir_all(dir.join("stick")).unwrap();
         let disk = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
-        pretend::pull(&dir.join("stick"));
+        // As the store tells it: on Windows its root is canonical (`\\?\C:\`).
+        pretend::pull(&disk.local_file("stick").unwrap());
         let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new("eyecansee-test-no-phone")));
         let server = Store::Ftp(crate::ftp::Server::shared(crate::ftp::tests::fake::start().0));
         let rt = tokio::runtime::Runtime::new().unwrap();
