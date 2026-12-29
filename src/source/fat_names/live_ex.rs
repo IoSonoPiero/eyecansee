@@ -59,12 +59,16 @@ impl Image {
 
     /// The folder `path`, from the top of the disk.
     fn folder(&self, path: &Path) -> Item {
+        self.there(path).unwrap_or_else(|| panic!("{path:?} not on the disk"))
+    }
+
+    fn there(&self, path: &Path) -> Option<Item> {
         // The top one: as long as the table says.
         let mut folder = Item { start: self.root, len: 1 << 20, valid: 0, in_a_row: false };
         for own in path {
-            folder = find(&self.read(&folder), own.to_str().unwrap()).unwrap_or_else(|| panic!("{path:?} not on the disk"));
+            folder = find(&self.read(&folder), own.to_str().unwrap())?;
         }
-        folder
+        Some(folder)
     }
 }
 
@@ -249,6 +253,34 @@ fn never_a_name_on_free_clusters_on_a_real_exfat_live() {
     super::live_gap::told(&said);
     assert!(with[2] > 0, "a plain deletion not seen");
     assert_eq!(with[..2], [0, 0]);
+}
+
+/// The trash is made by the first deletion. A measure of the moments with a folder of it under a name and its cluster not
+/// written, or free by the map: any forced write of an exFAT is of the whole disk from its beginning, names first, so
+/// they are there, and short. What must be: a trash whole once all is written, with what is in it.
+#[test]
+#[ignore = "needs an exFAT image mounted, with no trash: EYECANSEE_EXFAT_DIR, EYECANSEE_EXFAT_IMAGE"]
+fn a_new_trash_is_whole_on_a_real_exfat_live() {
+    if own_folder("source::fat_names::live_ex::a_new_trash_is_whole_on_a_real_exfat_live") {
+        return;
+    }
+    let disk = Disk::of("EYECANSEE_EXFAT_DIR", "eyecansee-new-trash-ex");
+    let image = Image::open(&var("EYECANSEE_EXFAT_IMAGE"));
+    let (bin, map) = (disk.trash.strip_prefix(&disk.top).unwrap(), map(&image));
+    let names = || ["", "files", "info"].map(|d| image.there(&bin.join(d)));
+    // Entries of a folder up to its end, and not what the cluster had before; all zeros is an empty one.
+    let whole = |folder: &Item| {
+        let entries = image.read(folder);
+        let kinds = entries.iter().step_by(32).take_while(|kind| **kind != 0);
+        taken(&image, map, folder.start) && !entries.is_empty() && kinds.into_iter().all(|kind| [0x85, 0xC0, 0xC1, 0x05, 0x40, 0x41].contains(kind))
+    };
+    let starts = |names: &[Option<Item>; 3]| names.each_ref().map(|n| n.as_ref().map(|n| n.start));
+    let look = || {
+        let seen = names();
+        let good = seen.iter().flatten().all(whole);
+        (good || starts(&names()) == starts(&seen)).then_some((good, false))
+    };
+    super::live_gap::new_trash("exFAT", &disk, &look);
 }
 
 /// A measure: 20 photos of 5 MB, 200 of 200 KB and a video of 200 MB sent to the trash, many at a time as Delete does

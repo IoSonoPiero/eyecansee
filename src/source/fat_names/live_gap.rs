@@ -332,6 +332,54 @@ impl super::live_group::Reader for Fat {
     }
 }
 
+/// The first deletion on a disk with no trash, 20 times of one file and 20 of three together: how many of each had a moment
+/// with a folder of the trash named and not whole on the disk (`look`), which is told. Once all is written the trash is
+/// whole, and what is in it.
+pub(super) fn new_trash(kind: &str, disk: &Disk, look: &(dyn Fn() -> Option<Look> + Sync)) -> [usize; 2] {
+    assert!(!disk.had_trash, "a trash on the disk already: delete it");
+    let (mut with, mut looked) = ([0; 2], 0);
+    for n in 0..40 {
+        let photos: Vec<(PathBuf, Vec<u8>)> = (0..1 + n % 2 * 2).map(|i| (disk.dir.join(format!("photo-{n:02}-{i}.jpg")), made(n + i, 95_775))).collect();
+        photos.iter().for_each(|(item, data)| std::fs::write(item, data).unwrap());
+        all_written(&disk.top);
+        let items: Vec<PathBuf> = photos.iter().map(|(item, _)| item.clone()).collect();
+        let [gaps, _, looks] = gaps(&disk.top, look, || if n % 2 == 0 { disk.deleted(&items[0]) } else { disk.deleted_together(&items) });
+        assert_eq!(look(), Some((true, false)), "{kind}: the trash is not whole once all is written");
+        photos.iter().for_each(|(item, data)| assert_eq!(std::fs::read(disk.trash.join("files").join(item.file_name().unwrap())).unwrap(), *data));
+        with[n % 2] += usize::from(gaps > 0);
+        looked += looks;
+        emptied(&disk.dir);
+        ["files", "info", ""].iter().for_each(|d| std::fs::remove_dir(disk.trash.join(d)).unwrap());
+    }
+    told(&format!("{kind}, a new trash, runs of 20 with a moment with a folder of it named and not whole: one file {}, three together {}; looked at {looked} times", with[0], with[1]));
+    with
+}
+
+/// The trash is made by the first deletion: at no moment has the disk it, "files" or "info" under a name whose cluster is
+/// not that folder yet, or is free by the table (29/12/2026).
+#[test]
+#[ignore = "needs a FAT32 image mounted with flush, with no trash: EYECANSEE_FAT_DIR, EYECANSEE_FAT_IMAGE"]
+fn never_half_a_trash_on_a_real_fat_live() {
+    if own_folder("source::fat_names::live_gap::never_half_a_trash_on_a_real_fat_live") {
+        return;
+    }
+    let disk = Disk::of("EYECANSEE_FAT_DIR", "eyecansee-new-trash");
+    let image = Image::open(&var("EYECANSEE_FAT_IMAGE"));
+    let bin = disk.trash.strip_prefix(&disk.top).unwrap();
+    let names = || ["", "files", "info"].map(|d| image.find(&bin.join(d)));
+    let whole = |(_, e): &Entry| {
+        // A folder begins with itself.
+        let first = image.entry(image.data + u64::from(start(e).max(2) - 2) * image.cluster);
+        first[..11] == *b".          " && start(&first) == start(e) && !image.chain(start(e), 1).is_empty()
+    };
+    let look = || {
+        let seen = names();
+        let good = seen.iter().flatten().all(whole);
+        (good || names() == seen).then_some((good, false))
+    };
+    assert_eq!(new_trash("FAT32", &disk, &look), [0, 0]);
+}
+
 /// Delete of a file by a copy, and Save over a file, 20 times each, the file in a folder made since the disk was
 /// mounted whose folder above nobody writes (as one copied to a stick, then opened): at no moment has the disk a
 /// name, of the file, of its copy or of its note, on clusters that the table says free. Plain deletions, last, are

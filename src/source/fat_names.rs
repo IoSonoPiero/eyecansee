@@ -83,7 +83,24 @@ pub(crate) fn written(file: &std::fs::File, path: &Path) -> std::io::Result<()> 
     steps::note("item", path)?;
     #[cfg(not(test))]
     let _ = path;
-    file.sync_all().or_else(|e| if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS)) { Ok(()) } else { Err(e) })
+    file.sync_all().or_else(cannot)
+}
+
+/// The clusters taken on a FAT disk written to it, and no name: `file`, open, has been `written`, and nothing of it is
+/// left. For the new folder `dir`, before the one above has its name written.
+#[cfg(target_os = "linux")]
+pub(crate) fn table_alone(file: &std::fs::File, dir: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    steps::note("table", dir)?;
+    #[cfg(not(test))]
+    let _ = dir;
+    file.sync_data().or_else(cannot)
+}
+
+/// No error, when `e` is of a disk that cannot write when asked.
+#[cfg(target_os = "linux")]
+fn cannot(e: std::io::Error) -> std::io::Result<()> {
+    if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS)) { Ok(()) } else { Err(e) }
 }
 
 /// The clusters of a file just written, on a FAT disk as taken before its name has them: the FAT of Linux writes
@@ -270,7 +287,7 @@ fn late(dir: &Path) -> bool {
 
 /// Whether `dir` is on a FAT disk that is pulled out, as the trash asks before it copies: on an internal one
 /// nothing more is written than the names (D466). Asked of a FAT disk alone, as it reads the mounts.
-fn goes(dir: &Path) -> bool {
+pub(crate) fn goes(dir: &Path) -> bool {
     late(dir) && crate::trash::system::by_copy(dir)
 }
 

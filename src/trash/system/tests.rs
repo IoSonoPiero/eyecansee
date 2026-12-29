@@ -3,7 +3,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use super::copied_tests::copied;
+use super::copied_tests::{THERE, copied, trash_made};
 use super::linux::Seats;
 use crate::audit_family_1::{guard, own_folder};
 use crate::source::{Deletion, Store, fat_names::steps};
@@ -28,7 +28,7 @@ fn internal(files: &[&str]) -> (PathBuf, Store) {
 }
 
 /// What is written to a FAT disk as the folder `own` of "work/", or a file that is not copied, goes to a trash that
-/// is there: the note and the empty one made for it, the two names exchanged, the item, and only then the empty one, which goes.
+/// is there (after `THERE`, on one that is pulled out): the note and the empty one made for it, the two names exchanged, the item, and only then the empty one, which goes.
 pub(super) fn sent(own: &str) -> Vec<String> {
     let (held, bin, info) = (format!("data/Trash/files/{own}"), "folder data/Trash/files", "folder data/Trash/info");
     [&format!("item data/Trash/info/{own}.trashinfo"), &format!("item {held}"), bin, info, &format!("swapped {held}"), &format!("item {held}"), bin, &format!("item work/{own}"), "folder work", &format!("removed work/{own}"), "folder work"].map(String::from).to_vec()
@@ -49,7 +49,7 @@ fn a_trashed_item_is_written_to_a_fat_disk() {
     rt.block_on(op.delete("album/", Deletion::SystemTrash)).unwrap();
     let mut first = sent("album");
     first.splice(4..4, ["folder data/Trash", "folder data"].map(String::from));
-    assert_eq!(steps::taken(&run), first);
+    assert_eq!(steps::taken(&run), [trash_made("album"), first].concat());
     assert!(run.join("data/Trash/files/album/in.jpg").exists() && !run.join("work/album").exists());
     rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
     assert_eq!(steps::taken(&run), copied("x.jpg"));
@@ -59,12 +59,13 @@ fn a_trashed_item_is_written_to_a_fat_disk() {
     // Over the size, and with no room for a copy: as a folder.
     std::fs::File::create(run.join("work/long.mp4")).unwrap().set_len((256 << 20) + 1).unwrap();
     rt.block_on(op.delete("long.mp4", Deletion::SystemTrash)).unwrap();
-    assert_eq!(steps::taken(&run), sent("long.mp4"));
+    let there = THERE.map(String::from).to_vec();
+    assert_eq!(steps::taken(&run), [there.clone(), sent("long.mp4")].concat());
     steps::never(&run, "copied", libc::ENOSPC);
     rt.block_on(op.delete("full.jpg", Deletion::SystemTrash)).unwrap();
     let hidden = "data/Trash/(hidden)";
-    let given_up = ["folder data".into(), format!("made {hidden}"), format!("copied {hidden}"), format!("cleared {hidden}"), "disk data/Trash".into(), "folder data/Trash".into()];
-    assert_eq!(steps::taken(&run), [given_up.to_vec(), sent("full.jpg")].concat());
+    let given_up = [format!("made {hidden}"), format!("copied {hidden}"), format!("cleared {hidden}"), "disk data/Trash".into(), "folder data/Trash".into()];
+    assert_eq!(steps::taken(&run), [there.clone(), given_up.to_vec(), there, sent("full.jpg")].concat());
     // One that cannot be read goes as it always did.
     std::fs::set_permissions(run.join("work/closed.jpg"), std::fs::Permissions::from_mode(0o000)).unwrap();
     rt.block_on(op.delete("closed.jpg", Deletion::SystemTrash)).unwrap();
@@ -72,7 +73,7 @@ fn a_trashed_item_is_written_to_a_fat_disk() {
     assert!(run.join("data/Trash/files/closed.jpg").exists());
 }
 
-/// An internal FAT or exFAT disk, which is not pulled out: nothing is copied (D463).
+/// An internal FAT or exFAT disk, which is not pulled out: nothing is copied (D463), and a trash is made as it was.
 #[test]
 fn on_an_internal_fat_disk_nothing_is_copied() {
     if own_folder("trash::system::tests::on_an_internal_fat_disk_nothing_is_copied") {
@@ -81,8 +82,11 @@ fn on_an_internal_fat_disk_nothing_is_copied() {
     let (run, op) = internal(&["first.jpg", "x.jpg", "over.jpg", "ex.jpg"]);
     crate::crypt::pretend::mount(&run, "vfat");
     let rt = tokio::runtime::Runtime::new().unwrap();
-    rt.block_on(op.delete("first.jpg", Deletion::SystemTrash)).unwrap();
     steps::watch(&run);
+    rt.block_on(op.delete("first.jpg", Deletion::SystemTrash)).unwrap();
+    let mut first = sent("first.jpg");
+    first.splice(4..4, ["folder data/Trash", "folder data"].map(String::from));
+    assert_eq!(steps::taken(&run), first);
     rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
     assert_eq!(steps::taken(&run), sent("x.jpg"));
     crate::replaced::put_away(&run.join("work/over.jpg"), Deletion::SystemTrash).unwrap();
@@ -164,7 +168,7 @@ fn a_disk_that_does_not_exchange_names() {
     }
     rt.block_on(op.delete("album/", Deletion::SystemTrash)).unwrap();
     let steps = steps::taken(&run);
-    assert_eq!(steps[4..], ["swapped data/Trash/files/album", "removed data/Trash/files/album", "trashed work/album", "item data/Trash/files/album", "item data/Trash/info/album.trashinfo", "folder data/Trash/files", "folder data/Trash/info", "folder work"]);
+    assert_eq!(steps[6..], ["swapped data/Trash/files/album", "removed data/Trash/files/album", "trashed work/album", "item data/Trash/files/album", "item data/Trash/info/album.trashinfo", "folder data/Trash/files", "folder data/Trash/info", "folder work"]);
     assert_eq!(held(&run), [["album", "x.jpg"].map(String::from).to_vec(), ["album.trashinfo", "x.jpg.trashinfo"].map(String::from).to_vec()]);
     assert_eq!(std::fs::read(run.join("data/Trash/files/x.jpg")).unwrap(), b"made up");
     assert!(run.join("data/Trash/files/album/in.jpg").exists() && std::fs::read_dir(run.join("work")).unwrap().next().is_none());
@@ -283,7 +287,7 @@ fn the_trash_of_a_disk_is_the_one_of_the_crate() {
     let bin = || super::fat::disk_bin(&top, 7).unwrap().strip_prefix(&top).unwrap().to_path_buf();
     let mode = |dir: &str, mode| std::fs::set_permissions(top.join(dir), std::fs::Permissions::from_mode(mode)).unwrap();
     assert_eq!(bin(), Path::new(".Trash-7"));
-    assert!(top.join(".Trash-7").is_dir());
+    assert!(!top.join(".Trash-7").exists(), "made before it is needed");
     mode("shared", 0o1777);
     std::os::unix::fs::symlink("shared", top.join(".Trash")).unwrap();
     assert_eq!(bin(), Path::new(".Trash-7"), "a link");

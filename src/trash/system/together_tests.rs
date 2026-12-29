@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use super::copied_tests::{THERE, trash_made};
 use super::tests::{held, work};
 use crate::audit_family_1::own_folder;
 use crate::source::{Store, fat_names::steps};
@@ -93,7 +94,7 @@ fn all_steps() -> Vec<String> {
     let hidden = |what: &str| vec![format!("{what} data/Trash/(hidden)"); 3];
     let one = |steps: &[&str]| steps.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     [
-        one(&["folder data"]),
+        one(&THERE),
         hidden("made"),
         one(&["folder data/Trash"]),
         hidden("copied"),
@@ -226,6 +227,18 @@ fn the_files_are_held_until_their_names_are_off_the_disk() {
     assert_eq!(*at_the_end.lock().unwrap(), [3, 3]);
     assert_eq!(*most.lock().unwrap(), 9);
     assert_eq!(open(disk.run.canonicalize().unwrap()), 0);
+}
+
+/// A trash not there yet is made as for one file, once for them all, and before anything else.
+#[test]
+fn a_new_trash_is_made_once_for_all() {
+    if own_folder("trash::system::together_tests::a_new_trash_is_made_once_for_all") {
+        return;
+    }
+    let disk = Disk::of("vfat");
+    std::fs::remove_dir_all(disk.trash("")).unwrap();
+    assert_eq!(disk.send(), ["ok"; 3]);
+    assert_eq!(steps::taken(&disk.run), [trash_made("a.jpg"), all_steps()[2..].to_vec()].concat());
 }
 
 /// Names taken in the trash are not written over: the next name of each, as for one file. And the desktop finds the files

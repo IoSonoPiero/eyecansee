@@ -49,7 +49,7 @@ pub(super) fn marked(name: &str) -> Option<&str> {
 /// not by a copy (no room, one that cannot be read, or is being written), it is as it was and nothing of ours is left.
 /// With `stop` before the copy is on the disk it is given up, as after an error.
 pub(super) fn send((file, item, was): (&File, &Path, &Metadata), bin: &Path, (place, mark): (&Path, &str), stop: &AtomicBool) -> Option<Result<()>> {
-    let mut copy = match ready(bin).and_then(|()| Copy::made(bin, mark)) {
+    let mut copy = match make(file, item, bin).and_then(|()| Copy::made(bin, mark)) {
         Ok(copy) => copy,
         Err(e) => return not_here(item, bin, e),
     };
@@ -59,15 +59,6 @@ pub(super) fn send((file, item, was): (&File, &Path, &Metadata), bin: &Path, (pl
         Ok(()) => Some(fat_names::names_on_disk(parent(item))),
         Err(e) => copy.given_up(item, e),
     }
-}
-
-/// The trash `bin`, made if needed, before a copy is made in it.
-pub(super) fn ready(bin: &Path) -> Result<()> {
-    make(bin)?;
-    // What is written in a folder made since the disk was mounted is of the folder above until that is written
-    // once: always, as another program may have made the trash. Otherwise the hidden name erased by the rename
-    // stayed on the disk next to the new one.
-    folder_on_disk(parent(bin)).map(drop)
 }
 
 /// `item`, whole in the trash, goes from its place; not one written to since it was read.
@@ -90,7 +81,7 @@ pub(super) struct Copy<'a> {
 }
 
 impl<'a> Copy<'a> {
-    /// The empty file, never one that is there, in a trash that is `ready`.
+    /// The empty file, never one that is there, in a trash that is there (`fat::make`).
     pub(super) fn made(bin: &'a Path, mark: &str) -> Result<Self> {
         for n in 1.. {
             let at = bin.join(format!("{HIDDEN}{mark}-{n}"));

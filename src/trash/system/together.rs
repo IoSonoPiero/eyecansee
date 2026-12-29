@@ -12,8 +12,8 @@ use std::io::{Error, Result};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use super::copied::{Copy, name_free, ready, removed};
-use super::fat::{bin_of, mark_to_copy, not_here, parent, seen};
+use super::copied::{Copy, name_free, removed};
+use super::fat::{bin_of, make, mark_to_copy, not_here, parent, seen};
 use super::linux::opened;
 use crate::source::fat_names::{names_on_disk, table_first, written};
 use crate::source::folder_on_disk;
@@ -40,8 +40,14 @@ type Failed<'a> = Vec<(One<'a>, Error)>;
 /// `items` sent to the trash of their disk. By item, as `fat::send`: `None`, it is as it was, to be sent by itself.
 pub(super) fn send(items: &[PathBuf]) -> Vec<Option<Result<()>>> {
     let mut sent: Vec<Option<Result<()>>> = items.iter().map(|_| None).collect();
-    let Some(bin) = items.first().and_then(|item| bin_of(&seen(item, &opened(item)?)?.0)).map(|(bin, _)| bin) else { return sent };
-    if let Err(e) = ready(&bin) {
+    let first = |item: &PathBuf| {
+        let file = opened(item)?;
+        let (item, _) = seen(item, &file)?;
+        let (bin, _) = bin_of(&item)?;
+        Some((make(&file, &item, &bin), bin))
+    };
+    let Some((made, bin)) = items.first().and_then(first) else { return sent };
+    if let Err(e) = made {
         log!("{} files not sent to {bin:?} together: {e}", items.len());
         return sent;
     }
