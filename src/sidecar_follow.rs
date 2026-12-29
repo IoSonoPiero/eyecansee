@@ -122,6 +122,12 @@ async fn names_near(op: &Store, path: &str, cache: &mut Folders) -> HashSet<Stri
     }
 }
 
+/// Whether there is something that may be a sidecar of `path`, also of another photo: it is not deleted together with
+/// others (`Loader::delete_each`), but by `delete`. `cache`: as there.
+pub async fn may_have(op: &Store, path: &str, cache: &mut Folders) -> bool {
+    !crate::sidecar::names(path).is_empty() && !among(name(path), &names_near(op, path, cache).await).is_empty()
+}
+
 /// New names for the photos among the files `files` of the folder `dir` (names) and for their
 /// sidecars, all going where `taken` are the names and `count` tells how long one can be (TD13): a photo whose name, or a sidecar's, is
 /// taken there takes a new name with them (`free_pair`, "a (2).CR2" with "a (2).CR2.xmp"), free

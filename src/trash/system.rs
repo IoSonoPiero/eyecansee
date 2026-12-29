@@ -57,12 +57,32 @@ pub(crate) fn delete_until(item: &Path, stop: &AtomicBool) -> Result<(), ::trash
     }
 }
 
+/// `items`, files of a folder that is `by_group`, sent to its trash together (`together`). `None`: that one is to be sent
+/// by itself, it is as it was.
+pub(crate) fn delete_together(items: &[std::path::PathBuf]) -> Vec<Option<Result<(), ::trash::Error>>> {
+    #[cfg(target_os = "linux")]
+    return items.iter().zip(together::send(items)).map(|(item, sent)| Some(sent?.map_err(|e| linux::not_sent(item, e)))).collect();
+    #[cfg(not(target_os = "linux"))]
+    items.iter().map(|_| None).collect()
+}
+
+/// Whether the files of the folder `dir` can go to the trash many at a time: those copied there, on a disk all written
+/// by one call.
+pub(crate) fn by_group(dir: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    return by_copy(dir) && crate::crypt::written_whole(dir);
+    #[cfg(not(target_os = "linux"))]
+    by_copy(dir)
+}
+
 #[cfg(target_os = "linux")]
 mod copied;
 #[cfg(target_os = "linux")]
 mod fat;
 #[cfg(target_os = "linux")]
 pub(super) mod left;
+#[cfg(target_os = "linux")]
+mod together;
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -214,3 +234,5 @@ mod left_tests;
 mod live;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
+#[cfg(all(test, target_os = "linux"))]
+mod together_tests;

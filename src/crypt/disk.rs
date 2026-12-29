@@ -53,6 +53,17 @@ pub(crate) fn late_names(dir: &Path) -> bool {
     said_by_the_system(dir).is_some_and(|fs| late_kind(&fs, || crate::devices::on_external(dir)))
 }
 
+/// Whether the disk of `dir` is a FAT or exFAT of the kernel, all written by one `syncfs`: that call says nothing to
+/// the program behind a disk through FUSE.
+#[cfg(target_os = "linux")]
+pub(crate) fn written_whole(dir: &Path) -> bool {
+    #[cfg(test)]
+    if let Some(kind) = pretend::said(dir) {
+        return is_fat(Some(kind)) || kind == "exfat";
+    }
+    said_by_the_system(dir).is_some_and(|fs| fat_magic(&fs))
+}
+
 /// The file system of `dir`; never one of gvfs.
 #[cfg(target_os = "linux")]
 fn said_by_the_system(dir: &Path) -> Option<libc::statfs> {
