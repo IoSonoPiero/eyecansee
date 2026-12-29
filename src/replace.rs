@@ -62,12 +62,13 @@ async fn write_new_from(op: &Store, path: &str, size: u64, chunks: Chunks) -> Re
 
 /// On this computer, `path` taken for a new file while it is free, as the disk tells (an empty
 /// file made with `create_new`, `transfer::claim`); under gvfs only asked. Elsewhere nothing:
-/// servers and phones are asked as the file is written (`Store::write_chunks_as` with `new`).
+/// servers and phones are asked as the file is written (`Store::write_chunks_as` with `new`). A disk
+/// unplugged is said as such, not as a file that is not there (`stick::undone`).
 pub(crate) async fn take_name(op: &Store, path: &str) -> Result<(), source::Error> {
     if op.gvfs(path) && op.exists(path).await {
         return Err(("error-exists", source::name(path).to_string()));
     }
-    crate::transfer::claim(op, path)?;
+    crate::stick::undone(op, path, crate::transfer::claim(op, path)).await?;
     if op.local_file(path).is_some() && !op.gvfs(path) {
         crate::save_stop::opened(path);
     }
@@ -701,6 +702,31 @@ mod tiff_tests;
 mod tests {
     use super::*;
     use crate::source::Deletion;
+
+    /// Save copy on a stick pulled out: said of the disk, not as a file that is not there; with the disk
+    /// there (a file where the folder was) the error is as it came.
+    #[test]
+    fn a_new_file_on_a_stick_pulled_out_says_the_disk() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for pulled in [true, false] {
+            let dir = std::env::temp_dir().join(format!("eyecansee-new-on-stick-{pulled}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("stick")).unwrap();
+            let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+            if pulled {
+                crate::stick::pretend::pull(&op.local_file("stick").unwrap());
+            } else {
+                std::fs::remove_dir(dir.join("stick")).unwrap();
+                std::fs::write(dir.join("stick"), "").unwrap();
+            }
+            let e = rt.block_on(write_new(&op, "stick/copy.jpg", b"made up".to_vec())).unwrap_err();
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(e == ("error-detail", crate::stick::GONE.to_string()), pulled, "{e:?}");
+            for (lang, said) in [("en", "The disk was disconnected."), ("it", "Il disco è stato scollegato.")] {
+                assert_eq!(crate::i18n::I18n::new(lang).error(e.0, &e.1) == said, pulled, "{lang}: {e:?}");
+            }
+        }
+    }
 
     /// D17 (16/12): Save as… under a name free in a listing read before, taken since by another
     /// computer: on this computer, on an FTP server and on a phone what is there stays, the new

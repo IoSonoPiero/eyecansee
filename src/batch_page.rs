@@ -620,7 +620,7 @@ impl App {
             Place::Sub => Ok(here(format!("{dir}{}/", f.sub_name.trim()), true)),
             Place::Other => {
                 let address = f.other_address();
-                let s = source::open(&address)?;
+                let s = crate::stick::opened(&address)?;
                 if s.start.is_some() {
                     return Err(("batch-not-folder", address));
                 }
@@ -981,6 +981,31 @@ mod tests {
         let f = h.app.batch_form.as_mut().unwrap();
         f.other = r#""""#.into();
         assert_eq!(f.why_not((false, true)), Some("batch-no-dest"));
+    }
+
+    /// The other folder on a stick pulled out before Convert: said of the disk, not as an address to
+    /// check; a folder that is not there, its disk there, as before.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_other_folder_on_a_stick_pulled_out() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("batch_page::tests::the_other_folder_on_a_stick_pulled_out") {
+            return;
+        }
+        let dir = folder("batch-stick-out", &["a.png"]);
+        std::fs::create_dir_all(dir.join("stick/out")).unwrap();
+        let mut h = Harness::new(&dir);
+        let a = h.app.files()[0].path.clone();
+        h.app.open_batch(Some(a));
+        let mut f = h.app.batch_form.clone().unwrap();
+        let mut said = |to: &str| {
+            (f.place, f.other) = (Place::Other, dir.join(to).to_string_lossy().into_owned());
+            h.app.batch_dest(&f, &h.app.dir).err()
+        };
+        assert_eq!(said("stick/out"), None);
+        crate::stick::pretend::pull(&dir.join("stick"));
+        assert_eq!(said("stick/out"), Some(("error-detail", crate::stick::GONE.to_string())));
+        assert_eq!(said("gone").map(|e| e.0), Some(source::ADDRESS_MISSING));
     }
 
     #[test]

@@ -120,8 +120,8 @@ pub(crate) fn out(file: &Path, e: &str) -> bool {
 }
 
 /// The result `r` of a command on `path` of `op` (Delete, Restore, Rename, New folder, the names asked
-/// before a paste, a folder made by a paste or by Convert), said of its disk alone when that was
-/// unplugged, the error in the log (D458, Kubuntu 28/12; D459). `unread` waits only on an input/output
+/// before a paste, a folder made by a paste or by Convert, the name of a new file), said of its disk alone
+/// when that was unplugged, the error in the log (D458, Kubuntu 28/12; D459). `unread` waits only on an input/output
 /// error; here any may be of a stick pulled out: the library of the trash and a rename say that the file
 /// is not there (2). Not a name taken.
 pub(crate) async fn undone<T>(op: &Store, path: &str, r: Result<T, Error>) -> Result<T, Error> {
@@ -132,6 +132,24 @@ pub(crate) async fn undone<T>(op: &Store, path: &str, r: Result<T, Error>) -> Re
     }
     log!("{path:?}: its disk is no longer there: {id} {e}");
     Err(("error-detail", GONE.to_string()))
+}
+
+/// `source::open` of a folder chosen or typed for new files: one that is not there because its disk was
+/// unplugged is said of the disk, not as an address to check. On Windows not one on a letter never seen
+/// in this run (`win_root::seen_here`): that one may be mistyped. It does not wait (`lost`).
+pub(crate) fn opened(address: &str) -> Result<crate::source::Source, Error> {
+    crate::source::open(address).map_err(|(id, e)| {
+        let file = Path::new(address);
+        let code = fault::os_code(&e);
+        // The folder where the desktop mounts the disks of another user, which cannot be looked into.
+        let denied = code.is_some_and(|c| std::io::Error::from_raw_os_error(c).kind() == std::io::ErrorKind::PermissionDenied);
+        // Seen before it is asked: `lost` asks its drive, which is then seen.
+        if !matches!(id, crate::source::ADDRESS_MISSING | "error-path") || denied || !crate::win_root::seen_here(file) || !lost(file, code) {
+            return (id, e);
+        }
+        log!("a folder for new files: its disk is no longer there: {id}");
+        ("error-detail", GONE.to_string())
+    })
 }
 
 /// Why a work stops at the error `e` of one of its files, read or written in `places` (each a file or
@@ -809,6 +827,35 @@ mod tests {
                 assert_eq!((root_gone(r"E:\", Some(crate::win_root::DRIVE_REMOVABLE), code, ask), asked.get()), (gone, 1), "{code:?}, the root {says:?}");
             }
         }
+    }
+
+    /// D485: a folder typed where the desktop mounts the disks is said of the disk, also one that was never
+    /// there; anywhere else the address is to be checked. The whole way (`opened`) only on a computer
+    /// where the desktop has mounted a disk, for whoever may look there. Made-up names.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_typed_where_disks_are_mounted() {
+        let gone = |above: &str| unmounted(above, &format!("{above}MADE-UP/out"), Some("/"), || panic!("{above}: looked into"));
+        assert!(gone("/run/media/someone/") && gone("/media/someone/") && !gone("/home/someone/"));
+        let said = |dir: &Path| opened(&dir.join("MADE-UP eyecansee/out").to_string_lossy()).err();
+        assert_eq!(said(Path::new("/")).map(|e| e.0), Some(crate::source::ADDRESS_MISSING));
+        for user in std::fs::read_dir("/run/media").into_iter().flatten().flatten().map(|e| e.path()) {
+            let whole = Some(("error-detail", GONE.to_string()));
+            assert_eq!(said(&user) == whole, std::fs::read_dir(&user).is_ok(), "{user:?}: {:?}", said(&user));
+        }
+    }
+
+    /// A folder typed on a letter without a disk: the address is to be checked, unless the letter was a
+    /// disk of this computer before in this run. The folder is made up.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_on_a_letter_gone_only_if_it_was_seen() {
+        let none = |root: &String| crate::win_root::drive_kind(root.encode_utf16().collect()) == devices::DRIVE_NO_ROOT_DIR;
+        let root = ('J'..='U').map(|letter| format!(r"{letter}:\")).find(none).expect("a letter free");
+        let said = || opened(&format!(r"{root}made-up\")).err().map(|(id, _)| id);
+        assert_eq!(said(), Some(crate::source::ADDRESS_MISSING));
+        crate::win_root::seen(&root);
+        assert_eq!(opened(&format!(r"{root}made-up\")).err(), Some(("error-detail", GONE.to_string())));
     }
 
     /// The same on Windows, by the whole path: a file of a disk that is there, and one of a share.

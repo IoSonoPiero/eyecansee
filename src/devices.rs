@@ -547,6 +547,7 @@ fn drives() -> Vec<Device> {
         if ok == 0 {
             continue;
         }
+        crate::win_root::seen(&root);
         let len = label.iter().position(|&c| c == 0).unwrap_or(label.len());
         let label = String::from_utf16_lossy(&label[..len]);
         // Like File Explorer: "Backup (D:)", just "D:" without a label.

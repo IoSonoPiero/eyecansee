@@ -37,7 +37,7 @@ pub(crate) fn real_root_here(path: &std::path::Path) -> Option<(String, bool, Op
         *asked.borrow_mut() = Some((root.to_string(), kind));
         let here = matches!(kind, DRIVE_REMOVABLE | DRIVE_FIXED | DRIVE_RAMDISK);
         if here {
-            LOCAL_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(root_key(root));
+            seen(root);
         }
         here
     };
@@ -57,8 +57,15 @@ fn link_here(at: &str) -> Option<String> {
     linked.then(|| std::fs::read_link(at).ok()).flatten().map(|t| t.to_string_lossy().into_owned())
 }
 
-/// The roots found on a disk of this computer in this run (`real_root_here`, by `root_key`):
-/// their links are read also from the window (`network_here_now`), where Windows is not asked.
+/// The root `root` is a disk of this computer (`LOCAL_ROOTS`).
+#[cfg(windows)]
+pub(crate) fn seen(root: &str) {
+    LOCAL_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(root_key(root));
+}
+
+/// The roots found on a disk of this computer in this run (`real_root_here`, and the drives listed by
+/// `devices::scan`; by `root_key`): their links are read also from the window (`network_here_now`),
+/// where Windows is not asked.
 #[cfg(windows)]
 static LOCAL_ROOTS: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
 

@@ -130,7 +130,7 @@ impl App {
 /// The folder at `address`, as the chooser gives it; `None` when it is the original's (`base`,
 /// `dir`), which needs nothing more.
 fn other_folder(address: &str, base: &str, dir: &str) -> Result<Option<source::Source>, source::Error> {
-    let s = source::open(address)?;
+    let s = crate::stick::opened(address)?;
     if s.start.is_some() {
         return Err(("batch-not-folder", address.to_string()));
     }
@@ -238,6 +238,25 @@ mod tests {
         assert_eq!(other_folder(&address("a.jpg"), &here.base, &here.dir).err().map(|e| e.0), Some("batch-not-folder"));
         assert!(other_folder(&address("gone"), &here.base, &here.dir).is_err());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The folder chosen on a stick pulled out meanwhile (Save as…, the pages of a PDF): said of the
+    /// disk, not as an address to check; a folder deleted, its disk there, as before.
+    #[test]
+    fn a_folder_on_a_stick_pulled_out_says_the_disk() {
+        let root = std::env::temp_dir().join(format!("eyecansee-save-as-stick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("stick").join("out")).unwrap();
+        std::fs::create_dir_all(root.join("here")).unwrap();
+        // On Windows a disk is told gone only if it was seen (`win_root::seen_here`), as here.
+        crate::devices::on_network(&root);
+        let said = |dir: &str, name: &str| other_folder(&root.join(dir).join(name).to_string_lossy(), "", "").err();
+        assert_eq!(said("stick", "out"), None);
+        crate::stick::pretend::pull(&root.join("stick"));
+        let (pulled, deleted) = (said("stick", "out"), said("here", "gone"));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(pulled, Some(("error-detail", crate::stick::GONE.to_string())));
+        assert_eq!(deleted.map(|e| e.0), Some(source::ADDRESS_MISSING));
     }
 
     /// Issue #127: the file goes into the folder chosen, with its names; otherwise beside the
