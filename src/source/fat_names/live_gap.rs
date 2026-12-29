@@ -258,9 +258,13 @@ impl Disk {
 
     /// `items` deleted as Delete does it, many at a time.
     pub(super) fn deleted_together(&self, items: &[PathBuf]) {
+        self.deleted_each(items, Deletion::SystemTrash);
+    }
+
+    pub(super) fn deleted_each(&self, items: &[PathBuf], how: Deletion) {
         let (tx, rx) = std::sync::mpsc::channel();
         let loader = crate::loader::Loader::new(self.rt.handle().clone(), self.op.clone(), String::new(), tx, eframe::egui::Context::default());
-        loader.delete_each(items.iter().map(|i| (Self::path(i), Deletion::SystemTrash)).collect(), Default::default());
+        loader.delete_each(items.iter().map(|i| (Self::path(i), how)).collect(), Default::default());
         for _ in items {
             // Nothing else is asked of this loader.
             let crate::loader::Msg::At(_, m) = rx.recv().unwrap() else { panic!("not of the deletion") };
@@ -332,6 +336,44 @@ impl super::live_group::Reader for Fat {
     }
 }
 
+/// The disk of `live_ways`: the image, and where its folders start.
+pub(super) struct FatTree(Image, Vec<u32>);
+
+impl FatTree {
+    pub(super) fn open(image: &Path, top: &Path, folders: &[&Path]) -> Self {
+        let image = Image::open(image);
+        let at = folders.iter().map(|f| start(&image.find(f.strip_prefix(top).unwrap()).unwrap_or_else(|| panic!("{f:?} not on the disk")).1)).collect();
+        Self(image, at)
+    }
+}
+
+impl super::live_ways::Tree for FatTree {
+    fn wrong(&self) -> Vec<u32> {
+        let (image, mut wrong, mut todo) = (&self.0, Vec::new(), self.1.clone());
+        while let Some(dir) = todo.pop() {
+            for (_, e) in image.entries(dir) {
+                let (at, folder) = (start(&e), e[11] & 0x10 != 0);
+                // Not one erased, "." and "..", a long name or the name of the disk, nor an empty file.
+                if [0xE5, b'.'].contains(&e[0]) || e[11] & 0x08 != 0 || !folder && (at == 0 || e[28..32] == [0; 4]) {
+                    continue;
+                }
+                if image.chain(at, 1).is_empty() || folder && !itself(image, at) {
+                    wrong.push(at);
+                } else if folder {
+                    todo.push(at);
+                }
+            }
+        }
+        wrong
+    }
+}
+
+/// Whether the folder that starts at `at` begins with itself.
+fn itself(image: &Image, at: u32) -> bool {
+    let first = image.entry(image.data + u64::from(at.max(2) - 2) * image.cluster);
+    first[..11] == *b".          " && start(&first) == at
+}
+
 /// The first deletion on a disk with no trash, 20 times of one file and 20 of three together: how many of each had a moment
 /// with a folder of the trash named and not whole on the disk (`look`), which is told. Once all is written the trash is
 /// whole, and what is in it.
@@ -367,11 +409,7 @@ fn never_half_a_trash_on_a_real_fat_live() {
     let image = Image::open(&var("EYECANSEE_FAT_IMAGE"));
     let bin = disk.trash.strip_prefix(&disk.top).unwrap();
     let names = || ["", "files", "info"].map(|d| image.find(&bin.join(d)));
-    let whole = |(_, e): &Entry| {
-        // A folder begins with itself.
-        let first = image.entry(image.data + u64::from(start(e).max(2) - 2) * image.cluster);
-        first[..11] == *b".          " && start(&first) == start(e) && !image.chain(start(e), 1).is_empty()
-    };
+    let whole = |(_, e): &Entry| itself(&image, start(e)) && !image.chain(start(e), 1).is_empty();
     let look = || {
         let seen = names();
         let good = seen.iter().flatten().all(whole);
