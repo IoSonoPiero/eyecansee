@@ -171,7 +171,7 @@ impl crate::App {
     pub(crate) fn new_window(&self, ctx: &eframe::egui::Context) {
         let address = if self.loader.is_some() { self.display(&self.dir) } else { String::new() };
         let address = opened_in_new(address, || crate::navigation::home_or("/"));
-        log!("new window on {:?}", crate::address::without_password(&address));
+        log!(told: "new window on {}", crate::address_log::for_log(&address));
         #[cfg(windows)]
         let parent = crate::window_place::here(ctx);
         let (tx, ctx) = (self.tx.clone(), ctx.clone());

@@ -10,7 +10,8 @@ use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
 /// The lines of the log for `events`. `typing`: a text field has the keyboard (a name, a path, a
 /// password), so keys that write a character are not named, not even with Ctrl or Alt.
 pub(crate) fn lines(events: &[Event], typing: bool) -> Vec<String> {
-    events.iter().filter_map(|e| line(e, typing)).collect()
+    let text = events.iter().any(|e| matches!(e, Event::Text(_)));
+    events.iter().filter_map(|e| line(e, typing, text)).collect()
 }
 
 /// Writes the lines of this frame's input, when the log is on.
@@ -23,13 +24,15 @@ pub(crate) fn write(ctx: &egui::Context, raw: &egui::RawInput) {
     }
 }
 
-fn line(e: &Event, typing: bool) -> Option<String> {
+/// `text`: these events write some text.
+fn line(e: &Event, typing: bool, text: bool) -> Option<String> {
     Some(match e {
         Event::Key { key, physical_key, pressed, repeat, modifiers } => {
             // Without Ctrl or Alt it may be text also outside a field: the grid finds a name by its
             // letters, and a field has the keyboard only from the frame after. Its release never:
-            // it comes when the field may have closed (Enter), or with a Ctrl pressed since.
-            let shortcut = *pressed && !typing && (modifiers.ctrl || modifiers.alt || modifiers.command || modifiers.mac_cmd);
+            // it comes when the field may have closed (Enter), or with a Ctrl pressed since. With
+            // Alt alone a letter can still be text, which then comes with it.
+            let shortcut = *pressed && !typing && (modifiers.ctrl || modifiers.command || modifiers.mac_cmd || (modifiers.alt && !text));
             let hidden = writes(*key) && !shortcut;
             let name = |k: Key| if hidden { "a character key".to_string() } else { k.name().to_string() };
             let physical = physical_key.filter(|p| p != key).map(|p| format!(" ({})", name(p))).unwrap_or_default();
@@ -116,6 +119,15 @@ mod tests {
         );
         // The key of "<" and ">" beside the left Shift of a European keyboard.
         assert_eq!(lines(&[key(Key::IntlBackslash, Key::IntlBackslash, Modifiers::NONE)], false), ["KEY a character key down"]);
+    }
+
+    /// Alt with a letter finds a name in the grid too, when it writes the letter; a shortcut that
+    /// writes nothing keeps its name.
+    #[test]
+    fn a_letter_with_alt_that_writes_is_not_named() {
+        let alt = key(Key::A, Key::A, Modifiers::ALT);
+        assert_eq!(lines(&[alt.clone(), Event::Text("a".into())], false), ["KEY a character key down, alt", "TEXT 1 characters"]);
+        assert_eq!(lines(&[alt], false), ["KEY A down, alt"]);
     }
 
     /// In a field Alt with a number, and AltGr (Ctrl+Alt), write characters.

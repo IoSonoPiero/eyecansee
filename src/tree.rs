@@ -252,7 +252,7 @@ impl App {
             // servers with the same login, and its root ("") opened as the home. Back there, the
             // last folder visited reopens only inside its own folder (`open_back`).
             if r.clicked() {
-                log!("panel: server {}", s.name);
+                log!("panel: server {} of the list", i + 1);
                 open = Some(address.clone());
             }
             if self.under_server(ui, i, &address, here, &mut tree) {

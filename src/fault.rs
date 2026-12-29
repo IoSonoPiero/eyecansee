@@ -313,11 +313,6 @@ fn context_path(text: &str) -> Option<String> {
 /// others ("the original could not be moved to the trash: …") the plain sentence becomes the detail.
 const WRAPPERS: [&str; 5] = ["error-detail", NOT_FOUND, "error-path", "error-permission", "error-exists"];
 
-/// `detail` for the log: that of `error-path` can begin with an address as it was typed.
-fn logged(id: &str, detail: &str) -> String {
-    if id == "error-path" { crate::address::for_log(detail) } else { detail.to_string() }
-}
-
 /// Ids whose detail is a name or an address, part of the sentence: never put apart as a detail.
 const NAMED: [&str; 11] = [
     "error-path",
@@ -539,7 +534,7 @@ impl I18n {
             let text = self.t_plain(id, &[("detail", detail)]);
             return if NAMED.contains(&id) { text } else { crate::error_bar::with_detail(&text, detail) };
         };
-        log!("error {id}, said as {kind:?}: {}", logged(id, detail));
+        log!("error {id}, said as {kind:?}: {detail}");
         let plain = self.fault(kind, name.as_deref());
         if WRAPPERS.contains(&id) { plain } else { self.t_plain(id, &[("detail", &plain)]) }
     }
@@ -682,7 +677,7 @@ impl I18n {
             let text = self.t_args(id, &[("detail", &md(detail))]);
             return if NAMED.contains(&id) { text } else { detail_under_md(text, detail) };
         };
-        log!("error {id}, said as {kind:?}: {}", logged(id, detail));
+        log!("error {id}, said as {kind:?}: {detail}");
         let known = if name.is_some() { "yes" } else { "no" };
         let said = self.t_args(kind.id(), &[("known", known), ("name", &md(name.as_deref().unwrap_or_default()))]);
         if WRAPPERS.contains(&id) { said } else { self.t_args(id, &[("detail", &said)]) }

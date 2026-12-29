@@ -7,7 +7,8 @@ use std::sync::atomic::Ordering;
 
 use eframe::egui;
 
-use crate::address::{AddressForm, for_log, without_password};
+use crate::address::{AddressForm, without_password};
+use crate::address_log::for_log;
 use crate::{App, devices, source, update, version};
 use crate::loader::Msg;
 use crate::source::Listing;
@@ -274,10 +275,17 @@ impl App {
             log!("listing {dir:?} of {:?}, a source left: dropped", without_password(base));
             return;
         }
+        if r.is_ok() {
+            crate::address_log::opened(base, &dir);
+        }
         let base = without_password(base);
         match &r {
             Ok(l) => log!("listing {dir:?} of {base:?}: {} folders, {} images", l.dirs.len(), l.files.len()),
-            Err(e) => log!("listing {dir:?} of {base:?}: ERROR {e:?}"),
+            Err(e) => {
+                log!("listing {dir:?} of {base:?}: ERROR {e:?}");
+                // The reason also when the line above cannot name the place (`address_log`).
+                log!(told: "listing not read: {}, {:?}", e.0, crate::fault::recognise(&e.1).map(|k| k.0));
+            }
         }
         self.listing_pending.remove(&dir);
         #[cfg(test)]
@@ -622,7 +630,7 @@ impl App {
     }
 
     fn on_open(&mut self, ctx: &egui::Context, address: String) {
-        log!("handed over: {:?}", for_log(&address));
+        log!(told: "handed over: {}", for_log(&address));
         if let Some(address) = crate::navigation::hold(self.holds_outside(), &mut self.held_open, address)
             && !address.is_empty()
         {

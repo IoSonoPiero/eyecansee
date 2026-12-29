@@ -117,8 +117,29 @@ pub fn windows_folder(windows: bool, store: &Store) -> bool {
     windows && matches!(store, Store::Dal(_))
 }
 
+/// The base of the source `url` opens, on a server or a phone: without the password, which never
+/// appears in the address bar.
+pub(crate) fn server_base(url: &Url) -> Option<String> {
+    let host = url.host_str().filter(|_| url.scheme() != "file")?;
+    if url.scheme() == "mtp" {
+        return Some(format!("mtp://{}/", decode(host)));
+    }
+    let user = match url.username() {
+        "" => String::new(),
+        u => format!("{}@", decode(u)),
+    };
+    let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
+    Some(format!("{}://{user}{host}{port}/", url.scheme()))
+}
+
+/// The folder of that source `url` opens.
+pub(crate) fn server_folder(url: &Url) -> String {
+    split(&decode(url.path())).0
+}
+
 /// Accepts a local path or `file://`, `ftp://`, `ftps://`, `sftp://`, `mtp://`.
 pub fn open(arg: &str) -> Result<Source, Error> {
+    crate::address_log::opening(arg);
     // "C:\photos" would be read as a URL with scheme "c": one-letter schemes are paths.
     let url = Url::parse(arg).ok().filter(|u| u.scheme().len() > 1);
     let Some(url) = url else { return local(Path::new(arg)) };
@@ -128,20 +149,13 @@ pub fn open(arg: &str) -> Result<Source, Error> {
     }
 
     let host = url.host_str().ok_or(("error-no-host", arg.to_string()))?;
+    let base = server_base(&url).unwrap_or_default();
     let (dir, start) = split(&decode(url.path()));
     if url.scheme() == "mtp" {
         let serial = decode(host);
-        let base = format!("mtp://{serial}/");
         let op = Store::Mtp(crate::mtp::Phone::shared(&serial));
         return Ok(Source { op, base, dir, start, home: false });
     }
-    let user = match url.username() {
-        "" => String::new(),
-        u => format!("{}@", decode(u)),
-    };
-    let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
-    // The password never appears in the address bar.
-    let base = format!("{}://{user}{host}{port}/", url.scheme());
     // A saved server gives what the address leaves out: password and key, and only those.
     let found = crate::servers::find(arg);
     let saved = found.clone().unwrap_or_default();

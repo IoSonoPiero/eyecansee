@@ -191,7 +191,7 @@ impl App {
         });
         match answer.recv_timeout(crate::opening::window_wait(crate::opening::FIRST_WAIT)) {
             Ok(gone) => return gone.then_some("bm-missing-place"),
-            Err(_) => log!("bookmark {:?}: no answer yet whether it is there", mark.address),
+            Err(_) => log!(told: "bookmark {}: no answer yet whether it is there", crate::address_log::for_log(&mark.address)),
         }
         let place = Some(format!("{}{}", self.base, self.dir)).filter(|b| !self.base.is_empty() && *b != format!("{}{}", s.base, s.dir));
         let unreached = self.i18n.error(crate::source::NETWORK_UNREACHED, &crate::navigation::shown(&s.base, &s.dir));
@@ -213,7 +213,7 @@ impl App {
         if !gone {
             return;
         }
-        log!("bookmark {:?}: its share answered it is gone", c.mark.address);
+        log!(told: "bookmark {}: its share answered it is gone", crate::address_log::for_log(&c.mark.address));
         // Answered: no longer waited for, nor given up.
         self.listing_came(&c.dir);
         let on_it = self.base == c.base && c.dir.starts_with(self.dir.as_str());

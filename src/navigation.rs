@@ -3,7 +3,8 @@
 
 use eframe::egui;
 
-use crate::address::{for_log, without_password};
+use crate::address::without_password;
+use crate::address_log::for_log;
 use crate::loader::Loader;
 use crate::source::{self, File};
 use crate::{App, devices, settings};
@@ -93,7 +94,7 @@ impl App {
             self.ask_master(crate::vault_page::Then::Open(address.to_string()));
             return;
         }
-        log!("open source {:?}", for_log(address));
+        log!(told: "open source {}", for_log(address));
         self.open_now_or_later(ctx, address, back);
     }
 
@@ -154,7 +155,7 @@ impl App {
                 self.maintain();
             }
             Err((id, detail)) => {
-                log!("open failed: {id} {}", for_log(&detail));
+                log!(told: "open failed: {id}, {:?}: {}", crate::fault::recognise(&detail).map(|k| k.0), for_log(address));
                 self.error = Some(self.i18n.error(id, &detail));
                 self.address = self.display(&self.dir);
             }
@@ -258,7 +259,7 @@ impl App {
     /// The address from outside held while the editor or Save as was open (`hold`), once closed.
     pub(crate) fn open_held(&mut self, ctx: &egui::Context) {
         if let Some(address) = release(self.holds_outside(), &mut self.held_open) {
-            log!("editor or Save as closed: opening {:?}", for_log(&address));
+            log!(told: "editor or Save as closed: opening {}", for_log(&address));
             self.open_outside(ctx, &address);
         }
     }

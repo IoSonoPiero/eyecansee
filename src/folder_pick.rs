@@ -95,7 +95,7 @@ impl Picker {
     }
 
     fn place(&mut self, address: &str, rt: &Handle, ctx: &egui::Context) {
-        log!("pick place {:?}", crate::address::for_log(address));
+        log!(told: "pick place {}", crate::address_log::for_log(address));
         match source::open(address) {
             Ok(s) => {
                 (self.base, self.store) = (s.base, Some(s.op));
@@ -113,9 +113,12 @@ impl Picker {
         (self.found, self.naming, self.made_error) = (Arc::default(), None, None);
         self.dir = dir.clone();
         let Some(store) = self.store.clone() else { return };
-        let ctx = ctx.clone();
+        let (base, ctx) = (self.base.clone(), ctx.clone());
         rt.spawn(async move {
             let r = store.list(&dir).await.map(|l| l.dirs);
+            if r.is_ok() {
+                crate::address_log::opened(&base, &dir);
+            }
             log!("pick {dir:?}: {:?}", r.as_ref().map(Vec::len));
             *dirs.lock().unwrap() = Some(r);
             ctx.request_repaint();

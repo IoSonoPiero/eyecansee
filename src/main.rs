@@ -10,6 +10,7 @@ mod actions;
 mod addons_ui;
 mod address;
 mod address_complete;
+mod address_log;
 mod audio_convert;
 mod audio_job;
 mod app_dialogs;

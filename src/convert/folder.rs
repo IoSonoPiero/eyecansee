@@ -25,9 +25,12 @@ pub(crate) struct Folder {
 impl Folder {
     fn new(s: source::Source, rt: &tokio::runtime::Handle, ctx: &egui::Context) -> Folder {
         let names: Arc<Mutex<Option<HashSet<String>>>> = Arc::default();
-        let (store, dir, slot, ctx) = (s.op.clone(), s.dir.clone(), names.clone(), ctx.clone());
+        let (store, base, dir, slot, ctx) = (s.op.clone(), s.base.clone(), s.dir.clone(), names.clone(), ctx.clone());
         rt.spawn(async move {
             let r = store.names(&dir).await;
+            if r.is_ok() {
+                crate::address_log::opened(&base, &dir);
+            }
             log!("save as: {} names in {dir:?}", r.as_ref().map_or(0, HashSet::len));
             *slot.lock().unwrap() = Some(r.unwrap_or_default());
             ctx.request_repaint();
@@ -39,7 +42,7 @@ impl Folder {
     /// `dir`), which needs nothing more.
     pub(crate) fn chosen(address: &str, base: &str, dir: &str, rt: &tokio::runtime::Handle, ctx: &egui::Context) -> Result<Option<Folder>, source::Error> {
         let folder = other_folder(address, base, dir)?;
-        log!("save as: folder {:?}", crate::address::for_log(address));
+        log!(told: "save as: folder {}", crate::address_log::for_log(address));
         Ok(folder.map(|s| Folder::new(s, rt, ctx)))
     }
 

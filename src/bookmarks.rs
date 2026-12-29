@@ -268,7 +268,7 @@ impl App {
 
     /// The bookmark `b` that cannot be opened, said with the reason `id`; it stays.
     pub(crate) fn tell_missing_bookmark(&mut self, b: &Bookmark, id: &str) {
-        log!("bookmark {:?} cannot be opened: {id}", crate::address::for_log(&b.address));
+        log!(told: "bookmark {} cannot be opened: {id}", crate::address_log::for_log(&b.address));
         let md = crate::save_dialogs::md;
         self.tell("bm-missing-title", self.i18n.t_args(id, &[("name", &md(b.label())), ("address", &md(&b.address))]));
     }
@@ -304,7 +304,7 @@ impl App {
             return;
         }
         let gone = self.settings.bookmarks.remove(i);
-        log!("bookmark removed: {:?}", crate::address::for_log(&gone.address));
+        log!(told: "bookmark removed: {}", crate::address_log::for_log(&gone.address));
         self.settings.save();
         self.status.status_note = Some(self.i18n.t_args("bm-removed", &[("name", gone.label())]));
         self.status.note_until = Some(ctx.input(|i| i.time) + 6.0);
