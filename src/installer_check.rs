@@ -16,6 +16,18 @@ fn code_of(head: &str) -> &'static str {
     ISS.split(head).nth(1).unwrap_or_else(|| panic!("no {head}")).split("\nend;").next().unwrap()
 }
 
+/// The installer's own file says EyeCanSee and its version in its properties: without the line, Inno
+/// Setup writes 0.0.0.0. It takes numbers and dots only, and release.yml passes `VERSION`.
+#[test]
+fn the_installer_file_has_its_version() {
+    let setup = section("Setup");
+    for line in ["VersionInfoVersion={#AppVersion}", "VersionInfoProductName=EyeCanSee"] {
+        assert!(setup.contains(&line), "{line}");
+    }
+    let version = include_str!("../VERSION").trim();
+    assert!(version.split('.').all(|n| n.parse::<u16>().is_ok()), "{version}");
+}
+
 /// Audit 6/12 C.7 and IN1 (Piero, 7/12): the installer removes the ImageMagick that the
 /// installers of 0.27.0-0.78.x put next to the exe only where one of them installed it (the
 /// uninstall key of EyeCanSee names this folder and one of those versions), at the first

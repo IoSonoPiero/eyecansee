@@ -4,4 +4,8 @@ It comes with NO WARRANTY, to the extent permitted by law: you use it at your ow
 
 EyeCanSee copies, moves, converts and deletes files when you ask it to: keep a backup of the files you care about.
 
+Privacy policy: https://github.com/IoSonoPiero/eyecansee/blob/main/PRIVACY.md
+
+Setup adds EyeCanSee to "Open with", to Default apps and to the right-click menu for the files it opens. Your default programs stay as they are.
+
 The license (LICENSE.txt) and the licenses of the libraries (THIRD-PARTY-LICENSES.txt) are installed with the program.

@@ -78,22 +78,26 @@ mod tests {
     }
 
     /// The Windows installer's notice page, before choosing the folder: one text per language of
-    /// the installer, UTF-8 with a BOM as Inno Setup reads it, with the licence, no warranty and
-    /// the backup. Updates run the installer with /SILENT, which shows no wizard page.
+    /// the installer, UTF-8 with a BOM as Inno Setup reads it, with the licence, no warranty, the
+    /// backup, the privacy policy and what is added to Windows. Updates run the installer with
+    /// /SILENT, which shows no wizard page.
     #[test]
     fn installer_notice_in_every_language() {
         let iss = include_str!("../tools/eyecansee.iss");
         let section = iss.split("[Languages]").nth(1).and_then(|s| s.split("\n[").next()).expect("no [Languages]");
         let languages: Vec<&str> = section.lines().filter(|l| l.starts_with("Name:")).collect();
         assert_eq!(languages.len(), 2, "{languages:?}");
-        let says = [("en", ["NO WARRANTY", "keep a backup", "THIRD-PARTY-LICENSES.txt"]), ("it", ["SENZA ALCUNA GARANZIA", "tieni una copia", "THIRD-PARTY-LICENSES.txt"])];
+        let says = [
+            ("en", ["NO WARRANTY", "keep a backup", "Your default programs stay as they are."]),
+            ("it", ["SENZA ALCUNA GARANZIA", "tieni una copia", "I tuoi programmi predefiniti restano quelli di prima."]),
+        ];
         for (lang, words) in says {
             let line = languages.iter().find(|l| l.starts_with(&format!("Name: \"{lang}\";"))).unwrap_or_else(|| panic!("{lang}: not in the installer"));
             let file = format!("installer-info.{lang}.txt");
             assert!(line.contains(&format!("InfoBeforeFile: \"{file}\"")), "{lang}: {line}");
             let bytes = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tools").join(&file)).unwrap();
             let text = std::str::from_utf8(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or_else(|| panic!("{file}: no BOM"))).unwrap();
-            for w in words.iter().chain(&["GNU General Public License", "LICENSE.txt"]) {
+            for w in words.iter().chain(&["GNU General Public License", "LICENSE.txt", "THIRD-PARTY-LICENSES.txt", "https://github.com/IoSonoPiero/eyecansee/blob/main/PRIVACY.md"]) {
                 assert!(text.contains(w), "{file}: no {w:?}");
             }
         }
