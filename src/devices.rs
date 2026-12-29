@@ -417,12 +417,14 @@ const DRIVE_REMOTE: u32 = 4;
 /// off, or a network drive disconnected, gives DRIVE_NO_ROOT_DIR (Windows 11, 9/12): a root
 /// `\\server\share\` is of the network all the same, a letter if it was before, so that its
 /// folder keeps its timed reading and comes back by itself (`watch::NetworkReread`). A letter
-/// given to another disk is forgotten.
+/// given to another disk is forgotten, and one of a disk given to the network by `win_root`.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn remote_root(root: &str, kind: u32, known: &mut std::collections::BTreeSet<String>) -> bool {
     let key = root.to_ascii_lowercase();
     match kind {
         DRIVE_REMOTE => {
+            #[cfg(windows)]
+            crate::win_root::forget(root);
             known.insert(key);
             true
         }
@@ -796,6 +798,18 @@ mod tests {
         assert!(!remote(r"\\?\C:\", DRIVE_NO_ROOT_DIR) && !remote(r"\\.\X:\", DRIVE_NO_ROOT_DIR), "a disk, a device");
         assert!(!remote(r"C:\", 3) && !remote(r"Z:\", 3), "a disk of this computer, also on a letter once of the network");
         assert!(!remote(r"Z:\", DRIVE_NO_ROOT_DIR), "the letter given to a disk still taken for the network");
+    }
+
+    /// The letter of a stick given later to a drive of the network is no longer one the window may look
+    /// at. No drive is needed: what Windows says of the letter is made up.
+    #[cfg(windows)]
+    #[test]
+    fn a_letter_given_to_the_network_is_no_longer_a_disk_seen() {
+        let seen = || crate::win_root::seen_here(Path::new(r"V:\made-up"));
+        crate::win_root::seen(r"V:\");
+        assert!(seen());
+        assert!(remote_root(r"V:\", DRIVE_REMOTE, &mut std::collections::BTreeSet::new()));
+        assert!(!seen());
     }
 
     /// #303 (d): every mmcblk was an external disk, also the eMMC inside a laptop, so its system

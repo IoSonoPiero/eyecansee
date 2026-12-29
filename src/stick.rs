@@ -141,15 +141,20 @@ pub(crate) fn opened(address: &str) -> Result<crate::source::Source, Error> {
     crate::source::open(address).map_err(|(id, e)| {
         let file = Path::new(address);
         let code = fault::os_code(&e);
-        // The folder where the desktop mounts the disks of another user, which cannot be looked into.
-        let denied = code.is_some_and(|c| std::io::Error::from_raw_os_error(c).kind() == std::io::ErrorKind::PermissionDenied);
         // Seen before it is asked: `lost` asks its drive, which is then seen.
-        if !matches!(id, crate::source::ADDRESS_MISSING | "error-path") || denied || !crate::win_root::seen_here(file) || !lost(file, code) {
+        if !may_be_gone(id, code) || !crate::win_root::seen_here(file) || !lost(file, code) {
             return (id, e);
         }
         log!("a folder for new files: its disk is no longer there: {id}");
         ("error-detail", GONE.to_string())
     })
+}
+
+/// Whether the error `id` of `source::open`, with the system's `code`, may be of a disk unplugged. Not a
+/// refusal: the folder where the desktop mounts the disks of another user cannot be looked into.
+fn may_be_gone(id: &str, code: Option<i32>) -> bool {
+    let denied = code.is_some_and(|c| std::io::Error::from_raw_os_error(c).kind() == std::io::ErrorKind::PermissionDenied);
+    matches!(id, crate::source::ADDRESS_MISSING | "error-path") && !denied
 }
 
 /// Why a work stops at the error `e` of one of its files, read or written in `places` (each a file or
@@ -830,19 +835,15 @@ mod tests {
     }
 
     /// D485: a folder typed where the desktop mounts the disks is said of the disk, also one that was never
-    /// there; anywhere else the address is to be checked. The whole way (`opened`) only on a computer
-    /// where the desktop has mounted a disk, for whoever may look there. Made-up names.
+    /// there; anywhere else the address is to be checked. Nor is it said of a folder of another user, which
+    /// the system refuses. Made-up names; nothing of this computer is looked at.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_folder_typed_where_disks_are_mounted() {
         let gone = |above: &str| unmounted(above, &format!("{above}MADE-UP/out"), Some("/"), || panic!("{above}: looked into"));
         assert!(gone("/run/media/someone/") && gone("/media/someone/") && !gone("/home/someone/"));
-        let said = |dir: &Path| opened(&dir.join("MADE-UP eyecansee/out").to_string_lossy()).err();
-        assert_eq!(said(Path::new("/")).map(|e| e.0), Some(crate::source::ADDRESS_MISSING));
-        for user in std::fs::read_dir("/run/media").into_iter().flatten().flatten().map(|e| e.path()) {
-            let whole = Some(("error-detail", GONE.to_string()));
-            assert_eq!(said(&user) == whole, std::fs::read_dir(&user).is_ok(), "{user:?}: {:?}", said(&user));
-        }
+        assert!(may_be_gone(crate::source::ADDRESS_MISSING, None) && may_be_gone("error-path", Some(libc::EIO)));
+        assert!(!may_be_gone("error-path", Some(libc::EACCES)) && !may_be_gone("error-no-host", None));
     }
 
     /// A folder typed on a letter without a disk: the address is to be checked, unless the letter was a

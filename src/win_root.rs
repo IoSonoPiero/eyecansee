@@ -63,6 +63,13 @@ pub(crate) fn seen(root: &str) {
     LOCAL_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(root_key(root));
 }
 
+/// The letter of `root` was given to a drive of the network: its links are not read from the window,
+/// which a share that does not answer would hold.
+#[cfg(windows)]
+pub(crate) fn forget(root: &str) {
+    LOCAL_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&root_key(root));
+}
+
 /// The roots found on a disk of this computer in this run (`real_root_here`, and the drives listed by
 /// `devices::scan`; by `root_key`): their links are read also from the window (`network_here_now`),
 /// where Windows is not asked.
