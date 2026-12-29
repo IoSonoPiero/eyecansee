@@ -11,6 +11,7 @@ use crate::rotate::Crop;
 use crate::transform::Op;
 
 mod beyond;
+mod embedded;
 mod objects;
 mod preview;
 

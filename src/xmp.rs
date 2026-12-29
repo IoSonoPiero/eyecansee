@@ -30,6 +30,11 @@ pub(crate) const GCAMERA: &str = "http://ns.google.com/photos/1.0/camera/";
 pub(crate) const CONTAINER: &str = "http://ns.google.com/photos/1.0/container/";
 pub(crate) const ITEM: &str = "http://ns.google.com/photos/1.0/container/item/";
 pub(crate) const HDRGM: &str = "http://ns.adobe.com/hdr-gain-map/1.0/";
+/// The whole picture before the phone's blur, and its depth map, in base64.
+const GIMAGE: &str = "http://ns.google.com/photos/1.0/image/";
+const GDEPTH: &str = "http://ns.google.com/photos/1.0/depthmap/";
+/// The small pictures of Adobe's programs (`xmpGImg:image`).
+const XMP_GIMG: &str = "http://ns.adobe.com/xap/1.0/g/img/";
 const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
 const IPTC_EXT: &str = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/";
 const DJI: &str = "http://www.dji.com/drone-dji/1.0/";
@@ -59,6 +64,8 @@ struct How {
     only_pano: bool,
     /// Without what says which kind of file it is (`without_format`).
     no_format: bool,
+    /// The editor changed the picture: those of the original go (`fit_edited`).
+    edited: bool,
 }
 
 /// A property that says where the photo was taken: the GPS of the EXIF, the place of Photoshop
@@ -104,6 +111,7 @@ fn fix(ns: &str, local: &str, w: u32, h: u32, how: How) -> Option<Fix> {
         (PHOTOSHOP, "SidecarForExtension") if how.raw => Some(Fix::Drop),
         (CRS, "AlreadyApplied") => Some(Fix::Set("True".into())),
         (XAP, "Thumbnails") => Some(Fix::Drop),
+        (GIMAGE | GDEPTH | XMP_GIMG, _) | (XAP, "PageInfo") if how.edited => Some(Fix::Drop),
         (TIFF, "ImageWidth") | (EXIF, "PixelXDimension") => Some(Fix::Set(w.to_string())),
         (TIFF, "ImageLength") | (EXIF, "PixelYDimension") => Some(Fix::Set(h.to_string())),
         (TIFF, "Orientation") => Some(Fix::Set("1".into())),
@@ -142,6 +150,13 @@ pub fn fit_without_place(xmp: Option<&[u8]>, w: u32, h: u32, iim: Option<&[u8]>,
     fit_how(xmp, w, h, (iim, texts), ext, How { no_place: true, ..How::default() })
 }
 
+/// As `fit_with`, or `fit_without_place` with `no_place`, for a picture the editor changed: without
+/// the pictures of the original (the whole one and the depth map of a phone, the previews of the
+/// pages). A packet that is not well-formed XML goes whole, as there.
+pub fn fit_edited(xmp: Option<&[u8]>, w: u32, h: u32, fields: (Option<&[u8]>, &[(Field, String)]), ext: Option<&[u8]>, no_place: bool) -> Option<Vec<u8>> {
+    fit_how(xmp, w, h, fields, ext, How { no_place, edited: true, ..How::default() })
+}
+
 fn fit_how(xmp: Option<&[u8]>, w: u32, h: u32, (iim, texts): (Option<&[u8]>, &[(Field, String)]), ext: Option<&[u8]>, how: How) -> Option<Vec<u8>> {
     let mut props = iim.map(iim_props).unwrap_or_default();
     add_texts(&mut props, texts);
@@ -158,7 +173,7 @@ fn fit_how(xmp: Option<&[u8]>, w: u32, h: u32, (iim, texts): (Option<&[u8]>, &[(
     }
     match rewrite(xmp, w, h, &props, how) {
         Some(out) => Some(out),
-        None if how.no_place => None,
+        None if how.no_place || how.edited => None,
         None => Some(xmp.to_vec()),
     }
 }

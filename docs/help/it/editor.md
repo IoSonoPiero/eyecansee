@@ -95,7 +95,7 @@ Da sapere:
 
 - **Annulla** (**Ctrl + Z**) riporta l'immagine alla dimensione che aveva, in un passo. Ridimensionare di nuovo riparte sempre dall'originale, così l'immagine non perde qualità due volte.
 - Con l'immagine ruotata di un angolo (vedi [Ruotare e ritagliare](editor-crop.md)) le proporzioni restano quelle: cambiandole verrebbe deformata.
-- La nuova dimensione va nei metadati del file salvato; il resto dei metadati resta. Una foto Ultra HDR resta HDR.
+- La nuova dimensione va nei metadati del file salvato, con la fotocamera, la data, il luogo e il resto elencato in [Salvare un'immagine modificata](editor-save.md). Una foto Ultra HDR resta HDR.
 - Al massimo 20000 pixel per lato. Per ridimensionare molte immagini insieme usa [Convertire e ridimensionare le immagini](convert.md).
 
 ## Muoversi nell'immagine

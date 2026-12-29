@@ -284,6 +284,20 @@ pub fn keep_field(f: &exif::Field) -> bool {
         }
 }
 
+/// The EXIF `t` written again from its fields alone, for a picture the editor changed: no byte that
+/// no field lists (thumbnails, broken directories), no maker note, which may hold a preview, and of
+/// the EXIF and GPS directories only the tags of the standard. With the title, comment, author,
+/// keywords and subject typed in Windows (XPTitle to XPSubject). `None` if nothing can be read.
+pub fn exif_of_fields(t: &[u8]) -> Option<Vec<u8>> {
+    use exif::Context;
+    let exif = lenient(|r| r.read_raw(t.to_vec()))?;
+    let known = |f: &exif::Field| match f.tag {
+        Tag(Context::Tiff, 0x9C9B..=0x9C9F) => f.ifd_num == In::PRIMARY,
+        Tag(context, _) => keep_field(f) && (context == Context::Tiff || f.tag.description().is_some()),
+    };
+    write_exif(&exif.fields().filter(|f| known(f)).cloned().collect::<Vec<_>>(), exif.little_endian())
+}
+
 /// `fields` as a TIFF block; `None` without fields. A field that cannot be written on its own is
 /// left out rather than losing them all.
 pub fn write_exif(fields: &[exif::Field], little: bool) -> Option<Vec<u8>> {

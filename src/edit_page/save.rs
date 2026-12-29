@@ -568,11 +568,7 @@ impl App {
                 (None, None) => None,
             };
             let made = tokio::task::spawn_blocking(move || {
-                let (image, holes) = crate::edit::save::result_with_holes(&doc, &original, &crate::decode::usvg_options());
-                let mut o = Original::clone(&original);
-                o.image = image;
-                let mut o = o.alone();
-                o.hdr = file.and_then(|f| crate::ultrahdr::Source::of(f, vec![doc.edit()], holes)).map(|s| Arc::new(s.sized(doc.scale.map(|s| (s.w, s.h))).beside(o.sidecar.clone())));
+                let o = crate::edit::save::for_save_as(&doc, &original, file, &crate::decode::usvg_options());
                 let preview = crate::mipmap::Halved::of(crate::decode::preview(&o.image));
                 (o, preview)
             });
@@ -1064,6 +1060,30 @@ mod tests {
         assert_eq!(std::fs::read(computer.join("p/a.jpg")).unwrap(), b"another file of the computer");
         std::fs::remove_dir_all(&server).unwrap();
         std::fs::remove_dir_all(&computer).unwrap();
+    }
+
+    /// Overwrite after a cover box: the file put in place of the original holds no picture of the
+    /// original inside its XMP (29/12), as the copy of Save copy (`edit::save::tests::embedded`),
+    /// the same file made by `make`. The picture in the XMP is a pattern made here, not a photo.
+    #[test]
+    fn overwrite_keeps_no_picture_in_the_xmp() {
+        use base64::Engine;
+        let (dir, store, photo) = place("embedded");
+        let whole = base64::engine::general_purpose::STANDARD.encode(crate::encode::jpeg_quality::tests::jpeg(60, crate::encode::Chroma::Full));
+        let xmp = format!("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description rdf:about=\"\" xmlns:GImage=\"http://ns.google.com/photos/1.0/image/\" GImage:Mime=\"image/jpeg\" GImage:Data=\"{whole}\"/></rdf:RDF></x:xmpmeta>");
+        let body = [crate::meta_write::JPEG_XMP, xmp.as_bytes()].concat();
+        let bytes = [&photo[..2], &[0xFF, 0xE1][..], &((body.len() + 2) as u16).to_be_bytes(), &body, &photo[2..]].concat();
+        std::fs::write(dir.join("p/a.jpg"), &bytes).unwrap();
+        let mut doc = Doc::new(64, 48, None);
+        doc.objects.push(cover(0.0));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        save(&rt, &store, &doc, true, Some(Arc::new(bytes.clone())), None);
+        let now = std::fs::read(dir.join("p/a.jpg")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_ne!(now, bytes, "written over the original");
+        let middle = &whole.as_bytes()[whole.len() / 2 - 24..whole.len() / 2 + 24];
+        assert!(crate::binary::find(&bytes, middle).is_some(), "the file made for the test");
+        assert!(crate::binary::find(&now, middle).is_none(), "GImage:Data is still in the file written over the original");
     }
 
     fn names(dir: &std::path::Path) -> Vec<String> {

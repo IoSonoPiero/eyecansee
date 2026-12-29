@@ -78,30 +78,33 @@ fn beyond_unknown_data_after_the_end() {
 }
 
 /// A plain Samsung photo (its small trailer after the end: SEF, with the time and the country)
-/// edited: with all the metadata the copy keeps the trailer, as the viewer's Save does (DC3), and
-/// the confirmation does not count it as other data; without the place or without any metadata
-/// the trailer goes with them (it holds the country), and that is no loss to say. A larger
-/// trailer (a portrait's pictures) is still other data, and not put back (audit 6/12 E.1).
+/// edited: the trailer goes, whatever is kept of the metadata, as what is in it is told only by its
+/// end and its size, and the confirmation does not count it as other data; only turned, encoded
+/// again (not whole blocks), the copy keeps it, as the viewer's Save does (DC3). A larger trailer (a
+/// portrait's pictures) is still other data, and not put back (audit 6/12 E.1).
 #[test]
-fn samsung_trailer_kept_with_all_the_metadata() {
+fn samsung_trailer_goes_with_an_edit() {
     let tail = crate::save_back::tests::SAMSUNG_TAIL;
     let mut doc = Doc::new(64, 48, None);
     doc.objects.push(cover_at(0.0, 0.0, 8.0, 8.0));
-    let saved = |bytes: &[u8], keep| {
+    let saved = |doc: &Doc, bytes: &[u8], keep| {
         let original = Original::with_meta_of(crate::decode::decode_full(bytes, "a.jpg").unwrap(), bytes, "a.jpg");
-        save_keeping(&doc, &original, bytes, "a.jpg", &options(), keep).unwrap()
+        save_keeping(doc, &original, bytes, "a.jpg", &options(), keep).unwrap()
     };
     let photo = [file(&motif(), Format::Jpeg, false).as_slice(), tail].concat();
     for keep in Keep::ALL {
         assert_eq!(planned(&photo, "a.jpg", true, keep).beyond, Beyond::default(), "{keep:?}");
-        let out = saved(&photo, keep);
+        let out = saved(&doc, &photo, keep);
         let end = crate::save_back::jpeg_end(&out).unwrap().0;
-        assert_eq!(&out[end..], if keep == Keep::All { tail } else { &[][..] }, "{keep:?}");
+        assert_eq!(end, out.len(), "{keep:?}");
         assert_eq!(crate::decode::decode_full(&out, "a.jpg").unwrap().width(), 64, "{keep:?}");
     }
+    let odd = [file(&DynamicImage::new_rgb8(70, 50), Format::Jpeg, false).as_slice(), tail].concat();
+    let turned = Doc { turn: Doc::new(70, 50, None).turn.then(Op::Cw), ..Doc::new(50, 70, None) };
+    assert!(saved(&turned, &odd, Keep::All).ends_with(tail), "only turned");
     let large = [file(&motif(), Format::Jpeg, false).as_slice(), &[7; 5000], tail].concat();
     assert!(planned(&large, "a.jpg", true, Keep::All).beyond.other, "a large trailer said");
-    let out = saved(&large, Keep::All);
+    let out = saved(&doc, &large, Keep::All);
     assert_eq!(crate::save_back::jpeg_end(&out).unwrap().0, out.len(), "a large trailer not put back");
 }
 

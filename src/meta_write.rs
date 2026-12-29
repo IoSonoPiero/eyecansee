@@ -47,6 +47,25 @@ pub fn fit_irb(irb: &[u8]) -> Option<Vec<u8>> {
     (!kept.is_empty()).then_some(kept)
 }
 
+/// The Photoshop block of a picture the editor changed: only the resources known to hold no picture
+/// (resolution 1005, copyright flag 1034 and address 1035, the IPTC without its preview and its
+/// digest). The others may: a copy of the EXIF (1058) or of the XMP (1060), what a plug-in keeps.
+pub fn irb_without_pictures(irb: &[u8]) -> Option<Vec<u8>> {
+    let old = iim(irb).unwrap_or_default();
+    let new = crate::meta_strip::iim_without_pictures(old);
+    let kept: Vec<u8> = resources(irb)
+        .into_iter()
+        .flat_map(|(id, r)| match id {
+            IPTC if !new.is_empty() => resource(IPTC, &new),
+            // Still current of the IPTC written, if it was.
+            IPTC_DIGEST if data(r).is_some_and(|d| digest_current(old, d)) => resource(IPTC_DIGEST, &md5::compute(&new).0),
+            1005 | 1034 | 1035 | IPTC_DIGEST => r.to_vec(),
+            _ => Vec::new(),
+        })
+        .collect();
+    (!kept.is_empty()).then_some(kept)
+}
+
 /// The IPTC-IIM of a Photoshop block.
 pub fn iim(irb: &[u8]) -> Option<&[u8]> {
     resources(irb).into_iter().find(|(id, _)| *id == IPTC).and_then(|(_, r)| data(r))

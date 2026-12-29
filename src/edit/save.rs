@@ -64,8 +64,8 @@ pub struct Plan {
 /// and pictures of their own (a depth map, the other shots of a stereo photo). Not the previews,
 /// which every save leaves out, nor the gain map of an Ultra HDR photo (`Plan::hdr_lost`); and
 /// any other data after the end of the photo (the trailer of Samsung's portrait photos, audit E.7),
-/// not the small trailer of a plain Samsung photo, metadata that goes as the choice of metadata
-/// says (`save_back::with_samsung_tail_as`, audit 6/12 E.1).
+/// not the small trailer of a plain Samsung photo, metadata of the photo as it was taken
+/// (`save_back::samsung_tail`, audit 6/12 E.1).
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Beyond {
     pub video: bool,
@@ -142,7 +142,8 @@ pub fn plan_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, wo
     let lossy = matches!(format, Format::Jpeg | Format::Avif | Format::Gif) || (format == Format::Webp && !crate::save_back::lossless_webp(bytes));
     let ext = if same.is_some() { None } else { Some(format.ext()) };
     // The metadata alone, without these pixels: as `save_keeping` writes them (`Original::alone`).
-    let meta_left_out = original.with_image(DynamicImage::new_rgb8(1, 1)).alone().left_out(&Options { format, meta: keep, ..Options::default() });
+    let alone = original.with_image(DynamicImage::new_rgb8(1, 1)).changed(!only_turned(doc, size)).alone();
+    let meta_left_out = alone.left_out(&Options { format, meta: keep, ..Options::default() });
     Ok(Plan { name: copy_name(name, ext, word, taken), format, lossy, depth: depth(float, deep, format), data: None, hdr_lost: hdr, beyond: Beyond::of(bytes, name, false), meta_left_out })
 }
 
@@ -200,7 +201,7 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, op
     let original = super::resize::at_size(given, doc.scale);
     let (mut o, float, holes) = done(doc, &original, options);
     if same == Some(Format::Jpeg) && crate::ultrahdr::is(bytes) && keep != Keep::Nothing {
-        return crate::ultrahdr::edited(bytes, o.image, &[doc.edit()], &holes, doc.scale.map(|s| (s.w, s.h)), keep, original.sidecar.as_deref()).map_err(detail);
+        return crate::ultrahdr::edited(bytes, o.image, &[doc.edit()], &holes, doc.scale.map(|s| (s.w, s.h)), keep, (original.sidecar.as_deref(), o.edited)).map_err(detail);
     }
     // As `plan` chose it (the confirmation said it before the file was made): from the photo as
     // given, where `plan` looked; resampled, it can have lost its few pixels not opaque.
@@ -213,12 +214,15 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, op
     // A JPEG saved again as JPEG at its own quality and subsampling (not compressed harder a
     // second time); from another format at 95.
     let opts = if same == Some(Format::Jpeg) { crate::encode::jpeg_quality::like(bytes, opts) } else { opts };
-    o.alone().encode(&opts).map(|out| crate::save_back::with_samsung_tail_as(out, bytes, &opts)).map_err(detail)
+    // Samsung's trailer is told by its end and its size: what is in it cannot be.
+    let tail = if o.edited { None } else { crate::save_back::samsung_tail(bytes) };
+    o.alone().encode(&opts).map(|out| crate::save_back::with_tail_as(out, tail, &opts)).map_err(detail)
 }
 
-/// `original` with `doc` done to it, whether it was in floating point, and the boxes of `paint`.
+/// `original` with `doc` done to it (`Original::edited` when more than turned), whether it was in
+/// floating point, and the boxes of `paint`.
 fn done(doc: &Doc, original: &Original, options: &usvg::Options) -> (Original, bool, Vec<[f32; 4]>) {
-    let mut o = Original::clone(original).turned(doc.turn);
+    let mut o = Original::clone(original).turned(doc.turn).changed(!turned_only(doc, original));
     let float = is_float(&o.image);
     let holes = edited(doc, &original.image, &mut o.image, options);
     (o, float, holes)
@@ -263,6 +267,23 @@ fn target(same: Option<Format>, float: bool, transparent: bool) -> Format {
 /// The result, as it would be saved: for the clipboard.
 pub fn result(doc: &Doc, original: &Original, options: &usvg::Options) -> DynamicImage {
     result_with_holes(doc, original, options).0
+}
+
+/// The result with its metadata, for Save as… (`Original::alone`: the picture without what followed
+/// it in its file). An Ultra HDR photo saved there as JPEG stays one, its gain map edited as the
+/// photo (#66): for that `file`, what the photo was read from.
+pub fn for_save_as(doc: &Doc, original: &Original, file: Option<std::sync::Arc<Vec<u8>>>, options: &usvg::Options) -> Original {
+    let edited = !turned_only(doc, original);
+    let (image, holes) = result_with_holes(doc, original, options);
+    let mut o = Original::clone(original);
+    o.image = image;
+    let mut o = o.alone().changed(edited);
+    if edited {
+        o.samsung_tail = None;
+    }
+    let source = file.and_then(|f| crate::ultrahdr::Source::of(f, vec![doc.edit()], holes));
+    o.hdr = source.map(|s| std::sync::Arc::new(s.sized(doc.scale.map(|s| (s.w, s.h))).beside(o.sidecar.clone()).changed(edited)));
+    o
 }
 
 /// Tests: the result panics, as a fault in a filter would (audit 5.15). Set only by a test run in

@@ -310,6 +310,10 @@ pub struct Original {
     pub samsung_tail: Option<Vec<u8>>,
     /// Which page of a TIFF it is (#439): what saves over that file finds it there by this.
     pub mark: Option<crate::tiff_file::mark::Mark>,
+    /// The editor changed the picture (more than flips and quarter turns): no picture of the
+    /// original goes with the metadata, in none of their blocks (`blocks`), nor what may hold one
+    /// and cannot be told: what a cover box hides, or a crop leaves out, could be seen there.
+    pub edited: bool,
 }
 
 /// The metadata of a file being written, made to fit its pixels (`Original::blocks`).
@@ -396,7 +400,7 @@ impl Original {
         if let Some(chunk) = &mut exif {
             let _ = Orientation::remove_from_exif_chunk(chunk);
         }
-        Original { image, exif, icc, xmp, irb, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None }
+        Original { image, exif, icc, xmp, irb, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false }
     }
 
     /// For a picture written without what followed it in the file (Motion Photo video, Ultra HDR
@@ -411,7 +415,13 @@ impl Original {
     pub fn with_image(&self, image: DynamicImage) -> Original {
         let (exif, icc, xmp, irb, xmp_ext) = (self.exif.clone(), self.icc.clone(), self.xmp.clone(), self.irb.clone(), self.xmp_ext.clone());
         let texts = self.texts.clone();
-        Original { image, exif, icc, xmp, irb, xmp_ext, jpeg: self.jpeg, density: self.density, hdr: self.hdr.clone(), sidecar: self.sidecar.clone(), notes: self.notes.clone(), texts, samsung_tail: self.samsung_tail.clone(), mark: self.mark }
+        Original { image, exif, icc, xmp, irb, xmp_ext, jpeg: self.jpeg, density: self.density, hdr: self.hdr.clone(), sidecar: self.sidecar.clone(), notes: self.notes.clone(), texts, samsung_tail: self.samsung_tail.clone(), mark: self.mark, edited: self.edited }
+    }
+
+    /// Changed by the editor or not (`edited`).
+    pub fn changed(mut self, edited: bool) -> Original {
+        self.edited = edited;
+        self
     }
 
     /// The pixel density of the file (`density::read`): the size of an image on paper (#385).
@@ -477,14 +487,16 @@ impl Original {
     /// place in the XMP and the IPTC go (an XMP that cannot be read goes whole); with nothing, only
     /// the colour profile stays, which the picture needs to look right (and the colour chunks of
     /// a PNG, #218). The texts of a PNG and the comments of a JPEG stay in a file of the same
-    /// format, and go into the XMP of the others (`texts::Texts::for_xmp`).
+    /// format, and go into the XMP of the others (`texts::Texts::for_xmp`). Of an `edited` picture
+    /// the EXIF is written again from its standard fields, without the maker note, and of the
+    /// Photoshop block only what is known to hold no picture stays.
     fn blocks(&self, format: Format, w: u32, h: u32, sideways: bool, keep: Keep) -> Blocks {
         let png_color = self.texts.png_color.clone();
         if keep == Keep::Nothing {
             return Blocks { icc: self.icc.clone(), png_color, ..Blocks::default() };
         }
         let no_place = keep == Keep::NoPlace;
-        let mut exif = self.exif.clone();
+        let mut exif = if self.edited { self.exif.as_deref().and_then(crate::meta::exif_of_fields) } else { self.exif.clone() };
         if let Some(e) = &mut exif {
             crate::meta::fit_exif(e, w, h);
             if no_place {
@@ -501,7 +513,7 @@ impl Original {
                 with => with,
             };
         }
-        let irb = self.irb.as_deref().and_then(crate::meta_write::fit_irb);
+        let irb = self.irb.as_deref().and_then(if self.edited { crate::meta_write::irb_without_pictures } else { crate::meta_write::fit_irb });
         let irb = if no_place { irb.and_then(|i| crate::meta_write::irb_without_place(&i)) } else { irb };
         // WebP, AVIF and HEIC have no place for IPTC: its fields go into the XMP.
         let iim = if format.iptc_in_xmp() { irb.as_deref().and_then(crate::meta_write::iim) } else { None };
@@ -509,7 +521,12 @@ impl Original {
         // JPEG written splits it again when it is too large for one segment (`xmp_ext::split`).
         let ext = crate::meta_write::xmp_ext_packet(&self.xmp_ext);
         let fields = self.texts.for_xmp(format);
-        let xmp = if no_place { crate::xmp::fit_without_place(self.xmp.as_deref(), w, h, iim, ext.as_deref(), fields) } else { crate::xmp::fit_with(self.xmp.as_deref(), w, h, iim, ext.as_deref(), fields) };
+        let (own, ext) = (self.xmp.as_deref(), ext.as_deref());
+        let xmp = match (self.edited, no_place) {
+            (true, _) => crate::xmp::fit_edited(own, w, h, (iim, fields), ext, no_place),
+            (false, true) => crate::xmp::fit_without_place(own, w, h, iim, ext, fields),
+            (false, false) => crate::xmp::fit_with(own, w, h, iim, ext, fields),
+        };
         let (png_text, jpeg_comments) = (self.texts.png_text.clone(), self.texts.jpeg_comments.clone());
         Blocks { exif, icc: self.icc.clone(), xmp, irb, density, png_text, png_color, jpeg_comments }
     }
@@ -844,7 +861,7 @@ pub(crate) mod tests {
         let xmp = crate::xmp::tests::SAMPLE.as_bytes().to_vec();
         let iim = crate::xmp::tests::iim(&[(80, "Ann"), (90, "Québec")]);
         let irb = [crate::meta_write::resource(1036, &[1; 9]), crate::meta_write::irb_of_iim(&iim)].concat();
-        let original = Original { image: DynamicImage::ImageRgba8(img), exif: Some(exif.clone()), icc: Some(icc.clone()), xmp: Some(xmp), irb: Some(irb), xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None };
+        let original = Original { image: DynamicImage::ImageRgba8(img), exif: Some(exif.clone()), icc: Some(icc.clone()), xmp: Some(xmp), irb: Some(irb), xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false };
         let d = Options::default();
         let variants = [
             Options { format: Format::Jpeg, ..d },
@@ -1050,7 +1067,7 @@ pub(crate) mod tests {
         for little in [false, true] {
             let mut exif = Cursor::new(Vec::new());
             w.write(&mut exif, little).unwrap();
-            let original = Original { image: DynamicImage::new_rgb8(8, 6), exif: Some(exif.into_inner()), icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None };
+            let original = Original { image: DynamicImage::new_rgb8(8, 6), exif: Some(exif.into_inner()), icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false };
             let bytes = original.encode(&Options { format: Format::Tiff, ..Default::default() }).unwrap();
             let back = exif::Reader::new().read_from_container(&mut Cursor::new(&bytes)).unwrap();
             for f in &fields {
@@ -1065,7 +1082,7 @@ pub(crate) mod tests {
     /// formats only "Save as…" writes are not saved back over an original.
     #[test]
     fn ico_and_save_back() {
-        let original = Original { image: DynamicImage::ImageRgb8(image::RgbImage::new(600, 300)), exif: None, icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None };
+        let original = Original { image: DynamicImage::ImageRgb8(image::RgbImage::new(600, 300)), exif: None, icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false };
         let bytes = original.encode(&Options { format: Format::Ico, ..Default::default() }).unwrap();
         let back = crate::decode::decode_full(&bytes, "x.ico").unwrap();
         assert_eq!((back.width(), back.height()), (256, 128));
