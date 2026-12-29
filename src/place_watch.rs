@@ -405,7 +405,7 @@ static HELD: Mutex<Vec<(String, Held)>> = Mutex::new(Vec::new());
 /// Tests: every request to `place` (a folder taken for the top of a share, `TEST_TOP`) does as
 /// `how` until the guard is dropped.
 #[cfg(test)]
-pub(crate) fn hold(place: &Path, how: Held) -> impl Drop {
+pub(crate) fn hold(place: &Path, how: Held) -> impl Drop + use<> {
     struct Guard(String);
     impl Drop for Guard {
         fn drop(&mut self) {

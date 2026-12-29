@@ -744,9 +744,18 @@ pub fn scan() -> Vec<Device> {
     devices
 }
 
+/// Tests that make up devices and shares, in a process of their own: those of this computer are never sent, neither by
+/// `watch` nor by `network::watch`. The first list could come after the made-up one, and take its place.
+#[cfg(test)]
+pub(crate) static UNWATCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Checks every 2 s and notifies the UI only when the list changes. Separate thread: a hung gvfs
 /// mount (unreachable phone) can block the read without stopping the rest.
 pub fn watch(tx: Sender<Msg>, ctx: Context) {
+    #[cfg(test)]
+    if UNWATCHED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let _ = std::thread::Builder::new().name("devices".into()).spawn(move || {
         let mut last = None;
         loop {

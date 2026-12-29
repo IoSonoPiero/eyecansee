@@ -92,33 +92,34 @@ fn in_any_doubt_it_stays() {
         ("two names", "made up", date(), "x.jpg", "made up", date(), "work/x.jpg", false),
         ("no note", "", date(), "x.jpg", "made up", date(), "", false),
     ];
-    let put = |(_, here, when, own, there, then, place, _): (&str, &str, SystemTime, &str, &str, SystemTime, &str, bool)| {
+    // Its note is dated too, `after` the dates of both: a computer that stops for a while changes nothing.
+    let put = |(_, here, when, own, there, then, place, _): (&str, &str, SystemTime, &str, &str, SystemTime, &str, bool), after: Duration| {
         for f in [&files, &info].into_iter().flat_map(|d| std::fs::read_dir(d).unwrap()) {
             std::fs::remove_file(f.unwrap().path()).unwrap();
         }
         dated(&item, here, when);
         dated(&files.join(own), there, then);
         if !place.is_empty() {
-            std::fs::write(info.join(format!("{own}.trashinfo")), note(&run.join(place))).unwrap();
+            dated(&info.join(format!("{own}.trashinfo")), &note(&run.join(place)), when.max(then) + after);
         }
     };
     for case in cases {
-        put(case);
+        put(case, secs(2));
         let shown = opened(&rt, &op);
         assert_eq!((shown.is_empty(), item.exists()), (case.7, !case.7), "{}", case.0);
         assert_eq!(std::fs::read_to_string(files.join(case.3)).unwrap(), case.4, "{}", case.0);
     }
     // Sent to the trash as soon as it was made: an empty one made then has the same date.
     let now = SystemTime::now();
-    put(("made and gone at once", "", now, "x.jpg", "made up", now, "work/x.jpg", false));
+    put(("made and gone at once", "", now, "x.jpg", "made up", now, "work/x.jpg", false), Duration::ZERO);
     assert_eq!(opened(&rt, &op), ["x.jpg"]);
     // A folder in the trash, and a link in the folder.
-    put(cases[0]);
+    put(cases[0], secs(2));
     std::fs::remove_file(files.join("x.jpg")).unwrap();
     std::fs::create_dir(files.join("x.jpg")).unwrap();
     assert_eq!(opened(&rt, &op), ["x.jpg"]);
     std::fs::remove_dir(files.join("x.jpg")).unwrap();
-    put(cases[0]);
+    put(cases[0], secs(2));
     std::fs::rename(&item, run.join("work/empty")).unwrap();
     std::os::unix::fs::symlink("empty", &item).unwrap();
     opened(&rt, &op);

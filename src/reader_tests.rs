@@ -20,11 +20,11 @@ fn on_folder(name: &str, view: View) -> Harness {
 }
 
 fn opened(dir: &std::path::Path, view: View) -> Harness {
+    crate::devices::UNWATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
     let mut h = Harness::start_with(&format!("{}/", dir.display()), |s| s.view = view);
     h.until(|a| a.items() > 0 && a.listing_pending.is_empty(), "the folder listed");
     h.app.i18n = crate::i18n::I18n::new("en");
     h.ctx.enable_accesskit();
-    // What the threads of the start send (devices, shares) is taken in.
     (0..3).for_each(|_| h.frame(Vec::new()));
     h.app.focus = Focus::Grid;
     h
