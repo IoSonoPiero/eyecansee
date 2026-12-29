@@ -1770,9 +1770,13 @@ first-start-failed = The download failed: { $names }. You can try again from Too
 
 # The count of the copies in use (#443, copy_count.rs), only of who says yes: the last page of the
 # first-start window, then the box in Options > General.
-count-copy-title = One thing I ask
-count-copy-text = EyeCanSee is free and open source: no paid version, no ads, no account. The only thing I ask is to let me know that you use it: it keeps me going. If you say yes, once a day the program reads a small file on GitHub (there is one for each version and kind of copy: Microsoft Store, AppImage, Flatpak…). I only see how many times it was read in total, not who you are. GitHub sees your IP address, as with any download. You can turn it off in Options whenever you want.
+count-copy-title = Will you tell me that you use it?
+count-copy-text =
+    EyeCanSee is free, with no ads and no account. I ask one thing in return: let me know that you use it.
+
+    If you say yes, I count one more copy. I don't know who you are, and you can stop whenever you want in Options.
 count-copy-yes = Yes, count this copy
+count-copy-how = How it works: once a day the program reads a small file on GitHub, which sees your IP address, as with any download.
 count-copy-privacy = Privacy policy
 opt-count-copy = Count this copy among those in use
 opt-count-copy-hint = When you tick this box and then at startup, at most once a day, EyeCanSee reads a small file on GitHub (there is one for each version and kind of copy: Microsoft Store, AppImage, Flatpak…). We only see how many times each file has been read in all; GitHub sees your IP address, as with any download. It does not change the update check.

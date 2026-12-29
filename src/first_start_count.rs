@@ -58,7 +58,8 @@ impl Settings {
     }
 }
 
-/// The page: the logo, the request, the link to the privacy policy and the box.
+/// The page: the logo, the request in large letters, the box right under it, then, small and faint,
+/// how the count works, and the link to the privacy policy.
 pub(crate) fn page(ui: &mut egui::Ui, logo: egui::TextureId, on: &mut bool, i18n: &I18n) {
     ui.vertical_centered(|ui| {
         ui.add_space(24.0);
@@ -67,11 +68,14 @@ pub(crate) fn page(ui: &mut egui::Ui, logo: egui::TextureId, on: &mut bool, i18n
         ui.label(crate::first_start_ui::title(i18n.t("count-copy-title")));
         ui.add_space(10.0);
     });
-    ui.add(egui::Label::new(i18n.t("count-copy-text")).wrap());
-    ui.add_space(10.0);
-    privacy(ui, i18n);
-    ui.add_space(24.0);
+    ui.add(egui::Label::new(egui::RichText::new(i18n.t("count-copy-text")).size(16.0)).wrap());
+    ui.add_space(18.0);
     crate::first_start_default::tick_row(ui, &i18n.t("count-copy-yes"), on);
+    ui.add_space(18.0);
+    let how = egui::RichText::new(i18n.t("count-copy-how")).size(12.0).color(crate::theme::faint(ui.visuals()));
+    ui.add(egui::Label::new(how).wrap());
+    ui.add_space(6.0);
+    privacy(ui, i18n);
 }
 
 /// The link to the privacy policy.
