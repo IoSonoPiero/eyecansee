@@ -184,7 +184,9 @@ impl Server {
         }
         let t = std::time::Instant::now();
         let c = Arc::new(open(&self.target, self.ssh.as_deref()).await?);
-        log!("sftp {}: connected in {:.2} s", self.target.host, t.elapsed().as_secs_f32());
+        // The time on a line of its own: the first connection comes before the names may be written (`address_log`).
+        log!("sftp {}: connected", self.target.host);
+        log!(told: "sftp: connected in {:.2} s", t.elapsed().as_secs_f32());
         *conn = Some(c.clone());
         Ok(c)
     }

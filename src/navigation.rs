@@ -85,6 +85,7 @@ impl App {
     }
 
     fn open_place(&mut self, ctx: &egui::Context, address: &str, back: bool) {
+        crate::address_log::opening(address);
         if self.viewing.is_some() && self.hold_for_turn(crate::save_dialogs::After::Open(address.to_string())) {
             return;
         }
@@ -156,6 +157,7 @@ impl App {
             }
             Err((id, detail)) => {
                 log!(told: "open failed: {id}, {:?}: {}", crate::fault::recognise(&detail).map(|k| k.0), for_log(address));
+                crate::address_log::log_cause(&detail);
                 self.error = Some(self.i18n.error(id, &detail));
                 self.address = self.display(&self.dir);
             }
@@ -233,6 +235,7 @@ impl App {
     /// Windows is said so in the status bar (issue #47). Turns not saved in the viewer are asked
     /// about first, as by `open_source`.
     pub(crate) fn open_outside(&mut self, ctx: &egui::Context, address: &str) {
+        crate::address_log::opening(address);
         // Chosen by the user (a file opened from File Explorer, say): its share comes back to the
         // Network block if removed (R4 of 9/12).
         self.choose_share(address);

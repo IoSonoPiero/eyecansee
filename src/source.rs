@@ -34,7 +34,7 @@ pub(crate) use store::given_back;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use local::NO_LINKS;
 use local::{bad_name, fs_gvfs, gvfs_permit, list, local_items};
-pub(crate) use paths::{server_base, server_folder};
+pub(crate) use paths::{server_base, server_folder, split};
 pub use paths::{in_gvfs, name, new_name_fits, open, parent, safe_name, shown_path, typed_name_fits, windows_folder, windows_name, windows_temp_copy};
 
 /// Translatable error: Fluent message id and technical detail.

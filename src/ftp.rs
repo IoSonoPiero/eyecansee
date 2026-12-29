@@ -386,7 +386,9 @@ impl Server {
             e => ("error-detail", format!("{label}: {e}")),
         })?;
         waited(s.transfer_type(FileType::Binary)).await.map_err(|e| error(e, &label, &label))?;
-        log!("ftp {label}: connected as {user} in {:.2} s", started.elapsed().as_secs_f64());
+        // The time on a line of its own: the first connection comes before the names may be written (`address_log`).
+        log!("ftp {label}: connected as {user}");
+        log!(told: "ftp: connected in {:.2} s", started.elapsed().as_secs_f64());
         Ok(s)
     }
 

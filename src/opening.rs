@@ -186,6 +186,7 @@ impl App {
         }
         if p.quiet && let Err((id, detail)) = &opened {
             log!(told: "opening {} failed, not said: {id}, {:?}", for_log(&p.address), crate::fault::recognise(detail).map(|k| k.0));
+            crate::address_log::log_cause(detail);
             self.address = self.display(&self.dir);
             return;
         }

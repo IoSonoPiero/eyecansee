@@ -113,7 +113,7 @@ fn settle(h: &mut Harness) {
 }
 
 /// The viewer on a.png of the folder `name` (with b.png), turned and not saved.
-fn turned_in_viewer(name: &str) -> (PathBuf, Harness) {
+pub(crate) fn turned_in_viewer(name: &str) -> (PathBuf, Harness) {
     let a = folder(name, &["a.png", "b.png"]);
     let mut h = Harness::new(&a);
     h.app.activate(0);

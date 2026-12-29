@@ -42,7 +42,7 @@ pub fn windows_temp_copy(path: &str) -> bool {
 
 /// Splits a relative path into (folder, file) if the last element is an image or a video. A path
 /// ending with "/" is a folder, whatever its name ("trip.png/", audit 2.29).
-fn split(path: &str) -> (String, Option<String>) {
+pub(crate) fn split(path: &str) -> (String, Option<String>) {
     let folder = path.ends_with('/');
     let path = path.trim_matches('/');
     let dir = |d: &str| if d.is_empty() { String::new() } else { format!("{d}/") };

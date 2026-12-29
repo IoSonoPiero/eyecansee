@@ -285,6 +285,7 @@ impl App {
                 log!("listing {dir:?} of {base:?}: ERROR {e:?}");
                 // The reason also when the line above cannot name the place (`address_log`).
                 log!(told: "listing not read: {}, {:?}", e.0, crate::fault::recognise(&e.1).map(|k| k.0));
+                crate::address_log::log_cause(&e.1);
             }
         }
         self.listing_pending.remove(&dir);
