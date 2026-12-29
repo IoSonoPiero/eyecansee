@@ -136,13 +136,13 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
         // Under its own name the new file is known whole: a copy cut short is made again.
         let whole = real.with_file_name(crate::trash::in_place_name(&own));
         if let Err(e) = source::rename_patient(&temp, &whole) {
-            let _ = std::fs::remove_file(&temp);
+            let _ = source::fat_names::remove(&temp);
             return Err(at(real, "replace")(e));
         }
         return super::in_place::names(&whole, real).map(|()| None);
     }
     let placed = if gone.is_some() {
-        source::rename_patient(&temp, real).inspect(|()| like.iter().for_each(|l| super::like::give(l, real))).inspect_err(|_| _ = std::fs::remove_file(&temp))
+        source::rename_patient(&temp, real).inspect(|()| like.iter().for_each(|l| super::like::give(l, real))).inspect_err(|_| _ = source::fat_names::remove(&temp))
     } else {
         placed_over(&temp, real)
     };

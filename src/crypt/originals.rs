@@ -13,6 +13,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use super::list::{self, Original, Stamp};
 use super::verify::Checked;
 use super::{Phase, Progress, disk, part, unfinished};
+use crate::source::fat_names::{self, Going};
 
 /// What can be said of the files deleted from a place.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -130,6 +131,8 @@ pub(super) fn destroy_with(checked: Checked, p: &Progress, way: impl Fn(&Path) -
     let mut way_for = |path: &Path| *ways.entry(path.parent().unwrap_or(Path::new("")).to_path_buf()).or_insert_with_key(|dir| way(dir));
     let files: Vec<_> = checked.items.iter().filter(|i| !i.dir).map(|i| (i, hidden(&i.path), way_for(&i.path))).collect();
     let note = unfinished::write(&checked, files.iter().filter_map(|(one, hidden, _)| Some((*one, hidden.as_deref().ok()?))));
+    // On a stick their names are written off the disk together.
+    let going = fat_names::going();
     for (one, hidden, way) in &files {
         let left = if p.stopped().is_err() {
             Left::Stopped
@@ -137,7 +140,7 @@ pub(super) fn destroy_with(checked: Checked, p: &Progress, way: impl Fn(&Path) -
             Left::NoCopy
         } else {
             p.at(&one.path);
-            match hidden.as_deref().map_err(Left::clone).and_then(|hidden| file(one, hidden, *way, &mut seen, p)) {
+            match hidden.as_deref().map_err(Left::clone).and_then(|hidden| file(one, hidden, *way, (&mut seen, &going), p)) {
                 Ok(promise) => {
                     did.gone.push((one.path.clone(), promise));
                     continue;
@@ -147,6 +150,7 @@ pub(super) fn destroy_with(checked: Checked, p: &Progress, way: impl Fn(&Path) -
         };
         did.left.push((one.path.clone(), left));
     }
+    drop(going);
     if note.is_some() {
         // Gone from the disk too before the note is, as far as it can be asked. One still there under a
         // hidden name was refused, and is told.
@@ -154,21 +158,22 @@ pub(super) fn destroy_with(checked: Checked, p: &Progress, way: impl Fn(&Path) -
         part::forget(note.as_deref());
     }
     // Each folder after what it holds, and only if nothing is left in it.
+    let going = fat_names::going();
     for one in checked.items.iter().rev().filter(|i| i.dir) {
-        if let Err(left) = folder(&one.path, p) {
+        if let Err(left) = folder(&one.path, &going, p) {
             did.left.push((one.path.clone(), left));
         }
     }
     did
 }
 
-fn folder(path: &Path, p: &Progress) -> Result<(), Left> {
+fn folder(path: &Path, going: &Going, p: &Progress) -> Result<(), Left> {
     p.stopped().map_err(|_| Left::Stopped)?;
     // Windows deletes a link to a folder as an empty folder.
     if !path.symlink_metadata().map_err(refused)?.is_dir() {
         return Err(Left::Changed);
     }
-    let gone = crate::source::fat_names::going().delete(path, false).unwrap_or_else(|| std::fs::remove_dir(path));
+    let gone = going.delete(path, false).unwrap_or_else(|| std::fs::remove_dir(path));
     gone.map_err(|e| if e.kind() == std::io::ErrorKind::DirectoryNotEmpty { Left::NotEmpty } else { refused(e) })
 }
 
@@ -181,9 +186,9 @@ fn refused(e: std::io::Error) -> Left {
 /// under one that the next start finds in the note and deletes (`unfinished`); the power gone, too, as
 /// the new name is on the disk before the first byte is written over. A large one takes long
 /// to write over, and one half written over under its own name would be there for good, untold.
-fn file(one: &Original, hidden: &Path, way: (bool, Promise), seen: &mut HashMap<Stamp, Stamp>, p: &Progress) -> Result<Promise, Left> {
+fn file(one: &Original, hidden: &Path, way: (bool, Promise), (seen, going): (&mut HashMap<Stamp, Stamp>, &Going), p: &Progress) -> Result<Promise, Left> {
     let expected = seen.get(&one.stamp).unwrap_or(&one.stamp).clone();
-    let (promise, after) = under(hidden, &one.path, &expected, way, p)?;
+    let (promise, after) = under((hidden, going), &one.path, &expected, way, p)?;
     if let Some(after) = after {
         seen.insert(one.stamp.clone(), after);
     }
@@ -195,13 +200,13 @@ fn file(one: &Original, hidden: &Path, way: (bool, Promise), seen: &mut HashMap<
 /// far as that can be asked.
 pub(super) fn left_over(path: &Path, stamp: &Stamp, hidden: &Path) -> Result<(), Left> {
     let dir = path.parent().unwrap_or(Path::new(""));
-    under(hidden, path, stamp, way_of(dir), &Progress::default())?;
+    under((hidden, &fat_names::going()), path, stamp, way_of(dir), &Progress::default())?;
     let _ = part::folder_on_disk(dir);
     Ok(())
 }
 
 /// The work of `file` on what is at `path`, only if it is as `expected`; how it is once deleted.
-fn under(hidden: &Path, path: &Path, expected: &Stamp, (over, promise): (bool, Promise), p: &Progress) -> Result<(Promise, Option<Stamp>), Left> {
+fn under((hidden, going): (&Path, &Going), path: &Path, expected: &Stamp, (over, promise): (bool, Promise), p: &Progress) -> Result<(Promise, Option<Stamp>), Left> {
     if !path.symlink_metadata().map_err(refused)?.is_file() {
         return Err(Left::Changed);
     }
@@ -232,7 +237,7 @@ fn under(hidden: &Path, path: &Path, expected: &Stamp, (over, promise): (bool, P
     let written = if over { write_over(&mut file, stamp.len, p).map_err(refused) } else { p.moved(usize::try_from(stamp.len).unwrap_or(usize::MAX)); Ok(()) };
     #[cfg(test)]
     assert!(CUT.get() != Some(Cut::WrittenOver), "cut short by the test");
-    written.and_then(|()| remove(hidden, &file)).map_err(|left| match show(path, hidden, &file, left) {
+    written.and_then(|()| remove((hidden, going), &file)).map_err(|left| match show(path, hidden, &file, left) {
         Left::Refused(why) if over => Left::Ruined(why),
         left => left,
     })?;
@@ -311,16 +316,16 @@ thread_local! {
 
 /// Deletes the file open as `file`, now at `path` under a name of `hidden`; another one is left.
 #[cfg(unix)]
-fn remove(path: &Path, file: &File) -> Result<(), Left> {
+fn remove((path, going): (&Path, &Going), file: &File) -> Result<(), Left> {
     if !disk::is_at(file, path) {
         return Err(Left::Changed);
     }
-    crate::source::fat_names::remove(path).map_err(refused)
+    going.delete(path, false).unwrap_or_else(|| std::fs::remove_file(path)).map_err(refused)
 }
 
 /// Deletes the file open as `file` (`to_destroy`), whatever is now at its path.
 #[cfg(windows)]
-fn remove(_: &Path, file: &File) -> Result<(), Left> {
+fn remove(_: (&Path, &Going), file: &File) -> Result<(), Left> {
     dispose(file).map_err(refused)
 }
 

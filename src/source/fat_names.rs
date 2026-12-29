@@ -22,7 +22,7 @@ use std::path::Path;
 mod going;
 #[cfg(target_os = "linux")]
 pub(crate) use going::held;
-pub(crate) use going::{going, together};
+pub(crate) use going::{Going, going, together};
 
 /// Elsewhere than on Linux nothing is held as it is deleted.
 #[cfg(not(target_os = "linux"))]
@@ -258,7 +258,7 @@ fn take_over(temp: &Path, real: &Path) -> Option<std::io::Result<()>> {
         Err((e, _)) if super::flag_refused(&e) => return None,
         Err((e, sure)) => {
             if sure {
-                let _ = std::fs::remove_file(temp);
+                let _ = remove(temp);
             }
             return Some(Err(e));
         }
@@ -290,7 +290,7 @@ pub(crate) fn over(temp: &Path, real: &Path, rename: impl FnOnce() -> std::io::R
     let old = if goes(parent(real)) { held(real).ok() } else { None };
     #[cfg(not(target_os = "linux"))]
     let _ = real;
-    rename().inspect_err(|_| _ = std::fs::remove_file(temp))?;
+    rename().inspect_err(|_| _ = remove(temp))?;
     #[cfg(target_os = "linux")]
     if old.is_some() {
         return names_on_disk(parent(real));
@@ -347,21 +347,37 @@ pub(crate) fn tree_on_disk(top: &Path) -> std::io::Result<()> {
 }
 
 /// `std::fs::create_dir_all`, the names of the folders it makes written to a FAT disk: something is
-/// about to be moved into `dir`, and to leave the place it has. On one that is pulled out each is whole on the
-/// disk before its name (`new_dir`), and before the next is made in it.
+/// about to be moved into `dir`, and to leave the place it has. On one that is pulled out, `stick_dirs`.
 pub(crate) fn create_dirs(dir: &Path) -> std::io::Result<()> {
-    let new: Vec<&Path> = dir.ancestors().take_while(|d| !d.as_os_str().is_empty() && d.symlink_metadata().is_err()).collect();
-    #[cfg(target_os = "linux")]
-    if let Some(above) = new.last().map(|d| parent(d)).filter(|above| goes(above)) {
-        // It may be new itself, made by another program and not written yet.
-        names_on_disk(above)?;
-        return new.iter().rev().try_for_each(|made| new_dir(made));
+    if let Some(made) = stick_dirs(dir) {
+        return made;
     }
+    let new = missing(dir);
     std::fs::create_dir_all(dir)?;
     if !new.is_empty() && late(dir) {
         new.iter().rev().try_for_each(|made| super::folder_on_disk(parent(made)).map(drop))?;
     }
     Ok(())
+}
+
+/// The folders not there of `dir` and those above it, `dir` first.
+fn missing(dir: &Path) -> Vec<&Path> {
+    dir.ancestors().take_while(|d| !d.as_os_str().is_empty() && d.symlink_metadata().is_err()).collect()
+}
+
+/// `create_dirs` on a disk that is pulled out: each is whole there before its name (`new_dir`), and before the next is made
+/// in it. `None`: `dir` is on another disk, or there already, and nothing was done.
+#[cfg(target_os = "linux")]
+pub(crate) fn stick_dirs(dir: &Path) -> Option<std::io::Result<()>> {
+    let new = missing(dir);
+    let above = new.last().map(|d| parent(d)).filter(|above| goes(above))?;
+    // It may be new itself, made by another program and not written yet.
+    Some(names_on_disk(above).and_then(|()| new.iter().rev().try_for_each(|made| new_dir(made))))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn stick_dirs(_: &Path) -> Option<std::io::Result<()>> {
+    None
 }
 
 /// `std::fs::create_dir`, the new folder whole before its name on a disk that is pulled out (`new_dir`).

@@ -187,6 +187,20 @@ fn an_encrypted_file_is_written_before_the_original_goes() {
     assert_eq!(s.steps().iter().filter(|s| *s == "disk stick/a").count(), 1, "the original not held until its name is off the disk");
 }
 
+/// A folder encrypted, its originals destroyed: the disk is written once for all the files, and once for the folders.
+#[test]
+fn the_originals_of_a_folder_encrypted_go_together() {
+    let s = stick("crypt-folder");
+    let password = "made up for this test".to_string().into();
+    let p = crate::crypt::Progress::default();
+    let done = crate::crypt::encrypt(&[s.dir.join("stick/a")], &s.dir.join("stick/a.zip.age"), &password, true, &p).unwrap();
+    s.steps();
+    let did = crate::crypt::destroy(done.checked.unwrap(), &p);
+    assert_eq!((did.gone.len(), did.left.len(), s.dir.join("stick/a").exists()), (2, 0, false));
+    let steps = s.steps();
+    assert_eq!(steps.iter().filter(|s| s.starts_with("disk ")).count(), 2, "{steps:?}");
+}
+
 /// The disk refuses to write the file once it has its name: never "done", and the original stays.
 #[test]
 fn a_file_not_written_is_an_error_and_the_original_stays() {
@@ -467,6 +481,15 @@ fn new_folders_are_whole_before_their_names() {
     assert_eq!(s.steps(), ["disk stick/b", "folder stick/b", "table stick/b/one", "folder stick/b", "table stick/b/one/two", "folder stick/b/one"]);
     create_dirs(&s.dir.join("stick/b/one/two")).unwrap();
     assert!(s.steps().is_empty(), "nothing new, and something written");
+    // New folder and those of a paste, with the answers they always had: one there already, a file in its place.
+    let new = |path: &str| s.rt.block_on(s.op.create_dir(path));
+    new("stick/b/new/").unwrap();
+    assert_eq!(s.steps(), ["disk stick/b", "folder stick/b", "table stick/b/new", "folder stick/b"]);
+    new("stick/b/new/").unwrap();
+    assert!(new("stick/b/there.jpg/").is_err() && s.steps().is_empty());
+    std::fs::create_dir(s.dir.join("pc/empty")).unwrap();
+    s.paste("pc/empty/", "stick/b/", false, false).1.unwrap();
+    assert!(s.steps().contains(&"table stick/b/empty".to_string()));
     crate::replaced::put_away(&s.dir.join("stick/a/x.jpg"), Deletion::TrashFolder).unwrap();
     assert_eq!(s.steps()[..4], ["disk stick/a".to_string(), "folder stick/a".into(), format!("table stick/a/{TRASH_DIR}"), "folder stick/a".into()]);
     let s = on("dirs-inside", "vfat");

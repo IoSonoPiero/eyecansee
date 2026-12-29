@@ -64,6 +64,16 @@ pub(crate) async fn is_folder(op: &Operator, path: &str) -> Result<bool, Error> 
 
 pub(super) async fn create_dir(op: &Operator, dir: &str) -> Result<(), Error> {
     exact(dir)?;
+    if op.info().scheme() == "fs" && !super::fs_gvfs(op, dir) {
+        let full = local_path(op, dir);
+        let made = tokio::task::spawn_blocking(move || super::fat_names::stick_dirs(&full)).await.map_err(|e| ("error-detail", e.to_string()))?;
+        // One that fails is asked for again below, which says why as on any other disk.
+        match made {
+            Some(Ok(())) => return Ok(()),
+            Some(Err(e)) => log!("new folder {dir:?} on a stick: {e}"),
+            None => {}
+        }
+    }
     op.create_dir(dir).await.map_err(dal_error)
 }
 

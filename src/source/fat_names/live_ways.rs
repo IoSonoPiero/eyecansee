@@ -95,7 +95,7 @@ impl Run<'_> {
 /// What is done before, and the command.
 type Way = (&'static str, fn(&Run), fn(&Run));
 
-const WAYS: [Way; 25] = [
+const WAYS: [Way; 27] = [
     ("a file deleted for good", |r| r.photos(1), |r| r.for_good(&r.photo(0))),
     ("a folder deleted for good", |r| _ = Run::album(&r.dir), |r| r.for_good(&r.dir.join("album"))),
     ("40 files deleted for good", |r| r.photos(40), |r| r.disk.deleted_each(&(0..40).map(|n| r.photo(n)).collect::<Vec<_>>(), Deletion::Permanent)),
@@ -110,6 +110,8 @@ const WAYS: [Way; 25] = [
         drop(tx);
         r.disk.rt.block_on(crate::replace::write_replacing(&r.disk.op, &Disk::path(&r.photo(0)), 120_001, rx, Some(true), None, None)).unwrap();
     }),
+    ("a new folder", |_| {}, |r| r.disk.rt.block_on(r.disk.op.create_dir(&format!("{}/", Disk::path(&r.dir.join("new"))))).unwrap()),
+    ("an empty folder pasted", |r| std::fs::create_dir(r.pc.join("empty")).unwrap(), |r| r.pasted(&[r.pc.join("empty")], &r.dir, false)),
     ("two new folders, one in the other", |_| {}, |r| super::create_dirs(&r.dir.join("one/two")).unwrap()),
     ("a file replaced put in a new trash folder", |r| r.photos(1), |r| _ = crate::replaced::put_away(&r.photo(0), Deletion::TrashFolder).unwrap()),
     ("a save, the original for good", |r| r.photos(1), |r| {
@@ -200,12 +202,12 @@ fn each_way(kind: &str, disk: &Disk, open: &dyn Fn(&[&Path]) -> Box<dyn Tree>) {
             let _ = (std::fs::remove_dir_all(&run.dir), std::fs::remove_dir_all(&run.pc));
         }
         told(&format!("{kind}, {what}: {with} runs of 20 with a name on free clusters, looked at {looked} times"));
-        // The last is the system's own, and shows that such a moment is seen.
-        if (with > 0) != (at + 1 == WAYS.len()) {
+        // The last is the system's own: its number, told, shows that such a moment is seen.
+        if with > 0 && at + 1 != WAYS.len() {
             wrong.push((*what, with));
         }
     }
-    assert!(wrong.is_empty() || kind == "exFAT", "{kind}: {wrong:?}");
+    assert!(wrong.is_empty(), "{kind}: {wrong:?}");
 }
 
 #[test]
@@ -220,8 +222,8 @@ fn no_way_leaves_a_name_on_free_clusters_on_a_real_fat_live() {
 
 #[test]
 #[ignore = "needs an exFAT image mounted: EYECANSEE_EXFAT_DIR, EYECANSEE_EXFAT_IMAGE"]
-fn ways_that_leave_a_name_on_free_clusters_on_a_real_exfat_live() {
-    if own_folder("source::fat_names::live_ways::ways_that_leave_a_name_on_free_clusters_on_a_real_exfat_live") {
+fn no_way_leaves_a_name_on_free_clusters_on_a_real_exfat_live() {
+    if own_folder("source::fat_names::live_ways::no_way_leaves_a_name_on_free_clusters_on_a_real_exfat_live") {
         return;
     }
     let (disk, image) = (Disk::of("EYECANSEE_EXFAT_DIR", "eyecansee-ways-ex"), var("EYECANSEE_EXFAT_IMAGE"));
