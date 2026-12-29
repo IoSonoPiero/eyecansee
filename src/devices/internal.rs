@@ -69,6 +69,13 @@ fn kernel_name(devs: &Path, mounted: &str) -> Option<String> {
     }
 }
 
+/// `inside` of the device of number `dev` (`st_dev`), with `sys` in place of /sys. One not known there is not.
+#[cfg(target_os = "linux")]
+pub(crate) fn numbered_inside(sys: &Path, dev: u64) -> bool {
+    let at = sys.join(format!("dev/block/{}:{}", libc::major(dev), libc::minor(dev))).canonicalize();
+    at.is_ok_and(|at| at.file_name().is_some_and(|name| inside(&sys.join("class/block"), &name.to_string_lossy())))
+}
+
 /// Is the device `dev` on disks of this computer only? What it is made of is looked at (`slaves`
 /// in /sys): the partition under an encrypted one, the disks of a RAID or of a volume. Not an
 /// external disk, a CD, nor a file mounted as a disk (`loop`: snaps, disk images).

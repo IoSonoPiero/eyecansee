@@ -266,8 +266,9 @@ fn goes(_: &Path) -> bool {
 }
 
 /// Whether one of `disks` (the folder /sys and the device) is no longer there, or goes while it is
-/// looked at again, `LOOKS` times with a `pause` before each. Not waited for: a device of which nothing
-/// can be known (`gone_in`), and a disk that stayed through all the looks less than `STAYS` before `now`.
+/// looked at again, `LOOKS` times with a `pause` before each. Not waited for: a disk inside, which is never
+/// pulled out (D475), a device of which nothing can be known (`gone_in`), and a disk that stayed through all
+/// the looks less than `STAYS` before `now`.
 #[cfg(target_os = "linux")]
 fn gone_soon(disks: &[(PathBuf, u64)], now: Instant, mut pause: impl FnMut()) -> bool {
     static STAYED: Mutex<Vec<(PathBuf, u64, Instant)>> = Mutex::new(Vec::new());
@@ -276,7 +277,7 @@ fn gone_soon(disks: &[(PathBuf, u64)], now: Instant, mut pause: impl FnMut()) ->
         return true;
     }
     let stayed = |sys: &Path, dev: u64| STAYED.lock().unwrap().iter().any(|(s, d, at)| s == sys && *d == dev && now.saturating_duration_since(*at) < STAYS);
-    if !disks.iter().any(|(sys, dev)| libc::major(*dev) != 0 && sys.join("dev/block").is_dir() && !stayed(sys, *dev)) {
+    if !disks.iter().any(|(sys, dev)| libc::major(*dev) != 0 && sys.join("dev/block").is_dir() && !stayed(sys, *dev) && !devices::numbered_inside(sys, *dev)) {
         return false;
     }
     for _ in 0..LOOKS {
@@ -568,6 +569,41 @@ mod tests {
         assert_eq!(stays, [(false, LOOKS), (false, 0), (false, LOOKS)], "one that fails");
         assert_eq!(goes, [(true, 3), (true, 0)], "one pulled out");
         assert_eq!(unknown, [false, false]);
+    }
+
+    /// D475: only a disk that can be pulled out is waited for: one on USB, encrypted too, and one of which it is not known; not
+    /// one inside, encrypted or not. An answer without a pause is "still there". In a folder made as /sys, with made-up numbers.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_disk_inside_is_not_waited_for() {
+        let sys = std::env::temp_dir().join(format!("eyecansee-gone-inside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&sys);
+        ["class/block", "dev/block"].iter().for_each(|d| std::fs::create_dir_all(sys.join(d)).unwrap());
+        for (at, name, number, under) in [
+            ("pci0/ata1/block/sdb", "sdb1", "8:17", None),
+            ("pci0/usb2/block/sdc", "sdc1", "8:33", None),
+            ("virtual/block", "dm-0", "253:0", Some("sdb1")),
+            ("virtual/block", "dm-1", "253:1", Some("sdc1")),
+            ("virtual/block", "loop0", "7:0", None),
+        ] {
+            let dir = sys.join("devices").join(at).join(name);
+            std::fs::create_dir_all(dir.join("slaves")).unwrap();
+            under.iter().for_each(|u| std::fs::write(dir.join("slaves").join(u), "").unwrap());
+            for link in [sys.join("class/block").join(name), sys.join("dev/block").join(number)] {
+                std::os::unix::fs::symlink(&dir, link).unwrap();
+            }
+        }
+        let looked = |disks: &[(u32, u32)]| {
+            let disks: Vec<_> = disks.iter().map(|(major, minor)| (sys.clone(), libc::makedev(*major, *minor))).collect();
+            let mut pauses = 0;
+            // Long after any other look, so that each is waited for anew.
+            (gone_soon(&disks, Instant::now() + STAYS, || pauses += 1), pauses)
+        };
+        let inside = [looked(&[(8, 17)]), looked(&[(253, 0)]), looked(&[(8, 17), (253, 0)])];
+        let outside = [looked(&[(8, 33)]), looked(&[(253, 1)]), looked(&[(7, 0)]), looked(&[(8, 17), (8, 33)])];
+        std::fs::remove_dir_all(&sys).unwrap();
+        assert_eq!(inside, [(false, 0); 3]);
+        assert_eq!(outside, [(false, LOOKS); 4]);
     }
 
     /// The same by the whole path, of a file read (`unread`) and of one written (`told`), their folder

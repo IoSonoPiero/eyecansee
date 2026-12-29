@@ -17,6 +17,8 @@ use percent_encoding::percent_decode_str;
 use crate::loader::Msg;
 
 mod internal;
+#[cfg(target_os = "linux")]
+pub(crate) use internal::numbered_inside;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Device {
