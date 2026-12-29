@@ -33,6 +33,7 @@ body:
         - "Windows: Microsoft Store"
         - "Windows: installer"
         - "Windows: zip"
+        - "Windows: winget"
         - "Windows: Scoop"
         - "Windows: Chocolatey"
         - "Built from source"
