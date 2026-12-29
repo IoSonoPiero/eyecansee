@@ -520,14 +520,15 @@ impl Original {
         // The extended XMP of a JPEG joins the main packet, fitted and without the place as it; a
         // JPEG written splits it again when it is too large for one segment (`xmp_ext::split`).
         let ext = crate::meta_write::xmp_ext_packet(&self.xmp_ext);
-        let fields = self.texts.for_xmp(format);
+        let texts = if self.edited { self.texts.without_data() } else { self.texts.clone() };
+        let fields = texts.for_xmp(format);
         let (own, ext) = (self.xmp.as_deref(), ext.as_deref());
         let xmp = match (self.edited, no_place) {
             (true, _) => crate::xmp::fit_edited(own, w, h, (iim, fields), ext, no_place),
             (false, true) => crate::xmp::fit_without_place(own, w, h, iim, ext, fields),
             (false, false) => crate::xmp::fit_with(own, w, h, iim, ext, fields),
         };
-        let (png_text, jpeg_comments) = (self.texts.png_text.clone(), self.texts.jpeg_comments.clone());
+        let (png_text, jpeg_comments) = (texts.png_text, texts.jpeg_comments);
         Blocks { exif, icc: self.icc.clone(), xmp, irb, density, png_text, png_color, jpeg_comments }
     }
 
@@ -1375,7 +1376,7 @@ pub(crate) mod tests {
     pub(crate) fn caption_exif(len: usize) -> Vec<u8> {
         use exif::{Field, In, Tag, Value};
         let mut w = exif::experimental::Writer::new();
-        let caption = Field { tag: Tag::ImageDescription, ifd_num: In::PRIMARY, value: Value::Ascii(vec![vec![b'a'; len]]) };
+        let caption = Field { tag: Tag::ImageDescription, ifd_num: In::PRIMARY, value: Value::Ascii(vec![b"caption ".iter().copied().cycle().take(len).collect()]) };
         w.push_field(&caption);
         let mut exif = Cursor::new(Vec::new());
         w.write(&mut exif, false).unwrap();

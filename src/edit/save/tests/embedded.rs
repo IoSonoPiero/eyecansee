@@ -447,6 +447,25 @@ fn tiff_page_leaves_no_small_copy() {
     }
 }
 
+/// Places for a text of any kind, copied as they are: a comment of a JPEG and a text chunk of a
+/// PNG (#218), the user's comment of the EXIF, a description and a property of a made-up
+/// namespace in the XMP, the caption of the IPTC. A picture written there in base64 goes with the text.
+#[test]
+fn free_texts_keep_no_picture() {
+    let p = pictures(120, 6);
+    let comment = field(Tag::UserComment, Value::Undefined([&b"ASCII\0\0\0"[..], b64(&p[0]).as_bytes()].concat(), 0));
+    let description = format!("<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:description>", [&b64(&p[2])[..76], &b64(&p[2])[76..]].join("&#xA;"));
+    let xmp = packet(&format!("xmlns:madeup=\"http://example.test/made-up/\" madeup:Preview=\"{}\"", b64(&p[1])), &description);
+    let caption = b64(&p[5]);
+    let irb = irb_of_iim(&[&[0x1C, 2, 120][..], &(caption.len() as u16).to_be_bytes(), caption.as_bytes()].concat());
+    let jpeg = jpeg_with(&[exif_segment(&exif_block(&[comment], None, &[])), xmp_segment(&xmp), segment(0xED, &[JPEG_PHOTOSHOP, &irb].concat()), segment(0xFE, b64(&p[3]).as_bytes())], &[]);
+    let png = png_with(&[(b"tEXt", [&b"Thumbnail\0"[..], b64(&p[4]).as_bytes()].concat())]);
+    let named: [(&str, &[u8]); 5] = [("a picture in the user's comment of the EXIF", &p[0]), ("a picture in an XMP property of a made-up namespace", &p[1]), ("a picture in the description of the XMP", &p[2]), ("a picture in a comment of a JPEG", &p[3]), ("a picture in the caption of the IPTC", &p[5])];
+    let mut all = left(&jpeg, "a.jpg", None, &named);
+    all.extend(left(&png, "a.png", None, &[("a picture in a text chunk of a PNG", &p[4])]));
+    none_left(all);
+}
+
 /// A TIFF of one picture is written anew: tags of its original that are not the metadata the
 /// program reads (here Photoshop's layers, 37724, and a made-up private one) are not copied.
 #[test]

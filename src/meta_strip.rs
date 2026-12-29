@@ -100,17 +100,17 @@ pub fn exif_without_gps(t: &mut [u8]) {
 /// IPTC-IIM without the datasets of the place; the others as they were. What cannot be read
 /// (a dataset cut short) is left out.
 pub fn iim_without_place(iim: &[u8]) -> Vec<u8> {
-    iim_with(iim, |record, dataset| !(record == 2 && IIM_PLACE.contains(&dataset)))
+    iim_with(iim, |record, dataset, _| !(record == 2 && IIM_PLACE.contains(&dataset)))
 }
 
 /// IPTC-IIM without the preview of the picture (2:200 to 2:202) and the object itself (the records
-/// from 7 on), as `iim_without_place`.
+/// from 7 on), nor any text that holds data (`texts::holds_data`); as `iim_without_place`.
 pub fn iim_without_pictures(iim: &[u8]) -> Vec<u8> {
-    iim_with(iim, |record, dataset| record < 7 && !(record == 2 && (200..=202).contains(&dataset)))
+    iim_with(iim, |record, dataset, whole| record < 7 && !(record == 2 && (200..=202).contains(&dataset)) && !crate::encode::texts::holds_data(whole))
 }
 
-/// The datasets of `iim` that `keep` takes, by record and number.
-fn iim_with(iim: &[u8], keep: impl Fn(u8, u8) -> bool) -> Vec<u8> {
+/// The datasets of `iim` that `keep` takes, by record, number and all their bytes.
+fn iim_with(iim: &[u8], keep: impl Fn(u8, u8, &[u8]) -> bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(iim.len());
     let mut i = 0;
     while i + 5 <= iim.len() && iim[i] == 0x1C {
@@ -127,7 +127,7 @@ fn iim_with(iim: &[u8], keep: impl Fn(u8, u8) -> bool) -> Vec<u8> {
         // An extended length is up to eight bytes, up to the largest number.
         let Some(next) = (i + head).checked_add(len) else { break };
         let Some(whole) = iim.get(i..next) else { break };
-        if keep(record, dataset) {
+        if keep(record, dataset, whole) {
             out.extend_from_slice(whole);
         }
         i = next;

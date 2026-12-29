@@ -287,7 +287,8 @@ pub fn keep_field(f: &exif::Field) -> bool {
 /// The EXIF `t` written again from its fields alone, for a picture the editor changed: no byte that
 /// no field lists (thumbnails, broken directories), no maker note, which may hold a preview, and of
 /// the EXIF and GPS directories only the tags of the standard. With the title, comment, author,
-/// keywords and subject typed in Windows (XPTitle to XPSubject). `None` if nothing can be read.
+/// keywords and subject typed in Windows (XPTitle to XPSubject). A text that holds data goes
+/// (`texts::holds_data`). `None` if nothing can be read.
 pub fn exif_of_fields(t: &[u8]) -> Option<Vec<u8>> {
     use exif::Context;
     let exif = lenient(|r| r.read_raw(t.to_vec()))?;
@@ -295,7 +296,12 @@ pub fn exif_of_fields(t: &[u8]) -> Option<Vec<u8>> {
         Tag(Context::Tiff, 0x9C9B..=0x9C9F) => f.ifd_num == In::PRIMARY,
         Tag(context, _) => keep_field(f) && (context == Context::Tiff || f.tag.description().is_some()),
     };
-    write_exif(&exif.fields().filter(|f| known(f)).cloned().collect::<Vec<_>>(), exif.little_endian())
+    let data = |f: &exif::Field| match &f.value {
+        exif::Value::Ascii(v) => v.iter().any(|t| crate::encode::texts::holds_data(t)),
+        exif::Value::Undefined(v, _) | exif::Value::Byte(v) => crate::encode::texts::holds_data(v),
+        _ => false,
+    };
+    write_exif(&exif.fields().filter(|f| known(f) && !data(f)).cloned().collect::<Vec<_>>(), exif.little_endian())
 }
 
 /// `fields` as a TIFF block; `None` without fields. A field that cannot be written on its own is
