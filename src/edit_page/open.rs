@@ -222,9 +222,11 @@ impl App {
 /// its start, or by the whole file when short, or with `whole`; `false` when not known. With it how
 /// many pages it has, when it is a TIFF and they can be counted: read whole, or on this computer.
 async fn found_animated(store: &crate::source::Store, path: &str, size: Option<u64>, whole: bool) -> (bool, Option<usize>) {
-    let short = size.is_none_or(|s| s <= HEAD);
-    let head = if short { store.read(path).await } else { store.read_range(path, 0, HEAD).await };
+    let short = read_whole(size);
+    let head = if short { store.read(path).await } else { start(store, path).await };
     let Ok(head) = head else { return (false, None) };
+    // Of a size not known, and its start was all of it.
+    let short = short || (head.len() as u64) < HEAD;
     let told = if short { None } else { anim::from_head(&head, &crate::inside::real_name(&head, path)) };
     let (found, pages) = match told {
         Some(true) => (true, pages_on_disk(store, path, &head).await),
@@ -238,6 +240,25 @@ async fn found_animated(store: &crate::source::Store, path: &str, size: Option<u
     };
     log!("animated {path:?}: {found} ({})", if told.is_some() { "from its start" } else { "read whole" });
     (found, pages)
+}
+
+/// Whether a file of `size` bytes is read whole at once, not only its start: only one known to be
+/// short, not of a size unknown, or that a server gives as 0.
+fn read_whole(size: Option<u64>) -> bool {
+    size.is_some_and(|s| (1..=HEAD).contains(&s))
+}
+
+/// The first `HEAD` bytes of the file `path`, all of it when it is shorter. Where a read past the
+/// end is an error (`inside::head`) its size is asked, and never more than `HEAD` bytes are read:
+/// a server that gives 0 for a size it does not know gets no read of the whole file.
+async fn start(store: &crate::source::Store, path: &str) -> Result<Vec<u8>, crate::source::Error> {
+    match store.read_range(path, 0, HEAD).await {
+        Err(e) => match store.size(path).await {
+            Ok(size) if (1..HEAD).contains(&size) => store.read_range(path, 0, size).await,
+            _ => Err(e),
+        },
+        head => head,
+    }
 }
 
 /// How many pages the file `path`, which starts with `head`, has, when it is a TIFF on this
@@ -260,6 +281,16 @@ fn fonts_aside() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file is read whole at once only when it is known to be short: of an unknown size, or one a
+    /// server gives as 0, only its start (a file of gigabytes was read whole).
+    #[test]
+    fn only_a_short_file_is_read_whole() {
+        assert!(read_whole(Some(1)) && read_whole(Some(HEAD)));
+        for size in [None, Some(0), Some(HEAD + 1)] {
+            assert!(!read_whole(size), "{size:?}");
+        }
+    }
 
     /// A picture that could not be read at first (the memory asked about), then read: the document
     /// starts from the picture, with its size and its widths, not from the error's 1 × 1.
@@ -309,6 +340,8 @@ mod tests {
         assert_eq!(found("moving.png", size(1), false), (true, None));
         assert_eq!(found("moving.png", None, false), (true, None));
         assert_eq!(found("pages.tif", size(2), false), (false, None));
+        // Of a size not known: only its start is read, as of one known to be long.
+        assert_eq!(found("pages.tif", None, false), (false, None));
         assert_eq!(found("pages.tif", size(2), true), (true, Some(2)), "with how many pages");
         assert_eq!(found("gone.png", None, true), (false, None));
         // The start tells that there are more, the directories on the disk how many.
