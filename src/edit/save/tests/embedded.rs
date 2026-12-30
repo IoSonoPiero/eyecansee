@@ -14,6 +14,7 @@ use crate::binary::find;
 use crate::meta_write::{JPEG_PHOTOSHOP, JPEG_XMP, JPEG_XMP_EXT, irb_of_iim, resource};
 
 mod converted;
+mod others;
 
 const GIMAGE: &str = "http://ns.google.com/photos/1.0/image/";
 const GDEPTH: &str = "http://ns.google.com/photos/1.0/depthmap/";

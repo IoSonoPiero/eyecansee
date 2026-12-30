@@ -15,6 +15,8 @@ pub struct Track {
     pub language: Option<String>,
     /// Marked as default: a player shows such a subtitle by itself.
     pub default: bool,
+    /// Sound of more than 16 bits a sample, as FFmpeg decodes it.
+    pub deep: bool,
 }
 
 /// The tracks of a video, in their order; a cover picture ("attached pic") is not the video.
@@ -89,7 +91,7 @@ fn tracks(text: &str, kind: &str) -> Vec<Track> {
     stream_lines(text)
         .filter(|l| !l.contains("(attached pic)"))
         .filter_map(|l| l.split_once(tag.as_str()))
-        .map(|(head, rest)| Track { codec: rest.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or_default().to_string(), language: language(head), default: rest.contains("(default)") })
+        .map(|(head, rest)| Track { codec: rest.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or_default().to_string(), language: language(head), default: rest.contains("(default)"), deep: rest.contains(", s32") })
         .collect()
 }
 
@@ -245,6 +247,9 @@ pub(crate) mod tests {
         assert_eq!(tr.video, [t("h264")]);
         assert_eq!(tr.audio, [Track { default: true, ..tl("aac", "ita") }, tl("opus", "eng")]);
         assert_eq!(tr.subtitles, [Track { default: true, ..t("subrip") }, t("ass"), tl("mov_text", "fr-CA")]);
+        // As FFmpeg 9.0 says the sound of a Blu-ray.
+        let disc = |bits| Tracks::of(&format!("  Stream #0:1[0x1100]: Audio: pcm_bluray (HDMV / 0x564D4448), 48000 Hz, stereo, {bits}, 2304 kb/s\n")).audio;
+        assert_eq!([disc("s16"), disc("s32 (24 bit)")], [[t("pcm_bluray")], [Track { deep: true, ..t("pcm_bluray") }]]);
         // Only letters, digits and dashes go back to FFmpeg.
         assert_eq!(language("Stream #0:1(a=b)"), None);
         assert_eq!(language("Stream #0:1"), None);

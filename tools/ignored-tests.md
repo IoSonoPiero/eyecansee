@@ -31,6 +31,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 - `convert_through_names_taken_first_live` (src/batch.rs): needs FFmpeg
 - `ffmpeg_with_this_computer_full_live` (src/ffmpeg_files/on_stick.rs): needs FFmpeg
 - `heic_live` (src/heic_write/live.rs): needs FFmpeg with libx265 or libkvazaar
+- `heic_keeps_no_picture_live` (src/edit/save/tests/embedded/others.rs): needs FFmpeg with libx265 or libkvazaar: no picture of the original in the metadata of an edited copy
 - `video_turn_live` (src/video_turn.rs): needs FFmpeg
 - `video_saved_turned_live` (src/video_turn.rs): needs FFmpeg
 - `damaged_matroska_turned_live` (src/video_turn.rs): needs FFmpeg 6.1 or later, with libx264, libvpx and libopus; makes its own files (D454)
@@ -195,6 +196,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `audit_s4_headers_live` (src/model_ply.rs): models of your own: EYECANSEE_PLY
 - `axes_live` (src/model_export.rs): models of your own: EYECANSEE_AXES
 - `real_cr3_live` (src/decode/magick_cr3.rs): CR3 photos of the private collection: EYECANSEE_CR3
+- `count_of_a_full_cache_measured` (src/thumbcache.rs): a measure: the thumbnails of a full cache counted (1 GB, made up), TMPDIR on a real disk, in --release, --nocapture
 - `bar_cost` (src/magick_addon.rs): a measure of time, printed with --nocapture
 - `beyond_phone_samples` (src/edit/save/tests/beyond.rs): phone photos of the private collection
 - `binary_as_before_live` (src/model_ply.rs): models of your own: EYECANSEE_PLY

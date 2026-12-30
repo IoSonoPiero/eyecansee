@@ -1,5 +1,7 @@
 //! Program windows: Options, update and About.
 
+use std::sync::{Arc, OnceLock};
+
 use eframe::egui::{self, TextureOptions};
 
 use crate::{App, OptTab, confirm, decode, mtp, theme, thumbcache, update, version};
@@ -540,9 +542,11 @@ pub(crate) enum Emptying {
     Copies,
 }
 
-/// `confirm`: what Empty asks to be sure about, with its files and bytes. What to empty, once
-/// answered.
-fn thumbnails_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, confirm: &mut Option<(Emptying, (u64, u64))>) -> Option<Emptying> {
+/// What an Empty button asks to be sure about, with its files and bytes once counted (`count`).
+pub(crate) type Asked = (Emptying, Arc<OnceLock<(u64, u64)>>);
+
+/// `confirm`: what Empty asks. What to empty, once answered.
+fn thumbnails_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, confirm: &mut Option<Asked>) -> Option<Emptying> {
     let t = |id| i18n.t(id);
     // What goes under each thumbnail (#139).
     ui.label(t("opt-under-thumbs")).on_hover_text(t("opt-under-thumbs-hint"));
@@ -598,16 +602,32 @@ fn copies_space(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     });
 }
 
-/// The button that empties `what`, or in its place the question with its files and bytes
-/// (`confirm`) while it asks. `what` once answered Empty.
-fn empty_button(ui: &mut egui::Ui, i18n: &I18n, confirm: &mut Option<(Emptying, (u64, u64))>, what: Emptying) -> Option<Emptying> {
+/// The files and bytes of `what`. The thumbnails are counted in a thread of their own: a full cache
+/// not in memory takes half a second also on a fast disk (audit 30/12 N43.d4).
+fn count(ctx: &egui::Context, what: Emptying) -> Arc<OnceLock<(u64, u64)>> {
+    if what == Emptying::Copies {
+        return Arc::new(crate::open_copy::stats().into());
+    }
+    let found = Arc::new(OnceLock::new());
+    let (to, ctx) = (found.clone(), ctx.clone());
+    std::thread::spawn(move || {
+        let _ = to.set(thumbcache::stats());
+        ctx.request_repaint();
+    });
+    found
+}
+
+/// The button that empties `what`, greyed while its files are counted, or in its place the question
+/// with them and their bytes (`confirm`) while it asks. `what` once answered Empty.
+fn empty_button(ui: &mut egui::Ui, i18n: &I18n, confirm: &mut Option<Asked>, what: Emptying) -> Option<Emptying> {
     let (button, question) = match what {
         Emptying::Thumbnails => ("opt-purge", "opt-purge-confirm"),
         Emptying::Copies => ("opt-copies-empty", "opt-copies-empty-confirm"),
     };
-    let Some((_, (n, bytes))) = confirm.filter(|(w, _)| *w == what) else {
-        if ui.button(i18n.t(button)).clicked() {
-            *confirm = Some((what, if what == Emptying::Thumbnails { thumbcache::stats() } else { crate::open_copy::stats() }));
+    let asked = confirm.as_ref().filter(|(w, _)| *w == what);
+    let Some(&(n, bytes)) = asked.and_then(|(_, found)| found.get()) else {
+        if ui.add_enabled(asked.is_none(), egui::Button::new(i18n.t(button))).clicked() {
+            *confirm = Some((what, count(ui.ctx(), what)));
         }
         return None;
     };
@@ -736,6 +756,8 @@ fn outside(ctx: &egui::Context, ring: egui::LayerId, id: egui::Id) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use eframe::egui::Key;
 
     use super::{General, OPTIONS_HEIGHT, PAGE, general_tab};
@@ -800,7 +822,7 @@ mod tests {
             let general = window(&h);
             h.app.options_tab = OptTab::Thumbnails;
             for asking in [None, Some(super::Emptying::Thumbnails), Some(super::Emptying::Copies)] {
-                h.app.purge_confirm = asking.map(|what| (what, (1234, 567 << 20)));
+                h.app.purge_confirm = asking.map(|what| (what, Arc::new((1234, 567 << 20).into())));
                 for _ in 0..3 {
                     h.frame(Vec::new());
                 }
@@ -1101,9 +1123,19 @@ mod tests {
         };
         let ask = |h: &mut Harness| {
             h.focus_somewhere();
-            h.app.purge_confirm = Some((super::Emptying::Thumbnails, crate::thumbcache::stats()));
+            h.app.purge_confirm = Some((super::Emptying::Thumbnails, super::count(&h.ctx, super::Emptying::Thumbnails)));
+            h.until(|a| a.purge_confirm.as_ref().is_some_and(|(_, found)| found.get().is_some_and(|f| f.0 == 3)), "the thumbnails counted");
             h.frame(Vec::new());
         };
+        // Not counted yet: nothing is asked, Enter empties nothing and Esc only gives up (N43.d4).
+        h.app.purge_confirm = Some((super::Emptying::Thumbnails, Arc::default()));
+        h.frame(Vec::new());
+        h.blur();
+        h.key(Key::Enter);
+        assert!(h.app.purge_confirm.is_some(), "Enter answered before the question");
+        h.key(Key::Escape);
+        settled();
+        assert!(h.app.options && h.app.purge_confirm.is_none() && crate::thumbcache::stats().0 == 3, "Esc did not give up the count only");
         ask(&mut h);
         h.blur();
         h.key(Key::Escape);
@@ -1150,7 +1182,7 @@ mod tests {
         }
         h.app.options_tab = OptTab::Thumbnails;
         h.focus_somewhere();
-        h.app.purge_confirm = Some((super::Emptying::Thumbnails, crate::thumbcache::stats()));
+        h.app.purge_confirm = Some((super::Emptying::Thumbnails, Arc::new(crate::thumbcache::stats().into())));
         // The writer busy with ordinary work: thumbnails of another folder still being saved.
         for i in 0..busy {
             let f = crate::source::File { path: format!("other/{i}.jpg"), size: 1, modified: "0".into() };
