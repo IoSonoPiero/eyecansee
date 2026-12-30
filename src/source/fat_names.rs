@@ -157,8 +157,11 @@ pub(crate) async fn table_before_close(path: std::path::PathBuf, size: u64) -> s
         if !goes(parent(&path)) {
             return Ok(());
         }
+        // One with nothing in it has no clusters, and is not there yet.
         #[cfg(target_os = "linux")]
-        longer(&path, size)?;
+        if size > 0 {
+            longer(&path, size)?;
+        }
         #[cfg(not(target_os = "linux"))]
         let _ = size;
         table_first(parent(&path))
