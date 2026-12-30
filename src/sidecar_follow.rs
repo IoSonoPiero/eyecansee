@@ -91,6 +91,11 @@ async fn found(op: &Store, path: &str, names: &HashSet<String>) -> Vec<Side> {
             // Larger than any sidecar: not one, and not read to know it (audit L30.5).
             Ok(size) if size > crate::sidecar::MAX => continue,
             Ok(_) => op.read(&full).await,
+            // An FTP server without SIZE (R16.1): read, no further than what tells that it is too large.
+            Err(e) if matches!(op, Store::Ftp(_)) && e.0 == "error-detail" => match op.read_range(&full, 0, crate::sidecar::MAX + 1).await {
+                Ok(xmp) if xmp.len() as u64 > crate::sidecar::MAX => continue,
+                read => read,
+            },
             Err(e) => Err(e),
         };
         let (xmp, unread) = match read {
