@@ -31,7 +31,7 @@ fn pdf_engine_text_live() {
     assert_eq!(hit.boxes.len(), 2, "on two lines");
     let found = e.find(&program, &pdf, 0, 10, crate::pdf_text::FIND_FLAGS, "perche").unwrap().unwrap();
     assert_eq!(found.pages[0].hits.len(), 1, "accents and case ignored");
-    assert!(started_once(e), "started again");
+    assert!(started(e, 1), "started again");
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn pdf_engine_live() {
     let want = vec![size(595.0, 842.0), size(842.0, 595.0), size(842.0, 595.0), size(1008.25, 612.5)];
     assert_eq!(e.sizes(&program, &mixed).unwrap(), Some(want));
     assert_eq!(e.sizes(&program, &dir.join("none.pdf")).unwrap_err().0, "pdf-error-read");
-    assert!(started_once(e), "started again");
+    assert!(started(e, 1), "started again");
     // Many pages, through the engine, with the time: the first request opens the file.
     let many = dir.join("many.pdf");
     let list: Vec<(f32, f32, u32)> = (0..500).map(|i| (400.0 + (i % 4) as f32 * 100.0, 800.0, if i % 3 == 0 { 90 } else { 0 })).collect();
@@ -180,7 +180,9 @@ fn pdf_engine_write_live() {
     assert!(file.rebuild(4, "3 1").unwrap().is_some_and(|new| new.bytes.starts_with(b"%PDF")));
     assert_eq!(e.count(&program, &pdf), Ok(4), "the file is still the one asked about");
     assert_eq!(std::fs::read(&pdf).unwrap(), before);
-    assert!(started_once(e), "started again");
+    // A new PDF is made by an engine asked about no other (M30.2): started again before each of the
+    // two asked for after the sizes of `new.pdf`.
+    assert!(started(e, 3), "started {} times", e.starts.load(std::sync::atomic::Ordering::SeqCst));
 }
 
 /// The words of the tags that may stay in a new PDF, said by engine 1.6 (protocol 3): here of a PDF
@@ -206,9 +208,9 @@ fn pdf_engine_words_live() {
     }
 }
 
-/// Started once: in its box, or, on Windows where the box does not work for it (an SSH session, where
-/// its PDFium does not start in it), once more outside it.
-fn started_once(e: &Engine) -> bool {
+/// Started `times` times: each in its box, or, on Windows where the box does not work for it (an
+/// SSH session, where its PDFium does not start in it), each once more outside it.
+fn started(e: &Engine, times: u64) -> bool {
     let n = e.starts.load(std::sync::atomic::Ordering::SeqCst);
-    n == 1 || (cfg!(windows) && n == 2 && e.running.lock().unwrap().as_ref().is_some_and(|r| !r.child.boxed))
+    n == times || (cfg!(windows) && n == 2 * times && e.running.lock().unwrap().as_ref().is_some_and(|r| !r.child.boxed))
 }
