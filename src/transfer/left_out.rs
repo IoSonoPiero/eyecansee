@@ -34,13 +34,31 @@ pub(super) fn not_to_come(p: &Progress, file: bool, size: u64, was: u64) {
 /// The folder `dest` made for `from`, if it is not there; `false` when the phone does not take its
 /// name, or refuses it for no reason it names (`left_to_say`). `merge`: in a merge, the names
 /// there, and whether it is below the folder merged: Undo is then told of one that was not there.
-pub(super) async fn make_folder(to: &Store, (from, dest): (&str, &str), merge: Option<(&mut Present, bool)>, p: &Progress) -> Result<bool, Error> {
+/// A new one has the permissions of `from`, of `op`, and until the end of the paste what is needed to write in it
+/// (`Progress::folders`).
+pub(super) async fn make_folder((op, to): (&Store, &Store), (from, dest): (&str, &str), merge: Option<(&mut Present, bool)>, p: &Progress) -> Result<bool, Error> {
     let mut new = false;
     if let Some((there, below)) = merge {
         new = below && there.has(to, dest).await == Some(false);
         there.made(to, dest).await;
     }
+    let like = super::item::rights(op, from, (to, dest)).await.zip(to.local_file(dest));
+    let there = |folder: std::path::PathBuf| crate::source::off(move || folder.symlink_metadata().is_ok());
+    let like = match like {
+        Some((_, folder)) if there(folder.clone()).await? => None,
+        like => like,
+    };
     let made = crate::stick::undone(to, dest, to.create_dir(dest).await).await;
+    if made.is_ok()
+        && let Some((like, folder)) = like
+    {
+        let begun = crate::source::off(move || {
+            let _ = std::fs::File::open(&folder).map(|new| like.begin(&new));
+            (folder, like)
+        });
+        let begun = begun.await?;
+        p.folders.lock().unwrap().push(begun);
+    }
     if let Err(e) = &made
         && left_to_say((from, dest), e, p)
     {
@@ -136,7 +154,7 @@ mod tests {
                 std::fs::write(dir.join("stick"), "").unwrap();
             }
             let p = Progress::default();
-            let made = tokio::runtime::Runtime::new().unwrap().block_on(make_folder(&op, ("a/album/", "stick/album/"), None, &p));
+            let made = tokio::runtime::Runtime::new().unwrap().block_on(make_folder((&op, &op), ("a/album/", "stick/album/"), None, &p));
             std::fs::remove_dir_all(&dir).unwrap();
             let e = made.unwrap_err();
             assert_eq!(e == ("error-detail", crate::stick::GONE.to_string()), pulled, "{e:?}");

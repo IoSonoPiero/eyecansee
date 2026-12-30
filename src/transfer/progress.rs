@@ -33,6 +33,9 @@ pub struct Progress {
     pub touched: Mutex<Vec<String>>,
     /// Destination folders whose new names are not known to be on the disk yet (`on_disk`).
     pub unsynced: Mutex<std::collections::BTreeSet<String>>,
+    /// The folders made on this computer, parents first, with the permissions of their originals: a read-only one can
+    /// be written in until the end (`folders_done`).
+    pub(crate) folders: Mutex<Vec<(std::path::PathBuf, crate::replace::rights::Rights)>>,
     /// Seconds spent looking, for the log.
     pub looked: Mutex<f64>,
     /// When the copy itself started, after looking: the UI works out speed and time left from it.
@@ -134,6 +137,13 @@ pub struct Progress {
 }
 
 impl Progress {
+    /// Nothing more is written in the `folders`.
+    pub(super) async fn folders_done(&self) {
+        let folders = std::mem::take(&mut *self.folders.lock().unwrap());
+        // The deepest first: one that cannot be entered would hold them.
+        let _ = crate::source::off(move || folders.iter().rev().for_each(|(folder, like)| like.end(folder))).await;
+    }
+
     /// `from` arrived whole as `to` (`file_undo::Did::Item`).
     pub(super) fn arrived(&self, from: &str, to: &str) {
         self.did.lock().unwrap().push(crate::file_undo::Did::Item { from: from.to_string(), to: to.to_string() });

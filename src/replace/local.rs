@@ -351,7 +351,7 @@ pub(crate) fn keep(f: &File, real: &Path, meta: &Metadata) {
     }
     let _ = f.set_permissions(meta.permissions());
     #[cfg(target_os = "linux")]
-    copy_xattrs(real, f);
+    copy_xattrs(real, f, |_| true);
     #[cfg(not(target_os = "linux"))]
     let _ = real;
 }
@@ -360,28 +360,34 @@ pub(crate) fn keep(f: &File, real: &Path, meta: &Metadata) {
 #[cfg(windows)]
 fn keep(_: &File, _: &Path, _: &Metadata) {}
 
-/// Every extended attribute of `from` set on `to`: user ones, the ACL, the SELinux label. One
-/// that cannot be set (`trusted.*` without privileges, a disk without them) is skipped.
+/// Every extended attribute of `from` whose name is one of `which` set on `to`: user ones, the ACL, the SELinux label.
+/// One that cannot be set (`trusted.*` without privileges, a disk without them) is skipped. Whether all are there.
 #[cfg(target_os = "linux")]
-fn copy_xattrs(from: &Path, to: &File) {
+pub(super) fn copy_xattrs(from: &Path, to: &File, which: impl Fn(&[u8]) -> bool) -> bool {
     use std::ffi::CString;
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
-    let Ok(from) = CString::new(from.as_os_str().as_bytes()) else { return };
+    let Ok(from) = CString::new(from.as_os_str().as_bytes()) else { return true };
     // SAFETY: `from` is a C string; `xattr_bytes` passes a null buffer with length 0 (the size
     // only), or a buffer of `len` bytes.
-    let Some(list) = xattr_bytes(|buf, len| unsafe { libc::listxattr(from.as_ptr(), buf.cast(), len) }) else { return };
-    for name in list.split(|b| *b == 0).filter(|n| !n.is_empty()) {
+    let Some(list) = xattr_bytes(|buf, len| unsafe { libc::listxattr(from.as_ptr(), buf.cast(), len) }) else { return true };
+    let mut all = true;
+    for name in list.split(|b| *b == 0).filter(|n| !n.is_empty() && which(n)) {
         let Ok(name) = CString::new(name) else { continue };
         // SAFETY: as `listxattr` above, with `name` a C string too.
-        let Some(value) = xattr_bytes(|buf, len| unsafe { libc::getxattr(from.as_ptr(), name.as_ptr(), buf.cast(), len) }) else { continue };
+        let Some(value) = xattr_bytes(|buf, len| unsafe { libc::getxattr(from.as_ptr(), name.as_ptr(), buf.cast(), len) }) else {
+            all = false;
+            continue;
+        };
         // SAFETY: the descriptor of `to`, open for the call; `name` a C string; `value`'s bytes
         // with their length, read only.
         let set = unsafe { libc::fsetxattr(to.as_raw_fd(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0) };
         if set != 0 {
             log!("replace: attribute {name:?} not kept: {}", std::io::Error::last_os_error());
+            all = false;
         }
     }
+    all
 }
 
 /// What a call of the `getxattr` family gives: its size asked first, then the bytes (asked again

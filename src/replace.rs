@@ -12,6 +12,7 @@ mod in_place;
 #[cfg(windows)]
 mod like;
 mod local;
+pub(crate) mod rights;
 pub(crate) mod seen;
 mod together;
 mod went;
@@ -141,19 +142,29 @@ pub(crate) async fn write_file(op: &Store, path: &str, size: u64, chunks: Chunks
 /// A new file never has its name before it is whole, where that can be done (`fresh`, D16D);
 /// elsewhere its name is taken first (`take_name`; under gvfs, where nothing takes a name for us,
 /// only asked: question 24). Which of the two is asked once: a name neither taken nor given at the
-/// end could be another file's.
+/// end could be another file's. A new file that is a copy of one of this computer has its permissions (`rights::given`).
 pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>, away: Option<source::Deletion>, modified: Option<std::time::SystemTime>) -> Result<Option<crate::replaced::Away>, source::Error> {
-    let hidden = fresh::hides(op, path);
+    let (hidden, like) = (fresh::hides(op, path), rights::here());
     let existed = match existed {
-        None if hidden => Some(op.exists(path).await),
+        None if hidden || like.is_some() => Some(op.exists(path).await),
         e => e,
     };
-    match existed {
-        Some(false) if hidden => return fresh::write(op, path, size, chunks).await.map(|()| None),
-        Some(false) => take_name(op, path).await?,
-        _ => {}
+    let written = match existed {
+        Some(false) if hidden => fresh::write(op, path, size, chunks).await.map(|()| None),
+        _ => {
+            if existed == Some(false) {
+                take_name(op, path).await?;
+            }
+            write_here(op, path, size, chunks, existed, away, modified).await
+        }
+    };
+    if written.is_ok()
+        && existed == Some(false)
+        && let Some((like, new)) = like.zip(op.local_file(path))
+    {
+        source::off(move || like.end(&new)).await?;
     }
-    write_here(op, path, size, chunks, existed, away, modified).await
+    written
 }
 
 /// `write_replacing`, a new file written under its own name.
