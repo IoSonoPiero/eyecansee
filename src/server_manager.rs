@@ -488,6 +488,66 @@ mod tests {
         assert_eq!(save(&mut h, "changed again"), None, "said twice");
     }
 
+    /// "Save the master password" pressed, its thread held at the lock of the servers until what is
+    /// returned is dropped.
+    fn setting_held(h: &mut Harness) -> crate::proc_lock::Held {
+        let password = "Made-up-master-password-for-the-tests".to_string();
+        h.app.server_manager.as_mut().unwrap().master = Change::New { first: password.clone(), again: password };
+        h.keep_painted = true;
+        for _ in 0..30 {
+            h.frame(Vec::new());
+        }
+        let at = button_at(h, &h.app.i18n.t("vault-save"));
+        let held = crate::servers::hold().expect("the lock");
+        h.click(at);
+        h.until(|_| crate::proc_lock::waited_for("servers.lock".as_ref()), "the master password at the lock");
+        assert!(form(h).setting.is_some(), "not being set");
+        held
+    }
+
+    /// R10.1 and R12.3: the ✕ of EyeCanSee while the new master password is being set waits for its
+    /// end, then EyeCanSee closes by itself, the servers encrypted; the end without a ✕ (the session's)
+    /// waits too. Save and connect cannot be pressed meanwhile.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_close_waits_for_the_new_master_password() {
+        if own_folder("server_manager::tests::the_close_waits_for_the_new_master_password") {
+            return;
+        }
+        let mut h = manager("srv-close-setting");
+        let held = setting_held(&mut h);
+        assert_eq!(super::can_save(form(&h)), Err(Some("srv-master-first")));
+        assert!(crate::save_end::any(), "an end without a ✕ would not wait for it");
+        assert!(!h.close(), "closed, the master password not set");
+        for _ in 0..5 {
+            h.frame(Vec::new());
+        }
+        assert!(h.app.ending.quitting.is_none(), "closing before the master password is set");
+        drop(held);
+        h.until(|a| a.ending.quitting.is_some(), "EyeCanSee closes by itself");
+        assert!(crate::servers::encrypted(), "the master password not set");
+        assert!(h.close(), "its own close held back");
+    }
+
+    /// R10.1: the new master password that cannot be set keeps EyeCanSee open after the ✕, with why;
+    /// the next ✕ closes it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_master_password_not_set_is_said_after_the_close() {
+        if own_folder("server_manager::tests::a_master_password_not_set_is_said_after_the_close") {
+            return;
+        }
+        let mut h = manager("srv-close-failed");
+        let held = setting_held(&mut h);
+        assert!(!h.close(), "closed, the master password not set");
+        // Something else in the place of the file: it cannot be written.
+        std::fs::create_dir_all(crate::settings::config_path("servers.vault").unwrap()).unwrap();
+        drop(held);
+        h.until(|a| a.server_manager.as_ref().is_some_and(|f| f.setting.is_none()), "its end");
+        assert!(form(&h).error.is_some() && h.app.ending.quitting.is_none(), "not said: {:?}", form(&h).error);
+        assert!(h.close(), "the next ✕ held back");
+    }
+
     /// #130: the master password changed in another window while this one still has the old key,
     /// nothing saved here in between: File > Server manager asks for the password, as when the
     /// servers are locked, and does not open on an empty list.

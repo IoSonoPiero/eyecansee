@@ -262,7 +262,10 @@ impl App {
         ui.horizontal(|ui| {
             if ui.add_enabled(idle && same && score >= STRONG, egui::Button::new(t("vault-save"))).clicked() {
                 let password = first.clone();
-                f.setting = Some(aside(ui.ctx(), move || servers::set_password(&password).map_err(|e| e.to_string())));
+                // The end waits for it (`save_end`), and the ✕ too (`close_during_master`).
+                let set = crate::save_end::under_way(async move { servers::set_password(&password).map_err(|e| e.to_string()) });
+                let rt = self.rt.handle().clone();
+                f.setting = Some(aside(ui.ctx(), move || rt.block_on(set)));
             }
             if ui.add_enabled(idle, egui::Button::new(t("delete-no"))).clicked() {
                 f.master = Change::None;

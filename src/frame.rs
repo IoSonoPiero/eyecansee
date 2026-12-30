@@ -35,7 +35,7 @@ impl App {
         let others = converting || self.transfer.is_some() || self.undoing_files();
         // After "Close EyeCanSee" to the phone at work alone nothing of the copy holds the ✕: the
         // other jobs ask, or a file being saved elsewhere was cut off.
-        let jobs = self.close_during_jobs(ctx, others && self.ending.quit_phone.confirmed.is_none());
+        let jobs = self.close_during_jobs(ctx, others && self.ending.quit_phone.confirmed.is_none()) || self.close_during_master(ctx);
         // The editor closed after the ✕ with the option off: EyeCanSee now.
         self.quit_after_editor(ctx);
         // The ✕ (`window_close`): over the editor the page takes it (`edit_page`); in the viewer
@@ -344,6 +344,7 @@ impl App {
         self.host_window(ctx);
         self.address_window(ctx);
         self.server_manager_window(ctx);
+        self.quit_after_master(ctx);
         self.bookmarks_window(ctx);
         self.unlock_window(ctx);
         #[cfg(feature = "pdf")]

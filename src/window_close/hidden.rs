@@ -85,10 +85,10 @@ impl App {
     }
 
     /// The ✕ would ask first, or wait for something: changes not saved, a page that keeps them
-    /// (the editor, Save as…, the pages of a PDF), a job under way. Wider than the questions: a
-    /// close held back for nothing only shows the window, which then closes.
+    /// (the editor, Save as…, the pages of a PDF), a job under way, a new master password being set.
+    /// Wider than the questions: a close held back for nothing only shows the window, which then closes.
     fn close_would_ask(&self) -> bool {
-        self.holds_outside() || self.turn_unsaved() || self.transfer.is_some() || self.undoing_files() || self.batch.is_some() || self.jobs_would_ask()
+        self.setting_master() || self.holds_outside() || self.turn_unsaved() || self.transfer.is_some() || self.undoing_files() || self.batch.is_some() || self.jobs_would_ask()
     }
 }
 
