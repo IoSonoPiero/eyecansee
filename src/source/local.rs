@@ -317,8 +317,16 @@ pub(super) fn rename_new(from: &Path, to: &Path, back: bool) -> Result<(), Error
 /// `rename_new` of the capitals alone, through a hidden name: `from` has its own back at an error.
 pub(super) fn rename_by_step(from: &Path, to: &Path, back: bool) -> std::io::Result<()> {
     let step = (0..).map(|i| from.with_file_name(format!(".eyecansee-rename-{}-{i}", std::process::id()))).find(|p| p.symlink_metadata().is_err()).unwrap_or_default();
-    // Also the first can fail once done, not written to the disk (`fat_names`).
-    rename_waiting(from, &step, back).and_then(|()| rename_waiting(&step, to, back)).inspect_err(|_| {
+    // The hidden name is not written to the disk (`fat_names`): a stick pulled out there had the item under that one alone.
+    #[cfg(windows)]
+    rename_waiting(from, &step, back)?;
+    #[cfg(not(windows))]
+    std::fs::rename(from, &step)?;
+    rename_waiting(&step, to, back).inspect_err(|_| {
+        // It can fail once done, not written to the disk: back by way of the hidden name too.
+        if step.symlink_metadata().is_err() {
+            let _ = rename_back(to, &step);
+        }
         let _ = rename_back(&step, from);
     })
 }

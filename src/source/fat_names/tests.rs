@@ -236,6 +236,28 @@ fn a_rename_through_a_hidden_name_gives_it_back() {
     assert!(names.len() == 2 && from.exists(), "{names:?}");
 }
 
+/// The capitals alone: the name hidden for a moment is never the one written to the disk (K30.1), and an error gives the
+/// item its own back, by way of the hidden one: asked directly, a FAT disk does nothing.
+#[test]
+fn a_rename_of_the_capitals_is_written_under_the_new_name_alone() {
+    let s = stick("capitals");
+    let (from, to) = (s.dir.join("stick/a/x.jpg"), s.dir.join("stick/a/X.jpg"));
+    let rename = || super::super::local::rename_by_step(&from, &to, true);
+    rename().unwrap();
+    let all = ["renamed stick/a/X.jpg", "item stick/a/X.jpg", "folder stick/a"];
+    assert_eq!(s.steps(), all);
+    for (n, on) in [(1, false), (1, true), (2, false), (2, true)] {
+        std::fs::rename(&to, &from).unwrap();
+        steps::fail(&s.dir, n, on);
+        rename().unwrap_err();
+        steps::fail(&s.dir, usize::MAX, false);
+        let did = s.steps();
+        assert_eq!((s.holds("stick/a/x.jpg").as_deref(), std::fs::read_dir(s.dir.join("stick/a")).unwrap().count()), (Some("stick/a/x.jpg"), 2), "{did:?}");
+        assert_eq!(did[..n + 2], [&all[..=n], &["renamed stick/a/(hidden)"]].concat(), "{did:?}");
+        std::fs::rename(&from, &to).unwrap();
+    }
+}
+
 /// Save over a file, which goes for good: the clusters of the new one are taken on the disk before its hidden
 /// name has them (`table_first`), and it has its own name there before the old one goes.
 /// On a disk that does not exchange names, one rename, the old one held until its name is off the disk.
