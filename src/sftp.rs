@@ -148,8 +148,8 @@ macro_rules! retry {
     }};
 }
 
-/// A folder being deleted (`Server::delete_but`): what is left of its listing, and whether all that
-/// was looked at went.
+/// A folder being looked through for a deletion (`Server::delete_but`): what is left of its listing,
+/// and whether all that was looked at goes.
 struct Level {
     path: String,
     left: std::vec::IntoIter<(String, FileAttributes)>,
@@ -385,20 +385,22 @@ impl Server {
     /// them: the links to folders a move left out, #183) and the folders that hold one; whether
     /// the folder went.
     /// The folders open from `path` down are kept in a list, not in calls one inside another, which
-    /// ended the stack of the thread before `MAX_DEPTH` (audit 30/12 T30c.2).
+    /// ended the stack of the thread before `MAX_DEPTH` (audit 30/12 T30c.2). Everything is listed before
+    /// anything goes: what stops the listing leaves the folder whole, as on FTP (R09.1).
     pub async fn delete_but(&self, path: &str, kept: &[String]) -> Result<bool, Error> {
         let mut open = vec![self.level(path, path.to_string()).await?];
-        loop {
-            let at = open.last_mut().expect("a folder open until the return");
+        // What goes, in order, each with whether it is a folder: one after what it holds.
+        let mut steps = Vec::new();
+        let mut whole = true;
+        while let Some(at) = open.last_mut() {
             let Some((name, a)) = at.left.next() else {
-                let went = at.emptied;
-                if went {
-                    self.remove_dir(&at.path).await?;
+                whole = at.emptied;
+                if whole {
+                    steps.push((std::mem::take(&mut at.path), true));
                 }
                 open.pop();
-                match open.last_mut() {
-                    Some(holding) => holding.emptied &= went,
-                    None => return Ok(went),
+                if let Some(holding) = open.last_mut() {
+                    holding.emptied &= whole;
                 }
                 continue;
             };
@@ -411,9 +413,13 @@ impl Server {
                 let below = self.level(path, format!("{child}/")).await?;
                 open.push(below);
             } else {
-                self.remove(&child, false).await?;
+                steps.push((child, false));
             }
         }
+        for (path, folder) in steps {
+            self.remove(&path, folder).await?;
+        }
+        Ok(whole)
     }
 
     /// The folder `path` of a deletion (`delete_but`), `top` or one below it, listed: no deeper than a

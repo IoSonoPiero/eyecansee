@@ -32,7 +32,7 @@
 //!   D2); of one made in `/up/`, `slow-…` or hidden as `.slow-…`, after 2 ms, and `held-…` or
 //!   `.held-…` when the test says so;
 //! - `/blank/`, whose listing goes on with answers of no names (audit 30/12 T30c.1), and `/deep/`,
-//!   folders one inside another (`deeper`, T30c.2);
+//!   `first.jpg` and folders one inside another (`deeper`, T30c.2), listed after it;
 //! - `/up/`, the only folder where new files can be made (TFS, 19/12): `a.jpg` and `full-b.jpg`
 //!   are there. A file made there is listed and read as it was written, and can be renamed, never
 //!   over another, as OpenSSH does (D16D, 24/12); every write of a
@@ -147,6 +147,7 @@ const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("", "slow", Item::Dir),
     ("", "blank", Item::Dir),
     ("", "deep", Item::Dir),
+    ("deep", "first.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("", "told-dir", Item::Dir),
     ("told-dir", TOLD_DIR, Item::Link("led-to")),
     ("", "led-to", Item::Dir),
@@ -811,7 +812,7 @@ async fn open() -> (PrivateKey, tokio::net::TcpListener) {
 fn listen(files: &[(&str, u64, &[u8])], key: PrivateKey, socket: tokio::net::TcpListener, port: u16) -> (Arc<Server>, Arc<World>) {
     let files = files.iter().map(|(name, declared, content)| (name.to_string(), *declared, content.to_vec())).collect();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), trash: Default::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), steps: Default::default(), limits: Mutex::default(), untold: Mutex::default(), dates: Mutex::default(), first_dates: Default::default(), writes: AtomicUsize::new(0), removes: AtomicUsize::new(0), over: AtomicUsize::new(0), open_dirs: AtomicUsize::new(0),deaf: Default::default(), blanks: AtomicUsize::new(0), at_request: Mutex::default(), alone: Default::default(), refused: AtomicUsize::new(0) });
+    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), trash: Default::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), steps: Default::default(), limits: Mutex::default(), untold: Mutex::default(), dates: Mutex::default(), first_dates: Default::default(), writes: AtomicUsize::new(0), removes: AtomicUsize::new(0), over: AtomicUsize::new(0), open_dirs: AtomicUsize::new(0), deaf: Default::default(), blanks: AtomicUsize::new(0), at_request: Mutex::default(), alone: Default::default(), refused: AtomicUsize::new(0) });
     // A login refused (`World::alone`) is refused at once, not after a second.
     let config = Arc::new(russh::server::Config { keys: vec![key], auth_rejection_time: std::time::Duration::ZERO, ..Default::default() });
     let mut listener = Listener(world.clone());

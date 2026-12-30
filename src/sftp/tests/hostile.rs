@@ -36,12 +36,13 @@ fn cancel_stops_a_folder_being_listed() {
 }
 
 /// T30c.2: folders one inside another without an end, deleted: stopped at `MAX_DEPTH`, as a copy
-/// is, with nothing deleted; it went down them all.
+/// is, with nothing deleted; it went down them all. Nor the file listed before them (R09.1).
 #[test]
 fn folders_without_an_end_are_not_deleted() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (server, world) = fake::start(&[]).await;
         assert_eq!(server.delete("deep/").await.map_err(|e| e.0), Err("error-too-deep"));
+        assert_eq!(world.removes.load(Ordering::SeqCst), 0, "a deletion asked");
         assert_eq!(world.names(&format!("deep{}", "/a".repeat(99))), ["a"], "the last folder deleted");
     });
 }
