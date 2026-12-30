@@ -102,18 +102,25 @@ pub fn exif(bytes: &[u8]) -> Option<Vec<u8>> {
     crate::meta::write_exif(&fields, little)
 }
 
+/// What `raw_decoder` says of a file refused for what it declares, for `decode::raw`.
+pub(crate) const COUNTS: &str = "the file declares more than it can hold";
+
 /// rawler's decoder for the file, never for one that begins as a JPEG with an EXIF segment
 /// (`FF D8 FF E1`): rawler 0.8.0 reads that as a Minolta "JPEG with EXIF" whatever its name, and
 /// its JPEG reader (`Jfif::parse`) goes round for ever on an APP1 segment it cannot read (a JPEG
 /// cut in its EXIF, renamed as a RAW, or a RAW damaged at its start: audits 3.18 and RW; fixed in
 /// dnglab's main by its PR #839, not yet in a release). Such a file gets the error rawler gives a
-/// file it does not know, and so does one whose directories ask for more memory than its length can
-/// need, or go round for ever (`raw_counts`). And a Sigma X3F, which rawler 0.8.0 never develops: it
-/// reads its EXIF from the wrong byte, and sets aside the GBs those numbers happen to say. Every
-/// call that asks rawler for a decoder goes through here.
+/// file it does not know, and so does a Sigma X3F, which rawler 0.8.0 never develops: it reads its
+/// EXIF from the wrong byte, and sets aside the GBs those numbers happen to say. One whose
+/// directories ask for more memory than its length can need, or go round for ever (`raw_counts`), is
+/// damaged (`COUNTS`). Every call that asks rawler for a decoder goes through here.
 pub(crate) fn raw_decoder(src: &RawSource) -> rawler::Result<Box<dyn rawler::decoders::Decoder>> {
     let bytes = src.buf();
-    if bytes.starts_with(&[0xFF, 0xD8, 0xFF, 0xE1]) || bytes.starts_with(b"FOVb") || !crate::raw_counts::sane(bytes) {
+    let unknown = bytes.starts_with(&[0xFF, 0xD8, 0xFF, 0xE1]) || bytes.starts_with(b"FOVb");
+    if !unknown && !crate::raw_counts::sane(bytes) {
+        return Err(rawler::RawlerError::DecoderFailed(COUNTS.into()));
+    }
+    if unknown {
         return Err(rawler::RawlerError::Unsupported { what: "No decoder found".into(), model: String::new(), make: String::new(), mode: String::new() });
     }
     rawler::get_decoder(src)

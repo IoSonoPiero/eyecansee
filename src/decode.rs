@@ -382,12 +382,12 @@ fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Fai
     // Wrong extension (e.g. an iPhone HEIC saved as .jpg): look at the content, then try
     // ImageMagick. The error shown is still the one from the decoder chosen by the extension (or,
     // for a format only ImageMagick reads, that it is missing: `magick_after`).
-    // A picture too large is not handed to the next decoder (`pixel_limit`).
+    // A picture too large, or a RAW refused, is not handed to the next decoder (`last_word`).
     let img = run(kind, bytes, name)
         // Neither HEIF nor JPEG XL inside: `image` recognises the rest from the content (a PNG named
         // .heic failed in builds without ImageMagick to fall back on).
         .or_else(|e| match sniff(bytes).unwrap_or(Kind::Image) {
-            _ if too_large(&*e) => Err(e),
+            _ if last_word(&*e) => Err(e),
             k if k != kind => run(k, bytes, name).map_err(|_| e),
             _ => Err(e),
         })
@@ -396,8 +396,15 @@ fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Fai
     Ok(img)
 }
 
-fn too_large(e: &(dyn Error + Send + Sync)) -> bool {
-    crate::pixel_limit::is_too_large(&e.to_string())
+/// An error after which no other reader is tried: a picture too large, or a RAW refused for what it
+/// declares (`refused_raw`; D532).
+fn last_word(e: &(dyn Error + Send + Sync)) -> bool {
+    crate::pixel_limit::is_too_large(&e.to_string()) || refused_raw(e)
+}
+
+/// Is `e` that of a RAW refused for what it declares (`raw`)?
+fn refused_raw(e: &(dyn Error + Send + Sync)) -> bool {
+    e.to_string().starts_with(crate::fault::JOB_UNREADABLE)
 }
 
 /// Without an RGBA copy in between: on a UHD photo the copy took as long as a third of the decoding.
@@ -694,7 +701,13 @@ pub fn app_icon(side: u32) -> Option<RgbaImage> {
 /// `full_image` is there for one that will).
 fn raw(bytes: &[u8]) -> Result<DynamicImage> {
     let src = RawSource::new_from_slice(bytes);
-    let decoder = crate::raw_meta::raw_decoder(&src)?;
+    let decoder = crate::raw_meta::raw_decoder(&src).map_err(|e| match e {
+        rawler::RawlerError::DecoderFailed(why) if why == crate::raw_meta::COUNTS => {
+            log!("decode: RAW: {why}");
+            Box::from(crate::fault::said(crate::fault::JOB_UNREADABLE, ""))
+        }
+        e => Box::<dyn Error + Send + Sync>::from(e),
+    })?;
     crate::raw_meta::tiff_size(decoder.as_ref(), &src, bytes)?;
     let params = RawDecodeParams::default();
     let mut img = match decoder.full_image(&src, &params) {
