@@ -229,8 +229,8 @@ fn pdf_doc(c: u8) -> char {
 }
 
 /// The file `data` with the layers `hidden` (places in `/OCGs`) off and all the others on, as an
-/// update added to its bytes (taken, not copied); `None` when it cannot be changed.
-pub fn with_hidden(data: Vec<u8>, hidden: &[u32]) -> Option<Vec<u8>> {
+/// update added to a copy of its bytes, the only one made; `None` when it cannot be changed.
+pub fn with_hidden(data: impl Into<hayro::hayro_syntax::PdfData>, hidden: &[u32]) -> Option<Vec<u8>> {
     let pdf = Pdf::new(data).ok()?;
     let f = find(&pdf)?;
     build(pdf.data().as_ref(), &pdf, &f, hidden)
