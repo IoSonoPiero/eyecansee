@@ -2,9 +2,7 @@
 //! document as read is written again, so its layers, blocks, layouts, styles and objects stay
 //! (as many of the original's attributes as possible).
 
-use std::io::Cursor;
-
-use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter};
+use acadrust::{CadDocument, DwgWriter, DxfWriter};
 
 /// The two formats a drawing can be saved in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -29,11 +27,7 @@ pub fn can_convert(name: &str) -> bool {
 }
 
 fn document(bytes: &[u8], name: &str) -> Result<CadDocument, String> {
-    if name.to_lowercase().ends_with(".dwg") {
-        DwgReader::from_stream(Cursor::new(bytes)).read().map_err(|e| e.to_string())
-    } else {
-        DxfReader::from_reader(Cursor::new(bytes.to_vec())).and_then(|r| r.read()).map_err(|e| e.to_string())
-    }
+    crate::cad_dxf::document(bytes, name).map_err(|e| e.to_string())
 }
 
 /// Why `convert_checked` gave no file.

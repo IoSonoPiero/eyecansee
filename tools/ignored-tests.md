@@ -199,6 +199,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `cad_convert_live` (src/cad_convert.rs): drawings of your own: EYECANSEE_CAD
 - `cad_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD
 - `cad_size_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD_SIZE
+- `counts_live` (src/cad_dxf/tests.rs): drawings of your own: EYECANSEE_CAD
 - `copy_jobs_live` (src/audio_job.rs): needs FFmpeg and a video: EYECANSEE_VIDEO
 - `mp4_tags_live` (src/mp4/tags_tests.rs): videos of your own: EYECANSEE_TAGS_IN, EYECANSEE_TAGS_OUT
 - `count_time_live` (src/model_limit.rs): a measure: EYECANSEE_COUNT_FILES, in --release

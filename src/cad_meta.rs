@@ -86,12 +86,7 @@ fn is_number(k: &str) -> bool {
 
 /// The document of a DWG or DXF, without drawing it.
 fn document(bytes: &[u8], name: &str) -> Option<CadDocument> {
-    let cursor = std::io::Cursor::new(bytes);
-    if name.to_lowercase().ends_with(".dwg") {
-        acadrust::DwgReader::from_stream(cursor).read().ok()
-    } else {
-        acadrust::DxfReader::from_reader(std::io::Cursor::new(bytes.to_vec())).and_then(|r| r.read()).ok()
-    }
+    crate::cad_dxf::document(bytes, name).ok()
 }
 
 /// The Drawing box of the details panel (`meta::Group::Drawing`): the properties, then the

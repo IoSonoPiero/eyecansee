@@ -36,6 +36,7 @@ mod cad_geom;
 mod cad_compare;
 mod cad_compare_view;
 mod cad_convert;
+mod cad_dxf;
 mod cad_hpgl;
 mod cad_image;
 mod cad_layers;

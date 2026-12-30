@@ -69,6 +69,32 @@ pub(crate) fn styled(files: &[String]) -> String {
     dxf(&section("TABLES", &format!("0\nTABLE\n2\nSTYLE\n70\n{}\n{styles}0\nENDTAB\n", files.len())), "", "")
 }
 
+/// C30b.2, C30b.d5: a record says how many elements follow it and holds none. The library made
+/// them all, also some for each of others: refused, or read without making them.
+#[test]
+fn c30b_2_counts_beyond_what_the_file_holds() {
+    let object = |record: &str, class: &str, pairs: &str| dxf("", "", &format!("0\n{record}\n5\nAB\n330\n0\n100\n{class}\n{pairs}"));
+    let entity = |pairs: &str| dxf("", pairs, "");
+    let hatch = "0\nHATCH\n8\n0\n2\nMADEUP\n70\n0\n91\n0\n";
+    let cases = [
+        ("points of a line style", object("LSPOINTCOMPONENT", "AcDbLSPointComponent", "93\n1000000\n")),
+        ("strokes of a line style", object("LSSTROKEPATTERNCOMPONENT", "AcDbLSStrokePatternComponent", "93\n1000000\n")),
+        ("rows of every column", object("DATATABLE", "AcDbDataTable", &format!("70\n0\n90\n20\n91\n100000\n1\nT\n{}", "92\n1\n2\nmade up\n".repeat(20)))),
+        ("entries of every manager", object("CONTEXTDATAMANAGER", "AcDbContextDataManager", &format!("340\n0\n90\n20\n{}", "91\n100000\n".repeat(20)))),
+        ("rows of a table", entity("0\nACAD_TABLE\n8\n0\n100\nAcDbTable\n91\n1000000\n92\n1\n142\n5\n")),
+        ("lines of a pattern", entity(&format!("{hatch}{}", "78\n32767\n".repeat(20)))),
+    ];
+    for (what, file) in cases {
+        let (r, held) = peak(|| read(file.as_bytes(), "a.dxf"));
+        assert!(r.is_err() || held < 8 << 20, "{what}: {} MB for a file of {} bytes", held >> 20, file.len());
+        // Written with the escapes that the library undoes: the same.
+        let hidden = file.replace("1000000", "\\U+0031000000").replace("100000\n", "\\U+003100000\n").replace("32767", "\\U+00332767");
+        let (r, held) = peak(|| read(hidden.as_bytes(), "a.dxf"));
+        assert!(r.is_err() || held < 8 << 20, "{what}, with escapes: {} MB", held >> 20);
+    }
+    assert!(read(entity(&format!("{hatch}78\n1\n53\n0\n43\n0\n44\n0\n45\n0\n46\n1\n79\n0\n")).as_bytes(), "a.dxf").is_ok());
+}
+
 /// C30b.3: a text, and the dashes of a line, counted as two points however long: 2500 places of a
 /// text of 1000 letters, or of a line with 500 dashes, kept megabytes for 5000 points.
 #[test]

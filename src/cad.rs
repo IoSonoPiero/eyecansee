@@ -4,11 +4,9 @@
 //! The entities' points are in `cad_shape`, units and sizes in `cad_units`.
 // ponytail: one picture of the whole drawing; zooming in shows its pixels, not new detail
 
-use std::io::Cursor;
-
 use acadrust::entities::{Dimension, EntityType};
 use acadrust::types::{Color, Vector3};
-use acadrust::{CadDocument, DwgReader, DxfError, DxfReader};
+use acadrust::{CadDocument, DxfError};
 
 use crate::cad_geom::{self, Affine, P};
 use crate::cad_shape::{boundary, shape};
@@ -154,11 +152,7 @@ fn read_as(bytes: &[u8], name: &str, sibling: crate::model::Sibling, layouts: bo
     if [".plt", ".hpgl", ".hpg", ".hgl"].iter().any(|e| lower.ends_with(e)) {
         return crate::cad_hpgl::read(bytes);
     }
-    let doc = if lower.ends_with(".dwg") {
-        DwgReader::from_stream(Cursor::new(bytes)).read().map_err(|e| not_read(name, e))?
-    } else {
-        DxfReader::from_reader(Cursor::new(bytes.to_vec())).and_then(|r| r.read()).map_err(|e| not_read(name, e))?
-    };
+    let doc = crate::cad_dxf::document(bytes, name).map_err(|e| not_read(name, e))?;
     let (layers, index) = crate::cad_layers::table(&doc);
     let index = std::rc::Rc::new(index);
     let summary = crate::cad_meta::summary(&crate::cad_meta::props(&doc));
@@ -779,6 +773,10 @@ pub(crate) mod heavy_tests;
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
+    use acadrust::{DwgReader, DxfReader};
+
     use super::*;
 
     const DXF: &str = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n62\n1\n10\n0\n20\n0\n30\n0\n11\n100\n21\n50\n31\n0\n0\nCIRCLE\n8\n0\n10\n50\n20\n25\n30\n0\n40\n10\n0\nTEXT\n8\n0\n10\n5\n20\n5\n30\n0\n40\n3\n1\nA & B\n0\nENDSEC\n0\nEOF\n";
