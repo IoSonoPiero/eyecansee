@@ -453,6 +453,11 @@ impl Gpu {
         Some(t.id)
     }
 
+    /// The model asked for last never came onto the card (`Coming::dead`): it is not drawn here.
+    pub(crate) fn failed(&self) -> bool {
+        self.coming.as_ref().is_some_and(|c| c.dead)
+    }
+
     /// The bytes of `mesh` asked of a thread of their own (`prepare::model`): three vertices per
     /// triangle, grouped by pictures, in pieces of at most 128 MB or the card's limit, and the
     /// pictures with their copies. The thread hands each piece over only when a frame takes it

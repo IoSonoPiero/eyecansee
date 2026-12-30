@@ -38,6 +38,10 @@ pub(super) fn run(cmd: &mut Command, dir: &Path, stop: Option<usize>) -> std::io
             continue;
         }
         if ran.killed {
+            // A thread or program begun as the others were killed, not among them: left stopped, it was
+            // waited for without end (audit 30/12 N27.d1).
+            // SAFETY: only what this run started, just stopped: not waited for to its end yet.
+            unsafe { libc::kill(tid, libc::SIGKILL) };
             continue;
         }
         let (sig, event) = (libc::WSTOPSIG(status), status >> 16);

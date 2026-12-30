@@ -199,7 +199,8 @@ impl Pano {
         let fov = view.fov.clamp(NARROWEST, widest);
         let v = View { fov, ..view };
         let [half_w, half_h] = [v.across(size, 0) / 2.0, v.across(size, 1) / 2.0];
-        let inside = |c: f32, low: f32, high: f32, half: f32| if high - low <= 2.0 * half { (low + high) / 2.0 } else { c.clamp(low + half, high - half) };
+        // `half` is not a number on a screen of no pixels (audit 30/12 N29.d1): the middle then.
+        let inside = |c: f32, low: f32, high: f32, half: f32| if high - low > 2.0 * half { c.max(low + half).min(high - half) } else { (low + high) / 2.0 };
         let yaw = if self.round() { wrap(view.yaw) } else { inside(view.yaw, self.lon0, self.lon0 + self.lon_span, half_w) };
         let (bottom, top) = (self.lat_top - self.lat_span, self.lat_top);
         let pitch = if self.lat_span >= PI - 1e-3 { view.pitch.clamp(-FRAC_PI_2, FRAC_PI_2) } else { inside(view.pitch, bottom, top, half_h) };
@@ -387,6 +388,15 @@ mod tests {
             let (lon, lat) = lon_lat(v.ray(corner, screen));
             assert!(lon.abs() <= deg(91.0) && lat.abs() <= deg(46.0), "corner {corner:?} off the picture with {v:?}");
         }
+    }
+
+    /// Audit 30/12 N29.d1: a screen of no pixels (a window made as small as it goes) leaves the view of a
+    /// partial panorama in its middle: its field of view is no number there, and `clamp` panicked.
+    #[test]
+    fn a_partial_panorama_on_a_screen_of_no_pixels() {
+        let p = from_xmp(&xmp(r#"GPano:ProjectionType="equirectangular" GPano:FullPanoWidthPixels="3600" GPano:FullPanoHeightPixels="1800" GPano:CroppedAreaImageWidthPixels="1800" GPano:CroppedAreaImageHeightPixels="900" GPano:CroppedAreaLeftPixels="900" GPano:CroppedAreaTopPixels="450""#)).unwrap();
+        let v = p.clamped(View { yaw: deg(20.0), pitch: deg(10.0), fov: FIRST_FOV }, [0.0, 0.0]);
+        assert!(close([v.yaw, v.pitch], [0.0, 0.0], 1e-4) && v.fov.is_finite(), "{v:?}");
     }
 
     /// #188: on a whole panorama 3600 × 1800 (a pixel every 0.1°), the pixel of each direction:
