@@ -278,7 +278,8 @@ fn stroke_attributes(line: &Stroke, s: f64, thin: f32) -> String {
 
 fn escape(s: &str) -> String {
     s.chars()
-        .filter(|c| !c.is_control())
+        // Neither is allowed in XML: with one the whole drawing was not drawn.
+        .filter(|c| !c.is_control() && !matches!(c, '\u{FFFE}' | '\u{FFFF}'))
         .map(|c| match c {
             '&' => "&amp;".to_string(),
             '<' => "&lt;".to_string(),

@@ -6,6 +6,17 @@ use super::{Drawing, Item, read, read_with};
 use crate::model_limit::{DRAWING_ENTITIES, too_many};
 use crate::test_alloc::peak;
 
+/// N55.4: one U+FFFE or U+FFFF in a text, not allowed in XML, left the whole drawing not drawn.
+#[test]
+fn n55_4_a_text_with_characters_not_of_xml() {
+    for c in ['\u{FFFE}', '\u{FFFF}'] {
+        let d = read(dxf("", &format!("0\nTEXT\n8\n0\n10\n0\n20\n0\n30\n0\n40\n10\n1\nA\\U+{:04X}B\n", c as u32), "").as_bytes(), "a.dxf").unwrap();
+        assert!(d.items.iter().any(|i| matches!(i, Item::Text { text, .. } if text.contains(c))), "the text read with it");
+        let drawn = crate::decode::cad_render(&d, 100, None).map(|_| ());
+        assert_eq!(drawn, Ok(()), "U+{:04X}", c as u32);
+    }
+}
+
 fn section(name: &str, body: &str) -> String {
     format!("0\nSECTION\n2\n{name}\n{body}0\nENDSEC\n")
 }
