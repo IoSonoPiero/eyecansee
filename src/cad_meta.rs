@@ -39,16 +39,7 @@ pub(crate) fn props(doc: &CadDocument) -> Props {
 /// The attributes (tag, value) of the title block: on the first layout, in tab order, with a
 /// block that has some, the one with the most filled in; without layouts, in the model space.
 fn title_block(doc: &CadDocument) -> Vec<(String, String)> {
-    let mut layouts: Vec<&acadrust::objects::Layout> = doc
-        .objects
-        .values()
-        .filter_map(|o| match o {
-            acadrust::objects::ObjectType::Layout(l) if !l.name.eq_ignore_ascii_case("Model") => Some(l),
-            _ => None,
-        })
-        .collect();
-    layouts.sort_by_key(|l| l.tab_order);
-    let sheets = layouts.iter().filter_map(|l| doc.block_records.iter().find(|b| b.handle == l.block_record)).map(|b| richest(doc.entities_in_block(&b.name)));
+    let sheets = crate::cad_layout::in_tab_order(doc).into_iter().filter_map(|l| doc.block_records.iter().find(|b| b.handle == l.block_record)).map(|b| richest(doc.entities_in_block(&b.name)));
     sheets.chain(std::iter::once_with(|| richest(doc.model_space_entities()))).find(|a| !a.is_empty()).unwrap_or_default()
 }
 

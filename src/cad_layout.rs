@@ -20,11 +20,9 @@ type Fonts = std::rc::Rc<std::collections::HashMap<String, crate::cad_text::Font
 /// The drawing's layers and their numbers by name (`cad_layers::table`).
 pub(crate) type Layers<'a> = (&'a [crate::cad_layers::Layer], &'a std::rc::Rc<std::collections::HashMap<String, u32>>);
 
-/// Every layout with something on it, in tab order; a layout that cannot be drawn is left out.
-/// `spent`: what the model spent of the file's caps, which the layouts share (`cad::Spent`), and
-/// then what the file spent in all; `pictures`: those of the file, the model's and then all of
-/// them (`cad_image::Pictures`, audit 15/12 M.1).
-pub(crate) fn sheets(doc: &CadDocument, sibling: crate::model::Sibling, fonts: &Fonts, layers: Layers, spent: &mut Spent, pictures: &mut Pictures) -> Vec<(String, std::sync::Arc<Drawing>)> {
+/// The layouts of `doc` (not its model) in tab order; those with the same number by handle, as
+/// `objects` gives them in an order that changes at each reading.
+pub(crate) fn in_tab_order(doc: &CadDocument) -> Vec<&Layout> {
     let mut layouts: Vec<&Layout> = doc
         .objects
         .values()
@@ -33,8 +31,16 @@ pub(crate) fn sheets(doc: &CadDocument, sibling: crate::model::Sibling, fonts: &
             _ => None,
         })
         .collect();
-    layouts.sort_by_key(|l| l.tab_order);
-    layouts.into_iter().filter_map(|l| Some((l.name.clone(), std::sync::Arc::new(sheet(doc, l, sibling, fonts, layers, spent, pictures)?)))).collect()
+    layouts.sort_by_key(|l| (l.tab_order, l.handle));
+    layouts
+}
+
+/// Every layout with something on it, in tab order; a layout that cannot be drawn is left out.
+/// `spent`: what the model spent of the file's caps, which the layouts share (`cad::Spent`), and
+/// then what the file spent in all; `pictures`: those of the file, the model's and then all of
+/// them (`cad_image::Pictures`, audit 15/12 M.1).
+pub(crate) fn sheets(doc: &CadDocument, sibling: crate::model::Sibling, fonts: &Fonts, layers: Layers, spent: &mut Spent, pictures: &mut Pictures) -> Vec<(String, std::sync::Arc<Drawing>)> {
+    in_tab_order(doc).into_iter().filter_map(|l| Some((l.name.clone(), std::sync::Arc::new(sheet(doc, l, sibling, fonts, layers, spent, pictures)?)))).collect()
 }
 
 fn viewport(e: &EntityType) -> Option<&Viewport> {
