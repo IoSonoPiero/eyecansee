@@ -274,6 +274,11 @@ impl Store {
         let _trash = match self { Store::Mtp(phone) => Some(phone.trash_turn.lock().await), _ => None };
         let dir = parent(path);
         let trash = format!("{dir}{TRASH_DIR}/");
+        // It would leave the folder for the one the link leads to (audit of 30/12, L30.7).
+        if self.is_known_link(&trash) || self.is_link(&trash).await.unwrap_or(false) {
+            log!("{path:?} not moved: {trash:?} is a link");
+            return Err(("error-exists", TRASH_DIR.to_string()));
+        }
         let mut taken = self.trash_names(&trash).await?;
         // On a phone the item is renamed before being moved: free in its folder too, apart from itself.
         if let Store::Mtp(_) = self {
@@ -395,6 +400,9 @@ impl Store {
         Ok(())
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod links_tests;
 
 #[cfg(test)]
 mod tests {

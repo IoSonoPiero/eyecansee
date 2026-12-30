@@ -1113,7 +1113,7 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A paste that does not fit (`/dev/full` behind the name written, as a full disk answers)
+    /// A paste that does not fit (`/dev/full` behind the name written, or the new file refused, as a full disk answers)
     /// leaves nothing (#90): a new file is gone; a file it was replacing stays as it was, also in
     /// a move, whose original stays too. (The new file written by `write_file` itself, as a save: a
     /// paste gives the name at the end, `replace::fresh`, and a link there is a name taken.)
@@ -1142,15 +1142,14 @@ pub(crate) mod tests {
             crate::replace::write_file(&op, "b/new.jpg", 3 << 20, rx, Some(false)).await.unwrap_err();
             assert_eq!(names("b"), ["x.jpg"]);
             // Replacing x.jpg, in a copy and in a move (another device: copied, then deleted).
-            std::os::unix::fs::symlink("/dev/full", dir.join("b/.x.jpg.eyecansee-new")).unwrap();
+            crate::source::fat_names::steps::never(&dir.join("b"), "new", libc::ENOSPC);
             let clip = |cut| Clip { op: op.clone(), base: "test-full-a://".into(), paths: vec!["a/x.jpg".into()], cut, text: String::new() };
             for cut in [false, true] {
                 let (gone, r) = run(&clip(cut), &op, "test-full-b://", "b/", &HashMap::new(), &Progress::default()).await;
                 assert!(r.is_err() && gone.is_empty(), "{r:?} {gone:?}");
                 assert_eq!(std::fs::read(dir.join("b/x.jpg")).unwrap(), b"old");
-                assert_eq!(names("b"), ["x.jpg"], "the hidden new version gone (the link to /dev/full)");
+                assert_eq!(names("b"), ["x.jpg"], "the hidden new version gone");
                 assert_eq!(std::fs::read(dir.join("a/x.jpg")).unwrap().len(), 3 << 20);
-                std::os::unix::fs::symlink("/dev/full", dir.join("b/.x.jpg.eyecansee-new")).unwrap();
             }
         });
         std::fs::remove_dir_all(&dir).unwrap();

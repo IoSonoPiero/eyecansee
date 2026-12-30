@@ -7,7 +7,8 @@
 //! content; the same is kept here:
 //! - a file that cannot be written (read-only, no permission, held by another program on
 //!   Windows) fails the same way, before anything is written: it is opened for writing first;
-//! - a link leads to the file it points to, which is the one replaced: the link stays a link;
+//! - a link leads to the file it points to, which is the one replaced: the link stays a link. One that leads out of its
+//!   folder is replaced itself, and what it leads to is not touched (`over_link`, D527);
 //! - Linux: permissions, owner and group (where allowed), and the extended attributes, the ACL
 //!   (`system.posix_acl_access`) and the SELinux label (`security.selinux`) among them, copied to
 //!   the new file before it takes the name. Disks that have none of these (FAT, exFAT) refuse the
@@ -58,10 +59,24 @@ pub(super) async fn writable(file: &Path) -> Result<(), Error> {
     }
 }
 
-/// The file a link leads to; any other file as it is.
+/// Whether `file` is a link to a file out of its folder and of those in it, there or not, also by another link.
+fn leads_out(file: &Path) -> bool {
+    let (Ok(link), Some(dir)) = (file.read_link(), file.parent()) else { return false };
+    let Ok(dir) = dir.canonicalize() else { return true };
+    match file.canonicalize() {
+        Ok(real) => !real.is_dir() && !real.starts_with(&dir),
+        Err(_) => {
+            // It leads nowhere: in the folder only when the name it says is free there.
+            let to = dir.join(link);
+            to.symlink_metadata().is_ok() || !to.parent().and_then(|p| p.canonicalize().ok()).is_some_and(|p| p.starts_with(&dir))
+        }
+    }
+}
+
+/// The file a link leads to, in its folder (`leads_out`); any other file as it is, and any other link.
 fn real_file(file: &Path) -> PathBuf {
     match file.symlink_metadata() {
-        Ok(m) if m.file_type().is_symlink() => file.canonicalize().unwrap_or_else(|_| file.to_path_buf()),
+        Ok(m) if m.file_type().is_symlink() && !leads_out(file) => file.canonicalize().unwrap_or_else(|_| file.to_path_buf()),
         _ => file.to_path_buf(),
     }
 }
@@ -95,12 +110,15 @@ fn worded(file: &Path, what: &str, e: &std::io::Error) -> String {
 /// asked for, `real` the file it leads to. A file reached through a link, one with more than one
 /// name, or one written in place is not sent `away`: it is replaced as before (#377).
 fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, Cancel), away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
+    if leads_out(file) {
+        return over_link(file, (&mut chunks, &cancel), away);
+    }
     let original = match OpenOptions::new().write(true).open(real) {
         Ok(f) => f,
         // Gone since it was seen, or a link that leads nowhere: a new file, written through the
         // link as before (the file it names is made).
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let f = new_file(file, false).map_err(at(file, "write"))?;
+            let f = File::create(file).map_err(at(file, "write"))?;
             return write_new(f, file, (&mut chunks, &cancel), None).map(|()| None);
         }
         Err(e) => return Err(at(real, "open")(e)),
@@ -110,7 +128,7 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
     drop(original);
     let own = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = real.with_file_name(source::fat_names::new_name(real, &own));
-    let f = match new_file(&temp, !shared) {
+    let f = match new_hidden(&temp, !shared) {
         Ok(f) => f,
         // The file opened for writing above: it can take the new content in place.
         Err(e) if closed_folder(&e) => {
@@ -152,6 +170,21 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
         return Err(e);
     }
     placed.map(|()| gone).map_err(at(real, "replace"))
+}
+
+/// The new file in place of the link `file` itself, which is sent `away` as a file is (D527). It takes nothing of what
+/// the link leads to, which is not even opened; where no hidden file can be made there is no other way, and it is refused.
+fn over_link(file: &Path, new: (&mut Chunks, &Cancel), away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
+    let own = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let temp = file.with_file_name(source::fat_names::new_name(file, &own));
+    write_new(new_hidden(&temp, false).map_err(at(&temp, "write"))?, &temp, new, None)?;
+    let undone = || _ = source::fat_names::remove(&temp);
+    let gone = away.map(|how| crate::replaced::put_away(file, how)).transpose().inspect_err(|_| undone())?;
+    if let Err(e) = source::rename_patient(&temp, file) {
+        undone();
+        return Err(gone.as_ref().and_then(|a| crate::replaced::not_back(a, &e.to_string())).unwrap_or_else(|| at(file, "replace")(e)));
+    }
+    Ok(gone)
 }
 
 /// The file of `chunks` written into `f`, just made as `to`, flushed to the disk (as OpenDAL's
@@ -202,11 +235,25 @@ pub(crate) fn closed_folder(e: &std::io::Error) -> bool {
     matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem)
 }
 
-/// A file opened to be written from the start. One that will replace another (`private`) can be
+/// `o`, that a link is not opened with (on Linux; elsewhere it is looked at before).
+fn unlinked(o: &mut OpenOptions) -> &mut OpenOptions {
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(o, libc::O_NOFOLLOW);
+    o
+}
+
+/// What has the hidden name `to`, of a new file about to be written there, goes if it is no file: a link, which others may
+/// have put there, led the new file out of the folder (audit of 30/12, L30.1). A folder stays, and the file is refused.
+pub(super) fn no_link(to: &Path) -> std::io::Result<()> {
+    if to.symlink_metadata().is_ok_and(|m| !m.is_file() && !m.is_dir()) { std::fs::remove_file(to) } else { Ok(()) }
+}
+
+/// The hidden file `to` opened to be written from the start (`no_link`). One that will replace another (`private`) can be
 /// read only by its owner on Linux until `keep` gives it the permissions of that file.
-fn new_file(to: &Path, private: bool) -> std::io::Result<File> {
+pub(crate) fn new_hidden(to: &Path, private: bool) -> std::io::Result<File> {
+    no_link(to)?;
     let mut o = OpenOptions::new();
-    o.write(true).create(true).truncate(true);
+    unlinked(o.write(true).create(true).truncate(true));
     #[cfg(unix)]
     if private {
         std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
@@ -366,14 +413,44 @@ fn put_over(temp: &Path, real: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Whether `temp` and `real` may be of a copy in place cut short: two files, no link, and `real` with more names, as
+/// only such a one is written in place with its new file next to it (`replace`). The others may have gone since: then
+/// what it has is the beginning of the new file.
+pub(crate) fn in_place_there(temp: &Path, real: &Path) -> bool {
+    let file = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_file());
+    let names = || unlinked(OpenOptions::new().read(true)).open(real).and_then(|f| Ok(links(&f, &f.metadata()?)));
+    file(temp) && file(real) && (names().is_ok_and(|n| n > 1) || begins(real, temp).unwrap_or(false))
+}
+
+/// Whether all that the file `part` has in it is the beginning of `whole`; no link is followed.
+pub(crate) fn begins(part: &Path, whole: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    let open = |p: &Path| unlinked(OpenOptions::new().read(true)).open(p);
+    let (mut part, mut whole) = (open(part)?, open(whole)?);
+    if part.metadata()?.len() > whole.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut a, mut b) = (vec![0; 1 << 20], vec![0; 1 << 20]);
+    loop {
+        let n = part.read(&mut a)?;
+        if n == 0 {
+            return Ok(true);
+        }
+        whole.read_exact(&mut b[..n])?;
+        if a[..n] != b[..n] {
+            return Ok(false);
+        }
+    }
+}
+
 /// The whole new file `temp` copied into `real` in place again by `Store::recover`, a copy cut
 /// short, so that every name of `real` sees it; `temp` deleted only after. If this one fails too,
 /// `temp` takes the name instead: the new content is under it whole, and the other names keep the
 /// part copied (what they had was gone with the first copy).
 pub(crate) fn copy_in_place(temp: &Path, real: &Path) -> std::io::Result<()> {
     let copied = (|| {
-        let mut from = File::open(temp)?;
-        let mut to = OpenOptions::new().write(true).truncate(true).open(real)?;
+        let mut from = unlinked(OpenOptions::new().read(true)).open(temp)?;
+        let mut to = unlinked(OpenOptions::new().write(true).truncate(true)).open(real)?;
         std::io::copy(&mut from, &mut to)?;
         to.sync_all()
     })();
@@ -521,7 +598,7 @@ mod tests {
         let user = std::env::var("USERNAME").unwrap();
         let acl = std::process::Command::new("icacls").arg(&file).args(["/inheritance:r", "/grant:r", "*S-1-1-0:(R)", &format!("{user}:(F)")]).output().unwrap();
         assert!(acl.status.success(), "icacls: {}", String::from_utf8_lossy(&acl.stdout));
-        assert!(std::process::Command::new("attrib").arg("+h").arg(&file).status().unwrap().success());
+        assert!(std::process::Command::new("attrib").args(["+h", "-a"]).arg(&file).status().unwrap().success());
         let own = super::super::like::security(&file).unwrap();
         std::fs::write(dir.join("fresh.jpg"), b"x").unwrap();
         assert_ne!(super::super::like::security(&dir.join("fresh.jpg")), Some(own.clone()), "the folder's ACL would pass for kept");
@@ -533,8 +610,26 @@ mod tests {
         let meta = std::fs::metadata(&file).unwrap();
         assert_eq!(meta.created().unwrap(), created);
         assert_ne!(meta.file_attributes() & 2, 0, "hidden");
+        assert_ne!(meta.file_attributes() & 0x20, 0, "to be archived, as any file just written");
         assert_eq!(super::super::like::security(&file), Some(own), "the ACL");
         let _ = std::process::Command::new("attrib").arg("-h").arg(&file).status();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// N59.1: a file that Windows encrypts (EFS), replaced by a paste that sends it to the trash: the new one is encrypted too.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Windows Pro, a disk with EFS: makes a certificate of the user if there is none"]
+    fn an_encrypted_file_replaced_stays_encrypted() {
+        use std::os::windows::fs::MetadataExt;
+        let (dir, op, rt) = setup("efs");
+        let file = dir.join("a.jpg");
+        std::fs::write(&file, b"old").unwrap();
+        assert!(std::process::Command::new("cipher").arg("/e").arg("/a").arg(&file).status().unwrap().success());
+        let encrypted = |p: &std::path::Path| std::fs::metadata(p).unwrap().file_attributes() & 0x4000 != 0;
+        assert!(encrypted(&file), "no EFS on this disk");
+        rt.block_on(super::super::write_replacing(&op, "a.jpg", 3, super::super::whole(b"new".to_vec()), Some(true), Some(crate::source::Deletion::TrashFolder), None)).unwrap();
+        assert_eq!((std::fs::read(&file).unwrap(), encrypted(&file)), (b"new".to_vec(), true));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

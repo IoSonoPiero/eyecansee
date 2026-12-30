@@ -497,7 +497,9 @@ impl Server {
             if f.link {
                 links.push(path.clone());
             }
-            listing.add(path, &f.name, is_dir, size, modified, true);
+            // A trash that is a link is none (audit of 30/12, S30b.4).
+            let linked = is_dir && f.link && f.name == crate::source::TRASH_DIR;
+            listing.add(path, &f.name, is_dir, size, modified, !linked);
         }
         self.saw_links(dir, links);
         listing.sort();

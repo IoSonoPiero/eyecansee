@@ -89,6 +89,10 @@ impl Store {
         if self.gvfs(old) || there(INPLACE) || self.shared(old, &photo) {
             return None;
         }
+        // No save leaves a link: of others, and never read (audit of 30/12, S30b.2).
+        if self.local_file(old).is_some_and(|f| !f.symlink_metadata().is_ok_and(|m| m.is_file())) {
+            return None;
+        }
         if !self.quiet(file, now) {
             log!("save left {old:?}: may be another computer's save, on its way: left");
             return None;

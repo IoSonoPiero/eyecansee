@@ -88,6 +88,10 @@ pub fn put_away(file: &Path, how: Deletion) -> Result<Away, Error> {
     let meta = file.symlink_metadata().map_err(|e| failed(&e))?;
     if how == Deletion::TrashFolder {
         let trash = file.with_file_name(TRASH_DIR);
+        // As `Store::to_trash_folder`.
+        if trash.is_symlink() {
+            return Err(failed(&std::io::Error::from_raw_os_error(if cfg!(windows) { 183 } else { 17 })));
+        }
         crate::source::fat_names::create_dirs(&trash).map_err(|e| failed(&e))?;
         let taken = std::fs::read_dir(&trash).map_err(|e| failed(&e))?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         let held = trash.join(crate::source::free_name(&taken, &own));

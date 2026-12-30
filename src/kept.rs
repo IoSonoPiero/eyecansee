@@ -473,7 +473,7 @@ pub(crate) fn copy_whole(file: &Path, to: &Path) -> Result<(), source::Error> {
     let mut from = std::fs::File::open(file).map_err(said)?;
     let own = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = to.with_file_name(source::fat_names::new_name(to, &own));
-    let mut out = match std::fs::File::create(&tmp) {
+    let mut out = match crate::replace::new_hidden(&tmp, false) {
         Ok(f) => f,
         Err(e) if crate::replace::closed_folder(&e) && std::fs::OpenOptions::new().write(true).open(to).is_ok() => {
             log!("copy {file:?} to {to:?}: no hidden file next to it ({e}), written in place");
@@ -1057,8 +1057,8 @@ pub(crate) mod tests {
         assert_eq!((std::fs::read(dir.join("a.jpg")).unwrap(), names()), (b"old".to_vec(), 2));
         #[cfg(target_os = "linux")]
         {
-            std::os::unix::fs::symlink("/dev/full", dir.join(".a.jpg.eyecansee-new")).unwrap();
-            assert!(copy_whole(&dir.join("kept.jpg"), &dir.join("a.jpg")).is_err());
+            // A folder opens as a file does, and cannot be read: it fails with the hidden file made.
+            assert!(copy_whole(&dir, &dir.join("a.jpg")).is_err());
             assert_eq!((std::fs::read(dir.join("a.jpg")).unwrap(), names()), (b"old".to_vec(), 2));
         }
         copy_whole(&dir.join("kept.jpg"), &dir.join("a.jpg")).unwrap();

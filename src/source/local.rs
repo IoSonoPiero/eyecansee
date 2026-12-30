@@ -184,7 +184,9 @@ pub(super) async fn list(op: &Operator, dir: &str) -> Result<Listing, Error> {
     };
     let mut listing = Listing::default();
     for (path, name, is_dir, size, modified, hidden) in items {
-        let shown = !hidden && !crate::batch::writing(&local_path(op, &path));
+        // A trash that is a link is none: what is there is not of this folder (audit of 30/12, S30b.4).
+        let linked = is_dir && name == super::TRASH_DIR && local_path(op, &path).is_symlink();
+        let shown = !hidden && !linked && !crate::batch::writing(&local_path(op, &path));
         listing.add(path, &name, is_dir, size, modified, shown);
     }
     listing.sort();
@@ -315,8 +317,16 @@ pub(super) fn rename_new(from: &Path, to: &Path, back: bool) -> Result<(), Error
 /// `rename_new` of the capitals alone, through a hidden name: `from` has its own back at an error.
 pub(super) fn rename_by_step(from: &Path, to: &Path, back: bool) -> std::io::Result<()> {
     let step = (0..).map(|i| from.with_file_name(format!(".eyecansee-rename-{}-{i}", std::process::id()))).find(|p| p.symlink_metadata().is_err()).unwrap_or_default();
-    // Also the first can fail once done, not written to the disk (`fat_names`).
-    rename_waiting(from, &step, back).and_then(|()| rename_waiting(&step, to, back)).inspect_err(|_| {
+    // The hidden name is not written to the disk (`fat_names`): a stick pulled out there had the item under that one alone.
+    #[cfg(windows)]
+    rename_waiting(from, &step, back)?;
+    #[cfg(not(windows))]
+    std::fs::rename(from, &step)?;
+    rename_waiting(&step, to, back).inspect_err(|_| {
+        // It can fail once done, not written to the disk: back by way of the hidden name too.
+        if step.symlink_metadata().is_err() {
+            let _ = rename_back(to, &step);
+        }
         let _ = rename_back(&step, from);
     })
 }
@@ -462,8 +472,21 @@ pub(super) fn link_or_copy(from: &Path, to: &Path, hidden: &Path) -> std::io::Re
     };
     link().or_else(|e| match e.kind() {
         std::io::ErrorKind::AlreadyExists => Err(e),
-        _ => std::fs::copy(from, hidden).and_then(|_| rename_free(hidden, to)).inspect_err(|_| _ = std::fs::remove_file(hidden)),
+        _ => copied(from, hidden).and_then(|()| rename_free(hidden, to)).inspect_err(|_| _ = super::fat_names::remove(hidden)),
     })
+}
+
+/// `from` copied as the new file `to`, with its permissions; on a stick its clusters are taken before its name has them
+/// (`fat_names::new_on_disk`).
+fn copied(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !to.parent().is_some_and(super::fat_names::goes) {
+        return std::fs::copy(from, to).map(drop);
+    }
+    let mut old = std::fs::File::open(from)?;
+    let mut new = std::fs::File::options().write(true).create_new(true).open(to)?;
+    std::io::copy(&mut old, &mut new)?;
+    new.set_permissions(old.metadata()?.permissions())?;
+    super::fat_names::new_on_disk(&new, to)
 }
 
 /// The names in the folder `dir` written to the disk: whether they surely are. Windows is asked with

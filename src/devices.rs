@@ -205,7 +205,7 @@ fn is_external(dev: &str) -> bool {
 #[cfg(target_os = "linux")]
 pub(crate) fn on_external(path: &Path) -> bool {
     let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-    disk_of(&mounts, &real_on_this_computer(path).to_string_lossy()).and_then(|d| d.strip_prefix("/dev/")).is_some_and(is_external)
+    disk_of(&mounts, &real_on_this_computer(path).to_string_lossy()).is_some_and(|disk| internal::external_below(Path::new("/dev"), Path::new("/sys/class/block"), disk))
 }
 
 /// `is_external` with `block` in place of /sys/class/block (a folder made by a test). A disk on
@@ -247,10 +247,18 @@ pub fn unplugged_name(old: &[Device], new: &[Device], base: &str, current: &str)
     old.iter().find(went).map(|d| d.name.clone())
 }
 
+/// Tests: each of these folders, a real path, is the top of a disk for `mount_of`.
+#[cfg(test)]
+pub(crate) static TOPS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 /// Where the disk that holds the absolute `path` of this computer is mounted, the deepest above it
 /// as it is written (no link followed): only the mount table is read, never the disk. `None` on
 /// Windows, where a disk unplugged takes its root with it.
 pub fn mount_of(path: &str) -> Option<String> {
+    #[cfg(test)]
+    if let Some(top) = TOPS.lock().unwrap().iter().find(|top| std::path::Path::new(path).starts_with(top)) {
+        return Some(top.clone());
+    }
     let mounts = if cfg!(windows) { return None } else { std::fs::read_to_string("/proc/self/mounts").ok()? };
     mount_in(&mounts, path).map(|(_, mount, _)| mount)
 }

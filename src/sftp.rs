@@ -265,7 +265,9 @@ impl Server {
             let path = format!("{dir}{name}{}", if is_dir { "/" } else { "" });
             let modified = a.mtime.map(|t| t.to_string()).unwrap_or_default();
             let size = real.map_or(a.size, |r| r.size).unwrap_or(0);
-            listing.add(path, &name, is_dir, size, modified, true);
+            // A trash that is a link is none (audit of 30/12, S30b.4).
+            let linked = is_dir && name == crate::source::TRASH_DIR && a.file_type().is_symlink();
+            listing.add(path, &name, is_dir, size, modified, !linked);
         }
         listing.sort();
         Ok(listing)

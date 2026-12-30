@@ -262,13 +262,22 @@ pub(super) fn remove_empty(file: &File, path: &Path) -> Result<()> {
     std::fs::remove_dir(path).or_else(|e| if e.kind() == ErrorKind::DirectoryNotEmpty { Ok(()) } else { Err(e) })
 }
 
+/// Where the disk of `path` is mounted.
+fn top(path: &Path) -> Option<PathBuf> {
+    crate::devices::mount_of(&path.to_string_lossy()).map(PathBuf::from)
+}
+
+/// The trash of the home folder, there or not, as a real path.
+fn home_bin() -> Option<PathBuf> {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = var("XDG_DATA_HOME").or_else(|| Some(var("HOME")?.join(".local/share")))?.join("Trash");
+    home.ancestors().find_map(|there| Some(there.canonicalize().ok()?.join(home.strip_prefix(there).ok()?)))
+}
+
 /// The trash the crate sends `item` to, a real path, and the place its note says: whole in the trash of
 /// the home folder, from the top of the disk in the disk's own.
 pub(super) fn bin_of(item: &Path) -> Option<(PathBuf, PathBuf)> {
-    let top = |p: &Path| crate::devices::mount_of(&p.to_string_lossy()).map(PathBuf::from);
-    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let home = var("XDG_DATA_HOME").or_else(|| Some(var("HOME")?.join(".local/share")))?.join("Trash");
-    let home = home.ancestors().find_map(|there| Some(there.canonicalize().ok()?.join(home.strip_prefix(there).ok()?)))?;
+    let home = home_bin()?;
     let disk = top(item)?;
     if top(&home)? == disk {
         return Some((home, item.into()));
@@ -278,18 +287,45 @@ pub(super) fn bin_of(item: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((disk_bin(&disk, unsafe { libc::getuid() }).ok()?, place.into()))
 }
 
+/// An error when `item` would go to a trash of its disk that is not one (`real_bin`): asked before the crate too, which
+/// follows the links there and copies the item to where they lead (audit of 30/12, S30b.2). Not of the trash of the home
+/// folder, the user's own, a link too.
+pub(super) fn bin_refused(item: &Path) -> Result<()> {
+    let Some(disk) = item.parent().and_then(|dir| top(&dir.canonicalize().ok()?)) else { return Ok(()) };
+    if home_bin().and_then(|home| top(&home)).is_some_and(|home| home == disk) {
+        return Ok(());
+    }
+    // SAFETY: a number of this process, always given.
+    disk_bin(&disk, unsafe { libc::getuid() }).map(drop)
+}
+
+/// `bin`, a trash of a disk, there or not, and its two folders are folders, not links: a disk made ready by others had
+/// them lead to a folder of the user.
+pub(super) fn real_bin(bin: &Path) -> Result<()> {
+    let linked = [bin.to_path_buf(), bin.join("files"), bin.join("info")].into_iter().find(|dir| dir.is_symlink());
+    match linked {
+        Some(dir) => {
+            log!("{dir:?} is a link: no trash");
+            Err(std::io::Error::from_raw_os_error(libc::ELOOP))
+        }
+        None => Ok(()),
+    }
+}
+
 /// The trash of the user `uid` on the disk mounted at `top`: in the `.Trash` the administrator made for
-/// all, if it is as it must be (no link, sticky) and has one, otherwise `.Trash-<uid>`, there or not (`make`).
+/// all, if it is as it must be (no link, sticky) and has one, otherwise `.Trash-<uid>`, there or not (`make`). An error
+/// when that is not a `real_bin`.
 pub(super) fn disk_bin(top: &Path, uid: u32) -> Result<PathBuf> {
     let shared = top.join(".Trash");
     if shared.is_dir() {
         let meta = shared.symlink_metadata()?;
         let own = shared.join(uid.to_string());
         if !meta.is_symlink() && meta.permissions().mode() & 0o1000 != 0 && own.is_dir() {
-            return Ok(own);
+            return real_bin(&own).map(|()| own);
         }
     }
-    Ok(top.join(format!(".Trash-{uid}")))
+    let own = top.join(format!(".Trash-{uid}"));
+    real_bin(&own).map(|()| own)
 }
 
 /// The note of an item that was at `place`, deleted now.
