@@ -1,11 +1,12 @@
-//! A picture enlarged by Convert and Resize, held to what this computer can make.
+//! A picture of another size made by Convert and Resize, held to what this computer can make.
 
 /// Whether the picture `image` of the file `name` can be made `w` × `h` pixels on a computer with `ram`,
 /// or why it is left out (audit 0.80.0, N22.1): not larger than the largest one EyeCanSee opens, nor
-/// made with more than half the memory, as one too large to be decoded (`too_large`). One that no
-/// side grows of is not looked at: it takes less than what was decoded.
-pub(super) fn can_grow(image: &image::DynamicImage, (w, h): (u32, u32), name: &str, ram: u64) -> Result<(), (&'static str, String)> {
-    if w <= image.width() && h <= image.height() {
+/// made with more than half the memory, as one too large to be decoded (`too_large`). Also one made
+/// smaller, unless it was opened `anyway` (`Job::anyway`): what is between the two may take more than
+/// what was decoded (R13.1).
+pub(super) fn can_be_made(image: &image::DynamicImage, (w, h): (u32, u32), name: &str, ram: u64, anyway: bool) -> Result<(), (&'static str, String)> {
+    if anyway && w <= image.width() && h <= image.height() {
         return Ok(());
     }
     crate::pixel_limit::check(w.into(), h.into()).map_err(|_| (crate::pixel_limit::TOO_LARGE, format!("{name}, {w} × {h}")))?;
@@ -19,19 +20,42 @@ pub(super) fn can_grow(image: &image::DynamicImage, (w, h): (u32, u32), name: &s
 
 #[cfg(test)]
 mod tests {
-    use super::can_grow;
+    use super::can_be_made;
 
     /// Audit 0.80.0, N22.1: a picture enlarged beyond the largest one EyeCanSee opens, or beyond
     /// half the computer's memory, is left out and said, not made: 65535 × 65535 asked for 17 GB.
-    /// Only the count here, nothing so large is made; one not enlarged is never left out.
+    /// Only the count here, nothing so large is made.
     #[test]
     fn n22_1_enlarged_beyond_the_memory_left_out() {
         let small = image::DynamicImage::new_rgb8(8, 8);
         let gib = 1 << 30;
-        assert_eq!(can_grow(&small, (65535, 65535), "a.png", 1024 * gib), Err((crate::pixel_limit::TOO_LARGE, "a.png, 65535 × 65535".into())));
+        assert_eq!(can_be_made(&small, (65535, 65535), "a.png", 1024 * gib, false), Err((crate::pixel_limit::TOO_LARGE, "a.png, 65535 × 65535".into())));
         // 400 megapixels in RGB: 1.2 GB, more than half of 2 GB and not of 8.
-        assert_eq!(can_grow(&small, (20000, 20000), "a.png", 2 * gib), Err((crate::batch::SKIP_TOO_LARGE, "a.png".into())));
-        assert_eq!(can_grow(&small, (20000, 20000), "a.png", 8 * gib), Ok(()));
-        assert_eq!(can_grow(&small, (4, 8), "a.png", 1), Ok(()));
+        for anyway in [false, true] {
+            assert_eq!(can_be_made(&small, (20000, 20000), "a.png", 2 * gib, anyway), Err((crate::batch::SKIP_TOO_LARGE, "a.png".into())));
+        }
+        assert_eq!(can_be_made(&small, (20000, 20000), "a.png", 8 * gib, false), Ok(()));
+    }
+
+    /// R13.1: one made a little smaller asks for more than it takes: 2000 × 1900 in floats, 61 MB, for
+    /// a grey one of 4 MB; not left out once opened anyway. Half as large, a photo is made with
+    /// little memory.
+    #[test]
+    fn r13_1_reduced_beyond_the_memory_left_out() {
+        let grey = image::DynamicImage::new_luma8(2000, 2000);
+        let made = |side, ram, anyway| can_be_made(&grey, (side, side), "a.png", ram, anyway);
+        assert_eq!(made(1900, 32 << 20, false), Err((crate::batch::SKIP_TOO_LARGE, "a.png".into())));
+        assert_eq!([made(1900, 32 << 20, true), made(1900, 256 << 20, false), made(1000, 128 << 20, false)], [Ok(()), Ok(()), Ok(())]);
+    }
+
+    /// R13.3: Convert asks before it makes it. One row of pixels past the largest, in grey and from a
+    /// small picture: were it made all the same, half a GB and not 17.
+    #[test]
+    fn r13_3_convert_leaves_out_one_enlarged_too_much() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_luma8(8, 8).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let job = crate::batch::Job { size: crate::batch::Size::Stretch(65535, 8193), enlarge: true, ..Default::default() };
+        let made = crate::batch::convert(png.get_ref(), "a.png", &job).map(|(name, data)| (name, data.len()));
+        assert_eq!(made, Err((crate::pixel_limit::TOO_LARGE, "a.png, 65535 × 8193".into())));
     }
 }

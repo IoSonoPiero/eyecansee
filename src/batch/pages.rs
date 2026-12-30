@@ -72,7 +72,8 @@ impl Paged {
     /// The page `n` after `job`, its name without the tags of the job, and whether it was resized.
     fn made(&self, n: usize, job: &Job) -> Result<(Made, bool), Error> {
         let (page, name) = self.alone(n, job)?;
-        picture_made(&page, &name, job, &|_| None, (self.sidecar.as_deref(), true))
+        let job = Job { anyway: self.anyway, ..job.clone() };
+        picture_made(&page, &name, &job, &|_| None, (self.sidecar.as_deref(), true))
     }
 
     /// The new file of the page `n`, for a format of one picture.

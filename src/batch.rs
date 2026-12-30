@@ -172,6 +172,8 @@ pub struct Job {
     /// (`cad_layers`). The others as their file has them.
     pub layers: Arc<std::collections::HashMap<String, Vec<bool>>>,
     pub shown: Option<Vec<bool>>,
+    /// The picture being done was opened anyway, too large as it is (`view_memory::anyway`).
+    pub anyway: bool,
     /// Added to the names of the pictures really resized, before the extension (Resize:
     /// `Size::tag`); a picture left at its size keeps its name (`Job::named`).
     pub tag: String,
@@ -195,7 +197,7 @@ pub enum Drawn {
 
 impl Default for Job {
     fn default() -> Self {
-        Job { format: Some(Format::Jpeg), options: Options::default(), size: Size::Same, filter: Filter::Lanczos3, turn: Turn::default(), enlarge: false, video: None, audio: None, sound: None, base: String::new(), drawing: None, layers: Default::default(), shown: None, tag: String::new(), tag_turned: String::new(), page: "page".into(), one_pdf: None }
+        Job { format: Some(Format::Jpeg), options: Options::default(), size: Size::Same, filter: Filter::Lanczos3, turn: Turn::default(), enlarge: false, video: None, audio: None, sound: None, base: String::new(), drawing: None, layers: Default::default(), shown: None, anyway: false, tag: String::new(), tag_turned: String::new(), page: "page".into(), one_pdf: None }
     }
 }
 
@@ -361,7 +363,7 @@ fn prepared(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling,
         image = image.crop_imm(x, y, cw, ch);
     }
     if (w, h) != (image.width(), image.height()) {
-        grown::can_grow(&image, (w, h), name, crate::thumb_memory::ram())?;
+        grown::can_be_made(&image, (w, h), name, crate::thumb_memory::ram(), job.anyway)?;
         image = image.resize_exact(w, h, job.filter.kind());
     }
     Ok(Prepared { image, cut, resized })
