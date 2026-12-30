@@ -35,6 +35,11 @@ fn said((id, detail): (String, String)) -> String {
     format!("{id}\u{1}{detail}")
 }
 
+/// `n` pages, if any: what shows a PDF counts on one (M30.4, audit 30/12).
+fn some_page(n: u32) -> Result<u32, (String, String)> {
+    if n == 0 { Err(("pdf-error-page".into(), "no pages".into())) } else { Ok(n) }
+}
+
 /// Whether the engine opens a PDF of `len` bytes; otherwise its error, as the loader sends it.
 pub(crate) fn fits(len: u64) -> Result<(), String> {
     crate::pdf_engine::fits(len).map_err(said)
@@ -97,14 +102,14 @@ impl OnDisk {
         Ok(copy)
     }
 
-    /// How many pages it has (at least one).
+    /// How many pages it has (at least one: none is an error, whatever the engine says).
     pub(crate) fn pages(&self) -> Result<u32, String> {
         ready()?;
         #[cfg(test)]
         if fake::on() {
-            return fake::page_count(&self.path).map_err(said);
+            return fake::page_count(&self.path).and_then(some_page).map_err(said);
         }
-        crate::pdf_engine::page_count(&self.path).map_err(said)
+        crate::pdf_engine::page_count(&self.path).and_then(some_page).map_err(said)
     }
 
     /// The size of every page in PDF points, without drawing them; `None` from an engine before
@@ -901,6 +906,10 @@ mod tests {
         let _engine = pretend_engine();
         assert_eq!(file.pages(), Ok(2));
         assert_eq!(file.page(1, 100).unwrap_err(), "pdf-fake-page\u{1}1");
+        // M30.4 (audit 30/12): no pages is an error, whatever is drawn of it then.
+        let none = OnDisk::copy(&fake::file(0, None)).unwrap();
+        assert_eq!(none.pages(), Err("pdf-error-page\u{1}no pages".to_string()));
+        assert_eq!(none.opened().map(|(_, doc)| doc.pages).unwrap_err(), "pdf-error-page\u{1}no pages");
         let missing = format!("{}\u{1}", crate::pdf_engine::MISSING);
         assert_eq!(crate::i18n::I18n::new("en").load_error(&missing), "The PDF engine is missing.");
         assert_eq!(crate::i18n::I18n::new("it").load_error(&missing), "Manca il motore PDF.");
