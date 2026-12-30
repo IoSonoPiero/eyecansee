@@ -307,6 +307,73 @@ fn one_save_of_a_file_at_a_time() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Three files pasted by another window, each over one of the same name, while the second is being
+/// saved: the paste stops there and says why, and nothing is lost (D584). The save ends with its
+/// bytes, the file pasted before is whole, the files replaced are in the trash, the originals of the
+/// paste are all where they were but, in a move, the one that arrived; no hidden file is left. A copy,
+/// a move of the same place (renamed) and one from another (copied, its original deleted after).
+#[test]
+fn a_paste_of_many_stops_at_the_file_being_saved() {
+    const NAMES: [&str; 3] = ["many-1.jpg", "many-2.jpg", "many-3.jpg"];
+    const PASTED: [&[u8]; 3] = [b"made up: pasted one", b"made up: pasted two", b"made up: pasted three"];
+    const THERE: [&[u8]; 3] = [b"made up: there one", b"made up: there two", b"made up: there three"];
+    for (cut, to_base) in [(false, "x"), (true, "x"), (true, "y")] {
+        let case = format!("cut {cut}, into {to_base}");
+        let dir = folder("many");
+        for (sub, bytes) in [("from", PASTED), ("album", THERE)] {
+            std::fs::create_dir(dir.join(sub)).unwrap();
+            NAMES.iter().zip(bytes).for_each(|(n, b)| std::fs::write(dir.join(sub).join(n), b).unwrap());
+        }
+        let (op, other, saved) = (disk(&dir), disk(&dir), format!("album/{}", NAMES[1]));
+        let paste = move || {
+            let clip = Clip { op: other.clone(), base: "x".into(), paths: NAMES.map(|n| format!("from/{n}")).to_vec(), cut, text: String::new() };
+            let choices = clip.paths.iter().map(|p| (p.clone(), Choice::Replace)).collect();
+            let p = Progress { replaced: crate::replaced::Replaced::Into(Deletion::TrashFolder), ..Default::default() };
+            let (gone, r) = rt().block_on(Box::pin(crate::transfer::run(&clip, &other, to_base, "album/", &choices, &p)));
+            (gone, r, p)
+        };
+        let (tx, pasted) = std::sync::mpsc::channel();
+        meanwhile::once(&saved, move || _ = tx.send(std::thread::spawn(paste).join().unwrap()));
+        let save = rt().block_on(async {
+            let seen = Seen::of(&op, &saved).await.with(sha256(THERE[1]));
+            Box::pin(replace_seen(&op, &saved, MADE.to_vec(), Deletion::TrashFolder, false, Some(&seen))).await
+        });
+        let (gone, r, p) = pasted.try_recv().expect("the paste tried");
+        // Every file below the folder, but the notes of the trash.
+        let known = PASTED.iter().chain(&THERE).chain([&MADE]);
+        let (mut all, mut dirs) = (Vec::new(), vec![dir.clone()]);
+        while let Some(d) = dirs.pop() {
+            for f in std::fs::read_dir(d).unwrap().flatten().map(|e| e.path()) {
+                if f.is_dir() {
+                    dirs.push(f);
+                    continue;
+                }
+                let (at, bytes) = (f.strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/"), std::fs::read(&f).unwrap());
+                let trashed = at.contains(source::TRASH_DIR);
+                if !trashed || known.clone().any(|k| **k == bytes) {
+                    all.push((if trashed { "trash".to_string() } else { at }, String::from_utf8(bytes).unwrap()));
+                }
+            }
+        }
+        all.sort();
+        let text = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap();
+        let mut due = vec![("trash".to_string(), text(THERE[0])), ("trash".to_string(), text(THERE[1]))];
+        due.extend(NAMES.iter().zip([PASTED[0], MADE, THERE[2]]).map(|(n, b)| (format!("album/{n}"), text(b))));
+        due.extend(NAMES.iter().zip(PASTED).skip(usize::from(cut)).map(|(n, b)| (format!("from/{n}"), text(b))));
+        due.sort();
+        assert_eq!((&save, &r), (&Ok(()), &Err(("edit-overwrite-busy", format!("{}\u{1}", NAMES[1])))), "{case}: {all:?}");
+        assert_eq!(all, due, "{case}");
+        assert_eq!(gone, if cut { vec![format!("from/{}", NAMES[0])] } else { Vec::new() }, "{case}");
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let told = crate::transfer_end::quiet_copy(&i18n, cut, ["album"; 2], &r, &p);
+            assert_eq!(told.title, i18n.t(if cut { "transfer-move-stopped" } else { "transfer-copy-stopped" }), "{case}");
+            assert!(told.copy.contains(&i18n.t_plain("edit-overwrite-busy", &[("name", NAMES[1])])), "{case}: {}", told.copy);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 /// As above, the second window in a folder that is a link to that of the first: the same file by another
 /// path (audit 30/12 E.39).
 #[cfg(unix)]
