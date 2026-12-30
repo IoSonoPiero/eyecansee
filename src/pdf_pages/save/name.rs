@@ -41,9 +41,8 @@ enum Said {
     Cancel,
 }
 
-/// The window as it is drawn: where the file goes, the name it gets there, what is wrong with it.
+/// The name as it is drawn: the one the file gets, what is wrong with it.
 struct Shown {
-    folder: String,
     /// The name typed, with its extension; `None`: not one.
     name: Option<String>,
     /// The name it gets, when that one is taken.
@@ -85,7 +84,8 @@ impl App {
         };
         // Of the name as it is after the field, not of the frame before (#445).
         let shown = |n: &Naming| self.pdf_pages_name_shown(n, &to, &dir);
-        let said = self.pdf_pages_name_draw(ctx, &mut n, keys, &shown);
+        let folder = crate::navigation::shown(&to.base, &dir);
+        let said = self.pdf_pages_name_draw(ctx, &mut n, keys, &folder, &shown);
         let rt = self.rt.handle().clone();
         match said {
             Some((Said::Cancel, _)) => return log!("pdf pages: Save as… cancelled"),
@@ -93,7 +93,7 @@ impl App {
                 to.path = format!("{dir}{}", got.unwrap_or(name));
                 return self.pdf_pages_make(ctx, What::SaveAs, to, n.then);
             }
-            Some((Said::Browse, shown)) => n.picker = Some(Picker::open(&shown.folder, &rt, ctx)),
+            Some((Said::Browse, _)) => n.picker = Some(Picker::open(&folder, &rt, ctx)),
             _ => {}
         }
         let picking = n.picker.is_some();
@@ -119,16 +119,16 @@ impl App {
             None => self.listed_free(&to.base, dir, name).unwrap_or_else(|| name.clone()),
         };
         Shown {
-            folder: crate::navigation::shown(&to.base, dir),
             got: name.as_ref().map(free).filter(|got| Some(got) != name.as_ref()),
             problem: (typed.is_some() && name.is_none()).then(|| self.i18n.t("rename-bad")),
             name,
         }
     }
 
-    /// What was pressed, with what the window showed. `keys`: Enter or Esc with the keyboard on
-    /// nothing (`confirm::answer`).
-    fn pdf_pages_name_draw(&self, ctx: &egui::Context, n: &mut Naming, keys: Option<bool>, shown: &dyn Fn(&Naming) -> Shown) -> Option<(Said, Shown)> {
+    /// What was pressed, with what the window showed: the `folder`, and the name as `shown` says,
+    /// asked once a frame (it may look at every name of the folder). `keys`: Enter or Esc with the
+    /// keyboard on nothing (`confirm::answer`).
+    fn pdf_pages_name_draw(&self, ctx: &egui::Context, n: &mut Naming, keys: Option<bool>, folder: &str, shown: &dyn Fn(&Naming) -> Shown) -> Option<(Said, Shown)> {
         // Not of a window over it: the folder chooser, a message.
         let esc = keys == Some(false) || (n.picker.is_none() && crate::confirm::on_top(ctx, WINDOW) && ctx.input(|i| i.key_pressed(Key::Escape)));
         let i18n = &self.i18n;
@@ -136,7 +136,7 @@ impl App {
         let after = ask_look::modal(ctx, WINDOW, |ui| {
             ask_look::heading(ui, &i18n.t("convert-title"));
             ui.add_space(12.0);
-            if folder_row(ui, i18n, &shown(n).folder, true) {
+            if folder_row(ui, i18n, folder, true) {
                 said = Some(Said::Browse);
             }
             ui.add_space(6.0);

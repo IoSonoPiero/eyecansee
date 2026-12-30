@@ -69,10 +69,11 @@ impl App {
         if crate::pdf_password::is_given(&(self.base.clone(), path.to_string())) {
             return false;
         }
-        let Some(i) = self.files().iter().position(|f| f.path == path) else { return false };
-        let full = self.viewing.and_then(|_| self.full.get(&i)).and_then(|r| r.as_ref().err());
-        let thumb = self.thumbs.get(&i).and_then(|r| r.as_ref().err());
-        [full, thumb].into_iter().flatten().any(|e| locked(e))
+        // From the few that ask one to `path`: asked in every frame, in folders of many files.
+        let files = self.files();
+        let here = |i: &usize, e: Option<&String>| e.is_some_and(|e| locked(e)) && files.get(*i).is_some_and(|f| f.path == path);
+        let full = || self.full.iter().any(|(i, r)| here(i, r.as_ref().err()));
+        (self.viewing.is_some() && full()) || self.thumbs.iter().any(|(i, r)| here(i, r.as_ref().err()))
     }
 
     /// "Edit pages…", from the menus and Ctrl + E.
