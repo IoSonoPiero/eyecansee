@@ -293,7 +293,15 @@ impl Server {
     }
 
     async fn open_file(&self, path: &str, flags: OpenFlags) -> Result<Opened, Error> {
-        retry!(self, path, READ_TRIES, |c| open_file(c, path, flags).await)
+        self.open_counted(path, flags, &mut 0).await
+    }
+
+    /// `open_file`; `asked`: how many times, more than once when a connection dropped.
+    async fn open_counted(&self, path: &str, flags: OpenFlags, asked: &mut u32) -> Result<Opened, Error> {
+        retry!(self, path, READ_TRIES, |c| {
+            *asked += 1;
+            open_file(c, path, flags).await
+        })
     }
 
     /// A whole file. The reads below go again on a new connection when one dropped
