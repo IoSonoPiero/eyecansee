@@ -73,10 +73,12 @@ impl Buffer {
     /// (or one already waited for), the player goes back there and `grab` waits in `pump` until it
     /// has: the window waited here, up to 3 s, about a second on a 4K video (C9-25, code check of
     /// 9/12; before, Fable's review: mpv's frame was saved, up to a second after the one shown).
+    /// While the frames back are being made the frame shown is still the one , was pressed at, and the
+    /// player on its way through those before it: back there too (audit N10.1).
     pub(crate) fn grab(&mut self, player: &mpv::Player, grab: impl FnOnce(&mpv::Player) + 'static) -> f64 {
         let to = match &self.waiting {
             Some((at, ..)) => Some(*at),
-            None if self.shown.is_some() => self.leave(player),
+            None if self.shown.is_some() || self.fill.is_some() => self.leave(player),
             None => None,
         };
         let Some(at) = to else {

@@ -38,11 +38,14 @@ pub(crate) async fn preview(op: &Store, base: &str, file: &File) -> Option<Color
     }
     let start = std::time::Instant::now();
     let found = match phone_thumbnail(op, &file.path).await {
-        Some(jpeg) => Some((jpeg, "the phone's thumbnail")),
+        Some(img) => Some((img, "the phone's thumbnail")),
         // A phone on Windows without partial reads: the preview, at the end with the `moov`, is
         // looked for in the whole copy the frame needs anyway (`video_still`).
         None if whole_only(op) => None,
-        None => preview_jpeg(op, &file.path, file.size).await.map(|j| (j, "the video's preview")),
+        None => match preview_jpeg(op, &file.path, file.size).await {
+            Some(jpeg) => decoded_aside(jpeg).await.map(|img| (img, "the video's preview")),
+            None => None,
+        },
     };
     log!("preview {:?}: {} in {:.2} s", file.path, found.as_ref().map_or("none", |f| f.1), start.elapsed().as_secs_f64());
     if found.is_none() {
@@ -53,10 +56,9 @@ pub(crate) async fn preview(op: &Store, base: &str, file: &File) -> Option<Color
         }
         none.insert(key);
     }
-    let jpeg = found?.0;
+    let img = found?.0;
     let (base, file) = (base.to_string(), file.clone());
     tokio::task::spawn_blocking(move || {
-        let img = decode::thumbnail(&jpeg, "preview.jpg", THUMB_SIDE).ok()?;
         thumbcache::save(&base, &file, &img);
         Some(decode::to_color_image(img))
     })
@@ -250,11 +252,21 @@ pub(crate) async fn drone_start(op: &Store, path: &str) -> Option<(f64, f64)> {
     None
 }
 
-/// The thumbnail a phone keeps for its files, decodable: a video's still in one small read.
-async fn phone_thumbnail(op: &Store, path: &str) -> Option<Vec<u8>> {
+/// The thumbnail a phone keeps for its files, when it decodes: a video's still in one small read.
+async fn phone_thumbnail(op: &Store, path: &str) -> Option<image::DynamicImage> {
     let Store::Mtp(phone) = op else { return None };
-    let jpeg = phone.thumbnail(path).await.ok().filter(|j| !j.is_empty())?;
-    image::load_from_memory(&jpeg).ok().map(|_| jpeg)
+    decoded_aside(phone.thumbnail(path).await.ok().filter(|j| !j.is_empty())?).await
+}
+
+/// A preview `jpeg` as a thumbnail, reduced as it is decoded and within the pixels of any picture
+/// (`decode::thumbnail`): a phone may give one of any size (audit N11.d2). `None`: it does not decode.
+fn decoded(jpeg: &[u8]) -> Option<image::DynamicImage> {
+    decode::thumbnail(jpeg, "preview.jpg", THUMB_SIDE).ok()
+}
+
+/// `decoded`, off the threads of the runtime.
+async fn decoded_aside(jpeg: Vec<u8>) -> Option<image::DynamicImage> {
+    tokio::task::spawn_blocking(move || decoded(&jpeg)).await.ok().flatten()
 }
 
 /// A phone on Windows whose reads inside a file are slow (`Phone::ranges_slow`): without MTP
@@ -784,6 +796,17 @@ mod tests {
 
     fn shared_copies() -> std::sync::MutexGuard<'static, ()> {
         SHARED_COPIES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Audit N11.d2: the thumbnail a phone gives is decoded at the size it is shown, as every
+    /// thumbnail, not whole: a phone may say that any picture is one. Made up, 2000 × 2000 (12 MB).
+    #[test]
+    fn a_phones_thumbnail_is_not_decoded_whole() {
+        let mut jpeg = Vec::new();
+        image::DynamicImage::new_rgb8(2000, 2000).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        let (img, held) = crate::test_alloc::peak(|| super::decoded(&jpeg).unwrap());
+        assert!(img.width() <= super::THUMB_SIDE && held < 6 << 20, "{} × {}, {held} bytes held", img.width(), img.height());
+        assert!(super::decoded(b"\xFF\xD8\xFF made up, no picture").is_none());
     }
 
     /// Audit 27/11 V.1 on a real phone: the player closes while a read of 1 MiB of a big file of

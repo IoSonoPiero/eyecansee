@@ -1185,6 +1185,28 @@ pub(crate) mod tests {
         }
     }
 
+    /// Audit N08.2: of a file with more chapters than any book, the first ones are read; made up.
+    #[test]
+    fn so_many_chapters_are_read() {
+        if !crate::mpv::available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&[]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        let most = crate::mpv_start::MOST_CHAPTERS as usize;
+        let file = chaptered(most + 1);
+        let p = Player::open_silent(Input::File(file.clone())).unwrap();
+        Wait::new().until("its tracks chosen", || p.tracks_ready());
+        let chapters = p.chapters();
+        drop(p);
+        assert!(wait_closed(crate::test_wait::limit(crate::test_wait::SECS)), "the player still closing");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+        assert_eq!((chapters.len(), chapters[most - 1].title.as_deref()), (most, Some("Part 1000")));
+    }
+
     /// Audit 6/12 V.1: an MKV whose Duration (a float) says infinite is a video whose length is not
     /// known, 0 as while loading: mpv gives `inf` as it is, which closed the app in the bar's end
     /// time and is no range for the timeline. One saying 1e27 s keeps it, a number. Skipped without
