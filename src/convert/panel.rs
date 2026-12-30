@@ -47,6 +47,16 @@ fn height(ui: &egui::Ui, text: impl Into<egui::WidgetText>, width: f32) -> f32 {
     text.into().into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body).size().y
 }
 
+/// `text` as large as the rest, or a little smaller where that keeps it on one line `width` wide.
+/// With not even the small letters enough, as large as the rest, on more lines.
+fn on_one_line(ui: &egui::Ui, text: String, width: f32) -> RichText {
+    let [most, least] = [egui::TextStyle::Body, egui::TextStyle::Small].map(|s| s.resolve(ui.style()).size);
+    let wide = |size: f32| egui::WidgetText::from(RichText::new(&text).size(size)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x;
+    let mut sizes = std::iter::successors(Some(most), |size| Some(size - 0.5)).take_while(|size| *size >= least);
+    let size = sizes.find(|size| wide(*size) <= width).unwrap_or(most);
+    RichText::new(text).size(size)
+}
+
 /// `add` drawn in `rect`, which takes no room of `ui`, with ids of its own whatever is drawn before.
 pub(super) fn at<R>(ui: &mut egui::Ui, rect: Rect, id: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     add(&mut ui.new_child(UiBuilder::new().id_salt(id).max_rect(rect)))
@@ -226,7 +236,7 @@ impl App {
         if let Some(total) = self.convert_page_count(w).filter(|_| self.convert_whole(w)) {
             let text = i18n.t_args("convert-page-size", &[("n", &(w.at.unwrap_or(0) + 1).to_string()), ("total", &total.to_string()), ("size", &on_disk)]);
             ui.set_max_width(inner);
-            ui.add(egui::Label::new(RichText::new(text).color(strong)).wrap());
+            ui.add(egui::Label::new(on_one_line(ui, text, inner).color(strong)).wrap());
             return;
         }
         ui.label(RichText::new(i18n.t_args("convert-file-size", &[("size", &on_disk)])).size(22.0).color(strong));
