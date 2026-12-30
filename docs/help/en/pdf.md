@@ -118,7 +118,7 @@ A PDF with a digital signature can only be saved as a new file, because a change
 ## Things to know
 
 - Pages are drawn as you reach them; a page still being drawn shows a grey sheet with a spinner, and one that cannot be drawn says why.
-- Of a PDF you can change only the pages (see **Editing the pages**, above): the text and the pictures in them cannot be edited, and a PDF cannot be saved in another format yet.
+- Of a PDF you can change only the pages (see **Editing the pages**, above): the text and the pictures in them cannot be edited, and a PDF cannot be saved in another format.
 - The links in a PDF cannot be clicked. Forms are shown with what they already hold, but cannot be filled in.
 - The slideshow skips PDF documents.
 - EyeCanSee does not become the program that opens your PDF documents unless you choose it. On Windows it is in the **Open with** list of a PDF.

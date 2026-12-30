@@ -1,7 +1,6 @@
 # Known limits
 
-What EyeCanSee does not do yet, or does only in part. The up-to-date list of the known problems that touch your files or come up often is in the "Known limitations" section of the [roadmap](https://github.com/IoSonoPiero/eyecansee/blob/main/ROADMAP.md).
-
+What EyeCanSee does not do yet, or does only in part.
 ## Images
 
 - Images larger than 8192 pixels per side are shown reduced; the status bar still shows their real size. SVG drawings are drawn at 2048 pixels on their long side, without the images they take from other files (those inside the drawing are shown).

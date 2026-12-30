@@ -15,7 +15,7 @@
 ## Viewing
 
 - [Viewing images](viewer.md)
-- [Image information](metadata.md)
+- [File information](metadata.md)
 - [Slideshow](slideshow.md)
 - [Playing videos](video.md)
 - [3D models](model-3d.md)

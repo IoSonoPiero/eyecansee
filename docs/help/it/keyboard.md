@@ -9,7 +9,7 @@ Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto a
 | F1 | Apre questa guida sulla pagina di ciò che stai facendo; di nuovo per chiuderla |
 | Esc due volte, rapidamente | Chiude questa guida, se il puntatore o la tastiera sono nella guida (mentre scrivi nel suo campo di ricerca, un solo Esc esce soltanto dal campo). Quando la guida è aperta sopra una finestra, per esempio un messaggio, si chiude ovunque sia il puntatore, e la finestra resta aperta |
 | Tab, **Maiusc + Tab** (con questa guida aperta) | Passano tra il campo di ricerca, l'indice e la pagina di questa guida; non arrivano alla griglia o al visore sotto |
-| F6 | Porta la tastiera su **Annulla** di un lavoro in corso: una copia o il suo annullamento, una conversione, un'esportazione di modelli 3D, una cifratura o una decifratura (con più lavori, F6 di nuovo passa al successivo); **Invio** o **Spazio** lo fermano. Porta anche su **Chiudi** del riquadro di una copia annullata tolta dal telefono |
+| F6 | Porta la tastiera su **Annulla** di un lavoro in corso: una copia o il suo annullamento, una conversione, un'esportazione di modelli 3D, una cifratura o una decifratura, su Linux un'eliminazione su una chiavetta USB o una scheda di memoria FAT32 o exFAT (con più lavori, F6 di nuovo passa al successivo); **Invio** o **Spazio** lo fermano. Quando una copia passa dal computer, F6 di nuovo va anche su **Perché passa dal computer?**, e **Invio** o **Spazio** aprono la spiegazione. Porta anche su **Chiudi** del riquadro di una copia annullata tolta dal telefono |
 
 **Ctrl + +** e **Ctrl + -** ingrandiscono e rimpiccioliscono tutta l'interfaccia, **Ctrl + 0** la rimette com'era.
 
@@ -68,7 +68,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | **Ctrl + I** | Filtro: solo i nomi che corrispondono (**Esc** lo chiude) |
 | **Ctrl + 1**, **Ctrl + 2** | Griglia, dettagli (vedi [La griglia delle miniature](grid.md), "La vista a dettagli") |
 | **Ctrl + A** | Seleziona tutto nella cartella |
-| Tab | Elemento successivo; dall'ultimo passa ai segnalibri a sinistra, se ci sono, altrimenti ai dispositivi |
+| Tab | Elemento successivo; dall'ultimo passa alla prima parte del pannello a sinistra che contiene qualcosa: i segnalibri, i dispositivi, le cartelle di rete o l'albero |
 | **Maiusc + Tab** | Elemento precedente; dal primo passa al riquadro di un lavoro in corso (quelli di **F6**), se c'è, altrimenti alla cartella aperta a sinistra |
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copia, taglia, incolla (vedi [Copiare e spostare](copy-move.md)) |
 | **Ctrl + Maiusc + C** | Non copiare o non tagliare più i file selezionati (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |

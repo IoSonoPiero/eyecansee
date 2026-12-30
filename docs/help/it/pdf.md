@@ -118,7 +118,7 @@ Un PDF con una firma digitale si può salvare solo come file nuovo, perché una 
 ## Da sapere
 
 - Le pagine si disegnano man mano che ci arrivi; una pagina ancora da disegnare mostra un foglio grigio con un cerchio che gira, e una che non si può disegnare dice perché.
-- Di un PDF si modificano solo le pagine (vedi **Modificare le pagine**, sopra): il testo e le immagini dentro non si modificano, e per ora un PDF non si salva in un altro formato.
+- Di un PDF si modificano solo le pagine (vedi **Modificare le pagine**, sopra): il testo e le immagini dentro non si modificano, e un PDF non si salva in un altro formato.
 - I collegamenti dentro un PDF non si possono cliccare. I moduli si vedono con ciò che contengono già, ma non si compilano.
 - Il carosello salta i documenti PDF.
 - EyeCanSee non diventa il programma che apre i tuoi documenti PDF se non lo scegli tu. Su Windows è nell'elenco **Apri con** di un PDF.

@@ -848,12 +848,48 @@ mod tests {
         assert!(some.contains("**1 ") && some.ends_with(&disk), "{some}");
     }
 
+    /// What the guide says (`delete.md`, audit 30/12 N36.1 and N36.d5): with a folder chosen, or a file
+    /// deleted for good, Cancel is highlighted and Enter deletes nothing; Tab goes to Delete, and
+    /// Enter presses it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn enter_cancels_and_tab_reaches_delete() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui::Key;
+        if own_folder("file_dialogs::tests::enter_cancels_and_tab_reaches_delete") {
+            return;
+        }
+        let dir = folder("delete-tab", &["a.png", "b.png"]);
+        std::fs::create_dir(dir.join("album")).unwrap();
+        let mut h = Harness::new(&dir);
+        for name in ["album/", "a.png"] {
+            let path = format!("{}{name}", h.app.dir);
+            let ask = |h: &mut Harness| {
+                h.app.ask_delete_paths(vec![path.clone()], true, None);
+                h.until(|a| !matches!(a.delete_restore.delete_check, Some(super::DeleteCheck::Checking(_))), "the folder looked into");
+                h.frame(Vec::new());
+                h.frame(Vec::new());
+            };
+            ask(&mut h);
+            h.key(Key::Enter);
+            h.frame(Vec::new());
+            assert!(h.app.delete_restore.delete_confirm.is_none() && h.app.deleting.left == 0 && dir.join(name).exists(), "{name}: Enter did not cancel");
+            ask(&mut h);
+            h.key(Key::Tab);
+            h.key(Key::Enter);
+            h.frame(Vec::new());
+            assert!(h.app.delete_restore.delete_confirm.is_none(), "{name}: Enter on Delete did not press it");
+            h.until(|a| a.deleting.left == 0 && !dir.join(name).exists(), "deleted");
+        }
+    }
+
     /// G3: the copy box names the destination folder, with its whole place in the tip; at the top
     /// of a place, the place.
     #[test]
     fn the_copy_box_names_the_folder() {
         let i18n = crate::i18n::I18n::new("it");
-        assert_eq!(super::to_line(&i18n, "/", "home/piero/Arrivo_it/"), ("In Arrivo_it".to_string(), "/home/piero/Arrivo_it/".to_string()));
+        // A made-up folder.
+        assert_eq!(super::to_line(&i18n, "/", "home/me/Arrivo_it/"), ("In Arrivo_it".to_string(), "/home/me/Arrivo_it/".to_string()));
         assert_eq!(super::to_line(&i18n, "/", ""), ("In /".to_string(), "/".to_string()));
         assert_eq!(super::to_line(&i18n, "sftp://host/", ""), ("In sftp://host/".to_string(), "sftp://host/".to_string()));
         assert_eq!(super::to_line(&i18n, "sftp://host/", "foto/2026/").0, "In 2026");

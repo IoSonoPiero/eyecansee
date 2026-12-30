@@ -56,7 +56,7 @@ Things match when they are of the same kind in the same place (lines in either d
 
 ## Drawing number and title block
 
-In the grid, a DWG or DXF drawing shows its number and revision under its thumbnail, before its size ("A-101 rev. C · 350 KB"): from its title block, or else from its title and revision number. When it is selected, its **Drawing** box in the metadata panel lists the drawing properties and the title block's attributes. See [Image information](metadata.md) and, to leave the number out, [Options](options.md).
+In the grid, a DWG or DXF drawing shows its number and revision under its thumbnail, before its size ("A-101 rev. C · 350 KB"): from its title block, or else from its title and revision number. When it is selected, its **Drawing** box in the metadata panel lists the drawing properties and the title block's attributes. See [File information](metadata.md) and, to leave the number out, [Options](options.md).
 
 ## The status bar
 
