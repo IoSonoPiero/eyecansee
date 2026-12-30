@@ -1,10 +1,7 @@
 //! Audit of 2026-11-17, family 1 (files of the user that can be lost or overwritten): tests that
-//! reproduce the points that need the whole app (windows, sources, the viewer), run without a
-//! screen. Ignored until each point is fixed; run them one at a time with
-//! `notes/lavori/audit-famiglia-1/script/run.sh`, which gives every run its own settings, cache,
-//! data folder (trash) and `EYECANSEE_MULTI=1` (never the instance the user has open). Once a
-//! point is fixed its test runs with the others: `own_folder` runs it again in a child process
-//! with such a folder.
+//! hold the points that need the whole app (windows, sources, the viewer), run without a screen.
+//! `own_folder` runs each one again in a child process with its own settings, cache, data folder
+//! (trash) and `EYECANSEE_MULTI=1`, never on those of the user.
 
 pub(crate) mod fake_ftp;
 
@@ -530,8 +527,8 @@ async fn moved_with_a_late_photo(clip: &crate::transfer::Clip, pc: &crate::sourc
 }
 
 /// A folder for the tests of 2.4 and 2.5, which need no app: under the system's temporary
-/// folder, new for every run. The two tests fail on Windows (NTFS) and pass elsewhere: on Linux
-/// they check the rest of the path (the fake server, the names, the paste).
+/// folder, new for every run. On Windows (NTFS) the two tests hold the defect itself, on Linux
+/// the rest of the path (the fake server, the names, the paste).
 fn windows_folder(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("eyecansee-audit-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

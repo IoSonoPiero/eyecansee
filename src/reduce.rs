@@ -125,8 +125,9 @@ mod tests {
         assert!(t.pixels().all(|p| p.0 == [255, 0, 0, 128]));
     }
 
-    /// The same pixels as `resize` with the triangle filter, to a level or two of rounding, on a
-    /// picture with gradients and sharp edges, reduced a little and a lot.
+    /// The same pixels as `resize` with the triangle filter, on a picture with gradients and sharp
+    /// edges, reduced a little and a lot: less than a level apart on average, 24 at most in one
+    /// pixel (on an edge, where the two round differently).
     #[test]
     fn as_resize() {
         let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(1203, 801, |x, y| {

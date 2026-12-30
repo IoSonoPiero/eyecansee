@@ -5,7 +5,7 @@
 
 use crate::source::{self, Listing};
 
-// Choices of #350 that Piero has not decided yet (30/11): proposals, each one changed here alone.
+// Choices of #350, each one changed here alone.
 
 /// Seconds without keys after which the jump box closes, and the next letter starts a new
 /// search (GTK's lists: 5 s; Dolphin, which shows no box, 1 s).

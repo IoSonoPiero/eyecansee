@@ -673,7 +673,8 @@ mod tests {
     fn budget_from_ram() {
         assert_eq!(quarter(known(Some(16 * GIB))), 4 * GIB);
         assert_eq!(quarter(known(None)), 2 * GIB);
-        assert_eq!(meminfo_total("MemTotal:       32529440 kB\nMemFree: 1 kB\n"), Some(32529440 * 1024));
+        // Made up.
+        assert_eq!(meminfo_total("MemTotal:        1000000 kB\nMemFree: 1 kB\n"), Some(1000000 * 1024));
         assert_eq!(meminfo_total("MemFree: 1 kB\n"), None);
         assert_eq!(meminfo_total("MemTotal: x kB\n"), None);
         assert_eq!(Budget::new(0).total, 1);

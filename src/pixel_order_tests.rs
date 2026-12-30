@@ -325,7 +325,6 @@ fn a_file_that_comes_meanwhile() {
 #[cfg(unix)]
 #[test]
 fn a_folder_that_does_not_answer() {
-    use std::os::unix::fs::PermissionsExt;
     if own_folder("pixel_order::tests::a_folder_that_does_not_answer") {
         return;
     }
@@ -333,12 +332,11 @@ fn a_folder_that_does_not_answer() {
     let dir = mixed("pixels-no-answer");
     let mut h = details(&dir);
     click(&mut h);
-    let rights = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
-    rights(0o000);
+    let shut = crate::test_folders::Shut::new(&dir, 0o000);
     h.key(Key::F5);
     h.until(|a| a.listing_pending.is_empty(), "read again");
     let failed = h.app.listings.get(&h.app.dir).is_some_and(|l| l.is_err());
-    rights(0o755);
+    drop(shut);
     assert!(failed, "the folder answered");
     h.app.relist(h.app.dir.clone());
     h.until(|a| a.files().len() == 6 && made(a), "the folder back");
