@@ -598,7 +598,7 @@ mod tests {
         let user = std::env::var("USERNAME").unwrap();
         let acl = std::process::Command::new("icacls").arg(&file).args(["/inheritance:r", "/grant:r", "*S-1-1-0:(R)", &format!("{user}:(F)")]).output().unwrap();
         assert!(acl.status.success(), "icacls: {}", String::from_utf8_lossy(&acl.stdout));
-        assert!(std::process::Command::new("attrib").arg("+h").arg(&file).status().unwrap().success());
+        assert!(std::process::Command::new("attrib").args(["+h", "-a"]).arg(&file).status().unwrap().success());
         let own = super::super::like::security(&file).unwrap();
         std::fs::write(dir.join("fresh.jpg"), b"x").unwrap();
         assert_ne!(super::super::like::security(&dir.join("fresh.jpg")), Some(own.clone()), "the folder's ACL would pass for kept");
@@ -610,8 +610,26 @@ mod tests {
         let meta = std::fs::metadata(&file).unwrap();
         assert_eq!(meta.created().unwrap(), created);
         assert_ne!(meta.file_attributes() & 2, 0, "hidden");
+        assert_ne!(meta.file_attributes() & 0x20, 0, "to be archived, as any file just written");
         assert_eq!(super::super::like::security(&file), Some(own), "the ACL");
         let _ = std::process::Command::new("attrib").arg("-h").arg(&file).status();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// N59.1: a file that Windows encrypts (EFS), replaced by a paste that sends it to the trash: the new one is encrypted too.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Windows Pro, a disk with EFS: makes a certificate of the user if there is none"]
+    fn an_encrypted_file_replaced_stays_encrypted() {
+        use std::os::windows::fs::MetadataExt;
+        let (dir, op, rt) = setup("efs");
+        let file = dir.join("a.jpg");
+        std::fs::write(&file, b"old").unwrap();
+        assert!(std::process::Command::new("cipher").arg("/e").arg("/a").arg(&file).status().unwrap().success());
+        let encrypted = |p: &std::path::Path| std::fs::metadata(p).unwrap().file_attributes() & 0x4000 != 0;
+        assert!(encrypted(&file), "no EFS on this disk");
+        rt.block_on(super::super::write_replacing(&op, "a.jpg", 3, super::super::whole(b"new".to_vec()), Some(true), Some(crate::source::Deletion::TrashFolder), None)).unwrap();
+        assert_eq!((std::fs::read(&file).unwrap(), encrypted(&file)), (b"new".to_vec(), true));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

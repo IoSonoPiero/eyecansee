@@ -122,6 +122,7 @@ In the Windows test machine, with the test executable built there (`--no-default
 - `a_folder_of_a_windows_share_is_a_place_live` (src/place_watch.rs): needs the share \\localhost\C$ (administrator)
 - `crypt_read_only_live` (src/crypt/tests/win.rs): changes attributes of files
 - `crypt_name_refused_live` (src/crypt/tests/win.rs): icacls
+- `an_encrypted_file_replaced_stays_encrypted` (src/replace/local.rs): Windows Pro, a disk with EFS (`cipher`), which makes a certificate of the user if there is none: a file encrypted by Windows and replaced by a paste, the old one to the trash, stays encrypted
 - `crypt_compressed_live` (src/crypt/tests/win.rs): compact
 - `crypt_holes_live` (src/crypt/tests/win.rs): fsutil
 - `crypt_encrypted_by_windows_live` (src/crypt/tests/win.rs): cipher (EFS, not in Windows Home), in the session: through SSH Windows may not open the user's key, and the test says SKIPPED
