@@ -326,6 +326,7 @@ mod section_view;
 mod selection;
 mod server_manager;
 mod servers;
+mod set_aside;
 mod settings;
 mod settings_merge;
 mod sidecar;
