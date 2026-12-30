@@ -2942,6 +2942,10 @@ dup-untold = { $n ->
     [one] 1 file is not listed as a copy: EyeCanSee could not tell whether it is a copy or a link to another file.
    *[other] { $n } files are not listed as copies: EyeCanSee could not tell whether they are copies or links to another file.
 } Deleting the file a link leads to would lose the only one.
+dup-changed = { $n ->
+    [one] 1 group left as it is
+   *[other] { $n } groups left as they are
+}: a file was changed or removed after the search. Search for duplicates again.
 menu-batch = Convert…
 menu-batch-about = All the files selected in the grid at once, as they are on disk: the same format and settings for all, each with its own name. Also for resizing, and also for videos and drawings.
 menu-save-copy-about = One image, the one open or selected, as you see it: with unsaved rotations and the editor's work; for a video, the frame shown. You choose the name, the format and the folder, with a preview.

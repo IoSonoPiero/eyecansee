@@ -452,7 +452,9 @@ impl App {
         match confirm::yes_no(ctx, "delete", ask, yes, !reading, no, keys, safe) {
             Some(true) => {
                 self.stop_delete_check();
-                self.start_delete_each(asked.items());
+                if !self.dup_confirmed(ctx, &asked.items()) {
+                    self.start_delete_each(asked.items());
+                }
                 self.marked.clear();
                 self.delete_restore.delete_confirm = None;
             }

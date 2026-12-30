@@ -1,7 +1,7 @@
 //! Find duplicates: the window that asks where and shows the search, then a page of its own with
 //! the groups of identical images, where the copies to delete are chosen (`duplicates`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
@@ -19,6 +19,17 @@ const THUMB: f32 = 96.0;
 /// Thumbnails arrived from the background, to turn into textures.
 type Incoming = Arc<Mutex<Vec<(String, Result<ColorImage, String>)>>>;
 
+/// Which files changed since the search, once their folders are read again (`duplicates::changed`).
+type Changed = Arc<Mutex<Option<Result<HashSet<String>, source::Error>>>>;
+
+/// The copies marked when Delete was pressed, or confirmed, while the folders of their groups are read again.
+struct Check {
+    marked: HashSet<String>,
+    changed: Changed,
+    /// What the Yes said to delete, and how; `None` before the question.
+    confirmed: Option<Vec<(String, source::Deletion)>>,
+}
+
 /// The open search: asked (`progress` and `groups` empty), running, or its result.
 pub struct Window {
     dir: String,
@@ -33,6 +44,11 @@ pub struct Window {
     /// One per group, by the path of its first copy; `None` while it comes.
     thumbs: HashMap<String, Option<Result<Picture, String>>>,
     incoming: Incoming,
+    check: Option<Check>,
+    /// The copies the question on the page is about (`dup_confirmed`).
+    asked: Vec<String>,
+    /// How many groups the last Delete left as they were (`dup_checked`).
+    left: usize,
 }
 
 impl Window {
@@ -117,6 +133,9 @@ impl App {
             scroll: false,
             thumbs: HashMap::new(),
             incoming: Arc::default(),
+            check: None,
+            asked: Vec::new(),
+            left: 0,
         });
     }
 
@@ -271,17 +290,76 @@ impl App {
             .frame(egui::Frame::central_panel(ui.style()).fill(theme::canvas(ui.visuals())))
             .show(ui, |ui| view = self.dup_groups(ui, &mut w));
         if delete {
-            let marked: Vec<&source::File> = w.groups.iter().flatten().flat_map(|g| g.files.iter().zip(&g.delete)).filter(|(_, d)| **d).map(|(f, _)| f).collect();
-            if !marked.is_empty() && self.deleting.left == 0 {
-                let size = marked.iter().map(|f| f.size).sum();
-                self.ask_delete_paths(marked.iter().map(|f| f.path.clone()).collect(), false, Some(size));
-            }
+            self.dup_check(&mut w, &ctx, None);
         }
+        self.dup_checked(&mut w);
         if !close {
             self.duplicates = Some(w);
         }
         if let Some(path) = view {
             self.dup_view(path);
+        }
+    }
+
+    /// Before the question, and again at its Yes (`confirmed`): whether the files of the groups with copies marked
+    /// are still as the search found them.
+    fn dup_check(&self, w: &mut Window, ctx: &egui::Context, confirmed: Option<Vec<(String, source::Deletion)>>) {
+        let Some(loader) = &self.loader else { return };
+        let groups = || w.groups.iter().flatten().filter(|g| g.delete.contains(&true));
+        let files: Vec<source::File> = groups().flat_map(|g| g.files.clone()).collect();
+        let marked = groups().flat_map(Group::marked).map(|f| f.path.clone()).collect();
+        let (op, changed, ctx) = (loader.store(), Changed::default(), ctx.clone());
+        w.check = Some(Check { marked, changed: changed.clone(), confirmed });
+        self.rt.spawn(async move {
+            let r = crate::duplicates::changed(&op, &files).await;
+            *changed.lock().unwrap() = Some(r);
+            ctx.request_repaint();
+        });
+    }
+
+    /// The deletion of `items` confirmed: `true` when it is the one asked by the page, whose files are looked at
+    /// again first (`dup_checked` deletes them): the question can stay open for long.
+    pub(crate) fn dup_confirmed(&mut self, ctx: &egui::Context, items: &[(String, source::Deletion)]) -> bool {
+        if !self.dup_page_shown() {
+            return false;
+        }
+        let Some(mut w) = self.duplicates.take_if(|w| w.asked.iter().eq(items.iter().map(|(p, _)| p))) else { return false };
+        self.dup_check(&mut w, ctx, Some(items.to_vec()));
+        self.duplicates = Some(w);
+        true
+    }
+
+    /// Its answer: the copies marked then, and still, are asked about, or deleted if they were; a group with a file
+    /// changed or gone is left as it is, with no copy marked: the one that stays may no longer be the same.
+    fn dup_checked(&mut self, w: &mut Window) {
+        let Some(r) = w.check.as_ref().and_then(|c| c.changed.lock().unwrap().take()) else { return };
+        let Some(Check { marked, confirmed, .. }) = w.check.take() else { return };
+        let changed = match r {
+            Ok(changed) => changed,
+            Err((id, detail)) => return self.say_failed(&[self.display(&w.dir)], self.i18n.error(id, &detail)),
+        };
+        if confirmed.is_none() {
+            w.left = 0;
+        }
+        for g in w.groups.iter_mut().flatten().filter(|g| g.files.iter().any(|f| changed.contains(&f.path))) {
+            g.keep(Keep::All);
+            w.left += 1;
+        }
+        if !changed.is_empty() {
+            log!("duplicates: {} groups left as they are, changed since the search: {changed:?}", w.left);
+        }
+        let files: Vec<&source::File> = w.groups.iter().flatten().flat_map(Group::marked).filter(|f| marked.contains(&f.path)).collect();
+        if let Some(mut items) = confirmed {
+            let still: HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
+            items.retain(|(p, _)| still.contains(p.as_str()));
+            if !items.is_empty() {
+                self.start_delete_each(items);
+            }
+        } else if !files.is_empty() && self.deleting.left == 0 {
+            // With another deletion begun meanwhile nothing is asked: Delete can be pressed again after it.
+            let size = files.iter().map(|f| f.size).sum();
+            self.ask_delete_paths(files.iter().map(|f| f.path.clone()).collect(), false, Some(size));
+            w.asked = self.delete_restore.delete_confirm.as_ref().map(|a| a.paths.clone()).unwrap_or_default();
         }
     }
 
@@ -299,6 +377,9 @@ impl App {
                 let names: Vec<&str> = paths.iter().take(crate::notice_list::LISTED).map(String::as_str).collect();
                 ui.colored_label(ui.visuals().warn_fg_color, text).on_hover_text(names.join("\n"));
             }
+        }
+        if w.left > 0 {
+            ui.colored_label(ui.visuals().warn_fg_color, self.i18n.t_args("dup-changed", &[("n", &w.left.to_string())]));
         }
         let Some(groups) = &mut w.groups else { return open };
         if groups.is_empty() {
@@ -345,7 +426,7 @@ impl App {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let label = egui::RichText::new(self.i18n.t("dup-delete")).family(egui::FontFamily::Name(BOLD.into()));
-                delete = ui.add_enabled(n > 0 && self.deleting.left == 0, egui::Button::new(label)).clicked();
+                delete = ui.add_enabled(n > 0 && self.deleting.left == 0 && w.check.is_none(), egui::Button::new(label)).clicked();
                 close = ui.button(self.i18n.t("notice-close")).on_hover_text("Esc").clicked();
                 ui.button(self.i18n.t("keys-button"))
             })
@@ -542,5 +623,87 @@ mod tests {
                 assert_eq!(h.visible(&line), !paths.is_empty(), "{paths:?}: {line:?}");
             }
         }
+    }
+
+    /// The results for `a1.png` to `c3.png`, three copies of each of three made-up contents.
+    fn three_groups(name: &str) -> (std::path::PathBuf, Harness) {
+        let dir = folder(name, &[]);
+        for (group, data) in [("a", "one"), ("b", "three"), ("c", "fifteen")] {
+            (1..=3).for_each(|n| std::fs::write(dir.join(format!("{group}{n}.png")), data).unwrap());
+        }
+        let mut h = Harness::new(&dir);
+        h.keep_painted = true;
+        // Never the trash of the computer.
+        h.app.settings.local_permanent = true;
+        h.app.open_duplicates(None);
+        h.frame(Vec::new());
+        h.key(eframe::egui::Key::Enter);
+        h.until(|a| a.dup_page_shown(), "the results");
+        assert_eq!(h.app.duplicates.as_ref().unwrap().ticks(), vec![vec![false, true, true]; 3]);
+        (dir, h)
+    }
+
+    /// `file` written again by another program: as long as before, the date another.
+    fn written_again(file: &std::path::Path) {
+        let len = std::fs::metadata(file).unwrap().len();
+        std::fs::write(file, "X".repeat(len as usize)).unwrap();
+        crate::source::set_modified(file, std::time::SystemTime::now() + std::time::Duration::from_secs(60)).unwrap();
+    }
+
+    /// Delete pressed; the names in the question.
+    fn asked(h: &mut Harness) -> Vec<String> {
+        h.frame(Vec::new());
+        let label = h.app.i18n.t("dup-delete");
+        let at = h.painted.iter().find(|(t, _)| *t == label).expect("no Delete").1.center();
+        h.click(at);
+        h.until(|a| a.delete_restore.delete_confirm.is_some(), "the question of the copies that did not change");
+        h.app.delete_restore.delete_confirm.as_ref().unwrap().paths.iter().map(|p| crate::source::name(p).to_string()).collect()
+    }
+
+    /// The page says that `n` groups were left as they are.
+    #[track_caller]
+    fn says_left(h: &mut Harness, n: &str) {
+        h.frame(Vec::new());
+        let said = h.app.i18n.t_args("dup-changed", &[("n", n)]);
+        assert!(h.painted.iter().any(|(t, _)| *t == said), "not said: {:?}", h.painted.iter().map(|(t, _)| t).collect::<Vec<_>>());
+    }
+
+    /// Audit 30/12 N58.1: the page is of the moment of the search. A copy that stays written again since, or gone,
+    /// was the reason to delete the others: that group is left as it is, with no copy marked, and the others
+    /// go on to the question.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_group_changed_since_the_search_is_not_deleted() {
+        if own_folder("dup_page::tests::a_group_changed_since_the_search_is_not_deleted") {
+            return;
+        }
+        let (dir, mut h) = three_groups("dup-changed");
+        written_again(&dir.join("a1.png"));
+        std::fs::remove_file(dir.join("b1.png")).unwrap();
+        assert_eq!(asked(&mut h), ["c2.png", "c3.png"]);
+        assert_eq!(h.app.duplicates.as_ref().unwrap().ticks(), [[false; 3], [false; 3], [false, true, true]]);
+        says_left(&mut h, "2");
+    }
+
+    /// N58.1, D554: so while the question is open, which can be for long: at the Yes the group changed meanwhile is left
+    /// as it is, and the others are deleted.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_group_changed_while_it_is_asked_is_not_deleted() {
+        if own_folder("dup_page::tests::a_group_changed_while_it_is_asked_is_not_deleted") {
+            return;
+        }
+        let (dir, mut h) = three_groups("dup-asked");
+        written_again(&dir.join("a1.png"));
+        assert_eq!(asked(&mut h), ["b2.png", "b3.png", "c2.png", "c3.png"]);
+        written_again(&dir.join("b1.png"));
+        // Deleting for good opens on Cancel (#311): Tab to Delete, then Enter.
+        h.key(eframe::egui::Key::Tab);
+        h.key(eframe::egui::Key::Enter);
+        h.until(|a| a.delete_restore.delete_confirm.is_none() && a.duplicates.as_ref().unwrap().ticks().len() < 3 && a.deleting.left == 0, "the group that did not change deleted");
+        let left: Vec<_> = ["a2", "a3", "b2", "b3", "c1", "c2", "c3"].into_iter().filter(|n| dir.join(format!("{n}.png")).exists()).collect();
+        assert_eq!(left, ["a2", "a3", "b2", "b3", "c1"]);
+        assert_eq!(h.app.duplicates.as_ref().unwrap().ticks(), [[false; 3]; 2]);
+        says_left(&mut h, "2");
     }
 }

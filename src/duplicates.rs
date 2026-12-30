@@ -86,6 +86,11 @@ impl Group {
         }
     }
 
+    /// The copies marked for deletion.
+    pub fn marked(&self) -> impl Iterator<Item = &File> {
+        self.files.iter().zip(&self.delete).filter(|(_, d)| **d).map(|(f, _)| f)
+    }
+
     /// Can copy `i` change its mark? Not when it is the only one left: one copy always stays.
     pub fn can_toggle(&self, i: usize) -> bool {
         self.delete[i] || self.delete.iter().filter(|d| !**d).count() > 1
@@ -185,6 +190,27 @@ async fn identical(op: &Store, same: Vec<File>, p: &Progress) -> Result<Vec<Grou
         groups.extend(by_hash.into_values().filter(|g| g.len() > 1).map(Group::new));
     }
     Ok(groups)
+}
+
+/// Which of `files`, given by a search, are not there any more as it found them (size and date), by their
+/// folders read again: another program changed them since (audit 30/12 N58.1). A folder gone is an answer,
+/// one that cannot be read an error.
+pub async fn changed(op: &Store, files: &[File]) -> Result<HashSet<String>, Error> {
+    let mut by_folder: HashMap<String, Vec<&File>> = HashMap::new();
+    for f in files {
+        by_folder.entry(crate::source::parent(&f.path)).or_default().push(f);
+    }
+    let mut changed = HashSet::new();
+    for (dir, files) in by_folder {
+        let now = match op.list(&dir).await {
+            Ok(l) => l.files,
+            Err(e) if e.0 == crate::source::NOT_FOUND => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        let now: HashMap<_, _> = now.iter().map(|f| (f.path.as_str(), (f.size, f.modified.as_str()))).collect();
+        changed.extend(files.iter().filter(|f| now.get(f.path.as_str()) != Some(&(f.size, f.modified.as_str()))).map(|f| f.path.clone()));
+    }
+    Ok(changed)
 }
 
 fn cancelled(p: &Progress) -> Result<(), Error> {
