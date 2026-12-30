@@ -544,11 +544,11 @@ impl Engine {
     fn exchange(&self, r: &mut Running, words: &str, raw: &[u8], path: &Path) -> Result<Result<Said, RecvTimeoutError>, given::NotGiven> {
         let raw_path = path_bytes(path).map_err(given::NotGiven::File)?;
         let mut again = false;
-        r.input.wait = self.wait;
         loop {
             if let Some(files) = &mut r.given {
                 given::give(&mut r.input, &r.said, files, path, &raw_path, again, self.wait)?;
             }
+            r.input.allow(self.wait);
             send(&mut r.input, words, raw).map_err(|e| given::NotGiven::sent(e, |_| given::NotGiven::Gone))?;
             let said = r.said.recv_timeout(self.wait_for(words));
             if again || r.given.is_none() || !matches!(&said, Ok(Said::Error(code, _)) if code == given::ABSENT) {
