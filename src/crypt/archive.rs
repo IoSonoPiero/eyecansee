@@ -185,6 +185,9 @@ pub(super) fn unpack(plain: Plain, file: &Path, dir: &Path, own: &str, p: &Progr
     super::disk::file_fits(dir, all.iter().map(|e| e.size).max().unwrap_or(0))?;
     let wanted = dir.join(own);
     let part = Part::folder(&wanted)?;
+    // Open to nobody else until all in it has its own permissions (audit 30/12 E.52).
+    let usual = part.path.metadata().map(|m| m.permissions());
+    crate::open_copy::private(&part.path);
     for (i, one) in all.iter().enumerate() {
         p.stopped()?;
         put(&mut zip, i, one, &part.path, file, p)?;
@@ -203,6 +206,8 @@ pub(super) fn unpack(plain: Plain, file: &Path, dir: &Path, own: &str, p: &Progr
     let mut tops = all.iter().filter_map(|e| e.place.components().next());
     let first = tops.next().ok_or(Error::Damaged(0))?;
     if tops.any(|t| t != first) {
+        // As any new folder from here on; what the disk refuses is skipped.
+        let _ = usual.and_then(|usual| std::fs::set_permissions(&part.path, usual));
         return Ok(Decrypted { path: part.publish(&wanted)?, wanted });
     }
     let wanted = dir.join(first);
@@ -223,12 +228,12 @@ fn put(zip: &mut Zip, i: usize, one: &Entry, into: &Path, file: &Path, p: &Progr
     }
     let folder = to.parent().unwrap_or(into).to_path_buf();
     fat_names::create_dirs(&folder).map_err(Error::Write)?;
-    let mut tried = std::fs::File::options().write(true).create_new(true).open(&to);
+    let mut tried = crate::temp_file::new_private(&to);
     if tried.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists) {
         // "A.jpg" and "a.jpg" of Linux, on a disk where they are one name.
         let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
         to = folder.join(crate::trash::free_name_by(crate::trash::Count::HERE, |n| folder.join(n).symlink_metadata().is_ok(), &name));
-        tried = std::fs::File::options().write(true).create_new(true).open(&to);
+        tried = crate::temp_file::new_private(&to);
     }
     let mut new = tried.map_err(Error::Write)?;
     let before = p.done.load(std::sync::atomic::Ordering::Relaxed);

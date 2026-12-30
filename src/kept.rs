@@ -137,6 +137,8 @@ fn keep_in(root: &Path, base: &str, path: &str, data: &[u8], (send, how): (Send,
     let folder = its_own.unwrap_or_else(|| (1..).map(numbered).find(|f| !f.join(&name).exists()).expect("a folder not taken"));
     let file = folder.join(name);
     std::fs::create_dir_all(&folder)?;
+    // For the user only, also made before (audit 30/12 E.52).
+    [root, &folder].into_iter().for_each(crate::open_copy::private);
     let original = match note::take_seen(base, path) {
         Some(listed) => note::Original::read(seen, listed),
         // "Try again", or nothing listed: one already known to be another file stays so.
@@ -708,6 +710,31 @@ pub(crate) mod tests {
         forget_in(&root, &outside);
         assert!(outside.exists());
         std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    /// E.52: the photos kept, from a phone or a server, were open to others. The folder a version before made is closed at
+    /// the start too, with what is in it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kept_for_its_user_only() {
+        use crate::replace::private_tests::linux::mode;
+        let data = std::env::temp_dir().join(format!("eyecansee-kept-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let root = data.join("edits");
+        std::fs::create_dir_all(&root).unwrap();
+        assert_ne!(mode(&root), 0o700, "any new folder is private here: this proves nothing");
+        note::left_in(&root);
+        let at_the_start = mode(&root);
+        let folder = folder(&root, "mtp://phone/", "DCIM/a.jpg", 1);
+        std::fs::create_dir_all(&folder).unwrap();
+        // Left by a write cut short: its permissions are not those of the new one.
+        std::fs::write(folder.join("a.jpg.part"), b"made up, half").unwrap();
+        let file = keep_in(&root, "mtp://phone/", "DCIM/a.jpg", b"made up", SENT, None).unwrap();
+        let now = [&root, &folder, &file, &folder.join("from.txt")].map(|p| format!("{:o}", mode(p)));
+        let whole = std::fs::read(&file).unwrap();
+        std::fs::remove_dir_all(&data).unwrap();
+        assert_eq!((format!("{at_the_start:o}"), now), ("700".into(), ["700", "700", "600", "600"].map(String::from)));
+        assert_eq!(whole, b"made up");
     }
 
     /// Audit 30/12 X30b.1: two versions kept, the first sent, then "Try again" of the second: its own folder is

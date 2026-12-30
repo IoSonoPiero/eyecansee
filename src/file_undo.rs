@@ -588,6 +588,10 @@ fn copy_all(from: &Path, to: &Path, u: &Undoing, made: &mut Vec<PathBuf>) -> std
         return copy_file(from, to, u, made);
     }
     crate::source::fat_names::make_dir(to)?;
+    if u.own {
+        // Until `dress_folders`.
+        crate::open_copy::private(to);
+    }
     made.push(to.to_path_buf());
     for item in std::fs::read_dir(from)? {
         let item = item?;
@@ -623,7 +627,8 @@ fn take_back(made: &[PathBuf], u: &Undoing) {
 
 fn copy_file(from: &Path, to: &Path, u: &Undoing, made: &mut Vec<PathBuf>) -> std::io::Result<bool> {
     let mut src = std::fs::File::open(from)?;
-    let mut dst = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+    // With permissions of its own, open to nobody else until it has them (audit 30/12 E.52).
+    let mut dst = if u.own { crate::temp_file::new_private(to)? } else { std::fs::File::create_new(to)? };
     made.push(to.to_path_buf());
     let mut steps = crate::stick::Steps::new(to.to_path_buf());
     let mut buf = vec![0u8; 1 << 20];
@@ -643,6 +648,9 @@ fn copy_file(from: &Path, to: &Path, u: &Undoing, made: &mut Vec<PathBuf>) -> st
     if let Ok(meta) = from.metadata() {
         // What the disk refuses (FAT, gvfs) is skipped.
         if u.own {
+            #[cfg(target_os = "linux")]
+            crate::replace::keep(&dst, from, &meta);
+            #[cfg(not(target_os = "linux"))]
             let _ = dst.set_permissions(meta.permissions());
         }
         let _ = meta.modified().and_then(|t| dst.set_modified(t));
@@ -1503,10 +1511,10 @@ mod tests {
     type Held = (std::fs::File, Arc<Undoing>, std::thread::JoinHandle<Result<(), Option<Why>>>);
 
     #[cfg(unix)]
-    fn held_copy(dir: &Path, item: &str, fifo: &Path) -> Held {
+    fn held_copy(dir: &Path, item: &str, fifo: &Path, own: bool) -> Held {
         assert!(std::process::Command::new("mkfifo").arg(fifo).status().unwrap().success());
         let other = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
-        let u = Arc::new(Undoing::default());
+        let u = Arc::new(Undoing { own, ..Default::default() });
         let (from, to, task_u) = (dir.join("c").join(item), dir.join("b").join(item), u.clone());
         let undo = std::thread::spawn(move || back_with(&from, &to, &task_u, other));
         let mut gate = gate_of(fifo);
@@ -1528,7 +1536,7 @@ mod tests {
         std::fs::write(dir.join("b/sub/a.bin"), b"moved, made up").unwrap();
         for (item, fifo) in [("sub", "sub/gate"), ("one", "one")] {
             let (from, fifo) = (dir.join("c").join(item), dir.join("b").join(fifo));
-            let (gate, u, undo) = held_copy(&dir, item, &fifo);
+            let (gate, u, undo) = held_copy(&dir, item, &fifo, false);
             assert!(from.symlink_metadata().is_err(), "{item}: half made under its own name");
             let half = u.half.lock().unwrap().clone().expect("the copy under way said");
             assert!(half.symlink_metadata().is_ok(), "{item}: {half:?} not there");
@@ -1544,6 +1552,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// E.52: a private folder back from a trash on another disk was open to others while it was copied, with the file
+    /// under way, and a file came back without its attributes. Made-up names and contents.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn back_from_the_trash_is_private_meanwhile_and_keeps_its_attributes() {
+        use crate::replace::private_tests::linux::{attribute, mode, private};
+        let dir = folder("e52-back");
+        std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+        let own = private(&dir.join("b/sub/a.bin"));
+        let (gate, u, undo) = held_copy(&dir, "sub", &dir.join("b/sub/gate"), true);
+        let half = u.half.lock().unwrap().clone().unwrap();
+        // The other file may have been copied first.
+        crate::test_wait::Wait::new().until("the file under way never written", || half.join("gate").metadata().is_ok_and(|m| m.len() > 0));
+        let meanwhile = [&half, &half.join("gate")].map(|p| format!("{:o}", mode(p)));
+        drop(gate);
+        assert_eq!(undo.join().unwrap(), Ok(()));
+        let back = dir.join("c/sub/a.bin");
+        let now = (mode(&back), attribute(&back));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((meanwhile, now), (["700".into(), "600".into()], own));
+    }
+
     /// D16B: the item's place taken by another program while the copy back is made under its
     /// hidden name: the copy, whole, never takes it (an empty folder too, which a plain rename
     /// replaces on Linux). The place is said taken, the hidden copy goes, the item stays where it
@@ -1555,7 +1585,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("b/sub")).unwrap();
         for (item, fifo, folder) in [("sub", "sub/gate", true), ("one", "one", false)] {
             let (from, fifo) = (dir.join("c").join(item), dir.join("b").join(fifo));
-            let (gate, u, undo) = held_copy(&dir, item, &fifo);
+            let (gate, u, undo) = held_copy(&dir, item, &fifo, false);
             let half = u.half.lock().unwrap().clone().unwrap();
             match folder {
                 true => std::fs::create_dir(&from).unwrap(),

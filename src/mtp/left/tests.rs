@@ -59,6 +59,21 @@ fn folder(name: &str) -> std::path::PathBuf {
     dir
 }
 
+/// E.52: the names of the phone's files were open to others, and stayed so in a file a version before made.
+#[cfg(target_os = "linux")]
+#[test]
+fn copies_left_written_for_their_user_only() {
+    use crate::replace::private_tests::linux::mode;
+    let dir = folder("private");
+    let file = dir.join(FILE_NAME);
+    std::fs::write(&file, b"[]").unwrap();
+    assert_ne!(mode(&file), 0o600, "any new file is private here: this proves nothing");
+    remember_in(&file, left("S/Download/a.mp4", MB, NOW));
+    let now = (format!("{:o}", mode(&file)), read(&file).len());
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(now, ("600".into(), 1));
+}
+
 /// C1: the copies left are written down whole, once each, and forgotten when this program puts
 /// something else at that name; the file goes with the last one.
 #[test]

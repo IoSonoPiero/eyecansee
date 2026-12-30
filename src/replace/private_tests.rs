@@ -47,11 +47,11 @@ fn hidden(file: &Path) -> PathBuf {
 }
 
 #[cfg(target_os = "linux")]
-mod linux {
+pub(crate) mod linux {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    fn mode(file: &Path) -> u32 {
+    pub(crate) fn mode(file: &Path) -> u32 {
         std::fs::metadata(file).unwrap().permissions().mode() & 0o7777
     }
 
@@ -60,7 +60,7 @@ mod linux {
     }
 
     /// The made-up attribute of `file` ("" without one).
-    fn attribute(file: &Path) -> String {
+    pub(crate) fn attribute(file: &Path) -> String {
         let mut buf = [0u8; 16];
         // SAFETY: two C strings ending in a zero, and a buffer of the length given.
         let n = unsafe { libc::getxattr(c(file.to_str().unwrap()).as_ptr(), c("user.eyecansee").as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
@@ -68,7 +68,7 @@ mod linux {
     }
 
     /// `file` that only its owner can read, with a made-up attribute where the disk takes one: what it has then.
-    fn private(file: &Path) -> (u32, String) {
+    pub(crate) fn private(file: &Path) -> (u32, String) {
         std::fs::write(file, BEFORE).unwrap();
         assert_ne!(mode(file), 0o600, "any new file is private here: this proves nothing");
         std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).unwrap();

@@ -66,6 +66,32 @@ fn an_unreadable_file_is_told() {
     assert_eq!(tree_names(&d.0), ["in", "in.zip.age"]);
 }
 
+/// E.52: what an archive holds was open to others, in clear, while it was unpacked. Open to nobody else until it is
+/// whole; then each item has its own permissions, and the folder made for them those of any new one.
+#[test]
+fn an_archive_is_private_while_it_is_unpacked() {
+    let d = Dir::new("private");
+    let mode = |path: &Path| format!("{:o}", path.metadata().unwrap().permissions().mode() & 0o777);
+    let items = [d.put("in/a.bin", &bytes(4 * PIECE)), d.put("in/b.bin", b"b")];
+    std::fs::set_permissions(&items[1], PermissionsExt::from_mode(0o640)).unwrap();
+    let sealed = lock(&items, &d.at("Two.zip.age")).unwrap().path;
+    std::fs::create_dir(d.at("out")).unwrap();
+    let (p, hidden) = (Progress::default(), crate::trash::part_name(&d.at("out/Two"), 0));
+    let meanwhile = std::thread::scope(|s| {
+        // Stopped after its first piece, the first file begun.
+        let (reached, go) = p.part_way(Phase::Decrypting);
+        let running = s.spawn(|| decrypt(&sealed, &d.at("out"), &good(), &p));
+        reached.recv_timeout(crate::test_wait::limit(60)).expect("nothing decrypted");
+        let meanwhile = [mode(&hidden), mode(&hidden.join("a.bin"))];
+        drop(go);
+        running.join().unwrap().unwrap();
+        meanwhile
+    });
+    assert_eq!(meanwhile, ["700", "600"]);
+    let now = ["out/Two", "out/Two/a.bin", "out/Two/b.bin"].map(|name| mode(&d.at(name)));
+    assert_eq!(now, [mode(&d.at("out")), mode(&items[0]), "640".into()]);
+}
+
 /// A folder that cannot be written: an error, and nothing left.
 #[test]
 fn a_folder_read_only() {
