@@ -38,6 +38,15 @@ pub(crate) fn once<T>(job: impl FnOnce() -> T) -> T {
     job()
 }
 
+/// Tests: `job`, on this thread, with `table` as the mount table.
+#[cfg(test)]
+pub(crate) fn pretend<T>(table: &str, job: impl FnOnce() -> T) -> T {
+    once(|| {
+        KEPT.set(Some(Some(table.into())));
+        job()
+    })
+}
+
 #[cfg(test)]
 thread_local! {
     /// How many times this thread read it.

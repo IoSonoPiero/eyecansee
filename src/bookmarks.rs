@@ -121,7 +121,8 @@ pub(crate) fn missing(address: &str, devices: &[Device]) -> Option<&'static str>
         Some(u) if u.scheme() == "file" => u.to_file_path().ok()?,
         Some(_) => return None,
     };
-    if crate::share_wait::network_address(address) {
+    // Nor what may be one: a letter not seen yet in this run on Windows, an automount not mounted yet.
+    if crate::share_wait::network_address(address) || !crate::win_root::seen_here(&path) || devices::not_mounted_yet(&path) {
         return None;
     }
     (!path.exists()).then_some("bm-missing-place")
@@ -569,8 +570,15 @@ mod tests {
         assert_eq!(default_name("E:\\", &devices), "E:");
     }
 
+    /// The disk of the temporary folder, found as the list of the disks finds it (on Windows).
+    fn temporary_disk_seen() {
+        #[cfg(windows)]
+        crate::win_root::seen(&std::env::temp_dir().to_string_lossy()[..3]);
+    }
+
     #[test]
     fn missing_places() {
+        temporary_disk_seen();
         let dir = std::env::temp_dir().join(format!("eyecansee-bookmarks-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let here = format!("{}/", dir.display());
@@ -588,6 +596,7 @@ mod tests {
     /// window's thread, which stood still with its server off: the opening looks, on a thread, and says it.
     #[test]
     fn a_place_of_the_network_is_not_looked_for() {
+        temporary_disk_seen();
         let gone = std::env::temp_dir().join(format!("eyecansee-bookmarks-made-up-{}/", std::process::id())).display().to_string();
         assert_eq!(missing(&gone, &[]), Some("bm-missing-place"));
         crate::watch::AS_NETWORK.set(true);
@@ -596,6 +605,21 @@ mod tests {
         assert_eq!(seen, None, "looked for on a share");
         #[cfg(windows)]
         assert_eq!(missing(r"\\made-up-server\share\folder\", &[]), None);
+    }
+
+    /// R03.2: nor is a folder of an automount not mounted yet, whose server may be off (a made-up mount
+    /// table), nor on Windows a letter not seen yet, which may be a drive of the network.
+    #[test]
+    fn a_place_that_may_be_of_the_network_is_not_looked_for() {
+        #[cfg(windows)]
+        assert_eq!(missing(r"Y:\made-up\", &[]), None);
+        #[cfg(target_os = "linux")]
+        {
+            let table = "/dev/made-up / btrfs rw 0 0\nsystemd-1 /made-up/nas autofs rw 0 0\n";
+            let seen = |address: &str| crate::mounts::pretend(table, || missing(address, &[]));
+            assert_eq!(seen("/made-up/nas/foto/"), None, "looked for: that mounts it");
+            assert_eq!(seen("/made-up/nas-2/foto/"), Some("bm-missing-place"));
+        }
     }
 
     /// An address changed in Configure… is read as in the address bar, and kept as the bar shows it.
