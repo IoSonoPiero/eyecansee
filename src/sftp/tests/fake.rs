@@ -31,6 +31,8 @@
 //!   `/endless/`, each answer so; every write of a file `slow-…` too, as on a slow line out (16/12
 //!   D2); of one made in `/up/`, `slow-…` or hidden as `.slow-…`, after 2 ms, and `held-…` or
 //!   `.held-…` when the test says so;
+//! - `/blank/`, whose listing goes on with answers of no names (audit 30/12 T30c.1), and `/deep/`,
+//!   folders one inside another (`deeper`, T30c.2);
 //! - `/up/`, the only folder where new files can be made (TFS, 19/12): `a.jpg` and `full-b.jpg`
 //!   are there. A file made there is listed and read as it was written, and can be renamed, never
 //!   over another, as OpenSSH does (D16D, 24/12); every write of a
@@ -66,6 +68,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use russh_sftp::protocol::{Attrs, Data, ExtendedReply, File, FileAttributes, Handle, Name, OpenFlags, Packet, SftpHandle, Status, StatusCode, Version};
 
 use crate::sftp::{Server, Target};
+use crate::ftp::tests::fake::deeper;
 use crate::source::TRASH_DIR;
 
 /// Links the kernel follows in one path.
@@ -81,6 +84,8 @@ pub const NO_SIZE: u64 = u64::MAX;
 /// Items in each answer of the listing of `/endless/`, and the length of their names.
 const ENDLESS_ITEMS: usize = 500;
 const ENDLESS_NAME: usize = 60;
+/// Answers of no names the listing of `/blank/` gives before its end: a hostile server has no end.
+const BLANKS: usize = 1000;
 /// The bytes a file whose name holds `full-` takes in `/up/` before its writes are refused.
 pub const FULL: usize = 64 << 10;
 /// The limits a real server said on 24/12 (packet, read, write, open handles), twice those of
@@ -135,6 +140,8 @@ const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("album", "../victim.txt", Item::File(HOSTILE.len() as u64, HOSTILE)),
     ("", "endless", Item::Dir),
     ("", "slow", Item::Dir),
+    ("", "blank", Item::Dir),
+    ("", "deep", Item::Dir),
     ("", "unsaid", Item::Dir),
     ("unsaid", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("unsaid", "sub", Item::Dir),
@@ -186,6 +193,8 @@ pub struct World {
     pub writes: AtomicUsize,
     pub removes: AtomicUsize,
     pub over: AtomicUsize,
+    /// The answers of no names given for `/blank/`.
+    pub blanks: AtomicUsize,
     /// What a test does as the server gets a request that changes something, or the look at a name
     /// before it, after so many others (ANNSRV).
     pub at_request: Mutex<Option<(usize, Request)>>,
@@ -254,7 +263,8 @@ impl World {
         let made: Vec<&'static str> = self.made.lock().unwrap().iter().copied().filter(|n| n.rsplit_once('/').map_or("", |(d, _)| d) == within(dir).unwrap_or("-")).collect();
         let made = made.into_iter().map(|n| (n.rsplit('/').next().unwrap_or(n), Item::File(self.wrote(n).map_or(0, |w| w.len() as u64), &[])));
         let trash = (dir == "up" && self.trash.load(Ordering::SeqCst)).then_some((TRASH_DIR, Item::Dir));
-        root.chain(items).chain(made).chain(trash).filter(|(n, _)| !removed.contains(&(dir.to_string(), n.to_string()))).collect()
+        let deep = deeper(dir).then_some(("a", Item::Dir));
+        root.chain(items).chain(deep).chain(made).chain(trash).filter(|(n, _)| !removed.contains(&(dir.to_string(), n.to_string()))).collect()
     }
 
     fn item(&self, dir: &str, name: &str) -> Option<Item<'_>> {
@@ -529,6 +539,9 @@ impl russh_sftp::server::Handler for Sftp {
             let files = (first..self.endless).map(|i| File::new(format!("{i:0ENDLESS_NAME$}.jpg"), file_attrs(1)));
             return Ok(Name { id, files: files.collect() });
         }
+        if self.unread.get(&handle).is_some_and(|real| real == "/blank") && self.world.blanks.fetch_add(1, Ordering::SeqCst) < BLANKS {
+            return Ok(Name { id, files: Vec::new() });
+        }
         let Some(real) = self.unread.remove(&handle) else { return Err(StatusCode::Eof) };
         if let Some(count) = [("/wide", WIDE), ("/too-wide", TOO_WIDE)].iter().find_map(|(dir, n)| (real == *dir).then_some(*n)) {
             let files = (0..count).map(|i| File::new(format!("{i:0ENDLESS_NAME$}.jpg"), file_attrs(1)));
@@ -768,7 +781,7 @@ async fn open() -> (PrivateKey, tokio::net::TcpListener) {
 fn listen(files: &[(&str, u64, &[u8])], key: PrivateKey, socket: tokio::net::TcpListener, port: u16) -> (Arc<Server>, Arc<World>) {
     let files = files.iter().map(|(name, declared, content)| (name.to_string(), *declared, content.to_vec())).collect();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), trash: Default::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), steps: Default::default(), limits: Mutex::default(), untold: Mutex::default(), dates: Mutex::default(), first_dates: Default::default(), writes: AtomicUsize::new(0), removes: AtomicUsize::new(0), over: AtomicUsize::new(0), at_request: Mutex::default(), alone: Default::default(), refused: AtomicUsize::new(0) });
+    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), trash: Default::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), steps: Default::default(), limits: Mutex::default(), untold: Mutex::default(), dates: Mutex::default(), first_dates: Default::default(), writes: AtomicUsize::new(0), removes: AtomicUsize::new(0), over: AtomicUsize::new(0), blanks: AtomicUsize::new(0), at_request: Mutex::default(), alone: Default::default(), refused: AtomicUsize::new(0) });
     let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });

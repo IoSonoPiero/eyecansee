@@ -635,6 +635,9 @@ async fn read_dir(c: &Conn, dir: &str) -> Result<Result<Vec<(String, FileAttribu
     let (mut all, mut bytes) = (Vec::new(), 0usize);
     let r = loop {
         match c.ask(c.raw.readdir(&handle)).await {
+            // No names: the end too, as for OpenSSH's client. A hostile server could go on so for
+            // ever, under the limit (audit 30/12 T30c.1).
+            Ok(name) if name.files.is_empty() => break Ok(Ok(all)),
             Ok(name) => {
                 crate::place_watch::arrived(name.files.len() as u64);
                 bytes = name.files.iter().fold(bytes, |n, f| n.saturating_add(f.filename.len() + ITEM_BYTES));
@@ -757,6 +760,7 @@ pub(crate) mod tests {
     mod failed;
     pub(crate) mod fake;
     mod file_links;
+    mod hostile;
     mod key_live;
     mod limits;
     mod limits_live;
