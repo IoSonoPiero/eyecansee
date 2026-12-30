@@ -164,7 +164,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `a_disk_full_leaves_nothing_live` (src/batch/pdf/tests.rs): Linux: the single PDF of Convert… (#22) on a made-up disk of 64 KB that fills up: `unshare --user --map-root-user --mount <test program> --ignored --exact batch::pdf::tests::a_disk_full_leaves_nothing_live`
 - `ds2n_system_svgs_same_pixels_as_before` (src/decode/svg_layers.rs): the SVGs of the system, /usr/share, drawn now and as before DS2N: in --release
 
-- `e16_real_svgs_are_all_read` (src/decode/svg_depth.rs): the SVGs of the system, /usr/share, and of the private collection, none refused by the count made before they are read, with the most of each limit any of them takes: EYECANSEE_TEST_FILES, --nocapture
+- `e16_real_svgs_are_all_read` (src/decode/svg_depth.rs): the SVGs of the system, /usr/share, and of the private collection, none refused by the counts made before they are read and drawn, with the most of each limit any of them takes: EYECANSEE_TEST_FILES, --nocapture
 - `ds2n_system_svgs_within_the_limit` (src/decode/svg_layers.rs): the SVGs of the system, /usr/share: a long check, by hand
 - `made_up_files_measured` (src/tiff_file/mark.rs): a measure: EYECANSEE_TIFF_MB and EYECANSEE_TIFF_PAGES, in --release
 - `occt_component_served_live` (src/component.rs): the CAD engine as built here, before it is in the release `components`: EYECANSEE_OCCT_COMPONENT=<its archive>, EYECANSEE_STEP_FILE, --nocapture

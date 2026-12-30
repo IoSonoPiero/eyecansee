@@ -760,11 +760,13 @@ mod tests {
     }
 
     /// Audit 0.80.0, D581: no SVG of the system (`/usr/share`) or of the private collection
-    /// (`EYECANSEE_TEST_FILES`) is refused, or loses a picture, by what `svg_work` counts; says the
-    /// most of each limit any of them takes.
+    /// (`EYECANSEE_TEST_FILES`) is refused, or loses a picture, by what `svg_work` and
+    /// `svg_strokes` count; says the most of each limit any of them takes.
     #[test]
     #[ignore = "reads the SVGs of the system, /usr/share, and of EYECANSEE_TEST_FILES: a long check, by hand"]
     fn e16_real_svgs_are_all_read() {
+        use crate::decode::svg_layers;
+        use crate::decode::svg_strokes::{self, Strokes};
         fn pictures(group: &resvg::usvg::Group) -> usize {
             use resvg::usvg::{ImageKind, Node};
             let of = |n: &Node| match n {
@@ -786,8 +788,18 @@ mod tests {
                 broken.push(path.to_owned());
                 continue;
             };
+            let (mut drawn, mut painted) = (Strokes::default(), 0);
             match super::super::svg_tree(&bytes, crate::decode::usvg_options()) {
-                Ok(tree) if pictures(tree.root()) == pictures(whole.root()) => {}
+                Ok(tree) if pictures(tree.root()) == pictures(whole.root()) => {
+                    // As `decode` draws it, with the long side of 2048 pixels.
+                    let [w, h] = [tree.size().width(), tree.size().height()];
+                    let scale = 2048.0 / w.max(h);
+                    let (at, size) = (resvg::tiny_skia::Transform::from_scale(scale, scale), [w, h].map(|side| (side * scale).ceil() as u32));
+                    match svg_strokes::fit(&tree, at, size) {
+                        Ok(counted) => (drawn, painted) = (counted, svg_layers::layers(&tree, at, size).painted),
+                        Err(why) => refused.push(format!("{path}: not drawn, {why:?}")),
+                    }
+                }
                 other => refused.push(format!("{path}: {:?}", other.map(|_| "a picture left out"))),
             }
             let mut unzipped = Vec::new();
@@ -799,7 +811,15 @@ mod tests {
             let letters = texts().map(|t| t.descendants().map(super::svg_made::letters).sum::<u64>()).max().unwrap_or(0);
             let pieces = texts().map(|t| t.descendants().filter(|e| e.is_element() && !e.has_attribute("x") && !e.has_attribute("y")).count()).max().unwrap_or(0);
             let seen = [("levels", work.levels.into()), ("passes", work.passes.into()), ("bytes", work.bytes), ("curves of an arc", super::svg_made::MOST_CURVES.take().into()), ("letters of a text", letters), ("pieces of a text", pieces as u64)];
-            for (what, n) in seen {
+            // In millionths of their limits.
+            let share = |n: f64, most: f64| (n / most * 1e6) as u64;
+            let strokes = [
+                ("reach, millionths", share(drawn.reach.into(), svg_strokes::REACH_MOST.into())),
+                ("outlines, millionths", share(drawn.outline as f64, svg_strokes::OUTLINE_MOST as f64)),
+                ("dashes, millionths", share(drawn.dashes.into(), svg_strokes::DASHES_MOST.into())),
+                ("painted, millionths", share(painted as f64, svg_layers::LAYERS_MOST.painted as f64)),
+            ];
+            for (what, n) in seen.into_iter().chain(strokes) {
                 let so_far = most.entry(what).or_default();
                 if n >= so_far.0 {
                     *so_far = (n, path.to_owned());
