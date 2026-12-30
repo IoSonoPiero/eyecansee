@@ -268,6 +268,20 @@ mod vsftpd_live {
             r.map_err(|e| e.0)
         }
 
+        /// `path`, a folder with the file `inside` (its name and contents) deleted for ever: gone if
+        /// the answer says so, whole if it refuses. Never said gone and still there, nor half gone.
+        async fn deleted_or_whole(&mut self, path: &str, inside: &str, data: &[u8]) {
+            let r = self.delete(path, Deletion::Permanent).await;
+            let whole = path.trim_end_matches('/');
+            let (dir, name) = whole.rsplit_once('/').map_or(("", whole), |(d, n)| (d, n));
+            let dir = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+            let there = self.server.names(&dir).await.map(|n| n.contains(name));
+            self.check(there == Ok(r.is_err()), &format!("{path:?} deleted: {r:?}; there after it: {there:?}"));
+            if r.is_err() {
+                self.reads(&format!("{path}{inside}"), data).await;
+            }
+        }
+
         async fn restore(&self, path: &str, conflict: Conflict) -> Result<String, &'static str> {
             let r = crate::sidecar_follow::restore(&self.op, path, conflict, &mut Default::default()).await;
             println!("restore {path:?} ({conflict:?}): {r:?}");
@@ -417,9 +431,11 @@ mod vsftpd_live {
         t.reads("dren/other/x.jpg", SPACED).await;
         t.reads("dren/sub/x.jpg", PLAIN).await;
 
-        for path in ["ddel/ sub/", "ddel2/sub/", "dpar/", "solo/ sub/"] {
-            t.delete(path, Deletion::Permanent).await.ok();
+        for (path, inside, data) in [("ddel/ sub/", "x.jpg", SPACED), ("ddel2/sub/", "x.jpg", PLAIN), ("dpar/", "sub/x.jpg", PLAIN), ("solo/ sub/", "x.jpg", SPACED)] {
+            t.deleted_or_whole(path, inside, data).await;
         }
+        t.reads("ddel/sub/x.jpg", PLAIN).await;
+        t.reads("ddel2/ sub/x.jpg", SPACED).await;
         t.delete("dfile/ sub/x.jpg", Deletion::Permanent).await.ok();
         t.holds("dfile/ sub/", &[]).await;
         t.reads("dfile/sub/x.jpg", PLAIN).await;
@@ -431,7 +447,7 @@ mod vsftpd_live {
         t.holds("dtrash/", &[" sub", "sub"]).await;
         t.reads("dtrash/ sub/x.jpg", SPACED).await;
         t.delete("dempty/ sub/", Deletion::TrashFolder).await.ok();
-        t.delete(&format!("dempty/{TRASH_DIR}/"), Deletion::Permanent).await.ok();
+        t.deleted_or_whole(&format!("dempty/{TRASH_DIR}/"), " sub/x.jpg", SPACED).await;
     }
 
     /// SPC: the folder ` x` beside the link `x`.
@@ -447,9 +463,14 @@ mod vsftpd_live {
         t.paste(&["spc-move/"], "spc-moved/", true).await;
         t.arrived("spc-moved/spc-move/ x/in.jpg", SPACED);
 
-        for path in ["spc-delsp/ x/", "spc-delln/x/", "spc-del/"] {
-            t.delete(path, Deletion::Permanent).await.ok();
+        let precious = t.op.read("tgt/precious.jpg").await.unwrap_or_default();
+        t.check(!precious.is_empty(), "tgt/precious.jpg not there before the deletions");
+        for (path, inside, data) in [("spc-delsp/ x/", "in.jpg", SPACED), ("spc-delln/x/", "precious.jpg", &precious), ("spc-del/", " x/in.jpg", SPACED)] {
+            t.deleted_or_whole(path, inside, data).await;
         }
+        let link = t.names("spc-delsp/").await.iter().any(|n| n == "x");
+        t.check(link, "spc-delsp/x, the link beside, is gone");
+        t.reads("spc-delln/ x/in.jpg", SPACED).await;
         t.rename("spc-ren/ x/", "y").await.ok();
         t.holds("spc-ren/", &["x", "y"]).await;
         t.reads("spc-ren/y/in.jpg", SPACED).await;
@@ -460,6 +481,7 @@ mod vsftpd_live {
         t.restore(&format!("spc-trash/{TRASH_DIR}/ x/"), Conflict::Ask).await.ok();
         t.reads("spc-trash/ x/in.jpg", SPACED).await;
         t.holds("tgt/", &["precious.jpg"]).await;
+        t.reads("tgt/precious.jpg", &precious).await;
     }
 
     /// Names that start with a dot: only printed.
