@@ -205,7 +205,7 @@ fn is_external(dev: &str) -> bool {
 #[cfg(target_os = "linux")]
 pub(crate) fn on_external(path: &Path) -> bool {
     let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-    disk_of(&mounts, &real_on_this_computer(path).to_string_lossy()).and_then(|d| d.strip_prefix("/dev/")).is_some_and(is_external)
+    disk_of(&mounts, &real_on_this_computer(path).to_string_lossy()).is_some_and(|disk| internal::external_below(Path::new("/dev"), Path::new("/sys/class/block"), disk))
 }
 
 /// `is_external` with `block` in place of /sys/class/block (a folder made by a test). A disk on
