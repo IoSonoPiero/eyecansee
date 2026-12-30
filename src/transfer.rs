@@ -295,7 +295,7 @@ pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: 
     let top = crate::notice_list::common_folder(clip.paths.iter().map(String::as_str));
     let _ = p.from.set(crate::navigation::shown(&clip.base, top));
     let _ = p.tops.set([top.to_string(), to_dir.to_string()]);
-    clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p) && exact::for_a_phone(to, src, name(src), p));
+    clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p) && exact::for_a_phone(to, to_dir, src, name(src), p));
     // Apart, for the stack: held here, it took its room twice (`folders_once`).
     let r = crate::aside_back::folders_once(Box::pin(paste(&clip, to, to_base, to_dir, choices, p, &mut gone))).await;
     // Also of a paste stopped: the files already there stay.
@@ -602,7 +602,7 @@ async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, b
     let mut list = vec![(src.to_string(), dest.to_string(), 0)];
     let mut trashes = HashMap::new();
     for (path, size) in below {
-        if !allowed(&clip.op, to_windows(to), &path, &path[src.len()..], p) || !exact::for_a_phone(to, &path, &path[src.len()..], p) {
+        if !allowed(&clip.op, to_windows(to), &path, &path[src.len()..], p) || !exact::for_a_phone(to, dest, &path, &path[src.len()..], p) {
             continue;
         }
         let Some(rel) = place(to, (&clip.op, src), dest, &path[src.len()..], clip.cut, &mut trashes).await else {
@@ -1429,9 +1429,9 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// #194: a folder moved to another device that holds a link to a folder outside it (followed by
-    /// the walk on this computer): what the link leads to is copied, the link goes, the folder it
-    /// leads to stays whole. Before, the folder was deleted whole at the end.
+    /// #194: a folder moved to another device that holds links out of it: they are left out and
+    /// stay, with the folder that holds them and the sidecar of a photo (audit 30/12 L30.4), and what they
+    /// lead to stays whole. Before, the folder was deleted whole at the end.
     #[cfg(unix)]
     #[test]
     fn move_removes_a_link_not_what_it_leads_to() {
@@ -1444,16 +1444,25 @@ pub(crate) mod tests {
         std::fs::write(dir.join("album/a.jpg"), b"a").unwrap();
         std::fs::write(dir.join("album/sub/b.jpg"), b"b").unwrap();
         std::fs::write(dir.join("elsewhere/c.jpg"), b"c").unwrap();
-        std::os::unix::fs::symlink(dir.join("elsewhere"), dir.join("album/link")).unwrap();
+        std::fs::write(dir.join("album/far.jpg.xmp"), b"its xmp").unwrap();
+        for (to, at) in [("../elsewhere", "album/out"), ("../elsewhere/c.jpg", "album/far.jpg")] {
+            std::os::unix::fs::symlink(to, dir.join(at)).unwrap();
+        }
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
         let clip = Clip { op: op.clone(), base: "test-a://".into(), paths: vec!["album/".into()], cut: true, text: String::new() };
         let p = Progress::default();
         let (gone, r) = rt.block_on(run(&clip, &op, "test-b://", "pc/", &HashMap::new(), &p));
         r.unwrap();
-        assert_eq!(gone, ["album/"]);
-        assert!(!dir.join("album").exists());
+        assert!(gone.is_empty(), "{gone:?}");
+        let mut stay: Vec<String> = std::fs::read_dir(dir.join("album")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        stay.sort();
+        assert_eq!(stay, ["far.jpg", "far.jpg.xmp", "out"]);
+        let mut named = p.links_skipped.lock().unwrap().clone();
+        named.sort();
+        assert_eq!(named, ["album/far.jpg", "album/out"]);
+        assert!(!dir.join("pc/album/out").exists() && !dir.join("pc/album/far.jpg").exists(), "what is out of the folder copied");
         assert_eq!(std::fs::read(dir.join("elsewhere/c.jpg")).unwrap(), b"c", "what the link leads to stays");
-        for f in ["a.jpg", "sub/b.jpg", "link/c.jpg"] {
+        for f in ["a.jpg", "sub/b.jpg", "far.jpg.xmp"] {
             assert!(dir.join("pc/album").join(f).exists(), "{f}");
         }
         assert!(p.left.lock().unwrap().is_empty());

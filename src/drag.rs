@@ -367,6 +367,10 @@ impl App {
 
     /// What dropping `d` on `t` would do: where, copied or moved; or why not.
     fn plan(&mut self, ctx: &egui::Context, d: &mut Drag, t: &Target, ctrl: bool, shift: bool) -> Plan {
+        // Another place opened meanwhile: the items would be taken from the same paths of that one.
+        if d.base != self.base {
+            return Plan::Refused;
+        }
         if self.originals_in_use() {
             return Plan::Busy("tb-off-busy");
         }
@@ -856,6 +860,34 @@ pub(crate) mod tests {
         let base = std::mem::replace(&mut h.app.base, "ftp://made-up.invalid/".into());
         h.frame(vec![Event::PointerButton { pos: c[0].center(), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
         assert!(h.app.drag.now.is_none() && h.app.transfer.is_none() && h.app.paste_ask.is_none(), "dropped into a folder of another place");
+        h.app.base = base;
+        assert!(dir.join("a.png").exists());
+    }
+
+    /// Audit 30/12 F30.1: another place opened by itself during the drag, and drawn before the button is let go
+    /// (the folder under the pointer is the new place's): the items dragged are the old one's, and
+    /// nothing is copied or moved from the same paths of the new one.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn no_drop_from_a_place_left_meanwhile() {
+        if own_folder("drag::tests::no_drop_from_a_place_left_meanwhile") {
+            return;
+        }
+        let dir = folder("drag-place-left", &["a.png"]);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 1 && a.listing_dirs() == 1, "the folder with sub/ listed");
+        h.frame(Vec::new());
+        let c = cells(&h);
+        drag_to(&mut h, c[1].center(), c[0].center());
+        // A made-up server, which has a folder and a photo of the same paths.
+        let base = std::mem::replace(&mut h.app.base, "ftp://made-up.invalid/".into());
+        for _ in 0..2 {
+            h.frame(vec![Event::PointerMoved(c[0].center())]);
+        }
+        assert!(h.app.drag.now.as_ref().is_some_and(|d| d.seen.iter().any(|(r, _)| r.contains(c[0].center()))), "not over sub/ of the new place");
+        h.frame(vec![Event::PointerButton { pos: c[0].center(), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+        assert!(h.app.drag.now.is_none() && h.app.transfer.is_none() && h.app.paste_ask.is_none(), "items of the place left taken from the new one");
         h.app.base = base;
         assert!(dir.join("a.png").exists());
     }

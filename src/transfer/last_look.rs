@@ -5,7 +5,8 @@
 //! the copy that no longer is the file goes (`take_back`); when the answer does not come, it stays.
 //! A server is asked for the next original while it deletes the one before, so that a move of many
 //! small files does not wait once more for each; a phone does one request at a time. A copy asks
-//! nothing here. The originals of this computer: `originals::remove_file`.
+//! nothing here. The originals of this computer: `originals::remove_file`, by their size and by the date
+//! they had before they were read (`Last::read_now`).
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
@@ -38,6 +39,8 @@ pub struct Last {
     sent: Mutex<HashMap<String, Sent>>,
     /// The dates of the files of a server as they were before their copy (`Store::size_dated`).
     dates: Mutex<HashMap<String, i64>>,
+    /// The dates of the files of this computer as they were before their copy (`read_now`).
+    here: Mutex<HashMap<String, SystemTime>>,
     /// The originals about to go, in their order, and what was seen of the first one.
     going: Mutex<(VecDeque<String>, Seen)>,
     /// The sizes in a folder of a server without SIZE, read once for the originals `going`.
@@ -67,6 +70,23 @@ impl Last {
         self.dates.lock().unwrap().insert(path.to_string(), date);
     }
 
+    /// The file `path` of this computer, a move's, is about to be read: its date, for `rewritten`.
+    pub(super) async fn read_now(&self, clip: &Clip, path: &str) {
+        let Some(file) = clip.op.local_file(path).filter(|_| clip.cut) else { return };
+        if let Some(date) = date_of(file).await {
+            self.here.lock().unwrap().insert(path.to_string(), date);
+        }
+    }
+
+    /// Whether the file `path` of this computer has another date than before its copy: written again since, maybe
+    /// with as many bytes. One whose date is not known, then or now, is told by its size alone.
+    // ponytail: a FAT disk keeps dates to two seconds: written again within them, it is not told
+    pub(super) async fn rewritten(&self, from: &Store, path: &str) -> bool {
+        let was = self.here.lock().unwrap().get(path).copied();
+        let (Some(was), Some(file)) = (was, from.local_file(path)) else { return false };
+        date_of(file).await.is_some_and(|now| now != was)
+    }
+
     /// The bytes that arrived of `path`.
     pub(super) fn size(&self, path: &str) -> Option<u64> {
         self.sent.lock().unwrap().get(path).map(|s| s.size)
@@ -87,6 +107,11 @@ impl Last {
         }
         (seen, going.0.front().cloned())
     }
+}
+
+/// The date of the file `file`, a link followed, as its copy is.
+async fn date_of(file: std::path::PathBuf) -> Option<SystemTime> {
+    tokio::task::spawn_blocking(move || file.metadata().and_then(|m| m.modified()).ok()).await.ok().flatten()
 }
 
 /// The original `path` of a server or a phone deleted, unless it changed (`Last::changed` then) or

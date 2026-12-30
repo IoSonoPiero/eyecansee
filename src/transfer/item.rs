@@ -59,6 +59,7 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec
                 None if merging => there.has(to, &dest).await,
                 None => Some(*exists),
             };
+            p.last.read_now(clip, &from).await;
             let went = match across::file(clip, &from, (to, &dest, existed), size, way, p).await {
                 Ok(went) => went,
                 Err(fail) => {

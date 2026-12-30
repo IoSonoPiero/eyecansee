@@ -47,8 +47,8 @@ pub(super) fn bad_name(op: &Operator, path: &str) -> bool {
 }
 
 /// One item of a local folder: path (folders end in "/"), name, folder or not, size, date, hidden
-/// (Windows' attribute, `hidden`).
-type LocalItem = (String, String, bool, u64, String, bool);
+/// (Windows' attribute, `hidden`), a link that leads out of the folder copied (`items_within`).
+type LocalItem = (String, String, bool, u64, String, bool, bool);
 
 /// The data of an entry of a local folder (size, date, folder or not), asked once: `own` is what
 /// came with the listing (on Windows no call to the disk, or to the share over the network; on
@@ -82,11 +82,17 @@ fn link_to_share(is_link: bool, here: impl FnOnce() -> bool, there: impl FnOnce(
 /// (or to itself) is left out, as OpenDAL did. A folder that is missing or not a folder is empty,
 /// unless its own name cannot be read (`bad_name`).
 pub(super) async fn local_items(op: &Operator, dir: &str) -> Result<Vec<LocalItem>, Error> {
-    Ok(local_entries(op, dir).await?.unwrap_or_default())
+    Ok(local_entries(op, dir, None).await?.unwrap_or_default())
 }
 
-/// `local_items`, `None` for a folder that is missing or not a folder.
-async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>>, Error> {
+/// `local_items` of a folder of the one copied, `top` (`walked_key`), each with whether it is a link to
+/// something out of it (audit 30/12 L30.4), or to a share of the network, which is not asked.
+pub(super) async fn items_within(op: &Operator, dir: &str, top: &Path) -> Result<Vec<LocalItem>, Error> {
+    Ok(local_entries(op, dir, Some(top.to_path_buf())).await?.unwrap_or_default())
+}
+
+/// `local_items`, or `items_within` `top`; `None` for a folder that is missing or not a folder.
+async fn local_entries(op: &Operator, dir: &str, top: Option<PathBuf>) -> Result<Option<Vec<LocalItem>>, Error> {
     let (full, dir, bad) = (local_path(op, dir), dir.to_string(), bad_name(op, dir));
     let io = |e: std::io::Error| (if e.kind() == std::io::ErrorKind::NotFound { NOT_FOUND } else { "error-detail" }, e.to_string());
     let request = crate::place_watch::receiving();
@@ -111,7 +117,10 @@ async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>
             };
             let hidden = hidden(&own);
             let here = || *network.get_or_insert_with(|| crate::devices::on_network(&full));
-            let (is_dir, size, modified) = if link_to_share(own.file_type().is_symlink(), here, || crate::devices::on_network(&e.path())) {
+            let link = own.file_type().is_symlink();
+            let share = link_to_share(link, here, || crate::devices::on_network(&e.path()));
+            let out = top.as_ref().is_some_and(|top| link && (share || !e.path().canonicalize().is_ok_and(|to| to.starts_with(top))));
+            let (is_dir, size, modified) = if share {
                 // ponytail: a link to a single file on a share shows as a folder too; opening it says so.
                 (true, 0, own.modified())
             } else {
@@ -121,7 +130,7 @@ async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>
             let name = e.file_name().to_string_lossy().into_owned();
             let path = format!("{dir}{name}{}", if is_dir { "/" } else { "" });
             let modified = modified.ok().and_then(|t| jiff::Timestamp::try_from(t).ok()).map(|t| t.to_string());
-            items.push((path, name, is_dir, size, modified.unwrap_or_default(), hidden));
+            items.push((path, name, is_dir, size, modified.unwrap_or_default(), hidden, out));
         }
         Ok(Some(items))
     })
@@ -180,13 +189,13 @@ pub(super) async fn list(op: &Operator, dir: &str) -> Result<Listing, Error> {
     if op.info().scheme() == "fs" {
         super::share_server::note(&local_path(op, dir));
     }
-    let Some(items) = local_entries(op, dir).await? else {
+    let Some(items) = local_entries(op, dir, None).await? else {
         let (op, dir) = (op.clone(), dir.to_string());
         let above = tokio::task::spawn_blocking(move || above(&op, &dir)).await.ok().flatten();
         return Ok(Listing { missing: true, above, ..Default::default() });
     };
     let mut listing = Listing::default();
-    for (path, name, is_dir, size, modified, hidden) in items {
+    for (path, name, is_dir, size, modified, hidden, _) in items {
         // A trash that is a link is none: what is there is not of this folder (audit of 30/12, S30b.4).
         let linked = is_dir && name == super::TRASH_DIR && local_path(op, &path).is_symlink();
         let shown = !hidden && !linked && !crate::batch::writing(&local_path(op, &path));
@@ -724,10 +733,26 @@ mod tests {
         let mut names: Vec<_> = rt.block_on(op.names("")).unwrap().into_iter().collect();
         names.sort();
         assert_eq!(names, ["folder", "link", "real"]);
-        // A copy takes what a link points to; a link back to a folder being copied stays empty.
-        let walked = rt.block_on(op.walk("folder/", &crate::transfer::Progress::default())).unwrap();
-        let walked: Vec<_> = walked.iter().map(|(p, size)| format!("{p} {size}")).collect();
-        assert_eq!(walked, ["folder/c.jpg 1", "folder/inner/ 0", "folder/inner/a.jpg 1", "folder/inner/sub/ 0", "folder/inner/sub/b.jpg 1", "folder/self/ 0"]);
+        // A copy takes what a link points to inside the folder; a link back to a folder being copied stays empty.
+        let walked = |dir: &str| {
+            let p = crate::transfer::Progress::default();
+            let found = rt.block_on(op.walk(dir, &p)).unwrap();
+            (found.iter().map(|(p, size)| format!("{p} {size}")).collect::<Vec<_>>(), p.links_skipped.into_inner().unwrap())
+        };
+        assert_eq!(walked("folder/"), (["folder/c.jpg 1", "folder/self/ 0"].map(String::from).to_vec(), vec!["folder/inner".to_string()]));
+        // Audit 30/12 L30.4 (D499): a link that leads out of the folder copied is left out and named, to a file or a
+        // folder, hidden, or in a folder below; the folder copied may be a link itself.
+        link("../folder/c.jpg", "real/out.jpg");
+        link("../folder", "real/.hidden");
+        link("a.jpg", "real/in.jpg");
+        link("../out.jpg", "real/sub/far.jpg");
+        for top in ["real", "link"] {
+            let (mut found, mut skipped) = walked(&format!("{top}/"));
+            found.sort();
+            skipped.sort();
+            assert_eq!(found, ["a.jpg 1", "in.jpg 1", "sub/ 0", "sub/b.jpg 1"].map(|f| format!("{top}/{f}")), "{top}");
+            assert_eq!(skipped, [".hidden", "out.jpg", "sub/far.jpg"].map(|f| format!("{top}/{f}")), "{top}");
+        }
         // Deleted for good or into the trash folder: the link goes, the folder it points to stays whole.
         rt.block_on(op.delete("link/", Deletion::Permanent)).unwrap();
         rt.block_on(op.delete("folder/inner/", Deletion::TrashFolder)).unwrap();

@@ -500,6 +500,12 @@ transfer-links-heading = { $n ->
 }
 transfer-links-why = I collegamenti a cartelle non vengono copiati in due casi: su un server FTP, e quando portano all'interno delle cartelle che stai copiando.
 transfer-links-why-moved = I collegamenti a cartelle restano dov'erano, con la cartella che li contiene, in due casi: su un server FTP, e quando portano all'interno delle cartelle che stai spostando.
+transfer-links-out-heading = { $n ->
+    [one] 1 collegamento saltato
+   *[other] { $n } collegamenti saltati
+}
+transfer-links-out-why = Portano fuori dalla cartella che stai copiando, quindi non vengono copiati.
+transfer-links-out-why-moved = Portano fuori dalla cartella che stai spostando, quindi restano dov'erano, con la cartella che li contiene.
 notice-guide = Altro nella guida (F1).
 error-name-too-long = Il nome è troppo lungo per il telefono: { $detail } caratteri, mentre un telefono ne accetta al massimo 254 (un'emoji conta per due).
     Accorcialo e riprova; sul telefono non è stato scritto niente.

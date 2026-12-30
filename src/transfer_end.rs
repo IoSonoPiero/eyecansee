@@ -187,6 +187,17 @@ fn in_trash(i18n: &crate::i18n::I18n, cut: bool, p: &transfer::Progress) -> Opti
     (cut && n > 0).then(|| format!("**{}**\n{}", md(&say("transfer-in-trash-heading")), say("undo-in-trash-why")))
 }
 
+/// The links left out, in words: those of a server, or those that lead out of the folder (`Progress::links_out`).
+fn links_part(i18n: &crate::i18n::I18n, cut: bool, p: &transfer::Progress, named: Vec<crate::notice_list::Entry>) -> crate::notice_list::Part {
+    let (heading, why) = match (p.links_out.load(Ordering::Relaxed), cut) {
+        (true, true) => ("transfer-links-out-heading", "transfer-links-out-why-moved"),
+        (true, false) => ("transfer-links-out-heading", "transfer-links-out-why"),
+        (false, true) => ("transfer-links-heading", "transfer-links-why-moved"),
+        (false, false) => ("transfer-links-heading", "transfer-links-why"),
+    };
+    crate::notice_list::Part::of(i18n, heading, why, named)
+}
+
 /// What the end of a copy (`cut`: a move) into `to` has to say, all in one window
 /// (`notice_list::told`, as the end of an export): the title says the whole ("Partly copied", "No
 /// file copied", or "Copy stopped" when it ended at an error), then what was done and where, and
@@ -244,7 +255,7 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
     // Beside files copied and not moved ("2 files not moved" over them), those not even copied.
     let failed = Part::of(i18n, failed_heading(cut && done.kept == 0, folder), failed_why, failed.collect()).because(untried).counting(count, missing);
     let mut parts = vec![
-        Part::of(i18n, "transfer-links-heading", if cut { "transfer-links-why-moved" } else { "transfer-links-why" }, named(&links)),
+        links_part(i18n, cut, p, named(&links)),
         Part::of(i18n, if cut { "move-name-refused-heading" } else { "name-refused-heading" }, "name-refused-why", named(&names)),
         Part::of(i18n, "move-left-heading", "move-left-why", named(&left)),
         Part::of(i18n, "transfer-empty-heading", "transfer-empty-why", named(empty)).because(why),
@@ -696,6 +707,31 @@ mod tests {
         let server = end("it", false, "ftp://u:secret@host/in/", Ok(()), [&links, &[], &[]], &[]).unwrap();
         assert!(server.text.starts_with(&format!("In **{}**\n", md("ftp://u:***@host/in/"))) && !server.copy.unwrap().contains("secret"), "{}", server.text);
         assert!(plain(&end("it", true, "/a/", Ok(()), [&links, &[], &[]], &[]).unwrap().text).contains("\n- e altri 2\n\nI collegamenti a cartelle restano dov'erano, con la cartella che li contiene, in due casi: su un server FTP, e quando portano all'interno delle cartelle che stai spostando.\n"));
+    }
+
+    /// Audit 30/12 L30.4 (D542): the links of this computer that lead out of the folder, as walked: said with their own words.
+    #[cfg(unix)]
+    #[test]
+    fn links_out_of_the_folder_told() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-links-told-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("album")).unwrap();
+        std::fs::write(dir.join("out.jpg"), "made up").unwrap();
+        std::os::unix::fs::symlink("../out.jpg", dir.join("album/far.jpg")).unwrap();
+        let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        let p = crate::transfer::Progress::default();
+        let walked = tokio::runtime::Runtime::new().unwrap().block_on(op.walk("album/", &p));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(walked, Ok(Vec::new()));
+        for (lang, cut, said) in [
+            ("en", false, "1 link skipped\n- album/far.jpg\n\nThey lead out of the folder being copied, so they are not copied."),
+            ("en", true, "1 link skipped\n- album/far.jpg\n\nThey lead out of the folder being moved, so they stay where they were, with the folder that holds them."),
+            ("it", false, "1 collegamento saltato\n- album/far.jpg\n\nPortano fuori dalla cartella che stai copiando, quindi non vengono copiati."),
+            ("it", true, "1 collegamento saltato\n- album/far.jpg\n\nPortano fuori dalla cartella che stai spostando, quindi restano dov'erano, con la cartella che li contiene."),
+        ] {
+            let text = plain(&super::transfer_notice(&crate::i18n::I18n::new(lang), cut, ["/to/"; 2], &Ok(()), &p).unwrap().text);
+            assert!(text.contains(said), "{lang}, move {cut}: {text}");
+        }
     }
 
     /// What the end of a copy says (`transfer_notice`). Nothing to say, or cancelled: no window,

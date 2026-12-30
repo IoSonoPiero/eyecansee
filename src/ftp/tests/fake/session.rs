@@ -199,11 +199,19 @@ fn receive(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpListe
     }
     let mut got = Vec::new();
     std::io::Read::read_to_end(&mut from, &mut got)?;
+    if path.contains("cut-up") {
+        got.truncate(got.len() / 2);
+    }
     seen.stored.lock().unwrap().insert(path.to_string(), got);
     if path.contains("answered-late") {
         seen.steps.take_blocking();
     }
-    say("226 received")
+    say("226 received")?;
+    if path.contains("open-up") {
+        // Never closed on this side: open until the tests end.
+        std::mem::forget(from);
+    }
+    Ok(())
 }
 
 /// `receive` of a file taken slowly, in the folder from its first bytes, as a server writes it;

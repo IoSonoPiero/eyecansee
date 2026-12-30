@@ -507,22 +507,31 @@ impl Store {
 
     /// Everything below a folder, hidden items and EyeCanSee's trash folders too (a copy leaves
     /// them out, a move takes them along: `transfer::place`), folders before what they contain:
-    /// path and size (folders end in "/", size 0).
+    /// path and size (folders end in "/", size 0). A link out of the folder is left out and named
+    /// (`Progress::links_skipped`), as on the servers.
     /// `counted` grows as items are found, for the progress window.
     pub async fn walk(&self, dir: &str, p: &crate::transfer::Progress) -> Result<Vec<(String, u64)>, Error> {
         match self {
             Store::Dal(op) => {
                 *p.current.lock().unwrap() = dir.to_string();
                 let (mut found, mut todo, mut seen) = (Vec::new(), vec![dir.to_string()], HashSet::new());
+                let (op_top, dir_top) = (op.clone(), dir.to_string());
+                let top = tokio::task::spawn_blocking(move || local::walked_key(&local_path(&op_top, &dir_top))).await.map_err(|e| ("error-detail", e.to_string()))?;
                 while let Some(dir) = todo.pop() {
                     // Links to folders are followed, but a folder already walked (a link to a
                     // folder above) is not walked again.
                     if !seen.insert(local::walked_key(&local_path(op, &dir))) {
                         continue;
                     }
-                    for (path, _, is_dir, size, modified, _) in unless_cancelled(&p.cancel, local_items(op, &dir)).await? {
+                    for (path, _, is_dir, size, modified, _, out) in unless_cancelled(&p.cancel, local::items_within(op, &dir, &top)).await? {
                         if p.cancel.load(Ordering::Relaxed) {
                             return Err(("error-cancelled", String::new()));
+                        }
+                        if out {
+                            log!("copy: {path:?} left out, a link out of the folder copied");
+                            p.links_skipped.lock().unwrap().push(path.trim_end_matches('/').to_string());
+                            p.links_out.store(true, Ordering::Relaxed);
+                            continue;
                         }
                         if is_dir {
                             todo.push(path.clone());

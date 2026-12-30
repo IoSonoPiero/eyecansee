@@ -412,8 +412,11 @@ async fn put_back(e: &Entry, u: &Arc<Undoing>) -> Result<(), Option<Why>> {
 }
 
 fn back(from: &Path, to: &Path, u: &Undoing) -> Result<(), Option<Why>> {
-    back_with(from, to, u, crate::source::rename_patient)
+    back_with(from, to, u, RENAME)
 }
+
+/// The rename of `back`: never over an item that came there since it was seen free (audit 30/12 N51.3).
+const RENAME: fn(&Path, &Path) -> std::io::Result<()> = rename_free;
 
 /// `back`, with `rename`: a file from the trash is given one of its own (`replaced`), the tests one that
 /// finds another disk.
@@ -1210,6 +1213,24 @@ mod tests {
         std::fs::create_dir_all(dir.join("b/sub")).unwrap();
         assert_eq!(back_with(&dir.join("c/sub"), &dir.join("b/sub"), &Undoing::default(), other), Err(Some(Why::Taken)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Audit 30/12 N51.3: an item of another program that takes the place once it was seen free, just before
+    /// the rename: it stays, and the item moved stays where it was put.
+    #[test]
+    fn never_over_an_item_that_came_meanwhile() {
+        let dir = folder("back-meanwhile");
+        std::fs::create_dir_all(dir.join("c")).unwrap();
+        std::fs::write(dir.join("one.jpg"), b"moved, made up").unwrap();
+        let late = |from: &Path, to: &Path| {
+            std::fs::write(to, b"another, made up").unwrap();
+            RENAME(from, to)
+        };
+        let r = back_with(&dir.join("c/one.jpg"), &dir.join("one.jpg"), &Undoing::default(), late);
+        let now = (std::fs::read(dir.join("c/one.jpg")).ok(), std::fs::read(dir.join("one.jpg")).ok());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(r, Err(Some(Why::Taken)));
+        assert_eq!(now, (Some(b"another, made up".to_vec()), Some(b"moved, made up".to_vec())));
     }
 
     /// A file and a folder, with permissions and dates of their own, copied back from another disk, as from

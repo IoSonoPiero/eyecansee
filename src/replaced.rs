@@ -251,7 +251,7 @@ fn restore(item: ::trash::TrashItem, place: &Path, half: &Half) -> Result<(), Wh
 /// that does not wait (it said "no copy left halfway" with one there, 25/12).
 pub async fn back_from_trash(away: &Away, trash: &Arc<Trash>, half: &Half) -> Result<(), Why> {
     let (away, trash, half) = (away.clone(), trash.clone(), half.clone());
-    tokio::task::spawn_blocking(move || bring_back_told(&away, &trash, &half, crate::source::rename_patient)).await.unwrap_or_else(|e| Err(Why::Failed(e.to_string())))
+    tokio::task::spawn_blocking(move || bring_back_told(&away, &trash, &half, crate::source::rename_free)).await.unwrap_or_else(|e| Err(Why::Failed(e.to_string())))
 }
 
 /// A replaced file whose new one could not take its name after all: back at once. When it does not
