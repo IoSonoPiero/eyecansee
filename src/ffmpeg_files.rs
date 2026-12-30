@@ -63,7 +63,11 @@ impl Input {
                 (file, true)
             }
         };
-        Ok(Input { name, file, copy, aside, phases })
+        // Made first: a temporary copy goes with it.
+        let (input, looked_at) = (Input { name, file: file.clone(), copy, aside, phases }, file);
+        let looked = tokio::task::spawn_blocking(move || crate::ffmpeg::playlist::refused(&looked_at)).await;
+        looked.unwrap_or_else(|e| Err(e.to_string())).map_err(|e| failed(&input.name, e))?;
+        Ok(input)
     }
 
     /// Cancel was pressed.

@@ -154,6 +154,7 @@ fn read_rotation(program: &Path, file: &Path) -> Result<f64, String> {
 /// The local `input` written into `output` by FFmpeg turned by `quarters` clockwise quarter
 /// turns: its rotation read first, then copied with the new one, which the new file must have.
 pub fn write(program: &Path, input: &Path, output: &Path, quarters: u8, cancel: &std::sync::atomic::AtomicBool, progress: impl Fn(f32)) -> Result<(), String> {
+    crate::ffmpeg::playlist::refused(input)?;
     let rotation = turned(read_rotation(program, input)?, quarters);
     let a = args(&input.to_string_lossy(), &output.to_string_lossy(), rotation);
     log!("ffmpeg {a:?}");

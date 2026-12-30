@@ -14,6 +14,7 @@ use crate::batch::Size;
 use crate::ffmpeg_tracks::Tracks;
 use crate::transform::Turn;
 
+pub(crate) mod playlist;
 mod system;
 mod unread;
 
@@ -398,8 +399,9 @@ pub fn without_faststart(mut a: Vec<String>) -> Vec<String> {
     a
 }
 
-/// Before the `-i` of a file of the user: FFmpeg opens it from the disk and nothing it names
-/// inside. The program's own inputs (`lavfi`, `-`) need nothing.
+/// Before the `-i` of a file of the user: FFmpeg opens nothing from the network. Other files of this
+/// computer it would: a file that names some never gets here (`playlist`). The program's own inputs
+/// (`lavfi`, `-`) need nothing.
 pub(crate) const ONLY_FILES: [&str; 2] = ["-protocol_whitelist", "file,pipe"];
 
 /// `-i input`, a file of the user, with `ONLY_FILES` before it.
@@ -616,8 +618,8 @@ fn card_clip(encoder: &str) -> std::io::Result<PathBuf> {
 
 /// Audio encoders of `ffmpeg -encoders` (lines " A..... name  description").
 fn audio_encoders(program: &Path) -> Vec<String> {
-    let Ok(out) = command(program).args(["-hide_banner", "-encoders"]).output() else { return Vec::new() };
-    parse_list(&String::from_utf8_lossy(&out.stdout), 'A')
+    let Some((list, _)) = system::asked(program, &["-hide_banner", "-encoders"]) else { return Vec::new() };
+    parse_list(&String::from_utf8_lossy(&list), 'A')
 }
 
 /// The names of `kind` ('A' audio, 'V' video) in the list of `ffmpeg -encoders` or `-decoders`.
@@ -1086,7 +1088,7 @@ mod tests {
         }
         let packets = || command(program).args(["-v", "error", "-i"]).arg(out).args(["-map", "0", "-c", "copy", "-f", "streamhash", "-"]).output().map(|o| o.stdout);
         let before = packets().map_err(|e| e.to_string())?;
-        let added = crate::mp4::tags::keep(program, input, out, &[title()], &AtomicBool::new(false));
+        let added = crate::mp4::tags::keep(program, input, out, &[title()], true, &AtomicBool::new(false));
         match (added, packets()) {
             (Ok(true), Ok(after)) if !before.is_empty() && before == after => Ok(()),
             (added, _) => Err(format!("the tags in their places: {added:?}, or the packets not as before")),

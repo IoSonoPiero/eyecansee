@@ -229,7 +229,7 @@ async fn made(program: &Path, input: &Input, outputs: &[Output], job: AudioJob, 
         }
     } else if r.is_ok() {
         for o in outputs {
-            r = r.and(tags(program, input, o, &[]).await);
+            r = r.and(tags(program, input, o, &[], false).await);
         }
     }
     (r, without)
@@ -264,7 +264,7 @@ async fn with_camera(program: &Path, input: &Input, output: &Output, (source, da
     }
     // Before the thumbnail, kept with the size of the file.
     if r.is_ok() {
-        r = tags(program, input, output, &[]).await;
+        r = tags(program, input, output, &[], false).await;
     }
     if r.is_ok() {
         keep_thumb(output, thumb, copied).await;
@@ -282,17 +282,18 @@ pub(crate) async fn data_tracks(input: &Input, output: &Output, put: PutData) ->
 }
 
 /// The tags of the new MP4, MOV or M4A, with those of `extra`, put by `mp4::tags` where File Explorer
-/// looks and where phones do (#457); nothing for a file of another kind. When they cannot be, the new
-/// file stays as FFmpeg (`program`) made it, with every tag, and the log says so. `Err`: Cancel, or no
-/// room on this computer for a file on its way to a USB stick (`Input::filled`).
-pub(crate) async fn tags(program: &Path, input: &Input, output: &Output, extra: &[(String, String)]) -> Result<(), String> {
+/// looks and where phones do (#457), without the pictures among them when the video was `converted`;
+/// nothing for a file of another kind. When they cannot be, the new file stays as FFmpeg (`program`)
+/// made it, with every tag, and the log says so. `Err`: Cancel, or no room on this computer for a file
+/// on its way to a USB stick (`Input::filled`).
+pub(crate) async fn tags(program: &Path, input: &Input, output: &Output, extra: &[(String, String)], converted: bool) -> Result<(), String> {
     // By the name asked: a temporary file may have the ending of the original.
     if !few_tags(output.name()) {
         return Ok(());
     }
     let (program, original, to) = (program.to_path_buf(), input.file.clone(), output.file.clone());
     let (extra, p) = (extra.to_vec(), input.phases.p.clone());
-    let kept = tokio::task::spawn_blocking(move || crate::mp4::tags::keep(&program, &original, &to, &extra, &p.cancel)).await;
+    let kept = tokio::task::spawn_blocking(move || crate::mp4::tags::keep(&program, &original, &to, &extra, converted, &p.cancel)).await;
     if input.cancelled() {
         return Err("cancelled".into());
     }
