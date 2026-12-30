@@ -199,7 +199,9 @@ pub(super) async fn list(op: &Operator, dir: &str) -> Result<Listing, Error> {
         let above = tokio::task::spawn_blocking(move || above(&op, &dir)).await.ok().flatten();
         return Ok(Listing { missing: true, above, ..Default::default() });
     };
-    let mut listing = Listing::default();
+    let full = local_path(op, dir);
+    let made = tokio::task::spawn_blocking(move || std::fs::metadata(full).and_then(|m| m.created()).ok()).await.ok().flatten();
+    let mut listing = Listing { made, ..Default::default() };
     for (path, name, is_dir, size, modified, hidden, _) in items {
         // A trash that is a link is none: what is there is not of this folder (audit of 30/12, S30b.4).
         let linked = is_dir && name == super::TRASH_DIR && local_path(op, &path).is_symlink();

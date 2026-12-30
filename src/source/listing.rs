@@ -99,6 +99,9 @@ pub struct Listing {
     /// With `missing`, on a disk of this computer: the first folder above still there
     /// (`local::above`), opened in its place (`folder_gone`).
     pub above: Option<String>,
+    /// When the folder itself was made, on a disk of this computer that says it: another date is
+    /// another folder under the same name (`App::folder_gone`).
+    pub made: Option<std::time::SystemTime>,
 }
 
 /// What the files of a listing are, as their names say (`Listing::kinds`).
