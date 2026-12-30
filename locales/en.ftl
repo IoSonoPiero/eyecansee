@@ -505,8 +505,14 @@ transfer-links-out-heading = { $n ->
     [one] 1 link skipped
    *[other] { $n } links skipped
 }
-transfer-links-out-why = They lead out of the folder being copied, so they are not copied.
-transfer-links-out-why-moved = They lead out of the folder being moved, so they stay where they were, with the folder that holds them.
+transfer-links-out-why = { $n ->
+    [one] It leads out of the folder being copied, so it is not copied.
+   *[other] They lead out of the folder being copied, so they are not copied.
+}
+transfer-links-out-why-moved = { $n ->
+    [one] It leads out of the folder being moved, so it stays where it was, with the folder that holds it.
+   *[other] They lead out of the folder being moved, so they stay where they were, with the folder that holds them.
+}
 notice-guide = More in the guide (F1).
 error-move-same-item = Move stopped: the destination already has **{ $detail }**, and it is the same item, reached through another address or a link.
     It stayed as it was.
@@ -2533,6 +2539,10 @@ fault-unplugged = { $known ->
     [yes] **"{ $name }"**: the disk was disconnected.
    *[no] The disk was disconnected.
 }
+fault-trash-link = { $known ->
+    [yes] **"{ $name }"**: the trash of this disk is a link, not a folder.
+   *[no] The trash of this disk is a link, not a folder.
+}
 # As the sentences above, in a few words after a file's name in the list of a message.
 fault-denied-brief = access denied
 fault-read-only-brief = read-only disk or folder
@@ -2544,6 +2554,7 @@ fault-exists-brief = an item with this name is already there
 fault-in-use-brief = open in another program
 fault-bad-name-brief = name not accepted there
 fault-unplugged-brief = the disk was disconnected
+fault-trash-link-brief = the trash of this disk is a link, not a folder
 ## Titles of the message and confirmation windows.
 save-title = Save over the original
 save-not-possible = Cannot save over the original
@@ -2935,6 +2946,8 @@ dup-mark = Delete this copy
 dup-last-one = At least one copy stays
 dup-view = Open in the viewer
 dup-summary = Groups: { $groups }. Copies to delete: { $n }, freeing { $size }.
+dup-checking = Checking that the files have not changed…
+dup-closed-checking = The page was closed during the check: nothing was deleted.
 dup-delete = Delete the marked copies…
 dup-none = No duplicates in this folder.
 # On an FTP server that does not tell a link to a folder from a folder.

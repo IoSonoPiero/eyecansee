@@ -504,8 +504,14 @@ transfer-links-out-heading = { $n ->
     [one] 1 collegamento saltato
    *[other] { $n } collegamenti saltati
 }
-transfer-links-out-why = Portano fuori dalla cartella che stai copiando, quindi non vengono copiati.
-transfer-links-out-why-moved = Portano fuori dalla cartella che stai spostando, quindi restano dov'erano, con la cartella che li contiene.
+transfer-links-out-why = { $n ->
+    [one] Porta fuori dalla cartella che stai copiando, quindi non viene copiato.
+   *[other] Portano fuori dalla cartella che stai copiando, quindi non vengono copiati.
+}
+transfer-links-out-why-moved = { $n ->
+    [one] Porta fuori dalla cartella che stai spostando, quindi resta dov'era, con la cartella che lo contiene.
+   *[other] Portano fuori dalla cartella che stai spostando, quindi restano dov'erano, con la cartella che li contiene.
+}
 notice-guide = Altro nella guida (F1).
 error-name-too-long = Il nome è troppo lungo per il telefono: { $detail } caratteri, mentre un telefono ne accetta al massimo 254 (un'emoji conta per due).
     Accorcialo e riprova; sul telefono non è stato scritto niente.
@@ -2541,6 +2547,10 @@ fault-unplugged = { $known ->
     [yes] **"{ $name }"**: il disco è stato scollegato.
    *[no] Il disco è stato scollegato.
 }
+fault-trash-link = { $known ->
+    [yes] **"{ $name }"**: il cestino di questo disco è un collegamento, non una cartella.
+   *[no] Il cestino di questo disco è un collegamento, non una cartella.
+}
 # As the sentences above, in a few words after a file's name in the list of a message.
 fault-denied-brief = accesso negato
 fault-read-only-brief = disco o cartella in sola lettura
@@ -2552,6 +2562,7 @@ fault-exists-brief = lì c'è già un elemento con questo nome
 fault-in-use-brief = aperto in un altro programma
 fault-bad-name-brief = nome non accettato lì
 fault-unplugged-brief = il disco è stato scollegato
+fault-trash-link-brief = il cestino di questo disco è un collegamento, non una cartella
 ## Titles of the message and confirmation windows.
 save-title = Salva sopra l'originale
 save-not-possible = Impossibile salvare sopra l'originale
@@ -2943,6 +2954,8 @@ dup-mark = Elimina questa copia
 dup-last-one = Almeno una copia resta
 dup-view = Apri nel visore
 dup-summary = Gruppi: { $groups }. Copie da eliminare: { $n }, spazio liberato { $size }.
+dup-checking = Controllo che i file non siano cambiati…
+dup-closed-checking = La pagina è stata chiusa durante il controllo: non è stato eliminato niente.
 dup-delete = Elimina le copie segnate…
 dup-none = Nessun duplicato in questa cartella.
 # Su un server FTP che non distingue un collegamento a una cartella da una cartella.

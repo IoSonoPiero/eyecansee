@@ -276,3 +276,26 @@ fn a_file_saved_keeps_its_permissions() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// R05.1: a photo the user may read and not write, in a folder where they may do anything: saved, as it always was, and
+/// then with the permissions it had. Its new version, made with them, could not be opened to be written.
+#[cfg(windows)]
+#[test]
+fn a_file_the_user_may_only_read_is_saved() {
+    let (dir, op, rt) = folder("only-read");
+    let user = std::env::var("USERNAME").unwrap();
+    for way in WAYS {
+        for how in [Deletion::TrashFolder, Deletion::Permanent] {
+            let name = format!("only-read-{way}-{how:?}.jpg");
+            let file = dir.join(&name);
+            std::fs::write(&file, BEFORE).unwrap();
+            let acl = std::process::Command::new("icacls").arg(&file).args(["/inheritance:r", "/grant:r", &format!("{user}:(R)")]).output().unwrap();
+            assert!(acl.status.success(), "icacls: {}", String::from_utf8_lossy(&acl.stdout));
+            assert!(std::fs::OpenOptions::new().write(true).open(&file).is_err(), "it can be written: this proves nothing");
+            rt.block_on(saved(&op, way, &name, how));
+            assert_eq!(std::fs::read(&file).unwrap(), MADE, "{name}");
+            assert!(std::fs::OpenOptions::new().write(true).open(&file).is_err(), "{name}: open to be written now");
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

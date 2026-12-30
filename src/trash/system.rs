@@ -18,6 +18,9 @@ tokio::task_local! {
 /// The detail of the error of an item left in its place by Cancel (`fault::cancelled`).
 pub(crate) const STOPPED: &str = "EyeCanSee: stopped by Cancel";
 
+/// The error of a trash of a disk that is a link (`fat::real_bin`), as `fault::recognise` knows it.
+pub(crate) const BIN_IS_LINK: &str = "EyeCanSee: the trash is a link";
+
 /// `job`, a deletion, with `stop` its Cancel (D463): the file being copied (`copied`) stops too, and stays in its place.
 pub(crate) async fn stopped_by<T>(stop: Arc<AtomicBool>, job: impl Future<Output = T>) -> T {
     STOP.scope(stop, job).await

@@ -111,13 +111,18 @@ impl App {
             crate::devices::mount(block.clone(), self.tx.clone(), ctx.clone());
         } else if d.path == self.base {
             self.set_dir(String::new());
-        // On the network the last folder is not looked for: a share that does not answer held the window
-        // (audit 30/12 N04.d7).
-        } else if let Some(at) = disk_start(&self.last_dirs, &d.path, |f| crate::share_wait::network_address(f) || std::path::Path::new(f).is_dir()) {
-            if self.base == "/" { self.set_dir(at.trim_start_matches('/').to_string()) } else { self.open_source(ctx, &at) }
+        // The last folder is not looked for: a disk or a share that does not answer held the window (audit 30/12 N04.d7,
+        // R07.1). Gone, the one above it opens (`leave_gone`), or from another place the disk's root (`root_instead`).
+        } else if let Some(at) = disk_start(&self.last_dirs, &d.path) {
+            if self.base == "/" { self.set_dir(at.trim_start_matches('/').to_string()) } else { self.open_back(ctx, &at) }
         } else {
             self.open_back(ctx, &d.path);
         }
+    }
+
+    /// The root of the disk of the Devices block that holds the folder `address`, not found.
+    pub(crate) fn root_instead(&self, address: &str) -> Option<String> {
+        self.devices.iter().map(|d| &d.path).find(|root| local_disk(root) && address != *root && inside(address, root)).cloned()
     }
 
     /// The saved servers (File > Server manager): a click opens one in its saved folder (none: the
@@ -700,15 +705,11 @@ fn computer_folders(last_dirs: &HashMap<String, String>, devices: &[Device], sha
 }
 
 /// Where a click on the device at `path` opens, if it is a disk of this computer: the folder
-/// last visited on it (#314), if it is still there (`is_dir`; another stick of the same label,
-/// or the folder removed elsewhere: its root, audit 27/11 F.12). `None` for a phone opened
-/// directly. Also on Windows (WU, Piero 4/12: a click on "E:" opened its root).
-fn disk_start(last_dirs: &HashMap<String, String>, path: &str, is_dir: impl Fn(&str) -> bool) -> Option<String> {
-    if !local_disk(path) {
-        return None;
-    }
-    let last = crate::navigation::folder_under(last_dirs, path).map(|(full, _)| full).filter(|full| is_dir(full));
-    Some(last.unwrap_or_else(|| path.to_string()))
+/// last visited on it (#314). `None` for a phone opened directly. Also on Windows (WU, Piero 4/12: a click on "E:" opened
+/// its root). Whether it is still there is not asked here.
+fn disk_start(last_dirs: &HashMap<String, String>, path: &str) -> Option<String> {
+    let last = || crate::navigation::folder_under(last_dirs, path).map_or_else(|| path.to_string(), |(full, _)| full);
+    local_disk(path).then(last)
 }
 
 /// The subfolder of `dir` on the way to `open` (both ending in "/", `dir` an ancestor of `open`).
@@ -1112,20 +1113,18 @@ mod tests {
         }
     }
 
-    /// A click on a stick opens the folder last visited on it, if it is still there, otherwise
-    /// its root, on Linux and on Windows (WU, Piero 4/12); a phone opened directly has its own
+    /// A click on a stick opens the folder last visited on it, on Linux and on Windows (WU, Piero 4/12), gone or not
+    /// (`navigation::tests::a_disk_opens_at_its_root_when_its_last_folder_is_gone`); a phone opened directly has its own
     /// way back (`open_back`). The names are made up.
     #[test]
     fn a_stick_opens_at_its_last_folder() {
         let at = |k: &str, v: &str| (k.to_string(), v.to_string());
         let last = HashMap::from([at("E:\\", "E:\\prova-377/"), at("/run/media/me/STICK/", "/run/media/me/STICK/DCIM/")]);
-        let start = |path: &str, there: bool| super::disk_start(&last, path, |_| there);
-        assert_eq!(start("E:\\", true).as_deref(), Some("E:\\prova-377/"));
-        assert_eq!(start("E:\\", false).as_deref(), Some("E:\\"), "a folder gone: the root");
-        assert_eq!(start("F:\\", true).as_deref(), Some("F:\\"), "nothing remembered there");
-        assert_eq!(start("/run/media/me/STICK/", true).as_deref(), Some("/run/media/me/STICK/DCIM/"));
-        assert_eq!(start("/run/media/me/STICK/", false).as_deref(), Some("/run/media/me/STICK/"));
-        assert_eq!(start("mtp://SERIAL1234/", true), None);
+        let start = |path: &str| super::disk_start(&last, path);
+        assert_eq!(start("E:\\").as_deref(), Some("E:\\prova-377/"));
+        assert_eq!(start("F:\\").as_deref(), Some("F:\\"), "nothing remembered there");
+        assert_eq!(start("/run/media/me/STICK/").as_deref(), Some("/run/media/me/STICK/DCIM/"));
+        assert_eq!(start("mtp://SERIAL1234/"), None);
     }
 
     /// R2 (audit 1.14): a folder of thousands of subfolders open in the tree draws only the rows

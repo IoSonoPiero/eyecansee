@@ -735,6 +735,11 @@ mod tests {
         assert!(std::process::Command::new("cipher").arg("/e").arg("/a").arg(&file).status().unwrap().success());
         let encrypted = |p: &std::path::Path| std::fs::metadata(p).unwrap().file_attributes() & 0x4000 != 0;
         assert!(encrypted(&file), "no EFS on this disk");
+        // R05.2: from its making, before anything is in it: encrypted at the end only, its bytes had been on the disk in clear.
+        let new = dir.join("new.jpg");
+        drop(super::new_hidden(&new, Some(&file)).unwrap());
+        assert!(encrypted(&new), "made in clear");
+        std::fs::remove_file(&new).unwrap();
         rt.block_on(super::super::write_replacing(&op, "a.jpg", 3, super::super::whole(b"new".to_vec()), Some(true), Some(crate::source::Deletion::TrashFolder), None)).unwrap();
         assert_eq!((std::fs::read(&file).unwrap(), encrypted(&file)), (b"new".to_vec(), true));
         std::fs::remove_dir_all(&dir).unwrap();

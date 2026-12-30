@@ -159,6 +159,9 @@ impl App {
                 }
                 self.maintain();
             }
+            // The last folder of a disk of the Devices block, gone (another stick of the same label, or removed elsewhere;
+            // audit 27/11 F.12).
+            Err((source::ADDRESS_MISSING, _)) if back && let Some(root) = self.root_instead(address) => self.open_source(ctx, &root),
             Err((id, detail)) => {
                 log!(told: "open failed: {id}, {:?}: {}", crate::fault::recognise(&detail).map(|k| k.0), for_log(address));
                 crate::address_log::log_cause(&detail);
@@ -983,7 +986,15 @@ mod tests {
         std::fs::remove_dir(dir.join("disk/DCIM")).unwrap();
         let ctx = h.ctx.clone();
         h.app.open_device(&ctx, &stick);
-        assert_eq!(h.app.dir, format!("{root}disk/"), "opened at a folder no longer on the disk");
+        // R07.1: the disk is not asked by the click, which held the window while it did not answer.
+        assert_eq!(h.app.dir, format!("{root}disk/DCIM/"), "looked for by the click");
+        let at_root = format!("{root}disk/");
+        h.until(|a| a.dir == at_root, "the root of the disk, its last folder no longer there");
+        // So from a phone, or from another disk of Windows.
+        h.app.last_dirs.insert(disk.clone(), format!("{disk}DCIM/"));
+        h.app.base = "mtp://MADEUP/".into();
+        h.app.open_device(&ctx, &stick);
+        assert_eq!((h.app.base.as_str(), &h.app.dir, &h.app.error), ("/", &at_root, &None), "from another place");
         // Unplugged: what was remembered of it goes with it.
         h.app.set_dir(format!("{root}home/"));
         h.app.tx.send(crate::loader::Msg::Devices(Vec::new())).unwrap();

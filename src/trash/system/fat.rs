@@ -310,7 +310,7 @@ pub(super) fn real_bin(bin: &Path) -> Result<()> {
     match linked {
         Some(dir) => {
             log!("{dir:?} is a link: no trash");
-            Err(std::io::Error::from_raw_os_error(libc::ELOOP))
+            Err(std::io::Error::other(super::BIN_IS_LINK))
         }
         None => Ok(()),
     }

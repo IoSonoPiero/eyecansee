@@ -724,15 +724,20 @@ mod tests {
         let walked = tokio::runtime::Runtime::new().unwrap().block_on(op.walk("album/", &p));
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(walked, Ok(Vec::new()));
-        for (lang, cut, said) in [
-            ("en", false, "1 link skipped\n- album/far.jpg\n\nThey lead out of the folder being copied, so they are not copied."),
-            ("en", true, "1 link skipped\n- album/far.jpg\n\nThey lead out of the folder being moved, so they stay where they were, with the folder that holds them."),
-            ("it", false, "1 collegamento saltato\n- album/far.jpg\n\nPortano fuori dalla cartella che stai copiando, quindi non vengono copiati."),
-            ("it", true, "1 collegamento saltato\n- album/far.jpg\n\nPortano fuori dalla cartella che stai spostando, quindi restano dov'erano, con la cartella che li contiene."),
-        ] {
+        let told = |lang: &str, cut: bool, said: &str| {
             let text = plain(&super::transfer_notice(&crate::i18n::I18n::new(lang), cut, ["/to/"; 2], &Ok(()), &p).unwrap().text);
             assert!(text.contains(said), "{lang}, move {cut}: {text}");
-        }
+        };
+        // R07.2: of one link, as of one.
+        told("en", false, "1 link skipped\n- album/far.jpg\n\nIt leads out of the folder being copied, so it is not copied.");
+        told("en", true, "1 link skipped\n- album/far.jpg\n\nIt leads out of the folder being moved, so it stays where it was, with the folder that holds it.");
+        told("it", false, "1 collegamento saltato\n- album/far.jpg\n\nPorta fuori dalla cartella che stai copiando, quindi non viene copiato.");
+        told("it", true, "1 collegamento saltato\n- album/far.jpg\n\nPorta fuori dalla cartella che stai spostando, quindi resta dov'era, con la cartella che lo contiene.");
+        p.links_skipped.lock().unwrap().push("album/more.jpg".into());
+        told("en", false, "2 links skipped\n- album/far.jpg\n- album/more.jpg\n\nThey lead out of the folder being copied, so they are not copied.");
+        told("en", true, "\n\nThey lead out of the folder being moved, so they stay where they were, with the folder that holds them.");
+        told("it", false, "2 collegamenti saltati\n- album/far.jpg\n- album/more.jpg\n\nPortano fuori dalla cartella che stai copiando, quindi non vengono copiati.");
+        told("it", true, "\n\nPortano fuori dalla cartella che stai spostando, quindi restano dov'erano, con la cartella che li contiene.");
     }
 
     /// What the end of a copy says (`transfer_notice`). Nothing to say, or cancelled: no window,

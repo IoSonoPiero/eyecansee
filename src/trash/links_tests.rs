@@ -176,7 +176,11 @@ fn a_trash_of_the_disk_that_is_a_link_is_refused() {
                 std::fs::write(p.join(own), text).unwrap();
             }
             let (op, before) = (store(&top), all(&p));
-            rt.block_on(op.delete("p/x.jpg", Deletion::SystemTrash)).unwrap_err();
+            let (id, why) = rt.block_on(op.delete("p/x.jpg", Deletion::SystemTrash)).unwrap_err();
+            // R02.1: why, not "unexpected error".
+            for (lang, said) in [("en", "x.jpg: the trash of this disk is a link, not a folder"), ("it", "x.jpg: il cestino di questo disco è un collegamento, non una cartella")] {
+                assert_eq!(crate::i18n::I18n::new(lang).deletion_failed("p/x.jpg", id, &why), said, "{kind} {link}");
+            }
             rt.block_on(op.delete("p/album/", Deletion::SystemTrash)).unwrap_err();
             crate::replaced::put_away(&p.join("x.jpg"), Deletion::SystemTrash).unwrap_err();
             assert!(system::delete_together(&[p.join("x.jpg"), p.join("y.jpg")]).iter().all(Option::is_none), "{kind} {link}");

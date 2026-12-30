@@ -144,6 +144,8 @@ pub(crate) enum Kind {
     BadName,
     /// The disk or the stick gone (`disk_gone`), not a phone nor the disk of a server.
     Unplugged,
+    /// The trash of a disk that is a link, which nothing goes to (`trash::system::BIN_IS_LINK`).
+    TrashLink,
     /// A phone gone or answering no more, with the id that says it, whole also where a few words
     /// go (`mtp::in_words`).
     Phone(&'static str),
@@ -163,6 +165,7 @@ impl Kind {
             Kind::InUse => "fault-in-use",
             Kind::BadName => "fault-bad-name",
             Kind::Unplugged => "fault-unplugged",
+            Kind::TrashLink => "fault-trash-link",
             Kind::Phone(id) => id,
         }
     }
@@ -180,6 +183,7 @@ impl Kind {
             Kind::InUse => "fault-in-use-brief",
             Kind::BadName => "fault-bad-name-brief",
             Kind::Unplugged => "fault-unplugged-brief",
+            Kind::TrashLink => "fault-trash-link-brief",
             Kind::Phone(id) => id,
         }
     }
@@ -223,7 +227,8 @@ pub(crate) fn recognise(text: &str) -> Option<(Kind, Option<String>)> {
         return Some((Kind::Phone(id), None));
     }
     let gone = text.contains(crate::stick::GONE).then_some(Kind::Unplugged);
-    let mut kind = gone.or_else(|| os_code(text).and_then(of_code)).or_else(|| of_hresult(text)).or_else(|| Kind::of_dal(text))?;
+    let link = || text.contains(crate::trash::system::BIN_IS_LINK).then_some(Kind::TrashLink);
+    let mut kind = gone.or_else(link).or_else(|| os_code(text).and_then(of_code)).or_else(|| of_hresult(text)).or_else(|| Kind::of_dal(text))?;
     // OpenDAL names its service: the disk of a server is not one of this computer.
     if kind == Kind::Unplugged && text.split_once("service: ").is_some_and(|(_, service)| service.split([',', ' ']).next() != Some("fs")) {
         return None;
@@ -552,7 +557,12 @@ impl I18n {
     /// the name, "unexpected error" as for a file of a job (D458, `trash_unsaid`). Not `error-trash-failed`, which calls
     /// the file the original: it may be a copy, or a sidecar whose photo went. The caller logs the text.
     pub(crate) fn deletion_failed(&self, path: &str, id: &str, detail: &str) -> String {
-        if trash_unsaid(detail) { format!("{}: {}", source::shown(path), self.t(JOB_FAILED_OTHER)) } else { self.error(id, detail) }
+        let why = match recognise(detail) {
+            Some((kind @ Kind::TrashLink, _)) => kind.brief_id(),
+            _ if trash_unsaid(detail) => JOB_FAILED_OTHER,
+            _ => return self.error(id, detail),
+        };
+        format!("{}: {}", source::shown(path), self.t(why))
     }
 
     /// Why an item was not undone, after its name: in words when it can be said, as Windows says it of its

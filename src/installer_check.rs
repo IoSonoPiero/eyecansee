@@ -33,7 +33,16 @@ fn an_update_does_not_make_the_desktop_icon_again() {
     let icon: Vec<&str> = section("Icons").into_iter().filter(|l| l.starts_with(r#"Name: "{autodesktop}"#)).collect();
     assert_eq!(icon, [r#"Name: "{autodesktop}\EyeCanSee"; Filename: "{app}\eyecansee.exe"; Tasks: desktopicon; Check: NewDesktopIcon"#]);
     assert!(section("Tasks").iter().any(|l| l.starts_with(r#"Name: "desktopicon";"#)));
-    assert!(code_of("function NewDesktopIcon: Boolean;").contains("Result := not HadDesktopIcon;"));
+    assert!(code_of("function NewDesktopIcon: Boolean;").contains("Result := BoxCleared or not HadDesktopIcon;"));
+    // R18.2 (D597): installed again by hand with the icon deleted, its box came up ticked and did nothing. Without its tick,
+    // once; ticked by the user then, the icon is made. Never when silent: a box asked for with /TASKS stays.
+    in_order(code_of("procedure CurPageChanged(CurPageID: Integer);"), &[
+        "if (CurPageID = wpSelectTasks) and not WizardSilent and not BoxCleared and",
+        "ChoseDesktopIcon(ExpandConstant('{app}'))",
+        r"not FileExists(ExpandConstant('{autodesktop}\EyeCanSee.lnk')) then",
+        "BoxCleared := True;",
+        "WizardSelectTasks('!desktopicon');",
+    ]);
     let had = code_of("function ChoseDesktopIcon(App: String): Boolean;");
     in_order(had, &["Root := HKCU;\n  if IsAdminInstallMode then\n    Root := HKLM;", "(InstalledVersionIn(Root, App) <> '')", "'Inno Setup: Selected Tasks', Tasks)", "(Pos('desktopicon', Tasks) > 0)"]);
     // Before the uninstall key is written anew.
@@ -132,15 +141,13 @@ fn s2_in1_rights_only_on_what_is_ours() {
     for part in ["Cleared := WasCleared(App);", "Own := FolderIsOurs(App);", "SetRights := IsAdminInstallMode and not UnderProgramFiles(App);"] {
         assert!(rule.contains(part), "{part}\n{rule}");
     }
-    // The folder's own rights are set before those of its files, which take them from it.
-    in_order(&step[applied..], &[
-        "if Own then\n    begin",
-        "Owned := AdminsOwn(App);",
-        "if Owned and not Cleared then\n        Cleared := Icacls(App, '/reset');",
-        "Restrict(App, '(OI)(CI)');",
-        "if Cleared then\n        RegWriteStringValue(HKLM, ExpandConstant(UninstallKey), 'EyeCanSee: Cleared', '1');\n    end;",
-        "SecureOurFiles(App, Own);",
-    ]);
+    // The folder's own rights are set before those of its files, which take them from it: as soon as it is there, before
+    // any file is copied, or whoever could write in it changed eyecansee.exe meanwhile (R19.1).
+    let dirs: Vec<&str> = section("Dirs").into_iter().filter(|l| l.starts_with("Name:")).collect();
+    assert_eq!(dirs, [r#"Name: "{app}"; Check: OwnToSecure; AfterInstall: SecureFolder"#]);
+    assert!(code_of("function OwnToSecure: Boolean;").contains("Result := SetRights and Own;"));
+    in_order(code_of("procedure SecureFolder;"), &["Owned := AdminsOwn(App);", "if Owned and not Cleared then\n    Cleared := Icacls(App, '/reset');", "Restrict(App, '(OI)(CI)');"]);
+    in_order(&step[applied..], &["if Own and Cleared then\n      RegWriteStringValue(HKLM, ExpandConstant(UninstallKey), 'EyeCanSee: Cleared', '1');", "SecureOurFiles(App, Own);"]);
     in_order(code_of("function WasCleared(App: String): Boolean;"), &["(InstalledVersionIn(HKLM, App) <> '')", "RegQueryStringValue(HKLM, ExpandConstant(UninstallKey), 'EyeCanSee: Cleared', Value)", "(Value = '1')"]);
     let icacls = code_of("function Icacls(Target, Args: String): Boolean;");
     assert!(icacls.contains("Exec(ExpandConstant('{sys}\\icacls.exe'), '\"' + Target + '\" ' + Args,"), "{icacls}");
@@ -169,6 +176,34 @@ fn s2_in1_rights_only_on_what_is_ours() {
 
     let pf = code_of("function UnderProgramFiles(Dir: String): Boolean;");
     assert!(pf.contains("{commonpf64}") && pf.contains("{commonpf32}"), "{pf}");
+}
+
+/// R19.1 (D599): in EyeCanSee's own folder, where an installation for all users was already, another user may have left a
+/// library before the folder had its rights: Windows would load it into EyeCanSee, whoever opens it. EyeCanSee puts none
+/// there: they are renamed, once ImageMagick's of 0.78.x are gone. Never in a folder of other programs.
+#[test]
+fn libraries_left_next_to_the_program_are_set_aside() {
+    let step = code_of("procedure CurStepChanged(CurStep: TSetupStep);");
+    in_order(step, &["if CurStep = ssInstall then", "WasHere := InstalledVersionIn(HKLM, App) <> '';", "else if (CurStep = ssPostInstall) and SetRights then", "if Own and WasHere then\n      SetLibrariesAside(App);"]);
+    let aside = code_of("procedure SetLibrariesAside(App: String);");
+    in_order(aside, &[r"FindFirst(App + '\*.dll', Find)", "(Find.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0", "'.old'", "while FileExists(Aside) or DirExists(Aside) do", "RenameFile("]);
+    assert!(!aside.contains("DeleteFile"), "{aside}");
+    assert!(section("Files").iter().all(|l| !l.contains(".dll")), "EyeCanSee puts a library next to itself: it would be renamed");
+}
+
+/// R19.2 (D598): for all users, outside Program Files, a folder that is a link stays of whoever made it, who can lead it
+/// elsewhere afterwards: not installed there, and said, before anything is touched.
+#[test]
+fn not_for_all_users_in_a_folder_that_is_a_link() {
+    let ask = code_of("function PrepareToInstall(var NeedsRestart: Boolean): String;");
+    in_order(ask, &["if IsAdminInstallMode and not UnderProgramFiles(App) and IsLink(App) then", "Result := FmtMessage(CustomMessage('FolderIsALink'), [App]);", "if WizardSilent then", "SuppressibleMsgBox(Result, mbError,", "Exit;", "StillInUse("]);
+    let link = code_of("function IsLink(Dir: String): Boolean;");
+    // INVALID_FILE_ATTRIBUTES has every bit; FILE_ATTRIBUTE_REPARSE_POINT.
+    assert!(link.contains("Result := (Attributes <> $FFFFFFFF) and ((Attributes and $400) <> 0);"), "{link}");
+    assert!(ISS.contains("external 'GetFileAttributesW@kernel32.dll stdcall setuponly';"));
+    for lang in ["en", "it"] {
+        assert!(section("CustomMessages").iter().any(|l| l.starts_with(&format!("{lang}.FolderIsALink=")) && l.contains("%1")), "{lang}");
+    }
 }
 
 /// REC (#396; the chat, 21/12, on w80rec's proposal): the uninstaller takes away the profile of the
