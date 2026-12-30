@@ -494,7 +494,7 @@ fn options_open_without_an_answer() {
     assert!(in_keys(&mut h, "chiude le Opzioni"), "the Options' Esc");
     assert!(!in_keys(&mut h, "risponde alla finestra aperta"), "Enter answers nothing in the Options");
     h.app.options_tab = crate::OptTab::Thumbnails;
-    h.app.purge_confirm = Some((crate::app_dialogs::Emptying::Thumbnails, (0, 0)));
+    h.app.purge_confirm = Some((crate::app_dialogs::Emptying::Thumbnails, std::sync::Arc::new((0, 0).into())));
     assert!(in_keys(&mut h, "chiude le Opzioni") && in_keys(&mut h, "risponde alla finestra aperta"), "the question inside the Options");
 }
 

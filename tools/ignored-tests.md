@@ -195,6 +195,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `audit_s4_headers_live` (src/model_ply.rs): models of your own: EYECANSEE_PLY
 - `axes_live` (src/model_export.rs): models of your own: EYECANSEE_AXES
 - `real_cr3_live` (src/decode/magick_cr3.rs): CR3 photos of the private collection: EYECANSEE_CR3
+- `count_of_a_full_cache_measured` (src/thumbcache.rs): a measure: the thumbnails of a full cache counted (1 GB, made up), TMPDIR on a real disk, in --release, --nocapture
 - `bar_cost` (src/magick_addon.rs): a measure of time, printed with --nocapture
 - `beyond_phone_samples` (src/edit/save/tests/beyond.rs): phone photos of the private collection
 - `binary_as_before_live` (src/model_ply.rs): models of your own: EYECANSEE_PLY
