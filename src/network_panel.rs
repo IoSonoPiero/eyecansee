@@ -266,16 +266,15 @@ mod tests {
     use eframe::egui::{self, Key, Modifiers};
 
     /// The app on a folder with the made-up shares `media` and `photos` (its subfolders) in the
-    /// Network block, and no recent one. Those of this computer, sent once at the start by
-    /// `network::watch`, are taken in first.
+    /// Network block, and no recent one. Those of this computer are not looked for: their list would
+    /// take the place of this one.
     fn with_shares(name: &str) -> (Harness, String) {
+        crate::devices::UNWATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
         let dir = folder(name, &["a.png"]);
         for s in ["media", "photos"] {
             std::fs::create_dir_all(dir.join(s)).unwrap();
         }
         let mut h = Harness::new(&dir);
-        h.frame(Vec::new());
-        h.frame(Vec::new());
         let here = format!("{}/", dir.display());
         let share = |n: &str| Share { name: format!("{n} (nas)"), path: format!("{here}{n}/"), unc: None };
         h.app.shares.network = vec![share("media"), share("photos")];

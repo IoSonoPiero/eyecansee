@@ -217,13 +217,12 @@ fn panel(dir: &Path) -> (Harness, String) {
     for d in ["one/in", "two", "zed"] {
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
+    // The devices and shares of this computer are not looked for: their list would come into the panel at any time.
+    crate::devices::UNWATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
     let mut h = Harness::new(dir);
     h.app.i18n = crate::i18n::I18n::new("en");
     let root = h.app.dir.clone();
     h.until(|a| a.listing_dirs() == 3 && a.files().len() == 3 && a.tree_rows.iter().any(|(_, d)| d.ends_with("/two/")), "the folder listed, also in the panel");
-    // The devices and shares of this computer, sent at the start, taken in first.
-    h.frame(Vec::new());
-    h.frame(Vec::new());
     let on = |d: &str| format!("/{root}{d}/");
     h.app.settings.bookmarks = ["one", "two", "zed"].map(|d| crate::bookmarks::Bookmark { name: format!("Made up {d}"), address: on(d) }).to_vec();
     h.app.settings.network_recent.clear();

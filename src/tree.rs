@@ -2,6 +2,7 @@
 //! of "This computer" (their keys: `tree_keys`; Tab between the parts of the window: `tab_order`).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use eframe::egui::{self, Color32, Rect, ScrollArea, Ui, collapsing_header::CollapsingState};
 
@@ -110,7 +111,9 @@ impl App {
             crate::devices::mount(block.clone(), self.tx.clone(), ctx.clone());
         } else if d.path == self.base {
             self.set_dir(String::new());
-        } else if let Some(at) = disk_start(&self.last_dirs, &d.path, |f| std::path::Path::new(f).is_dir()) {
+        // On the network the last folder is not looked for: a share that does not answer held the window
+        // (audit 30/12 N04.d7).
+        } else if let Some(at) = disk_start(&self.last_dirs, &d.path, |f| crate::share_wait::network_address(f) || std::path::Path::new(f).is_dir()) {
             if self.base == "/" { self.set_dir(at.trim_start_matches('/').to_string()) } else { self.open_source(ctx, &at) }
         } else {
             self.open_back(ctx, &d.path);
@@ -514,15 +517,16 @@ impl App {
             Some(Ok(listing)) => {
                 let mut size = None;
                 let by_date = self.settings.sort_by == crate::settings::SortBy::Date;
-                for child in rows_under(&listing.dirs, dir, &self.dir, by_date) {
+                let rows = self.tree_scroll.rows.of(&listing.dirs, dir, &self.dir, by_date);
+                for child in rows.iter() {
                     // Only in the tree of "This computer": a phone's or a server's root is "" too.
                     #[cfg(feature = "shots")]
-                    if self.base == "/" && crate::shots::tree_hides(dir, &child) {
+                    if self.base == "/" && crate::shots::tree_hides(dir, child) {
                         continue;
                     }
-                    let label = if source::is_trash(&child) { self.i18n.t("trash") } else { self.item_name(&child) };
-                    let id = ui.make_persistent_id((salt, &child));
-                    let closed = !self.dir.starts_with(&child) && closed_row(ui.ctx(), id);
+                    let label = if source::is_trash(child) { self.i18n.t("trash") } else { self.item_name(child) };
+                    let id = ui.make_persistent_id((salt, child));
+                    let closed = !self.dir.starts_with(child) && closed_row(ui.ctx(), id);
                     if let Some(RowSize { pitch, beside }) = size
                         && closed
                         && !near_view(ui, pitch)
@@ -530,11 +534,11 @@ impl App {
                         if in_computer(salt) {
                             self.tree_scroll.tops.push(ui.cursor().top());
                         }
-                        self.row_out_of_view(ui, id, child, pitch, beside + name_width(ui, &label));
+                        self.row_out_of_view(ui, id, child.clone(), pitch, beside + name_width(ui, &label));
                         continue;
                     }
                     let at = ui.cursor().min;
-                    let rect = self.tree_node(ui, salt, child, Icon::Folder, &label, may_reveal).0.rect;
+                    let rect = self.tree_node(ui, salt, child.clone(), Icon::Folder, &label, may_reveal).0.rect;
                     if size.is_none() && closed && closed_row(ui.ctx(), id) {
                         size = Some(RowSize { pitch: ui.cursor().top() - at.y, beside: rect.right() - at.x - name_width(ui, &label) });
                     }
@@ -624,6 +628,33 @@ pub(crate) struct TreeScroll {
     reveal: Option<Rect>,
     /// Where to scroll it in the next frame, from the top left of its rows.
     next: Option<egui::Vec2>,
+    rows: RowsKept,
+}
+
+/// The rows under each folder open in the tree (`rows_under`), kept while nothing changes: they were
+/// sorted again at every frame (audit 30/12 N04.6). `open`, `by_date`: what they are for.
+#[derive(Default)]
+struct RowsKept {
+    open: String,
+    by_date: bool,
+    /// By folder: its subfolders as listed, and its rows.
+    of: HashMap<String, (Vec<String>, Arc<[String]>)>,
+}
+
+impl RowsKept {
+    fn of(&mut self, dirs: &[String], dir: &str, open: &str, by_date: bool) -> Arc<[String]> {
+        if self.open != open || self.by_date != by_date {
+            *self = Self { open: open.to_string(), by_date, of: HashMap::new() };
+        }
+        if let Some((listed, rows)) = self.of.get(dir)
+            && listed == dirs
+        {
+            return rows.clone();
+        }
+        let rows: Arc<[String]> = rows_under(dirs, dir, open, by_date).into();
+        self.of.insert(dir.to_string(), (dirs.to_vec(), rows.clone()));
+        rows
+    }
 }
 
 /// The start of the row `row` that the tree scrolls by itself to show in a view `view` wide: up to
@@ -939,15 +970,13 @@ mod tests {
         if own_folder("tree::tests::a_share_open_not_revealed_in_the_tree") {
             return;
         }
+        crate::devices::UNWATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
         let root = folder("tree-share", &["a.png"]);
         std::fs::create_dir_all(root.join("gvfs/media/2024")).unwrap();
         let mut h = Harness::new(&root);
         let here = h.app.dir.clone();
         let gvfs = format!("{here}gvfs/");
         h.until(|app| app.tree_rows.iter().any(|(_, d)| *d == gvfs), "the test folder open in the tree");
-        // The shares of this computer, sent once at the start by `network::watch`, taken in first.
-        h.frame(Vec::new());
-        h.frame(Vec::new());
         h.app.shares.network = vec![Share { name: "media (nas)".into(), path: format!("/{gvfs}media/"), unc: None }];
         h.app.set_dir(format!("{gvfs}media/2024/"));
         settle(&mut h);
@@ -966,13 +995,11 @@ mod tests {
         if own_folder("tree::tests::an_internal_disk_under_this_computer") {
             return;
         }
+        crate::devices::UNWATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
         let root = folder("tree-internal", &["a.png"]);
         std::fs::create_dir_all(root.join("mnt/disk/2024/sea")).unwrap();
         let mut h = Harness::new(&root);
         let here = h.app.dir.clone();
-        // The devices and the shares of this computer, sent at the start, taken in first.
-        h.frame(Vec::new());
-        h.frame(Vec::new());
         let path = format!("{here}mnt/disk/");
         h.app.devices = vec![Device { name: "Fake disk".into(), ..disk(&format!("/{path}"), true) }];
         h.until(|app| !app.reveal, "the folder open shown in the tree");
@@ -1034,6 +1061,7 @@ mod tests {
     /// stick (`stick`): both still in sight, whole, in the panel.
     fn long_name_open(name: &str, stick: bool) {
         use crate::audit_family_1::{Harness, folder};
+        crate::devices::UNWATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
         let root = folder(name, &["a.png"]);
         // A made-up name, as long as a share mounted by GNOME with a long one.
         let long = format!("smb-share:server=nas-prova,share={}", "cartella-finta-".repeat(12));
@@ -1044,9 +1072,6 @@ mod tests {
         let here = h.app.dir.clone();
         h.until(|app| app.tree_rows.iter().filter(|(_, d)| d.starts_with(&here)).count() > 3, "the subfolders rows of the tree");
         if stick {
-            // The devices of this computer, sent at the start, taken in first; then the test's stick.
-            h.frame(Vec::new());
-            h.frame(Vec::new());
             h.app.devices = vec![Device { path: format!("/{here}"), ..disk("", false) }];
         }
         h.app.set_dir(format!("{here}{long}/"));
@@ -1215,6 +1240,21 @@ mod tests {
         h.frame(vec![over, wheel()]);
         let (_, after) = settle(h);
         assert!(after.iter().all(|(d, rect, _)| d != dir || rect.top() != r.top()), "the wheel did not scroll the panel");
+    }
+
+    /// Audit 30/12 N04.6: the rows under a folder are not made again while nothing changes; they are for
+    /// another listing, another folder open or the grid's order by date.
+    #[test]
+    fn the_rows_under_a_folder_are_kept() {
+        let (dirs, more) = (["a/c/".to_string(), "a/b/".to_string()], ["a/d/".to_string()]);
+        let mut kept = super::RowsKept::default();
+        let first = kept.of(&dirs, "a/", "a/", false);
+        assert_eq!(&*first, ["a/c/", "a/b/"], "the grid's order, by name");
+        assert_eq!(&*kept.of(&["a/".to_string()], "", "a/", false), ["a/"], "another folder of the tree");
+        assert!(std::sync::Arc::ptr_eq(&first, &kept.of(&dirs, "a/", "a/", false)), "made again");
+        assert_eq!(&*kept.of(&dirs, "a/", "a/", true), ["a/b/", "a/c/"]);
+        assert_eq!(&*kept.of(&more, "a/", "a/", true), ["a/d/"]);
+        assert_eq!(&*kept.of(&more, "a/", "a/.hidden/", true), ["a/.hidden/", "a/d/"]);
     }
 
     /// AN: under an open node, the folder on the way to the open one is a row also when the
