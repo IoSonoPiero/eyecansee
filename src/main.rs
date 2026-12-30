@@ -752,6 +752,8 @@ struct App {
     /// A folder just made, or the editor's copy just saved: selected (and shown in the viewer)
     /// once its folder is read again.
     select_after: Option<String>,
+    /// The `select_after` of a paste or a rename: the viewer does not go to it.
+    grid_only: Option<String>,
     /// Enter (true) or Esc (false) pressed while a confirmation is open: taken by the window on top (`answer`).
     key_answer: Option<bool>,
     /// The open local folder, watched for changes made outside EyeCanSee.

@@ -114,8 +114,8 @@ pub(crate) async fn original(op: &Store, path: &str, at: f64, image: Receiver<Rg
         let info = crate::mpv::info(input).unwrap_or_default();
         let start = crate::meta::video_start(&info);
         let track = file.zip(start).and_then(|(f, s)| {
-            let t = s + at.max(0.0).round() as i64;
-            crate::gps_track::points(&f, t - 2, t + 2).into_iter().min_by_key(|p| (p.0 - t).abs())
+            let t = crate::gps_track::after(s, at.max(0.0).round());
+            crate::gps_track::points(&f, t.saturating_sub(2), t.saturating_add(2)).into_iter().min_by_key(|p| p.0.abs_diff(t))
         });
         let track = track.map(|(_, lat, lon, alt)| (lat, lon, Some(alt)));
         let meta = frame_meta(&info.tags, at, track, srt, &jiff::tz::TimeZone::system());
@@ -165,15 +165,15 @@ mod tests {
     }
 
     /// The date moves with the frame and is written in local time with its offset; the dashcam's
-    /// point wins over the file's location, which wins over the drone's start.
+    /// point wins over the file's location, which wins over the drone's start. The places are made up.
     #[test]
     fn meta_of_the_frame() {
         let tz = jiff::tz::TimeZone::fixed(jiff::tz::offset(2));
-        let tags = vec![("creation_time", "2026-06-14T08:30:00.000000Z".to_string()), ("make", "Acme".into()), ("model", "Cam 9".into()), ("location", "+45.4641+009.1919/".into())];
+        let tags = vec![("creation_time", "2026-06-14T08:30:00.000000Z".to_string()), ("make", "Acme".into()), ("model", "Cam 9".into()), ("location", "+12.3000+067.8000/".into())];
         let m = frame_meta(&tags, 12.5, None, Some((1.0, 2.0)), &tz);
         assert_eq!((m.make.as_deref(), m.model.as_deref()), (Some("Acme"), Some("Cam 9")));
         assert_eq!(m.taken.as_ref().map(|t| t.strftime("%Y-%m-%d %H:%M:%S%.3f %:z").to_string()).as_deref(), Some("2026-06-14 10:30:12.500 +02:00"));
-        assert_eq!(m.place, Some((45.4641, 9.1919, None)));
+        assert_eq!(m.place, Some((12.3, 67.8, None)));
         assert_eq!(frame_meta(&tags, 0.0, Some((12.0, 67.0, Some(12.0))), None, &tz).place, Some((12.0, 67.0, Some(12.0))));
         assert_eq!(frame_meta(&[], 0.0, None, Some((1.0, 2.0)), &tz).place, Some((1.0, 2.0, None)));
         assert_eq!(frame_meta(&[], 5.0, None, None, &tz), FrameMeta::default());
@@ -196,19 +196,19 @@ mod tests {
         assert_eq!((start(f64::NAN), start(-5.0)), (Some("10:30:00".into()), Some("10:30:00".into())));
     }
 
-    /// Read back by the metadata panel: camera, date, place and altitude, south and west negative.
+    /// Read back by the metadata panel: camera, date, place (made up) and altitude, south and west negative.
     #[test]
     fn exif_read_back() {
         let tz = jiff::tz::TimeZone::fixed(jiff::tz::offset(2));
         let tags = vec![("creation_time", "2026-06-14T08:30:00Z".to_string()), ("com.android.manufacturer", "Xiaomi".into()), ("com.android.model", "POCO X7 Pro".into())];
-        let m = frame_meta(&tags, 1.25, Some((-33.8568, -151.2153, Some(-4.5))), None, &tz);
+        let m = frame_meta(&tags, 1.25, Some((-12.3456, -67.8912, Some(-4.5))), None, &tz);
         let read = crate::meta::read(&exif(&m).unwrap()).unwrap();
         let get = |id| read.fields.iter().find(|(_, l, _)| *l == id).map(|(_, _, v)| v.clone());
         assert_eq!(get("meta-make").as_deref(), Some("Xiaomi"));
         assert_eq!(get("meta-model").as_deref(), Some("POCO X7 Pro"));
         assert!(get("meta-taken").is_some_and(|t| t.starts_with("2026-06-14 10:30:01")), "{:?}", get("meta-taken"));
         let (lat, lon) = read.gps.unwrap();
-        assert!((lat + 33.8568).abs() < 1e-5 && (lon + 151.2153).abs() < 1e-5, "{lat} {lon}");
+        assert!((lat + 12.3456).abs() < 1e-5 && (lon + 67.8912).abs() < 1e-5, "{lat} {lon}");
         assert!(exif(&FrameMeta::default()).is_none());
     }
 
@@ -240,7 +240,7 @@ mod tests {
             (at(10.0, 20.0, 59.999_94), [(10, 1), (20, 1), (599_999, 10_000)]),
             (89.999_999_99, [(90, 1), (0, 1), (0, 10_000)]),
             (-179.999_999_99, [(180, 1), (0, 1), (0, 10_000)]),
-            (-33.8568, [(33, 1), (51, 1), (244_800, 10_000)]),
+            (-12.3456, [(12, 1), (20, 1), (441_600, 10_000)]),
             (0.0, [(0, 1), (0, 1), (0, 10_000)]),
         ];
         for (v, want) in cases {

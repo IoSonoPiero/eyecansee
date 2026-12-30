@@ -132,7 +132,7 @@ impl Drop for Input {
 
 /// Whether the folder `dest` of `out` is on a USB stick, and this computer has room for what becomes of
 /// `path` on its way there; without it FFmpeg writes on the stick, and the end is waited for as before.
-async fn through_this_computer(op: &Store, path: &str, (out, dest): (&Store, &str)) -> bool {
+pub(crate) async fn through_this_computer(op: &Store, path: &str, (out, dest): (&Store, &str)) -> bool {
     let Some(dir) = out.local_file(dest).filter(|dir| !out.gvfs(dest) && crate::stick::on_stick(dir)) else { return false };
     let room = op.size(path).await.is_ok_and(|size| crate::transfer::room_for(size, &dir));
     log!("ffmpeg: {dest:?} is on a USB stick, room on this computer: {room}");

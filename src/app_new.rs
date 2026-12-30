@@ -180,6 +180,7 @@ impl App {
             pdf_pages: Default::default(),
             model_export_kind: crate::model_export::Kind::Stl,
             select_after: None,
+            grid_only: None,
             watcher: None,
             watched: None,
             gone_waiting: Default::default(),

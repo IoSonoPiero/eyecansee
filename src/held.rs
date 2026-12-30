@@ -84,7 +84,8 @@ impl App {
         {
             self.own_sizes.insert(path.to_string(), if self.turn.sideways() { [h, w] } else { [w, h] });
         }
-        self.select_after = Some(path.to_string());
+        // Saved, also when it was just renamed or pasted: the viewer goes to it.
+        (self.select_after, self.grid_only) = (Some(path.to_string()), None);
         self.select_saved();
         match original.filter(|o| self.viewed(o)) {
             Some(original) => self.turn_saved_as = Some(SavedAs { original, turn: self.turn, new: path.to_string(), held }),

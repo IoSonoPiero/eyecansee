@@ -44,7 +44,7 @@ pub(crate) struct Remembered {
 
 /// The languages EyeCanSee names in its menus (`lang-<code>` in the locales), by their ISO 639-1
 /// code, with their ISO 639-2 codes (terminology and bibliographic). Others show their code.
-const NAMED: [(&str, &[&str]); 12] = [
+pub(crate) const NAMED: [(&str, &[&str]); 12] = [
     ("it", &["ita"]),
     ("en", &["eng"]),
     ("fr", &["fra", "fre"]),

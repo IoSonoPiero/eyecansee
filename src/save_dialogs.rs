@@ -47,6 +47,8 @@ pub(crate) enum After {
     Pages(crate::pages_jobs::Op),
     /// Two drawings compared meanwhile, shown in the viewer (`App::show_compared`).
     Compared(Box<crate::cad_compare::Compared>),
+    /// The slideshow, from a file or from the one shown (`App::start_show`).
+    Slideshow(Option<String>),
 }
 
 /// The Save of the image `path` under way, from its file being prepared to written: chosen on
@@ -141,6 +143,7 @@ impl App {
             After::Page(n) => self.turn_to_page(ctx, n),
             After::Pages(op) => self.open_pages(op, None),
             After::Compared(c) => self.show_compared(*c),
+            After::Slideshow(path) => self.start_show(ctx, path),
         }
     }
 

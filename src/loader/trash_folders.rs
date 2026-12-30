@@ -213,8 +213,10 @@ mod tests {
 
     /// What the loader sends next, `Restored` or `Deleted`, running its work on this thread.
     fn next_end(rt: &tokio::runtime::Runtime, rx: &std::sync::mpsc::Receiver<Msg>) -> Msg {
+        let wait = crate::test_wait::Wait::new();
         rt.block_on(async {
             loop {
+                wait.check(|| "an item restored or deleted".into());
                 match rx.try_recv() {
                     Ok(Msg::At(_, m)) if matches!(*m, Msg::Restored(..) | Msg::Deleted(..)) => return *m,
                     Ok(_) => {}
@@ -880,13 +882,20 @@ mod tests {
     /// until its error: what the loader told.
     #[cfg(unix)]
     fn refused(e: &mut Emptying, dir: &std::path::Path, held: tokio::sync::OwnedMutexGuard<Folders>) -> Vec<Msg> {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = |m| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(m)).unwrap();
-        mode(0o555);
+        /// The folder writable again, also if the deletion never ends: the test's own could not be removed.
+        struct Back<'a>(&'a std::path::Path);
+        impl Drop for Back<'_> {
+            fn drop(&mut self) {
+                let _ = mode(self.0, 0o755);
+            }
+        }
+        fn mode(dir: &std::path::Path, m: u32) -> std::io::Result<()> {
+            std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(m))
+        }
+        mode(dir, 0o555).unwrap();
+        let _back = Back(dir);
         drop(held);
-        let msgs = e.told(usize::MAX);
-        mode(0o755);
-        msgs
+        e.told(usize::MAX)
     }
 
     /// The names the grid shows (folders with their "/"), sorted.

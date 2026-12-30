@@ -420,6 +420,30 @@ pub(crate) async fn replace_with_file(op: &Store, path: &str, file: &std::path::
     swap(op, path, write, None, how, false, Some((seen, None))).await.map(|_| ())
 }
 
+/// `replace_with_file` on this computer, the new file written once, by `write`, beside the original: it is
+/// given its hidden file, empty. Then on the disk before the original is touched, as one sent there.
+pub(crate) async fn replace_written<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &str, write: impl FnOnce(std::path::PathBuf) -> W, how: source::Deletion, seen: &Seen) -> Result<(), source::Error> {
+    can_replace(op, path).await?;
+    let said = |e: std::io::Error| crate::fault::refused_name(&e.to_string()).unwrap_or_else(|| ("error-detail", e.to_string()));
+    let made = |new: String| async move {
+        let Some(file) = op.local_file(&new) else { return Err(("error-detail", new)) };
+        let to = file.clone();
+        source::off(move || new_hidden(&to, false).map(drop)).await?.map_err(said)?;
+        let to = file.clone();
+        let on_disk = move || std::fs::File::options().write(true).open(&to).and_then(|f| source::fat_names::new_on_disk(&f, &to));
+        let r = match write(file.clone()).await {
+            Ok(()) => source::off(on_disk).await.and_then(|r| r.map_err(said)),
+            Err(e) => Err(e),
+        };
+        if r.is_err() {
+            let gone = source::off(move || source::fat_names::remove(&file)).await;
+            log!("save {new:?}: not written; what there was of it removed: {gone:?}");
+        }
+        r
+    };
+    swap(op, path, made, None, how, false, Some((seen, None))).await.map(|_| ())
+}
+
 /// Whether the original is still the file the new one was made from, asked right before it is
 /// touched: with nothing for a file of this computer, looked at by its size and time; with its
 /// bytes just read for one of a phone or a server. When it is not, the text id of what is said

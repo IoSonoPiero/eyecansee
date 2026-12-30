@@ -59,8 +59,17 @@ impl Sequence {
 /// The frames of an animation; `None` for a single picture, a TIFF (`Pages::new`) or a format the
 /// viewer does not play.
 pub fn read(bytes: &[u8], name: &str) -> Option<Sequence> {
-    let Opened::Frames(frames, _) = opened(bytes, name)? else { return None };
-    match animation(frames) {
+    read_within(bytes, name, MAX_BYTES)
+}
+
+/// `read`, its frames in `most` bytes.
+fn read_within(bytes: &[u8], name: &str, most: usize) -> Option<Sequence> {
+    let Opened::Frames(frames, _, canvas) = opened(bytes, name)? else { return None };
+    // Known from the header: the first frame, as large, is not made to find it out (audit N06.5).
+    if canvas > most {
+        return Some(Sequence::TooLarge);
+    }
+    match animation(frames, most) {
         Ok(Sequence::Animation(f)) if f.len() < 2 => None,
         Ok(s) => Some(s),
         Err(e) => {
@@ -72,9 +81,15 @@ pub fn read(bytes: &[u8], name: &str) -> Option<Sequence> {
 
 /// An image the viewer plays or turns the pages of.
 enum Opened<'a> {
-    /// The frames of an animation, and the colour of the pixels in its file.
-    Frames(image::Frames<'a>, ColorType),
+    /// The frames of an animation, the colour of the pixels in its file, and the bytes of one of them.
+    Frames(image::Frames<'a>, ColorType, usize),
     Pages,
+}
+
+/// The bytes of a frame of `decoder`, as large as its canvas, four a pixel.
+fn canvas(decoder: &impl image::ImageDecoder) -> usize {
+    let (w, h) = decoder.dimensions();
+    (w as usize).saturating_mul(h as usize).saturating_mul(4)
 }
 
 /// The decoder of an animation, or a TIFF (of one page too), whatever its name says
@@ -83,12 +98,12 @@ fn opened<'a>(bytes: &'a [u8], name: &str) -> Option<Opened<'a>> {
     use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
     let cursor = || Cursor::new(bytes);
     match Format::of_file(&crate::inside::real_name(bytes, name))? {
-        Format::Gif => GifDecoder::new(cursor()).ok().and_then(sized).map(|d| (d.color_type(), d)).map(|(c, d)| Opened::Frames(d.into_frames(), c)),
-        Format::Webp => WebPDecoder::new(cursor()).ok().filter(|d| d.has_animation()).and_then(sized).map(|d| (d.color_type(), d)).map(|(c, d)| Opened::Frames(d.into_frames(), c)),
+        Format::Gif => GifDecoder::new(cursor()).ok().and_then(sized).map(|d| (d.color_type(), canvas(&d), d)).map(|(c, size, d)| Opened::Frames(d.into_frames(), c, size)),
+        Format::Webp => WebPDecoder::new(cursor()).ok().filter(|d| d.has_animation()).and_then(sized).map(|d| (d.color_type(), canvas(&d), d)).map(|(c, size, d)| Opened::Frames(d.into_frames(), c, size)),
         Format::Png => {
             let d = PngDecoder::new(cursor()).ok().filter(|d| d.is_apng().unwrap_or(false)).and_then(sized)?;
-            let colour = d.color_type();
-            d.apng().ok().map(|d| Opened::Frames(d.into_frames(), colour))
+            let (colour, size) = (d.color_type(), canvas(&d));
+            d.apng().ok().map(|d| Opened::Frames(d.into_frames(), colour, size))
         }
         Format::Tiff => Some(Opened::Pages),
         _ => None,
@@ -102,7 +117,7 @@ fn opened<'a>(bytes: &'a [u8], name: &str) -> Option<Opened<'a>> {
 pub fn picture<'a>(bytes: &'a [u8], name: &str, at: usize, anyway: bool) -> Result<(DynamicImage, Cow<'a, [u8]>), String> {
     let missing = || format!("no frame or page {}", at + 1);
     match opened(bytes, name).ok_or_else(missing)? {
-        Opened::Frames(mut frames, colour) => {
+        Opened::Frames(mut frames, colour, _) => {
             let frame = frames.nth(at).ok_or_else(missing)?.map_err(|e| e.to_string())?;
             Ok((in_colour(frame.into_buffer(), colour), Cow::Borrowed(bytes)))
         }
@@ -139,7 +154,7 @@ fn sized<D: image::ImageDecoder>(mut decoder: D) -> Option<D> {
     Some(decoder)
 }
 
-fn animation(frames: image::Frames<'_>) -> Result<Sequence, String> {
+fn animation(frames: image::Frames<'_>, most: usize) -> Result<Sequence, String> {
     let mut out = Vec::new();
     let mut size = 0;
     for frame in frames {
@@ -147,7 +162,7 @@ fn animation(frames: image::Frames<'_>) -> Result<Sequence, String> {
         let (num, den) = frame.delay().numer_denom_ms();
         let buffer = frame.into_buffer();
         size += buffer.len();
-        if size > MAX_BYTES {
+        if size > most {
             return Ok(Sequence::TooLarge);
         }
         let image = ColorImage::from_rgba_unmultiplied([buffer.width() as usize, buffer.height() as usize], buffer.as_raw());
@@ -236,6 +251,18 @@ mod tests {
         let big = (0..n).map(|i| Frame::from_parts(RgbaImage::from_pixel(2048, 2048, Rgba([i as u8, 0, 0, 255])), 0, 0, Delay::from_numer_denom_ms(100, 1)));
         let bytes = gif(big.collect());
         assert!(matches!(read(&bytes, "big.gif"), Some(Sequence::TooLarge)));
+    }
+
+    /// Audit N06.5: an animation whose canvas alone is past the ceiling is too large from its header,
+    /// with no frame made to find it out. Two frames of 8 × 6, made up, on a screen of 1000 × 1000
+    /// (4 MB), and a ceiling of 1 MB; one whose canvas is within it is read as ever.
+    #[test]
+    fn a_canvas_too_large_is_not_made() {
+        let mut bytes = gif(vec![frame([255, 0, 0, 255], 100), frame([0, 255, 0, 255], 100)]);
+        assert!(matches!(read_within(&bytes, "a.gif", 1 << 20), Some(Sequence::Animation(f)) if f.len() == 2));
+        bytes[6..10].copy_from_slice(&[0xE8, 3, 0xE8, 3]);
+        let (read, held) = crate::test_alloc::peak(|| read_within(&bytes, "a.gif", 1 << 20));
+        assert!(matches!(read, Some(Sequence::TooLarge)) && held < 1 << 20, "{held} bytes held");
     }
 
     /// The pages of a TIFF are not read here, all at once, but as they are shown (`Pages`).

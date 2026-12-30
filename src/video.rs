@@ -117,6 +117,15 @@ impl App {
         }
     }
 
+    /// The video open plays or is paused, as the slideshow is (`play`), from the frame kept shown, if any.
+    pub(crate) fn run_video(&mut self, play: bool) {
+        if let Some(Playing { player: Ok(p), back, click, .. }) = &mut self.video {
+            click.cancel();
+            back.leave(p);
+            if play { p.play() } else { p.pause() }
+        }
+    }
+
     /// Ctrl and an arrow, J and L and the jump buttons in the viewer of a video: `seconds` forward
     /// (or back), within the video.
     pub(crate) fn video_jump(&mut self, seconds: f64) {
@@ -343,7 +352,10 @@ impl App {
     pub(crate) fn show_video(&mut self, painter: &egui::Painter, rect: Rect, path: &str, size: u64) -> (bool, bool) {
         if self.video.as_ref().is_none_or(|v| v.path != path) {
             self.video = None;
-            let at = kept_for(self.video_place.take(), path);
+            // Reached with the slideshow paused: it waits too, until Space (audit N10.2).
+            let paused = self.show_paused();
+            let kept = kept_for(self.video_place.take(), path).map(|p| mpv::Place { paused, ..p });
+            let at = kept.or(paused.then_some(mpv::Place { time: 0.0, paused, at_end: false }));
             self.video = Some(self.open_video(painter.ctx(), path.to_string(), size, at));
         }
         if self.video_failed(path) {
@@ -989,16 +1001,26 @@ mod tests {
         let (pos, seeking) = (p.position(), p.seeking());
         println!("Ctrl + C after , at {at:.3} s: back in {took:?}, the player at {pos:.3} s, seeking {seeking}");
         assert!(seeking || (pos - at).abs() > 0.001, "the window waited {took:?} for the player to go back to {at:.3} s");
-        let copied = h.app.i18n.t("status-frame-copied");
-        h.until_within(PLAYER_SECS, |a| a.status.status_note.as_deref() == Some(copied.as_str()), "the frame copied");
-        // The frame of the player now, at the frame shown, as the copy prepares it (opaque).
-        let p = h.app.player_of(&path).unwrap();
-        assert!(!p.seeking() && (p.position() - at).abs() <= 0.001, "the player not at {at:.3} s: {:.3} s", p.position());
-        let (tx, rx) = std::sync::mpsc::channel();
-        p.grab(move |i| _ = tx.send(i));
-        let frame = rx.recv_timeout(std::time::Duration::from_secs(PLAYER_SECS)).expect("the frame of the player");
-        let opaque = image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(frame).into_rgb8());
-        let print = crate::copy_image::fingerprint_rgba(&crate::copy_image::prepared(opaque, crate::transform::Turn::default()));
-        assert_eq!(h.app.copy_image.own, Some(print), "the frame copied is not the one shown");
+        let copied = |h: &mut Harness, at: f64| {
+            let copied = h.app.i18n.t("status-frame-copied");
+            h.until_within(PLAYER_SECS, |a| a.status.status_note.as_deref() == Some(copied.as_str()), "the frame copied");
+            // The frame of the player now, at the frame shown, as the copy prepares it (opaque).
+            let p = h.app.player_of(&path).unwrap();
+            assert!(!p.seeking() && (p.position() - at).abs() <= 0.001, "the player not at {at:.3} s: {:.3} s", p.position());
+            let (tx, rx) = std::sync::mpsc::channel();
+            p.grab(move |i| _ = tx.send(i));
+            let frame = rx.recv_timeout(std::time::Duration::from_secs(PLAYER_SECS)).expect("the frame of the player");
+            let opaque = image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(frame).into_rgb8());
+            let print = crate::copy_image::fingerprint_rgba(&crate::copy_image::prepared(opaque, crate::transform::Turn::default()));
+            assert_eq!(h.app.copy_image.own, Some(print), "the frame copied is not the one shown");
+        };
+        copied(&mut h, at);
+        // Audit N10.1: , and Ctrl + C at once, the frames back still being made, the picture still
+        // where it was: the frame copied was one of those on the way, up to a second before.
+        h.app.status.status_note = None;
+        h.app.video_frame_step(false);
+        assert!(matches!(&h.app.video, Some(super::Playing { back, .. }) if back.busy()), "no frames being made");
+        h.app.copy_image(&ctx);
+        copied(&mut h, at);
     }
 }

@@ -28,6 +28,11 @@ pub fn points(video: &Path, start: i64, end: i64) -> Vec<Point> {
     read(&db, start, end).unwrap_or_default()
 }
 
+/// `seconds` of a video after `start` (Unix seconds), whatever length the file says.
+pub(crate) fn after(start: i64, seconds: f64) -> i64 {
+    start.saturating_add(seconds as i64)
+}
+
 /// The dashcam's `gps.sqlite` for `video`, in its folder or up to `UP` folders above.
 pub fn db_of(video: &Path) -> Option<std::path::PathBuf> {
     video.ancestors().skip(1).take(UP).map(|d| d.join("gps.sqlite")).find(|p| p.is_file())
@@ -76,10 +81,10 @@ pub fn speeds(points: &[Point]) -> Option<(f64, f64)> {
         let d = metres(a.1, a.2, b.1, b.2);
         distance += d;
         if b.0 > a.0 {
-            top = top.max(d / (b.0 - a.0) as f64 * 3.6);
+            top = top.max(d / b.0.saturating_sub(a.0) as f64 * 3.6);
         }
     }
-    let secs = (points.last()?.0 - points.first()?.0) as f64;
+    let secs = points.last()?.0.saturating_sub(points.first()?.0) as f64;
     (secs > 0.0).then_some((distance / secs * 3.6, top))
 }
 
@@ -122,6 +127,16 @@ mod tests {
         // Made-up positions, in the open sea.
         assert_eq!(location(12.345678, 67.8901, Some(66.0)), "+12.345678+067.890100+66.0/");
         assert_eq!(location(-33.9, -151.2, None), "-33.900000-151.200000/");
+    }
+
+    /// Audit N11.d1: a length no video has, or a time no clock has, stops at the last second there
+    /// is; made-up values and points.
+    #[test]
+    fn a_length_past_any_clock() {
+        let caught = |f: fn() -> i64| std::panic::catch_unwind(f).ok();
+        assert_eq!([caught(|| after(1, 12.0)), caught(|| after(1, 1e27)), caught(|| after(i64::MIN, -1e27))], [Some(13), Some(i64::MAX), Some(i64::MIN)]);
+        let far = [(-5, 12.0, 67.0, 0.0), (i64::MAX, 12.1, 67.0, 0.0)];
+        assert!(std::panic::catch_unwind(|| speeds(&far)).is_ok_and(|s| s.is_some()), "two points far apart");
     }
 
     #[test]

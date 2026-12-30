@@ -1171,7 +1171,7 @@ mod tests {
         }
         let p = probed().unwrap();
         println!("{:?}\nvideo: {:?}\naudio: {:?}", p.program, p.video, p.audio);
-        let Ok(input) = std::env::var("EYECANSEE_VIDEO") else { return };
+        let input = crate::test_skip::needed("EYECANSEE_VIDEO").into_string().unwrap();
         let encoder = p.of(Codec::H264)[0];
         let out = std::env::temp_dir().join(format!("eyecansee-ffmpeg-live-{}.mp4", std::process::id()));
         let v = Video { container: 0, encoder, quality: Quality::Medium, audio: true, meta: true };

@@ -121,13 +121,15 @@ impl App {
             return;
         }
         let slider = crate::zoom_bar::slider_focused(ctx);
+        // The picture itself (`name_shown`) is no button: Enter and Space on it are the viewer's too (audit N44.d1).
+        let button = ctx.data(|d| d.get_temp(egui::Id::unique("viewer-shown"))) != Some(id);
         let other = raw.events.iter().any(|e| match e {
             // Ctrl + C, X and V come as these, not as keys.
             egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) | egui::Event::PasteImage(_) => true,
             // Shift comes as a key too, before the Tab it goes with: alone it is no key of the viewer.
             egui::Event::Key { key, pressed: true, .. } if crate::menu::keys_ui::is_modifier(*key) => false,
             egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } => !(modifiers.is_none() || modifiers.shift_only()),
-            egui::Event::Key { key, pressed: true, modifiers, .. } => modifiers.any() || !(matches!(key, Key::Enter | Key::Space) || slider && matches!(key, Key::ArrowLeft | Key::ArrowRight)),
+            egui::Event::Key { key, pressed: true, modifiers, .. } => modifiers.any() || !(button && matches!(key, Key::Enter | Key::Space) || slider && matches!(key, Key::ArrowLeft | Key::ArrowRight)),
             _ => false,
         });
         if other || menus {
@@ -521,6 +523,7 @@ impl App {
     pub(crate) fn name_shown(&self, response: &egui::Response, current: usize, role: egui::Role) {
         let name = self.files().get(current).map_or("", |f| crate::source::name(&f.path));
         response.widget_info(|| egui::WidgetInfo::labeled(role, true, name));
+        response.ctx.data_mut(|d| d.insert_temp(egui::Id::unique("viewer-shown"), response.id));
     }
 
     /// In place of a picture not shown: a card of what it needs (an engine, the additional
@@ -736,13 +739,15 @@ pub(crate) fn plain_press(i: &egui::InputState, key: Key) -> bool {
     presses(i, key).any(|m| !m.command)
 }
 
-/// Notches of a wheel event, up positive: a mouse gives lines, a touchpad points.
+/// Notches of a wheel event, up positive: a mouse gives lines, a touchpad points. Fifty at most, and
+/// none of what is no number: `wheel_go` counts them down one by one (audit V30b.d8).
 pub(crate) fn notches(unit: egui::MouseWheelUnit, delta: egui::Vec2) -> f32 {
-    match unit {
+    let n = match unit {
         egui::MouseWheelUnit::Line => delta.y,
         egui::MouseWheelUnit::Point => delta.y / 50.0,
         egui::MouseWheelUnit::Page => delta.y * 3.0,
-    }
+    };
+    if n.is_nan() { 0.0 } else { n.clamp(-50.0, 50.0) }
 }
 
 /// Ctrl+S (Save) or Ctrl+Shift+S (Save copy) pressed this pass, taken from the input: the same
@@ -798,6 +803,50 @@ fn speed_key(key: Key, physical: Option<Key>) -> i32 {
 mod tests {
     use super::*;
     use egui::{Event, Modifiers};
+
+    /// Audit N44.d1: Space and Enter on the picture reached with Tab are the viewer's, as on a
+    /// picture not reached: egui took them as a click on it, and nothing happened.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn space_on_the_picture_goes_to_the_next() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("viewer::tests::space_on_the_picture_goes_to_the_next") {
+            return;
+        }
+        let mut h = Harness::new(&folder("viewer-tab-space", &["a.png", "b.png"]));
+        h.app.activate(0);
+        h.until(|a| a.zoom_of == Some(0) && a.full.contains_key(&1), "a.png shown");
+        // The picture is what covers the middle of the window, not a bar.
+        let middle = h.ctx.content_rect().center();
+        let on_picture = |h: &Harness| h.ctx.memory(|m| m.focused()).and_then(|id| h.ctx.read_response(id)).is_some_and(|r| r.rect.contains(middle));
+        for _ in 0..60 {
+            if on_picture(&h) {
+                break;
+            }
+            h.key(Key::Tab);
+            h.frame(Vec::new());
+        }
+        assert!(on_picture(&h), "Tab never reached the picture");
+        h.key(Key::Space);
+        h.frame(Vec::new());
+        assert_eq!(h.app.viewing, Some(1), "Space on the picture did nothing");
+    }
+
+    /// Audit V30b.d8: one turn of the wheel, whatever the driver says of it, is so many notches at
+    /// most, and one that is no number is none: `wheel_go` changed file once for each, without end
+    /// for an infinite one or one so large that a notch less left it as it was.
+    #[test]
+    fn a_turn_of_the_wheel_is_a_few_notches() {
+        use egui::MouseWheelUnit::{Line, Page, Point};
+        for unit in [Line, Page, Point] {
+            for delta in [f32::INFINITY, f32::NEG_INFINITY, f32::MAX, 3.0e7, 1.0e4] {
+                let n = notches(unit, egui::vec2(0.0, delta));
+                assert!(n.abs() <= 100.0 && n * delta >= 0.0, "{unit:?} {delta}: {n}");
+            }
+            assert_eq!(notches(unit, egui::vec2(0.0, f32::NAN)), 0.0, "{unit:?}");
+        }
+        assert_eq!([notches(Line, egui::vec2(0.0, -2.0)), notches(Point, egui::vec2(0.0, 75.0)), notches(Page, egui::vec2(0.0, 1.0))], [-2.0, 1.5, 3.0]);
+    }
 
     /// Audit 4.11: what a frame of the viewer asks of the images it moves among (`prefetch_full`
     /// and the window's title, at every frame: 30 to 60 a second while a video plays) does not
@@ -954,6 +1003,8 @@ mod tests {
             h.app.tx.send(crate::loader::Msg::Loaded { generation, index: 1, thumb: false, image: Err(crate::view_memory::NOT_AHEAD.into()), halves: Vec::new() }).unwrap();
             h.app.receive(&h.ctx.clone());
             assert!(!h.app.full.contains_key(&1), "kept for the drawing not prepared: {:?}", h.app.full.get(&1).map(|r| r.as_ref().err()));
+            // Otherwise "asked for again" below would be the request of before.
+            assert!(!h.app.pending.contains(&1), "still waited for once answered");
         };
         not_ahead(&mut h);
         h.app.prefetch_full(0);
