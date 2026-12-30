@@ -76,10 +76,10 @@ fn write(t: &[u8], ((lat, lon), alt): Place) -> Option<Vec<u8>> {
     let main = entries_at(ifd0)?;
     let pointer = main.iter().position(|e| tag(e) == GPS_POINTER);
     let (old_at, old) = match pointer.and_then(|i| binary::u32_at(&main[i], 8, little)).map(|at| at as usize) {
-        // One that goes past the end cannot be blanked: the block stays as it is, not to be walked, and
-        // without the place it is left out whole (`meta_strip::exif_without_gps`; R34.1).
-        Some(at) if binary::u16_at(t, at, little).is_some() => (at, entries_at(at)?),
-        _ => Default::default(),
+        // One that goes past the end, or is all past it, cannot be blanked: the block stays as it is, not to
+        // be walked, and without the place it is left out whole (`meta_strip::exif_without_gps`; R34.1, E.59).
+        Some(at) => (at, entries_at(at)?),
+        None => Default::default(),
     };
     let gone = |tag: u16| POSITION.contains(&tag) || (alt.is_some() && ALTITUDE.contains(&tag));
     let mut out = t.to_vec();
@@ -270,8 +270,8 @@ mod tests {
     }
 
     /// A block cut in every place, in both byte orders: no panic. Cut just after the main
-    /// directory's entries, before its "next" offset: written when it already points to a GPS
-    /// directory (the pointer changes in place), not when a new main directory is needed.
+    /// directory's entries, before its "next" offset: not written, neither when it points to a GPS
+    /// directory, cut away (E.59), nor when a new main directory is needed.
     #[test]
     fn cut_blocks() {
         for little in [true, false] {
@@ -289,7 +289,7 @@ mod tests {
                 let count = if little { u16::from_le_bytes([t[ifd], t[ifd + 1]]) } else { u16::from_be_bytes([t[ifd], t[ifd + 1]]) } as usize;
                 ifd + 2 + 12 * count
             };
-            assert!(placed(&with_gps[..entries_end(&with_gps)], ((1.0, 2.0), None)).is_some(), "little {little}");
+            assert!(placed(&with_gps[..entries_end(&with_gps)], ((1.0, 2.0), None)).is_none(), "little {little}");
             assert!(placed(&without[..entries_end(&without)], ((1.0, 2.0), None)).is_none(), "little {little}");
             assert!(placed(&without[..entries_end(&without) + 4], ((1.0, 2.0), None)).is_some(), "little {little}");
         }
@@ -343,8 +343,9 @@ mod tests {
     }
 
     /// Reading again after the audit 0.80.0, R34.1: a GPS directory that says more entries than the block
-    /// holds cannot be read nor blanked. No new one is written, which made the block good again with the
-    /// camera's position still in its bytes: without the place it is left out whole. All made up, at sea.
+    /// holds cannot be read nor blanked, and neither can one past its end (E.59). No new one is written,
+    /// which made the block good again with the camera's position still in its bytes: without the place it
+    /// is left out whole, whatever the file it comes from. All made up, at sea.
     #[test]
     fn a_ruined_gps_directory_is_not_written_beside() {
         use crate::encode::{Format, Options, Original};
@@ -360,24 +361,33 @@ mod tests {
         ];
         let holds = |file: &[u8]| [254_301, 147_001].iter().any(|&n| [true, false].iter().any(|&l| binary::find(file, &binary::long(n, l)).is_some()));
         let sidecar = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="12,20.74N" exif:GPSLongitude="67,52.5E"/></rdf:RDF></x:xmpmeta>"#;
-        for little in [true, false] {
+        for (little, past) in [(true, None), (false, None), (true, Some(0)), (false, Some(0)), (true, Some(1 << 20)), (false, Some(1 << 20))] {
             let mut t = crate::meta::write_exif(&fields, little).unwrap();
             let ifd0 = binary::u32_at(&t, 4, little).unwrap() as usize;
             let entries = binary::u16_at(&t, ifd0, little).unwrap() as usize;
             let pointer = (0..entries).map(|i| ifd0 + 2 + 12 * i).find(|&at| binary::u16_at(&t, at, little) == Some(GPS_POINTER)).unwrap();
             let gps = binary::u32_at(&t, pointer + 8, little).unwrap() as usize;
-            let many = ((t.len() - gps) / 12 + 1) as u16;
-            t[gps..gps + 2].copy_from_slice(&if little { many.to_le_bytes() } else { many.to_be_bytes() });
-            assert!(holds(&t));
-            assert_eq!(placed(&t, ((12.345678, 67.875), None)), None, "little {little}");
-            let image = image::DynamicImage::new_rgb8(8, 6);
-            let jpeg = Original::with_exif(image.clone(), Some(t)).encode(&Options::default()).unwrap();
-            assert!(holds(&jpeg));
-            let original = Original::with_meta_beside(image, &jpeg, "a.jpg", Some(sidecar));
-            for format in [Format::Jpeg, Format::Png, Format::Webp] {
-                let out = original.encode(&Options { format, meta: Keep::NoPlace, ..Options::default() }).unwrap();
-                assert!(!holds(&out), "{format:?}, little {little}");
+            if let Some(past) = past {
+                let at = t.len() as u32 + past;
+                t[pointer + 8..pointer + 12].copy_from_slice(&binary::long(at, little));
+            } else {
+                let many = ((t.len() - gps) / 12 + 1) as u16;
+                t[gps..gps + 2].copy_from_slice(&if little { many.to_le_bytes() } else { many.to_be_bytes() });
             }
+            assert!(holds(&t));
+            let image = image::DynamicImage::new_rgb8(8, 6);
+            for from in [Format::Jpeg, Format::Png, Format::Webp] {
+                let file = Original::with_exif(image.clone(), Some(t.clone())).encode(&Options { format: from, ..Options::default() }).unwrap();
+                assert!(holds(&file));
+                for sidecar in [None, Some(&sidecar[..])] {
+                    let original = Original::with_meta_beside(image.clone(), &file, &format!("a.{}", from.ext()), sidecar);
+                    for format in [Format::Jpeg, Format::Png, Format::Webp, Format::Tiff] {
+                        let out = original.encode(&Options { format, meta: Keep::NoPlace, ..Options::default() }).unwrap();
+                        assert!(!holds(&out), "{from:?} to {format:?}, little {little}, past the end {past:?}, sidecar {}", sidecar.is_some());
+                    }
+                }
+            }
+            assert_eq!(placed(&t, ((12.345678, 67.875), None)), None, "little {little}, past the end {past:?}");
         }
     }
 }
