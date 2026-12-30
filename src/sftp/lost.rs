@@ -40,7 +40,7 @@ impl Server {
         let (was, r) = tokio::join!(c.ask(c.raw.lstat(abs(from))), rename(&c, from, to, over));
         let Err(e) = r else { return Ok(()) };
         if !self.dropped(&c, &e).await {
-            return Err(error(e, from));
+            return Err(error(e, from, &self.target.host));
         }
         let c = self.session().await?;
         match (rename(&c, from, to, over).await, was) {

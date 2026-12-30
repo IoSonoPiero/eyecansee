@@ -203,7 +203,7 @@ pub struct World {
     pub writes: AtomicUsize,
     pub removes: AtomicUsize,
     pub over: AtomicUsize,
-    /// STAT is never answered.
+    /// STAT is never answered, on a new connection too; the first of each makes the silence pass.
     pub deaf: std::sync::atomic::AtomicBool,
     /// The answers of no names given for `/blank/`.
     pub blanks: AtomicUsize,
@@ -511,6 +511,11 @@ impl russh_sftp::server::Handler for Sftp {
     async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
         self.world.asked.lock().unwrap().push(path.clone());
         if self.world.deaf.load(Ordering::SeqCst) {
+            // The silence passes here, on the clock of the runtime (`current_thread`), stopped for this alone:
+            // a new connection, on a real socket, must not run out of its time meanwhile.
+            tokio::time::pause();
+            tokio::time::advance(crate::sftp::SILENCE + std::time::Duration::from_secs(1)).await;
+            tokio::time::resume();
             std::future::pending::<()>().await;
         }
         if self.world.untold.lock().unwrap().contains(&path) {

@@ -106,7 +106,7 @@ impl Server {
                     Ok(again) => f = again,
                     Err(e) => break Some(e),
                 },
-                Err(Ok(e)) => break Some(error(e, path)),
+                Err(Ok(e)) => break Some(error(e, path, &self.target.host)),
                 Err(Err(_)) if crate::paste_stop::asked() => break Some(crate::paste_stop::CANCELLED),
                 Err(Err(e)) => break Some(("error-detail", e.to_string())),
             }

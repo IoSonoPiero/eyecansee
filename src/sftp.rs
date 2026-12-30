@@ -78,8 +78,10 @@ fn abs(path: &str) -> String {
     format!("/{}", path.trim_end_matches('/'))
 }
 
-fn error(e: SftpError, path: &str) -> Error {
+/// `label`: the server, for one that did not answer.
+fn error(e: SftpError, path: &str, label: &str) -> Error {
     match &e {
+        SftpError::Timeout => (SILENT, label.to_string()),
         SftpError::Status(s) if s.status_code == StatusCode::NoSuchFile => (NOT_FOUND, path.to_string()),
         SftpError::Status(s) if s.status_code == StatusCode::PermissionDenied => ("error-permission", path.to_string()),
         _ => ("error-detail", format!("{path}: {e}")),
@@ -139,7 +141,7 @@ macro_rules! retry {
             match r {
                 // A connection that dropped is forgotten even when no try is left.
                 Err(e) if $server.dropped(&conn, &e).await && left > 0 => continue,
-                r => break r.map_err(|e| error(e, $path)),
+                r => break r.map_err(|e| error(e, $path, &$server.target.host)),
             }
         }
     }};
@@ -228,7 +230,7 @@ impl Server {
         if let Err(e) = &r {
             self.dropped(c, e).await;
         }
-        r.map_err(|e| error(e, path))
+        r.map_err(|e| error(e, path, &self.target.host))
     }
 
     /// The folder the server starts in (usually the user's home), as a source path.
@@ -547,7 +549,7 @@ impl Server {
                 Err(Ok(e)) => {
                     left = if at > from { READ_TRIES } else { left } - 1;
                     if !(self.dropped(&f.conn, &e).await && left > 0) {
-                        return Err(error(e, path));
+                        return Err(error(e, path, &self.target.host));
                     }
                     f = self.open_file(path, OpenFlags::READ).await?;
                 }

@@ -48,26 +48,28 @@ fn a_link_listed_as_a_folder_is_not_gone_down() {
     });
 }
 
-/// N48.d2: a server that stops answering while the links of a folder are looked at: said so at the
-/// first ones, asked together, not after the wait of each: this server gets one a connection, and no
-/// more connections are made than for one link. Once the first is asked the clock of the runtime,
-/// stopped, goes to the next wait at once.
+/// N48.d2, E.50: a server that lets new connections in and never answers about the links of a folder: said
+/// so at the first ones, asked together, not after the wait of each: this server gets one a connection,
+/// and no more connections are made than for one link.
 #[test]
 fn a_silent_server_is_left_at_the_first_link() {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
         let (server, world) = fake::start(&[]).await;
         world.deaf.store(true, Ordering::SeqCst);
-        let listing = tokio::spawn(async move { server.list("many-links/").await.map(|_| ()).map_err(|e| e.0) });
-        let wait = crate::test_wait::Wait::new();
-        while world.asked.lock().unwrap().is_empty() {
-            wait.check(|| "the first link asked".into());
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-        tokio::time::pause();
-        assert_eq!(listing.await.unwrap(), Err(crate::source::SILENT));
-        let asked = world.asked.lock().unwrap().len();
-        assert!(asked <= crate::sftp::READ_TRIES as usize, "{asked} links waited for");
+        let listed = server.list("many-links/").await.map(|_| ());
+        assert_eq!((listed, world.asked.lock().unwrap().len()), (Err((crate::source::SILENT, server.target.host.clone())), crate::sftp::READ_TRIES as usize));
     });
+}
+
+/// E.50: a request left without an answer is said as on FTP (`ftp::error`), with the server's name; what the
+/// server answers keeps its own words.
+#[test]
+fn a_request_never_answered_is_said_as_such() {
+    use russh_sftp::client::error::Error as SftpError;
+    let said = |e| crate::sftp::error(e, "Foto/a.jpg", "nas.invalid");
+    assert_eq!(said(SftpError::Timeout), (crate::source::SILENT, "nas.invalid".to_string()));
+    let (id, detail) = said(SftpError::UnexpectedPacket);
+    assert_eq!((id, detail.starts_with("Foto/a.jpg: ")), ("error-detail", true));
 }
 
 /// N03.d1: the links of a folder are asked about together, `IN_FLIGHT` at most, not each after the
