@@ -174,7 +174,7 @@ fn a_job_about_to_start() {
     let states: [(&str, Set); 3] = [
         ("being written", |app, a| app.saving.begin(&app.base, a)),
         ("about to be asked", |app, a| app.batch_turn = Some((vec![a], Op::Cw))),
-        ("a copy about to start", |app, _| app.paste_ask = Some(crate::file_dialogs::PasteAsk { dir: String::new(), conflicts: None, choices: Default::default(), all: false, dropped: None })),
+        ("a copy about to start", |app, _| app.paste_ask = Some(crate::file_dialogs::PasteAsk { dir: String::new(), conflicts: None, choices: Default::default(), all: false, what: None, dropped: false })),
     ];
     for (what, set) in states {
         set(&mut h.app, a.clone());

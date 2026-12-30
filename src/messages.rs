@@ -539,7 +539,7 @@ impl App {
             Err((id, detail)) => {
                 log!("paste: ERROR {id} {detail}");
                 let ask = self.paste_ask.take();
-                let at = ask.map(|ask| ask.dropped.map_or_else(|| self.display(&ask.dir), |(_, to)| crate::navigation::shown(&to.base, &to.dir)));
+                let at = ask.map(|ask| ask.what.map_or_else(|| self.display(&ask.dir), |(_, to)| crate::navigation::shown(&to.base, &to.dir)));
                 self.say_failed(at.as_slice(), self.i18n.error(crate::fault::tried_once(id), &detail));
             }
         }
