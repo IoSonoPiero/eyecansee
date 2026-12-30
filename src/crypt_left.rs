@@ -65,7 +65,15 @@ fn said(i18n: &I18n, files: &[Remaining]) -> String {
     let paths = if let [one] = paths.as_slice() { one.clone() } else { paths.iter().map(|p| format!("- {p}")).collect::<Vec<_>>().join("\n") };
     let left = t(if unreached(files) { "crypt-start-unreached" } else { "crypt-start-left" });
     let (what, still) = crate::ask_look::lead(&left);
-    let alone = if files.iter().any(Remaining::alone) { format!("{}\n\n", t("crypt-start-alone")) } else { String::new() };
+    let alone = if files.iter().any(Remaining::alone) {
+        format!("{}\n\n", t("crypt-start-alone"))
+    } else if unreached(files) {
+        String::new()
+    } else {
+        // Cut short while it was written over it is no whole file any more (D501); without its encrypted
+        // file there is none to trust.
+        format!("{}\n\n", t("crypt-start-half"))
+    };
     format!("{what}\n\n{alone}{still}\n\n{paths}")
 }
 

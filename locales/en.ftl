@@ -3932,6 +3932,11 @@ crypt-start-left = { $n ->
 
     They are still on the disk, not encrypted, under a hidden name:
 }
+# In that window, before the last line: when the encrypted file is there, and whole.
+crypt-start-half = { $n ->
+    [one] It may already be partly overwritten: trust only the encrypted file.
+   *[other] They may already be partly overwritten: trust only the encrypted file.
+}
 # When the encrypted file is not there or not whole: before the reason, and alone in the question
 # before deleting for good.
 # The same window, for those whose turn had not come: under their own names.
