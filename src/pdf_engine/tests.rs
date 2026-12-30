@@ -622,7 +622,7 @@ fn a_line_too_long_ends_the_engine_when_it_passes_the_ceiling() {
     }
     let (tx, rx) = std::sync::mpsc::channel();
     listen(format!("{HELLO}\nlayers 1 0 0\n0 1 1 0 {}\n", "n".repeat(100_000)).as_bytes(), &tx);
-    assert!(matches!(rx.try_iter().nth(1), Some(Said::Answer(Answer::Layers(l))) if l.rows[0].name.len() == 100_000));
+    assert!(matches!(rx.try_iter().nth(1), Some(Said::Answer(Answer::Layers(l))) if l.rows[0].name.chars().count() == 200));
 }
 
 /// C.1 (audit 15/12): one answer about the text holds at most what the engine ever sends at once:

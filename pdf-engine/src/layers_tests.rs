@@ -72,6 +72,17 @@ fn the_layers_as_the_file_orders_them() {
     assert_eq!(read(b"%PDF-1.4\nnot really".to_vec(), ""), Layers::default());
 }
 
+/// N09.1 (audit 30/12): a layer's or a title's name, made up here, is said at most 200 characters
+/// long, whatever way it is written.
+#[test]
+fn a_long_name_is_cut() {
+    let wide = "00E8".repeat(5000);
+    let objects = objects().into_iter().map(|o| o.replace("(Base)", &format!("({})", "n".repeat(5000))).replace("FEFF00C80020006F", &format!("FEFF{wide}")).replace("(Group)", &format!("<EFBBBF{}>", "C3A8".repeat(5000))));
+    let l = read(crate::tests::pdf_of(&objects.collect::<Vec<_>>()), "");
+    let cut = |c: &str| format!("{}…", c.repeat(199));
+    assert_eq!(l.rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>(), [cut("n"), cut("è"), cut("è"), "Print".into()]);
+}
+
 #[test]
 fn some_hidden_all_the_others_on() {
     for stream in [false, true] {

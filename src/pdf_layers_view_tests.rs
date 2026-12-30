@@ -116,6 +116,15 @@ fn the_layers_of_a_pdf() {
     // The View menu's entry, as the button.
     h.app.layers_clicked();
     assert!(!h.app.pdf_layers_shown());
+
+    // N09.1 (audit 30/12): with the panel closed a frame does not copy the layers.
+    let mut many = crate::pdf_layers::sample();
+    many.rows[0].name = "n".repeat(1 << 20);
+    h.app.pdf.docs.get_mut(&b).unwrap().layers = Some(crate::pdf_layers::Known::Some(many));
+    let mut asked = 0;
+    let ctx = h.ctx.clone();
+    ctx.run_ui(eframe::egui::RawInput::default(), |ui| asked = crate::test_alloc::peak_and_asked(|| h.app.pdf_layers_panel(ui)).2).textures_delta.clear();
+    assert!(asked < 1 << 20, "{asked} bytes asked for a panel that is closed");
 }
 
 /// S15.5 (audit 15/12, choice B of Piero): a file whose layers kept the engine past its time (a
