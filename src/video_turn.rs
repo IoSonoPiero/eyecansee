@@ -558,8 +558,7 @@ esac"#;
     #[test]
     fn marks_kept_when_turned() {
         // One too old to turn an MKV writes nothing: `matroska_tracks_kept`.
-        if !crate::test_skip::ffmpeg_turns("a.mkv") {
-            crate::test_skip::too_old("ffmpeg older than 6.1");
+        if crate::test_skip::run_with_recent_ffmpeg("video_turn::tests::marks_kept_when_turned") {
             return;
         }
         if let Some(why) = crate::test_skip::ffmpeg_lacks(&["aac", "srt", "libvpx", "libopus", "webvtt"]) {
@@ -776,8 +775,7 @@ esac"#;
     /// not write with H.264: it was not saved turned. A WebM with "matroska" there stays a WebM.
     #[test]
     fn a_title_with_the_word_webm() {
-        if !crate::test_skip::ffmpeg_turns("a.mkv") {
-            crate::test_skip::too_old("ffmpeg older than 6.1");
+        if crate::test_skip::run_with_recent_ffmpeg("video_turn::tests::a_title_with_the_word_webm") {
             return;
         }
         if let Some(why) = crate::test_skip::ffmpeg_lacks(&["libvpx"]) {
