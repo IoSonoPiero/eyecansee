@@ -137,6 +137,21 @@ pub fn ellipse(c: P, major: P, ratio: f64, t0: f64, t1: f64) -> Vec<P> {
         .collect()
 }
 
+/// Points a spline of `n` control points is sampled at.
+fn samples(n: usize) -> usize {
+    (n * 8).clamp(16, 4096)
+}
+
+/// Steps `spline` takes beyond the points it gives, which count by themselves: each costs the square
+/// of the degree (none more for the usual 2 and 3), and one of weight zero gives no point.
+pub fn spline_steps(degree: usize, n: usize, weights: &[f64]) -> usize {
+    if degree > MAX_DEGREE {
+        return n / 16;
+    }
+    let lost = usize::from(weights.contains(&0.0));
+    samples(n) * (degree * degree / 16 + lost) + n / 16
+}
+
 /// A B-spline (NURBS when `weights` are given) of `degree`, sampled along its knots. `None` when
 /// the knots do not match the control points, or the degree is over `MAX_DEGREE`.
 pub fn spline(degree: usize, knots: &[f64], control: &[P], weights: &[f64]) -> Option<Vec<P>> {
@@ -148,12 +163,14 @@ pub fn spline(degree: usize, knots: &[f64], control: &[P], weights: &[f64]) -> O
     if degree == 0 || n <= degree || knots.len() != n + degree + 1 || knots.windows(2).any(|w| w[1].is_nan() || w[1] < w[0]) {
         return None;
     }
-    let w = |i: usize| if weights.len() == n { weights[i] } else { 1.0 };
+    // Weights all zero give no point at all: a spline without weights.
+    let weighted = weights.len() == n && weights.iter().any(|&w| w != 0.0);
+    let w = |i: usize| if weighted { weights[i] } else { 1.0 };
     let (t0, t1) = (knots[degree], knots[n]);
     if t1.is_nan() || t1 <= t0 {
         return None;
     }
-    let samples = (n * 8).clamp(16, 4096);
+    let samples = samples(n);
     let mut out = Vec::with_capacity(samples + 1);
     for s in 0..=samples {
         let t = t0 + (t1 - t0) * s as f64 / samples as f64;
@@ -375,6 +392,16 @@ mod tests {
             let knots = [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat();
             assert_eq!(spline(degree, &knots, &c, &[]).is_some(), drawn);
         }
+    }
+
+    /// N55.6: the weights of a spline all zero: every point was worked out and thrown away, so the
+    /// work was not counted, and the spline not drawn. Drawn as one without weights.
+    #[test]
+    fn n55_6_weights_of_zero() {
+        let c = [[0.0, 0.0], [1.0, 2.0], [2.0, 0.0]];
+        let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        assert_eq!(spline(2, &knots, &c, &[0.0; 3]), spline(2, &knots, &c, &[]));
+        assert_ne!(spline(2, &knots, &c, &[1.0, 5.0, 1.0]), spline(2, &knots, &c, &[]));
     }
 
     #[test]

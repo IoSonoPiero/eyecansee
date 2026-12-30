@@ -382,10 +382,11 @@ impl<'a> Walk<'a> {
     }
 
     /// The dashes of a line type at the drawing's scale (LTSCALE) and the block's.
-    fn stroke(&self, style: Style, t: &Affine) -> Stroke {
+    fn stroke(&mut self, style: Style, t: &Affine) -> Stroke {
         let global = self.doc.header.linetype_scale;
         let global = if global.is_finite() && global > 0.0 { global } else { 1.0 };
         let dash: Vec<f64> = self.doc.line_types.get(style.linetype).map(|lt| lt.elements.iter().map(|e| e.length * global * style.scale * t.length_scale()).collect()).unwrap_or_default();
+        self.met = self.met.saturating_add(dash.len() / 16);
         // Without a gap it is a continuous line.
         let dash = if dash.iter().any(|&v| v < 0.0) && dash.iter().all(|v| v.is_finite()) { dash } else { Vec::new() };
         Stroke { dash, weight: style.weight }
@@ -401,9 +402,17 @@ impl<'a> Walk<'a> {
             (Some(b), None) => cad_geom::clip_polyline(&pts, b),
         };
         for pts in pieces.into_iter().filter(|p| p.len() >= 2) {
+            self.dashes(&stroke)?;
             self.put(Item::Line { pts, color, fill, stroke: stroke.clone() });
         }
         Ok(())
+    }
+
+    /// Every line drawn keeps its own dashes: those beyond the few of a real line type count among
+    /// the points, in the memory they take.
+    fn dashes(&mut self, stroke: &Stroke) -> Result<(), String> {
+        self.out.points += stroke.dash.len().saturating_sub(16) / 2;
+        self.points_over()
     }
 
     fn text(&mut self, t: &Affine, l: Label, color: [u8; 3]) {
@@ -429,14 +438,19 @@ impl<'a> Walk<'a> {
             }
             return;
         }
-        // A text takes the memory of a short line: counted as its two points (`entity` checks).
-        self.out.points += 2;
+        // A text takes the memory of a short line: counted as its two points, and one more every
+        // 16 letters (`entity` checks).
+        self.out.points += 2 + text.len() / 16;
         self.put(Item::Text { at, height, angle, text, color, anchor: l.anchor });
     }
 
     pub(crate) fn entity(&mut self, e: &EntityType, ctx: &Context) -> Result<(), String> {
         // Also those that draw nothing (empty texts, hidden ones) take time, placed in many blocks.
-        self.met += 1;
+        // As many steps as it is long to go through (`cad_shape::weight`), when it draws nothing too.
+        self.met = self.met.saturating_add(1);
+        if !e.common().invisible {
+            self.met = self.met.saturating_add(crate::cad_shape::weight(e));
+        }
         if self.met > share(MAX_POINTS, self.before.met) {
             return Err(crate::model_limit::too_many(crate::model_limit::DRAWING_ENTITIES, MAX_POINTS));
         }
@@ -502,6 +516,7 @@ impl<'a> Walk<'a> {
                 match self.clip {
                     Some(c) => self.draw_infinite(&inf, c),
                     None => {
+                        self.dashes(&inf.stroke)?;
                         self.infinite.push(inf);
                         Ok(())
                     }
@@ -703,6 +718,7 @@ impl<'a> Walk<'a> {
         let pts = vec![[l.base[0] + d[0] * from, l.base[1] + d[1] * from], [l.base[0] + d[0] * reach, l.base[1] + d[1] * reach]];
         let outer = std::mem::replace(&mut self.set, l.set);
         for piece in cad_geom::clip_polyline(&pts, b).into_iter().filter(|p| p.len() >= 2) {
+            self.dashes(&l.stroke)?;
             self.put(Item::Line { pts: piece, color: l.color, fill: None, stroke: l.stroke.clone() });
         }
         self.set = outer;

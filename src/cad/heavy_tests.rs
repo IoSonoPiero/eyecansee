@@ -58,6 +58,33 @@ pub(crate) fn styled(files: &[String]) -> String {
     dxf(&section("TABLES", &format!("0\nTABLE\n2\nSTYLE\n70\n{}\n{styles}0\nENDTAB\n", files.len())), "", "")
 }
 
+/// C30b.3: a text, and the dashes of a line, counted as two points however long: 2500 places of a
+/// text of 1000 letters, or of a line with 500 dashes, kept megabytes for 5000 points.
+#[test]
+fn c30b_3_long_texts_and_dashes_are_counted() {
+    let text = format!("0\nTEXT\n8\n0\n10\n0\n20\n0\n30\n0\n40\n1\n1\n{}\n", "x".repeat(1000));
+    let dashes: String = (0..500).map(|i| format!("49\n{}\n74\n0\n", 1 - i % 2 * 2)).collect();
+    let types = section("TABLES", &format!("0\nTABLE\n2\nLTYPE\n70\n1\n0\nLTYPE\n2\nMANY\n70\n0\n3\nmade up\n72\n65\n73\n500\n40\n500\n{dashes}0\nENDTAB\n"));
+    let line = LINE.replace("8\n0\n", "8\n0\n6\nMANY\n");
+    for (what, file) in [("texts", repeated("", &text, 50, 50)), ("dashes", repeated(&types, &line, 50, 50))] {
+        let d = read(file.as_bytes(), "a.dxf").unwrap();
+        assert!(d.items.len() > 2500 && kept(&d) > 2_000_000, "{what}: {} items, {} bytes", d.items.len(), kept(&d));
+        assert!(kept(&d) <= 32 * d.points, "{what}: {} bytes kept for {} points", kept(&d), d.points);
+    }
+}
+
+/// C30b.4, C30.d2: entities that draw nothing, each long to go through, counted as one however long.
+#[test]
+fn c30b_4_work_that_draws_nothing_is_counted() {
+    let vertices: String = (0..200).map(|i| format!("11\n{i}\n21\n0\n31\n0\n12\n1\n22\n0\n32\n0\n13\n0\n23\n1\n33\n0\n{}", "74\n0\n75\n0\n".repeat(200))).collect();
+    let mline = format!("0\nMLINE\n8\n0\n2\nSTANDARD\n40\n1\n70\n0\n71\n0\n72\n200\n73\n200\n10\n0\n20\n0\n30\n0\n{vertices}");
+    let spaces = format!("0\nTEXT\n8\n0\n10\n0\n20\n0\n30\n0\n40\n1\n1\n%%u{}%%u\n", " ".repeat(200_000));
+    for (what, inside) in [("multiline", mline), ("text of spaces", spaces)] {
+        assert_eq!(read(repeated("", &inside, 50, 50).as_bytes(), "a.dxf").map(|d| d.items.len()), Err(too_many(DRAWING_ENTITIES, super::MAX_POINTS)), "{what}");
+        assert!(read(repeated("", &inside, 1, 1).as_bytes(), "a.dxf").is_ok(), "{what}, once");
+    }
+}
+
 /// C30.1: every character of a font kept a copy of its definition, and many may share one zone of
 /// the file: 1000 characters of a font of 68 KB took 60 MB.
 #[test]
