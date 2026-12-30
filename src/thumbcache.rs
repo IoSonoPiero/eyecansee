@@ -53,11 +53,35 @@ pub(crate) fn cache_dir() -> Option<&'static PathBuf> {
                 .map(PathBuf::from)
                 .or_else(|| std::env::home_dir().map(|h| h.join(".cache")))
         };
-        let dir = dir_in(&base?);
-        std::fs::create_dir_all(&dir).ok()?;
-        Some(dir)
+        made_in(&base?)
     })
     .as_ref()
+}
+
+/// `dir_in`, made if missing, for the user only (audit 30/12 N43.2): on Linux the folder that holds it may be
+/// open to all.
+fn made_in(base: &std::path::Path) -> Option<PathBuf> {
+    let dir = dir_in(base);
+    let mut new = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
+    new.recursive(true).create(&dir).ok()?;
+    // One made before.
+    crate::open_copy::private(&dir);
+    Some(dir)
+}
+
+/// The cache file `path`, and those SQLite makes beside it with its permissions, for the user only: before
+/// anything is in it, or as an older version left them.
+#[cfg(unix)]
+fn for_its_user(path: &std::path::Path) {
+    // There already, most times.
+    let _ = crate::temp_file::new_private(path);
+    for end in ["", "-wal", "-shm"] {
+        let mut file = path.as_os_str().to_os_string();
+        file.push(end);
+        let _ = std::fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+    }
 }
 
 fn db_path() -> Option<&'static PathBuf> {
@@ -87,6 +111,8 @@ const BUSY_FOR: Duration = Duration::from_secs(5);
 /// The cache file at `path`, as the app keeps it (WAL).
 fn open_at(path: &std::path::Path) -> rusqlite::Result<Connection> {
     let _one = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
+    #[cfg(unix)]
+    for_its_user(path);
     let conn = Connection::open(path)?;
     conn.busy_timeout(BUSY_FOR)?;
     let start = Instant::now();
@@ -883,6 +909,38 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(load_info(source, &file), Some(info), "not written, or not read, once the cache opens");
+    }
+
+    /// Audit 30/12 N43.2 (Linux): nobody else on the computer reads the cache, which has the thumbnails and the
+    /// places of the photos seen: neither a new one nor one that is there already, open to all; the folder
+    /// that holds ours is not touched.
+    #[cfg(unix)]
+    #[test]
+    fn the_cache_is_for_its_user_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("eyecansee-private-{}", std::process::id()));
+        let mode = |path: &std::path::Path| path.metadata().unwrap().permissions().mode() & 0o777;
+        let set = |path: &std::path::Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        let files = ["thumbs.db", "thumbs.db-wal", "thumbs.db-shm"];
+        for before in [false, true] {
+            let _ = std::fs::remove_dir_all(&base);
+            std::fs::create_dir_all(&base).unwrap();
+            set(&base, 0o755);
+            // Open until the end, as another window has it: its two other files stay.
+            let mut open = None;
+            if before {
+                std::fs::create_dir(dir_in(&base)).unwrap();
+                open = Some(open_at(&dir_in(&base).join("thumbs.db")).unwrap());
+                files.iter().for_each(|f| set(&dir_in(&base).join(f), 0o644));
+                set(&dir_in(&base), 0o755);
+            }
+            let dir = made_in(&base).unwrap();
+            let conn = open_at(&dir.join("thumbs.db")).unwrap();
+            let modes = files.map(|f| mode(&dir.join(f)));
+            assert_eq!((mode(&base), mode(&dir), modes), (0o755, 0o700, [0o600; 3]), "there before: {before}");
+            drop((conn, open));
+        }
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     /// A cache made before #139 (thumbnails and metadata only) opens as it is: its rows stay, the
