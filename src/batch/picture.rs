@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::{Job, META_TOO_LARGE, Progress, SKIP_TOO_LARGE, Size, convert_with, pages};
+use crate::encode::Format;
 use crate::encoders::LeftOut;
 use crate::source::{self, Store};
 
@@ -93,7 +94,10 @@ pub(super) fn too_large(job: &Job, (bytes, size, name): (&[u8], u64, &str), ram:
     if job.format.is_none() && job.size == Size::Same {
         return crate::save_back::turn_too_large(bytes, size, name, job.turn, ram);
     }
-    crate::view_memory::estimate(bytes, size, name, crate::view_memory::Use::Whole).over_half(bytes.len(), size, name, ram)
+    // An Ultra HDR photo that stays one: its gain map is decoded too (`ultrahdr::resized`).
+    let hdr = job.format.is_none_or(|f| f == Format::Jpeg) && job.options.meta != crate::meta_strip::Keep::Nothing;
+    let gain = if hdr { crate::save_back::gain_map_need(bytes) } else { 0 };
+    crate::view_memory::estimate(bytes, size, name, crate::view_memory::Use::Whole).plus(gain).over_half(bytes.len(), size, name, ram)
 }
 
 /// A picture read for a job: a TIFF worked on page by page (`pages`), or the bytes of any other and

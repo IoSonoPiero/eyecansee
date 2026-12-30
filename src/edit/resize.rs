@@ -130,6 +130,18 @@ impl Form {
         Form { from, size: from, locked: true, unlockable: angle == 0.0, percent: false, chosen: None, per_pixel: (photo.0 / crop.w, photo.1 / crop.h), most: crop_most(photo.0, photo.1).pixels.into() }
     }
 
+    /// The same, of a photo whose original has `own` pixels: larger than the limit and made smaller, it
+    /// goes back to its size.
+    pub fn of_original(self, own: (u32, u32)) -> Form {
+        // An odd side halved and doubled is a pixel longer.
+        Form { most: self.most.max((f64::from(own.0) + 1.0) * (f64::from(own.1) + 1.0)), ..self }
+    }
+
+    /// The most megapixels in all, as the window says them.
+    pub fn most_megapixels(&self) -> u64 {
+        (self.most / 1e6) as u64
+    }
+
     pub fn set_width(&mut self, w: u32) {
         self.size.0 = w.clamp(1, MAX_SIDE * 4);
         if self.locked {
@@ -358,6 +370,22 @@ mod tests {
         assert_eq!(f.why_not(), None, "a large photo made smaller");
         f.set_percent(true, 102);
         assert_eq!(f.why_not(), Some("resize-too-big"));
+    }
+
+    /// Reading again after the audit 0.80.0, R32.1: a photo of more than 200 megapixels made smaller goes
+    /// back to its size, also with odd sides (halved and doubled they are a pixel more), and no further;
+    /// the megapixels said are those it may have.
+    #[test]
+    fn a_large_photo_goes_back_to_its_size() {
+        for (own, half, back) in [((19_000, 15_000), (9500, 7500), (19_000, 15_000)), ((19_001, 15_001), (9501, 7501), (19_002, 15_002))] {
+            let mut f = Form::new(half, &Crop::centred(half.0 as f32, half.1 as f32), (half.0 as f32, half.1 as f32), 0.0).of_original(own);
+            f.set_percent(true, 200);
+            assert_eq!((f.size, f.why_not(), f.most_megapixels()), (back, None, 285), "{own:?}");
+            f.set_percent(true, 201);
+            assert_eq!(f.why_not(), Some("resize-too-big"), "{own:?}");
+        }
+        let small = Form::new((400, 300), &Crop::centred(400.0, 300.0), (400.0, 300.0), 0.0).of_original((800, 600));
+        assert_eq!(small.most_megapixels(), 200);
     }
 
     /// Steps and stamps stay square, and as large as the bar says, with the proportions not kept.

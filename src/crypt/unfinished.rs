@@ -276,23 +276,33 @@ impl Note {
 
     /// The encrypted file, as it is on the disk now, if it is whole.
     fn sealed_now(&self) -> Result<Stamp, String> {
-        let (mut file, stamp) = list::open(&self.sealed).map_err(|e| format!("the encrypted file {:?} cannot be read: {e}", self.sealed))?;
-        let changed = || format!("the encrypted file {:?} is not as it was", self.sealed);
-        if stamp.len != self.len {
-            return Err(changed());
-        }
-        let mut sum = Context::new(&SHA256);
-        let mut buf = vec![0; 1 << 20];
-        loop {
-            match file.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => sum.update(&buf[..n]),
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(format!("the encrypted file {:?} cannot be read: {e}", self.sealed)),
-            }
-        }
-        if hex(sum) == self.print && Stamp::of(&file).is_ok_and(|now| now == stamp) { Ok(stamp) } else { Err(changed()) }
+        whole_now(&self.sealed, (self.len, &self.print), || false)
     }
+}
+
+/// The encrypted file at `path`, as it is on the disk now, if it is whole: `len` bytes, with the SHA-256
+/// `print`, not touched while they are read. `stop`: asked at every piece.
+pub(super) fn whole_now(path: &Path, (len, print): (u64, &str), stop: impl Fn() -> bool) -> Result<Stamp, String> {
+    let failed = |e| format!("the encrypted file {path:?} cannot be read: {e}");
+    let (mut file, stamp) = list::open(path).map_err(failed)?;
+    let changed = || format!("the encrypted file {path:?} is not as it was");
+    if stamp.len != len {
+        return Err(changed());
+    }
+    let mut sum = Context::new(&SHA256);
+    let mut buf = vec![0; 1 << 20];
+    loop {
+        if stop() {
+            return Err(format!("the encrypted file {path:?} not read to its end: stopped"));
+        }
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => sum.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(failed(e)),
+        }
+    }
+    if hex(sum) == print && Stamp::of(&file).is_ok_and(|now| now == stamp) { Ok(stamp) } else { Err(changed()) }
 }
 
 /// What a folder holds, by the `name_print` of each name; `None`: it cannot be read.
@@ -401,11 +411,15 @@ fn erase_traces(print: &str, over: &[One]) {
     let names: HashSet<&Print> = over.iter().map(|one| &one.name).collect();
     let folders: HashSet<PathBuf> = over.iter().filter_map(|one| one.path.parent()).map(|dir| PathBuf::from(&*crate::source::shown_path(&dir.to_string_lossy()))).collect();
     let as_they_were: HashSet<(&Print, u64, &str)> = over.iter().map(|one| (&one.name, one.len, one.modified.as_str())).collect();
+    // One changed since it was seen through a link has neither (R15.4): its folder, asked to the disk
+    // only for those of these names.
+    let real: HashSet<PathBuf> = over.iter().filter_map(|one| one.path.parent()?.canonicalize().ok()).collect();
     let ours = |f: &crate::source::File| {
         let path = Path::new(&f.path);
         let Some(name) = path.file_name().map(|name| name_print(print, name)) else { return false };
         let date = || f.modified.parse::<jiff::Timestamp>().map(|at| at.as_nanosecond().to_string()).unwrap_or_default();
-        names.contains(&name) && (path.parent().is_some_and(|dir| folders.contains(dir)) || as_they_were.contains(&(&name, f.size, &date()))) && part::gone(path)
+        let there = |dir: &Path| folders.contains(dir) || dir.canonicalize().is_ok_and(|dir| real.contains(&dir));
+        names.contains(&name) && (path.parent().is_some_and(there) || as_they_were.contains(&(&name, f.size, &date()))) && part::gone(path)
     };
     let paths: Vec<String> = crate::thumbcache::kept().into_iter().filter(ours).map(|f| f.path).collect();
     if !paths.is_empty() {

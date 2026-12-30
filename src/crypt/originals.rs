@@ -140,7 +140,7 @@ pub(super) fn destroy_with(checked: Checked, p: &Progress, way: impl Fn(&Path) -
     for (one, hidden, way) in &files {
         let left = if p.stopped().is_err() {
             Left::Stopped
-        } else if let Err(left) = checked.still_there() {
+        } else if let Err(left) = checked.still_there(p) {
             left
         } else {
             p.at(&one.path);

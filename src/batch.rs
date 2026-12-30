@@ -1516,6 +1516,11 @@ mod tests {
         assert_eq!(too_large(&turned, (&not, len(&not) + 1, "a.jpg"), 0), None, "its start only");
         assert!(too_large(&converted, (&fits, len(&fits), "a.jpg"), 0).is_some());
         assert_eq!(too_large(&converted, (&fits, len(&fits), "a.jpg"), 1 << 40), None);
+        // Made smaller, a phone photo that stays an Ultra HDR has its gain map decoded too.
+        let hdr = crate::ultrahdr::tests::sample(64, 48);
+        let smaller = |meta| Job { format: None, size: Size::Long(20), options: Options { meta, ..Default::default() }, ..Default::default() };
+        let need = |meta| too_large(&smaller(meta), (&hdr, len(&hdr), "a.jpg"), 0).unwrap();
+        assert!(need(Keep::All) > need(Keep::Nothing));
         let png = file(&DynamicImage::new_rgb8(8, 8), image::ImageFormat::Png);
         assert!(too_large(&turned, (&png, len(&png), "a.png"), 0).is_some());
     }

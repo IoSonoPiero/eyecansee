@@ -83,12 +83,12 @@ impl App {
             return true;
         }
         let cut = (cut && blind).then_some(area);
-        let (area, mut doc) = (w.doc.on_pixels(area, w.upright()), w.doc.clone());
+        let (area, doc) = (w.doc.on_pixels(area, w.upright()), w.doc.clone());
         let size = watch_size(w, blind);
         (w.aside.copying_part, w.aside.cut) = (true, cut);
         self.edit_held = None;
         w.aside(ctx, "edit-copy-part", super::work::Job::Part, move || {
-            let pixels = part_pixels(&mut doc, &photo, &area);
+            let pixels = part_pixels(&doc, &photo, &area);
             let img = pixels.image();
             if let Some(size) = size
                 && let Some(n) = crate::edit::clip_limit::too_large(img.as_raw(), img.width(), img.height())
@@ -257,25 +257,11 @@ impl super::Window {
 }
 
 /// The part `area` of `doc` as it is seen, on `photo`.
-fn part_pixels(doc: &mut crate::edit::doc::Doc, photo: &crate::encode::Original, area: &crate::edit::doc::Area) -> crate::edit::doc::Pixels {
-    // The photo at the document's size, also while it is resampled (`follow_size`), and
-    // the previews of the filters and highlighters that waited for it, as the page makes them.
+fn part_pixels(doc: &crate::edit::doc::Doc, photo: &crate::encode::Original, area: &crate::edit::doc::Area) -> crate::edit::doc::Pixels {
+    // The photo at the document's size, also while it is resampled (`follow_size`).
     let photo = crate::edit::resize::at_size(photo, doc.scale);
-    // The filters under the part, and those they are made from, pixel by pixel as the file has them.
-    let mut under = vec![*area];
-    for o in doc.objects.iter().rev() {
-        if let Shape::Filter { area, .. } = &o.shape
-            && under.iter().any(|u| crate::edit::photo::reaches(u, area))
-        {
-            under.push(*area);
-        }
-    }
-    crate::edit::photo::refresh_layers(doc, &photo.image, |s| match s {
-        Shape::Highlight { .. } => 3000.0,
-        Shape::Filter { area, .. } if under[1..].contains(area) => f32::INFINITY,
-        _ => 1200.0,
-    });
-    let filtered = crate::edit::photo::filtered(doc);
+    let made = crate::edit::photo::filtered_under(doc, &photo.image, area);
+    let filtered: Vec<crate::edit::photo::Filtered> = made.iter().map(|(a, at, p)| (*a, *at, p)).collect();
     let fonts = crate::decode::usvg_options();
     crate::edit::doc::Pixels::new(crate::edit::photo::lens(doc, &photo.image, area, (1.0, MOST_SIDE), &filtered, Some((&doc.objects, &fonts))))
 }
@@ -630,12 +616,36 @@ mod tests {
         for (filter, amount) in [(Filter::Gray, 0.0), (Filter::Brightness, 20.0)] {
             doc.objects.push(Obj { shape: Shape::Filter { area: area(2400.0, 400.0), filter, amount, preview: Default::default() }, style: Style::default() });
         }
-        let part = part_pixels(&mut doc.clone(), &original, &area(300.0, 200.0));
+        let part = part_pixels(&doc, &original, &area(300.0, 200.0));
         let file = crate::edit::save::result(&doc, &original, &crate::decode::usvg_options()).to_rgba8();
         assert_eq!(part.image().dimensions(), (300, 200));
         for (x, y, p) in part.image().enumerate_pixels() {
             let f = file.get_pixel(x + 1050, y + 100);
             assert!(p.0.iter().zip(f.0).all(|(p, f)| p.abs_diff(f) <= 2), "at {x},{y}: copied {p:?}, file {f:?}");
+        }
+    }
+
+    /// Reading again after the audit 0.80.0, R32.3: also on a photo with a side over 8000 pixels, under
+    /// filters that take the pixels around, one turned, near their edges and those of the photo.
+    #[test]
+    fn a_part_of_a_very_wide_photo_is_as_in_the_file() {
+        use crate::edit::filter::Filter;
+        let photo = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(9000, 120, |x, y| image::Rgb([(x * 37 + y * 101) % 251, (x ^ y) * 13 % 256, x * y % 253].map(|v| v as u8))));
+        let original = crate::encode::Original::with_meta(photo, &[]);
+        let mut doc = crate::edit::doc::Doc::new(9000, 120, None);
+        let filter = |area, filter, amount| Obj { shape: Shape::Filter { area, filter, amount, preview: Default::default() }, style: Style::default() };
+        let at = |x: f32, w: f32, h: f32, rot: f32| crate::edit::doc::Area { centre: Pt::new(x, 0.0), w, h, rot };
+        doc.objects = vec![filter(at(0.0, 9000.0, 120.0, 0.0), Filter::Gray, 0.0), filter(at(0.0, 8800.0, 100.0, 0.0), Filter::Blur, 3.0), filter(at(3010.0, 60.0, 40.0, 30.0), Filter::Sharpen, 2.0), filter(at(0.0, 9000.0, 120.0, 0.0), Filter::Brightness, 20.0)];
+        let file = crate::edit::save::result(&doc, &original, &crate::decode::usvg_options()).to_rgba8();
+        // The middle, over the turned one, the edge of the blur, the corner of the photo.
+        for (x, y) in [(4400, 30), (7480, 30), (8860, 0), (0, 60)] {
+            let area = crate::edit::doc::Area { centre: Pt::new(x as f32 + 70.0 - 4500.0, y as f32 + 30.0 - 60.0), w: 140.0, h: 60.0, rot: 0.0 };
+            let part = part_pixels(&doc, &original, &area);
+            assert_eq!(part.image().dimensions(), (140, 60));
+            for (u, v, p) in part.image().enumerate_pixels() {
+                let f = file.get_pixel(x + u, y + v);
+                assert!(p.0.iter().zip(f.0).all(|(p, f)| p.abs_diff(f) <= 2), "at {x},{y} + {u},{v}: copied {p:?}, file {f:?}");
+            }
         }
     }
 

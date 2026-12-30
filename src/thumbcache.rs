@@ -20,7 +20,7 @@ use image::{DynamicImage, ImageFormat};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 
 use crate::source::File;
-pub(crate) use here::kept;
+pub(crate) use here::{kept, other_versions};
 
 /// The thumbnail folder inside the cache folder `base`.
 pub(crate) fn dir_in(base: &std::path::Path) -> PathBuf {
