@@ -1,6 +1,7 @@
 # Limiti noti
 
 Che cosa EyeCanSee non fa ancora, o fa solo in parte.
+
 ## Immagini
 
 - Le immagini più grandi di 8192 pixel per lato vengono mostrate ridotte; la barra di stato dice comunque le loro dimensioni. I disegni SVG vengono disegnati a 2048 pixel sul lato lungo, senza le immagini che prendono da altri file (quelle dentro il disegno si vedono).
