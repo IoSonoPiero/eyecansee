@@ -42,7 +42,7 @@ pub fn take_changes() -> Vec<(String, Change)> {
     std::mem::take(&mut *CHANGES.lock().unwrap())
 }
 
-fn push(serial: &str, change: Change) {
+pub(crate) fn push(serial: &str, change: Change) {
     log!("phone {serial}: event {change:?}");
     CHANGES.lock().unwrap().push((serial.to_string(), change));
     if let Some(wake) = WAKE.get() {

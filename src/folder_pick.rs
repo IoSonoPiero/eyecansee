@@ -446,16 +446,12 @@ mod tests {
         // capitals apart (a temporary folder of Linux); on Windows it stays taken.
         assert!(p.name_problem("A", &i18n).is_some(), "a folder's name with other capitals");
         p.ask_folds(rt.handle(), &ctx, true);
-        while !p.folds.known(&p.base, &p.dir) {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        crate::test_wait::Wait::new().until("the disk asked", || p.folds.known(&p.base, &p.dir));
         assert_eq!(p.name_problem("A", &i18n).is_some(), cfg!(windows), "a folder's name with other capitals, the disk asked");
         assert_eq!(p.name_problem(crate::trash::TRASH_DIR, &i18n), bad, "the trash's name, the disk asked");
         assert_eq!(p.name_problem(".EYECANSEE-TRASH", &i18n).is_some(), cfg!(windows), "the trash's name with other capitals, the disk asked");
         p.make("c", rt.handle(), &ctx);
-        while p.made.lock().unwrap().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        crate::test_wait::Wait::new().until("the folder made", || p.made.lock().unwrap().is_some());
         p.settle(None, rt.handle(), &ctx);
         assert!(wait(&p).is_empty() && root.join("c").is_dir());
         assert_eq!(source::name(&p.dir), "c");
@@ -482,9 +478,7 @@ mod tests {
             std::fs::create_dir_all(root.join("stick")).unwrap();
             let (rt, ctx) = (tokio::runtime::Runtime::new().unwrap(), egui::Context::default());
             let mut p = Picker::open(&root.join("stick").to_string_lossy(), rt.handle(), &ctx);
-            while !p.dirs_listed() {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
+            crate::test_wait::Wait::new().until("the folder listed", || p.dirs_listed());
             let stick = p.store.as_ref().unwrap().local_file(&p.dir).unwrap();
             if pulled {
                 crate::stick::pretend::pull(&stick);
@@ -493,9 +487,7 @@ mod tests {
                 std::fs::write(&stick, "").unwrap();
             }
             p.make("made up", rt.handle(), &ctx);
-            while p.made.lock().unwrap().is_none() {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
+            crate::test_wait::Wait::new().until("the folder made or refused", || p.made.lock().unwrap().is_some());
             p.settle(None, rt.handle(), &ctx);
             std::fs::remove_dir_all(&root).unwrap();
             for (lang, said) in [("en", "The disk was disconnected."), ("it", "Il disco è stato scollegato.")] {
@@ -518,9 +510,7 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let ctx = egui::Context::default();
         let mut p = Picker::open(&root.to_string_lossy(), rt.handle(), &ctx);
-        while p.dirs.lock().unwrap().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        crate::test_wait::Wait::new().until("the folders listed", || p.dirs.lock().unwrap().is_some());
         let i18n = I18n::new("en");
         COPIED.with(|n| n.set(0));
         for _ in 0..2 {
@@ -545,9 +535,7 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let ctx = egui::Context::default();
         let mut p = Picker::open(&root.to_string_lossy(), rt.handle(), &ctx);
-        while p.dirs.lock().unwrap().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        crate::test_wait::Wait::new().until("the folders listed", || p.dirs.lock().unwrap().is_some());
         let i18n = I18n::new("en");
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
         // One frame with `events`: the subfolders drawn, and the one with the keyboard.

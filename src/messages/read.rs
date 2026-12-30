@@ -138,7 +138,7 @@ impl App {
     pub(super) fn on_info(&mut self, file: File, info: Option<crate::thumb_details::Info>) {
         let v = crate::thumb_details::version(&file);
         let Some(info) = info else {
-            let made = self.files().iter().position(|f| crate::thumb_details::version(f) == v).is_some_and(|i| self.thumb_state.generated.contains(&i));
+            let made = self.files().iter().position(|f| (&f.path, f.size, &f.modified) == (&file.path, file.size, &file.modified)).is_some_and(|i| self.thumb_state.generated.contains(&i));
             if made && self.thumb_state.info_retried.insert(v.clone()) {
                 self.thumb_state.info_asked.remove(&v);
             }

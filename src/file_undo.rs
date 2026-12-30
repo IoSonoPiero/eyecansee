@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
+use crate::source::fat_names::{Going, create_dirs};
 use crate::source::{Deletion, Store, parent, rename_free};
 use crate::transfer::{Clip, Progress};
 
@@ -253,6 +254,9 @@ pub struct Report {
     pub trashed: usize,
     pub left: Vec<(PathBuf, Why)>,
     pub rest: Vec<Entry>,
+    /// The copies kept by a No to Windows' own question (`Why::Cancelled`): nothing is said of them, and they can
+    /// still be undone (audit 30/12 N51.2).
+    pub kept: Vec<Entry>,
 }
 
 /// `Undoing::half`, shared with what brings a replaced file back from the trash.
@@ -278,12 +282,28 @@ pub struct Undoing {
     pub own: bool,
     /// What stayed where it was of the items copied back from another disk (`still_there`).
     pub stayed: Mutex<Vec<(PathBuf, Why)>>,
+    /// What it deletes from a stick, whose names are written off the disk together (audit 30/12 N04.1): by its end.
+    pub(crate) going: Mutex<Arc<Going>>,
+}
+
+impl Undoing {
+    fn going(&self) -> Arc<Going> {
+        self.going.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
 }
 
 /// Undoes `rec`: each whole item first, then the folders a merge made, deepest first. `how`:
 /// how a copy goes (`None`: as Delete sends a file of that place to the trash; the tests give
 /// another, never the real trash).
 pub async fn undo(rec: Record, how: Option<Deletion>, u: Arc<Undoing>) -> Report {
+    // On the heap: a debug build keeps every future waited for on the stack.
+    let report = Box::pin(undo_all(rec, how, &u)).await;
+    let going = std::mem::take(&mut *u.going.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    let _ = tokio::task::spawn_blocking(move || drop(going)).await;
+    report
+}
+
+async fn undo_all(rec: Record, how: Option<Deletion>, u: &Arc<Undoing>) -> Report {
     let mut report = Report::default();
     let (whole, mut dirs): (Vec<Entry>, Vec<Entry>) = rec.entries.into_iter().partition(|e| e.stamp.is_some());
     // The trash as it is before anything of the undo goes there (`replaced::Trash`).
@@ -307,7 +327,7 @@ pub async fn undo(rec: Record, how: Option<Deletion>, u: Arc<Undoing>) -> Report
         // original gone since: the copy is all there is, put back; changed: nothing is touched.
         let stayed = rec.cut && original_there(&e).await;
         let back = rec.cut && !stayed;
-        let r = if back { put_back(&e, &u).await } else { trash_copy(&rec.to, &e, how).await };
+        let r = if back { put_back(&e, u).await } else { trash_copy(&rec.to, &e, how).await };
         report.left.append(&mut u.stayed.lock().unwrap());
         match r {
             Ok(()) => {
@@ -333,13 +353,18 @@ pub async fn undo(rec: Record, how: Option<Deletion>, u: Arc<Undoing>) -> Report
         u.items.fetch_add(1, Ordering::Relaxed);
     }
     dirs.sort_by_key(|e| std::cmp::Reverse(e.to.components().count()));
-    for e in dirs {
-        if rec.cut {
-            let _ = std::fs::create_dir_all(&e.from);
+    let (cut, going) = (rec.cut, u.going());
+    let folders = move || {
+        for e in dirs {
+            if cut && let Err(err) = create_dirs(&e.from) {
+                log!("undo: {:?} not made again: {err}", e.from);
+                continue;
+            }
+            // Only if nothing else came into it: then it goes, as it was not there before.
+            let _ = going.delete(&e.to, false).unwrap_or_else(|| std::fs::remove_dir(&e.to));
         }
-        // Only if nothing else came into it: then it goes, as it was not there before.
-        let _ = std::fs::remove_dir(&e.to);
-    }
+    };
+    let _ = tokio::task::spawn_blocking(folders).await;
     report
 }
 
@@ -362,9 +387,10 @@ async fn unplugged(why: Why, places: Vec<PathBuf>) -> Why {
 }
 
 /// The item `e` left as it was, and the file it replaced left in the trash, said in the report
-/// with `why`; nothing when only cancelled (#432).
+/// with `why`; nothing when only cancelled (#432), but it can still be undone.
 fn left(report: &mut Report, e: &Entry, why: Why) {
     if why == Why::Cancelled {
+        report.kept.push(e.clone());
         return;
     }
     report.left.push((if why == Why::Taken { e.from.clone() } else { e.to.clone() }, why));
@@ -432,7 +458,7 @@ pub(crate) fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Pa
         return Err(Some(Why::Taken));
     }
     if let Some(dir) = from.parent() {
-        crate::source::fat_names::create_dirs(dir).map_err(failed)?;
+        create_dirs(dir).map_err(failed)?;
     }
     match rename(to, from) {
         Ok(()) => return Ok(()),
@@ -461,7 +487,7 @@ pub(crate) fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Pa
     let copied = copy_all(to, &hidden, u, &mut made);
     let named = matches!(copied, Ok(true)).then(|| rename_free(&hidden, from).and_then(|()| crate::source::fat_names::tree_on_disk(from)));
     if !matches!(named, Some(Ok(()))) {
-        take_back(&made);
+        take_back(&made, u);
     }
     *u.half.lock().unwrap() = None;
     match (copied, named) {
@@ -476,7 +502,7 @@ pub(crate) fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Pa
     }
     #[cfg(test)]
     back_there(to);
-    take_moved(to, &hidden, &made, &was).map_err(failed)?;
+    take_moved(to, (&hidden, &made), &was, u).map_err(failed)?;
     u.stayed.lock().unwrap().extend(still_there(to, &was));
     Ok(())
 }
@@ -502,9 +528,8 @@ fn dress_folders(to: &Path, from: &Path, hidden: &Path, made: &[PathBuf]) {
 /// only what was copied, each file only if it is as it was before the copy (`was`), each folder
 /// only if left empty. What another program put or changed there meanwhile stays, as in the move
 /// itself (#194): there is no other copy of it (24/12, SPA).
-fn take_moved(to: &Path, hidden: &Path, made: &[PathBuf], was: &Stamp) -> std::io::Result<()> {
-    // On a stick their names are written off the disk together, at the end.
-    let going = crate::source::fat_names::going();
+fn take_moved(to: &Path, (hidden, made): (&Path, &[PathBuf]), was: &Stamp, u: &Undoing) -> std::io::Result<()> {
+    let going = u.going();
     for copy in made.iter().rev() {
         let Ok(rel) = copy.strip_prefix(hidden) else { continue };
         let at = below(to, rel);
@@ -592,8 +617,8 @@ fn link(target: &Path, at: &Path) -> std::io::Result<()> {
 /// What a copy back stopped halfway made (`copy_all`), taken away: its files and links, then its
 /// folders deepest first, each only if empty. What another program put there meanwhile stays,
 /// with the folders that hold it.
-fn take_back(made: &[PathBuf]) {
-    let going = crate::source::fat_names::going();
+fn take_back(made: &[PathBuf], u: &Undoing) {
+    let going = u.going();
     for p in made.iter().rev() {
         let dir = p.symlink_metadata().is_ok_and(|m| m.is_dir());
         if let Err(e) = going.delete(p, false).unwrap_or_else(|| if dir { std::fs::remove_dir(p) } else { std::fs::remove_file(p) }) {
@@ -648,6 +673,7 @@ mod tests {
         let mut report = Report::default();
         left(&mut report, &e, trash_failed(("error-detail", raw.to_string())));
         assert!(report.left.is_empty(), "{:?}", report.left);
+        assert_eq!(report.kept.iter().map(|e| e.to_path.as_str()).collect::<Vec<_>>(), ["b/x.jpg"], "it can no longer be undone");
         left(&mut report, &e, trash_failed(("error-detail", "Permission denied".to_string())));
         assert_eq!(report.left, [(PathBuf::from("/b/x.jpg"), Why::Failed("Permission denied".into()))]);
     }
@@ -1431,7 +1457,7 @@ mod tests {
         let (from, to, task_u) = (dir.join("c/sub"), dir.join("b/sub"), u.clone());
         let undo = std::thread::spawn(move || back_with(&from, &to, &task_u, other));
         // Open for writing: back once the copy back opened it for reading, its folder made.
-        let mut gate = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+        let mut gate = gate_of(&fifo);
         // D16: the copy under way is known, for the log of a close that does not wait for it.
         let hidden = crate::trash::back_name(&dir.join("c/sub"), 0);
         assert_eq!(u.half.lock().unwrap().as_deref(), Some(hidden.as_path()));
@@ -1445,6 +1471,22 @@ mod tests {
         assert!(!hidden.join("gate").exists() && !dir.join("c/sub").exists(), "the half copy left");
         assert!(dir.join("b/sub/gate").exists(), "the item moved is gone");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The writing end of `fifo`, once something reads it: asked without waiting, or a copy that never reads it would
+    /// hold the test for good.
+    #[cfg(unix)]
+    fn gate_of(fifo: &Path) -> std::fs::File {
+        use std::os::unix::fs::OpenOptionsExt;
+        let wait = crate::test_wait::Wait::new();
+        loop {
+            match std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo) {
+                Ok(gate) => return gate,
+                Err(e) if e.raw_os_error() == Some(libc::ENXIO) => wait.check(|| "the copy back never read the FIFO".into()),
+                Err(e) => panic!("{e}"),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 
     /// A copy back from another disk held by a FIFO in `item` (of "b/", the place it was put),
@@ -1461,13 +1503,9 @@ mod tests {
         let u = Arc::new(Undoing::default());
         let (from, to, task_u) = (dir.join("c").join(item), dir.join("b").join(item), u.clone());
         let undo = std::thread::spawn(move || back_with(&from, &to, &task_u, other));
-        let mut gate = std::fs::OpenOptions::new().write(true).open(fifo).unwrap();
+        let mut gate = gate_of(fifo);
         gate.write_all(b"x").unwrap();
-        let since = std::time::Instant::now();
-        while u.bytes.load(Ordering::Relaxed) == 0 {
-            assert!(since.elapsed() < std::time::Duration::from_secs(20), "the copy back never wrote");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        crate::test_wait::Wait::new().until("the copy back never wrote", || u.bytes.load(Ordering::Relaxed) > 0);
         (gate, u, undo)
     }
 

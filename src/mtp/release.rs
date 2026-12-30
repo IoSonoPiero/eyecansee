@@ -199,10 +199,12 @@ fn gvfs_unmount(serial: &str) -> bool {
 
 /// In the reply of gvfs's ListMounts2, the D-Bus name and object of the phone's mount
 /// (`mtp:host=<maker>_<model>_<serial>`). ponytail: a display name with a `'` (double quotes in
-/// the reply) shifts the fields and the mount is not found: EyeCanSee uses gvfs then.
+/// the reply) shifts the fields and the mount is not found: EyeCanSee uses gvfs then. What is inside
+/// such a name is never a mount.
 #[cfg(not(windows))]
 fn gvfs_mount(list: &str, serial: &str) -> Option<(String, String)> {
-    list.split("('").skip(1).find_map(|m| {
+    list.match_indices("('").filter(|(at, _)| list[..*at].matches('"').count().is_multiple_of(2)).find_map(|(at, _)| {
+        let m = &list[at + 2..];
         let f: Vec<&str> = m.split('\'').collect();
         let ours = f.get(6)?.starts_with("mtp:host=") && f[6].ends_with(&format!("_{serial}"));
         (ours && f[2].starts_with("/org/gtk/vfs/mount/")).then(|| (f[0].to_string(), f[2].to_string()))
@@ -218,7 +220,8 @@ fn flatpak_kde() -> bool {
 /// It lets the phone go; KDE starts it again when Dolphin needs it (tried on Plasma 6.8, 2026-11-08).
 #[cfg(not(windows))]
 fn kiod_quit() -> bool {
-    let quit = ["call", "--session", "--dest", "org.kde.kiod6", "--object-path", "/MainApplication", "--method", "org.qtproject.Qt.QCoreApplication.quit"];
+    // At exit, on the window's thread: not the 25 s of D-Bus for a bus that does not answer.
+    let quit = ["call", "--session", "--timeout", "3", "--dest", "org.kde.kiod6", "--object-path", "/MainApplication", "--method", "org.qtproject.Qt.QCoreApplication.quit"];
     let done = std::process::Command::new("gdbus").args(quit).output().is_ok_and(|o| o.status.success());
     log!("kiod6 asked to quit over D-Bus: {done}");
     done
@@ -240,5 +243,14 @@ mod tests {
         assert_eq!(gvfs_mount(list, "ABCD1234EFGH"), Some((":1.1546".into(), "/org/gtk/vfs/mount/1".into())));
         assert_eq!(gvfs_mount(list, "1234EFGH"), None);
         assert_eq!(gvfs_mount("([],)", "ABCD1234EFGH"), None);
+    }
+
+    /// Audit 30/12 T30c.d1: a mount whose shown name, given by the device, is written as another mount: never taken for
+    /// one, which would be unmounted. Made up.
+    #[test]
+    fn a_name_that_looks_like_a_mount_is_none() {
+        let name = "('x', '/org/gtk/vfs/mount/9', 'y', 'mtp:host=a_MADEUP', '')";
+        let list = format!("([(':1.7', objectpath '/org/gtk/vfs/mount/1', \"{name}\", 'mtp:host=other_1', '', '', '', '', true, b'', (b'/', {{'type': <b'mtp'>}}), b'')],)");
+        assert_eq!(gvfs_mount(&list, "MADEUP"), None);
     }
 }
