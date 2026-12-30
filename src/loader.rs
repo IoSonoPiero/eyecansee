@@ -508,8 +508,9 @@ fn frames(bytes: Vec<u8>, path: String, tx: Sender<Msg>, ctx: Context) {
 /// thread (`spawn_blocking`), which may wait for the runtime.
 pub(crate) fn siblings(op: Store, model: String) -> impl Fn(&str) -> Option<Vec<u8>> + Send + 'static {
     let rt = Handle::current();
+    let windows = source::windows_folder(cfg!(windows), &op);
     move |rel| {
-        let path = crate::model::sibling_path(&model, rel)?;
+        let path = crate::model::sibling_on(windows, &model, rel)?;
         rt.block_on(op.read(&path)).ok()
     }
 }

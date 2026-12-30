@@ -539,6 +539,14 @@ pub fn sibling_path(model: &str, rel: &str) -> Option<String> {
     (!refused).then(|| format!("{}{}", crate::source::parent(model), parts.join("/")))
 }
 
+/// `sibling_path` in a folder of Windows (`windows`: `source::windows_folder`), where a name kept for
+/// a device (`COM1.bin`, `NUL.png`) or changed when it is opened (`a.png.`) is refused too.
+pub(crate) fn sibling_on(windows: bool, model: &str, rel: &str) -> Option<String> {
+    let path = sibling_path(model, rel)?;
+    let named = path[crate::source::parent(model).len()..].split('/').all(crate::source::windows_name);
+    (!windows || named).then_some(path)
+}
+
 /// Whether a name a model gives for a file next to it points out of the model's folder, which
 /// `sibling_path` refuses: a folder above (`..`), a whole path, or an address (`http:`, `C:`).
 pub(crate) fn leaves_folder(rel: &str) -> bool {
@@ -713,6 +721,11 @@ mod tests {
         for bad in ["../x.bin", "a/../../x", "/etc/passwd", "C:/x.bin", "https://h/x.bin", "%2", ""] {
             assert_eq!(sibling_path("d/a.gltf", bad), None, "{bad}");
         }
+        // C30.d7: names that Windows keeps for its devices or changes, only in its folders.
+        for bad in ["COM1.bin", "NUL.png", "tex/aux.png", "a.png.", "a.png "] {
+            assert_eq!((sibling_on(true, "CON/a.gltf", bad), sibling_on(false, "CON/a.gltf", bad).is_some()), (None, true), "{bad}");
+        }
+        assert_eq!(sibling_on(true, "CON/a.gltf", "tex/wood.png").as_deref(), Some("CON/tex/wood.png"));
         // An OBJ with its materials: each group in the colour of its material.
         let obj = "mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl red\nf 1 2 3\no b\nusemtl blue\nf 1 3 2\n";
         let mtl = |name: &str| (name == "m.mtl").then(|| b"newmtl red\nKd 1 0 0\nnewmtl blue\nKd 0 0 1\n".to_vec());
