@@ -81,6 +81,8 @@ pdfium_licences=("$B"/pdfium/licenses/*)
 PROGRAM=$ENGINE tools/third-party-licenses.sh "$B/crates.txt" --manifest-path pdf-engine/Cargo.toml --locked
 interpret=$(jq -r '.packages[] | select(.name == "hayro-interpret") | .manifest_path | sub("/Cargo.toml$"; "")' \
     <(cargo metadata --format-version 1 --locked --manifest-path pdf-engine/Cargo.toml 2>/dev/null) | head -1)
+# Without its folder the licence of the ICC profiles would be missing from the archive.
+[[ -n $interpret ]] || { echo "hayro-interpret is not among the engine's crates" >&2; exit 1; }
 bar=$(printf '=%.0s' {1..78})
 {
     echo "EyeCanSee PDF engine ($ENGINE), with PDFium chromium/$PDFIUM"
@@ -102,11 +104,10 @@ bar=$(printf '=%.0s' {1..78})
     echo "$bar"
     echo "ICC profiles inside hayro-interpret (CC0-1.0)"
     echo "$bar"
-    [[ -n $interpret ]] && for f in README.md CGATS_LICENSE.txt; do echo; echo "--- assets/$f"; cat "$interpret/assets/$f"; echo; done
+    for f in README.md CGATS_LICENSE.txt; do echo; echo "--- assets/$f"; cat "$interpret/assets/$f"; echo; done
     echo
     cat "$B/crates.txt"
 } > "$OUT/LICENSES-PDF.txt"
-[[ -n $interpret ]] || echo "warning: hayro-interpret not among the engine's crates" >&2
 
 tar -C "$OUT" --owner=0 --group=0 --sort=name --mtime=@0 -cf - . | gzip -n -9 > "/target/pdf-engine-linux/$NAME"
 # What component.rs reads back: every entry a plain file at the top, names under 100 bytes.

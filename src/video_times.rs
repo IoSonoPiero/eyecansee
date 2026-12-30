@@ -52,6 +52,12 @@ fn left_at(pos: f64, length: f64, speed: f64) -> f64 {
 /// from a day away (audit 6/12 V.4).
 const ENDS_WITHIN: f64 = 24.0 * 3600.0;
 
+/// The time now. In the `pictures` of the guide always the same: the one shown must not depend on
+/// when they are taken.
+pub(crate) fn clock(pictures: bool) -> jiff::civil::Time {
+    if pictures { jiff::civil::time(18, 30, 0, 0) } else { jiff::ZonedDateTime::now().time() }
+}
+
 /// The clock time the video ends at, from `now`, at `speed`; `None` while its length is not known,
 /// when the time left cannot be a duration (a length, position or speed not a number or infinite:
 /// a file can declare a length of 1e27 s, or an infinite one, and mpv says it as it is, audit 6/12
@@ -272,6 +278,13 @@ mod tests {
         assert_eq!(ends_at(time(19, 0, 0, 0), 600.0, 3600.0, 2.0), Some(time(19, 25, 0, 0)));
         assert_eq!(ends_at(time(19, 0, 0, 0), 0.0, 600.0, 0.5), Some(time(19, 20, 0, 0)));
         assert_eq!(ends_at(time(23, 50, 0, 0), 0.0, 3600.0, 1.5), Some(time(0, 30, 0, 0)));
+    }
+
+    /// Audit 30/12 N33.d4: in the pictures of the guide the end is counted from 18:30, whenever they are
+    /// taken.
+    #[test]
+    fn the_pictures_have_their_own_clock() {
+        assert_eq!(ends_at(clock(true), 60.0, 660.0, 1.0), Some(time(18, 40, 0, 0)));
     }
 
     /// Audit 6/12 V.1: a length declared by the file enormous, infinite or not a number (an MKV's
