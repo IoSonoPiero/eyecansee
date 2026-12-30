@@ -84,6 +84,8 @@ pub const NO_SIZE: u64 = u64::MAX;
 /// Items in each answer of the listing of `/endless/`, and the length of their names.
 const ENDLESS_ITEMS: usize = 500;
 const ENDLESS_NAME: usize = 60;
+/// The link of `/told-dir/` that its listing shows as a folder (audit 30/12 N48.d1).
+const TOLD_DIR: &str = "shown-as-a-folder";
 /// Answers of no names the listing of `/blank/` gives before its end: a hostile server has no end.
 const BLANKS: usize = 1000;
 /// The bytes a file whose name holds `full-` takes in `/up/` before its writes are refused.
@@ -142,6 +144,14 @@ const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("", "slow", Item::Dir),
     ("", "blank", Item::Dir),
     ("", "deep", Item::Dir),
+    ("", "told-dir", Item::Dir),
+    ("told-dir", TOLD_DIR, Item::Link("led-to")),
+    ("", "led-to", Item::Dir),
+    ("led-to", "kept.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
+    ("", "three-links", Item::Dir),
+    ("three-links", "a", Item::Link("led-to")),
+    ("three-links", "b", Item::Link("led-to")),
+    ("three-links", "c", Item::Link("led-to")),
     ("", "unsaid", Item::Dir),
     ("unsaid", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("unsaid", "sub", Item::Dir),
@@ -193,6 +203,8 @@ pub struct World {
     pub writes: AtomicUsize,
     pub removes: AtomicUsize,
     pub over: AtomicUsize,
+    /// STAT is never answered.
+    pub deaf: std::sync::atomic::AtomicBool,
     /// The answers of no names given for `/blank/`.
     pub blanks: AtomicUsize,
     /// What a test does as the server gets a request that changes something, or the look at a name
@@ -497,6 +509,9 @@ impl russh_sftp::server::Handler for Sftp {
 
     async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
         self.world.asked.lock().unwrap().push(path.clone());
+        if self.world.deaf.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         if self.world.untold.lock().unwrap().contains(&path) {
             return Err(StatusCode::Failure);
         }
@@ -550,6 +565,7 @@ impl russh_sftp::server::Handler for Sftp {
         let items = self.world.items(real.trim_start_matches('/'));
         let files = items.into_iter().map(|(name, item)| match item {
             Item::Dir => File::new(name, attrs(0o040_755, 4096)),
+            Item::Link(_) if name == TOLD_DIR => File::new(name, attrs(0o040_755, 4096)),
             Item::File(declared, _) if self.world.first_dates.load(Ordering::SeqCst) => File::new(name, file_attrs(declared)),
             Item::File(declared, _) => File::new(name, FileAttributes { mtime: Some(self.world.date(&format!("/{}/{name}", real.trim_matches('/')))), ..file_attrs(declared) }),
             Item::Link(_) | Item::FileLink(..) => File::new(name, attrs(0o120_777, LINK_SIZE)),
@@ -781,7 +797,7 @@ async fn open() -> (PrivateKey, tokio::net::TcpListener) {
 fn listen(files: &[(&str, u64, &[u8])], key: PrivateKey, socket: tokio::net::TcpListener, port: u16) -> (Arc<Server>, Arc<World>) {
     let files = files.iter().map(|(name, declared, content)| (name.to_string(), *declared, content.to_vec())).collect();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), trash: Default::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), steps: Default::default(), limits: Mutex::default(), untold: Mutex::default(), dates: Mutex::default(), first_dates: Default::default(), writes: AtomicUsize::new(0), removes: AtomicUsize::new(0), over: AtomicUsize::new(0), blanks: AtomicUsize::new(0), at_request: Mutex::default(), alone: Default::default(), refused: AtomicUsize::new(0) });
+    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), trash: Default::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), steps: Default::default(), limits: Mutex::default(), untold: Mutex::default(), dates: Mutex::default(), first_dates: Default::default(), writes: AtomicUsize::new(0), removes: AtomicUsize::new(0), over: AtomicUsize::new(0), deaf: Default::default(), blanks: AtomicUsize::new(0), at_request: Mutex::default(), alone: Default::default(), refused: AtomicUsize::new(0) });
     let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });

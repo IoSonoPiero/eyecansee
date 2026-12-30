@@ -260,7 +260,11 @@ impl Server {
     pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
         let mut listing = Listing::default();
         for (name, a) in self.entries(dir).await? {
-            let real = self.led_to(&format!("{dir}{name}"), &a).await;
+            let real = match self.led_to(&format!("{dir}{name}"), &a).await {
+                // The server has stopped: no waiting again for each link after it (audit 30/12 N48.d2).
+                Err(e) if e.0 == SILENT => return Err(e),
+                real => real,
+            };
             let is_dir = real.as_ref().is_ok_and(|r| r.file_type().is_dir());
             let path = format!("{dir}{name}{}", if is_dir { "/" } else { "" });
             let modified = a.mtime.map(|t| t.to_string()).unwrap_or_default();
@@ -421,8 +425,9 @@ impl Server {
             let child = format!("{}{name}", at.path);
             if kept.contains(&child) {
                 at.emptied = false;
-            } else if a.file_type().is_dir() {
-                // A symlink is removed, never followed.
+            } else if a.file_type().is_dir() && !self.is_link(&child).await? {
+                // A symlink is removed, never followed: asked for each, as a listing that showed what
+                // links lead to would have the folder behind one emptied (audit 30/12 N48.d1).
                 let below = self.level(path, format!("{child}/")).await?;
                 open.push(below);
             } else {
