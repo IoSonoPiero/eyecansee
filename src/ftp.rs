@@ -25,7 +25,7 @@ mod listing;
 mod spaces;
 pub(crate) mod stopped;
 mod tls;
-use data::{Data, abort, close_data, open_data, resync, send_chunks};
+use data::{Data, abort, close_data, not_whole, open_data, resync, send_chunks};
 #[cfg(test)]
 use data::{epsv_port, pasv_port};
 use listing::{Dots, Item};
@@ -646,7 +646,8 @@ impl Server {
                 let mut d = waited(open_data(&mut c.s, self.tls.as_ref(), &self.target.host, format!("STOR {}", abs(path)), 0, &accepted)).await?;
                 once(&began)?;
                 crate::save_stop::opened(path);
-                if let Some(e) = send_chunks(&mut d, &mut chunks).await? {
+                let mut sent = 0;
+                if let Some(e) = send_chunks(&mut d, &mut chunks, &mut sent).await? {
                     *source.lock().unwrap() = Some(e);
                     // The transfer ended here, its answer read: the connection stays in step.
                     if let Err(e) = waited(close_data(&mut c.s, d, true)).await {
@@ -658,7 +659,9 @@ impl Server {
                 waited(close_data(&mut c.s, d, true)).await.inspect_err(|e| {
                     let no = matches!(e, FtpError::UnexpectedResponse(r) if [Status::FileUnavailable, Status::BadFilename].contains(&r.status));
                     refused.store(no, Ordering::Relaxed);
-                })
+                })?;
+                *source.lock().unwrap() = not_whole(&mut c.s, path, sent).await?;
+                Ok(())
             }
             .await)
         })
@@ -835,6 +838,7 @@ pub(crate) mod tests {
     pub(crate) mod names_told;
     mod pool;
     mod proftpd_live;
+    mod sent_whole;
     mod size_told;
     mod slow;
     mod spaces;
