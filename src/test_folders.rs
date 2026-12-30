@@ -36,8 +36,8 @@ pub(crate) fn own(kind: &str) -> Option<PathBuf> {
 }
 
 /// The folders of a test process in the temporary folder, `<prefix><process>`: its cache
-/// (`thumbcache::cache_dir`), its configuration and its data (`own`).
-const LEFT: [&str; 3] = ["eyecansee-test-cache-", "eyecansee-test-config-", "eyecansee-test-data-"];
+/// (`thumbcache::cache_dir`), its configuration and its data (`own`), its `~/.ssh` (`test_live::ssh_dir`).
+const LEFT: [&str; 4] = ["eyecansee-test-cache-", "eyecansee-test-config-", "eyecansee-test-data-", "eyecansee-test-ssh-"];
 
 /// TD24B: once in a test process, at the first folder of its own asked, the folders of `LEFT`
 /// of the test processes that are over are taken out of the temporary folder. They stayed at

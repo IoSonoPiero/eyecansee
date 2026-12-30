@@ -254,8 +254,7 @@ fn the_names_are_those_of_the_trash_and_restore_puts_them_back() {
     assert_eq!(disk.send(), ["ok"; 3]);
     assert_eq!(held(&disk.run)[0], ["a.jpg", "a.jpg.2", "b.jpg.2", "c.jpg"]);
     assert_eq!(std::fs::read_to_string(disk.trash("files/a.jpg")).unwrap(), "there before");
-    let real = disk.run.canonicalize().unwrap().join("work");
-    let items: Vec<_> = ::trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_parent == real).collect();
+    let items = crate::test_live::trashed(&disk.run.join("work"));
     assert_eq!(items.len(), 3, "{items:?}");
     ::trash::os_limited::restore_all(items).unwrap();
     assert!(NAMES.iter().all(|own| disk.whole(own).0));

@@ -393,7 +393,7 @@ fn spg_sftp_live() {
 #[ignore = "needs a folder on a gvfs mount whose server refuses late.jpg at its end: EYECANSEE_GVFS_DIR"]
 fn spv_gvfs_live() {
     let d = Folders::new("gvfs");
-    let to = PathBuf::from(std::env::var("EYECANSEE_GVFS_DIR").expect("EYECANSEE_GVFS_DIR"));
+    let to = crate::test_live::gvfs("EYECANSEE_GVFS_DIR");
     let data = vec![7u8; 300_000];
     let mut stay = Vec::new();
     for name in ["whole.jpg", "late.jpg"] {

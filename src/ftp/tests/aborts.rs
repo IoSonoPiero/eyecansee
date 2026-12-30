@@ -95,8 +95,7 @@ fn a_cancelled_copy_is_aborted_and_the_connection_kept() {
 #[test]
 #[ignore = "needs a real FTP server with big.bin: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD"]
 fn abort_live() {
-    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
-    let target = crate::ftp::Target { host: var("EYECANSEE_FTP_HOST"), port: var("EYECANSEE_FTP_PORT").parse().unwrap(), user: var("EYECANSEE_FTP_USER"), password: var("EYECANSEE_FTP_PASSWORD"), secure: false };
+    let target = crate::test_live::ftp_target();
     let server = Server::shared(target);
     in_time(async {
         part_reads(&server, "big.bin", 8 << 20, false).await;

@@ -32,6 +32,8 @@ passed=() failed=() skipped=()
 missing() {
     local need v
     need=$(sed 's/\[[^]]*\]//g' <<<"$2" | grep -oE 'EYECANSEE_[A-Z_]+|[A-Z][A-Z0-9_]+(=<)' | tr -d '=<' | sort -u)
+    # In place of ~/.ssh, which the tests never use.
+    [[ $1 == sftp ]] && need+=" EYECANSEE_SSH_DIR"
     for v in $need; do
         case $v in EYECANSEE_MTP | EYECANSEE_SFTP | EYECANSEE_FTP) [[ $v == "${var[$1]}" ]] || continue ;; esac
         [[ -n "${!v:-}" ]] || { echo "$v not set"; return; }

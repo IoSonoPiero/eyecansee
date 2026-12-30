@@ -1,7 +1,6 @@
 //! The pieces of a read on real servers (24/12, `limits.rs`): a server that allows reads of
 //! 256 KiB and more, and how fast a file comes. `EYECANSEE_SFTP` as for `sftp_live`; with a key,
-//! `EYECANSEE_SSH_KEY` and `EYECANSEE_SSH_DIR` as for `key_live.rs` (an OpenSSH server on
-//! 127.0.0.1 will do for the speed). Each test in a new folder, deleted at the end; made-up data.
+//! `EYECANSEE_SSH_KEY` as for `key_live.rs`. Each test in a new folder, deleted at the end; made-up data.
 
 use std::time::Instant;
 
@@ -27,7 +26,7 @@ fn bmp(side: u32) -> Vec<u8> {
 /// The server of `EYECANSEE_SFTP`, logged in with the key of `EYECANSEE_SSH_KEY` if there is one,
 /// its `base`, and a new folder made there.
 async fn place() -> (Store, String, String) {
-    let s = source::open(&std::env::var("EYECANSEE_SFTP").expect("EYECANSEE_SFTP not set")).unwrap();
+    let s = source::open(&crate::test_live::address("EYECANSEE_SFTP")).unwrap();
     let op = match std::env::var("EYECANSEE_SSH_KEY") {
         Ok(key) => Store::Sftp(super::key_live::server(&key, "").0),
         Err(_) => s.op.clone(),

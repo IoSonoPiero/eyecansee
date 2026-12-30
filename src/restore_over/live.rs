@@ -142,9 +142,9 @@ fn restore_over_mtp_live() {
 #[test]
 #[ignore = "needs a folder of a gvfs mount: EYECANSEE_GVFS_DIR"]
 fn restore_over_gvfs_live() {
-    let folder = std::env::var("EYECANSEE_GVFS_DIR").expect("EYECANSEE_GVFS_DIR");
+    let folder = crate::test_live::gvfs("EYECANSEE_GVFS_DIR");
     let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root("/")).unwrap());
-    let top = format!("{}/", folder.trim_matches('/'));
-    assert!(op.gvfs(&top), "{folder} is not under gvfs");
+    let top = format!("{}/", folder.to_str().unwrap().trim_matches('/'));
+    assert!(op.gvfs(&top), "{folder:?} is not under gvfs");
     tokio::runtime::Runtime::new().unwrap().block_on(live(op, top));
 }

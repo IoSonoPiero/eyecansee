@@ -690,7 +690,7 @@ mod tests {
     /// A new folder for one test, and a store with its root there.
     fn live_dir(parent: Option<PathBuf>, name: &str) -> (PathBuf, Store) {
         let parent = parent.or_else(|| std::env::var_os("EYECANSEE_SAVE_OUT").map(PathBuf::from)).unwrap_or_else(std::env::temp_dir);
-        let dir = parent.join(format!("{name}-{}", std::process::id()));
+        let dir = parent.join(format!("eyecansee-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         println!("{name}: {}", dir.display());
@@ -777,20 +777,15 @@ mod tests {
         let (dir, op) = live_dir(dir, "save-trash");
         fixtures(&dir);
         let original = std::fs::read(dir.join("even.jpg")).unwrap();
-        let ours = |dir: &Path| {
-            // Windows' Recycle Bin gives "C:\...", canonicalize "\\?\C:\...".
-            let canonical = PathBuf::from(dir.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string());
-            trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_parent == canonical).collect::<Vec<_>>()
-        };
         save(&tokio::runtime::Runtime::new().unwrap(), &op, "even.jpg", Turn::default().then(Op::Cw), Deletion::SystemTrash).unwrap();
         assert!(hidden_in(&dir).is_empty(), "hidden files left");
-        let items = ours(&dir);
+        let items = crate::test_live::trashed(&dir);
         assert_eq!(items.iter().map(|i| i.name.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["even.jpg"], "in the trash under its own name");
         // Back from the trash, where the saved image makes room for it.
         std::fs::rename(dir.join("even.jpg"), dir.join("even-saved.jpg")).unwrap();
         trash::os_limited::restore_all(items).unwrap();
         assert_eq!(std::fs::read(dir.join("even.jpg")).unwrap(), original, "restored byte for byte");
-        let left = ours(&dir);
+        let left = crate::test_live::trashed(&dir);
         if !left.is_empty() {
             trash::os_limited::purge_all(left).unwrap();
         }
@@ -802,13 +797,9 @@ mod tests {
         let (dir, op) = live_dir(dir, "save-trash-leftover");
         fixtures(&dir);
         std::fs::write(dir.join(".even.jpg.eyecansee-old"), b"an earlier original").unwrap();
-        let ours = |dir: &Path| {
-            let canonical = PathBuf::from(dir.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string());
-            trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_parent == canonical).collect::<Vec<_>>()
-        };
         save(&tokio::runtime::Runtime::new().unwrap(), &op, "even.jpg", Turn::default().then(Op::Cw), Deletion::SystemTrash).unwrap();
         assert!(hidden_in(&dir).is_empty(), "hidden files left");
-        let items = ours(&dir);
+        let items = crate::test_live::trashed(&dir);
         let mut names = items.iter().map(|i| i.name.to_string_lossy().into_owned()).collect::<Vec<_>>();
         names.sort();
         assert_eq!(names, ["even (2).jpg", "even.jpg"], "both originals in the trash, under names one can see");
@@ -876,7 +867,7 @@ mod tests {
     #[test]
     #[ignore = "needs a file on a gvfs mount: EYECANSEE_GVFS_FILE"]
     fn save_live_gvfs() {
-        let file = PathBuf::from(std::env::var("EYECANSEE_GVFS_FILE").expect("EYECANSEE_GVFS_FILE"));
+        let file = crate::test_live::gvfs("EYECANSEE_GVFS_FILE");
         let before = std::fs::read(&file).unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root("/")).unwrap());
         let path = file.to_string_lossy().trim_start_matches('/').to_string();
@@ -890,18 +881,24 @@ mod tests {
         assert!(hidden_in(file.parent().unwrap()).is_empty());
     }
 
-    /// Local disk with the real system trash: the original goes there under its own name and
-    /// comes back identical; only the items of this test are taken out of the trash.
+    /// Local disk with the system trash, on Linux one of the test's own: the original goes there under
+    /// its own name and comes back identical; only the items of this test are taken out of the trash.
     #[test]
-    #[ignore = "uses the real system trash"]
+    #[ignore = "uses the system trash (on Linux its own)"]
     fn save_live_trash() {
+        if crate::audit_family_1::own_folder("loader::tests::save_live_trash") {
+            return;
+        }
         check_trash(None);
     }
 
-    /// Issue #91 with the real system trash: see `check_trash_leftover`.
+    /// Issue #91 with the system trash: see `check_trash_leftover`.
     #[test]
-    #[ignore = "uses the real system trash"]
+    #[ignore = "uses the system trash (on Linux its own)"]
     fn save_live_trash_leftover() {
+        if crate::audit_family_1::own_folder("loader::tests::save_live_trash_leftover") {
+            return;
+        }
         check_trash_leftover(None);
     }
 

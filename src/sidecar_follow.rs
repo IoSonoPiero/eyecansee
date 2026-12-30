@@ -768,7 +768,7 @@ mod tests {
     #[ignore = "needs a real SFTP server: EYECANSEE_SFTP"]
     fn sidecars_live() {
         use crate::transfer::{Clip, Progress, run};
-        let url = std::env::var("EYECANSEE_SFTP").expect("EYECANSEE_SFTP not set");
+        let url = crate::test_live::address("EYECANSEE_SFTP");
         let f = Folder::new("live");
         f.put("d/a.CR2", "raw");
         f.put("d/a.CR2.xmp", "dt");

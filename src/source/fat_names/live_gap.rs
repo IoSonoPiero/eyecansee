@@ -212,8 +212,7 @@ pub(super) fn all_written(top: &Path) {
 
 /// What is in the trash from `dir` goes, for good.
 pub(super) fn emptied(dir: &Path) {
-    let ours = ::trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path().starts_with(dir));
-    ::trash::os_limited::purge_all(ours).unwrap();
+    ::trash::os_limited::purge_all(crate::test_live::trashed(dir)).unwrap();
 }
 
 /// The path a variable has.
@@ -283,7 +282,7 @@ impl Disk {
 impl Drop for Disk {
     fn drop(&mut self) {
         // Nothing fails here: the test may have failed already.
-        let left = ::trash::os_limited::list().unwrap_or_default().into_iter().filter(|i| i.original_path().starts_with(&self.dir));
+        let left = std::panic::catch_unwind(|| crate::test_live::trashed(&self.dir)).unwrap_or_default();
         let _ = (::trash::os_limited::purge_all(left), std::fs::remove_dir_all(&self.dir));
         if !self.had_trash {
             ["files", "info", ""].iter().for_each(|d| _ = std::fs::remove_dir(self.trash.join(d)));

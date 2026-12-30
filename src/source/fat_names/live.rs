@@ -102,7 +102,7 @@ fn names_on_a_real_fat_live() {
     }
     fat.has("Save, the original in the trash folder", &dir.join("a").join(crate::source::TRASH_DIR).join("save.jpg"), &data(6));
     rt.block_on(op.delete(&at(&dir.join("a/trash.jpg")), Deletion::SystemTrash)).unwrap();
-    let item = ::trash::os_limited::list().unwrap().into_iter().find(|i| i.original_path() == dir.join("a/trash.jpg")).expect("in the trash");
+    let item = crate::test_live::trashed(&dir).into_iter().find(|i| i.original_path() == dir.join("a/trash.jpg")).expect("in the trash");
     let note = PathBuf::from(&item.id);
     let held = note.parent().unwrap().with_file_name("files").join(note.file_stem().unwrap());
     fat.has("Delete", &held, &data(8));

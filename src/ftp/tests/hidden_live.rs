@@ -206,7 +206,7 @@ async fn all(op: Store, base: String, top: String, here: std::path::PathBuf) -> 
 }
 
 fn live(var: &str) {
-    let url = std::env::var(var).unwrap_or_else(|_| panic!("{var} not set"));
+    let url = crate::test_live::address(var);
     let here = super::spaces::Folder(std::env::temp_dir().join(format!("eyecansee-hidden-live-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&here.0);
     std::fs::create_dir_all(&here.0).unwrap();

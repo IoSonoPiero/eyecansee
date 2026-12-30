@@ -153,7 +153,15 @@ impl Server {
         if let Some(s) = servers.iter().filter_map(Weak::upgrade).find(|s| s.target == target) {
             return s;
         }
-        let s = Arc::new(Server { target, ssh: None, conn: tokio::sync::Mutex::const_new(None) });
+        let s = Arc::new(Server {
+            target,
+            #[cfg(not(test))]
+            ssh: None,
+            // Never the user's.
+            #[cfg(test)]
+            ssh: Some(crate::test_live::ssh_dir()),
+            conn: tokio::sync::Mutex::const_new(None),
+        });
         servers.push(Arc::downgrade(&s));
         s
     }
@@ -806,7 +814,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "needs a real SFTP server: EYECANSEE_SFTP"]
     fn sftp_cut_live() {
-        let url = std::env::var("EYECANSEE_SFTP").expect("EYECANSEE_SFTP not set");
+        let url = crate::test_live::address("EYECANSEE_SFTP");
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let s = source::open(&url).unwrap();
             let Store::Sftp(server) = &s.op else { panic!("not SFTP") };
@@ -845,7 +853,7 @@ pub(crate) mod tests {
     }
 
     fn server_live(var: &str) {
-        let url = std::env::var(var).unwrap_or_else(|_| panic!("{var} not set"));
+        let url = crate::test_live::address(var);
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let s = source::open(&url).unwrap();
             let t = std::time::Instant::now();

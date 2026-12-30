@@ -124,7 +124,7 @@ fn spb_phone_live() {
 #[ignore = "needs a folder on a gvfs mount, of a phone or a server: EYECANSEE_GVFS_DIR"]
 fn spb_gvfs_live() {
     let d = Folders::new("gvfs-ways");
-    let there = Folders(PathBuf::from(std::env::var("EYECANSEE_GVFS_DIR").expect("EYECANSEE_GVFS_DIR")).join(format!("eyecansee-spb-{}", std::process::id())));
+    let there = Folders(crate::test_live::gvfs("EYECANSEE_GVFS_DIR").join(format!("eyecansee-spb-{}", std::process::id())));
     std::fs::create_dir(&there.0).unwrap();
     // Under what gvfs asks at once: an SFTP server was seen to drop its connection over 256 KB.
     let data: Vec<u8> = (0..200_000).map(|i| (i % 251) as u8).collect();

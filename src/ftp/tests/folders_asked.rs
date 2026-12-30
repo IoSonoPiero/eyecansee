@@ -245,7 +245,7 @@ fn synftp_an_answer_missing_or_odd() {
 fn synftp_live() {
     use crate::source::{Deletion, Store};
     use crate::transfer::{Clip, Progress, run as transfer};
-    let url = std::env::var("EYECANSEE_FTP").expect("EYECANSEE_FTP not set");
+    let url = crate::test_live::address("EYECANSEE_FTP");
     let here = super::spaces::Folder(std::env::temp_dir().join(format!("eyecansee-synftp-live-{}", std::process::id())));
     std::fs::create_dir_all(&here.0).unwrap();
     run(async {

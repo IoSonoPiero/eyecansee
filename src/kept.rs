@@ -898,7 +898,7 @@ pub(crate) mod tests {
     /// The server of the variable `var` (EYECANSEE_SFTP or EYECANSEE_FTP), the folder where the
     /// tests make theirs (its home, or the folder of the address), its address without the password.
     pub(crate) async fn server(var: &str) -> (Store, String, String) {
-        let url = std::env::var(var).unwrap_or_else(|_| panic!("{var} not set"));
+        let url = crate::test_live::address(var);
         {
             let mut s = source::open(&url).unwrap();
             // A key with a passphrase, as a saved server has it (never the system's agent):

@@ -83,7 +83,11 @@ pub fn forget() {
 
 /// The user trusts the key asked about: written to `~/.ssh/known_hosts`, as ssh does.
 pub fn trust(u: &Unknown) {
+    #[cfg(not(test))]
     let r = keys::known_hosts::learn_known_hosts(&u.host, u.port, &u.key);
+    // Never the user's.
+    #[cfg(test)]
+    let r = keys::known_hosts::learn_known_hosts_path(&u.host, u.port, &u.key, crate::test_live::ssh_dir().join("known_hosts"));
     log!("sftp: key of {} trusted: {r:?}", u.label);
 }
 
@@ -183,7 +187,12 @@ const LOGIN: Duration = Duration::from_secs(30);
 /// Connected and logged in. `ssh`: the folder of `config`, `known_hosts` and the keys, instead of
 /// `~/.ssh` (the tests' own).
 pub(super) async fn connect(t: &Target, ssh: Option<&Path>) -> Result<Handle<Client>, Error> {
+    #[cfg(test)]
+    crate::test_live::own_keys(ssh, t.key.iter().map(|k| &k.0))?;
     let r = resolve(t, ssh);
+    // What `config` makes of the name, and the keys it gives.
+    #[cfg(test)]
+    crate::test_live::host(&r.host).and_then(|()| crate::test_live::own_keys(ssh, &r.files))?;
     let label = label(t, &r);
     // A saved key that does not open (wrong passphrase, missing file): no login another way.
     let key = match &r.key {
@@ -317,10 +326,30 @@ mod tests {
     #[test]
     fn resolve_without_config() {
         let t = super::Target { user: "me".into(), host: "server.invalid".into(), port: None, password: None, key: None, saved: false };
-        let r = super::resolve(&t, None);
+        // Not the user's `~/.ssh/config`: a folder that is not there.
+        let ssh = std::env::temp_dir().join("eyecansee-no-ssh-folder");
+        let r = super::resolve(&t, Some(&ssh));
         assert_eq!((r.host.as_str(), r.port, r.user.as_str()), ("server.invalid", 22, "me"));
         let t = super::Target { port: Some(2222), ..t };
-        assert_eq!(super::resolve(&t, None).port, 2222);
+        assert_eq!(super::resolve(&t, Some(&ssh)).port, 2222);
+    }
+
+    /// The tests keep to the test container also where their `config` leads elsewhere, by the name or by
+    /// the key, and where a test would use `~/.ssh` (`test_live`).
+    #[test]
+    fn a_config_leads_no_test_elsewhere() {
+        let ssh = crate::test_folders::Scratch::new("eyecansee-config-elsewhere");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let theirs = std::env::home_dir().unwrap().join(".ssh/made-up");
+        let t = |key| super::Target { user: "me".into(), host: "localhost".into(), port: Some(1), password: None, key, saved: false };
+        let refused = |t: &super::Target, config: &str| {
+            std::fs::write(ssh.join("config"), config).unwrap();
+            rt.block_on(super::connect(t, Some(&ssh))).err().unwrap().1
+        };
+        assert!(refused(&t(None), "Host localhost\n    HostName server.invalid\n").contains("only to the test container"));
+        assert!(refused(&t(None), &format!("Host localhost\n    IdentityFile {}\n", theirs.display())).contains("own SSH folder"));
+        assert!(refused(&t(Some((theirs, String::new()))), "").contains("own SSH folder"));
+        assert!(super::super::Server::shared(t(None)).ssh.is_some(), "~/.ssh in a test");
     }
 
     /// An alias shows the address it stands for; an address is shown once.

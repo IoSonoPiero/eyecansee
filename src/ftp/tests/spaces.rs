@@ -201,7 +201,7 @@ fn a_link_with_a_space_told_beside_mlsd() {
 /// for it. `EYECANSEE_FTP_HOST=127.0.0.1 EYECANSEE_FTP_PORT=… EYECANSEE_FTP_USER=…
 /// EYECANSEE_FTP_PASSWORD=… cargo test spaces_vsftpd_live -- --ignored --nocapture`
 mod vsftpd_live {
-    use crate::ftp::{Server, Target};
+    use crate::ftp::Server;
     use crate::source::{Conflict, Deletion, Store, TRASH_DIR};
     use crate::transfer::{Clip, Progress};
 
@@ -482,8 +482,7 @@ mod vsftpd_live {
     #[test]
     #[ignore = "needs the vsftpd of a test container with the data made: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD"]
     fn spaces_vsftpd_live() {
-        let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
-        let target = Target { host: var("EYECANSEE_FTP_HOST"), port: var("EYECANSEE_FTP_PORT").parse().unwrap(), user: var("EYECANSEE_FTP_USER"), password: var("EYECANSEE_FTP_PASSWORD"), secure: false };
+        let target = crate::test_live::ftp_target();
         let server = Server::shared(target);
         let here = super::Folder(std::env::temp_dir().join(format!("eyecansee-spaces-vsftpd-{}", std::process::id())));
         let _ = std::fs::remove_dir_all(&here.0);

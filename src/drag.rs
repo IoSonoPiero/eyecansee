@@ -1044,7 +1044,7 @@ pub(crate) mod tests {
             return;
         }
         use crate::source::{self, Deletion, Store};
-        let url = std::env::var("EYECANSEE_SFTP").expect("EYECANSEE_SFTP not set");
+        let url = crate::test_live::address("EYECANSEE_SFTP");
         let local = folder("drag-live", &["x.png"]);
         let png = std::fs::read(local.join("x.png")).unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();

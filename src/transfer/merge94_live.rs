@@ -32,8 +32,7 @@ fn place() -> (Store, String, String) {
         let dir = std::env::var("MERGE94_DIR").expect("MERGE94_DIR not set (a folder of the phone)");
         return (Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial))), format!("mtp://{serial}/"), dir);
     }
-    let url = std::env::var("EYECANSEE_SFTP").expect("EYECANSEE_SFTP or EYECANSEE_MTP not set");
-    let s = crate::source::open(&url).unwrap();
+    let s = crate::source::open(&crate::test_live::address("EYECANSEE_SFTP")).unwrap();
     (s.op, s.base, s.dir)
 }
 

@@ -14,8 +14,7 @@ use crate::sftp::{Server, Target};
 /// The server of `EYECANSEE_SFTP` with the key `key` and `passphrase`, the folder where the test
 /// makes its own, and the server as the login error names it ("user@host:port").
 pub(super) fn server(key: &str, passphrase: &str) -> (std::sync::Arc<Server>, source::Source, String) {
-    let url = std::env::var("EYECANSEE_SFTP").expect("EYECANSEE_SFTP not set");
-    let ssh = std::env::var("EYECANSEE_SSH_DIR").expect("EYECANSEE_SSH_DIR not set (a folder with the server in known_hosts)");
+    let url = crate::test_live::address("EYECANSEE_SFTP");
     let u = url::Url::parse(&url).unwrap();
     assert!(u.password().is_none(), "EYECANSEE_SFTP with a password: the key would not be the only way in");
     let (user, host) = (u.username().to_string(), u.host_str().unwrap().to_string());
@@ -24,7 +23,7 @@ pub(super) fn server(key: &str, passphrase: &str) -> (std::sync::Arc<Server>, so
         Some(port) if port != 22 => format!("{user}@{host}:{port}"),
         _ => format!("{user}@{host}"),
     };
-    (Server::with_ssh_dir(target, ssh.into()), source::open(&url).unwrap(), named)
+    (Server::with_ssh_dir(target, crate::test_live::ssh_dir()), source::open(&url).unwrap(), named)
 }
 
 fn key() -> (String, String) {
