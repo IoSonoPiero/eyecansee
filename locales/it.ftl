@@ -653,6 +653,7 @@ quit-phone-ask = Il telefono sta { $what ->
 
     Il telefono può finire questo file da solo: { $later ->
         [removed] in quel caso EyeCanSee toglie la copia la prossima volta che apre il telefono.
+        [moved] in quel caso il file si trova nel posto nuovo.
        *[other] in quel caso la copia può restare sul telefono.
     }
 quit-phone-yes = Chiudi EyeCanSee

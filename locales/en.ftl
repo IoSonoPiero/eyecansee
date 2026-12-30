@@ -655,6 +655,7 @@ quit-phone-ask = The phone is { $what ->
 
     The phone may finish this file by itself: { $later ->
         [removed] EyeCanSee then removes the copy the next time it opens the phone.
+        [moved] the file is then in its new place.
        *[other] the copy may then stay on the phone.
     }
 quit-phone-yes = Close EyeCanSee
