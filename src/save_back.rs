@@ -58,29 +58,56 @@ pub fn turned_file_beside(bytes: &[u8], name: &str, turn: Turn, sidecar: Option<
 }
 
 /// Whether turning the file `bytes` (all of it) by `turn`, as `turned_file_beside` does it,
-/// decodes its picture, and so needs the memory of a decoding (#177): every format but JPEG, and
+/// decodes a picture of it, and so needs the memory of a decoding (#177): every format but JPEG, and
 /// a JPEG not turned without re-encoding (its size not whole blocks for that turn, or carrying
-/// more than one picture). A phone photo (Ultra HDR, Motion Photo) by its photo, not by its gain
-/// map, a sixteenth of it. Save over the original and Convert ask the same.
+/// more than one picture), or the gain map of a phone photo (`gain_decoded`). Save over the original
+/// and Convert ask the same.
 pub fn turn_decodes(bytes: &[u8], name: &str, turn: Turn) -> bool {
+    photo_decoded(bytes, name, turn) || gain_decoded(bytes, turn).is_some()
+}
+
+/// `turn_decodes` of the photo alone.
+fn photo_decoded(bytes: &[u8], name: &str, turn: Turn) -> bool {
     let name = &*crate::inside::real_name(bytes, name);
     let jpeg = Format::of_file(name) == Some(Format::Jpeg);
     let whole = jpeg && (can_turn_in_place(bytes, name) || crate::ultrahdr::turns_whole(bytes));
     !(whole && crate::transform::jpeg_lossless_fits(bytes, turn.after(crate::transform::exif_turn(bytes))))
 }
 
+/// The gain map of the Ultra HDR photo `bytes`, when turning the photo by `turn` decodes it: its
+/// sides can be other than whole blocks where those of the photo are, and it larger than the photo.
+fn gain_decoded(bytes: &[u8], turn: Turn) -> Option<&[u8]> {
+    let (photo, gain) = crate::ultrahdr::split(bytes)?;
+    let total = turn.after(crate::transform::exif_turn(photo));
+    (!crate::transform::jpeg_lossless_fits(gain, total)).then_some(gain)
+}
+
+/// The memory the decoding of the JPEG `gain`, a gain map, needs.
+fn gain_need(gain: &[u8]) -> u64 {
+    crate::view_memory::estimate(gain, gain.len() as u64, "a.jpg", crate::view_memory::Use::Whole).need
+}
+
+/// `gain_need` of the Ultra HDR photo `bytes`, 0 for any other file: what making a copy of another size
+/// needs besides the photo.
+pub(crate) fn gain_map_need(bytes: &[u8]) -> u64 {
+    crate::ultrahdr::split(bytes).map_or(0, |(_, gain)| gain_need(gain))
+}
+
 /// The memory turning `bytes` (the start of a file of `size` bytes, or all of it) needs, when
 /// the turn decodes them (`turn_decodes`) and that is over half of `ram` (`view_memory`, Piero,
-/// 21/11/2026), the gain map of a phone photo with it. Of a JPEG only all of it can tell: from its
-/// start, nothing yet.
+/// 21/11/2026): of a phone photo what is decoded of the two, the photo and its gain map. Of a JPEG
+/// only all of it can tell: from its start, nothing yet.
 pub fn turn_too_large(bytes: &[u8], size: u64, name: &str, turn: Turn, ram: u64) -> Option<u64> {
     let name = &*crate::inside::real_name(bytes, name);
-    if Format::of_file(name) == Some(Format::Jpeg) && (bytes.len() as u64) < size || !turn_decodes(bytes, name, turn) {
+    if Format::of_file(name) == Some(Format::Jpeg) && (bytes.len() as u64) < size {
         return None;
     }
-    let estimate = |bytes: &[u8], size| crate::view_memory::estimate(bytes, size, name, crate::view_memory::Use::Whole);
-    let gain = crate::ultrahdr::split(bytes).map_or(0, |(_, gain)| estimate(gain, gain.len() as u64).need);
-    estimate(bytes, size).plus(gain).over_half(bytes.len(), size, name, ram)
+    let gain = gain_decoded(bytes, turn).map_or(0, gain_need);
+    if !photo_decoded(bytes, name, turn) {
+        return (gain > 0 && crate::thumb_memory::over_half(gain, ram)).then_some(gain);
+    }
+    let photo = crate::view_memory::estimate(bytes, size, name, crate::view_memory::Use::Whole);
+    photo.plus(gain).over_half(bytes.len(), size, name, ram)
 }
 
 /// The file decoded, changed by `edit` and encoded again in its own format: a JPEG at its own
@@ -369,13 +396,14 @@ pub(crate) mod tests {
             }
         }
         assert!(lossless > 0 && decoded > 0, "{lossless} {decoded}");
-        // Photo and gain map (half its sides) both of whole blocks, or neither: the gain map is
-        // not counted (`turn_decodes`), the `lossy` of `turned` is of either.
+        // Photo and gain map each of whole blocks or not.
         for (w, h) in [(64, 48), (68, 44)] {
-            let hdr = crate::ultrahdr::tests::sample(w, h);
-            for turn in turns {
-                let (_, lossy) = crate::ultrahdr::turned(&hdr, turn, None).unwrap().unwrap();
-                assert_eq!(super::turn_decodes(&hdr, "a.jpg", turn), lossy, "Ultra HDR {w}x{h} {turn:?}");
+            for (gw, gh) in [(32, 16), (36, 20)] {
+                let hdr = crate::ultrahdr::tests::with_gain(&crate::ultrahdr::tests::sample(w, h), &jpeg_of(gw, gh, turbojpeg::Subsamp::Sub2x2, false));
+                for turn in turns {
+                    let (_, lossy) = crate::ultrahdr::turned(&hdr, turn, None).unwrap().unwrap();
+                    assert_eq!(super::turn_decodes(&hdr, "a.jpg", turn), lossy, "Ultra HDR {w}x{h}, gain map {gw}x{gh} {turn:?}");
+                }
             }
         }
         let png = {
@@ -404,6 +432,12 @@ pub(crate) mod tests {
         let hdr = crate::ultrahdr::tests::sample(68, 44);
         let gain = crate::ultrahdr::split(&hdr).unwrap().1;
         assert_eq!(super::turn_too_large(&hdr, len(&hdr), "a.jpg", cw, 0), Some(need(&hdr, "a.jpg") + need(gain, "a.jpg")));
+        // Only what is decoded is counted: the gain map alone (R37.1), or the photo alone.
+        let with = |w, h, gain: &[u8]| crate::ultrahdr::tests::with_gain(&crate::ultrahdr::tests::sample(w, h), gain);
+        let alone = with(64, 48, &not);
+        assert_eq!(super::turn_too_large(&alone, len(&alone), "a.jpg", cw, 0), Some(need(&not, "a.jpg")), "the gain map alone");
+        let photo = with(68, 44, &fits);
+        assert_eq!(super::turn_too_large(&photo, len(&photo), "a.jpg", cw, 0), Some(need(&photo, "a.jpg")), "the photo alone");
         let mut png = Vec::new();
         DynamicImage::new_rgb8(30, 20).write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         assert_eq!(super::turn_too_large(&png, len(&png), "a.png", cw, 0), Some(need(&png, "a.png")));
