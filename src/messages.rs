@@ -884,11 +884,11 @@ mod tests {
         let dir = folder("key-failed", &["a.jpg"]);
         let mut h = Harness::new(&dir);
         let (ctx, base, here) = (h.ctx.clone(), h.app.base.clone(), h.app.dir.clone());
-        h.app.on_listed(&ctx, &base, here, Err(("error-key-failed", "nas.local".into())));
+        h.app.on_listed(&ctx, &base, here, Err(("error-key-failed", "nas.invalid".into())));
         h.frame(Vec::new());
         assert!(h.app.server_manager.is_some(), "the server manager opened");
         let error = h.app.folder_error();
-        assert!(error.as_deref().is_some_and(|e| e.contains("nas.local")), "the folder's error: {error:?}");
+        assert!(error.as_deref().is_some_and(|e| e.contains("nas.invalid")), "the folder's error: {error:?}");
         assert_eq!(h.app.lasting_closed, error, "the bar is silent on it");
     }
 
