@@ -659,6 +659,34 @@ fn the_folder_opened_during_a_deletion() {
     assert!(names.iter().all(|n| disk.whole(n, n) == (false, true)) && disk.hidden().is_empty());
 }
 
+/// A measure (K30.7): what a trash of 10,000 files adds to the opening of a folder of its disk, with nothing left to clear.
+/// In a folder said to be such a disk: a stick is slower the first time.
+#[test]
+#[ignore = "a measure: by name"]
+fn time_to_look_into_a_full_trash() {
+    if own_folder("trash::system::copied_tests::time_to_look_into_a_full_trash") {
+        return;
+    }
+    let disk = Disk::of("vfat", PHOTO);
+    let (dir, bin) = (disk.run.join("work"), disk.run.join("data/Trash"));
+    let look = || {
+        let start = std::time::Instant::now();
+        super::left::clear_copies(&dir);
+        start.elapsed()
+    };
+    let empty: Vec<_> = (0..5).map(|_| look()).collect();
+    for n in 0..10_000 {
+        std::fs::write(bin.join(format!("files/made-up-{n:05}.jpg")), "").unwrap();
+        std::fs::write(bin.join(format!("info/made-up-{n:05}.jpg.trashinfo")), "").unwrap();
+    }
+    let full: Vec<_> = (0..5).map(|_| look()).collect();
+    let said = format!("an empty trash {empty:.1?}, one of 10,000 files {full:.1?}\n");
+    // A test in a folder of its own shows nothing: a file for who runs it.
+    if let Some(out) = std::env::var_os("EYECANSEE_LIVE_OUT") {
+        std::fs::write(out, said).unwrap();
+    }
+}
+
 /// The mark of a file: its place, its size, its date to the 2 seconds FAT keeps.
 #[test]
 fn the_mark_of_a_file() {
