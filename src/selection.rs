@@ -20,9 +20,11 @@ use crate::{App, Focus, source};
 pub(crate) struct Marked {
     set: HashSet<String>,
     found: RefCell<Option<Found>>,
-    /// `App::marked_weight`, and the listing it is of: its generation, its folders, its files.
-    weight: Cell<Option<((u64, usize, usize), (usize, u64))>>,
+    weight: Cell<Option<Weight>>,
 }
+
+/// `App::marked_weight`, after the listing it is of: its generation, its folders, its files.
+type Weight = ((u64, usize, usize), (usize, u64));
 
 /// The positions of the marked files, and the listing they are of: its generation, its files.
 type Found = ((u64, usize), Arc<[usize]>);
