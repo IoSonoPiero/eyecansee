@@ -32,7 +32,9 @@ impl App {
     /// Why the layers panel cannot open: no DWG or DXF drawing in the viewer, or nothing drawn on
     /// its layers.
     pub(crate) fn cad_layers_off(&self) -> Option<String> {
-        let ok = self.cad_layer_rows().is_some_and(|r| r.used.iter().any(|&u| u));
+        // Asked at every frame: nothing copied, as the panel's rows are.
+        let shown = self.viewing.and_then(|i| self.files().get(i)).and_then(|f| self.model.cad.drawings.get(&f.path));
+        let ok = shown.is_some_and(|d| d.has_used_layers());
         (!ok).then(|| self.i18n.t("cad-layers-off"))
     }
 
@@ -60,12 +62,6 @@ impl App {
         Some(Rows { used: d.used_layers(), layers: d.layers.clone(), shown, path })
     }
 
-    /// The layers of `path` shown as `on`: the pictures are drawn again.
-    fn cad_set_layers(&mut self, path: String, on: Vec<bool>) {
-        let entry = self.model.cad.layers.entry(path).or_insert((0, Vec::new()));
-        *entry = (entry.0 + 1, on);
-    }
-
     /// The layers chosen in the panel for each drawing, as Export drawing applies them.
     pub(crate) fn cad_layer_choices(&self) -> std::collections::HashMap<String, Vec<bool>> {
         self.model.cad.layers.iter().map(|(p, (_, on))| (p.clone(), on.clone())).collect()
@@ -80,7 +76,7 @@ impl App {
             close = self.cad_layers_ui(ui, &rows, &mut on);
         });
         if on != rows.shown {
-            self.cad_set_layers(rows.path, on);
+            self.model.cad.choose_layers(rows.path, on);
         }
         if close {
             self.model.cad.panel = false;

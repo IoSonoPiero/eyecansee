@@ -681,7 +681,7 @@ mod tests {
     #[ignore = "a measure: one model a process, EYECANSEE_PROBE, in --release"]
     #[cfg(target_os = "linux")]
     fn peak_live_d1() {
-        let Ok(path) = std::env::var("EYECANSEE_PROBE") else { return };
+        let path = std::env::var("EYECANSEE_PROBE").expect("EYECANSEE_PROBE");
         let path = std::path::PathBuf::from(path);
         let dir = path.parent().unwrap().to_path_buf();
         let bytes = std::fs::read(&path).unwrap();
@@ -706,7 +706,7 @@ mod tests {
     #[test]
     #[ignore = "a measure: EYECANSEE_COUNT_FILES, in --release"]
     fn count_time_live() {
-        for path in std::env::var("EYECANSEE_COUNT_FILES").unwrap_or_default().split(':').filter(|p| !p.is_empty()) {
+        for path in std::env::var("EYECANSEE_COUNT_FILES").expect("EYECANSEE_COUNT_FILES").split(':').filter(|p| !p.is_empty()) {
             let bytes = std::fs::read(path).unwrap();
             for _ in 0..3 {
                 let t = std::time::Instant::now();

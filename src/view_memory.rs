@@ -349,7 +349,7 @@ pub fn drawings() -> &'static std::sync::Arc<Drawings> {
 pub fn picture_bytes(d: &crate::cad::Drawing) -> usize {
     let mut seen = std::collections::HashSet::new();
     let mut add = |d: &crate::cad::Drawing| {
-        for i in &d.items {
+        for i in d.items.iter() {
             if let crate::cad::Item::Image { png, .. } = i {
                 seen.insert((png.as_ptr(), png.len()));
             }

@@ -25,11 +25,12 @@ const MOST: u64 = 4 << 30;
 /// the model's folder (audit 30/12, L30.8): why is in `UNREAD`.
 fn siblings_within<F: Fn(u64)>(op: Store, model: String, most: u64, before: F) -> impl Fn(&str) -> Option<Vec<u8>> + use<F> {
     let rt = Handle::current();
+    let windows = crate::source::windows_folder(cfg!(windows), &op);
     let left = std::cell::Cell::new(most);
     let folders = std::cell::OnceCell::new();
     move |rel| {
         UNREAD.set(None);
-        let path = crate::model::sibling_path(&model, rel)?;
+        let path = crate::model::sibling_on(windows, &model, rel)?;
         let size = match rt.block_on(op.size(&path)) {
             Ok(size) => size,
             Err((NOT_FOUND, _)) => return None,

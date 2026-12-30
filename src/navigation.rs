@@ -332,6 +332,7 @@ impl App {
         if dir != self.dir {
             self.select_after = None;
             self.names.asked = None;
+            self.compare_let_go();
         }
         self.dir = dir;
         self.before_error = None;

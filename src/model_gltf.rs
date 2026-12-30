@@ -1112,7 +1112,7 @@ mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_GLTF"]
     fn pictures_time_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_GLTF") else { return };
+        let dir = std::env::var("EYECANSEE_GLTF").expect("EYECANSEE_GLTF");
         let mut stack = vec![std::path::PathBuf::from(dir)];
         while let Some(d) = stack.pop() {
             for f in std::fs::read_dir(&d).unwrap().flatten() {
@@ -1191,21 +1191,24 @@ mod tests {
         }
     }
 
-    /// Audit 6.6: a chain of 60 nodes, each one with the next as its child twice, none with a
-    /// mesh: 2^60 visits in a .gltf of a few hundred bytes (`gltf` accepts a node with more than
-    /// one parent). It must end (refused, or found empty) without visiting them all.
-    /// `AUDIT_N` = fewer levels, to measure how the time grows. Run alone, with a time limit.
+    /// Audit 6.6: a chain of nodes, each one with the next as its child twice (`gltf` accepts a
+    /// node with more than one parent), and a triangle on the last: with 60 of them 2^60 visits in
+    /// a .gltf of a few hundred bytes. Every node is placed once; without that these 18 make
+    /// 131 072 triangles, and the test fails at once.
     #[test]
     fn audit_6_6_gltf_node() {
-        let levels: u32 = std::env::var("AUDIT_N").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
-        let nodes: Vec<String> = (1..=levels).map(|k| if k < levels { format!(r#"{{"children":[{k},{k}]}}"#) } else { "{}".into() }).collect();
-        let gltf = format!(r#"{{"asset":{{"version":"2.0"}},"scenes":[{{"nodes":[0]}}],"scene":0,"nodes":[{}]}}"#, nodes.join(","));
-        println!("glTF of {} bytes, 2^{} visits", gltf.len(), levels - 1);
-        let t = std::time::Instant::now();
-        let r = crate::model::parse(gltf.as_bytes(), "a.gltf");
-        println!("ended in {:.2?}: {:?}", t.elapsed(), r.as_ref().map(|m| m.tris.len()));
-        assert!(r.is_err());
+        let levels = 18;
+        let nodes: Vec<String> = (1..=levels).map(|k| if k < levels { format!(r#"{{"children":[{k},{k}]}}"#) } else { r#"{"mesh":0}"#.into() }).collect();
+        let corners: Vec<u8> = [0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0].iter().flat_map(|f| f.to_le_bytes()).collect();
+        let data = base64::engine::general_purpose::STANDARD.encode(corners);
+        let gltf = format!(
+            r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"uri":"data:application/octet-stream;base64,{data}","byteLength":36}}],"bufferViews":[{{"buffer":0,"byteLength":36}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","max":[1,1,0],"min":[0,0,0]}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}}}}]}}],"scenes":[{{"nodes":[0]}}],"scene":0,"nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        let m = crate::model::parse(gltf.as_bytes(), "a.gltf").unwrap();
+        assert_eq!((m.tris.len(), m.warnings), (1, vec![super::NODE_AGAIN]));
     }
+
     /// Audit 6.16: a "specular-glossiness" material (KHR_materials_pbrSpecularGlossiness, older
     /// exporters) gives its colour and its picture (`diffuse`), and how glossy it is; they were
     /// left out, the model grey and matte.

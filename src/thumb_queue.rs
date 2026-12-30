@@ -374,8 +374,8 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File, read: Read) -
         }
         let _turn = reading(base).reserve(file.size).await;
         let (bytes, name) = (op.read(path).await.ok()?, path.clone());
-        let drawing = tokio::task::spawn_blocking(move || crate::cad_meta::summary_of(&bytes, &name)).await.ok()?;
-        let info = crate::thumb_details::Info { drawing, ..Default::default() };
+        let (drawing, revision) = tokio::task::spawn_blocking(move || crate::cad_meta::summary_of(&bytes, &name)).await.ok()?;
+        let info = crate::thumb_details::Info { drawing, revision, ..Default::default() };
         thumbcache::save_info(base, file, &info);
         return Some(info);
     }
@@ -595,7 +595,7 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
             let (missed, sibling) = (missed(&base), siblings_told(op, file.path.clone(), |_| ()));
             let sibling = crate::cad_text::remembering(&missed, &file.path, &sibling);
             // Its number and revision kept with it, for the line under it (#144).
-            let info = |d: &crate::cad::Drawing| thumbcache::save_info(&base, &file, &crate::thumb_details::Info { drawing: d.summary.clone(), ..Default::default() });
+            let info = |d: &crate::cad::Drawing| thumbcache::save_info(&base, &file, &crate::thumb_details::Info { drawing: d.summary.0.clone(), revision: d.summary.1.clone(), ..Default::default() });
             image::DynamicImage::ImageRgba8(drawing(&bytes, &file.path, &sibling, &memory, info)?)
         } else {
             let (img, own) = decode::thumbnail_sized(&bytes, &file.path, THUMB_SIDE)?;
@@ -1227,6 +1227,23 @@ pub(super) mod tests {
             doc.add_entity(EntityType::RasterImage(r)).unwrap();
         }
         acadrust::DxfWriter::new(&doc).write_to_vec().unwrap()
+    }
+
+    /// C30b.1: the fonts of a drawing are read for its thumbnail too, by all the workers together:
+    /// one made on purpose (68 KB, 1000 characters over one zone) took 60 MB for each of them.
+    #[test]
+    fn c30b_1_the_fonts_of_a_thumbnail() {
+        use crate::cad::heavy_tests::{font, styled};
+        let (font, reads) = (font(1000, 60_000), std::cell::Cell::new(0));
+        let next = |n: &str| {
+            reads.set(reads.get() + usize::from(n == "big.shx"));
+            (n == "big.shx").then(|| font.clone())
+        };
+        let file = styled(&["big.shx".into(), "./big.shx".into()]);
+        let budget = Budget::new(1 << 30);
+        let (r, held) = crate::test_alloc::peak(|| drawing(file.as_bytes(), "a.dxf", &next, &PicturesMemory::new(&budget), |_| {}).map(|_| ()));
+        assert_eq!((r, reads.get()), (Ok(()), 1));
+        assert!(held < 8 << 20, "{} MB held", held >> 20);
     }
 
     /// Audit 8/12 V8.1: the thumbnail of a drawing reserved no memory for the pictures next to

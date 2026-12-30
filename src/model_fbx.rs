@@ -280,7 +280,7 @@ mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_FBX_FILES"]
     fn fbx_memory_live() {
-        for path in std::env::var("EYECANSEE_FBX_FILES").unwrap_or_default().split(':').filter(|p| !p.is_empty()) {
+        for path in std::env::var("EYECANSEE_FBX_FILES").expect("EYECANSEE_FBX_FILES").split(':').filter(|p| !p.is_empty()) {
             let bytes = std::fs::read(path).unwrap();
             let opts = || ufbx::LoadOpts { target_axes: ufbx::CoordinateAxes::right_handed_y_up(), ignore_animation: true, ..Default::default() };
             let (scene, peak) = crate::test_alloc::peak(|| ufbx::load_memory(&bytes, opts()).ok());

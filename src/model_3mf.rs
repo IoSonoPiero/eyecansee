@@ -787,7 +787,7 @@ mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_MODELS"]
     fn audit_d4_nodes_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_MODELS") else { return };
+        let dir = std::env::var("EYECANSEE_MODELS").expect("EYECANSEE_MODELS");
         let mut stack = vec![std::path::PathBuf::from(dir)];
         while let Some(d) = stack.pop() {
             for f in std::fs::read_dir(&d).unwrap().flatten() {
