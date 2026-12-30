@@ -22,6 +22,12 @@ pub fn check_all(pixels: u64, w: u64, h: u64) -> Result<(), String> {
     if pixels > MAX_PIXELS { Err(refused(w, h)) } else { Ok(()) }
 }
 
+/// A picture of `w` × `h` pixels, refused if it has none (audit 0.80.0, N07.d1): what shows it counts on
+/// a first row and a first column.
+pub fn some(w: u32, h: u32) -> Result<(), String> {
+    if w == 0 || h == 0 { Err(format!("no pixels: {w} × {h}")) } else { Ok(()) }
+}
+
 /// The error of a picture too large, which says `w` × `h`.
 pub fn refused(w: u64, h: u64) -> String {
     format!("{TOO_LARGE}\u{1}{w} × {h}")
@@ -38,6 +44,7 @@ pub fn is_too_large(error: &str) -> bool {
 /// 512 MiB (measured: 15000 × 12000 RGB), which went on to ImageMagick.
 pub fn checked(decoder: &mut impl ImageDecoder) -> Result<(), String> {
     let (w, h) = decoder.dimensions();
+    some(w, h)?;
     check(w.into(), h.into())?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(decoder.total_bytes().saturating_add(limits.max_alloc.unwrap_or(0)));
@@ -63,5 +70,29 @@ mod tests {
         // Pictures read to make one (the layers of an XCF): their pixels together, the size shown.
         assert!(check_all(MAX_PIXELS, 2, 3).is_ok());
         assert_eq!(check_all(MAX_PIXELS + 1, 2, 3).unwrap_err().split_once('\u{1}').unwrap().1, "2 × 3");
+    }
+
+    /// Audit 0.80.0, N07.d1: a picture that declares a side of 0 is refused by its decoder's check.
+    #[test]
+    fn n07_d1_no_side_of_zero() {
+        struct Empty(u32, u32);
+        impl ImageDecoder for Empty {
+            fn dimensions(&self) -> (u32, u32) {
+                (self.0, self.1)
+            }
+            fn color_type(&self) -> image::ColorType {
+                image::ColorType::Rgb8
+            }
+            fn read_image(self, _: &mut [u8]) -> image::ImageResult<()> {
+                Ok(())
+            }
+            fn read_image_boxed(self: Box<Self>, _: &mut [u8]) -> image::ImageResult<()> {
+                Ok(())
+            }
+        }
+        assert!(checked(&mut Empty(1, 1)).is_ok());
+        for (w, h) in [(0, 500), (500, 0), (0, 0)] {
+            assert!(checked(&mut Empty(w, h)).is_err_and(|e| !is_too_large(&e)), "{w} × {h}");
+        }
     }
 }

@@ -17,6 +17,10 @@ const WIDE: u32 = 1 << 20;
 pub fn fit(img: &DynamicImage, side: u32) -> RgbaImage {
     let (w, h) = img.dimensions();
     let ratio = f64::min(side as f64 / w.max(1) as f64, side as f64 / h.max(1) as f64);
+    // One with no pixels stays without (audit 0.80.0, N29.d2).
+    if w == 0 || h == 0 {
+        return RgbaImage::new(w.min(side), h.min(side));
+    }
     if ratio >= 1.0 {
         return img.to_rgba8();
     }
@@ -173,6 +177,14 @@ mod tests {
                 assert!((w.iter().sum::<f32>() - 1.0).abs() < 1e-4);
                 assert!(first as usize + w.len() <= from as usize);
             }
+        }
+    }
+
+    /// Audit 0.80.0, N29.d2: a picture with a side of 0 is reduced to nothing, and closes nothing.
+    #[test]
+    fn n29_d2_a_side_of_zero() {
+        for (w, h) in [(0, 9000), (9000, 0), (0, 0)] {
+            assert!(fit(&DynamicImage::new_rgb8(w, h), 64).as_raw().is_empty(), "{w} × {h}");
         }
     }
 }
