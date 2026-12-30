@@ -253,6 +253,9 @@ pub struct Report {
     pub trashed: usize,
     pub left: Vec<(PathBuf, Why)>,
     pub rest: Vec<Entry>,
+    /// The copies kept by a No to Windows' own question (`Why::Cancelled`): nothing is said of them, and they can
+    /// still be undone (audit 30/12 N51.2).
+    pub kept: Vec<Entry>,
 }
 
 /// `Undoing::half`, shared with what brings a replaced file back from the trash.
@@ -362,9 +365,10 @@ async fn unplugged(why: Why, places: Vec<PathBuf>) -> Why {
 }
 
 /// The item `e` left as it was, and the file it replaced left in the trash, said in the report
-/// with `why`; nothing when only cancelled (#432).
+/// with `why`; nothing when only cancelled (#432), but it can still be undone.
 fn left(report: &mut Report, e: &Entry, why: Why) {
     if why == Why::Cancelled {
+        report.kept.push(e.clone());
         return;
     }
     report.left.push((if why == Why::Taken { e.from.clone() } else { e.to.clone() }, why));
@@ -642,6 +646,7 @@ mod tests {
         let mut report = Report::default();
         left(&mut report, &e, trash_failed(("error-detail", raw.to_string())));
         assert!(report.left.is_empty(), "{:?}", report.left);
+        assert_eq!(report.kept.iter().map(|e| e.to_path.as_str()).collect::<Vec<_>>(), ["b/x.jpg"], "it can no longer be undone");
         left(&mut report, &e, trash_failed(("error-detail", "Permission denied".to_string())));
         assert_eq!(report.left, [(PathBuf::from("/b/x.jpg"), Why::Failed("Permission denied".into()))]);
     }
