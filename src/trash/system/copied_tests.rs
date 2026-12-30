@@ -605,10 +605,12 @@ fn an_old_copy_goes_without_its_file() {
     let after = |days: u64| super::left::copies_of(&dir, &disk.run, &bin, SystemTime::now() + Duration::from_secs(days * 24 * 3600));
     std::fs::remove_file(&item).unwrap();
     put(&ours, PHOTO, date());
+    put(&bin.join("files/other.jpg"), PHOTO, date());
     after(0);
     after(6);
     assert!(ours.exists(), "of this week");
-    put(&bin.join("files/other.jpg"), PHOTO, date());
+    // R02.2: for a week, every folder opened asked the disk about every file of the trash.
+    assert_eq!(super::left::TWINS.get(), 0, "the trash gone through for a copy that stays anyway");
     after(8);
     assert!(ours.exists(), "maybe the bytes of a file of the trash");
     std::fs::remove_file(bin.join("files/other.jpg")).unwrap();

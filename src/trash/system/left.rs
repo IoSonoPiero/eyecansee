@@ -162,11 +162,12 @@ pub(super) fn copies_of(dir: &Path, top: &Path, bin: &Path, now: SystemTime) {
     for copy in copies {
         let path = bin.join(&copy);
         let item = copy.to_str().and_then(marked).and_then(|mark| items.get(mark));
-        let free = opened(&path).filter(|f| f.try_lock().is_ok() && is(f, &path) && !twin(f, item.map(PathBuf::as_path), bin, &files));
+        // `twin` last, it asks the disk about every file of the trash: one of no file here only when it is to go (R02.2).
+        let free = opened(&path).filter(|f| f.try_lock().is_ok() && is(f, &path) && (item.is_some() || old(f, now)) && !twin(f, item.map(PathBuf::as_path), bin, &files));
         let Some(item) = item else {
             // Its file is of another folder, or changed, or gone. It went only once its copy had its name: a hidden one is
             // never the only one.
-            if let Some(file) = free.filter(|f| old(f, now)) {
+            if let Some(file) = free {
                 let gone = removed(&file, &path, bin);
                 log!("{path:?}, the copy of a deletion cut short days ago, removed: {gone:?}");
             }
@@ -207,9 +208,17 @@ fn old(file: &File, now: SystemTime) -> bool {
     made.is_ok_and(|made| now.duration_since(made).is_ok_and(|age| age >= Duration::from_secs(7 * 24 * 3600)))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread went through the files of the trash for a copy (`twin`).
+    pub(super) static TWINS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Whether the `copy` of `item` (`None`: not known of which) may be a second name of the bytes of a file of the trash, as
 /// when the disk had the new name and not yet the old one erased: one of them deleted, the other is lost.
 fn twin(copy: &File, item: Option<&Path>, bin: &Path, files: &std::collections::HashSet<std::ffi::OsString>) -> bool {
+    #[cfg(test)]
+    TWINS.set(TWINS.get() + 1);
     let Ok(own) = copy.metadata() else { return true };
     let like = |m: Metadata| m.len() == own.len() && matches!((m.modified(), own.modified()), (Ok(a), Ok(b)) if same_date(a, b));
     own.len() > 0 && files.iter().any(|n| item.is_none_or(|item| named_for(n.as_bytes(), item)) && bin.join("files").join(n).symlink_metadata().is_ok_and(like))
