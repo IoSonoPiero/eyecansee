@@ -472,8 +472,21 @@ pub(super) fn link_or_copy(from: &Path, to: &Path, hidden: &Path) -> std::io::Re
     };
     link().or_else(|e| match e.kind() {
         std::io::ErrorKind::AlreadyExists => Err(e),
-        _ => std::fs::copy(from, hidden).and_then(|_| rename_free(hidden, to)).inspect_err(|_| _ = std::fs::remove_file(hidden)),
+        _ => copied(from, hidden).and_then(|()| rename_free(hidden, to)).inspect_err(|_| _ = super::fat_names::remove(hidden)),
     })
+}
+
+/// `from` copied as the new file `to`, with its permissions; on a stick its clusters are taken before its name has them
+/// (`fat_names::new_on_disk`).
+fn copied(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !to.parent().is_some_and(super::fat_names::goes) {
+        return std::fs::copy(from, to).map(drop);
+    }
+    let mut old = std::fs::File::open(from)?;
+    let mut new = std::fs::File::options().write(true).create_new(true).open(to)?;
+    std::io::copy(&mut old, &mut new)?;
+    new.set_permissions(old.metadata()?.permissions())?;
+    super::fat_names::new_on_disk(&new, to)
 }
 
 /// The names in the folder `dir` written to the disk: whether they surely are. Windows is asked with

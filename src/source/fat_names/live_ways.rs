@@ -65,13 +65,21 @@ impl Run<'_> {
     }
 
     fn pasted(&self, items: &[PathBuf], to: &Path, cut: bool) {
+        self.pasted_from("another, made up", items, to, cut);
+    }
+
+    /// `items` pasted from the source `base`, "made up" being the stick; a folder is merged into one that is there. For Undo.
+    fn pasted_from(&self, base: &str, items: &[PathBuf], to: &Path, cut: bool) -> Option<crate::file_undo::Last> {
         let paths = items.iter().map(|i| format!("{}{}", Disk::path(i), if i.is_dir() { "/" } else { "" })).collect();
         let clip = Clip { op: self.disk.op.clone(), base: "made up".into(), paths, cut, text: String::new() };
-        let (choices, p) = (Default::default(), Progress::default());
+        let choices = clip.paths.iter().filter(|p| p.ends_with('/')).map(|p| (p.clone(), crate::transfer::Choice::Replace)).collect();
+        let p = Progress::default();
         let to = format!("{}/", Disk::path(to));
-        let (gone, r) = self.disk.rt.block_on(crate::transfer::run(&clip, &self.disk.op, "another, made up", &to, &choices, &p));
+        let (gone, r) = self.disk.rt.block_on(crate::transfer::run(&clip, &self.disk.op, base, &to, &choices, &p));
         r.unwrap();
         assert_eq!(gone.len(), if cut { items.len() } else { 0 });
+        self.disk.rt.block_on(crate::file_undo::seal(&clip, &self.disk.op, base, &p));
+        p.undo.get().cloned()
     }
 
     /// The photo written over, or a new one, from a source that ends badly.
@@ -95,7 +103,7 @@ impl Run<'_> {
 /// What is done before, and the command.
 type Way = (&'static str, fn(&Run), fn(&Run));
 
-const WAYS: [Way; 27] = [
+const WAYS: [Way; 36] = [
     ("a file deleted for good", |r| r.photos(1), |r| r.for_good(&r.photo(0))),
     ("a folder deleted for good", |r| _ = Run::album(&r.dir), |r| r.for_good(&r.dir.join("album"))),
     ("40 files deleted for good", |r| r.photos(40), |r| r.disk.deleted_each(&(0..40).map(|n| r.photo(n)).collect::<Vec<_>>(), Deletion::Permanent)),
@@ -178,6 +186,54 @@ const WAYS: [Way; 27] = [
         r.photos(1);
         super::steps::never(&r.disk.trash, "named", libc::EIO);
     }, |r| _ = r.disk.rt.block_on(r.disk.op.delete(&Disk::path(&r.photo(0)), Deletion::SystemTrash))),
+    ("a folder sent to the trash", |r| _ = Run::album(&r.dir), |r| r.disk.deleted(&r.dir.join("album"))),
+    ("a file over the size sent to the trash", |r| r.photos(1), |r| {
+        let most = crate::trash::system::MOST_HERE.swap(1, std::sync::atomic::Ordering::Relaxed);
+        r.disk.deleted(&r.photo(0));
+        crate::trash::system::MOST_HERE.store(most, std::sync::atomic::Ordering::Relaxed);
+    }),
+    ("a file replaced back from the trash of the disk", |r| r.photos(1), |r| {
+        let away = crate::replaced::put_away(&r.photo(0), Deletion::SystemTrash).unwrap();
+        crate::replaced::back_now(&away).unwrap();
+        assert!(r.photo(0).exists());
+    }),
+    ("a file restored from the trash folder", |r| {
+        r.photos(1);
+        r.disk.rt.block_on(r.disk.op.delete(&Disk::path(&r.photo(0)), Deletion::TrashFolder)).unwrap();
+    }, |r| {
+        let held = r.dir.join(crate::source::TRASH_DIR).join("photo-00.jpg");
+        r.disk.rt.block_on(r.disk.op.restore(&Disk::path(&held), crate::source::Conflict::Ask)).unwrap();
+        assert!(r.photo(0).exists());
+    }),
+    ("the capitals of a name", |r| r.photos(1), |r| _ = r.disk.rt.block_on(r.disk.op.rename(&Disk::path(&r.photo(0)), "PHOTO-00.jpg")).unwrap()),
+    ("a file and a folder renamed, then moved on the disk", |r| {
+        r.photos(1);
+        Run::album(&r.dir);
+        std::fs::create_dir(r.dir.join("there")).unwrap();
+    }, |r| {
+        r.disk.rt.block_on(r.disk.op.rename(&Disk::path(&r.photo(0)), "other.jpg")).unwrap();
+        r.disk.rt.block_on(r.disk.op.rename(&format!("{}/", Disk::path(&r.dir.join("album"))), "other")).unwrap();
+        r.pasted_from("made up", &[r.dir.join("other.jpg"), r.dir.join("other")], &r.dir.join("there"), true);
+        assert!(r.dir.join("there/other.jpg").exists() && r.dir.join("there/other/in/c.jpg").exists());
+    }),
+    ("an archive decrypted", |r| {
+        let (p, password) = (crate::crypt::Progress::default(), "made up for this test".to_string().into());
+        crate::crypt::encrypt(&[Run::album(&r.pc)], &r.pc.join("album.zip.age"), &password, true, &p).unwrap();
+    }, |r| {
+        let (p, password) = (crate::crypt::Progress::default(), "made up for this test".to_string().into());
+        crate::crypt::decrypt(&r.pc.join("album.zip.age"), &r.dir, &password, &p).unwrap();
+        assert!(r.dir.join("album/in/c.jpg").exists());
+    }),
+    ("the undo of a move with folders merged", |r| {
+        Run::album(&r.dir);
+        std::fs::create_dir_all(r.dir.join("there/album")).unwrap();
+        std::fs::write(r.dir.join("there/album/mine.jpg"), made(5, 70_001)).unwrap();
+    }, |r| {
+        let Some(crate::file_undo::Last::Local(rec)) = r.pasted_from("made up", &[r.dir.join("album")], &r.dir.join("there"), true) else { panic!("no undo of the move") };
+        let report = r.disk.rt.block_on(crate::file_undo::undo(rec, None, Arc::default()));
+        assert!(report.left.is_empty() && r.dir.join("album/in/c.jpg").exists() && !r.dir.join("there/album/in").exists());
+    }),
+    ("a save, the original to the trash", |r| r.photos(1), |r| r.disk.saved_to_the_trash(&r.photo(0), &made(5, 120_001))),
     ("a plain deletion", |r| r.photos(40), |r| (0..40).for_each(|n| std::fs::remove_file(r.photo(n)).unwrap())),
 ];
 
