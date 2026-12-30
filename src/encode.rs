@@ -548,7 +548,7 @@ impl Original {
     /// JPEG's segments (#217); nothing for the other formats. Known before encoding: the
     /// metadata do not need the pixels.
     pub fn left_out(&self, o: &Options) -> encoders::LeftOut {
-        // The pictures of a PDF with a quality are JPEG files; their XMP is whole beside them.
+        // The pictures of a PDF with a quality are JPEG files; their XMP and profile are whole beside them.
         let pdf = o.format == Format::Pdf && !o.pdf_lossless;
         if !(o.format == Format::Jpeg || pdf) || o.meta == Keep::Nothing {
             return encoders::LeftOut::default();
@@ -556,7 +556,7 @@ impl Original {
         let (w, h) = (self.image.width(), self.image.height());
         let (w, h) = if o.turn.sideways() { (h, w) } else { (w, h) };
         let left = encoders::jpeg_left_out(&self.blocks_turned(Format::Jpeg, w, h, o));
-        encoders::LeftOut { xmp: left.xmp && !pdf, ..left }
+        encoders::LeftOut { xmp: left.xmp && !pdf, icc: left.icc && !pdf, ..left }
     }
 
     /// The file as it would be saved.
@@ -631,7 +631,6 @@ pub(crate) fn profile_fits(icc: &[u8], grey: bool) -> bool {
     icc.get(16..20) == Some(if grey { b"GRAY" } else { b"RGB " })
 }
 
-/// The largest side an ICO holds.
 /// The colour profile `icc` up to the end its header says, for a picture the editor changed: what
 /// follows it is not colour, and can be a picture (audit N46.3). `None` for one cut short.
 pub(crate) fn whole_profile(mut icc: Vec<u8>) -> Option<Vec<u8>> {
@@ -642,6 +641,7 @@ pub(crate) fn whole_profile(mut icc: Vec<u8>) -> Option<Vec<u8>> {
     })
 }
 
+/// The largest side an ICO holds.
 pub const ICO_SIDE: u32 = 256;
 
 /// Pixels the format can store: JPEG has no transparency (laid on white, not on black), and
@@ -1405,7 +1405,7 @@ pub(crate) mod tests {
         let irb = crate::meta_write::irb_of_iim(&vec![0x1C; 70_000]);
         let original = Original::upright(DynamicImage::new_rgb8(8, 6), Some(caption_exif(70_000)), None, Some(vec![b'<'; 70_000]), Some(irb));
         let jpeg = Options::default();
-        assert_eq!(original.left_out(&jpeg), LeftOut { exif: true, xmp: true, iptc: true, pictures: false });
+        assert_eq!(original.left_out(&jpeg), LeftOut { exif: true, xmp: true, iptc: true, icc: false, pictures: false });
         assert_eq!(original.left_out(&jpeg).parts("and"), "EXIF, XMP and IPTC");
         assert_eq!(original.left_out(&Options { meta: Keep::Nothing, ..jpeg }), LeftOut::default());
         assert_eq!(original.left_out(&Options { format: Format::Png, ..jpeg }), LeftOut::default());

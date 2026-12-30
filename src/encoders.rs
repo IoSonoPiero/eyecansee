@@ -58,6 +58,8 @@ pub struct LeftOut {
     pub xmp: bool,
     /// The Photoshop block, with the IPTC.
     pub iptc: bool,
+    /// The colour profile.
+    pub icc: bool,
     /// Not metadata, so not in `any` nor `parts`: a drawing saved with some of its pictures drawn
     /// as their frame only, too many to draw (`cad_image::Pictures`, audit 15/12 M.3).
     pub pictures: bool,
@@ -69,14 +71,14 @@ pub const AND: &str = "\u{2}";
 
 impl LeftOut {
     pub fn any(self) -> bool {
-        self.exif || self.xmp || self.iptc
+        self.exif || self.xmp || self.iptc || self.icc
     }
 
     /// The names of what is left out, as the user knows them, the last two joined by `and`
     /// ("EXIF and XMP", "EXIF, XMP and IPTC"; Piero, 22/11): the names are the same in every
     /// language, `and` is the language's (`list-and`).
     pub fn parts(self, and: &str) -> String {
-        let names: Vec<_> = [(self.exif, "EXIF"), (self.xmp, "XMP"), (self.iptc, "IPTC")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n).collect();
+        let names: Vec<_> = [(self.exif, "EXIF"), (self.xmp, "XMP"), (self.iptc, "IPTC"), (self.icc, "ICC")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n).collect();
         match names.split_last() {
             Some((last, rest)) if !rest.is_empty() => format!("{} {and} {last}", rest.join(", ")),
             _ => names.concat(),
@@ -90,6 +92,8 @@ struct JpegParts<'a> {
     /// The bodies of the XMP segments.
     xmp: Vec<Vec<u8>>,
     irb: Option<&'a [u8]>,
+    /// The pieces of the colour profile, at most 255: they are counted in a byte.
+    icc: Vec<&'a [u8]>,
     /// What does not fit even so.
     left: LeftOut,
 }
@@ -101,8 +105,10 @@ fn jpeg_parts(b: &Blocks) -> JpegParts<'_> {
     // Too large for one segment: the main packet and its extended part (`xmp_ext`).
     let xmp = b.xmp.as_deref().map(crate::meta_write::jpeg_xmp_segments).unwrap_or_default();
     let irb = b.irb.as_deref().filter(|x| x.len() <= 65533 - JPEG_PHOTOSHOP.len());
-    let left = LeftOut { exif: b.exif.is_some() && exif.is_none(), xmp: b.xmp.is_some() && xmp.is_empty(), iptc: b.irb.is_some() && irb.is_none(), pictures: false };
-    JpegParts { exif, xmp, irb, left }
+    let icc: Vec<&[u8]> = b.icc.as_deref().unwrap_or_default().chunks(65519).collect();
+    let icc_fits = icc.len() <= 255;
+    let left = LeftOut { exif: b.exif.is_some() && exif.is_none(), xmp: b.xmp.is_some() && xmp.is_empty(), iptc: b.irb.is_some() && irb.is_none(), icc: !icc_fits, pictures: false };
+    JpegParts { exif, xmp, irb, icc: if icc_fits { icc } else { Vec::new() }, left }
 }
 
 /// What a JPEG written with `b` leaves out (`jpeg_parts`).
@@ -114,7 +120,7 @@ pub(crate) fn jpeg_left_out(b: &Blocks) -> LeftOut {
 /// extended part, the profile in
 /// APP2 "ICC_PROFILE" pieces of at most 65519 bytes, APP13 Photoshop with the IPTC, then the
 /// comments of a JPEG original. EXIF, XMP or Photoshop block too big for one segment is made
-/// smaller (`jpeg_parts`), or left out.
+/// smaller (`jpeg_parts`), or left out; so is a profile of more than 255 pieces.
 fn jpeg_meta(file: Vec<u8>, b: &Blocks) -> Vec<u8> {
     if !file.starts_with(&[0xFF, 0xD8]) {
         return file;
@@ -129,18 +135,15 @@ fn jpeg_meta(file: Vec<u8>, b: &Blocks) -> Vec<u8> {
             out.extend_from_slice(p);
         }
     };
-    let JpegParts { exif, xmp, irb, .. } = jpeg_parts(b);
+    let JpegParts { exif, xmp, irb, icc, .. } = jpeg_parts(b);
     if let Some(exif) = exif {
         segment(0xE1, &[b"Exif\0\0", &exif]);
     }
     for body in xmp {
         segment(0xE1, &[&body]);
     }
-    if let Some(icc) = &b.icc {
-        let pieces: Vec<&[u8]> = icc.chunks(65519).collect();
-        for (i, piece) in pieces.iter().enumerate() {
-            segment(0xE2, &[b"ICC_PROFILE\0", &[i as u8 + 1, pieces.len() as u8], piece]);
-        }
+    for (i, piece) in icc.iter().enumerate() {
+        segment(0xE2, &[b"ICC_PROFILE\0", &[i as u8 + 1, icc.len() as u8], piece]);
     }
     if let Some(irb) = irb {
         segment(0xED, &[JPEG_PHOTOSHOP, irb]);
@@ -424,5 +427,19 @@ mod tests {
             let file = [&soi_app0[..], after].concat();
             assert_eq!(std::panic::catch_unwind(|| placed(&file)).ok(), Some(Some(2)), "{file:?}");
         }
+    }
+
+    /// Audit N14.4: a colour profile of more than 255 pieces has no place in a JPEG, whose pieces are
+    /// counted in a byte: it is left out, rather than written with numbers that begin again.
+    #[test]
+    fn a_profile_too_large_for_a_jpeg_is_left_out() {
+        let pieces = |len: usize| {
+            let b = Blocks { icc: Some(vec![7; len]), ..Blocks::default() };
+            let out = jpeg_meta(vec![0xFF, 0xD8, 0xFF, 0xD9], &b);
+            let icc = crate::jpeg_segments::segments(&out).into_iter().filter(|&(m, s, e)| m == 0xE2 && out[s + 4..e].starts_with(b"ICC_PROFILE\0")).count();
+            (icc, jpeg_left_out(&b).any())
+        };
+        assert_eq!(pieces(255 * 65519), (255, false));
+        assert_eq!(pieces(255 * 65519 + 1), (0, true));
     }
 }
