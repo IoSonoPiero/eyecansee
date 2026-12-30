@@ -1868,6 +1868,7 @@ convert-all-pages = All the pages ({ $total })
 # All the pages ticked: only the one shown is made before Save, so this is its size.
 convert-page-size = Page { $n } of { $total }: { $size } on disk. All the pages are saved.
 convert-page-failed = Page { $detail } cannot be converted, so nothing was saved. Untick All the pages to save only the page shown.
+convert-pages-too-large = Saving all the pages would need more than half of the memory of this computer, so nothing was saved. Untick All the pages to save only the page shown.
 convert-no-meta = The original has no metadata.
 convert-meta-unsupported = This format cannot keep metadata.
 convert-meta-density-only = This format keeps only the resolution (dpi), when the original has one.

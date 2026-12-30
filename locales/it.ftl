@@ -1877,6 +1877,7 @@ convert-all-pages = Tutte le pagine ({ $total })
 # «Tutte le pagine» spuntata: prima di Salva si fa solo quella mostrata, quindi il peso è il suo.
 convert-page-size = Pagina { $n } di { $total }: { $size } su disco. Vengono salvate tutte.
 convert-page-failed = La pagina { $detail } non si può convertire, quindi non è stato salvato niente. Togli la spunta a Tutte le pagine per salvare solo la pagina mostrata.
+convert-pages-too-large = Salvare tutte le pagine chiederebbe più di metà della memoria di questo computer, quindi non è stato salvato niente. Togli la spunta a Tutte le pagine per salvare solo la pagina mostrata.
 convert-no-meta = L'originale non ha metadati.
 convert-meta-unsupported = Questo formato non può contenere metadati.
 convert-meta-density-only = Questo formato mantiene solo la risoluzione (dpi), se l'originale ce l'ha.
