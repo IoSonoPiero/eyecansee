@@ -400,6 +400,26 @@ fn png_keeps_no_picture() {
 /// Nikon's, which hold a preview) and one in the EXIF copied in the Photoshop block.
 #[test]
 fn every_format_keeps_no_picture() {
+/// Audit N46.3: the colour chunks of a PNG longer than the standard says, and what follows the end
+/// of a colour profile, can hold anything: they do not go into the copy. The profile itself stays.
+#[test]
+fn colour_data_keep_no_picture() {
+    let p = pictures(140, 5);
+    let mut all = Vec::new();
+    for (kind, p) in [b"gAMA", b"cHRM", b"sRGB", b"cICP"].into_iter().zip(&p) {
+        all.extend(left(&png_with(&[(kind, [&[0, 0, 0xB1, 0x8F][..], p].concat())]), "a.png", None, &[(std::str::from_utf8(kind).unwrap(), p)]));
+    }
+    let icc = include_bytes!("../../../../assets/icc/sRGB-v2-micro.icc");
+    let bytes = jpeg_with(&[segment(0xE2, &[b"ICC_PROFILE\0\x01\x01", &icc[..], &p[4]].concat())], &[]);
+    all.extend(left(&bytes, "a.jpg", None, &[("a picture after a colour profile", &p[4])]));
+    for (edit, doc) in edits(64, 48) {
+        for keep in Keep::ALL {
+            assert_eq!(profile(&edited(&bytes, "a.jpg", None, &doc, keep)).as_deref(), Some(&icc[..]), "after {edit}, metadata {keep:?}");
+        }
+    }
+    none_left(all);
+}
+
     let p = pictures(90, 3);
     let xmp = packet(&format!("GImage:Data=\"{}\"", b64(&p[0])), "");
     let exif = exif_block(&[maker_note(b"Nikon\0\x02\0\0\0", &p[1])], None, &[]);

@@ -493,8 +493,9 @@ impl Original {
     /// Photoshop block only what is known to hold no picture stays.
     fn blocks(&self, format: Format, w: u32, h: u32, sideways: bool, keep: Keep) -> Blocks {
         let png_color = self.texts.png_color.clone();
+        let icc = if self.edited { self.icc.clone().and_then(whole_profile) } else { self.icc.clone() };
         if keep == Keep::Nothing {
-            return Blocks { icc: self.icc.clone(), png_color, ..Blocks::default() };
+            return Blocks { icc, png_color, ..Blocks::default() };
         }
         let no_place = keep == Keep::NoPlace;
         let mut exif = if self.edited { self.exif.as_deref().and_then(crate::meta::exif_of_fields) } else { self.exif.clone() };
@@ -531,7 +532,7 @@ impl Original {
             (false, false) => crate::xmp::fit_with(own, w, h, iim, ext, fields),
         };
         let (png_text, jpeg_comments) = (texts.png_text, texts.jpeg_comments);
-        Blocks { exif, icc: self.icc.clone(), xmp, irb, density, png_text, png_color, jpeg_comments }
+        Blocks { exif, icc, xmp, irb, density, png_text, png_color, jpeg_comments }
     }
 
     /// `blocks` for the pixels turned by `o.turn`: upside down, without the Photo Sphere tags (#188).
