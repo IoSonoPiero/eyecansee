@@ -785,6 +785,7 @@ pub(crate) mod tests {
     mod files_told;
     mod folders_asked;
     mod hidden_live;
+    pub(crate) mod hostile;
     mod hidden_names;
     mod links_listed;
     mod links_off;

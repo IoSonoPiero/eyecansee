@@ -241,6 +241,12 @@ fn stor(say: &mut impl FnMut(&str) -> std::io::Result<()>, data: Option<TcpListe
     }
 }
 
+/// The answer to a password: a made-up one beginning with "aloud-" is refused with itself in the answer
+/// (audit 30/12 T30b.2).
+fn logged_in(password: &str) -> String {
+    if password.starts_with("aloud-") { format!("421 no room for {password} now") } else { "230 logged in".into() }
+}
+
 pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
     if seen.mute.load(Ordering::SeqCst) {
         silence();
@@ -273,7 +279,7 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
         }
         match command.to_ascii_uppercase().as_str() {
             "USER" => say("331 password, please")?,
-            "PASS" => say("230 logged in")?,
+            "PASS" => say(&logged_in(path))?,
             "TYPE" | "NOOP" => say("200 fine")?,
             "PWD" => say("257 \"/\" is the current folder")?,
             "QUIT" => return say("221 bye"),

@@ -43,7 +43,9 @@ impl Server {
         waited(s.login(user, password)).await.map_err(|e| match e {
             FtpError::UnexpectedResponse(r) if r.status == Status::NotLoggedIn => ("error-login", format!("{user}@{label}")),
             e if silent(&e) => (SILENT, label.clone()),
-            e => ("error-detail", format!("{label}: {e}")),
+            // A server may repeat the password in its answer (audit 30/12 T30b.2).
+            e if t.password.is_empty() => ("error-detail", format!("{label}: {e}")),
+            e => ("error-detail", format!("{label}: {}", e.to_string().replace(&t.password, "***"))),
         })?;
         waited(s.transfer_type(FileType::Binary)).await.map_err(|e| error(e, &label, &label))?;
         // The time on a line of its own: the first connection comes before the names may be written (`address_log`).
