@@ -80,19 +80,30 @@ impl Texts {
 }
 
 /// Does the text `b` hold data and not words: more than 1000 ASCII characters in a row without a
-/// space (base64, hexadecimal), or a JPEG or a PNG as it is. The ends of the lines, and the zeros
-/// of UTF-16, do not break the row; the letters of other alphabets do, as some write without spaces.
+/// space (base64, hexadecimal), or a picture as it is (JPEG, PNG, TIFF, WebP, GIF, HEIC). The ends of
+/// the lines with the spaces that indent the next one, and the zeros of UTF-16, do not break the
+/// row; the letters of other alphabets do, as some write without spaces.
 pub fn holds_data(b: &[u8]) -> bool {
-    let mut row = 0;
+    let (mut row, mut indent) = (0, false);
     let long = b.iter().any(|&c| {
         row = match c {
+            b' ' | b'\t' if indent => row,
             b' ' | b'\t' | 0x7F.. => 0,
             0x21..=0x7E => row + 1,
             _ => row,
         };
+        indent = matches!(c, b'\r' | b'\n') || (indent && matches!(c, b' ' | b'\t' | 0));
         row > 1000
     });
-    long || [&b"\xFF\xD8\xFF"[..], b"\x89PNG\r\n"].iter().any(|s| crate::binary::find(b, s).is_some())
+    // Those whose mark is of letters only with a byte more that no text has: the length of a HEIC's
+    // first box, the zero that ends a GIF's header.
+    let webp = |b: &[u8]| b.starts_with(b"RIFF") && b.ends_with(b"WEBP");
+    let gif = |b: &[u8]| b.starts_with(b"GIF8") && b.ends_with(&[0]);
+    let heic = |b: &[u8]| b.starts_with(&[0, 0, 0]) && b.ends_with(b"ftyp");
+    long || [&b"\xFF\xD8\xFF"[..], b"\x89PNG\r\n", b"II*\0", b"MM\0*"].iter().any(|s| crate::binary::find(b, s).is_some())
+        || b.windows(12).any(webp)
+        || b.windows(13).any(gif)
+        || b.windows(8).any(heic)
 }
 
 /// The texts of a PNG, a JPEG or a GIF; none for the other files.
@@ -247,6 +258,27 @@ mod tests {
         }
         for words in ["x".repeat(1000), "a made-up caption ".repeat(500), "\u{5199}\u{771f}".repeat(2000), String::new()] {
             assert!(!holds_data(words.as_bytes()), "{:?}", words.chars().take(20).collect::<String>());
+        }
+    }
+
+    /// Base64 in short lines, indented, is data too, words with spaces are not; and so is any of
+    /// the pictures known by how it begins, but not its name in a text (audit S30.3). All made up.
+    #[test]
+    fn indented_data_and_other_pictures() {
+        let line = "QUJD".repeat(19);
+        for indent in ["    ", "\t"] {
+            for end in ["\n", "\r\n"] {
+                let text = format!("{indent}{line}{end}").repeat(30);
+                assert!(holds_data(text.as_bytes()), "{text:?}");
+                let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                assert!(holds_data(&utf16), "{text:?} in UTF-16");
+            }
+        }
+        for words in ["madeupwords ".repeat(250), "    a made-up line\n".repeat(200), "Saved as GIF89a, then RIFF and WEBP, then ftyp and II*".into()] {
+            assert!(!holds_data(words.as_bytes()), "{words:?}");
+        }
+        for start in [&b"RIFF\x10\0\0\0WEBPVP8 "[..], b"GIF89a\x01\0\x01\0\0\0\0", b"II*\0\x08\0\0\0", b"MM\0*\0\0\0\x08", b"\0\0\0\x18ftypheic"] {
+            assert!(holds_data(start) && holds_data(&[b"ASCII\0\0\0", start].concat()), "{start:?}");
         }
     }
 

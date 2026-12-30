@@ -382,12 +382,12 @@ fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Fai
     // Wrong extension (e.g. an iPhone HEIC saved as .jpg): look at the content, then try
     // ImageMagick. The error shown is still the one from the decoder chosen by the extension (or,
     // for a format only ImageMagick reads, that it is missing: `magick_after`).
-    // A picture too large is not handed to the next decoder (`pixel_limit`).
+    // A picture too large, or a RAW refused, is not handed to the next decoder (`last_word`).
     let img = run(kind, bytes, name)
         // Neither HEIF nor JPEG XL inside: `image` recognises the rest from the content (a PNG named
         // .heic failed in builds without ImageMagick to fall back on).
         .or_else(|e| match sniff(bytes).unwrap_or(Kind::Image) {
-            _ if too_large(&*e) => Err(e),
+            _ if last_word(&*e) => Err(e),
             k if k != kind => run(k, bytes, name).map_err(|_| e),
             _ => Err(e),
         })
@@ -396,8 +396,15 @@ fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Fai
     Ok(img)
 }
 
-fn too_large(e: &(dyn Error + Send + Sync)) -> bool {
-    crate::pixel_limit::is_too_large(&e.to_string())
+/// An error after which no other reader is tried: a picture too large, or a RAW refused for what it
+/// declares (`refused_raw`; D532).
+fn last_word(e: &(dyn Error + Send + Sync)) -> bool {
+    crate::pixel_limit::is_too_large(&e.to_string()) || refused_raw(e)
+}
+
+/// Is `e` that of a RAW refused for what it declares (`raw`)?
+fn refused_raw(e: &(dyn Error + Send + Sync)) -> bool {
+    e.to_string().starts_with(crate::fault::JOB_UNREADABLE)
 }
 
 /// Without an RGBA copy in between: on a UHD photo the copy took as long as a third of the decoding.
@@ -690,11 +697,17 @@ pub fn app_icon(side: u32) -> Option<RgbaImage> {
     Some(pixmap_rgba(&pixmap))
 }
 
-/// RAW: the full-resolution preview embedded by the camera if present (fast, camera colours),
-/// otherwise full development of the sensor data.
+/// RAW: the sensor's data developed (rawler 0.8.0 gives no format's own full-size picture:
+/// `full_image` is there for one that will).
 fn raw(bytes: &[u8]) -> Result<DynamicImage> {
     let src = RawSource::new_from_slice(bytes);
-    let decoder = crate::raw_meta::raw_decoder(&src)?;
+    let decoder = crate::raw_meta::raw_decoder(&src).map_err(|e| match e {
+        rawler::RawlerError::DecoderFailed(why) if why == crate::raw_meta::COUNTS => {
+            log!("decode: RAW: {why}");
+            Box::from(crate::fault::said(crate::fault::JOB_UNREADABLE, ""))
+        }
+        e => Box::<dyn Error + Send + Sync>::from(e),
+    })?;
     crate::raw_meta::tiff_size(decoder.as_ref(), &src, bytes)?;
     let params = RawDecodeParams::default();
     let mut img = match decoder.full_image(&src, &params) {
@@ -703,21 +716,23 @@ fn raw(bytes: &[u8]) -> Result<DynamicImage> {
             crate::raw_size::dng(decoder.as_ref(), &src, bytes)?;
             let raw = decoder.raw_image(&src, &params, false)?;
             let img = RawDevelop::default().develop_intermediate(&raw)?.to_dynamic_image().ok_or("RAW: development failed")?;
-            // rawler 0.8.0 develops the DNGs of Samsung Galaxy phones (linear DNG with restart markers and
-            // black levels repeated per pixel: dnglab #805, #810) into a plain white image. Their preview
-            // is full size, so it takes the place of a development that came out of a single colour.
-            let px = img.as_bytes().len() / (img.width() as usize * img.height() as usize).max(1);
-            let flat = px > 0 && img.as_bytes().chunks_exact(px).all(|p| p == &img.as_bytes()[..px]);
-            match decoder.preview_image(&src, &params) {
-                Ok(Some(preview)) if flat => preview,
-                _ => img,
-            }
+            or_preview(img, || decoder.preview_image(&src, &params).ok().flatten())
         }
     };
     if let Some(o) = crate::raw_meta::orientation_of(decoder.as_ref(), &src, bytes) {
         img.apply_orientation(o);
     }
     Ok(img)
+}
+
+/// `img`, a RAW developed, or the camera's `preview` when it came out of a single colour: rawler 0.8.0
+/// develops the DNGs of Samsung Galaxy phones (linear DNG with restart markers and black levels
+/// repeated per pixel: dnglab #805, #810) into a plain white image, and their preview is full size.
+/// Asked for only then: it is a picture more to decode.
+fn or_preview(img: DynamicImage, preview: impl FnOnce() -> Option<DynamicImage>) -> DynamicImage {
+    let px = img.as_bytes().len() / (img.width() as usize * img.height() as usize).max(1);
+    let flat = px > 0 && img.as_bytes().chunks_exact(px).all(|p| p == &img.as_bytes()[..px]);
+    if flat { preview().unwrap_or(img) } else { img }
 }
 
 fn extra(bytes: &[u8], name: &str) -> Result<DynamicImage> {
@@ -779,6 +794,21 @@ fn heif(_: &[u8]) -> Result<DynamicImage> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The camera's preview is decoded only for a RAW that came out of a single colour.
+    #[test]
+    fn preview_only_for_a_flat_raw() {
+        let mut img = DynamicImage::new_rgb8(4, 2);
+        assert_eq!(or_preview(img.clone(), || Some(DynamicImage::new_rgb8(9, 9))).width(), 9);
+        assert_eq!(or_preview(img.clone(), || None).width(), 4);
+        img.as_mut_rgb8().unwrap().put_pixel(3, 1, image::Rgb([1, 2, 3]));
+        let mut asked = false;
+        let kept = or_preview(img, || {
+            asked = true;
+            None
+        });
+        assert!(!asked && kept.width() == 4);
+    }
 
     /// A MIFF written by ImageMagick from a JPEG with EXIF and an sRGB profile: both come back.
     #[cfg(feature = "magick")]

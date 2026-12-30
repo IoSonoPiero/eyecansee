@@ -1,8 +1,8 @@
 //! The sizes a RAW file declares outside the TIFF tags `raw_meta::tiff_size` reads, checked before
 //! rawler sets aside the memory of the sensor. Each one is read where rawler 0.8.0 reads it, and
 //! only there: a size it does not use refuses nothing, and one that cannot be read is left to it.
-//! Two formats need nothing here: rawler does not develop a Sigma X3F at all (no memory asked for),
-//! and it looks whether the data of an ARRIRAW (ARI) is enough before it sets aside its memory.
+//! Two formats need nothing here: a Sigma X3F never gets to rawler (`raw_meta::raw_decoder`), and
+//! rawler looks whether the data of an ARRIRAW (ARI) is enough before it sets aside its memory.
 
 use rawler::decoders::{Decoder, FormatHint, WellKnownIFD};
 use rawler::formats::bmff::{FileBox, ext_cr3::iad1::Iad1Type};

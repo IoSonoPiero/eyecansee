@@ -39,7 +39,7 @@ impl Failed {
     pub(super) fn of(e: &(dyn Error + Send + Sync + 'static), bytes: &[u8]) -> Self {
         // Not known by its first bytes: it may be a format nobody here reads, under another name.
         let known = image::guess_format(bytes).is_ok() || super::sniff(bytes).is_some();
-        Failed { text: e.to_string(), damaged: known && (e.downcast_ref().is_some_and(certain) || heif_cut(e)) }
+        Failed { text: e.to_string(), damaged: super::refused_raw(e) || known && (e.downcast_ref().is_some_and(certain) || heif_cut(e)) }
     }
 }
 

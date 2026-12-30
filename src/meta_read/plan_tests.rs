@@ -65,6 +65,16 @@ fn rw2_tags_of_another_raw_file() {
     assert_eq!(skipped("a.dcr", &bytes), [20_000 + FIRST..30_000]);
 }
 
+/// An Olympus ORF that starts with "IIRS" is read in parts as the others (audit E.5).
+#[test]
+fn orf_headers() {
+    let dir = ifd(&[(0x0111, LONG, 1, 20_000), (0x0117, LONG, 1, 10_000)], 0);
+    for magic in [b"IIRO", b"IIRS"] {
+        let bytes = file(40_000, &[(0, magic), (4, &8u32.to_le_bytes()), (8, &dir)]);
+        assert_eq!(skipped("a.orf", &bytes), [20_000 + FIRST..30_000], "{magic:?}");
+    }
+}
+
 /// Tiles one byte apart (padding to an even place) are one part; a directory of thousands of
 /// entries is not one; the "next" link of the EXIF directory is not followed.
 #[test]

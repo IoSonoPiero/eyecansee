@@ -35,7 +35,7 @@ pub(crate) const TIFF: Dialect = Dialect { magic: &[(b"II*\0", true), (b"MM\0*",
 
 /// Olympus ORF has another number in the header.
 pub(crate) const RAW: Dialect = Dialect {
-    magic: &[(b"II*\0", true), (b"MM\0*", false), (b"IIRO", true), (b"MMOR", false), (b"IISR", true)],
+    magic: &[(b"II*\0", true), (b"MM\0*", false), (b"IIRO", true), (b"MMOR", false), (b"IIRS", true)],
     pointers: POINTERS,
     pictures: PICTURES,
     to_the_end: &[],
