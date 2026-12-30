@@ -12,6 +12,16 @@ fn polyline(n: usize) -> Vec<u8> {
     acadrust::DwgWriter::write_to_vec(&doc).unwrap()
 }
 
+/// E.43: the drawings before R13 go to another reader of the library, which writes their texts as
+/// they are into a DXF whose counts nobody looks at: refused by their first bytes.
+#[test]
+fn e_43_drawings_before_r13_are_refused() {
+    for version in ["AC1006", "AC1009", "AD1009"] {
+        let file = format!("{version} made up, not a drawing");
+        assert!(matches!(document(file.as_bytes(), 8 << 30), Err(DxfError::UnsupportedVersion(_))), "{version}");
+    }
+}
+
 /// E.23: a record of 20 KB may declare 160,000 vertices: where that could be more than half of the
 /// memory the drawing is refused, and elsewhere it opens as before.
 #[test]
@@ -65,7 +75,7 @@ fn the_sizes_are_those_of_this_library() {
     assert!(other.iter().all(|s| *s as u64 <= OTHER), "{other:?}");
 }
 
-/// Every DWG under `EYECANSEE_CAD` that the library reads still opens, on a computer with 8 GB of
+/// Every DWG from R13 on under `EYECANSEE_CAD` that the library reads still opens, on a computer with 8 GB of
 /// memory, and with 4: what each may take at worst, and how many times its size it unpacks to.
 #[test]
 #[ignore = "drawings of your own: EYECANSEE_CAD"]
@@ -83,7 +93,7 @@ fn records_live() {
             }
             let bytes = std::fs::read(&path).unwrap();
             let mut reader = DwgReader::from_stream(Cursor::new(&bytes[..]));
-            if reader.read().is_err() {
+            if before_r13(&bytes).is_some() || reader.read().is_err() {
                 continue;
             }
             let unpacked = reader.read_file_header().map_or(0, |i| i.section_descriptors.iter().map(|s| s.decompressed_size).sum());

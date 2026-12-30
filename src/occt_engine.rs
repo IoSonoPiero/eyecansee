@@ -206,7 +206,7 @@ pub(crate) fn endless() -> String {
     format!("{ENDLESS}\u{1}")
 }
 
-/// The model or the drawing is in a version of its format that is not read (glTF 1.0, a DWG before R12).
+/// The model or the drawing is in a version of its format that is not read (glTF 1.0, a DWG before R13).
 pub(crate) fn other_version() -> String {
     format!("{VERSION}\u{1}")
 }

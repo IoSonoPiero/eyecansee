@@ -225,7 +225,11 @@ fn counts_live() {
             } else if name.ends_with(".dxf") || name.ends_with(".dwg") {
                 let bytes = std::fs::read(&path).unwrap();
                 let plain = if name.ends_with(".dwg") { DwgReader::from_stream(Cursor::new(&bytes)).read() } else { DxfReader::from_reader(Cursor::new(bytes.clone())).and_then(|r| r.read()) };
+                // A DWG before R13 is refused by its version (E.43).
                 let Ok(doc) = plain else { continue };
+                if matches!(document(&bytes, &name), Err(DxfError::UnsupportedVersion(_))) {
+                    continue;
+                }
                 let dxf = if name.ends_with(".dwg") { acadrust::DxfWriter::new(&doc).write_to_vec().unwrap_or_default() } else { bytes.clone() };
                 let t = std::time::Instant::now();
                 let Found { missing, steps, bodies } = scan(&dxf);

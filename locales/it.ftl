@@ -1403,7 +1403,7 @@ error-model-memory = Il modello richiede più memoria di quella che il motore CA
 error-model-no-surfaces = Il modello non ha superfici da mostrare.
 # Un modello BREP con uno spigolo o una superficie senza fine, o un modello di qualunque formato coi punti troppo lontani per essere disegnati.
 error-model-endless = Il modello ha parti che vanno all'infinito: EyeCanSee non può mostrarlo.
-# Un modello 3D o un disegno DWG in una versione del formato che non viene letta (glTF 1.0, VRML 1.0, OFF a quattro dimensioni o binari, DWG prima di R12).
+# Un modello 3D o un disegno DWG in una versione del formato che non viene letta (glTF 1.0, VRML 1.0, OFF a quattro dimensioni o binari, DWG prima di R13).
 error-model-version = Il file è in una versione del formato che EyeCanSee non sa leggere.
 # Un disegno DXF, DWG o HP-GL con niente nello spazio modello, o solo con cose che non si disegnano.
 error-drawing-empty = Nel disegno non c'è niente che EyeCanSee possa mostrare.
