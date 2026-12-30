@@ -615,11 +615,12 @@ fn svg_sized(bytes: &[u8], side: f32, options: usvg::Options<'static>) -> Result
 }
 
 /// The SVG `bytes` drawn at `side`, or smaller when at `side` the layers resvg makes to draw it
-/// would take more than `most` (DS2N, Piero 19/12: drawn smaller, not refused).
+/// would take more than `most` (DS2N, Piero 19/12: drawn smaller, not refused). Refused only when
+/// they would at any size tried (`svg_layers::fit`), a file made for that.
 fn svg_within(bytes: &[u8], side: f32, options: usvg::Options<'static>, most: svg_layers::Layers) -> Result<DynamicImage> {
     let tree = svg_tree(bytes, options)?;
     let size = tree.size();
-    let scale = svg_layers::fit(&tree, side / size.width().max(size.height()), most);
+    let scale = svg_layers::fit(&tree, side / size.width().max(size.height()), most).ok_or_else(|| format!("{}\u{1}", crate::model_limit::MEMORY))?;
     let (w, h) = ((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32);
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or("SVG: invalid dimensions")?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
@@ -1518,7 +1519,10 @@ pub(crate) mod tests {
     /// groups with an opacity (drawn each on a layer of its own); `svg`: SVGs in SVGs; `a`: links;
     /// `tspan`: spans of a text; `svgz`: those spans gzipped; `image`: those spans in an SVG
     /// embedded (a data address) in an SVG one level deep; `chain`: SVGs embedded `levels` times,
-    /// each one as deep as allowed; `use`: a chain of `<use>` each naming the group before.
+    /// each one as deep as allowed; `use`: a chain of `<use>` each naming the group before;
+    /// `twice`, `both`, `spaced`: that chain with each name taken again by an empty group after, with an
+    /// `xlink:href` to nothing beside each `href`, with spaces around the address (audit 0.80.0, N25.2:
+    /// usvg reads each as the chain); `ring`: groups whose `<use>` name each other in a ring.
     fn ds2_svg(case: &str) -> (Vec<u8>, usize) {
         let (kind, levels) = case.split_once('-').unwrap();
         let levels: usize = levels.parse().unwrap();
@@ -1545,9 +1549,21 @@ pub(crate) mod tests {
             }
             "image" => (svg(&ds2_image(&svg(&body))), 2),
             // Groups each holding a `<use>` of the one before, flat in the file.
-            "use" => {
-                let chain: String = (1..=levels).map(|k| format!(r##"<g id="u{k}"><use href="#u{}"/></g>"##, k - 1)).collect();
-                (svg(&format!(r##"<defs><g id="u0">{square}</g>{chain}</defs><use href="#u{levels}"/>"##)), 2 * levels + 4)
+            "use" | "twice" | "both" | "spaced" => {
+                let named = |k: usize| match kind {
+                    "both" => format!(r##"<use href="#u{k}" xlink:href="#nothing"/>"##),
+                    "spaced" => format!(r##"<use href=" #u{k} "/>"##),
+                    _ => format!(r##"<use href="#u{k}"/>"##),
+                };
+                let chain: String = (1..=levels).map(|k| format!(r#"<g id="u{k}">{}</g>"#, named(k - 1))).collect();
+                let again: String = (0..=levels).filter(|_| kind == "twice").map(|k| format!(r#"<g id="u{k}"/>"#)).collect();
+                let body = format!(r#"<defs><g id="u0">{square}</g>{chain}</defs>{}{again}"#, named(levels));
+                (svg(&format!(r#"<g xmlns:xlink="http://www.w3.org/1999/xlink">{body}</g>"#)), 2 * levels + 5)
+            }
+            // usvg follows a ring of three or more until its own limit of depth.
+            "ring" => {
+                let ring: String = (0..levels).map(|k| format!(r##"<g id="u{k}"><use href="#u{}"/></g>"##, (k + 1) % levels)).collect();
+                (svg(&ring), usize::MAX)
             }
             // Each SVG within the limit, in groups up to it around the next one.
             "chain" => {
@@ -1583,8 +1599,10 @@ pub(crate) mod tests {
             // Each kind as deep as allowed (read), one level deeper (refused), and far deeper.
             let at = |kind: &str, more: usize| format!("{kind}-{}", SVG_MAX_DEPTH + more - ds2_svg(&format!("{kind}-0")).1);
             let edges = ["g", "o", "svg", "a", "tspan", "svgz"].into_iter().flat_map(|k| [at(k, 0), at(k, 1)]);
-            let far = ["g-1000", "g-100000", "tspan-1000", "tspan-100000", "svgz-10000", "image-10000", "chain-12", "use-62", "use-63", "use-200"].map(String::from);
-            for case in edges.chain(far) {
+            let far = ["g-1000", "g-100000", "tspan-1000", "tspan-100000", "svgz-10000", "image-10000", "chain-12", "use-61", "use-62", "use-200", "ring-3"].map(String::from);
+            // Read otherwise by us than by usvg, each counted three levels and overflowed the stack.
+            let otherwise = ["twice", "both", "spaced"].into_iter().flat_map(|k| [61, 62, 200, 500].map(|n| format!("{k}-{n}")));
+            for case in edges.chain(far).chain(otherwise) {
                 let (bytes, depth) = ds2_svg(&case);
                 let name = if case.starts_with("svgz") { "deep.svgz" } else { "deep.svg" };
                 println!("ds2\t{case}");
