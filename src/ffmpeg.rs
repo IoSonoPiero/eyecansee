@@ -363,7 +363,7 @@ pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (in
         a.extend(["-pix_fmt".into(), "yuv420p".into()]);
     }
     match audio {
-        Some(_) if copy => a.extend(["-c:a".into(), "copy".into()]),
+        Some(_) if copy => a.extend(crate::ffmpeg_tracks::audio_copied(tracks)),
         Some(e) => a.extend(["-c:a".into(), e.to_string(), "-b:a".into(), ["192k", "128k", "96k"][v.quality as usize].into()]),
         None => a.push("-an".into()),
     }
@@ -930,6 +930,12 @@ mod tests {
         let v = Video { container: 1, encoder: "copy", meta: true, ..v };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], (&[], &tracks)).join(" ");
         assert!(a.contains("-map 0:V:0 -map 0:a? -map 0:s:0 -map 0:s:1 -disposition +0 -default_mode passthrough -c:v copy -c:a copy -c:s:0 copy -c:s:1 copy -dn -map_metadata 0 -f matroska b"), "{a}");
+        // E.44: the PCM of a disc, which Matroska refuses, as the same samples in plain PCM; numbered
+        // among the tracks that go.
+        let disc = |codec: &str, deep| crate::ffmpeg_tracks::Track { deep, ..track(codec, None) };
+        let discs = Tracks { audio: vec![track("none", None), track("ac3", None), disc("pcm_bluray", true), disc("pcm_dvd", false)], ..Default::default() };
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], (&[], &discs)).join(" ");
+        assert!(a.contains("-map 0:a:1 -map 0:a:2 -map 0:a:3 ") && a.contains("-c:v copy -c:a copy -c:a:1 pcm_s24le -c:a:2 pcm_s16le -sn -dn"), "{a}");
         // AVI: no subtitles; the sound without a language when it does not go.
         let v = Video { container: 4, encoder: "mpeg4", audio: false, meta: false, ..v };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], (&[], &tracks)).join(" ");
