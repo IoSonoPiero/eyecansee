@@ -16,6 +16,12 @@ impl App {
 
     /// In the Devices block: up and down change the highlighted device, Enter opens it.
     pub(crate) fn devices_keys(&mut self, ctx: &egui::Context, i: usize) {
+        let external = self.external();
+        // On a row gone meanwhile (a disk taken away): the last one left.
+        if i >= external.len() {
+            self.focus = external.len().checked_sub(1).map_or(Focus::Grid, Focus::Devices);
+            return;
+        }
         if ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -23,7 +29,6 @@ impl App {
             let p = |key| k.key_pressed(key);
             (p(Key::ArrowDown), p(Key::ArrowUp), p(Key::Enter), p(Key::ArrowRight), p(Key::ArrowLeft))
         });
-        let external = self.external();
         let node = self.device_node(i).and_then(|at| Some((at, CollapsingState::load(ctx, self.tree_rows[at].0)?)));
         let open = node.as_ref().is_some_and(|(_, s)| s.is_open());
         // Right and left open and close it.
@@ -63,7 +68,17 @@ impl App {
             self.go_up();
             return;
         }
-        let Some(at) = self.tree_rows.iter().position(|(_, d)| *d == self.dir) else { return };
+        let Some(at) = self.tree_rows.iter().position(|(_, d)| *d == self.dir) else {
+            // The open folder has no row (a share of the network): the arrows start from the nearest one
+            // it is in, else from the first of the tree.
+            let first = if self.tree_split < self.tree_rows.len() { self.tree_split } else { 0 };
+            let holds = |d: &str| !d.is_empty() && self.dir.starts_with(d);
+            let near = self.tree_rows[first..].iter().filter(|(_, d)| holds(d)).max_by_key(|(_, d)| d.len());
+            if (down || up) && let Some((_, d)) = near.or_else(|| self.tree_rows.get(first)) {
+                self.set_dir(d.clone());
+            }
+            return;
+        };
         let (id, dir) = self.tree_rows[at].clone();
         let mut state = CollapsingState::load(ctx, id);
         let open = state.as_ref().is_some_and(|s| s.is_open());
