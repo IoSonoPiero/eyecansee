@@ -32,6 +32,8 @@ pub(crate) use fresh::{Made, call, give, hold, on_disk, stage, taken};
 pub(crate) use in_place::over;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use {fresh::takes_none, in_place::tests::unplug};
+#[cfg(target_os = "linux")]
+pub(crate) use local::begins;
 pub(crate) use local::{closed_folder, copy_in_place, in_place_there, new_hidden};
 #[cfg(target_os = "linux")]
 pub(crate) use local::keep;

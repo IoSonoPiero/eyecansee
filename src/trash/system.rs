@@ -148,7 +148,7 @@ mod linux {
 
     /// The names that the crate may take for a file in the trashes, all free before it does.
     pub(super) struct Seats {
-        /// The file, and how it was.
+        /// The file or folder, and how it was.
         file: PathBuf,
         was: Metadata,
         /// Each trash, and the first name free there.
@@ -156,9 +156,8 @@ mod linux {
     }
 
     impl Seats {
-        /// `None` for a folder: the crate takes its name with a folder.
         pub(super) fn before(item: &Path) -> Option<Self> {
-            let was = item.symlink_metadata().ok().filter(|m| !m.is_dir())?;
+            let was = item.symlink_metadata().ok()?;
             let own = item.file_name()?;
             // The names in the order of the crate. One that cannot be asked of: that trash is left alone.
             let free = |bin: PathBuf| {
@@ -181,21 +180,67 @@ mod linux {
         }
 
         /// After an error: the empty file under each of those names goes, if the item is still in its
-        /// place. The name is held meanwhile as the trash asks, by a new note: one that is there is of
+        /// place. And what the crate copied to the trash of the home folder, on another disk, whose note it took back: it goes
+        /// if all of it is still in its place, otherwise it gets its note again, and the trash shows it. The name is held meanwhile as the trash asks, by a new note: one that is there is of
         /// another program, or of what the crate could not take back, and then nothing is touched.
         pub(super) fn clear(&self) {
             let same = |m: Metadata| (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec()) == (self.was.dev(), self.was.ino(), self.was.len(), self.was.mtime(), self.was.mtime_nsec());
             for (bin, name) in &self.free {
                 let (held, note) = (bin.join("files").join(name), note(bin, name));
-                let ours = || held.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0) && self.file.symlink_metadata().is_ok_and(same);
-                if !ours() || File::options().write(true).create_new(true).open(&note).is_err() {
+                let ours = || !self.was.is_dir() && held.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0) && self.file.symlink_metadata().is_ok_and(same);
+                let copied = bin.file_name() == Some(OsStr::new("Trash")) && held.symlink_metadata().is_ok_and(|m| self.elsewhere(&m));
+                if !ours() && !copied {
                     continue;
                 }
-                let gone = if ours() { std::fs::remove_file(&held) } else { Ok(()) };
-                log!("{:?} not deleted, its empty file in the trash {held:?} removed: {gone:?}", self.file);
+                let Ok(mut paper) = File::options().write(true).create_new(true).open(&note) else { continue };
+                let gone = if ours() {
+                    std::fs::remove_file(&held)
+                } else if !copied {
+                    Ok(())
+                } else if !within(&held, &self.file) {
+                    let told = std::io::Write::write_all(&mut paper, super::fat::text(&self.place()).as_bytes());
+                    log!("{:?} not deleted, and not whole in its place: {held:?} has its note again: {told:?}", self.file);
+                    if told.is_ok() {
+                        continue;
+                    }
+                    told
+                } else if held.is_dir() {
+                    std::fs::remove_dir_all(&held)
+                } else {
+                    std::fs::remove_file(&held)
+                };
+                log!("{:?} not deleted, what was left of it in the trash {held:?} removed: {gone:?}", self.file);
                 let _ = std::fs::remove_file(&note);
             }
         }
+
+        /// Whether what is `held` in a trash is on another disk than the item.
+        fn elsewhere(&self, held: &Metadata) -> bool {
+            #[cfg(test)]
+            if crate::replaced::OTHER_DISK.load(std::sync::atomic::Ordering::Relaxed) {
+                return true;
+            }
+            held.dev() != self.was.dev()
+        }
+
+        /// The item as the note of the trash of the home folder says it.
+        fn place(&self) -> PathBuf {
+            let real = self.file.parent().and_then(|dir| Some(dir.canonicalize().ok()?.join(self.file.file_name()?)));
+            real.unwrap_or_else(|| self.file.clone())
+        }
+    }
+
+    /// Whether all that is in `copy` is in `item` too: each file the beginning of the one there, no link followed.
+    fn within(copy: &Path, item: &Path) -> bool {
+        let (Ok(a), Ok(b)) = (copy.symlink_metadata(), item.symlink_metadata()) else { return false };
+        if a.is_dir() {
+            let each = |e: std::io::Result<std::fs::DirEntry>| e.is_ok_and(|e| within(&e.path(), &item.join(e.file_name())));
+            return b.is_dir() && std::fs::read_dir(copy).is_ok_and(|mut all| all.all(each));
+        }
+        if a.is_symlink() {
+            return matches!((copy.read_link(), item.read_link()), (Ok(a), Ok(b)) if a == b);
+        }
+        a.is_file() && b.is_file() && crate::replace::begins(copy, item).unwrap_or(false)
     }
 
     /// The note of `name` in the trash `bin`.
