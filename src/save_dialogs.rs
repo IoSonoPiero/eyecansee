@@ -45,6 +45,8 @@ pub(crate) enum After {
     Page(usize),
     /// Extract pages… or Remove pages… on it (`pages_page.rs`).
     Pages(crate::pages_jobs::Op),
+    /// The slideshow, from a file or from the one shown (`App::start_show`).
+    Slideshow(Option<String>),
 }
 
 /// The Save of the image `path` under way, from its file being prepared to written: chosen on
@@ -138,6 +140,7 @@ impl App {
             After::Outside(address) => self.open_outside(ctx, &address),
             After::Page(n) => self.turn_to_page(ctx, n),
             After::Pages(op) => self.open_pages(op, None),
+            After::Slideshow(path) => self.start_show(ctx, path),
         }
     }
 

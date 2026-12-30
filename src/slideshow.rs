@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::App;
 use crate::i18n::I18n;
 use crate::mipmap::Picture;
+use crate::save_dialogs::After;
 use crate::selection::{PLAYED, kind};
 use crate::settings::Settings;
 
@@ -229,7 +230,7 @@ impl App {
     pub(crate) fn start_show(&mut self, ctx: &egui::Context, path: Option<String>) {
         let files: Vec<String> = self.files().iter().map(|f| f.path.clone()).collect();
         let chosen = self.grid_of(path.clone(), PLAYED);
-        let current = path.or_else(|| self.viewing.and_then(|i| files.get(i).cloned())).or_else(|| chosen.first().cloned());
+        let current = path.clone().or_else(|| self.viewing.and_then(|i| files.get(i).cloned())).or_else(|| chosen.first().cloned());
         let (paths, at) = show_list(&files, &chosen, current.as_deref());
         if paths.is_empty() {
             // View > Slideshow is off then; from elsewhere nothing happens.
@@ -240,6 +241,11 @@ impl App {
         if none_opens(&paths, |p| self.known_unreadable_in(&files, p)) {
             log!("slideshow: none of its {} images opens, not started", paths.len());
             self.error = Some(self.i18n.t("show-none-readable"));
+            return;
+        }
+        // Started from the viewer it leaves its picture, whose turns not saved were lost (audit N10.3);
+        // those already being saved go on by themselves under it.
+        if self.viewing.is_some() && !self.turn_in_the_save() && self.hold_for_turn(After::Slideshow(path)) {
             return;
         }
         log!("slideshow: {} images from {at}", paths.len());
@@ -727,6 +733,27 @@ mod tests {
         h.app.show = None;
         h.app.video = None;
         assert!(crate::mpv::wait_closed(std::time::Duration::from_secs(20)), "a player still closing");
+    /// Audit N10.3: the slideshow started from the viewer on a picture turned and not saved asks what
+    /// to do with the turn, as any other way of leaving the picture; answered, it starts.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_turn_not_saved_is_asked_about_first() {
+        use crate::save_dialogs::After;
+        if crate::audit_family_1::own_folder("slideshow::tests::a_turn_not_saved_is_asked_about_first") {
+            return;
+        }
+        let (_, mut h) = crate::audit_family_1::turned_in_viewer("show-turned");
+        let ctx = h.ctx.clone();
+        h.app.act = Some(crate::actions::Act::Slideshow(None));
+        h.frame(Vec::new());
+        assert!(h.app.show.is_none() && matches!(h.app.after_turn, Some(After::Slideshow(None))), "not asked: {:?}", h.app.after_turn);
+        assert!(h.app.viewing.is_some() && h.app.turn_unsaved(), "the turn lost");
+        // Don't save.
+        let after = h.app.after_turn.take().unwrap();
+        h.app.run_after(&ctx, after);
+        assert!(h.app.show.is_some() && h.app.after_turn.is_none(), "not started once answered");
+    }
+
         println!("held: shown {seen:?}, mpv at its end {at_end:?}, next loaded {ready}, frames {frames}; let go: shown {still:?}");
         assert_eq!(seen.as_ref(), Some(&b), "the slideshow went on from a video just opened");
         assert!(frames >= 20, "not all the rest true while held (mpv at its end {at_end:?}, next loaded {ready}): the test shows nothing");

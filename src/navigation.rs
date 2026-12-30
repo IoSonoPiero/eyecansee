@@ -142,7 +142,7 @@ impl App {
                     self.listings.insert(self.dir.clone(), l);
                 }
                 // A file to select belongs to the place before.
-                self.select_after = None;
+                (self.select_after, self.grid_only) = (None, None);
                 self.listing_pending.clear();
                 self.relist_again.clear();
                 self.deleting.read_before.clear();
@@ -328,7 +328,7 @@ impl App {
         self.address = self.display(&dir);
         // A file to select belongs to the folder before (the same one sorted again keeps it).
         if dir != self.dir {
-            self.select_after = None;
+            (self.select_after, self.grid_only) = (None, None);
         }
         self.dir = dir;
         self.before_error = None;

@@ -586,6 +586,7 @@ impl App {
                 && let Some(last) = p.made.lock().unwrap().last()
             {
                 self.select_after = Some(last.clone());
+                self.grid_only = self.select_after.clone();
             }
             self.relist(dir);
         }
@@ -803,6 +804,38 @@ mod tests {
         h.app.tx.send(Msg::Pasted(Vec::new(), Ok(()))).unwrap();
         let b = h.app.files().iter().position(|f| f.path.ends_with("/b.jpg")).expect("b.jpg listed");
         h.until(|a| a.selected == b, "the last item made selected");
+    }
+
+    /// Audit N51.1: a paste that ends, or another file renamed, with the viewer open on a picture turned
+    /// and not saved: the grid selects that file, the viewer stays where it is with the turn.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_paste_leaves_the_viewer_where_it_is() {
+        if own_folder("messages::tests::a_paste_leaves_the_viewer_where_it_is") {
+            return;
+        }
+        let (dir, mut h) = crate::audit_family_1::turned_in_viewer("paste-viewer");
+        let at = |a: &crate::App, name: &str| a.files().iter().position(|f| f.path.ends_with(name));
+        std::fs::copy(dir.join("b.png"), dir.join("0 pasted.png")).unwrap();
+        let p = std::sync::Arc::new(crate::transfer::Progress::default());
+        p.made.lock().unwrap().push(format!("{}0 pasted.png", h.app.dir));
+        h.app.transfer = Some((p, false, h.app.base.clone(), h.app.dir.clone()));
+        h.frame(Vec::new());
+        h.app.tx.send(Msg::Pasted(Vec::new(), Ok(()))).unwrap();
+        h.until(|a| at(a, "/0 pasted.png").is_some_and(|i| a.selected == i), "the file pasted selected");
+        assert_eq!(h.app.viewing, at(&h.app, "/a.png"), "the viewer went to the file pasted");
+        assert!(h.app.turn_unsaved(), "the turn lost");
+        let (old, new) = (format!("{}b.png", h.app.dir), format!("{}z.png", h.app.dir));
+        std::fs::rename(dir.join("b.png"), dir.join("z.png")).unwrap();
+        h.app.renamed(&old, &new);
+        h.until(|a| at(a, "/z.png").is_some_and(|i| a.selected == i), "the file renamed selected");
+        assert!(h.app.viewing == at(&h.app, "/a.png") && h.app.turn_unsaved(), "the viewer went to the file renamed");
+        // The one shown renamed: the viewer follows it, still turned.
+        let (old, new) = (format!("{}a.png", h.app.dir), format!("{}zz.png", h.app.dir));
+        std::fs::rename(dir.join("a.png"), dir.join("zz.png")).unwrap();
+        h.app.renamed(&old, &new);
+        h.until(|a| a.listing_pending.is_empty() && at(a, "/zz.png").is_some_and(|i| a.selected == i), "the file shown renamed");
+        assert!(h.app.viewing == at(&h.app, "/zz.png") && h.app.turn_unsaved(), "the viewer left the file renamed");
     }
 
     /// Audit 1.17: what the loader read about a file besides its picture is kept for that file

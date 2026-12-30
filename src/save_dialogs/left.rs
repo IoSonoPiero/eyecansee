@@ -73,6 +73,11 @@ impl Left {
 }
 
 impl App {
+    /// The turns shown are those of the save under way.
+    pub(crate) fn turn_in_the_save(&self) -> bool {
+        self.after_save.as_ref().is_some_and(|l| l.of.turned(self.turn))
+    }
+
     /// Save chosen on leaving the image `path`, then `after`; `None`: Ctrl+S.
     pub(super) fn leaving(&self, after: impl Into<Option<After>>, path: String, told: source::Deletion) -> Leaving {
         let of = Of { turn: self.turn, page: self.page_on_screen(&path), seen: self.pages_seen(&path), note: self.only_this_page(&path) };
