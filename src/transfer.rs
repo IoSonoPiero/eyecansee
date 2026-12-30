@@ -373,8 +373,11 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     let present = Names::read_there(to, to_dir).await?;
     crate::aside_back::folder_read(to_dir, present.all());
     let here = in_own_folder(clip, to_base, to_dir, dest_place(clip, to, to_base, to_dir).await.as_ref()).await;
-    // The links left out are in the log alone.
-    let (sides_of, _) = sidecars(clip).await;
+    let (sides_of, outside) = sidecars(clip).await;
+    if !outside.is_empty() {
+        p.links_out.store(true, Ordering::Relaxed);
+        p.links_skipped.lock().unwrap().extend(outside);
+    }
     let mut plan = planned(clip, to, to_dir, &here, choices, &present, &sides_of);
     // Before anything is made; a rename (`std::fs`) keeps any name, asked below if it cannot be made.
     plan.retain(|e| renames::renamed(clip, same, e) || exact::item(clip, to, e, p));
@@ -888,8 +891,11 @@ pub(crate) mod tests {
         };
         for (cut, to) in [(false, "b"), (true, "c")] {
             assert_eq!(rt.block_on(sidecars(&clip(cut))).1, ["a/p.jpg.xmp"], "told to who copies");
-            rt.block_on(run(&clip(cut), &op, &base, &format!("{to}/"), &HashMap::new(), &Progress::default())).1.unwrap();
+            let p = Progress::default();
+            rt.block_on(run(&clip(cut), &op, &base, &format!("{to}/"), &HashMap::new(), &p)).1.unwrap();
             assert_eq!(names(to), ["p.jpg", "q.jpg", "q.jpg.xmp"], "moved: {cut}");
+            assert_eq!(*p.links_skipped.lock().unwrap(), ["a/p.jpg.xmp"], "told at the end");
+            assert!(p.links_out.load(Ordering::Relaxed));
         }
         assert_eq!(names("a"), ["p.jpg.xmp", "shared.xmp"], "the link stays where it was");
         std::fs::remove_dir_all(&dir).unwrap();
