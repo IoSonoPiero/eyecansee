@@ -203,6 +203,7 @@ mod smooth_gpu;
 mod turn_undo;
 mod motion;
 mod motion_view;
+mod mounts;
 mod mp4;
 mod mp4_data;
 mod mpv;

@@ -364,7 +364,7 @@ pub(crate) fn on_stick(file: &Path) -> bool {
     }
     #[cfg(not(windows))]
     {
-        let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+        let mounts = crate::mounts::text().unwrap_or_default();
         stick_in(&mounts, Path::new("/sys/class/block"), &devices::real_on_this_computer(file))
     }
 }

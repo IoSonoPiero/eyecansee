@@ -49,7 +49,7 @@ pub(crate) fn delete(item: &Path) -> Result<(), ::trash::Error> {
 /// `delete`, given up if `stop` comes while `item` is copied.
 pub(crate) fn delete_until(item: &Path, stop: &AtomicBool) -> Result<(), ::trash::Error> {
     #[cfg(target_os = "linux")]
-    return linux::delete(item, stop);
+    return crate::mounts::once(|| linux::delete(item, stop));
     #[cfg(not(target_os = "linux"))]
     {
         let _ = stop;

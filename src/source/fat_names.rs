@@ -16,7 +16,7 @@
 //! at all. There the two names are exchanged instead (`swap`), and nothing goes until both are written.
 //! What Windows does there was not looked at: it stays as it was.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "linux")]
 mod going;
@@ -307,17 +307,34 @@ pub(crate) fn over(temp: &Path, real: &Path, rename: impl FnOnce() -> std::io::R
 /// written over, the other is lost: it stays as it is, hidden (28/12/2026). A copy has a date of its own,
 /// and what the disk itself knows for one file with two names is no such thing.
 pub(crate) fn shared(file: &Path, photo: Option<&Path>) -> bool {
-    if !late(parent(file)) {
-        return false;
+    late(parent(file)) && {
+        let hidden = hidden_in(parent(file));
+        shared_with(file, hidden.iter().map(PathBuf::as_path).chain(photo))
     }
+}
+
+/// The files hidden in `dir` that a command of EyeCanSee left, or is making.
+pub(crate) fn hidden_in(dir: &Path) -> Vec<PathBuf> {
+    #[cfg(test)]
+    HIDDEN_READ.with(|n| n.set(n.get() + 1));
+    std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|i| super::leftover(&i.file_name().to_string_lossy())).map(|i| i.path()).collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread asked `hidden_in`.
+    pub(crate) static HIDDEN_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `shared` on a FAT disk, `others` being the files that may have the bytes of `file`: those `hidden_in` its folder.
+pub(crate) fn shared_with<'a>(file: &Path, others: impl IntoIterator<Item = &'a Path>) -> bool {
     #[cfg(unix)]
     let number = |m: &std::fs::Metadata| std::os::unix::fs::MetadataExt::ino(m);
     #[cfg(not(unix))]
     let number = |_: &std::fs::Metadata| 0;
     let what = |p: &Path| p.symlink_metadata().ok().filter(|m| m.is_file() && m.len() > 0).map(|m| (m.len(), m.modified().ok(), number(&m)));
-    let (Some(own), Ok(items)) = (what(file), std::fs::read_dir(parent(file))) else { return false };
-    let hidden = items.flatten().filter(|i| super::leftover(&i.file_name().to_string_lossy())).map(|i| i.path());
-    let twin = hidden.chain(photo.map(Path::to_path_buf)).find(|p| what(p).is_some_and(|w| (w.0, w.1) == (own.0, own.1) && w.2 != own.2));
+    let Some(own) = what(file) else { return false };
+    let twin = others.into_iter().find(|p| what(p).is_some_and(|w| (w.0, w.1) == (own.0, own.1) && w.2 != own.2));
     if let Some(twin) = &twin {
         log!("{file:?} has the size and date of {twin:?}: maybe the same bytes on the disk, left hidden");
     }

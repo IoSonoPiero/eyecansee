@@ -204,7 +204,7 @@ fn is_external(dev: &str) -> bool {
 /// Whether `path` is on an external disk, by the mount table and /sys alone.
 #[cfg(target_os = "linux")]
 pub(crate) fn on_external(path: &Path) -> bool {
-    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    let mounts = crate::mounts::text().unwrap_or_default();
     disk_of(&mounts, &real_on_this_computer(path).to_string_lossy()).is_some_and(|disk| internal::external_below(Path::new("/dev"), Path::new("/sys/class/block"), disk))
 }
 
@@ -259,7 +259,7 @@ pub fn mount_of(path: &str) -> Option<String> {
     if let Some(top) = TOPS.lock().unwrap().iter().find(|top| std::path::Path::new(path).starts_with(top)) {
         return Some(top.clone());
     }
-    let mounts = if cfg!(windows) { return None } else { std::fs::read_to_string("/proc/self/mounts").ok()? };
+    let mounts = if cfg!(windows) { return None } else { crate::mounts::text()? };
     mount_in(&mounts, path).map(|(_, mount, _)| mount)
 }
 
@@ -308,7 +308,7 @@ pub fn on_network(path: &Path) -> bool {
     if gvfs_device(&path.to_string_lossy()) {
         return false;
     }
-    std::fs::read_to_string("/proc/self/mounts").is_ok_and(|m| network_through(&m, path, |p| std::fs::read_link(p).ok()))
+    crate::mounts::text().is_some_and(|m| network_through(&m, path, |p| std::fs::read_link(p).ok()))
 }
 
 /// `on_network` asked from the window: on Linux the same (it reads only the mount table and the
@@ -331,7 +331,7 @@ fn network_through(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Optio
 /// The folder `path` of this computer where it really is (`~/NAS/Films` → `/mnt/nas-prova/Films`),
 /// as `lead` finds it in the mount table of now. For a drag (#429): a link to a share is the share.
 pub fn real_on_this_computer(path: &Path) -> std::path::PathBuf {
-    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    let mounts = crate::mounts::text().unwrap_or_default();
     lead(&mounts, path, |p| std::fs::read_link(p).ok())
 }
 
