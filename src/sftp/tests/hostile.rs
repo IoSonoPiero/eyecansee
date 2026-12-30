@@ -48,16 +48,64 @@ fn a_link_listed_as_a_folder_is_not_gone_down() {
     });
 }
 
+/// What `list`, `kinds` and `walk` say of `/many-links/` where the server never answers about a link, and
+/// how many links it was asked about: one a connection. `alone`: nor lets a second connection in.
+fn links_never_answered(alone: bool) -> Vec<(&'static str, Result<(), &'static str>, usize)> {
+    let mut said = Vec::new();
+    for way in ["list", "kinds", "walk"] {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let (server, world) = fake::start(&[]).await;
+            world.deaf.store(true, Ordering::SeqCst);
+            world.alone.store(alone, Ordering::SeqCst);
+            let r = match way {
+                "list" => server.list("many-links/").await.map(drop),
+                "kinds" => server.kinds("many-links/").await.map(drop),
+                _ => server.walk("many-links/", &Default::default()).await.map(drop),
+            };
+            said.push((way, r.map_err(|e| e.0), world.asked.lock().unwrap().len()));
+        });
+    }
+    said
+}
+
 /// N48.d2, E.50: a server that lets new connections in and never answers about the links of a folder: said
-/// so at the first ones, asked together, not after the wait of each: this server gets one a connection,
-/// and no more connections are made than for one link.
+/// so at the first ones, asked together, not after the wait of each: no more connections are made than
+/// for one link.
 #[test]
 fn a_silent_server_is_left_at_the_first_link() {
-    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-        let (server, world) = fake::start(&[]).await;
-        world.deaf.store(true, Ordering::SeqCst);
-        let listed = server.list("many-links/").await.map(|_| ());
-        assert_eq!((listed, world.asked.lock().unwrap().len()), (Err((crate::source::SILENT, server.target.host.clone())), crate::sftp::READ_TRIES as usize));
+    let tries = crate::sftp::READ_TRIES as usize;
+    assert_eq!(links_never_answered(false), ["list", "kinds", "walk"].map(|way| (way, Err(crate::source::SILENT), tries)));
+}
+
+/// E.55: the connection lost while the links of a folder are looked at, and no new one let in: said, not
+/// a folder without an error whose links to folders are files.
+#[test]
+fn no_new_connection_ends_the_listing_at_the_first_link() {
+    assert_eq!(links_never_answered(true), ["list", "kinds", "walk"].map(|way| (way, Err("error-login-ssh"), 1)));
+}
+
+/// E.55: a link the server answers about with a no (nothing there, no permission, a plain failure) is an
+/// answer: it stays in the listing, as a file, with all the others. `/lf/` has a file, a folder's link,
+/// and those of two photos: `gone.jpg` leads nowhere, `long.jpg` is refused here.
+#[test]
+fn a_link_refused_stays_in_the_listing() {
+    use russh_sftp::protocol::StatusCode;
+    use std::collections::BTreeMap;
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        for (how, id) in [(StatusCode::PermissionDenied, "error-permission"), (StatusCode::Failure, "error-detail")] {
+            let (server, world) = fake::start(&[]).await;
+            world.untold.lock().unwrap().insert("/lf/long.jpg".into(), how);
+            let listed = server.list("lf/").await.unwrap();
+            let files: Vec<_> = listed.files.iter().map(|f| f.path.as_str()).collect();
+            assert_eq!((files, listed.dirs), (vec!["lf/a.jpg", "lf/gone.jpg", "lf/long.jpg"], vec!["lf/out/".to_string()]), "{id}");
+            let kinds: BTreeMap<String, bool> = server.kinds("lf/").await.unwrap().into_iter().collect();
+            assert_eq!(kinds, [("a.jpg", false), ("gone.jpg", false), ("long.jpg", false), ("out", true)].map(|(n, folder)| (n.to_string(), folder)).into(), "{id}");
+            // A copy names them as not read, and goes on.
+            let p = crate::transfer::Progress::default();
+            assert!(server.walk("lf/", &p).await.is_ok(), "{id}");
+            let failed: BTreeMap<String, &str> = p.failed.lock().unwrap().iter().map(|(path, e)| (path.clone(), e.0)).collect();
+            assert_eq!(failed, [("lf/gone.jpg", crate::source::NOT_FOUND), ("lf/long.jpg", id)].map(|(path, id)| (path.to_string(), id)).into());
+        }
     });
 }
 

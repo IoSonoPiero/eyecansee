@@ -69,7 +69,7 @@ fn spb_a_file_not_told_stays() {
         std::fs::create_dir(d.0.join("to")).unwrap();
         let refuse = || {
             world.asked.lock().unwrap().clear();
-            world.untold.lock().unwrap().insert("/up/bb.jpg".into());
+            world.untold.lock().unwrap().insert("/up/bb.jpg".into(), russh_sftp::protocol::StatusCode::Failure);
         };
         let (gone, r, p) = pasted(op.clone(), &d.store("to"), &paths, true, first_there, refuse).await;
         assert_eq!((r, not_read(&p), gone), (Ok(()), vec![], vec!["up/aa.jpg".to_string(), "up/cc.jpg".into()]));

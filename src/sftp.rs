@@ -17,9 +17,10 @@ use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, SftpHandle, StatusCode};
 
 use crate::source::grown::{Span, grew};
-use crate::source::{Error, Listing, NOT_FOUND, SILENT};
+use crate::source::{Error, NOT_FOUND, SILENT};
 
 mod connect;
+mod links;
 mod lost;
 mod stamp;
 mod watch;
@@ -247,7 +248,16 @@ impl Server {
     }
 
     async fn stat(&self, path: &str) -> Result<FileAttributes, Error> {
-        retry!(self, path, READ_TRIES, |c| c.ask(c.raw.stat(abs(path))).await.map(|a| a.attrs))
+        self.answer(path).await?
+    }
+
+    /// `stat` as the server answers it, a no too; the error outside: no answer came, on a new connection
+    /// neither, or none could be made (audit 0.80.0 E.55).
+    async fn answer(&self, path: &str) -> Result<Result<FileAttributes, Error>, Error> {
+        retry!(self, path, READ_TRIES, |c| match c.ask(c.raw.stat(abs(path))).await {
+            Err(e) if !lost(c.handle.is_closed(), &e) => Ok(Err(error(e, path, &self.target.host))),
+            r => r.map(|a| Ok(a.attrs)),
+        })
     }
 
     /// Everything in a folder but "." and "..", with its attributes.
@@ -255,58 +265,8 @@ impl Server {
         retry!(self, dir, READ_TRIES, |c| read_dir(c, dir).await)?
     }
 
-    /// The attributes `a` of the entry `path`, those of what it leads to for a symlink: asked, one
-    /// request. The listing has those of the link itself, its size the few bytes of the path it
-    /// holds (24/12, SPL).
-    async fn led_to(&self, path: &str, a: &FileAttributes) -> Result<FileAttributes, Error> {
-        if a.file_type().is_symlink() { self.stat(path).await } else { Ok(a.clone()) }
-    }
-
-    /// The `entries` of `dir`, in their order, each with what it leads to (`led_to`): the links asked
-    /// about `IN_FLIGHT` at a time (audit 30/12 N03.d1).
-    fn led_all(&self, dir: &str, entries: Vec<(String, FileAttributes)>) -> impl futures_util::Stream<Item = (String, FileAttributes, Result<FileAttributes, Error>)> {
-        use futures_util::StreamExt;
-        let ask = move |(name, a): (String, FileAttributes)| {
-            let path = format!("{dir}{name}");
-            async move {
-                let real = self.led_to(&path, &a).await;
-                (name, a, real)
-            }
-        };
-        futures_util::stream::iter(entries).map(ask).buffered(IN_FLIGHT)
-    }
-
-    pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
-        use futures_util::StreamExt;
-        let mut listing = Listing::default();
-        let mut entries = std::pin::pin!(self.led_all(dir, self.entries(dir).await?));
-        while let Some((name, a, real)) = entries.next().await {
-            let real = match real {
-                // The server has stopped: no waiting again for each link after it (audit 30/12 N48.d2).
-                Err(e) if e.0 == SILENT => return Err(e),
-                real => real,
-            };
-            let is_dir = real.as_ref().is_ok_and(|r| r.file_type().is_dir());
-            let path = format!("{dir}{name}{}", if is_dir { "/" } else { "" });
-            let modified = a.mtime.map(|t| t.to_string()).unwrap_or_default();
-            let size = real.map_or(a.size, |r| r.size).unwrap_or(0);
-            // A trash that is a link is none (audit of 30/12, S30b.4).
-            let linked = is_dir && name == crate::source::TRASH_DIR && a.file_type().is_symlink();
-            listing.add(path, &name, is_dir, size, modified, !linked);
-        }
-        listing.sort();
-        Ok(listing)
-    }
-
     pub async fn names(&self, dir: &str) -> Result<HashSet<String>, Error> {
         Ok(self.entries(dir).await?.into_iter().map(|(n, _)| n).collect())
-    }
-
-    /// `names`, each with whether it is a folder (`Store::entries`); a link is followed.
-    pub async fn kinds(&self, dir: &str) -> Result<Vec<(String, bool)>, Error> {
-        use futures_util::StreamExt;
-        let entries = self.led_all(dir, self.entries(dir).await?);
-        Ok(entries.map(|(n, _, real)| (n, real.is_ok_and(|r| r.file_type().is_dir()))).collect().await)
     }
 
     pub async fn size(&self, path: &str) -> Result<u64, Error> {
@@ -467,69 +427,6 @@ impl Server {
     /// Removes an empty folder; the server refuses one that is not.
     pub async fn remove_dir(&self, path: &str) -> Result<(), Error> {
         self.remove(path, true).await
-    }
-
-    /// Everything below a folder, hidden items and EyeCanSee's trash folders too
-    /// (`transfer::place`), folders before what they contain: path and size (folders end in "/",
-    /// size 0).
-    /// A link to a folder is followed only when it leads out of every folder walked so far: one to
-    /// the folder itself, to a folder above or to a folder inside is left out, so the same files
-    /// do not come again and again (#183).
-    pub async fn walk(&self, dir: &str, p: &crate::transfer::Progress) -> Result<Vec<(String, u64)>, Error> {
-        let mut found = Vec::new();
-        let mut todo = vec![dir.to_string()];
-        // The real paths of the folders walked from the top: the first one and each link followed.
-        let mut roots = vec![self.real_path(dir).await?];
-        while let Some(d) = todo.pop() {
-            if p.cancel.load(Ordering::Relaxed) {
-                return Err(("error-cancelled", String::new()));
-            }
-            crate::source::too_deep(dir, &d)?;
-            *p.current.lock().unwrap() = d.clone();
-            for (name, a) in self.entries(&d).await? {
-                let path = format!("{d}{name}");
-                let real = match self.led_to(&path, &a).await {
-                    Ok(real) => real,
-                    Err(e) if e.0 == SILENT => return Err(e),
-                    // Never copied by the size of the link: cut there without a word, and a move
-                    // would then delete the link (24/12, SPL; on FTP `ftp::tree`).
-                    Err(e) => {
-                        log!("sftp: {path:?} left out of the walk, what it leads to not known: {e:?}");
-                        p.failed.lock().unwrap().push((path, e));
-                        continue;
-                    }
-                };
-                if real.file_type().is_dir() {
-                    if a.file_type().is_symlink() && !self.new_root(&path, &mut roots).await {
-                        log!("sftp: {path:?} left out of the walk: a link to a folder walked anyway");
-                        p.links_skipped.lock().unwrap().push(path.clone());
-                        continue;
-                    }
-                    found.push((format!("{path}/"), 0));
-                    todo.push(format!("{path}/"));
-                } else {
-                    if let Some(date) = real.mtime {
-                        p.last.dated(&path, date.into());
-                        p.dates.saw(&path, &date.to_string());
-                    }
-                    found.push((path, real.size.unwrap_or(0)));
-                }
-                p.found.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        found.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(found)
-    }
-
-    /// Whether the link `path` leads out of every folder in `roots` and around none of them; if
-    /// so, its real path joins them. A link that cannot be resolved is not followed.
-    async fn new_root(&self, path: &str, roots: &mut Vec<String>) -> bool {
-        let Ok(real) = self.real_path(path).await else { return false };
-        if roots.iter().any(|r| within(&real, r) || within(r, &real)) {
-            return false;
-        }
-        roots.push(real);
-        true
     }
 
     /// Reads `span` of a file in chunks of `chunk` bytes, handing each to `push`.
@@ -806,12 +703,6 @@ async fn read_piece(c: &Conn, handle: &SftpHandle, at: u64, n: u32) -> Result<Ve
     Ok(data)
 }
 
-/// Whether the absolute path `path` is `folder` or lies below it.
-fn within(path: &str, folder: &str) -> bool {
-    let (path, folder) = (path.trim_end_matches('/'), folder.trim_end_matches('/'));
-    path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use crate::source::grown::Span;
@@ -1057,12 +948,13 @@ pub(crate) mod tests {
     /// A path is within a folder when it is the folder or lies below it, the root holding all.
     #[test]
     fn path_within_folder() {
-        assert!(super::within("/a/b", "/a"));
-        assert!(super::within("/a/", "/a"));
-        assert!(super::within("/a", "/"));
-        assert!(super::within("/", "/"));
-        assert!(!super::within("/ab", "/a"));
-        assert!(!super::within("/a", "/a/b"));
+        use super::links::within;
+        assert!(within("/a/b", "/a"));
+        assert!(within("/a/", "/a"));
+        assert!(within("/a", "/"));
+        assert!(within("/", "/"));
+        assert!(!within("/ab", "/a"));
+        assert!(!within("/a", "/a/b"));
     }
 
     /// Audit 2.16 (SFTP): a folder with a link to itself (`loop/again` → `loop/`) must be walked
