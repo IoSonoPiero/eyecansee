@@ -155,12 +155,12 @@ fn read_plain(bytes: &[u8], sibling: Sibling, limit: crate::model_limit::Limit) 
     let mut extra: Extra = (Vec::new(), Vec::new(), HashMap::new(), HashSet::new(), 0);
     // The materials' pictures, read once: in the file, in base64, or next to it; decoded in
     // parallel (a 2048² picture takes ~30 ms).
-    let mut wanted: Vec<gltf::Image> = Vec::new();
+    let (mut wanted, mut met): (Vec<gltf::Image>, HashSet<usize>) = Default::default();
     for mat in g.document.materials() {
         let pbr = mat.pbr_metallic_roughness();
         let textures = [base(&mat).0.map(|t| t.texture()), pbr.metallic_roughness_texture().map(|t| t.texture()), mat.normal_texture().map(|t| t.texture()), mat.occlusion_texture().map(|t| t.texture()), mat.emissive_texture().map(|t| t.texture())];
         for img in textures.into_iter().flatten().map(|t| t.source()) {
-            if !wanted.iter().any(|w| w.index() == img.index()) {
+            if met.insert(img.index()) {
                 wanted.push(img);
             }
         }
@@ -183,9 +183,10 @@ fn read_plain(bytes: &[u8], sibling: Sibling, limit: crate::model_limit::Limit) 
         }
         let (now, rest) = left.split_at(left.len().min(room).min(PICTURES_AT_ONCE));
         let bytes: Vec<Option<Vec<u8>>> = now.iter().map(read).collect();
-        let decoded: Vec<Option<image::RgbaImage>> = bytes.into_par_iter().map(|d| d.and_then(|d| image::load_from_memory(&d).ok()).map(|i| i.to_rgba8())).collect();
+        let rgba = |(img, cut): crate::model::Picture| (img.into_rgba8().into(), cut);
+        let decoded: Vec<Option<crate::model::Picture>> = bytes.into_par_iter().map(|d| d.and_then(|d| crate::model::picture(&d)).map(rgba)).collect();
         for (img, pic) in now.iter().zip(decoded) {
-            let k = pic.map_or(0, |p| b.texture(p));
+            let k = pic.map_or(0, |p| b.keep(p));
             extra.2.insert(img.index(), k);
         }
         left = rest;

@@ -106,6 +106,33 @@ impl Default for Surface {
 /// Pictures in one model, and their long side: enough for the screen, not too much memory.
 pub(crate) const MAX_TEXTURES: usize = 64;
 pub(crate) const TEXTURE_SIDE: u32 = 2048;
+/// The longest side a picture of a material may have in its file: the largest graphics cards take.
+const PICTURE_SIDE: u32 = 16_384;
+
+/// A picture of a material as read (`picture`), and what of it was not kept (`Mesh::pictures_cut`).
+pub(crate) type Picture = (image::DynamicImage, Option<&'static str>);
+
+/// The picture of a material in `bytes`, made smaller beyond `TEXTURE_SIDE` with its pixels as they
+/// are in the file, before they become RGBA: one in grey, at the most the library decodes, took five
+/// times as much (audit 30/12, N56.1). One beyond that, or `PICTURE_SIDE`, is empty, left out.
+pub(crate) fn picture(bytes: &[u8]) -> Option<Picture> {
+    use crate::model_export::{LOST_LEFT_OUT, LOST_SMALLER};
+    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    (limits.max_image_width, limits.max_image_height) = (Some(PICTURE_SIDE), Some(PICTURE_SIDE));
+    reader.limits(limits);
+    let img = match reader.decode() {
+        Ok(img) => img,
+        Err(image::ImageError::Limits(_)) => return Some((image::DynamicImage::new_rgba8(0, 0), Some(LOST_LEFT_OUT))),
+        Err(_) => return None,
+    };
+    let (w, h) = (img.width(), img.height());
+    let long = w.max(h);
+    if long <= TEXTURE_SIDE {
+        return Some((img, None));
+    }
+    Some((img.thumbnail_exact((w * TEXTURE_SIDE / long).max(1), (h * TEXTURE_SIDE / long).max(1)), Some(LOST_SMALLER)))
+}
 
 /// A triangle's texture: its corners on the picture and which picture (`Builder::texture`).
 pub(crate) type Textured = ([[f32; 2]; 3], u16);
@@ -133,6 +160,9 @@ pub(crate) struct Builder {
     /// Pictures already read by `texture_file`, by the name the model gives them.
     named: std::collections::HashMap<String, u16>,
     surfaces: Vec<Surface>,
+    /// The number of each of `surfaces`, by its numbers' bits and its pictures: looked for at each
+    /// part placed, one after the other it took minutes (audit 30/12, C30b.d3).
+    surface_of: std::collections::HashMap<([u32; 6], [u16; 4]), u16>,
     /// Per triangle, as `colors`: surface and normals (`Shine`).
     shine: Vec<(u16, Option<[[f32; 3]; 3]>)>,
     /// Nodes and instances placed so far (`visit`), points and triangles brought (`Limit::offered`).
@@ -239,47 +269,57 @@ impl Builder {
         MAX_TEXTURES.saturating_sub(self.textures.len())
     }
 
-    /// A picture for the triangles that follow, made smaller beyond `TEXTURE_SIDE`: its number
+    /// What of a picture was not kept, said once (`Mesh::pictures_cut`).
+    pub(crate) fn note_cut(&mut self, cut: Option<&'static str>) {
+        self.cut.extend(cut.filter(|id| !self.cut.contains(id)));
+    }
+
+    /// `texture` of a picture as `picture` read it.
+    pub(crate) fn keep(&mut self, (img, cut): Picture) -> u16 {
+        self.note_cut(cut);
+        self.texture(img.into_rgba8())
+    }
+
+    /// A picture for the triangles that follow, within `TEXTURE_SIDE` (`picture`): its number
     /// for `add_textured`, or 0 when the model has too many already.
     pub(crate) fn texture(&mut self, img: image::RgbaImage) -> u16 {
         if self.textures.len() >= MAX_TEXTURES || img.width() == 0 || img.height() == 0 {
-            if self.textures.len() >= MAX_TEXTURES && !self.cut.contains(&crate::model_export::LOST_LEFT_OUT) {
-                self.cut.push(crate::model_export::LOST_LEFT_OUT);
-            }
+            self.note_cut((self.textures.len() >= MAX_TEXTURES).then_some(crate::model_export::LOST_LEFT_OUT));
             return 0;
         }
-        let img = if img.width().max(img.height()) > TEXTURE_SIDE {
-            if !self.cut.contains(&crate::model_export::LOST_SMALLER) {
-                self.cut.push(crate::model_export::LOST_SMALLER);
-            }
-            image::imageops::thumbnail(&img, TEXTURE_SIDE.min(img.width() * TEXTURE_SIDE / img.width().max(img.height())).max(1), (img.height() * TEXTURE_SIDE / img.width().max(img.height())).max(1))
-        } else {
-            img
-        };
         self.textures.push(std::sync::Arc::new(img));
         self.textures.len() as u16
     }
 
     /// A surface for the triangles that follow: its number for `add_shiny`, the same for the same.
     pub(crate) fn surface(&mut self, s: Surface) -> u16 {
-        match self.surfaces.iter().position(|o| *o == s) {
-            Some(i) => i as u16 + 1,
-            None if self.surfaces.len() < u16::MAX as usize - 1 => {
-                self.surfaces.push(s);
-                self.surfaces.len() as u16
-            }
-            None => 0,
+        let numbers = [s.metallic, s.roughness, s.occlusion, s.glow[0], s.glow[1], s.glow[2]].map(f32::to_bits);
+        let key = (numbers, [s.bumps, s.rough_metal, s.occlusion_map, s.glow_map]);
+        if let Some(&k) = self.surface_of.get(&key) {
+            return k;
         }
+        if self.surfaces.len() >= u16::MAX as usize - 1 {
+            return 0;
+        }
+        self.surfaces.push(s);
+        self.surface_of.insert(key, self.surfaces.len() as u16);
+        self.surfaces.len() as u16
     }
 
     /// The picture in the file `name` next to the model, read once: as the model writes it, or
     /// just its file name (paths of the author's computer). As `texture`, 0 when unreadable.
+    /// Beyond 4 × `MAX_TEXTURES` names no more are looked for: each is asked of the zip, the phone or
+    /// the server, there or not (audit 30/12, C30b.d2).
     pub(crate) fn texture_file(&mut self, name: &str, sibling: Sibling) -> u16 {
         if let Some(&k) = self.named.get(name) {
             return k;
         }
+        if self.named.len() >= 4 * MAX_TEXTURES {
+            self.note_cut(Some(crate::model_export::LOST_LEFT_OUT));
+            return 0;
+        }
         let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
-        let k = [name, base].into_iter().find_map(sibling).and_then(|d| image::load_from_memory(&d).ok()).map_or(0, |i| self.texture(i.to_rgba8()));
+        let k = [name, base].into_iter().find_map(sibling).and_then(|d| picture(&d)).map_or(0, |p| self.keep(p));
         self.named.insert(name.to_owned(), k);
         k
     }
@@ -653,7 +693,82 @@ pub(crate) fn rotation(axis: [f32; 3], angle: f32) -> Mat4 {
 pub(crate) mod said_tests;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    /// A PNG of one grey, a byte a pixel: a few KB.
+    pub(crate) fn grey_png(w: u32, h: u32) -> Vec<u8> {
+        let mut png = Vec::new();
+        image::GrayImage::from_pixel(w, h, image::Luma([90])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        png
+    }
+
+    /// Audit 30/12, N56.1: a picture of a material became RGBA at its full size before it was made
+    /// smaller: one in grey, a byte a pixel, took five times what the library allows it (2.5 GB for a
+    /// file of 1 MB), and a glTF reads three together. Here 4096 × 4096, 16 MB decoded: 80 MB
+    /// before. The three ways a picture is read, on the thread that counts.
+    #[test]
+    fn a_large_grey_picture_is_made_smaller_before_its_colours() {
+        let png = grey_png(4096, 4096);
+        let next = |n: &str| (n == "a.png").then(|| png.clone());
+        let mut b = super::Builder::default();
+        let (k, peak) = crate::test_alloc::peak(|| b.texture_file("a.png", &next));
+        assert_eq!((k, b.textures[0].dimensions(), b.cut.as_slice()), (1, (2048, 2048), &[crate::model_export::LOST_SMALLER][..]));
+        assert_eq!(b.textures[0].get_pixel(2047, 5).0, [90, 90, 90, 255]);
+        assert!(peak < 48 << 20, "a picture next to the model: {peak} bytes held");
+        let obj = "mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m\nf 1 2 3\n";
+        let files = |n: &str| if n == "a.mtl" { Some(b"newmtl m\nnorm a.png\n".to_vec()) } else { next(n) };
+        let (r, peak) = crate::test_alloc::peak(|| super::parse_with(obj.as_bytes(), "a.obj", &files).map(|m| m.tris.len()));
+        assert_eq!(r, Ok(1));
+        assert!(peak < 48 << 20, "a normal map: {peak} bytes held");
+        let gltf = r#"{"asset":{"version":"2.0"},"buffers":[{"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA","byteLength":36}],"bufferViews":[{"buffer":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","max":[1,1,0],"min":[0,0,0]}],"images":[{"uri":"a.png"}],"textures":[{"source":0}],"materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0}"#;
+        // One thread for the pictures, the one that counts.
+        let one = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let (r, peak) = one.install(|| crate::test_alloc::peak(|| super::parse_with(gltf.as_bytes(), "a.gltf", &|n| (n == "a.png").then(|| png.clone())).map(|m| m.tris.len())));
+        assert_eq!(r, Ok(1));
+        assert!(peak < 48 << 20, "a glTF: {peak} bytes held");
+    }
+
+    /// Audit 30/12, N56.1 (N56.d2, N56.d3): a picture of a material has a cap on its sides too, not
+    /// only on its pixels; one beyond is left out, and the end of an export says so.
+    #[test]
+    fn a_picture_too_long_on_a_side_is_left_out() {
+        for (w, h, shown) in [(16_384, 1, true), (1, 16_384, true), (16_385, 1, false), (1, 16_385, false), (3_000_000, 1, false)] {
+            let mut b = super::Builder::default();
+            let k = b.texture_file("a.png", &|_| Some(grey_png(w, h)));
+            assert_eq!((k, b.cut.as_slice()), if shown { (1, &[crate::model_export::LOST_SMALLER][..]) } else { (0, &[crate::model_export::LOST_LEFT_OUT][..]) }, "{w} × {h}");
+            assert_eq!(b.textures.first().map(|t| t.dimensions()), shown.then_some((w.min(2048), h.min(2048))), "{w} × {h}");
+        }
+    }
+
+    /// Audit 30/12, C30b.d2: each picture a model names is looked for next to it, in its zip, on the
+    /// phone or on the server; a model that names more and more of them, none there, no longer goes on
+    /// asking.
+    #[test]
+    fn pictures_not_there_are_not_asked_for_without_end() {
+        let asked = std::cell::RefCell::new(std::collections::HashSet::new());
+        let mut b = super::Builder::default();
+        for i in 0..1000 {
+            let next = |n: &str| {
+                asked.borrow_mut().insert(n.to_string());
+                None
+            };
+            assert_eq!(b.texture_file(&format!("made-up-{i}.png"), &next), 0);
+        }
+        assert_eq!(asked.borrow().len(), 4 * super::MAX_TEXTURES);
+        assert_eq!(b.cut, [crate::model_export::LOST_LEFT_OUT]);
+    }
+
+    /// Audit 30/12, C30b.d3: a surface was compared with all those before it, up to 65,534, at each
+    /// part placed; now it is found by its numbers. One that is not a number, never the same as
+    /// itself, added a surface each time.
+    #[test]
+    fn a_surface_is_found_by_its_numbers() {
+        let mut b = super::Builder::default();
+        let odd = super::Surface { roughness: f32::NAN, ..Default::default() };
+        let glossy = super::Surface { roughness: 0.25, ..Default::default() };
+        assert_eq!([odd, glossy, odd, glossy].map(|s| b.surface(s)), [1, 2, 1, 2]);
+        assert_eq!(b.surfaces.len(), 2);
+    }
+
     /// D1: a binary STL with a byte after its triangles is read by stl_io as binary, at the cap
     /// of binary STL, not at the one of STL in text.
     #[test]

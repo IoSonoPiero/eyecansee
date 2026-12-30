@@ -39,9 +39,9 @@ fn file_name(t: &str) -> &str {
 /// height map in grey (classic `map_Bump`), which would light the model wrongly.
 fn normal_map(b: &mut Builder, name: &str, sibling: Sibling) -> u16 {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    let Some(img) = [name, base].into_iter().find_map(sibling).and_then(|d| image::load_from_memory(&d).ok()) else { return 0 };
-    let img = img.to_rgba8();
-    if is_normal_map(&img) { b.texture(img) } else { 0 }
+    let Some((img, cut)) = [name, base].into_iter().find_map(sibling).and_then(|d| crate::model::picture(&d)) else { return 0 };
+    let img = img.into_rgba8();
+    if is_normal_map(&img) { b.keep((img.into(), cut)) } else { 0 }
 }
 
 /// Bluish on average, as normal maps are (pointing out of the surface is blue), and not grey.
