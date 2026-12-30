@@ -412,7 +412,8 @@ mod tests {
         let raw = format!("write, context: {{ path: c.jpg }} => made up (os error {})", if cfg!(windows) { 433 } else { 19 });
         for (lang, why) in [("en", "the disk was disconnected"), ("it", "il disco è stato scollegato")] {
             let gone = end(lang, false, "/in/", Ok(()), [&[], &[], &[]], &[("a/c.jpg", ("error-detail", raw.clone()))]).unwrap();
-            assert!([plain(&gone.text), gone.copy.unwrap()].iter().all(|t| t.contains(&format!("\n- a/c.jpg: {why}\n"))), "{lang}: {}", gone.text);
+            let (text, copy) = (plain(&gone.text), gone.copy.unwrap());
+            assert!(text.contains(&format!("\n- a/c.jpg: {why}\n")) && copy.contains(&format!("\n- a/c.jpg: {why}.\n")), "{lang}: {text}\n{copy}");
         }
         // Not made by a phone that gives no reason (24/12): in the same list, not among the names.
         let phone = |lang| end(lang, false, "/in/", Ok(()), [&[], &[], &[]], &[("a/b.jpg", (crate::mtp::UNEXPLAINED, "b.jpg".into()))]).unwrap();

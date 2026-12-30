@@ -185,7 +185,7 @@ fn one_picture_into_a_disk() {
     std::fs::remove_dir_all(&dir).unwrap();
     let failed = p.failed.lock().unwrap();
     let said = ["en", "it"].map(|lang| failed.iter().map(|(id, detail)| crate::i18n::I18n::new(lang).error(id, detail)).collect::<Vec<_>>());
-    assert_eq!(said, [["b.tif: the disk was disconnected"], ["b.tif: il disco è stato scollegato"]]);
+    assert_eq!(said, [["\"b.tif\": the disk was disconnected."], ["\"b.tif\": il disco è stato scollegato."]]);
 }
 
 /// D459: the folder the new files go into, not made as its stick was pulled out: said on top, no picture

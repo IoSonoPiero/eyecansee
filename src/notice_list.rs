@@ -22,9 +22,10 @@ pub(crate) fn item(name: &str) -> String {
 }
 
 /// `said`, an error of the file `name`, to go after its name: without it when it starts with it
-/// ("a.mkv: the file is damaged…"), which showed it twice (Piero, 27/12).
+/// ("a.mkv: the file is damaged…", or with the name in quotes), which showed it twice (Piero, 27/12).
 pub(crate) fn past_name<'a>(name: &str, said: &'a str) -> &'a str {
-    said.strip_prefix(name).and_then(|rest| rest.strip_prefix(": ")).unwrap_or(said)
+    let after = |start: &str| said.strip_prefix(start).and_then(|rest| rest.strip_prefix(": "));
+    after(name).or_else(|| after(&format!("\"{name}\""))).unwrap_or(said)
 }
 
 /// `name` (a path shown) in the quotes of the names in the other windows when it starts or ends
@@ -405,11 +406,14 @@ mod tests {
             for ((lang, heading), why) in [("en", "1 error"), ("it", "1 errore")].into_iter().zip(words) {
                 let n = turned(&I18n::new(lang), "Title".into(), "Done.", &[], &[], &[(name.to_string(), error.clone())]);
                 let said = format!("Done.\n\n{heading}\n- {name}: {why}");
-                assert_eq!((plain(&n.text), n.copy), (said.clone(), Some(said)), "{lang} {error:?}");
+                // What the system said is a sentence in Copy.
+                let copy = if error.0 == "error-detail" { format!("{said}.") } else { said.clone() };
+                assert_eq!((plain(&n.text), n.copy), (said, Some(copy)), "{lang} {error:?}");
             }
         }
-        // Only its own name, at the start.
+        // Only its own name, at the start, in quotes or not.
         assert_eq!((past_name("a.mkv", "a.mkv.old: x"), past_name("a.mkv", "of a.mkv: x")), ("a.mkv.old: x", "of a.mkv: x"));
+        assert_eq!((past_name("a.mkv", "\"a.mkv\": x"), past_name("a.mkv", "\"a.mkv\" is not there")), ("x", "\"a.mkv\" is not there"));
     }
 
     /// A message with parts (`told`), as the end of an export has it: the heading of each part in

@@ -2515,8 +2515,8 @@ fault-no-space-replace = { $known ->
         Libera un po' di spazio e riprova.
 }
 fault-too-large = { $known ->
-    [yes] **"{ $name }"** è troppo grande per questo disco: alcuni dischi, come le chiavette FAT32, accettano file fino a 4 GB.
-   *[no] Il file è troppo grande per questo disco: alcuni dischi, come le chiavette FAT32, accettano file fino a 4 GB.
+    [yes] **"{ $name }"** è troppo grande per questo disco: alcuni dischi, come le chiavette FAT32, accettano solo file più piccoli di 4 GB.
+   *[no] Il file è troppo grande per questo disco: alcuni dischi, come le chiavette FAT32, accettano solo file più piccoli di 4 GB.
 }
 fault-not-found = { $known ->
     [yes] **"{ $name }"** non c'è più: forse è stato spostato, rinominato o eliminato.
@@ -2535,7 +2535,7 @@ fault-bad-name = { $known ->
    *[no] Il nome non è accettato lì: è troppo lungo o ha caratteri che questo disco non permette.
 }
 fault-unplugged = { $known ->
-    [yes] **{ $name }**: il disco è stato scollegato
+    [yes] **"{ $name }"**: il disco è stato scollegato.
    *[no] Il disco è stato scollegato.
 }
 # As the sentences above, in a few words after a file's name in the list of a message.
@@ -2568,7 +2568,7 @@ cert-title = Nuovo server FTPS
 cert-changed-title = Certificato FTPS cambiato
 sftp-rsa-title = Meglio cambiare questa chiave RSA
 edit-overwrite-title = Sovrascrivi l'originale
-dup-ask-title = Cerca duplicati
+dup-ask-title = Trova duplicati
 vault-plain-title = Server salvati in chiaro
 vault-rewritten-title = File dei server scritto di nuovo
 # $error: perché, poi kept-original-phone o kept-original-server, tranne quando un file o una cartella lì non si trova.
@@ -2918,13 +2918,13 @@ kiod-free = Libera il telefono
 
 # Trova duplicati
 menu-duplicates = Trova duplicati…
-dup-ask = Cercare le immagini identiche in **{ $folder }**?
+dup-ask = Cercare i file identici in **{ $folder }**?
 
-    Identiche vuol dire lo stesso contenuto, anche con un altro nome.
+    Identici vuol dire lo stesso contenuto, anche con un altro nome.
 dup-sub = Anche nelle sottocartelle
-dup-phone = Sul telefono ci vuole tempo: ogni immagine che potrebbe essere una copia viene letta per intero.
+dup-phone = Sul telefono ci vuole tempo: ogni file che potrebbe essere una copia viene letto per intero.
 dup-search = Cerca
-dup-searching = Ricerca delle immagini identiche…
+dup-searching = Ricerca dei file identici…
 dup-progress = Esaminati { $n } file su { $m }, { $size } letti
 dup-title = Duplicati in { $folder }
 dup-order = Ordine
@@ -3073,6 +3073,7 @@ summary-not-done = { $n ->
 }
 summary-nothing = Nessun file è stato salvato.
 summary-took = Ci sono voluti { $time }.
+summary-took-moment = Ci è voluto meno di un secondo.
 summary-sizes = Peso dei file: { $before } prima, { $after } dopo ({ $percent }%).
 summary-kind = { $n ->
     [one] 1 file di un tipo su cui questa voce non lavora
@@ -3327,8 +3328,8 @@ off-not-viewer = Solo nel visore.
 off-copy-image-audio = Un file audio non ha un'immagine da copiare.
 off-copy-image-busy = Aspetta: l'immagine di prima è ancora in preparazione.
 off-copy-frame-wait = Il fotogramma si può copiare quando il video si è aperto nel visore.
-off-copy-image-pdf = Sui PDF non ancora: seleziona il testo e copialo con Ctrl + C.
-off-save-as-pdf = Salva come… non lavora ancora sui PDF.
+off-copy-image-pdf = Sui PDF no: seleziona il testo e copialo con Ctrl + C.
+off-save-as-pdf = Salva come… non lavora sui PDF.
 off-no-show = Nessuna immagine o video in questa cartella.
 off-no-file = Seleziona prima uno o più file.
 off-save-model = Un modello 3D non si salva sopra il suo file. Usa Salva come… per farne un'immagine, o Esporta come modello 3D… per una copia in un altro formato 3D.
@@ -3508,7 +3509,7 @@ tip-models-text =
 
     Trascina o usa le frecce per ruotare un modello, la rotellina per ingrandire; un disegno si sposta trascinandolo, e **Ctrl + L** ne accende e spegne i livelli. Con **M** prendi le misure, sui modelli e sui disegni.
 tip-duplicates-title = Trovare i duplicati
-tip-duplicates-text = **Strumenti > Trova duplicati…** (**Ctrl + D**) trova le immagini identiche di una cartella, anche con un altro nome o in una sottocartella, sul computer, su un disco, su un telefono o su un server. Scegli tu le copie da eliminare; una resta sempre.
+tip-duplicates-text = **Strumenti > Trova duplicati…** (**Ctrl + D**) trova i file identici di una cartella, anche con un altro nome o in una sottocartella, sul computer, su un disco, su un telefono o su un server. Scegli tu le copie da eliminare; una resta sempre.
 tip-trash-title = Eliminato per sbaglio?
 tip-trash-text = I file eliminati da questo computer vanno nel cestino di sistema. Telefoni e server non hanno un cestino che EyeCanSee possa usare: EyeCanSee ne tiene uno suo in ogni cartella. Una striscia in cima alla cartella lo dice; con **Apri il cestino** puoi ripristinare i file.
 tip-details-title = Più dati sotto le miniature
@@ -3872,7 +3873,7 @@ crypt-err-key = Questo file si apre con una chiave, non con una password: EyeCan
 crypt-err-work = Per provare la password questo file chiede troppa memoria: è rovinato, o fatto apposta per bloccare il computer.
 crypt-err-name = Dentro c'è un nome che porta fuori dalla cartella, **"{ $name }"**: non è stato scritto niente.
 crypt-err-space = Non c'è abbastanza spazio: servono { $needed }, liberi { $free }.
-crypt-err-fat = Questo disco (FAT32) non tiene file oltre 4 GB. Copia prima i file su un altro disco, o cifra meno file alla volta.
+crypt-err-fat = Questo disco (FAT32) tiene solo file più piccoli di 4 GB. Copia prima i file su un altro disco, o cifra meno file alla volta.
 crypt-err-disk = **"{ $name }"** è un altro disco o una cartella di rete: lì gli originali non si possono distruggere insieme agli altri. Tieni gli originali, oppure apri quel disco e cifra i suoi file da lì.
 crypt-err-changed = **"{ $name }"** è cambiato durante la cifratura: chiudi il programma che lo usa e riprova.
 crypt-err-check = Riletto dal disco, il file cifrato non è uguale a **"{ $name }"**: è stato cancellato. Il disco può avere un problema.
