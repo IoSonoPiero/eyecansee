@@ -345,7 +345,8 @@ mod tests {
     #[test]
     fn none_for_phones_and_servers() {
         let f = ["DCIM", "Pictures"];
-        for typed in ["mtp://R58N123/Internal storage/D", "sftp://anna@nas.lan/P", "ftp://nas.lan/P", "ftps://nas.lan:990/P", "SFTP://nas/P", "/run/user/1000/gvfs/mtp:host=Phone/Internal storage/D", "\"/home/anna/P"] {
+        // A made-up serial.
+        for typed in ["mtp://ABCD1234EFGH/Internal storage/D", "sftp://anna@nas.lan/P", "ftp://nas.lan/P", "ftps://nas.lan:990/P", "SFTP://nas/P", "/run/user/1000/gvfs/mtp:host=Phone/Internal storage/D", "\"/home/anna/P"] {
             assert_eq!(after_tab(typed, &f, false), None, "{typed}");
             assert_eq!(after_tab(typed, &f, true), None, "{typed} on Windows");
         }

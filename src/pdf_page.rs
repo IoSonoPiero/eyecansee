@@ -1,4 +1,4 @@
-//! The page of the PDF open in the viewer, in the status bar (Piero, 8/12): «Page n / total» with
+//! The page of the PDF open in the viewer, in the status bar (Piero, 8/12): "Page n / total" with
 //! the number in a thin frame that a click turns into a field (`bar_field`, as the zoom's
 //! percentage): Enter goes to the page typed, Esc leaves the page as it is; at its sides the
 //! arrows to the page before and after, then a spinner while a page on screen is drawn, and why

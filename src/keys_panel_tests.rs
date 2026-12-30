@@ -202,13 +202,16 @@ fn does(h: &mut Harness, case: &Case, name: &str) -> bool {
     }
 }
 
-/// The thumbnails were taken out of the cache (`redo_thumbs`): its message comes, and goes on.
+/// The thumbnails were taken out of the cache (`redo_thumbs`): its message comes, and goes on with
+/// those read before it, put back once the wait is over (each at once came round for ever).
 fn forgotten(h: &mut Harness) -> bool {
-    let mut seen = false;
-    while !seen && let Ok(msg) = h.app.rx.recv_timeout(std::time::Duration::from_secs(crate::test_wait::SECS)) {
-        seen = matches!(msg, Msg::Forgotten(_));
-        h.app.tx.send(msg).unwrap();
+    let (wait, mut read) = (crate::test_wait::Wait::new(), Vec::new());
+    let last = |read: &[Msg]| matches!(read.last(), Some(Msg::Forgotten(_)));
+    while !last(&read) && !wait.over() && let Ok(msg) = h.app.rx.recv_timeout(crate::test_wait::limit(crate::test_wait::SECS)) {
+        read.push(msg);
     }
+    let seen = last(&read);
+    read.into_iter().for_each(|msg| h.app.tx.send(msg).unwrap());
     seen
 }
 

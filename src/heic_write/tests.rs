@@ -139,7 +139,8 @@ pub(crate) mod with_libheif {
         assert!(!fits(Encoder::Kvazaar, 16380, 8705));
     }
 
-    /// EXIF with the date, the place and an orientation (the pixels are upright: it goes).
+    /// EXIF with the date, the place and an orientation (the pixels are upright: it goes), all made up:
+    /// 12° 34' 56" N, 67° 8' 9" E.
     pub(crate) fn exif() -> Vec<u8> {
         use exif::{Field, In, Rational, Tag, Value};
         let f = |tag, value| Field { tag, ifd_num: In::PRIMARY, value };
@@ -150,9 +151,9 @@ pub(crate) mod with_libheif {
             f(Tag::Orientation, Value::Short(vec![6])),
             f(Tag::DateTimeOriginal, ascii("2026:12:06 10:20:30")),
             f(Tag::GPSLatitudeRef, ascii("N")),
-            f(Tag::GPSLatitude, Value::Rational(vec![r(45, 1), r(25, 1), r(2543, 100)])),
+            f(Tag::GPSLatitude, Value::Rational(vec![r(12, 1), r(34, 1), r(5600, 100)])),
             f(Tag::GPSLongitudeRef, ascii("E")),
-            f(Tag::GPSLongitude, Value::Rational(vec![r(9, 1), r(11, 1), r(30, 1)])),
+            f(Tag::GPSLongitude, Value::Rational(vec![r(67, 1), r(8, 1), r(9, 1)])),
         ];
         crate::meta::write_exif(&fields, true).unwrap()
     }

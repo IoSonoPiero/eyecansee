@@ -310,7 +310,9 @@ fn started_with_a_photo_the_window_waits_for_the_grid() {
         }
     };
     assert!(h.app.first_start.is_none());
+    let wait = crate::test_wait::Wait::new();
     while h.app.viewing.is_none() {
+        wait.check(|| "the photo open".into());
         assert!(h.app.first_start.is_none(), "before the photo opens");
         h.frame(Vec::new());
     }
