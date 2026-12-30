@@ -408,9 +408,10 @@ impl Estimate {
         read as u64 >= size || self.basis != Basis::Unread || !header_may_follow(name)
     }
 
-    /// `need`, when it is over half of `ram` (`over_half`) and `sure`.
+    /// `need`, when it is over half of `ram` (`over_half`) and `sure`; or when the file alone is
+    /// over it, whatever its header says further on.
     pub fn over_half(&self, read: usize, size: u64, name: &str, ram: u64) -> Option<u64> {
-        (over_half(self.need, ram) && self.sure(read, size, name)).then_some(self.need)
+        (over_half(self.need, ram) && (over_half(size, ram) || self.sure(read, size, name))).then_some(self.need)
     }
 
     /// `need`, from a picture's header (a JPEG's, read by its own decoder).
@@ -801,6 +802,9 @@ mod tests {
             assert!(!e.sure(head.len(), size, name), "{name}");
             assert_eq!(e.over_half(head.len(), size, name, 8 * GIB), None, "{name}");
             assert!(e.sure(1000, 1000, name), "{name}: the whole file");
+            // A file over half the memory by itself: no header can make it fit.
+            let e = estimate_sized(&head, 5 * GIB, name);
+            assert_eq!(e.over_half(head.len(), 5 * GIB, name, 8 * GIB), Some(e.need), "{name}");
         }
         let mut png = std::io::Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(1000, 500).write_to(&mut png, image::ImageFormat::Png).unwrap();

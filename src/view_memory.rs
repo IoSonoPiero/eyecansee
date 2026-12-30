@@ -165,6 +165,10 @@ pub async fn read_kept(op: &Store, path: &str, listed: Option<&File>, what: Use)
 /// from its phone or server.
 async fn reused(op: &Store, path: &str, listed: Option<&File>, (what, anyway): (Use, bool), ram: u64) -> Option<Result<Vec<u8>, NotRead>> {
     let (op, f) = (op.clone(), listed?.clone());
+    // Over half the memory by itself: not read whole to say so, its start from the source is enough.
+    if !(anyway || own_limits(path)) && thumb_memory::over_half(f.size, ram) {
+        return None;
+    }
     let bytes = off_the_runtime(move || crate::open_copy::reuse(&op, &f)).await.flatten()?;
     let (whole, size) = (anyway || own_limits(path), bytes.len() as u64);
     let need = if whole { None } else { estimate(&bytes, size, path, what).over_half(bytes.len(), size, path, ram) };
@@ -646,6 +650,9 @@ mod tests {
         let tiny = 2 * need(&tif, "a.tif", Use::View) - 2;
         let (read, r) = bytes_read(&dir, "a.tif", Some(tif.len() as u64), (tiny, 0));
         assert_eq!((read, r.is_err()), (HEAD + tif.len() as u64, true), "read whole, then refused");
+        // The same, listed at over half the memory by itself: refused whatever its header says.
+        let (read, r) = bytes_read(&dir, "a.tif", Some(5 * GIB), (8 * GIB, 0));
+        assert_eq!((read, r.is_err()), (HEAD, true), "read whole for nothing");
         // A small file is read once, whole.
         std::fs::write(dir.join("small.png"), png_bytes(10, 10)).unwrap();
         let (read, r) = bytes_read(&dir, "small.png", None, (2 * GIB, 0));
