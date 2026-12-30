@@ -2,7 +2,7 @@
 //! where that helps, and deleted (`originals::file`): a program closed by force or a power cut leaves
 //! one under that name, whole or in part in clear, and those whose turn had not come under their own.
 //! Before the first of a job is touched they are all written down among the program's own data, on the
-//! disk; the note goes with the last one deleted or at Cancel, and what is left of it is followed at
+//! disk, or none is touched; the note goes with the last one deleted or at Cancel, and what is left of it is followed at
 //! the next start, away from the window (`part::tidy`).
 //!
 //! The next start asks nobody about the one under a hidden name, which can be whole, so it writes it
@@ -161,33 +161,63 @@ pub(crate) fn folder() -> Option<PathBuf> {
     Some(crate::component::dir()?.parent()?.join("originals"))
 }
 
+/// An original about to be deleted, the hidden name it is to have, or why it stays, and how it goes.
+pub(super) type Turn<'a, W> = (&'a Original, Result<PathBuf, Left>, W);
+
 /// Writes down that `files`, each with the hidden name it is to have, are about to be deleted, being
-/// in the encrypted file of `checked`: the note, on the disk when this returns. Without it the job goes
-/// on, as without those of `part`.
-pub(super) fn write<'a>(checked: &Checked, files: impl Iterator<Item = (&'a Original, &'a Path)>) -> Option<PathBuf> {
-    let (sealed, len, print) = checked.whole()?;
+/// in the encrypted file of `checked`: the note, on the disk when this returns. One that cannot be in it
+/// stays as it is, `Left::Refused` from here on, and so do all of them without it (a full disk): cut short,
+/// it would be there for good, in clear under a name nobody knows (audit 30/12 X30.1, D500).
+pub(super) fn write<W>(checked: &Checked, files: &mut [Turn<W>]) -> Option<PathBuf> {
+    written(checked, files).unwrap_or_else(|e| {
+        log!("crypt: the originals about to be deleted not written down, and so left: {e}");
+        for (_, hidden, _) in files.iter_mut().filter(|(_, hidden, _)| hidden.is_ok()) {
+            *hidden = Err(Left::Refused(e.to_string()));
+        }
+        None
+    })
+}
+
+/// The work of `write`; an error: there is no note.
+fn written<W>(checked: &Checked, files: &mut [Turn<W>]) -> std::io::Result<Option<PathBuf>> {
+    let (sealed, len, print) = checked.whole().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let sealed = as_text(sealed)?;
     let mut disks: HashMap<&Path, Option<Print>> = HashMap::new();
-    let files = files
-        .filter_map(|(one, hidden)| {
-            Some(One {
-                path: std::path::absolute(hidden).ok()?,
+    let mut noted = Vec::with_capacity(files.len());
+    for (one, hidden, _) in files.iter_mut() {
+        let one: &Original = one;
+        let Ok(name) = &*hidden else { continue };
+        match as_text(name) {
+            Ok(path) => noted.push(One {
+                path,
                 len: one.stamp.len,
                 id: list::open(&one.path).ok().and_then(|(file, _)| disk::lasting(&file)),
                 modified: date(one.stamp.modified),
-                name: name_print(print, one.path.file_name()?),
-                disk: disks.entry(one.path.parent()?).or_insert_with_key(|dir| disk_print(print, dir)).clone(),
-            })
-        })
-        .collect::<Vec<_>>();
-    if files.is_empty() {
-        return None;
+                name: name_print(print, one.path.file_name().unwrap_or_default()),
+                disk: disks.entry(one.path.parent().unwrap_or(Path::new(""))).or_insert_with_key(|dir| disk_print(print, dir)).clone(),
+            }),
+            Err(e) => {
+                log!("crypt: {:?} cannot be written down, and so left: {e}", one.path);
+                *hidden = Err(Left::Refused(e.to_string()));
+            }
+        }
     }
-    let text = Note { sealed: std::path::absolute(sealed).ok()?, len, print: print.into(), files, seen: today(), waited: 0 }.text()?;
-    let note = folder().and_then(|dir| part::new_note(&dir, NOTE, &text, true));
-    if note.is_none() {
-        log!("crypt: the originals about to be deleted not written down");
+    if noted.is_empty() {
+        return Ok(None);
     }
-    note
+    let text = Note { sealed, len, print: print.into(), files: noted, seen: today(), waited: 0 }.text().ok_or_else(not_text)?;
+    let dir = folder().ok_or(std::io::ErrorKind::NotFound)?;
+    part::new_note(&dir, NOTE, &text, true).map(Some)
+}
+
+/// `path`, whole, as a note can have it: an error if it is not text.
+fn as_text(path: &Path) -> std::io::Result<PathBuf> {
+    std::path::absolute(path).and_then(|path| if path.to_str().is_some() { Ok(path) } else { Err(not_text()) })
+}
+
+/// The system's words for a name that is not text: EILSEQ, ERROR_NO_UNICODE_TRANSLATION.
+fn not_text() -> std::io::Error {
+    std::io::Error::from_raw_os_error(if cfg!(windows) { 1113 } else { 84 })
 }
 
 /// Whether `note` is one of these, by its name.
@@ -196,16 +226,13 @@ pub(super) fn is_note(note: &Path) -> bool {
 }
 
 impl Note {
-    /// `None`: the path of the encrypted file is not text. An original whose path is not is left out.
+    /// `None`: a path is not text (`as_text`): never a note without one of its files.
     fn text(&self) -> Option<String> {
-        let files: Vec<String> = self
-            .files
-            .iter()
-            .filter_map(|one| {
-                let id = one.id.map(|(disk, number)| format!("{disk}-{number}")).unwrap_or_default();
-                Some(format!("{}\0{}\0{id}\0{}\0{}\0{}\0", one.path.to_str()?, one.len, one.modified, one.name, one.disk.as_deref().unwrap_or_default()))
-            })
-            .collect();
+        let line = |one: &One| {
+            let id = one.id.map(|(disk, number)| format!("{disk}-{number}")).unwrap_or_default();
+            Some(format!("{}\0{}\0{id}\0{}\0{}\0{}\0", one.path.to_str()?, one.len, one.modified, one.name, one.disk.as_deref().unwrap_or_default()))
+        };
+        let files = self.files.iter().map(line).collect::<Option<Vec<_>>>()?;
         Some(format!("{START}\0{}\0{}\0{}\0{}\0{}{}\0{}\0{END}", self.sealed.to_str()?, self.len, self.print, files.len(), files.concat(), self.seen, self.waited))
     }
 

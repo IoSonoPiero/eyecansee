@@ -343,6 +343,56 @@ fn a_folder_that_fails_costs_the_original_nothing() {
     assert!(done.left.is_empty() && !src.exists() && steps(&d.at("in")).contains(&"written over"), "{done:?}");
 }
 
+/// Audit 30/12 X30.1 (D500): the note with the hidden name is on the disk, its folder too, before a file has
+/// that name, and only then it is written over. A note that cannot be written (a full disk): no original
+/// is touched, each has its own name, and is told.
+#[test]
+fn nothing_is_touched_that_is_not_written_down() {
+    let d = Dir::new("written-down");
+    let notes = crate::crypt::unfinished::folder().unwrap();
+    for (over, fails) in [(true, false), (true, true), (false, true)] {
+        let src = d.put("in/a", b"made up");
+        let ok = checked(std::slice::from_ref(&src), &d.at(&format!("{over} {fails}.age")));
+        part::STEPS.take();
+        part::FAILS.set(fails.then(|| notes.clone()));
+        let done = destroy_with(ok, &Progress::default(), |_| (over, Promise::Gone));
+        part::FAILS.set(None);
+        let all = part::STEPS.take();
+        let at = |what: &str, path: Option<&Path>| all.iter().position(|(w, p)| *w == what && path.is_none_or(|path| p == path));
+        let (noted, named, ruined) = (at("folder on the disk", Some(&notes)), at("named", None), at("written over", None));
+        if fails {
+            assert!(done.gone.is_empty() && matches!(&done.left[..], [(path, Left::Refused(why))] if *path == src && !why.is_empty()), "over {over}: {done:?}");
+            assert_eq!((named, ruined), (None, None), "over {over}: {all:?}");
+            assert!(std::fs::read(&src).unwrap() == b"made up" && tree_names(&d.at("in")) == ["a"], "over {over}");
+        } else {
+            assert!(done.left.is_empty() && !src.exists(), "{done:?}");
+            assert!(noted.is_some() && noted < named && named < ruined, "{all:?}");
+        }
+    }
+}
+
+/// An original whose path is not text has no place in the note: it stays, and is told, the others go.
+/// The encrypted file in such a folder: all of them stay.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_path_that_cannot_be_written_down_keeps_its_original() {
+    use std::os::unix::ffi::OsStrExt;
+    let d = Dir::new("not-text");
+    let odd = d.at("in").join(std::ffi::OsStr::from_bytes(b"made up \xff"));
+    std::fs::create_dir_all(&odd).unwrap();
+    let stays = odd.join("a");
+    std::fs::write(&stays, b"made up a").unwrap();
+    let goes = d.put("in/b", b"made up b");
+    let done = destroy_with(checked(&[stays.clone(), goes.clone()], &d.at("two.zip.age")), &Progress::default(), |_| OVER);
+    assert_eq!(done.gone, [(goes, Promise::Gone)]);
+    assert!(matches!(&done.left[..], [(path, Left::Refused(why))] if *path == stays && !why.is_empty()), "{done:?}");
+    assert!(std::fs::read(&stays).unwrap() == b"made up a" && tree_names(&odd) == ["a"]);
+    let src = d.put("in/c", b"made up c");
+    let done = destroy_with(checked(std::slice::from_ref(&src), &odd.join("c.age")), &Progress::default(), |_| OVER);
+    assert!(done.gone.is_empty() && matches!(&done.left[..], [(path, Left::Refused(_))] if *path == src), "{done:?}");
+    assert_eq!(std::fs::read(&src).unwrap(), b"made up c");
+}
+
 /// A disk, or a folder, that refuses the hidden name (Windows: `crypt_name_refused_live`): the original
 /// is not touched, and is told.
 #[test]

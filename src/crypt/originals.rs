@@ -127,10 +127,11 @@ pub(super) fn destroy_with(checked: Checked, p: &Progress, way: impl Fn(&Path) -
     let mut ways: HashMap<PathBuf, (bool, Promise)> = HashMap::new();
     // Files with two names, both here: deleting the first changes when the other changed last.
     let mut seen: HashMap<Stamp, Stamp> = HashMap::new();
-    // The names they are to have before they go, written down before the first is touched.
+    // The names they are to have before they go, written down before the first is touched: one that is not
+    // stays.
     let mut way_for = |path: &Path| *ways.entry(path.parent().unwrap_or(Path::new("")).to_path_buf()).or_insert_with_key(|dir| way(dir));
-    let files: Vec<_> = checked.items.iter().filter(|i| !i.dir).map(|i| (i, hidden(&i.path), way_for(&i.path))).collect();
-    let note = unfinished::write(&checked, files.iter().filter_map(|(one, hidden, _)| Some((*one, hidden.as_deref().ok()?))));
+    let mut files: Vec<_> = checked.items.iter().filter(|i| !i.dir).map(|i| (i, hidden(&i.path), way_for(&i.path))).collect();
+    let note = unfinished::write(&checked, &mut files);
     // On a stick their names are written off the disk together.
     let going = fat_names::going();
     for (one, hidden, way) in &files {
@@ -261,10 +262,7 @@ pub(super) fn to_destroy(over: bool) -> std::fs::OpenOptions {
 /// written over, which would look whole. A folder that cannot be asked (Windows, some disks of other
 /// programs) is no obstacle: the file is, which takes its name along on the disks that keep a journal.
 fn name_on_disk(hidden: &Path, file: &File) -> Result<(), Left> {
-    let sure = part::folder_on_disk(hidden.parent().unwrap_or(Path::new(""))).map_err(|e| match e {
-        super::Error::Write(e) => refused(e),
-        e => Left::Refused(format!("{e:?}")),
-    })?;
+    let sure = part::folder_on_disk(hidden.parent().unwrap_or(Path::new(""))).map_err(|e| refused(part::system(e)))?;
     if sure { Ok(()) } else { file.sync_all().map_err(refused) }
 }
 
