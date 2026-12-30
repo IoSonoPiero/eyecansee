@@ -29,6 +29,9 @@ pub(crate) fn half(img: &image::RgbaImage) -> image::RgbaImage {
 /// `half` on RGBA bytes (`size` pixels), its rows in parallel: the new size and bytes.
 pub(crate) fn half_raw(size: [usize; 2], src: &[u8]) -> ([usize; 2], Vec<u8>) {
     let [w, h] = size;
+    if w == 0 || h == 0 {
+        return (size, Vec::new());
+    }
     let (hw, hh) = ((w / 2).max(1), (h / 2).max(1));
     let mut out = vec![0u8; hw * hh * 4];
     out.par_chunks_mut(hw * 4).enumerate().for_each(|(y, row)| {
@@ -53,7 +56,8 @@ pub(crate) fn halves(img: &ColorImage, smallest: usize) -> Vec<ColorImage> {
     let mut out: Vec<ColorImage> = Vec::new();
     loop {
         let last = out.last().unwrap_or(img);
-        if last.resolution()[0].max(last.resolution()[1]) / 2 < smallest {
+        // One with no pixels has none (audit 0.80.0, N07.d1).
+        if last.resolution()[0].max(last.resolution()[1]) / 2 < smallest || last.pixels().is_empty() {
             return out;
         }
         let (size, raw) = half_raw(last.resolution(), last.as_raw());
@@ -443,5 +447,14 @@ mod tests {
         assert_eq!(h.get_pixel(0, 0).0, [50, 0, 0, 255]);
         let one = image::RgbaImage::from_pixel(1, 1, image::Rgba([9, 9, 9, 9]));
         assert_eq!(half(&one).get_pixel(0, 0).0, [9, 9, 9, 9]);
+    }
+
+    /// Audit 0.80.0, N07.d1: a picture with a side of 0 has no halves, and closes nothing.
+    #[test]
+    fn n07_d1_no_halves_of_nothing() {
+        for size in [[0, 500], [500, 0], [0, 0]] {
+            assert!(halves(&ColorImage::filled(size, egui::Color32::RED), SMALLEST_THUMB).is_empty(), "{size:?}");
+            assert_eq!(half(&image::RgbaImage::new(size[0] as u32, size[1] as u32)).as_raw().len(), 0, "{size:?}");
+        }
     }
 }

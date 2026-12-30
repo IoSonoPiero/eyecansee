@@ -265,7 +265,7 @@ fn svg_content(bytes: &[u8]) -> bool {
 }
 
 fn run(kind: Kind, bytes: &[u8], name: &str) -> Result<DynamicImage> {
-    match kind {
+    let img = match kind {
         Kind::Image => with_image(bytes, name),
         Kind::Jxl => jxl(bytes),
         Kind::Heif => heif(bytes),
@@ -281,7 +281,10 @@ fn run(kind: Kind, bytes: &[u8], name: &str) -> Result<DynamicImage> {
         }),
         Kind::Extra => extra(bytes, name),
         Kind::Magick => magick(bytes, ext(name).as_deref()),
-    }
+    }?;
+    // Also from the readers that do not pass from `pixel_limit::checked`.
+    crate::pixel_limit::some(img.width(), img.height())?;
+    Ok(img)
 }
 
 /// Image for the viewer, scaled down only beyond the texture limit.
@@ -1659,6 +1662,20 @@ pub(crate) mod tests {
     fn ds2_image(svg: &[u8]) -> String {
         use base64::Engine;
         format!(r#"<image width="10" height="10" href="data:image/svg+xml;base64,{}"/>"#, base64::engine::general_purpose::STANDARD.encode(svg))
+    }
+
+    /// Audit 0.80.0, N07.d1: a picture that says a side of 0 (a farbfeld and a PAM made up here) is a
+    /// damaged file for the viewer, the grid and Convert, and closes nothing.
+    #[test]
+    fn n07_d1_pictures_with_a_side_of_zero_are_refused() {
+        let farbfeld = |w: u32, h: u32| [&b"farbfeld"[..], &w.to_be_bytes(), &h.to_be_bytes()].concat();
+        let pam = |w: u32, h: u32| format!("P7\nWIDTH {w}\nHEIGHT {h}\nDEPTH 3\nMAXVAL 255\nTUPLTYPE RGB\nENDHDR\n").into_bytes();
+        for (w, h) in [(0, 500), (500, 0)] {
+            for (name, file) in [("x.ff", farbfeld(w, h)), ("x.pam", pam(w, h))] {
+                let read = [decode(&file, name).is_ok(), thumbnail(&file, name, 256).is_ok(), decode_full(&file, name).is_ok()];
+                assert_eq!(read, [false; 3], "{name}, {w} × {h}");
+            }
+        }
     }
 
     /// Audit 27/11, DS2: SVGs with their elements nested deep, read by the functions of the viewer
