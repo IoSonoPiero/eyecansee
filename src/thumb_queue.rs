@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use eframe::egui::{ColorImage, Context};
 use tokio::sync::Notify;
 
-use crate::loader::{Msg, THUMB_SIDE, siblings};
+use crate::loader::{Msg, THUMB_SIDE, siblings_told};
 use crate::source::{self, File, Store};
 use crate::thumb_details::Read;
 use crate::thumb_memory::{self, Budget, Reservation};
@@ -561,20 +561,32 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
     let bytes = unless_unwanted(op, read, &wanted).await?;
     #[cfg(test)]
     let _held = tests::Held::new(base, file.size);
-    let (bytes, memory) = if picture { reserved(op, &file.path, bytes, thumb_memory::budget(), wanted).await? } else { (bytes, None) };
+    let (bytes, memory) = if picture {
+        reserved(op, &file.path, bytes, thumb_memory::budget(), wanted).await?
+    } else {
+        let memory = thumb_memory::budget().reserve(model_memory(file.size)).await;
+        if !wanted() {
+            return Err(NOT_WANTED.into());
+        }
+        (bytes, Some(memory))
+    };
     let base = base.to_string();
-    let (sibling, local) = (siblings(op.clone(), file.path.clone()), crate::occt::local(op, &file.path));
+    let (op, local) = (op.clone(), crate::occt::local(op, &file.path));
     tokio::task::spawn_blocking(move || {
         // Given back when the thumbnail is made, or the decoder fails or panics.
-        let _memory = memory;
+        let memory = PicturesMemory::holding(thumb_memory::budget(), if picture { 0 } else { model_memory(file.size) }, memory);
+        #[cfg(test)]
+        let _made = tests::Held::new(&format!("{base}made"), file.size);
         let img = if crate::model::is_model(&file.path) {
+            // The files next to it take as much, counted as each is read (audit 30/12, L30.8).
+            let sibling = siblings_told(op, file.path.clone(), |size| memory.add(model_memory(size)));
             crate::occt::from_file_as(local, crate::occt_engine::Use::Thumbnail, || decode::model_picture_with(&bytes, &file.path, THUMB_SIDE, THUMB_SIDE * 3 / 4, &sibling))?
         } else if crate::cad::is_cad(&file.path) {
-            let missed = missed(&base);
+            let (missed, sibling) = (missed(&base), siblings_told(op, file.path.clone(), |_| ()));
             let sibling = crate::cad_text::remembering(&missed, &file.path, &sibling);
             // Its number and revision kept with it, for the line under it (#144).
             let info = |d: &crate::cad::Drawing| thumbcache::save_info(&base, &file, &crate::thumb_details::Info { drawing: d.summary.clone(), ..Default::default() });
-            image::DynamicImage::ImageRgba8(drawing(&bytes, &file.path, &sibling, thumb_memory::budget(), info)?)
+            image::DynamicImage::ImageRgba8(drawing(&bytes, &file.path, &sibling, &memory, info)?)
         } else {
             let (img, own) = decode::thumbnail_sized(&bytes, &file.path, THUMB_SIDE)?;
             // The file is read now anyway: its details are kept with its thumbnail, for the line
@@ -611,12 +623,11 @@ async fn from_inside(op: &Store, base: &str, file: &File) -> Option<ColorImage> 
     .flatten()
 }
 
-/// A drawing's thumbnail, with the memory of the pictures next to it reserved in `budget` as each
+/// A drawing's thumbnail, with the memory of the pictures next to it reserved in `memory` as each
 /// is read and held until the drawing is drawn (audit 8/12 V8.1): before, a drawing reserved
 /// nothing, and as many as the workers (one per logical processor) each held up to a sheet of
 /// pictures (`cad_image::MAX_BYTES`) two or three times. `info` gets the drawing before it is drawn.
-fn drawing(bytes: &[u8], path: &str, sibling: crate::model::Sibling, budget: &Budget, info: impl FnOnce(&crate::cad::Drawing)) -> Result<image::RgbaImage, String> {
-    let memory = PicturesMemory::new(budget);
+fn drawing(bytes: &[u8], path: &str, sibling: crate::model::Sibling, memory: &PicturesMemory, info: impl FnOnce(&crate::cad::Drawing)) -> Result<image::RgbaImage, String> {
     let counted = |rel: &str| {
         let bytes = sibling(rel)?;
         if let Some(need) = crate::cad_image::memory(&bytes, rel) {
@@ -629,16 +640,22 @@ fn drawing(bytes: &[u8], path: &str, sibling: crate::model::Sibling, budget: &Bu
     decode::cad_render(&d, THUMB_SIDE, None)
 }
 
-/// The memory reserved for the pictures of a drawing, given back when it is dropped: the bytes,
-/// and the reservations that hold them.
+/// The memory reserved for a model or a drawing and the files next to it, given back when it is
+/// dropped: the bytes, and the reservations that hold them.
 struct PicturesMemory<'a> {
     budget: &'a Budget,
     held: std::cell::RefCell<(u64, Vec<Reservation>)>,
 }
 
 impl<'a> PicturesMemory<'a> {
+    #[cfg(test)]
     fn new(budget: &'a Budget) -> Self {
-        PicturesMemory { budget, held: Default::default() }
+        Self::holding(budget, 0, None)
+    }
+
+    /// With `first`, already reserved for `need` bytes: given back too while it waits for more (`add`).
+    fn holding(budget: &'a Budget, need: u64, first: Option<Reservation>) -> Self {
+        PicturesMemory { budget, held: std::cell::RefCell::new((need, first.into_iter().collect())) }
     }
 
     /// `need` more, waiting while there is no room (on a thread that may block, as
@@ -655,11 +672,21 @@ impl<'a> PicturesMemory<'a> {
         }
         let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
         let all = held.0.saturating_add(need);
-        log!("thumbnail of a drawing: waits for {} MiB of memory for its pictures", all >> 20);
+        log!("thumbnail of a model or a drawing: waits for {} MiB of memory for the files next to it", all >> 20);
         held.1.clear();
         let r = rt.block_on(self.budget.reserve(all));
         *held = (all, vec![r]);
     }
+}
+
+/// The memory that reading a model or a drawing of `size` bytes may take, reserved in #177's budget
+/// (audit 30/12, N56.d1: as many were read together as the processors, each up to some 8 GB): the
+/// formats that pack the most (3MF, a GLB with Draco) take some 60 times their file, and a small file
+/// may unpack to 16 MiB (`model_3mf::may_unpack`).
+// ponytail: one number for every format; an STL takes some 6 times its file, and waits for more
+// memory than it needs. By format, if folders of large STLs prove slow.
+fn model_memory(size: u64) -> u64 {
+    size.saturating_mul(64).max(16 << 20)
 }
 
 /// The files read whole by the thumbnails at the same time, by the size listed: at most 1 GiB, a
@@ -1022,6 +1049,29 @@ pub(super) mod tests {
         assert!(most.is_some_and(|n| n >= 2), "never two at once: {held:?}");
     }
 
+    /// Audit 30/12, N56.d1: a model takes many times its file while it is read, and nothing of it was
+    /// counted: a folder of large ones had as many read together as the processors. Four made-up
+    /// ones of a triangle, listed as 250 MiB (all four within the 1 GiB of the files read at once):
+    /// what one needs is over half of what the thumbnails may take, so never two at the same time.
+    #[test]
+    fn large_models_are_not_read_together() {
+        let dir = crate::test_folders::Scratch::new("thumb-models");
+        for i in 0..4 {
+            std::fs::write(dir.join(format!("{i}.obj")), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        }
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let base = "test-models-n56-d1://";
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_time().build().unwrap();
+        let listed = |i: u32| File { path: format!("{i}.obj"), size: 250 << 20, modified: i.to_string() };
+        let made = rt.block_on(futures_util::future::join_all((0..4).map(|i| generate(&op, base, listed(i), || true))));
+        assert!(made.iter().all(Result::is_ok), "{:?}", made.iter().filter_map(|r| r.as_ref().err()).collect::<Vec<_>>());
+        let together = HELD.lock().unwrap().iter().filter(|h| h.0 == format!("{base}made")).map(|h| h.2).max();
+        // One, but on a computer with more than 128 GB.
+        let fit = (thumb_memory::ram() / 4 / ((250 * 64) << 20)).max(1) as usize;
+        assert!(together.is_some_and(|n| n <= fit), "{together:?} read together");
+        assert!(model_memory(1) >= 16 << 20 && model_memory(250 << 20) == (250 * 64) << 20 && model_memory(u64::MAX) == u64::MAX);
+    }
+
     /// Audit 2.29 (c): the thumbnails of files in Android's trash (in `listing.trashed`, not in
     /// `files`) are kept by the upkeep of the cache, as those of the folder.
     #[test]
@@ -1150,7 +1200,7 @@ pub(super) mod tests {
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let _rt = rt.enter();
         let mut seen = None;
-        let img = drawing(&drawing_of(&names), "a.dxf", &sibling, &budget, |_| seen = Some(budget.free())).unwrap();
+        let img = drawing(&drawing_of(&names), "a.dxf", &sibling, &PicturesMemory::new(&budget), |_| seen = Some(budget.free())).unwrap();
         assert_eq!(img.width().max(img.height()), THUMB_SIDE);
         let reserved = u64::from(total - seen.unwrap()) * MIB;
         assert!(reserved >= 3 * one, "{} MiB reserved for three pictures of {} MiB each", reserved / MIB, one / MIB);

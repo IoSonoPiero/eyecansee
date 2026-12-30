@@ -59,7 +59,13 @@ pub fn convert_error(id: &str, file: &str, name: &str) -> (&'static str, String)
 /// is out of the model's folder or on the internet, else missing; with its name as the model
 /// gives it (percent-decoded, at most 120 characters, without control characters).
 pub(crate) fn unread_file(uri: &str) -> String {
-    let id = if crate::model::leaves_folder(uri) { OUTSIDE_BIN } else { MISSING_BIN };
+    use crate::model::Unread;
+    let id = match crate::model::UNREAD.take() {
+        Some(Unread::TooLarge(most)) => return crate::model_limit::too_many(crate::model_limit::MEMORY, most),
+        Some(Unread::Outside) => OUTSIDE_BIN,
+        None if crate::model::leaves_folder(uri) => OUTSIDE_BIN,
+        None => MISSING_BIN,
+    };
     let name: String = crate::model::percent_decoded(uri).unwrap_or_else(|| uri.to_string()).chars().filter(|c| !c.is_control()).take(120).collect();
     format!("{id}\u{1}{name}")
 }
@@ -137,19 +143,20 @@ fn read_plain(bytes: &[u8], sibling: Sibling, limit: crate::model_limit::Limit) 
     let inside: Vec<Option<Vec<u8>>> = g
         .document
         .buffers()
-        .map(|b| match b.source() {
-            gltf::buffer::Source::Uri(uri) if uri.starts_with("data:") => uri.split_once(";base64,").and_then(|(_, data)| base64::engine::general_purpose::STANDARD.decode(data).ok()),
-            gltf::buffer::Source::Uri(uri) => sibling(uri),
-            gltf::buffer::Source::Bin => None,
+        .map(|b| {
+            let read = match b.source() {
+                gltf::buffer::Source::Uri(uri) if uri.starts_with("data:") => uri.split_once(";base64,").and_then(|(_, data)| base64::engine::general_purpose::STANDARD.decode(data).ok()),
+                gltf::buffer::Source::Uri(uri) => sibling(uri),
+                gltf::buffer::Source::Bin => return if g.blob.is_some() { Ok(None) } else { Err(unread_buffer(b.source())) },
+            };
+            // Said at once: why a file was not read is known until the next one is.
+            read.map(Some).ok_or_else(|| unread_buffer(b.source()))
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     let data = |b: gltf::Buffer<'_>| match b.source() {
         gltf::buffer::Source::Bin => g.blob.as_deref(),
         gltf::buffer::Source::Uri(_) => inside[b.index()].as_deref(),
     };
-    if let Some(b) = g.document.buffers().find(|b| data(b.clone()).is_none()) {
-        return Err(unread_buffer(b.source()));
-    }
     reading_fits(&g.document, limit, bytes.len() + inside.iter().flatten().map(Vec::len).sum::<usize>())?;
     let mut b = Builder::up_to(limit);
     let mut extra: Extra = (Vec::new(), Vec::new(), HashMap::new(), HashSet::new(), 0);

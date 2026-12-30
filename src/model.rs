@@ -570,6 +570,20 @@ fn stl_binary(bytes: &[u8], n: usize) -> Result<Mesh, String> {
     b.finish(true)
 }
 
+/// Why a file next to a model was not read, when it is there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Unread {
+    /// More than this many bytes, with those read before for the same model.
+    TooLarge(u64),
+    /// A link out of the model's folder.
+    Outside,
+}
+
+thread_local! {
+    /// Of the last file asked by this thread (`loader::siblings`).
+    pub(crate) static UNREAD: std::cell::Cell<Option<Unread>> = const { std::cell::Cell::new(None) };
+}
+
 /// The file a model names next to itself, as a path of the same source: `rel` is relative to
 /// the model's folder, may be percent-encoded (glTF URIs), and may not leave that folder.
 pub fn sibling_path(model: &str, rel: &str) -> Option<String> {
