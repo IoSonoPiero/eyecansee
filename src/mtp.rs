@@ -76,6 +76,8 @@ use dates::{phone_modified, wire_date};
 pub(crate) use busy::{TESTS, copying_for_tests};
 pub use busy::{STALL_SECS, waiting, working, working_long};
 pub use events::{Change, on_change, take_changes};
+#[cfg(test)]
+pub(crate) use events::push as pretend_change;
 pub use left::{Tidied, at_exit};
 pub(crate) use turn::in_words;
 
