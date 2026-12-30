@@ -2,6 +2,8 @@
 //! (the window `Unlock`), and set, changed or removed at the top of File > Server manager, with a
 //! strength meter and the password typed twice.
 
+use std::sync::{Arc, Mutex};
+
 use eframe::egui::{self, Color32};
 
 use crate::address::AddressForm;
@@ -23,6 +25,40 @@ pub(crate) enum Then {
     Kept,
 }
 
+/// What a job on a thread of its own answers, once it has.
+pub(crate) type Answer<T> = Arc<Mutex<Option<T>>>;
+
+/// `job`, the key of a master password derived, on a thread of its own: on the window's the window
+/// stood still for half a second and more (audit 30/12 N03.3).
+fn aside<T: Send + 'static>(ctx: &egui::Context, job: impl FnOnce() -> T + Send + 'static) -> Answer<T> {
+    let (answer, ctx) = (Answer::default(), ctx.clone());
+    let to = Arc::clone(&answer);
+    std::thread::spawn(move || {
+        let done = job();
+        *to.lock().unwrap() = Some(done);
+        ctx.request_repaint();
+    });
+    answer
+}
+
+/// The answer of `job`, once it is there: then the job is over.
+fn answered<T>(job: &mut Option<Answer<T>>) -> Option<T> {
+    let answer = job.as_ref()?.lock().unwrap().take()?;
+    *job = None;
+    Some(answer)
+}
+
+/// How strong `password` is, reckoned again only when it changes (audit 30/12 N03.4).
+pub(crate) fn strength(ctx: &egui::Context, password: &str) -> u8 {
+    let (at, typed) = (egui::Id::unique("vault-strength"), egui::Id::unique(password));
+    if let Some((_, score)) = ctx.data(|d| d.get_temp::<(egui::Id, u8)>(at)).filter(|(last, _)| *last == typed) {
+        return score;
+    }
+    let score = servers::vault::strength(password);
+    ctx.data_mut(|d| d.insert_temp(at, (typed, score)));
+    score
+}
+
 /// The window asking for the master password.
 #[derive(Clone)]
 pub(crate) struct Unlock {
@@ -33,11 +69,13 @@ pub(crate) struct Unlock {
     focus: bool,
     /// The eye: the password typed shown.
     shown: bool,
+    /// The password being tried.
+    trying: Option<Answer<Result<servers::Opened, Option<String>>>>,
 }
 
 impl Unlock {
     pub(crate) fn new(then: Then) -> Self {
-        Unlock { password: String::new(), wrong: None, then, focus: true, shown: false }
+        Unlock { password: String::new(), wrong: None, then, focus: true, shown: false, trying: None }
     }
 }
 
@@ -78,12 +116,27 @@ impl App {
         let Some(mut u) = self.unlock.clone() else { return };
         // The master password removed in another window meanwhile (#130): nothing to unlock, what
         // waited goes on; it said "The file of the servers cannot be read" (audit 8/12 T8.2).
-        if !servers::encrypted() {
+        if !servers::encrypted_drawn() {
             log!("servers: no master password any more, nothing to unlock");
             self.unlock = None;
             self.reload_servers();
             self.after_unlock(ctx, u.then);
             return;
+        }
+        match answered(&mut u.trying) {
+            Some(Ok(opened)) => {
+                log!("servers unlocked");
+                servers::unlocked(opened);
+                self.unlock = None;
+                self.reload_servers();
+                self.after_unlock(ctx, u.then);
+                return;
+            }
+            Some(Err(e)) => {
+                u.wrong = Some(e.map_or(self.i18n.t("vault-wrong"), |e| self.i18n.told_in("vault-unreadable", &e)));
+                u.focus = true;
+            }
+            None => {}
         }
         let t = |id| self.i18n.t(id);
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, "unlock");
@@ -98,23 +151,14 @@ impl App {
             open: t("vault-unlock"),
             cancel: t("delete-no"),
         };
-        let field = Field { typed: &mut u.password, shown: &mut u.shown, focus: &mut u.focus, busy: false };
+        let field = Field { typed: &mut u.password, shown: &mut u.shown, focus: &mut u.focus, busy: u.trying.is_some() };
         let answer = crate::password_form::draw(ctx, "unlock", &texts, field, keys).map(|s| s == Said::Open);
         match answer {
-            Some(true) => match servers::unlock(&u.password) {
-                Ok(()) => {
-                    log!("servers unlocked");
-                    self.unlock = None;
-                    self.reload_servers();
-                    self.after_unlock(ctx, u.then);
-                }
-                Err(e) => {
-                    u.wrong = Some(e.map_or(t("vault-wrong"), |e| self.i18n.told_in("vault-unreadable", &e)));
-                    u.password.clear();
-                    u.focus = true;
-                    self.unlock = Some(u);
-                }
-            },
+            Some(true) => {
+                let password = std::mem::take(&mut u.password);
+                (u.trying, u.wrong) = (Some(aside(ctx, move || servers::opened(&password))), None);
+                self.unlock = Some(u);
+            }
             Some(false) => self.unlock = None,
             None => self.unlock = Some(u),
         }
@@ -139,7 +183,12 @@ impl App {
     /// the message about servers saved in plain text.
     pub(crate) fn master_section(&self, ui: &mut egui::Ui, f: &mut AddressForm) {
         let t = |id| self.i18n.t(id);
-        let encrypted = servers::encrypted();
+        if let Some(set) = answered(&mut f.setting) {
+            (f.error, f.master) = (set.err(), Change::None);
+            f.master_set = f.error.is_none();
+            log!("master password set: {:?}", f.error);
+        }
+        let encrypted = servers::encrypted_drawn();
         let (frame, ink) = match encrypted {
             true => (egui::Frame::group(ui.style()).stroke(egui::Stroke::new(2.0, crate::theme::good(ui.visuals()))), crate::theme::good(ui.visuals())),
             false => (crate::theme::warning_frame(ui.visuals()), crate::theme::warning_text(ui.visuals())),
@@ -188,15 +237,17 @@ impl App {
     fn new_master(&self, ui: &mut egui::Ui, f: &mut AddressForm) {
         let t = |id| self.i18n.t(id);
         let Change::New { mut first, mut again } = f.master.clone() else { return };
+        // While it is being set, nothing here can be changed.
+        let idle = f.setting.is_none();
         egui::Grid::new("vault-new").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
             let label = ui.label(t("vault-new"));
-            crate::password_form::secret_field(ui, true, egui::TextEdit::singleline(&mut first).password(true).desired_width(260.0)).labelled_by(label.id);
+            crate::password_form::secret_field(ui, idle, egui::TextEdit::singleline(&mut first).password(true).desired_width(260.0)).labelled_by(label.id);
             ui.end_row();
             let label = ui.label(t("vault-again"));
-            crate::password_form::secret_field(ui, true, egui::TextEdit::singleline(&mut again).password(true).desired_width(260.0)).labelled_by(label.id);
+            crate::password_form::secret_field(ui, idle, egui::TextEdit::singleline(&mut again).password(true).desired_width(260.0)).labelled_by(label.id);
             ui.end_row();
         });
-        let score = if first.is_empty() { 0 } else { servers::vault::strength(&first) };
+        let score = if first.is_empty() { 0 } else { strength(ui.ctx(), &first) };
         let color = strength_color(score);
         let label = self.i18n.t(&format!("vault-strength-{score}"));
         ui.add(egui::ProgressBar::new((score as f32 + 1.0) / 5.0).fill(color).desired_width(380.0).text(label));
@@ -209,14 +260,11 @@ impl App {
         }
         ui.label(egui::RichText::new(t("vault-forget")).small());
         ui.horizontal(|ui| {
-            if ui.add_enabled(same && score >= STRONG, egui::Button::new(t("vault-save"))).clicked() {
-                f.error = servers::set_password(&first).err().map(|e| e.to_string());
-                f.master_set = f.error.is_none();
-                log!("master password set: {:?}", f.error);
-                f.master = Change::None;
-                return;
+            if ui.add_enabled(idle && same && score >= STRONG, egui::Button::new(t("vault-save"))).clicked() {
+                let password = first.clone();
+                f.setting = Some(aside(ui.ctx(), move || servers::set_password(&password).map_err(|e| e.to_string())));
             }
-            if ui.button(t("delete-no")).clicked() {
+            if ui.add_enabled(idle, egui::Button::new(t("delete-no"))).clicked() {
                 f.master = Change::None;
                 return;
             }
@@ -250,6 +298,40 @@ mod tests {
         h.app.address_answered(&ctx, crate::address::AddressForm::default(), Some(nas), "ftp://nas.invalid/".into());
         assert!(matches!(h.app.unlock.as_ref().map(|u| &u.then), Some(Then::SaveOpen(..))), "Save and open without the master password");
         assert!(h.app.open_address.is_none() && h.app.base == base, "the error said, or a source opened");
+    }
+
+    /// Audit 30/12 N03.3: the master password is tried on a thread of its own: the frame that gives it
+    /// ends with the window still there, waiting; a wrong one is said, the right one goes on.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_master_password_is_tried_aside() {
+        if own_folder("vault_page::tests::the_master_password_is_tried_aside") {
+            return;
+        }
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("vault-aside", &["a.jpg"]));
+        crate::servers::set_password("Made-up-master-password-for-the-tests").unwrap();
+        h.app.ask_master(Then::Manager(None));
+        let mut give = |password: &str| {
+            h.frame(Vec::new());
+            h.app.unlock.as_mut().unwrap().password = password.into();
+            h.key(eframe::egui::Key::Enter);
+            assert!(h.app.unlock.as_ref().is_some_and(|u| u.trying.is_some() && u.password.is_empty()), "not tried aside");
+            h.until(|a| a.unlock.as_ref().is_none_or(|u| u.trying.is_none()), "the password tried");
+            (h.app.unlock.as_ref().map(|u| u.wrong.is_some()), h.app.server_manager.is_some())
+        };
+        assert_eq!(give("A-wrong-made-up-password"), (Some(true), false), "(still asked, as wrong; the server manager)");
+        assert_eq!(give("Made-up-master-password-for-the-tests"), (None, true));
+    }
+
+    /// Audit 30/12 N03.4: how strong a password is follows what is typed, and is kept while it stays.
+    #[test]
+    fn the_strength_follows_the_password() {
+        let ctx = eframe::egui::Context::default();
+        let strong = "violet-harbor-lantern-93";
+        for password in ["a", "a", strong, strong, "a"] {
+            assert_eq!(super::strength(&ctx, password), crate::servers::vault::strength(password), "{password}");
+        }
+        assert!(super::strength(&ctx, strong) > super::strength(&ctx, "a"));
     }
 
     /// Audit 8/12 T8.2: the master password asked, then removed in another window: nothing to

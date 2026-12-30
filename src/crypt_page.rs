@@ -10,7 +10,7 @@ use eframe::egui::{self, Key};
 use crate::confirm::FollowArea;
 use crate::crypt::{self, AGE, Promise, SecretString, ZIP_AGE};
 use crate::crypt_job::{self, Ended, Encrypt, ReadSides, Sides};
-use crate::{App, ask_look, icons, servers};
+use crate::{App, ask_look, icons};
 
 /// The window. No `Debug`: it holds the password being typed.
 pub(crate) struct Window {
@@ -219,7 +219,7 @@ impl App {
         ui.label(t("crypt-password"));
         crate::password_form::password_row(ui, &mut w.first, &mut w.shown, &mut w.focus, false, (&t("crypt-password"), &t("crypt-show")), true);
         if !w.first.is_empty() {
-            let score = servers::vault::strength(&w.first);
+            let score = crate::vault_page::strength(ui.ctx(), &w.first);
             // The word beside the bar: on its colour it could not be read in the light theme.
             ui.horizontal(|ui| {
                 let word = ui.label(t(&format!("vault-strength-{score}")));

@@ -48,6 +48,10 @@ pub(crate) struct AddressForm {
     pub(crate) key_pick: Arc<Mutex<Option<PathBuf>>>,
     /// Server manager: setting, changing or removing the master password.
     pub(crate) master: crate::vault_page::Change,
+    /// Server manager: the new master password being set, on a thread of its own.
+    pub(crate) setting: Option<crate::vault_page::Answer<Result<(), String>>>,
+    /// Server manager: the saved servers just changed.
+    pub(crate) changed: bool,
     /// Server manager: a new master password just saved (audit 8/12 SVA).
     pub(crate) master_set: bool,
     /// Server manager: the plain file of the servers is there and cannot be read (SVL).
@@ -207,6 +211,7 @@ impl AddressForm {
         let was = self.chosen.and_then(|i| self.servers.get(i)).cloned();
         let (list, chosen) = servers::changed(servers::load_now()?, &self.servers, was.as_ref(), now);
         servers::save(&list)?;
+        self.changed |= list != self.servers;
         (self.servers, self.chosen, self.unreadable) = (list, chosen, false);
         Ok(())
     }

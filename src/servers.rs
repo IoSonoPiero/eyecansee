@@ -55,7 +55,7 @@ impl Saved {
 
 /// Where the saved servers are, as shown in the server manager.
 pub(crate) fn file() -> String {
-    let file = if encrypted() { vault_path() } else { path() };
+    let file = if encrypted_drawn() { vault_path() } else { path() };
     file.map(crate::win_root::said).unwrap_or_default()
 }
 
@@ -105,13 +105,47 @@ pub(crate) fn locked() -> bool {
     Files::config().locked()
 }
 
-/// The master password, to read the encrypted file. `Err(None)`: wrong password.
+/// What was drawn last of `encrypted`, and when it was asked.
+static DRAWN: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
+
+/// `encrypted` for what is drawn in every frame: the disk, which may be one of the network, is asked
+/// once a second at most, and after a change made here (audit 30/12 N03.4).
+pub(crate) fn encrypted_drawn() -> bool {
+    let last = *DRAWN.lock().unwrap();
+    if let Some((_, there)) = last.filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(1)) {
+        return there;
+    }
+    let there = encrypted();
+    *DRAWN.lock().unwrap() = Some((std::time::Instant::now(), there));
+    there
+}
+
+/// `locked`, as `encrypted_drawn`.
+pub(crate) fn locked_drawn() -> bool {
+    KEY.lock().unwrap().is_none() && encrypted_drawn()
+}
+
+/// The encrypted file opened with the master password, not in use yet (`unlocked`).
+pub(crate) struct Opened(Unlocked);
+
+/// Tests: the master password given.
+#[cfg(test)]
 pub(crate) fn unlock(password: &str) -> Result<(), Option<String>> {
+    opened(password).map(unlocked)
+}
+
+/// The saved servers opened from here on.
+pub(crate) fn unlocked(opened: Opened) {
+    *KEY.lock().unwrap() = Some(opened.0);
+}
+
+/// The master password, to read the encrypted file. `Err(None)`: wrong password. Half a second and
+/// more: never on the window's thread.
+pub(crate) fn opened(password: &str) -> Result<Opened, Option<String>> {
     let data = std::fs::read(vault_path().ok_or(Some(String::new()))?).map_err(|e| Some(e.to_string()))?;
     let (key, plain) = vault::open(password, &data)?;
     let servers = serde_json::from_slice(&plain).unwrap_or_default();
-    *KEY.lock().unwrap() = Some(Unlocked { key, servers, rewritten: false });
-    Ok(())
+    Ok(Opened(Unlocked { key, servers, rewritten: false }))
 }
 
 /// Tests: another window changes the master password to `password`, from the key this window has:
@@ -178,14 +212,18 @@ pub(crate) fn save(servers: &[Saved]) -> std::io::Result<()> {
 }
 
 /// A new master password (also in place of the old one, or to encrypt the plain file): the
-/// servers written encrypted, then the plain file removed.
+/// servers written encrypted, then the plain file removed. As slow as `opened`.
 pub(crate) fn set_password(password: &str) -> std::io::Result<()> {
-    Files::config().set_password(password)
+    let r = Files::config().set_password(password);
+    *DRAWN.lock().unwrap() = None;
+    r
 }
 
 /// No master password any more: the servers written in plain text, then the encrypted file removed.
 pub(crate) fn remove_password() -> std::io::Result<()> {
-    Files::config().remove_password()
+    let r = Files::config().remove_password();
+    *DRAWN.lock().unwrap() = None;
+    r
 }
 
 /// The lock of the saved servers between windows (#130), held by a change from the reading to the
