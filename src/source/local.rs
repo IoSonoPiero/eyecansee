@@ -89,6 +89,7 @@ pub(super) async fn local_items(op: &Operator, dir: &str) -> Result<Vec<LocalIte
 async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>>, Error> {
     let (full, dir, bad) = (local_path(op, dir), dir.to_string(), bad_name(op, dir));
     let io = |e: std::io::Error| (if e.kind() == std::io::ErrorKind::NotFound { NOT_FOUND } else { "error-detail" }, e.to_string());
+    let request = crate::place_watch::receiving();
     tokio::task::spawn_blocking(move || {
         let entries = match std::fs::read_dir(&full) {
             Err(e) if bad && e.kind() == std::io::ErrorKind::NotFound => return Err((BAD_NAME, name(&dir).to_string())),
@@ -101,6 +102,8 @@ async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>
         let (mut items, mut network) = (Vec::new(), None);
         for e in entries {
             let e = e.map_err(io)?;
+            // An answer of the place, each of them (Piero, 10/12).
+            request.arrived(1);
             let own = match e.metadata() {
                 Ok(own) => own,
                 Err(e) if fails_listing(&e, || *network.get_or_insert_with(|| crate::devices::on_network(&full))) => return Err(io(e)),
@@ -564,6 +567,22 @@ mod tests {
     }
 
     use super::*;
+
+    /// Audit 30/12 N29.1 (Piero, 10/12): every item of a folder read is an answer of the place it is
+    /// on, a network folder that lists slowly too: told as it is read, not at the end.
+    #[test]
+    fn a_folder_tells_each_item_read() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-told-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for name in ["a.jpg", "b.jpg"] {
+            std::fs::write(dir.join(name), b"made up").unwrap();
+        }
+        let op = Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (items, told) = rt.block_on(crate::place_watch::tests::counted(local_items(&op, "")));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((items.map(|i| i.len()), told), (Ok(3), 3));
+    }
     use crate::source::Store;
     use opendal::services;
 
