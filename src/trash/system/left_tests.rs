@@ -113,6 +113,15 @@ fn in_any_doubt_it_stays() {
     let now = SystemTime::now();
     put(("made and gone at once", "", now, "x.jpg", "made up", now, "work/x.jpg", false), Duration::ZERO);
     assert_eq!(opened(&rt, &op), ["x.jpg"]);
+    // S30b.3: a note longer than any that a deletion writes is not read, nor one that is a link, or a pipe, waited on.
+    let (paper, place) = (info.join("x.jpg.trashinfo"), run.join("work/x.jpg"));
+    put(cases[0], secs(2));
+    dated(&paper, &format!("{}{}", note(&place), "made up\n".repeat(9000)), date() + secs(2));
+    assert_eq!(opened(&rt, &op), ["x.jpg"], "a long note");
+    put(cases[0], secs(2));
+    std::fs::rename(&paper, run.join("note")).unwrap();
+    std::os::unix::fs::symlink(run.join("note"), &paper).unwrap();
+    assert_eq!(opened(&rt, &op), ["x.jpg"], "a note that is a link");
     // A folder in the trash, and a link in the folder.
     put(cases[0], secs(2));
     std::fs::remove_file(files.join("x.jpg")).unwrap();

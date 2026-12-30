@@ -77,8 +77,9 @@ fn in_trash(bin: &Path, item: &Path, top: &Path, (date, disk): (SystemTime, u64)
         let held = bin.join("files").join(std::ffi::OsStr::from_bytes(name));
         let photo = opened(&held)?;
         // A place is said from the top of the disk, or whole in the trash of the home folder.
-        let place = place(&std::fs::read(note.path()).ok()?)?;
-        let sent = note.metadata().ok()?.modified().ok()?;
+        let (text, paper) = read(&note.path())?;
+        let place = place(&text)?;
+        let sent = paper.modified().ok()?;
         if sent.duration_since(date).ok()? < DATES {
             return None;
         }
@@ -90,6 +91,16 @@ fn in_trash(bin: &Path, item: &Path, top: &Path, (date, disk): (SystemTime, u64)
 fn named_for(name: &[u8], item: &Path) -> bool {
     let number = item.file_name().and_then(|own| name.strip_prefix(own.as_bytes()));
     number.is_some_and(|n| n.is_empty() || n.strip_prefix(b".").is_some_and(|n| !n.is_empty() && n.iter().all(u8::is_ascii_digit)))
+}
+
+/// What is in the note `path`, and its state. `None` for one that no deletion writes: a link, a pipe, or one of 64 KB,
+/// which a disk made ready by others may have (audit of 30/12, S30b.3).
+fn read(path: &Path) -> Option<(Vec<u8>, Metadata)> {
+    let note = opened(path)?;
+    let meta = note.metadata().ok().filter(|m| m.is_file() && m.len() < 1 << 16)?;
+    let mut text = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(note, 1 << 16), &mut text).ok()?;
+    Some((text, meta))
 }
 
 /// What the line `key` of a note says.
@@ -185,14 +196,12 @@ fn twin(copy: &File, item: &Path, bin: &Path, files: &std::collections::HashSet<
 /// The file of `dir`, still there, whose deletion the note of `name`, with no file, is surely of (`copied`): it says
 /// its place and has its date, not that of the deletion, which it has when another program wrote it.
 fn note_of(bin: &Path, name: &std::ffi::OsStr, dir: &Path, top: &Path) -> Option<PathBuf> {
-    let note = opened(&super::linux::note(bin, name))?;
-    let date = note.metadata().ok().filter(|m| m.is_file() && m.len() < 1 << 16)?.modified().ok()?;
-    let mut text = Vec::new();
-    std::io::Read::read_to_end(&mut &note, &mut text).ok()?;
+    let (text, note) = read(&super::linux::note(bin, name))?;
+    let date = note.modified().ok()?;
     let item = top.join(place(&text)?);
     let sent = jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S", said(&text, b"DeletionDate")?).ok()?.to_zoned_datetime(jiff::tz::TimeZone::system()).ok()?;
     let sent = SystemTime::UNIX_EPOCH + Duration::from_secs(sent.timestamp().as_second().try_into().ok()?);
     let there = item.symlink_metadata().ok().filter(|m| m.is_file() && m.modified().is_ok_and(|d| same_date(d, date)))?;
-    let ours = item.parent() == Some(dir) && named_for(name.as_bytes(), &item) && there.dev() == note.metadata().ok()?.dev();
+    let ours = item.parent() == Some(dir) && named_for(name.as_bytes(), &item) && there.dev() == note.dev();
     (ours && !same_date(sent, date)).then_some(item)
 }
