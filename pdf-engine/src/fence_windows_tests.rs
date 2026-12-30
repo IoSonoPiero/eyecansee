@@ -333,7 +333,7 @@ fn places() {
     }
 }
 
-/// Where the fence does not reach, seen and said, as SECURITY.md says it: disks without permissions
+/// Where the fence does not reach, seen and said: disks without permissions
 /// (exFAT), shared folders, AppData\LocalLow.
 #[test]
 #[ignore = "says what it sees: EYECANSEE_FENCE_PLACES=<folders, with ; between them>"]
