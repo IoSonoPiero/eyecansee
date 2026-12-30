@@ -123,7 +123,7 @@ pub struct Drawing {
     /// The box shown when some layers are (`Drawing::with_layers`), in place of what is drawn.
     pub(crate) frame: Option<[f64; 4]>,
     /// Its number and revision, for the line under the thumbnail (`cad_meta::summary`).
-    pub summary: Option<String>,
+    pub summary: (Option<String>, Option<String>),
     /// The centres of its circles and arcs, with their set of layers, for the measures.
     pub(crate) centres: Vec<(P, u32)>,
     /// Pictures drawn as their frame only: too many to draw (`cad_image::Pictures`, audit M.5).

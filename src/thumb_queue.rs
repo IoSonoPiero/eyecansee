@@ -367,8 +367,8 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File, read: Read) -
             return None;
         }
         let (bytes, name) = (op.read(path).await.ok()?, path.clone());
-        let drawing = tokio::task::spawn_blocking(move || crate::cad_meta::summary_of(&bytes, &name)).await.ok()?;
-        let info = crate::thumb_details::Info { drawing, ..Default::default() };
+        let (drawing, revision) = tokio::task::spawn_blocking(move || crate::cad_meta::summary_of(&bytes, &name)).await.ok()?;
+        let info = crate::thumb_details::Info { drawing, revision, ..Default::default() };
         thumbcache::save_info(base, file, &info);
         return Some(info);
     }
@@ -573,7 +573,7 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
             let missed = missed(&base);
             let sibling = crate::cad_text::remembering(&missed, &file.path, &sibling);
             // Its number and revision kept with it, for the line under it (#144).
-            let info = |d: &crate::cad::Drawing| thumbcache::save_info(&base, &file, &crate::thumb_details::Info { drawing: d.summary.clone(), ..Default::default() });
+            let info = |d: &crate::cad::Drawing| thumbcache::save_info(&base, &file, &crate::thumb_details::Info { drawing: d.summary.0.clone(), revision: d.summary.1.clone(), ..Default::default() });
             image::DynamicImage::ImageRgba8(drawing(&bytes, &file.path, &sibling, thumb_memory::budget(), info)?)
         } else {
             let (img, own) = decode::thumbnail_sized(&bytes, &file.path, THUMB_SIDE)?;

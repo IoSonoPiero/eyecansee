@@ -1223,6 +1223,8 @@ opt-under-duration-hint = Of videos and audio files, beside the date. Read once 
 opt-under-drawing = Drawing number and revision
 opt-under-drawing-hint = Of DWG and DXF drawings, before the size: from the title block (attributes such as DWG_NO or NUMBER, and REV), otherwise from the drawing's title and revision number. Read once from each drawing and kept with its thumbnail.
 thumb-pixels = { $w } × { $h }
+# After the number of a CAD drawing, under its thumbnail: "A-101 rev. C"
+thumb-revision = rev. { $revision }
 thumb-taken-on = Taken on { $date }
 thumb-recorded-on = Recorded on { $date }
 tip-taken = Taken
