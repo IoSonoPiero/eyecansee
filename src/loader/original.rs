@@ -53,6 +53,10 @@ impl Loader {
                     if let Some(need) = at.filter(|at| edit && *at > 0 && !anyway).and_then(|at| crate::edit_page::page_too_large(&bytes, &path, at)) {
                         return Err(crate::view_memory::error(need));
                     }
+                    // Nor was the gain map counted, that the editor's saves decode too (E.60).
+                    if let Some(need) = (edit && !anyway).then(|| crate::save_back::edit_too_large(&bytes, crate::thumb_memory::ram())).flatten() {
+                        return Err(crate::view_memory::error(need));
+                    }
                     // Before the picture: Save as… says that it saves only this one.
                     if !edit && crate::edit::save::animated(&bytes, &path) {
                         let _ = told.send(Msg::Animated(path.clone()));
