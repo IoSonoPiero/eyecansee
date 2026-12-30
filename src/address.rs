@@ -391,33 +391,97 @@ impl App {
     }
 }
 
+/// What may be a password in something typed as an address (`password_in`).
+struct MayBe {
+    /// From after its ":" to the "@" of the server, or to the end.
+    at: std::ops::Range<usize>,
+    /// It may be a port instead, followed by a folder with an "@" in its name.
+    port: bool,
+    /// Not in a folder, nor in the name of a file.
+    server: bool,
+}
+
+/// What may be a password in `typed`, after the user's ":". Not in a path of this computer, nor of one on
+/// the network, but for "//user:password@server"; a port alone, or a ":" in a folder, is not one.
+fn password_in(typed: &str) -> Option<MayBe> {
+    let slash = ['/', '\\'];
+    let drive = matches!(typed.as_bytes(), [d, b':', rest @ ..] if d.is_ascii_alphabetic() && (matches!(rest, [] | [b'/' | b'\\', ..]) || !typed.contains('@')));
+    let share = ["//", r"\\"].iter().find_map(|s| typed.strip_prefix(s)).is_some_and(|t| t.split(slash).next().is_some_and(|host| host.contains(':')));
+    if drive || typed.starts_with("file:") || (typed.starts_with(slash) && !share) {
+        return None;
+    }
+    // "://" inside the password is not the scheme's.
+    let whole = typed.find("://").filter(|at| !typed[..*at].contains([':', '/', '@'])).map(|at| at + 1);
+    let known = || typed.split_once(':').filter(|(t, _)| SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(t))).map(|(t, _)| t.len() + 1);
+    let scheme = whole.or_else(known);
+    let from = scheme.unwrap_or(0);
+    let from = from + typed[from..].len() - typed[from..].trim_start_matches(slash).len();
+    let start = from + user_colon(&typed[from..])? + 1;
+    let rest = &typed[start..];
+    let end = rest.rfind('@');
+    let server = !typed[from..start].contains(slash);
+    let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    let digits = &rest[..rest.len() - after.len()];
+    let port = (scheme.is_some() || share) && server && (after.is_empty() || after.starts_with('/')) && (digits.is_empty() || digits.parse::<u16>().is_ok());
+    if end.is_none() && (port || !server) {
+        return None;
+    }
+    // Without a scheme nor a server after it, it may be the name of a file.
+    let server = server && (scheme.is_some() || share || end.is_some());
+    Some(MayBe { at: start..end.map_or(typed.len(), |at| start + at), port, server })
+}
+
+/// The first ":" of `server`, but those of an IPv6 address in its brackets.
+fn user_colon(server: &str) -> Option<usize> {
+    let mut at = 0;
+    while let Some(next) = server[at..].find([':', '[']).map(|n| at + n) {
+        let ipv6 = server[next..].starts_with('[') && (next == 0 || server[..next].ends_with('@'));
+        at = match server[next..].find(']') {
+            Some(end) if ipv6 => next + end,
+            _ if server[next..].starts_with(':') => return Some(next),
+            _ => next + 1,
+        };
+    }
+    None
+}
+
 /// What was typed as an address and is none, for the screen and the log: what may be a password, after
 /// the user's ":", becomes "***" (audit 30/12 A30b.1). Not a path of this computer, nor one on the network.
 pub(crate) fn typed_covered(typed: &str) -> String {
-    let drive = matches!(typed.as_bytes(), [d, b':', ..] if d.is_ascii_alphabetic());
-    if drive || typed.starts_with(['/', '\\']) || typed.starts_with("file:") {
-        return typed.to_string();
-    }
-    let whole = typed.find("://");
-    let scheme = SCHEMES.iter().map(|s| format!("{s}:")).find(|s| typed.starts_with(s.as_str())).map_or(0, |s| s.len());
-    let from = whole.map_or(scheme, |at| at + 3);
-    let Some(colon) = typed[from..].find(':').map(|at| from + at + 1) else { return typed.to_string() };
-    match typed[colon..].rfind('@') {
-        Some(at) => format!("{}***{}", &typed[..colon], &typed[colon + at..]),
-        None if whole.is_none() => format!("{}***", &typed[..colon]),
-        None => typed.to_string(),
-    }
+    password_in(typed).map_or_else(|| typed.to_string(), |p| format!("{}***{}", &typed[..p.at.start], &typed[p.at.end..]))
 }
 
-/// The address to keep: without its password.
+/// The address to keep: without its password, also in a form that is not read as an address.
 pub(crate) fn to_keep(address: &str) -> String {
     match url::Url::parse(address.trim()) {
         Ok(mut u) if u.password().is_some() => {
             let _ = u.set_password(None);
             u.to_string()
         }
-        _ => address.to_string(),
+        Ok(u) if u.scheme() == "mtp" => address.to_string(),
+        _ => match password_in(address) {
+            Some(p) if p.server && !p.port => without(address, &p),
+            _ => address.to_string(),
+        },
     }
+}
+
+/// `to_keep` of an address just typed in place of `before`: "ftp://user:12/word@server/" is read as a
+/// port and a folder, and may hold a password. The port of `before`, or one after "user@server", is one.
+pub(crate) fn typed_to_keep(typed: &str, before: &str) -> String {
+    let kept = to_keep(typed);
+    match password_in(&kept) {
+        Some(p) if p.server && p.port && !kept[..p.at.start].contains('@') => {
+            let port = kept[p.at.clone()].find('/').map_or(p.at.end, |at| p.at.start + at + 1);
+            if before.starts_with(&kept[..port]) { kept } else { without(&kept, &p) }
+        }
+        _ => kept,
+    }
+}
+
+/// `address` without what may be a password in it, nor its ":".
+fn without(address: &str, p: &MayBe) -> String {
+    format!("{}{}", &address[..p.at.start - 1], &address[p.at.end..])
 }
 
 /// The address for the log: a password becomes "***".
@@ -701,6 +765,33 @@ mod tests {
         assert_eq!(kept, Err("srv-unreadable\u{1}".to_string()), "Save and open");
         assert_eq!(std::fs::read(&file).unwrap(), ansi, "the file was written over");
         h.frame(Vec::new());
+    }
+
+    /// R01.1, R08.2: what may be a password is covered on the screen, and out of what is kept; a port,
+    /// a folder, a name and an IPv6 server are not one. Made-up users, passwords and servers.
+    #[test]
+    fn what_may_be_a_password() {
+        for (typed, covered, kept) in [
+            ("ftp://u5er:made/up@nas.invalid/a/", "ftp://u5er:***@nas.invalid/a/", "ftp://u5er@nas.invalid/a/"),
+            ("ftp://u5er:q7x#zk9w@nas.invalid/", "ftp://u5er:***@nas.invalid/", "ftp://u5er@nas.invalid/"),
+            ("ftp://u5er:12#zk9w@nas.invalid/", "ftp://u5er:***@nas.invalid/", "ftp://u5er@nas.invalid/"),
+            ("sftp:/u5er:q7x/zk9w@nas.invalid/", "sftp:/u5er:***@nas.invalid/", "sftp:/u5er@nas.invalid/"),
+            ("u5er:q7x@nas.invalid/a/", "u5er:***@nas.invalid/a/", "u5er@nas.invalid/a/"),
+            ("ftp://u5er@nas.invalid:q7x", "ftp://u5er@nas.invalid:***", "ftp://u5er@nas.invalid"),
+            ("sftp://u5er:q7x", "sftp://u5er:***", "sftp://u5er"),
+            ("sftp://u5er@[fe80::1]:q7x", "sftp://u5er@[fe80::1]:***", "sftp://u5er@[fe80::1]"),
+        ] {
+            assert_eq!(super::typed_covered(typed), covered);
+            assert_eq!(super::to_keep(typed), kept);
+        }
+        for whole in ["ftp://nas.invalid:2121/Foto/", "ftp://nas.invalid:2121", "ftp://nas.invalid/Foto 12:30/", "sftp://me@[fe80::1]/a/", "ftp://[::1]:2121/a/", "Foto/12:30.jpg", r"C:\a:b@c", "C:/a", "C:", "/a:b@c/", r"\\?\C:\a@b", "file:///a:b@c/", "mtp://MADEUP/a/"] {
+            assert_eq!(super::typed_covered(whole), whole);
+            assert_eq!(super::to_keep(whole), whole);
+        }
+        // Read as they are: folders with an "@" in their name.
+        for whole in ["ftp://nas.invalid:2121/photo/@made-up/", "ftp://nas.invalid/12:30 a@b/", "mtp://MADEUP/a:b@c/"] {
+            assert_eq!(super::to_keep(whole), whole);
+        }
     }
 
     #[test]

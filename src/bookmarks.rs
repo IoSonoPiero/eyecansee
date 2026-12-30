@@ -346,16 +346,25 @@ impl App {
                 close |= ui.button(self.i18n.t("srv-close")).clicked();
             });
         });
+        (self.bookmarks.list, self.bookmarks.editing, self.bookmarks.before) = (Some(list), editing, before);
         if close {
-            end_change(&mut list, &mut editing, &before);
-            list.iter_mut().for_each(read_as_typed);
-            self.settings.bookmarks = list;
-            self.bookmarks.configuring = false;
-            self.bookmarks.editing = None;
+            self.end_configure();
             self.settings.save();
-        } else {
-            (self.bookmarks.list, self.bookmarks.editing, self.bookmarks.before) = (Some(list), editing, before);
         }
+    }
+
+    /// Configure… is over, closed or with EyeCanSee: its list is the settings', still to be saved.
+    pub(crate) fn end_configure(&mut self) {
+        let State { list, editing, before, configuring, .. } = &mut self.bookmarks;
+        *configuring = false;
+        let Some(mut list) = list.take() else { return };
+        end_change(&mut list, editing, before);
+        // The others as they are: read when they were changed.
+        for b in &mut list {
+            let as_it_is = b.address.clone();
+            read_as_typed(b, &as_it_is);
+        }
+        self.settings.bookmarks = list;
     }
 
     /// One box per bookmark: its name and address, up, down, change (the pencil: name and address
@@ -367,7 +376,7 @@ impl App {
             return;
         }
         let n = list.len();
-        let off = editing.and_then(|i| refused(list, i));
+        let off = editing.and_then(|i| refused(list, i, before));
         let mut done = false;
         // (row, -1 up, 1 down, 0 remove), done after the rows are drawn.
         let mut change = None;
@@ -440,10 +449,10 @@ impl App {
 }
 
 /// Why the address being changed in the row `i` cannot stay (Fluent id): it is another bookmark's;
-/// "" when there is none, which shows by itself (audit 30/12 N50.4).
-fn refused(list: &[Bookmark], i: usize) -> Option<&'static str> {
+/// "" when there is none, which shows by itself (audit 30/12 N50.4). `before`: as it was.
+fn refused(list: &[Bookmark], i: usize, before: &str) -> Option<&'static str> {
     let mut b = list.get(i)?.clone();
-    read_as_typed(&mut b);
+    read_as_typed(&mut b, before);
     let taken = || list.iter().enumerate().any(|(j, other)| j != i && same(&other.address, &b.address));
     if b.address.is_empty() { Some("") } else { taken().then_some("bm-already") }
 }
@@ -451,15 +460,16 @@ fn refused(list: &[Bookmark], i: usize) -> Option<&'static str> {
 /// The change of the row `editing` is over: its address read, or the one `before` when it is refused.
 fn end_change(list: &mut [Bookmark], editing: &mut Option<usize>, before: &str) {
     let Some(i) = editing.take().filter(|i| *i < list.len()) else { return };
-    if refused(list, i).is_some() {
+    if refused(list, i, before).is_some() {
         list[i].address = before.to_string();
     }
-    read_as_typed(&mut list[i]);
+    read_as_typed(&mut list[i], before);
 }
 
-/// The address typed for `b`, as the address bar reads it and as it is kept: without a password.
-fn read_as_typed(b: &mut Bookmark) {
-    b.address = crate::address::to_keep(&crate::navigation::typed_address(&b.address));
+/// The address typed for `b` in place of `before`, as the address bar reads it and as it is kept:
+/// without a password.
+fn read_as_typed(b: &mut Bookmark, before: &str) {
+    b.address = crate::address::typed_to_keep(&crate::navigation::typed_address(&b.address), before);
 }
 
 /// The Bookmarks drop-down of the toolbar: its icon and a small arrow (`toolbar::RowParts`).
@@ -620,6 +630,36 @@ mod tests {
             assert_eq!(seen("/made-up/nas/foto/"), None, "looked for: that mounts it");
             assert_eq!(seen("/made-up/nas-2/foto/"), Some("bm-missing-place"));
         }
+    }
+
+    /// R08.2: a password written so that the address is not read as one, or is read as a port and a
+    /// folder, is not kept either: typed in Configure…, or in the settings from before. Made up.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_password_not_read_as_one_is_not_kept() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("bookmarks::tests::a_password_not_read_as_one_is_not_kept") {
+            return;
+        }
+        let file = crate::settings::config_path("settings.json").unwrap();
+        let mut h = Harness::new(&folder("bookmark-unread", &["a.png"]));
+        for (typed, before, kept) in [
+            ("ftp://u5er:made/up@nas.invalid/", "/a/", "ftp://u5er@nas.invalid/"),
+            ("ftp://u5er:12/made-up@nas.invalid/", "/a/", "ftp://u5er@nas.invalid/"),
+            // The folder of a server known already, with an "@" in its name.
+            ("ftp://nas.invalid:2121/made@up/", "ftp://nas.invalid:2121/b/", "ftp://nas.invalid:2121/made@up/"),
+        ] {
+            h.app.settings.bookmarks = vec![Bookmark { name: "x".into(), address: before.into() }];
+            h.app.bookmarks = State { configuring: true, editing: Some(0), before: before.into(), list: Some(vec![Bookmark { name: "x".into(), address: typed.into() }]), ..Default::default() };
+            h.frame(Vec::new());
+            h.key(egui::Key::Escape);
+            assert_eq!(h.app.settings.bookmarks[0].address, kept, "{typed}");
+            assert!(std::fs::read_to_string(&file).unwrap().contains(kept), "{typed}: not saved");
+        }
+        let old = r#"{"bookmarks": [{"name": "x", "address": "ftp://u5er:made/up@nas.invalid/"}, {"name": "y", "address": "ftp://nas.invalid:2121/photo/@made-up/"}]}"#;
+        std::fs::write(&file, old).unwrap();
+        let read: Vec<_> = crate::settings::Settings::load_from(&file).bookmarks.into_iter().map(|b| b.address).collect();
+        assert_eq!(read, ["ftp://u5er@nas.invalid/", "ftp://nas.invalid:2121/photo/@made-up/"], "from the settings: the bookmark stays, its password does not");
     }
 
     /// An address changed in Configure… is read as in the address bar, and kept as the bar shows it.
