@@ -115,8 +115,11 @@ pub(crate) async fn unread<T>(op: &Store, path: &str, r: Result<T, Error>) -> Re
 
 /// Whether the disk of `file` was unplugged, by an error `e` of a command on it that may be of a stick
 /// pulled out whatever it says (`undone`). It waits, as `gone`: off the threads of the runtime.
+/// Not after one that says what is wrong with the file itself, which Linux never gives of a disk that went: refused (13),
+/// a name the disk does not take (22) or too long (36), no room (28). A name taken (17) is waited on (D459).
 pub(crate) fn out(file: &Path, e: &str) -> bool {
-    lost(file, fault::os_code(e)) || goes(file)
+    let code = fault::os_code(e);
+    lost(file, code) || !matches!(code, Some(13 | 22 | 28 | 36)) && goes(file)
 }
 
 /// The result `r` of a command on `path` of `op` (Delete, Restore, Rename, New folder, the names asked
@@ -731,6 +734,28 @@ mod tests {
             }
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An error that says what is wrong with the file itself, its disk there, is said at once; one that a stick pulled out
+    /// gives waits for it to go (`LOOKS`).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_error_of_the_file_itself_is_not_waited_on() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let dir = std::env::temp_dir().join(format!("eyecansee-stick-codes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let looks = |code: i32| {
+            let (stick, looks) = (dir.join(format!("stick{code}")), std::sync::Arc::new(AtomicU32::new(0)));
+            std::fs::create_dir_all(&stick).unwrap();
+            let counted = looks.clone();
+            pretend::on_disk(&stick, move |_| _ = counted.fetch_add(1, Ordering::Relaxed));
+            assert!(!out(&stick.join("a.jpg"), &std::io::Error::from_raw_os_error(code).to_string()), "{code}: the disk is there");
+            looks.load(Ordering::Relaxed)
+        };
+        let of_the_file = [libc::EINVAL, libc::EACCES, libc::ENAMETOOLONG, libc::ENOSPC].map(looks);
+        let of_a_stick = [libc::ENOENT, libc::EIO, libc::ENXIO, libc::ENODEV, libc::EROFS, libc::EEXIST].map(looks);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((of_the_file, of_a_stick), ([0; 4], [LOOKS; 6]));
     }
 
     /// The same on every system, by `lost`: a name taken, what was done, a phone and a server are left as
