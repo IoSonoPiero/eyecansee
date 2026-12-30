@@ -838,7 +838,7 @@ mod tests {
         let mut all: Vec<(&str, Vec<String>)> = vec![
             ("convert", args(&v, Size::Same, false, Turn::default(), false, ("in.mov", "out.mp4"), &["aac".into()], (&[], &Tracks::default()))),
             ("strip", crate::audio_job::strip_args("in.mp4", "out.mp4", true)),
-            ("extract", crate::audio_job::extract_args("in.mp4", &["a.m4a".to_string()])),
+            ("extract", crate::audio_job::extract_args("in.mp4", &["a.m4a".to_string()], &[])),
             ("turn", crate::video_turn::args("in.mkv", "out.mkv", 90)),
             ("audio", crate::audio_convert::args(sound, ("in.mp3", "out.mp3"), true)),
         ];
@@ -919,7 +919,7 @@ mod tests {
         assert!(a.contains("-vf scale_qsv=w='round(iw*50/100/2)*2':h='round(ih*50/100/2)*2' -c:v hevc_qsv"), "{a}");
         // #442: every audio track, and the subtitles the container holds, each with its language
         // also without the metadata; a subtitle made of pictures does not go into MP4.
-        let track = |codec: &str, language: Option<&str>| crate::ffmpeg_tracks::Track { codec: codec.into(), language: language.map(String::from), default: false };
+        let track = |codec: &str, language: Option<&str>| crate::ffmpeg_tracks::Track { codec: codec.into(), language: language.map(String::from), ..Default::default() };
         let tracks = Tracks { video: vec![track("h264", None)], audio: vec![track("aac", Some("ita")), track("ac3", Some("eng"))], subtitles: vec![track("hdmv_pgs_subtitle", None), track("subrip", Some("eng"))] };
         let v = Video { container: 0, encoder: "libx264", quality: Quality::Medium, audio: true, meta: false };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &["aac".into()], (&[], &tracks)).join(" ");
