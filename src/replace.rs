@@ -694,10 +694,8 @@ async fn make_room(op: &Store, path: &str, old: &str, how: source::Deletion) -> 
     {
         return op.rename(old, source::name(&crate::trash::copy_name(path))).await.map(drop);
     }
-    if how != source::Deletion::Permanent {
-        return put_away_leftover(op, old, own, how, false).await;
-    }
-    if let Err(e) = put_away_leftover(op, old, own, crate::save_left::kept(op, path), false).await {
+    let trash = if how == source::Deletion::Permanent { crate::save_left::kept(op, path) } else { how };
+    if let Err(e) = put_away_leftover(op, old, own, trash, false).await {
         log!("save {path:?}: no trash for {old:?}, left by an earlier save: {e:?}");
         if op.exists(old).await || op.unlisted(old).await {
             op.shown_again(&source::parent(path), old, own).await?;
@@ -988,6 +986,10 @@ mod tests {
         rt.block_on(replace(&op, "blocked/a.jpg", b"new".to_vec(), Deletion::TrashFolder)).unwrap();
         assert_eq!(std::fs::read(blocked.join("a.jpg")).unwrap(), b"new");
         assert!(names("blocked").iter().any(|n| n.ends_with(".eyecansee-old")), "{:?}", names("blocked"));
+        // The next one too: the original left hidden, which that trash refuses again, is seen under a free name.
+        rt.block_on(replace(&op, "blocked/a.jpg", b"newer".to_vec(), Deletion::TrashFolder)).unwrap();
+        assert_eq!(std::fs::read(blocked.join("a.jpg")).unwrap(), b"newer");
+        assert_eq!(std::fs::read(blocked.join("a (2).jpg")).unwrap(), b"original", "{:?}", names("blocked"));
         // A trash that can be made: the original goes there.
         std::fs::create_dir_all(dir.join("free")).unwrap();
         std::fs::write(dir.join("free/a.jpg"), b"original").unwrap();
