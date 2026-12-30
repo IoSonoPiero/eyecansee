@@ -518,7 +518,7 @@ impl App {
                 log!("pdf pages: saved {path:?}");
                 // In another folder than the original's: where, too.
                 let beside = job.to.base == job.place.base && source::parent(path) == source::parent(job.path());
-                let shown = if beside { source::name(path).to_string() } else { crate::address::without_password(&crate::navigation::shown(&job.to.base, path)) };
+                let shown = if beside { source::name(path).to_string() } else { crate::navigation::as_text(&crate::address::without_password(&crate::navigation::shown(&job.to.base, path))).into_owned() };
                 self.pdf_pages_done(ctx, "pages-extracted", &shown);
                 let here = job.to.base == self.base && source::parent(path) == self.dir;
                 if job.what == What::SaveAs {

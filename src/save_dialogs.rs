@@ -545,8 +545,10 @@ impl App {
     /// The message titled with the Fluent id `title` that says (`text`) where an image went, `path`:
     /// its name and its folder's, the whole path in Copy (Piero, 23/12).
     pub(crate) fn tell_saved_as(&mut self, title: &str, text: &str, path: &str) {
-        let short = path.rfind(['/', '\\']).map_or_else(|| path.to_string(), |i| format!("{}{}", self.folder_called(&path[..=i]).trim_end_matches(['/', '\\']), &path[i..]));
-        let [text, whole] = [short.as_str(), path].map(|path| self.i18n.t_args(text, &[("path", &md(path))]));
+        let (read, slash) = (crate::navigation::as_text(path), ['/', '\\']);
+        let name = read.rfind(slash).map_or(&*read, |i| &read[i..]);
+        let short = path.rfind(slash).map_or_else(|| path.to_string(), |i| format!("{}{name}", self.folder_called(&path[..=i]).trim_end_matches(slash)));
+        let [text, whole] = [short.as_str(), &read].map(|path| self.i18n.t_args(text, &[("path", &md(path))]));
         self.tell_notice(crate::notice_list::told(&self.i18n, self.i18n.t(title), [&text, &whole], Vec::new()));
     }
 

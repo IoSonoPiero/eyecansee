@@ -617,7 +617,7 @@ impl App {
         if let Some(d) = self.devices.iter().find(|d| top(&d.path) || phone(d)) {
             return d.name.clone();
         }
-        if let Some(name) = own_name(address) {
+        if let Some(name) = own_name(&crate::navigation::as_text(address)) {
             return name.to_string();
         }
         crate::servers::find(address).map_or_else(|| crate::address::without_password(address), |s| s.name)

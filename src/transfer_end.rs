@@ -119,7 +119,7 @@ pub(crate) fn quiet_copy(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2], r: 
 
 /// What `say` says of the folder `to` (Markdown), for its name and for its address.
 fn in_folder(to: [&str; 2], say: impl Fn(&str) -> String) -> [String; 2] {
-    to.map(|dir| say(&md(&crate::address::without_password(dir))))
+    to.map(|dir| say(&md(&crate::navigation::as_text(&crate::address::without_password(dir)))))
 }
 
 /// The top of the message of a copy (`cut`: a move) into `dir` (Markdown already) stopped by the

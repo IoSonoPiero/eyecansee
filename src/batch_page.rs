@@ -545,7 +545,7 @@ impl App {
         let before = form.format;
         let n = w.paths.len().to_string();
         let title = self.i18n.t(form.titles().0);
-        let mut intro = self.i18n.t_args("batch-images", &[("n", &n), ("folder", &md(&self.display(&w.dir)))]);
+        let mut intro = self.i18n.t_args("batch-images", &[("n", &n), ("folder", &md(&crate::navigation::as_text(&self.display(&w.dir))))]);
         if !w.left_out.is_empty() {
             intro = format!("{intro} {}", self.i18n.t_args("batch-left-out-kind", &[("n", &w.left_out.len().to_string())]));
         }
@@ -733,7 +733,7 @@ impl App {
             return;
         }
         let called = self.folder_called(&w.dest.0);
-        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, no_audio_tracks: &no_audio_tracks, no_subtitles: &no_subtitles, no_subtitles_not_mkv: &no_subtitles_not_mkv, no_data_tracks: &no_data_tracks, data_not_written: &data_not_written, left_out_meta: &left_out_meta, frames_only: &frames_only, pages, pages_left_out: &pages_left_out, one_pdf: one_pdf.as_ref(), in_pdf, pdf_pages, preset: w.preset, folder: [&called, &w.dest.0], took, sizes: p.sizes() };
+        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, no_audio_tracks: &no_audio_tracks, no_subtitles: &no_subtitles, no_subtitles_not_mkv: &no_subtitles_not_mkv, no_data_tracks: &no_data_tracks, data_not_written: &data_not_written, left_out_meta: &left_out_meta, frames_only: &frames_only, pages, pages_left_out: &pages_left_out, one_pdf: one_pdf.as_ref(), in_pdf, pdf_pages, preset: w.preset, folder: [&called, &crate::navigation::as_text(&w.dest.0)], took, sizes: p.sizes() };
         let mut s = summary(&self.i18n, self.batch_titles(w).0, &outcome, w.dest.0.clone());
         // Saved in the folder on screen: Open the folder would open it again.
         if w.dest.1.as_ref() == Some(&self.dir) {

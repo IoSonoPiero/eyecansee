@@ -33,7 +33,7 @@ fn place(i18n: &I18n, left: &Left) -> String {
     let dir = source::parent(&left.note.path);
     let dir = dir.trim_end_matches('/');
     if !on_phone(&left.note.base) {
-        return crate::navigation::shown(&crate::address::without_password(&left.note.base), dir);
+        return crate::navigation::as_text(&crate::navigation::shown(&crate::address::without_password(&left.note.base), dir)).into_owned();
     }
     let folder = dir.split_once('/').map_or(dir, |(_, folders)| folders);
     i18n.t_args("kept-start-place-phone", &[("folder", folder)])
