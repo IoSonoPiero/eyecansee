@@ -327,6 +327,7 @@ impl App {
         // A file to select belongs to the folder before (the same one sorted again keeps it).
         if dir != self.dir {
             self.select_after = None;
+            self.compare_let_go();
         }
         self.dir = dir;
         self.before_error = None;

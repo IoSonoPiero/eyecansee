@@ -12,13 +12,20 @@ use crate::cad_layers::Layer;
 
 /// Two drawings compared, for the viewer: their paths, as read, and the comparison with the places
 /// where they differ (`changes`).
-#[derive(Debug)]
+#[derive(Clone)]
 pub struct Compared {
     pub paths: [String; 2],
     pub first: std::sync::Arc<Drawing>,
     pub second: std::sync::Arc<Drawing>,
     pub drawing: std::sync::Arc<Drawing>,
     pub changes: Vec<[f64; 4]>,
+}
+
+/// The paths only: written in the log (`save_dialogs::After`), where the drawings have no place.
+impl std::fmt::Debug for Compared {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_tuple("Compared").field(&self.paths).finish()
+    }
 }
 
 /// In both, only in the first, only in the second.
