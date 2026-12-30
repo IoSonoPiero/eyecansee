@@ -128,6 +128,17 @@ pub(crate) fn encrypted_drawn() -> bool {
     there
 }
 
+/// `encrypted_drawn` asks the disk the next time.
+pub(crate) fn look_again() {
+    *DRAWN.lock().unwrap() = None;
+}
+
+/// Tests: `encrypted_drawn` answered `there` this moment.
+#[cfg(test)]
+pub(crate) fn drawn_as(there: bool) {
+    *DRAWN.lock().unwrap() = Some((std::time::Instant::now(), there));
+}
+
 /// `locked`, as `encrypted_drawn`.
 pub(crate) fn locked_drawn() -> bool {
     KEY.lock().unwrap().is_none() && encrypted_drawn()

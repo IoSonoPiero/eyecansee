@@ -48,6 +48,8 @@ pub(crate) struct AddressForm {
     pub(crate) key_pick: Arc<Mutex<Option<PathBuf>>>,
     /// Server manager: setting, changing or removing the master password.
     pub(crate) master: crate::vault_page::Change,
+    /// Server manager: how strong the new master password typed is (`vault_page::strength`).
+    pub(crate) strength: Option<u8>,
     /// Server manager: the new master password being set, on a thread of its own.
     pub(crate) setting: Option<crate::vault_page::Answer<Result<(), String>>>,
     /// Server manager: the saved servers just changed.
