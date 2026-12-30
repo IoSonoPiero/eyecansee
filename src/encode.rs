@@ -631,6 +631,16 @@ pub(crate) fn profile_fits(icc: &[u8], grey: bool) -> bool {
 }
 
 /// The largest side an ICO holds.
+/// The colour profile `icc` up to the end its header says, for a picture the editor changed: what
+/// follows it is not colour, and can be a picture (audit N46.3). `None` for one cut short.
+pub(crate) fn whole_profile(mut icc: Vec<u8>) -> Option<Vec<u8>> {
+    let len = u32::from_be_bytes(icc.get(..4)?.try_into().ok()?) as usize;
+    (128..=icc.len()).contains(&len).then(|| {
+        icc.truncate(len);
+        icc
+    })
+}
+
 pub const ICO_SIDE: u32 = 256;
 
 /// Pixels the format can store: JPEG has no transparency (laid on white, not on black), and
