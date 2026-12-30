@@ -27,8 +27,13 @@ pub(crate) fn none(_: &str) -> Option<Vec<u8>> {
 /// `left_out` are of the sheet being drawn (`for_sheet`).
 #[derive(Default)]
 pub(crate) struct Pictures {
-    /// By file: the picture, with its pixels.
+    /// By file, as its path next to the drawing in lower case (`key`): the picture, with its
+    /// pixels, `None` when it is not one. A file named in several ways is read once.
     by: std::collections::HashMap<String, Option<(std::sync::Arc<str>, u64)>>,
+    /// The names no file was found for.
+    missing: std::collections::HashSet<String>,
+    /// Pixels of the files decoded, whole (`MAX_DECODED`).
+    decoded: u64,
     /// Bytes of the pictures kept by the file, and pixels of the pictures placed on the sheet,
     /// every place counted.
     bytes: usize,
@@ -55,25 +60,42 @@ const MAX_BYTES: usize = 256 << 20;
 /// 512 × 512 picture, 1.3 s], so a sheet stays within about ten seconds: 238 places of a picture
 /// of 2048 × 2048, 3814 of one of 512 × 512.
 const MAX_PLACED: u64 = 1_000_000_000;
+/// Pixels of the different pictures of a file decoded whole, before they are made smaller: 40
+/// photos of 100 million pixels. Beyond, the next ones are not read, as past `MAX_BYTES`.
+const MAX_DECODED: u64 = 4_000_000_000;
 
 /// The picture of `r` as a base64 PNG, if its file is found and can be read; once for each
 /// file (`seen`). `None` too beyond what the file may hold (`MAX_BYTES`) or a sheet may place
-/// (`MAX_PLACED`): the picture is drawn as its frame, and `seen.left_out` says so.
+/// (`MAX_PLACED`), and for a file that is a model or another drawing, which is not even read (N24.1):
+/// the picture is drawn as its frame, and `seen.left_out` says so.
 pub(crate) fn picture(doc: &CadDocument, r: &RasterImage, sibling: Sibling, seen: &mut Pictures) -> Option<std::sync::Arc<str>> {
     let ObjectType::ImageDefinition(def) = doc.objects.get(&r.definition_handle?)? else { return None };
     let name = def.file_name.trim();
-    let p = match seen.by.get(name) {
-        Some(p) => p.clone(),
-        None if seen.bytes >= MAX_BYTES => {
+    let bare = name.rsplit(['/', '\\']).next()?;
+    if crate::model::is_model(bare) || crate::cad::is_cad(bare) || seen.missing.contains(name) {
+        return None;
+    }
+    let relative = !(name.starts_with(['/', '\\']) || name.contains(':'));
+    let mut p = None;
+    for file in relative.then_some(name).into_iter().chain([bare]) {
+        if let Some(had) = seen.by.get(&key(file)) {
+            p = Some(had.clone());
+        } else if seen.bytes >= MAX_BYTES || seen.decoded >= MAX_DECODED || seen.placed >= MAX_PLACED {
             seen.left_out = true;
             return None;
+        } else if let Some(bytes) = sibling(file) {
+            let made = made(&bytes, bare, &mut seen.decoded).map(|(png, pixels)| (std::sync::Arc::<str>::from(png), pixels));
+            seen.bytes += made.as_ref().map_or(0, |(png, _)| png.len());
+            seen.by.insert(key(file), made.clone());
+            p = Some(made);
         }
-        None => {
-            let p: Option<(std::sync::Arc<str>, u64)> = made(name, sibling).map(|(png, pixels)| (png.into(), pixels));
-            seen.bytes += p.as_ref().map_or(0, |(png, _)| png.len());
-            seen.by.insert(name.to_string(), p.clone());
-            p
+        if p.is_some() {
+            break;
         }
+    }
+    let Some(p) = p else {
+        seen.missing.insert(name.to_string());
+        return None;
     };
     let (png, pixels) = p?;
     if seen.placed + pixels > MAX_PLACED {
@@ -84,12 +106,16 @@ pub(crate) fn picture(doc: &CadDocument, r: &RasterImage, sibling: Sibling, seen
     Some(png)
 }
 
-/// The picture of the file `name` as a base64 PNG, with its pixels.
-fn made(name: &str, sibling: Sibling) -> Option<(String, u64)> {
-    let bare = name.rsplit(['/', '\\']).next()?;
-    let relative = !(name.starts_with(['/', '\\']) || name.contains(':'));
-    let bytes = relative.then(|| sibling(name)).flatten().or_else(|| sibling(bare))?;
-    let img = crate::decode::decode_full(&bytes, bare).ok()?;
+/// A file next to the drawing, in whatever way it is named: AutoCAD's names have no case.
+fn key(file: &str) -> String {
+    crate::model::sibling_path("", file).unwrap_or_else(|| file.to_string()).to_lowercase()
+}
+
+/// The picture in `bytes`, of the file `bare`, as a base64 PNG, with its pixels; those decoded
+/// added to `decoded`.
+fn made(bytes: &[u8], bare: &str, decoded: &mut u64) -> Option<(String, u64)> {
+    let img = crate::decode::decode_full(bytes, bare).ok()?;
+    *decoded += u64::from(img.width()) * u64::from(img.height());
     let img = if img.width().max(img.height()) > SIDE { img.thumbnail(SIDE, SIDE) } else { img };
     let mut png = Vec::new();
     img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;

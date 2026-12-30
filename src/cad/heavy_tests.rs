@@ -122,3 +122,40 @@ fn n55_d6_at_most_256_fonts_looked_for() {
     read_with(styled(&names).as_bytes(), "a.dxf", &next).unwrap();
     assert!(asked.get() <= 256 * 6, "{} files asked for", asked.get());
 }
+
+/// Images and frames of the drawing.
+fn drawn(d: &Drawing) -> (usize, usize) {
+    let images = d.items.iter().filter(|i| matches!(i, Item::Image { .. })).count();
+    (images, d.items.len() - images)
+}
+
+/// N24.1: a "picture" that is another drawing or a model was read and drawn in its turn, with the
+/// files next to it: it is not even asked for, its frame is drawn.
+#[test]
+fn n24_1_a_model_is_not_a_picture() {
+    let file = crate::cad_image::tests::sheets_placing(&["other.dxf", "made-up.STL"], &[]);
+    let asked = std::cell::RefCell::new(Vec::new());
+    let next = |n: &str| {
+        asked.borrow_mut().push(n.to_string());
+        Some(dxf("", "", "").into_bytes())
+    };
+    let d = read_with(&file, "a.dxf", &next).unwrap();
+    asked.borrow_mut().retain(|n| !n.to_lowercase().ends_with(".shx"));
+    assert_eq!((drawn(&d), asked.into_inner()), ((0, 2), Vec::new()));
+}
+
+/// N24.2: one picture named in many ways was read and decoded, and kept, once for each.
+#[test]
+fn n24_2_one_picture_named_in_many_ways_read_once() {
+    let names = ["logo.png", "./logo.png", "LOGO.png", ".\\logo.png", "C:\\made-up\\logo.png"];
+    let mut png = Vec::new();
+    image::RgbaImage::new(2, 2).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let reads = std::cell::Cell::new(0);
+    let next = |n: &str| {
+        let found = n.to_lowercase().ends_with("logo.png");
+        reads.set(reads.get() + usize::from(found));
+        found.then(|| png.clone())
+    };
+    let d = read_with(&crate::cad_image::tests::sheets_placing(&names, &[]), "a.dxf", &next).unwrap();
+    assert_eq!((drawn(&d), reads.get()), ((5, 0), 1), "pictures drawn, and reads of the one file");
+}
