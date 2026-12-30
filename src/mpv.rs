@@ -937,7 +937,9 @@ pub(crate) mod tests {
         }
         let dir = std::env::temp_dir().join(format!("eyecansee-n081-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("wide.mov");
+        // In NUT: FFmpeg 4.4 (Ubuntu, GitHub) leaves the shape of the pixels out of a MOV, and mpv does
+        // not find that of a Matroska file made by FFmpeg 9.
+        let file = dir.join("wide.nut");
         let args = ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=1:s=64x36:r=10", "-vf", "setsar=r=20000/1:max=100000", "-an", "-c:v", "mjpeg"];
         assert!(std::process::Command::new("ffmpeg").args(args).arg(&file).status().is_ok_and(|s| s.success()), "ffmpeg made no video");
         let player = Player::open(Input::File(file.clone()), 0, true, || {}).unwrap();
