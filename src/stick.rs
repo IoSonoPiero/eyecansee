@@ -141,7 +141,12 @@ pub(crate) async fn undone<T>(op: &Store, path: &str, r: Result<T, Error>) -> Re
 /// unplugged is said of the disk, not as an address to check. On Windows not one on a letter never seen
 /// in this run (`win_root::seen_here`): that one may be mistyped. It does not wait (`lost`).
 pub(crate) fn opened(address: &str) -> Result<crate::source::Source, Error> {
-    crate::source::open(address).map_err(|(id, e)| {
+    opened_as(address, crate::source::open(address))
+}
+
+/// `opened`, for an opening already done (`opening`).
+pub(crate) fn opened_as(address: &str, opened: crate::opening::Opened) -> crate::opening::Opened {
+    opened.map_err(|(id, e)| {
         let file = Path::new(address);
         let code = fault::os_code(&e);
         // Seen before it is asked: `lost` asks its drive, which is then seen.

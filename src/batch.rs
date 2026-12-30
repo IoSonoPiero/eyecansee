@@ -453,14 +453,23 @@ pub fn with_ext(name: &str, format: Format) -> String {
     ext(name, format.ext())
 }
 
-/// The name typed in Save as…, with the extension of `format` added when it has none ("photo"
-/// → "photo.jpg"): a file without one is not known as a picture. One typed is kept.
+/// The name typed in Save as…, with the extension of `format` added ("photo", "Sea 12.30" →
+/// "Sea 12.30.jpg"), unless it ends in that of a picture already, of this format or not (D555): a
+/// file without one is not known as a picture.
 pub fn typed_name(name: &str, format: Format) -> String {
     let name = name.trim().trim_end_matches('.');
     match name.rsplit_once('.') {
-        Some((stem, _)) if !stem.is_empty() => name.to_string(),
+        Some((stem, ext)) if !stem.is_empty() && (crate::decode::is_image(name) || ext.eq_ignore_ascii_case(format.ext())) => name.to_string(),
         _ => format!("{name}.{}", format.ext()),
     }
+}
+
+/// The name typed in Save as…, once the format is `format` instead of another: its extension in
+/// place of that of a format, and after a dot that is only in the name.
+pub fn renamed(name: &str, format: Format) -> String {
+    let name = name.trim().trim_end_matches('.');
+    let (usual, others) = Format::listed();
+    if usual.into_iter().chain(others).any(|f| typed_name(name, f) == name) { with_ext(name, format) } else { typed_name(name, format) }
 }
 
 fn ext(name: &str, ext: &str) -> String {
@@ -596,7 +605,7 @@ pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Prog
     let done = match made_dir::made(&out, dir, create, home).await {
         Ok((dest, new)) => {
             // On the heap: with it inside this one, a test's thread ran out of stack.
-            let done = Box::pin(work(op, paths, (&out, &dest), job, &p)).await;
+            let done = Box::pin(crate::replace::together(work(op, paths, (&out, &dest), job, &p))).await;
             if new && p.saved.lock().unwrap().is_empty() {
                 made_dir::unused(&out, &dest).await;
             }
@@ -1430,6 +1439,35 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Copy with the metadata decodes nothing, but reads the file whole: one larger than half the
+    /// memory of this computer by itself is left out before it is read (a small file stands for it).
+    #[test]
+    fn a_copy_larger_than_the_memory_left_out() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-batch-large-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = 2 * crate::view_memory::HEAD;
+        std::fs::write(dir.join("huge.cr3"), vec![0; small as usize]).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let copied = |each: u64| {
+            crate::test_folders::EACH_BYTE.set(each);
+            crate::source::BYTES_READ.with(|n| n.set(0));
+            let p = Arc::new(Progress::default());
+            let to = Dest { op: op.clone(), dir: "out/".into(), create: true, home: false };
+            rt.block_on(run(&op, vec!["huge.cr3".to_string()], to, Job { format: None, ..Default::default() }, p.clone()));
+            let failed = p.failed.lock().unwrap().clone();
+            (failed, crate::source::BYTES_READ.with(std::cell::Cell::get))
+        };
+        let (failed, read) = copied(crate::thumb_memory::ram().div_ceil(small));
+        let (whole, _) = copied(1);
+        let same = std::fs::read(dir.join("out/huge.cr3")).map(|b| b.len() as u64).ok();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(failed, [(SKIP_TOO_LARGE, "huge.cr3".to_string())]);
+        assert!(read <= crate::view_memory::HEAD, "{read} bytes read");
+        assert_eq!((whole, same), (vec![], Some(small)));
+    }
+
     /// Convert with only a turn (#177): a JPEG turned without re-encoding is never left out for
     /// the memory, and is looked at only whole; one encoded again, a JPEG converted to another
     /// format, a PNG turned, are when over half the RAM (here none).
@@ -1778,16 +1816,73 @@ mod tests {
         assert!(!svg.contains("#ff0000") && svg.contains("#00ff00"));
     }
 
-    /// A name typed without extension gets the format's; one typed is kept.
+    /// A name typed gets the extension of the format, unless it ends in that of a picture already
+    /// (D555): "Sea 12.30" was saved so, and not known as a picture afterwards.
     #[test]
     fn typed_name_gets_the_extension() {
         use super::{Format, typed_name};
-        assert_eq!(typed_name("salva-come", Format::Jpeg), "salva-come.jpg");
-        assert_eq!(typed_name(" salva-come. ", Format::Png), "salva-come.png");
+        assert_eq!(typed_name("save-as", Format::Jpeg), "save-as.jpg");
+        assert_eq!(typed_name(" save-as. ", Format::Png), "save-as.png");
         assert_eq!(typed_name(".hidden", Format::Png), ".hidden.png");
-        assert_eq!(typed_name("foto.JPEG", Format::Jpeg), "foto.JPEG");
-        assert_eq!(typed_name("v1.2", Format::Webp), "v1.2");
+        for kept in ["photo.JPEG", "photo.png", "photo.svg", "photo.cr2"] {
+            assert_eq!(typed_name(kept, Format::Jpeg), kept);
+        }
+        for (name, format, whole) in [("v1.2", Format::Webp, "v1.2.webp"), ("Sea 12.30", Format::Jpeg, "Sea 12.30.jpg"), ("clip.mp4", Format::Gif, "clip.mp4.gif"), ("a.pdf", Format::Pdf, "a.pdf")] {
+            assert_eq!(typed_name(name, format), whole);
+        }
+        // Whatever the parts it is built with, each format keeps its own.
+        let (usual, others) = Format::listed();
+        for f in usual.into_iter().chain(others) {
+            let name = format!("photo.{}", f.ext());
+            assert_eq!(typed_name(&name, f), name);
+        }
     }
+
+    /// The format changed after the name was typed: the extension of a format goes, what comes
+    /// after a dot in the name stays.
+    #[test]
+    fn the_name_typed_in_another_format() {
+        use super::{Format, renamed};
+        let cases = [("photo.jpg", Format::Png, "photo.png"), ("a.b.JPEG", Format::Pdf, "a.b.pdf"), ("photo.pdf", Format::Jpeg, "photo.jpg"), ("Sea 12.30", Format::Png, "Sea 12.30.png"), ("photo", Format::Webp, "photo.webp")];
+        for (name, format, whole) in cases {
+            assert_eq!(renamed(name, format), whole);
+        }
+    }
+
+    /// The names of the pictures a Convert puts in a folder of this computer are written to the disk
+    /// together, as a paste does; on a USB stick, which may be pulled out, after each picture.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_names_of_a_convert_go_to_the_disk_together() {
+        use super::*;
+        use crate::source::fat_names::steps;
+        let dir = std::env::temp_dir().join(format!("eyecansee-batch-together-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("stick")).unwrap();
+        std::fs::create_dir_all(dir.join("disk")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        crate::stick::pretend::plug(&dir.join("stick"));
+        steps::watch(&dir);
+        let paths: Vec<String> = (0..5).map(|n| format!("{n}.png")).collect();
+        for path in &paths {
+            DynamicImage::new_rgb8(8, 6).save(dir.join(path)).unwrap();
+        }
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let written = |to: &str| {
+            let p = Arc::new(Progress::default());
+            let dest = Dest { op: op.clone(), dir: format!("{to}/"), create: false, home: false };
+            rt.block_on(run(&op, paths.clone(), dest, Job { format: Some(Format::Jpeg), ..Job::default() }, p.clone()));
+            assert_eq!((p.failed.lock().unwrap().len(), p.saved.lock().unwrap().len()), (0, 5), "{to}");
+            let folder = format!("folder {to}");
+            steps::taken(&dir).iter().filter(|s| **s == folder).count()
+        };
+        let (disk, stick) = (written("disk"), written("stick"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(disk, 1, "the folder on a disk");
+        assert!(stick >= 5, "the folder on a stick, written {stick} times");
+    }
+
     /// A picture converted to JPEG whose EXIF has no room in it is saved, and said (#217); the
     /// same picture to PNG keeps it.
     #[test]

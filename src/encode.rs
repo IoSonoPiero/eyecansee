@@ -459,6 +459,8 @@ impl Original {
     /// a place that "All but the place" would take out of the XMP or the IPTC. An EXIF or an XMP that
     /// cannot be read counts, as that choice leaves it out whole.
     pub fn has_place(&self, format: Format) -> bool {
+        #[cfg(test)]
+        PLACES_ASKED.with(|n| n.set(n.get() + 1));
         if self.exif.as_deref().is_some_and(crate::meta_strip::exif_has_position) {
             return true;
         }
@@ -643,6 +645,27 @@ pub(crate) fn whole_profile(mut icc: Vec<u8>) -> Option<Vec<u8>> {
 
 /// The largest side an ICO holds.
 pub const ICO_SIDE: u32 = 256;
+
+#[cfg(test)]
+thread_local! {
+    /// How many times `Original::has_place` was asked on this thread.
+    pub(crate) static PLACES_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The bits per colour of a file of `format` without loss, when they are fewer than those of `image`:
+/// what `pixels` leaves, told without making them (asked at every frame).
+pub(crate) fn fewer_bits(image: &DynamicImage, format: Format) -> Option<u16> {
+    let color = image.color();
+    let has = 8 * u16::from(color.bytes_per_pixel()) / u16::from(color.channel_count());
+    let left = match format {
+        Format::Exr => 32,
+        Format::Farbfeld => 16,
+        Format::Png | Format::Pdf if has == 16 => 16,
+        Format::Tiff | Format::Pnm if has == 16 && !matches!(image, DynamicImage::ImageLumaA16(_)) => 16,
+        _ => 8,
+    };
+    (left < has).then_some(left)
+}
 
 /// Pixels the format can store: JPEG has no transparency (laid on white, not on black), and
 /// only PNG and TIFF take 16 bits (and HEIC, for its 10); floating point (EXR, HDR) becomes 8 bits.
@@ -948,6 +971,41 @@ pub(crate) mod tests {
                 let back = Original::with_meta(original.image.clone(), &bare);
                 assert!(back.xmp.is_none() && back.irb.is_none(), "{o:?}");
             }
+        }
+    }
+
+    /// `fewer_bits` against what is written, for pictures of 8, 16 and 32 bits per colour: none said
+    /// when the pixels come back as they were, some when they do not (D498).
+    #[test]
+    fn the_bits_a_format_without_loss_keeps() {
+        use DynamicImage::*;
+        // Every value apart from the ones 8 bits hold; opaque or not.
+        let deep = |x: u32, y: u32| (x * 997 + y * 4001 + 13) as u16;
+        let float = |x: u32, y: u32| (x * 7 + y * 11 + 1) as f32 / 97.3;
+        let pictures = [
+            ImageRgb8(image::RgbImage::from_fn(9, 7, |x, y| image::Rgb([x as u8, y as u8, 77]))),
+            ImageRgb16(image::ImageBuffer::from_fn(9, 7, |x, y| image::Rgb([deep(x, y), 5, 60_001]))),
+            ImageRgba16(image::ImageBuffer::from_fn(9, 7, |x, y| image::Rgba([deep(x, y), 5, 60_001, 40_003]))),
+            ImageLuma16(image::ImageBuffer::from_fn(9, 7, |x, y| image::Luma([deep(x, y)]))),
+            ImageLumaA16(image::ImageBuffer::from_fn(9, 7, |x, y| image::LumaA([deep(x, y), 40_003]))),
+            ImageRgb32F(image::ImageBuffer::from_fn(9, 7, |x, y| image::Rgb([float(x, y), 0.123_456_7, 0.5]))),
+        ];
+        use image::ImageFormat as F;
+        let formats = [(Format::Png, F::Png), (Format::Tiff, F::Tiff), (Format::Bmp, F::Bmp), (Format::Qoi, F::Qoi), (Format::Tga, F::Tga), (Format::Pnm, F::Pnm), (Format::Exr, F::OpenExr), (Format::Farbfeld, F::Farbfeld), (Format::Ico, F::Ico), (Format::Webp, F::WebP)];
+        for image in pictures {
+            let before = image.to_rgba32f();
+            for (format, reads) in formats {
+                let file = Original::with_meta(image.clone(), &[]).encode(&Options { format, webp_lossless: true, ..Options::default() }).unwrap();
+                let back = image::load_from_memory_with_format(&file, reads).unwrap().to_rgba32f();
+                let same = before.as_raw().iter().zip(back.as_raw()).all(|(a, b)| (a - b).abs() < 1e-6);
+                assert_eq!(fewer_bits(&image, format).is_none(), same, "{:?} in {format:?}", image.color());
+            }
+            // Without loss by their own options; a page of a PDF says its bits.
+            let page = Original::with_meta(image.clone(), &[]).pdf_page(&Options { format: Format::Pdf, pdf_lossless: true, ..Options::default() }).unwrap();
+            let color = image.color();
+            let had = 8 * u16::from(color.bytes_per_pixel()) / u16::from(color.channel_count());
+            assert_eq!(fewer_bits(&image, Format::Pdf).unwrap_or(had), u16::from(page.bits), "{color:?} in a PDF");
+            assert_eq!(fewer_bits(&image, Format::Jpeg).unwrap_or(had), 8, "{color:?} in a JPEG");
         }
     }
 

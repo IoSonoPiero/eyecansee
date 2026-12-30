@@ -63,6 +63,8 @@ pub struct Window {
     browse: bool,
     /// The folder chooser, open over the page.
     picker: Option<crate::folder_pick::Picker>,
+    /// The folder chosen, on a share that has not answered yet: Save waits for it.
+    opening: Option<folder::Opening>,
     /// Opened from the viewer, or from the editor opened from it: once saved, the viewer shows
     /// the new file, or stays and says where it is (`viewer_after`).
     pub(crate) from_viewer: bool,
@@ -87,6 +89,9 @@ pub struct Window {
     /// Opened from the editor with a cover box on the image: the metadata row says when the photo
     /// still records where it was taken (#359).
     pub(crate) covered: bool,
+    /// Whether a file of this format records that place: read from the metadata once, not at every
+    /// frame.
+    place_seen: std::cell::Cell<Option<(Format, bool)>>,
     /// HEIC was the last format, but FFmpeg was still being tried when the picture came: the
     /// format proposed instead, which becomes HEIC once it can be written (#415).
     heic_later: Option<Format>,
@@ -145,6 +150,7 @@ impl Window {
             folder: None,
             browse: false,
             picker: None,
+            opening: None,
             from_viewer: false,
             frame: None,
             at: None,
@@ -154,6 +160,7 @@ impl Window {
             subtitles: None,
             grabbing: false,
             covered: false,
+            place_seen: Default::default(),
             heic_later: None,
             preview_stop: Default::default(),
         }
@@ -162,7 +169,7 @@ impl Window {
     /// `f` chosen, the name with its extension.
     pub(crate) fn choose(&mut self, f: Format) {
         self.options.format = f;
-        self.name = with_ext(&self.name, f);
+        self.name = crate::batch::renamed(&self.name, f);
     }
 
     /// The new file shown is the one Save writes: made with the options shown, from the picture
@@ -244,10 +251,11 @@ impl crate::App {
         let last = self.save_as_format.filter(|&f| !w.unsaved && (f != Format::Heic || heic == crate::heic_write::State::Ready));
         if let (None, Ok((o, ..))) = (&w.original, &r) {
             w.options.format = proposed(last, w.options.format, o.image.width().max(o.image.height()));
-            w.name = with_ext(&w.name, w.options.format);
+            w.name = crate::batch::renamed(&w.name, w.options.format);
             let waits = !w.unsaved && self.save_as_format == Some(Format::Heic) && heic == crate::heic_write::State::Checking;
             w.heic_later = waits.then_some(w.options.format);
         }
+        w.place_seen.set(None);
         w.original = Some(r.map(|(original, preview, size)| {
             if before != Some((original.image.width(), original.image.height())) {
                 w.pan = egui::vec2(preview.image.resolution()[0] as f32, preview.image.resolution()[1] as f32) / 2.0;
@@ -1595,6 +1603,35 @@ mod tests {
         println!("convert_dest with 20 002 names: {most} bytes at most");
         assert_eq!(name, "a (3).jpg");
         assert!(most < 64 << 10, "{most} bytes asked for to name the file in a folder of 20 002");
+    }
+
+    /// Whether a photo with something covered records its place is read from its metadata once for
+    /// each format, not at every frame.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_place_is_looked_for_once() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::encode::PLACES_ASKED;
+        if own_folder("convert::tests::the_place_is_looked_for_once") {
+            return;
+        }
+        let dir = folder("save-as-place", &[]);
+        let field = exif::Field { tag: exif::Tag::Model, ifd_num: exif::In::PRIMARY, value: exif::Value::Ascii(vec![b"Made Up".to_vec()]) };
+        let photo = Original::with_exif(image::DynamicImage::new_rgb8(40, 30), crate::meta::write_exif(&[field], true));
+        std::fs::write(dir.join("a.jpg"), photo.encode(&Options::default()).unwrap()).unwrap();
+        let mut h = Harness::new(&dir);
+        let a = h.app.files()[0].path.clone();
+        h.app.open_convert(Some(a));
+        h.app.convert.as_mut().unwrap().covered = true;
+        for format in [Format::Jpeg, Format::Png] {
+            PLACES_ASKED.set(0);
+            h.until(|app| app.convert.as_ref().is_some_and(|w| w.original.is_some()), "the picture read");
+            h.app.convert.as_mut().unwrap().choose(format);
+            for _ in 0..5 {
+                h.frame(Vec::new());
+            }
+            assert_eq!(PLACES_ASKED.get(), 1, "{format:?}");
+        }
     }
 
     /// Audit 3.10: the halved copies of the original and of the file encoded (`picture_halves`)

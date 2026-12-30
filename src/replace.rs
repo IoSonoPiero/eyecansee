@@ -13,6 +13,7 @@ mod in_place;
 mod like;
 mod local;
 pub(crate) mod seen;
+mod together;
 mod went;
 
 /// Elsewhere than on Windows `local::keep` already gave the new file what is not content of the
@@ -30,6 +31,7 @@ mod like {
 pub(crate) use local::by_handle;
 pub(crate) use fresh::{Made, call, give, hold, on_disk, stage, taken};
 pub(crate) use in_place::over;
+pub(crate) use together::together;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use {fresh::takes_none, in_place::tests::unplug};
 #[cfg(target_os = "linux")]

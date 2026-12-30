@@ -275,7 +275,7 @@ impl App {
         let (i18n, o, image) = (&self.i18n, &w.options, &original.image);
         let big = image.width().max(image.height()) > crate::encode::ICO_SIDE;
         let grey = format_note(o, image.color().has_alpha(), big, i18n).into_iter().chain(loss_note(o, original, i18n));
-        let mut yellow = meta_alerts(o, original, w.covered, i18n);
+        let mut yellow = meta_alerts(o, original, w, i18n);
         yellow.extend(self.pages_note(w));
         // A 3D model read otherwise than its file says (#179): the new file has it so.
         yellow.extend(crate::model::saved_lines(i18n, crate::source::name(&w.path), &original.notes));
@@ -354,14 +354,16 @@ impl App {
     /// Save and Cancel at the right end of `rect`: the one pressed. The sign of the work while saving
     /// goes before them, and moves neither.
     fn save_cancel(&self, ui: &mut egui::Ui, w: &Window, rect: Rect) -> Option<Press> {
-        let ready = w.result_ready() && w.saving.is_none() && !w.name.trim().is_empty() && !w.name.contains(['/', '\\']);
+        // Also while the folder chosen has not answered: until then the file would go beside the original.
+        let waits = w.saving.is_some() || w.opening.is_some();
+        let ready = w.result_ready() && !waits && !w.name.trim().is_empty() && !w.name.contains(['/', '\\']);
         at(ui, rect, "buttons", |ui| {
             let (save, cancel) = (self.i18n.t("convert-save"), self.i18n.t("convert-cancel"));
             ui.horizontal(|ui| {
                 let (gap, pad, spinner) = (ui.spacing().item_spacing.x, ui.spacing().button_padding.x, ui.spacing().interact_size.y);
                 let before = rect.width() - wide(ui, &save) - wide(ui, &cancel) - 4.0 * pad - gap;
-                ui.add_space(before - if w.saving.is_some() { spinner + gap } else { 0.0 });
-                if w.saving.is_some() {
+                ui.add_space(before - if waits { spinner + gap } else { 0.0 });
+                if waits {
                     ui.add(egui::Spinner::new().size(spinner));
                 }
                 let mut press = None;

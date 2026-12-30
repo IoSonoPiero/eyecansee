@@ -3,12 +3,14 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use eframe::egui;
 
 use super::Window;
 use crate::App;
 use crate::folder_pick::{Picker, pick_ui};
+use crate::opening::{self, Opened};
 use crate::source::{self, Store};
 
 /// A folder other than the original's.
@@ -38,11 +40,12 @@ impl Folder {
         Folder { store: s.op, base: s.base, dir: s.dir, names }
     }
 
-    /// The folder at `address`, as the chooser gives it; `None` when it is the original's (`base`,
-    /// `dir`), which needs nothing more.
-    pub(crate) fn chosen(address: &str, base: &str, dir: &str, rt: &tokio::runtime::Handle, ctx: &egui::Context) -> Result<Option<Folder>, source::Error> {
-        let folder = other_folder(address, base, dir)?;
-        log!(told: "save as: folder {}", crate::address_log::for_log(address));
+    /// The folder chosen (`App::pick_folder`); `None` when it is the original's (`base`, `dir`), which
+    /// needs nothing more.
+    pub(crate) fn chosen(found: Found, base: &str, dir: &str, rt: &tokio::runtime::Handle, ctx: &egui::Context) -> Result<Option<Folder>, source::Error> {
+        let address = crate::address_log::for_log(&found.0);
+        let folder = other_folder(found, base, dir)?;
+        log!(told: "save as: folder {address}");
         Ok(folder.map(|s| Folder::new(s, rt, ctx)))
     }
 
@@ -101,17 +104,17 @@ impl App {
             let shown = crate::navigation::shown(w.dest_base(&self.base), &w.dest_dir());
             w.picker = Some(Picker::open(&shown, &rt, ctx));
         }
-        let Some(address) = self.pick_folder(ctx, &mut w.picker) else { return };
-        match Folder::chosen(&address, w.original_base(&self.base), &source::parent(&w.path), &rt, ctx) {
+        let Some(found) = self.pick_folder(ctx, &mut w.picker, &mut w.opening) else { return };
+        match Folder::chosen(found, w.original_base(&self.base), &source::parent(&w.path), &rt, ctx) {
             Ok(folder) => (w.folder, w.error) = (folder, None),
             Err((id, detail)) => w.error = Some(self.i18n.error(id, &detail)),
         }
     }
 
-    /// The folder chooser of a Save as… (`picker`), drawn while it is open; the address chosen.
-    /// Chosen or cancelled, it is closed.
-    pub(crate) fn pick_folder(&mut self, ctx: &egui::Context, picker: &mut Option<Picker>) -> Option<String> {
-        let p = picker.as_mut()?;
+    /// The folder chooser of a Save as… (`picker`), drawn while it is open; the folder chosen, once it
+    /// has answered (`later` until then). Chosen or cancelled, it is closed.
+    pub(crate) fn pick_folder(&mut self, ctx: &egui::Context, picker: &mut Option<Picker>, later: &mut Option<Opening>) -> Option<Found> {
+        let Some(p) = picker.as_mut() else { return opened_later(later, ctx) };
         let rt = self.rt.handle().clone();
         let id = "save-as-pick";
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, id);
@@ -123,16 +126,64 @@ impl App {
         });
         let choice = picked?;
         *picker = None;
-        choice
+        open_folder(choice?, later, &rt, ctx)
     }
 }
 
-/// The folder at `address`, as the chooser gives it; `None` when it is the original's (`base`,
+/// A folder for new files whose disk, a share, has not answered yet: opened away from the window
+/// (`opening`), and used when it answers.
+pub(crate) struct Opening {
+    pub address: String,
+    job: opening::Job,
+    since: Instant,
+}
+
+/// What opening a folder for new files gave, with its address.
+pub(crate) type Found = (String, Opened);
+
+/// Opens `address`, a folder for new files, waiting a moment for it; one that has not answered by then is
+/// in `later` (`opened_later`), in place of the one that was there.
+pub(crate) fn open_folder(address: String, later: &mut Option<Opening>, rt: &tokio::runtime::Handle, ctx: &egui::Context) -> Option<Found> {
+    *later = None;
+    if !opening::away(&address) {
+        let opened = crate::stick::opened(&address);
+        return Some((address, opened));
+    }
+    let job = opening::start(&address, rt, ctx);
+    let Some(opened) = job.first(opening::FIRST_WAIT) else {
+        log!(told: "folder {}: no answer yet, the window goes on", crate::address_log::for_log(&address));
+        *later = Some(Opening { address, job, since: Instant::now() });
+        return None;
+    };
+    let opened = crate::stick::opened_as(&address, opened);
+    Some((address, opened))
+}
+
+/// What the folder of `later` gave, once it has answered; a share of the network is given up as
+/// one opened in the grid (`App::poll_opening`).
+pub(crate) fn opened_later(later: &mut Option<Opening>, ctx: &egui::Context) -> Option<Found> {
+    let o = later.as_ref()?;
+    let opened = match o.job.ready() {
+        Some(opened) => crate::stick::opened_as(&o.address, opened),
+        None if crate::share_wait::network_address(&o.address) => {
+            let left = crate::share_wait::left(o.since, Instant::now());
+            if !left.is_zero() {
+                ctx.request_repaint_after(left);
+                return None;
+            }
+            Err((source::NETWORK_UNREACHED, crate::address::typed_covered(&o.address)))
+        }
+        None => return None,
+    };
+    Some((later.take()?.address, opened))
+}
+
+/// The folder at `address`, as opening it gave (`opened`); `None` when it is the original's (`base`,
 /// `dir`), which needs nothing more.
-fn other_folder(address: &str, base: &str, dir: &str) -> Result<Option<source::Source>, source::Error> {
-    let s = crate::stick::opened(address)?;
+fn other_folder((address, opened): Found, base: &str, dir: &str) -> Result<Option<source::Source>, source::Error> {
+    let s = opened?;
     if s.start.is_some() {
-        return Err(("batch-not-folder", address.to_string()));
+        return Err(("batch-not-folder", address));
     }
     Ok((s.base != base || s.dir != dir).then_some(s))
 }
@@ -223,6 +274,12 @@ mod tests {
         }
     }
 
+    fn found(folder: &std::path::Path) -> Found {
+        let address = folder.to_string_lossy().into_owned();
+        let opened = crate::stick::opened(&address);
+        (address, opened)
+    }
+
     /// Issue #127: the folder chosen is used unless it is the original's; a file is not a folder.
     #[test]
     fn another_folder_or_the_originals() {
@@ -231,12 +288,12 @@ mod tests {
         std::fs::create_dir_all(root.join("there")).unwrap();
         std::fs::write(root.join("a.jpg"), b"x").unwrap();
         let here = source::open(&root.to_string_lossy()).unwrap();
-        let address = |p: &str| root.join(p).to_string_lossy().into_owned();
-        assert!(other_folder(&root.to_string_lossy(), &here.base, &here.dir).unwrap().is_none());
-        let there = other_folder(&address("there"), &here.base, &here.dir).unwrap().unwrap();
+        let other = |p: &str| other_folder(found(&root.join(p)), &here.base, &here.dir);
+        assert!(other("").unwrap().is_none());
+        let there = other("there").unwrap().unwrap();
         assert_eq!(there.dir, format!("{}there/", here.dir));
-        assert_eq!(other_folder(&address("a.jpg"), &here.base, &here.dir).err().map(|e| e.0), Some("batch-not-folder"));
-        assert!(other_folder(&address("gone"), &here.base, &here.dir).is_err());
+        assert_eq!(other("a.jpg").err().map(|e| e.0), Some("batch-not-folder"));
+        assert!(other("gone").is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -250,7 +307,7 @@ mod tests {
         std::fs::create_dir_all(root.join("here")).unwrap();
         // On Windows a disk is told gone only if it was seen (`win_root::seen_here`), as here.
         crate::devices::on_network(&root);
-        let said = |dir: &str, name: &str| other_folder(&root.join(dir).join(name).to_string_lossy(), "", "").err();
+        let said = |dir: &str, name: &str| other_folder(found(&root.join(dir).join(name)), "", "").err();
         assert_eq!(said("stick", "out"), None);
         crate::stick::pretend::pull(&root.join("stick"));
         let (pulled, deleted) = (said("stick", "out"), said("here", "gone"));
@@ -371,5 +428,46 @@ mod tests {
         h.frame(Vec::new());
         let p = picker(&h.app);
         assert!(p.as_ref().is_some_and(|p| p.naming().is_none()), "Esc did not leave the name, or closed the chooser");
+    }
+
+    /// The folder chosen is on a share that does not answer: the window goes on, and Save waits
+    /// for it, so that the file does not go beside the original instead.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_that_does_not_answer_leaves_the_window_free() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("convert::folder::tests::a_folder_that_does_not_answer_leaves_the_window_free") {
+            return;
+        }
+        let dir = folder("save-as-share", &["a.png"]);
+        let there = folder("save-as-share-there", &[]);
+        let mut h = Harness::new(&dir);
+        h.keep_painted = true;
+        let a = h.app.files()[0].path.clone();
+        h.app.open_convert(Some(a));
+        h.until(|app| app.convert.as_ref().is_some_and(Window::result_ready), "the new file made");
+        let (rt, ctx) = (h.app.rt.handle().clone(), h.ctx.clone());
+        h.app.convert.as_mut().unwrap().picker = Some(Picker::open(&there.to_string_lossy(), &rt, &ctx));
+        h.until(|app| app.convert.as_ref().unwrap().picker.as_ref().is_some_and(Picker::dirs_listed), "the folder listed");
+        let held = crate::opening::hold_openings();
+        h.blur();
+        h.key(egui::Key::Enter);
+        h.frame(Vec::new());
+        let w = h.app.convert.as_ref().unwrap();
+        assert!(w.picker.is_none(), "the chooser still open");
+        assert!(w.folder.is_none(), "the window waited for the share");
+        let save = h.app.i18n.t("convert-save");
+        let at = h.painted.iter().find(|(t, _)| *t == save).expect("no Save").1.center();
+        h.click(at);
+        h.frame(Vec::new());
+        assert!(h.app.convert.as_ref().is_some_and(|w| w.saving.is_none()), "saved before the folder answered");
+        drop(held);
+        h.until(|app| app.convert.as_ref().is_some_and(|w| w.folder.is_some()), "the folder once it answered");
+        assert!(h.app.convert.as_ref().unwrap().dest_dir().ends_with("save-as-share-there/"));
+        h.frame(Vec::new());
+        h.click(at);
+        h.until(|app| app.convert.is_none(), "saved");
+        let names = |dir: &std::path::Path| std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!((names(&dir), names(&there)), (vec!["a.png".to_string()], vec!["a.jpg".to_string()]));
     }
 }

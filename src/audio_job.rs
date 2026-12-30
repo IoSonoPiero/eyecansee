@@ -130,10 +130,15 @@ pub fn new_names(job: AudioJob, name: &str, codecs: &[String], taken: &HashSet<S
 }
 
 /// The codecs of the audio tracks of a local file, and all its tracks. `ffmpeg -i` without an
-/// output ends with an error, after listing the streams.
+/// output ends with an error, after listing the streams; one it cannot open has none, and that error
+/// is the one to say, not that it has no audio.
 fn tracks(program: &Path, input: &Path) -> Result<(Vec<String>, Tracks), String> {
     let out = crate::ffmpeg::describe(program, input).output().map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&out.stderr);
+    if crate::ffmpeg_tracks::stream_lines(&text).next().is_none() {
+        let lines: Vec<&str> = text.lines().collect();
+        return Err(lines[lines.len().saturating_sub(8)..].join("\n"));
+    }
     Ok((audio_codecs(&text), Tracks::of(&text)))
 }
 
@@ -434,6 +439,33 @@ mod tests {
             assert_eq!(op.read("out/v-name.m4a").await.unwrap(), b"the video");
         });
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A video FFmpeg cannot open has its own error, not "no audio", which is for one it opens
+    /// and that has none. A script stands for FFmpeg.
+    #[cfg(unix)]
+    #[test]
+    fn a_video_that_cannot_be_opened_is_not_one_without_audio() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("eyecansee-audio-job-damaged-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        std::fs::write(dir.join("v.mp4"), b"made up").unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let said = |name: &str, line: &str| {
+            let script = dir.join(name);
+            std::fs::write(&script, format!("#!/bin/sh\necho '{line}' >&2\nexit 1\n")).unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            rt.block_on(async {
+                let mut input = Input::fetch(&op, "v.mp4", (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
+                write(&script, &mut input, (&op, "out/"), AudioJob::Extract, &mut HashSet::new(), None, PUT).await.unwrap_err()
+            })
+        };
+        let damaged = said("damaged", "Error opening input: Invalid data found when processing input");
+        let silent = said("silent", "  Stream #0:0: Video: h264 (High), yuv420p, 320x240");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(damaged.as_ref().is_err_and(|e| e.contains("Invalid data found")), "{damaged:?}");
+        assert_eq!(silent, Ok((NO_AUDIO, "v.mp4".to_string())));
     }
 
     /// A folder with the made-up `name` and `stick/`, taken for a USB stick, and a script that stands for

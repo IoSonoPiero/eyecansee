@@ -79,6 +79,13 @@ async fn read_decoded(op: &Store, path: &str, job: &Job) -> Result<Vec<u8>, crat
     crate::view_memory::read_unless_too_large(op, path, None, |bytes, size| too_large(job, (bytes, size, name), ram)).await
 }
 
+/// The bytes of the file `path`, which `job` does not decode (`decodes`), unless they alone are over
+/// half of the memory: told by its size, none of it kept.
+async fn read_whole(op: &Store, path: &str, job: &Job) -> Result<Vec<u8>, crate::view_memory::NotRead> {
+    let (ram, anyway) = (crate::thumb_memory::ram(), crate::view_memory::anyway(&job.base, path, false));
+    crate::view_memory::read_unless_too_large(op, path, None, |_, size| (!anyway && crate::thumb_memory::over_half(size, ram)).then_some(size)).await
+}
+
 /// The memory the picture `bytes` (the start of a file of `size` bytes, or all of it) needs for
 /// `job`, when it is over half of `ram`: only turned, as `convert_with` turns it, so a JPEG turned
 /// without re-encoding never (`save_back::turn_too_large`, Piero, 21/11/2026); else decoded whole.
@@ -95,13 +102,14 @@ type Read = Result<pages::Paged, (Vec<u8>, Option<Vec<u8>>)>;
 
 /// The picture at `path` (named `name`) read for `job`, and the size of its file.
 pub(super) async fn read_picture(op: &Store, path: &str, name: &str, job: &Arc<Job>) -> Result<(Read, u64), source::Error> {
-    let bytes = match decodes(job) {
-        true => read_decoded(op, path, job).await.map_err(|e| match e {
-            crate::view_memory::NotRead::TooLarge(_) => (SKIP_TOO_LARGE, name.to_string()),
-            crate::view_memory::NotRead::Failed(e) => e,
-        })?,
-        false => op.read(path).await?,
+    let read = match decodes(job) {
+        true => read_decoded(op, path, job).await,
+        false => read_whole(op, path, job).await,
     };
+    let bytes = read.map_err(|e| match e {
+        crate::view_memory::NotRead::TooLarge(_) => (SKIP_TOO_LARGE, name.to_string()),
+        crate::view_memory::NotRead::Failed(e) => e,
+    })?;
     let before = bytes.len() as u64;
     let sidecar = crate::sidecar::read(op, path).await.map(|s| s.xmp);
     let (n, j, anyway) = (name.to_string(), job.clone(), crate::view_memory::anyway(&job.base, path, false));
@@ -130,6 +138,11 @@ pub(super) async fn picture(op: &Store, path: &str, name: String, job: &Arc<Job>
         Err(whole) => whole,
     };
     let n = name.clone();
-    let (new_name, data, left) = away(op, path, job, p, move |j, sibling| convert_with(&bytes, &n, j, sibling, sidecar.as_deref())).await?;
+    let (new_name, data, left) = if job.drawing.is_none() && job.does_nothing() {
+        // Copied as it is (`convert_with`), without a second one in the memory.
+        (n, bytes, LeftOut::default())
+    } else {
+        away(op, path, job, p, move |j, sibling| convert_with(&bytes, &n, j, sibling, sidecar.as_deref())).await?
+    };
     saved_picture(p, 1000, to, &name, (new_name, data, before, left)).await.map(drop)
 }
