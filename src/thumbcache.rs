@@ -7,6 +7,8 @@
 //!
 //! Reads: one connection per thread (WAL, in parallel). Writes: a single thread, in batches.
 
+mod here;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -18,6 +20,7 @@ use image::{DynamicImage, ImageFormat};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 
 use crate::source::File;
+pub(crate) use here::kept;
 
 /// The thumbnail folder inside the cache folder `base`.
 pub(crate) fn dir_in(base: &std::path::Path) -> PathBuf {
@@ -50,11 +53,35 @@ pub(crate) fn cache_dir() -> Option<&'static PathBuf> {
                 .map(PathBuf::from)
                 .or_else(|| std::env::home_dir().map(|h| h.join(".cache")))
         };
-        let dir = dir_in(&base?);
-        std::fs::create_dir_all(&dir).ok()?;
-        Some(dir)
+        made_in(&base?)
     })
     .as_ref()
+}
+
+/// `dir_in`, made if missing, for the user only (audit 30/12 N43.2): on Linux the folder that holds it may be
+/// open to all.
+fn made_in(base: &std::path::Path) -> Option<PathBuf> {
+    let dir = dir_in(base);
+    let mut new = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
+    new.recursive(true).create(&dir).ok()?;
+    // One made before.
+    crate::open_copy::private(&dir);
+    Some(dir)
+}
+
+/// The cache file `path`, and those SQLite makes beside it with its permissions, for the user only: before
+/// anything is in it, or as an older version left them.
+#[cfg(unix)]
+fn for_its_user(path: &std::path::Path) {
+    // There already, most times.
+    let _ = crate::temp_file::new_private(path);
+    for end in ["", "-wal", "-shm"] {
+        let mut file = path.as_os_str().to_os_string();
+        file.push(end);
+        let _ = std::fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+    }
 }
 
 fn db_path() -> Option<&'static PathBuf> {
@@ -84,6 +111,8 @@ const BUSY_FOR: Duration = Duration::from_secs(5);
 /// The cache file at `path`, as the app keeps it (WAL).
 fn open_at(path: &std::path::Path) -> rusqlite::Result<Connection> {
     let _one = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
+    #[cfg(unix)]
+    for_its_user(path);
     let conn = Connection::open(path)?;
     conn.busy_timeout(BUSY_FOR)?;
     let start = Instant::now();
@@ -240,8 +269,8 @@ enum Write {
     /// Deleted like `Delete`, then `done` is called once they are committed.
     Forget { source: String, paths: Vec<String>, done: Box<dyn FnOnce() + Send> },
     /// Deleted like `Delete`, and no bytes of them left in the cache file; then `done` is called,
-    /// with whether it went so.
-    Erase { source: String, paths: Vec<String>, done: Erased },
+    /// with whether it went so. `seen`: see `erase`.
+    Erase { source: String, paths: Vec<String>, seen: Vec<File>, done: Erased },
 }
 
 /// What waits for an erase.
@@ -319,9 +348,9 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
                     forgot |= !paths.is_empty();
                     paths.iter().try_fold(0, |n, path| forget_row(&tx, &source, path).map(|m| n + m))
                 }
-                Write::Erase { source, paths, done: d } => {
+                Write::Erase { source, paths, seen, done: d } => {
                     // What is deleted from here on is written over with zeros.
-                    let gone = tx.pragma_update(None, "secure_delete", true).and_then(|()| forget_everywhere(&tx, &source, &paths));
+                    let gone = tx.pragma_update(None, "secure_delete", true).and_then(|()| Ok(forget_everywhere(&tx, &source, &paths)? + here::forget_twins(&tx, &seen)?));
                     erases.push((d, gone.is_ok()));
                     gone
                 }
@@ -430,20 +459,6 @@ pub fn entries(source: &str) -> Vec<File> {
     rows().unwrap_or_default()
 }
 
-/// The files right in the folder `dir` of this computer that the cache keeps something of, by their
-/// whole paths, as `erase` takes them from the source "".
-pub(crate) fn kept_of(dir: &std::path::Path) -> Vec<String> {
-    let rows = || -> rusqlite::Result<Vec<String>> {
-        let conn = open()?;
-        let mut all = conn.prepare("SELECT source, path FROM thumbs UNION SELECT source, path FROM meta UNION SELECT source, path FROM info")?;
-        let rows = all.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-        rows.filter(|r| r.as_ref().is_ok_and(|(source, _)| !source.is_empty() && !source.contains("://"))).map(|r| r.map(|(source, path)| source + &path)).collect()
-    };
-    let mut whole = rows().unwrap_or_default();
-    whole.retain(|p| std::path::Path::new(p).parent() == Some(dir));
-    whole
-}
-
 pub fn delete(source: &str, path: &str) {
     send(Write::Delete { source: source.to_string(), path: path.to_string() });
 }
@@ -483,8 +498,10 @@ pub(crate) fn unless_forgotten<T>(before: u64, f: impl FnOnce() -> T) -> Option<
 /// or missing cache says no. Once for a job, with all its files: it writes the whole cache file
 /// again. What the disk keeps of the old pages is as for the files themselves.
 /// Under every place of this computer the files were seen through: a stick from its own entry and
-/// from the root of the disk are two sources.
-pub fn erase(source: &str, paths: Vec<String>, done: impl FnOnce(bool) + Send + 'static) {
+/// from the root of the disk are two sources. `seen`: the same files by their name, size and date, gone in
+/// every other folder of this computer too, where a link can have shown them (audit 30/12 N43.1).
+// ponytail: a copy with the same name, size and date loses its thumbnail too, and it is made again.
+pub fn erase(source: &str, paths: Vec<String>, seen: Vec<File>, done: impl FnOnce(bool) + Send + 'static) {
     {
         let mut pending = PENDING.lock().unwrap();
         paths.iter().for_each(|path| drop(pending.remove(path)));
@@ -496,7 +513,7 @@ pub fn erase(source: &str, paths: Vec<String>, done: impl FnOnce(bool) + Send + 
     }
     match writer() {
         Some(tx) => {
-            if let Err(e) = tx.send(Write::Erase { source: source.to_string(), paths, done: Box::new(done) })
+            if let Err(e) = tx.send(Write::Erase { source: source.to_string(), paths, seen, done: Box::new(done) })
                 && let Write::Erase { done, .. } = e.0
             {
                 done(false);
@@ -894,6 +911,38 @@ mod tests {
         assert_eq!(load_info(source, &file), Some(info), "not written, or not read, once the cache opens");
     }
 
+    /// Audit 30/12 N43.2 (Linux): nobody else on the computer reads the cache, which has the thumbnails and the
+    /// places of the photos seen: neither a new one nor one that is there already, open to all; the folder
+    /// that holds ours is not touched.
+    #[cfg(unix)]
+    #[test]
+    fn the_cache_is_for_its_user_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("eyecansee-private-{}", std::process::id()));
+        let mode = |path: &std::path::Path| path.metadata().unwrap().permissions().mode() & 0o777;
+        let set = |path: &std::path::Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        let files = ["thumbs.db", "thumbs.db-wal", "thumbs.db-shm"];
+        for before in [false, true] {
+            let _ = std::fs::remove_dir_all(&base);
+            std::fs::create_dir_all(&base).unwrap();
+            set(&base, 0o755);
+            // Open until the end, as another window has it: its two other files stay.
+            let mut open = None;
+            if before {
+                std::fs::create_dir(dir_in(&base)).unwrap();
+                open = Some(open_at(&dir_in(&base).join("thumbs.db")).unwrap());
+                files.iter().for_each(|f| set(&dir_in(&base).join(f), 0o644));
+                set(&dir_in(&base), 0o755);
+            }
+            let dir = made_in(&base).unwrap();
+            let conn = open_at(&dir.join("thumbs.db")).unwrap();
+            let modes = files.map(|f| mode(&dir.join(f)));
+            assert_eq!((mode(&base), mode(&dir), modes), (0o755, 0o700, [0o600; 3]), "there before: {before}");
+            drop((conn, open));
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     /// A cache made before #139 (thumbnails and metadata only) opens as it is: its rows stay, the
     /// table of details is added empty, and they are read from the files when wanted.
     #[test]
@@ -929,7 +978,8 @@ mod tests {
         assert_eq!(back, Some(info));
         assert!(load_info(&source, &File { size: 21, ..file.clone() }).is_none(), "changed file: read again");
         let (tx, rx) = channel();
-        forget(&source, vec!["b.jpg".into()], move || tx.send(()).unwrap());
+        // On the thread that writes, one for all the tests: never a panic there.
+        forget(&source, vec!["b.jpg".into()], move || _ = tx.send(()));
         rx.recv_timeout(crate::test_wait::limit(60)).unwrap();
         assert!(load_info(&source, &file).is_none(), "forgotten with its thumbnail");
     }
@@ -962,7 +1012,7 @@ mod tests {
         all_written();
         assert!(load(&source, &file).is_some(), "saved again");
         let (tx, rx) = std::sync::mpsc::channel();
-        forget(&source, vec!["a.jpg".into()], move || tx.send(()).unwrap());
+        forget(&source, vec!["a.jpg".into()], move || _ = tx.send(()));
         rx.recv_timeout(crate::test_wait::limit(60)).unwrap();
         assert!(load(&source, &file).is_none());
     }
@@ -1224,7 +1274,7 @@ mod tests {
         let mine = ["FIRSTTHUMB", "SECONDTHUMB", "PLACEOFTHEPHOTO", "DETAILSOFTHEPHOTO", "mine.jpg"];
         assert!(mine[1..].iter().all(|m| on_disk(m)));
         let (tx, rx) = channel();
-        session(vec![Write::Erase { source: "s".into(), paths: vec!["mine.jpg".into()], done: Box::new(move |ok| tx.send(ok).unwrap()) }]);
+        session(vec![Write::Erase { source: "s".into(), paths: vec!["mine.jpg".into()], seen: Vec::new(), done: Box::new(move |ok| tx.send(ok).unwrap()) }]);
         assert!(rx.recv().unwrap());
         assert_eq!(mine.iter().filter(|m| on_disk(m)).collect::<Vec<_>>(), Vec::<&&str>::new());
         assert!(on_disk("OTHERTHUMB"));
@@ -1238,7 +1288,7 @@ mod tests {
         save_data("erase", &file, vec![1, 2, 3]);
         keep(&file.path, 7, vec![1]);
         let (tx, rx) = channel();
-        erase("erase", vec![file.path.clone()], move |ok| tx.send(ok).unwrap());
+        erase("erase", vec![file.path.clone()], Vec::new(), move |ok| _ = tx.send(ok));
         // Whether no other test was reading at that moment is not looked at.
         rx.recv_timeout(Duration::from_secs(60)).unwrap();
         assert!(stored("erase", &file.path).is_none() && take(&file.path, 7).is_none());
@@ -1254,7 +1304,7 @@ mod tests {
         save_data("/made-up/stick/", &own, vec![2]);
         save_data("/made-up/stick/", &beside, vec![3]);
         let (tx, rx) = channel();
-        erase("/", vec![whole.path.clone()], move |ok| tx.send(ok).unwrap());
+        erase("/", vec![whole.path.clone()], Vec::new(), move |ok| _ = tx.send(ok));
         rx.recv_timeout(Duration::from_secs(60)).unwrap();
         assert!(stored("/", &whole.path).is_none(), "left under the disk");
         assert!(stored("/made-up/stick/", &own.path).is_none(), "left under the stick");

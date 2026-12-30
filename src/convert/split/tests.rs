@@ -244,7 +244,7 @@ fn no_line_without_the_new_image() {
             let one = images(h);
             assert!(one.len() == 1 && one[0].0 == photo && one[0].2.contains_rect(photo), "{one:?}");
             assert!(handle(h).is_none() && preview(h) == view);
-            assert!(h.visible(&t(h, "convert-original")) && !h.painted.iter().any(|(s, _)| *s == t(h, "convert-result") && view.contains(h.painted[0].1.min)));
+            assert!(h.visible(&t(h, "convert-original")) && !h.painted.iter().any(|(s, r)| *s == t(h, "convert-result") && view.contains_rect(*r)));
         };
         if let Some(Ok((_, shown))) = &mut page(&mut h).result {
             *shown = None;

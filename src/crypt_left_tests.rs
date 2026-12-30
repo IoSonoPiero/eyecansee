@@ -182,6 +182,13 @@ fn the_only_copy_is_told_apart() {
     for (lang, many, alone) in [("en", "They are still on the disk, not encrypted, under a hidden name:", "only cop"), ("it", "Sono ancora sul disco, non cifrati, con un nome nascosto:", "copi")] {
         let text = text(&h, lang);
         assert!(text.contains(many) && !text.contains(alone) && HIDDEN.iter().all(|n| text.contains(&dir.join(n).display().to_string())), "{text}");
+        // They may be written over in part (audit 30/12 X30.2), said before where they are.
+        let half = if lang == "en" { "They may already be partly overwritten: trust only the encrypted file." } else { "Possono essere già sovrascritti in parte: fidati solo del file cifrato." };
+        assert!(text.find(half).is_some_and(|at| at < text.find(many).unwrap()), "{text}");
+    }
+    let one = &h.app.crypt.left.windows[0][..1];
+    for (lang, half) in [("en", "It may already be partly overwritten: trust only the encrypted file."), ("it", "Può essere già sovrascritto in parte: fidati solo del file cifrato.")] {
+        assert!(crate::save_dialogs::plain(&said(&I18n::new(lang), one)).contains(half), "{lang}");
     }
     // Their encrypted file goes while the window asks: not deleted, and said.
     std::fs::remove_file(dir.join(format!("{}.age", HIDDEN[0]))).unwrap();
@@ -198,6 +205,8 @@ fn the_only_copy_is_told_apart() {
     for (lang, one, alone) in [("en", "It is still on the disk, not encrypted, under a hidden name:", "It may be the only copy left:"), ("it", "È ancora sul disco, non cifrato, con un nome nascosto:", "Potrebbe essere l'unica copia rimasta:")] {
         let text = text(&h, lang);
         assert!(text.contains(one) && text.contains(alone), "{text}");
+        // No encrypted file to trust there.
+        assert!(!text.contains("trust only") && !text.contains("fidati"), "{text}");
         let asked = crate::save_dialogs::plain(&asked(&I18n::new(lang), &h.app.crypt.left.windows[0]));
         assert!(asked.contains(&alone.replace(':', ".")), "{asked}");
     }
@@ -266,6 +275,7 @@ fn the_ones_not_reached_are_kept_or_deleted_once() {
             let i18n = I18n::new(lang);
             let text = crate::save_dialogs::plain(&said(&i18n, &h.app.crypt.left.windows[0]));
             assert!(text.contains(how) && own.iter().all(|p| text.contains(&p.display().to_string())), "{text}");
+            assert!(!text.contains("overwritten") && !text.contains("sovrascritt"), "not touched yet: {text}");
             h.app.i18n = i18n;
             h.keep_painted = true;
             (0..3).for_each(|_| h.frame(Vec::new()));

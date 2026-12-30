@@ -3941,6 +3941,11 @@ crypt-start-left = { $n ->
 
     Sono ancora sul disco, non cifrati, con un nome nascosto:
 }
+# In that window, before the last line: when the encrypted file is there, and whole.
+crypt-start-half = { $n ->
+    [one] Può essere già sovrascritto in parte: fidati solo del file cifrato.
+   *[other] Possono essere già sovrascritti in parte: fidati solo del file cifrato.
+}
 # When the encrypted file is not there or not whole: before the reason, and alone in the question
 # before deleting for good.
 # The same window, for those whose turn had not come: under their own names.
@@ -3978,6 +3983,8 @@ quit-destroy-ask = **La distruzione degli originali è ancora in corso.**
     - quelli già distrutti **non tornano**: sono nel file cifrato
     - gli altri **restano come sono**
 quit-destroy-no = Continua la distruzione
+# The window's ✕ again, while EyeCanSee waits for the file being destroyed ("quit-save-stuck-yes", "-no").
+quit-destroy-stuck-ask = **{ $name }**: l'originale può restare sul disco sovrascritto a metà. Il file cifrato è già controllato.
 quit-decrypt-ask = **Una decifratura è ancora in corso.**
 
     Se chiudi adesso, la decifratura **viene annullata**:

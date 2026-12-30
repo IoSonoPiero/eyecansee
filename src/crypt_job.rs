@@ -131,8 +131,8 @@ pub(crate) fn encrypt(job: Encrypt, p: &Progress) -> Result<Done, Error> {
     let checked = made.checked.is_some();
     // Only a file read again and compared can be here; Cancel from here on is seen by `destroy`
     // before each file.
-    let destroyed = made.checked.filter(|_| job.destroy).map(|c| crypt::destroy(c, p));
-    let traces = destroyed.as_ref().is_some_and(|d| !erase_traces(&job.base, d));
+    let (destroyed, seen) = made.checked.filter(|_| job.destroy).map(|c| (c.seen(), crypt::destroy(c, p))).map_or((None, HashMap::new()), |(seen, d)| (Some(d), seen));
+    let traces = destroyed.as_ref().is_some_and(|d| !erase_traces(&job.base, d, seen));
     let gone = match destroyed {
         Some(_) => job.items.into_iter().filter(|i| i.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)).collect(),
         None => Vec::new(),
@@ -141,15 +141,17 @@ pub(crate) fn encrypt(job: Encrypt, p: &Progress) -> Result<Done, Error> {
 }
 
 /// The thumbnails, the metadata and the details of the files destroyed, out of the cache all
-/// together (`thumbcache::erase` writes it whole again): whether they went.
-fn erase_traces(base: &str, did: &Destroyed) -> bool {
+/// together (`thumbcache::erase` writes it whole again): whether they went. `seen`: `Checked::seen`.
+fn erase_traces(base: &str, did: &Destroyed, mut seen: HashMap<PathBuf, crate::source::File>) -> bool {
     let ruined = did.left.iter().filter(|(_, left)| matches!(left, Left::Ruined(_))).map(|(path, _)| path);
-    let Some(paths) = did.gone.iter().map(|(path, _)| path).chain(ruined).map(|path| listed(base, path)).collect::<Option<Vec<_>>>() else { return false };
+    let over: Vec<&PathBuf> = did.gone.iter().map(|(path, _)| path).chain(ruined).collect();
+    let Some(paths) = over.iter().map(|path| listed(base, path)).collect::<Option<Vec<_>>>() else { return false };
     if paths.is_empty() {
         return true;
     }
+    let seen = over.into_iter().filter_map(|path| seen.remove(path)).collect();
     let (tx, rx) = channel();
-    crate::thumbcache::erase(base, paths, move |ok| _ = tx.send(ok));
+    crate::thumbcache::erase(base, paths, seen, move |ok| _ = tx.send(ok));
     rx.recv().unwrap_or(false)
 }
 

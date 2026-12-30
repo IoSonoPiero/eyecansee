@@ -2,7 +2,7 @@
 //! where that helps, and deleted (`originals::file`): a program closed by force or a power cut leaves
 //! one under that name, whole or in part in clear, and those whose turn had not come under their own.
 //! Before the first of a job is touched they are all written down among the program's own data, on the
-//! disk; the note goes with the last one deleted or at Cancel, and what is left of it is followed at
+//! disk, or none is touched; the note goes with the last one deleted or at Cancel, and what is left of it is followed at
 //! the next start, away from the window (`part::tidy`).
 //!
 //! The next start asks nobody about the one under a hidden name, which can be whole, so it writes it
@@ -161,33 +161,63 @@ pub(crate) fn folder() -> Option<PathBuf> {
     Some(crate::component::dir()?.parent()?.join("originals"))
 }
 
+/// An original about to be deleted, the hidden name it is to have, or why it stays, and how it goes.
+pub(super) type Turn<'a, W> = (&'a Original, Result<PathBuf, Left>, W);
+
 /// Writes down that `files`, each with the hidden name it is to have, are about to be deleted, being
-/// in the encrypted file of `checked`: the note, on the disk when this returns. Without it the job goes
-/// on, as without those of `part`.
-pub(super) fn write<'a>(checked: &Checked, files: impl Iterator<Item = (&'a Original, &'a Path)>) -> Option<PathBuf> {
-    let (sealed, len, print) = checked.whole()?;
+/// in the encrypted file of `checked`: the note, on the disk when this returns. One that cannot be in it
+/// stays as it is, `Left::Refused` from here on, and so do all of them without it (a full disk): cut short,
+/// it would be there for good, in clear under a name nobody knows (audit 30/12 X30.1, D500).
+pub(super) fn write<W>(checked: &Checked, files: &mut [Turn<W>]) -> Option<PathBuf> {
+    written(checked, files).unwrap_or_else(|e| {
+        log!("crypt: the originals about to be deleted not written down, and so left: {e}");
+        for (_, hidden, _) in files.iter_mut().filter(|(_, hidden, _)| hidden.is_ok()) {
+            *hidden = Err(Left::Refused(e.to_string()));
+        }
+        None
+    })
+}
+
+/// The work of `write`; an error: there is no note.
+fn written<W>(checked: &Checked, files: &mut [Turn<W>]) -> std::io::Result<Option<PathBuf>> {
+    let (sealed, len, print) = checked.whole().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let sealed = as_text(sealed)?;
     let mut disks: HashMap<&Path, Option<Print>> = HashMap::new();
-    let files = files
-        .filter_map(|(one, hidden)| {
-            Some(One {
-                path: std::path::absolute(hidden).ok()?,
+    let mut noted = Vec::with_capacity(files.len());
+    for (one, hidden, _) in files.iter_mut() {
+        let one: &Original = one;
+        let Ok(name) = &*hidden else { continue };
+        match as_text(name) {
+            Ok(path) => noted.push(One {
+                path,
                 len: one.stamp.len,
                 id: list::open(&one.path).ok().and_then(|(file, _)| disk::lasting(&file)),
                 modified: date(one.stamp.modified),
-                name: name_print(print, one.path.file_name()?),
-                disk: disks.entry(one.path.parent()?).or_insert_with_key(|dir| disk_print(print, dir)).clone(),
-            })
-        })
-        .collect::<Vec<_>>();
-    if files.is_empty() {
-        return None;
+                name: name_print(print, one.path.file_name().unwrap_or_default()),
+                disk: disks.entry(one.path.parent().unwrap_or(Path::new(""))).or_insert_with_key(|dir| disk_print(print, dir)).clone(),
+            }),
+            Err(e) => {
+                log!("crypt: {:?} cannot be written down, and so left: {e}", one.path);
+                *hidden = Err(Left::Refused(e.to_string()));
+            }
+        }
     }
-    let text = Note { sealed: std::path::absolute(sealed).ok()?, len, print: print.into(), files, seen: today(), waited: 0 }.text()?;
-    let note = folder().and_then(|dir| part::new_note(&dir, NOTE, &text, true));
-    if note.is_none() {
-        log!("crypt: the originals about to be deleted not written down");
+    if noted.is_empty() {
+        return Ok(None);
     }
-    note
+    let text = Note { sealed, len, print: print.into(), files: noted, seen: today(), waited: 0 }.text().ok_or_else(not_text)?;
+    let dir = folder().ok_or(std::io::ErrorKind::NotFound)?;
+    part::new_note(&dir, NOTE, &text, true).map(Some)
+}
+
+/// `path`, whole, as a note can have it: an error if it is not text.
+fn as_text(path: &Path) -> std::io::Result<PathBuf> {
+    std::path::absolute(path).and_then(|path| if path.to_str().is_some() { Ok(path) } else { Err(not_text()) })
+}
+
+/// The system's words for a name that is not text: EILSEQ, ERROR_NO_UNICODE_TRANSLATION.
+fn not_text() -> std::io::Error {
+    std::io::Error::from_raw_os_error(if cfg!(windows) { 1113 } else { 84 })
 }
 
 /// Whether `note` is one of these, by its name.
@@ -196,16 +226,13 @@ pub(super) fn is_note(note: &Path) -> bool {
 }
 
 impl Note {
-    /// `None`: the path of the encrypted file is not text. An original whose path is not is left out.
+    /// `None`: a path is not text (`as_text`): never a note without one of its files.
     fn text(&self) -> Option<String> {
-        let files: Vec<String> = self
-            .files
-            .iter()
-            .filter_map(|one| {
-                let id = one.id.map(|(disk, number)| format!("{disk}-{number}")).unwrap_or_default();
-                Some(format!("{}\0{}\0{id}\0{}\0{}\0{}\0", one.path.to_str()?, one.len, one.modified, one.name, one.disk.as_deref().unwrap_or_default()))
-            })
-            .collect();
+        let line = |one: &One| {
+            let id = one.id.map(|(disk, number)| format!("{disk}-{number}")).unwrap_or_default();
+            Some(format!("{}\0{}\0{id}\0{}\0{}\0{}\0", one.path.to_str()?, one.len, one.modified, one.name, one.disk.as_deref().unwrap_or_default()))
+        };
+        let files = self.files.iter().map(line).collect::<Option<Vec<_>>>()?;
         Some(format!("{START}\0{}\0{}\0{}\0{}\0{}{}\0{}\0{END}", self.sealed.to_str()?, self.len, self.print, files.len(), files.concat(), self.seen, self.waited))
     }
 
@@ -365,15 +392,25 @@ fn settle(note: &Path, followed: Option<(i64, u32)>, wait: impl Fn(&One) -> bool
 
 /// The thumbnails and the data of those of `over` that are gone, out of the cache: the job that was to
 /// do it at its end (`crypt_job`) was cut short. By the names the cache has: the note has none, and on
-/// Windows its folders have the "\\?\" that those of the cache have not.
+/// Windows its folders have the "\\?\" that those of the cache have not. In their folder, or in another that
+/// led there, with the size and the date they had.
 fn erase_traces(print: &str, over: &[One]) {
+    if over.is_empty() {
+        return;
+    }
     let names: HashSet<&Print> = over.iter().map(|one| &one.name).collect();
     let folders: HashSet<PathBuf> = over.iter().filter_map(|one| one.path.parent()).map(|dir| PathBuf::from(&*crate::source::shown_path(&dir.to_string_lossy()))).collect();
-    let ours = |path: &String| Path::new(path).file_name().is_some_and(|name| names.contains(&name_print(print, name))) && part::gone(Path::new(path));
-    let paths: Vec<String> = folders.iter().flat_map(|dir| crate::thumbcache::kept_of(dir)).filter(ours).collect();
+    let as_they_were: HashSet<(&Print, u64, &str)> = over.iter().map(|one| (&one.name, one.len, one.modified.as_str())).collect();
+    let ours = |f: &crate::source::File| {
+        let path = Path::new(&f.path);
+        let Some(name) = path.file_name().map(|name| name_print(print, name)) else { return false };
+        let date = || f.modified.parse::<jiff::Timestamp>().map(|at| at.as_nanosecond().to_string()).unwrap_or_default();
+        names.contains(&name) && (path.parent().is_some_and(|dir| folders.contains(dir)) || as_they_were.contains(&(&name, f.size, &date()))) && part::gone(path)
+    };
+    let paths: Vec<String> = crate::thumbcache::kept().into_iter().filter(ours).map(|f| f.path).collect();
     if !paths.is_empty() {
         let n = paths.len();
-        crate::thumbcache::erase("", paths, move |ok| log!("crypt: the thumbnails and data of {n} originals of a destruction cut short erased: {ok}"));
+        crate::thumbcache::erase("", paths, Vec::new(), move |ok| log!("crypt: the thumbnails and data of {n} originals of a destruction cut short erased: {ok}"));
     }
 }
 
@@ -482,8 +519,8 @@ impl Remaining {
             if stamp != self.stamp {
                 return Err(Left::Changed);
             }
-            if self.sealed.is_some() && !self.sealed_there() {
-                return Err(Left::NoCopy);
+            if let Some((sealed, whole)) = &self.sealed {
+                super::verify::there(sealed, whole)?;
             }
             drop(file);
             originals::left_over(&self.path, &stamp, &self.hidden)?;

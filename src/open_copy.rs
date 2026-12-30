@@ -126,7 +126,7 @@ fn folder() -> Option<PathBuf> {
 
 /// The folder `dir` for the user only, and writable: made read-only meanwhile, no copy could be
 /// kept nor removed.
-fn private(dir: &std::path::Path) {
+pub(crate) fn private(dir: &std::path::Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

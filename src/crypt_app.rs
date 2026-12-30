@@ -145,9 +145,11 @@ impl App {
                 log!("decrypt: {:?}", done.path);
                 (Vec::new(), Some(crypt_said::decrypted(i18n, &done)))
             }
-            // Nothing was made: after Cancel there is nothing to say.
-            Ended::Encrypted(Err(e)) | Ended::Decrypted(Err(e)) if job.cancelled() => {
+            // Nothing was made: after Cancel there is nothing to say. Any other error came before Cancel was
+            // seen, and what it says can be there.
+            Ended::Encrypted(Err(e @ Error::Stopped)) | Ended::Decrypted(Err(e @ (Error::Stopped | Error::WrongPassword))) if job.cancelled() => {
                 log!("encrypt or decrypt: cancelled, {e:?}");
+                self.quiet_dropped();
                 return;
             }
             Ended::Encrypted(Err(e)) => {

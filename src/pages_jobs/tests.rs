@@ -192,7 +192,8 @@ fn a_file_without_pages_is_said() {
     assert_eq!(r, [Some(ONE_PAGE); 2]);
 }
 
-/// On a server too: the new file written there, and stopped with nothing left of it.
+/// On a server too: the new file written there; stopped before it begins, or with a part of it there, nothing
+/// is left of it.
 #[test]
 fn extracted_on_a_server() {
     rt().block_on(async {
@@ -205,7 +206,22 @@ fn extracted_on_a_server() {
         stop.raise();
         let stopped = extract(&store, "up/other.tif", file, vec![3, 4], &stop).await;
         assert_eq!(stopped.map_err(|e| e.0), Err(crate::save_stop::STOPPED));
-        assert!(!world.up().iter().any(|n| n == "other.tif"), "{:?}", world.up());
+        assert!(!world.up().iter().any(|n| n.contains("other.tif")), "{:?}", world.up());
+        // Two pages of 2 MB: held at `save_stop::tests::HELD_AT` until it is stopped.
+        let large = Pages::new("made-up/", "scan.tif", tiff_pages(&[(1000, 700, 10), (1000, 700, 50), (1000, 700, 90)])).unwrap_or_else(|_| panic!("not pages"));
+        let (stop, go) = (Stop::default(), Arc::new(tokio::sync::Semaphore::new(0)));
+        let (writing, stopping) = (store.clone(), stop.clone());
+        let write = tokio::spawn(crate::source::HALF_WAY.scope(go.clone(), async move { extract(&writing, "up/large.tif", Arc::new(Sequence::Pages(Box::new(large))), vec![0, 1], &stopping).await }));
+        let wait = crate::test_wait::Wait::new();
+        let hidden = || world.up().into_iter().find(|n| crate::trash::is_paste(n));
+        while hidden().and_then(|n| world.wrote(&n)).is_none_or(|w| w.is_empty()) {
+            wait.check(|| "some of the new file on the server".into());
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        stop.raise();
+        go.close();
+        assert_eq!(write.await.unwrap().map_err(|e| e.0), Err(crate::save_stop::STOPPED));
+        assert!(!world.up().iter().any(|n| n.contains("large.tif")), "the file cut short left: {:?}", world.up());
     });
 }
 

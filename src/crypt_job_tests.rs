@@ -205,8 +205,36 @@ fn the_cache_forgets_the_files_destroyed() {
     assert!(crate::thumbcache::load_meta(&base, &seen("b.jpg")).is_some() && b.exists(), "another file's gone");
     // Files out of the place they were seen in cannot be looked for: said, not taken for done.
     let gone = Destroyed { gone: vec![(a, crate::crypt::Promise::Flash)], left: Vec::new() };
-    assert!(!erase_traces("mtp://made-up/", &gone));
-    assert!(erase_traces("mtp://made-up/", &Destroyed::default()));
+    assert!(!erase_traces("mtp://made-up/", &gone, Default::default()));
+    assert!(erase_traces("mtp://made-up/", &Destroyed::default(), Default::default()));
+}
+
+/// Audit 30/12 N43.1: the thumbnail, the metadata and the details of a file destroyed go also where it was
+/// seen under another path, through a link to its folder, though it was never seen under its own; another
+/// file of that name, by its size or its date, keeps its own.
+#[test]
+fn the_cache_forgets_them_under_another_path_too() {
+    use crate::source::File;
+    use crate::thumbcache::{load_info, load_meta, save_data, save_info, save_meta, stored};
+    let d = Dir::new("cache-link");
+    std::fs::create_dir(d.0.join("real")).unwrap();
+    let a = d.put("real/a.jpg", b"a made-up photo");
+    let date = crate::source::listed_date(a.metadata().unwrap().modified().unwrap()).unwrap();
+    let job = d.job(&[d.0.join("real")], "real.zip.age");
+    let file = |path: &str, size: u64, modified: &str| File { path: path.into(), size, modified: modified.into() };
+    let len = a.metadata().unwrap().len();
+    let (link, larger, other) = (file("link/a.jpg", len, &date), file("larger/a.jpg", len + 1, &date), file("other/a.jpg", len, "Fake date 1"));
+    for one in [&link, &larger, &other] {
+        save_data(&job.base, one, vec![1]);
+        save_meta(&job.base, one, "{}".into());
+        save_info(&job.base, one, &Default::default());
+    }
+    let base = job.base.clone();
+    assert!(crate::thumbcache::written(crate::test_wait::limit(60)));
+    let done = encrypt(job, &Progress::default()).unwrap();
+    assert!(!a.exists(), "{done:?}");
+    let there = |one: &File| [stored(&base, &one.path).is_some(), load_meta(&base, one).is_some(), load_info(&base, one).is_some()];
+    assert_eq!((there(&link), there(&larger), there(&other)), ([false; 3], [true; 3], [true; 3]));
 }
 
 /// On Windows the files have "\\?\" before them, and the place they were seen in has not: still in it.

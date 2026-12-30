@@ -31,9 +31,15 @@ impl Part {
         Self::make(wanted, |path| File::options().read(true).write(true).create_new(true).open(path))
     }
 
-    /// A new empty folder for `wanted`.
+    /// A new empty folder for `wanted`; on a disk that is pulled out whole there before its name.
     pub(super) fn folder(wanted: &Path) -> Result<Self, Error> {
-        Self::make(wanted, |path| std::fs::create_dir(path)).map(|(part, ())| part)
+        use crate::source::fat_names::{goes, make_dir};
+        let new = |path: &Path| {
+            // One found there is another job's: `make_dir` alone would take it.
+            std::fs::create_dir(path)?;
+            if goes(path.parent().unwrap_or(path)) { make_dir(path).inspect_err(|_| _ = std::fs::remove_dir(path)) } else { Ok(()) }
+        };
+        Self::make(wanted, new).map(|(part, ())| part)
     }
 
     fn make<T>(wanted: &Path, new: impl Fn(&Path) -> std::io::Result<T>) -> Result<(Self, T), Error> {
@@ -157,6 +163,14 @@ pub(super) fn folder_on_disk(dir: &Path) -> Result<bool, Error> {
     crate::source::folder_on_disk(dir).map_err(Error::Write)
 }
 
+/// The system's error in one of `folder_on_disk`.
+pub(super) fn system(e: Error) -> std::io::Error {
+    match e {
+        Error::Write(e) => e,
+        e => std::io::Error::other(format!("{e:?}")),
+    }
+}
+
 /// Tests: `what` was done to `path`.
 #[cfg(test)]
 pub(super) fn step(what: &'static str, path: &Path) {
@@ -217,31 +231,28 @@ fn another_disk(path: &Path, own: Option<&str>) -> bool {
 fn note(path: &Path, disk: Option<&str>) -> Option<PathBuf> {
     let path = std::path::absolute(path).ok()?;
     let disk = disk.map(|disk| format!("\0{DISK}{disk}")).unwrap_or_default();
-    new_note(&notes()?, "", &format!("{}{disk}", path.to_str()?), false)
+    new_note(&notes()?, "", &format!("{}{disk}", path.to_str()?), false).ok()
 }
 
 /// A new file in the folder `dir` that says `text`, its name with the ending `end`; `on_disk`: there, and with
-/// its name, when this returns.
-pub(super) fn new_note(dir: &Path, end: &str, text: &str, on_disk: bool) -> Option<PathBuf> {
+/// its name, when this returns. An error: there is none.
+pub(super) fn new_note(dir: &Path, end: &str, text: &str, on_disk: bool) -> std::io::Result<PathBuf> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     // Never a name given before: `forget` of a `Part` whose note is gone would remove another's.
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    std::fs::create_dir_all(dir).ok()?;
+    std::fs::create_dir_all(dir)?;
     loop {
         let note = dir.join(format!("{}-{}", crate::other_windows::id(), NEXT.fetch_add(1, Ordering::Relaxed))).with_extension(end);
         match crate::temp_file::new_private(&note) {
             Ok(mut f) => {
                 let written = f.write_all(text.as_bytes()).and_then(|()| if on_disk { f.sync_all() } else { Ok(()) });
                 drop(f);
-                if written.is_ok() && (!on_disk || folder_on_disk(dir).is_ok()) {
-                    return Some(note);
-                }
-                forget(Some(&note));
-                return None;
+                let there = written.and_then(|()| if on_disk { folder_on_disk(dir).map(drop).map_err(system) } else { Ok(()) });
+                return there.inspect_err(|_| forget(Some(&note))).map(|()| note.clone());
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
-            Err(_) => return None,
+            Err(e) => return Err(e),
         }
     }
 }

@@ -120,12 +120,21 @@ const KEPT_NAME: usize = 200;
 
 /// Writes `data` as the image `path` of `base` in its folder in `root`, with a note saying where
 /// it was going and how (`note::Note`); gives the file. Another version of it still kept there (not
-/// sent, nothing chosen for it yet) is never written over: this one gets a folder of its own.
+/// sent, nothing chosen for it yet) is never written over: this one gets a folder of its own, the one it has
+/// already before any that is free (audit 30/12 X30b.1).
 /// `seen`: the original as it was when the save read it.
 fn keep_in(root: &Path, base: &str, path: &str, data: &[u8], (send, how): (Send, source::Deletion), seen: Option<&Stamp>) -> std::io::Result<PathBuf> {
     let name = local_name(path);
-    let free = |f: &PathBuf| !f.join(&name).exists() || holds(&f.join(&name), data);
-    let folder = (1..).map(|n| folder(root, base, path, n)).find(free).expect("a folder not taken");
+    let numbered = |n| folder(root, base, path, n);
+    // Of the folders there, those of this image: the one before them can be gone, sent.
+    let first = numbered(1).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let mut there: Vec<usize> = std::fs::read_dir(root).into_iter().flatten().flatten().filter_map(|e| match e.file_name().to_str()?.strip_prefix(&first)? {
+        "" => Some(1),
+        number => number.strip_prefix('-')?.parse().ok(),
+    }).collect();
+    there.sort_unstable();
+    let its_own = there.into_iter().map(numbered).find(|f| holds(&f.join(&name), data));
+    let folder = its_own.unwrap_or_else(|| (1..).map(numbered).find(|f| !f.join(&name).exists()).expect("a folder not taken"));
     let file = folder.join(name);
     std::fs::create_dir_all(&folder)?;
     let original = match note::take_seen(base, path) {
@@ -696,6 +705,30 @@ pub(crate) mod tests {
         forget_in(&root, &outside);
         assert!(outside.exists());
         std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    /// Audit 30/12 X30b.1: two versions kept, the first sent, then "Try again" of the second: its own folder is
+    /// used, and goes, whatever number it has; nothing is left for the next start to say not saved.
+    #[test]
+    fn the_second_version_sent_leaves_nothing() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-kept-second-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("p")).unwrap();
+        std::fs::write(dir.join("p/a.jpg"), b"old").unwrap();
+        let root = dir.join("edits");
+        let store = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let [first, second, third] = [&b"first"[..], b"second", b"third"].map(|data| keep_in(&root, "sftp://x.invalid/", "p/a.jpg", data, SENT, None).unwrap());
+        forget_in(&root, &first);
+        // The third, with the two numbers before it free or not.
+        for (data, file) in [(b"third".to_vec(), third), (b"second".to_vec(), second)] {
+            assert_eq!(keep_in(&root, "sftp://x.invalid/", "p/a.jpg", &data, SENT, None).unwrap(), file, "kept twice");
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(send_in(Some(root.clone()), &store, "sftp://x.invalid/", "p/a.jpg", data.clone(), source::Deletion::Permanent, Send::Replace, None)).unwrap_or_else(|e| panic!("{:?}", e.0));
+            assert_eq!(std::fs::read(dir.join("p/a.jpg")).unwrap(), data);
+            assert!(!file.exists(), "still kept once sent");
+        }
+        assert!(note::left_in(&root).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A save that fails (a folder that cannot be written): the original as it was, the new image

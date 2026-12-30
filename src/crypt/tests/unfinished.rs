@@ -226,23 +226,33 @@ fn the_traces_of_those_gone_are_erased() {
         if canonical {
             d.0 = d.0.canonicalize().unwrap();
         }
-        let (_, others, _) = five(&d);
+        let (hidden, others, _) = five(&d);
+        // Not written over by `five`: as it was.
+        let meta = hidden.metadata().unwrap();
+        let (first_len, first_date) = (meta.len(), meta.modified().unwrap());
         let first = d.at("in/0.jpg");
         let seen = |path: &Path, from: &Path| {
             let rest = path.strip_prefix(from).unwrap().components().map(|c| c.as_os_str().to_str().unwrap().to_string()).collect::<Vec<_>>().join("/");
             (format!("{}/", crate::source::shown_path(&from.display().to_string()).trim_end_matches(['/', '\\'])), crate::source::File { path: rest, size: 7, modified: "m".into() })
         };
-        let all = [seen(&first, &d.0), seen(&first, &d.at("in")), seen(&others[0], &d.0), seen(&d.at("in/never encrypted.jpg"), &d.0)];
+        // As a folder that leads to theirs shows them (audit 30/12 N43.1): of the size and the date they had.
+        std::fs::create_dir(d.at("link")).unwrap();
+        let (len, date) = (first_len, crate::source::listed_date(first_date).unwrap());
+        let linked = |name: &str, size: u64| {
+            let (source, file) = seen(&d.at("link").join(name), &d.0);
+            (source, crate::source::File { size, modified: date.clone(), ..file })
+        };
+        let all = [seen(&first, &d.0), seen(&first, &d.at("in")), linked("0.jpg", len), seen(&others[0], &d.0), seen(&d.at("in/never encrypted.jpg"), &d.0), linked("never encrypted.jpg", len)];
         all.iter().for_each(|(source, file)| save_meta(source, file, "{}".into()));
         assert!(written(Duration::from_secs(60)));
         let there = || all.iter().map(|(source, file)| load_meta(source, file).is_some()).collect::<Vec<_>>();
-        assert_eq!(there(), [true; 4]);
+        assert_eq!(there(), [true; 6]);
         let left = tidy_in(&d.at("notes"));
         assert!(written(Duration::from_secs(60)));
-        assert_eq!(there(), [false, false, true, true]);
+        assert_eq!(there(), [false, false, false, true, true, true]);
         assert_eq!(left[0].delete(), Ok(()));
         assert!(written(Duration::from_secs(60)));
-        assert_eq!(there(), [false, false, false, true]);
+        assert_eq!(there(), [false, false, false, false, true, true]);
     }
 }
 

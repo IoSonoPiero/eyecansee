@@ -371,6 +371,18 @@ fn the_x_asks_and_waits() {
         }
         assert_eq!(sent.contains(&ViewportCommand::Close), job != Destroy, "{phase:?}: {sent:?}");
         if job == Destroy {
+            // The ✕ once more: offered to close anyway (audit 30/12 N52.3); Keep waiting changes nothing.
+            *h.app.crypt.job.as_ref().unwrap().progress.name.lock().unwrap() = "made up.jpg".into();
+            h.keep_painted = true;
+            for (lang, says) in [("en", "made up.jpg: the original may stay on the disk half overwritten. The encrypted file has already been checked."), ("it", "made up.jpg: l'originale può restare sul disco sovrascritto a metà. Il file cifrato è già controllato.")] {
+                h.app.i18n = crate::I18n::new(lang);
+                assert!(!h.close() && h.app.ending.quit_jobs.stuck, "the ✕ while it waits: closed, or nothing asked");
+                (0..3).for_each(|_| h.frame(Vec::new()));
+                assert!(h.visible(says) && h.app.asking(), "{says}: {:?}", h.painted);
+                h.key(Key::Enter);
+                h.frame(Vec::new());
+                assert!(!h.app.ending.quit_jobs.stuck && !h.commands.contains(&ViewportCommand::Close) && h.app.ending.quit_jobs.waits(), "Keep waiting");
+            }
             h.app.tx.send(Msg::Crypt(Box::new(Ended::Broken))).unwrap();
             h.frame(Vec::new());
             sent.extend(h.commands.clone());
@@ -379,6 +391,31 @@ fn the_x_asks_and_waits() {
             assert!(sent.contains(&ViewportCommand::Close), "not closed at its end");
         }
     }
+}
+
+/// Audit 30/12 N52.3: Close anyway while an original is being destroyed on a disk that does not answer:
+/// EyeCanSee closes at once.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn closed_anyway_while_destroying() {
+    if own_folder("crypt_app::tests::closed_anyway_while_destroying") {
+        return;
+    }
+    let mut h = Harness::new(&folder("crypt-quit-anyway", &["a.png"]));
+    h.app.crypt.job = Some(made_up(&h, Phase::Destroying));
+    h.frame(Vec::new());
+    for stuck in [false, true] {
+        assert!(!h.close());
+        assert_eq!((h.app.ending.quit_jobs.asking, h.app.ending.quit_jobs.stuck), (!stuck, stuck));
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        h.key(Key::ArrowLeft);
+        h.key(Key::Enter);
+        if !stuck {
+            h.frame(Vec::new());
+        }
+    }
+    assert!(h.commands.contains(&ViewportCommand::Close) && h.close(), "still open: {:?}", h.commands);
+    assert!(h.app.crypt.job.is_some());
 }
 
 /// Cancel in the box stops the job, and nothing is said; a job started in a place left meanwhile
@@ -396,6 +433,28 @@ fn cancelled_or_left_behind() {
     h.app.tx.send(Msg::Crypt(Box::new(Ended::Encrypted(Err(Error::Stopped))))).unwrap();
     h.frame(Vec::new());
     assert!(h.app.crypt.job.is_none() && h.app.notice.is_none(), "Cancel said something");
+    // Stopped too late (audit 30/12 X30b.2): what was made is there, touched by another program or not on
+    // the disk for sure, and is said, in the grid too.
+    std::fs::write(std::path::Path::new(&h.app.base).join(&h.app.dir).join("a.png.age"), b"made up").unwrap();
+    for (n, ended) in [Ended::Encrypted(Err(Error::Changed("/made/up/a.png.age".into()))), Ended::Decrypted(Err(Error::Write(std::io::Error::other("made up"))))].into_iter().enumerate() {
+        let job = made_up(&h, if n == 0 { Phase::Checking } else { Phase::Decrypting });
+        job.cancel();
+        h.app.crypt.job = Some(job);
+        h.app.tx.send(Msg::Crypt(Box::new(ended))).unwrap();
+        h.frame(Vec::new());
+        assert!(h.app.crypt.job.is_none() && h.app.notice.take().is_some_and(|n| n.warning), "{n}: nothing said");
+        h.until(|a| a.files().len() == 2, "the grid read again");
+    }
+    // Cancel while the password is tried: a wrong one is nothing to say, nor to ask again.
+    let job = made_up(&h, Phase::Decrypting);
+    job.cancel();
+    h.app.crypt.job = Some(job);
+    h.app.tx.send(Msg::Crypt(Box::new(Ended::Decrypted(Err(Error::WrongPassword))))).unwrap();
+    h.frame(Vec::new());
+    assert!(h.app.crypt.job.is_none() && h.app.notice.is_none() && !h.app.crypt.asking(), "Cancel said something");
+    std::fs::remove_file(std::path::Path::new(&h.app.base).join(&h.app.dir).join("a.png.age")).unwrap();
+    h.app.relist(h.app.dir.clone());
+    h.until(|a| a.files().len() == 1, "the grid read again");
     // The same paths in another place.
     let a = h.app.files()[0].path.clone();
     h.app.crypt.job = Some(Job { base: "/made/up/".into(), items: vec![(a, "/made/up/a.png".into())], ..made_up(&h, Phase::Destroying) });

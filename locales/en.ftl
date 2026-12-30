@@ -3933,6 +3933,11 @@ crypt-start-left = { $n ->
 
     They are still on the disk, not encrypted, under a hidden name:
 }
+# In that window, before the last line: when the encrypted file is there, and whole.
+crypt-start-half = { $n ->
+    [one] It may already be partly overwritten: trust only the encrypted file.
+   *[other] They may already be partly overwritten: trust only the encrypted file.
+}
 # When the encrypted file is not there or not whole: before the reason, and alone in the question
 # before deleting for good.
 # The same window, for those whose turn had not come: under their own names.
@@ -3970,6 +3975,8 @@ quit-destroy-ask = **The originals are still being destroyed.**
     - those already destroyed **do not come back**: they are in the encrypted file
     - the others **stay as they are**
 quit-destroy-no = Keep destroying
+# The window's ✕ again, while EyeCanSee waits for the file being destroyed ("quit-save-stuck-yes", "-no").
+quit-destroy-stuck-ask = **{ $name }**: the original may stay on the disk half overwritten. The encrypted file has already been checked.
 quit-decrypt-ask = **A decryption is still in progress.**
 
     If you close now, the decryption **is cancelled**:
