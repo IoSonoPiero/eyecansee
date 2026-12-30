@@ -173,6 +173,25 @@ fn an_undo_writes_the_copy_back_before_the_item_goes() {
     assert_eq!((s.holds("stick/b/sub/in/y.jpg").as_deref(), to.exists()), (Some("moved, made up"), false));
 }
 
+/// Audit 30/12 F30.2: on a disk that is no FAT too, the folder where the item is back is written before the
+/// item goes from the other disk; refused, the item stays there whole.
+#[test]
+fn an_undo_writes_the_folder_on_any_disk() {
+    let s = on("undo-any", "ext4");
+    let other = |_: &Path, _: &Path| Err(std::io::ErrorKind::CrossesDevices.into());
+    let (from, to) = (s.dir.join("stick/b/y.jpg"), s.dir.join("pc/new.jpg"));
+    let there = to.clone();
+    crate::file_undo::BACK.lock().unwrap().push((to.clone(), Box::new(move || steps::note("going", &there).unwrap())));
+    crate::file_undo::back_with(&from, &to, &Arc::default(), other).unwrap();
+    assert_eq!(s.steps(), ["folder stick/b", "going pc/new.jpg"]);
+    assert_eq!((s.holds("stick/b/y.jpg").as_deref(), to.exists()), (Some("pc/new.jpg"), false));
+    steps::never(&s.dir.join("stick/a"), "folder", libc::EIO);
+    let (from, to) = (s.dir.join("stick/a/again.jpg"), from);
+    let r = crate::file_undo::back_with(&from, &to, &Arc::default(), other);
+    assert!(matches!(r, Err(Some(crate::file_undo::Why::Failed(_)))), "{r:?}");
+    assert_eq!(s.holds("stick/b/y.jpg").as_deref(), Some("pc/new.jpg"), "gone, its folder not written");
+}
+
 /// Encryption: the encrypted file is written under its name before the original is touched.
 #[test]
 fn an_encrypted_file_is_written_before_the_original_goes() {

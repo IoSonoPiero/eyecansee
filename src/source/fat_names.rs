@@ -328,11 +328,12 @@ pub(crate) fn new_name(photo: &Path, own: &str) -> String {
     if shared(&photo.with_file_name(&new), Some(photo)) { crate::trash::copy_name(own) } else { new }
 }
 
-/// Every folder of the item `top`, just copied, and the one that holds it, written to a FAT disk:
-/// before what it was copied from goes. Its files are already, each as it was made.
+/// Every folder of the item `top`, just copied, and the one that holds it, written to a FAT disk; on any
+/// other the one that holds it, which has its new name (audit 30/12 F30.2): before what it was copied from
+/// goes. Its files are already, each as it was made.
 pub(crate) fn tree_on_disk(top: &Path) -> std::io::Result<()> {
     if !late(parent(top)) {
-        return Ok(());
+        return super::folder_on_disk(parent(top)).map(drop);
     }
     let mut folders = vec![top.to_path_buf()];
     while let Some(dir) = folders.pop() {
