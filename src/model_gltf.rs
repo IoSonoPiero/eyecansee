@@ -140,6 +140,9 @@ pub(crate) fn cut_text(i18n: &crate::i18n::I18n, id: &str, detail: &str) -> Opti
 fn read_plain(bytes: &[u8], sibling: Sibling, limit: crate::model_limit::Limit) -> Result<Mesh, String> {
     let g = gltf::Gltf::from_slice(bytes).map_err(|e| gltf_error(e.to_string()))?;
     counts_fit(&g.document, limit)?;
+    if !g.document.meshes().all(|m| m.primitives().all(|p| readable(&p))) {
+        return Err("an accessor of a kind the reading does not take".into());
+    }
     let inside: Vec<Option<Vec<u8>>> = g
         .document
         .buffers()
@@ -284,6 +287,29 @@ fn accessors_fit(doc: &gltf::Document, limit: crate::model_limit::Limit) -> Resu
     let most = limit.offered();
     let too_many = doc.meshes().flat_map(|m| m.primitives().collect::<Vec<_>>()).any(|p| p.attributes().map(|(_, a)| a).chain(p.indices()).any(|a| a.count() > most));
     if too_many { Err(crate::model_limit::too_many(crate::model_limit::OFFERED, most)) } else { Ok(()) }
+}
+
+/// Whether the library can read what `gltf_mesh` asks it of a primitive: it stops the reading (a
+/// panic) at numbers of a kind it does not take there, and at a view whose steps are shorter than
+/// what is read at each (audit 30/12, C30b.8).
+fn readable(p: &gltf::Primitive) -> bool {
+    use gltf::accessor::{DataType as T, Dimensions as D};
+    let whole = |a: &gltf::Accessor, size: usize| {
+        let long = |v: gltf::buffer::View, size: usize| v.stride().is_none_or(|s| s >= size);
+        let sparse = a.sparse().is_none_or(|s| {
+            long(s.indices().view(), s.indices().index_type().size()) && long(s.values().view(), size)
+        });
+        sparse && a.view().is_none_or(|v| long(v, size))
+    };
+    let set = coords_set(p);
+    let attribute = |(kind, a): (gltf::Semantic, gltf::Accessor)| match kind {
+        gltf::Semantic::Positions | gltf::Semantic::Normals => whole(&a, 12),
+        gltf::Semantic::Colors(0) => matches!(a.data_type(), T::U8 | T::U16 | T::F32) && matches!(a.dimensions(), D::Vec3 | D::Vec4) && whole(&a, a.size()),
+        gltf::Semantic::TexCoords(s) if s == set => matches!(a.data_type(), T::U8 | T::U16 | T::F32) && whole(&a, 2 * a.data_type().size()),
+        _ => true,
+    };
+    let index = |a: gltf::Accessor| matches!(a.data_type(), T::U8 | T::U16 | T::U32) && whole(&a, a.data_type().size());
+    p.attributes().all(attribute) && p.indices().is_none_or(index)
 }
 
 /// The most bytes the reading of one primitive may collect, a point (`Limit::offered`) with its
@@ -730,6 +756,35 @@ mod tests {
         assert_eq!(converted(gltf.as_bytes(), "a.gltf"), "The file with the model's data is not read: EyeCanSee does not read files outside the model's folder or from the internet.\n../x.bin (a.gltf)");
         // A name that is not out of the folder, even one that cannot be decoded, is missing.
         assert_eq!(super::unread_file("%2"), format!("{}\u{1}%2", super::MISSING_BIN));
+    }
+
+    /// Audit 30/12, C30b.8: accessors that the library cannot read as they are written stopped it,
+    /// and the error was its own words: the points in a view whose steps are shorter than a point, the
+    /// indices as numbers with a comma, a colour of two values. Said as a damaged file.
+    #[test]
+    fn accessors_the_library_cannot_read() {
+        let gltf = |view: &str, more: &str, prim: &str| {
+            with_buffer(r#"{"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA","byteLength":36}"#, false)
+                .replace(r#""bufferViews":[{"buffer":0,"byteLength":36}]"#, &format!(r#""bufferViews":[{{"buffer":0,"byteLength":36{view}}},{{"buffer":0,"byteLength":36}}]"#))
+                .replace(r#""min":[0,0,0]}"#, &format!(r#""min":[0,0,0]}}{more}"#))
+                .replace(r#"{"POSITION":0}"#, prim)
+        };
+        let read = |g: String| crate::model::parse(g.as_bytes(), "a.gltf").map(|m| m.tris.len());
+        assert_eq!(read(gltf("", "", r#"{"POSITION":0}"#)), Ok(1));
+        assert_eq!(read(gltf(r#","byteStride":12"#, "", r#"{"POSITION":0}"#)), Ok(1));
+        let damaged = Err(crate::occt_engine::unreadable());
+        let floats = r#",{"bufferView":1,"componentType":5126,"count":3,"type":"SCALAR"}"#;
+        let pairs = r#",{"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}"#;
+        let signed = r#",{"bufferView":1,"componentType":5120,"count":3,"type":"VEC2"}"#;
+        let cases = [
+            ("steps of 4 bytes", gltf(r#","byteStride":4"#, "", r#"{"POSITION":0}"#)),
+            ("steps of 8 bytes", gltf(r#","byteStride":8"#, "", r#"{"POSITION":0}"#)),
+            ("indices that are not whole", gltf("", floats, r#"{"POSITION":0},"indices":1"#)),
+            ("colours of two values", gltf("", pairs, r#"{"POSITION":0,"COLOR_0":1}"#)),
+            ("coordinates of signed bytes", gltf("", signed, r#"{"POSITION":0,"TEXCOORD_0":1}"#)),
+        ];
+        let wrong: Vec<_> = cases.into_iter().map(|(what, g)| (what, std::panic::catch_unwind(|| read(g)))).filter(|(_, r)| r.as_ref().ok() != Some(&damaged)).collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     /// #178: the data file in the folder above, there for real, is not read; next to the model it is.

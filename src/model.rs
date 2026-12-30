@@ -626,7 +626,7 @@ fn obj(bytes: &[u8], sibling: Sibling) -> Result<Mesh, String> {
     crate::model_limit::OBJ.check(crate::model_limit::obj_triangles(text.as_bytes()))?;
     let options = tobj::LoadOptions { triangulate: true, single_index: true, ignore_points: true, ignore_lines: true };
     let mtl = |p: &std::path::Path| match p.to_str().and_then(sibling) {
-        Some(data) => tobj::load_mtl_buf(&mut Cursor::new(utf8(&data).as_bytes())),
+        Some(data) => tobj::load_mtl_buf(&mut Cursor::new(crate::model_mtl::whole_colours(&utf8(&data)).as_bytes())),
         None => Err(tobj::LoadError::OpenFileFailed),
     };
     let (models, materials) = tobj::load_obj_buf(&mut Cursor::new(text.as_bytes()), &options, mtl).map_err(|e| e.to_string())?;
