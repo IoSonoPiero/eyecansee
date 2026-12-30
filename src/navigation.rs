@@ -149,7 +149,9 @@ impl App {
                 self.network_folders.loud.clear();
                 self.network_folders.waiting = None;
                 self.error = None;
-                self.status.status_note = None;
+                if !self.dup_closed_note(ctx) {
+                    self.status.status_note = None;
+                }
                 self.set_dir(s.dir);
                 // An encrypted one only asks its password (`start_found`).
                 self.names.asked = s.start.clone().filter(|f| !crate::decode::is_encrypted(f));
@@ -203,7 +205,7 @@ impl App {
         let pages = self.convert.as_ref().and_then(|w| self.convert_page_count(w));
         self.forget_by_path();
         if let Some(w) = self.duplicates.take() {
-            w.stop();
+            self.dup_closed(w);
         }
         if self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) {
             self.batch = None;
