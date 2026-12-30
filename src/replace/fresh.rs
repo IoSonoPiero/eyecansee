@@ -251,11 +251,20 @@ pub(crate) async fn call(op: &Store, path: &str, hidden: &str) -> Result<(), Err
 }
 
 /// The name `path`, just given to a whole file of this computer, written to the disk, as the paste
-/// does for all its files together (`transfer::synced`): a power cut would leave the hidden one.
+/// does for all its files together (`transfer::synced`): a power cut would leave the hidden one. Those
+/// of a Convert together too (`together`).
 pub(crate) async fn on_disk(op: &Store, path: &str) {
     let Some(dir) = op.local_file(path).filter(|_| !op.gvfs(path)).and_then(|f| Some(f.parent()?.to_path_buf())) else { return };
-    if let Err(e) = off(move || source::folder_on_disk(&dir)).await {
-        log!("new file {path:?}: its name may not be on the disk yet: {e}");
+    if !super::together::waits(&dir).await {
+        folder_written(dir).await;
+    }
+}
+
+/// The names in `dir` written to the disk.
+pub(super) async fn folder_written(dir: std::path::PathBuf) {
+    let at = dir.clone();
+    if let Err(e) = off(move || source::folder_on_disk(&at)).await {
+        log!("new files in {dir:?}: their names may not be on the disk yet: {e}");
     }
 }
 

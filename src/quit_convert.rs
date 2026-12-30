@@ -292,10 +292,7 @@ mod tests {
             return;
         }
         crate::ffmpeg::start_probe(|| {});
-        while crate::ffmpeg::probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let probe = crate::ffmpeg::probed().unwrap();
+        let probe = crate::test_wait::probed(crate::ffmpeg::probed);
         // The processor's, the slowest first: libaom takes seconds a frame.
         let all: Vec<&'static str> = [Codec::Av1, Codec::Vp9].into_iter().flat_map(|c| probe.of(c)).collect();
         let encoder = all.iter().find(|e| **e == "libaom-av1").or_else(|| all.iter().find(|e| e.starts_with("lib"))).copied().expect("no AV1 or VP9 encoder on the processor");

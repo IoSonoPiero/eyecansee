@@ -18,11 +18,12 @@ use crate::source::{Conflict, Deletion, TRASH_DIR};
 #[cfg(target_os = "linux")]
 mod saves;
 
-/// The copy's work: "restore", "long", "long-early", "paste", "paste-raw", "phone", "merge" or "move", where (`open`) and the folder there ("merge": the phone's serial).
+/// The copy's work: "restore", "long", "long-early", "paste", "paste-raw", "phone", "merge", "never" or "move", where (`open`) and the folder there ("merge": the phone's serial).
 const JOB: &str = "EYECANSEE_TEST_CUT_JOB";
 const WHERE: &str = "EYECANSEE_TEST_CUT_WHERE";
 const FOLDER: &str = "EYECANSEE_TEST_CUT_FOLDER";
 const REACHED: &str = "the new item is in its place";
+const NOT_IN_TIME: &str = "neither halfway nor over in time";
 
 /// The new item in its place, the one replaced still aside: the copy waits here to be killed.
 pub(crate) fn in_place() {
@@ -94,6 +95,9 @@ fn cut_halfway_job() {
             "paste-raw" => drop(crate::replace::write_file(&op, &format!("{dir}r.CR2"), 3, crate::replace::whole(b"raw".to_vec()), Some(true)).await),
             "phone" => println!("moved: {:?}", move_on_a_phone(&place).await),
             "merge" => println!("moved: {:?}", moved(&Phone::with(&place, dir), "from/album/").await),
+            "never" => loop {
+                std::thread::park();
+            },
             _ => {
                 let from = format!("{dir}from/r.CR2");
                 let clip = crate::transfer::Clip { op: op.clone(), base: "made-up://".into(), paths: vec![from.clone()], cut: true, text: String::new() };
@@ -104,6 +108,14 @@ fn cut_halfway_job() {
         }
     });
     println!("over, not stopped halfway");
+}
+
+/// Audit N25.d3: a copy that never says it is halfway nor ends is given up, not waited for.
+#[test]
+fn a_copy_that_never_arrives_is_given_up() {
+    let place = std::env::temp_dir();
+    let said = Cut::within(std::time::Duration::from_secs(2), "aside_back::tests::cut_halfway_job", "never", &place.to_string_lossy(), "").err();
+    assert_eq!(said.as_ref().and_then(|s| s.last()).map(String::as_str), Some(NOT_IN_TIME), "{said:?}");
 }
 
 /// `from/r.CR2` and its sidecar, if any, moved with Replace onto those of `to/`, folders of a phone
@@ -158,6 +170,11 @@ impl Cut {
 
     /// The test `name` in a copy of the test program, for `job`: stopped halfway, or what it said to its end.
     fn of(name: &str, job: &str, place: &str, dir: &str) -> Result<Cut, Vec<String>> {
+        Cut::within(crate::test_wait::limit(crate::test_wait::SECS), name, job, place, dir)
+    }
+
+    /// `of`: neither of the two within `limit`, it is killed.
+    fn within(limit: std::time::Duration, name: &str, job: &str, place: &str, dir: &str) -> Result<Cut, Vec<String>> {
         let cache = crate::thumbcache::cache_dir().unwrap().parent().unwrap();
         let mut copy = Cut(
             Command::new(std::env::current_exe().unwrap())
@@ -170,14 +187,22 @@ impl Cut {
                 .spawn()
                 .unwrap(),
         );
+        let out = BufReader::new(copy.0.stdout.take().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|line| tx.send(line)));
+        let start = std::time::Instant::now();
         let mut said = Vec::new();
-        for line in BufReader::new(copy.0.stdout.take().unwrap()).lines().map_while(Result::ok) {
-            if line.contains(REACHED) {
-                return Ok(copy);
+        loop {
+            match rx.recv_timeout(limit.saturating_sub(start.elapsed())) {
+                Ok(line) if line.contains(REACHED) => return Ok(copy),
+                Ok(line) => said.push(line),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(said),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    said.push(NOT_IN_TIME.into());
+                    return Err(said);
+                }
             }
-            said.push(line);
         }
-        Err(said)
     }
 
     fn kill(mut self) {

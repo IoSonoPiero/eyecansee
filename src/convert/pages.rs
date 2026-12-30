@@ -35,6 +35,8 @@ struct Work {
     /// The name of the new file, and the most bytes it may have as a PDF.
     file: String,
     limit: usize,
+    /// The memory of this computer.
+    ram: u64,
 }
 
 impl App {
@@ -83,7 +85,7 @@ impl App {
             let made = async {
                 let bytes = from.read(&original).await?;
                 let sidecar = crate::sidecar::read(&from, &original).await.map(|s| s.xmp);
-                let work = Work { options, shown, mark, sidecar, anyway, stop: stop.clone(), file, limit: pdf::LIMIT };
+                let work = Work { options, shown, mark, sidecar, anyway, stop: stop.clone(), file, limit: pdf::LIMIT, ram: crate::thumb_memory::ram() };
                 let name = original.clone();
                 let pages = move || match rewrite::whole(&bytes) {
                     Ok(there) if there < asked => Err((crate::save_back::pages::changed(true), crate::source::name(&name).to_string())),
@@ -113,16 +115,20 @@ fn all_pages(bytes: &[u8], name: &str, work: &Work) -> Result<Vec<u8>, Error> {
         Some(mark) if !work.options.turn.is_none() => mark.find(bytes).ok_or_else(|| (crate::save_back::pages::changed(true), crate::source::name(name).to_string()))?,
         _ => work.shown,
     };
-    let ram = crate::thumb_memory::ram();
     let (mut made, mut document) = (Vec::new(), pdf::Document::within(work.limit));
     let past_limit = || (pdf::PAST_LIMIT, work.file.clone());
     for n in 0..count {
         if work.stop.raised() {
             return Err((STOPPED, String::new()));
         }
-        let page = page(&rewrite::alone(bytes, n), name, n == shown, work, ram).and_then(|(original, o)| match o.format {
+        let page = page(&rewrite::alone(bytes, n), name, n == shown, work, work.ram).and_then(|(original, o)| match o.format {
             Format::Pdf => document.add(original.pdf_page(&o)?),
-            _ => original.encode(&o).map(|file| made.push(file)),
+            _ => {
+                made.push(original.encode(&o)?);
+                // The pages made stay there until the new file is, as large as they together.
+                let need = (bytes.len() + 2 * made.iter().map(Vec::len).sum::<usize>()) as u64;
+                if !work.anyway && crate::thumb_memory::over_half(need, work.ram) { Err(format!("too large for the memory with those before: {} MiB", need >> 20)) } else { Ok(()) }
+            }
         });
         page.map_err(|e| {
             log!("save as: page {} of {name:?} not made: {e}", n + 1);

@@ -130,10 +130,15 @@ pub fn new_names(job: AudioJob, name: &str, codecs: &[String], taken: &HashSet<S
 }
 
 /// The codecs of the audio tracks of a local file, and all its tracks. `ffmpeg -i` without an
-/// output ends with an error, after listing the streams.
+/// output ends with an error, after listing the streams; one it cannot open has none, and that error
+/// is the one to say, not that it has no audio.
 fn tracks(program: &Path, input: &Path) -> Result<(Vec<String>, Tracks), String> {
     let out = crate::ffmpeg::describe(program, input).output().map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&out.stderr);
+    if crate::ffmpeg_tracks::stream_lines(&text).next().is_none() {
+        let lines: Vec<&str> = text.lines().collect();
+        return Err(lines[lines.len().saturating_sub(8)..].join("\n"));
+    }
     Ok((audio_codecs(&text), Tracks::of(&text)))
 }
 
@@ -229,7 +234,7 @@ async fn made(program: &Path, input: &Input, outputs: &[Output], job: AudioJob, 
         }
     } else if r.is_ok() {
         for o in outputs {
-            r = r.and(tags(program, input, o, &[]).await);
+            r = r.and(tags(program, input, o, &[], false).await);
         }
     }
     (r, without)
@@ -264,7 +269,7 @@ async fn with_camera(program: &Path, input: &Input, output: &Output, (source, da
     }
     // Before the thumbnail, kept with the size of the file.
     if r.is_ok() {
-        r = tags(program, input, output, &[]).await;
+        r = tags(program, input, output, &[], false).await;
     }
     if r.is_ok() {
         keep_thumb(output, thumb, copied).await;
@@ -282,17 +287,18 @@ pub(crate) async fn data_tracks(input: &Input, output: &Output, put: PutData) ->
 }
 
 /// The tags of the new MP4, MOV or M4A, with those of `extra`, put by `mp4::tags` where File Explorer
-/// looks and where phones do (#457); nothing for a file of another kind. When they cannot be, the new
-/// file stays as FFmpeg (`program`) made it, with every tag, and the log says so. `Err`: Cancel, or no
-/// room on this computer for a file on its way to a USB stick (`Input::filled`).
-pub(crate) async fn tags(program: &Path, input: &Input, output: &Output, extra: &[(String, String)]) -> Result<(), String> {
+/// looks and where phones do (#457), without the pictures among them when the video was `converted`;
+/// nothing for a file of another kind. When they cannot be, the new file stays as FFmpeg (`program`)
+/// made it, with every tag, and the log says so. `Err`: Cancel, or no room on this computer for a file
+/// on its way to a USB stick (`Input::filled`).
+pub(crate) async fn tags(program: &Path, input: &Input, output: &Output, extra: &[(String, String)], converted: bool) -> Result<(), String> {
     // By the name asked: a temporary file may have the ending of the original.
     if !few_tags(output.name()) {
         return Ok(());
     }
     let (program, original, to) = (program.to_path_buf(), input.file.clone(), output.file.clone());
     let (extra, p) = (extra.to_vec(), input.phases.p.clone());
-    let kept = tokio::task::spawn_blocking(move || crate::mp4::tags::keep(&program, &original, &to, &extra, &p.cancel)).await;
+    let kept = tokio::task::spawn_blocking(move || crate::mp4::tags::keep(&program, &original, &to, &extra, converted, &p.cancel)).await;
     if input.cancelled() {
         return Err("cancelled".into());
     }
@@ -433,6 +439,33 @@ mod tests {
             assert_eq!(op.read("out/v-name.m4a").await.unwrap(), b"the video");
         });
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A video FFmpeg cannot open has its own error, not "no audio", which is for one it opens
+    /// and that has none. A script stands for FFmpeg.
+    #[cfg(unix)]
+    #[test]
+    fn a_video_that_cannot_be_opened_is_not_one_without_audio() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("eyecansee-audio-job-damaged-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        std::fs::write(dir.join("v.mp4"), b"made up").unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let said = |name: &str, line: &str| {
+            let script = dir.join(name);
+            std::fs::write(&script, format!("#!/bin/sh\necho '{line}' >&2\nexit 1\n")).unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            rt.block_on(async {
+                let mut input = Input::fetch(&op, "v.mp4", (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
+                write(&script, &mut input, (&op, "out/"), AudioJob::Extract, &mut HashSet::new(), None, PUT).await.unwrap_err()
+            })
+        };
+        let damaged = said("damaged", "Error opening input: Invalid data found when processing input");
+        let silent = said("silent", "  Stream #0:0: Video: h264 (High), yuv420p, 320x240");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(damaged.as_ref().is_err_and(|e| e.contains("Invalid data found")), "{damaged:?}");
+        assert_eq!(silent, Ok((NO_AUDIO, "v.mp4".to_string())));
     }
 
     /// A folder with the made-up `name` and `stick/`, taken for a USB stick, and a script that stands for
@@ -803,9 +836,7 @@ mod tests {
         println!("program {:?}, copier {:?}", crate::ffmpeg::program(), crate::ffmpeg::copier());
         crate::ffmpeg::copier().expect("no FFmpeg that copies");
         crate::ffmpeg::start_copy_probe(|| {});
-        while crate::ffmpeg::copy_probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
+        crate::test_wait::probed(crate::ffmpeg::copy_probed);
         let dir = std::env::temp_dir().join(format!("eyecansee-copy-jobs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::copy(&video, dir.join("v.mp4")).unwrap();
@@ -850,10 +881,7 @@ mod tests {
     fn audio_jobs_live() {
         // The clips are made by the FFmpeg that encodes, the jobs run with `copier`.
         crate::ffmpeg::start_probe(|| {});
-        while crate::ffmpeg::probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let program = crate::ffmpeg::probed().unwrap().program.clone();
+        let program = crate::test_wait::probed(crate::ffmpeg::probed).program.clone();
         println!("{program:?}, copies with {:?}", crate::ffmpeg::copier());
         let dir = std::env::temp_dir().join(format!("eyecansee-audio-jobs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

@@ -278,6 +278,7 @@ mod tests {
         let mut bytes = gif(vec![frame([255, 0, 0, 255], 100), frame([0, 255, 0, 255], 100)]);
         // Logical screen: width and height, little endian, after "GIF89a".
         bytes[6..10].copy_from_slice(&[0xFF; 4]);
-        assert!(matches!(read(&bytes, "a.gif"), None | Some(Sequence::TooLarge)));
+        let (refused, most) = crate::test_alloc::peak(|| matches!(read(&bytes, "a.gif"), None | Some(Sequence::TooLarge)));
+        assert!(refused && most < 64 << 20, "refused: {refused}, {most} bytes held");
     }
 }

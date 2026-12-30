@@ -1,7 +1,8 @@
 //! How long the new files of a paste take under a hidden name first (D16D), beside the time under
 //! their own names from the start: many small files on a disk (`TMPDIR`), and on the SFTP server of
-//! the tests behind a line with a delay. A measure, not a check:
-//! `cargo test d16d_speed -- --ignored --nocapture`
+//! the tests behind a line with a delay. A measure, not a check; `/tmp` is often kept in memory, and
+//! says nothing of a disk:
+//! `TMPDIR=<a folder on a disk> cargo test d16d_speed -- --ignored --nocapture`
 
 use std::time::{Duration, Instant};
 
@@ -51,7 +52,13 @@ async fn pasted(op: &Store, dir: &str, tag: &str, (files, size): (usize, usize),
 #[test]
 #[ignore = "a measure"]
 fn d16d_speed_disk() {
-    let dir = std::env::temp_dir().join(format!("eyecansee-speed-{}", std::process::id()));
+    let temp = std::env::temp_dir();
+    #[cfg(target_os = "linux")]
+    {
+        let kind = std::process::Command::new("stat").args(["-f", "-c", "%T"]).arg(&temp).output().unwrap().stdout;
+        assert_ne!(kind.trim_ascii(), b"tmpfs", "{} is in memory: set TMPDIR to a folder on a disk", temp.display());
+    }
+    let dir = temp.join(format!("eyecansee-speed-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
@@ -65,6 +72,8 @@ fn d16d_speed_disk() {
                     let sub = format!("{size}-{round}-{i}/");
                     std::fs::create_dir(dir.join(&sub)).unwrap();
                     took[i] = pasted(&op, &sub, "f", (files, size), WAYS[i]).await;
+                    // One at a time on the disk: 3.6 GB all together.
+                    std::fs::remove_dir_all(dir.join(&sub)).unwrap();
                 }
                 println!("disk, {files} files of {size} bytes: own name {:.3?} each, hidden first {:.3?}, in a move {:.3?}", took[0], took[1], took[2]);
             }

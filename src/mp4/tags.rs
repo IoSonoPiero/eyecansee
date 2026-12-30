@@ -57,9 +57,10 @@ const MARGIN: u64 = 16 << 20;
 
 /// The tags of `new`, made by FFmpeg (`program`) from `original` with `+use_metadata_tags`, put
 /// where File Explorer and the phones' programs look for them; `extra`: those added on the way
-/// (`-metadata`). The file is written beside `new` and takes its place when whole: at any error
-/// `new` stays as FFmpeg made it. `false`: no classic tag to write, `new` as it was.
-pub(crate) fn keep(program: &Path, original: &Path, new: &Path, extra: &[Tag], cancel: &AtomicBool) -> std::io::Result<bool> {
+/// (`-metadata`). `converted`: the frames were encoded again, and no picture among the tags goes with
+/// them, as in a photo changed (N07.d4). The file is written beside `new` and takes its place when
+/// whole: at any error `new` stays as FFmpeg made it. `false`: nothing to write, `new` as it was.
+pub(crate) fn keep(program: &Path, original: &Path, new: &Path, extra: &[Tag], converted: bool, cancel: &AtomicBool) -> std::io::Result<bool> {
     let mut f = File::open(new)?;
     let len = f.metadata()?.len();
     // Of a file in fragments, other boxes hold offsets too.
@@ -80,9 +81,14 @@ pub(crate) fn keep(program: &Path, original: &Path, new: &Path, extra: &[Tag], c
         let tags = merged(read_tags(program, original)?, extra);
         keys = tags.iter().map(|(k, v)| Some((k.as_bytes().to_vec(), text(v)?))).collect::<Option<_>>().ok_or_else(unread)?;
     }
-    let (classic, keys) = sorted(as_they_were(keys, original_keys(original, extra)), dated(moov)).ok_or_else(unread)?;
+    let (mut raw, written) = (original_keys(original, extra), keys.len());
+    if converted {
+        without_pictures(&mut keys, &mut raw);
+    }
+    let whole = keys.len() == written;
+    let (classic, keys) = sorted(as_they_were(keys, raw), dated(moov)).ok_or_else(unread)?;
     // Without a title or the like the file is right as it is, and is not written again.
-    if classic.iter().all(|(code, _)| CLASSIC.contains(&(ENCODER, code))) && (!none || keys.is_empty()) {
+    if whole && classic.iter().all(|(code, _)| CLASSIC.contains(&(ENCODER, code))) && (!none || keys.is_empty()) {
         return Ok(false);
     }
     let moov = with_boxes(moov, &keys, &classic).and_then(|m| placed(&m, (at, end))).ok_or_else(unread)?;
@@ -183,6 +189,30 @@ fn text(value: &str) -> Option<Vec<u8>> {
 fn text_of(item: &[u8]) -> Option<&str> {
     let data = content(item, &[b"data"])?;
     std::str::from_utf8(data.get(8..).filter(|_| u32_at(data, 0) == Some(1))?).ok()
+}
+
+/// Takes out of `keys`, written by FFmpeg, and of `raw`, the original's, those that hold a picture in
+/// either: the log names them, without what they hold (D552).
+fn without_pictures(keys: &mut Vec<Key>, raw: &mut Vec<Key>) {
+    let gone: std::collections::BTreeSet<Vec<u8>> = keys.iter().chain(raw.iter()).filter(|(_, item)| holds_picture(item)).map(|(name, _)| name.clone()).collect();
+    if gone.is_empty() {
+        return;
+    }
+    keys.retain(|(name, _)| !gone.contains(name));
+    raw.retain(|(name, _)| !gone.contains(name));
+    log!("mp4: not kept in a converted video, they hold a picture: {:?}", gone.iter().map(|name| String::from_utf8_lossy(name)).collect::<Vec<_>>());
+}
+
+/// Whether the value of a key is a picture, or may hold one: of the types of GIF, JPEG, PNG and BMP, data as
+/// they are told in a text (`encode::texts::holds_data`), or long and not a text.
+fn holds_picture(item: &[u8]) -> bool {
+    let picture = |c: &[u8]| {
+        let (kind, value) = (u32_at(c, 0), c.get(8..).unwrap_or(c));
+        // 1 and 2: UTF-8 and UTF-16.
+        let text = kind == Some(2) || kind == Some(1) && std::str::from_utf8(value).is_ok();
+        matches!(kind, Some(12 | 13 | 14 | 27)) || crate::encode::texts::holds_data(value) || (!text && value.len() > 1000)
+    };
+    kids(item).is_none_or(|boxes| boxes.iter().any(|(_, whole, header)| picture(&whole[*header..])))
 }
 
 /// The `keys` FFmpeg wrote, all of text, as the original has them (`raw`): a number a number again,
