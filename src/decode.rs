@@ -690,8 +690,8 @@ pub fn app_icon(side: u32) -> Option<RgbaImage> {
     Some(pixmap_rgba(&pixmap))
 }
 
-/// RAW: the full-resolution preview embedded by the camera if present (fast, camera colours),
-/// otherwise full development of the sensor data.
+/// RAW: the sensor's data developed (rawler 0.8.0 gives no format's own full-size picture:
+/// `full_image` is there for one that will).
 fn raw(bytes: &[u8]) -> Result<DynamicImage> {
     let src = RawSource::new_from_slice(bytes);
     let decoder = crate::raw_meta::raw_decoder(&src)?;
@@ -703,21 +703,23 @@ fn raw(bytes: &[u8]) -> Result<DynamicImage> {
             crate::raw_size::dng(decoder.as_ref(), &src, bytes)?;
             let raw = decoder.raw_image(&src, &params, false)?;
             let img = RawDevelop::default().develop_intermediate(&raw)?.to_dynamic_image().ok_or("RAW: development failed")?;
-            // rawler 0.8.0 develops the DNGs of Samsung Galaxy phones (linear DNG with restart markers and
-            // black levels repeated per pixel: dnglab #805, #810) into a plain white image. Their preview
-            // is full size, so it takes the place of a development that came out of a single colour.
-            let px = img.as_bytes().len() / (img.width() as usize * img.height() as usize).max(1);
-            let flat = px > 0 && img.as_bytes().chunks_exact(px).all(|p| p == &img.as_bytes()[..px]);
-            match decoder.preview_image(&src, &params) {
-                Ok(Some(preview)) if flat => preview,
-                _ => img,
-            }
+            or_preview(img, || decoder.preview_image(&src, &params).ok().flatten())
         }
     };
     if let Some(o) = crate::raw_meta::orientation_of(decoder.as_ref(), &src, bytes) {
         img.apply_orientation(o);
     }
     Ok(img)
+}
+
+/// `img`, a RAW developed, or the camera's `preview` when it came out of a single colour: rawler 0.8.0
+/// develops the DNGs of Samsung Galaxy phones (linear DNG with restart markers and black levels
+/// repeated per pixel: dnglab #805, #810) into a plain white image, and their preview is full size.
+/// Asked for only then: it is a picture more to decode.
+fn or_preview(img: DynamicImage, preview: impl FnOnce() -> Option<DynamicImage>) -> DynamicImage {
+    let px = img.as_bytes().len() / (img.width() as usize * img.height() as usize).max(1);
+    let flat = px > 0 && img.as_bytes().chunks_exact(px).all(|p| p == &img.as_bytes()[..px]);
+    if flat { preview().unwrap_or(img) } else { img }
 }
 
 fn extra(bytes: &[u8], name: &str) -> Result<DynamicImage> {
@@ -779,6 +781,21 @@ fn heif(_: &[u8]) -> Result<DynamicImage> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The camera's preview is decoded only for a RAW that came out of a single colour.
+    #[test]
+    fn preview_only_for_a_flat_raw() {
+        let mut img = DynamicImage::new_rgb8(4, 2);
+        assert_eq!(or_preview(img.clone(), || Some(DynamicImage::new_rgb8(9, 9))).width(), 9);
+        assert_eq!(or_preview(img.clone(), || None).width(), 4);
+        img.as_mut_rgb8().unwrap().put_pixel(3, 1, image::Rgb([1, 2, 3]));
+        let mut asked = false;
+        let kept = or_preview(img, || {
+            asked = true;
+            None
+        });
+        assert!(!asked && kept.width() == 4);
+    }
 
     /// A MIFF written by ImageMagick from a JPEG with EXIF and an sRGB profile: both come back.
     #[cfg(feature = "magick")]
