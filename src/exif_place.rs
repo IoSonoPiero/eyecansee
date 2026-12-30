@@ -26,8 +26,8 @@ const SAME_PLACE: f64 = 0.0003;
 const SAME_HEIGHT: f64 = 0.5;
 
 /// The TIFF block `t` with the position `place` where it differs from the camera's: the camera's
-/// altitude kept when the sidecar has none, or only rounds it. `None` for a block not readable,
-/// and when nothing would change.
+/// altitude kept when the sidecar has none, or only rounds it. `None` for a block not readable
+/// (its GPS directory too), and when nothing would change.
 pub fn placed(t: &[u8], place: Place) -> Option<Vec<u8>> {
     let (camera, height) = camera_place(t);
     let ((lat, lon), alt) = place;
@@ -75,7 +75,12 @@ fn write(t: &[u8], ((lat, lon), alt): Place) -> Option<Vec<u8>> {
     let ifd0 = binary::u32_at(t, 4, little)? as usize;
     let main = entries_at(ifd0)?;
     let pointer = main.iter().position(|e| tag(e) == GPS_POINTER);
-    let (old_at, old) = pointer.and_then(|i| binary::u32_at(&main[i], 8, little)).and_then(|at| Some((at as usize, entries_at(at as usize)?))).unwrap_or_default();
+    let (old_at, old) = match pointer.and_then(|i| binary::u32_at(&main[i], 8, little)).map(|at| at as usize) {
+        // One that goes past the end cannot be blanked: the block stays as it is, not to be walked, and
+        // without the place it is left out whole (`meta_strip::exif_without_gps`; R34.1).
+        Some(at) if binary::u16_at(t, at, little).is_some() => (at, entries_at(at)?),
+        _ => Default::default(),
+    };
     let gone = |tag: u16| POSITION.contains(&tag) || (alt.is_some() && ALTITUDE.contains(&tag));
     let mut out = t.to_vec();
     // The old directory and the values that go are blanked: no field leads to them any more, and the
@@ -333,6 +338,45 @@ mod tests {
             for meta in [Keep::All, Keep::NoPlace] {
                 let out = original.encode(&Options { format, meta, ..Options::default() }).unwrap();
                 assert!(!holds(&out, &lat) && !holds(&out, &lon), "{format:?}, {meta:?}");
+            }
+        }
+    }
+
+    /// Reading again after the audit 0.80.0, R34.1: a GPS directory that says more entries than the block
+    /// holds cannot be read nor blanked. No new one is written, which made the block good again with the
+    /// camera's position still in its bytes: without the place it is left out whole. All made up, at sea.
+    #[test]
+    fn a_ruined_gps_directory_is_not_written_beside() {
+        use crate::encode::{Format, Options, Original};
+        use crate::meta_strip::Keep;
+        let r = |n, d| Rational { num: n, denom: d };
+        let ascii = |s: &str| Value::Ascii(vec![s.as_bytes().to_vec()]);
+        // Seconds that nothing else writes.
+        let fields = [
+            field(Tag::GPSLatitudeRef, ascii("N")),
+            field(Tag::GPSLatitude, Value::Rational(vec![r(30, 1), r(15, 1), r(254_301, 10_007)])),
+            field(Tag::GPSLongitudeRef, ascii("W")),
+            field(Tag::GPSLongitude, Value::Rational(vec![r(45, 1), r(31, 1), r(147_001, 10_007)])),
+        ];
+        let holds = |file: &[u8]| [254_301, 147_001].iter().any(|&n| [true, false].iter().any(|&l| binary::find(file, &binary::long(n, l)).is_some()));
+        let sidecar = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="12,20.74N" exif:GPSLongitude="67,52.5E"/></rdf:RDF></x:xmpmeta>"#;
+        for little in [true, false] {
+            let mut t = crate::meta::write_exif(&fields, little).unwrap();
+            let ifd0 = binary::u32_at(&t, 4, little).unwrap() as usize;
+            let entries = binary::u16_at(&t, ifd0, little).unwrap() as usize;
+            let pointer = (0..entries).map(|i| ifd0 + 2 + 12 * i).find(|&at| binary::u16_at(&t, at, little) == Some(GPS_POINTER)).unwrap();
+            let gps = binary::u32_at(&t, pointer + 8, little).unwrap() as usize;
+            let many = ((t.len() - gps) / 12 + 1) as u16;
+            t[gps..gps + 2].copy_from_slice(&if little { many.to_le_bytes() } else { many.to_be_bytes() });
+            assert!(holds(&t));
+            assert_eq!(placed(&t, ((12.345678, 67.875), None)), None, "little {little}");
+            let image = image::DynamicImage::new_rgb8(8, 6);
+            let jpeg = Original::with_exif(image.clone(), Some(t)).encode(&Options::default()).unwrap();
+            assert!(holds(&jpeg));
+            let original = Original::with_meta_beside(image, &jpeg, "a.jpg", Some(sidecar));
+            for format in [Format::Jpeg, Format::Png, Format::Webp] {
+                let out = original.encode(&Options { format, meta: Keep::NoPlace, ..Options::default() }).unwrap();
+                assert!(!holds(&out), "{format:?}, little {little}");
             }
         }
     }
