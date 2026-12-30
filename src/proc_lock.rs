@@ -66,9 +66,18 @@ pub(crate) fn hold_noting(path: &Path, waiting: impl FnOnce()) -> Option<Held> {
 
 /// As `hold`, without waiting: `None` also while another window holds it.
 pub(crate) fn hold_now(path: &Path) -> Option<Held> {
-    let file = open(path)?;
-    file.try_lock().ok()?;
-    Some(Held(file))
+    hold_alone(path).ok().flatten()
+}
+
+/// As `hold_now`, telling the two apart: an error while another holder has it, `None` when it cannot
+/// be made.
+pub(crate) fn hold_alone(path: &Path) -> Result<Option<Held>, ()> {
+    let Some(file) = open(path) else { return Ok(None) };
+    match file.try_lock() {
+        Ok(()) => Ok(Some(Held(file))),
+        Err(std::fs::TryLockError::WouldBlock) => Err(()),
+        Err(std::fs::TryLockError::Error(_)) => Ok(None),
+    }
 }
 
 /// As `hold`, shared with any other holder that takes it shared too; waits only while one holds

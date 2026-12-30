@@ -528,6 +528,7 @@ fn a_save_from_the_grid_meanwhile() {
     let b = h.app.files()[1].path.clone();
     h.app.saving.begin(&h.app.base, b.clone());
     h.app.grid_save.batch_saved = Some((Op::FlipH, 0, 0));
+    h.app.grid_save.batch = vec![(h.app.base.clone(), b.clone())];
     let turn = crate::transform::Turn::default().then(Op::FlipH);
     h.app.loader.as_ref().unwrap().replace(vec![b], turn, Deletion::SystemTrash);
     answered_until(&mut h, &answers, "the grid's save", |a| a.notice.is_some());

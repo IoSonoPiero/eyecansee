@@ -483,6 +483,8 @@ impl Obj {
             // Made again for the photo under it.
             Shape::Filter { preview, .. } | Shape::Lens { preview, .. } | Shape::Highlight { preview, .. } => *preview = Preview::default(),
             Shape::Text { rot, .. } => *rot = text_turned(*rot, op),
+            // As a text, its icon never mirrored (an arrow pointed elsewhere after a turn).
+            Shape::Stamp(a) => a.rot = text_turned(self.shape.area().map_or(0.0, |a| a.rot), op),
             _ => {}
         }
         Obj { shape, style: self.style }
@@ -726,6 +728,20 @@ pub(crate) mod tests {
         let mut start = Doc::new(40, 30, None);
         start.objects = vec![Obj { shape: Shape::Step { area, n: 2 }, style: Style::default() }];
         for (op, rot) in [(Op::Cw, 20.0), (Op::Ccw, 20.0), (Op::Half, 20.0), (Op::FlipH, -20.0), (Op::FlipV, -20.0)] {
+            let mut d = start.clone();
+            d.turned(op);
+            assert_eq!(d.objects[0].shape.area().map(|a| a.rot), Some(rot), "{op:?}");
+        }
+    }
+
+    /// A stamp turns with the image, as a text (an arrow pointed elsewhere after a turn); a flip
+    /// tilts it, its icon never mirrored.
+    #[test]
+    fn stamps_turn_with_the_image() {
+        let area = Area { centre: Pt::new(3.0, -2.0), w: 6.0, h: 6.0, rot: 20.0 };
+        let mut start = Doc::new(40, 30, None);
+        start.objects = vec![Obj { shape: Shape::Stamp(area), style: Style::default() }];
+        for (op, rot) in [(Op::Cw, 110.0), (Op::Ccw, -70.0), (Op::Half, -160.0), (Op::FlipH, -20.0), (Op::FlipV, 160.0)] {
             let mut d = start.clone();
             d.turned(op);
             assert_eq!(d.objects[0].shape.area().map(|a| a.rot), Some(rot), "{op:?}");

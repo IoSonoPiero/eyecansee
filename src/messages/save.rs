@@ -89,7 +89,8 @@ impl App {
         let left = self.left_written(base, &path);
         // With the image kept, its own window says what happened.
         let kept = self.kept.iter().any(|k| k.path == path && same_place(&k.base, base));
-        let edited_elsewhere = !here && self.editor.as_ref().is_some_and(|w| w.saves(base, &path));
+        // Of the flip or turn of the grid under way: only its files count in its message.
+        let of_batch = self.grid_save.batch.iter().position(|(b, p)| *p == path && same_place(b, base));
         self.saving.end(base, &path);
         #[cfg(feature = "pdf")]
         self.on_pdf_replaced(ctx, base, &path, &r);
@@ -103,10 +104,8 @@ impl App {
         match r {
             Ok(()) => {
                 log!("saved {path:?}{}", if here { "" } else { ", of a place not open now" });
-                if !left
-                    && !edited_elsewhere
-                    && let Some((_, n, videos)) = &mut self.grid_save.batch_saved
-                {
+                if let (Some(at), Some((_, n, videos))) = (of_batch, &mut self.grid_save.batch_saved) {
+                    self.grid_save.batch.swap_remove(at);
                     *n += 1;
                     *videos += crate::decode::is_video(&path) as usize;
                 }
@@ -133,7 +132,7 @@ impl App {
                 // A PSD saved over itself without the additional formats: the menu bar offers them.
                 self.downloads.magick_wanted |= detail == crate::decode::MAGICK_MISSING;
                 if kept {
-                } else if self.grid_save.batch_saved.is_some() {
+                } else if of_batch.is_some() {
                     self.grid_save.not_turned.push((source::name(&path).to_string(), (id, detail)));
                 } else {
                     self.say_failed(&[crate::navigation::shown(base, &path)], self.i18n.save_failed(&(id, detail)));
@@ -141,6 +140,9 @@ impl App {
             }
         }
         self.tell_batch_saved();
+        if self.grid_save.batch_saved.is_none() {
+            self.grid_save.batch.clear();
+        }
     }
 
     /// The save over `path`, of the place open, ended (`ok`), before what is shown of it changes.

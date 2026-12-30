@@ -103,6 +103,12 @@ impl History {
         self.saved = Some(doc);
     }
 
+    /// The save of `doc` went well: after one that failed (Try again) it is what was saved, or
+    /// closing asked about a document already written.
+    pub fn sent(&mut self, doc: Doc) {
+        self.saved.get_or_insert(doc);
+    }
+
     /// The save failed: nothing counts as saved, closing asks again.
     pub fn unsaved(&mut self) {
         self.saved = None;

@@ -141,6 +141,18 @@ pub fn layers(bytes: &[u8]) -> Option<u32> {
     Some(0)
 }
 
+/// An image resource: its number and its data.
+fn resource(c: &mut Cur) -> Option<(u16, Vec<u8>)> {
+    c.take(4)?;
+    let id = c.u16()?;
+    let name = *c.take(1)?.first()? as usize;
+    c.take(name + (name + 1) % 2)?;
+    let size = c.u32()?;
+    let data = c.take(size)?.to_vec();
+    c.take(size % 2)?;
+    Some((id, data))
+}
+
 /// Header, image resources, layers and the blocks after them (Adobe's PSD specification).
 fn read(bytes: &[u8]) -> Option<Info> {
     let mut c = Cur { b: bytes, i: 0 };
@@ -151,14 +163,14 @@ fn read(bytes: &[u8]) -> Option<Info> {
     let n = c.u32()?;
     c.take(n)?;
     let end = c.u32()? + c.i;
+    let mut whole = true;
     while c.i < end {
-        c.take(4)?;
-        let id = c.u16()?;
-        let name = *c.take(1)?.first()? as usize;
-        c.take(name + (name + 1) % 2)?;
-        let size = c.u32()?;
-        let data = c.take(size)?.to_vec();
-        c.take(size % 2)?;
+        // One that cannot be read, or that goes past the section (but for its padding): those
+        // before it stay.
+        let Some((id, data)) = resource(&mut c).filter(|(_, data)| c.i - data.len() % 2 <= end) else {
+            whole = false;
+            break;
+        };
         match id {
             1039 => info.icc = Some(data),
             1058 => info.exif = Some(data),
@@ -170,7 +182,7 @@ fn read(bytes: &[u8]) -> Option<Info> {
     }
     // A PSB (version 2) has 8-byte lengths in the layers: not read, its resources are enough.
     // Layers that cannot be walked make the file not simple; the resources read stay (#219).
-    let layers_ok = version == 1 && layers_simple(&mut c).unwrap_or(false);
+    let layers_ok = whole && version == 1 && layers_simple(&mut c).unwrap_or(false);
     info.simple = &head[..4] == b"8BPS" && version == 1 && depth == 8 && mode == 3 && layers_ok;
     Some(info)
 }
@@ -332,6 +344,36 @@ mod tests {
         let m = metadata(&f).unwrap();
         assert_eq!(m.xmp.as_deref(), Some(&xmp[..]));
         assert!(!simple(&f));
+    }
+
+    /// A resource that goes past the end of its section or of the file: those before it are kept (a
+    /// file converted from it lost its colours, EXIF and XMP), and the file is not simple.
+    #[test]
+    fn resources_before_a_broken_one_are_kept() {
+        let resource = |id: u16, said: u32, data: &[u8]| [&b"8BIM"[..], &id.to_be_bytes(), &[0, 0], &said.to_be_bytes(), data].concat();
+        let xmp = b"<x:xmpmeta/>";
+        let good = resource(1060, xmp.len() as u32, xmp);
+        let file = |after: &[u8]| {
+            let mut f = b"8BPS".to_vec();
+            f.extend(1u16.to_be_bytes());
+            f.extend([0; 6]);
+            f.extend(3u16.to_be_bytes());
+            f.extend([0, 0, 0, 48, 0, 0, 0, 64, 0, 8, 0, 3]);
+            f.extend(0u32.to_be_bytes());
+            f.extend(((good.len() + after.len()) as u32).to_be_bytes());
+            f.extend(&good);
+            f.extend(after);
+            // No layers, then the pixels, long enough for the resource past its section.
+            f.extend([0; 400]);
+            f
+        };
+        assert!(simple(&file(&[])));
+        for (what, said) in [("past the file", 1 << 20), ("past the section", 100)] {
+            let f = file(&resource(1058, said, &[1, 2]));
+            let m = metadata(&f).expect(what);
+            assert_eq!((m.xmp.as_deref(), m.exif), (Some(&xmp[..]), None), "{what}");
+            assert!(!simple(&f), "{what}");
+        }
     }
 
     /// A PSD by hand: one layer with the extra blocks `keys`, or `layers` empty layers.

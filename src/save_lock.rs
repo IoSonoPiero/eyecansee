@@ -313,7 +313,7 @@ pub(crate) fn tidy() {
 fn tidy_in(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     // The marks stay (`cut_short`): a folder is listed after this.
-    for entry in entries.flatten().filter(|e| e.path().extension().is_none()) {
+    for entry in entries.flatten().filter(|e| e.path().extension().is_none_or(|e| e == ALONE)) {
         let _ = std::fs::remove_file(entry.path());
     }
 }
@@ -357,6 +357,26 @@ fn hold(lock: &Path) -> Option<Held> {
     std::fs::create_dir_all(lock.parent()?).ok()?;
     crate::proc_lock::hold_shared(lock)
 }
+
+/// A file being saved already, by this window or another: "name\u{1}" (`fault::with_name`).
+pub(crate) const BUSY: &str = "edit-overwrite-busy";
+
+/// `path` of `op` for this save alone, until the returned lock is dropped: two saves of one file at
+/// the same moment would write the same hidden file (`source::save_names`), and one would take the
+/// other's half-written. `BUSY` while another save has it; `None` where no lock can be made (a phone,
+/// which one window has at a time). Beside the lock of `saving`, which more jobs may share.
+pub(crate) fn alone(op: &Store, path: &str) -> Result<Option<Held>, source::Error> {
+    let Some(lock) = lock_at(op, path).map(|l| l.with_extension(ALONE)) else { return Ok(None) };
+    if let Some(dir) = lock.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    crate::proc_lock::hold_alone(&lock).map_err(|()| {
+        log!("save {path:?}: another save of it is under way");
+        (BUSY, format!("{}\u{1}", source::name(path)))
+    })
+}
+
+const ALONE: &str = "one";
 
 /// The lock of `path` of `op`: of its local file, or of its server and path.
 fn lock_at(op: &Store, path: &str) -> Option<PathBuf> {

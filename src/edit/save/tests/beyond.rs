@@ -117,17 +117,18 @@ fn samsung_trailer_goes_with_an_edit() {
 #[ignore = "phone photos of the private collection"]
 fn beyond_phone_samples() {
     let dir = std::env::var_os("EYECANSEE_PHONE_SAMPLES").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("notes/test-files/online/telefono"), std::path::PathBuf::from);
-    let cases = [
-        ("motion_photo.jpeg", true),
-        ("apple_gainmap_new.jpg", false),
-        ("microvideo.jpeg", true),
-        ("MVIMG_20230506_130332.jpg", true),
-        ("MVIMG_20260114_132249.jpg", true),
-        ("PXL_20250327_052203484.MP.jpg", true),
-        ("PXL_20260314_181325626.MP.jpg", false),
-    ];
-    for (name, video) in cases {
-        let bytes = std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{name} in {}: {e} (test-files/scarica.sh online-telefono)", dir.display()));
+    let read = |name: &str| std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{name} in {}: {e} (test-files/scarica.sh online-telefono)", dir.display()));
+    // In those named by the phone the video is told by its first box.
+    let told = |name: String| {
+        let video = read(&name).windows(4).any(|w| w == b"ftyp");
+        (name, video)
+    };
+    let named = phone_photos(&dir, &["MVIMG_", "PXL_"]).into_iter().map(told).collect::<Vec<_>>();
+    assert!(named.iter().any(|(_, video)| *video) && named.iter().any(|(_, video)| !video), "one with a video and one without");
+    let cases = [("motion_photo.jpeg", true), ("apple_gainmap_new.jpg", false), ("microvideo.jpeg", true)].map(|(n, video)| (n.to_string(), video));
+    for (name, video) in cases.into_iter().chain(named) {
+        let name = name.as_str();
+        let bytes = read(name);
         let beyond = planned(&bytes, name, true, Keep::All).beyond;
         println!("{name}: {beyond:?}");
         assert_eq!(beyond, Beyond { video, ..Beyond::default() }, "{name}");

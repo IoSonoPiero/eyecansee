@@ -282,10 +282,36 @@ pub(crate) mod tests {
         let mut h = Harness::new(&folder("rotation-over-message", &["a.png"]));
         h.app.notice = Some(message("First message"));
         h.app.grid_save.batch_saved = Some((crate::transform::Op::Cw, 0, 0));
+        h.app.grid_save.batch = vec![(h.app.base.clone(), format!("{}a.png", h.app.dir))];
         h.app.tx.send(Msg::Replaced(h.app.base.clone(), format!("{}a.png", h.app.dir), Err((crate::loader::SKIPPED, "a.png".into())))).unwrap();
         h.frame(Vec::new());
         h.frame(Vec::new());
         assert_eq!(h.app.notice.as_ref().map(|n| n.title.as_str()), Some("First message"), "the end of the rotation replaced the message open");
+    }
+
+    /// A file of the editor saved while a flip of the grid is being saved: the grid's window counts
+    /// the files of the grid only, and does not call its own one that failed meanwhile.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn another_save_is_not_of_the_batch() {
+        if own_folder("jobs_report::tests::another_save_is_not_of_the_batch") {
+            return;
+        }
+        let mut h = Harness::new(&folder("batch-and-another", &["a.png", "b.png"]));
+        let (base, dir) = (h.app.base.clone(), h.app.dir.clone());
+        for other in [Ok(()), Err(("error-detail", "made up".to_string()))] {
+            (h.app.notice, h.app.error) = (None, None);
+            h.app.saving.begin(&base, format!("{dir}a.png"));
+            h.app.saving.begin(&base, format!("{dir}b.png"));
+            h.app.grid_save.batch_saved = Some((crate::transform::Op::FlipH, 0, 0));
+            h.app.grid_save.batch = vec![(base.clone(), format!("{dir}a.png"))];
+            for (name, r) in [("b.png", other), ("a.png", Ok(()))] {
+                h.app.tx.send(Msg::Replaced(base.clone(), format!("{dir}{name}"), r)).unwrap();
+            }
+            h.until(|a| a.notice.is_some(), "the end of the flip");
+            let one = h.app.i18n.t_args("batch-done", &[("n", "1"), ("op", "tf-flip-h"), ("what", "images")]);
+            assert_eq!(h.app.notice.as_ref().map(|n| n.text.as_str()), Some(one.as_str()));
+        }
     }
 
     /// #329: the end of a model export does not take the place of a message open.

@@ -284,11 +284,18 @@ fn a_save_that_fails_leaves_the_file_and_the_turn() {
     let (file, mut h) = on_page("turn-page-closed", "scan.tif", &before, 1);
     h.app.turn = cw();
     save(&mut h);
-    let allow = |mode| std::fs::set_permissions(file.parent().unwrap(), std::fs::Permissions::from_mode(mode)).unwrap();
-    allow(0o555);
+    /// The folder open again, also when the test fails: closed, it could not be removed.
+    struct Open(PathBuf);
+    impl Drop for Open {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    let closed = Open(file.parent().unwrap().to_path_buf());
+    std::fs::set_permissions(&closed.0, std::fs::Permissions::from_mode(0o555)).unwrap();
     click(&mut h, "save-yes");
     h.until(|a| a.saving.is_empty(), "the save ended");
-    allow(0o755);
+    drop(closed);
     assert!(h.app.error.is_some(), "not said");
     assert!(shown(&h) == 1 && h.app.turn == cw());
     assert!(std::fs::read(&file).unwrap() == before);

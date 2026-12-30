@@ -99,7 +99,7 @@ mod tests {
                 ctx.run_ui(Default::default(), |ui| got.push(super::family(ui.ctx(), font.as_deref()))).textures_delta.clear();
             }
             if got[0] == FontFamily::Proportional && got[2] == FontFamily::Proportional {
-                eprintln!("no font for {font:?} on this system");
+                crate::test_skip::say(&format!("SKIPPED the_texts_face_in_a_family_of_its_own: no font for {font:?} on this system"));
                 continue;
             }
             assert_eq!((&got[0], got[1] == got[2]), (&FontFamily::Proportional, true), "{font:?}: {got:?}");
@@ -154,7 +154,8 @@ mod tests {
         let mut by_file: Vec<_> = by_file.into_iter().filter(|(_, f)| f.len() > 1).collect();
         by_file.sort();
         let Some((file, families)) = by_file.into_iter().next() else {
-            eprintln!("no font collection with two families on this system: not tried");
+            // Said, not `skip`: the Linux CI, where a skip is a failure, may have no collection.
+            crate::test_skip::say("SKIPPED the_faces_of_one_file_share_it: no font collection with two families on this system");
             return;
         };
         let ctx = egui::Context::default();
@@ -168,7 +169,7 @@ mod tests {
         let ours: Vec<_> = data.iter().filter(|(k, _)| k.starts_with("edit-letters:")).collect();
         // A face egui cannot read keeps the interface's font (`refused`): nothing to share.
         if ours.len() < 2 {
-            eprintln!("{file:?}: egui does not take the faces of {families:?}: not tried");
+            crate::test_skip::say(&format!("SKIPPED the_faces_of_one_file_share_it: egui does not take the faces of {families:?} in {file:?}"));
             return;
         }
         assert_eq!(ours.len(), 2, "{file:?} {families:?}: {:?}", ours.iter().map(|(k, _)| k).collect::<Vec<_>>());

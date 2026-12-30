@@ -527,6 +527,7 @@ tokio::task_local! {
 /// original is touched, and with its `still` the answer is where the original went. With `seen`, and
 /// the bytes of the new file when they are in memory, only over the file it was made from.
 async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &str, write: impl FnOnce(String) -> W, reread: Option<Reread>, how: source::Deletion, strict: bool, seen: Option<(&Seen, Option<bytes::Bytes>)>) -> Result<Option<crate::replaced::Away>, source::Error> {
+    let _alone = crate::save_lock::alone(op, path)?;
     let mut saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let own = source::name(path);
     let (new, old) = source::save_names(path);

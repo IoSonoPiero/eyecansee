@@ -280,3 +280,29 @@ fn each_way_to_save() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Two windows (each a process of its own) save the same file at the same moment: both would write
+/// the same hidden file, so the second is refused, said as a save still in progress, and the first
+/// goes on as if alone. Once that ends, the file is saved again as ever.
+#[test]
+fn one_save_of_a_file_at_a_time() {
+    let dir = folder("two-saves");
+    let name = "two-saves.jpg";
+    std::fs::write(dir.join(name), BEFORE).unwrap();
+    let (op, other) = (disk(&dir), disk(&dir));
+    let save = |op: Store, data: &'static [u8]| rt().block_on(async { Box::pin(replace_seen(&op, name, data.to_vec(), Deletion::TrashFolder, false, None)).await });
+    let (tx, second) = std::sync::mpsc::channel();
+    // A thread of its own, as the other window: the first save is half way here.
+    meanwhile::once(name, move || tx.send(std::thread::spawn(move || save(other, OTHER)).join().unwrap()).unwrap());
+    let first = save(op.clone(), MADE);
+    let second = second.try_recv().expect("the second save tried");
+    assert_eq!((&first, &second), (&Ok(()), &Err(("edit-overwrite-busy", format!("{name}\u{1}")))), "{:?}", files(&dir));
+    assert_eq!(files(&dir), [(format!("{}/{name}", source::TRASH_DIR), "original"), (name.to_string(), "made")]);
+    for lang in ["en", "it"] {
+        let i18n = crate::i18n::I18n::new(lang);
+        let busy = i18n.t_plain("edit-overwrite-busy", &[("name", name)]);
+        assert_eq!(i18n.save_failed(second.as_ref().unwrap_err()), i18n.t_args("save-failed", &[("detail", &busy)]), "{lang}");
+    }
+    assert_eq!(save(op, OTHER), Ok(()), "once the first is over");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -67,9 +67,9 @@ pub enum Msg {
     /// The file of the picture the editor asked for with that number, sent before it: its bytes, and
     /// what it was as they were read. Not of a TIFF of several pages.
     EditRead(u64, Arc<Vec<u8>>, crate::replace::seen::Seen),
-    /// The editor's result for the clipboard.
-    /// The result for Copy, or why it could not be made (audit 5.15).
-    EditCopy(Result<ColorImage, String>),
+    /// The editor's result for the clipboard, for Copy, or why it could not be made (audit 5.15), with
+    /// the number of the page that asked for it.
+    EditCopy(u64, Result<ColorImage, String>),
     /// The editor's copy of this number offered to the compositor, or why not (`edit_page::own_source`).
     EditOffered(u64, Result<(), String>),
     /// The colour the editor's eyedropper took from the screen (`eyedropper::pick`).

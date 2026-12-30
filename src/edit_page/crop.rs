@@ -69,7 +69,7 @@ impl Window {
 
 /// `deg` between -180 and 180, as the slider has it.
 fn within(deg: f32) -> f32 {
-    (deg + 180.0).rem_euclid(360.0) - 180.0
+    if deg.abs() <= 180.0 { deg } else { (deg + 180.0).rem_euclid(360.0) - 180.0 }
 }
 
 /// Proportions and the two ready-made crops. `true` if the crop must be made again.
@@ -147,6 +147,8 @@ mod tests {
         assert!(w.set_angle(180.1));
         assert!((w.doc.angle + 179.9).abs() < 1e-3, "{}", w.doc.angle);
         assert!(w.set_angle(-540.0) && w.doc.angle == -180.0);
+        // The right end of the slider stays there.
+        assert!(w.set_angle(180.0) && w.doc.angle == 180.0, "{}", w.doc.angle);
         assert!(w.set_angle(0.0));
         assert_eq!(w.doc.crop, whole);
     }

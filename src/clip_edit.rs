@@ -135,10 +135,10 @@ fn ask_to_rewrite(app: &App, ctx: &egui::Context, old: String, new: String) {
 /// Ctrl+V), it gets the items left, or is emptied; otherwise (another program's copy since) it stays
 /// as it is, and the text of the items left is given back: the copy with that text goes (as
 /// `forget_stale_clip`). Nothing read within a second (an empty clipboard sends nothing): forgotten.
-fn rewrite_clipboard(ctx: &egui::Context, raw: &mut egui::RawInput, own: Option<u64>) -> Option<String> {
+fn rewrite_clipboard(ctx: &egui::Context, raw: &mut egui::RawInput, own: Option<u64>, now: std::time::Instant) -> Option<String> {
     let w = ctx.data(|d| d.get_temp::<Rewrite>(rewrite_id()))?;
     let read = raw.events.iter().position(|e| matches!(e, egui::Event::Paste(_) | egui::Event::PasteImage(_)));
-    if read.is_none() && w.at.elapsed() < std::time::Duration::from_secs(1) {
+    if read.is_none() && now.saturating_duration_since(w.at) < std::time::Duration::from_secs(1) {
         return None;
     }
     ctx.data_mut(|d| d.remove::<Rewrite>(rewrite_id()));
@@ -288,7 +288,7 @@ impl App {
     /// goes, as below: Ctrl+V would not paste it (audit 6/12, F.3). Only that copy: not one made
     /// since.
     pub(crate) fn clipboard_read_for_take_out(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if let Some(left) = rewrite_clipboard(ctx, raw, self.copy_image.own)
+        if let Some(left) = rewrite_clipboard(ctx, raw, self.copy_image.own, std::time::Instant::now())
             && self.clip.as_ref().is_some_and(|c| c.text == left)
         {
             log!("the clipboard holds something else: the copy left goes");
