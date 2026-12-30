@@ -632,6 +632,35 @@ mod tests {
         }
     }
 
+    /// R03.5: EyeCanSee closed with Configure… still open keeps what was changed there; an address
+    /// still being typed goes in as at the end of its change, or not at all when it is refused.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_changes_of_configure_are_kept_at_the_close() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("bookmarks::tests::the_changes_of_configure_are_kept_at_the_close") {
+            return;
+        }
+        let list = ["/made up/a/", "/made up/b/", "/made up/c/"].map(|a| Bookmark { name: String::new(), address: a.into() }).to_vec();
+        let mut h = Harness::new(&folder("bookmark-close", &["a.png"]));
+        for (typed, kept) in [("ftp://me:made-up-password@nas.invalid/a/", "ftp://me@nas.invalid/a/"), ("/made up/c", "/made up/b/"), ("", "/made up/b/")] {
+            h.app.settings.bookmarks = list.clone();
+            h.app.settings.save();
+            h.app.bookmarks = State { configuring: true, ..Default::default() };
+            h.frame(Vec::new());
+            let state = &mut h.app.bookmarks;
+            let changed = state.list.as_mut().unwrap();
+            changed.remove(0);
+            changed[0].address = typed.into();
+            (state.editing, state.before) = (Some(0), "/made up/b/".into());
+            h.app.first_at_exit();
+            let saved = std::fs::read_to_string(crate::settings::config_path("settings.json").unwrap()).unwrap();
+            let there: Vec<_> = crate::settings::Settings::load_from(&crate::settings::config_path("settings.json").unwrap()).bookmarks.into_iter().map(|b| b.address).collect();
+            assert_eq!(there, [kept, "/made up/c/"], "{typed:?}");
+            assert!(!saved.contains("made-up-password"), "{saved}");
+        }
+    }
+
     /// R08.2: a password written so that the address is not read as one, or is read as a port and a
     /// folder, is not kept either: typed in Configure…, or in the settings from before. Made up.
     #[test]

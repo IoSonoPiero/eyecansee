@@ -293,13 +293,14 @@ impl App {
 
     /// The first of the end, before any wait for a save, as the system may end the process meanwhile: the
     /// settings of the close saved. No phone nor place a save is using is let go here.
-    fn first_at_exit(&mut self) {
+    pub(crate) fn first_at_exit(&mut self) {
         // First: a start from now on must not hand its address to a copy closing (#192).
         self.single = Default::default();
         // Always saved, so if "remember" is chosen later there is already a folder.
         if self.loader.is_some() {
             self.settings.last_location = Some(self.display(&self.dir));
         }
+        self.end_configure();
         self.settings.save_at_exit();
     }
 
