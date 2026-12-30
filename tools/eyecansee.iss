@@ -53,6 +53,10 @@ it.FolderIsALink=La cartella %1 è un collegamento a un'altra cartella. Per inst
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
+[Dirs]
+; Before any file is copied: the rights of EyeCanSee's own folder (R19.1, SecureFolder).
+Name: "{app}"; Check: OwnToSecure; AfterInstall: SecureFolder
+
 [Files]
 Source: "{#Pkg}\eyecansee.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Pkg}\LICENSE.txt"; DestDir: "{app}"
@@ -883,7 +887,7 @@ const
   MagickNames = 'CORE_RL_*.dll|mfc140u.dll|msvcp140*.dll|vcomp140.dll|vcruntime140*.dll|sRGB.icc|colors.xml|configure.xml|delegates.xml|english.xml|locale.xml|log.xml|mime.xml|policy.xml|thresholds.xml|type-ghostscript.xml|type.xml|modules';
 
 var
-  OldMagickHere, Own, SetRights, Cleared, HadDesktopIcon, BoxCleared: Boolean;
+  OldMagickHere, Own, SetRights, Cleared, HadDesktopIcon, BoxCleared, WasHere: Boolean;
   // The types registered, with their dot: read by the uninstaller before their key goes.
   Types: TArrayOfString;
 
@@ -1077,6 +1081,56 @@ begin
     RegQueryStringValue(HKLM, ExpandConstant(UninstallKey), 'EyeCanSee: Cleared', Value) and (Value = '1');
 end;
 
+// Check of [Dirs].
+function OwnToSecure: Boolean;
+begin
+  Result := SetRights and Own;
+end;
+
+// The rights of EyeCanSee's own folder, as soon as it is there and before its files: given after them,
+// whoever could write in it changed eyecansee.exe meanwhile, or kept it open for writing (R19.1).
+procedure SecureFolder;
+var
+  App: String;
+  Owned: Boolean;
+begin
+  App := ExpandConstant('{app}');
+  // A folder made beforehand by a user is that user's, empty or with an EyeCanSee of 0.78.x or
+  // 0.79.0 in it, which did not change its owner (audit 0.80.0 N57.1): administrators own it first.
+  Owned := AdminsOwn(App);
+  if Owned and not Cleared then
+    Cleared := Icacls(App, '/reset');
+  Restrict(App, '(OI)(CI)');
+end;
+
+// Libraries next to eyecansee.exe, in EyeCanSee's own folder where it was installed for all users
+// already: EyeCanSee puts none there (ImageMagick's of 0.78.x are gone by now, [InstallDelete]), so another
+// user left them before the folder had its rights, and Windows would load them into EyeCanSee, whoever
+// opens it. Renamed, not deleted.
+procedure SetLibrariesAside(App: String);
+var
+  Find: TFindRec;
+  Aside: String;
+begin
+  if FindFirst(App + '\*.dll', Find) then
+  try
+    repeat
+      if (Find.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+      begin
+        Aside := App + '\' + Find.Name + '.old';
+        while FileExists(Aside) or DirExists(Aside) do
+          Aside := Aside + '.old';
+        if RenameFile(App + '\' + Find.Name, Aside) then
+          Log(Find.Name + ' is not of EyeCanSee: now ' + Aside)
+        else
+          Log(Find.Name + ' is not of EyeCanSee, and was not renamed');
+      end;
+    until not FindNext(Find);
+  finally
+    FindClose(Find);
+  end;
+end;
+
 // One of EyeCanSee's files. In its own folder it takes the folder's rights, already set, and only
 // those; in a folder of other programs it gets rights of its own.
 procedure SecureFile(Name: String; InOwnFolder: Boolean);
@@ -1239,11 +1293,11 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   App: String;
-  Owned: Boolean;
 begin
   App := ExpandConstant('{app}');
   if CurStep = ssInstall then
   begin
+    WasHere := InstalledVersionIn(HKLM, App) <> '';
     OldMagickHere := CarriedMagick(InstalledVersionIn(HKLM, App)) or CarriedMagick(InstalledVersionIn(HKCU, App));
     HadDesktopIcon := ChoseDesktopIcon(App);
     Cleared := WasCleared(App);
@@ -1252,19 +1306,12 @@ begin
   end
   else if (CurStep = ssPostInstall) and SetRights then
   begin
-    if Own then
-    begin
-      // A folder made beforehand by a user is that user's, empty or with an EyeCanSee of 0.78.x or
-      // 0.79.0 in it, which did not change its owner (audit 0.80.0 N57.1): administrators own it first.
-      Owned := AdminsOwn(App);
-      if Owned and not Cleared then
-        Cleared := Icacls(App, '/reset');
-      Restrict(App, '(OI)(CI)');
-      // Kept for the next update, in the uninstall key just written, gone with it.
-      if Cleared then
-        RegWriteStringValue(HKLM, ExpandConstant(UninstallKey), 'EyeCanSee: Cleared', '1');
-    end;
+    // Kept for the next update, in the uninstall key just written, gone with it.
+    if Own and Cleared then
+      RegWriteStringValue(HKLM, ExpandConstant(UninstallKey), 'EyeCanSee: Cleared', '1');
     SecureOurFiles(App, Own);
+    if Own and WasHere then
+      SetLibrariesAside(App);
   end;
 end;
 
