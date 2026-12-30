@@ -581,3 +581,95 @@ fn overwrite_off_while_the_original_is_saved_says_why() {
         assert!(tip.iter().all(|t| t.contains(why.as_str()) && !t.contains(format)), "{lang}: {tip:?}");
     }
 }
+
+/// A save on closing, or Ctrl+S, while the original is still being saved by another way (a turn saved
+/// from the viewer): both wrote the same hidden file, and the end of the first closed the page as if
+/// its own were written. With Overwrite as the main save, Ctrl+S says a save is under way, Save… on
+/// closing is off, and so is a Yes to a question open since before.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn overwrite_waits_for_the_save_of_the_viewer() {
+    if own_folder("edit_page::defects::overwrite_waits_for_the_save_of_the_viewer") {
+        return;
+    }
+    let mut h = Harness::new(&white("over-waits"));
+    h.app.settings.edit_main_overwrite = true;
+    editor(&mut h, "a.png", Tool::Select);
+    red_cover(&mut h);
+    let (path, base) = (h.app.editor.as_ref().unwrap().path.clone(), h.app.base.clone());
+    let told = |h: &mut Harness, what: &str| {
+        h.frame(Vec::new());
+        assert!(h.app.notice.take().is_some_and(|n| n.text.contains("a\\.png")), "{what}: nothing said");
+        h.frame(Vec::new());
+    };
+    // The question is open when the other save starts.
+    h.key_with(Key::S, Modifiers::COMMAND);
+    h.until(|app| app.editor.as_ref().is_some_and(|w| w.ready.is_some()), "the confirmation");
+    h.app.saving.begin(&base, path.clone());
+    h.key(crate::audit_family_1::enter());
+    let w = h.app.editor.as_ref().unwrap();
+    assert!(w.ready.is_none() && !w.closing && !w.saves(&base, &path), "saved over the one under way");
+    told(&mut h, "Yes");
+    // Ctrl + S.
+    h.key_with(Key::S, Modifiers::COMMAND);
+    let w = h.app.editor.as_ref().unwrap();
+    assert!(!w.preparing && w.ready.is_none(), "Ctrl+S prepares a second save");
+    told(&mut h, "Ctrl+S");
+    // Save… on closing: greyed out.
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    h.frame(Vec::new());
+    assert!(h.app.editor.as_ref().unwrap().leaving, "the question on closing");
+    let buttons = question_buttons(&h);
+    assert_eq!(buttons.len(), 4, "Save…, Save as…, Don't save, Cancel: {buttons:?}");
+    click(&mut h, buttons[0].center());
+    let w = h.app.editor.as_ref().unwrap();
+    assert!(w.leaving && !w.preparing && !w.closing, "Save… on closing starts a second save");
+    // The other save over: Save… goes.
+    h.app.saving.end(&base, &path);
+    h.frame(Vec::new());
+    click(&mut h, buttons[0].center());
+    h.until(|app| app.editor.as_ref().is_some_and(|w| w.ready.is_some()), "the confirmation of Save…");
+}
+
+/// The editor closed while its copy is still being written, opened again on the same picture and
+/// saved: the copy on its way has no name yet, so the second takes the same. It is not sent then, the
+/// end of the first does not pass for its end, and the next save takes a name of its own.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_copy_waits_for_the_one_of_the_page_before() {
+    if own_folder("edit_page::defects::a_copy_waits_for_the_one_of_the_page_before") {
+        return;
+    }
+    let mut h = Harness::new(&white("copy-waits"));
+    let confirmation = |h: &mut Harness| {
+        h.key_with(Key::S, Modifiers::COMMAND);
+        h.until(|app| app.editor.as_ref().is_some_and(|w| w.ready.is_some()), "the confirmation");
+        h.app.editor.as_ref().unwrap().ready.as_ref().unwrap().0.target.clone()
+    };
+    editor(&mut h, "a.png", Tool::Select);
+    red_cover(&mut h);
+    let first = confirmation(&mut h);
+    let held = crate::replace::seen::meanwhile::held(&first);
+    h.key(crate::audit_family_1::enter());
+    h.until(|_| held.begun(), "the first copy half way");
+    h.app.editor = None;
+    editor(&mut h, "a.png", Tool::Select);
+    red_cover(&mut h);
+    red_cover(&mut h);
+    assert_eq!(confirmation(&mut h), first, "the first copy has a name already: nothing to prove");
+    h.key(crate::audit_family_1::enter());
+    let told = h.app.notice.take().is_some();
+    held.go();
+    h.until(|app| app.saving.is_empty(), "the first copy written");
+    h.frame(Vec::new());
+    assert!(told, "nothing said");
+    assert!(h.app.editor.as_ref().is_some_and(|w| w.changed()), "saved, and in no file");
+    let second = confirmation(&mut h);
+    assert_ne!(second, first);
+    h.key(crate::audit_family_1::enter());
+    h.until(|app| app.saving.is_empty(), "the second copy written");
+    let there = |p: &str| crate::audit_family_1::guard().join("copy-waits").join(crate::source::name(p)).exists();
+    assert!(there(&first) && there(&second));
+    assert!(!h.app.editor.as_ref().unwrap().changed());
+}

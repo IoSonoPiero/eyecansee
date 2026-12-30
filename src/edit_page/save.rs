@@ -284,6 +284,11 @@ impl App {
         if self.edit_sending(w) {
             return;
         }
+        // The original still being saved by another way (a turn saved from the viewer).
+        let base = w.place.as_ref().map(|p| p.base.clone());
+        if over && base.is_some_and(|base| self.told_held(&base, &w.path)) {
+            return;
+        }
         if !over && self.copy_refused(w) {
             w.note = Some((self.i18n.t("edit-temp-copy"), ctx.input(|i| i.time) + 8.0));
             w.save_as = true;
@@ -496,6 +501,12 @@ impl App {
     /// original overwritten goes; `here`: the grid still shows its place).
     fn edit_save_confirmed(&mut self, ctx: &egui::Context, w: &mut Window, p: &Arc<Prepared>, how: Deletion, here: bool) {
         let target = p.target.clone();
+        // A save of that file started while the question was open, or the copy of the page before,
+        // not written yet, has that name: the next Save is planned again.
+        if w.place.as_ref().map(|p| p.base.clone()).is_some_and(|base| self.told_held(&base, &target)) {
+            (w.ready, w.closing) = (None, false);
+            return;
+        }
         log!("edit: {:?} {target:?}", p.send);
         // The question may have been open for long.
         w.place_in_use();
@@ -629,8 +640,11 @@ impl App {
         // server): Save did nothing then, and nothing said why (audit 5.15). A new image's Save
         // is Save as…, which does not wait for it.
         let off = if w.new { w.preparing.then_some("edit-off-preparing") } else { super::tools::save_off(w.preparing, self.edit_sending(w), true) };
+        // The main save over an original still being saved by another way: off too.
+        let busy = || self.why_not_overwrite(w).filter(|_| self.main_overwrites(w)).map(|why| crate::save_dialogs::plain(&why));
+        let off = off.map(|id| i18n.t(id)).or_else(busy);
         let choices = vec![(i18n.t("rc-save"), off.is_none(), Leave::Save), (i18n.t("menu-save-copy"), true, Leave::SaveAs), (i18n.t("rc-discard"), true, Leave::Discard)];
-        let hints = [off.map(|id| i18n.t(id))];
+        let hints = [off];
         // Esc: back to the page; Enter does nothing here (no choice is safe to guess).
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, "rotate-leave").filter(|yes| !yes).map(|_| None);
         let answer = confirm::choose_hint(ctx, "rotate-leave", confirm::Ask::warning(i18n.t("leave-title"), text), (choices, &hints), i18n.t("delete-no"), keys, 0)?;
