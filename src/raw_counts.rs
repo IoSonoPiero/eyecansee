@@ -39,12 +39,7 @@ pub(crate) fn sane(bytes: &[u8]) -> bool {
     let read = if bytes.starts_with(b"\0MRM") {
         mrw(bytes, &mut left)
     } else if bytes.starts_with(b"FUJIFILM") {
-        // Where the EXIF (in a JPEG, after 12 bytes) and the directory of the sensor are.
-        [(84, 12), (100, 0)].into_iter().try_for_each(|(at, more)| {
-            let base = u64::from(u32_at(bytes, at, false).unwrap_or(0)) + more;
-            let Some(found) = tiff(bytes.get(base as usize..).unwrap_or(&[]), base, &mut left)? else { return Ok(()) };
-            found.notes.iter().try_for_each(|note| found.tiff.maker_note(note, false, &mut left))
-        })
+        raf(bytes, &mut left)
     } else if bytes.get(6..14) == Some(b"HEAPCCDR") {
         heap(bytes, u32_at(bytes, 2, true).unwrap_or(0) as usize, bytes.len(), 1, &mut left)
     } else {
@@ -53,6 +48,20 @@ pub(crate) fn sane(bytes: &[u8]) -> bool {
             .and_then(|found| found.map_or(Ok(()), |found| found.of_the_maker(&mut left)))
     };
     read.is_ok()
+}
+
+/// The two TIFF parts of a Fujifilm RAF, and the maker note, in one or the other for rawler.
+fn raf(bytes: &[u8], left: &mut Left) -> Result<(), TooMuch> {
+    let mut parts = Vec::new();
+    // Where the EXIF (in a JPEG, after 12 bytes) and the directory of the sensor are.
+    for (at, more) in [(84, 12), (100, 0)] {
+        let base = u64::from(u32_at(bytes, at, false).unwrap_or(0)) + more;
+        parts.extend(tiff(bytes.get(base as usize..).unwrap_or(&[]), base, left)?);
+    }
+    if !parts.iter().any(Found::known) {
+        return Ok(());
+    }
+    parts.iter().flat_map(|part| part.notes.iter().map(|note| (part.tiff, note))).try_for_each(|(tiff, note)| tiff.maker_note(note, false, left))
 }
 
 /// The blocks of a Minolta MRW (name, length, data) after its header of 8 bytes, and the
@@ -102,8 +111,9 @@ type Field<'a> = (u16, &'a [u8], usize);
 /// What the directories of a TIFF hold that rawler reads afterwards, by the maker of the camera.
 struct Found<'a> {
     tiff: Tiff<'a>,
-    /// The makers it says: of a good file one.
+    /// The makers and the models it says: of a good file one.
     makers: Vec<&'a [u8]>,
+    models: Vec<&'a [u8]>,
     notes: Vec<Field<'a>>,
     /// Sony's own directory, Kodak's, Panasonic's of the camera.
     sony: Vec<Field<'a>>,
@@ -126,7 +136,8 @@ fn tiff<'a>(bytes: &'a [u8], base: u64, left: &mut Left) -> Result<Option<Found<
         return Ok(None);
     }
     let tiff = Tiff { bytes, little, base, corr: 0 };
-    let (mut makers, mut notes, mut sony, mut kodak, mut panasonic) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut makers, mut models, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut sony, mut kodak, mut panasonic) = (Vec::new(), Vec::new(), Vec::new());
     let (mut dng, mut strips) = (false, false);
     let mut anywhere = |tag, field| match tag {
         0x927C => notes.push(field),
@@ -140,8 +151,7 @@ fn tiff<'a>(bytes: &'a [u8], base: u64, left: &mut Left) -> Result<Option<Found<
             let field = (kind, data, at);
             match tag {
                 0x10F => makers.push(data),
-                // rawler reads this one as a Canon, whoever says made it.
-                0x110 if data.starts_with(b"DCS560C") => makers.push(b"Canon"),
+                0x110 => models.push(data),
                 0x120 => panasonic.push(field),
                 0xC612 => dng = true,
                 0xC634 => sony.push(field),
@@ -158,7 +168,7 @@ fn tiff<'a>(bytes: &'a [u8], base: u64, left: &mut Left) -> Result<Option<Found<
             tiff.directory(at, left, |tag, kind, data, at| anywhere(tag, (kind, data, at)))?;
         }
     }
-    Ok(Some(Found { tiff, makers, notes, sony, kodak, panasonic, dng, strips }))
+    Ok(Some(Found { tiff, makers, models, notes, sony, kodak, panasonic, dng, strips }))
 }
 
 /// Where rawler looks for the directories below that a field points at.
@@ -185,6 +195,17 @@ fn number((kind, data, _): Field, little: bool) -> Result<u32, TooMuch> {
 }
 
 impl Found<'_> {
+    /// Is the camera one rawler has? It gives any other back before it reads what is the maker's, and
+    /// ImageMagick may develop it.
+    fn known(&self) -> bool {
+        let said = |fields: &[&[u8]]| -> std::collections::HashSet<String> {
+            let texts = fields.iter().map(|data| data.split(|b| *b == 0).next().unwrap_or(data));
+            texts.filter_map(|text| std::str::from_utf8(text).ok()).map(|text| text.trim_end().to_string()).collect()
+        };
+        let (makers, models) = (said(&self.makers), said(&self.models));
+        rawler::global_loader().get_cameras().keys().any(|(maker, model, _)| makers.contains(maker) && models.contains(model))
+    }
+
     /// What rawler reads once it knows the maker, for each one the file says. Not in a DNG, whoever
     /// made it.
     fn of_the_maker(&self, left: &mut Left) -> Result<(), TooMuch> {
@@ -193,8 +214,12 @@ impl Found<'_> {
         if by(&["Phase One", "Leaf"]) {
             phase_one_note(bytes, left)?;
         }
-        if by(&["Canon"]) {
+        // rawler reads a DCS560C as a Canon, and the note of these before it looks for the camera.
+        if by(&["Canon"]) || (!self.dng && self.models.iter().any(|m| m.starts_with(b"DCS560C"))) {
             self.notes.iter().try_for_each(|note| self.tiff.alone(note.2, left))?;
+        }
+        if !self.known() {
+            return Ok(());
         }
         if by(&["OLYMPUS", "OM Digital Solutions"]) {
             self.notes.iter().try_for_each(|note| self.tiff.olympus_note(note, left))?;
@@ -628,12 +653,15 @@ mod tests {
         assert!(!sane(&raf(MANY)) && sane(&raf(1)));
     }
 
-    /// A TIFF whose main directory says `make` and has `more`, with an EXIF directory whose maker
-    /// note is `note`, at 200.
-    fn noted(make: &str, more: &[(u16, u16, u32, u32)], note: &[u8]) -> Vec<u8> {
-        let mut out = one(&[&[(0x10F, 2, make.len() as u32, 120), (0x8769, 4, 1, 160)], more].concat(), 0);
-        out.resize(120, 0);
-        out.extend(make.as_bytes());
+    /// A TIFF whose main directory says `make` and `model` and has `more`, with an EXIF directory
+    /// whose maker note is `note`, at 200 (both texts longer than 4 bytes: shorter ones are in the entry).
+    fn noted((make, model): (&str, &str), more: &[(u16, u16, u32, u32)], note: &[u8]) -> Vec<u8> {
+        let said = [(0x10F, 2, make.len() as u32 + 1, 80), (0x110, 2, model.len() as u32 + 1, 110), (0x8769, 4, 1, 160)];
+        let mut out = one(&[&said, more].concat(), 0);
+        for (at, text) in [(80, make), (110, model)] {
+            out.resize(at, 0);
+            out.extend(text.as_bytes());
+        }
         out.resize(160, 0);
         out.extend(directory(&[(0x927C, 7, note.len() as u32, 200)], 0));
         out.resize(200, 0);
@@ -659,39 +687,41 @@ mod tests {
                 [b"OLYMPUS\0II\x03\0", &directory(&[(tag, kind, 1, at)], 0)[..], &field(count)].concat()
             }
         };
-        // The maker, and its note with a field of that many items.
-        type Note = (&'static str, Box<dyn Fn(u32) -> Vec<u8>>);
+        // The camera, and its note with a field of that many items.
+        type Note = (&'static str, &'static str, Box<dyn Fn(u32) -> Vec<u8>>);
         let notes: Vec<Note> = vec![
-            ("Canon\0", Box::new(field)),
-            ("SONY \0", Box::new(field)),
-            ("SONY\0", Box::new(after(b"SONY DSC \0\0\0"))),
-            ("NIKON CORPORATION\0", Box::new(|count| [b"Nikon\0\x02\x10\0\0", &one(&[(0x9999, 5, count, 0)], 0)[..]].concat())),
-            ("PENTAX Corporation\0", Box::new(after(b"AOC\0II"))),
-            ("PENTAX Corporation\0", Box::new(move |count| [b"AOC\0MM", &big_endian(count)[..]].concat())),
-            ("RICOH IMAGING COMPANY, LTD.\0", Box::new(after(b"PENTAX \0II"))),
-            ("SAMSUNG\0", Box::new(field)),
-            ("SEIKO EPSON CORP.\0", Box::new(after(b"EPSON\0\x01\0"))),
-            ("EASTMAN KODAK COMPANY\0", Box::new(field)),
-            ("OLYMPUS IMAGING CORP.\0", Box::new(after(b"OLYMP\0\x01\0"))),
-            ("OLYMPUS CORPORATION\0", Box::new(after(b"OLYMPUS\0II\x03\0"))),
-            ("OM Digital Solutions\0", Box::new(after(b"OM SYSTEM\0\0\0II\x04\0"))),
-            ("OLYMPUS CORPORATION\0", Box::new(below(0x2010, 13))),
-            ("OLYMPUS CORPORATION\0", Box::new(below(0x2040, 4))),
-            ("OLYMPUS CORPORATION\0", Box::new(below(0x3000, 4))),
+            ("Canon", "", Box::new(field)),
+            ("SONY", "DSLR-A300", Box::new(field)),
+            ("SONY", "DSLR-A300", Box::new(after(b"SONY DSC \0\0\0"))),
+            ("NIKON CORPORATION", "NIKON 1 J5", Box::new(|count| [b"Nikon\0\x02\x10\0\0", &one(&[(0x9999, 5, count, 0)], 0)[..]].concat())),
+            ("PENTAX Corporation", "PENTAX K10D", Box::new(after(b"AOC\0II"))),
+            ("PENTAX Corporation", "PENTAX K10D", Box::new(move |count| [b"AOC\0MM", &big_endian(count)[..]].concat())),
+            ("RICOH IMAGING COMPANY, LTD.", "PENTAX K-1 Mark II", Box::new(after(b"PENTAX \0II"))),
+            ("SAMSUNG", "NX1000", Box::new(field)),
+            ("SEIKO EPSON CORP.", "R-D1", Box::new(after(b"EPSON\0\x01\0"))),
+            ("EASTMAN KODAK COMPANY", "KODAK EasyShare Z990 Digital Camera", Box::new(field)),
+            ("OLYMPUS IMAGING CORP.", "C7070WZ", Box::new(after(b"OLYMP\0\x01\0"))),
+            ("OLYMPUS CORPORATION", "E-PL8", Box::new(after(b"OLYMPUS\0II\x03\0"))),
+            ("OM Digital Solutions", "OM-3", Box::new(after(b"OM SYSTEM\0\0\0II\x04\0"))),
+            ("OLYMPUS CORPORATION", "E-PL8", Box::new(below(0x2010, 13))),
+            ("OLYMPUS CORPORATION", "E-PL8", Box::new(below(0x2040, 4))),
+            ("OLYMPUS CORPORATION", "E-PL8", Box::new(below(0x3000, 4))),
         ];
-        for (n, (make, note)) in notes.iter().enumerate() {
-            assert!(sane(&noted(make, &[], &note(1))), "{n}: {make}");
-            assert!(!sane(&noted(make, &[], &note(MANY))), "{n}: {make}");
-            // The same in a DNG, where rawler does not read it.
-            assert!(sane(&noted(make, &[(0xC612, 1, 4, 1)], &note(MANY))), "{n}: {make}, a DNG");
+        for (n, (make, model, note)) in notes.iter().enumerate() {
+            let camera = (*make, *model);
+            assert!(sane(&noted(camera, &[], &note(1))), "{n}: {make}");
+            assert!(!sane(&noted(camera, &[], &note(MANY))), "{n}: {make}");
+            // The same in a DNG, where rawler does not read it, or of a camera it does not have.
+            assert!(sane(&noted(camera, &[(0xC612, 1, 4, 1)], &note(MANY))), "{n}: {make}, a DNG");
+            assert_eq!(sane(&noted((make, "Not a real camera"), &[], &note(MANY))), *make != "Canon", "{n}: {make}, another");
         }
-        assert!(sane(&noted("Not a real maker\0", &[], &field(MANY))));
+        assert!(sane(&noted(("Not a real maker", "NX1000"), &[], &field(MANY))));
         // 320 MB, that a computer has if they are asked for.
-        let canon = noted("Canon\0", &[], &field(40 << 20));
+        let canon = noted(("Canon", ""), &[], &field(40 << 20));
         let (opened, most) = crate::test_alloc::peak(|| crate::raw_meta::raw_decoder(&rawler::rawsource::RawSource::new_from_slice(&canon)).is_ok());
         assert!(!opened && most < 64 << 20, "{most} bytes held");
         // The EXIF of a RAF, whose places count from its own start.
-        let raf = |count| [&b"FUJIFILM"[..], &[0; 76], &92u32.to_be_bytes(), &[0; 16], &noted("FUJIFILM\0", &[], &[b"FUJIFILM\x0C\0\0\0", &field(count)[..]].concat())].concat();
+        let raf = |count| [&b"FUJIFILM"[..], &[0; 76], &92u32.to_be_bytes(), &[0; 16], &noted(("FUJIFILM", "FinePix E550"), &[], &[b"FUJIFILM\x0C\0\0\0", &field(count)[..]].concat())].concat();
         assert!(sane(&raf(1)) && !sane(&raf(MANY)));
     }
 
@@ -701,10 +731,10 @@ mod tests {
     #[test]
     fn directories_of_one_maker() {
         let strips = (0x111, 4, 1, 1);
-        let sony = |inside: &[u8]| noted("SONY\0", &[strips, (0xC634, 1, 4, 200)], inside);
+        let sony = |inside: &[u8]| noted(("SONY", "DSLR-A300"), &[strips, (0xC634, 1, 4, 200)], inside);
         assert!(sane(&sony(&field(1))) && !sane(&sony(&field(MANY))));
         // Without strips it is not a directory (DSLR-A100).
-        assert!(sane(&noted("SONY\0", &[(0xC634, 1, 4, 200)], &[&[0; 12][..], &field(MANY)].concat())));
+        assert!(sane(&noted(("SONY", "DSLR-A300"), &[(0xC634, 1, 4, 200)], &[&[0; 12][..], &field(MANY)].concat())));
         let coded = |kind: u16, bytes: &[u8]| {
             // At 242, after the directory of 42 bytes at 200.
             sony(&[&directory(&[(0x7200, kind, 1, 242), (0x7201, 4, 1, bytes.len() as u32), (0x7221, 7, 4, 0x0102_0304)], 0), bytes].concat())
@@ -715,9 +745,9 @@ mod tests {
         assert!(sane(&coded(4, &good)) && !sane(&coded(4, &bad)));
         // A place as a number with a sign, which no camera writes there.
         assert!(!sane(&coded(9, &bad)));
-        let kodak = |count| noted("Kodak\0", &[(0x8290, 3, 1, 200)], &field(count));
+        let kodak = |count| noted(("Kodak", "DCS Pro 14N"), &[(0x8290, 3, 1, 200)], &field(count));
         assert!(sane(&kodak(1)) && !sane(&kodak(MANY)));
-        let panasonic = |count| noted("Panasonic\0", &[(0x120, 7, 26, 200)], &one(&[(0x9999, 5, count, 0)], 0));
+        let panasonic = |count| noted(("Panasonic", "DMC-L10"), &[(0x120, 7, 26, 200)], &one(&[(0x9999, 5, count, 0)], 0));
         assert!(sane(&panasonic(1)) && !sane(&panasonic(MANY)));
     }
 
