@@ -120,15 +120,9 @@ impl Record {
     /// The folders the undo changes, as (base, folder) to read again: where the items were put
     /// and where they go back.
     pub fn folders(&self) -> Vec<(String, String)> {
-        let mut dirs: Vec<(String, String)> = Vec::new();
-        for e in &self.entries {
-            for d in [(self.to_base.clone(), parent(&e.to_path)), (self.from_base.clone(), parent(&e.from_path))] {
-                if !dirs.contains(&d) {
-                    dirs.push(d);
-                }
-            }
-        }
-        dirs
+        let both = |e: &Entry| [(self.to_base.clone(), parent(&e.to_path)), (self.from_base.clone(), parent(&e.from_path))];
+        let mut seen = std::collections::HashSet::new();
+        self.entries.iter().flat_map(both).filter(|d| seen.insert(d.clone())).collect()
     }
 
     /// The items counted for the window: the whole ones (not the folders of a merge).
@@ -676,6 +670,18 @@ mod tests {
         assert_eq!(report.kept.iter().map(|e| e.to_path.as_str()).collect::<Vec<_>>(), ["b/x.jpg"], "it can no longer be undone");
         left(&mut report, &e, trash_failed(("error-detail", "Permission denied".to_string())));
         assert_eq!(report.left, [(PathBuf::from("/b/x.jpg"), Why::Failed("Permission denied".into()))]);
+    }
+
+    /// Audit 30/12 N04.9: each folder once, in the order the items name them: where they were put,
+    /// then where they go back. Made-up paths.
+    #[test]
+    fn folders_read_again_once_in_order() {
+        let entry = |from: &str, to: &str| Entry { from: from.into(), to: to.into(), to_path: to.into(), from_path: from.into(), stamp: None, replaced: None, original: None };
+        let entries = vec![entry("z/1.jpg", "b/1.jpg"), entry("z/2.jpg", "b/2.jpg"), entry("a/3.jpg", "b/3.jpg"), entry("z/4.jpg", "a/4.jpg")];
+        let rec = Record { cut: true, saved: false, to: store(&std::env::temp_dir()), to_base: "/to".into(), from_base: "/from".into(), entries };
+        let folders = rec.folders();
+        let folders: Vec<_> = folders.iter().map(|(b, d)| (b.as_str(), d.as_str())).collect();
+        assert_eq!(folders, [("/to", "b/"), ("/from", "z/"), ("/from", "a/"), ("/to", "a/")]);
     }
 
     fn store(dir: &Path) -> Store {

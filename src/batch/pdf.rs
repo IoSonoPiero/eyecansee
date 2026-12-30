@@ -36,7 +36,7 @@ pub(super) struct Made {
 pub(super) fn page_of(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling, (sidecar, page): (Option<&[u8]>, bool)) -> Result<Made, Error> {
     let ready = prepared(bytes, name, job, sibling, page)?;
     let options = Options { format: Format::Pdf, turn: Turn::default(), ..job.options };
-    let original = Original::with_meta_beside(ready.image, bytes, name, sidecar).changed(ready.cut.is_some()).alone().turned(job.turn);
+    let original = Original::with_meta_beside(ready.image, bytes, name, sidecar).changed(ready.cut.is_some()).part(ready.cut.is_some()).alone().turned(job.turn);
     let page = original.pdf_page(&options).map_err(|e| failed(name, e))?;
     Ok(Made { page, left: original.left_out(&options), resized: ready.resized })
 }

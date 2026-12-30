@@ -62,7 +62,9 @@ pub(super) fn take(real: &Path, temp: &Path) -> Like {
         if to.symlink_metadata().is_ok() {
             continue;
         }
-        if let Err(e) = std::fs::read(&from).and_then(|data| std::fs::write(&to, data)) {
+        // Not read whole into the memory: a stream may be as large as the disk (audit 30/12 N59.d1).
+        let copied = std::fs::File::open(&from).and_then(|mut from| std::io::copy(&mut from, &mut std::fs::File::create(&to)?));
+        if let Err(e) = copied {
             log!("replace {real:?}: stream {stream:?} not kept: {e}");
         }
     }

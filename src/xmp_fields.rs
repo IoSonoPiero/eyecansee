@@ -116,11 +116,15 @@ fn coord(v: &str) -> Option<f64> {
     let parts: Vec<f64> = v[..v.len() - last.len_utf8()].split(',').map(|p| p.trim().parse::<f64>()).collect::<Result<_, _>>().ok()?;
     let (&d, rest) = parts.split_first()?;
     let deg = d + rest.first().unwrap_or(&0.0) / 60.0 + rest.get(1).unwrap_or(&0.0) / 3600.0;
-    match dir {
-        'N' | 'E' => Some(deg),
-        'S' | 'W' => Some(-deg),
-        _ => None,
-    }
+    let (deg, most) = match dir {
+        'N' => (deg, 90.0),
+        'S' => (-deg, 90.0),
+        'E' => (deg, 180.0),
+        'W' => (-deg, 180.0),
+        _ => return None,
+    };
+    // Not a number, or not on the Earth: no place.
+    (deg.abs() <= most).then_some(deg)
 }
 
 /// "1234/10" or "123.4".
@@ -268,6 +272,11 @@ pub(crate) mod tests {
         // A last character of more than one byte: not a coordinate, and no cut in the middle of it.
         assert_eq!(coord("12,30.5É"), None);
         assert_eq!(coord("°"), None);
+        // Not on the Earth, as `meta::coord` says of an EXIF's (audit 30/12 N31.d6).
+        for off in ["inf,0N", "nan,0N", "999,0N", "90,1S", "180,1E", "-181,0W"] {
+            assert_eq!(coord(off), None, "{off}");
+        }
+        assert_eq!([coord("90,0S"), coord("180,0E"), coord("179,30W")], [Some(-90.0), Some(180.0), Some(-179.5)]);
         assert_eq!(rational("7/0"), None);
     }
 

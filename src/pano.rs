@@ -116,6 +116,8 @@ pub(crate) fn props(xmp: &str) -> Option<std::collections::HashMap<String, Strin
     if !xmp.contains(GPANO) {
         return None;
     }
+    // The zeros or blanks around the packet are its padding, not XML.
+    let xmp = xmp.get(xmp.find('<')?..=xmp.rfind('>')?)?;
     let doc = roxmltree::Document::parse(xmp).ok()?;
     let mut props = std::collections::HashMap::new();
     for node in doc.descendants().filter(roxmltree::Node::is_element) {
@@ -343,6 +345,15 @@ mod tests {
         for bad in [r#"GPano:FullPanoWidthPixels="0""#, r#"GPano:FullPanoWidthPixels="100" GPano:CroppedAreaImageWidthPixels="200""#, r#"GPano:FullPanoWidthPixels="100" GPano:CroppedAreaLeftPixels="-5""#, r#"GPano:FullPanoWidthPixels="nan""#] {
             assert_eq!(from_xmp(&xmp(&format!(r#"GPano:ProjectionType="equirectangular" {bad}"#))), None, "{bad}");
         }
+    }
+
+    /// Audit 30/12 N31.d2: zeros or blanks after the packet, or before it, as padding, are not XML: the panorama is
+    /// recognised all the same.
+    #[test]
+    fn recognised_with_padding() {
+        let packet = xmp(r#"GPano:ProjectionType="equirectangular""#);
+        assert_eq!(from_xmp(&format!("\0 {packet}{}", "\0".repeat(20))), Some(whole()));
+        assert_eq!(from_xmp(&format!("> {GPANO} <")), None);
     }
 
     /// #188: in a JPEG the XMP is read from its segment, in another file found in its first bytes.

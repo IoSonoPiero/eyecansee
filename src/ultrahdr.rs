@@ -192,7 +192,10 @@ fn edited_with(b: &[u8], image: DynamicImage, edits: &[Edit], holes: &[[f32; 4]]
         edge += (g.width() as f32 / old as f32).max(1.0);
         k = g.width().max(g.height()) as f32 / w.max(h) as f32;
     }
+    let (mut part, mut left) = (false, size.unwrap_or(if turn.sideways() { (h, w) } else { (w, h) }));
     for e in edits {
+        part |= e.turn.upside_down() || e.cuts(left);
+        left = e.crop.pixels();
         let crop = Crop { cx: e.crop.cx * k, cy: e.crop.cy * k, w: e.crop.w * k, h: e.crop.h * k };
         // Of another shape than its photo, it would grow.
         crate::pixel_limit::check(crop.w as u64, crop.h as u64)?;
@@ -209,7 +212,7 @@ fn edited_with(b: &[u8], image: DynamicImage, edits: &[Edit], holes: &[[f32; 4]]
     let (kx, ky) = (g.width() as f32 / image.width() as f32, g.height() as f32 / image.height() as f32);
     let holes: Vec<_> = holes.iter().map(|&[l, t, r, b]| [l - edge / kx, t - edge / ky, r + edge / kx, b + edge / ky]).collect();
     lowest_gain(&mut g, &holes, kx, ky);
-    rebuilt(photo, image, o, gain, g, gray, from)
+    rebuilt(photo, image, o, gain, g, gray, (from.0, from.1, part))
 }
 
 /// The photo after Convert and resize (`image`: decoded upright, turned by `turn`, maybe cut to
@@ -236,7 +239,7 @@ pub fn resized(b: &[u8], image: DynamicImage, turn: Turn, cut: Option<(u32, u32,
     if (gw, gh) != (g.width(), g.height()) {
         g = g.resize_exact(gw, gh, image::imageops::FilterType::Triangle);
     }
-    rebuilt(photo, image, o, gain, g, gray, (sidecar, cut.is_some()))
+    rebuilt(photo, image, o, gain, g, gray, (sidecar, cut.is_some(), cut.is_some() || turn.upside_down()))
 }
 
 /// An Ultra HDR original as "Save in another format" needs it to write a JPEG still Ultra HDR
@@ -303,13 +306,14 @@ fn gain_size(from: (u32, u32), (w, h): (u32, u32), k: f32) -> Result<(u32, u32),
 /// it was) in one Ultra HDR file, each with the segments of the old `photo` and `gain`. The XMP
 /// of the photo's `sidecar` (#24) joins the photo's own (`xmp::joined`): what describes the gain
 /// map stays the photo's, the choice of `o.meta` applies to both. `edited`: the editor changed the
-/// picture, and no other of the original's goes with it (`Original::edited`).
-fn rebuilt(photo: &[u8], image: DynamicImage, o: &Options, gain: &[u8], mut g: DynamicImage, gray: bool, (sidecar, edited): (Option<&[u8]>, bool)) -> Result<Vec<u8>, String> {
+/// picture, and no other of the original's goes with it (`Original::edited`). `part`: a part of it, or
+/// upside down, no longer a panorama (`Original::part`).
+fn rebuilt(photo: &[u8], image: DynamicImage, o: &Options, gain: &[u8], mut g: DynamicImage, gray: bool, (sidecar, edited, part): (Option<&[u8]>, bool, bool)) -> Result<Vec<u8>, String> {
     if gray {
         g = DynamicImage::ImageLuma8(g.to_luma8());
     }
     let like = crate::encode::jpeg_quality::like(gain, Options { format: Format::Jpeg, ..Options::default() });
-    let new_photo = keep_segments(photo, Original::with_meta_beside(image, photo, "", sidecar).changed(edited).encode(o)?, o.meta == crate::meta_strip::Keep::All, edited);
+    let new_photo = keep_segments(photo, Original::with_meta_beside(image, photo, "", sidecar).changed(edited).part(part).encode(o)?, o.meta == crate::meta_strip::Keep::All, edited);
     let new_gain = keep_segments(gain, Original::with_meta(g, gain).changed(edited).encode(&like)?, true, edited);
     assemble(new_photo, &new_gain)
 }
@@ -571,6 +575,39 @@ pub(crate) mod tests {
     fn xmp_of(jpeg: &[u8]) -> String {
         let (_, s, e) = segments(jpeg).into_iter().find(|&(m, s, e)| m == 0xE1 && jpeg[s + 4..e].starts_with(crate::meta_write::JPEG_XMP)).expect("an XMP");
         String::from_utf8_lossy(&jpeg[s + 4 + crate::meta_write::JPEG_XMP.len()..e]).into_owned()
+    }
+
+    /// Audit 30/12 N31.d3 (D562): a part of an Ultra HDR panorama, or the whole of it upside down, is
+    /// written without the Photo Sphere tags, also with the proportions of the whole; made smaller
+    /// they stay.
+    #[test]
+    fn a_part_of_a_panorama_is_not_one() {
+        use crate::batch::{Job, Size};
+        use crate::meta_strip::Keep;
+        let tags = format!(
+            "<GPano:ProjectionType xmlns:GPano=\"{0}\">equirectangular</GPano:ProjectionType><GPano:FullPanoWidthPixels xmlns:GPano=\"{0}\">400</GPano:FullPanoWidthPixels><GPano:FullPanoHeightPixels xmlns:GPano=\"{0}\">200</GPano:FullPanoHeightPixels>",
+            crate::pano::GPANO
+        );
+        let file = sample_with(400, 200, |len| phone_xmp(len, &tags));
+        let image = crate::decode::decode_full(&file, "a.jpg").unwrap();
+        let kept = |out: Vec<u8>| {
+            assert!(is(&out), "no longer Ultra HDR");
+            xmp_of(split(&out).unwrap().0).contains("ProjectionType")
+        };
+        let whole = Edit { turn: Turn::default(), angle: 0.0, crop: Crop::centred(400.0, 200.0), fill: None };
+        let half = Edit { turn: Turn::default().then(transform::Op::Half), ..whole };
+        for (edit, stays) in [(whole, true), (half, false), (Edit { crop: Crop::centred(200.0, 100.0), ..whole }, false)] {
+            let mut made = image.clone();
+            edit.apply(&mut made);
+            assert_eq!(kept(edited(&file, made, &[edit], &[], None, Keep::All, (None, true)).unwrap()), stays, "{edit:?}");
+        }
+        for (size, stays) in [(Size::Fit(200, 200), true), (Size::Crop(396, 200), false)] {
+            let job = Job { size, format: Some(Format::Jpeg), ..Default::default() };
+            assert_eq!(kept(crate::batch::convert(&file, "a.jpg", &job).unwrap().1), stays, "{size:?}");
+        }
+        // Save in another format, turned in the viewer.
+        let o = Options { format: Format::Jpeg, turn: Turn::default().then(transform::Op::Half), ..Options::default() };
+        assert!(!kept(Source::of(std::sync::Arc::new(file.clone()), Vec::new(), Vec::new()).unwrap().write(&image, &o).unwrap()), "upside down");
     }
 
     /// The copy of an Ultra HDR photo with a sidecar (#24) has what the sidecar says, as every

@@ -299,7 +299,7 @@ pub fn encode(img: &DynamicImage, original: &[u8], cut: bool) -> Result<Vec<u8>,
         resources.extend(crate::meta_write::resource(1058, &exif));
     }
     let (own, w, h) = (info.xmp.as_deref(), img.width(), img.height());
-    if let Some(xmp) = if cut { crate::xmp::fit_edited(own, w, h, (None, &[]), None, false) } else { crate::xmp::fit(own, w, h, None) } {
+    if let Some(xmp) = if cut { crate::xmp::fit_edited(own.map(crate::xmp::without_pano).as_deref(), w, h, (None, &[]), None, false) } else { crate::xmp::fit(own, w, h, None) } {
         resources.extend(crate::meta_write::resource(1060, &xmp));
     }
     if !resources.is_empty() {
@@ -499,6 +499,24 @@ mod tests {
         tall[14..18].copy_from_slice(&6u32.to_be_bytes());
         assert_eq!(density(&encode(&img(4, 6), &tall, false).unwrap()), Density::new(Unit::Inch, (300, 1), (200, 1)));
         assert_eq!(density(&encode(&img(6, 4), &tall, false).unwrap()), Density::new(Unit::Inch, (200, 1), (300, 1)));
+    }
+
+    /// Audit 30/12 N31.d3 (D562): a part of a panorama is not one, also with the proportions of the
+    /// whole: its Photo Sphere tags go, those of the whole made smaller stay.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn a_part_of_a_panorama_is_not_one() {
+        let xmp = format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:GPano="{}" GPano:ProjectionType="equirectangular" xmlns:made="http://made-up.invalid/" made:up="kept"/></rdf:RDF></x:xmpmeta>"#,
+            crate::pano::GPANO
+        );
+        let file = with_resources(&crate::meta_write::resource(1060, xmp.as_bytes()));
+        for cut in [false, true] {
+            let out = encode(&DynamicImage::ImageRgb8(image::RgbImage::new(40, 20)), &file, cut).unwrap();
+            let xmp = String::from_utf8(metadata(&out).unwrap().xmp.expect("no XMP")).unwrap();
+            assert!(xmp.contains("made:up=\"kept\""), "{xmp}");
+            assert_eq!(xmp.contains("ProjectionType"), !cut, "{xmp}");
+        }
     }
 
     /// Audit M30.6: the pixels are written in RGB, so a grey or CMYK profile does not go with them;

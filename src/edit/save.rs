@@ -222,7 +222,7 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, op
 /// `original` with `doc` done to it (`Original::edited` when more than turned), whether it was in
 /// floating point, and the boxes of `paint`.
 fn done(doc: &Doc, original: &Original, options: &usvg::Options) -> (Original, bool, Vec<[f32; 4]>) {
-    let mut o = Original::clone(original).turned(doc.turn).changed(!turned_only(doc, original));
+    let mut o = Original::clone(original).turned(doc.turn).changed(!turned_only(doc, original)).part(doc.edit().cuts(photo_size(doc, original)));
     let float = is_float(&o.image);
     let holes = edited(doc, &original.image, &mut o.image, options);
     (o, float, holes)
@@ -277,7 +277,7 @@ pub fn for_save_as(doc: &Doc, original: &Original, file: Option<std::sync::Arc<V
     let (image, holes) = result_with_holes(doc, original, options);
     let mut o = Original::clone(original);
     o.image = image;
-    let mut o = o.alone().changed(edited);
+    let mut o = o.alone().changed(edited).upside(doc.turn).part(doc.edit().cuts(photo_size(doc, original)));
     if edited {
         o.samsung_tail = None;
     }
@@ -332,9 +332,8 @@ pub(crate) fn animated(bytes: &[u8], name: &str) -> bool {
 
 /// Only flips and quarter turns: no angle, no object, the crop all the image, the size the
 /// original's.
-fn only_turned(doc: &Doc, (w, h): (u32, u32)) -> bool {
-    let whole = if doc.turn.sideways() { (h, w) } else { (w, h) };
-    doc.scale.is_none() && doc.angle.rem_euclid(360.0) == 0.0 && doc.objects.is_empty() && doc.crop.pixels() == whole && doc.crop.cx.abs() < 0.5 && doc.crop.cy.abs() < 0.5
+fn only_turned(doc: &Doc, size: (u32, u32)) -> bool {
+    doc.scale.is_none() && doc.objects.is_empty() && !doc.edit().cuts(size)
 }
 
 /// "photo (edited).jpg", "photo (edited 2).jpg"… the first free in `taken` (letter case aside, as

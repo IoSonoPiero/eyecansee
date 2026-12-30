@@ -37,7 +37,10 @@ impl Steps {
     pub fn undo(&mut self, path: &str, now: Turn) -> Option<Turn> {
         let step = self.back.last().copied().filter(|s| path == self.path && s.1 == now);
         let Some(step) = step else {
-            *self = Steps::default();
+            // One undo too many leaves what can be done again (D563).
+            if !(self.back.is_empty() && self.can_redo(path, now)) {
+                *self = Steps::default();
+            }
             return None;
         };
         self.back.pop();
@@ -148,10 +151,8 @@ mod tests {
         assert_eq!(s.undo("p", b), Some(a));
         assert_eq!(s.undo("p", a), Some(Turn::default()));
         assert_eq!(s.undo("p", Turn::default()), None, "nothing more");
-        assert_eq!(s.redo("p", Turn::default()), None, "forgotten with the undo that found nothing");
-        s.done("p", Turn::default(), a);
-        s.done("p", a, b);
-        assert_eq!(s.undo("p", b), Some(a));
+        // An undo too many forgets nothing (audit 30/12 N30.d2).
+        assert_eq!(s.redo("p", Turn::default()), Some(a), "still to be done again after the undo that found nothing");
         assert_eq!(s.redo("p", a), Some(b));
         // A new turn after an undo: what was ahead is gone.
         assert_eq!(s.undo("p", b), Some(a));

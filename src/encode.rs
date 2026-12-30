@@ -442,8 +442,14 @@ impl Original {
 
     /// The pixels were turned by `turn`: upside down, the Photo Sphere tags of a panorama go
     /// (#188, `xmp::without_pano`); turned on its side, its size says it (`xmp_pano`).
-    pub fn upside(mut self, turn: Turn) -> Original {
-        if turn.upside_down() {
+    pub fn upside(self, turn: Turn) -> Original {
+        self.part(turn.upside_down())
+    }
+
+    /// With `part`, no longer the whole picture (cropped, turned by an angle): the Photo Sphere tags
+    /// go, as a part has at times the shape of the whole (D562).
+    pub fn part(mut self, part: bool) -> Original {
+        if part {
             self.xmp = self.xmp.map(|x| crate::xmp::without_pano(&x));
         }
         self

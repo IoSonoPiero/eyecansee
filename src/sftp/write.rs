@@ -163,6 +163,8 @@ struct Pending {
     /// Where the next piece goes.
     at: u64,
     parts: BTreeMap<u64, Bytes>,
+    /// What is left to send of the chunk got last.
+    rest: Bytes,
     /// A new connection taken, and no piece confirmed since.
     tried: bool,
 }
@@ -188,8 +190,8 @@ impl Pending {
     }
 }
 
-/// Writes the chunks of a copy in pieces, the ones left by a dropped connection first, about
-/// `IN_FLIGHT` sent and not yet confirmed: the next chunk goes out while the server confirms the
+/// Writes the chunks of a copy in pieces, the ones left by a dropped connection first, at most
+/// `IN_FLIGHT` sent and not yet confirmed, however long a chunk is: the next one goes out while the server confirms the
 /// previous one. Errors: the server's, or the one that ended the chunks. Cancel (`paste_stop`) ends
 /// it at once: no piece goes after it, not even one read before; once all are confirmed it is late.
 async fn write_all(f: &Opened, chunks: &mut tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, w: &mut Pending) -> Result<(), Result<SftpError, std::io::Error>> {
@@ -199,9 +201,13 @@ async fn write_all(f: &Opened, chunks: &mut tokio::sync::mpsc::Receiver<std::io:
         sent.push(write_part(f, at, part.clone()));
     }
     let mut ended = false;
-    while !ended || !sent.is_empty() {
+    while !ended || !w.rest.is_empty() || !sent.is_empty() {
         if crate::paste_stop::asked() {
             return Err(Err(std::io::ErrorKind::Interrupted.into()));
+        }
+        while sent.len() < IN_FLIGHT && !w.rest.is_empty() {
+            let part = w.rest.split_to(f.conn.write_len.min(w.rest.len()));
+            sent.push(write_part(f, w.sent(part.clone()), part));
         }
         tokio::select! {
             biased;
@@ -209,15 +215,9 @@ async fn write_all(f: &Opened, chunks: &mut tokio::sync::mpsc::Receiver<std::io:
                 r.map_err(Ok)?;
                 crate::place_watch::arrived(w.confirmed(at));
             }
-            chunk = chunks.recv(), if !ended && sent.len() < IN_FLIGHT => match chunk {
+            chunk = chunks.recv(), if !ended && w.rest.is_empty() && sent.len() < IN_FLIGHT => match chunk {
                 None => ended = true,
-                Some(chunk) => {
-                    let chunk = chunk.map_err(Err)?;
-                    for from in (0..chunk.len()).step_by(f.conn.write_len) {
-                        let part = chunk.slice(from..(from + f.conn.write_len).min(chunk.len()));
-                        sent.push(write_part(f, w.sent(part.clone()), part));
-                    }
-                }
+                Some(chunk) => w.rest = chunk.map_err(Err)?,
             },
             // Seen above.
             () = crate::paste_stop::wait() => {}
