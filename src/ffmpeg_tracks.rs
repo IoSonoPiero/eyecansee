@@ -70,6 +70,16 @@ pub fn audio_maps(tracks: &Tracks) -> Vec<String> {
     tracks.audio_kept().flat_map(|(i, _)| ["-map".to_string(), format!("0:a:{i}")]).collect()
 }
 
+/// The codecs of the audio tracks copied as they are, those of `audio_maps`. The PCM of a disc, which
+/// Matroska refuses and only that container is asked for (`video_copy::holds`), goes as the same samples.
+pub fn audio_copied(tracks: &Tracks) -> Vec<String> {
+    let mut a = vec!["-c:a".to_string(), "copy".to_string()];
+    for (i, (_, t)) in tracks.audio_kept().enumerate() {
+        a.extend(crate::audio_job::plain_pcm(t).into_iter().flat_map(|pcm| [format!("-c:a:{i}"), pcm.to_string()]));
+    }
+    a
+}
+
 /// The lines of the tracks in what `ffmpeg -i` writes. Not those of the tags, whose names and values
 /// are the file's and may read as a track (audit N06.d1): they are further in than the "Metadata:"
 /// above them, or at the start of the line after an end of line of their own.

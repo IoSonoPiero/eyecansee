@@ -84,6 +84,9 @@ pub fn args(s: Sound, (input, output): (&str, &str), cover: bool) -> Vec<String>
         // ID3v2.3: what Windows reads; FFmpeg writes 2.4 unless asked.
         a.extend(["-id3v2_version".into(), "3".into()]);
     }
+    if f.muxer == "wav" {
+        a.extend(crate::audio_job::LARGE_WAV.map(String::from));
+    }
     a.extend(["-f".into(), f.muxer.into(), output.into()]);
     a
 }
@@ -165,6 +168,9 @@ mod tests {
         assert!(a.contains("-c:a flac -sn"), "{a}");
         let a = args(Sound { format: 1, quality: Quality::Small }, ("a.mp3", "b.m4a"), true).join(" ");
         assert!(a.contains("-c:a aac -b:a 128k") && a.ends_with("-f ipod b.m4a"), "{a}");
+        // E.45: a WAV past 4 GB with its true size.
+        let a = args(Sound { format: 4, quality: Quality::High }, ("a.flac", "b.wav"), true).join(" ");
+        assert!(a.ends_with("-map_metadata 0 -rf64 auto -f wav b.wav"), "{a}");
     }
 
     #[test]

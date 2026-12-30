@@ -80,16 +80,25 @@ fn disc_pcm(codec: &str) -> bool {
     matches!(codec, "pcm_bluray" | "pcm_dvd")
 }
 
+/// The codec of the same samples as a WAV and Matroska hold them, for a track of `disc_pcm`.
+pub(crate) fn plain_pcm(track: &Track) -> Option<&'static str> {
+    disc_pcm(&track.codec).then_some(if track.deep { "pcm_s24le" } else { "pcm_s16le" })
+}
+
+/// For a WAV: past 4 GB, its own form of size (RF64). Without it FFmpeg writes a size that is not true
+/// ("output file will be broken"). Below 4 GB it stays a plain WAV, with 36 bytes kept free.
+pub(crate) const LARGE_WAV: [&str; 2] = ["-rf64", "auto"];
+
 /// Audio track `i` of the input, `audio[i]`, into `files[i]`, all in one run: copied, or the same
-/// samples laid out as a WAV has them (`disc_pcm`), which past 4 GB needs its own form of size.
+/// samples laid out as a WAV has them (`plain_pcm`).
 pub fn extract_args(input: &str, files: &[String], audio: &[Track]) -> Vec<String> {
     let mut a: Vec<String> = START.map(String::from).to_vec();
     a.extend(crate::ffmpeg::input(input));
     for (i, file) in files.iter().enumerate() {
         a.extend(["-vn".into(), "-map".into(), format!("0:a:{i}"), "-c:a".into()]);
-        match audio.get(i).filter(|t| disc_pcm(&t.codec)) {
-            Some(t) => a.extend([if t.deep { "pcm_s24le" } else { "pcm_s16le" }, "-rf64", "auto"].map(String::from)),
-            None => a.push("copy".into()),
+        a.push(audio.get(i).and_then(plain_pcm).unwrap_or("copy").into());
+        if file.ends_with(".wav") {
+            a.extend(LARGE_WAV.map(String::from));
         }
         output(&mut a, file);
     }
@@ -390,6 +399,9 @@ mod tests {
         let disc = |deep| Track { codec: "pcm_bluray".into(), deep, ..Default::default() };
         let a = extract_args("in.m2ts", &["a.wav".into(), "a-2.wav".into()], &[disc(false), disc(true)]).join(" ");
         assert!(a.ends_with("-i in.m2ts -vn -map 0:a:0 -c:a pcm_s16le -rf64 auto -map_metadata 0 a.wav -vn -map 0:a:1 -c:a pcm_s24le -rf64 auto -map_metadata 0 a-2.wav"), "{a}");
+        // E.45: past 4 GB any WAV needs its own form of size.
+        let a = extract_args("in.mov", &["a.wav".into(), "a-2.mka".into()], &[]).join(" ");
+        assert!(a.ends_with("-c:a copy -rf64 auto -map_metadata 0 a.wav -vn -map 0:a:1 -c:a copy -map_metadata 0 a-2.mka"), "{a}");
         let a = extract_args("in.mkv", &["a.m4a".into(), "b.opus".into()], &[]).join(" ");
         assert!(a.ends_with("-i in.mkv -vn -map 0:a:0 -c:a copy -map_metadata 0 -movflags +use_metadata_tags a.m4a -vn -map 0:a:1 -c:a copy -map_metadata 0 b.opus"), "{a}");
     }
@@ -887,9 +899,10 @@ mod tests {
         String::from_utf8_lossy(&out.stderr).into_owned()
     }
 
-    /// The PCM of a Blu-ray or an AVCHD camera, and of a DVD, taken out of videos that `clip` makes in
-    /// `dir`, the folder of `op`: a WAV with the same samples (audit 30/12 N42.d1).
-    fn disc_pcm_taken_out(program: &Path, dir: &Path, op: &Store, clip: impl Fn(&str, &[&str])) {
+    /// The PCM of a Blu-ray or an AVCHD camera, and of a DVD, of videos that `clip` makes in `dir`, the
+    /// folder of `op`: taken out into a WAV (audit 30/12 N42.d1), and in the video copied as it is into
+    /// an MKV (E.44), with the same samples.
+    fn disc_pcm_kept(program: &Path, dir: &Path, op: &Store, clip: impl Fn(&str, &[&str])) {
         let about = |file: &Path| about(&dir.join(file));
         let pcm = [("e.m2ts", "pcm_bluray", "s16", "pcm_s16le"), ("f.m2ts", "pcm_bluray", "s32", "pcm_s24le"), ("g.mpg", "pcm_dvd", "s16", "pcm_s16le")];
         for (name, codec, depth, _) in pcm {
@@ -897,19 +910,23 @@ mod tests {
             clip(name, &["-map", "0", "-map", "1", "-c:v", "mpeg2video", "-c:a", codec, "-ar", "48000", "-ac", "2", "-sample_fmt", depth, "-f", muxer]);
             assert_eq!(audio_codecs(&about(Path::new(name))), [codec], "{name}: the clip");
         }
-        let p = Arc::new(Progress::default());
-        let dest = crate::batch::Dest { op: op.clone(), dir: "pcm/".into(), create: true, home: false };
-        let names = pcm.map(|(name, ..)| name.to_string()).to_vec();
-        let job = crate::batch::Job { audio: Some(AudioJob::Extract), ..Default::default() };
-        tokio::runtime::Runtime::new().unwrap().block_on(crate::batch::run(op, names, dest, job, p.clone()));
-        println!("PCM: saved {:?}, failed {:?}", p.saved.lock().unwrap(), p.failed.lock().unwrap());
-        assert!(p.failed.lock().unwrap().is_empty(), "{:?}", p.failed.lock().unwrap());
         let samples = |file: &Path| crate::ffmpeg::command(program).args(["-v", "error", "-i"]).arg(file).args(["-map", "0:a:0", "-f", "s32le", "-"]).output().unwrap().stdout;
-        for (name, _, _, codec) in pcm {
-            let wav = Path::new("pcm").join(name).with_extension("wav");
-            assert_eq!(audio_codecs(&about(&wav)), [codec], "{name}");
-            let (before, after) = (samples(&dir.join(name)), samples(&dir.join(&wav)));
-            assert!(!before.is_empty() && before == after, "{name}: {} bytes of samples, {} in the WAV", before.len(), after.len());
+        let same = crate::ffmpeg::Video { container: crate::video_copy::mkv(), encoder: "copy", quality: crate::ffmpeg::Quality::Medium, audio: true, meta: true };
+        let extract = crate::batch::Job { audio: Some(AudioJob::Extract), ..Default::default() };
+        for (kind, job) in [("wav", extract), ("mkv", crate::batch::Job { video: Some(same), ..Default::default() })] {
+            let p = Arc::new(Progress::default());
+            let dest = crate::batch::Dest { op: op.clone(), dir: format!("pcm-{kind}/"), create: true, home: false };
+            let names = pcm.map(|(name, ..)| name.to_string()).to_vec();
+            tokio::runtime::Runtime::new().unwrap().block_on(crate::batch::run(op, names, dest, job, p.clone()));
+            println!("PCM into {kind}: saved {:?}, failed {:?}", p.saved.lock().unwrap(), p.failed.lock().unwrap());
+            assert!(p.failed.lock().unwrap().is_empty(), "{:?}", p.failed.lock().unwrap());
+            for (name, _, _, codec) in pcm {
+                let new = Path::new(&format!("pcm-{kind}")).join(name).with_extension(kind);
+                let text = about(&new);
+                assert_eq!((audio_codecs(&text), text.contains("Video: mpeg2video")), (vec![codec.to_string()], kind == "mkv"), "{name}: {text}");
+                let (before, after) = (samples(&dir.join(name)), samples(&dir.join(&new)));
+                assert!(!before.is_empty() && before == after, "{name}: {} bytes of samples, {} in the {kind}", before.len(), after.len());
+            }
         }
     }
 
@@ -970,7 +987,7 @@ mod tests {
                 assert!(text.contains("Made-up title"), "{name}: the title is lost\n{text}");
             }
         }
-        disc_pcm_taken_out(&program, &dir, &op, clip);
+        disc_pcm_kept(&program, &dir, &op, clip);
         // A camera's video with its own preview (`EYECANSEE_PREVIEW_VIDEO`, a dashcam's):
         // the copy without audio has the same preview.
         if let Ok(video) = std::env::var("EYECANSEE_PREVIEW_VIDEO") {
