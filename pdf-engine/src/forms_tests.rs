@@ -538,9 +538,10 @@ fn only_what_was_there_alone_goes() {
     assert_eq!(cleaned(&m.pdf(), 1), Taken::default());
 }
 
-/// Every PDF of two pages or more under a folder, without its first page and without its last: made,
-/// its other pages drawn as before, the value of no field that went anywhere in it. The new files
-/// that lost a field, in `EYECANSEE_FORMS_OUT`.
+/// A measure, to be read: it fails on none of what it says. Every PDF of two pages or more under a
+/// folder is made without its first page and without its last; for each, a line says whether its
+/// other pages are drawn as before ("drawn the same") and one each value still in it of a field
+/// that went ("still there"). The new files that lost a field, in `EYECANSEE_FORMS_OUT`.
 #[test]
 #[ignore = "needs PDFium and the collection, or another folder of PDFs: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES"]
 fn the_collection_without_a_page() {
