@@ -260,7 +260,7 @@ impl App {
             }
             r.context_menu(|ui| {
                 // Not during a copy: it could be using this connection.
-                if ui.add_enabled(live && self.transfer.is_none(), egui::Button::new(self.i18n.t("srv-disconnect"))).clicked() {
+                if ui.add_enabled(live && !self.server_in_use(), egui::Button::new(self.i18n.t("srv-disconnect"))).clicked() {
                     close = Some((here, s.clone()));
                 }
                 if ui.button(self.i18n.t("srv-edit")).clicked() {
@@ -294,6 +294,13 @@ impl App {
             self.open_server_manager(Some(s), |_| {});
         }
         tree
+    }
+
+    /// A copy, or another job, a conversion too, could be using the connection to a server.
+    // ponytail: whichever place it works on
+    fn server_in_use(&self) -> bool {
+        let converting = self.batch.as_ref().and_then(crate::batch_page::Window::work).is_some_and(|(_, p)| !p.finished.load(std::sync::atomic::Ordering::Relaxed));
+        self.transfer.is_some() || converting || !self.quit_jobs().is_empty()
     }
 
     /// Under a saved server (#314): the open one has its folders under its name, from its own
@@ -847,6 +854,22 @@ mod tests {
         h.click(edit);
         let f = h.app.server_manager.as_ref().expect("the server manager not open");
         assert_eq!(f.chosen.and_then(|i| f.servers.get(i)).map(|s| s.name.as_str()), Some("Second"), "another server chosen");
+    }
+
+    /// Audit 30/12 N52.2: Disconnect of a server is off while a deletion or another job may be using the connection, as
+    /// during a copy.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn no_disconnect_during_a_job() {
+        if crate::audit_family_1::own_folder("tree::tests::no_disconnect_during_a_job") {
+            return;
+        }
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("tree-off", &["a.jpg"]));
+        assert!(!h.app.server_in_use());
+        h.app.deleting.left = 3;
+        assert!(h.app.server_in_use(), "during a deletion");
+        h.app.deleting.left = 0;
+        assert!(!h.app.server_in_use());
     }
 
     fn disk(path: &str, internal: bool) -> Device {
