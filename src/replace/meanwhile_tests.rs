@@ -307,6 +307,26 @@ fn one_save_of_a_file_at_a_time() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// As above, the second window in a folder that is a link to that of the first: the same file by another
+/// path (audit 30/12 E.39).
+#[cfg(unix)]
+#[test]
+fn one_save_at_a_time_through_a_linked_folder() {
+    let dir = folder("two-ways");
+    std::fs::create_dir(dir.join("real")).unwrap();
+    std::os::unix::fs::symlink("real", dir.join("link")).unwrap();
+    std::fs::write(dir.join("real/two-ways.jpg"), BEFORE).unwrap();
+    let (op, other) = (disk(&dir), disk(&dir));
+    let save = |op: Store, path: &str, data: &'static [u8]| rt().block_on(async { Box::pin(replace_seen(&op, path, data.to_vec(), Deletion::Permanent, false, None)).await });
+    let (tx, second) = std::sync::mpsc::channel();
+    meanwhile::once("real/two-ways.jpg", move || tx.send(std::thread::spawn(move || save(other, "link/two-ways.jpg", OTHER)).join().unwrap()).unwrap());
+    let first = save(op, "real/two-ways.jpg", MADE);
+    let second = second.try_recv().expect("the second save tried");
+    assert_eq!((&first, &second), (&Ok(()), &Err(("edit-overwrite-busy", "two-ways.jpg\u{1}".to_string()))), "{:?}", files(&dir));
+    assert_eq!(std::fs::read(dir.join("real/two-ways.jpg")).unwrap(), MADE);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// As above, with a Paste that replaces the file in place of the second save: it wrote the same hidden
 /// file, and the save then gave the photo's name to the bytes of the Paste and said it was done (audit
 /// 30/12 E.29). Also through a link to the photo, which is replaced under the photo's own name.
