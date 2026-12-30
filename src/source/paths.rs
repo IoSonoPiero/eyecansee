@@ -137,9 +137,14 @@ pub(crate) fn server_folder(url: &Url) -> String {
     split(&decode(url.path())).0
 }
 
-/// Accepts a local path or `file://`, `ftp://`, `ftps://`, `sftp://`, `mtp://`.
+/// Accepts a local path or `file://`, `ftp://`, `ftps://`, `sftp://`, `mtp://`. The error names `arg`
+/// with what may be a password covered.
 pub fn open(arg: &str) -> Result<Source, Error> {
     crate::address_log::opening(arg);
+    open_typed(arg).map_err(|(id, detail)| (id, crate::address::typed_covered(&detail)))
+}
+
+fn open_typed(arg: &str) -> Result<Source, Error> {
     // "C:\photos" would be read as a URL with scheme "c": one-letter schemes are paths.
     let url = Url::parse(arg).ok().filter(|u| u.scheme().len() > 1);
     let Some(url) = url else { return local(Path::new(arg)) };
@@ -288,6 +293,21 @@ mod tests {
         }
         for bad in ["Beach 12:30.png", "NUL.png", "a.png.", "a.png ", "..\\x.png", "a\\b.png", "what?.jpg", "tab\t.png"] {
             assert!(!new_name_fits(true, bad) && new_name_fits(false, bad), "{bad:?}");
+    /// Audit 30/12 A30b.1: an address with a password that cannot be read was said, and drawn, with it.
+    /// Made-up users, passwords and servers.
+    #[test]
+    fn a_password_in_an_address_not_read_is_covered() {
+        for (typed, said) in [
+            ("u5er:made-up-password", "u5er:***"),
+            ("u5er:made-up password@nas.invalid/a/", "u5er:***@nas.invalid/a/"),
+            ("sftp:u5er:made-up-password@nas.invalid", "sftp:u5er:***@nas.invalid"),
+            ("sftp://u5er:made-up-password@", "sftp://u5er:***@"),
+            ("sftp://u5er:made-up@password@", "sftp://u5er:***@"),
+            ("sftp:///al*b_1/c_d.jpg", "sftp:///al*b_1/c_d.jpg"),
+            ("/made up/a:b@c/not there", "/made up/a:b@c/not there"),
+        ] {
+            let e = open(typed).err().unwrap_or_else(|| panic!("{typed} opened"));
+            assert!(e.1.contains(said) && !e.1.contains("password"), "{typed}: {e:?}");
         }
     }
 

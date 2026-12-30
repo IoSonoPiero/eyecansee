@@ -37,6 +37,9 @@ impl Bookmark {
 pub(crate) struct State {
     /// Bookmarks > Configure… is open.
     pub(crate) configuring: bool,
+    /// The bookmarks as changed in it, put in the settings when it closes: these may be saved at any
+    /// time, and an address being typed may hold a password (audit 30/12 N50.1).
+    list: Option<Vec<Bookmark>>,
     /// The row of the Configure window whose name and address are being changed.
     editing: Option<usize>,
     /// The star button and its menu, to open it from the keyboard.
@@ -319,7 +322,7 @@ impl App {
         // In a field Esc reaches the window; elsewhere Enter and Esc arrive as `answer`.
         let id = "bookmarks";
         let mut close = crate::confirm::answer(ctx, &mut self.key_answer, id).is_some() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        let mut list = std::mem::take(&mut self.settings.bookmarks);
+        let mut list = self.bookmarks.list.take().unwrap_or_else(|| self.settings.bookmarks.clone());
         let file = file();
         let mut editing = self.bookmarks.editing;
         egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
@@ -334,15 +337,14 @@ impl App {
                 close |= ui.button(self.i18n.t("srv-close")).clicked();
             });
         });
-        self.settings.bookmarks = list;
-        self.bookmarks.editing = editing;
         if close {
-            for b in &mut self.settings.bookmarks {
-                b.address = crate::address::without_password(&crate::navigation::typed_address(&b.address));
-            }
+            list.iter_mut().for_each(read_as_typed);
+            self.settings.bookmarks = list;
             self.bookmarks.configuring = false;
             self.bookmarks.editing = None;
             self.settings.save();
+        } else {
+            (self.bookmarks.list, self.bookmarks.editing) = (Some(list), editing);
         }
     }
 
@@ -363,6 +365,7 @@ impl App {
                     ui.set_width(ui.available_width());
                     if *editing == Some(i) {
                         if self.bookmark_fields(ui, b) {
+                            read_as_typed(b);
                             *editing = None;
                         }
                         return;
@@ -418,6 +421,11 @@ impl App {
         ui.vertical_centered(|ui| done |= ui.button(t("bm-done")).clicked());
         done
     }
+}
+
+/// The address typed for `b`, as the address bar reads it and as it is kept: without a password.
+fn read_as_typed(b: &mut Bookmark) {
+    b.address = crate::address::to_keep(&crate::navigation::typed_address(&b.address));
 }
 
 /// The Bookmarks drop-down of the toolbar: its icon and a small arrow (`toolbar::RowParts`).
@@ -560,7 +568,45 @@ mod tests {
         assert!(!h.app.bookmarks.configuring);
         let home = std::env::home_dir().unwrap().join("Made up");
         let kept: Vec<_> = h.app.settings.bookmarks.iter().map(|b| b.address.as_str()).collect();
-        assert_eq!(kept, [&*home.to_string_lossy(), "/made up/a", "sftp://me:***@nas.invalid/~/a/"]);
+        assert_eq!(kept, [&*home.to_string_lossy(), "/made up/a", "sftp://me@nas.invalid/~/a/"]);
+    }
+
+    /// Audit 30/12 N50.2: a bookmark kept with "***" in place of its password is read without it.
+    #[test]
+    fn a_password_covered_before_is_dropped() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-bookmark-covered-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        std::fs::write(&file, r#"{"bookmarks": [{"name": "x", "address": "ftp://me:***@nas.invalid/a/"}, {"name": "y", "address": "/made up/a:b@c/"}]}"#).unwrap();
+        let read: Vec<_> = crate::settings::Settings::load_from(&file).bookmarks.into_iter().map(|b| b.address).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(read, ["ftp://me@nas.invalid/a/", "/made up/a:b@c/"]);
+    }
+
+    /// Audit 30/12 N50.1: a password (made up) typed in an address is never in the settings, which
+    /// may be saved at any time, not even while Configure… is open; nor is what is typed there.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_password_typed_never_reaches_the_settings() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("bookmarks::tests::a_password_typed_never_reaches_the_settings") {
+            return;
+        }
+        let mut h = Harness::new(&folder("bookmark-password", &["a.png"]));
+        h.app.settings.bookmarks = vec![Bookmark { name: "x".into(), address: String::new() }];
+        (h.app.bookmarks.configuring, h.app.bookmarks.editing) = (true, Some(0));
+        h.frame(Vec::new());
+        // The name, then the address.
+        h.key(egui::Key::Tab);
+        h.key(egui::Key::Tab);
+        h.frame(vec![egui::Event::Text("ftp://me:made-up-password@nas.invalid/a/".into())]);
+        h.frame(Vec::new());
+        assert_eq!(h.app.settings.bookmarks[0].address, "", "in the settings while typed");
+        h.key(egui::Key::Escape);
+        assert!(!h.app.bookmarks.configuring);
+        assert_eq!(h.app.settings.bookmarks[0].address, "ftp://me@nas.invalid/a/");
+        let saved = std::fs::read_to_string(crate::settings::config_path("settings.json").unwrap()).unwrap();
+        assert!(saved.contains("ftp://me@nas.invalid/a/") && !saved.contains("made-up-password"), "{saved}");
     }
 
     /// Settings written before bookmarks existed read with none; bookmarks are written and read back.
