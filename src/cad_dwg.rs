@@ -22,10 +22,25 @@ use acadrust::{CadDocument, DwgReader, DxfError};
 /// Drawings that may take more than this are read one at a time: the thumbnails go many together.
 const ALONE: u64 = 256 << 20;
 
-/// The document of a DWG, on a computer with `ram` bytes of memory: refused when it may take more
-/// than half of them.
+/// The version of a DWG before R13 that the library reads (R10, R11 and R12, by its first bytes).
+/// Another reader of its own does, which writes the texts of the file as they are, line ends
+/// included, into a DXF that it then reads: a file of 70 KB could write there counts for tens of
+/// GB, and nothing of that DXF can be looked at from here (audit 0.80.0, E.43).
+fn before_r13(bytes: &[u8]) -> Option<&'static str> {
+    match bytes.get(..6)? {
+        b"AC1006" => Some("AC1006"),
+        b"AC1009" | b"AD1009" => Some("AC1009"),
+        _ => None,
+    }
+}
+
+/// The document of a DWG, on a computer with `ram` bytes of memory: refused when it is older than
+/// R13, or when it may take more than half of them.
 pub(crate) fn document(bytes: &[u8], ram: u64) -> Result<CadDocument, DxfError> {
     static ONE: Mutex<()> = Mutex::new(());
+    if let Some(version) = before_r13(bytes) {
+        return Err(DxfError::UnsupportedVersion(version.into()));
+    }
     let options = DwgReadOptions::default().with_max_decompressed_bytes(may_unpack(bytes.len()));
     let mut reader = DwgReader::from_stream_with_options(Cursor::new(bytes), options);
     let need = need(&mut reader, ram);
@@ -46,7 +61,7 @@ fn may_unpack(len: usize) -> usize {
 /// The bytes that reading the drawing may take at worst: its objects, the table of their places,
 /// and the elements of the record that can ask for the most (each record is thrown away before the
 /// next one is read, when it does not hold what it says). 0 for what the library does not read
-/// either, and for the drawings before R13, which have no records.
+/// either.
 fn need(reader: &mut DwgReader<Cursor<&[u8]>>, ram: u64) -> u64 {
     let Ok(info) = reader.read_file_header() else { return 0 };
     let Ok(table) = reader.get_section_buffer("AcDb:Handles", &info) else { return 0 };

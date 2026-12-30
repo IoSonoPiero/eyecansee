@@ -1402,7 +1402,7 @@ error-model-memory = The model needs more memory than the CAD engine may use.
 error-model-no-surfaces = The model has no surfaces to show.
 # A BREP model with an edge or a surface without an end, or a model of any format with points too far apart to be drawn.
 error-model-endless = The model has parts that run to infinity: EyeCanSee cannot show it.
-# A 3D model or a DWG drawing in a version of its format that is not read (glTF 1.0, VRML 1.0, OFF in four dimensions or binary, DWG before R12).
+# A 3D model or a DWG drawing in a version of its format that is not read (glTF 1.0, VRML 1.0, OFF in four dimensions or binary, DWG before R13).
 error-model-version = The file is in a version of its format that EyeCanSee cannot read.
 # A DXF, DWG or HP-GL drawing with nothing in its model space, or only things that are not drawn.
 error-drawing-empty = The drawing has nothing that EyeCanSee can show.

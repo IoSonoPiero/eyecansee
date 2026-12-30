@@ -894,6 +894,30 @@ mod tests {
         assert!(read(&[0u8; 64], "x.dxf").is_err());
     }
 
+    /// E.43: a DWG before R13 is said to be of another version, neither empty nor damaged, in the
+    /// viewer, in its thumbnail, as a picture and saved as DXF; its properties are none.
+    #[test]
+    fn e_43_a_dwg_before_r13_is_of_another_version() {
+        use crate::cad_convert::{Refused, Target, convert_checked};
+        for version in ["AC1006", "AC1009", "AD1009"] {
+            let file = format!("{version} made up, not a drawing");
+            let (file, said) = (file.as_bytes(), crate::occt_engine::other_version());
+            assert_eq!(read(file, "x.dwg").err().as_ref(), Some(&said), "{version}");
+            assert_eq!(read_model(file, "X.DWG", &crate::cad_image::none).err().as_ref(), Some(&said), "{version}");
+            assert_eq!(convert_checked(file, "x.dwg", Target::Dxf), Err(Refused::NotRead(said)), "{version}");
+            assert!(crate::cad_meta::meta(file, "x.dwg").is_none(), "{version}");
+        }
+    }
+
+    /// E.43: only the DWG: a DXF of R12 and before opens.
+    #[test]
+    fn e_43_a_dxf_before_r13_opens() {
+        for version in ["AC1009", "AC1006", "AC1003"] {
+            let dxf = format!("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\n{version}\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n100\n21\n50\n0\nENDSEC\n0\nEOF\n");
+            assert_eq!(read(dxf.as_bytes(), "x.dxf").unwrap().items.len(), 1, "{version}");
+        }
+    }
+
     /// A DXF whose model places a block of one hidden line `placed` times (and draws a line), with
     /// `layouts` layouts, each with a window on the model.
     pub(crate) fn placed_with_layouts(placed: u32, layouts: &[&str]) -> Vec<u8> {
