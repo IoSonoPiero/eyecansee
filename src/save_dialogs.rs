@@ -22,6 +22,8 @@ pub(crate) struct GridSave {
     pub(crate) not_turned: Vec<(String, source::Error)>,
     /// Images and videos saved by a transform on the grid (how many, how many videos), for the summary once every save is done.
     pub(crate) batch_saved: Option<(transform::Op, usize, usize)>,
+    /// The files that transform still has to save, each with its place: only these count.
+    pub(crate) batch: Vec<(String, String)>,
 }
 
 /// What was asked while the image in the viewer had flips or turns not saved: done once the
@@ -252,6 +254,7 @@ impl App {
                 log!("transform {op:?} on {} images, {how:?}", ok.len());
                 ok.iter().for_each(|p| self.saving.begin(&self.base, p.clone()));
                 ok.iter().for_each(|p| self.note_original(&self.base, p));
+                self.grid_save.batch.extend(ok.iter().map(|p| (self.base.clone(), p.clone())));
                 loader.replace(ok, transform::Turn::default().then(op), how);
                 self.grid_save.batch_saved.get_or_insert((op, 0, 0));
                 self.batch_turn = None;
