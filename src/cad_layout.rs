@@ -159,6 +159,30 @@ mod tests {
         assert!(lines.contains(&&vec![[2.5, 2.5], [7.5, 7.5]]), "the model's line at half its size: {lines:?}");
     }
 
+    /// N55.7: layouts with the same number in the tabs came in an order that changed at each
+    /// reading, and with it the title block taken for the line under the thumbnail.
+    #[test]
+    fn n55_7_layouts_with_the_same_number_keep_their_order() {
+        let mut doc = acadrust::DxfReader::from_reader(Cursor::new(window_at_half())).and_then(|r| r.read()).unwrap();
+        for name in ["B", "C", "D"] {
+            doc.add_layout(name).unwrap();
+            let mut v = Viewport::new();
+            (v.id, v.width, v.height, v.view_height) = (2, 20.0, 20.0, 40.0);
+            doc.add_entity_to_layout(EntityType::Viewport(Box::new(v)), name).unwrap();
+        }
+        for o in doc.objects.values_mut() {
+            if let acadrust::objects::ObjectType::Layout(l) = o {
+                l.tab_order = 1;
+            }
+        }
+        let file = acadrust::DxfWriter::new(&doc).write_to_vec().unwrap();
+        for _ in 0..10 {
+            let d = crate::cad::read(&file, "a.dxf").unwrap();
+            let names: Vec<&str> = d.sheets.iter().map(|(n, _)| n.as_str()).collect();
+            assert_eq!(names, ["A", "B", "C", "D"]);
+        }
+    }
+
     // `notes/test-files` is the developer's private collection: the tests that read it are left out on
     // purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
     /// A drawing with two layouts made by ezdxf (`notes/test-files/cad/genera_cad.py`): the sheet,
