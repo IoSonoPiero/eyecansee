@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use crate::source::grown::Span;
-use crate::source::{self, Deletion, File, Store};
+use crate::source::{self, File, Store};
 
 /// `n` bytes that differ from piece to piece.
 fn pattern(n: usize) -> Vec<u8> {
@@ -24,7 +24,7 @@ fn bmp(side: u32) -> Vec<u8> {
 }
 
 /// The server of `EYECANSEE_SFTP`, logged in with the key of `EYECANSEE_SSH_KEY` if there is one,
-/// its `base`, and a new folder made there.
+/// its `base`, and a new folder for the test there, to be made (`test_live::in_a_folder`).
 async fn place() -> (Store, String, String) {
     let s = source::open(&crate::test_live::address("EYECANSEE_SFTP")).unwrap();
     let op = match std::env::var("EYECANSEE_SSH_KEY") {
@@ -35,7 +35,6 @@ async fn place() -> (Store, String, String) {
     let home = server.home().await.unwrap();
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let dir = format!("{}eyecansee-test-pieces-{secs}/", if s.home { &home } else { &s.dir });
-    op.create_dir(&dir).await.unwrap();
     (op, s.base, dir)
 }
 
@@ -47,9 +46,7 @@ async fn place() -> (Store, String, String) {
 #[ignore = "needs a real SFTP server, best one whose limits allow reads of 256 KiB and more: EYECANSEE_SFTP"]
 fn sftp_large_pieces_live() {
     use crate::transfer::{Clip, Progress, run};
-    let local = std::env::temp_dir().join(format!("eyecansee-sftp-pieces-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&local);
-    std::fs::create_dir_all(&local).unwrap();
+    let local = crate::test_folders::Scratch::new("eyecansee-sftp-pieces");
     let here = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(local.to_str().unwrap())).unwrap());
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (op, base, dir) = place().await;
@@ -57,30 +54,31 @@ fn sftp_large_pieces_live() {
         let c = server.session().await.unwrap();
         println!("limits: {:?}; pieces of {} (read) and {} (write)", c.raw.limits().await.ok(), c.read_len, c.write_len);
         drop(c);
-        let mut failed = Vec::new();
-        for (name, side) in [("300kb.bmp", 316), ("5mb.bmp", 1292), ("200mb.bmp", 8164)] {
-            let (data, path) = (bmp(side), format!("{dir}{name}"));
-            super::write(&op, &path, &data).await;
-            assert_eq!(op.size(&path).await, Ok(data.len() as u64), "{name} written");
-            let t = Instant::now();
-            let whole = op.read(&path).await;
-            println!("{name}, {} bytes: read whole in {:.1?}: {:?}", data.len(), t.elapsed(), whole.as_ref().map(Vec::len));
-            let t = Instant::now();
-            let clip = Clip { op: op.clone(), base: base.clone(), paths: vec![path.clone()], cut: false, text: String::new() };
-            let (_, copied) = run(&clip, &here, "test-local://", "", &std::collections::HashMap::new(), &Progress::default()).await;
-            println!("{name}: copied in {:.1?}: {copied:?}", t.elapsed());
-            let same = std::fs::read(local.join(name)).is_ok_and(|d| d == data);
-            let t = Instant::now();
-            let thumb = crate::thumb_queue::thumbnail(&op, &base, File { path, size: data.len() as u64, modified: String::new() }).await.map(|img| [img.width(), img.height()]);
-            println!("{name}: thumbnail in {:.1?}: {thumb:?}", t.elapsed());
-            if !(whole.is_ok_and(|d| d == data) && copied.is_ok() && same && thumb.is_ok()) {
-                failed.push(name);
+        crate::test_live::in_a_folder(&op, &dir, async {
+            let mut failed = Vec::new();
+            for (name, side) in [("300kb.bmp", 316), ("5mb.bmp", 1292), ("200mb.bmp", 8164)] {
+                let (data, path) = (bmp(side), format!("{dir}{name}"));
+                super::write(&op, &path, &data).await;
+                assert_eq!(op.size(&path).await, Ok(data.len() as u64), "{name} written");
+                let t = Instant::now();
+                let whole = op.read(&path).await;
+                println!("{name}, {} bytes: read whole in {:.1?}: {:?}", data.len(), t.elapsed(), whole.as_ref().map(Vec::len));
+                let t = Instant::now();
+                let clip = Clip { op: op.clone(), base: base.clone(), paths: vec![path.clone()], cut: false, text: String::new() };
+                let (_, copied) = run(&clip, &here, "test-local://", "", &std::collections::HashMap::new(), &Progress::default()).await;
+                println!("{name}: copied in {:.1?}: {copied:?}", t.elapsed());
+                let same = std::fs::read(local.join(name)).is_ok_and(|d| d == data);
+                let t = Instant::now();
+                let thumb = crate::thumb_queue::thumbnail(&op, &base, File { path, size: data.len() as u64, modified: String::new() }).await.map(|img| [img.width(), img.height()]);
+                println!("{name}: thumbnail in {:.1?}: {thumb:?}", t.elapsed());
+                if !(whole.is_ok_and(|d| d == data) && copied.is_ok() && same && thumb.is_ok()) {
+                    failed.push(name);
+                }
             }
-        }
-        op.delete(&dir, Deletion::Permanent).await.unwrap();
-        assert!(failed.is_empty(), "not read, copied and shown whole: {failed:?}");
+            assert!(failed.is_empty(), "not read, copied and shown whole: {failed:?}");
+        })
+        .await;
     });
-    let _ = std::fs::remove_dir_all(&local);
 }
 
 /// A measure, nothing asserted on the times: a file of `EYECANSEE_SFTP_MB` MiB (200) read three
@@ -95,31 +93,33 @@ fn sftp_read_speed_live() {
         let (op, _, dir) = place().await;
         let Store::Sftp(server) = &op else { panic!("not SFTP") };
         println!("SPEED pieces of {} bytes (read)", server.session().await.unwrap().read_len);
-        let (big, small) = (format!("{dir}big.bin"), format!("{dir}small.bin"));
-        super::write(&op, &big, &pattern(mb << 20)).await;
-        super::write(&op, &small, &pattern(262_135)).await;
-        for round in 1..=3 {
-            let t = Instant::now();
-            let whole = op.read(&big).await.map(|d| format!("{:.1} MiB/s of {} bytes", mb as f64 / t.elapsed().as_secs_f64(), d.len()));
-            let (got, cancel) = (std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicBool::new(false));
-            let t = Instant::now();
-            let sent = server.send(&big, Span { from: 0, size: (mb << 20) as u64, whole: false }, 4 << 20, &cancel, |part| {
-                got.fetch_add(part.len() as u64, std::sync::atomic::Ordering::Relaxed);
-                async { Ok(()) }
-            });
-            let sent = sent.await.map(|()| format!("{:.1} MiB/s of {} bytes", mb as f64 / t.elapsed().as_secs_f64(), got.into_inner()));
-            println!("SPEED {mb} MiB, round {round}: whole {whole:?}, as a copy {sent:?}");
-        }
-        let mut times = Vec::new();
-        for _ in 0..30 {
-            let t = Instant::now();
-            if let Err(e) = op.read(&small).await {
-                println!("SPEED 262135 bytes: {e:?}");
+        crate::test_live::in_a_folder(&op, &dir, async {
+            let (big, small) = (format!("{dir}big.bin"), format!("{dir}small.bin"));
+            super::write(&op, &big, &pattern(mb << 20)).await;
+            super::write(&op, &small, &pattern(262_135)).await;
+            for round in 1..=3 {
+                let t = Instant::now();
+                let whole = op.read(&big).await.map(|d| format!("{:.1} MiB/s of {} bytes", mb as f64 / t.elapsed().as_secs_f64(), d.len()));
+                let (got, cancel) = (std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicBool::new(false));
+                let t = Instant::now();
+                let sent = server.send(&big, Span { from: 0, size: (mb << 20) as u64, whole: false }, 4 << 20, &cancel, |part| {
+                    got.fetch_add(part.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                    async { Ok(()) }
+                });
+                let sent = sent.await.map(|()| format!("{:.1} MiB/s of {} bytes", mb as f64 / t.elapsed().as_secs_f64(), got.into_inner()));
+                println!("SPEED {mb} MiB, round {round}: whole {whole:?}, as a copy {sent:?}");
             }
-            times.push(t.elapsed());
-        }
-        times.sort();
-        println!("SPEED 262135 bytes, 30 reads: median {:.1?}, fastest {:.1?}, slowest {:.1?}", times[15], times[0], times[29]);
-        op.delete(&dir, Deletion::Permanent).await.unwrap();
+            let mut times = Vec::new();
+            for _ in 0..30 {
+                let t = Instant::now();
+                if let Err(e) = op.read(&small).await {
+                    println!("SPEED 262135 bytes: {e:?}");
+                }
+                times.push(t.elapsed());
+            }
+            times.sort();
+            println!("SPEED 262135 bytes, 30 reads: median {:.1?}, fastest {:.1?}, slowest {:.1?}", times[15], times[0], times[29]);
+        })
+        .await;
     });
 }

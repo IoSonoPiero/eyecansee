@@ -82,40 +82,40 @@ fn spl_the_listing_has_the_size_of_the_file() {
 #[test]
 #[ignore = "needs a real SFTP server where links can be made: EYECANSEE_SFTP"]
 fn spl_links_live() {
-    let dir = std::env::temp_dir().join(format!("eyecansee-spl-live-{}", std::process::id()));
+    let dir = crate::test_folders::Scratch::new("eyecansee-spl-live");
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (op, home, _) = crate::kept::tests::server("EYECANSEE_SFTP").await;
         let Store::Sftp(server) = &op else { panic!("not SFTP") };
         let top = format!("{home}eyecansee-spl-{}/", std::process::id());
         let data: Vec<u8> = (0..200_000).map(|i| (i % 251) as u8).collect();
-        for d in ["", "lf/", "lf-real/"] {
-            op.create_dir(&format!("{top}{d}")).await.unwrap();
-        }
-        for (path, data) in [("lf-real/long.jpg", data.clone()), ("lf/a.jpg", b"made up".to_vec())] {
-            op.write_chunks(&format!("{top}{path}"), data.len() as u64, crate::replace::whole(data)).await.unwrap();
-        }
-        // OpenSSH takes what the link holds first, then where it goes: the other way round makes
-        // nothing here, as "../lf-real/long.jpg" is no place for a new item.
-        let made = server.session().await.unwrap().raw.symlink("../lf-real/long.jpg", format!("/{top}lf/long.jpg")).await;
-        println!("link made: {:?}; listed as {:?} bytes", made.as_ref().map(|s| s.status_code), op.list(&format!("{top}lf/")).await.unwrap().files.iter().map(|f| f.size).collect::<Vec<_>>());
-        let mut seen = Vec::new();
-        for cut in [false, true] {
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            let local = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
-            let clip = Clip { op: op.clone(), base: "sftp://test-spl-live/".into(), paths: vec![format!("{top}lf/")], cut, text: String::new() };
-            let p = Progress::default();
-            let (_, r) = run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p).await;
-            let whole = std::fs::read(dir.join("lf/long.jpg")).unwrap_or_default();
-            let failed = p.failed.lock().unwrap().clone();
-            println!("cut {cut}: {r:?}, {} bytes arrived of {}, not read {failed:?}, the link still there: {}", whole.len(), data.len(), op.exists(&format!("{top}lf/long.jpg")).await);
-            seen.push((r, whole == data));
-        }
-        let real = op.size(&format!("{top}lf-real/long.jpg")).await;
-        op.delete(&top, crate::source::Deletion::Permanent).await.unwrap();
-        println!("the file it led to: {real:?}; {top:?} deleted: {}", !op.exists(top.trim_end_matches('/')).await);
-        assert_eq!(real, Ok(data.len() as u64), "the file the link led to");
-        assert_eq!(seen, [(Ok(()), true), (Ok(()), true)], "(result, arrived whole)");
+        crate::test_live::in_a_folder(&op, &top, async {
+            for d in ["lf/", "lf-real/"] {
+                op.create_dir(&format!("{top}{d}")).await.unwrap();
+            }
+            for (path, data) in [("lf-real/long.jpg", data.clone()), ("lf/a.jpg", b"made up".to_vec())] {
+                op.write_chunks(&format!("{top}{path}"), data.len() as u64, crate::replace::whole(data)).await.unwrap();
+            }
+            // OpenSSH takes what the link holds first, then where it goes: the other way round makes
+            // nothing here, as "../lf-real/long.jpg" is no place for a new item.
+            let made = server.session().await.unwrap().raw.symlink("../lf-real/long.jpg", format!("/{top}lf/long.jpg")).await;
+            println!("link made: {:?}; listed as {:?} bytes", made.as_ref().map(|s| s.status_code), op.list(&format!("{top}lf/")).await.unwrap().files.iter().map(|f| f.size).collect::<Vec<_>>());
+            let mut seen = Vec::new();
+            for cut in [false, true] {
+                let _ = std::fs::remove_dir_all(dir.join("lf"));
+                let local = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+                let clip = Clip { op: op.clone(), base: "sftp://test-spl-live/".into(), paths: vec![format!("{top}lf/")], cut, text: String::new() };
+                let p = Progress::default();
+                let (_, r) = run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p).await;
+                let whole = std::fs::read(dir.join("lf/long.jpg")).unwrap_or_default();
+                let failed = p.failed.lock().unwrap().clone();
+                println!("cut {cut}: {r:?}, {} bytes arrived of {}, not read {failed:?}, the link still there: {}", whole.len(), data.len(), op.exists(&format!("{top}lf/long.jpg")).await);
+                seen.push((r, whole == data));
+            }
+            let real = op.size(&format!("{top}lf-real/long.jpg")).await;
+            println!("the file it led to: {real:?}");
+            assert_eq!(real, Ok(data.len() as u64), "the file the link led to");
+            assert_eq!(seen, [(Ok(()), true), (Ok(()), true)], "(result, arrived whole)");
+        })
+        .await;
     });
-    let _ = std::fs::remove_dir_all(&dir);
 }

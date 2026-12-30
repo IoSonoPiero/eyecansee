@@ -8,7 +8,7 @@
 //! --nocapture`; `sftp_key_refused_live` with a key the server does not know. Any OpenSSH server
 //! with the keys in `authorized_keys` will do, such as one in a container on 127.0.0.1.
 
-use crate::source::{self, Deletion, Store};
+use crate::source::{self, Store};
 use crate::sftp::{Server, Target};
 
 /// The server of `EYECANSEE_SFTP` with the key `key` and `passphrase`, the folder where the test
@@ -51,11 +51,12 @@ fn sftp_key_live() {
         let dir = format!("{}eyecansee-key-test-{secs}/", if s.home { &home } else { &s.dir });
         println!("logged in with {key}{}, rsa {rsa}: {dir}", if passphrase.is_empty() { "" } else { " (passphrase)" });
         let op = Store::Sftp(server);
-        op.create_dir(&dir).await.unwrap();
-        let data: Vec<u8> = (0..1u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
-        crate::replace::write_whole(&op, &format!("{dir}a.bin"), data.clone()).await.unwrap();
-        assert!(op.read(&format!("{dir}a.bin")).await.unwrap() == data, "read back differs");
-        op.delete(&dir, Deletion::Permanent).await.unwrap();
+        crate::test_live::in_a_folder(&op, &dir, async {
+            let data: Vec<u8> = (0..1u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+            crate::replace::write_whole(&op, &format!("{dir}a.bin"), data.clone()).await.unwrap();
+            assert!(op.read(&format!("{dir}a.bin")).await.unwrap() == data, "read back differs");
+        })
+        .await;
     });
 }
 

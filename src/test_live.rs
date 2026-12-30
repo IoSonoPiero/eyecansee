@@ -5,13 +5,15 @@
 //!   `ftp::Server::connect` ask it for every one, whatever the test, and the variables with an address
 //!   are read here, where a wrong one stops the test before anything;
 //! - `~/.ssh` is never read nor written: a folder of its own is in its place (`ssh_dir`);
-//! - of the trash only what comes from a folder of the test is seen (`trashed`).
+//! - of the trash only what comes from a folder of the test is seen (`trashed`);
+//! - a folder made on a server or a phone goes at the end, passed or not (`in_a_folder`);
+//! - a made-up disk is mounted only where the computer does not see it (`own_mounts`).
 //!
 //! A refusal is a failure that says why, never a test passed.
 
 use std::path::{Path, PathBuf};
 
-use crate::source::Error;
+use crate::source::{Deletion, Error, Store};
 
 const LOCAL: [&str; 4] = ["127.0.0.1", "localhost", "::1", "[::1]"];
 
@@ -118,6 +120,56 @@ pub(crate) fn trashed(dir: &Path) -> Vec<::trash::TrashItem> {
     ::trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path().starts_with(&dir)).collect()
 }
 
+/// `check` on the new folder `dir` of `op`, deleted at the end, passed or not. One already there is not
+/// the test's: the test stops, and it stays.
+pub(crate) async fn in_a_folder<T>(op: &Store, dir: &str, check: impl Future<Output = T>) -> T {
+    make(op, dir).await;
+    // On the heap: these are long, and a debug build keeps each on the stack of the test.
+    let checked = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(Box::pin(check))).await;
+    unmake(op, dir, checked).await
+}
+
+/// `in_a_folder` for a test that runs its own steps on `rt`.
+pub(crate) fn in_a_folder_of<T>(rt: &tokio::runtime::Runtime, op: &Store, dir: &str, check: impl FnOnce() -> T) -> T {
+    rt.block_on(make(op, dir));
+    let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(check));
+    rt.block_on(unmake(op, dir, checked))
+}
+
+async fn make(op: &Store, dir: &str) {
+    assert!(!op.is_dir(dir).await, "{dir} already exists");
+    op.create_dir(dir).await.unwrap();
+}
+
+/// The failure of the test before that of the deletion, which is printed.
+async fn unmake<T>(op: &Store, dir: &str, checked: std::thread::Result<T>) -> T {
+    let deleted = op.delete(dir, Deletion::Permanent).await;
+    println!("{dir} deleted: {deleted:?}");
+    let checked = checked.unwrap_or_else(|e| std::panic::resume_unwind(e));
+    deleted.unwrap();
+    checked
+}
+
+/// Stops a test that mounts made-up disks where the whole computer would see them: started by root
+/// without `unshare` it would put them over the real folders.
+#[cfg(target_os = "linux")]
+#[track_caller]
+pub(crate) fn own_mounts() {
+    let of = |process: &str| std::fs::read_link(format!("/proc/{process}/ns/mnt"));
+    apart(of("self"), of("1")).unwrap_or_else(|why| panic!("run inside unshare --user --map-root-user --mount: {why}"));
+}
+
+/// Why the mounts of this process, `own`, may be those of the computer, `system`, if they may. A user
+/// may not ask for the latter, and may not mount there either.
+#[cfg(target_os = "linux")]
+fn apart(own: std::io::Result<PathBuf>, system: std::io::Result<PathBuf>) -> Result<(), String> {
+    match (own, system) {
+        (Ok(_), Err(e)) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(()),
+        (Ok(own), Ok(system)) if own != system => Ok(()),
+        (own, system) => Err(format!("its mounts are {own:?}, the computer's {system:?}")),
+    }
+}
+
 /// Only this computer: names that begin or end as it does are others.
 #[test]
 fn only_the_server_of_this_computer() {
@@ -217,4 +269,42 @@ fn asked_for_nowhere_else() {
     let mut found = Vec::new();
     look(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
     assert!(found.is_empty(), "to ask through test_live: {found:#?}");
+}
+
+/// A folder of a test goes with what is in it when the test passes and when it fails, whose failure is
+/// still the one told; one that was there stays.
+#[test]
+fn a_folder_made_goes_also_when_the_test_fails() {
+    let here = crate::test_folders::Scratch::new("eyecansee-in-a-folder");
+    let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(here.to_str().unwrap())).unwrap());
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let step = |fails: bool| {
+        std::fs::write(here.join("made/a.jpg"), "made up").unwrap();
+        assert!(!fails, "a made-up failure");
+        7
+    };
+    let way = |own_steps: bool, dir: &str, fails: bool| {
+        if own_steps { in_a_folder_of(&rt, &op, dir, || step(fails)) } else { rt.block_on(in_a_folder(&op, dir, async { step(fails) })) }
+    };
+    for own_steps in [false, true] {
+        assert_eq!((way(own_steps, "made/", false), here.join("made").exists()), (7, false), "{own_steps}: passed");
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| way(own_steps, "made/", true))).unwrap_err();
+        assert_eq!((failed.downcast_ref::<&str>(), here.join("made").exists()), (Some(&"a made-up failure"), false), "{own_steps}: failed");
+        std::fs::create_dir(here.join("there")).unwrap();
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| way(own_steps, "there/", false))).is_err(), "{own_steps}: there already");
+        std::fs::remove_dir(here.join("there")).expect("the folder that was there");
+    }
+}
+
+/// The mounts of a process beside those of the computer: the same ones, its own, not to be known.
+#[cfg(target_os = "linux")]
+#[test]
+fn never_the_mounts_of_the_computer() {
+    let (one, other) = (|| Ok(PathBuf::from("mnt:[1]")), || Ok(PathBuf::from("mnt:[2]")));
+    let error = |kind: std::io::ErrorKind| Err(kind.into());
+    assert!(apart(one(), one()).is_err(), "root without unshare");
+    assert_eq!(apart(one(), other()), Ok(()));
+    assert_eq!(apart(one(), error(std::io::ErrorKind::PermissionDenied)), Ok(()), "a user, inside unshare or not");
+    assert!(apart(one(), error(std::io::ErrorKind::NotFound)).is_err());
+    assert!(apart(error(std::io::ErrorKind::NotFound), other()).is_err());
 }

@@ -256,7 +256,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `mtp_long_name_live` (src/loader.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp_ten_deletes_live` (src/loader.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp_two_storages_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
-- `mtp42sd_live` (src/mtp/sd_live.rs): needs the phone with an SD card, EYECANSEE_MTP=<serial> MTP42SD_SIZE=<bytes> MTP42SD_RUN=<label>
+- `mtp42sd_live` (src/mtp/sd_live.rs): needs the phone with an SD card, EYECANSEE_MTP=<serial> MTP42SD_SIZE=<bytes> MTP42SD_RUN=<label>, and MTP42SD_PICTURES=<folder of pictures of the internal storage>/ if not `Download/BingWallpaper/`
 - `mwg_live` (src/mwg/tests.rs): files of your own: EYECANSEE_MWG
 - `nv_many_tiny_pictures` (src/cad_image.rs): a measure for NV other 9 (doubts of 16/12): by name, in --release, --nocapture
 - `occt_engine_cost_live` (src/occt_engine/live_tests.rs): the cost of the CAD engine as a program for each file (#175: its start, then each model read whole, with its bytes): EYECANSEE_OCCT, EYECANSEE_STEP, --nocapture

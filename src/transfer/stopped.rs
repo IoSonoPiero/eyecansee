@@ -248,6 +248,7 @@ fn d16d_a_write_refused_leaves_nothing_here() {
 #[ignore = "mounts a made-up disk: run inside unshare"]
 fn d16d_a_full_disk_live() {
     let dir = temp("full");
+    crate::test_live::own_mounts();
     let mounted = std::process::Command::new("mount").args(["-t", "tmpfs", "-o", "size=8m", "made-up"]).arg(&dir).status().unwrap();
     assert!(mounted.success(), "inside unshare?");
     let op = store(&dir);
@@ -408,6 +409,7 @@ fn soschi_a_disk_gone_the_message_says_where_the_copy_is() {
 #[ignore = "mounts a made-up disk: run inside unshare"]
 fn soschi_a_full_disk_live() {
     let dir = temp("closed-full");
+    crate::test_live::own_mounts();
     let mounted = std::process::Command::new("mount").args(["-t", "tmpfs", "-o", "size=8m", "made-up"]).arg(&dir).status().unwrap();
     assert!(mounted.success(), "inside unshare?");
     crate::test_skip::as_a_user();
@@ -466,24 +468,25 @@ fn d16d_stopped_server_live() {
     rt().block_on(async {
         let (op, home, _) = crate::kept::tests::server("EYECANSEE_SFTP").await;
         let top = format!("{home}eyecansee-stopped-{}/", std::process::id());
-        op.create_dir(&top).await.unwrap();
-        for cut in [false, true] {
-            let place = Place { op: &op, top: &top, big: "big.jpg", size: 96 << 20, cut, waits: false, begin: || {} };
-            for how in ALL {
-                for stop in [Stop::Cancel, Stop::Read] {
-                    stopped(&place, stop, how).await;
-                    println!("{how:?}, {stop:?}, connection dropped {cut}: nothing left");
+        crate::test_live::in_a_folder(&op, &top, async {
+            for cut in [false, true] {
+                let place = Place { op: &op, top: &top, big: "big.jpg", size: 96 << 20, cut, waits: false, begin: || {} };
+                for how in ALL {
+                    for stop in [Stop::Cancel, Stop::Read] {
+                        stopped(&place, stop, how).await;
+                        println!("{how:?}, {stop:?}, connection dropped {cut}: nothing left");
+                    }
+                }
+                // The other program's file goes over the same connection: with 96 MB going up before it,
+                // it waited behind them, up to the silence that gives a connection up (25/12). Here the
+                // copy waits half way instead.
+                let place = Place { size: 3 << 20, waits: true, ..place };
+                for how in [Copy, MoveFolder] {
+                    stopped(&place, Stop::Taken, how).await;
+                    println!("{how:?}, name taken, connection dropped {cut}: nothing left");
                 }
             }
-            // The other program's file goes over the same connection: with 96 MB going up before it,
-            // it waited behind them, up to the silence that gives a connection up (25/12). Here the
-            // copy waits half way instead.
-            let place = Place { size: 3 << 20, waits: true, ..place };
-            for how in [Copy, MoveFolder] {
-                stopped(&place, Stop::Taken, how).await;
-                println!("{how:?}, name taken, connection dropped {cut}: nothing left");
-            }
-        }
-        op.delete(&top, crate::source::Deletion::Permanent).await.unwrap();
+        })
+        .await;
     });
 }

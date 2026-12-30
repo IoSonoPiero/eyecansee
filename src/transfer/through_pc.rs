@@ -714,17 +714,28 @@ mod tests {
             let phone = Store::Mtp(crate::mtp::Phone::shared(&serial));
             let root = phone.list("").await.unwrap();
             let size = phone.size(&big).await.unwrap();
+            assert!(size >= BIG, "{big} has {size} bytes: read whole before Cancel is seen");
             let dest = format!("{}EyeCanSee-big-cancelled.mp4", root.dirs[1]);
+            assert!(!phone.exists(&dest).await, "{dest} already exists");
             let p = Progress::default();
+            // Once its first bytes arrived: the reading is under way, not the look at the room there is.
             let cancel = async {
-                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                let wait = crate::test_wait::Wait::new();
+                while p.done.load(Ordering::Relaxed) == 0 {
+                    wait.check(|| format!("the first bytes of {big}"));
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                }
                 p.cancel.store(true, Ordering::Relaxed);
             };
             let (r, ()) = tokio::join!(copy(&phone, &big, (&phone, &dest, Some(false)), size, &p.cancel, &p), cancel);
+            let left = phone.exists(&dest).await;
+            if left {
+                println!("{dest} deleted: {:?}", phone.delete(&dest, Deletion::Permanent).await);
+            }
             assert!(matches!(r, Err(Fail::Stop((id, _))) if id == "error-cancelled"), "{:?}", r.err().map(|(Fail::Stop(e) | Fail::Source(e))| e));
             let listed = tokio::time::timeout(std::time::Duration::from_secs(20), phone.list(&crate::source::parent(&big))).await;
             assert!(matches!(listed, Ok(Ok(_))), "the phone did not answer after Cancel: {:?}", listed.map(|l| l.map(|l| l.files.len())));
-            assert!(!phone.exists(&dest).await, "nothing left at the destination");
+            assert!(!left, "nothing left at the destination");
         });
     }
 

@@ -781,34 +781,35 @@ mod tests {
             let op = &server.op;
             let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
             let dir = format!("{}eyecansee-xmp-{secs}/", server.dir);
-            op.create_dir(&dir).await.unwrap();
-            let names = |d: String| async move {
-                let mut v: Vec<String> = op.names(&d).await.unwrap_or_default().into_iter().collect();
-                v.sort();
-                v
-            };
-            let clip = Clip { op: f.op.clone(), base: "local-test://".into(), paths: vec!["d/a.CR2".into(), "d/b.jpg".into()], cut: false, text: String::new() };
-            run(&clip, op, &server.base, &dir, &Default::default(), &Progress::default()).await.1.unwrap();
-            assert_eq!(names(dir.clone()).await, ["a.CR2", "a.CR2.xmp", "a.xmp", "b.jpg", "b.jpg.xmp"]);
-            rename(op, &format!("{dir}a.CR2"), "sea.CR2").await.unwrap();
-            assert_eq!(names(dir.clone()).await, ["b.jpg", "b.jpg.xmp", "sea.CR2", "sea.CR2.xmp", "sea.xmp"]);
-            // #434: the capitals only, with its sidecars, through a free name on the server.
-            rename(op, &format!("{dir}sea.CR2"), "SEA.CR2").await.unwrap();
-            assert_eq!(names(dir.clone()).await, ["SEA.CR2", "SEA.CR2.xmp", "SEA.xmp", "b.jpg", "b.jpg.xmp"]);
-            rename(op, &format!("{dir}SEA.CR2"), "sea.CR2").await.unwrap();
-            delete(op, &format!("{dir}sea.CR2"), Deletion::TrashFolder, &mut Folders::new()).await.unwrap();
-            let trash = format!("{dir}{TRASH_DIR}/");
-            assert_eq!(names(trash.clone()).await, ["sea.CR2", "sea.CR2.xmp", "sea.xmp"]);
-            restore(op, &format!("{trash}sea.CR2"), Conflict::Ask, &mut Folders::new()).await.unwrap();
-            assert_eq!(names(dir.clone()).await, [TRASH_DIR, "b.jpg", "b.jpg.xmp", "sea.CR2", "sea.CR2.xmp", "sea.xmp"]);
-            let back = Clip { op: op.clone(), base: server.base.clone(), paths: vec![format!("{dir}b.jpg")], cut: true, text: String::new() };
-            let (gone, r) = run(&back, &f.op, "local-test://", "e/", &Default::default(), &Progress::default()).await;
-            r.unwrap();
-            assert_eq!(gone, [format!("{dir}b.jpg")]);
-            assert_eq!(f.files("e"), s(&[("b.jpg", "jpg"), ("b.jpg.xmp", "dk")]));
-            assert_eq!(names(dir.clone()).await, [TRASH_DIR, "sea.CR2", "sea.CR2.xmp", "sea.xmp"]);
-            op.delete(&dir, Deletion::Permanent).await.unwrap();
-            println!("server: all as expected");
+            crate::test_live::in_a_folder(op, &dir, async {
+                let names = |d: String| async move {
+                    let mut v: Vec<String> = op.names(&d).await.unwrap_or_default().into_iter().collect();
+                    v.sort();
+                    v
+                };
+                let clip = Clip { op: f.op.clone(), base: "local-test://".into(), paths: vec!["d/a.CR2".into(), "d/b.jpg".into()], cut: false, text: String::new() };
+                run(&clip, op, &server.base, &dir, &Default::default(), &Progress::default()).await.1.unwrap();
+                assert_eq!(names(dir.clone()).await, ["a.CR2", "a.CR2.xmp", "a.xmp", "b.jpg", "b.jpg.xmp"]);
+                rename(op, &format!("{dir}a.CR2"), "sea.CR2").await.unwrap();
+                assert_eq!(names(dir.clone()).await, ["b.jpg", "b.jpg.xmp", "sea.CR2", "sea.CR2.xmp", "sea.xmp"]);
+                // #434: the capitals only, with its sidecars, through a free name on the server.
+                rename(op, &format!("{dir}sea.CR2"), "SEA.CR2").await.unwrap();
+                assert_eq!(names(dir.clone()).await, ["SEA.CR2", "SEA.CR2.xmp", "SEA.xmp", "b.jpg", "b.jpg.xmp"]);
+                rename(op, &format!("{dir}SEA.CR2"), "sea.CR2").await.unwrap();
+                delete(op, &format!("{dir}sea.CR2"), Deletion::TrashFolder, &mut Folders::new()).await.unwrap();
+                let trash = format!("{dir}{TRASH_DIR}/");
+                assert_eq!(names(trash.clone()).await, ["sea.CR2", "sea.CR2.xmp", "sea.xmp"]);
+                restore(op, &format!("{trash}sea.CR2"), Conflict::Ask, &mut Folders::new()).await.unwrap();
+                assert_eq!(names(dir.clone()).await, [TRASH_DIR, "b.jpg", "b.jpg.xmp", "sea.CR2", "sea.CR2.xmp", "sea.xmp"]);
+                let back = Clip { op: op.clone(), base: server.base.clone(), paths: vec![format!("{dir}b.jpg")], cut: true, text: String::new() };
+                let (gone, r) = run(&back, &f.op, "local-test://", "e/", &Default::default(), &Progress::default()).await;
+                r.unwrap();
+                assert_eq!(gone, [format!("{dir}b.jpg")]);
+                assert_eq!(f.files("e"), s(&[("b.jpg", "jpg"), ("b.jpg.xmp", "dk")]));
+                assert_eq!(names(dir.clone()).await, [TRASH_DIR, "sea.CR2", "sea.CR2.xmp", "sea.xmp"]);
+                println!("server: all as expected");
+            })
+            .await;
         });
     }
 

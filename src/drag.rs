@@ -1043,7 +1043,7 @@ pub(crate) mod tests {
         if own_folder("drag::tests::drag_server_live") {
             return;
         }
-        use crate::source::{self, Deletion, Store};
+        use crate::source::{self, Store};
         let url = crate::test_live::address("EYECANSEE_SFTP");
         let local = folder("drag-live", &["x.png"]);
         let png = std::fs::read(local.join("x.png")).unwrap();
@@ -1051,46 +1051,40 @@ pub(crate) mod tests {
         let s = source::open(&url).unwrap();
         let Store::Sftp(server) = &s.op else { panic!("not SFTP") };
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-        let dir = rt.block_on(async {
-            let home = server.home().await.unwrap();
-            let dir = format!("{}eyecansee-drag-{secs}/", if s.home { &home } else { &s.dir });
-            s.op.create_dir(&dir).await.unwrap();
+        let home = rt.block_on(server.home()).unwrap();
+        let dir = format!("{}eyecansee-drag-{secs}/", if s.home { &home } else { &s.dir });
+        let sent = async {
             for name in ["a.png", "b.png"] {
-                let (tx, rx) = tokio::sync::mpsc::channel(1);
-                tx.send(Ok(bytes::Bytes::from(png.clone()))).await.unwrap();
-                drop(tx);
-                s.op.write_chunks(&format!("{dir}{name}"), png.len() as u64, rx).await.unwrap();
+                crate::replace::write_whole(&s.op, &format!("{dir}{name}"), png.clone()).await.unwrap();
             }
-            dir
-        });
-        // The server's root, with its login, then the new folder.
-        let after = url.find("://").unwrap() + 3;
-        let end = url[after..].find('/').map_or(url.len(), |i| after + i);
-        let address = format!("{}/{dir}", &url[..end]);
-        let mut h = Harness::new(&local);
-        let ctx = h.ctx.clone();
-        h.app.open_source(&ctx, &address);
-        h.until(|a| a.base.starts_with("sftp://") && a.files().len() == 2, "the folder on the server listed");
-        h.frame(Vec::new());
-        let at_home = |h: &Harness| {
-            let d = h.app.drag.now.as_ref().expect("a drag under way");
-            d.seen.iter().find(|(_, t)| matches!(&t.to, To::Address(a) if std::path::Path::new(a) == local)).map(|(r, _)| r.center()).expect("the computer's folder not a place to drop")
         };
-        for (i, (name, mods)) in [("a.png", Modifiers::NONE), ("b.png", Modifiers::SHIFT)].into_iter().enumerate() {
-            let c = cells(&h);
-            drag_to(&mut h, c[i].center(), c[i].center() + vec2(40.0, 40.0));
-            let at = at_home(&h);
-            h.frame(vec![Event::PointerMoved(at)]);
-            drop_at(&mut h, at, mods);
-            h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && local.join(name).exists(), "the photo on this computer");
-            eprintln!("{name}: on this computer; the grid has {} files", h.app.files().len());
-            assert_eq!(h.app.files().len(), 2 - i, "{name}: the grid after the drop");
-        }
-        let left = rt.block_on(async {
-            let left = (s.op.exists(&format!("{dir}a.png")).await, s.op.exists(&format!("{dir}b.png")).await);
-            s.op.delete(&dir, Deletion::Permanent).await.unwrap();
-            left
+        crate::test_live::in_a_folder_of(&rt, &s.op, &dir, || {
+            rt.block_on(sent);
+            // The server's root, with its login, then the new folder.
+            let after = url.find("://").unwrap() + 3;
+            let end = url[after..].find('/').map_or(url.len(), |i| after + i);
+            let address = format!("{}/{dir}", &url[..end]);
+            let mut h = Harness::new(&local);
+            let ctx = h.ctx.clone();
+            h.app.open_source(&ctx, &address);
+            h.until(|a| a.base.starts_with("sftp://") && a.files().len() == 2, "the folder on the server listed");
+            h.frame(Vec::new());
+            let at_home = |h: &Harness| {
+                let d = h.app.drag.now.as_ref().expect("a drag under way");
+                d.seen.iter().find(|(_, t)| matches!(&t.to, To::Address(a) if std::path::Path::new(a) == local)).map(|(r, _)| r.center()).expect("the computer's folder not a place to drop")
+            };
+            for (i, (name, mods)) in [("a.png", Modifiers::NONE), ("b.png", Modifiers::SHIFT)].into_iter().enumerate() {
+                let c = cells(&h);
+                drag_to(&mut h, c[i].center(), c[i].center() + vec2(40.0, 40.0));
+                let at = at_home(&h);
+                h.frame(vec![Event::PointerMoved(at)]);
+                drop_at(&mut h, at, mods);
+                h.until(|a| a.transfer.is_none() && a.paste_ask.is_none() && local.join(name).exists(), "the photo on this computer");
+                eprintln!("{name}: on this computer; the grid has {} files", h.app.files().len());
+                assert_eq!(h.app.files().len(), 2 - i, "{name}: the grid after the drop");
+            }
+            let there = async |name: &str| s.op.exists(&format!("{dir}{name}")).await;
+            assert_eq!(rt.block_on(async { (there("a.png").await, there("b.png").await) }), (true, false), "on the server after a copy and a move: a.png stays, b.png goes");
         });
-        assert_eq!(left, (true, false), "on the server after a copy and a move: a.png stays, b.png goes");
     }
 }
