@@ -261,8 +261,9 @@ pub(super) async fn delete(from: &Store, src: &str, copied: &[String], p: &Progr
 /// one stopped it, and the files after it stayed too), unless the source answers nothing any more
 /// (`source_gone`) or its folder cannot be reached either (as `super::left_out`). Not found: gone meanwhile, nothing to keep; but
 /// an FTP server may answer so for a file it does not let go (vsftpd), which is still there then.
-/// On this computer one no longer of the size copied stays too: another program wrote in it since,
-/// and the copy does not have that (SPG, 24/12); on a server or a phone, `last_look`.
+/// On this computer one no longer of the size copied, or of the date it had before (audit 30/12 F30b.1),
+/// stays too: another program wrote in it since, and the copy does not have that (SPG, 24/12); on a server
+/// or a phone, `last_look`.
 async fn remove_file(from: &Store, path: &str, p: &Progress) -> Result<bool, Error> {
     // OpenDAL says "deleted" of a file of this computer that is not there: so it would of every one
     // on a disk taken out, still there with it (D16D). Its folder tells the two apart; the delete is
@@ -278,6 +279,10 @@ async fn remove_file(from: &Store, path: &str, p: &Progress) -> Result<bool, Err
             }
             Ok(now) if sent.is_some_and(|sent| sent != now) => {
                 log!("move: {path:?} copied, but it stays: {now} bytes now, {sent:?} copied");
+                return Ok(false);
+            }
+            Ok(_) if p.last.rewritten(from, path).await => {
+                log!("move: {path:?} copied, but it stays: written again since");
                 return Ok(false);
             }
             _ => {}

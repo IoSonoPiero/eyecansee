@@ -212,6 +212,28 @@ fn spg_grown_after_its_copy_stays() {
     assert_eq!(d.names("to/f"), ["a.jpg", "a.jpg.xmp", "b.mp4"]);
 }
 
+/// Audit 30/12 F30b.1: written again with as many bytes once copied, before the originals go (the stars of a
+/// photo in its `.xmp`, by another program): the original stays, told as one that grew.
+#[test]
+fn written_again_as_long_after_its_copy_stays() {
+    let d = Folders::new("again");
+    for (path, data) in [("from/f/a.jpg", "photo"), ("from/f/a.jpg.xmp", "stars 3"), ("from/f/c.jpg", "other")] {
+        d.write(path, data.as_bytes());
+    }
+    d.write("from/f/z.mp4", &vec![7; BIG]);
+    let half = |p: &Progress| p.done.load(Ordering::Relaxed) >= 2 << 20;
+    let again = || {
+        d.write("from/f/a.jpg.xmp", b"stars 4");
+        // Whatever the clock of the disk tells apart.
+        crate::source::set_modified(&d.0.join("from/f/a.jpg.xmp"), std::time::SystemTime::now() + std::time::Duration::from_secs(60)).unwrap();
+    };
+    let (_, r, p) = rt().block_on(pasted(d.store("from"), &d.store("to"), &["f/"], true, half, again));
+    assert_eq!((r, not_read(&p)), (Ok(()), vec![]));
+    assert_eq!(d.text("from/f/a.jpg.xmp").as_deref(), Some("stars 4"), "what was written since is lost");
+    assert_eq!(d.names("from/f"), ["a.jpg.xmp"], "the others went");
+    assert_eq!(p.kept.load(Ordering::Relaxed), 1);
+}
+
 /// On an SFTP server; then the same file, no longer written, moves with no word.
 #[test]
 fn spg_a_file_grown_is_left_out_from_sftp() {
