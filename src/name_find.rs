@@ -15,6 +15,9 @@ use crate::{App, Focus};
 pub(crate) struct Names {
     pub(crate) jump: Option<Jump>,
     pub(crate) filter: Option<Filter>,
+    /// The picture opened by its address or from the duplicates: shown in the folder open also when
+    /// View > Show leaves it out (audit 30/12 N28.1), until another folder opens or Show is chosen.
+    pub(crate) asked: Option<String>,
     /// Whether each folder tells capitals apart, for the names typed in it (#434).
     pub(crate) folds: crate::name_case::Folds,
 }
@@ -98,10 +101,18 @@ impl App {
         let new = name_match::filtered(full, &f.text);
         // Never the text typed, only how many characters (the guide, Options > Diagnostics).
         log!("filter {} characters: {} folders, {} files of {}", f.text.chars().count(), new.dirs.len(), new.files.len(), full.dirs.len() + full.files.len());
-        let shown: HashSet<&str> = new.dirs.iter().map(String::as_str).chain(new.files.iter().map(|f| f.path.as_str())).collect();
-        self.marked.retain(|p| shown.contains(p.as_str()));
         let dir = self.dir.clone();
         self.swap_listing(&dir, new);
+        self.marks_shown();
+    }
+
+    /// Only the marks of what the open folder shows are left.
+    pub(crate) fn marks_shown(&mut self) {
+        let Some(Ok(l)) = self.listings.get(&self.dir) else { return };
+        if !self.marked.is_empty() {
+            let shown: HashSet<&str> = l.dirs.iter().map(String::as_str).chain(l.files.iter().map(|f| f.path.as_str())).collect();
+            self.marked.retain(|p| shown.contains(p.as_str()));
+        }
     }
 
     /// Esc, the ✕ or another folder: the filter closes, and its folder shows everything again.

@@ -64,7 +64,7 @@ La scelta vale per tutte le cartelle finché non la cambi. La barra di stato con
 
 **Ctrl + I**, o **Visualizza > Filtra…**, mostra solo le cartelle e i file il cui nome **contiene** ciò che scrivi nel campo sopra la griglia (`mare`), o che **corrispondono** quando c'è un **\*** (`*.jpg`: i nomi che finiscono con `.jpg`; `IMG_*`: quelli che cominciano con `IMG_`). La griglia segue mentre scrivi. **Invio** o **↓** tornano alla griglia col filtro acceso, e **Ctrl + I** di nuovo al campo. La barra di stato dice che il filtro è acceso e quanti elementi mostra (**Filtro "mare": 3 su 40**).
 
-Col filtro acceso il visore, il carosello e **Ctrl + A** vedono solo i file mostrati, e un file che il filtro nasconde non è più selezionato. **Esc**, o il pulsante ![Chiudi](icon://x) in fondo al campo, lo chiude e mostra di nuovo tutto; lo stesso aprendo un'altra cartella. Per il filtro la cartella non viene riletta, quindi è veloce anche su telefoni e server; **F5** lo mantiene.
+Col filtro acceso il visore, il carosello e **Ctrl + A** vedono solo i file mostrati, e un file che il filtro nasconde non è più selezionato. **Esc**, o il pulsante ![Chiudi](icon://x) in fondo al campo, lo chiude e mostra di nuovo tutto; lo stesso aprendo un'altra cartella, o un'immagine che il filtro nasconde (dalla barra dell'indirizzo, o dalla pagina dei duplicati). Per il filtro la cartella non viene riletta, quindi è veloce anche su telefoni e server; **F5** lo mantiene.
 
 ## Grandezza delle miniature
 

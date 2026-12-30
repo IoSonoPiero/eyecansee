@@ -109,7 +109,8 @@ pub(crate) fn default_name(address: &str, devices: &[Device]) -> String {
 
 /// Why a bookmark cannot be opened now (Fluent id): a phone that is not connected, a place on
 /// this computer that does not exist (deleted, or on a disk that is not connected). `None` when it
-/// looks fine, and for servers, which say what is wrong only once connected.
+/// looks fine, and for servers and shares of the network, which say what is wrong only once opened: a
+/// share that does not answer, asked here, held the window (audit 30/12, E.9).
 pub(crate) fn missing(address: &str, devices: &[Device]) -> Option<&'static str> {
     if devices::phone_missing(address, devices) {
         return Some("bm-missing-phone");
@@ -120,6 +121,9 @@ pub(crate) fn missing(address: &str, devices: &[Device]) -> Option<&'static str>
         Some(u) if u.scheme() == "file" => u.to_file_path().ok()?,
         Some(_) => return None,
     };
+    if crate::share_wait::network_address(address) {
+        return None;
+    }
     (!path.exists()).then_some("bm-missing-place")
 }
 
@@ -578,6 +582,20 @@ mod tests {
         assert_eq!(missing("mtp://ABCD1234EFGH/Internal storage/", &[]), Some("bm-missing-phone"));
         assert_eq!(missing("sftp://me@nas.lan/srv/", &[]), None);
         assert_eq!(missing("ftp://nas.lan/Photos/", &[]), None);
+    }
+
+    /// Audit 30/12 E.9: a folder of a share of the network, also one never opened in this run, is not looked for on the
+    /// window's thread, which stood still with its server off: the opening looks, on a thread, and says it.
+    #[test]
+    fn a_place_of_the_network_is_not_looked_for() {
+        let gone = std::env::temp_dir().join(format!("eyecansee-bookmarks-made-up-{}/", std::process::id())).display().to_string();
+        assert_eq!(missing(&gone, &[]), Some("bm-missing-place"));
+        crate::watch::AS_NETWORK.set(true);
+        let seen = missing(&gone, &[]);
+        crate::watch::AS_NETWORK.set(false);
+        assert_eq!(seen, None, "looked for on a share");
+        #[cfg(windows)]
+        assert_eq!(missing(r"\\made-up-server\share\folder\", &[]), None);
     }
 
     /// An address changed in Configure… is read as in the address bar, and kept as the bar shows it.

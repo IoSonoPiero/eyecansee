@@ -149,11 +149,13 @@ impl App {
 
     /// `insert_listing` of a listing read fine, with none to follow its files from.
     fn insert_read(&mut self, dir: &str, new: Listing) {
-        if let Some(Err(_)) = self.listings.insert(dir.to_string(), Ok(new))
-            && dir == self.dir
-        {
-            self.drop_images();
-            self.meta = None;
+        let before = self.listings.insert(dir.to_string(), Ok(new));
+        if dir == self.dir {
+            if let Some(Err(_)) = before {
+                self.drop_images();
+                self.meta = None;
+            }
+            self.marks_shown();
         }
     }
 
@@ -662,11 +664,9 @@ mod tests {
         let here = h.app.dir.clone();
         h.app.listing_pending.insert(here.clone());
         h.app.tx.send(listed(&h, &["a.png"])).unwrap();
-        for _ in 0..5 {
-            h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        h.frame(Vec::new());
         assert_eq!(h.app.files().len(), 1, "nothing asked the folder again: the reading as it came");
+        assert!(h.app.listing_pending.is_empty() && !h.app.relist_again.contains(&here), "no reading more on its way");
         h.app.listing_pending.insert(here.clone());
         h.app.relist(here.clone());
         assert!(h.app.relist_again.contains(&here), "asked again while one is on its way");

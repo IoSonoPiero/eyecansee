@@ -885,6 +885,14 @@ pub(crate) mod tests {
         (h, dir)
     }
 
+    /// The share of the folder `dir`, held (`Held::Silent`), once something is asked of it: as if it had been
+    /// silent for longer than `GIVE_UP`, which is not waited for (audit 30/12 N29.3).
+    fn silent_too_long(h: &mut Harness, dir: &Path) {
+        let place = dir.to_string_lossy().into_owned();
+        h.until(|_| asked(&place), "the share asked");
+        age(&place, GIVE_UP + Duration::from_secs(1));
+    }
+
     pub(crate) fn at_home(a: &crate::App) -> bool {
         let home = crate::navigation::home_or("/");
         format!("{}{}", a.base, a.dir).trim_end_matches('/') == home.trim_end_matches('/') && !a.opening()
@@ -939,6 +947,7 @@ pub(crate) mod tests {
         let (mut h, dir) = on_share("lost-silent", &["a.png"]);
         let _held = hold(&dir, Held::Silent);
         // By `GIVE_UP` alone: the share, held, never answers, not even with an error.
+        silent_too_long(&mut h, &dir);
         h.until(at_home, "back home");
         h.until(|a| matches!(a.listings.get(&a.dir), Some(Ok(_))), "home listed");
         assert!(said_unreached(&h.app), "not said: {:?} {:?}", h.app.status.status_note, h.app.error);
@@ -1014,6 +1023,7 @@ pub(crate) mod tests {
         h.app.set_dir(sub);
         h.frame(Vec::new());
         assert!(h.app.list_hidden(), "the grid not turning");
+        silent_too_long(&mut h, &dir);
         h.until(at_home, "back home");
         assert!(said_unreached(&h.app), "not said: {:?}", h.app.error);
     }
@@ -1030,6 +1040,7 @@ pub(crate) mod tests {
         let _held = hold(&dir, Held::Silent);
         let path = h.app.files()[0].path.clone();
         h.app.start_delete(vec![path], crate::source::Deletion::Permanent);
+        silent_too_long(&mut h, &dir);
         h.until(at_home, "back home");
         let said = h.app.error.clone();
         assert!(said_unreached(&h.app), "not said: {said:?}");
@@ -1067,6 +1078,7 @@ pub(crate) mod tests {
         let first = h.app.i18n.t_plain("place-unreached-home", &[("place", &name)]);
         let said = h.app.i18n.t_plain("delete-not-done-unreached", &[("n", "1"), ("name", "a.png"), ("folder", &name)]);
         h.app.start_delete(vec![path.clone()], crate::source::Deletion::Permanent);
+        silent_too_long(&mut h, &dir);
         h.until(at_home, "back home");
         assert_eq!(h.app.error, Some(first), "the place out of reach not said by its name");
         let eio = ("error-detail", "Input/output error (os error 5)".to_string());

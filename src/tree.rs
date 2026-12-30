@@ -1,9 +1,10 @@
 //! Left panel: the Devices block (after the Bookmarks block, `bookmark_panel`) and the folder tree
-//! of "This computer", with their keys (Tab between the parts of the window: `tab_order`).
+//! of "This computer" (their keys: `tree_keys`; Tab between the parts of the window: `tab_order`).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use eframe::egui::{self, Color32, Key, Rect, ScrollArea, Ui, collapsing_header::CollapsingState};
+use eframe::egui::{self, Color32, Rect, ScrollArea, Ui, collapsing_header::CollapsingState};
 
 use crate::actions::Act;
 use crate::browser::{context_menu, focus_frame, selection_fill};
@@ -110,101 +111,12 @@ impl App {
             crate::devices::mount(block.clone(), self.tx.clone(), ctx.clone());
         } else if d.path == self.base {
             self.set_dir(String::new());
-        } else if let Some(at) = disk_start(&self.last_dirs, &d.path, |f| std::path::Path::new(f).is_dir()) {
+        // On the network the last folder is not looked for: a share that does not answer held the window
+        // (audit 30/12 N04.d7).
+        } else if let Some(at) = disk_start(&self.last_dirs, &d.path, |f| crate::share_wait::network_address(f) || std::path::Path::new(f).is_dir()) {
             if self.base == "/" { self.set_dir(at.trim_start_matches('/').to_string()) } else { self.open_source(ctx, &at) }
         } else {
             self.open_back(ctx, &d.path);
-        }
-    }
-
-    /// The row (`tree_rows`) of the device `i` of the Devices block, if it is a tree: the one in use.
-    pub(crate) fn device_node(&self, i: usize) -> Option<usize> {
-        let d = self.devices.iter().filter(|d| !d.internal).nth(i)?;
-        let dir = if d.path == self.base { "" } else { d.path.trim_start_matches('/') };
-        self.tree_rows.get(..self.tree_split)?.iter().position(|(_, r)| r == dir)
-    }
-
-    /// In the Devices block: up and down change the highlighted device, Enter opens it.
-    pub(crate) fn devices_keys(&mut self, ctx: &egui::Context, i: usize) {
-        if ctx.egui_wants_keyboard_input() {
-            return;
-        }
-        let (down, up, enter, right, left) = ctx.input(|k| {
-            let p = |key| k.key_pressed(key);
-            (p(Key::ArrowDown), p(Key::ArrowUp), p(Key::Enter), p(Key::ArrowRight), p(Key::ArrowLeft))
-        });
-        let external = self.external();
-        let node = self.device_node(i).and_then(|at| Some((at, CollapsingState::load(ctx, self.tree_rows[at].0)?)));
-        let open = node.as_ref().is_some_and(|(_, s)| s.is_open());
-        // Right and left open and close it.
-        if (right || left) && let Some((_, mut state)) = node {
-            state.set_open(right);
-            state.store(ctx);
-        } else if down && open && let Some((at, _)) = node {
-            // Open: down enters its first folder and the arrows move to the tree.
-            let (_, dir) = &self.tree_rows[at];
-            if let Some((_, child)) = self.tree_rows.get(at + 1).filter(|(_, c)| c.starts_with(dir.as_str()) && c != dir) {
-                let child = child.clone();
-                self.focus = Focus::Tree;
-                self.set_dir(child);
-            }
-        } else if down && i + 1 < external.len() {
-            self.focus = Focus::Devices(i + 1);
-            self.scroll_to_device = true;
-        } else if up && i > 0 {
-            self.focus = Focus::Devices(i - 1);
-            self.scroll_to_device = true;
-        } else if enter && let Some(d) = external.get(i) {
-            self.open_device(ctx, d);
-        }
-    }
-
-    /// Arrows in the tree: down and up move to the next or previous node; right opens the node,
-    /// or if it is already open goes to the first subfolder; left closes it, or if closed goes up.
-    pub(crate) fn tree_keys(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() {
-            return;
-        }
-        let (down, up, right, left, back) = ctx.input(|i| {
-            let k = |key| i.key_pressed(key);
-            (k(Key::ArrowDown), k(Key::ArrowUp), k(Key::ArrowRight), k(Key::ArrowLeft), k(Key::Backspace))
-        });
-        if back {
-            self.go_up();
-            return;
-        }
-        let Some(at) = self.tree_rows.iter().position(|(_, d)| *d == self.dir) else { return };
-        let (id, dir) = self.tree_rows[at].clone();
-        let mut state = CollapsingState::load(ctx, id);
-        let open = state.as_ref().is_some_and(|s| s.is_open());
-        let next = self.tree_rows.get(at + 1).map(|(_, d)| d.clone());
-        let target = if down {
-            next
-        } else if up {
-            at.checked_sub(1).map(|i| self.tree_rows[i].1.clone())
-        } else if right && !open {
-            if let Some(s) = &mut state {
-                s.set_open(true);
-            }
-            None
-        } else if right {
-            next.filter(|d| d.starts_with(&dir) && *d != dir)
-        } else if left && open {
-            if let Some(s) = &mut state {
-                s.set_open(false);
-            }
-            None
-        } else if left {
-            let parent = source::parent(&dir);
-            (!dir.is_empty() && self.tree_rows.iter().any(|(_, d)| *d == parent)).then_some(parent)
-        } else {
-            None
-        };
-        if let Some(s) = state {
-            s.store(ctx);
-        }
-        if let Some(d) = target {
-            self.set_dir(d);
         }
     }
 
@@ -612,15 +524,16 @@ impl App {
             Some(Ok(listing)) => {
                 let mut size = None;
                 let by_date = self.settings.sort_by == crate::settings::SortBy::Date;
-                for child in rows_under(&listing.dirs, dir, &self.dir, by_date) {
+                let rows = self.tree_scroll.rows.of(&listing.dirs, dir, &self.dir, by_date);
+                for child in rows.iter() {
                     // Only in the tree of "This computer": a phone's or a server's root is "" too.
                     #[cfg(feature = "shots")]
-                    if self.base == "/" && crate::shots::tree_hides(dir, &child) {
+                    if self.base == "/" && crate::shots::tree_hides(dir, child) {
                         continue;
                     }
-                    let label = if source::is_trash(&child) { self.i18n.t("trash") } else { self.item_name(&child) };
-                    let id = ui.make_persistent_id((salt, &child));
-                    let closed = !self.dir.starts_with(&child) && closed_row(ui.ctx(), id);
+                    let label = if source::is_trash(child) { self.i18n.t("trash") } else { self.item_name(child) };
+                    let id = ui.make_persistent_id((salt, child));
+                    let closed = !self.dir.starts_with(child) && closed_row(ui.ctx(), id);
                     if let Some(RowSize { pitch, beside }) = size
                         && closed
                         && !near_view(ui, pitch)
@@ -628,11 +541,11 @@ impl App {
                         if in_computer(salt) {
                             self.tree_scroll.tops.push(ui.cursor().top());
                         }
-                        self.row_out_of_view(ui, id, child, pitch, beside + name_width(ui, &label));
+                        self.row_out_of_view(ui, id, child.clone(), pitch, beside + name_width(ui, &label));
                         continue;
                     }
                     let at = ui.cursor().min;
-                    let rect = self.tree_node(ui, salt, child, Icon::Folder, &label, may_reveal).0.rect;
+                    let rect = self.tree_node(ui, salt, child.clone(), Icon::Folder, &label, may_reveal).0.rect;
                     if size.is_none() && closed && closed_row(ui.ctx(), id) {
                         size = Some(RowSize { pitch: ui.cursor().top() - at.y, beside: rect.right() - at.x - name_width(ui, &label) });
                     }
@@ -722,6 +635,33 @@ pub(crate) struct TreeScroll {
     reveal: Option<Rect>,
     /// Where to scroll it in the next frame, from the top left of its rows.
     next: Option<egui::Vec2>,
+    rows: RowsKept,
+}
+
+/// The rows under each folder open in the tree (`rows_under`), kept while nothing changes: they were
+/// sorted again at every frame (audit 30/12 N04.6). `open`, `by_date`: what they are for.
+#[derive(Default)]
+struct RowsKept {
+    open: String,
+    by_date: bool,
+    /// By folder: its subfolders as listed, and its rows.
+    of: HashMap<String, (Vec<String>, Arc<[String]>)>,
+}
+
+impl RowsKept {
+    fn of(&mut self, dirs: &[String], dir: &str, open: &str, by_date: bool) -> Arc<[String]> {
+        if self.open != open || self.by_date != by_date {
+            *self = Self { open: open.to_string(), by_date, of: HashMap::new() };
+        }
+        if let Some((listed, rows)) = self.of.get(dir)
+            && listed == dirs
+        {
+            return rows.clone();
+        }
+        let rows: Arc<[String]> = rows_under(dirs, dir, open, by_date).into();
+        self.of.insert(dir.to_string(), (dirs.to_vec(), rows.clone()));
+        rows
+    }
 }
 
 /// The start of the row `row` that the tree scrolls by itself to show in a view `view` wide: up to
@@ -1053,15 +993,13 @@ mod tests {
         if own_folder("tree::tests::a_share_open_not_revealed_in_the_tree") {
             return;
         }
+        crate::devices::UNWATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
         let root = folder("tree-share", &["a.png"]);
         std::fs::create_dir_all(root.join("gvfs/media/2024")).unwrap();
         let mut h = Harness::new(&root);
         let here = h.app.dir.clone();
         let gvfs = format!("{here}gvfs/");
         h.until(|app| app.tree_rows.iter().any(|(_, d)| *d == gvfs), "the test folder open in the tree");
-        // The shares of this computer, sent once at the start by `network::watch`, taken in first.
-        h.frame(Vec::new());
-        h.frame(Vec::new());
         h.app.shares.network = vec![Share { name: "media (nas)".into(), path: format!("/{gvfs}media/"), unc: None }];
         h.app.set_dir(format!("{gvfs}media/2024/"));
         settle(&mut h);
@@ -1080,13 +1018,11 @@ mod tests {
         if own_folder("tree::tests::an_internal_disk_under_this_computer") {
             return;
         }
+        crate::devices::UNWATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
         let root = folder("tree-internal", &["a.png"]);
         std::fs::create_dir_all(root.join("mnt/disk/2024/sea")).unwrap();
         let mut h = Harness::new(&root);
         let here = h.app.dir.clone();
-        // The devices and the shares of this computer, sent at the start, taken in first.
-        h.frame(Vec::new());
-        h.frame(Vec::new());
         let path = format!("{here}mnt/disk/");
         h.app.devices = vec![Device { name: "Fake disk".into(), ..disk(&format!("/{path}"), true) }];
         h.until(|app| !app.reveal, "the folder open shown in the tree");
@@ -1148,6 +1084,7 @@ mod tests {
     /// stick (`stick`): both still in sight, whole, in the panel.
     fn long_name_open(name: &str, stick: bool) {
         use crate::audit_family_1::{Harness, folder};
+        crate::devices::UNWATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
         let root = folder(name, &["a.png"]);
         // A made-up name, as long as a share mounted by GNOME with a long one.
         let long = format!("smb-share:server=nas-prova,share={}", "cartella-finta-".repeat(12));
@@ -1158,9 +1095,6 @@ mod tests {
         let here = h.app.dir.clone();
         h.until(|app| app.tree_rows.iter().filter(|(_, d)| d.starts_with(&here)).count() > 3, "the subfolders rows of the tree");
         if stick {
-            // The devices of this computer, sent at the start, taken in first; then the test's stick.
-            h.frame(Vec::new());
-            h.frame(Vec::new());
             h.app.devices = vec![Device { path: format!("/{here}"), ..disk("", false) }];
         }
         h.app.set_dir(format!("{here}{long}/"));
@@ -1329,6 +1263,21 @@ mod tests {
         h.frame(vec![over, wheel()]);
         let (_, after) = settle(h);
         assert!(after.iter().all(|(d, rect, _)| d != dir || rect.top() != r.top()), "the wheel did not scroll the panel");
+    }
+
+    /// Audit 30/12 N04.6: the rows under a folder are not made again while nothing changes; they are for
+    /// another listing, another folder open or the grid's order by date.
+    #[test]
+    fn the_rows_under_a_folder_are_kept() {
+        let (dirs, more) = (["a/c/".to_string(), "a/b/".to_string()], ["a/d/".to_string()]);
+        let mut kept = super::RowsKept::default();
+        let first = kept.of(&dirs, "a/", "a/", false);
+        assert_eq!(&*first, ["a/c/", "a/b/"], "the grid's order, by name");
+        assert_eq!(&*kept.of(&["a/".to_string()], "", "a/", false), ["a/"], "another folder of the tree");
+        assert!(std::sync::Arc::ptr_eq(&first, &kept.of(&dirs, "a/", "a/", false)), "made again");
+        assert_eq!(&*kept.of(&dirs, "a/", "a/", true), ["a/b/", "a/c/"]);
+        assert_eq!(&*kept.of(&more, "a/", "a/", true), ["a/d/"]);
+        assert_eq!(&*kept.of(&more, "a/", "a/.hidden/", true), ["a/.hidden/", "a/d/"]);
     }
 
     /// AN: under an open node, the folder on the way to the open one is a row also when the

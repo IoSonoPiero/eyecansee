@@ -171,8 +171,8 @@ pub(crate) fn busy_id(undoing: bool, other: bool) -> Option<&'static str> {
 
 /// What the drop over a target would do, or why it would not.
 enum Plan {
-    /// The items, where they go, copied (`true`) or moved.
-    Drop(Box<(transfer::Clip, transfer::Dest, bool)>),
+    /// Where the items go, copied (`true`) or moved.
+    Drop(Box<(transfer::Dest, bool)>),
     /// A copy, a paste asked or an undo of files under way: one at a time. The Fluent id of
     /// why (`busy_id`).
     Busy(&'static str),
@@ -289,9 +289,10 @@ impl App {
         let over = self.drop_target(&mut d, pos, released);
         let plan = over.as_ref().map(|(_, t)| self.plan(ctx, &mut d, t, mods.command, mods.shift));
         if released {
-            match plan {
-                Some(Plan::Drop(drop)) => {
-                    let (clip, to, _) = *drop;
+            match (plan, &self.loader) {
+                (Some(Plan::Drop(drop)), Some(loader)) => {
+                    let (to, copy) = *drop;
+                    let clip = transfer::Clip { op: loader.store(), base: d.base, paths: d.paths, cut: !copy, text: String::new() };
                     self.paste_dropped(clip, to);
                 }
                 _ => log!("drag: let go on no folder"),
@@ -305,7 +306,7 @@ impl App {
             }
             (Some(Plan::Drop(drop)), Some((rect, t))) => {
                 let rect = &rect;
-                let copy = &drop.2;
+                let copy = &drop.1;
                 let color = crate::theme::accent(&ctx.global_style().visuals);
                 ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop-target"))).rect_stroke(*rect, 4.0, egui::Stroke::new(2.0, color), egui::StrokeKind::Inside);
                 ctx.set_cursor_icon(if *copy { CursorIcon::Copy } else { CursorIcon::Grabbing });
@@ -386,9 +387,7 @@ impl App {
         if refused(&d.paths, &d.base, &to.base, &to.dir, copy) {
             return Plan::Refused;
         }
-        let Some(loader) = &self.loader else { return Plan::Refused };
-        let clip = transfer::Clip { op: loader.store(), base: d.base.clone(), paths: d.paths.clone(), cut: !copy, text: String::new() };
-        Plan::Drop(Box::new((clip, to, copy)))
+        Plan::Drop(Box::new((to, copy)))
     }
 
     /// The place and folder of `to`: an address opened once (no connection yet), the store of the

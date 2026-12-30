@@ -219,7 +219,7 @@ mod tests {
     }
 
     /// Audit 8/12 A8.3: from a phone the new window opens the home folder; from anywhere else the
-    /// same folder.
+    /// same folder. The serial is made up.
     #[test]
     fn from_a_phone_the_new_window_opens_home() {
         let home = || "/home/u".to_string();

@@ -528,7 +528,7 @@ mod tests {
             let below = |f: File| f.path.strip_prefix(&s.dir).unwrap_or(&f.path).to_string();
             let _ = tx.send(groups.into_iter().map(|g| g.files.into_iter().map(below).collect::<Vec<_>>()).collect::<Vec<_>>());
         });
-        let groups = rx.recv_timeout(std::time::Duration::from_secs(60));
+        let groups = rx.recv_timeout(crate::test_wait::limit(60));
         std::fs::remove_dir_all(&dir).unwrap();
         let groups = groups.expect("the search ends");
         // x.jpg reached as A/x.jpg, B/x.jpg, l.jpg, A/up/A/x.jpg… is one file, shown by the path

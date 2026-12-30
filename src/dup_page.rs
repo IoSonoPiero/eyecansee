@@ -262,17 +262,14 @@ impl App {
     }
 
     /// An image in the viewer: its folder opens behind the page, which comes back with Esc.
-    fn dup_view(&mut self, path: String) {
+    pub(crate) fn dup_view(&mut self, path: String) {
         self.set_dir(source::parent(&path));
-        match self.listings.get(&self.dir) {
-            Some(Ok(l)) => {
-                if let Some(i) = l.files.iter().position(|f| f.path == path) {
-                    self.selected = l.dirs.len() + i;
-                    self.cursor = true;
-                    self.viewing = Some(i);
-                }
-            }
-            _ => self.start = Some(path),
+        let there = self.whole_listing().is_some_and(|l| l.files.iter().any(|f| f.path == path));
+        self.names.asked = Some(path.clone());
+        self.start = Some(path);
+        // Otherwise once the folder is read (again: View > Show left it out).
+        if there {
+            self.start_found();
         }
     }
 
@@ -383,13 +380,17 @@ impl App {
         let open = !crate::theme::page_title(ui, &self.i18n.t_args("dup-title", &[("folder", &self.display(&w.dir))]));
         // On FTP: the folders not searched (FTPDUP) and the files not given as copies (FTPFC), said
         // also when nothing was found.
-        let of = |list: fn(&Progress) -> &std::sync::Mutex<Vec<String>>| w.progress.as_ref().map(|p| list(p).lock().unwrap().clone()).unwrap_or_default();
-        for (id, paths) in [("dup-left-out", of(|p| &p.left_out)), ("dup-untold", of(|p| &p.untold))] {
-            if !paths.is_empty() {
-                let text = self.i18n.t_args(id, &[("n", &paths.len().to_string())]);
-                // The first names: where nothing is told, they are all the subfolders.
-                let names: Vec<&str> = paths.iter().take(crate::notice_list::LISTED).map(String::as_str).collect();
-                ui.colored_label(ui.visuals().warn_fg_color, text).on_hover_text(names.join("\n"));
+        // The first names alone, drawn from the lists themselves: a copy of all was made at every
+        // frame (audit 30/12 N04.7). Where nothing is told, they are all the subfolders.
+        let lists = w.progress.as_ref().map_or([None, None], |p| [Some(("dup-left-out", &p.left_out)), Some(("dup-untold", &p.untold))]);
+        for (id, list) in lists.into_iter().flatten() {
+            let (n, names) = {
+                let paths = list.lock().unwrap();
+                (paths.len(), paths[..paths.len().min(crate::notice_list::LISTED)].join("\n"))
+            };
+            if n > 0 {
+                let text = self.i18n.t_args(id, &[("n", &n.to_string())]);
+                ui.colored_label(ui.visuals().warn_fg_color, text).on_hover_text(names);
             }
         }
         if w.left > 0 {

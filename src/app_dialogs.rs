@@ -580,7 +580,7 @@ fn copies_space(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     let unit = |u| i18n.t(if u == Gb { "opt-unit-gb" } else { "opt-unit-mb" });
     ui.horizontal(|ui| {
         let label = ui.label(i18n.t("opt-copies-space")).on_hover_text(&hint);
-        let most = if s.copies_unit == Gb { 1_000 } else { 1_000_000 };
+        let most = if s.copies_unit == Gb { 1_000 } else { 1_000 * 1024 };
         ui.add(typed(egui::DragValue::new(&mut s.copies_space).range(0..=most))).labelled_by(label.id).on_hover_text(&hint);
         let was = s.copies_unit;
         egui::ComboBox::from_id_salt("copies-unit").width(60.0).selected_text(unit(was)).show_list(ui, |ui| {
@@ -1157,11 +1157,14 @@ mod tests {
             crate::thumbcache::save_data("test-busy://", &f, vec![7; 64 << 10]);
         }
         h.frame(Vec::new());
+        let before = h.app.generation;
         h.key(Key::Enter);
         assert!(h.app.purge_confirm.is_none(), "Enter did not empty the cache");
-        h.until(|a| (0..3).all(|i| matches!(a.thumbs.get(&i), Some(Ok(_)))), "the three thumbnails shown again");
+        h.until(|a| (0..3).all(|i| matches!(a.thumbs.get(&i), Some(Ok(_)))), "the three thumbnails still shown");
         let _ = release.send(());
         settled();
+        // Read again once the cache is empty (`Msg::Purged`), not before (audit 30/12 N25.3).
+        h.until(|a| a.generation != before && (0..3).all(|i| matches!(a.thumbs.get(&i), Some(Ok(_)))), "the three thumbnails made again");
         (0..3).map(|i| h.app.thumbs[&i].as_ref().unwrap().texture_at(1.0).resolution()).collect()
     }
 
@@ -1330,6 +1333,18 @@ mod tests {
             h.key(Key::Enter);
             h.frame(Vec::new());
             assert_eq!(number(&h.app.settings), typed, "{label}: after Enter");
+        }
+    }
+
+    /// Audit 30/12 A30.d3: the most in GB is taken in MB too: 1000 GB chosen in MB went down by themselves.
+    #[test]
+    fn the_most_space_of_the_copies_in_mb() {
+        use crate::settings::{Settings, SpaceUnit};
+        let i18n = crate::i18n::I18n::new("en");
+        for (unit, most) in [(SpaceUnit::Gb, 1000), (SpaceUnit::Mb, 1000 * 1024)] {
+            let mut s = Settings { copies_unit: unit, copies_space: most, ..Settings::default() };
+            crate::theme::tests::texts_pointed(egui::pos2(0.0, 0.0), |ui| super::copies_space(ui, &mut s, &i18n));
+            assert_eq!(s.copies_space, most, "{unit:?}");
         }
     }
 

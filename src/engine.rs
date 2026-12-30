@@ -216,8 +216,12 @@ mod tests {
         assert_eq!(fit::<&str>(false, None), Fit::TooOld);
     }
 
+    /// In a process of its own: the choice is of the whole process, and the other tests read it.
     #[test]
     fn choice_round_trip() {
+        if crate::audit_family_1::own_folder("engine::tests::choice_round_trip") {
+            return;
+        }
         for c in [SystemIfRecent, System, Downloaded] {
             set_choice(c);
             assert_eq!(choice(), c);

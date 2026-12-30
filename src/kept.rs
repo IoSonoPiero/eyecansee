@@ -510,7 +510,7 @@ pub(crate) fn copy_whole(file: &Path, to: &Path) -> Result<(), source::Error> {
 pub(crate) fn open_path(path: &Path) {
     let path = crate::win_root::for_a_child(path.to_path_buf());
     #[cfg(windows)]
-    let r = std::process::Command::new("explorer").arg(&path).spawn();
+    let r = crate::desktop_icon::system_root().and_then(|root| std::process::Command::new(crate::desktop_icon::explorer_in(&root)).arg(&path).spawn().map_err(|e| e.to_string()));
     #[cfg(not(windows))]
     let r = std::process::Command::new("xdg-open").arg(&path).spawn();
     log!("open {path:?}: {:?}", r.map(|_| ()));

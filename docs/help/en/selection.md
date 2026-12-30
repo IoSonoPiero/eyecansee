@@ -24,6 +24,7 @@ The status bar shows how many items are selected and the size of their files, fo
 - **Copy**, **Cut**, **Delete**, **Convert…**, **Resize** and **Redo thumbnails** work on all the items selected.
 - **Enter** (or **Open**) opens the first of the selected files in the viewer, which then moves only among them. The **Slideshow** also shows only those (the photos and videos among them), starting from the first.
 - **Rename** works on one item at a time: with several selected it is greyed out.
+- **F5**, and another order of the files, keep the selection.
 
 When the selection mixes different kinds of files (for example photos and a 3D model), an entry that works only on some of them is marked with **\*** in the menus: it acts only on those, and a line at the bottom of the menu says so. Folders selected together with files count the same way: they are left out, and the message at the end of the work names them.
 

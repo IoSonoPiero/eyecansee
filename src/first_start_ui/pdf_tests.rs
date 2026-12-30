@@ -301,6 +301,8 @@ fn started_with_a_photo_the_window_waits_for_the_grid() {
     if own_folder("first_start_ui::pdf_tests::started_with_a_photo_the_window_waits_for_the_grid") {
         return;
     }
+    // Known already: the window waits for it at the grid (audit 30/12 N03.1).
+    let _ = crate::ffmpeg::system_version();
     let dir = folder("pdf-photo", &["a.png", "b.png"]);
     let mut h = Harness::start_with(&dir.join("a.png").display().to_string(), from_0_78);
     let quiet = |h: &mut Harness, what: &str| {

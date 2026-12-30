@@ -208,6 +208,12 @@ impl App {
             return;
         }
         let (grid, busy) = (self.grid_in_front(), self.over_the_grid(ctx));
+        // The pages are chosen by where FFmpeg is: known first, or the window stood still while the
+        // system's was looked for (audit 30/12 N03.1).
+        let repaint = ctx.clone();
+        if grid && !busy && !crate::ffmpeg::system_known(move || repaint.request_repaint()) {
+            return;
+        }
         if !self.first_start_after.grid.due(grid, !busy) {
             return;
         }

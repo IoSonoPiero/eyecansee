@@ -24,6 +24,7 @@ La barra di stato mostra quanti elementi sono selezionati e quanto pesano i loro
 - **Copia**, **Taglia**, **Elimina**, **Converti…**, **Ridimensiona** e **Rifai le miniature** lavorano su tutti gli elementi selezionati.
 - **Invio** (o **Apri**) apre nel visore il primo dei file selezionati, e il visore poi si muove solo tra quelli. Anche il **Carosello** mostra solo quelli (le foto e i video tra quelli), dal primo.
 - **Rinomina** lavora su un elemento alla volta: con più elementi selezionati è grigia.
+- **F5**, e un altro ordine dei file, mantengono la selezione.
 
 Quando la selezione mescola tipi di file diversi (per esempio foto e un modello 3D), nei menu una voce che funziona solo su alcuni di loro è segnata con **\***: agisce solo su quelli, e una riga in fondo al menu lo dice. Lo stesso vale per le cartelle selezionate insieme ai file: restano fuori, e il messaggio alla fine del lavoro le nomina.
 

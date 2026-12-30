@@ -134,6 +134,28 @@ impl Drop for Scratch {
     }
 }
 
+/// The folder with the rights `mode` until dropped, then 0755 again, also when the test fails
+/// meanwhile: without them its folder could not be removed (audit 30/12 N28.d6, N29.3).
+#[cfg(unix)]
+pub(crate) struct Shut(PathBuf);
+
+#[cfg(unix)]
+impl Shut {
+    pub(crate) fn new(dir: &std::path::Path, mode: u32) -> Shut {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        Shut(dir.to_path_buf())
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Shut {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// Set on the copy of the test program `nothing_left_in_the_temporary_folder` starts: there

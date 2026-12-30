@@ -109,7 +109,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_folder_not_made_for_no_reason_is_said() {
-        use std::os::unix::fs::PermissionsExt;
         if own_folder("new_folder::tests::a_folder_not_made_for_no_reason_is_said") {
             return;
         }
@@ -124,11 +123,10 @@ mod tests {
         let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() });
         let mut h = Harness::start(&format!("mtp://{serial}/Internal storage/DCIM/"));
         h.until(|a| a.listings.get(&a.dir).is_some_and(|l| l.is_ok()), "the folder of the phone listed");
-        let shut = |mode| std::fs::set_permissions(&dcim, std::fs::Permissions::from_mode(mode)).unwrap();
-        shut(0o555);
+        let shut = crate::test_folders::Shut::new(&dcim, 0o555);
         h.app.loader.as_ref().unwrap().make_folder(format!("{}holiday/", h.app.dir));
         h.until(|a| a.error.is_some(), "the refusal said");
-        shut(0o755);
+        drop(shut);
         assert_eq!(h.app.error, Some(h.app.i18n.error(crate::mtp::UNEXPLAINED, "holiday")));
         drop(h);
         unregister_virtual_device(device.location_id);

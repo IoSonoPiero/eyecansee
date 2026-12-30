@@ -224,6 +224,7 @@ impl App {
             ask_to_rewrite(self, ctx, clip.text.clone(), left.as_ref().map(|l| l.text.clone()).unwrap_or_default());
         }
         self.clip = left;
+        self.grid_shown.copied.take();
     }
 
     /// The selected items with the mark (`None`: as Edit > Take the selected out of the copy).
