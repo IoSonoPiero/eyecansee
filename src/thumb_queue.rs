@@ -361,11 +361,18 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File, read: Read) -
         return None;
     }
     let path = &file.path;
+    // A file read whole takes its turn with those of the thumbnails (`reading`), and one over half
+    // the RAM is not read: the grid asked for many together (audit 30/12 N01.d1).
+    let too_large = || thumb_memory::over_half(file.size, thumb_memory::ram());
     // A DWG or DXF whose thumbnail was made before its number was kept with it: read once.
     if crate::cad_convert::can_convert(path) {
         if read == Read::Start {
             return None;
         }
+        if too_large() {
+            return None;
+        }
+        let _turn = reading(base).reserve(file.size).await;
         let (bytes, name) = (op.read(path).await.ok()?, path.clone());
         let drawing = tokio::task::spawn_blocking(move || crate::cad_meta::summary_of(&bytes, &name)).await.ok()?;
         let info = crate::thumb_details::Info { drawing, ..Default::default() };
@@ -403,10 +410,13 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File, read: Read) -
         Some(bytes) => of(bytes).await.ok()?,
         None => crate::thumb_details::Info::default(),
     };
-    if info.pixels.is_none() && file.size > HEAD {
-        if read == Read::Start {
-            return None;
-        }
+    if info.pixels.is_none() && file.size > HEAD && read == Read::Start {
+        return None;
+    }
+    if info.pixels.is_none() && file.size > HEAD && !too_large() {
+        let _turn = reading(base).reserve(file.size).await;
+        #[cfg(test)]
+        let _held = tests::Held::new(base, file.size);
         info = of(op.read(path).await.ok()?).await.ok()?;
     }
     // Not all in what was read of it.
@@ -1047,6 +1057,42 @@ pub(super) mod tests {
         let over: Vec<_> = held.iter().filter(|(mib, files)| *files > 1 && *mib > 1024).collect();
         assert!(over.is_empty(), "more than 1 GiB held by several files at once (MiB, files): {over:?}");
         assert!(most.is_some_and(|n| n >= 2), "never two at once: {held:?}");
+    }
+
+    /// Audit 30/12, N01.d1: the files read whole for their details count among those read at once too,
+    /// and one over half of the memory is not read. Made-up TIFFs, the size after the start read, listed
+    /// as 600 MiB and as more than any RAM.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn files_read_whole_for_their_details_take_turns() {
+        if crate::audit_family_1::own_folder("thumb_queue::tests::files_read_whole_for_their_details_take_turns") {
+            return;
+        }
+        let mut tiff = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(40, 10).write_to(&mut tiff, image::ImageFormat::Tiff).unwrap();
+        let mut far = tiff.into_inner();
+        let first = u32::from_le_bytes(far[4..8].try_into().unwrap()) as usize;
+        let directory = far[first..].to_vec();
+        far.resize(600_000, 0);
+        far[4..8].copy_from_slice(&600_000u32.to_le_bytes());
+        far.extend_from_slice(&directory);
+        let base = "test-details-whole://";
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().unwrap();
+        rt.block_on(async {
+            let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+            let listed = |i: u64| File { path: format!("{i}.tif"), size: if i == 3 { 1 << 60 } else { 600 << 20 }, modified: i.to_string() };
+            for i in 0..4 {
+                op.write(&listed(i).path, far.clone()).await.unwrap();
+                thumbcache::save(base, &listed(i), &image::DynamicImage::new_rgb8(40, 20));
+            }
+            assert!(thumbcache::written(crate::test_wait::limit(60)));
+            let store = Store::Dal(op);
+            let files: Vec<File> = (0..4).map(listed).collect();
+            futures_util::future::join_all(files.iter().map(|f| file_info(&store, base, f, Read::Whole))).await;
+        });
+        let held: Vec<(u64, usize)> = HELD.lock().unwrap().iter().filter(|h| h.0 == base).map(|h| (h.1 >> 20, h.2)).collect();
+        assert_eq!(held.iter().filter(|h| h.1 == 1 && h.0 == 600).count(), 3, "each of the three read once: {held:?}");
+        assert!(held.iter().all(|h| h.1 <= 1 && h.0 <= 600), "together, or the one too large read: {held:?}");
     }
 
     /// Audit 30/12, N56.d1: a model takes many times its file while it is read, and nothing of it was
