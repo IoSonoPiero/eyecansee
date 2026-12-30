@@ -195,7 +195,8 @@ impl App {
         w.full = r.as_ref().ok().map(|(original, ..)| original.clone());
         w.scaled = None;
         w.original = Some(r.map(|(original, preview, size)| (original, crate::mipmap::Picture::halved(ctx, "edit-original", preview), size)));
-        if w.history.is_some() {
+        // Nor from an error: the memory asked about first (`view_memory`), the image comes after.
+        if w.history.is_some() || !matches!(w.original, Some(Ok(_))) {
             return;
         }
         // The document starts from the image as the viewer showed it.
@@ -259,6 +260,29 @@ fn fonts_aside() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture that could not be read at first (the memory asked about), then read: the document
+    /// starts from the picture, with its size and its widths, not from the error's 1 × 1.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_document_starts_from_the_picture_read() {
+        use crate::audit_family_1::{Harness, own_folder};
+        if own_folder("edit_page::open::tests::the_document_starts_from_the_picture_read") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("read-after-error"));
+        let mut w = Window::new("p/a.png".into(), Turn::default(), Tool::Select);
+        w.styles = vec![(crate::edit::geom::Kind::Rect, crate::edit::doc::Style { width: 0.25, ..Default::default() })];
+        h.app.editor = Some(w);
+        let ctx = h.ctx.clone();
+        h.app.editor_original(&ctx, Err(crate::view_memory::error(1 << 40)));
+        let image = image::DynamicImage::new_rgb8(64, 48);
+        let preview = crate::mipmap::Halved::of(crate::decode::preview(&image));
+        h.app.editor_original(&ctx, Ok((Arc::new(Original::with_meta(image, &[])), preview, 0)));
+        let w = h.app.editor.as_ref().unwrap();
+        assert_eq!((w.doc.crop.w, w.doc.crop.h, w.styles[0].1.width), (64.0, 48.0, 16.0));
+        assert_eq!(w.history.as_ref().map(|h| h.doc() == &w.doc), Some(true));
+    }
 
     /// Edit image… off from the grid too: an animated or multi-page file is found from its start,
     /// a large one whose start does not tell only when it may be read whole; a still one never.
