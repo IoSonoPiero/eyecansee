@@ -241,6 +241,14 @@ fn stor(say: &mut impl FnMut(&str) -> std::io::Result<()>, data: Option<TcpListe
     }
 }
 
+/// The answer to QUIT, or nothing (`Seen::no_bye`).
+fn farewell(seen: &Seen) -> &'static str {
+    if seen.no_bye.load(Ordering::SeqCst) {
+        silence();
+    }
+    "221 bye"
+}
+
 /// The answer to a password: a made-up one beginning with "aloud-" is refused with itself in the answer
 /// (audit 30/12 T30b.2).
 fn logged_in(password: &str) -> String {
@@ -282,7 +290,7 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
             "PASS" => say(&logged_in(path))?,
             "TYPE" | "NOOP" => say("200 fine")?,
             "PWD" => say(&format!("257 \"{cwd}\" is the current folder"))?,
-            "QUIT" => return say("221 bye"),
+            "QUIT" => return say(farewell(seen)),
             "PASV" => data = Some(passive(&mut say)?),
             "CWD" => say(changed(seen, path, &mut cwd))?,
             c if special(c, path).is_some() => match (special(c, path), data.take()) {

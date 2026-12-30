@@ -232,7 +232,7 @@ pub async fn disconnect(host: String, port: u16, user: String) {
     for s in at(&host, port, &user) {
         let idle: Vec<Stream> = std::mem::take(&mut *s.idle.lock().unwrap());
         for mut c in idle {
-            let _ = c.quit().await;
+            let _ = waited(c.quit()).await;
         }
         log!("ftp: disconnected from {host}");
     }

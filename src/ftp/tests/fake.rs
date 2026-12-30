@@ -732,6 +732,8 @@ pub struct Seen {
     pub mute: std::sync::atomic::AtomicBool,
     /// The path of every DELE, in order.
     pub deles: Mutex<Vec<String>>,
+    /// QUIT is never answered.
+    pub no_bye: std::sync::atomic::AtomicBool,
     /// Every folder listed as ProFTPD lists it, "." and ".." too (`fake/proftpd.rs`), as a server
     /// whose listings tell a link from a folder (B2C, 19/12).
     pub tells: std::sync::atomic::AtomicBool,

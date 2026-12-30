@@ -54,3 +54,20 @@ fn a_password_repeated_by_the_server_is_not_in_the_error() {
     assert_eq!(id, "error-detail");
     assert!(detail.contains("no room for *** now"), "{detail}");
 }
+
+/// N48.d4: "Close connection" on a server that does not answer the farewell: over within `WAIT`. The
+/// clock of the runtime, stopped, goes to the next wait at once.
+#[test]
+fn a_farewell_without_an_answer_is_not_waited_for() {
+    let (target, seen) = fake::start();
+    let (host, port, user) = (target.host.clone(), target.port, target.user.clone());
+    let server = Server::shared(target);
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        assert_eq!(server.check_dir("loop/").await, Ok(()));
+        seen.no_bye.store(true, Ordering::SeqCst);
+        tokio::time::pause();
+        let closed = tokio::time::timeout(crate::ftp::WAIT * 2, crate::ftp::disconnect(host, port, user)).await;
+        assert!(closed.is_ok(), "still waiting for the farewell");
+    });
+    assert!(server.idle.lock().unwrap().is_empty());
+}
