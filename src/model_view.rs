@@ -236,8 +236,7 @@ impl App {
         if crate::shots::active() {
             return None;
         }
-        let f = &self.model.frames;
-        (f.len() > 2).then_some(f.len())
+        frame_rate(&self.model.frames)
     }
 
     /// Dragging turns the model (with Shift or the middle button it moves it), the wheel zooms.
@@ -247,8 +246,7 @@ impl App {
             let shift = crate::input_hook::at_move(ui.ctx()).shift;
             let by = |button| response.dragged_by(button) || response.drag_stopped_by(button);
             if by(egui::PointerButton::Middle) || (shift && by(egui::PointerButton::Primary)) {
-                self.model.view.pan[0] += d.x / short;
-                self.model.view.pan[1] += d.y / short;
+                self.model.view.move_by(d.x / short, d.y / short);
             } else if by(egui::PointerButton::Primary) {
                 self.model.view.turn(d.x * DRAG_TURN, d.y * DRAG_TURN);
             }
@@ -376,6 +374,13 @@ pub(crate) struct ExportSaid {
     total: usize,
 }
 
+/// The frames a second of the `frames` drawn at those times: those between the first and the last,
+/// not how many there are, which takes a second to be right (D490).
+fn frame_rate(frames: &std::collections::VecDeque<f64>) -> Option<usize> {
+    let span = frames.back()? - frames.front()?;
+    (frames.len() > 2 && span > 0.0).then(|| ((frames.len() - 1) as f64 / span).round() as usize)
+}
+
 /// What the end of an export says: the models not exported, each with its error as the loader
 /// gave it, the names of those whose glTF placed a part more than once in its hierarchy (#179),
 /// and those exported into a file EyeCanSee will not open, with the cap of its format
@@ -426,6 +431,8 @@ impl ExportSaid {
     /// The export ended: the models exported, those left out by Cancel, and all; counted anew.
     pub(crate) fn end(&mut self) -> (usize, usize, usize) {
         self.progress = None;
+        // One whose export was cancelled or failed was not said (audit 30/12, N56.5).
+        self.told.clear();
         let counts = (self.exported, self.cancelled, self.total);
         (self.exported, self.cancelled, self.total) = (0, 0, 0);
         counts
@@ -611,7 +618,7 @@ mod tests {
         let exported = |name: &str| crate::loader::Msg::Exported(Ok((format!("{dir}{name}.obj"), format!("{dir}{name}.ply"), Vec::new())));
         h.app.tx.send(exported("a")).unwrap();
         h.frame(Vec::new());
-        assert!(boxes(&mut h, 1), "the box went before the last model");
+        assert!(boxes(&mut h, 1) && h.app.export_said.running(), "the box went before the last model");
         // Enter on its Cancel, reached with F6, stops the export.
         let f6 = |pressed| egui::Event::Key { key: egui::Key::F6, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
         h.frame(vec![f6(true)]);
@@ -758,6 +765,37 @@ mod tests {
         assert_eq!(plain(&n.text), "2 models exported to files that EyeCanSee will not be able to open\n- big.ply: more than 10 million triangles\n- huge.ply: more than 20 million triangles\n\nThey have more triangles than EyeCanSee can open in that format.");
         let one = Said { beyond: vec![("big.ply".into(), crate::model_limit::OBJ.error())], ..Default::default() };
         assert_eq!(plain(&export_notice(&it, &one, 1, None).unwrap().text), "1 modello esportato in un file che EyeCanSee non potrà aprire\n- big.ply: più di 10 milioni di triangoli\n\nHa più triangoli di quanti EyeCanSee ne possa aprire in quel formato.");
+    }
+
+    /// Audit 30/12, N56.5: a model told in the window, whose export was cancelled or failed, was
+    /// taken for told ever after: exported again from the grid, nobody said that EyeCanSee will not open
+    /// the new file.
+    #[test]
+    fn beyond_told_again_after_a_cancel() {
+        let mut s = ExportSaid::default();
+        s.told.insert("d/big.ply".into());
+        s.start(1);
+        s.cancelled += 1;
+        assert_eq!(s.done(None, None), None);
+        s.end();
+        s.start(1);
+        s.beyond("d/big.ply", "d/big.obj");
+        assert_eq!(s.done(None, None).map(|said| said.beyond.len()), Some(1));
+    }
+
+    /// Audit 30/12, N38.3: in the first second the number was the frames drawn so far, going up
+    /// from 7 to 60 on a model that moved at 60 all along (Piero, D490: the right one at once).
+    #[test]
+    fn the_frame_rate_is_right_from_the_first_frames() {
+        let at = |rate: f64, n: usize| (0..n).map(|i| 100.0 + i as f64 / rate).collect::<std::collections::VecDeque<f64>>();
+        for rate in [24.0, 60.0, 144.0] {
+            for n in [3, 10, rate as usize + 1] {
+                assert_eq!(frame_rate(&at(rate, n)), Some(rate as usize), "{n} frames at {rate}");
+            }
+        }
+        assert_eq!(frame_rate(&at(60.0, 2)), None);
+        // Three frames at the same time give no number.
+        assert_eq!(frame_rate(&[5.0; 3].into()), None);
     }
 
     /// P267: the models a phone gone left not exported are counted under why, said once on top.
