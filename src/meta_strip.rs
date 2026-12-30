@@ -47,54 +47,49 @@ pub fn exif_has_position(t: &[u8]) -> bool {
 /// sublocation (2:92), province or state (2:95), country code and name (2:100, 2:101).
 const IIM_PLACE: [u8; 7] = [26, 27, 90, 92, 95, 100, 101];
 
-/// The EXIF (a TIFF structure) without its GPS directory: the pointer to it taken out of the first
+/// The EXIF (a TIFF structure) without its GPS directory: every pointer to one taken out of the first
 /// directory, the directory and the values it points to zeroed. Nothing moves, so every other
-/// offset stays right. Unchanged when it is not a TIFF structure or has no GPS.
-pub fn exif_without_gps(t: &mut [u8]) {
-    let little = match t.get(..4) {
-        Some(b"II*\0") => true,
-        Some(b"MM\0*") => false,
-        _ => return,
-    };
-    let u16_at = |t: &[u8], i: usize| t.get(i..i + 2).map(|b| if little { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) });
-    let u32_at = |t: &[u8], i: usize| t.get(i..i + 4).map(|b| if little { u32::from_le_bytes(b.try_into().unwrap()) } else { u32::from_be_bytes(b.try_into().unwrap()) } as usize);
-    let Some(ifd0) = u32_at(t, 4) else { return };
-    let Some(n) = u16_at(t, ifd0).map(usize::from) else { return };
+/// offset stays right. `false` when it cannot be walked (not a TIFF structure, a directory past the
+/// end of the block): a place may be left in it.
+#[must_use]
+pub fn exif_without_gps(t: &mut [u8]) -> bool {
+    let Some(little) = crate::binary::tiff_order(t) else { return false };
+    let u16_at = |t: &[u8], i: usize| crate::binary::u16_at(t, i, little);
+    let u32_at = |t: &[u8], i: usize| crate::binary::u32_at(t, i, little).map(|v| v as usize);
+    let Some(ifd0) = u32_at(t, 4) else { return false };
     let entry = |k: usize| ifd0 + 2 + 12 * k;
-    if t.len() < entry(n) + 4 {
-        return;
-    }
-    let Some(k) = (0..n).find(|&k| u16_at(t, entry(k)) == Some(0x8825)) else { return };
-    // The GPS directory: each value longer than 4 bytes, then the directory itself.
-    if let Some(gps) = u32_at(t, entry(k) + 8)
-        && let Some(m) = u16_at(t, gps).map(usize::from)
-        && t.len() >= gps + 2 + 12 * m + 4
-    {
-        for j in 0..m {
-            let e = gps + 2 + 12 * j;
-            let size = match u16_at(t, e + 2) {
-                Some(1 | 2 | 6 | 7) => 1,
-                Some(3 | 8) => 2,
-                Some(4 | 9 | 11 | 13) => 4,
-                Some(5 | 10 | 12) => 8,
-                _ => 0,
-            };
-            let len = size * u32_at(t, e + 4).unwrap_or(0);
-            if len > 4
-                && let Some(at) = u32_at(t, e + 8)
-                && let Some(d) = t.get_mut(at..at.saturating_add(len))
-            {
-                d.fill(0);
+    loop {
+        let Some(n) = u16_at(t, ifd0).map(usize::from).filter(|&n| t.len() >= entry(n)) else { return false };
+        let Some(k) = (0..n).find(|&k| u16_at(t, entry(k)) == Some(0x8825)) else { return true };
+        // The GPS directory: each value longer than 4 bytes, then the directory itself, with its
+        // "next" offset if the block goes on so far.
+        if let Some(gps) = u32_at(t, entry(k) + 8)
+            && let Some(m) = u16_at(t, gps).map(usize::from)
+        {
+            let end = gps + 2 + 12 * m;
+            if t.len() < end {
+                return false;
             }
+            for e in (0..m).map(|j| gps + 2 + 12 * j) {
+                let size = u16_at(t, e + 2).and_then(crate::binary::type_size).unwrap_or(0);
+                let len = size.saturating_mul(u32_at(t, e + 4).unwrap_or(0));
+                if len > 4 && let Some(at) = u32_at(t, e + 8) {
+                    let end = at.saturating_add(len).min(t.len());
+                    if let Some(d) = t.get_mut(at..end) {
+                        d.fill(0);
+                    }
+                }
+            }
+            let end = (end + 4).min(t.len());
+            t[gps..end].fill(0);
         }
-        t[gps..gps + 2 + 12 * m + 4].fill(0);
+        // The pointer out: the entries after it move up by one, the count and the "next" offset follow.
+        let end = (entry(n) + 4).min(t.len());
+        t.copy_within(entry(k + 1)..end, entry(k));
+        t[end - 12..end].fill(0);
+        let count = if little { ((n - 1) as u16).to_le_bytes() } else { ((n - 1) as u16).to_be_bytes() };
+        t[ifd0..ifd0 + 2].copy_from_slice(&count);
     }
-    // The pointer out: the entries after it move up by one, the count and the "next" offset follow.
-    let end = entry(n) + 4;
-    t.copy_within(entry(k + 1)..end, entry(k));
-    t[end - 12..end].fill(0);
-    let count = if little { ((n - 1) as u16).to_le_bytes() } else { ((n - 1) as u16).to_be_bytes() };
-    t[ifd0..ifd0 + 2].copy_from_slice(&count);
 }
 
 /// IPTC-IIM without the datasets of the place; the others as they were. What cannot be read
@@ -216,7 +211,7 @@ mod tests {
             let len = t.len();
             let before = exif::Reader::new().read_raw(t.clone()).unwrap();
             assert!(before.get_field(Tag::GPSLatitude, In::PRIMARY).is_some());
-            exif_without_gps(&mut t);
+            assert!(exif_without_gps(&mut t));
             assert_eq!(t.len(), len);
             let after = exif::Reader::new().read_raw(t.clone()).unwrap();
             assert!(after.fields().all(|f| f.ifd_num != In::PRIMARY || !matches!(f.tag.context(), exif::Context::Gps)), "{:?}", after.fields().map(|f| f.tag).collect::<Vec<_>>());
@@ -229,10 +224,71 @@ mod tests {
             assert!(!t.windows(lat.len()).any(|w| w == lat));
             assert!(!t.windows(2).any(|w| w == b"N\0"));
         }
+        // N15.d2: made by hand, two pointers to a GPS directory in the first one, the second cut
+        // short of its "next" offset by the end of the block, the first with a value that says it
+        // goes past it. Made-up places.
+        for big in [false, true] {
+            let (short, long) = (|v: u16| if big { v.to_be_bytes() } else { v.to_le_bytes() }, |v: u32| if big { v.to_be_bytes() } else { v.to_le_bytes() });
+            let entry = |tag: u16, kind: u16, count: u32, value: [u8; 4]| [&short(tag)[..], &short(kind), &long(count), &value].concat();
+            let place = |d: u32| [d, 1, 30, 1, 7, 1].iter().flat_map(|&v| long(v)).collect::<Vec<u8>>();
+            let (first, second) = (place(45), place(46));
+            // The first directory from 8 to 50, the two values at 50 and 130, theirs at 74 and 154.
+            let mut t = [if big { &b"MM\0*"[..] } else { b"II*\0" }, &long(8), &short(3)].concat();
+            t.extend([entry(0x010F, 2, 4, *b"Abc\0"), entry(0x8825, 4, 1, long(74)), entry(0x8825, 4, 1, long(154))].concat());
+            t.extend(long(0));
+            t.extend(&first);
+            t.extend([&short(1)[..], &entry(2, 5, 3, long(50)), &long(0)].concat());
+            t.resize(130, 0);
+            t.extend(&second);
+            t.extend([&short(1)[..], &entry(2, 5, 30, long(130))].concat());
+            assert!(exif_without_gps(&mut t));
+            let left = |v: &[u8]| t.windows(12).any(|w| w == &v[..12]);
+            assert!(!left(&first) && !left(&second), "big endian {big}: {t:?}");
+            let read = crate::meta::lenient(|r| r.read_raw(t.clone())).unwrap();
+            assert_eq!(read.fields().map(|f| f.tag).collect::<Vec<_>>(), [Tag::Make], "big endian {big}");
+        }
         // Not a TIFF, or without GPS: as it was.
         let mut junk = b"nothing here".to_vec();
-        exif_without_gps(&mut junk);
+        assert!(!exif_without_gps(&mut junk));
         assert_eq!(junk, b"nothing here");
+    }
+
+    /// Audit N15.1: the EXIF of a WebP written with the start of a JPEG's segment ("Exif", two
+    /// zeros) before it, as some programs do: the copy without the place kept the position, and the
+    /// copies had an EXIF nobody read. One that cannot be walked goes whole with the place.
+    #[test]
+    fn place_out_of_an_exif_with_a_start_of_its_own() {
+        use crate::encode::{Format, Options, Original};
+        let image = image::DynamicImage::new_rgb8(2, 2);
+        let formats = [Format::Webp, Format::Png, Format::Jpeg];
+        let options = |format, meta| Options { format, meta, webp_lossless: true, ..Options::default() };
+        for big in [false, true] {
+            let exif = exif_with_gps(big);
+            let place: Vec<u8> = [45u32, 1, 30, 1, 7, 1].iter().flat_map(|&v| if big { v.to_be_bytes() } else { v.to_le_bytes() }).collect();
+            let held = |file: &[u8]| crate::binary::find(file, &place).is_some();
+            let mut webp = Original::with_exif(image.clone(), Some(exif.clone())).encode(&options(Format::Webp, Keep::All)).unwrap();
+            // Six bytes more, in the chunk and in the whole.
+            let at = crate::binary::find(&webp, b"EXIF").unwrap();
+            for length in [4, at + 4] {
+                let more = u32::from_le_bytes(webp[length..length + 4].try_into().unwrap()) + 6;
+                webp[length..length + 4].copy_from_slice(&more.to_le_bytes());
+            }
+            webp.splice(at + 8..at + 8, *b"Exif\0\0");
+            assert!(held(&webp));
+            let original = Original::with_meta_of(image.clone(), &webp, "a.webp");
+            for format in formats {
+                assert!(original.has_place(format), "{format:?}");
+                assert!(!held(&original.encode(&options(format, Keep::NoPlace)).unwrap()), "{format:?}, big endian {big}: the place is still there");
+                let all = original.encode(&options(format, Keep::All)).unwrap();
+                let read = crate::meta::read(&crate::meta::exif_chunk(&all).unwrap()).unwrap();
+                assert!(read.gps.is_some() && read.fields.iter().any(|f| f.2 == "Xiaomi"), "{format:?}, big endian {big}: the EXIF of the copy is not read");
+            }
+            // With a start nobody knows.
+            let unknown = Original::with_exif(image.clone(), Some([&b"made up"[..], &exif].concat()));
+            for format in formats {
+                assert!(unknown.has_place(format) && !held(&unknown.encode(&options(format, Keep::NoPlace)).unwrap()), "{format:?}, not a TIFF structure");
+            }
+        }
     }
 
     #[test]

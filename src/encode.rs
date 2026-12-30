@@ -373,7 +373,8 @@ impl Original {
             let m = crate::decode::magick_meta(bytes);
             x = crate::meta_write::Extra { xmp: x.xmp.or(m.xmp), irb: x.irb.or(m.irb), icc: x.icc.or(m.icc), exif: x.exif.or(m.exif) };
         }
-        let exif = exif.or(x.exif).or_else(|| crate::meta::exif_chunk(bytes));
+        // Some programs write the EXIF of a WebP or a PNG with the start of a JPEG's segment before it.
+        let exif = exif.or(x.exif).map(|e| e.strip_prefix(b"Exif\0\0").map(<[u8]>::to_vec).unwrap_or(e)).or_else(|| crate::meta::exif_chunk(bytes));
         // The sidecar's position in the EXIF too, as for a RAW photo: one place in the copy.
         let exif = match (exif, place) {
             (Some(e), Some(p)) => Some(crate::exif_place::placed(&e, p).unwrap_or(e)),
@@ -455,15 +456,15 @@ impl Original {
     }
 
     /// Records the place where the photo was taken, in a `format` file: a position in the EXIF, or
-    /// a place that "All but the place" would take out of the XMP or the IPTC. An XMP that cannot
-    /// be read counts, as that choice leaves it out whole.
+    /// a place that "All but the place" would take out of the XMP or the IPTC. An EXIF or an XMP that
+    /// cannot be read counts, as that choice leaves it out whole.
     pub fn has_place(&self, format: Format) -> bool {
         if self.exif.as_deref().is_some_and(crate::meta_strip::exif_has_position) {
             return true;
         }
         let (w, h) = (self.image.width(), self.image.height());
         let (all, other) = (self.blocks(format, w, h, false, Keep::All), self.blocks(format, w, h, false, Keep::NoPlace));
-        (all.xmp, all.irb) != (other.xmp, other.irb)
+        (all.exif.is_some(), all.xmp, all.irb) != (other.exif.is_some(), other.xmp, other.irb)
     }
 
     /// "Keep the metadata" for a `format` file: whether it can be changed (something of this
@@ -499,8 +500,9 @@ impl Original {
         let mut exif = if self.edited { self.exif.as_deref().and_then(crate::meta::exif_of_fields) } else { self.exif.clone() };
         if let Some(e) = &mut exif {
             crate::meta::fit_exif(e, w, h);
-            if no_place {
-                crate::meta_strip::exif_without_gps(e);
+            // One that cannot be walked may still have the place: it goes whole, as such an XMP.
+            if no_place && !crate::meta_strip::exif_without_gps(e) {
+                exif = None;
             }
         }
         let density = self.density.map(|d| if sideways { d.swapped() } else { d });
