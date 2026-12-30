@@ -117,7 +117,7 @@ pub fn split(xmp: &[u8], limit: usize) -> Option<(Vec<u8>, Vec<u8>)> {
 /// The extended part: the `moved` properties, in a description for each of theirs with its
 /// namespaces, without a packet wrapper (as the specification asks).
 fn extended(descs: &[roxmltree::Node], text: &str, moved: &[&Prop]) -> String {
-    let esc = |v: &str| quick_xml::escape::escape(v).into_owned();
+    let esc = crate::xmp::attribute;
     let mut out = format!("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"{RDF}\">");
     for (k, d) in descs.iter().enumerate() {
         let mine: Vec<&&Prop> = moved.iter().filter(|p| p.desc == k).collect();
@@ -204,5 +204,26 @@ pub(crate) mod tests {
         let back = Original::with_meta(photo, &jpeg).encode(&Options { format: Format::Png, ..Default::default() }).unwrap();
         let text = String::from_utf8_lossy(&back);
         assert!(text.matches("HDRPlusMakerNote=").count() == 1 && text.contains(&"A".repeat(80_000)) && !text.contains("HasExtendedXMP"));
+    }
+
+    /// Audit N31.1: the ends of the lines and the tabs in the value of an attribute, written as they
+    /// are, are read as blanks: a photo's history moved into the extended part, or joined to a
+    /// sidecar's, lost its lines.
+    #[test]
+    fn lines_of_an_attribute_stay_lines() {
+        let line = "made-up step\twith a tab\n";
+        let value = line.repeat(4000);
+        let written = value.replace('\t', "&#x9;").replace('\n', "&#xA;");
+        let xmp = format!("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"{RDF}\"><rdf:Description rdf:about=\"\" xmlns:photoshop=\"{PHOTOSHOP}\" photoshop:History=\"{written}\"/></rdf:RDF></x:xmpmeta>");
+        let history = |packet: &[u8]| {
+            let doc = roxmltree::Document::parse(xml(packet).unwrap().0).unwrap();
+            doc.descendants().find_map(|n| n.attribute((PHOTOSHOP, "History")).map(str::to_string))
+        };
+        assert!(history(xmp.as_bytes()).as_deref() == Some(&value), "the packet made for the test");
+        let (main, ext) = split(xmp.as_bytes(), 65502).expect("split");
+        assert!(history(&main).is_none() && history(&ext).as_deref() == Some(&value), "the extended part");
+        assert!(history(&with_extended(&main, &ext).unwrap()).as_deref() == Some(&value), "put back together");
+        let side = format!("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"{RDF}\"></rdf:RDF></x:xmpmeta>");
+        assert!(history(&crate::xmp::with_sidecar(Some(xmp.as_bytes()), side.as_bytes())).as_deref() == Some(&value), "joined to a sidecar's");
     }
 }
