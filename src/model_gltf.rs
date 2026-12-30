@@ -143,19 +143,7 @@ fn read_plain(bytes: &[u8], sibling: Sibling, limit: crate::model_limit::Limit) 
     if !g.document.meshes().all(|m| m.primitives().all(|p| readable(&p))) {
         return Err("an accessor of a kind the reading does not take".into());
     }
-    let inside: Vec<Option<Vec<u8>>> = g
-        .document
-        .buffers()
-        .map(|b| {
-            let read = match b.source() {
-                gltf::buffer::Source::Uri(uri) if uri.starts_with("data:") => uri.split_once(";base64,").and_then(|(_, data)| base64::engine::general_purpose::STANDARD.decode(data).ok()),
-                gltf::buffer::Source::Uri(uri) => sibling(uri),
-                gltf::buffer::Source::Bin => return if g.blob.is_some() { Ok(None) } else { Err(unread_buffer(b.source())) },
-            };
-            // Said at once: why a file was not read is known until the next one is.
-            read.map(Some).ok_or_else(|| unread_buffer(b.source()))
-        })
-        .collect::<Result<_, _>>()?;
+    let inside = buffers(&g, sibling)?;
     let data = |b: gltf::Buffer<'_>| match b.source() {
         gltf::buffer::Source::Bin => g.blob.as_deref(),
         gltf::buffer::Source::Uri(_) => inside[b.index()].as_deref(),
@@ -218,6 +206,22 @@ fn read_plain(bytes: &[u8], sibling: Sibling, limit: crate::model_limit::Limit) 
     }
     crate::model_lines::add(&mut b, &extra.0, &extra.1)?;
     b.finish(false)
+}
+
+/// The data of each buffer, written in the file or in one next to it; `None` for that of a GLB.
+fn buffers(g: &gltf::Gltf, sibling: Sibling) -> Result<Vec<Option<Vec<u8>>>, String> {
+    g.document
+        .buffers()
+        .map(|b| {
+            let read = match b.source() {
+                gltf::buffer::Source::Uri(uri) if uri.starts_with("data:") => uri.split_once(";base64,").and_then(|(_, data)| base64::engine::general_purpose::STANDARD.decode(data).ok()),
+                gltf::buffer::Source::Uri(uri) => sibling(uri),
+                gltf::buffer::Source::Bin => return if g.blob.is_some() { Ok(None) } else { Err(unread_buffer(b.source())) },
+            };
+            // Said at once: why a file was not read is known until the next one is.
+            read.map(Some).ok_or_else(|| unread_buffer(b.source()))
+        })
+        .collect()
 }
 
 /// Counted from the accessors before the data is read (T5, Piero 22/11/2026): the triangles,
