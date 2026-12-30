@@ -57,7 +57,7 @@ run() {
     if [[ $? != 0 ]] || ! grep -q '1 passed' "$log"; then
         failed+=("$1 $2") && echo "FAILED"
         # The address of a server holds its password.
-        sed -E 's#(sftp|ftp)://[^ "]*#\1://…#g' "$log" | tail -n 40
+        sed -E 's#(sftp|ftps|ftp)://[^ "]*#\1://…#g' "$log" | tail -n 40
     elif why=$(sed -n 's/^SKIPPED [^:]*[^ ]*: //p' "$log" | head -n 1) && [[ -n $why ]]; then
         skipped+=("$1 $2: $why") && echo "skipped: $why"
     else
