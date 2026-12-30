@@ -240,7 +240,7 @@ fn restore(item: ::trash::TrashItem, place: &Path, half: &Half) -> Result<(), Wh
     crate::file_undo::back_with(place, &held, &u, rename).map_err(|why| why.unwrap_or(Why::Failed(String::new())))?;
     // Something still there (it changed as it was copied) can only be found by its note.
     if held.symlink_metadata().is_err()
-        && let Err(e) = std::fs::remove_file(note)
+        && let Err(e) = crate::source::fat_names::remove(note)
     {
         log!("undo: {place:?} back from the trash, its note left there: {e}");
     }

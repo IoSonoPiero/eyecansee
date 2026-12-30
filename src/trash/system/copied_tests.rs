@@ -219,7 +219,7 @@ fn an_error_at_each_step_of_an_exchange_loses_nothing() {
         let own = path.trim_end_matches('/');
         let all = disk.all(path);
         assert!(all.ends_with(&sent(own)), "{all:?}");
-        let (swapped, last) = (at(&all, &format!("swapped data/Trash/files/{own}")), all.len() - 1);
+        let (swapped, last) = (at(&all, &format!("swapped data/Trash/files/{own}")), at(&all, "disk work"));
         disk.each(path, &all, |n, on, r, what| {
             assert!(r.is_err(), "{what}");
             let (here, there) = disk.whole(path, own);
@@ -306,8 +306,9 @@ fn an_error_at_each_step_after_a_copy_refused_loses_nothing() {
     // The name of the copy given up written off the disk: an error there ends it, the file in its place.
     let off = at(&all, "folder data/Trash");
     assert!(cleared < off && off < renamed);
-    // The name taken in the trash for the rename: nothing of it is there before.
-    let taken = at(&all, "item data/Trash/info/x.jpg.trashinfo");
+    // The name taken in the trash for the rename: nothing of it is there before. Its first step is the table (K30.3).
+    let taken = at(&all, "item data/Trash/info/x.jpg.trashinfo") - 1;
+    assert_eq!(all[taken], "folder data/Trash");
     for (n, on) in (0..all.len()).flat_map(|n| [(n, false), (n, true)]) {
         let r = disk.delete_limited(Some((n, on)));
         let what = format!("{:?} fails, those after it too: {on}: {:?}", all[n], steps::taken(&disk.run));
@@ -509,6 +510,8 @@ fn a_name_taken_in_the_trash_is_never_written_over() {
     let steps = steps::taken(&disk.run);
     assert!(at(&steps, "named data/Trash/files/x.jpg") < at(&steps, "item data/Trash/info/x.jpg.2.trashinfo"), "{steps:?}");
     want("x.jpg.2", &["x.jpg.2"], &["x.jpg.2.trashinfo"], "a moment before");
+    // The note given up is held until its name is off the disk (K30.3).
+    assert_eq!(steps[at(&steps, "named data/Trash/files/x.jpg")..][1..3], ["disk data/Trash/info", "folder data/Trash/info"], "{steps:?}");
     for links in [true, false] {
         crate::source::NO_LINKS.store(!links, std::sync::atomic::Ordering::Relaxed);
         for (n, own) in ["", ".2", ".3"].iter().enumerate() {

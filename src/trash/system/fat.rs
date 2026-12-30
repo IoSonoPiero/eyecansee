@@ -121,8 +121,10 @@ impl Seat {
         Err(ErrorKind::AlreadyExists.into())
     }
 
-    /// The note, still open, on the disk, and the empty one with it.
+    /// The note, still open, on the disk, and the empty one with it. The table first by way of the trash itself, which has
+    /// no new name: "info" would have that of the note, still empty there.
     fn on_disk(&self, note: &File) -> Result<()> {
+        fat_names::table_first(parent(parent(&self.note)))?;
         fat_names::written(note, &self.note)?;
         fat_names::written(&self.file, &self.held)
     }
@@ -136,7 +138,8 @@ impl Seat {
             }
             return Err(e);
         }
-        folder_on_disk(parent(item)).map(drop)
+        // The cluster of an empty folder is given back as `self` is closed, never before its name is off the disk.
+        fat_names::names_on_disk(parent(item))
     }
 
     /// `item` renamed to the name taken, given free for it. An error leaves nothing.

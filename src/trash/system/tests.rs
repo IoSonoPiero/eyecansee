@@ -29,7 +29,14 @@ fn internal(files: &[&str]) -> (PathBuf, Store) {
 
 /// What is written to a FAT disk as the folder `own` of "work/", or a file that is not copied, goes to a trash that
 /// is there (after `THERE`, on one that is pulled out): the note and the empty one made for it, the two names exchanged, the item, and only then the empty one, which goes.
+/// On one that is pulled out the clusters are taken before the name of the note, and the names of the whole disk are
+/// written before the empty one is closed (K30.3).
 pub(super) fn sent(own: &str) -> Vec<String> {
+    [vec!["folder data/Trash".to_string()], sent_inside(own)[..10].to_vec(), ["disk work", "folder work"].map(String::from).to_vec()].concat()
+}
+
+/// The same on an internal disk.
+fn sent_inside(own: &str) -> Vec<String> {
     let (held, bin, info) = (format!("data/Trash/files/{own}"), "folder data/Trash/files", "folder data/Trash/info");
     [&format!("item data/Trash/info/{own}.trashinfo"), &format!("item {held}"), bin, info, &format!("swapped {held}"), &format!("item {held}"), bin, &format!("item work/{own}"), "folder work", &format!("removed work/{own}"), "folder work"].map(String::from).to_vec()
 }
@@ -48,7 +55,7 @@ fn a_trashed_item_is_written_to_a_fat_disk() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(op.delete("album/", Deletion::SystemTrash)).unwrap();
     let mut first = sent("album");
-    first.splice(4..4, ["folder data/Trash", "folder data"].map(String::from));
+    first.splice(5..5, ["folder data/Trash", "folder data"].map(String::from));
     assert_eq!(steps::taken(&run), [trash_made("album"), first].concat());
     assert!(run.join("data/Trash/files/album/in.jpg").exists() && !run.join("work/album").exists());
     rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
@@ -84,13 +91,13 @@ fn on_an_internal_fat_disk_nothing_is_copied() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     steps::watch(&run);
     rt.block_on(op.delete("first.jpg", Deletion::SystemTrash)).unwrap();
-    let mut first = sent("first.jpg");
+    let mut first = sent_inside("first.jpg");
     first.splice(4..4, ["folder data/Trash", "folder data"].map(String::from));
     assert_eq!(steps::taken(&run), first);
     rt.block_on(op.delete("x.jpg", Deletion::SystemTrash)).unwrap();
-    assert_eq!(steps::taken(&run), sent("x.jpg"));
+    assert_eq!(steps::taken(&run), sent_inside("x.jpg"));
     crate::replaced::put_away(&run.join("work/over.jpg"), Deletion::SystemTrash).unwrap();
-    assert_eq!(steps::taken(&run), sent("over.jpg"));
+    assert_eq!(steps::taken(&run), sent_inside("over.jpg"));
     assert!(!super::by_copy(&run.join("work")));
     steps::no_swap(&run);
     rt.block_on(op.delete("ex.jpg", Deletion::SystemTrash)).unwrap();
@@ -168,7 +175,7 @@ fn a_disk_that_does_not_exchange_names() {
     }
     rt.block_on(op.delete("album/", Deletion::SystemTrash)).unwrap();
     let steps = steps::taken(&run);
-    assert_eq!(steps[6..], ["swapped data/Trash/files/album", "removed data/Trash/files/album", "trashed work/album", "item data/Trash/files/album", "item data/Trash/info/album.trashinfo", "folder data/Trash/files", "folder data/Trash/info", "folder work"]);
+    assert_eq!(steps[7..], ["swapped data/Trash/files/album", "removed data/Trash/files/album", "trashed work/album", "item data/Trash/files/album", "item data/Trash/info/album.trashinfo", "folder data/Trash/files", "folder data/Trash/info", "folder work"]);
     assert_eq!(held(&run), [["album", "x.jpg"].map(String::from).to_vec(), ["album.trashinfo", "x.jpg.trashinfo"].map(String::from).to_vec()]);
     assert_eq!(std::fs::read(run.join("data/Trash/files/x.jpg")).unwrap(), b"made up");
     assert!(run.join("data/Trash/files/album/in.jpg").exists() && std::fs::read_dir(run.join("work")).unwrap().next().is_none());
@@ -250,8 +257,15 @@ fn what_we_send_is_found_again() {
     let item = run.join("work/x.jpg");
     let away = crate::replaced::put_away(&item, Deletion::SystemTrash).unwrap();
     assert!(!item.exists() && crate::replaced::trashed_from(&item) == [run.join("data/Trash/files/x.jpg")]);
+    steps::watch(&run);
     crate::replaced::back_now(&away).unwrap();
     assert_eq!((std::fs::read(&item).unwrap(), held(&run)), (b"made up".to_vec(), Default::default()));
+    // The item on the disk under its name first, as before; then the note, off the disk before "done" (K30.2, D505).
+    let steps = steps::taken(&run);
+    let written = steps.iter().position(|s| s == "item work/x.jpg").unwrap();
+    let gone = steps.iter().position(|s| s == "disk data/Trash/info").unwrap_or_else(|| panic!("{steps:?}"));
+    assert!(written < gone, "{steps:?}");
+    assert_eq!(steps[gone..], ["disk data/Trash/info", "folder data/Trash/info"], "{steps:?}");
 }
 
 /// Only our own empty one is removed: not what another program wrote in it, nor another empty file of that
