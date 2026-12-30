@@ -587,3 +587,34 @@ fn the_mark_of_a_file() {
         assert_eq!(marked(&not), None, "{not}");
     }
 }
+/// A copy whose file is no longer in the folder goes once it is a week old (K30.4): the file goes only when its copy has its
+/// name in the trash, so a hidden one is never the only one. Not while it is worked on, nor if it may be the bytes of a
+/// file of the trash.
+#[test]
+fn an_old_copy_goes_without_its_file() {
+    if own_folder("trash::system::copied_tests::an_old_copy_goes_without_its_file") {
+        return;
+    }
+    let disk = Disk::of("vfat", PHOTO);
+    let (dir, bin) = (disk.run.join("work").canonicalize().unwrap(), disk.run.join("data/Trash"));
+    let item = dir.join("x.jpg");
+    let ours = bin.join(format!(".eyecansee-trash-{}-1", item_mark(&item, &item.metadata().unwrap()).unwrap()));
+    let after = |days: u64| super::left::copies_of(&dir, &disk.run, &bin, SystemTime::now() + Duration::from_secs(days * 24 * 3600));
+    std::fs::remove_file(&item).unwrap();
+    put(&ours, PHOTO, date());
+    after(0);
+    after(6);
+    assert!(ours.exists(), "of this week");
+    put(&bin.join("files/other.jpg"), PHOTO, date());
+    after(8);
+    assert!(ours.exists(), "maybe the bytes of a file of the trash");
+    std::fs::remove_file(bin.join("files/other.jpg")).unwrap();
+    let working = File::open(&ours).unwrap();
+    working.lock().unwrap();
+    after(8);
+    assert!(ours.exists(), "being worked on");
+    drop(working);
+    after(8);
+    assert_eq!(disk.hidden(), Vec::<String>::new());
+}
+

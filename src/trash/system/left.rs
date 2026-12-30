@@ -11,7 +11,8 @@
 //!
 //! And the copy of a file not yet under its name in the trash, with its note (`copied`, D462): the file is whole in its
 //! place. Only a hidden name of ours that says that very file, its size and its date; a note with no file that says
-//! its place, with the date of the file, which no other program gives it. Never one being worked on.
+//! its place, with the date of the file, which no other program gives it. Never one being worked on. A copy whose file is
+//! not there goes once it is a week old.
 
 use std::fs::{File, Metadata};
 use std::io::Result;
@@ -134,7 +135,7 @@ pub(crate) fn clear_copies(dir: &Path) {
     let Ok(dir) = dir.canonicalize() else { return };
     let Some((top, disk)) = crate::devices::mount_of(&dir.to_string_lossy()).map(PathBuf::from).zip(dir.metadata().ok().map(|m| m.dev())) else { return };
     for bin in bins(&dir.join("any")).iter().filter(|bin| bin.metadata().is_ok_and(|m| m.dev() == disk) && real_bin(bin).is_ok()) {
-        copies_of(&dir, &top, bin);
+        copies_of(&dir, &top, bin, SystemTime::now());
     }
 }
 
@@ -144,7 +145,7 @@ fn names(dir: &Path) -> Vec<std::ffi::OsString> {
 
 /// `clear_copies` in the trash `bin` of the disk mounted at `top`. In the order in which a deletion makes them:
 /// the notes, the copies, then the files. So a note whose copy is on its way to its name meanwhile has one or the other.
-fn copies_of(dir: &Path, top: &Path, bin: &Path) {
+pub(super) fn copies_of(dir: &Path, top: &Path, bin: &Path, now: SystemTime) {
     let notes = names(&bin.join("info"));
     let copies: Vec<_> = names(bin).into_iter().filter(|n| n.to_str().is_some_and(|n| marked(n).is_some())).collect();
     let files: std::collections::HashSet<_> = names(&bin.join("files")).into_iter().collect();
@@ -159,9 +160,19 @@ fn copies_of(dir: &Path, top: &Path, bin: &Path) {
     let (mut held, mut busy) = (Vec::new(), Vec::new());
     let items: std::collections::HashMap<_, _> = if copies.is_empty() { Default::default() } else { names(dir).iter().map(|n| dir.join(n)).filter_map(|i| Some((item_mark(&i, &i.symlink_metadata().ok().filter(Metadata::is_file)?)?, i))).collect() };
     for copy in copies {
-        let Some(item) = copy.to_str().and_then(marked).and_then(|mark| items.get(mark)) else { continue };
         let path = bin.join(&copy);
-        match opened(&path).filter(|f| f.try_lock().is_ok() && is(f, &path) && !twin(f, item, bin, &files)) {
+        let item = copy.to_str().and_then(marked).and_then(|mark| items.get(mark));
+        let free = opened(&path).filter(|f| f.try_lock().is_ok() && is(f, &path) && !twin(f, item.map(PathBuf::as_path), bin, &files));
+        let Some(item) = item else {
+            // Its file is of another folder, or changed, or gone. It went only once its copy had its name: a hidden one is
+            // never the only one.
+            if let Some(file) = free.filter(|f| old(f, now)) {
+                let gone = removed(&file, &path, bin);
+                log!("{path:?}, the copy of a deletion cut short days ago, removed: {gone:?}");
+            }
+            continue;
+        };
+        match free {
             Some(file) => held.push((path, file, item)),
             None => busy.push(item),
         }
@@ -178,19 +189,30 @@ fn copies_of(dir: &Path, top: &Path, bin: &Path) {
     for (path, file, item) in held {
         let same = item.symlink_metadata().ok().and_then(|m| item_mark(item, &m));
         if is(&file, &path) && same.as_deref() == path.file_name().and_then(|n| marked(n.to_str()?)) {
-            // `file` is open until its name is off the disk (`names_on_disk`).
-            let gone = std::fs::remove_file(&path).and_then(|()| fat_names::names_on_disk(bin));
+            let gone = removed(&file, &path, bin);
             log!("{path:?}, the copy of a deletion of {item:?} cut short, removed: {gone:?}");
         }
     }
 }
 
-/// Whether the `copy` of `item` may be a second name of the bytes of a file of the trash, as when the disk had the
-/// new name and not yet the old one erased: one of them deleted, the other is lost.
-fn twin(copy: &File, item: &Path, bin: &Path, files: &std::collections::HashSet<std::ffi::OsString>) -> bool {
+/// The copy `path` removed, `_held` open until its name is off the disk (`names_on_disk`).
+fn removed(_held: &File, path: &Path, bin: &Path) -> Result<()> {
+    std::fs::remove_file(path).and_then(|()| fat_names::names_on_disk(bin))
+}
+
+/// Whether the copy `file` was made a week ago or more. The date it has is that of what it is of; not known when it was
+/// made: no.
+fn old(file: &File, now: SystemTime) -> bool {
+    let made = file.metadata().and_then(|m| m.created());
+    made.is_ok_and(|made| now.duration_since(made).is_ok_and(|age| age >= Duration::from_secs(7 * 24 * 3600)))
+}
+
+/// Whether the `copy` of `item` (`None`: not known of which) may be a second name of the bytes of a file of the trash, as
+/// when the disk had the new name and not yet the old one erased: one of them deleted, the other is lost.
+fn twin(copy: &File, item: Option<&Path>, bin: &Path, files: &std::collections::HashSet<std::ffi::OsString>) -> bool {
     let Ok(own) = copy.metadata() else { return true };
     let like = |m: Metadata| m.len() == own.len() && matches!((m.modified(), own.modified()), (Ok(a), Ok(b)) if same_date(a, b));
-    own.len() > 0 && files.iter().any(|n| named_for(n.as_bytes(), item) && bin.join("files").join(n).symlink_metadata().is_ok_and(like))
+    own.len() > 0 && files.iter().any(|n| item.is_none_or(|item| named_for(n.as_bytes(), item)) && bin.join("files").join(n).symlink_metadata().is_ok_and(like))
 }
 
 /// The file of `dir`, still there, whose deletion the note of `name`, with no file, is surely of (`copied`): it says
