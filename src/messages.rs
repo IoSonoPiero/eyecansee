@@ -314,9 +314,9 @@ impl App {
         if let Ok(l) = &mut r {
             // What View > Show leaves out is taken all the same: Save frame… of a video wrote
             // over the photo with its name beside it (audit 6/12 F.1, `convert_free`).
-            let show = self.settings.show;
-            l.unseen.extend(l.files.iter().filter(|f| !show.allows(&f.path)).map(|f| source::name(&f.path).to_string()));
-            l.files.retain(|f| show.allows(&f.path));
+            let shown = |f: &source::File| self.settings.show.allows(&f.path) || self.names.asked.as_ref() == Some(&f.path);
+            l.unseen.extend(l.files.iter().filter(|f| !shown(f)).map(|f| source::name(&f.path).to_string()));
+            l.files.retain(shown);
             self.put_in_order(&dir, l);
             self.filter_arrived(&dir, l);
             #[cfg(feature = "shots")]
@@ -362,10 +362,18 @@ impl App {
     }
 
     /// The file asked to be shown at the start (`start`: an image opened, or the one in the viewer
-    /// at F5) in the listing of the open folder: the viewer opens on it, and it is selected.
-    fn start_found(&mut self) {
+    /// at F5) in the listing of the open folder: the viewer opens on it, and it is selected. Hidden by
+    /// the filter, the filter closes.
+    pub(crate) fn start_found(&mut self) {
         let Some(start) = self.start.take() else { return };
-        let found = self.listings.get(&self.dir).and_then(|r| r.as_ref().ok()).and_then(|l| l.files.iter().position(|f| f.path == start).map(|i| (l.dirs.len(), i)));
+        let place = |l: &Listing| l.files.iter().position(|f| f.path == start).map(|i| (l.dirs.len(), i));
+        let here = |app: &Self| app.listings.get(&app.dir).and_then(|r| r.as_ref().ok()).and_then(place);
+        let mut found = here(self);
+        if found.is_none() && self.whole_listing().and_then(place).is_some() {
+            self.close_filter();
+            found = here(self);
+        }
+        self.marks_shown();
         // After Refresh the image may have changed position or be gone:
         // images already loaded by position are no longer valid.
         if self.viewing.is_some() && self.viewing != found.map(|(_, i)| i) {
