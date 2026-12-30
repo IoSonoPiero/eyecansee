@@ -34,15 +34,6 @@ impl App {
         input.zooming.ask = self.zoom_bar.ask.take();
         // Over the text the pointer selects it (#425): dragging there does not move the pages.
         let selecting = self.pdf_select_pointer(ui, response, &path);
-        // The pages drawn of the PDFs next to it go: only the one on screen keeps its pages, and
-        // its thumbnails (PDF36).
-        for (p, open) in self.pdf.docs.iter_mut().filter(|(p, _)| **p != path) {
-            if !open.pages.is_empty() {
-                log!("pdf: the pages of {p:?} let go");
-                open.pages.clear();
-            }
-            open.strip.let_go();
-        }
         let max_zoom = self.settings.max_zoom;
         let Some(open) = self.pdf.docs.get_mut(&path) else { return false };
         let pages = open.column.pages();

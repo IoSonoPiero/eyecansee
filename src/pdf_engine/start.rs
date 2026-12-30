@@ -104,7 +104,7 @@ impl Engine {
             child,
             #[cfg(windows)]
             job,
-            input,
+            input: super::feed::Feed::new(input, self.wait).map_err(failed)?,
             said,
             given: None,
             asked: Default::default(),

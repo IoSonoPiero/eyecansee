@@ -129,7 +129,7 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
     drop(original);
     let own = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = real.with_file_name(source::fat_names::new_name(real, &own));
-    let f = match new_hidden(&temp, !shared) {
+    let f = match new_hidden(&temp, (!shared).then_some(real)) {
         Ok(f) => f,
         // The file opened for writing above: it can take the new content in place.
         Err(e) if closed_folder(&e) => {
@@ -178,7 +178,7 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
 fn over_link(file: &Path, new: (&mut Chunks, &Cancel), away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
     let own = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = file.with_file_name(source::fat_names::new_name(file, &own));
-    write_new(new_hidden(&temp, false).map_err(at(&temp, "write"))?, &temp, new, None)?;
+    write_new(new_hidden(&temp, None).map_err(at(&temp, "write"))?, &temp, new, None)?;
     let undone = || _ = source::fat_names::remove(&temp);
     let gone = away.map(|how| crate::replaced::put_away(file, how)).transpose().inspect_err(|_| undone())?;
     if let Err(e) = source::rename_patient(&temp, file) {
@@ -249,18 +249,20 @@ pub(super) fn no_link(to: &Path) -> std::io::Result<()> {
     if to.symlink_metadata().is_ok_and(|m| !m.is_file() && !m.is_dir()) { std::fs::remove_file(to) } else { Ok(()) }
 }
 
-/// The hidden file `to` opened to be written from the start (`no_link`). One that will replace another (`private`) can be
-/// read only by its owner on Linux until `keep` gives it the permissions of that file.
-pub(crate) fn new_hidden(to: &Path, private: bool) -> std::io::Result<File> {
+/// The hidden file `to` opened to be written from the start (`no_link`). One that will replace the file `old` can be
+/// read only by its owner on Linux until `keep` gives it the permissions of that file; on Windows it is made with them.
+pub(crate) fn new_hidden(to: &Path, old: Option<&Path>) -> std::io::Result<File> {
     no_link(to)?;
+    #[cfg(windows)]
+    if let Some(old) = old {
+        return super::like::new_as(to, old);
+    }
     let mut o = OpenOptions::new();
     unlinked(o.write(true).create(true).truncate(true));
     #[cfg(unix)]
-    if private {
+    if old.is_some() {
         std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
     }
-    #[cfg(not(unix))]
-    let _ = private;
     o.open(to)
 }
 
@@ -466,9 +468,9 @@ pub(crate) fn copy_in_place(temp: &Path, real: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::write_whole;
     #[cfg(unix)]
-    use super::super::{whole, write_file};
+    use super::super::whole;
+    use super::super::{write_file, write_whole};
     use crate::source::Store;
     #[cfg(target_os = "linux")]
     use crate::source::FOLDERS_READ;
@@ -630,6 +632,42 @@ mod tests {
         assert_ne!(meta.file_attributes() & 0x20, 0, "to be archived, as any file just written");
         assert_eq!(super::super::like::security(&file), Some(own), "the ACL");
         let _ = std::process::Command::new("attrib").arg("-h").arg(&file).status();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit 30/12 E.32: the new version of a file only its owner can read, in a folder others can read, has that
+    /// file's permissions while it is written under its hidden name, not only at the end; also where a hidden file
+    /// was left there with the folder's.
+    #[cfg(windows)]
+    #[test]
+    fn the_new_version_is_never_open_to_others() {
+        let (dir, op, rt) = setup("private");
+        let file = dir.join("a.jpg");
+        std::fs::write(&file, b"old").unwrap();
+        let hidden = file.with_file_name(crate::source::save_names("a.jpg").0);
+        std::fs::write(&hidden, b"left there").unwrap();
+        let user = std::env::var("USERNAME").unwrap();
+        let acl = std::process::Command::new("icacls").arg(&file).args(["/inheritance:r", "/grant:r", &format!("{user}:(F)")]).output().unwrap();
+        assert!(acl.status.success(), "icacls: {}", String::from_utf8_lossy(&acl.stdout));
+        // Of the control word (bits 16 to 31 of the descriptor), only whether the folder's permissions are kept out.
+        let dacl = |p: &Path| {
+            let mut sd = super::super::like::security(p).unwrap();
+            sd[0] &= !0xffff_0000 | 0x1000_0000;
+            sd
+        };
+        let own = dacl(&file);
+        assert_ne!(dacl(&hidden), own, "the folder's permissions would pass for the file's");
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let saving = rt.spawn(async move { write_file(&op, "a.jpg", 6, rx, Some(true)).await });
+        rt.block_on(tx.send(Ok(bytes::Bytes::from_static(b"new")))).unwrap();
+        crate::test_wait::Wait::new().until("the first piece written", || std::fs::read(&hidden).is_ok_and(|b| b == b"new"));
+        let meanwhile = dacl(&hidden);
+        rt.block_on(tx.send(Ok(bytes::Bytes::from_static(b"est")))).unwrap();
+        drop(tx);
+        rt.block_on(saving).unwrap().unwrap();
+        assert_eq!(meanwhile, own, "while it was written");
+        assert_eq!((std::fs::read(&file).unwrap(), dacl(&file)), (b"newest".to_vec(), own));
+        assert_eq!(names(&dir), ["a.jpg"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

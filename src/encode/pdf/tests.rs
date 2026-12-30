@@ -505,7 +505,7 @@ fn p3_to_srgb(p3: [u8; 3]) -> [u8; 3] {
 #[ignore = "needs poppler (pdfinfo, pdfimages, pdftoppm) and exiftool"]
 fn pdf_read_by_poppler_live() {
     use DynamicImage::*;
-    let dir = std::env::temp_dir().join(format!("eyecansee-pdf-poppler-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ecs-pdf-poppler-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let run = |tool: &str, args: &[&str]| {
         let out = std::process::Command::new(tool).args(args).current_dir(&dir).output().unwrap_or_else(|e| panic!("{tool}: {e}"));

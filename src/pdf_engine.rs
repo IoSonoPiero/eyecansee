@@ -18,7 +18,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::fs::File;
 use std::process::Command;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock};
@@ -30,6 +29,7 @@ mod ahead;
 #[cfg(windows)]
 mod appcontainer;
 mod container;
+mod feed;
 mod given;
 mod said;
 mod start;
@@ -310,7 +310,7 @@ struct Running {
     /// What holds it in (`win_job`); it ends with this too.
     #[cfg(windows)]
     job: Option<crate::win_job::Job>,
-    input: File,
+    input: feed::Feed,
     said: Receiver<Said>,
     /// The files given, when it speaks protocol 2 (`given`); `None`: it reads the paths.
     given: Option<given::Given>,
@@ -544,11 +544,12 @@ impl Engine {
     fn exchange(&self, r: &mut Running, words: &str, raw: &[u8], path: &Path) -> Result<Result<Said, RecvTimeoutError>, given::NotGiven> {
         let raw_path = path_bytes(path).map_err(given::NotGiven::File)?;
         let mut again = false;
+        r.input.wait = self.wait;
         loop {
             if let Some(files) = &mut r.given {
                 given::give(&mut r.input, &r.said, files, path, &raw_path, again, self.wait)?;
             }
-            send(&mut r.input, words, raw).map_err(|_| given::NotGiven::Gone)?;
+            send(&mut r.input, words, raw).map_err(|e| given::NotGiven::sent(e, |_| given::NotGiven::Gone))?;
             let said = r.said.recv_timeout(self.wait_for(words));
             if again || r.given.is_none() || !matches!(&said, Ok(Said::Error(code, _)) if code == given::ABSENT) {
                 return Ok(said);
@@ -613,7 +614,7 @@ fn path_bytes(path: &Path) -> Result<Vec<u8>, (String, String)> {
     path.to_str().map(|s| s.as_bytes().to_vec()).ok_or_else(|| ("pdf-error-read".to_string(), path.display().to_string()))
 }
 
-fn send(input: &mut File, words: &str, path: &[u8]) -> std::io::Result<()> {
+fn send(input: &mut feed::Feed, words: &str, path: &[u8]) -> std::io::Result<()> {
     let mut request = format!("{words} {}\n", path.len()).into_bytes();
     request.extend_from_slice(path);
     input.write_all(&request)?;

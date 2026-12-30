@@ -113,10 +113,13 @@ impl Ticket {
     fn end_check(self, doubted: bool, error: Option<&Error>) {
         let place = self.place.clone();
         let doubted = doubted && with(|p| p.get(&place).is_some_and(|p| p.waiting.contains_key(&self.id)));
+        let failed = error.is_some();
         self.end(error);
         with(|p| {
+            // Another request can have doubted the place since `end`: a check answered never loses it
+            // (audit 30/12 N29.d5).
             if let Some(p) = p.get_mut(&place).filter(|p| p.doubt) {
-                p.lost |= doubted;
+                p.lost |= doubted && failed;
             }
         });
     }

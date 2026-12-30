@@ -94,7 +94,7 @@ fn apart() {
             long.wait().unwrap();
             if let Some(program) = std::env::var_os("EYECANSEE_PDF_ENGINE") {
                 let e: &'static Engine = Box::leak(Box::new(Engine::new(WAIT, IDLE)));
-                let pdf = std::env::temp_dir().join(format!("eyecansee-pdf-shut-in-{}.pdf", std::process::id()));
+                let pdf = std::env::temp_dir().join(format!("ecs-pdf-shut-in-{}.pdf", std::process::id()));
                 std::fs::write(&pdf, super::tests::blank_pdf(3)).unwrap();
                 println!("engine {:?}", e.count(&PathBuf::from(program), &pdf));
                 std::fs::remove_file(&pdf).unwrap();
@@ -272,7 +272,7 @@ fn started_with(flags: u32, in_job: bool, pdf: &std::path::Path) -> (String, Str
 #[test]
 #[ignore = "looks at the screen, in the session: EYECANSEE_PDF_ENGINE=<its program>"]
 fn pdf_engine_without_a_console_live() {
-    let pdf = std::env::temp_dir().join(format!("eyecansee-pdf-console-{}.pdf", std::process::id()));
+    let pdf = std::env::temp_dir().join(format!("ecs-pdf-console-{}.pdf", std::process::id()));
     std::fs::write(&pdf, super::tests::blank_pdf(3)).unwrap();
     for (name, flags) in [("DETACHED_PROCESS", DETACHED_PROCESS), ("CREATE_NO_WINDOW", CREATE_NO_WINDOW), ("CREATE_NEW_CONSOLE", CREATE_NEW_CONSOLE)] {
         for in_job in [false, true] {
@@ -295,7 +295,7 @@ fn pdf_engine_without_a_console_live() {
 fn pdf_engine_held_live() {
     let program = PathBuf::from(std::env::var_os("EYECANSEE_PDF_ENGINE").expect("EYECANSEE_PDF_ENGINE"));
     let e: &'static Engine = Box::leak(Box::new(Engine::new(WAIT, IDLE)));
-    let pdf = std::env::temp_dir().join(format!("eyecansee-pdf-held-{}.pdf", std::process::id()));
+    let pdf = std::env::temp_dir().join(format!("ecs-pdf-held-{}.pdf", std::process::id()));
     std::fs::write(&pdf, super::tests::blank_pdf(3)).unwrap();
     assert_eq!(e.count(&program, &pdf), Ok(3));
     assert_eq!(e.draw(&program, &pdf, 2, 300).unwrap().dimensions(), (212, 300));

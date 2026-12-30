@@ -228,8 +228,10 @@ pub fn with_sidecar(inside: Option<&[u8]>, sidecar: &[u8]) -> Vec<u8> {
     let (Ok(side), Ok(doc)) = (roxmltree::Document::parse(&outer), roxmltree::Document::parse(&own)) else { return sidecar.to_vec() };
     let Some(end) = sidecar.windows(10).rposition(|w| w == b"</rdf:RDF>") else { return sidecar.to_vec() };
     let key = |ns: Option<&str>, local: &str| (ns.unwrap_or("").to_string(), local.to_string());
+    // One inside a property of another goes with that property (audit 30/12 N31.d1).
     fn descriptions<'a, 'i>(d: &'a roxmltree::Document<'i>) -> impl Iterator<Item = roxmltree::Node<'a, 'i>> {
-        d.descendants().filter(|n| n.has_tag_name((RDF, "Description")))
+        let desc = |n: &roxmltree::Node| n.has_tag_name((RDF, "Description"));
+        d.descendants().filter(move |n| desc(n) && !n.ancestors().skip(1).any(|a| desc(&a)))
     }
     let mut seen = std::collections::HashSet::new();
     for d in descriptions(&side) {

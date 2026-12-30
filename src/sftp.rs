@@ -260,15 +260,26 @@ impl Server {
         if a.file_type().is_symlink() { self.stat(path).await } else { Ok(a.clone()) }
     }
 
-    /// Is this entry a folder? A symlink is followed.
-    async fn entry_is_dir(&self, path: &str, a: &FileAttributes) -> bool {
-        self.led_to(path, a).await.is_ok_and(|a| a.file_type().is_dir())
+    /// The `entries` of `dir`, in their order, each with what it leads to (`led_to`): the links asked
+    /// about `IN_FLIGHT` at a time (audit 30/12 N03.d1).
+    fn led_all(&self, dir: &str, entries: Vec<(String, FileAttributes)>) -> impl futures_util::Stream<Item = (String, FileAttributes, Result<FileAttributes, Error>)> {
+        use futures_util::StreamExt;
+        let ask = move |(name, a): (String, FileAttributes)| {
+            let path = format!("{dir}{name}");
+            async move {
+                let real = self.led_to(&path, &a).await;
+                (name, a, real)
+            }
+        };
+        futures_util::stream::iter(entries).map(ask).buffered(IN_FLIGHT)
     }
 
     pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
+        use futures_util::StreamExt;
         let mut listing = Listing::default();
-        for (name, a) in self.entries(dir).await? {
-            let real = match self.led_to(&format!("{dir}{name}"), &a).await {
+        let mut entries = std::pin::pin!(self.led_all(dir, self.entries(dir).await?));
+        while let Some((name, a, real)) = entries.next().await {
+            let real = match real {
                 // The server has stopped: no waiting again for each link after it (audit 30/12 N48.d2).
                 Err(e) if e.0 == SILENT => return Err(e),
                 real => real,
@@ -291,12 +302,9 @@ impl Server {
 
     /// `names`, each with whether it is a folder (`Store::entries`); a link is followed.
     pub async fn kinds(&self, dir: &str) -> Result<Vec<(String, bool)>, Error> {
-        let mut kinds = Vec::new();
-        for (n, a) in self.entries(dir).await? {
-            let folder = self.entry_is_dir(&format!("{dir}{n}"), &a).await;
-            kinds.push((n, folder));
-        }
-        Ok(kinds)
+        use futures_util::StreamExt;
+        let entries = self.led_all(dir, self.entries(dir).await?);
+        Ok(entries.map(|(n, _, real)| (n, real.is_ok_and(|r| r.file_type().is_dir()))).collect().await)
     }
 
     pub async fn size(&self, path: &str) -> Result<u64, Error> {

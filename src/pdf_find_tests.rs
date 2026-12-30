@@ -242,8 +242,7 @@ fn a_block_with_pages_not_asked_stops_the_search() {
 /// that is not there, nothing.
 #[test]
 fn case_accents_and_a_broken_word_with_the_stand_in() {
-    let dir = std::env::temp_dir().join(format!("eyecansee-pdf-find-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_folders::Scratch::new("ecs-pdf-find");
     let pdf = dir.join("a.pdf");
     std::fs::write(&pdf, crate::pdf::fake::file(5, None)).unwrap();
     let search = |q: &str| {
@@ -267,7 +266,6 @@ fn case_accents_and_a_broken_word_with_the_stand_in() {
     assert_eq!(hits[0].0.boxes.len(), 2, "on two lines");
     assert_eq!(search("fake international text second").said(), Said::Count { n: 1, total: 5, searching: false }, "a line end as a space");
     assert_eq!(search("nowhere").said(), Said::NoResults);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A box PDFium puts wholly off the page (a CJK character of `chrome-print.pdf` at y −199) is not

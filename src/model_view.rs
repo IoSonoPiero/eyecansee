@@ -188,18 +188,18 @@ impl App {
             }
         }
         let view = self.model.view;
-        // Without a graphics card, drawn on the processor (`model_cpu`).
-        let id = match self.model.gpu.as_mut() {
-            // `None` while it is on its way to the card (`render_gpu::Step`): a spinner meanwhile.
-            Some(gpu) => gpu.draw(&mesh, &view, size),
-            None => self.model_cpu_picture(ui.ctx(), &path, &mesh, view, size),
-        };
+        // `None` while it is on its way to the card (`render_gpu::Step`): a spinner meanwhile.
+        let mut id = self.model.gpu.as_mut().and_then(|gpu| gpu.draw(&mesh, &view, size));
+        let on_card = on_card(self.model.gpu.as_ref().map(Gpu::failed));
+        if !on_card {
+            id = self.model_cpu_picture(ui.ctx(), &path, &mesh, view, size);
+        }
         let painter = ui.painter_at(rect);
         paint_sky(&painter, rect);
         match id {
             Some(id) => crate::paint::paint_frame(&painter, id, rect, Default::default()),
             // The spinner and words of the file being read (`loading_view`), on to the card.
-            None if self.model.gpu.is_some() => {
+            None if on_card => {
                 let text = self.i18n.t("loading-file");
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::theme::loading(ui, text, Some(egui::Color32::from_gray(220))));
             }
@@ -547,6 +547,13 @@ impl App {
     }
 }
 
+/// Whether the model is drawn by the graphics card (`card`: whether it failed, `None` without one), or
+/// on the processor (`model_cpu`): a card the model never came onto left the spinner there for ever
+/// (audit 30/12 N29.d3).
+fn on_card(card: Option<bool>) -> bool {
+    card == Some(false)
+}
+
 /// The background of the 3D view (`render3d::BACKGROUND`), from top to bottom, over `rect`.
 pub(crate) fn paint_sky(painter: &egui::Painter, rect: egui::Rect) {
     let [top, bottom] = render3d::BACKGROUND.map(|[r, g, b]| egui::Color32::from_rgb(r, g, b));
@@ -564,6 +571,12 @@ pub(crate) fn paint_sky(painter: &egui::Painter, rect: egui::Rect) {
 mod tests {
     use super::*;
     use crate::i18n::I18n;
+
+    /// Audit 30/12 N29.d3: a model that never came onto the card is drawn on the processor, as without a card.
+    #[test]
+    fn a_card_that_failed_leaves_the_model_to_the_processor() {
+        assert_eq!([Some(false), Some(true), None].map(on_card), [true, false, false]);
+    }
 
     /// Audit 4.7: the card lets go of the model and of its picture (colour, depth and the
     /// picture shown: about 130 MB at 2560 × 1440) as soon as the viewer shows no model: another

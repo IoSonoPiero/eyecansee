@@ -482,7 +482,7 @@ pub(crate) fn copy_whole(file: &Path, to: &Path) -> Result<(), source::Error> {
     let mut from = std::fs::File::open(file).map_err(said)?;
     let own = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = to.with_file_name(source::fat_names::new_name(to, &own));
-    let mut out = match crate::replace::new_hidden(&tmp, false) {
+    let mut out = match crate::replace::new_hidden(&tmp, None) {
         Ok(f) => f,
         Err(e) if crate::replace::closed_folder(&e) && std::fs::OpenOptions::new().write(true).open(to).is_ok() => {
             log!("copy {file:?} to {to:?}: no hidden file next to it ({e}), written in place");

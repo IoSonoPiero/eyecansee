@@ -198,7 +198,7 @@ impl App {
     }
 
     /// An opening of a share of the network with no answer within `share_wait::GIVE_UP` (Piero,
-    /// 9/12): given up as one that fails, the share out of reach said with
+    /// 9/12, and 10/12 for its 10 seconds): given up as one that fails, the share out of reach said with
     /// the address. Its thread is left to end on its own; what it gives is dropped.
     fn opening_waited(&mut self, ctx: &egui::Context) {
         let Some(p) = self.opening.as_ref().filter(|p| p.network) else { return };
@@ -365,7 +365,7 @@ mod tests {
         assert!(a.is_dir());
     }
 
-    /// NET20 (Piero, 9/12): a share of the network that does not answer
+    /// NET20 (Piero, 9/12; 10 seconds since 10/12): a share of the network that does not answer
     /// within `GIVE_UP` is given up, as an opening that fails: the folder before stays, the share
     /// out of reach said with the address. An address of this computer is waited for as before.
     #[test]

@@ -230,7 +230,7 @@ mod tests {
         let alone = crate::tiff_file::rewrite::keep(&document(true), &[1]).unwrap();
         let (one, pages) = ("save-changed-meanwhile", "save-file-changed");
         let files = [("a.png", png.into_inner(), one), ("a.tif", alone, one), ("small.tif", one_with_thumbnail(), one), ("scan.tif", document(true), pages), ("scan.jpg", document(false), pages)];
-        let dir = std::env::temp_dir().join(format!("eyecansee-turn-changed-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ecs-turn-changed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -279,7 +279,7 @@ mod tests {
     /// ones deleted from a disk that is there, that they are not there. Made-up names.
     #[test]
     fn a_disk_unplugged_is_said_of_each_file() {
-        let dir = std::env::temp_dir().join(format!("eyecansee-turn-unplugged-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ecs-turn-unplugged-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("disk")).unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();

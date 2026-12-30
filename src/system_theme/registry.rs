@@ -85,6 +85,9 @@ fn follow() {
 /// 104, undocumented like `ShouldAppsUseDarkMode`, ordinal 132, that winit reads), so that the
 /// title bar repainted by the change, and winit, see the new one.
 fn refresh_uxtheme() {
+    if !crate::default_app::uxtheme_refreshes() {
+        return;
+    }
     // SAFETY: a NUL-terminated name; uxtheme stays loaded (winit loads it too).
     let module = unsafe { LoadLibraryA(c"uxtheme.dll".as_ptr().cast()) };
     if module.is_null() {

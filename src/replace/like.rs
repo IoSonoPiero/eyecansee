@@ -5,13 +5,15 @@
 //! `ReplaceFileW` did with `REPLACEFILE_IGNORE_ACL_ERRORS` and `REPLACEFILE_IGNORE_MERGE_ERRORS`.
 
 use std::ffi::OsString;
+use std::fs::File;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::FromRawHandle;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, GetFileSecurityW, GetSecurityDescriptorControl, PROTECTED_DACL_SECURITY_INFORMATION, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERITED, SE_DACL_PROTECTED, SetFileSecurityW, SetSecurityDescriptorControl, UNPROTECTED_DACL_SECURITY_INFORMATION};
-use windows_sys::Win32::Storage::FileSystem::{EncryptFileW, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_ENCRYPTED, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM, FindClose, FindFirstStreamW, FindNextStreamW, FindStreamInfoStandard, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW, WIN32_FIND_STREAM_DATA};
+use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, GetFileSecurityW, GetSecurityDescriptorControl, PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERITED, SE_DACL_PROTECTED, SetFileSecurityW, SetSecurityDescriptorControl, UNPROTECTED_DACL_SECURITY_INFORMATION};
+use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, EncryptFileW, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_ENCRYPTED, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FindClose, FindFirstStreamW, FindNextStreamW, FindStreamInfoStandard, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW, WIN32_FIND_STREAM_DATA};
 
 /// The attributes a file can be given back (the others belong to the disk: compressed, sparse…).
 const KEPT: u32 = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
@@ -28,6 +30,30 @@ fn wide(p: &Path) -> Vec<u16> {
     p.as_os_str().encode_wide().chain([0]).collect()
 }
 
+/// The new file `to`, empty, made with the permissions of `old`, which it will replace: nobody who cannot read `old` can
+/// open it, not even before anything is in it (audit 30/12 E.32). A disk that does not take them so (a share, FAT) makes
+/// it as any other file, and `ReplaceFileW` or `give` gives them at the end, as before.
+pub(super) fn new_as(to: &Path, old: &Path) -> std::io::Result<File> {
+    // One already there would keep its own permissions, and who has it open would go on reading it.
+    if let Err(e) = std::fs::remove_file(to)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(e);
+    }
+    if let Some(mut sd) = security(old) {
+        let with = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd.as_mut_ptr().cast(), bInheritHandle: 0 };
+        let shared = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        // SAFETY: a NUL-terminated wide string, and a self-relative descriptor read by `GetFileSecurityW`, alive for the call.
+        let handle = unsafe { CreateFileW(wide(to).as_ptr(), GENERIC_WRITE, shared, &with, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, std::ptr::null_mut()) };
+        if handle != INVALID_HANDLE_VALUE {
+            // SAFETY: the handle just opened, owned by nothing else.
+            return Ok(unsafe { File::from_raw_handle(handle) });
+        }
+        log!("replace {old:?}: the new file not made with its permissions: {}", std::io::Error::last_os_error());
+    }
+    std::fs::OpenOptions::new().write(true).create_new(true).open(to)
+}
+
 /// What `real` has, read now; its other streams copied into `temp` (the new file, whole, still
 /// under its hidden name), but not one `temp` has already.
 pub(super) fn take(real: &Path, temp: &Path) -> Like {
@@ -36,7 +62,9 @@ pub(super) fn take(real: &Path, temp: &Path) -> Like {
         if to.symlink_metadata().is_ok() {
             continue;
         }
-        if let Err(e) = std::fs::read(&from).and_then(|data| std::fs::write(&to, data)) {
+        // Not read whole into the memory: a stream may be as large as the disk (audit 30/12 N59.d1).
+        let copied = std::fs::File::open(&from).and_then(|mut from| std::io::copy(&mut from, &mut std::fs::File::create(&to)?));
+        if let Err(e) = copied {
             log!("replace {real:?}: stream {stream:?} not kept: {e}");
         }
     }

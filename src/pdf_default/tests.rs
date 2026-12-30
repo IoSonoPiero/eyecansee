@@ -36,7 +36,7 @@ impl World {
     /// With EyeCanSee, "papers.desktop" and "other.desktop" in the menu, and GNOME's own list,
     /// which opens the PDFs with Papers.
     fn new(name: &str, desktops: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("eyecansee-pdf-default-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("ecs-pdf-default-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for d in ["config", "data/applications", "sys/applications", "bin"] {
             std::fs::create_dir_all(root.join(d)).unwrap();

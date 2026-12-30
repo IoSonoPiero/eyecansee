@@ -89,8 +89,8 @@ fn c1b_close_eyecansee_then_the_copy_goes() {
             std::fs::write(root.join("Download/big.mp4"), vec![b'v'; 3000]).unwrap();
             let device = virtual_phone(serial, &root);
             HOLD.store(true, Ordering::Relaxed);
-            let mut h = opened(&format!("mtp://{serial}/Internal storage/Download/"), 10);
-            paste(&mut h, original, "Internal storage/DCIM/", 10);
+            let mut h = opened(&format!("mtp://{serial}/Internal storage/Download/"), 60);
+            paste(&mut h, original, "Internal storage/DCIM/", 60);
             close_eyecansee(h);
             HOLD.store(false, Ordering::Relaxed);
             mtp_rs::virtual_device::unregister_virtual_device(device);

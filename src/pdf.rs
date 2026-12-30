@@ -784,9 +784,10 @@ pub(crate) mod fake {
 mod tests {
     use super::*;
 
-    /// A new folder of the test's own in the temporary folder.
+    /// A new folder of the test's own in the temporary folder, not named as EyeCanSee's own temporary
+    /// files (`temp_file::old`): one started meanwhile would take it away.
     fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("eyecansee-pdf-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ecs-pdf-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

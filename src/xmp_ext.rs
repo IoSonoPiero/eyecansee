@@ -30,9 +30,11 @@ fn xml(xmp: &[u8]) -> Option<(&str, usize)> {
     (start < end).then(|| (&text[start..end], start))
 }
 
-/// The descriptions of `doc` and their properties: attributes (not the RDF ones) and elements.
+/// The descriptions of `doc` and their properties: attributes (not the RDF ones) and elements. One
+/// inside a property of another is part of that property (audit 30/12 N31.d1).
 fn props<'a, 'i>(doc: &'a roxmltree::Document<'i>) -> (Vec<roxmltree::Node<'a, 'i>>, Vec<Prop>) {
-    let descs: Vec<_> = doc.descendants().filter(|n| n.has_tag_name((RDF, "Description")) && n.parent().is_some_and(|p| p.has_tag_name((RDF, "RDF")))).collect();
+    let desc = |n: &roxmltree::Node| n.has_tag_name((RDF, "Description"));
+    let descs: Vec<_> = doc.descendants().filter(|n| desc(n) && n.parent().is_some_and(|p| p.has_tag_name((RDF, "RDF"))) && !n.ancestors().skip(1).any(|a| desc(&a))).collect();
     let mut out = Vec::new();
     for (k, d) in descs.iter().enumerate() {
         for a in d.attributes().filter(|a| a.namespace().is_some_and(|ns| ns != RDF)) {
@@ -63,7 +65,7 @@ fn without(text: &str, mut cut: Vec<Range<usize>>) -> String {
     for r in cut {
         let start = r.start - text[..r.start].chars().rev().take_while(|c| c.is_ascii_whitespace()).count();
         out.push_str(&text[at..start.max(at)]);
-        at = r.end;
+        at = at.max(r.end);
     }
     out.push_str(&text[at..]);
     out
@@ -204,6 +206,22 @@ pub(crate) mod tests {
         let back = Original::with_meta(photo, &jpeg).encode(&Options { format: Format::Png, ..Default::default() }).unwrap();
         let text = String::from_utf8_lossy(&back);
         assert!(text.matches("HDRPlusMakerNote=").count() == 1 && text.contains(&"A".repeat(80_000)) && !text.contains("HasExtendedXMP"));
+    }
+
+    /// Audit 30/12 N31.d1: a description inside a property of another (made up: no program known writes one) goes
+    /// with that property, once. Counted by itself too, it was taken away twice: a panic here, and in the packages a
+    /// file written without its XMP.
+    #[test]
+    fn a_description_inside_another() {
+        let outer = format!("<made:outer><rdf:RDF><rdf:Description made:inner=\"{}\"/></rdf:RDF></made:outer>", "A".repeat(3000));
+        let xmp = format!("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"{RDF}\"><rdf:Description rdf:about=\"\" xmlns:made=\"http://made-up.invalid/\">{outer}<made:other>{}</made:other></rdf:Description></rdf:RDF></x:xmpmeta>", "B".repeat(500));
+        // Without the first property it does not fit yet, without both it does.
+        let (main, ext) = split(xmp.as_bytes(), xmp.len() - outer.len() - 200).expect("split");
+        assert!(roxmltree::Document::parse(xml(&main).unwrap().0).is_ok() && roxmltree::Document::parse(xml(&ext).unwrap().0).is_ok());
+        let whole = String::from_utf8(with_extended(&main, &ext).unwrap()).unwrap();
+        for once in ["made:inner=\"AAAA", "<made:other>BBBB"] {
+            assert_eq!(whole.matches(once).count(), 1, "{once}");
+        }
     }
 
     /// Audit N31.1: the ends of the lines and the tabs in the value of an attribute, written as they

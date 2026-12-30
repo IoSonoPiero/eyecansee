@@ -33,8 +33,17 @@ pub fn db_of(video: &Path) -> Option<std::path::PathBuf> {
     video.ancestors().skip(1).take(UP).map(|d| d.join("gps.sqlite")).find(|p| p.is_file())
 }
 
+/// `db` opened as a file nobody changes (`immutable`): in WAL mode, SQLite makes two files beside it on
+/// the card even only to read it (audit 30/12 N26.d3).
+/// ponytail: points still in a `-wal` of a card taken out while recording are not read.
+fn open(db: &Path) -> rusqlite::Result<Connection> {
+    let path = percent_encoding::percent_encode(db.as_os_str().as_encoded_bytes(), percent_encoding::NON_ALPHANUMERIC);
+    // Right after "file:", the path is taken decoded and as it is, also "C:\…" and a share's.
+    Connection::open_with_flags(format!("file:{path}?immutable=1"), OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI)
+}
+
 fn read(db: &Path, start: i64, end: i64) -> rusqlite::Result<Vec<Point>> {
-    let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let conn = open(db)?;
     // The file comes from a card, not from us: its views and generated columns may only use
     // what SQLite marks as harmless (the bundled SQLite trusts the schema by default).
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
@@ -146,6 +155,31 @@ mod tests {
         assert!((20.0..35.0).contains(&avg) && top >= avg, "{avg} {top}");
         assert!(points(&std::env::temp_dir().join("x/y.mp4"), 0, 1).is_empty());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Audit 30/12 N26.d3: a base left in WAL mode, as a dashcam may, is read without a file made
+    /// beside it on the card; its folder's name has what an address would read otherwise.
+    /// Made-up points, in the open sea.
+    #[test]
+    fn nothing_is_written_beside_the_track() {
+        let dir = crate::test_folders::Scratch::new("eyecansee-gps wal %41#?");
+        let db = dir.join("gps.sqlite");
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE gps_track (timestamp_s INTEGER PRIMARY KEY,latitude_e6 INTEGER NOT NULL,longitude_e6 INTEGER NOT NULL,altitude_dm INTEGER NOT NULL);
+             INSERT INTO gps_track VALUES (100, 12345600, 67890100, 1220);",
+        )
+        .unwrap();
+        drop(conn);
+        let beside = || std::fs::read_dir(&*dir).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>();
+        assert_eq!(beside(), ["gps.sqlite"], "the test's own base");
+        // Looked at while it is open too: SQLite takes its files away as it closes.
+        let conn = open(&db).unwrap();
+        let points: i64 = conn.query_row("SELECT count(*) FROM gps_track", [], |r| r.get(0)).unwrap();
+        assert_eq!((points, beside()), (1, vec!["gps.sqlite".into()]));
+        drop(conn);
+        assert_eq!((read(&db, 0, 200).unwrap().len(), beside()), (1, vec!["gps.sqlite".into()]));
     }
 
     /// A `gps.sqlite` comes from the card, not from us: a view in it must not reach the virtual
