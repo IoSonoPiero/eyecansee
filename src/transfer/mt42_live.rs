@@ -184,6 +184,8 @@ fn check(seen: &[Seen], size: u64, then: std::time::SystemTime) {
         for (name, r, _, _, listed, names) in &s.cuts {
             assert!(r.starts_with("Err"), "{st}: {name} cut off: {r}");
             assert!(answers(*listed), "{st}: the phone answers after {name}");
+            // Not listed, nothing is known of what is left (R06.2).
+            assert!(!names.iter().any(|n| n.starts_with("ERROR ")), "{st}: the folder listed after {name}: {names:?}");
             assert!(!names.iter().any(|n| n.starts_with("cut-")), "{st}: nothing left of {name}: {names:?}");
         }
     }
