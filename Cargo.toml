@@ -79,6 +79,10 @@ skrifa = "0.49.0"
 # The style sheets of an SVG, read as usvg reads them to count how deep it goes (decode/svg_depth.rs).
 # The version usvg already builds.
 simplecss = "0.2.2"
+# Its lengths and outlines, and the curves its arcs become, as usvg makes them (decode/svg_made.rs): the
+# versions usvg already builds.
+svgtypes = "0.16.2"
+kurbo = "0.13.2"
 # SFTP servers on Linux and Windows (sftp.rs): one SSH connection per server, keys from the agent or
 # ~/.ssh, ~/.ssh/config and known_hosts read as ssh does. On ring, already built for the updates.
 # Since 0.66 the algorithms are features: these keep every one 0.65 offered (sftp/connect.rs,

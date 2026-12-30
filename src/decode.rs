@@ -48,6 +48,7 @@ pub use shown_size::{header_shown, quarter};
 // The depth of SVGs (audit 27/11, DS2): in `decode/svg_limit.rs`.
 mod svg_depth;
 mod svg_limit;
+mod svg_made;
 // The memory resvg takes to draw an SVG (DS2N): in `decode/svg_layers.rs`.
 mod svg_layers;
 #[cfg(test)]
