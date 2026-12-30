@@ -3,12 +3,12 @@
 //! before it looks whether the file has the bytes, and follows for ever a length or a directory
 //! that takes it back to where it was. Read here as rawler reads them: the directories of a TIFF and
 //! those right below them (and the two TIFF parts of a RAF), the maker notes and the directories it
-//! reads for one maker only, the boxes of a CR3 with their tables and TIFF parts, the blocks of an
-//! MRW, the heaps of a CRW.
-//! Not read here: the directories in the samples of a CR3 (CTMD), and an ICC profile, which rawler
-//! takes for a directory too: a good one would declare nonsense.
+//! reads for one maker only, the boxes of a CR3 with their tables and TIFF parts and those in its
+//! CTMD sample, the blocks of an MRW, the heaps of a CRW.
+//! Not read here: an ICC profile, which rawler takes for a directory too: a good one would declare
+//! nonsense.
 
-use rawler::formats::bmff::ext_cr3::cr3desc::Cr3DescBox;
+use rawler::formats::bmff::{FileBox, ext_cr3::cr3desc::Cr3DescBox};
 
 use crate::binary::{u16_at, u32_at};
 
@@ -44,6 +44,7 @@ pub(crate) fn sane(bytes: &[u8]) -> bool {
         heap(bytes, u32_at(bytes, 2, true).unwrap_or(0) as usize, bytes.len(), 1, &mut left)
     } else {
         boxes(bytes, 0, bytes.len(), 0, &mut left)
+            .and_then(|()| ctmd(bytes, &mut left))
             .and_then(|()| tiff(bytes, 0, &mut left))
             .and_then(|found| found.map_or(Ok(()), |found| found.of_the_maker(&mut left)))
     };
@@ -126,6 +127,11 @@ struct Found<'a> {
 /// The directories of a TIFF that starts at `base` in its file, one after the other, and those
 /// right below them. `None` if it is not one.
 fn tiff<'a>(bytes: &'a [u8], base: u64, left: &mut Left) -> Result<Option<Found<'a>>, TooMuch> {
+    chain(bytes, base, usize::MAX, left)
+}
+
+/// `tiff`, but of the directories one after the other the first `most`.
+fn chain<'a>(bytes: &'a [u8], base: u64, most: usize, left: &mut Left) -> Result<Option<Found<'a>>, TooMuch> {
     let little = match bytes.get(..2) {
         Some(b"II") => true,
         Some(b"MM") => false,
@@ -145,7 +151,10 @@ fn tiff<'a>(bytes: &'a [u8], base: u64, left: &mut Left) -> Result<Option<Found<
         _ => {}
     };
     let mut next = u32_at(bytes, 4, little).unwrap_or(0);
-    while next != 0 {
+    for _ in 0..most {
+        if next == 0 {
+            break;
+        }
         let mut below = Vec::new();
         next = tiff.directory(next, left, |tag, kind, data, at| {
             let field = (kind, data, at);
@@ -457,6 +466,40 @@ fn boxes(bytes: &[u8], mut at: usize, end: usize, depth: usize, left: &mut Left)
     Ok(())
 }
 
+/// The TIFF parts in the first sample of a CR3's CTMD track, which rawler reads for the metadata
+/// and the colours: records, and in some of them blocks. After `boxes`, which looks at what rawler
+/// asks for to find it.
+fn ctmd(bytes: &[u8], left: &mut Left) -> Result<(), TooMuch> {
+    let first = || {
+        let file = FileBox::parse(std::io::Cursor::new(bytes)).ok()?;
+        file.moov.traks.iter().map(|t| &t.mdia.minf.stbl).find(|s| s.stsd.ctmd.is_some())?.get_sample_offset(1)
+    };
+    // Where rawler panics here, it does so when it is given the file, or before it reads the sample.
+    let Some((at, size)) = std::panic::catch_unwind(first).ok().flatten() else { return Ok(()) };
+    let mut records = bytes.get(at..).and_then(|b| b.get(..size)).unwrap_or(&[]);
+    while let Some((kind, record, rest)) = part(records, 12) {
+        left.take(record.len() as u64)?;
+        let mut blocks = if (7..=9).contains(&kind) { record } else { &[] };
+        while let Some((tag, block, rest)) = part(blocks, 8) {
+            if tag == 0x927C || (kind, tag) == (7, 0x8769) {
+                left.take(block.len() as u64)?;
+                // The first directory alone: Canon has something else where the next one would be.
+                chain(block, 0, 1, left)?;
+            }
+            blocks = rest;
+        }
+        records = rest;
+    }
+    Ok(())
+}
+
+/// The first record or block of a CTMD sample: its kind, its data after a head of `head` bytes
+/// (the length of it all, the kind), and the bytes after it.
+fn part(bytes: &[u8], head: usize) -> Option<(u16, &[u8], &[u8])> {
+    let (whole, rest) = bytes.split_at_checked(u32_at(bytes, 0, true)? as usize)?;
+    Some((u16_at(bytes, 4, true)?, whole.get(head..)?, rest))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -580,6 +623,53 @@ mod tests {
     /// A box of `data`, whatever its length.
     fn boxed(name: &[u8], data: &[u8]) -> Vec<u8> {
         [&(data.len() as u32 + 8).to_be_bytes()[..], name, data].concat()
+    }
+
+    /// The directories in the first sample of a CR3's CTMD track, made up here with the few boxes
+    /// rawler wants: a field that says 32 GB in each of the four rawler reads, and in those below
+    /// them. Not the ones it leaves alone: other records and blocks, and a next directory, which in
+    /// Canon's own are four bytes of something else.
+    #[test]
+    fn cr3_samples() {
+        let huge = one(&[(0x9999, 5, MANY, 0)], 0);
+        let numbers = |numbers: &[u32]| numbers.iter().flat_map(|n| n.to_be_bytes()).collect::<Vec<u8>>();
+        // The sample at `at`, 0 for where it is.
+        let file = |sample: &[u8], at: u32| {
+            let boxes = |at: u32| {
+                let stsd = boxed(b"stsd", &[&[0; 8][..], &boxed(b"CTMD", &[0; 12])].concat());
+                let tables = [(b"stts", &[0, 0][..]), (b"stsc", &[0, 1, 1, 1, 1]), (b"stsz", &[0, 0, 1, sample.len() as u32]), (b"co64", &[0, 1, 0, at])];
+                let tables: Vec<u8> = tables.iter().flat_map(|(name, said)| boxed(*name, &numbers(said))).collect();
+                let minf = boxed(b"minf", &[boxed(b"dinf", &[]), boxed(b"stbl", &[stsd, tables].concat())].concat());
+                let mdia = boxed(b"mdia", &[boxed(b"mdhd", &[0; 24]), boxed(b"hdlr", &[0; 4]), minf].concat());
+                let trak = boxed(b"trak", &[boxed(b"tkhd", &[0; 4]), mdia].concat());
+                [boxed(b"ftyp", b"crx \0\0\0\x01crx "), boxed(b"moov", &[boxed(b"mvhd", &[0; 20]), trak].concat())].concat()
+            };
+            let at = if at == 0 { boxes(0).len() as u32 + 8 } else { at };
+            [boxes(at), boxed(b"mdat", sample)].concat()
+        };
+        let block = |tag: u16, data: &[u8]| [&(data.len() as u32 + 8).to_le_bytes()[..], &tag.to_le_bytes(), &[0; 2], data].concat();
+        let record = |kind: u16, data: &[u8]| [&(data.len() as u32 + 12).to_le_bytes()[..], &kind.to_le_bytes(), &[0; 6], data].concat();
+        let said = |kind, tag, tiff: &[u8]| sane(&file(&[record(1, &[0; 12]), record(kind, &[block(0x1234, &[0; 5]), block(tag, tiff)].concat())].concat(), 0));
+        // rawler finds the sample where this says it is.
+        let good = file(&record(8, &block(0x927C, &one(&[(0x100, 4, 1, 1)], 0))), 0);
+        let there = rawler::formats::bmff::FileBox::parse(std::io::Cursor::new(&good)).unwrap().moov.traks[0].mdia.minf.stbl.get_sample_offset(1);
+        assert!(there.is_some_and(|(at, size)| at + size == good.len()) && sane(&good));
+        for (kind, tag) in [(7, 0x8769), (7, 0x927C), (8, 0x927C), (9, 0x927C)] {
+            assert!(!said(kind, tag, &huge), "{kind} {tag:#x}");
+            let below = [one(&[(0x8769, 4, 1, 26)], 0), directory(&[(0x9999, 5, MANY, 0)], 0)].concat();
+            assert!(!said(kind, tag, &below), "{kind} {tag:#x}");
+            let next = [one(&[(0x100, 4, 1, 1)], 26), directory(&[(0x9999, 5, MANY, 0)], 0)].concat();
+            assert!(said(kind, tag, &next), "{kind} {tag:#x}");
+        }
+        assert!(said(8, 0x8769, &huge) && said(10, 0x927C, &huge) && said(7, 0x1234, &huge));
+        // Records and blocks that end past the sample, or say they are shorter than their own head,
+        // and a sample past the end of the file, or in no chunk: left to rawler.
+        let bad = record(8, &block(0x927C, &huge));
+        let odd = |at: usize, size: u32| sane(&file(&[&bad[..at], &size.to_le_bytes(), &bad[at + 4..]].concat(), 0));
+        for size in [0, 7, 1000] {
+            assert!(odd(0, size) && odd(12, size), "{size}");
+        }
+        assert!(sane(&file(&bad, MANY)) && !sane(&file(&bad, 0)));
     }
 
     /// Boxes whose length takes rawler back to where it was, which it reads for ever, one more in
