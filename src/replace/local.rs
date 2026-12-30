@@ -40,8 +40,14 @@ use super::Chunks;
 /// sent `away` (a paste, #377: `crate::replaced`), and where it went, or deleted for good (`None`).
 pub(super) async fn write_over(op: &Store, path: &str, file: PathBuf, (size, chunks): (u64, Chunks), away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
     let real = real_file(&file);
+    let there = store_path(op, &real);
+    // Through a link, a save of the file it leads to writes the same hidden file too (`write_here` has `path`).
+    let _alone = match &there {
+        Some(there) if real != file => crate::save_lock::alone(op, there)?,
+        _ => None,
+    };
     // `Store::recover` leaves the hidden file alone, also next to the file a link leads to.
-    let saving: Vec<String> = [Some(path.to_string()), store_path(op, &real)].into_iter().flatten().collect();
+    let saving: Vec<String> = [Some(path.to_string()), there].into_iter().flatten().collect();
     let saving = crate::save_lock::saving(op, saving);
     let cancel = crate::paste_stop::here();
     let r = tokio::task::spawn_blocking(move || replace(&file, &real, (size, chunks, cancel), away)).await;

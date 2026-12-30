@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::batch::Progress;
-use crate::source::{ChunksIn, Store};
+use crate::source::{ChunksIn, Store, same_form};
 
 /// Local files ffmpeg is writing right now: the folder watcher ignores their changes and the
 /// listing leaves them out, so no thumbnail is tried on a file half written (it was tried every
@@ -20,16 +20,6 @@ static WRITING: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::defau
 pub fn writing(path: &std::path::Path) -> bool {
     let writing = WRITING.lock().unwrap();
     !writing.is_empty() && writing.contains(&same_form(path))
-}
-
-/// The same path whoever wrote it: OpenDAL canonicalizes its root (on Windows `\\?\C:\…` with
-/// long names), the folder watcher and the temp folder do not (`C:\Users\RUNNER~1\…`). The
-/// folder canonicalized, the name kept: the file may not exist yet.
-fn same_form(path: &std::path::Path) -> PathBuf {
-    match (path.parent().and_then(|p| p.canonicalize().ok()), path.file_name()) {
-        (Some(dir), Some(name)) => dir.join(name),
-        _ => path.to_path_buf(),
-    }
 }
 
 /// The thumbnail of the video written into `file`, kept for `to` until the loader asks for it

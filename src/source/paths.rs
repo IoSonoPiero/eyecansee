@@ -2,7 +2,7 @@
 //! `sftp://`, `mtp://`), the folder and file in a path, names and parents, and what a path says
 //! about where it is (a gvfs mount, a temporary copy made by Windows).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use opendal::{Operator, services};
 use percent_encoding::percent_decode_str;
@@ -66,6 +66,17 @@ pub fn parent(dir: &str) -> String {
     match dir.trim_end_matches('/').rsplit_once('/') {
         Some((p, _)) => format!("{p}/"),
         None => String::new(),
+    }
+}
+
+/// The same path of this computer whoever wrote it: OpenDAL canonicalizes its root (on Windows
+/// `\\?\C:\…` with long names), the folder watcher and the temp folder do not
+/// (`C:\Users\RUNNER~1\…`), and a folder may be reached through a link. The folder canonicalized, the
+/// name kept: the file may not exist yet.
+pub(crate) fn same_form(path: &Path) -> PathBuf {
+    match (path.parent().and_then(|p| p.canonicalize().ok()), path.file_name()) {
+        (Some(dir), Some(name)) => dir.join(name),
+        _ => path.to_path_buf(),
     }
 }
 

@@ -589,13 +589,14 @@ pub fn purge(done: impl FnOnce(String) + Send + 'static) {
 
 /// Number of thumbnails and bytes used, for the confirmation before emptying.
 pub fn stats() -> (u64, u64) {
-    open()
-        .and_then(|c| {
-            c.query_row("SELECT count(*), coalesce(sum(length(data)), 0) FROM thumbs", [], |r| {
-                Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64))
-            })
-        })
-        .unwrap_or((0, 0))
+    open().and_then(|c| counted(&c)).unwrap_or((0, 0))
+}
+
+/// `stats` of the cache `conn`.
+fn counted(conn: &Connection) -> rusqlite::Result<(u64, u64)> {
+    conn.query_row("SELECT count(*), coalesce(sum(length(data)), 0) FROM thumbs", [], |r| {
+        Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64))
+    })
 }
 
 thread_local! {
@@ -1360,6 +1361,48 @@ mod tests {
         assert!(main + log <= 64 * 1024, "emptied: thumbs.db {main} + thumbs.db-wal {log} bytes");
         drop(reader);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Doubt N43.d4: how long the count of "Empty the thumbnail cache" takes on a cache at its usual
+    /// limit, 1 GB of made-up thumbnails of 20 KB, each with its line of details, as the writer leaves
+    /// them: opened after the system has let go of the file, then again.
+    /// `TMPDIR=<a folder on a disk> cargo test --release count_of_a_full_cache -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measure: writes 1 GB in TMPDIR"]
+    fn count_of_a_full_cache_measured() {
+        const EACH: usize = 20 << 10;
+        let rows = (1 << 30) / EACH;
+        let dir = crate::test_folders::Scratch::new("eyecansee-full-cache");
+        let db = dir.join("thumbs.db");
+        let mut conn = open_at(&db).unwrap();
+        // Bytes no disk can pack.
+        let mut seed = 1u64;
+        let mut data = vec![0u8; EACH];
+        for batch in (0..rows).collect::<Vec<_>>().chunks(500) {
+            let tx = conn.transaction().unwrap();
+            for i in batch {
+                for b in data.chunks_mut(8) {
+                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                    b.copy_from_slice(&(seed ^ (seed >> 29)).to_le_bytes()[..b.len()]);
+                }
+                let path = format!("made-up/folder-{:03}/picture-{i:06}.jpg", i / 300);
+                tx.execute("INSERT INTO thumbs VALUES ('file:///', ?1, 1, '0', ?2, ?3)", params![path, *i as i64, data]).unwrap();
+                tx.execute("INSERT INTO info VALUES ('file:///', ?1, 1, '0', '{\"made\":\"up\"}')", params![path]).unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        assert_eq!(conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0)), Ok(0));
+        drop(conn);
+        println!("{rows} thumbnails, a file of {} MB", std::fs::metadata(&db).unwrap().len() >> 20);
+        for what in ["let go by the system", "let go by the system", "still in memory", "still in memory"] {
+            if what == "let go by the system" {
+                crate::crypt::forget_cached(&db);
+            }
+            let start = Instant::now();
+            let n = counted(&open_at(&db).unwrap()).unwrap();
+            println!("{what}: counted in {:?}", start.elapsed());
+            assert_eq!(n, (rows as u64, (rows * EACH) as u64));
+        }
     }
 
     /// WL: a version before kept no limit on `thumbs.db-wal`, which stayed as big as the largest

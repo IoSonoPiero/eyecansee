@@ -292,7 +292,7 @@ fn both_kinds_in_the_new_files() {
         ("other.mkv", "d.mp4", args(&video(0, "copy"), "other.mkv", "d.mp4")),
         ("phone.mp4", "e.m4v", crate::audio_job::strip_args("phone.mp4", "e.m4v", true)),
         ("phone.mp4", "f.3gp", crate::audio_job::strip_args("phone.mp4", "f.3gp", true)),
-        ("phone.mp4", "g.m4a", crate::audio_job::extract_args("phone.mp4", &["g.m4a".into()])),
+        ("phone.mp4", "g.m4a", crate::audio_job::extract_args("phone.mp4", &["g.m4a".into()], &[])),
     ];
     let mut wrong = Vec::new();
     for (from, to, a) in jobs {

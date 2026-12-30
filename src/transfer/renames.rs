@@ -112,6 +112,8 @@ pub(super) async fn renamed_on_device(clip: &Clip, (to, to_dir): (&Store, &str),
 /// it its name back (TFD, Piero, 16/12: it was deleted first, and lost when the rename failed).
 /// With whether an item is at `dest` now, for the copy of what the rename did not move.
 pub(super) async fn renamed_over(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str, &str), there: bool, p: &Progress) -> Result<(Renamed, bool), Error> {
+    // Not over a file being saved, in any window: as a copy over it (`replace::write_here`, audit 30/12 E.29).
+    let _alone = if there { crate::save_lock::alone(to, dest)? } else { None };
     if !there || (to.local_file(dest).is_some() && !to.gvfs(dest)) {
         return Ok((crate::replaced::renamed(&clip.op, src, (to, to_dir, dest), there, p).await?, there));
     }
