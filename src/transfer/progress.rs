@@ -23,9 +23,11 @@ pub struct Progress {
     pub left_bytes: AtomicU64,
     /// Items found while looking inside the folders, before the copy starts.
     pub found: AtomicUsize,
-    /// Links to folders the walk of a server left out (`ftp::Server::walk`, `sftp::Server::walk`),
-    /// as walked: said at the end of the copy, and left where they were by a move (#183).
+    /// Links to folders the walk of a server left out (`ftp::Server::walk`, `sftp::Server::walk`), and
+    /// links out of the folder copied on this computer (`Store::walk`), to a file too, as walked: said at the end of the copy, and left where they were by a move (#183).
     pub links_skipped: Mutex<Vec<String>>,
+    /// Those of `links_skipped` lead out of the folder copied, on this computer: said so at the end.
+    pub links_out: AtomicBool,
     /// Destination folders that got something new since the UI last looked: it reads them again,
     /// so a copy shows up while it runs.
     pub touched: Mutex<Vec<String>>,

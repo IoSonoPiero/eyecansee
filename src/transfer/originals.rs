@@ -441,12 +441,13 @@ async fn remove_folder(from: &Store, dir: &str, here: &[&str], walked: &HashSet<
     remove_if_empty(from, dir, (walked, &stay), p).await
 }
 
-/// The files of the folder `dir` left out of the copy, as `super::failed` tells them, and those
-/// whose name the phone refused.
+/// The files of the folder `dir` left out of the copy, as `super::failed` tells them, those whose name the
+/// phone refused, and the links not followed.
 fn left_out(dir: &str, p: &Progress) -> Vec<String> {
     let mut out: Vec<String> = p.failed.lock().unwrap().iter().map(|(path, _)| path.clone()).collect();
     out.extend(p.not_replaced.lock().unwrap().iter().map(|(path, _, _)| path.clone()));
     out.extend(p.refused.lock().unwrap().iter().cloned());
+    out.extend(p.links_skipped.lock().unwrap().iter().cloned());
     out.retain(|path| parent(path) == dir);
     out
 }

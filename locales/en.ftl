@@ -501,6 +501,12 @@ transfer-links-heading = { $n ->
 }
 transfer-links-why = Links to folders are not copied in two cases: on an FTP server, and when they lead back into the folders being copied.
 transfer-links-why-moved = Links to folders stay where they were, with the folder that holds them, in two cases: on an FTP server, and when they lead back into the folders being moved.
+transfer-links-out-heading = { $n ->
+    [one] 1 link skipped
+   *[other] { $n } links skipped
+}
+transfer-links-out-why = They lead out of the folder being copied, so they are not copied.
+transfer-links-out-why-moved = They lead out of the folder being moved, so they stay where they were, with the folder that holds them.
 notice-guide = More in the guide (F1).
 error-move-same-item = Move stopped: the destination already has **{ $detail }**, and it is the same item, reached through another address or a link.
     It stayed as it was.
