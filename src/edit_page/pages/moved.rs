@@ -250,11 +250,11 @@ fn opened_while_the_file_is_written() {
         h.app.saving.begin(&h.app.base, path.clone());
         h.app.frames.removing(&path, Some(gone));
         h.app.open_editor(None, Tool::Select);
-        for _ in 0..20 {
+        // The page is not even asked for, however long the write takes.
+        for _ in 0..3 {
             h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            assert!(h.app.editor.as_ref().is_some_and(|w| w.waits && !w.read()), "read before the file was written");
         }
-        assert!(h.app.editor.as_ref().is_some_and(|w| !w.read()), "read before the file was written");
         std::fs::write(&file, kept(&left)).unwrap();
         h.app.on_replaced(&h.ctx.clone(), &h.app.base.clone(), path, Ok(()));
         h.until(|a| a.editor.as_ref().is_some_and(|w| w.read()), "the page in the editor");

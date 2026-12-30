@@ -193,7 +193,7 @@ fn audit_5_11_overwrite_drops_the_video_without_a_word() {
     assert!(p.over, "Overwrite");
     assert!(p.plan.beyond.video, "the video found");
     let losses = h.app.losses(&p.plan, true);
-    let said = ["video", "motion", "depth"].iter().any(|w| losses.to_lowercase().contains(w));
+    let said = ["video", "motion"].iter().any(|w| losses.to_lowercase().contains(w));
     h.key(enter());
     h.until(|app| app.saving.is_empty() && app.editor.as_ref().is_some_and(|w| w.ready.is_none()), "the file written");
     for _ in 0..5 {

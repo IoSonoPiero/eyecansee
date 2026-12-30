@@ -1759,7 +1759,7 @@ mod tests {
     // `notes/test-files` is the developer's private collection: the tests that read it are left out on
     // purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
     /// The real Ultra HDR photos halved as JPEG (#65): the Apple one of the test files
-    /// (`notes/test-files/online/telefono`) and the Pixel 7a Motion Photo of `EYECANSEE_SAMPLES`
+    /// (`notes/test-files/online/telefono`) and a Pixel's Motion Photo of `EYECANSEE_SAMPLES`
     /// (the same folder), written to `EYECANSEE_SAMPLES_OUT` to look at. Each stays Ultra HDR with
     /// its gain map halved, MPF lengths adding up to the file, and no video after it.
     #[test]
@@ -1769,7 +1769,13 @@ mod tests {
         let out_dir = std::env::var("EYECANSEE_SAMPLES_OUT").expect("EYECANSEE_SAMPLES_OUT");
         let samples = std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES");
         let apple = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("notes/test-files/online/telefono/apple_gainmap_new.jpg");
-        for path in [apple, std::path::Path::new(&samples).join("PXL_20250327_052203484.MP.jpg")] {
+        // Found by what they are: a real name says when the photo was taken.
+        let with_video = |p: &std::path::PathBuf| {
+            p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("PXL_"))
+                && std::fs::read(p).is_ok_and(|b| crate::ultrahdr::is(&b) && b.windows(4).any(|w| w == b"ftyp"))
+        };
+        let pixel = std::fs::read_dir(&samples).unwrap().map(|f| f.unwrap().path()).find(with_video).expect("an Ultra HDR Motion Photo");
+        for path in [apple, pixel] {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             let bytes = std::fs::read(&path).unwrap();
             let (w, h) = image::load_from_memory(&bytes).unwrap().dimensions();

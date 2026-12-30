@@ -352,8 +352,7 @@ fn typed_letters_in_the_texts_font() {
         return;
     }
     let Some(font) = fixed_width_font() else {
-        eprintln!("no font with fixed widths on this system: nothing to compare");
-        return;
+        return crate::test_skip::skip("no font with fixed widths on this system");
     };
     let mut h = Harness::new(&white("three-ten-font"));
     editor(&mut h, "a.png", Tool::Draw(Kind::Text));
@@ -395,7 +394,9 @@ fn choosing_a_font_keeps_the_typing() {
     if own_folder("edit_page::defects::choosing_a_font_keeps_the_typing") {
         return;
     }
-    let Some(font) = crate::decode::font_families().first().cloned() else { return };
+    let Some(font) = crate::decode::font_families().first().cloned() else {
+        return crate::test_skip::skip("no font on this system");
+    };
     let mut h = Harness::new(&white("three-ten-list"));
     // The infos of the widgets, to find the list of fonts and its lines.
     h.ctx.global_style_mut(|s| s.debug.show_interactive_widgets = true);

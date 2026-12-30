@@ -113,6 +113,11 @@ fn remove_from_the_viewer() {
     let text = remove_text(&h.app.i18n, "scan.tif", &[0, 1], 3, Deletion::Permanent);
     let said: String = h.painted.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join("\n");
     assert!(window(&h.app).asking && text.contains("2") && said.contains(&h.app.i18n.t_args("pages-remove-yes", &[("n", "2")])), "{said}");
+    // The question itself on screen, wherever its lines wrap.
+    let bare = |s: &str| s.split_whitespace().collect::<String>();
+    for line in crate::save_dialogs::plain(&text).lines() {
+        assert!(bare(&said).contains(&bare(line)), "{line:?} not in {said}");
+    }
     h.key(Key::Escape);
     assert!(!window(&h.app).asking && greys("pages-remove", "scan.tif").len() == 5, "Esc on the question");
     h.frame(Vec::new());

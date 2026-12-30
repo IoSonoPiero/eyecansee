@@ -459,15 +459,14 @@ fn several_pages() {
 #[test]
 fn too_large_is_an_error() {
     let page = || plain(colours(200, 200)).pdf_page(&options()).unwrap();
-    // Zeros the system gives without using memory: never read.
-    #[cfg(target_os = "linux")]
-    {
-        let mut d = Document::new();
-        assert_eq!(d.add(Page { mask: Some(vec![0; LIMIT]), ..page() }), Err(PAST_LIMIT.to_string()));
-        assert_eq!(d.pages(), 0);
-        d.add(page()).unwrap();
-        assert_eq!(pictures(&d.finish().unwrap()).len(), 1);
-    }
+    // The limit of every document; what is past one is tried below with a small one.
+    assert_eq!(Document::new().room(), Document::within(LIMIT).room());
+    // Refused, a page leaves the document as it was.
+    let mut d = Document::within(3 * page().len() / 2);
+    assert_eq!(d.add(Page { mask: Some(vec![0; page().len()]), ..page() }), Err(PAST_LIMIT.to_string()));
+    assert_eq!(d.pages(), 0);
+    d.add(page()).unwrap();
+    assert_eq!(d.pages(), 1);
     // The second page has no room; then a page that has it, but not the end of the file.
     let of = |limit| {
         let mut d = Document::within(limit);
