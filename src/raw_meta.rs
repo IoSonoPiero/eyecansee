@@ -152,7 +152,7 @@ pub(crate) fn xmp(bytes: &[u8]) -> Option<Vec<u8>> {
 fn exif_fields(bytes: &[u8]) -> Option<(Vec<Field>, bool)> {
     let u32_be = |at: usize| Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize);
     match bytes.get(..4)? {
-        b"IIRO" => return crate::meta::exif_fields(&[b"II*\0", &bytes[4..]].concat()),
+        b"IIRO" | b"IIRS" => return crate::meta::exif_fields(&[b"II*\0", &bytes[4..]].concat()),
         // RW2: the whole EXIF is in the JPEG it holds (tag 0x002E); the main directory fills in.
         b"IIU\0" => {
             let tiff = [b"II*\0", &bytes[4..]].concat();
@@ -612,11 +612,13 @@ pub(crate) mod tests {
     fn exif_of_orf_and_cr3() {
         let make = field(Tag::Make, ascii("OM"));
         let shot = field(Tag::DateTimeOriginal, ascii("2026:11:04 10:00:00"));
-        // ORF: a TIFF with "IIRO" in place of "II*\0".
-        let mut orf = tiff(&[make.clone(), shot.clone()]);
-        orf[..4].copy_from_slice(b"IIRO");
-        let (fields, _) = exif_fields(&orf).unwrap();
-        assert!(fields.iter().any(|f| f.tag == Tag::Make) && fields.iter().any(|f| f.tag == Tag::DateTimeOriginal));
+        // ORF: a TIFF with "IIRO", or "IIRS", in place of "II*\0".
+        for start in [b"IIRO", b"IIRS"] {
+            let mut orf = tiff(&[make.clone(), shot.clone()]);
+            orf[..4].copy_from_slice(start);
+            let (fields, _) = exif_fields(&orf).unwrap_or_default();
+            assert!(fields.iter().any(|f| f.tag == Tag::Make) && fields.iter().any(|f| f.tag == Tag::DateTimeOriginal), "{start:?}");
+        }
         // CR3: the EXIF directory as the main one of the CMT2 box, the GPS one in CMT4.
         let boxed = |name: &[u8; 4], data: Vec<u8>| [&(data.len() as u32 + 8).to_be_bytes()[..], name, &data].concat();
         let as_main = |tag: Tag, value| tiff(&[field(Tag(exif::Context::Tiff, tag.1), value)]);
