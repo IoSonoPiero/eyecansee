@@ -129,6 +129,10 @@ impl Walk<'_, '_> {
     fn shape(&mut self, n: &SceneNode, m: &Mat4) -> Result<(), String> {
         // Its geometry and appearance are read again at each use (audit 27/11, D.6).
         self.b.work(size(n, 2))?;
+        // The letters of a text are laid out and filled at each use too (audit 30/12, C30.2).
+        for text in n.children().filter(|g| g.kind == "Text") {
+            self.b.work(crate::model_text::work(text.strs("string")))?;
+        }
         let appearance = n.children().find(|c| c.kind == "Appearance");
         let material = appearance.and_then(|a| a.children().find(|c| c.kind.ends_with("Material")).cloned());
         let color = material.map(|mat| {
@@ -198,7 +202,7 @@ fn size(n: &SceneNode, depth: u32) -> usize {
             1 + match v {
                 Value::Nums(v) => v.len(),
                 Value::Ints(v) => v.len(),
-                Value::Strs(v) => v.len(),
+                Value::Strs(v) => v.iter().map(|s| 1 + s.len()).sum(),
                 Value::Bool(_) => 0,
                 Value::Nodes(c) => c.len() + if depth > 0 { c.iter().map(|c| size(c, depth - 1)).sum() } else { 0 },
             }
@@ -541,6 +545,31 @@ mod tests {
         assert!(r.as_ref().is_err_and(|e| e.starts_with("error-model-takes-too-long")), "{r:?}");
         let one = x3d("0 1 2 -1", "0 0 0 1 0 0 0 1 0", 19);
         assert_eq!(read_as(one.as_bytes(), &|_| None, &Default::default(), cap).map(|m| m.tris.len()), Ok(20));
+    }
+
+    /// Audit 30/12, C30.2: the letters of a Text were not counted at all, nor were those of its
+    /// strings when it was used again: one of 100,000 letters, or of spaces only, took a processor
+    /// for as long as it liked. Scaled as above: ten letters are more than a cap of 100 triangles
+    /// allows, written at once or by using one again; within the cap of X3D they open.
+    #[test]
+    fn letters_of_a_text_counted() {
+        let cap = crate::model_limit::Limit { max: 100, format: "x3d" };
+        let x3d = |string: &str, n: usize| format!(r#"<X3D><Scene><Shape><Box/></Shape><Shape DEF="t"><Text string='"{string}"'/></Shape>{}</Scene></X3D>"#, r#"<Shape USE="t"/>"#.repeat(n));
+        // The one used again is a space: a letter that is seen reaches the cap of the triangles first.
+        // The last are three lines without a letter.
+        for (string, n) in [("abcdefghij", 0), ("          ", 0), (" ", 9), ("\" \"\" \"", 0)] {
+            let text = x3d(string, n);
+            let r = read_as(text.as_bytes(), &|_| None, &Default::default(), cap).map(|m| m.tris.len());
+            assert!(r.as_ref().is_err_and(|e| e.starts_with(crate::model_limit::WORK)), "{string:?} {n}: {r:?}");
+            assert!(read(text.as_bytes(), &|_| None, &Default::default()).is_ok(), "{string:?} {n}");
+        }
+        let scene = Rc::new(crate::model_vrml::parse(x3d(&"a".repeat(5000), 0).as_bytes(), &Default::default()).unwrap());
+        assert!(size(&find(&scene, "Text").unwrap(), 0) >= 5000);
+        // A line without an end takes longer for each letter than the same letters in short lines.
+        let work = |lines: usize, len: usize| crate::model_text::work(&vec!["a".repeat(len); lines]);
+        assert!(work(1, 100_000) > 20 * work(1000, 100) && work(1000, 100) == 100 * work(10, 100));
+        // An empty line costs as a letter: a thousand of them, more than 9 lines of 100.
+        assert!(crate::model_text::work(&vec![String::new(); 1000]) >= work(9, 100));
     }
 
     /// Audit 27/11, D.6, the Inline: one of 100 addresses of 1000 letters, not found, used 1000
