@@ -756,12 +756,19 @@ impl Autosave {
 }
 
 impl crate::App {
+    /// The place for `last_location`: the folder open once it has been read, until then the one before.
+    /// An address that opens nothing may hold a password not read as one ("ftp://user:12/word@server/").
+    pub(crate) fn last_place(&self) -> Option<String> {
+        let read = self.loader.is_some() && matches!(self.listings.get(&self.dir), Some(Ok(_)));
+        if read { Some(self.display(&self.dir)) } else { self.settings.last_location.clone() }
+    }
+
     /// Every pass, also with the window hidden (`App::logic`): the folder, the size of the window
     /// and the volume saved when `Autosave` says so.
     pub(crate) fn save_when_moved(&mut self, ctx: &eframe::egui::Context) {
         static AUTOSAVE: std::sync::Mutex<Option<Autosave>> = std::sync::Mutex::new(None);
         let s = &self.settings;
-        let location = if self.loader.is_some() { Some(self.display(&self.dir)) } else { s.last_location.clone() };
+        let location = self.last_place();
         let now = Moving { location, size: s.window_size, maximized: s.window_maximized, volume: s.video_volume };
         let mut autosave = AUTOSAVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let autosave = autosave.get_or_insert_with(|| Autosave::new(Moving { location: s.last_location.clone(), ..now.clone() }));
