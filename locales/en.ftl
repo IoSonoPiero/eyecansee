@@ -3166,6 +3166,8 @@ drawing-cad-hint = The whole drawing in the other AutoCAD format, in the version
 batch-skip-format = { $detail }: EyeCanSee cannot write its format; choose another format.
 batch-skip-same-size = { $detail }: already of this size, or smaller and not enlarged; no copy made.
 batch-skip-too-large = { $detail }: it would need more than half of the memory of this computer; left out.
+# $size: "65535 × 65535", the one asked for.
+batch-skip-copy-too-large = { $name }: the copy would be { $size } pixels, more than the maximum of about 537 million; left out.
 batch-skip-inside = { $detail }: animated; the new file would have only the first image.
 # Pages of a TIFF; $detail: the page, "scan (page 3).tif".
 batch-page-not-made = { $detail } cannot be converted: the new TIFF was not made, because this page would be missing from it.

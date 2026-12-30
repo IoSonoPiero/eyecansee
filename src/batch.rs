@@ -267,6 +267,9 @@ pub const SKIP_NOT_AUTOCAD: &str = "drawing-skip-not-autocad";
 pub const SKIP_WOULD_LOSE: &str = "drawing-skip-would-lose";
 /// Over half the RAM once decoded (`view_memory`): left out, not asked about (Piero, 20/11/2026).
 pub const SKIP_TOO_LARGE: &str = "batch-skip-too-large";
+/// The copy asked for would be past the largest picture there is (`pixel_limit`), whatever the
+/// original: "name\u{1}w × h", the size of the copy (R13.2).
+pub(crate) const COPY_TOO_LARGE: &str = "batch-skip-copy-too-large";
 /// Saved, but its EXIF, XMP or IPTC was too large for a JPEG (#217).
 pub const META_TOO_LARGE: &str = "batch-meta-too-large";
 

@@ -9,7 +9,7 @@ pub(super) fn can_be_made(image: &image::DynamicImage, (w, h): (u32, u32), name:
     if anyway && w <= image.width() && h <= image.height() {
         return Ok(());
     }
-    crate::pixel_limit::check(w.into(), h.into()).map_err(|_| (crate::pixel_limit::TOO_LARGE, format!("{name}, {w} × {h}")))?;
+    crate::pixel_limit::check(w.into(), h.into()).map_err(|_| (super::COPY_TOO_LARGE, format!("{name}\u{1}{w} × {h}")))?;
     // image-rs makes it first of the new height only, in floats, 16 bytes a pixel.
     let (new, between) = (u64::from(w) * u64::from(h) * u64::from(image.color().bytes_per_pixel()), u64::from(image.width()) * u64::from(h) * 16);
     match crate::thumb_memory::over_half(image.as_bytes().len() as u64 + new + between, ram) {
@@ -29,7 +29,7 @@ mod tests {
     fn n22_1_enlarged_beyond_the_memory_left_out() {
         let small = image::DynamicImage::new_rgb8(8, 8);
         let gib = 1 << 30;
-        assert_eq!(can_be_made(&small, (65535, 65535), "a.png", 1024 * gib, false), Err((crate::pixel_limit::TOO_LARGE, "a.png, 65535 × 65535".into())));
+        assert_eq!(can_be_made(&small, (65535, 65535), "a.png", 1024 * gib, false), Err((crate::batch::COPY_TOO_LARGE, "a.png\u{1}65535 × 65535".into())));
         // 400 megapixels in RGB: 1.2 GB, more than half of 2 GB and not of 8.
         for anyway in [false, true] {
             assert_eq!(can_be_made(&small, (20000, 20000), "a.png", 2 * gib, anyway), Err((crate::batch::SKIP_TOO_LARGE, "a.png".into())));
@@ -56,6 +56,15 @@ mod tests {
         image::DynamicImage::new_luma8(8, 8).write_to(&mut png, image::ImageFormat::Png).unwrap();
         let job = crate::batch::Job { size: crate::batch::Size::Stretch(65535, 8193), enlarge: true, ..Default::default() };
         let made = crate::batch::convert(png.get_ref(), "a.png", &job).map(|(name, data)| (name, data.len()));
-        assert_eq!(made, Err((crate::pixel_limit::TOO_LARGE, "a.png, 65535 × 8193".into())));
+        assert_eq!(made, Err((crate::batch::COPY_TOO_LARGE, "a.png\u{1}65535 × 8193".into())));
+        // R13.2: it said that the original is too large to be opened.
+        for (lang, words) in [
+            ("en", "a.png: the copy would be 65535 × 8193 pixels, more than the maximum of about 537 million; left out."),
+            ("it", "a.png: la copia sarebbe di 65535 × 8193 pixel, più del massimo di circa 537 milioni; esclusa."),
+        ] {
+            let (id, detail) = made.as_ref().unwrap_err();
+            let (_, copied) = crate::batch_summary::item(&crate::i18n::I18n::new(lang), id, detail, false);
+            assert_eq!(crate::save_dialogs::plain(&copied), words);
+        }
     }
 }
