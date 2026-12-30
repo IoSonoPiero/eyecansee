@@ -198,17 +198,38 @@ fn gvfs_unmount(serial: &str) -> bool {
 }
 
 /// In the reply of gvfs's ListMounts2, the D-Bus name and object of the phone's mount
-/// (`mtp:host=<maker>_<model>_<serial>`). ponytail: a display name with a `'` (double quotes in
-/// the reply) shifts the fields and the mount is not found: EyeCanSee uses gvfs then. What is inside
-/// such a name is never a mount.
+/// (`mtp:host=<maker>_<model>_<serial>`): the first and the second of the strings of a mount, whose third
+/// is the name shown, given by the device, and the fourth that address. What is inside a name is
+/// never a mount.
 #[cfg(not(windows))]
 fn gvfs_mount(list: &str, serial: &str) -> Option<(String, String)> {
-    list.match_indices("('").filter(|(at, _)| list[..*at].matches('"').count().is_multiple_of(2)).find_map(|(at, _)| {
-        let m = &list[at + 2..];
-        let f: Vec<&str> = m.split('\'').collect();
-        let ours = f.get(6)?.starts_with("mtp:host=") && f[6].ends_with(&format!("_{serial}"));
-        (ours && f[2].starts_with("/org/gtk/vfs/mount/")).then(|| (f[0].to_string(), f[2].to_string()))
+    let ours = format!("_{serial}");
+    strings(list).windows(4).find_map(|f| {
+        let [(true, dest), (_, path), _, (_, host)] = f else { return None };
+        (host.starts_with("mtp:host=") && host.ends_with(&ours) && path.starts_with("/org/gtk/vfs/mount/")).then(|| (dest.to_string(), path.to_string()))
     })
+}
+
+/// The strings of a reply of `gdbus`, in order, as written between their quotes, each with whether a "("
+/// is right before it. GLib writes a string between `'`, or between `"` if it has a `'` in it, with a `\`
+/// in front of its own quotes of that kind and of each `\` (seen with GLib's `print`, R10.2).
+#[cfg(not(windows))]
+fn strings(reply: &str) -> Vec<(bool, &str)> {
+    let (mut found, mut open, mut before) = (Vec::new(), None, ' ');
+    let mut chars = reply.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match open {
+            Some(_) if c == '\\' => _ = chars.next(),
+            Some((quote, from, first)) if c == quote => {
+                found.push((first, &reply[from..at]));
+                open = None;
+            }
+            None if c == '\'' || c == '"' => open = Some((c, at + 1, before == '(')),
+            _ => {}
+        }
+        before = c;
+    }
+    found
 }
 
 #[cfg(not(windows))]
@@ -252,5 +273,19 @@ mod tests {
         let name = "('x', '/org/gtk/vfs/mount/9', 'y', 'mtp:host=a_MADEUP', '')";
         let list = format!("([(':1.7', objectpath '/org/gtk/vfs/mount/1', \"{name}\", 'mtp:host=other_1', '', '', '', '', true, b'', (b'/', {{'type': <b'mtp'>}}), b'')],)");
         assert_eq!(gvfs_mount(&list, "MADEUP"), None);
+    }
+
+    /// R10.2: the quotes inside a name, as GLib writes them: a name with both kinds is between double quotes, its own
+    /// with a "\" in front, and what follows them is still the name; one double quote alone in another
+    /// mount's name hides nothing of what comes after. Made up.
+    #[test]
+    fn the_quotes_inside_a_name_are_not_its_end() {
+        let mount = |n: u32, name: &str, id: &str| format!("(':1.{n}', objectpath '/org/gtk/vfs/mount/{n}', {name}, 'mtp:host={id}', '', '', '', '', true, b'', (b'/', {{'type': <b'mtp'>}}), b'')");
+        let inside = r#""a\" ('x', '/org/gtk/vfs/mount/9', 'y', 'mtp:host=a_MADEUP', '') \\""#;
+        assert_eq!(gvfs_mount(&format!("([{}],)", mount(1, inside, "other_1")), "MADEUP"), None);
+        for before in ["'10\" disk'", "\"it's a 10\\\" disk\"", "'ends with \\\\'"] {
+            let list = format!("([{}, {}],)", mount(1, before, "other_1"), mount(2, "\"Pat's\"", "a_MADEUP"));
+            assert_eq!(gvfs_mount(&list, "MADEUP"), Some((":1.2".into(), "/org/gtk/vfs/mount/2".into())), "{before}");
+        }
     }
 }
