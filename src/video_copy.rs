@@ -96,8 +96,8 @@ pub fn choose(chosen: usize, source: Option<usize>, video: Option<&str>, audio: 
 /// ("(attached pic)") is not the video.
 pub fn codecs(text: &str, kind: &str) -> Vec<String> {
     let tag = format!(": {kind}: ");
-    text.lines()
-        .filter(|l| l.trim_start().starts_with("Stream #0:") && !l.contains("(attached pic)"))
+    crate::ffmpeg_tracks::stream_lines(text)
+        .filter(|l| !l.contains("(attached pic)"))
         .filter_map(|l| l.split_once(tag.as_str()))
         .map(|(_, rest)| rest.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or_default().to_string())
         .collect()

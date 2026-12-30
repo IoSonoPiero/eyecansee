@@ -14,6 +14,7 @@ use crate::batch::Size;
 use crate::ffmpeg_tracks::Tracks;
 use crate::transform::Turn;
 
+pub(crate) mod playlist;
 mod system;
 mod unread;
 
@@ -398,8 +399,9 @@ pub fn without_faststart(mut a: Vec<String>) -> Vec<String> {
     a
 }
 
-/// Before the `-i` of a file of the user: FFmpeg opens it from the disk and nothing it names
-/// inside. The program's own inputs (`lavfi`, `-`) need nothing.
+/// Before the `-i` of a file of the user: FFmpeg opens nothing from the network. Other files of this
+/// computer it would: a file that names some never gets here (`playlist`). The program's own inputs
+/// (`lavfi`, `-`) need nothing.
 pub(crate) const ONLY_FILES: [&str; 2] = ["-protocol_whitelist", "file,pipe"];
 
 /// `-i input`, a file of the user, with `ONLY_FILES` before it.
@@ -616,8 +618,8 @@ fn card_clip(encoder: &str) -> std::io::Result<PathBuf> {
 
 /// Audio encoders of `ffmpeg -encoders` (lines " A..... name  description").
 fn audio_encoders(program: &Path) -> Vec<String> {
-    let Ok(out) = command(program).args(["-hide_banner", "-encoders"]).output() else { return Vec::new() };
-    parse_list(&String::from_utf8_lossy(&out.stdout), 'A')
+    let Some((list, _)) = system::asked(program, &["-hide_banner", "-encoders"]) else { return Vec::new() };
+    parse_list(&String::from_utf8_lossy(&list), 'A')
 }
 
 /// The names of `kind` ('A' audio, 'V' video) in the list of `ffmpeg -encoders` or `-decoders`.
@@ -838,7 +840,7 @@ mod tests {
         let mut all: Vec<(&str, Vec<String>)> = vec![
             ("convert", args(&v, Size::Same, false, Turn::default(), false, ("in.mov", "out.mp4"), &["aac".into()], (&[], &Tracks::default()))),
             ("strip", crate::audio_job::strip_args("in.mp4", "out.mp4", true)),
-            ("extract", crate::audio_job::extract_args("in.mp4", &["a.m4a".to_string()])),
+            ("extract", crate::audio_job::extract_args("in.mp4", &["a.m4a".to_string()], &[])),
             ("turn", crate::video_turn::args("in.mkv", "out.mkv", 90)),
             ("audio", crate::audio_convert::args(sound, ("in.mp3", "out.mp3"), true)),
         ];
@@ -919,7 +921,7 @@ mod tests {
         assert!(a.contains("-vf scale_qsv=w='round(iw*50/100/2)*2':h='round(ih*50/100/2)*2' -c:v hevc_qsv"), "{a}");
         // #442: every audio track, and the subtitles the container holds, each with its language
         // also without the metadata; a subtitle made of pictures does not go into MP4.
-        let track = |codec: &str, language: Option<&str>| crate::ffmpeg_tracks::Track { codec: codec.into(), language: language.map(String::from), default: false };
+        let track = |codec: &str, language: Option<&str>| crate::ffmpeg_tracks::Track { codec: codec.into(), language: language.map(String::from), ..Default::default() };
         let tracks = Tracks { video: vec![track("h264", None)], audio: vec![track("aac", Some("ita")), track("ac3", Some("eng"))], subtitles: vec![track("hdmv_pgs_subtitle", None), track("subrip", Some("eng"))] };
         let v = Video { container: 0, encoder: "libx264", quality: Quality::Medium, audio: true, meta: false };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &["aac".into()], (&[], &tracks)).join(" ");
@@ -1021,10 +1023,7 @@ mod tests {
             crate::engine::set_choice(crate::settings::EngineChoice::Downloaded);
         }
         start_probe(|| {});
-        while probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let p = probed().unwrap();
+        let p = crate::test_wait::probed(probed);
         println!("{:?}\nvideo: {:?}\non the card: {:?}\naudio: {:?}", p.program, p.video, p.card, p.audio);
         let dir = std::env::temp_dir().join(format!("eyecansee-ffmpeg-matrix-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1086,7 +1085,7 @@ mod tests {
         }
         let packets = || command(program).args(["-v", "error", "-i"]).arg(out).args(["-map", "0", "-c", "copy", "-f", "streamhash", "-"]).output().map(|o| o.stdout);
         let before = packets().map_err(|e| e.to_string())?;
-        let added = crate::mp4::tags::keep(program, input, out, &[title()], &AtomicBool::new(false));
+        let added = crate::mp4::tags::keep(program, input, out, &[title()], true, &AtomicBool::new(false));
         match (added, packets()) {
             (Ok(true), Ok(after)) if !before.is_empty() && before == after => Ok(()),
             (added, _) => Err(format!("the tags in their places: {added:?}, or the packets not as before")),
@@ -1166,10 +1165,7 @@ mod tests {
     #[ignore = "needs FFmpeg and a video: EYECANSEE_VIDEO"]
     fn ffmpeg_live() {
         start_probe(|| {});
-        while probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let p = probed().unwrap();
+        let p = crate::test_wait::probed(probed);
         println!("{:?}\nvideo: {:?}\naudio: {:?}", p.program, p.video, p.audio);
         let input = crate::test_skip::needed("EYECANSEE_VIDEO").into_string().unwrap();
         let encoder = p.of(Codec::H264)[0];
@@ -1336,14 +1332,22 @@ mod tests {
     }
 
     /// #275: a length of zero ("Duration: 00:00:00.00") gives no progress that is not a number.
+    /// Each output is read by a thread of its own: more than a pipe holds (64 KB) is written after the
+    /// length, so that it has been read once the progress is written.
     #[cfg(unix)]
     #[test]
     fn length_zero() {
-        let script = r"printf '  Duration: 00:00:00.00, start: 0.000000\n' >&2
-            sleep 0.3
-            printf 'out_time_us=0\nout_time_us=40000\n'";
-        let (r, seen, _) = fake_run(script, &AtomicBool::new(false));
-        assert_eq!(r, Ok(()));
-        assert!(seen.iter().all(|f| f.is_finite()), "progress {seen:?}");
+        let run = |length: &str| {
+            let script = format!(
+                r"line=$(printf '%0200d' 0)
+                {{ printf '  Duration: {length}, start: 0.000000\n'; i=0; while [ $i -lt 1000 ]; do echo $line; i=$((i + 1)); done; }} >&2
+                printf 'out_time_us=0\nout_time_us=5000000\n'"
+            );
+            let (r, seen, _) = fake_run(&script, &AtomicBool::new(false));
+            assert_eq!(r, Ok(()));
+            seen
+        };
+        assert_eq!(run("00:00:10.00"), [0.0, 0.5, 1.0]);
+        assert_eq!(run("00:00:00.00"), [1.0]);
     }
 }

@@ -100,7 +100,7 @@ pub(crate) struct Page {
     /// One channel rather than three.
     grey: bool,
     /// Of each channel.
-    bits: u8,
+    pub(super) bits: u8,
     data: Vec<u8>,
     /// The transparency, compressed as the picture (`Coding::Png`).
     mask: Option<Vec<u8>>,

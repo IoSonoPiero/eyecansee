@@ -112,6 +112,12 @@ impl Paged {
                     return Err((PAGE_NOT_MADE, self.page_name(n, job)));
                 }
             });
+            // The pages made stay there until the new file is, as large as they together.
+            let need = self.bytes.len() + 2 * made.iter().flatten().map(Vec::len).sum::<usize>();
+            if !self.anyway && crate::thumb_memory::over_half(need as u64, self.ram) {
+                log!("{:?}: too large for the memory at the page {}", self.name, n + 1);
+                return Err((SKIP_TOO_LARGE, self.name.clone()));
+            }
         }
         if made.iter().all(Option::is_none) {
             return Err((SKIP_SAME_SIZE, self.name.clone()));

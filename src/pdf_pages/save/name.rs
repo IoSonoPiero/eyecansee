@@ -9,7 +9,7 @@ use crate::App;
 use crate::ask_look;
 use crate::batch::pdf::file_name;
 use crate::confirm::Front;
-use crate::convert::folder::{Folder, folder_row};
+use crate::convert::folder::{Folder, Opening, folder_row};
 use crate::convert::name_row::taken_line;
 use crate::folder_pick::Picker;
 use crate::save_dialogs::After;
@@ -26,6 +26,8 @@ pub(in crate::pdf_pages) struct Naming {
     folder: Option<Folder>,
     /// The folder chooser, open over the window.
     pub(super) picker: Option<Picker>,
+    /// The folder chosen, on a share that has not answered yet: Save waits for it.
+    opening: Option<Opening>,
     /// Why the folder chosen cannot be used.
     error: Option<String>,
     /// The field has had the keyboard since the window is in front, its name selected without ".pdf".
@@ -97,11 +99,11 @@ impl App {
             _ => {}
         }
         let picking = n.picker.is_some();
-        let picked = self.pick_folder(ctx, &mut n.picker);
+        let picked = self.pick_folder(ctx, &mut n.picker, &mut n.opening);
         // The chooser closed: the keyboard back in the name.
         n.ready &= !picking || n.picker.is_some();
-        if let Some(address) = picked {
-            match Folder::chosen(&address, &from.base, &source::parent(&from.path), &rt, ctx) {
+        if let Some(found) = picked {
+            match Folder::chosen(found, &from.base, &source::parent(&from.path), &rt, ctx) {
                 Ok(folder) => (n.folder, n.error) = (folder, None),
                 Err((id, detail)) => n.error = Some(self.i18n.error(id, &detail)),
             }
@@ -149,22 +151,25 @@ impl App {
             if let Some(problem) = &now.problem {
                 // In the room of that line: the window stays as tall.
                 crate::error_bar::hint(&mut ui.new_child(egui::UiBuilder::new().max_rect(line)), problem);
+            } else if n.opening.is_some() && now.got.is_none() {
+                ui.new_child(egui::UiBuilder::new().max_rect(line)).spinner();
             }
             if let Some(e) = &n.error {
                 crate::error_bar::inline(ui, e);
             }
             // Of the field only: on a button Enter presses that one.
             let enter = keys == Some(true) || (field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
-            if enter && now.name.is_none() {
+            let ready = now.name.is_some() && n.opening.is_none();
+            if enter && !ready {
                 field.request_focus();
             }
             let rows = ask_look::right(ui, |ui| {
-                let save = ui.add_enabled(now.name.is_some(), ask_look::full_button(ui, i18n.t("convert-save")));
+                let save = ui.add_enabled(ready, ask_look::full_button(ui, i18n.t("convert-save")));
                 let cancel = ui.add(ask_look::plain_button(i18n.t("convert-cancel")));
                 [cancel, save]
             });
             ask_look::ring(ui, &rows);
-            if rows[1].clicked() || (enter && now.name.is_some()) {
+            if rows[1].clicked() || (enter && ready) {
                 said = Some(Said::Save);
             }
             if rows[0].clicked() || esc {

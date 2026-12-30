@@ -488,7 +488,7 @@ impl App {
     /// A question inside a form, in place of its buttons: deleting a server, removing the master
     /// password, emptying the thumbnail cache (#311).
     fn form_asks(&self) -> bool {
-        let purge = self.options && self.options_tab == crate::OptTab::Thumbnails && self.purge_confirm.is_some();
+        let purge = self.options && self.options_tab == crate::OptTab::Thumbnails && self.purge_confirm.as_ref().is_some_and(|(_, found)| found.get().is_some());
         purge || self.server_manager.as_ref().is_some_and(|f| f.deleting || f.master == crate::vault_page::Change::Remove)
     }
 }

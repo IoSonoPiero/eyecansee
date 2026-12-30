@@ -303,12 +303,13 @@ mod tests {
     }
 
     /// A file named by an SVG is not even opened. The file is a pipe nobody writes to: opening it
-    /// waits for a writer, and after 10 seconds the test becomes one, so that the reading ends and
-    /// the test fails.
+    /// waits for a writer, and past the usual limit the test becomes one, so that the reading ends
+    /// and the test fails.
     #[cfg(unix)]
     #[test]
     fn svg_opens_no_file_it_names() {
         use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+        use std::sync::mpsc::RecvTimeoutError;
         use std::time::Duration;
         let dir = dir("pipe");
         let pipe = dir.join("never.png");
@@ -327,6 +328,7 @@ mod tests {
         let read = loop {
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(read) => break read,
+                Err(RecvTimeoutError::Disconnected) => panic!("the reading panicked"),
                 // A reader is waiting on the pipe: opened for writing and closed, it gives it an empty file.
                 Err(_) if wait.over() => opened += usize::from(std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&pipe).is_ok()),
                 Err(_) => {}

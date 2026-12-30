@@ -151,9 +151,8 @@ fn ffmpeg_with_this_computer_full_live() {
     use crate::batch::{Dest, Job, run};
     crate::ffmpeg::start_probe(|| {});
     crate::ffmpeg::start_copy_probe(|| {});
-    while crate::ffmpeg::probed().is_none() || crate::ffmpeg::copy_probed().is_none() {
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    crate::test_wait::probed(crate::ffmpeg::probed);
+    crate::test_wait::probed(crate::ffmpeg::copy_probed);
     let (dir, op, names) = folder("full");
     let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=2", "-f", "lavfi", "-i", "sine=duration=2", "-c:v", "mpeg4", "-c:a", "aac", "fills-up.mp4", "-map", "1:a", "fills-up.wav"]).status();
     assert!(made.unwrap().success());
@@ -192,9 +191,8 @@ fn save_live_convert_on_a_stick() {
     let stick = PathBuf::from(crate::test_skip::needed("EYECANSEE_STICK"));
     crate::ffmpeg::start_probe(|| {});
     crate::ffmpeg::start_copy_probe(|| {});
-    while crate::ffmpeg::probed().is_none() || crate::ffmpeg::copy_probed().is_none() {
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    crate::test_wait::probed(crate::ffmpeg::probed);
+    crate::test_wait::probed(crate::ffmpeg::copy_probed);
     let program = crate::ffmpeg::probed().unwrap().program.clone();
     let from = std::env::temp_dir().join(format!("eyecansee-convsyn-live-{}", std::process::id()));
     let to = stick.join(format!("eyecansee-convsyn-live-to-{}", std::process::id()));

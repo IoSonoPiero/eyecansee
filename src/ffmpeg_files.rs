@@ -63,7 +63,11 @@ impl Input {
                 (file, true)
             }
         };
-        Ok(Input { name, file, copy, aside, phases })
+        // Made first: a temporary copy goes with it.
+        let (input, looked_at) = (Input { name, file: file.clone(), copy, aside, phases }, file);
+        let looked = tokio::task::spawn_blocking(move || crate::ffmpeg::playlist::refused(&looked_at)).await;
+        looked.unwrap_or_else(|e| Err(e.to_string())).map_err(|e| failed(&input.name, e))?;
+        Ok(input)
     }
 
     /// Cancel was pressed.
@@ -247,9 +251,19 @@ pub(crate) async fn deliver<E>(out: &Store, output: &mut Output, phases: &Phases
 /// and every one after an error: nothing half written stays. A name taken there since the job read
 /// the names is never written over: the file goes under the first name free then, in `to` (D17).
 pub(crate) async fn send<E>(out: &Store, outputs: &mut [Output], phases: &Phases, mut r: Result<(), E>, failed: impl Fn(String) -> E) -> Result<(), E> {
+    // On the phone or the server, whole.
+    let mut there = Vec::new();
     for o in outputs.iter_mut() {
         if r.is_ok() && (o.remote || o.hidden.is_some()) {
             r = send_one(out, o, phases).await.map_err(|e| failed(e.to_string()));
+            if r.is_ok() && out.local_file(&o.to).is_none() {
+                there.push(o.to.clone());
+            }
+        }
+    }
+    for to in there.iter().filter(|_| r.is_err()) {
+        if let Err(e) = out.delete(to, source::Deletion::Permanent).await {
+            log!("ffmpeg: {to:?}, sent before the one that failed, stays: {e:?}");
         }
     }
     for o in outputs {
@@ -415,6 +429,26 @@ mod tests {
             assert!(!output.file.exists());
             assert_eq!(out.read("dest/clip-remote.mkv").await.unwrap(), b"the video");
             assert_eq!(phases.p.part.load(Ordering::Relaxed), 1000);
+        });
+    }
+
+    /// Two new files of one original to a phone or a server, the second refused: the first, whole
+    /// there already, does not stay alone, as on this computer.
+    #[test]
+    fn the_file_sent_before_the_one_refused_does_not_stay() {
+        let out = remote();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            put(&out, "dest/other.m4a", b"not ours").await;
+            let mut outputs = ["dest/a.m4a", "dest/b.m4a"].map(|to| Output::new(&out, to.into(), "v.mp4").unwrap());
+            for o in &outputs {
+                std::fs::write(&o.file, b"made up").unwrap();
+            }
+            // The second cannot be read when its turn comes.
+            std::fs::remove_file(&outputs[1].file).unwrap();
+            let r = send(&out, &mut outputs, &Phases { p: progress(), count: 2 }, Ok::<(), String>(()), |e| e).await;
+            assert!(r.is_err());
+            assert!(!out.exists("dest/a.m4a").await, "the first file stayed");
+            assert!(out.exists("dest/other.m4a").await && outputs.iter().all(|o| !o.file.exists()));
         });
     }
 
@@ -661,11 +695,16 @@ mod tests {
             assert_eq!(r, Err(("batch-failed", "clip-cancel.mp4: batch-failed-other\u{1}".into())));
             assert!(!output.file.exists());
             assert_eq!(sent().await, Vec::<String>::new(), "cancelled");
-            // Cancel during the download: the half copy removed.
-            assert!(Input::fetch(&op, "clip-cancel.mp4", (&out, ""), &p).await.is_err());
+            // The copy of the original goes with it.
             let copy = input.file.clone();
             drop(input);
             assert!(!copy.exists());
+            // Cancelled as it is downloaded: the copy started for it removed (known among those of
+            // the other tests by an extension of its own).
+            put(&op, "clip.halfcopy", b"the video").await;
+            assert!(Input::fetch(&op, "clip.halfcopy", (&out, ""), &p).await.is_err());
+            let left: Vec<_> = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(&format!("{}-in-{}-", crate::test_copy::NAME, std::process::id())) && n.ends_with(".halfcopy")).collect();
+            assert_eq!(left, Vec::<String>::new(), "a half copy left");
         });
     }
 

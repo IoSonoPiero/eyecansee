@@ -714,8 +714,8 @@ struct App {
     options_tab: OptTab,
     /// Options > Add-ons, while shown.
     addons_tab: addons_ui::Tab,
-    /// The question of an Empty button of Options > Thumbnails: what, (files, bytes).
-    purge_confirm: Option<(app_dialogs::Emptying, (u64, u64))>,
+    /// The question of an Empty button of Options > Thumbnails.
+    purge_confirm: Option<app_dialogs::Asked>,
     /// Sources already gone through cache maintenance in this session.
     maintained: HashSet<String>,
     /// The questions of a deletion and the items put back from the trash (`file_dialogs`).

@@ -73,12 +73,19 @@ const FLAWED_BEFORE: [&str; 3] = ["Invalid data found when processing input", "I
 /// (4.4 and 5.1 tried in containers on 2026-12-27); of an MP4 or a MOV 4.4 never gives one of `UNREAD`:
 /// there it stays unseen. A line of `FLAWED` says that it went on too.
 pub(super) fn cut_short(line: &str, input: &str) -> Option<Cut> {
+    cut_short_on(line, input, cfg!(windows))
+}
+
+/// `cut_short`, on `windows` or not: there "Invalid argument" is also what a stick pulled out gives
+/// (audit V30.2), and the original decides.
+fn cut_short_on(line: &str, input: &str, windows: bool) -> Option<Cut> {
     // Inside a line that begins with "[" too: after "[in#0/avi @ 0x5] ", or after a warning written without
     // its end of line ("[aac @ 0x5] Clipped noise gain (197 -> 155)Error during demuxing: ...", 9.1). A
     // title with the same words is in a line that begins with spaces.
     let after = |words: &str| if line.starts_with('[') { line.rsplit_once(words).map(|(_, why)| why) } else { line.strip_prefix(words) };
     match after(&format!("{input}: ")).filter(|_| !input.is_empty()) {
         Some(why) if UNREAD.contains(&why) => return Some(Cut::Unread),
+        Some(why) if windows && why == "Invalid argument" => return Some(Cut::Unsure(why.to_string())),
         Some(why) if FLAWED_BEFORE.contains(&why) => return Some(Cut::Flawed),
         _ => {}
     }
@@ -227,8 +234,10 @@ mod tests {
                 assert_eq!(said(&format!("{from} {line}")), None, "{from} {line}");
             }
         }
-        for why in FLAWED_BEFORE {
-            assert_eq!(said(&format!("/made-up/clip.mkv: {why}")), Some(Cut::Flawed), "{why}");
+        // On Windows "Invalid argument" is also a disk gone (audit V30.2), and is looked at again.
+        for (why, windows) in FLAWED_BEFORE.into_iter().flat_map(|why| [(why, false), (why, true)]) {
+            let cut = if windows && why == "Invalid argument" { Cut::Unsure(why.into()) } else { Cut::Flawed };
+            assert_eq!(cut_short_on(&format!("/made-up/clip.mkv: {why}"), "/made-up/clip.mkv", windows), Some(cut), "{why}, Windows {windows}");
         }
         for line in [
             "Unknown-sized element at 0xff inside parent with finite size",

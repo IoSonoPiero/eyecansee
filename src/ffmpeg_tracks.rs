@@ -15,6 +15,8 @@ pub struct Track {
     pub language: Option<String>,
     /// Marked as default: a player shows such a subtitle by itself.
     pub default: bool,
+    /// Sound of more than 16 bits a sample, as FFmpeg decodes it.
+    pub deep: bool,
 }
 
 /// The tracks of a video, in their order; a cover picture ("attached pic") is not the video.
@@ -68,12 +70,28 @@ pub fn audio_maps(tracks: &Tracks) -> Vec<String> {
     tracks.audio_kept().flat_map(|(i, _)| ["-map".to_string(), format!("0:a:{i}")]).collect()
 }
 
+/// The lines of the tracks in what `ffmpeg -i` writes. Not those of the tags, whose names and values
+/// are the file's and may read as a track (audit N06.d1): they are further in than the "Metadata:"
+/// above them, or at the start of the line after an end of line of their own.
+pub(crate) fn stream_lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut tags = None;
+    text.lines().filter(move |l| {
+        let line = l.trim_start_matches(' ');
+        let indent = l.len() - line.len();
+        if indent < 2 || tags.is_some_and(|title| indent > title) {
+            return false;
+        }
+        tags = (line == "Metadata:").then_some(indent);
+        line.starts_with("Stream #0:")
+    })
+}
+
 fn tracks(text: &str, kind: &str) -> Vec<Track> {
     let tag = format!(": {kind}: ");
-    text.lines()
-        .filter(|l| l.trim_start().starts_with("Stream #0:") && !l.contains("(attached pic)"))
+    stream_lines(text)
+        .filter(|l| !l.contains("(attached pic)"))
         .filter_map(|l| l.split_once(tag.as_str()))
-        .map(|(head, rest)| Track { codec: rest.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or_default().to_string(), language: language(head), default: rest.contains("(default)") })
+        .map(|(head, rest)| Track { codec: rest.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or_default().to_string(), language: language(head), default: rest.contains("(default)"), deep: rest.contains(", s32") })
         .collect()
 }
 
@@ -229,9 +247,24 @@ pub(crate) mod tests {
         assert_eq!(tr.video, [t("h264")]);
         assert_eq!(tr.audio, [Track { default: true, ..tl("aac", "ita") }, tl("opus", "eng")]);
         assert_eq!(tr.subtitles, [Track { default: true, ..t("subrip") }, t("ass"), tl("mov_text", "fr-CA")]);
+        // As FFmpeg 9.0 says the sound of a Blu-ray.
+        let disc = |bits| Tracks::of(&format!("  Stream #0:1[0x1100]: Audio: pcm_bluray (HDMV / 0x564D4448), 48000 Hz, stereo, {bits}, 2304 kb/s\n")).audio;
+        assert_eq!([disc("s16"), disc("s32 (24 bit)")], [[t("pcm_bluray")], [Track { deep: true, ..t("pcm_bluray") }]]);
         // Only letters, digits and dashes go back to FFmpeg.
         assert_eq!(language("Stream #0:1(a=b)"), None);
         assert_eq!(language("Stream #0:1"), None);
+    }
+
+    /// Audit N06.d1: a tag of the file named as a track, also with an end of line in its name, is no
+    /// track: a made-up one would leave out the real sound, or make the conversion fail. The tracks
+    /// after a tag still count, those of a group too, which begin further in.
+    #[test]
+    fn a_tag_is_no_track() {
+        let forged = "    Stream #0:9: Subtitle: subrip : made up\n    Stream #0:8: Audio: none  : made up\n    made up\nStream #0:7: Video: h264 : made up\n    Stream #0:6: Audio: none : made up\n";
+        let text = format!("Input #0, matroska,webm, from 'a.mkv':\n  Metadata:\n{forged}  Duration: 00:00:01.00\n  Stream #0:0: Video: vp9\n    Metadata:\n  {}  Stream #0:1(ita): Audio: opus\n    Stream #0:2: Audio: aac\n      Metadata:\n        Stream #0:5: Audio: none : made up\n", forged.replace("\n    ", "\n      "));
+        let tr = Tracks::of(&text);
+        assert_eq!((tr.video, tr.audio, tr.subtitles), (vec![t("vp9")], vec![Track { language: Some("ita".into()), ..t("opus") }, t("aac")], Vec::new()));
+        assert_eq!(crate::audio_job::audio_codecs(&text), ["opus", "aac"]);
     }
 
     #[test]

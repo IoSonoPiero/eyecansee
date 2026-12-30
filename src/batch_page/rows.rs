@@ -6,8 +6,8 @@ use crate::confirm::FollowList;
 
 /// The choices of the window; `Some(true)` Convert, `Some(false)` Cancel.
 /// `names`: the subfolder's place is a folder of Windows, and takes a name with other capitals for
-/// the same item (`Form::why_not`).
-pub(super) fn form_ui(ui: &mut egui::Ui, f: &mut Form, dl: &mut crate::downloads::Slot, i18n: &I18n, names: (bool, bool)) -> Option<bool> {
+/// the same item (`Form::why_not`). `waits`: Convert pressed, for a folder that has not answered yet.
+pub(super) fn form_ui(ui: &mut egui::Ui, f: &mut Form, dl: &mut crate::downloads::Slot, i18n: &I18n, names: (bool, bool), waits: bool) -> Option<bool> {
     let t = |id| i18n.t(id);
     ui.spacing_mut().item_spacing.y = 6.0;
     // On a low screen the choices scroll; the last sentence and the buttons stay in view.
@@ -38,11 +38,14 @@ pub(super) fn form_ui(ui: &mut egui::Ui, f: &mut Form, dl: &mut crate::downloads
     let mut answer = None;
     ui.horizontal(|ui| {
         let start = crate::theme::main_button(ui, t(f.titles().1));
-        if ui.add_enabled(why_not.is_none(), start).clicked() {
+        if ui.add_enabled(why_not.is_none() && !waits, start).clicked() {
             answer = Some(true);
         }
         if ui.button(t("delete-no")).clicked() {
             answer = Some(false);
+        }
+        if waits {
+            ui.spinner();
         }
     });
     answer

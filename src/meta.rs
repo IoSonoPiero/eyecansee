@@ -785,18 +785,20 @@ mod tests {
 
     #[test]
     fn camera_and_gps() {
+        // All made up: no such camera, time or place. An exposure and an altitude that are not whole,
+        // as phones write them, and a text with empty ones after it.
         let fields = [
-            field(Tag::Make, Value::Ascii(vec![b"Xiaomi".to_vec()])),
-            field(Tag::Model, Value::Ascii(vec![b"POCO X7 Pro".to_vec()])),
-            field(Tag::Software, Value::Ascii(vec![b"MediaTek Camera Application".to_vec(), vec![], vec![]])),
-            field(Tag::ExposureTime, Value::Rational(vec![(1_000_000, 33_314_506).into()])),
+            field(Tag::Make, Value::Ascii(vec![b"Made-up make".to_vec()])),
+            field(Tag::Model, Value::Ascii(vec![b"Made-up model".to_vec()])),
+            field(Tag::Software, Value::Ascii(vec![b"Made-up program".to_vec(), vec![], vec![]])),
+            field(Tag::ExposureTime, Value::Rational(vec![(1_000_000, 33_333_333).into()])),
             field(Tag::Flash, Value::Short(vec![16])),
-            field(Tag::DateTimeOriginal, Value::Ascii(vec![b"2026:10:09 17:48:35".to_vec()])),
-            field(Tag::GPSAltitude, Value::Rational(vec![(980999, 10000).into()])),
+            field(Tag::DateTimeOriginal, Value::Ascii(vec![b"2001:02:03 04:05:06".to_vec()])),
+            field(Tag::GPSAltitude, Value::Rational(vec![(979999, 10000).into()])),
             field(Tag::GPSLatitudeRef, Value::Ascii(vec![b"N".to_vec()])),
-            field(Tag::GPSLatitude, Value::Rational(vec![(45, 1).into(), (30, 1).into(), Rational::from((0, 1))])),
+            field(Tag::GPSLatitude, Value::Rational(vec![(10, 1).into(), (30, 1).into(), Rational::from((0, 1))])),
             field(Tag::GPSLongitudeRef, Value::Ascii(vec![b"W".to_vec()])),
-            field(Tag::GPSLongitude, Value::Rational(vec![(9, 1).into(), (15, 1).into(), Rational::from((36, 1))])),
+            field(Tag::GPSLongitude, Value::Rational(vec![(20, 1).into(), (15, 1).into(), Rational::from((36, 1))])),
         ];
         let mut writer = Writer::new();
         for f in &fields {
@@ -807,16 +809,16 @@ mod tests {
 
         let meta = super::read(tiff.get_ref()).unwrap();
         let get = |id| meta.fields.iter().find(|(_, l, _)| *l == id).map(|(_, _, v)| v.as_str());
-        assert_eq!(get("meta-make"), Some("Xiaomi"));
-        assert_eq!(get("meta-model"), Some("POCO X7 Pro"));
-        assert_eq!(get("meta-software"), Some("MediaTek Camera Application"));
+        assert_eq!(get("meta-make"), Some("Made-up make"));
+        assert_eq!(get("meta-model"), Some("Made-up model"));
+        assert_eq!(get("meta-software"), Some("Made-up program"));
         assert_eq!(get("meta-exposure"), Some("1/33"));
         assert_eq!(get("meta-flash"), Some("meta-flash-no"));
-        assert_eq!(get("meta-taken"), Some("2026-10-09 17:48:35"));
+        assert_eq!(get("meta-taken"), Some("2001-02-03 04:05:06"));
         assert_eq!(get("meta-altitude"), Some("98"));
         let (lat, lon) = meta.gps.unwrap();
-        assert!((lat - 45.5).abs() < 1e-9);
-        assert!((lon + 9.26).abs() < 1e-9);
+        assert!((lat - 10.5).abs() < 1e-9);
+        assert!((lon + 20.26).abs() < 1e-9);
         assert_eq!(super::read(b"not an image"), None);
     }
 
@@ -850,8 +852,9 @@ mod tests {
         assert!(exif::Reader::new().read_from_container(&mut std::io::Cursor::new(&bytes)).is_err(), "no longer an invalid EXIF");
         let meta = read_file(&bytes, "Quebec City.jpg").unwrap();
         let (lat, lon) = meta.gps.expect("GPS position");
-        // The file says East (exiftool too), although Quebec City is West.
-        assert!((lat - 46.812).abs() < 0.001 && (lon - 71.201).abs() < 0.001, "{lat}, {lon}");
+        // The file says East (exiftool too), although Quebec City is West. Where it was taken is not
+        // written here.
+        assert!((0.0..90.0).contains(&lat) && (0.0..180.0).contains(&lon) && lat.fract() != 0.0 && lon.fract() != 0.0, "not a position to the North and East");
         assert!(meta.fields.iter().any(|(_, l, _)| *l == "meta-make"), "{:?}", meta.fields);
         assert!(super::exif_fields(&bytes).is_some_and(|(f, _)| f.iter().any(|f| f.tag == Tag::GPSLatitude)));
     }

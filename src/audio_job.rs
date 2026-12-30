@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::batch::{Progress, SKIP_VIDEO, keep_thumbnail};
 use crate::ffmpeg_files::{Input, Output, failed, send};
-use crate::ffmpeg_tracks::Tracks;
+use crate::ffmpeg_tracks::{Track, Tracks};
 use crate::mp4_data::DataTracks;
 use crate::source::{self, Store};
 
@@ -74,12 +74,23 @@ pub fn strip_args(input: &str, file: &str, data: bool) -> Vec<String> {
     a
 }
 
-/// Audio track `i` of the input into `files[i]`, all in one run.
-pub fn extract_args(input: &str, files: &[String]) -> Vec<String> {
+/// The PCM of Blu-rays and AVCHD cameras, and of DVDs, laid out in a way no file of sound alone holds,
+/// Matroska included ("No wav codec tag found", FFmpeg 9.0).
+fn disc_pcm(codec: &str) -> bool {
+    matches!(codec, "pcm_bluray" | "pcm_dvd")
+}
+
+/// Audio track `i` of the input, `audio[i]`, into `files[i]`, all in one run: copied, or the same
+/// samples laid out as a WAV has them (`disc_pcm`), which past 4 GB needs its own form of size.
+pub fn extract_args(input: &str, files: &[String], audio: &[Track]) -> Vec<String> {
     let mut a: Vec<String> = START.map(String::from).to_vec();
     a.extend(crate::ffmpeg::input(input));
     for (i, file) in files.iter().enumerate() {
-        a.extend(["-vn".into(), "-map".into(), format!("0:a:{i}"), "-c:a".into(), "copy".into()]);
+        a.extend(["-vn".into(), "-map".into(), format!("0:a:{i}"), "-c:a".into()]);
+        match audio.get(i).filter(|t| disc_pcm(&t.codec)) {
+            Some(t) => a.extend([if t.deep { "pcm_s24le" } else { "pcm_s16le" }, "-rf64", "auto"].map(String::from)),
+            None => a.push("copy".into()),
+        }
         output(&mut a, file);
     }
     a
@@ -91,9 +102,10 @@ pub fn audio_codecs(text: &str) -> Vec<String> {
     crate::video_copy::codecs(text, "Audio")
 }
 
-/// The extension of a file holding one track of `codec` as it is.
+/// The extension of a file holding one track of `codec` as it is (`disc_pcm`: the same samples).
 pub fn audio_ext(codec: &str) -> &'static str {
     match codec {
+        c if disc_pcm(c) => "wav",
         "aac" | "alac" => "m4a",
         "opus" => "opus",
         "mp3" => "mp3",
@@ -130,10 +142,15 @@ pub fn new_names(job: AudioJob, name: &str, codecs: &[String], taken: &HashSet<S
 }
 
 /// The codecs of the audio tracks of a local file, and all its tracks. `ffmpeg -i` without an
-/// output ends with an error, after listing the streams.
+/// output ends with an error, after listing the streams; one it cannot open has none, and that error
+/// is the one to say, not that it has no audio.
 fn tracks(program: &Path, input: &Path) -> Result<(Vec<String>, Tracks), String> {
     let out = crate::ffmpeg::describe(program, input).output().map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&out.stderr);
+    if crate::ffmpeg_tracks::stream_lines(&text).next().is_none() {
+        let lines: Vec<&str> = text.lines().collect();
+        return Err(lines[lines.len().saturating_sub(8)..].join("\n"));
+    }
     Ok((audio_codecs(&text), Tracks::of(&text)))
 }
 
@@ -214,7 +231,7 @@ async fn made(program: &Path, input: &Input, outputs: &[Output], job: AudioJob, 
     let mut data = !camera;
     let mut r = match job {
         AudioJob::Strip => input.ffmpeg(program, strip_args(&source, &paths[0], data)).await,
-        AudioJob::Extract => input.ffmpeg(program, extract_args(&source, &paths)).await,
+        AudioJob::Extract => input.ffmpeg(program, extract_args(&source, &paths, &all.audio)).await,
     };
     if job == AudioJob::Strip && data && r.as_ref().is_err_and(|e| !input.filled(e)) && !input.cancelled() {
         log!("ffmpeg: again without the data tracks");
@@ -229,7 +246,7 @@ async fn made(program: &Path, input: &Input, outputs: &[Output], job: AudioJob, 
         }
     } else if r.is_ok() {
         for o in outputs {
-            r = r.and(tags(program, input, o, &[]).await);
+            r = r.and(tags(program, input, o, &[], false).await);
         }
     }
     (r, without)
@@ -264,7 +281,7 @@ async fn with_camera(program: &Path, input: &Input, output: &Output, (source, da
     }
     // Before the thumbnail, kept with the size of the file.
     if r.is_ok() {
-        r = tags(program, input, output, &[]).await;
+        r = tags(program, input, output, &[], false).await;
     }
     if r.is_ok() {
         keep_thumb(output, thumb, copied).await;
@@ -282,17 +299,18 @@ pub(crate) async fn data_tracks(input: &Input, output: &Output, put: PutData) ->
 }
 
 /// The tags of the new MP4, MOV or M4A, with those of `extra`, put by `mp4::tags` where File Explorer
-/// looks and where phones do (#457); nothing for a file of another kind. When they cannot be, the new
-/// file stays as FFmpeg (`program`) made it, with every tag, and the log says so. `Err`: Cancel, or no
-/// room on this computer for a file on its way to a USB stick (`Input::filled`).
-pub(crate) async fn tags(program: &Path, input: &Input, output: &Output, extra: &[(String, String)]) -> Result<(), String> {
+/// looks and where phones do (#457), without the pictures among them when the video was `converted`;
+/// nothing for a file of another kind. When they cannot be, the new file stays as FFmpeg (`program`)
+/// made it, with every tag, and the log says so. `Err`: Cancel, or no room on this computer for a file
+/// on its way to a USB stick (`Input::filled`).
+pub(crate) async fn tags(program: &Path, input: &Input, output: &Output, extra: &[(String, String)], converted: bool) -> Result<(), String> {
     // By the name asked: a temporary file may have the ending of the original.
     if !few_tags(output.name()) {
         return Ok(());
     }
     let (program, original, to) = (program.to_path_buf(), input.file.clone(), output.file.clone());
     let (extra, p) = (extra.to_vec(), input.phases.p.clone());
-    let kept = tokio::task::spawn_blocking(move || crate::mp4::tags::keep(&program, &original, &to, &extra, &p.cancel)).await;
+    let kept = tokio::task::spawn_blocking(move || crate::mp4::tags::keep(&program, &original, &to, &extra, converted, &p.cancel)).await;
     if input.cancelled() {
         return Err("cancelled".into());
     }
@@ -349,6 +367,7 @@ mod tests {
         let ext = |c: &str| audio_ext(c);
         assert_eq!([ext("aac"), ext("opus"), ext("mp3"), ext("flac"), ext("vorbis"), ext("amr_nb")], ["m4a", "opus", "mp3", "flac", "ogg", "amr"]);
         assert_eq!([ext("pcm_s16le"), ext("pcm_u8"), ext("pcm_s16be"), ext("truehd")], ["wav", "wav", "mka", "mka"]);
+        assert_eq!([ext("pcm_bluray"), ext("pcm_dvd")], ["wav", "wav"]);
     }
 
     #[test]
@@ -368,7 +387,10 @@ mod tests {
         assert!(a.ends_with("-i in.mp4 -map 0 -map -0:a -c copy -map_metadata 0 -movflags +use_metadata_tags out.mp4"), "{a}");
         let a = strip_args("in.mkv", "out.mkv", false).join(" ");
         assert!(a.ends_with("-map 0 -map -0:a -map -0:d -disposition +0 -default_mode passthrough -c copy -map_metadata 0 out.mkv"), "{a}");
-        let a = extract_args("in.mkv", &["a.m4a".into(), "b.opus".into()]).join(" ");
+        let disc = |deep| Track { codec: "pcm_bluray".into(), deep, ..Default::default() };
+        let a = extract_args("in.m2ts", &["a.wav".into(), "a-2.wav".into()], &[disc(false), disc(true)]).join(" ");
+        assert!(a.ends_with("-i in.m2ts -vn -map 0:a:0 -c:a pcm_s16le -rf64 auto -map_metadata 0 a.wav -vn -map 0:a:1 -c:a pcm_s24le -rf64 auto -map_metadata 0 a-2.wav"), "{a}");
+        let a = extract_args("in.mkv", &["a.m4a".into(), "b.opus".into()], &[]).join(" ");
         assert!(a.ends_with("-i in.mkv -vn -map 0:a:0 -c:a copy -map_metadata 0 -movflags +use_metadata_tags a.m4a -vn -map 0:a:1 -c:a copy -map_metadata 0 b.opus"), "{a}");
     }
 
@@ -433,6 +455,33 @@ mod tests {
             assert_eq!(op.read("out/v-name.m4a").await.unwrap(), b"the video");
         });
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A video FFmpeg cannot open has its own error, not "no audio", which is for one it opens
+    /// and that has none. A script stands for FFmpeg.
+    #[cfg(unix)]
+    #[test]
+    fn a_video_that_cannot_be_opened_is_not_one_without_audio() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("eyecansee-audio-job-damaged-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        std::fs::write(dir.join("v.mp4"), b"made up").unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let said = |name: &str, line: &str| {
+            let script = dir.join(name);
+            std::fs::write(&script, format!("#!/bin/sh\necho '{line}' >&2\nexit 1\n")).unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            rt.block_on(async {
+                let mut input = Input::fetch(&op, "v.mp4", (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
+                write(&script, &mut input, (&op, "out/"), AudioJob::Extract, &mut HashSet::new(), None, PUT).await.unwrap_err()
+            })
+        };
+        let damaged = said("damaged", "Error opening input: Invalid data found when processing input");
+        let silent = said("silent", "  Stream #0:0: Video: h264 (High), yuv420p, 320x240");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(damaged.as_ref().is_err_and(|e| e.contains("Invalid data found")), "{damaged:?}");
+        assert_eq!(silent, Ok((NO_AUDIO, "v.mp4".to_string())));
     }
 
     /// A folder with the made-up `name` and `stick/`, taken for a USB stick, and a script that stands for
@@ -803,9 +852,7 @@ mod tests {
         println!("program {:?}, copier {:?}", crate::ffmpeg::program(), crate::ffmpeg::copier());
         crate::ffmpeg::copier().expect("no FFmpeg that copies");
         crate::ffmpeg::start_copy_probe(|| {});
-        while crate::ffmpeg::copy_probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
+        crate::test_wait::probed(crate::ffmpeg::copy_probed);
         let dir = std::env::temp_dir().join(format!("eyecansee-copy-jobs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::copy(&video, dir.join("v.mp4")).unwrap();
@@ -840,6 +887,32 @@ mod tests {
         String::from_utf8_lossy(&out.stderr).into_owned()
     }
 
+    /// The PCM of a Blu-ray or an AVCHD camera, and of a DVD, taken out of videos that `clip` makes in
+    /// `dir`, the folder of `op`: a WAV with the same samples (audit 30/12 N42.d1).
+    fn disc_pcm_taken_out(program: &Path, dir: &Path, op: &Store, clip: impl Fn(&str, &[&str])) {
+        let about = |file: &Path| about(&dir.join(file));
+        let pcm = [("e.m2ts", "pcm_bluray", "s16", "pcm_s16le"), ("f.m2ts", "pcm_bluray", "s32", "pcm_s24le"), ("g.mpg", "pcm_dvd", "s16", "pcm_s16le")];
+        for (name, codec, depth, _) in pcm {
+            let muxer = if codec == "pcm_dvd" { "vob" } else { "mpegts" };
+            clip(name, &["-map", "0", "-map", "1", "-c:v", "mpeg2video", "-c:a", codec, "-ar", "48000", "-ac", "2", "-sample_fmt", depth, "-f", muxer]);
+            assert_eq!(audio_codecs(&about(Path::new(name))), [codec], "{name}: the clip");
+        }
+        let p = Arc::new(Progress::default());
+        let dest = crate::batch::Dest { op: op.clone(), dir: "pcm/".into(), create: true, home: false };
+        let names = pcm.map(|(name, ..)| name.to_string()).to_vec();
+        let job = crate::batch::Job { audio: Some(AudioJob::Extract), ..Default::default() };
+        tokio::runtime::Runtime::new().unwrap().block_on(crate::batch::run(op, names, dest, job, p.clone()));
+        println!("PCM: saved {:?}, failed {:?}", p.saved.lock().unwrap(), p.failed.lock().unwrap());
+        assert!(p.failed.lock().unwrap().is_empty(), "{:?}", p.failed.lock().unwrap());
+        let samples = |file: &Path| crate::ffmpeg::command(program).args(["-v", "error", "-i"]).arg(file).args(["-map", "0:a:0", "-f", "s32le", "-"]).output().unwrap().stdout;
+        for (name, _, _, codec) in pcm {
+            let wav = Path::new("pcm").join(name).with_extension("wav");
+            assert_eq!(audio_codecs(&about(&wav)), [codec], "{name}");
+            let (before, after) = (samples(&dir.join(name)), samples(&dir.join(&wav)));
+            assert!(!before.is_empty() && before == after, "{name}: {} bytes of samples, {} in the WAV", before.len(), after.len());
+        }
+    }
+
     /// Both jobs through `batch::run` on clips made by FFmpeg with its own encoders, in MP4 (with
     /// subtitles and a timecode track), MKV (two audio tracks and subtitles), MOV and AVI: the
     /// stripped videos keep every other track and the tags, each audio track comes out in the
@@ -850,10 +923,7 @@ mod tests {
     fn audio_jobs_live() {
         // The clips are made by the FFmpeg that encodes, the jobs run with `copier`.
         crate::ffmpeg::start_probe(|| {});
-        while crate::ffmpeg::probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let program = crate::ffmpeg::probed().unwrap().program.clone();
+        let program = crate::test_wait::probed(crate::ffmpeg::probed).program.clone();
         println!("{program:?}, copies with {:?}", crate::ffmpeg::copier());
         let dir = std::env::temp_dir().join(format!("eyecansee-audio-jobs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -900,6 +970,7 @@ mod tests {
                 assert!(text.contains("Made-up title"), "{name}: the title is lost\n{text}");
             }
         }
+        disc_pcm_taken_out(&program, &dir, &op, clip);
         // A camera's video with its own preview (`EYECANSEE_PREVIEW_VIDEO`, a dashcam's):
         // the copy without audio has the same preview.
         if let Ok(video) = std::env::var("EYECANSEE_PREVIEW_VIDEO") {

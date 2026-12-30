@@ -673,12 +673,12 @@ pub(crate) mod tests {
     /// IPTC fields go into the XMP when it lacks them, into a new packet when there is none.
     #[test]
     fn iptc_into_xmp() {
-        let block = iim(&[(80, "Ann <Author>"), (80, "Bob"), (116, "© Ann"), (25, "a"), (25, "b"), (90, "Québec"), (55, "20240102"), (200, "x")]);
+        let block = iim(&[(80, "Ann <Author>"), (80, "Bob"), (116, "© Ann"), (25, "a"), (25, "b"), (90, "Madeüp"), (55, "20240102"), (200, "x")]);
         let out = String::from_utf8(fit(Some(SAMPLE.as_bytes()), 1, 1, Some(&block)).unwrap()).unwrap();
         // dc:creator and dc:rights are there already: not twice.
         assert_eq!(out.matches("dc:creator>").count(), 2, "{out}");
         assert!(out.contains("<dc:subject><rdf:Bag><rdf:li>a</rdf:li><rdf:li>b</rdf:li></rdf:Bag></dc:subject>"), "{out}");
-        assert!(out.contains("<photoshop:City>Québec</photoshop:City>") && out.contains("<photoshop:DateCreated>2024-01-02</photoshop:DateCreated>"), "{out}");
+        assert!(out.contains("<photoshop:City>Madeüp</photoshop:City>") && out.contains("<photoshop:DateCreated>2024-01-02</photoshop:DateCreated>"), "{out}");
         let new = String::from_utf8(fit(None, 1, 1, Some(&block)).unwrap()).unwrap();
         let doc = roxmltree::Document::parse(new.trim_start_matches(|c| c != '<')).unwrap();
         let creators: Vec<_> = doc.descendants().filter(|n| n.tag_name().name() == "li" && n.parent().unwrap().tag_name().name() == "Seq").map(|n| n.text().unwrap()).collect();

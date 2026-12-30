@@ -123,8 +123,8 @@ fn real_cr3_live() {
         }
         #[cfg(feature = "magick")]
         {
-            let dir = std::env::temp_dir().join("eyecansee-real-cr3");
-            std::fs::create_dir_all(&dir).unwrap();
+            // Private photos: the copy goes also when a check fails.
+            let dir = crate::test_folders::Scratch::new("eyecansee-real-cr3");
             let copy = dir.join("photo");
             let packed = |with: &str| {
                 std::fs::write(&copy, &bytes).unwrap();
@@ -139,7 +139,6 @@ fn real_cr3_live() {
                 assert!(magick_meta(&bytes).exif.is_none());
                 assert!(!["x.dng", "x.jpg"].iter().any(|n| !is_cr3(&bytes) && decode_full(&bytes, n).is_ok()));
             }
-            std::fs::remove_dir_all(&dir).unwrap();
             assert_eq!(LET_IN.get(), 0, "given to ImageMagick");
         }
     }

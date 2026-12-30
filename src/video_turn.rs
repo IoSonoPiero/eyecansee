@@ -158,6 +158,7 @@ fn read_rotation(program: &Path, file: &Path) -> Result<f64, String> {
 /// turns: its rotation read first, then copied with the new one, which the new file must have. In
 /// the container of the name `real`: that of `output` may say nothing of it (a hidden file).
 pub fn write(program: &Path, input: &Path, (output, real): (&Path, &str), quarters: u8, cancel: &std::sync::atomic::AtomicBool, progress: impl Fn(f32)) -> Result<(), String> {
+    crate::ffmpeg::playlist::refused(input)?;
     let rotation = turned(read_rotation(program, input)?, quarters);
     let mut a = args(&input.to_string_lossy(), real, rotation);
     let muxer = crate::audio_job::muxer_of(real);

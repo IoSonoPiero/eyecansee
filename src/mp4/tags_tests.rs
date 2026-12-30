@@ -167,7 +167,7 @@ fn folder(what: &str) -> std::path::PathBuf {
 fn not_written_leaves_the_file() {
     let dir = folder("left");
     let file = dir.join("a.mp4");
-    let keep = |cancel: bool| keep(Path::new("no-such-program"), &file, &file, &[], &AtomicBool::new(cancel));
+    let keep = |cancel: bool| keep(Path::new("no-such-program"), &file, &file, &[], false, &AtomicBool::new(cancel));
     let whole = |moov: &[u8]| [mp4_box(b"ftyp", b"isomisom"), mp4_box(b"moov", moov), mp4_box(b"mdat", &[7; 100])].concat();
     let written = |keys: &[Key]| mp4_box(b"udta", &mp4_box(b"meta", &[&[0; 4][..], &keys_box(keys).unwrap()[8..]].concat()));
     let tags = written(&[key("title", "Made-up title"), key("com.android.version", "99")]);
@@ -205,6 +205,45 @@ fn not_written_leaves_the_file() {
     let at = 1000 + new.len() as u64 - good.len() as u64;
     assert_eq!((keys_of(&moov[8..]), offsets(&moov[8..])), (vec![key("com.android.version", "99")], vec![(false, vec![at])]));
     assert!(new.ends_with(&good[good.len() - 108..]) && left == 1);
+}
+
+/// Audit N07.d4 (D508): a picture among the tags of a video goes when its frames are encoded again,
+/// as in a photo changed, however it is kept: by the type of its value, by how it begins, in base64
+/// in a text, in data that cannot be told, or cut to a text by FFmpeg. The other tags stay, and all of
+/// them where no frame changes. The pictures are made-up bytes.
+#[test]
+fn a_converted_video_keeps_no_picture_in_its_tags() {
+    let dir = folder("pictures");
+    let (original, new) = (dir.join("a.mp4"), dir.join("b.mp4"));
+    let data = |name: &str, kind: u32, value: &[u8]| (name.as_bytes().to_vec(), mp4_box(b"data", &[&kind.to_be_bytes()[..], &[0; 4], value].concat()));
+    // The chunk before `moov`, in an `mdat`: it stays where it is whatever `moov` becomes.
+    let file = |moov: &[u8]| [mp4_box(b"ftyp", b"isomisom"), mp4_box(b"mdat", &[7; 100]), mp4_box(b"moov", moov)].concat();
+    let small = [key("com.android.version", "99"), rate("com.android.capture.fps"), data("com.example.small", 0, &[1, 2, 3])];
+    let base64 = "QUJD".repeat(400);
+    let pictures = [data("com.example.jpeg", 13, b"made up"), data("com.example.png", 14, b"made up"), data("com.example.bmp", 27, b"made up"), data("com.example.untold", 0, b"\xFF\xD8\xFF\xE0 made up"), data("com.example.long", 0, &[7; 1200]), key("com.example.text", &base64)];
+    std::fs::write(&original, file(&[trak(b"stco", &[24]), keys_box(&[&small[..], &pictures].concat()).unwrap()].concat())).unwrap();
+    // As FFmpeg writes it, in `udta`: only what it takes for a text, also of a picture it cannot read.
+    let in_udta = |keys: &[Key]| mp4_box(b"udta", &mp4_box(b"meta", &[&[0; 4][..], &keys_box(keys).unwrap()[8..]].concat()));
+    let written = [key("com.android.version", "99"), key("com.android.capture.fps", "30"), key("com.example.text", &base64), key("com.example.untold", "made up")];
+    for title in [None, Some(key("title", "Made-up title"))] {
+        for converted in [true, false] {
+            let keys: Vec<Key> = title.iter().chain(&written).cloned().collect();
+            std::fs::write(&new, file(&[trak(b"stco", &[24]), in_udta(&keys)].concat())).unwrap();
+            keep(Path::new("no-such-program"), &original, &new, &[], converted, &AtomicBool::new(false)).unwrap();
+            let (_, moov) = moov_of(&mut File::open(&new).unwrap()).unwrap().unwrap();
+            assert_eq!(offsets(&moov[8..]), [(false, vec![24])]);
+            let names: std::collections::BTreeSet<String> = keys_of(&moov[8..]).into_iter().map(|(n, _)| String::from_utf8(n).unwrap()).collect();
+            let has = |n: &str| names.contains(n);
+            assert!(has("com.android.version") && has("com.android.capture.fps"), "{names:?}");
+            let kept: Vec<_> = ["jpeg", "png", "bmp", "untold", "long", "text"].into_iter().filter(|n| has(&format!("com.example.{n}"))).collect();
+            if converted {
+                assert!(kept.is_empty() && has("com.example.small"), "title {}: {names:?}", title.is_some());
+            } else if title.is_some() {
+                assert_eq!(kept.len(), 6, "{names:?}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The tags a phone, and the user, may have in a video: all made up.
@@ -253,7 +292,7 @@ fn both_kinds_in_the_new_files() {
         ("other.mkv", "d.mp4", args(&video(0, "copy"), "other.mkv", "d.mp4")),
         ("phone.mp4", "e.m4v", crate::audio_job::strip_args("phone.mp4", "e.m4v", true)),
         ("phone.mp4", "f.3gp", crate::audio_job::strip_args("phone.mp4", "f.3gp", true)),
-        ("phone.mp4", "g.m4a", crate::audio_job::extract_args("phone.mp4", &["g.m4a".into()])),
+        ("phone.mp4", "g.m4a", crate::audio_job::extract_args("phone.mp4", &["g.m4a".into()], &[])),
     ];
     let mut wrong = Vec::new();
     for (from, to, a) in jobs {
@@ -262,7 +301,7 @@ fn both_kinds_in_the_new_files() {
         let (before, order) = (frames(&new), top_boxes(&new));
         // Added on the way by Convert alone.
         let extra: &[Tag] = if a.contains(&"speed_top_kmh=11".to_string()) { &[tag("speed_top_kmh", "11")] } else { &[] };
-        assert!(keep(Path::new("ffmpeg"), &original, &new, extra, &AtomicBool::new(false)).unwrap(), "{to}");
+        assert!(keep(Path::new("ffmpeg"), &original, &new, extra, false, &AtomicBool::new(false)).unwrap(), "{to}");
         assert!(frames(&new) == before && top_boxes(&new) == order, "{to}: the frames or the boxes changed");
         let (_, moov) = moov_of(&mut File::open(&new).unwrap()).unwrap().unwrap();
         let ilst = content(&moov[8..], &[b"udta", b"meta"]).and_then(|m| content(&m[4..], &[b"ilst"])).unwrap_or_default();
@@ -285,7 +324,7 @@ fn both_kinds_in_the_new_files() {
             }
         }
         // Once more: nothing to add.
-        assert!(!keep(Path::new("ffmpeg"), &new, &new, &[], &AtomicBool::new(false)).unwrap_or(false), "{to}: written twice");
+        assert!(!keep(Path::new("ffmpeg"), &new, &new, &[], false, &AtomicBool::new(false)).unwrap_or(false), "{to}: written twice");
     }
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -301,7 +340,7 @@ fn mp4_tags_live() {
     use crate::audio_job::AudioJob::{Extract, Strip};
     use crate::batch::{Dest, Job, Progress, run};
     crate::ffmpeg::start_copy_probe(|| {});
-    crate::test_wait::Wait::new().until("FFmpeg tried", || crate::ffmpeg::copy_probed().is_some());
+    crate::test_wait::probed(crate::ffmpeg::copy_probed);
     let store = |var: &str| crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&std::env::var(var).expect(var))).unwrap());
     let (from, to) = (store("EYECANSEE_TAGS_IN"), store("EYECANSEE_TAGS_OUT"));
     let names: Vec<String> = std::fs::read_dir(std::env::var("EYECANSEE_TAGS_IN").unwrap()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();

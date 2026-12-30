@@ -15,7 +15,8 @@ type End = (bool, Result<(), &'static str>, Vec<(String, &'static str)>, Option<
 
 /// The photo `name` of this computer pasted into `dir` of the server.
 fn pasted(name: &str, dir: &str, cut: bool) -> End {
-    let here = std::env::temp_dir().join(format!("eyecansee-sent-{name}-{cut}-{}", std::process::id()));
+    // `dir` in the name too: two tests send the same photo at the same time, each from a folder of its own.
+    let here = std::env::temp_dir().join(format!("eyecansee-sent-{name}-{}-{cut}-{}", dir.trim_end_matches('/'), std::process::id()));
     let _ = std::fs::remove_dir_all(&here);
     std::fs::create_dir_all(&here).unwrap();
     std::fs::write(here.join(name), PHOTO).unwrap();

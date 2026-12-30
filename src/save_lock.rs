@@ -320,7 +320,7 @@ fn tidy_in(dir: &Path) {
 
 /// Whether a window is saving `file`, an image of this computer (`saving`, this window's too).
 pub(crate) fn being_saved(file: &Path) -> bool {
-    lock_path(file).is_some_and(|p| crate::proc_lock::held(&p))
+    file_lock(file).is_some_and(|p| crate::proc_lock::held(&p))
 }
 
 /// `being_saved` for `path` of `op`, on a server too. Not on a phone, which one window has at a time.
@@ -344,13 +344,13 @@ pub(crate) fn settled(op: &Store, path: &str) {
 /// Tests: whether a save of `file` took its lock (its lock file made; they stay, R2.2).
 #[cfg(test)]
 pub(crate) fn taken_once(file: &Path) -> bool {
-    lock_path(file).is_some_and(|p| p.exists())
+    file_lock(file).is_some_and(|p| p.exists())
 }
 
 /// The lock of `file`, held shared (two windows may save the same image).
 #[cfg(test)]
 pub(crate) fn take(file: &Path) -> Option<Held> {
-    hold(&lock_path(file)?)
+    hold(&file_lock(file)?)
 }
 
 fn hold(lock: &Path) -> Option<Held> {
@@ -378,10 +378,18 @@ pub(crate) fn alone(op: &Store, path: &str) -> Result<Option<Held>, source::Erro
 
 const ALONE: &str = "one";
 
+/// The lock of `file`, a file of this computer, the same by every path to its folder: a window may have
+/// opened it through a link, and wrote the same hidden file beside it (audit 30/12 E.39). It asks the
+/// disk: not from the window's thread. Still two locks for one file: a disk or a share mounted in two
+/// places, a name of a FAT disk in other capitals on Linux, a server reached by two names.
+fn file_lock(file: &Path) -> Option<PathBuf> {
+    lock_path(&source::same_form(file))
+}
+
 /// The lock of `path` of `op`: of its local file, or of its server and path.
 fn lock_at(op: &Store, path: &str) -> Option<PathBuf> {
     match op.local_file(path) {
-        Some(file) => lock_path(&file),
+        Some(file) => file_lock(&file),
         None => lock_path(Path::new(&op.aside_key(path)?)),
     }
 }
@@ -441,6 +449,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(in_it)).unwrap();
         (root.clone(), Store::Dal(Operator::new(services::Fs::default().root(&root.to_string_lossy())).unwrap()))
+    }
+
+    /// E.39: a file being saved is told so also by its path through a folder that is a link to its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_being_saved_told_through_a_linked_folder() {
+        let (root, op) = disk("save-linked", "real");
+        std::os::unix::fs::symlink("real", root.join("link")).unwrap();
+        let save = saving(&op, vec!["real/a.jpg".into()]);
+        assert_eq!(["real/a.jpg", "link/a.jpg", "link/b.jpg"].map(|p| being_saved_at(&op, p)), [true, true, false]);
+        drop(save);
+        assert!(!being_saved_at(&op, "link/a.jpg"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// `dir` of `op` listed; `then` runs once the listing waits for a save, or has come without.
@@ -615,7 +636,7 @@ mod tests {
         let file = op.local_file("r2-2/a.jpg").unwrap();
         let first = saving(&op, vec!["r2-2/a.jpg".into()]);
         // The second window, halfway through `take`.
-        let path = lock_path(&file).unwrap();
+        let path = file_lock(&file).unwrap();
         let second = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).unwrap();
         drop(first);
         second.lock_shared().unwrap();

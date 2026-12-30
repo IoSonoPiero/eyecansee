@@ -447,7 +447,9 @@ fn both_byte_orders_in_one_file() {
         let mut said = tags(&made, 3);
         said.retain(|t| t.0 != 33723);
         assert!(said.iter().all(|t| tags(&deep(b), 1).contains(t)), "{said:?}");
-        assert!([&b"iptcdata"[..], b"IPTCDATA"].iter().any(|i| crate::binary::find(&made, i).is_some()), "IPTC turned round");
+        // Of the second file too, whose own words are written in its order.
+        let words: &[u8] = if b.little { b"iptcdata" } else { b"IPTCDATA" };
+        assert!(crate::binary::find(&made, words).is_some(), "{a:?} {b:?}: IPTC turned round");
     }
     let made = join(&[deep(II), lzw(MM)]).unwrap();
     assert_eq!(&made[..2], b"MM");
@@ -472,6 +474,21 @@ fn page_replaced_the_others_kept() {
     for (page, before) in [(0, 0), (2, 2)] {
         assert_eq!((tags(&made, page), blocks(&made, page)), (tags(&whole, before), blocks(&whole, before)));
     }
+}
+
+/// The new file is written in the room it takes, not in one doubled each time it is full: writing
+/// a TIFF of 2 GB again could ask for 4. A page of 1000 × 2100 in 35 strips.
+#[test]
+fn the_new_file_takes_its_own_room() {
+    let tags = vec![number(256, 1000), number(257, 2100), shorts(258, &[8]), shorts(259, &[1]), shorts(262, &[1]), shorts(277, &[1]), number(278, 60)];
+    let whole = file(II, &[Dir { tags, blocks: vec![vec![7; 60_000]; 35], ..Dir::default() }, grey(10)]);
+    for (what, pieces) in [("both pages", vec![0, 1]), ("the large one", vec![0])] {
+        let (made, most) = crate::test_alloc::peak(|| keep(&whole, &pieces).unwrap());
+        assert_eq!(decoded(&made, 0).width(), 1000);
+        assert!(most < made.len() * 5 / 4, "{what}: {most} bytes for a file of {}", made.len());
+    }
+    let (made, most) = crate::test_alloc::peak(|| keep(&whole, &[1]).unwrap());
+    assert!(most < whole.len() / 4, "the small one: {most} bytes for a file of {}", made.len());
 }
 
 /// Every flip and quarter turn, over every orientation a page has: the page shown is the one

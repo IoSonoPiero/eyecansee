@@ -145,7 +145,7 @@ pub(super) async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::
         crate::audio_job::subtitles_off(crate::ffmpeg::CONTAINERS[v.container].muxer, tags.1, output).await;
     }
     if holds && v.meta {
-        crate::audio_job::tags(&probe.program, input, output, tags.0).await?;
+        crate::audio_job::tags(&probe.program, input, output, tags.0, v.encoder != "copy").await?;
     }
     Ok(kept)
 }

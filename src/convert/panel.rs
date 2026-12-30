@@ -47,6 +47,16 @@ fn height(ui: &egui::Ui, text: impl Into<egui::WidgetText>, width: f32) -> f32 {
     text.into().into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body).size().y
 }
 
+/// `text` as large as the rest, or a little smaller where that keeps it on one line `width` wide.
+/// With not even the small letters enough, as large as the rest, on more lines.
+fn on_one_line(ui: &egui::Ui, text: String, width: f32) -> RichText {
+    let [most, least] = [egui::TextStyle::Body, egui::TextStyle::Small].map(|s| s.resolve(ui.style()).size);
+    let wide = |size: f32| egui::WidgetText::from(RichText::new(&text).size(size)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x;
+    let mut sizes = std::iter::successors(Some(most), |size| Some(size - 0.5)).take_while(|size| *size >= least);
+    let size = sizes.find(|size| wide(*size) <= width).unwrap_or(most);
+    RichText::new(text).size(size)
+}
+
 /// `add` drawn in `rect`, which takes no room of `ui`, with ids of its own whatever is drawn before.
 pub(super) fn at<R>(ui: &mut egui::Ui, rect: Rect, id: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     add(&mut ui.new_child(UiBuilder::new().id_salt(id).max_rect(rect)))
@@ -226,7 +236,7 @@ impl App {
         if let Some(total) = self.convert_page_count(w).filter(|_| self.convert_whole(w)) {
             let text = i18n.t_args("convert-page-size", &[("n", &(w.at.unwrap_or(0) + 1).to_string()), ("total", &total.to_string()), ("size", &on_disk)]);
             ui.set_max_width(inner);
-            ui.add(egui::Label::new(RichText::new(text).color(strong)).wrap());
+            ui.add(egui::Label::new(on_one_line(ui, text, inner).color(strong)).wrap());
             return;
         }
         ui.label(RichText::new(i18n.t_args("convert-file-size", &[("size", &on_disk)])).size(22.0).color(strong));
@@ -275,7 +285,7 @@ impl App {
         let (i18n, o, image) = (&self.i18n, &w.options, &original.image);
         let big = image.width().max(image.height()) > crate::encode::ICO_SIDE;
         let grey = format_note(o, image.color().has_alpha(), big, i18n).into_iter().chain(loss_note(o, original, i18n));
-        let mut yellow = meta_alerts(o, original, w.covered, i18n);
+        let mut yellow = meta_alerts(o, original, w, i18n);
         yellow.extend(self.pages_note(w));
         // A 3D model read otherwise than its file says (#179): the new file has it so.
         yellow.extend(crate::model::saved_lines(i18n, crate::source::name(&w.path), &original.notes));
@@ -354,14 +364,16 @@ impl App {
     /// Save and Cancel at the right end of `rect`: the one pressed. The sign of the work while saving
     /// goes before them, and moves neither.
     fn save_cancel(&self, ui: &mut egui::Ui, w: &Window, rect: Rect) -> Option<Press> {
-        let ready = w.result_ready() && w.saving.is_none() && !w.name.trim().is_empty() && !w.name.contains(['/', '\\']);
+        // Also while the folder chosen has not answered: until then the file would go beside the original.
+        let waits = w.saving.is_some() || w.opening.is_some();
+        let ready = w.result_ready() && !waits && !w.name.trim().is_empty() && !w.name.contains(['/', '\\']);
         at(ui, rect, "buttons", |ui| {
             let (save, cancel) = (self.i18n.t("convert-save"), self.i18n.t("convert-cancel"));
             ui.horizontal(|ui| {
                 let (gap, pad, spinner) = (ui.spacing().item_spacing.x, ui.spacing().button_padding.x, ui.spacing().interact_size.y);
                 let before = rect.width() - wide(ui, &save) - wide(ui, &cancel) - 4.0 * pad - gap;
-                ui.add_space(before - if w.saving.is_some() { spinner + gap } else { 0.0 });
-                if w.saving.is_some() {
+                ui.add_space(before - if waits { spinner + gap } else { 0.0 });
+                if waits {
                     ui.add(egui::Spinner::new().size(spinner));
                 }
                 let mut press = None;

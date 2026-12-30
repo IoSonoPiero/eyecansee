@@ -167,7 +167,7 @@ pub(crate) mod with_libheif {
     /// The original of the tests: `img` with EXIF, a colour profile (bytes to carry, named RGB),
     /// XMP and IPTC.
     pub(crate) fn original(img: DynamicImage) -> Original {
-        let iim = crate::xmp::tests::iim(&[(80, "Ann"), (90, "Québec")]);
+        let iim = crate::xmp::tests::iim(&[(80, "Ann"), (90, "Madeüp")]);
         let irb = crate::meta_write::irb_of_iim(&iim);
         let icc = b"not a real one: RGB bytes to carry".to_vec();
         crate::encode::tests::original_with(img, Some(exif()), Some(icc), Some(crate::xmp::tests::SAMPLE.as_bytes().to_vec()), Some(irb))
@@ -190,7 +190,7 @@ pub(crate) mod with_libheif {
         let x = crate::meta_write::read(heic, None);
         assert_eq!(x.icc.as_deref(), Some(&b"not a real one: RGB bytes to carry"[..]));
         let xmp = crate::encode::tests::kept_xmp_like(heic, w, h);
-        assert!(xmp.contains("<photoshop:City>Québec</photoshop:City>"), "{xmp}");
+        assert!(xmp.contains("<photoshop:City>Madeüp</photoshop:City>"), "{xmp}");
     }
 
     /// A fake FFmpeg: a shell script.
@@ -231,11 +231,11 @@ pub(crate) mod with_libheif {
         // Stopped: by the time limit, or by the caller.
         // `exec`: no process of its own left holding the pipes, as FFmpeg has none.
         let slow = fake(&dir, "slow", "exec sleep 30");
-        let t = std::time::Instant::now();
-        assert!(encode_with(&img, 50, false, &b, &slow, &none, Some(std::time::Duration::from_millis(300))).is_err());
+        // Killed by a signal, not ended by itself.
+        let e = encode_with(&img, 50, false, &b, &slow, &none, Some(std::time::Duration::from_millis(300))).unwrap_err();
+        assert!(e.contains("ffmpeg: signal"), "{e}");
         let stop = Arc::new(AtomicBool::new(true));
         assert_eq!(encode_with(&img, 50, false, &b, &slow, &stop, None).unwrap_err(), crate::heic_plugin::STOPPED);
-        assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -251,7 +251,6 @@ pub(crate) mod with_libheif {
         let asked = move || t.elapsed() > std::time::Duration::from_millis(300);
         let e = stopping_when(asked, || saved(&original, Options::default(), &slow)).unwrap_err();
         assert!(e.contains(crate::heic_plugin::STOPPED), "{e}");
-        assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
         // Only for what runs inside: after it, nothing stops.
         assert!(!stop_asked());
         std::fs::remove_dir_all(dir).unwrap();

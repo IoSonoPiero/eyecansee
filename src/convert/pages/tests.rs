@@ -65,10 +65,19 @@ fn the_size_is_of_the_page_shown() {
                 h.frame(Vec::new());
                 let said: Vec<_> = h.painted.iter().filter(|(t, _)| t.starts_with(page)).collect();
                 if whole && many(format) {
-                    let [(text, at)] = said[..] else { panic!("{lang} {format:?}: {:?}", h.painted) };
-                    assert!(text.ends_with(all), "{text}");
-                    let line = h.painted.iter().find(|(t, _)| t.starts_with(&format!("{} · ", format.label()))).unwrap().1.height();
-                    assert!(at.height() < line * 1.5, "{text:?} on more lines: {at:?}");
+                    // As made, and as others would be: 1023 bytes, 123.4 MB (zeros never touched,
+                    // which take no memory).
+                    for len in [None, Some(1023), Some(129_394_278)] {
+                        if let Some(len) = len {
+                            h.app.convert.as_mut().unwrap().result = Some(Ok((std::sync::Arc::new(vec![0; len]), None)));
+                            h.frame(Vec::new());
+                        }
+                        let said: Vec<_> = h.painted.iter().filter(|(t, _)| t.starts_with(page)).collect();
+                        let [(text, at)] = said[..] else { panic!("{lang} {format:?}: {:?}", h.painted) };
+                        assert!(text.ends_with(all), "{text}");
+                        let line = h.painted.iter().find(|(t, _)| t.starts_with(&format!("{} · ", format.label()))).unwrap().1.height();
+                        assert!(at.height() < line * 1.5, "{text:?} on more lines: {at:?}");
+                    }
                 } else {
                     assert!(said.is_empty() && !h.painted.iter().any(|(t, _)| t.ends_with(all)), "{lang} {format:?} {whole}: {said:?}");
                     assert!(h.painted.iter().filter(|(t, _)| t.ends_with(alone)).count() >= 2, "{lang} {format:?} {whole}: {:?}", h.painted);
@@ -146,7 +155,7 @@ fn all_the_pages_in_a_pdf() {
 fn a_sheet_for_every_page_the_turn_on_one() {
     let bytes = tiff(&[(40, 10), (60, 20), (80, 30)]);
     let options = Options { format: Format::Pdf, turn: Turn::default().then(Op::Cw), ..Options::default() };
-    let work = |options| Work { options, shown: 1, mark: None, sidecar: None, anyway: false, stop: Stop::default(), file: "scan.pdf".into(), limit: pdf::LIMIT };
+    let work = |options| Work { options, shown: 1, mark: None, sidecar: None, anyway: false, stop: Stop::default(), file: "scan.pdf".into(), limit: pdf::LIMIT, ram: u64::MAX };
     for pdf_lossless in [false, true] {
         let made = all_pages(&bytes, "scan.tif", &work(Options { pdf_lossless, ..options })).unwrap();
         assert_eq!(pictures(&made), [(40.0, 20.0), (30.0, 60.0), (80.0, 40.0)]);
@@ -164,7 +173,7 @@ fn a_sheet_for_every_page_the_turn_on_one() {
 fn past_the_limit_no_file() {
     let bytes = tiff(&[(40, 10), (6000, 20), (80, 30)]);
     let options = Options { format: Format::Pdf, ..Options::default() };
-    let of = |bytes: &[u8], limit| all_pages(bytes, "scan.tif", &Work { options, shown: 0, mark: None, sidecar: None, anyway: false, stop: Stop::default(), file: "scan.pdf".into(), limit });
+    let of = |bytes: &[u8], limit| all_pages(bytes, "scan.tif", &Work { options, shown: 0, mark: None, sidecar: None, anyway: false, stop: Stop::default(), file: "scan.pdf".into(), limit, ram: u64::MAX });
     let whole = of(&bytes, pdf::LIMIT).unwrap().len();
     let refused = Err((crate::batch::pdf::TOO_LARGE, "scan.pdf".to_string()));
     assert_eq!(of(&bytes, whole).map(|pdf| pdf.len()), Ok(whole));
@@ -186,7 +195,7 @@ fn past_the_limit_no_file() {
 fn options_on_every_page_the_turn_on_one() {
     let bytes = tiff(&[(40, 10), (60, 20), (80, 30)]);
     let options = Options { format: Format::Tiff, turn: Turn::default().then(Op::Cw), ..Options::default() };
-    let work = |options| Work { options, shown: 1, mark: None, sidecar: None, anyway: false, stop: Stop::default(), file: "scan.pdf".into(), limit: pdf::LIMIT };
+    let work = |options| Work { options, shown: 1, mark: None, sidecar: None, anyway: false, stop: Stop::default(), file: "scan.pdf".into(), limit: pdf::LIMIT, ram: u64::MAX };
     let size = |file: &[u8], n| crate::decode::decode_full(&rewrite::alone(file, n), "a.tif").map(|i| (i.width(), i.height())).unwrap();
     let camera = |file: &[u8], n| crate::meta::read_file(&rewrite::alone(file, n), "a.tif").unwrap().fields.iter().find(|f| f.1 == "meta-model").map(|f| f.2.clone());
     let made = all_pages(&bytes, "scan.tif", &work(options)).unwrap();
@@ -205,4 +214,22 @@ fn options_on_every_page_the_turn_on_one() {
     let one = rewrite::alone(&bytes, 2);
     assert!(page(&one, "scan.tif", false, &work(options), 1000).err().unwrap().starts_with("too large"));
     assert!(page(&one, "scan.tif", false, &Work { anyway: true, ..work(options) }, 1000).is_ok());
+}
+
+/// The pages made wait in the memory for the last one: the save ends as soon as they, with the
+/// file they make, take more than half of it (`batch::pages`, the same).
+#[test]
+fn the_pages_made_within_the_memory() {
+    // Sixty pages of 500 kB each once written without compression.
+    let pages: Vec<_> = (0..60).map(|n| (1000, 10 + n)).collect();
+    let options = Options { format: Format::Tiff, tiff: crate::encode::TiffCompression::None, ..Options::default() };
+    // The last page cannot be read: an error of it would say that all were made.
+    let bytes = broken(tiff(&pages), 59);
+    let work = |ram, anyway| Work { options, shown: 0, mark: None, sidecar: None, anyway, stop: Stop::default(), file: "scan.tif".into(), limit: pdf::LIMIT, ram };
+    let at = |ram, anyway| match all_pages(&bytes, "scan.tif", &work(ram, anyway)) {
+        Err((PAGE_FAILED, page)) => page.parse::<usize>().unwrap(),
+        r => panic!("{:?}", r.map(|b| b.len())),
+    };
+    assert!((2..60).contains(&at(96 << 20, false)), "all the pages made first");
+    assert_eq!([at(1 << 30, false), at(96 << 20, true)], [60, 60]);
 }

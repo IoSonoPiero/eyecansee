@@ -55,6 +55,20 @@ impl Wait {
     }
 }
 
+/// What `probe` found (`ffmpeg::probed`, `ffmpeg::copy_probed`), once FFmpeg is looked at: the live
+/// tests asked for ever where it never ends. Every encoder is tried, so its limit is a longer one.
+#[track_caller]
+pub(crate) fn probed<T>(probe: impl Fn() -> Option<T>) -> T {
+    let wait = Wait::within(5 * SECS);
+    loop {
+        if let Some(found) = probe() {
+            return found;
+        }
+        wait.check(|| "FFmpeg looked at".into());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// The pieces of a slow server, given by the test one at a time instead of by a clock: the server
 /// asks for the next one (`take`), the test sees it asked (`held`) and gives it (`give`).
 pub(crate) struct Steps {
@@ -116,6 +130,7 @@ fn the_limit_is_kept() {
     assert!(late.over());
     let failed = std::panic::catch_unwind(|| late.check(|| "late".into())).unwrap_err();
     assert!(failed.downcast_ref::<String>().is_some_and(|m| m.ends_with(": late")), "{failed:?}");
+    assert_eq!(probed(|| Some(1)), 1);
     let failed = std::panic::catch_unwind(|| late.until("never", || false)).unwrap_err();
     assert!(failed.downcast_ref::<String>().is_some_and(|m| m.ends_with(": never")), "{failed:?}");
 }

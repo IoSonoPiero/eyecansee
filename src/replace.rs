@@ -13,6 +13,7 @@ mod in_place;
 mod like;
 mod local;
 pub(crate) mod seen;
+mod together;
 mod went;
 
 /// Elsewhere than on Windows `local::keep` already gave the new file what is not content of the
@@ -30,6 +31,7 @@ mod like {
 pub(crate) use local::by_handle;
 pub(crate) use fresh::{Made, call, give, hold, on_disk, stage, taken};
 pub(crate) use in_place::over;
+pub(crate) use together::together;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use {fresh::takes_none, in_place::tests::unplug};
 #[cfg(target_os = "linux")]
@@ -165,6 +167,8 @@ async fn write_here(op: &Store, path: &str, size: u64, chunks: Chunks, existed: 
     if !existed || !op.can_rename() || op.gvfs(path) {
         return op.write_chunks_as(path, size, chunks, new, modified).await.map(|()| None);
     }
+    // A save of it on its way, in any window, writes the same hidden file (audit 30/12 E.29).
+    let _alone = crate::save_lock::alone(op, path)?;
     if let Some(file) = op.local_file(path) {
         let (chunks, relay) = source::sized(source::name(path), size, chunks);
         return tokio::join!(local::write_over(op, path, file, (size, chunks), away), relay).0;

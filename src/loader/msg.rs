@@ -6,6 +6,8 @@ use eframe::egui::ColorImage;
 
 use crate::source::{self, File, Listing};
 
+// `Listed` is over twice the others: a few hundred bytes for each message on its way, soon taken.
+#[allow(clippy::large_enum_variant)]
 pub enum Msg {
     /// A folder read (`Loader::list`): source base, folder and its listing.
     Listed(String, String, Result<Listing, source::Error>),

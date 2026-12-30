@@ -50,7 +50,11 @@ impl App {
         let gone = r.as_ref().is_ok_and(|l| self.leave_gone(ctx, dir, l));
         // In a trash never made, the folder of Android's trashed files is the one above.
         let there = |path: &String| !missing || r.as_ref().is_ok_and(|l| l.above.as_ref() == Some(&source::parent(path)));
-        if let Some(path) = file.filter(|path| !gone && there(path)) {
+        // Deleted and made again (a checkout): the file went with the old folder, or is in the new one.
+        let made = |l: Option<&Listing>| l.and_then(|l| l.made);
+        let before = made(self.listings.get(dir).and_then(|l| l.as_ref().ok()));
+        let another = before.zip(made(r.as_ref().ok())).is_some_and(|(old, new)| old != new);
+        if let Some(path) = file.filter(|path| !gone && !another && there(path)) {
             self.tell_removed(ctx, &path);
         }
         gone
@@ -840,10 +844,12 @@ pub(crate) mod tests {
             return;
         }
         let (mut h, dir) = on("top/again", &["a.png"]);
-        let here = h.app.dir.clone();
+        let (here, a) = (h.app.dir.clone(), h.app.files()[0].path.clone());
         let png = std::fs::read(dir.join("a.png")).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::create_dir(&dir).unwrap();
+        // Its thumbnail still being read then: nothing is said of a file that went with its folder.
+        crate::source::mark_gone(a);
         h.until(|a| a.files().is_empty() && a.listing_pending.is_empty(), "the new folder read");
         read_again(&mut h);
         assert_eq!((h.app.dir.as_str(), h.app.status.status_note.as_deref()), (here.as_str(), None));

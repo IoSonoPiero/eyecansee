@@ -80,17 +80,18 @@ pub(crate) fn own_folder_phases(name: &str, vars: &[(&str, &std::ffi::OsStr)], p
     true
 }
 
-/// `own_folder`, with an `ffmpeg` first in `PATH` that only sleeps 30 seconds: the system's FFmpeg
-/// is looked for once per process, so the child is the first to ask (#398).
+/// `own_folder`, with an `ffmpeg` first in `PATH` that gives no answer for as long as the child runs:
+/// the system's FFmpeg is looked for once per process, so the child is the first to ask (#398).
 #[cfg(unix)]
 pub(crate) fn own_folder_with_slow_ffmpeg(name: &str) -> bool {
-    own_folder_with_ffmpeg(name, "exec sleep 30")
+    own_folder_with_ffmpeg(name, "exec cat \"$0.wait\"")
 }
 
-/// `own_folder`, with an `ffmpeg` first in `PATH` that is the shell `script`.
+/// `own_folder`, with an `ffmpeg` first in `PATH` that is the shell `script`. Beside it `ffmpeg.wait`,
+/// a pipe nothing is written to: what reads it waits until the child is over, and is left by none.
 #[cfg(unix)]
 pub(crate) fn own_folder_with_ffmpeg(name: &str, script: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
     if std::env::var_os("AUDIT_ENV").is_some() {
         return false;
     }
@@ -99,11 +100,19 @@ pub(crate) fn own_folder_with_ffmpeg(name: &str, script: &str) -> bool {
     let fake = dir.join("ffmpeg");
     std::fs::write(&fake, format!("#!/bin/sh\n{script}\n")).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let pipe = dir.join("ffmpeg.wait");
+    let c_path = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `c_path` is a valid NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0, "the pipe");
     let old = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&old))).unwrap();
-    let ran = own_folder_with(name, &[("PATH", path.as_os_str())]);
+    // A failure is said at the end: the readers are let go also then.
+    let ran = std::panic::catch_unwind(|| own_folder_with(name, &[("PATH", path.as_os_str())]));
+    // Open for reading too, it waits for no reader; closed once the folder is gone, so that none comes after.
+    let end = std::fs::File::options().read(true).write(true).open(&pipe).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
-    ran
+    drop(end);
+    ran.unwrap_or_else(|e| std::panic::resume_unwind(e))
 }
 
 /// The phase of `own_folder_phases` this child runs ("" for `own_folder`).
