@@ -163,8 +163,8 @@ fn the_engine_ends_with_eyecansee() {
 fn closed_in(child: &mut Child) -> Option<Job> {
     let job = closed();
     if let Err(e) = job.hold(child.as_raw_handle()) {
-        eprintln!("not tried, these tests are in a job: {e}");
         child.kill().unwrap();
+        crate::test_skip::skip(&format!("these tests are in a job that lets none in: {e}"));
         return None;
     }
     Some(job)
