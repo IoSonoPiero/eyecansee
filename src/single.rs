@@ -64,8 +64,9 @@ const NEXT: Duration = Duration::from_millis(300);
 /// The line of the token begins with this word and a space.
 #[cfg(unix)]
 const ACTIVATION: &str = "activation";
-/// The longest token taken: compositors give a few dozen characters.
-const TOKEN_LONGEST: usize = 4096;
+/// The longest token taken: compositors give a few dozen characters. winit writes it to an X server in
+/// one property of 4096 bytes at most, or it panics (audit 30/12, N31.3).
+const TOKEN_LONGEST: usize = 1024;
 /// Connections served at once; more are told `full`.
 const AT_ONCE: usize = 64;
 /// Hand-over and listening tried in turn: the name can be taken between the two, or a copy
@@ -79,18 +80,21 @@ const SOON: Duration = Duration::from_millis(10);
 /// arrives in time.
 const MARGIN: Duration = Duration::from_millis(500);
 /// How long the copy waits for the first answer and the ack of the window (`answer`), and for
-/// the ack once it said `wait` (`starting`).
+/// the ack once it said `wait` (`starting`); Linux: how long a start waits for a name taken that
+/// nobody listens on yet (`bound`).
 #[derive(Clone, Copy)]
 struct Times {
     answer: Duration,
     starting: Duration,
+    bound: Duration,
 }
 
 /// D2 (#192): 2-3 s for a copy running. 10 s for one still making its window: some 25 times what
 /// was measured on Windows (Windows 11, 4/12/2026, DC6: the first start after
 /// installing, not after a restart of the PC). A second copy started 0.4 s after the first handed
 /// its address over and exited in 0.15 s; the first took the address 0.38 s after its own start.
-const TIMES: Times = Times { answer: Duration::from_secs(3), starting: Duration::from_secs(10) };
+/// `bound`: a copy listens right after taking the name; another user's program may keep it for good.
+const TIMES: Times = Times { answer: Duration::from_secs(3), starting: Duration::from_secs(10), bound: Duration::from_millis(500) };
 
 const WAIT: &str = "wait";
 const OK: &str = "ok";
@@ -167,7 +171,7 @@ fn start_in(dir: Option<&std::path::Path>, socket: &str, address: &str, token: O
     if let Some(dir) = dir.filter(|_| !address.contains(['\n', '\r'])) {
         match route::route_in(dir, socket, address, token, times) {
             route::Routed::Taken => return Start::HandedOver,
-            route::Routed::AllEditing | route::Routed::FirstStuck => return Start::NextTo,
+            route::Routed::AllEditing | route::Routed::Stuck => return Start::NextTo,
             route::Routed::Nobody => {}
         }
     }
@@ -212,8 +216,8 @@ fn start_by(socket: &str, address: &str, token: Option<&str>, times: Times, mut 
             // Still running: a copy of 0.77.0 or before, which has the address. Not given it again.
             Err(_) if handover == Handover::Gone => return Start::NextTo,
             // Linux: another start took the name (`bind`) and does not listen on it yet (`listen`).
-            // Not counted, for as long as a copy has to answer; the first time tried again at once.
-            Err(e) if handover == Handover::Nobody && e.kind() == std::io::ErrorKind::AddrInUse && held.is_none_or(|h| h.elapsed() < times.answer) => {
+            // Not counted, for `Times::bound`; the first time tried again at once.
+            Err(e) if handover == Handover::Nobody && e.kind() == std::io::ErrorKind::AddrInUse && held.is_none_or(|h| h.elapsed() < times.bound) => {
                 if held.is_some() {
                     std::thread::sleep(SOON);
                 }
@@ -817,9 +821,9 @@ mod tests {
 
     /// The waits of the tests, for the program's `TIMES`: far longer than any test takes, so that a
     /// slow computer does not end one of them.
-    pub(super) const TIMES: Times = Times { answer: Duration::from_secs(600), starting: Duration::from_secs(600) };
+    pub(super) const TIMES: Times = Times { answer: Duration::from_secs(600), starting: Duration::from_secs(600), bound: Duration::from_secs(600) };
     /// The waits of a test of what happens at their end: whatever comes late changes nothing there.
-    const SHORT: Times = Times { answer: Duration::from_millis(500), starting: Duration::from_millis(500) };
+    pub(super) const SHORT: Times = Times { answer: Duration::from_millis(500), starting: Duration::from_millis(500), bound: Duration::from_millis(500) };
 
     /// How `start_within` on `socket` ends, by the usual limit of the tests, and after how long; the
     /// waits it is given are `starting` for a copy that said `wait`, `TIMES.answer` for the first word.
@@ -1110,16 +1114,10 @@ mod tests {
         assert!(next_to && took >= Duration::from_secs(1), "{next_to} {took:?}");
     }
 
-    /// Linux: the name is taken by one call (`bind`) and listened on by the next (`listen`). A start
-    /// that finds a copy held between the two (here for more than `ATTEMPTS` rounds) waits for it,
-    /// and hands its address over: it opened a second window.
+    /// The name `socket` taken (`bind`) and not listened on.
     #[cfg(target_os = "linux")]
-    #[test]
-    fn a_name_taken_and_not_listened_on_yet() {
+    fn bound_only(socket: &str) -> std::os::fd::OwnedFd {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-        use std::os::unix::net::UnixListener;
-
-        let socket = test_socket("bound");
         // `bind` alone: the standard library and `interprocess` always listen at once too.
         // SAFETY: no pointers; the descriptor is checked, and owned once.
         let bound = unsafe {
@@ -1137,7 +1135,40 @@ mod tests {
         let len = (std::mem::offset_of!(libc::sockaddr_un, sun_path) + 1 + socket.len()) as libc::socklen_t;
         // SAFETY: the descriptor is open; `addr` is valid for reads of `len` bytes.
         assert_eq!(unsafe { libc::bind(bound.as_raw_fd(), (&raw const addr).cast(), len) }, 0);
-        let mut bound = Some(UnixListener::from(bound));
+        bound
+    }
+
+    /// Audit 30/12 A30.1: on Linux another user can take this user's name and never listen on it. Each start
+    /// waited for it as long as for a window that does not answer; and the window it then opens, in the list of the
+    /// windows, takes the files of the next starts.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_taken_for_good_holds_a_start_for_a_moment() {
+        assert!(super::TIMES.bound <= Duration::from_secs(1), "{:?}", super::TIMES.bound);
+        let (socket, dir) = (test_socket("held"), test_dir("held"));
+        let _held = bound_only(&socket);
+        assert!(matches!(super::start_in(Some(&dir), &socket, "/a", None, Times { bound: Duration::ZERO, ..TIMES }), Start::NextTo));
+        let own = super::route::join_in(&dir, &socket, "00000000000000c1", false, TIMES).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (d, s) = (dir.clone(), socket.clone());
+        std::thread::spawn(move || tx.send(matches!(super::start_in(Some(&d), &s, "/b", None, TIMES), Start::HandedOver)));
+        assert_eq!(arrived(own.inbox.as_ref().unwrap(), 1), ["/b"]);
+        assert_eq!(rx.recv_timeout(crate::test_wait::limit(60)), Ok(true));
+        drop(own);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Linux: the name is taken by one call (`bind`) and listened on by the next (`listen`). A start
+    /// that finds a copy held between the two (here for more than `ATTEMPTS` rounds) waits for it,
+    /// and hands its address over: it opened a second window.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_taken_and_not_listened_on_yet() {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixListener;
+
+        let socket = test_socket("bound");
+        let mut bound = Some(UnixListener::from(bound_only(&socket)));
         let (tx, rx) = std::sync::mpsc::channel();
         let mut rounds = 0;
         let start = super::start_by(&socket, "/bound", None, TIMES, || {
@@ -1364,16 +1395,20 @@ mod tests {
         }
     }
 
-    /// The token a start hands over: as compositors give it, nothing that breaks the line.
+    /// The token a start hands over: as compositors give it, nothing that breaks the line. The tokens are made up.
     #[test]
     fn token_kept_or_not() {
-        assert!(super::token_ok("1b4e28ba-2fa1-11d2-883f-0016d3cca427"));
+        assert!(super::token_ok("11111111-2222-3333-4444-555555555555"));
         assert!(super::token_ok("gnome-shell/Files/1234-5-host_TIME42"));
         assert!(!super::token_ok(""));
         assert!(!super::token_ok("a\nb"));
         assert!(!super::token_ok("a\rb"));
         assert!(!super::token_ok(&"a".repeat(super::TOKEN_LONGEST + 1)));
         assert!(super::token_ok(&"a".repeat(super::TOKEN_LONGEST)));
+        // Audit 30/12 N31.3: the longest one fits in a message of Wayland, 4096 bytes in all: a header of 8, the length and
+        // the surface of 4 each, the token with its final zero, up to a multiple of 4. A longer request closed the
+        // connection of the window.
+        assert!(16 + (super::TOKEN_LONGEST + 1).next_multiple_of(4) <= 4096);
     }
 
     /// A copy closing while a start waits for its window: the start tries again, and becomes the
@@ -1492,12 +1527,12 @@ mod tests {
     }
 
     /// S.6, Windows: only the same user SID, never one that could not be read (the other process
-    /// gone, or another user's, which this one may not open).
+    /// gone, or another user's, which this one may not open). The SIDs of the users are made up.
     #[test]
     fn same_sid_only() {
-        let me = "S-1-5-21-1004336348-1177238915-682003330-1001";
+        let me = "S-1-5-21-1111111111-2222222222-3333333333-1001";
         assert!(super::same_sid(Some(me), Some(me)));
-        assert!(!super::same_sid(Some("S-1-5-21-1004336348-1177238915-682003330-1002"), Some(me)));
+        assert!(!super::same_sid(Some("S-1-5-21-1111111111-2222222222-3333333333-1002"), Some(me)));
         assert!(!super::same_sid(Some("S-1-5-18"), Some(me)));
         assert!(!super::same_sid(None, Some(me)));
         assert!(!super::same_sid(Some(me), None));
@@ -1507,8 +1542,9 @@ mod tests {
     /// S.6, Windows: the pipe open to its user only; a text that is not a SID gives no rights at all.
     #[test]
     fn owner_only_rights() {
-        let me = "S-1-5-21-1004336348-1177238915-682003330-1001";
-        assert_eq!(super::owner_only(me).as_deref(), Some("D:P(A;;GA;;;S-1-5-21-1004336348-1177238915-682003330-1001)"));
+        // Made up.
+        let me = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+        assert_eq!(super::owner_only(me).as_deref(), Some("D:P(A;;GA;;;S-1-5-21-1111111111-2222222222-3333333333-1001)"));
         assert_eq!(super::owner_only("S-1-5-18").as_deref(), Some("D:P(A;;GA;;;S-1-5-18)"));
         for bad in ["", "S-1-", "S-1-5-", "S-1-5--18", "WD", "S-1-5-18)(A;;GA;;;WD", "s-1-5-18", "S-1-5-18 "] {
             assert_eq!(super::owner_only(bad), None, "{bad:?}");

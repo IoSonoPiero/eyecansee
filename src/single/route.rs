@@ -36,13 +36,13 @@ pub(super) enum Routed {
     Nobody,
     /// No window took it, and the first window, which holds the first window's name too, did not
     /// answer in time: asked again on that name, it would hold the start as long again (check of
-    /// 16/12, D12). A window of its own.
-    FirstStuck,
+    /// 16/12, D12). Or two windows did not: the others are not asked. A window of its own.
+    Stuck,
 }
 
 /// The start: `address` to the windows of the list in `dir`, the one used last first.
 pub(super) fn route_in(dir: &Path, base: &str, address: &str, token: Option<&str>, times: Times) -> Routed {
-    let (mut editing, mut first_stuck) = (false, false);
+    let (mut editing, mut first_stuck, mut silent) = (false, false, 0);
     for id in by_use(dir) {
         match hand_over_within(&own_socket(base, &id), address, token, times) {
             Handover::Done => {
@@ -57,7 +57,14 @@ pub(super) fn route_in(dir: &Path, base: &str, address: &str, token: Option<&str
             // Stuck: the next one, and not asked again on the first window's name if it is that one.
             // A window gone keeps no listening, so a file of a first window closed by force
             // answers `Nobody` above, never this.
-            Handover::Silent => first_stuck |= is_first(&dir.join(&id)),
+            Handover::Silent => {
+                first_stuck |= is_first(&dir.join(&id));
+                silent += 1;
+                if silent == 2 {
+                    log!("single instance: two windows did not answer, the others not asked");
+                    return Routed::Stuck;
+                }
+            }
             // Closing, full, gone meanwhile, or another user's: the next one.
             Handover::Again | Handover::Full | Handover::Gone | Handover::Foreign => {}
         }
@@ -66,7 +73,7 @@ pub(super) fn route_in(dir: &Path, base: &str, address: &str, token: Option<&str
         (true, _) => Routed::AllEditing,
         (false, true) => {
             log!("single instance: the first window did not answer, not asked again");
-            Routed::FirstStuck
+            Routed::Stuck
         }
         (false, false) => Routed::Nobody,
     }
@@ -186,6 +193,24 @@ mod tests {
     #[test]
     fn own_names() {
         assert_eq!(own_socket("eyecansee-me.sock", "00000000000000ab"), "eyecansee-me-00000000000000ab.sock");
+    }
+
+    /// Audit 30/12 N01.d2: windows that do not answer are not asked one after the other, each for as long as a window has
+    /// to answer: after two, a window of its own.
+    #[test]
+    fn two_windows_that_do_not_answer_are_enough() {
+        use crate::single::tests::{HANDED, SHORT};
+        let dir = test_dir("stuck");
+        let base = format!("eyecansee-test-{}-route-stuck.sock", std::process::id());
+        // Their windows ran once, then got stuck: no `wait`, and no answer.
+        let stuck = ["000000000000000a", "000000000000000b", "000000000000000c"].map(|id| join_in(&dir, &base, id, false, SHORT).unwrap());
+        stuck.iter().for_each(|w| assert!(w.inbox.as_ref().unwrap().take(false).is_empty()));
+        let asked = HANDED.get();
+        let routed = route_in(&dir, &base, "/a.png", None, SHORT);
+        let asked = HANDED.get() - asked;
+        drop(stuck);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((asked, routed), (2, Routed::Stuck));
     }
 
     /// Three windows: the one used last is editing, the one before is not, and takes the file; a
