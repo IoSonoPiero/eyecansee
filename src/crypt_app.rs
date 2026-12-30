@@ -149,6 +149,7 @@ impl App {
             // seen, and what it says can be there.
             Ended::Encrypted(Err(e @ Error::Stopped)) | Ended::Decrypted(Err(e @ (Error::Stopped | Error::WrongPassword))) if job.cancelled() => {
                 log!("encrypt or decrypt: cancelled, {e:?}");
+                self.quiet_dropped();
                 return;
             }
             Ended::Encrypted(Err(e)) => {
