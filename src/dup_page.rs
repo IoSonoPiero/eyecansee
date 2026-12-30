@@ -16,6 +16,16 @@ use crate::confirm::FollowArea;
 /// Side of the thumbnail of each group.
 const THUMB: f32 = 96.0;
 
+/// How many thumbnails are kept: a page of them is some dozens, each some hundred KB.
+const KEPT: usize = 500;
+
+/// Over `KEPT` thumbnails, those not `drawn` in this frame go: asked again, they come from the cache on disk.
+fn trim<T>(thumbs: &mut HashMap<String, T>, drawn: &HashSet<String>) {
+    if thumbs.len() > KEPT {
+        thumbs.retain(|path, _| drawn.contains(path));
+    }
+}
+
 /// Thumbnails arrived from the background, to turn into textures.
 type Incoming = Arc<Mutex<Vec<(String, Result<ColorImage, String>)>>>;
 
@@ -43,6 +53,8 @@ pub struct Window {
     scroll: bool,
     /// One per group, by the path of its first copy; `None` while it comes.
     thumbs: HashMap<String, Option<Result<Picture, String>>>,
+    /// The groups drawn in this frame, by the same path (`trim`).
+    drawn: HashSet<String>,
     incoming: Incoming,
     check: Option<Check>,
     /// The copies the question on the page is about (`dup_confirmed`).
@@ -132,6 +144,7 @@ impl App {
             row: (0, 0),
             scroll: false,
             thumbs: HashMap::new(),
+            drawn: HashSet::new(),
             incoming: Arc::default(),
             check: None,
             asked: Vec::new(),
@@ -289,6 +302,7 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(ui.style()).fill(theme::canvas(ui.visuals())))
             .show(ui, |ui| view = self.dup_groups(ui, &mut w));
+        trim(&mut w.thumbs, &std::mem::take(&mut w.drawn));
         if delete {
             self.dup_check(&mut w, &ctx, None);
         }
@@ -485,6 +499,9 @@ impl App {
     /// The group's thumbnail, asked for the first time it is on screen; `true` when clicked.
     fn dup_thumb(&self, ui: &mut egui::Ui, w: &mut Window, file: &source::File) -> bool {
         let (rect, response) = ui.allocate_exact_size(egui::vec2(THUMB, THUMB), egui::Sense::click());
+        if ui.is_rect_visible(rect) {
+            w.drawn.insert(file.path.clone());
+        }
         if ui.is_rect_visible(rect)
             && !w.thumbs.contains_key(&file.path)
             && let Some(loader) = &self.loader
@@ -705,5 +722,19 @@ mod tests {
         assert_eq!(left, ["a2", "a3", "b2", "b3", "c1"]);
         assert_eq!(h.app.duplicates.as_ref().unwrap().ticks(), [[false; 3]; 2]);
         says_left(&mut h, "2");
+    }
+
+    /// Audit 30/12 N58.d1: a page of many groups gone through does not keep every thumbnail.
+    #[test]
+    fn thumbnails_out_of_sight_go() {
+        use super::{HashMap, HashSet, KEPT, trim};
+        let name = |n: usize| format!("{n}.png");
+        let drawn: HashSet<String> = (300..310).map(name).collect();
+        for n in [KEPT, 600] {
+            let mut thumbs: HashMap<String, ()> = (0..n).map(|n| (name(n), ())).collect();
+            trim(&mut thumbs, &drawn);
+            assert!(thumbs.len() <= KEPT && drawn.iter().all(|d| thumbs.contains_key(d)), "{} of {n}", thumbs.len());
+            assert!(n > KEPT || thumbs.len() == n, "gone before there are too many");
+        }
     }
 }
