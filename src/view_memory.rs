@@ -70,7 +70,7 @@ fn jpeg(bytes: &[u8], what: Use) -> Option<(u64, u64)> {
         return Some((times(px * 3, JPEG_WHOLE).saturating_add(coefficients), px));
     }
     if h.is_lossless || matches!(h.colorspace, Colorspace::CMYK | Colorspace::YCCK) {
-        return Some((times(px * 3, JPEG_WHOLE), px));
+        return Some((times(px * 3, JPEG_WHOLE).saturating_add(coefficients), px));
     }
     let factor = crate::decode::jpeg_factor(h.width.max(h.height), MAX_SIDE);
     let read = factor.scale(h.width) as u64 * factor.scale(h.height) as u64;
@@ -558,6 +558,20 @@ mod tests {
         let mut out = std::io::Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(w, h).write_to(&mut out, image::ImageFormat::Png).unwrap();
         out.into_inner()
+    }
+
+    /// A progressive CMYK JPEG, only its header here, is decoded whole for the viewer too, and as a
+    /// whole one keeps the coefficients meanwhile (audit N44.d2).
+    #[test]
+    fn progressive_cmyk_counted_whole() {
+        let parts = [1u8, 2, 3, 4];
+        let frame: Vec<u8> = parts.iter().flat_map(|c| [*c, 0x11, 0]).collect();
+        let scan: Vec<u8> = parts.iter().flat_map(|c| [*c, 0]).collect();
+        // 3000 × 2000, four components.
+        let bytes = [&[0xFF, 0xD8, 0xFF, 0xC2, 0, 20, 8, 0x07, 0xD0, 0x0B, 0xB8, 4][..], &frame, &[0xFF, 0xDA, 0, 14, 4], &scan, &[0, 0, 0, 0xFF, 0xD9]].concat();
+        let whole = jpeg(&bytes, Use::Whole).unwrap();
+        assert_eq!(whole.1, 6_000_000);
+        assert_eq!(jpeg(&bytes, Use::View), Some(whole));
     }
 
     /// A JPEG larger than a texture is counted as read reduced (to 9000 × 6000 here, 6/8), one
