@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::names::{copy_end, copy_of, hidden_there, inner, kept_name};
 use super::{ASIDE, Deletion, INPLACE, MOVING, NEW, OLD};
-use crate::source::{local_path, name, parent, Error, File, Store};
+use crate::source::{name, parent, Error, File, Store};
 
 /// How long the new file of a save on a server must stay as it is, same size and same date,
 /// before it is taken for the rest of a save cut short (audit 2.29 (h)).
@@ -130,7 +130,8 @@ impl Store {
             let aside = there(ASIDE);
             let waiting = aside || there(OLD);
             let r = if own.ends_with(INPLACE) && names.contains(original) {
-                self.copy_again(path, &format!("{dir}{original}")).await
+                let Some(r) = self.copy_again(path, &format!("{dir}{original}")).await else { continue };
+                r
             } else if own.ends_with(INPLACE) {
                 self.rename(path, original).await.map(|_| ())
             } else if own.ends_with(NEW) && !waiting && !names.contains(original) {
@@ -357,14 +358,17 @@ impl Store {
     }
 
     /// The whole new file `from`, left by a copy in place cut short, copied into `to` again. Only
-    /// a local file is copied in place; on any other store it is left as it is.
-    async fn copy_again(&self, from: &str, to: &str) -> Result<(), Error> {
+    /// a local file is copied in place, if it may surely be so (`replace::in_place_there`): `None`, any other is left
+    /// as it is. A folder of others may have those two names, and a link under one of them led the copy to a
+    /// file of the user elsewhere (audit of 30/12, S30b.1).
+    async fn copy_again(&self, from: &str, to: &str) -> Option<Result<(), Error>> {
+        let (temp, real) = (self.local_file(from)?, self.local_file(to)?);
+        let there = tokio::task::spawn_blocking(move || crate::replace::in_place_there(&temp, &real).then_some((temp, real))).await.ok()?;
+        let Some((temp, real)) = there else {
+            log!("recover {from:?}: not of a copy in place: left");
+            return None;
+        };
         let detail = |e: &dyn std::fmt::Display| ("error-detail", e.to_string());
-        let Store::Dal(op) = self else { return Err(detail(&"not a local file, left")) };
-        if op.info().scheme() != "fs" {
-            return Err(detail(&"not a local file, left"));
-        }
-        let (from, to) = (local_path(op, from), local_path(op, to));
-        tokio::task::spawn_blocking(move || crate::replace::copy_in_place(&from, &to)).await.map_err(|e| detail(&e))?.map_err(|e| detail(&e))
+        Some(tokio::task::spawn_blocking(move || crate::replace::copy_in_place(&temp, &real)).await.map_err(|e| detail(&e)).and_then(|r| r.map_err(|e| detail(&e))))
     }
 }

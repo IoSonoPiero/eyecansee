@@ -32,7 +32,7 @@ pub(crate) use fresh::{Made, call, give, hold, on_disk, stage, taken};
 pub(crate) use in_place::over;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use {fresh::takes_none, in_place::tests::unplug};
-pub(crate) use local::{closed_folder, copy_in_place};
+pub(crate) use local::{closed_folder, copy_in_place, in_place_there, new_hidden};
 #[cfg(target_os = "linux")]
 pub(crate) use local::keep;
 
@@ -169,6 +169,7 @@ async fn write_here(op: &Store, path: &str, size: u64, chunks: Chunks, existed: 
     }
     let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let (new, old) = (source::save_names(path).0, source::aside_name(path));
+    no_link(op, &new).await?;
     let r = match op.write_chunks_as(&new, size, chunks, false, modified).await {
         Ok(()) => put_in_place(op, &new, path, &old).await,
         Err(e) => Err(e),
@@ -177,6 +178,21 @@ async fn write_here(op: &Store, path: &str, size: u64, chunks: Chunks, existed: 
     // (#357; audit 6/12 T.4). After the change, so that no read meanwhile keeps the old one again.
     crate::open_copy::forget(op, path);
     r.map(|()| None)
+}
+
+/// A link under the hidden name `new` goes before the new file is written there, and not where it leads (`local::no_link`).
+/// On SFTP too; FTP does not say what is a link, a phone has none.
+async fn no_link(op: &Store, new: &str) -> Result<(), source::Error> {
+    if let Some(file) = op.local_file(new) {
+        return match local::no_link(&file) {
+            Err(e) => Err(local::at_aside(&file, "write", e).await),
+            Ok(()) => Ok(()),
+        };
+    }
+    if op.is_link(new).await.unwrap_or(false) {
+        op.delete(new, source::Deletion::Permanent).await?;
+    }
+    Ok(())
 }
 
 /// On a phone or a server, the new file `new`, whole, takes the place of `path`, which is deleted.
@@ -513,6 +529,7 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
     let own = source::name(path);
     let (new, old) = source::save_names(path);
     let new = op.local_file(path).map_or(new, |photo| format!("{}{}", source::parent(path), source::fat_names::new_name(&photo, own)));
+    no_link(op, &new).await?;
     // A failed write leaves nothing (`Store::write_chunks`), the original untouched.
     // A phone that refuses the name (24/12): that of the file saved, not the hidden one.
     write(new.clone()).await.map_err(|e| if [crate::mtp::NAME_REFUSED, crate::mtp::UNEXPLAINED].contains(&e.0) { (e.0, own.to_string()) } else { e })?;
@@ -1051,7 +1068,7 @@ mod tests {
             assert!(e.1.to_lowercase().contains("space"), "{e:?}");
             assert_eq!(names(), ["a.jpg"]);
             // Over a file: the new version, under its hidden name, does not fit.
-            std::os::unix::fs::symlink("/dev/full", dir.join(source::save_names("a.jpg").0)).unwrap();
+            source::fat_names::steps::never(&dir, "new", libc::ENOSPC);
             rt.block_on(write_whole(&op, "a.jpg", big)).unwrap_err();
             assert_eq!(names(), ["a.jpg"]);
             assert_eq!(std::fs::read(dir.join("a.jpg")).unwrap(), b"second");

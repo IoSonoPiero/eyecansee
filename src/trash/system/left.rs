@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::copied::{mark, marked};
-use super::fat::remove_empty;
+use super::fat::{real_bin, remove_empty};
 use super::linux::bins;
 use crate::source::fat_names::{self, is};
 use crate::source::folder_on_disk;
@@ -51,7 +51,7 @@ fn one(item: &Path) -> Option<Result<()>> {
     let was = date()?;
     let disk = file.metadata().ok()?.dev();
     let top = PathBuf::from(crate::devices::mount_of(&item.parent()?.to_string_lossy())?);
-    let (photo, held) = bins(&item).iter().find_map(|bin| in_trash(bin, &item, &top, (was, disk)))?;
+    let (photo, held) = bins(&item).iter().filter(|bin| real_bin(bin).is_ok()).find_map(|bin| in_trash(bin, &item, &top, (was, disk)))?;
     // The deletion may be on its way in this moment: the photo is on the disk under its new name first.
     let safe = fat_names::written(&photo, &held).and_then(|()| folder_on_disk(held.parent().unwrap_or(&held)).map(drop));
     if let Err(e) = safe {
@@ -122,7 +122,7 @@ pub(crate) fn clear_copies(dir: &Path) {
     }
     let Ok(dir) = dir.canonicalize() else { return };
     let Some((top, disk)) = crate::devices::mount_of(&dir.to_string_lossy()).map(PathBuf::from).zip(dir.metadata().ok().map(|m| m.dev())) else { return };
-    for bin in bins(&dir.join("any")).iter().filter(|bin| bin.metadata().is_ok_and(|m| m.dev() == disk)) {
+    for bin in bins(&dir.join("any")).iter().filter(|bin| bin.metadata().is_ok_and(|m| m.dev() == disk) && real_bin(bin).is_ok()) {
         copies_of(&dir, &top, bin);
     }
 }

@@ -97,6 +97,7 @@ mod linux {
 
     pub(super) fn delete(item: &Path, stop: &std::sync::atomic::AtomicBool) -> Result<(), ::trash::Error> {
         let dir = item.parent().unwrap_or(item);
+        super::fat::bin_refused(item).map_err(|e| not_sent(item, e))?;
         let late = if crate::crypt::late_names(dir) { opened(item).map(|file| (file, bins(item).into_iter().filter(|bin| !whole(bin)).collect::<Vec<_>>())) } else { None };
         if let Some((file, _)) = &late
             && let Some(sent) = super::fat::send(item, file, stop)

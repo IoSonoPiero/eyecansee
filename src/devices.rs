@@ -247,10 +247,18 @@ pub fn unplugged_name(old: &[Device], new: &[Device], base: &str, current: &str)
     old.iter().find(went).map(|d| d.name.clone())
 }
 
+/// Tests: each of these folders, a real path, is the top of a disk for `mount_of`.
+#[cfg(test)]
+pub(crate) static TOPS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 /// Where the disk that holds the absolute `path` of this computer is mounted, the deepest above it
 /// as it is written (no link followed): only the mount table is read, never the disk. `None` on
 /// Windows, where a disk unplugged takes its root with it.
 pub fn mount_of(path: &str) -> Option<String> {
+    #[cfg(test)]
+    if let Some(top) = TOPS.lock().unwrap().iter().find(|top| std::path::Path::new(path).starts_with(top)) {
+        return Some(top.clone());
+    }
     let mounts = if cfg!(windows) { return None } else { std::fs::read_to_string("/proc/self/mounts").ok()? };
     mount_in(&mounts, path).map(|(_, mount, _)| mount)
 }

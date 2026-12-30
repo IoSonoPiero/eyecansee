@@ -100,7 +100,7 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
         // Gone since it was seen, or a link that leads nowhere: a new file, written through the
         // link as before (the file it names is made).
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let f = new_file(file, false).map_err(at(file, "write"))?;
+            let f = File::create(file).map_err(at(file, "write"))?;
             return write_new(f, file, (&mut chunks, &cancel), None).map(|()| None);
         }
         Err(e) => return Err(at(real, "open")(e)),
@@ -110,7 +110,7 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
     drop(original);
     let own = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = real.with_file_name(source::fat_names::new_name(real, &own));
-    let f = match new_file(&temp, !shared) {
+    let f = match new_hidden(&temp, !shared) {
         Ok(f) => f,
         // The file opened for writing above: it can take the new content in place.
         Err(e) if closed_folder(&e) => {
@@ -202,11 +202,25 @@ pub(crate) fn closed_folder(e: &std::io::Error) -> bool {
     matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem)
 }
 
-/// A file opened to be written from the start. One that will replace another (`private`) can be
+/// `o`, that a link is not opened with (on Linux; elsewhere it is looked at before).
+fn unlinked(o: &mut OpenOptions) -> &mut OpenOptions {
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(o, libc::O_NOFOLLOW);
+    o
+}
+
+/// What has the hidden name `to`, of a new file about to be written there, goes if it is no file: a link, which others may
+/// have put there, led the new file out of the folder (audit of 30/12, L30.1). A folder stays, and the file is refused.
+pub(super) fn no_link(to: &Path) -> std::io::Result<()> {
+    if to.symlink_metadata().is_ok_and(|m| !m.is_file() && !m.is_dir()) { std::fs::remove_file(to) } else { Ok(()) }
+}
+
+/// The hidden file `to` opened to be written from the start (`no_link`). One that will replace another (`private`) can be
 /// read only by its owner on Linux until `keep` gives it the permissions of that file.
-fn new_file(to: &Path, private: bool) -> std::io::Result<File> {
+pub(crate) fn new_hidden(to: &Path, private: bool) -> std::io::Result<File> {
+    no_link(to)?;
     let mut o = OpenOptions::new();
-    o.write(true).create(true).truncate(true);
+    unlinked(o.write(true).create(true).truncate(true));
     #[cfg(unix)]
     if private {
         std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
@@ -366,14 +380,44 @@ fn put_over(temp: &Path, real: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Whether `temp` and `real` may be of a copy in place cut short: two files, no link, and `real` with more names, as
+/// only such a one is written in place with its new file next to it (`replace`). The others may have gone since: then
+/// what it has is the beginning of the new file.
+pub(crate) fn in_place_there(temp: &Path, real: &Path) -> bool {
+    let file = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_file());
+    let names = || unlinked(OpenOptions::new().read(true)).open(real).and_then(|f| Ok(links(&f, &f.metadata()?)));
+    file(temp) && file(real) && (names().is_ok_and(|n| n > 1) || begins(real, temp).unwrap_or(false))
+}
+
+/// Whether all that the file `part` has in it is the beginning of `whole`; no link is followed.
+pub(crate) fn begins(part: &Path, whole: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    let open = |p: &Path| unlinked(OpenOptions::new().read(true)).open(p);
+    let (mut part, mut whole) = (open(part)?, open(whole)?);
+    if part.metadata()?.len() > whole.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut a, mut b) = (vec![0; 1 << 20], vec![0; 1 << 20]);
+    loop {
+        let n = part.read(&mut a)?;
+        if n == 0 {
+            return Ok(true);
+        }
+        whole.read_exact(&mut b[..n])?;
+        if a[..n] != b[..n] {
+            return Ok(false);
+        }
+    }
+}
+
 /// The whole new file `temp` copied into `real` in place again by `Store::recover`, a copy cut
 /// short, so that every name of `real` sees it; `temp` deleted only after. If this one fails too,
 /// `temp` takes the name instead: the new content is under it whole, and the other names keep the
 /// part copied (what they had was gone with the first copy).
 pub(crate) fn copy_in_place(temp: &Path, real: &Path) -> std::io::Result<()> {
     let copied = (|| {
-        let mut from = File::open(temp)?;
-        let mut to = OpenOptions::new().write(true).truncate(true).open(real)?;
+        let mut from = unlinked(OpenOptions::new().read(true)).open(temp)?;
+        let mut to = unlinked(OpenOptions::new().write(true).truncate(true)).open(real)?;
         std::io::copy(&mut from, &mut to)?;
         to.sync_all()
     })();

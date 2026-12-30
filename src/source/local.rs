@@ -184,7 +184,9 @@ pub(super) async fn list(op: &Operator, dir: &str) -> Result<Listing, Error> {
     };
     let mut listing = Listing::default();
     for (path, name, is_dir, size, modified, hidden) in items {
-        let shown = !hidden && !crate::batch::writing(&local_path(op, &path));
+        // A trash that is a link is none: what is there is not of this folder (audit of 30/12, S30b.4).
+        let linked = is_dir && name == super::TRASH_DIR && local_path(op, &path).is_symlink();
+        let shown = !hidden && !linked && !crate::batch::writing(&local_path(op, &path));
         listing.add(path, &name, is_dir, size, modified, shown);
     }
     listing.sort();
