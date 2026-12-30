@@ -371,7 +371,7 @@ const SVG_PER_ELEMENT: u64 = 320;
 const SVG_MOST_ELEMENTS: u64 = 3_000_000;
 /// A file whose header says no size (formats read only by ImageMagick or the rare decoders, a wrong
 /// extension): 2.3-28 times its size measured (JPEG 2000 the highest), at least `UNKNOWN_FLOOR`.
-const UNKNOWN_PER_BYTE: u64 = 32;
+pub(crate) const UNKNOWN_PER_BYTE: u64 = 32;
 const UNKNOWN_FLOOR: u64 = 512 * MIB;
 
 /// The memory the thumbnail of `bytes` takes, file included, from its header. Never refused, never

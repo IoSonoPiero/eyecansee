@@ -12,7 +12,7 @@ use eframe::egui;
 use crate::App;
 use crate::decode::MAX_SIDE;
 use crate::source::{File, Store};
-use crate::thumb_memory::{self, Estimate, FIXED, JPEG_PROGRESSIVE, JPEG_WHOLE, times};
+use crate::thumb_memory::{self, Estimate, FIXED, JPEG_PROGRESSIVE, JPEG_WHOLE, UNKNOWN_PER_BYTE, times};
 
 /// Bytes per pixel shown, besides the decoding: the picture reduced to the texture limit, or made
 /// RGBA (4), and the egui copy made from it (4), at the same time; its halves (a third) come after
@@ -38,7 +38,10 @@ pub fn estimate(bytes: &[u8], size: u64, name: &str, what: Use) -> Estimate {
     {
         return Estimate::from_header(size.saturating_add(decoding).saturating_add(shown(Some(shown_px))).saturating_add(FIXED));
     }
-    thumb_memory::estimate_sized(bytes, size, name).plus(shown(shown_pixels(bytes, name)))
+    // Of a file whose header is not read, the pixels its decoding is counted for, at 4 bytes each: a
+    // whole texture was too much for a small one on a computer with 2 GB.
+    let unread = (!crate::decode::is_raw(name)).then(|| size.saturating_mul(UNKNOWN_PER_BYTE / 4));
+    thumb_memory::estimate_sized(bytes, size, name).plus(shown(shown_pixels(bytes, name).or(unread)))
 }
 
 /// The pixels of the picture shown, when its header tells them the same from the start of its
@@ -582,7 +585,22 @@ mod tests {
         assert_eq!(need(&png, "a.png", Use::View), thumb_memory::estimate(&png, "a.png") + times(500_000, SHOWN));
         assert_eq!(need(&png, "a.png", Use::Whole), need(&png, "a.png", Use::View));
         let unknown = vec![0u8; 1000];
-        assert_eq!(need(&unknown, "a.xcf", Use::View), thumb_memory::estimate(&unknown, "a.xcf") + times(8192 * 8192, SHOWN));
+        assert_eq!(need(&unknown, "a.xcf", Use::View), thumb_memory::estimate(&unknown, "a.xcf") + times(8000, SHOWN));
+        // A large one can hold a whole texture.
+        let large = estimate(&unknown, 40 << 20, "a.xcf", Use::View);
+        assert_eq!(large.need, thumb_memory::estimate_sized(&unknown, 40 << 20, "a.xcf").need + times(8192 * 8192, SHOWN));
+    }
+
+    /// On a computer with 2 GB a small file whose header is not read is opened as on the others: it
+    /// was always over half the memory, a file of 1 KB too.
+    #[test]
+    fn a_small_unknown_file_opens_with_2_gb() {
+        for name in ["a.xcf", "a.jp2", "damaged.png"] {
+            for what in [Use::View, Use::Whole] {
+                assert_eq!(too_large(&[0; 1000], name, 2 * GIB, what), None, "{name} {what:?}");
+            }
+        }
+        assert!(too_large(&vec![0; 16 << 20], "a.xcf", 2 * GIB, Use::View).is_some(), "a large one");
     }
 
     /// Over half the RAM it is not opened at once, and the error says how much it needs.
