@@ -1331,7 +1331,7 @@ mod tests {
         if own_folder("convert::tests::name_taken_wraps_inside_a_narrow_window") {
             return;
         }
-        let mut h = Harness::new(&folder("save-as-narrow", &["Tramonto.jpg"]));
+        let mut h = Harness::new(&folder("save-as-narrow", &["Twilight.jpg"]));
         h.size = eframe::egui::vec2(700.0, 760.0);
         h.app.i18n = I18n::new("it");
         let a = h.app.files()[0].path.clone();
@@ -1343,12 +1343,12 @@ mod tests {
         let head = h.app.i18n.t_plain("convert-exists", &[("name", "")]);
         let head = head.split(':').next().unwrap();
         let line = h.painted.iter().find(|(t, _)| t.trim_start().starts_with(head)).unwrap_or_else(|| panic!("no yellow line: {:?}", h.painted));
-        assert!(line.0.contains("Tramonto (2).jpg"), "{}", line.0);
+        assert!(line.0.contains("Twilight (2).jpg"), "{}", line.0);
         assert!(line.1.right() <= 700.0, "the line goes to {} of a window 700 wide: {}", line.1.right(), line.0);
         // A name free, as long as that one: the room of the wrapped line stays (Piero, 14/12, #445).
         let row = |h: &Harness| h.painted.iter().find(|(t, _)| *t == format_ui::before(&h.app.i18n, &h.app.i18n.t("convert-name"))).expect("the name's row").1.top();
         let still = row(&h);
-        for name in ["Tramonta", "Tramonto", "Tramonti"] {
+        for name in ["Twilighs", "Twilight", "Twilighu"] {
             h.app.convert.as_mut().unwrap().name = name.into();
             for _ in 0..3 {
                 h.frame(Vec::new());
@@ -1392,7 +1392,7 @@ mod tests {
             (text("up.jpg"), "made-up.jpg", Some("made-up (2).jpg")),
             (text("x"), "made-up.jpgx", None),
         ];
-        assert_eq!(line_of_the_name(&h).as_deref(), Some("Tramonto (2).jpg"), "before typing");
+        assert_eq!(line_of_the_name(&h).as_deref(), Some("Twilight (2).jpg"), "before typing");
         // Where the name's row is: under the images, it moves with their size (Piero, 14/12).
         let row = |h: &crate::audit_family_1::Harness| h.painted.iter().find(|(t, _)| *t == format_ui::before(&h.app.i18n, &h.app.i18n.t("convert-name"))).expect("the name's row").1.top();
         let still = row(&h);
@@ -1448,18 +1448,18 @@ mod tests {
         }
     }
 
-    /// Save as… open on "Tramonto.jpg" in a folder that also has "made-up.jpg" (made-up names),
+    /// Save as… open on "Twilight.jpg" in a folder that also has "made-up.jpg" (made-up names),
     /// the picture encoded, the whole name selected in its field: what is typed takes its place.
     fn save_as_typing(name: &str) -> crate::audit_family_1::Harness {
         use eframe::egui::{Key, Modifiers};
-        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder(name, &["Tramonto.jpg", "made-up.jpg"]));
-        let a = h.app.files().iter().find(|f| f.path.ends_with("Tramonto.jpg")).unwrap().path.clone();
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder(name, &["Twilight.jpg", "made-up.jpg"]));
+        let a = h.app.files().iter().find(|f| f.path.ends_with("Twilight.jpg")).unwrap().path.clone();
         h.app.open_convert(Some(a));
         h.until(|app| app.convert.as_ref().is_some_and(|w| matches!(w.result, Some(Ok(_))) && !w.busy), "the picture encoded");
         h.keep_painted = true;
         h.frame(Vec::new());
         h.frame(Vec::new());
-        let field = h.painted.iter().find(|(t, _)| t == "Tramonto.jpg").expect("the name field").1.center();
+        let field = h.painted.iter().find(|(t, _)| t == "Twilight.jpg").expect("the name field").1.center();
         h.click(field);
         h.key_with(Key::A, Modifiers::COMMAND);
         assert!(h.ctx.text_edit_focused(), "the name field has not the keys");
@@ -1519,7 +1519,7 @@ mod tests {
             h.until(|app| app.convert.as_ref().is_none_or(|w| w.saving.is_none()), "the file written");
             let mut names: Vec<String> = std::fs::read_dir(crate::audit_family_1::guard().join(&name)).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
             names.sort();
-            let mut wanted = vec!["Tramonto.jpg", "made-up.jpg"];
+            let mut wanted = vec!["Twilight.jpg", "made-up.jpg"];
             wanted.extend(written);
             wanted.sort_unstable();
             assert_eq!(names, wanted, "{case}");
@@ -1540,7 +1540,7 @@ mod tests {
         if own_folder("convert::tests::nothing_cut_in_a_narrow_window") {
             return;
         }
-        let mut h = Harness::new(&folder("save-as-cut", &["Tramonto.jpg"]));
+        let mut h = Harness::new(&folder("save-as-cut", &["Twilight.jpg"]));
         h.keep_painted = true;
         let a = h.app.files()[0].path.clone();
         h.app.open_convert(Some(a));
@@ -1565,7 +1565,7 @@ mod tests {
                     let right = h.ctx.viewport(|v| v.prev_pass.widgets.layers().flat_map(|(_, w)| w.iter().map(|w| w.rect.right())).fold(f32::MIN, f32::max));
                     assert!(right <= width + 0.5, "{lang} {width}: a control up to {right}, past the window's right edge");
                 }
-                let field = painted("Tramonto.jpg").center().y;
+                let field = painted("Twilight.jpg").center().y;
                 assert!(save > field + 10.0, "{lang} {width}: Save not under the name ({save} against {field})");
                 if width >= 1100.0 {
                     let kept = h.app.i18n.t(crate::meta_strip::Keep::All.label());

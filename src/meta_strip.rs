@@ -160,7 +160,8 @@ mod tests {
         tiff.extend(b"\0\x01\x88\x25\0\x04\0\0\0\x01\0\0\0\x1a\0\0\0\0");
         // GPS directory: GPSLatitude, three rationals at 44, then a next directory where none is expected.
         tiff.extend(b"\0\x01\0\x02\0\x05\0\0\0\x03\0\0\0\x2c\0\0\0\x01");
-        for (n, d) in [(46u32, 1u32), (48, 1), (4311, 100)] {
+        // A made-up place.
+        for (n, d) in [(10u32, 1u32), (20, 1), (3000, 100)] {
             tiff.extend(n.to_be_bytes());
             tiff.extend(d.to_be_bytes());
         }
@@ -188,13 +189,14 @@ mod tests {
 
     fn exif_with_gps(big_endian: bool) -> Vec<u8> {
         let f = |tag, value| Field { tag, ifd_num: In::PRIMARY, value };
+        // A made-up time and place.
         let fields = [
             f(Tag::Make, Value::Ascii(vec![b"Xiaomi".to_vec()])),
             f(Tag::Orientation, Value::Short(vec![1])),
-            f(Tag::DateTimeOriginal, Value::Ascii(vec![b"2026:10:09 17:48:35".to_vec()])),
+            f(Tag::DateTimeOriginal, Value::Ascii(vec![b"2001:02:03 04:05:06".to_vec()])),
             f(Tag::GPSLatitudeRef, Value::Ascii(vec![b"N".to_vec()])),
-            f(Tag::GPSLatitude, Value::Rational(vec![(45, 1).into(), (30, 1).into(), Rational::from((7, 1))])),
-            f(Tag::GPSLongitude, Value::Rational(vec![(9, 1).into(), (15, 1).into(), Rational::from((36, 1))])),
+            f(Tag::GPSLatitude, Value::Rational(vec![(10, 1).into(), (30, 1).into(), Rational::from((7, 1))])),
+            f(Tag::GPSLongitude, Value::Rational(vec![(20, 1).into(), (15, 1).into(), Rational::from((36, 1))])),
         ];
         let mut w = Writer::new();
         fields.iter().for_each(|x| w.push_field(x));
@@ -218,9 +220,9 @@ mod tests {
             assert_eq!(after.get_field(Tag::Make, In::PRIMARY).map(|f| f.display_value().to_string()), Some("\"Xiaomi\"".into()));
             assert!(after.get_field(Tag::DateTimeOriginal, In::PRIMARY).is_some());
             assert!(after.get_field(Tag::Orientation, In::PRIMARY).is_some());
-            // 45/1, 30/1, 7/1 written as rationals: not in the bytes any more.
+            // 10/1, 30/1, 7/1 written as rationals: not in the bytes any more.
             let rational = |v: u32| if big { v.to_be_bytes() } else { v.to_le_bytes() };
-            let lat: Vec<u8> = [45, 1, 30, 1, 7, 1].iter().flat_map(|&v| rational(v)).collect();
+            let lat: Vec<u8> = [10, 1, 30, 1, 7, 1].iter().flat_map(|&v| rational(v)).collect();
             assert!(!t.windows(lat.len()).any(|w| w == lat));
             assert!(!t.windows(2).any(|w| w == b"N\0"));
         }
@@ -264,7 +266,7 @@ mod tests {
         let options = |format, meta| Options { format, meta, webp_lossless: true, ..Options::default() };
         for big in [false, true] {
             let exif = exif_with_gps(big);
-            let place: Vec<u8> = [45u32, 1, 30, 1, 7, 1].iter().flat_map(|&v| if big { v.to_be_bytes() } else { v.to_le_bytes() }).collect();
+            let place: Vec<u8> = [10u32, 1, 30, 1, 7, 1].iter().flat_map(|&v| if big { v.to_be_bytes() } else { v.to_le_bytes() }).collect();
             let held = |file: &[u8]| crate::binary::find(file, &place).is_some();
             let mut webp = Original::with_exif(image.clone(), Some(exif.clone())).encode(&options(Format::Webp, Keep::All)).unwrap();
             // Six bytes more, in the chunk and in the whole.

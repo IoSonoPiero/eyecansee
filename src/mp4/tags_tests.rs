@@ -340,9 +340,7 @@ fn mp4_tags_live() {
     use crate::audio_job::AudioJob::{Extract, Strip};
     use crate::batch::{Dest, Job, Progress, run};
     crate::ffmpeg::start_copy_probe(|| {});
-    while crate::ffmpeg::copy_probed().is_none() {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
+    crate::test_wait::probed(crate::ffmpeg::copy_probed);
     let store = |var: &str| crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&std::env::var(var).expect(var))).unwrap());
     let (from, to) = (store("EYECANSEE_TAGS_IN"), store("EYECANSEE_TAGS_OUT"));
     let names: Vec<String> = std::fs::read_dir(std::env::var("EYECANSEE_TAGS_IN").unwrap()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();

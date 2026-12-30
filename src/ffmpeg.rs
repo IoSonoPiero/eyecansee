@@ -1023,10 +1023,7 @@ mod tests {
             crate::engine::set_choice(crate::settings::EngineChoice::Downloaded);
         }
         start_probe(|| {});
-        while probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let p = probed().unwrap();
+        let p = crate::test_wait::probed(probed);
         println!("{:?}\nvideo: {:?}\non the card: {:?}\naudio: {:?}", p.program, p.video, p.card, p.audio);
         let dir = std::env::temp_dir().join(format!("eyecansee-ffmpeg-matrix-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1168,10 +1165,7 @@ mod tests {
     #[ignore = "needs FFmpeg and a video: EYECANSEE_VIDEO"]
     fn ffmpeg_live() {
         start_probe(|| {});
-        while probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let p = probed().unwrap();
+        let p = crate::test_wait::probed(probed);
         println!("{:?}\nvideo: {:?}\naudio: {:?}", p.program, p.video, p.audio);
         let Ok(input) = std::env::var("EYECANSEE_VIDEO") else { return };
         let encoder = p.of(Codec::H264)[0];
@@ -1338,14 +1332,22 @@ mod tests {
     }
 
     /// #275: a length of zero ("Duration: 00:00:00.00") gives no progress that is not a number.
+    /// Each output is read by a thread of its own: more than a pipe holds (64 KB) is written after the
+    /// length, so that it has been read once the progress is written.
     #[cfg(unix)]
     #[test]
     fn length_zero() {
-        let script = r"printf '  Duration: 00:00:00.00, start: 0.000000\n' >&2
-            sleep 0.3
-            printf 'out_time_us=0\nout_time_us=40000\n'";
-        let (r, seen, _) = fake_run(script, &AtomicBool::new(false));
-        assert_eq!(r, Ok(()));
-        assert!(seen.iter().all(|f| f.is_finite()), "progress {seen:?}");
+        let run = |length: &str| {
+            let script = format!(
+                r"line=$(printf '%0200d' 0)
+                {{ printf '  Duration: {length}, start: 0.000000\n'; i=0; while [ $i -lt 1000 ]; do echo $line; i=$((i + 1)); done; }} >&2
+                printf 'out_time_us=0\nout_time_us=5000000\n'"
+            );
+            let (r, seen, _) = fake_run(&script, &AtomicBool::new(false));
+            assert_eq!(r, Ok(()));
+            seen
+        };
+        assert_eq!(run("00:00:10.00"), [0.0, 0.5, 1.0]);
+        assert_eq!(run("00:00:00.00"), [1.0]);
     }
 }

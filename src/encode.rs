@@ -894,9 +894,9 @@ pub(crate) mod tests {
         // Only bytes to carry, with "RGB " where a profile names its colour space (#214).
         let icc = b"not a real one: RGB bytes to carry".to_vec();
         // XMP with sizes, orientation and Camera Raw settings; a Photoshop block with a thumbnail
-        // and IPTC.
+        // and IPTC, with a made-up author and town (whole LONGs, as a TIFF keeps them: no padding).
         let xmp = crate::xmp::tests::SAMPLE.as_bytes().to_vec();
-        let iim = crate::xmp::tests::iim(&[(80, "Ann"), (90, "Québec")]);
+        let iim = crate::xmp::tests::iim(&[(80, "Ann"), (90, "Madeüp")]);
         let irb = [crate::meta_write::resource(1036, &[1; 9]), crate::meta_write::irb_of_iim(&iim)].concat();
         let original = Original { image: DynamicImage::ImageRgba8(img), exif: Some(exif.clone()), icc: Some(icc.clone()), xmp: Some(xmp), irb: Some(irb), xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false };
         let d = Options::default();
@@ -1018,7 +1018,7 @@ pub(crate) mod tests {
         let shared = original.encode(&Options { meta: Keep::NoPlace, ..o }).unwrap();
         let back = Original::with_meta(original.image.clone(), &shared);
         let text = format!("{:?} {:?}", back.xmp.as_deref().map(String::from_utf8_lossy), back.irb.as_deref().map(String::from_utf8_lossy));
-        assert!(!text.contains("bec") && !text.contains("City"), "{o:?}: {text}");
+        assert!(!text.contains("Made") && !text.contains("City"), "{o:?}: {text}");
         assert!(text.contains("Ann"), "{o:?}: {text}");
         // The Camera Raw settings of a photo stay, marked as applied (they go only with None).
         assert!(text.contains("crs:AlreadyApplied"), "{o:?}: {text}");
@@ -1074,7 +1074,7 @@ pub(crate) mod tests {
         let back = Original::with_meta(DynamicImage::new_rgb8(1, 1), bytes);
         let xmp = kept_xmp_like(bytes, 40, 30);
         if matches!(format, Format::Webp | Format::Avif) {
-            assert!(xmp.contains("<photoshop:City>Québec</photoshop:City>"), "{format:?}: {xmp}");
+            assert!(xmp.contains("<photoshop:City>Madeüp</photoshop:City>"), "{format:?}: {xmp}");
             assert!(back.irb.is_none(), "{format:?}");
         } else {
             assert_eq!(back.irb.as_deref(), Some(crate::meta_write::irb_of_iim(iim).as_slice()), "{format:?}");
@@ -1307,7 +1307,7 @@ pub(crate) mod tests {
         crate::meta_write::chunk(&mut extra, b"gAMA", &45455u32.to_be_bytes());
         crate::meta_write::chunk(&mut extra, b"tEXt", b"Title\0Sea \xe0 l'aube");
         crate::meta_write::chunk(&mut extra, b"zTXt", &[&b"Description\0\0"[..], &z.finish().unwrap()].concat());
-        crate::meta_write::chunk(&mut extra, b"iTXt", "Author\0\0\0it\0Autore\0Zoë Rossi".as_bytes());
+        crate::meta_write::chunk(&mut extra, b"iTXt", "Author\0\0\0it\0Autore\0Mädeup Author".as_bytes());
         crate::meta_write::chunk(&mut extra, b"tEXt", b"Copyright\0CC BY 4.0");
         crate::meta_write::chunk(&mut extra, b"tEXt", b"parameters\0a lighthouse, steps 30");
         crate::meta_write::chunk(&mut extra, b"tEXt", b"Comment\0made at dawn");
@@ -1332,7 +1332,7 @@ pub(crate) mod tests {
         for format in [Format::Jpeg, Format::Webp, Format::Tiff, Format::Avif] {
             let file = original.encode(&Options { format, ..Default::default() }).unwrap();
             let xmp = Original::with_meta(DynamicImage::new_rgb8(1, 1), &file).xmp.map(|x| String::from_utf8(x).unwrap()).unwrap_or_default();
-            for text in ["<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Sea à l&apos;aube</rdf:li>", "<dc:creator><rdf:Seq><rdf:li>Zoë Rossi</rdf:li>", ">A walk by the sea</rdf:li>", ">CC BY 4.0</rdf:li>", "<exif:UserComment><rdf:Alt><rdf:li xml:lang=\"x-default\">made at dawn</rdf:li>"] {
+            for text in ["<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Sea à l&apos;aube</rdf:li>", "<dc:creator><rdf:Seq><rdf:li>Mädeup Author</rdf:li>", ">A walk by the sea</rdf:li>", ">CC BY 4.0</rdf:li>", "<exif:UserComment><rdf:Alt><rdf:li xml:lang=\"x-default\">made at dawn</rdf:li>"] {
                 assert!(xmp.contains(text), "{format:?}: {text} not in {xmp}");
             }
         }

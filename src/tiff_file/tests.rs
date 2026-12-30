@@ -447,7 +447,9 @@ fn both_byte_orders_in_one_file() {
         let mut said = tags(&made, 3);
         said.retain(|t| t.0 != 33723);
         assert!(said.iter().all(|t| tags(&deep(b), 1).contains(t)), "{said:?}");
-        assert!([&b"iptcdata"[..], b"IPTCDATA"].iter().any(|i| crate::binary::find(&made, i).is_some()), "IPTC turned round");
+        // Of the second file too, whose own words are written in its order.
+        let words: &[u8] = if b.little { b"iptcdata" } else { b"IPTCDATA" };
+        assert!(crate::binary::find(&made, words).is_some(), "{a:?} {b:?}: IPTC turned round");
     }
     let made = join(&[deep(II), lzw(MM)]).unwrap();
     assert_eq!(&made[..2], b"MM");

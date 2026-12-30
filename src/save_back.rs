@@ -312,8 +312,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// Samsung's trailer of a plain photo, as a Galaxy A54 writes it (the end of its directory cut).
-    pub(crate) const SAMSUNG_TAIL: &[u8] = b"\0\0\x01\n\x0e\0\0\0Image_UTC_Data1744637969898\0\0\xa1\n\x08\0\0\0MCC_Data260SEFH\x2b\0\0\0SEFT";
+    /// Samsung's trailer of a plain photo, as a Galaxy A54 writes it (the end of its directory cut). The
+    /// time and the code of the network are made up, as long as real ones.
+    pub(crate) const SAMSUNG_TAIL: &[u8] = b"\0\0\x01\n\x0e\0\0\0Image_UTC_Data1111111111111\0\0\xa1\n\x08\0\0\0MCC_Data000SEFH\x2b\0\0\0SEFT";
 
     /// A plain photo of a Samsung (DC3): turned and saved with its trailer after it, without
     /// re-encoding (whole blocks) and encoded again (not whole blocks).

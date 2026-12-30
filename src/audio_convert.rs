@@ -187,10 +187,7 @@ mod tests {
             crate::engine::set_choice(crate::settings::EngineChoice::Downloaded);
         }
         crate::ffmpeg::start_copy_probe(|| {});
-        while crate::ffmpeg::copy_probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let p = crate::ffmpeg::copy_probed().unwrap();
+        let p = crate::test_wait::probed(crate::ffmpeg::copy_probed);
         println!("{:?}\naudio formats: {:?}", p.program, available(&p.audio).iter().map(|&i| FORMATS[i].name).collect::<Vec<_>>());
         let dir = std::env::temp_dir().join(format!("eyecansee-audio-matrix-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

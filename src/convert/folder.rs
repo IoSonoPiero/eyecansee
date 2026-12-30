@@ -251,9 +251,9 @@ mod tests {
     fn a_long_address_is_cut_at_its_start() {
         let most = |n: usize| move |s: &str| s.chars().count() <= n;
         assert_eq!(cut_start("/home/pdf/", most(12)), "/home/pdf/");
-        assert_eq!(cut_start("/made-up/long/pdf/copie/", most(12)), "…/pdf/copie/");
-        assert_eq!(cut_start("/made-up/long/pdf/copie/", most(11)), "…/copie/");
-        assert_eq!(cut_start("C:\\made-up\\long\\pdf\\copie\\", most(12)), "…\\pdf\\copie\\");
+        assert_eq!(cut_start("/made-up/long/pdf/extra/", most(12)), "…/pdf/extra/");
+        assert_eq!(cut_start("/made-up/long/pdf/extra/", most(11)), "…/extra/");
+        assert_eq!(cut_start("C:\\made-up\\long\\pdf\\extra\\", most(12)), "…\\pdf\\extra\\");
         assert_eq!(cut_start("/made-up/àèìòùàèìòù/", most(5)), "…ìòù/");
         assert_eq!(cut_start("/made-up/", |_| false), "…");
     }
@@ -262,14 +262,14 @@ mod tests {
     /// up, ours and egui's), wherever the row puts the address.
     #[test]
     fn a_long_folder_shows_its_end_and_one_tooltip() {
-        let shown = format!("/{}pdf/copie/", "made-up folder/".repeat(12));
+        let shown = format!("/{}pdf/extra/", "made-up folder/".repeat(12));
         let i18n = crate::i18n::I18n::new("en");
         for (width, at) in [(420.0, egui::pos2(150.0, 10.0)), (180.0, egui::pos2(40.0, 36.0))] {
             let seen = crate::theme::tests::texts_pointed(at, |ui| {
                 ui.set_max_width(width);
                 folder_row(ui, &i18n, &shown, true);
             });
-            assert!(seen.iter().any(|s| s.starts_with('…') && s.ends_with("/pdf/copie/")), "{width}: {seen:?}");
+            assert!(seen.iter().any(|s| s.starts_with('…') && s.ends_with("/pdf/extra/")), "{width}: {seen:?}");
             assert_eq!(seen.iter().filter(|s| **s == shown).count(), 1, "{width}: {seen:?}");
         }
     }
@@ -332,13 +332,8 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let ctx = egui::Context::default();
         let f = Folder::new(source::open(&root.to_string_lossy()).unwrap(), rt.handle(), &ctx);
-        let names = loop {
-            if let Some(n) = f.names.lock().unwrap().clone() {
-                break n;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        };
-        assert!(names.contains("b.png"));
+        crate::test_wait::Wait::new().until("the names of the folder", || f.names.lock().unwrap().is_some());
+        assert!(f.names.lock().unwrap().as_ref().unwrap().contains("b.png"));
         let dir = f.dir.clone();
         w.folder = Some(f);
         // The base of this computer: "/" here, the drive (as "C:\\") on Windows.

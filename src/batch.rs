@@ -723,10 +723,8 @@ mod tests {
         use std::sync::Arc;
         crate::ffmpeg::start_probe(|| {});
         crate::ffmpeg::start_copy_probe(|| {});
-        while crate::ffmpeg::probed().is_none() || crate::ffmpeg::copy_probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let program = crate::ffmpeg::probed().unwrap().program.clone();
+        crate::test_wait::probed(crate::ffmpeg::copy_probed);
+        let program = crate::test_wait::probed(crate::ffmpeg::probed).program.clone();
         let dir = std::env::temp_dir().join(format!("eyecansee-convert-live-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1770,10 +1768,10 @@ mod tests {
         assert_eq!(convert(b"IN;PU0,0;PD100,100;", "p.plt", &job).unwrap_err().0, SKIP_NOT_AUTOCAD);
         // A drawing that does not open (a text file renamed, R13 of 2026-11-21) is said as by
         // the other exports, with why, in the summary as in Copy; the library's text is in the log.
-        let (id, detail) = convert(b"Questo non e un disegno DWG.\n", "rotto.dwg", &Job { drawing: Some(Drawn::Cad(crate::cad_convert::Target::Dxf)), ..Default::default() }).unwrap_err();
-        assert!(id == crate::fault::NOT_OPENED && detail.starts_with("rotto.dwg\u{1}"), "{id} {detail}");
+        let (id, detail) = convert(b"This is not a DWG drawing.\n", "broken.dwg", &Job { drawing: Some(Drawn::Cad(crate::cad_convert::Target::Dxf)), ..Default::default() }).unwrap_err();
+        assert!(id == crate::fault::NOT_OPENED && detail.starts_with("broken.dwg\u{1}"), "{id} {detail}");
         let (shown, copied) = crate::batch_summary::item(&crate::i18n::I18n::new("it"), id, &detail, false);
-        assert!(crate::save_dialogs::plain(&shown) == "Impossibile aprire rotto.dwg: il file è rovinato o non si legge" && copied == shown, "{shown} / {copied}");
+        assert!(crate::save_dialogs::plain(&shown) == "Impossibile aprire broken.dwg: il file è rovinato o non si legge" && copied == shown, "{shown} / {copied}");
     }
 
     /// Audit 15/12 M.3: Export drawing and Convert and resize saved a drawing with frames in place

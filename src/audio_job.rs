@@ -836,9 +836,7 @@ mod tests {
         println!("program {:?}, copier {:?}", crate::ffmpeg::program(), crate::ffmpeg::copier());
         crate::ffmpeg::copier().expect("no FFmpeg that copies");
         crate::ffmpeg::start_copy_probe(|| {});
-        while crate::ffmpeg::copy_probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
+        crate::test_wait::probed(crate::ffmpeg::copy_probed);
         let dir = std::env::temp_dir().join(format!("eyecansee-copy-jobs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::copy(&video, dir.join("v.mp4")).unwrap();
@@ -883,10 +881,7 @@ mod tests {
     fn audio_jobs_live() {
         // The clips are made by the FFmpeg that encodes, the jobs run with `copier`.
         crate::ffmpeg::start_probe(|| {});
-        while crate::ffmpeg::probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let program = crate::ffmpeg::probed().unwrap().program.clone();
+        let program = crate::test_wait::probed(crate::ffmpeg::probed).program.clone();
         println!("{program:?}, copies with {:?}", crate::ffmpeg::copier());
         let dir = std::env::temp_dir().join(format!("eyecansee-audio-jobs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

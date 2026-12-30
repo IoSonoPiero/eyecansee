@@ -585,8 +585,8 @@ impl I18n {
 
     /// Why two drawings were not compared (`e`: the name of the one that did not open and the
     /// text of its library, `name\u{1}raw`, or what else went wrong), for the error bar: the
-    /// drawing said as the viewer says a file that does not open ("…: rotto.dwg: Unsupported CAD
-    /// version: "Questo"", R13 of 2026-11-21). Without the library's text, which the log has
+    /// drawing said as the viewer says a file that does not open ("…: broken.dwg: Unsupported CAD
+    /// version: "This"", R13 of 2026-11-21). Without the library's text, which the log has
     /// (`on_compared`): never English under the sentence (Piero, 7/12, 17:42); anything else is
     /// the sentence alone.
     pub(crate) fn compare_failed(&self, e: &str) -> String {
@@ -771,7 +771,7 @@ pub(crate) mod tests {
     use super::*;
 
     /// The save into a folder without write permission, as the user saw it (2026-11-10).
-    const DENIED: &str = "PermissionDenied (permanent) at write, context: { service_operation: OpenForWrite, service: fs, path: prove/sola-lettura/Orchid (modificata).jpg, size: 2392621, written: 0 } => permission denied, source: Permission denied (os error 13)";
+    const DENIED: &str = "PermissionDenied (permanent) at write, context: { service_operation: OpenForWrite, service: fs, path: tests/read-only/Orchid (modificata).jpg, size: 2392621, written: 0 } => permission denied, source: Permission denied (os error 13)";
 
     /// A full disk as the system says it, with its own code: Linux's ENOSPC (28); Windows'
     /// ERROR_DISK_FULL (112, `ErrorKind::StorageFull`), where 28 is ERROR_OUT_OF_PAPER.
@@ -891,10 +891,10 @@ pub(crate) mod tests {
     #[test]
     fn drawings_not_compared() {
         let none: crate::model::Sibling = &|_| None;
-        let Err(raw) = crate::cad::read_with(b"Questo non e un disegno DWG.\nFile di testo rinominato per la prova.\n", "rotto.dwg", none) else { panic!("a text file read as a drawing") };
-        for (lang, lead, open) in [("it", "Non è stato possibile confrontare i disegni", ["Impossibile aprire rotto.dwg", "il file è rovinato o non si legge"]), ("en", "The drawings could not be compared", ["Cannot open rotto.dwg", "the file is damaged or cannot be read"])] {
+        let Err(raw) = crate::cad::read_with(b"This is not a DWG drawing.\nA text file renamed for the test.\n", "broken.dwg", none) else { panic!("a text file read as a drawing") };
+        for (lang, lead, open) in [("it", "Non è stato possibile confrontare i disegni", ["Impossibile aprire broken.dwg", "il file è rovinato o non si legge"]), ("en", "The drawings could not be compared", ["Cannot open broken.dwg", "the file is damaged or cannot be read"])] {
             let i18n = I18n::new(lang);
-            let text = i18n.compare_failed(&format!("rotto.dwg\u{1}{raw}"));
+            let text = i18n.compare_failed(&format!("broken.dwg\u{1}{raw}"));
             assert_eq!(text, format!("{lead}\n{}", open.join("\n")));
             let p = crate::error_bar::bar_parts(&text);
             assert_eq!((p.lead, p.rest, p.lines, p.detail), (lead, "", open.to_vec(), Vec::<&str>::new()));

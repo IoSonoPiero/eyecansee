@@ -695,11 +695,16 @@ mod tests {
             assert_eq!(r, Err(("batch-failed", "clip-cancel.mp4: batch-failed-other\u{1}".into())));
             assert!(!output.file.exists());
             assert_eq!(sent().await, Vec::<String>::new(), "cancelled");
-            // Cancel during the download: the half copy removed.
-            assert!(Input::fetch(&op, "clip-cancel.mp4", (&out, ""), &p).await.is_err());
+            // The copy of the original goes with it.
             let copy = input.file.clone();
             drop(input);
             assert!(!copy.exists());
+            // Cancelled as it is downloaded: the copy started for it removed (known among those of
+            // the other tests by an extension of its own).
+            put(&op, "clip.halfcopy", b"the video").await;
+            assert!(Input::fetch(&op, "clip.halfcopy", (&out, ""), &p).await.is_err());
+            let left: Vec<_> = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(&format!("{}-in-{}-", crate::test_copy::NAME, std::process::id())) && n.ends_with(".halfcopy")).collect();
+            assert_eq!(left, Vec::<String>::new(), "a half copy left");
         });
     }
 
