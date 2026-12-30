@@ -190,6 +190,20 @@ fn one_open_elsewhere_leaves_its_folder_empty() {
     drop(other);
 }
 
+/// Audit 30/12 X30.3: the encrypted file open to be written in another program: said with the words of the
+/// system, not as gone or changed.
+#[test]
+fn an_encrypted_file_in_use_is_not_said_gone() {
+    let d = Dir::new("win-sealed-shut");
+    let (src, sealed) = (d.put("in/a.jpg", b"a made-up photo"), d.at("a.age"));
+    let ok = checked(std::slice::from_ref(&src), &sealed);
+    let other = std::fs::File::options().append(true).open(&sealed).unwrap();
+    let done = gone(ok);
+    assert!(matches!(&done.left[..], [(path, Left::Refused(why))] if *path == src && why.starts_with(sealed.to_str().unwrap()) && why.contains("os error 32")), "{done:?}");
+    assert!(done.gone.is_empty() && std::fs::read(&src).unwrap() == b"a made-up photo");
+    drop(other);
+}
+
 /// Links put in place of the originals once they were checked: a link to a file, a junction in place
 /// of a folder; and a second name given to a file, by then (which changes it) or before. What is outside
 /// stays.

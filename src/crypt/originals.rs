@@ -61,7 +61,8 @@ impl Left {
     /// Between where the file is now and the system's words, in a reason of `hidden`.
     pub(crate) const AT: char = '\u{2}';
 
-    /// Not deleted, with the system's words `why`, and not given its own name back: it is at `hidden`.
+    /// Not deleted, with the system's words `why`, and not given its own name back: it is at `hidden`. Also
+    /// the encrypted file at `hidden`, refused by the system (`verify::there`).
     pub(crate) fn hidden(hidden: &Path, why: &str) -> Left {
         Left::Refused(format!("{}{}{why}", hidden.display(), Left::AT))
     }
@@ -127,6 +128,8 @@ pub(super) fn destroy_with(checked: Checked, p: &Progress, way: impl Fn(&Path) -
     let mut ways: HashMap<PathBuf, (bool, Promise)> = HashMap::new();
     // Files with two names, both here: deleting the first changes when the other changed last.
     let mut seen: HashMap<Stamp, Stamp> = HashMap::new();
+    // Of each of those, where it is in `did.gone` as having another name.
+    let mut names: HashMap<&Stamp, Vec<usize>> = HashMap::new();
     // The names they are to have before they go, written down before the first is touched: one that is not
     // stays.
     let mut way_for = |path: &Path| *ways.entry(path.parent().unwrap_or(Path::new("")).to_path_buf()).or_insert_with_key(|dir| way(dir));
@@ -137,12 +140,19 @@ pub(super) fn destroy_with(checked: Checked, p: &Progress, way: impl Fn(&Path) -
     for (one, hidden, way) in &files {
         let left = if p.stopped().is_err() {
             Left::Stopped
-        } else if !checked.still_there() {
-            Left::NoCopy
+        } else if let Err(left) = checked.still_there() {
+            left
         } else {
             p.at(&one.path);
             match hidden.as_deref().map_err(Left::clone).and_then(|hidden| file(one, hidden, *way, (&mut seen, &going), p)) {
                 Ok(promise) => {
+                    // With its last name goes what could be read under the names before it (audit 30/12 X30.5).
+                    let names = names.entry(&one.stamp).or_default();
+                    if promise != Promise::Unsure(Why::OtherName) {
+                        names.drain(..).for_each(|at| did.gone[at].1 = promise);
+                    } else {
+                        names.push(did.gone.len());
+                    }
                     did.gone.push((one.path.clone(), promise));
                     continue;
                 }

@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use super::archive::{self, zip_error};
 use super::list::{self, List, Original, Stamp};
 use super::unfinished::Print;
-use super::{Error, PIECE, Phase, Progress, SecretString, aged};
+use super::{Error, Left, PIECE, Phase, Progress, SecretString, aged};
 
 /// The originals found, as they are now, in an encrypted file. Made only by `check`.
 #[derive(Debug)]
@@ -48,11 +48,20 @@ impl Checked {
         Some((&self.sealed.0, self.sealed.1.len, self.print.as_deref()?))
     }
 
-    /// Whether the encrypted file is still there, as it was read: without it the originals are the
-    /// only copy.
-    pub(super) fn still_there(&self) -> bool {
-        let (path, stamp) = &self.sealed;
-        list::open(path).is_ok_and(|(_, now)| now == *stamp)
+    /// Whether the encrypted file is still there, as it was read, or why an original stays: without it they
+    /// are the only copy.
+    pub(super) fn still_there(&self) -> Result<(), Left> {
+        there(&self.sealed.0, &self.sealed.1)
+    }
+}
+
+/// Whether the encrypted file at `path` is as `stamp` says. One that is there and cannot be opened, being
+/// written by another program (Windows) say, is told with the system's words, not as gone or changed.
+pub(super) fn there(path: &Path, stamp: &Stamp) -> Result<(), Left> {
+    match list::open(path) {
+        Ok((_, now)) if now == *stamp => Ok(()),
+        Err(e) if path.symlink_metadata().is_ok_and(|m| m.is_file()) => Err(Left::hidden(path, &e.to_string())),
+        _ => Err(Left::NoCopy),
     }
 }
 

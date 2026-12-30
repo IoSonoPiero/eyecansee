@@ -519,8 +519,8 @@ impl Remaining {
             if stamp != self.stamp {
                 return Err(Left::Changed);
             }
-            if self.sealed.is_some() && !self.sealed_there() {
-                return Err(Left::NoCopy);
+            if let Some((sealed, whole)) = &self.sealed {
+                super::verify::there(sealed, whole)?;
             }
             drop(file);
             originals::left_over(&self.path, &stamp, &self.hidden)?;

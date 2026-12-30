@@ -156,9 +156,35 @@ fn a_file_with_two_names() {
     std::fs::hard_link(&away, &b).unwrap();
     let mut open = std::fs::File::open(&b).unwrap();
     let done = destroy_with(checked(&[away.clone(), b.clone()], &d.at("two.zip.age")), &Progress::default(), |_| OVER);
-    assert_eq!(done.gone, [(away, Promise::Unsure(Why::OtherName)), (b, Promise::Gone)]);
+    // Written over with the last of its names: nobody can read it under the first either (audit 30/12 X30.5).
+    assert_eq!(done.gone, [(away, Promise::Gone), (b.clone(), Promise::Gone)]);
     assert!(done.left.is_empty());
     assert_ne!(held(&mut open), data);
+
+    // Of three names two: the third keeps it.
+    let (one, two, third) = (d.put("in/c", &data), d.at("in/d"), d.at("third"));
+    std::fs::hard_link(&one, &two).unwrap();
+    std::fs::hard_link(&one, &third).unwrap();
+    let done = destroy_with(checked(&[one.clone(), two.clone()], &d.at("three.zip.age")), &Progress::default(), |_| OVER);
+    assert_eq!(done.gone, [(one, Promise::Unsure(Why::OtherName)), (two, Promise::Unsure(Why::OtherName))]);
+    assert_eq!(std::fs::read(&third).unwrap(), data);
+}
+
+/// Audit 30/12 X30.3: the encrypted file is there, and the system does not let it be read: said with its
+/// words, not as gone or changed; the original stays.
+#[cfg(unix)]
+#[test]
+fn an_encrypted_file_that_cannot_be_opened_is_not_said_gone() {
+    use std::os::unix::fs::PermissionsExt;
+    crate::test_skip::as_a_user();
+    let d = Dir::new("sealed-shut");
+    let (src, sealed) = (d.put("in/a", b"made up"), d.at("a.age"));
+    let ok = checked(std::slice::from_ref(&src), &sealed);
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let done = destroy_with(ok, &Progress::default(), |_| OVER);
+    let why = std::io::Error::from_raw_os_error(13);
+    assert_eq!((done.gone.len(), done.left), (0, vec![(src.clone(), Left::hidden(&sealed, &why.to_string()))]));
+    assert_eq!(std::fs::read(&src).unwrap(), b"made up");
 }
 
 /// Written again with the same bytes, and its date put back by hand: another file all the same. On Windows
