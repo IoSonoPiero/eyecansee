@@ -108,7 +108,8 @@ pub fn exif(bytes: &[u8]) -> Option<Vec<u8>> {
 /// cut in its EXIF, renamed as a RAW, or a RAW damaged at its start: audits 3.18 and RW; fixed in
 /// dnglab's main by its PR #839, not yet in a release). Such a file gets the error rawler gives a
 /// file it does not know, and so does one whose directories ask for more memory than its length can
-/// need (`raw_counts`). Every call that asks rawler for a decoder goes through here.
+/// need, or go round for ever (`raw_counts`). Every call that asks rawler for a decoder goes through
+/// here.
 pub(crate) fn raw_decoder(src: &RawSource) -> rawler::Result<Box<dyn rawler::decoders::Decoder>> {
     let bytes = src.buf();
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF, 0xE1]) || !crate::raw_counts::sane(bytes) {
