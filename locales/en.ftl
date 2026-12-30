@@ -2538,6 +2538,10 @@ fault-unplugged = { $known ->
     [yes] **"{ $name }"**: the disk was disconnected.
    *[no] The disk was disconnected.
 }
+fault-trash-link = { $known ->
+    [yes] **"{ $name }"**: the trash of this disk is a link, not a folder.
+   *[no] The trash of this disk is a link, not a folder.
+}
 # As the sentences above, in a few words after a file's name in the list of a message.
 fault-denied-brief = access denied
 fault-read-only-brief = read-only disk or folder
@@ -2549,6 +2553,7 @@ fault-exists-brief = an item with this name is already there
 fault-in-use-brief = open in another program
 fault-bad-name-brief = name not accepted there
 fault-unplugged-brief = the disk was disconnected
+fault-trash-link-brief = the trash of this disk is a link, not a folder
 ## Titles of the message and confirmation windows.
 save-title = Save over the original
 save-not-possible = Cannot save over the original

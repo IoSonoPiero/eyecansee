@@ -2546,6 +2546,10 @@ fault-unplugged = { $known ->
     [yes] **"{ $name }"**: il disco è stato scollegato.
    *[no] Il disco è stato scollegato.
 }
+fault-trash-link = { $known ->
+    [yes] **"{ $name }"**: il cestino di questo disco è un collegamento, non una cartella.
+   *[no] Il cestino di questo disco è un collegamento, non una cartella.
+}
 # As the sentences above, in a few words after a file's name in the list of a message.
 fault-denied-brief = accesso negato
 fault-read-only-brief = disco o cartella in sola lettura
@@ -2557,6 +2561,7 @@ fault-exists-brief = lì c'è già un elemento con questo nome
 fault-in-use-brief = aperto in un altro programma
 fault-bad-name-brief = nome non accettato lì
 fault-unplugged-brief = il disco è stato scollegato
+fault-trash-link-brief = il cestino di questo disco è un collegamento, non una cartella
 ## Titles of the message and confirmation windows.
 save-title = Salva sopra l'originale
 save-not-possible = Impossibile salvare sopra l'originale

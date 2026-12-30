@@ -21,7 +21,7 @@ pub(super) fn failed_told(i18n: &I18n, id: &str, detail: &str) -> Option<String>
 /// in the user's language where they are shown (`I18n::told`), as a stalled download was: they
 /// reached the user in English (audit 2.30, Q30). Each id with the name of its value: "" none,
 /// "size" a number of bytes.
-pub(crate) const TOLD: [(&str, &str); 55] = [
+pub(crate) const TOLD: [(&str, &str); 56] = [
     (crate::encode::pdf::TOO_LARGE, ""),
     (crate::update::STALLED, ""),
     ("download-no-data-folder", ""),
@@ -43,6 +43,7 @@ pub(crate) const TOLD: [(&str, &str); 55] = [
     ("fault-in-use-brief", ""),
     ("fault-bad-name-brief", ""),
     ("fault-unplugged-brief", ""),
+    ("fault-trash-link-brief", ""),
     ("error-name-too-long", "detail"),
     (JOB_FAILED_OTHER, ""),
     (JOB_UNREADABLE, ""),
