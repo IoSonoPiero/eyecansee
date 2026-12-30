@@ -297,9 +297,7 @@ impl App {
         // First: a start from now on must not hand its address to a copy closing (#192).
         self.single = Default::default();
         // Always saved, so if "remember" is chosen later there is already a folder.
-        if self.loader.is_some() {
-            self.settings.last_location = Some(self.display(&self.dir));
-        }
+        self.settings.last_location = self.last_place();
         self.end_configure();
         self.settings.save_at_exit();
     }
@@ -373,6 +371,35 @@ pub(crate) mod tests {
         h.app.activate(0);
         h.until(|a| a.zoom_of == Some(0), "a.png shown");
         h
+    }
+
+    /// E.61: an address whose folder has not been read is not the last place, neither at the close nor
+    /// while EyeCanSee runs: a password read as a port and a folder was written in the settings. Made
+    /// up; nothing answers at port 1 of this computer.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_place_not_opened_is_not_the_last_one() {
+        if own_folder("window_close::tests::a_place_not_opened_is_not_the_last_one") {
+            return;
+        }
+        let mut h = Harness::new(&folder("last-place", &["a.png"]));
+        h.until(|a| a.files().len() == 1, "the folder read");
+        let ctx = h.ctx.clone();
+        h.app.save_when_moved(&ctx);
+        let (here, file) = (h.app.display(&h.app.dir), crate::settings::config_path("settings.json").unwrap());
+        assert_eq!(h.app.settings.last_location.as_ref(), Some(&here), "a folder read is the last place");
+        h.app.open_source(&ctx, "ftp://127.0.0.1:1/made-up-password@nas.invalid/");
+        h.until(|a| a.base.starts_with("ftp://"), "the server's place");
+        for read in [false, true] {
+            if read {
+                h.until(|a| matches!(a.listings.get(&a.dir), Some(Err(_))), "its folder not read");
+            }
+            h.app.save_when_moved(&ctx);
+            assert_eq!(h.app.settings.last_location.as_ref(), Some(&here), "while it runs, answered: {read}");
+            h.app.first_at_exit();
+            let saved = std::fs::read_to_string(&file).unwrap();
+            assert!(!saved.contains("made-up-password"), "at the close, answered: {read}: {saved}");
+        }
     }
 
     /// CQ2: File > Quit from the viewer went back to the grid, EyeCanSee open: the close it sends
