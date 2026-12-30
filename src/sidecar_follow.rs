@@ -99,33 +99,32 @@ async fn found(op: &Store, path: &str, names: &HashSet<String>) -> Vec<Side> {
     out
 }
 
-/// The sidecars of `path` there are in its folder, with the folder's names: from `cache` if read
-/// already (a deletion of many files reads each folder once), otherwise read now.
-async fn of(op: &Store, path: &str, cache: &mut Folders) -> (Vec<String>, HashSet<String>) {
+/// The sidecars of `path` there are in its folder, by the names of `cache` if read already (a deletion of many files
+/// reads each folder once), otherwise read now, and kept there.
+async fn of(op: &Store, path: &str, cache: &mut Folders) -> Vec<String> {
     if crate::sidecar::names(path).is_empty() {
-        return (Vec::new(), HashSet::new());
+        return Vec::new();
     }
-    let names = names_near(op, path, cache).await;
-    (following(op, path, &names).await, names)
+    match names_near(op, path, cache).await {
+        Some(names) => following(op, path, names).await,
+        None => Vec::new(),
+    }
 }
 
-/// The names in the folder of `path`, from `cache` if read already.
-async fn names_near(op: &Store, path: &str, cache: &mut Folders) -> HashSet<String> {
+/// The names in the folder of `path`, from `cache` if read already, never copied: a folder may have many, and they are
+/// asked for each file. `None`: it could not be read; not kept as empty, the next file reads it again.
+async fn names_near<'a>(op: &Store, path: &str, cache: &'a mut Folders) -> Option<&'a HashSet<String>> {
     let dir = parent(path);
-    match cache.get(&dir) {
-        Some(names) => names.clone(),
-        // A folder that could not be read is not kept as empty: the next file reads it again.
-        None => match op.names(&dir).await {
-            Ok(names) => cache.entry(dir).or_insert(names).clone(),
-            Err(_) => HashSet::new(),
-        },
+    if !cache.contains_key(&dir) {
+        cache.insert(dir.clone(), op.names(&dir).await.ok()?);
     }
+    cache.get(&dir)
 }
 
 /// Whether there is something that may be a sidecar of `path`, also of another photo: it is not deleted together with
 /// others (`Loader::delete_each`), but by `delete`. `cache`: as there.
 pub async fn may_have(op: &Store, path: &str, cache: &mut Folders) -> bool {
-    !crate::sidecar::names(path).is_empty() && !among(name(path), &names_near(op, path, cache).await).is_empty()
+    !crate::sidecar::names(path).is_empty() && names_near(op, path, cache).await.is_some_and(|names| !among(name(path), names).is_empty())
 }
 
 /// New names for the photos among the files `files` of the folder `dir` (names) and for their
@@ -189,8 +188,14 @@ fn names_of(paths: &[String]) -> Vec<String> {
 /// already, so that Restore finds them together. `cache`: the folders read for the deletions
 /// before, which it keeps up to date.
 pub async fn delete(op: &Store, path: &str, how: Deletion, cache: &mut Folders) -> Result<(), Error> {
-    let (sides, names) = of(op, path, cache).await;
-    let r = if sides.is_empty() { op.delete(path, how).await } else { delete_with(op, path, how, &sides, names).await };
+    let sides = of(op, path, cache).await;
+    let r = if how == Deletion::TrashFolder && !matches!(op, Store::Mtp(_)) && !op.gvfs(path) {
+        to_known_trash(op, path, &sides, cache).await
+    } else if sides.is_empty() {
+        op.delete(path, how).await
+    } else {
+        delete_with(op, path, how, &sides, cache.get(&parent(path))).await
+    };
     // What went is not there for the next deletion, whatever stopped it.
     if let Some(left) = cache.get_mut(&parent(path)) {
         for p in std::iter::once(path).chain(sides.iter().map(String::as_str)) {
@@ -202,7 +207,47 @@ pub async fn delete(op: &Store, path: &str, how: Deletion, cache: &mut Folders) 
     r
 }
 
-async fn delete_with(op: &Store, path: &str, how: Deletion, sides: &[String], names: HashSet<String>) -> Result<(), Error> {
+/// `path` and its sidecars `sides` moved into the trash folder of their folder (`delete`), whose names are read once and
+/// kept in `cache`: read for each file, a trash that grows slowed a long deletion more and more. What may have come there
+/// meanwhile is asked name by name (`surely_absent`); where that is a listing (FTP), or a name is not surely free, the
+/// trash is read again. Not on a phone, which has its own way (`Store::to_trash_folder`), nor through gvfs.
+async fn to_known_trash(op: &Store, path: &str, sides: &[String], cache: &mut Folders) -> Result<(), Error> {
+    let (trash, own, side_names) = (format!("{}{TRASH_DIR}/", parent(path)), name(path), names_of(sides));
+    op.trash_is_there(path, &trash).await?;
+    let mut read = false;
+    let moves: Vec<(&str, String)> = loop {
+        if !cache.contains_key(&trash) {
+            cache.insert(trash.clone(), op.trash_names(&trash).await?);
+            read = true;
+        }
+        let taken = &cache[&trash];
+        // A name with other capitals is taken too.
+        let chosen = free_pair(op.count(), |n| is_taken(taken, n), own, &side_names);
+        let with = sides.iter().zip(&side_names).map(|(s, n)| (s.as_str(), renamed(own, n, &chosen)));
+        let moves: Vec<_> = std::iter::once((path, chosen.clone())).chain(with).collect();
+        let mut free = true;
+        for (_, new) in moves.iter().filter(|_| !read) {
+            free = free && surely_absent(op, &format!("{trash}{new}")).await;
+        }
+        if free {
+            break moves;
+        }
+        cache.remove(&trash);
+    };
+    for (from, new) in moves {
+        if let Err(e) = op.move_into(from, &trash, &new).await {
+            cache.remove(&trash);
+            return Err(e);
+        }
+        if let Some(names) = cache.get_mut(&trash) {
+            names.insert(new);
+        }
+    }
+    Ok(())
+}
+
+/// `names`: those of the folder of `path`.
+async fn delete_with(op: &Store, path: &str, how: Deletion, sides: &[String], names: Option<&HashSet<String>>) -> Result<(), Error> {
     let own = name(path);
     let side_names = names_of(sides);
     if how != Deletion::TrashFolder {
@@ -217,7 +262,7 @@ async fn delete_with(op: &Store, path: &str, how: Deletion, sides: &[String], na
     let mut taken = op.trash_names(&trash).await?;
     // On a phone an item is renamed in its folder before it moves (`to_trash_folder`).
     if let Store::Mtp(_) = op {
-        taken.extend(names.into_iter().filter(|n| n != own && !side_names.contains(n)));
+        taken.extend(names.into_iter().flatten().filter(|n| *n != own && !side_names.contains(n)).cloned());
     }
     // A name with other capitals is taken: `to_trash_folder` would give the photo another name.
     let chosen = free_pair(op.count(), |n| is_taken(&taken, n), own, &side_names);
@@ -253,7 +298,7 @@ async fn restore_in(op: &Store, path: &str, conflict: Conflict, run: &mut Folder
         return Ok(to);
     }
     let (dest, own) = crate::source::restore_place(path);
-    let (sides, in_trash) = of(op, path, run).await;
+    let sides = of(op, path, run).await;
     let side_names = names_of(&sides);
     if let Some(known) = run.get(&dest)
         && !path.ends_with('/')
@@ -275,7 +320,7 @@ async fn restore_in(op: &Store, path: &str, conflict: Conflict, run: &mut Folder
         _ if conflict == Conflict::Replace => return replaced(op, path, (&dest, own), (&sides, &side_names), &taken, run).await,
         _ => {
             let mut all = taken;
-            all.extend(in_trash.into_iter().filter(|n| n != own && !side_names.contains(n)));
+            all.extend(run.get(&parent(path)).into_iter().flatten().filter(|n| *n != own && !side_names.contains(n)).cloned());
             free_pair(op.count(), |n| is_taken(&all, n), own, &side_names)
         }
     };
@@ -373,9 +418,13 @@ fn moved(run: &mut Folders, done: &[(String, String)]) {
 /// or where that cannot be known (#434, `name_case::taken`); a sidecar's, with other capitals
 /// anywhere. A sidecar that cannot be renamed puts back what was.
 pub async fn rename(op: &Store, path: &str, new_name: &str) -> Result<String, Error> {
-    let (sides, names) = of(op, path, &mut Folders::new()).await;
+    let mut near = Folders::new();
+    let sides = of(op, path, &mut near).await;
     let (dir, own) = (parent(path), name(path));
-    let mut names = if names.is_empty() { op.names(&dir).await? } else { names };
+    let mut names = match near.remove(&dir) {
+        Some(names) if !names.is_empty() => names,
+        _ => op.names(&dir).await?,
+    };
     let side_names = names_of(&sides);
     // A name with other capitals is taken, but not by the photo's own sidecars (a rename of the
     // capitals only).
@@ -543,6 +592,45 @@ mod tests {
         }
         assert!(f.files("d").is_empty(), "{:?}", f.files("d"));
         assert!(cache["d/"].is_empty(), "{cache:?}");
+    }
+
+    /// Many files into the trash folder: its names are read once, not for each; one that another program puts there
+    /// meanwhile keeps its name. All made up.
+    #[test]
+    fn the_trash_is_read_once_for_many_files() {
+        use crate::source::FOLDERS_READ;
+        let f = Folder::new("trash-once");
+        (0..100).for_each(|n| f.put(&format!("d/{n:03}.jpg"), "photo"));
+        f.put("d/050.jpg.xmp", "dt");
+        f.put(&format!("d/{TRASH_DIR}/000.jpg"), "there before");
+        // The counts are of one thread.
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let mut cache = Folders::new();
+        FOLDERS_READ.set(0);
+        for n in 0..100 {
+            if n == 50 {
+                f.put(&format!("d/{TRASH_DIR}/050.jpg.xmp"), "put meanwhile");
+            }
+            rt.block_on(delete(&f.op, &format!("d/{n:03}.jpg"), Deletion::TrashFolder, &mut cache)).unwrap();
+        }
+        // The folder, the trash, and the trash again after what came.
+        assert_eq!(FOLDERS_READ.get(), 3);
+        assert!(f.files("d").is_empty(), "{:?}", f.files("d"));
+        let held = f.files(&format!("d/{TRASH_DIR}"));
+        assert_eq!(held.len(), 103);
+        for (own, text) in [("000.jpg", "there before"), ("000 (2).jpg", "photo"), ("050.jpg.xmp", "put meanwhile"), ("050 (2).jpg", "photo"), ("050 (2).jpg.xmp", "dt"), ("099.jpg", "photo")] {
+            assert!(held.contains(&(own.to_string(), text.to_string())), "{own}: {held:?}");
+        }
+    }
+
+    /// The names of a folder read already are looked at where they are, not copied for each file.
+    #[test]
+    fn the_names_of_a_folder_are_not_copied_for_each_file() {
+        let f = Folder::new("names-once");
+        let mut cache = Folders::from([("d/".to_string(), (0..2000).map(|n| format!("made-up-{n:04}.jpg")).collect())]);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (sides, _, asked) = crate::test_alloc::peak_and_asked(|| rt.block_on(may_have(&f.op, "d/made-up-0001.jpg", &mut cache)));
+        assert!(!sides && asked < 20_000, "{asked} bytes asked for");
     }
 
     /// Renamed with the photo, each sidecar in its pattern; a name taken by another file stops it
