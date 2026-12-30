@@ -172,6 +172,8 @@ pub struct Job {
     /// (`cad_layers`). The others as their file has them.
     pub layers: Arc<std::collections::HashMap<String, Vec<bool>>>,
     pub shown: Option<Vec<bool>>,
+    /// The picture being done was opened anyway, too large as it is (`view_memory::anyway`).
+    pub anyway: bool,
     /// Added to the names of the pictures really resized, before the extension (Resize:
     /// `Size::tag`); a picture left at its size keeps its name (`Job::named`).
     pub tag: String,
@@ -195,7 +197,7 @@ pub enum Drawn {
 
 impl Default for Job {
     fn default() -> Self {
-        Job { format: Some(Format::Jpeg), options: Options::default(), size: Size::Same, filter: Filter::Lanczos3, turn: Turn::default(), enlarge: false, video: None, audio: None, sound: None, base: String::new(), drawing: None, layers: Default::default(), shown: None, tag: String::new(), tag_turned: String::new(), page: "page".into(), one_pdf: None }
+        Job { format: Some(Format::Jpeg), options: Options::default(), size: Size::Same, filter: Filter::Lanczos3, turn: Turn::default(), enlarge: false, video: None, audio: None, sound: None, base: String::new(), drawing: None, layers: Default::default(), shown: None, anyway: false, tag: String::new(), tag_turned: String::new(), page: "page".into(), one_pdf: None }
     }
 }
 
@@ -265,6 +267,9 @@ pub const SKIP_NOT_AUTOCAD: &str = "drawing-skip-not-autocad";
 pub const SKIP_WOULD_LOSE: &str = "drawing-skip-would-lose";
 /// Over half the RAM once decoded (`view_memory`): left out, not asked about (Piero, 20/11/2026).
 pub const SKIP_TOO_LARGE: &str = "batch-skip-too-large";
+/// The copy asked for would be past the largest picture there is (`pixel_limit`), whatever the
+/// original: "name\u{1}w × h", the size of the copy (R13.2).
+pub(crate) const COPY_TOO_LARGE: &str = "batch-skip-copy-too-large";
 /// Saved, but its EXIF, XMP or IPTC was too large for a JPEG (#217).
 pub const META_TOO_LARGE: &str = "batch-meta-too-large";
 
@@ -361,7 +366,7 @@ fn prepared(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling,
         image = image.crop_imm(x, y, cw, ch);
     }
     if (w, h) != (image.width(), image.height()) {
-        grown::can_grow(&image, (w, h), name, crate::thumb_memory::ram())?;
+        grown::can_be_made(&image, (w, h), name, crate::thumb_memory::ram(), job.anyway)?;
         image = image.resize_exact(w, h, job.filter.kind());
     }
     Ok(Prepared { image, cut, resized })
@@ -1161,6 +1166,31 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(got, cases.map(|(new, _, kept)| (new, kept, kept, true)));
+    }
+
+    /// R21.1 (D508): a picture written as a text among the tags of a video does not go into one whose
+    /// frames are encoded again, whatever its container, nor for a moment into an MP4 (FFmpeg is told
+    /// not to write it); the other tags do, and all of them where the streams are copied. All made up.
+    #[cfg(unix)]
+    #[test]
+    fn r21_1_a_picture_among_the_tags_goes_into_no_converted_video() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("picture-tag") else { return };
+        clip(&dir, "plain.mp4", None);
+        let picture = format!("com.example.text={}", "QUJD".repeat(400));
+        let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-i", "plain.mp4", "-c", "copy", "-metadata", "title=Made-up title", "-metadata", &picture, "-movflags", "+use_metadata_tags", "phone.mp4"]).status();
+        assert!(made.unwrap().success());
+        let video = |container, encoder| Video { container, encoder, quality: Quality::Medium, audio: true, meta: true };
+        let cases = [("a.mkv", video(1, "mpeg4"), false), ("b.mp4", video(0, "mpeg4"), false), ("c.mkv", video(1, "copy"), true)];
+        let mut got = Vec::new();
+        for (new, v, _) in &cases {
+            let ran = converted(&dir, &op, &probe, ("phone.mp4", new), v, Turn::default());
+            let (about, whole) = read_by_ffmpeg(&dir.join("out").join(new));
+            let told = ran.windows(2).any(|a| a == ["-metadata", "com.example.text="]);
+            got.push((*new, about.contains("QUJDQUJD"), !told, about.contains("Made-up title"), whole));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, cases.map(|(new, _, kept)| (new, kept, kept, true, true)));
     }
 
     /// #457 (Piero's rule: the original's metadata always go into the new file): when the classic tags

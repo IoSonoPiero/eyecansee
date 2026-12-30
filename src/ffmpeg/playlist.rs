@@ -90,12 +90,16 @@ mod tests {
         let here = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let there = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
         tokio::runtime::Runtime::new().unwrap().block_on(async {
-            there.write("clip.mp4", b"ffconcat version 1.0\nfile other.mp4\n".to_vec()).await.unwrap();
-            for op in [here.clone(), crate::source::Store::Dal(there)] {
-                let got = crate::ffmpeg_files::Input::fetch(&op, "clip.mp4", (&here, ""), &Default::default()).await.map(|_| ());
-                assert_eq!(got, Err(crate::fault::job_failed("clip.mp4", &crate::fault::said(crate::fault::JOB_UNREADABLE, ""))));
+            // An extension of its own: its copy is known among those of the other tests.
+            there.write("clip.listcopy", b"ffconcat version 1.0\nfile other.mp4\n".to_vec()).await.unwrap();
+            for (op, name) in [(here.clone(), "clip.mp4"), (crate::source::Store::Dal(there), "clip.listcopy")] {
+                let got = crate::ffmpeg_files::Input::fetch(&op, name, (&here, ""), &Default::default()).await.map(|_| ());
+                assert_eq!(got, Err(crate::fault::job_failed(name, &crate::fault::said(crate::fault::JOB_UNREADABLE, ""))));
             }
         });
+        let copy = format!("{}-in-{}-", crate::test_copy::NAME, std::process::id());
+        let left: Vec<_> = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(&copy) && n.ends_with(".listcopy")).collect();
+        assert_eq!(left, Vec::<String>::new(), "the copy left");
         // A video turned goes through its own way.
         let turned = crate::video_turn::write(Path::new("no-such-program"), &dir.join("clip.mp4"), (&dir.join("new.mkv"), "new.mkv"), 1, &Default::default(), |_| {});
         assert_eq!(turned, Err(crate::fault::said(crate::fault::JOB_UNREADABLE, "")));

@@ -108,6 +108,22 @@ fn read_tags(program: &Path, file: &Path) -> std::io::Result<Vec<Tag>> {
     listed(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| Error::other(format!("the tags not read: {}", String::from_utf8_lossy(&out.stderr).trim())))
 }
 
+/// The tags of the video `original`, of any kind, that hold a picture written as a text
+/// (`encode::texts::holds_data`), each with no value: FFmpeg writes none of that name then
+/// (`-metadata name=`), as `keep` takes them out of an MP4 (R21.1). The log names them.
+pub(crate) fn pictures_off(program: &Path, original: &Path) -> Vec<Tag> {
+    let tags = read_tags(program, original).unwrap_or_else(|e| {
+        log!("ffmpeg: the tags of {original:?} not looked at for pictures: {e}");
+        Vec::new()
+    });
+    // A name with "=" cannot be told to FFmpeg, which ends it there.
+    let off: Vec<Tag> = tags.into_iter().filter(|(k, v)| !k.contains('=') && crate::encode::texts::holds_data(v.as_bytes())).map(|(k, _)| (k, String::new())).collect();
+    if !off.is_empty() {
+        log!("ffmpeg: not kept in a converted video, they hold a picture: {:?}", off.iter().map(|(k, _)| k).collect::<Vec<_>>());
+    }
+    off
+}
+
 /// The tags of the whole file in FFmpeg's `ffmetadata` format. `None` for another text.
 fn listed(text: &str) -> Option<Vec<Tag>> {
     let mut chars = text.strip_prefix(";FFMETADATA1\n")?.chars();

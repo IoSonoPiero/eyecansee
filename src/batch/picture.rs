@@ -118,11 +118,11 @@ pub(super) async fn read_picture(op: &Store, path: &str, name: &str, job: &Arc<J
 }
 
 /// `work` on the picture at `path`, away from the runtime's threads: given `job` with the layers
-/// shown of a drawing, and what reads the files beside it. Cancel (`p`) also stops a HEIC encoded
-/// (#416).
+/// shown of a drawing and whether it was opened anyway, and what reads the files beside it. Cancel
+/// (`p`) also stops a HEIC encoded (#416).
 pub(super) async fn away<T: Send + 'static>(op: &Store, path: &str, job: &Job, p: &Arc<Progress>, work: impl FnOnce(&Job, crate::model::Sibling) -> Result<T, source::Error> + Send + 'static) -> Result<T, source::Error> {
     let mut j = job.clone();
-    j.shown = j.layers.get(path).cloned();
+    (j.shown, j.anyway) = (j.layers.get(path).cloned(), crate::view_memory::anyway(&j.base, path, false));
     let (sibling, local) = (crate::loader::siblings(op.clone(), path.to_string()), crate::occt::local(op, path));
     let q = p.clone();
     let done = tokio::task::spawn_blocking(move || crate::heic_write::stopping_when(move || q.cancel.load(Ordering::Relaxed), || crate::occt::from_file_as(local, crate::occt_engine::Use::Batch, || work(&j, &sibling)))).await;

@@ -226,10 +226,14 @@ fn the_pages_made_within_the_memory() {
     // The last page cannot be read: an error of it would say that all were made.
     let bytes = broken(tiff(&pages), 59);
     let work = |ram, anyway| Work { options, shown: 0, mark: None, sidecar: None, anyway, stop: Stop::default(), file: "scan.tif".into(), limit: pdf::LIMIT, ram };
-    let at = |ram, anyway| match all_pages(&bytes, "scan.tif", &work(ram, anyway)) {
-        Err((PAGE_FAILED, page)) => page.parse::<usize>().unwrap(),
-        r => panic!("{:?}", r.map(|b| b.len())),
-    };
-    assert!((2..60).contains(&at(96 << 20, false)), "all the pages made first");
-    assert_eq!([at(1 << 30, false), at(96 << 20, true)], [60, 60]);
+    let of = |ram, anyway| all_pages(&bytes, "scan.tif", &work(ram, anyway)).map(|b| b.len());
+    // R14.1: the memory is said, not the page it ended at, which has nothing wrong; so for a page
+    // too large alone.
+    let (memory, last) = (Err((PAGES_TOO_LARGE, String::new())), Err((PAGE_FAILED, "60".to_string())));
+    assert_eq!([of(96 << 20, false), of(1000, false)], [memory.clone(), memory]);
+    assert_eq!([of(1 << 30, false), of(96 << 20, true)], [last.clone(), last]);
+    for (lang, words) in [("en", "Saving all the pages would need more than half of the memory of this computer, so nothing was saved."), ("it", "Salvare tutte le pagine chiederebbe più di metà della memoria di questo computer, quindi non è stato salvato niente.")] {
+        let said = crate::i18n::I18n::new(lang).error(PAGES_TOO_LARGE, "");
+        assert!(said.starts_with(words) && !said.contains('('), "{said}");
+    }
 }

@@ -1877,6 +1877,7 @@ convert-all-pages = Tutte le pagine ({ $total })
 # «Tutte le pagine» spuntata: prima di Salva si fa solo quella mostrata, quindi il peso è il suo.
 convert-page-size = Pagina { $n } di { $total }: { $size } su disco. Vengono salvate tutte.
 convert-page-failed = La pagina { $detail } non si può convertire, quindi non è stato salvato niente. Togli la spunta a Tutte le pagine per salvare solo la pagina mostrata.
+convert-pages-too-large = Salvare tutte le pagine chiederebbe più di metà della memoria di questo computer, quindi non è stato salvato niente. Togli la spunta a Tutte le pagine per salvare solo la pagina mostrata.
 convert-no-meta = L'originale non ha metadati.
 convert-meta-unsupported = Questo formato non può contenere metadati.
 convert-meta-density-only = Questo formato mantiene solo la risoluzione (dpi), se l'originale ce l'ha.
@@ -3173,6 +3174,8 @@ drawing-cad-hint = Tutto il disegno nell'altro formato AutoCAD, nella versione i
 batch-skip-format = { $detail }: EyeCanSee non sa scrivere il suo formato; scegli un altro formato.
 batch-skip-same-size = { $detail }: ha già questa misura, o è più piccola e non viene ingrandita; nessuna copia.
 batch-skip-too-large = { $detail }: chiederebbe più di metà della memoria di questo computer; esclusa.
+# $size: "65535 × 65535", quella chiesta.
+batch-skip-copy-too-large = { $name }: la copia sarebbe di { $size } pixel, più del massimo di circa 537 milioni; esclusa.
 batch-skip-inside = { $detail }: animata; il file nuovo avrebbe solo la prima immagine.
 # Pages of a TIFF; $detail: the page, "scan (pagina 3).tif".
 batch-page-not-made = { $detail } non si può convertire: il nuovo TIFF non è stato creato, perché gli mancherebbe questa pagina.

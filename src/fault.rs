@@ -100,10 +100,11 @@ fn with_name(id: &str) -> bool {
 }
 
 /// The errors sent as "name\u{1}bytes" (`LONGER_THAN_SAID`): their sentence with the name and the
-/// size, said as the program says sizes; `None` for the others. `bold`: for a message window
-/// (`error_md`), the name in bold and kept as it is; otherwise plain (`I18n::t_plain`).
+/// size, said as the program says sizes, or as it is when it is one in pixels (`COPY_TOO_LARGE`);
+/// `None` for the others. `bold`: for a message window (`error_md`), the name in bold and kept as it
+/// is; otherwise plain (`I18n::t_plain`).
 fn with_size(i18n: &I18n, id: &str, detail: &str, bold: bool) -> Option<String> {
-    let (name, bytes) = detail.split_once('\u{1}').filter(|_| id == LONGER_THAN_SAID || id == OVER_HALF_MEMORY)?;
+    let (name, bytes) = detail.split_once('\u{1}').filter(|_| [LONGER_THAN_SAID, OVER_HALF_MEMORY, crate::batch::COPY_TOO_LARGE].contains(&id))?;
     let size = bytes.parse().map_or_else(|_| bytes.to_string(), |n| crate::human::size(i18n, n));
     Some(match bold {
         true => i18n.t_args(id, &[("name", &md(name)), ("size", &size)]),

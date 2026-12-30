@@ -240,7 +240,7 @@ impl Form {
         let drawing = self.drawing.then_some(self.kept.unwrap_or(Drawn::Side(self.side)));
         let sound = (self.audios && self.sound.ready).then_some(Sound { format: self.sound.format, quality: self.sound.quality });
         let one_pdf = if self.joins() && self.one_pdf { file_name(&self.pdf_name) } else { None };
-        Job { format: self.format(), options: self.options, size, filter: self.filter, turn: self.turn(), enlarge: self.enlarge, video, audio: self.audio, sound, base: String::new(), drawing, layers: Default::default(), shown: None, tag: String::new(), tag_turned: String::new(), page: String::new(), one_pdf }
+        Job { format: self.format(), options: self.options, size, filter: self.filter, turn: self.turn(), enlarge: self.enlarge, video, audio: self.audio, sound, base: String::new(), drawing, layers: Default::default(), shown: None, anyway: false, tag: String::new(), tag_turned: String::new(), page: String::new(), one_pdf }
     }
 
     /// The job with what the names of the copies of Custom… say (`Job::named`): the size of the

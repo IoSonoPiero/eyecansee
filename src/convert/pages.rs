@@ -15,6 +15,13 @@ use crate::transform::Turn;
 /// A page could not be read or encoded, so nothing was saved; with its number.
 pub(super) const PAGE_FAILED: &str = "convert-page-failed";
 
+/// A page, or those made with the file they make, would take over half of the memory: nothing was saved,
+/// and no page is at fault (R14.1).
+const PAGES_TOO_LARGE: &str = "convert-pages-too-large";
+
+/// How the errors of `PAGES_TOO_LARGE` begin, for the log.
+const MEMORY: &str = "too large for the memory";
+
 /// The formats whose files hold several pages.
 fn many(f: Format) -> bool {
     matches!(f, Format::Tiff | Format::Pdf)
@@ -127,12 +134,16 @@ fn all_pages(bytes: &[u8], name: &str, work: &Work) -> Result<Vec<u8>, Error> {
                 made.push(original.encode(&o)?);
                 // The pages made stay there until the new file is, as large as they together.
                 let need = (bytes.len() + 2 * made.iter().map(Vec::len).sum::<usize>()) as u64;
-                if !work.anyway && crate::thumb_memory::over_half(need, work.ram) { Err(format!("too large for the memory with those before: {} MiB", need >> 20)) } else { Ok(()) }
+                if !work.anyway && crate::thumb_memory::over_half(need, work.ram) { Err(format!("{MEMORY} with those before: {} MiB", need >> 20)) } else { Ok(()) }
             }
         });
         page.map_err(|e| {
             log!("save as: page {} of {name:?} not made: {e}", n + 1);
-            if e == pdf::PAST_LIMIT { past_limit() } else { (PAGE_FAILED, (n + 1).to_string()) }
+            match e {
+                e if e == pdf::PAST_LIMIT => past_limit(),
+                e if e.starts_with(MEMORY) => (PAGES_TOO_LARGE, String::new()),
+                _ => (PAGE_FAILED, (n + 1).to_string()),
+            }
         })?;
     }
     match work.options.format {
@@ -147,7 +158,7 @@ fn all_pages(bytes: &[u8], name: &str, work: &Work) -> Result<Vec<u8>, Error> {
 fn page(bytes: &[u8], name: &str, shown: bool, work: &Work, ram: u64) -> Result<(Original, Options), String> {
     let size = bytes.len() as u64;
     if !work.anyway && let Some(need) = crate::view_memory::estimate(bytes, size, name, crate::view_memory::Use::Whole).over_half(bytes.len(), size, name, ram) {
-        return Err(format!("too large for the memory: {} MiB", need >> 20));
+        return Err(format!("{MEMORY}: {} MiB", need >> 20));
     }
     let image = crate::decode::decode_full(bytes, name)?;
     let turn = if shown { work.options.turn } else { Turn::default() };

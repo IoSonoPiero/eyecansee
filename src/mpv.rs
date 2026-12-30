@@ -436,9 +436,9 @@ pub const INFO_TIMEOUT: &str = "video-info-timeout";
 pub const CANNOT_OPEN: &str = "video-cannot-open";
 
 /// One frame of the video, at most `side` on the longer side. For a thumbnail, at a tenth of the
-/// video (the first ones are often black). `side` 0, the slideshow: at full size, and the first
-/// frame, the one the video starts playing from (at a tenth, the picture jumped as the video
-/// began: Piero, 2026-11-18).
+/// video (the first ones are often black). `side` 0, the slideshow: at full size, within the
+/// largest texture as a photo (`decode::MAX_SIDE`), and the first frame, the one the video starts
+/// playing from (at a tenth, the picture jumped as the video began: Piero, 2026-11-18).
 pub fn still(input: Input, side: u32) -> Result<RgbaImage, String> {
     still_with(input, side, &[])
 }
@@ -475,7 +475,8 @@ pub(crate) fn still_with(input: Input, side: u32, more: &[(&str, &str)]) -> Resu
         }
     }
     let size = mpv.size().ok_or(NO_PICTURE)?;
-    let img = mpv.draw(fit(size, side), false);
+    // It becomes a texture: within the largest side of one, past which the program ends (R22.1).
+    let img = mpv.draw(fit(size, if side == 0 { crate::decode::MAX_SIDE } else { side }), false);
     Ok(match mpv.rotation() {
         90 => image::imageops::rotate90(&img),
         180 => image::imageops::rotate180(&img),
@@ -952,6 +953,8 @@ pub(crate) mod tests {
         for (w, h) in [grabbed, still] {
             assert!(w > 0 && h > 0 && u64::from(w) * u64::from(h) <= super::DRAWN_MOST, "{w} × {h}");
         }
+        // R22.1: the still becomes a texture, whose longest side the graphics card limits.
+        assert!(still.0.max(still.1) <= crate::decode::MAX_SIDE, "the still of the slideshow, {still:?}, larger than a texture");
     }
 
     /// 30 s of a Matroska video with sound whose frames all fail to decode: an H.264 track marked
