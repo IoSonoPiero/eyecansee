@@ -362,6 +362,8 @@ fn platters(disk: &Path) -> bool {
 #[cfg(not(windows))]
 fn mount_table() -> String {
     #[cfg(test)]
+    TABLES_READ.set(TABLES_READ.get() + 1);
+    #[cfg(test)]
     if let Some(made_up) = MOUNTS.with_borrow(Clone::clone) {
         return made_up;
     }
@@ -372,6 +374,8 @@ fn mount_table() -> String {
 thread_local! {
     /// A mount table made by a test, in place of the system's, for `mounted_in`.
     pub(crate) static MOUNTS: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// How many times the table was read.
+    static TABLES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The disks and the shares mounted at one of `paths` of this computer, or below one: where, and
@@ -379,6 +383,12 @@ thread_local! {
 /// above each path are read, never what is mounted; no link at or below a path is followed.
 #[cfg(not(windows))]
 pub(crate) fn mounted_in<'a>(paths: impl Iterator<Item = &'a Path>) -> Vec<(PathBuf, bool)> {
+    // With no path the table is not read: with the menu open this is asked at every frame (audit
+    // 30/12 N05.4).
+    let mut paths = paths.peekable();
+    if paths.peek().is_none() {
+        return Vec::new();
+    }
     let table = mount_table();
     let mounts: Vec<(PathBuf, bool)> = table
         .lines()
@@ -454,6 +464,19 @@ pub(crate) mod pretend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit 30/12 N05.4: with no folder among the items the mount table is not read.
+    #[cfg(not(windows))]
+    #[test]
+    fn no_folder_no_mount_table() {
+        TABLES_READ.set(0);
+        assert!(mounted_in(std::iter::empty()).is_empty());
+        assert_eq!(TABLES_READ.get(), 0);
+        MOUNTS.set(Some("made-up /made-up/a ext4 rw 0 0\n".into()));
+        assert_eq!(mounted_in([Path::new("/made-up")].into_iter()).len(), 1);
+        MOUNTS.set(None);
+        assert_eq!(TABLES_READ.get(), 1);
+    }
 
     /// D460: FAT and exFAT always, the disks of a computer never, and never asked where they are; one
     /// not known (FUSE here) if it is external.

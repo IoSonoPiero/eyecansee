@@ -54,6 +54,7 @@ impl App {
         let text = paths.iter().map(|p| self.display(p)).collect::<Vec<_>>().join("\n");
         ctx.copy_text(text.clone());
         self.clip = Some(transfer::Clip { op: loader.store(), base: self.base.clone(), paths, cut, text });
+        self.grid_shown.copied.take();
     }
 
     /// Where a paste can go: a folder of the open source, not its root on a phone, not a trash.
@@ -421,7 +422,8 @@ impl App {
     /// with a folder chosen Enter cancels too, Delete waits for the reading of the folders' first
     /// level, and a warning appears if they hold something the grid does not show.
     pub(crate) fn delete_window(&mut self, ctx: &egui::Context) {
-        let Some(asked) = self.delete_restore.delete_confirm.clone() else { return };
+        // Taken, not copied at every frame with all its items (audit 30/12 N04.7): put back unless answered.
+        let Some(asked) = self.delete_restore.delete_confirm.take() else { return };
         let (paths, how) = (&asked.paths, asked.how());
         let folders = paths.iter().any(|p| p.ends_with('/')) && !source::is_trash(&paths[0]);
         // The button says what happens: to the trash, or deleted for good.
@@ -460,7 +462,7 @@ impl App {
                 self.stop_delete_check();
                 self.delete_restore.delete_confirm = None;
             }
-            None => {}
+            None => self.delete_restore.delete_confirm = Some(asked),
         }
     }
 

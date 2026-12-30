@@ -65,6 +65,8 @@ pub(crate) struct Shown {
     pub(crate) clicked: Option<String>,
     /// The open folder is in order of resolution (#449), not of the order chosen.
     pub(crate) by_pixels: Option<crate::pixel_order::ByPixels>,
+    /// The paths of `App::clip`, for the marks of the cells (`App::clip_badge`); let go when they change.
+    pub(crate) copied: std::cell::RefCell<Option<std::collections::HashSet<String>>>,
 }
 
 impl App {
