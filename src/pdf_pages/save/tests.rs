@@ -1137,17 +1137,17 @@ fn the_viewer_reads_the_file_saved() {
     assert!(h.app.pdf.docs[&path].shown < 2);
 }
 
-/// Old engines, a plan longer than the engine takes, a file too large, the trash: off, each with
-/// its reason, before anything is asked.
+/// Old engines, a plan longer than the engine takes, the trash: off, each with its reason, before
+/// anything is asked. A file too large: `a_pdf_too_large_for_the_memory_says_so_of_a_pdf`.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn what_cannot_be_saved_says_why() {
     if own("what_cannot_be_saved_says_why") {
         return;
     }
-    for mark in ["+old", "+hayro"] {
+    for (mark, why) in [("+old", "pdfpages-old-engine"), ("+hayro", "pdfpages-backup-engine")] {
         let (h, _) = opened(&format!("pages-off{mark}"), &fake::with_mark(fake::file(3, None), mark));
-        assert!(h.app.pdf_pages_save_off(&Ask::SaveAs).is_some(), "{mark}");
+        assert_eq!(h.app.pdf_pages_save_off(&Ask::SaveAs), Some(h.app.i18n.t(why)), "{mark}");
     }
     let (mut h, _) = opened("pages-off-many", &fake::file(26_000, None));
     without_2(&mut h);
@@ -1156,7 +1156,11 @@ fn what_cannot_be_saved_says_why() {
     change(&mut h, |o| assert!(o.remove(&(1..25_999).step_by(2).collect::<Vec<_>>())));
     assert_eq!(h.app.pdf_pages_save_off(&Ask::Save), Some(h.app.i18n.t("pdfpages-too-many")));
     assert_eq!(h.app.pdf_pages_save_off(&Ask::Leave(After::Close)), None);
-    assert!(guard().exists());
+    // The same page, were its PDF in the trash.
+    h.app.pdf_pages.page.as_mut().unwrap().path = format!("made-up/{}/doc.pdf", crate::trash::TRASH_DIR);
+    for ask in [Ask::Save, Ask::SaveAs, Ask::Extract] {
+        assert_eq!(h.app.pdf_pages_save_off(&ask), Some(h.app.i18n.t("off-trash-change")), "{ask:?}");
+    }
 }
 
 /// Whether it is the same file goes by its size and time on this computer, by its bytes for the
