@@ -361,7 +361,7 @@ impl App {
         // A folder read before is read again: its changes made meanwhile were seen only after F5,
         // as only the open folder is watched (audit 1.7). On this computer it is shown at once
         // meanwhile; on another place (a share, a phone, a server) the grid turns until the place
-        // answers (Piero, 10/12 evening: «né l'elenco di prima», `share_wait`).
+        // answers (Piero, 10/12 evening: not even the list of before, `share_wait`).
         if self.listings.contains_key(&dir) {
             self.relist(dir.clone());
         }

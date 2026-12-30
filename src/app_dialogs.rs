@@ -310,7 +310,7 @@ const ABOUT_SIDE: f32 = 24.0;
 
 /// The width of About's page: the slogan on one line with some room at its sides, and never
 /// narrower than 460 points, so that every phrase of the warranty stays whole on its line, also
-/// the Italian «Puoi copiarlo, condividerlo e modificarlo…» (Piero, 20/12: «dare un po' di respiro»).
+/// the longer Italian ones (Piero, 20/12: some air around them).
 fn about_width(slogan: f32) -> f32 {
     (slogan + 2.0 * ABOUT_SIDE).ceil().max(460.0)
 }

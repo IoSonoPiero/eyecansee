@@ -1,13 +1,13 @@
 //! The places that are not this computer's disk (shares of the network, phones, servers) are
-//! shown only while they answer (Piero, 10/12 evening: «I file di un posto così si vedono solo se
-//! quel posto ha risposto adesso»). Every request to a place goes through `source::Store`, which
+//! shown only while they answer (Piero, 10/12 evening: the files of such a place are
+//! seen only if it has answered now). Every request to a place goes through `source::Store`, which
 //! tells this module when it starts and how it ends (`start`, `Ticket::end`). The window looks at
 //! the place shown every frame (`App::watch_place`): a request waiting with no answer from the
 //! place for `GIVE_UP`, or an error that says it is out of reach confirmed by a check of its folder,
 //! and the place is lost (`App::leave_place`): back to the home folder, said once in the bar; a
 //! place being entered from another, back where it was (`share_wait`). With nothing asked, the
 //! folder shown is checked every `CHECK_EVERY`, so that a place switched off is found within about
-//! `GIVE_UP` (Piero, 10/12: «10 secondi, non 15»); come back in front, a NAS or a server is checked
+//! `GIVE_UP` (Piero, 10/12: 10 seconds, not 15); come back in front, a NAS or a server is checked
 //! at once, never a phone (Piero, 11/12 evening).
 
 use std::collections::HashMap;
@@ -176,8 +176,8 @@ pub(crate) fn watched<T>(place: Option<String>, f: impl Future<Output = Result<T
 }
 
 /// `watched` for a request that counts what it has received so far in `got` (a copy): every
-/// change of it is an answer, so a slow one that goes on is not lost (Piero, 10/12: «se i dati
-/// arrivano, anche piano, si continua ad aspettare»).
+/// change of it is an answer, so a slow one that goes on is not lost (Piero, 10/12: while
+/// data comes, however slowly, the wait goes on).
 pub(crate) fn watched_counting<T>(place: Option<String>, got: &AtomicU64, f: impl Future<Output = Result<T, Error>>) -> impl Future<Output = Result<T, Error>> {
     counting(place, got, Box::pin(f))
 }
@@ -340,7 +340,7 @@ fn back_in_front(ctx: &egui::Context) -> bool {
 
 /// Whether `place`, the window come back in front (`back`), is checked at once, without waiting
 /// for the next check nor for a click: a NAS or a server with nothing asked of it; never a phone,
-/// never asked by itself (Piero, 11/12 evening: «solo per NAS e server, mai per il telefono»).
+/// never asked by itself (Piero, 11/12 evening).
 fn at_once(place: &str, back: bool) -> bool {
     back && !phone(place) && !asked(place)
 }
@@ -489,8 +489,7 @@ impl App {
     /// (`leave_place`). Left alone, its folder is checked, only with the window in front, so that
     /// a NAS's disks can sleep (Piero, 9/12); come back in front, a NAS or a server at once
     /// (`at_once`), a phone never. A phone busy with a copy or a deletion of ours is not counted
-    /// (Piero, 10/12: «finché c'è una nostra operazione in corso su quel telefono non conta come
-    /// non risponde»).
+    /// (Piero, 10/12: while a job of ours runs on that phone, it does not count as not answering).
     pub(crate) fn watch_place(&mut self, ctx: &egui::Context) {
         let back = back_in_front(ctx);
         let Some(place) = self.place_of(&self.dir) else {
@@ -905,8 +904,8 @@ pub(crate) mod tests {
         a.error.as_deref().is_some_and(|e| e.ends_with(&tail) && !e.contains("**"))
     }
 
-    /// A folder of a share really empty, the share answering (Piero, 10/12 evening: «deve
-    /// continuare a vedersi vuota»): it stays, empty, past `GIVE_UP`, nothing said.
+    /// A folder of a share really empty, the share answering (Piero, 10/12 evening: it must
+    /// still be seen empty): it stays, empty, past `GIVE_UP`, nothing said.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn an_empty_folder_of_a_share_answering_stays_empty() {
@@ -1057,8 +1056,8 @@ pub(crate) mod tests {
     /// for the home folder while a deletion there had no answer, the system gives it up later
     /// (Windows "not found" after 56 s, gvfs EIO after 40 s). It said the share's folder out of
     /// reach, read as one of the home folder on Linux, and nothing on Windows: the file not deleted
-    /// is said, with its place named as the bar said it out of reach (Piero, 17/12: «nel secondo
-    /// messaggio usa lo stesso nome leggibile del primo»), and nothing deleted again.
+    /// is said, with its place named as the bar said it out of reach (Piero, 17/12: the same
+    /// readable name in both messages), and nothing deleted again.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_deletion_given_up_on_a_place_left_is_said_not_done() {

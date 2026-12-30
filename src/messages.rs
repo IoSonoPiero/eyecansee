@@ -730,7 +730,7 @@ impl App {
         if gone {
             log!("device with the open folder unplugged");
             // Gone with the device: its turns not saved cannot be saved any more (`go_home_lost`).
-            // Said as any place out of reach (Piero, 10/12 evening: «la frase unica»).
+            // Said as any place out of reach (Piero, 10/12 evening: one phrase for all).
             let name = name.unwrap_or_else(|| self.place_name());
             self.go_home_lost(ctx, &name);
         }
