@@ -23,7 +23,7 @@ pub struct Sidecar {
 }
 
 /// Larger than any sidecar seen (darktable's with a long history: some hundred KB): not one.
-const MAX: u64 = 8 << 20;
+pub(crate) const MAX: u64 = 8 << 20;
 
 /// The paths a photo's sidecar can have, in the order they are looked for (none for a file that
 /// is not a photo): `foo.CR2.xmp` first, then `foo.xmp`, each with the extension in small and
@@ -112,11 +112,15 @@ pub fn shared(path: &str, found: &str, xmp: &[u8], names: &HashSet<String>) -> b
     surely(path, found).is_none() && sidecar_for(xmp).is_none() && photos_named(path, names).any(|n| n != own)
 }
 
+/// The XML of an XMP packet, without what is before and after it (a BOM, blanks).
+fn xml(xmp: &[u8]) -> String {
+    String::from_utf8_lossy(xmp).trim_start_matches(|c| c != '<').trim_end_matches(|c| c != '>').to_string()
+}
+
 /// `photoshop:SidecarForExtension` of an XMP packet.
 pub fn sidecar_for(xmp: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(xmp);
-    let text = text.trim_start_matches(|c| c != '<').trim_end_matches(|c| c != '>');
-    let doc = roxmltree::Document::parse(text).ok()?;
+    let text = xml(xmp);
+    let doc = roxmltree::Document::parse(&text).ok()?;
     let key = ("http://ns.adobe.com/photoshop/1.0/", "SidecarForExtension");
     doc.descendants().find_map(|n| n.attribute(key).map(str::to_string).or_else(|| n.has_tag_name(key).then(|| n.text().unwrap_or("").trim().to_string())))
 }
@@ -154,13 +158,32 @@ pub async fn is_its(op: &Store, path: &str, found: &str, xmp: &[u8], names: Opti
     belongs(path, found, for_ext.as_deref(), beside)
 }
 
-/// The sidecars of `path` there are (`names`), with their size. Asked with `exists` first: on a
+/// Whether `side`, on this computer, is a link that leads out of its folder, or nowhere: the file it
+/// leads to, perhaps a private one, is not the photo's, and goes neither with its copy nor into it
+/// (audit L30.2, L30.3). A link of a server or a phone is the server's to follow.
+pub(crate) async fn leads_out(op: &Store, side: &str) -> bool {
+    let Some(file) = op.local_file(side) else { return false };
+    let out = move || {
+        let real = |p: &std::path::Path| p.canonicalize().ok();
+        let inside = || real(&file).zip(file.parent().and_then(real)).is_some_and(|(f, dir)| f.starts_with(dir));
+        file.symlink_metadata().is_ok_and(|m| m.is_symlink()) && !inside()
+    };
+    let out = tokio::task::spawn_blocking(out).await.unwrap_or(true);
+    if out {
+        log!("{side:?} is a link out of its folder: not taken as a sidecar");
+    }
+    out
+}
+
+/// The sidecars of `path` there are (`names`), with their size, links out of the folder aside
+/// (`leads_out`). Asked with `exists` first: on a
 /// phone it answers from the folder's listing (the size of a missing file would list the folder
 /// again, each time), on a server it is one request.
 async fn found(op: &Store, path: &str) -> Vec<(String, u64)> {
     let mut out = Vec::new();
     for name in names(path) {
         if op.exists(&name).await
+            && !leads_out(op, &name).await
             && let Ok(size) = op.size(&name).await
         {
             out.push((name, size));
@@ -169,13 +192,18 @@ async fn found(op: &Store, path: &str) -> Vec<(String, u64)> {
     out
 }
 
-/// The sidecar of `path`, if it has one that is its own (`is_its`).
+/// The sidecar of `path`, if it has one that is its own (`is_its`). A file that is not well-formed
+/// XML is not one: whatever it holds would go into the copies of the photo as it is (audit L30.3).
 pub async fn read(op: &Store, path: &str) -> Option<Sidecar> {
     for (name, size) in found(op, path).await {
         if size > MAX {
             continue;
         }
         let Ok(xmp) = op.read(&name).await else { continue };
+        if roxmltree::Document::parse(&xml(&xmp)).is_err() {
+            log!("{name:?} is not XMP: not taken as a sidecar");
+            continue;
+        }
         if is_its(op, path, &name, &xmp, None).await {
             return Some(Sidecar { name: crate::source::name(&name).to_string(), xmp });
         }
@@ -199,6 +227,9 @@ pub async fn key(op: &Store, path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An XMP that says nothing.
+    const EMPTY: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"/>"#;
 
     /// The sidecars follow the photo's name, each in its own pattern, and a free name is free
     /// for the photo and its sidecars together.
@@ -277,14 +308,48 @@ mod tests {
         std::fs::write(dir.join("d/a.NEF"), b"raw").unwrap();
         assert!(rt.block_on(read(&op, "d/a.NEF")).is_none());
         assert_eq!(rt.block_on(key(&op, "d/a.NEF")), "");
-        std::fs::write(dir.join("d/a.xmp"), b"<x:xmpmeta/>").unwrap();
+        std::fs::write(dir.join("d/a.xmp"), EMPTY).unwrap();
         assert_eq!(rt.block_on(read(&op, "d/a.NEF")).unwrap().name, "a.xmp");
         let lightroom = rt.block_on(key(&op, "d/a.NEF"));
-        std::fs::write(dir.join("d/a.NEF.xmp"), b"<x:xmpmeta/> ").unwrap();
+        std::fs::write(dir.join("d/a.NEF.xmp"), format!("{EMPTY} ")).unwrap();
         let s = rt.block_on(read(&op, "d/a.NEF")).unwrap();
-        assert_eq!((s.name.as_str(), s.xmp.len()), ("a.NEF.xmp", 13));
+        assert_eq!((s.name.as_str(), s.xmp.len()), ("a.NEF.xmp", EMPTY.len() + 1));
         let darktable = rt.block_on(key(&op, "d/a.NEF"));
-        assert!(lightroom.starts_with("xmp a.xmp 12 ") && darktable.starts_with("xmp a.NEF.xmp 13 "), "{lightroom} {darktable}");
+        let named = |name: &str, len: usize| format!("xmp {name} {len} ");
+        assert!(lightroom.starts_with(&named("a.xmp", EMPTY.len())) && darktable.starts_with(&named("a.NEF.xmp", EMPTY.len() + 1)), "{lightroom} {darktable}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit L30.3: a file beside a photo that is not XMP is not its sidecar, whatever its name, nor
+    /// is a link that leads out of the photo's folder (or nowhere): what they hold does not go into
+    /// a copy of the photo. A link to a file of the same folder is one.
+    #[test]
+    fn a_link_out_of_the_folder_and_a_text_are_no_sidecar() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-sidecar-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("d")).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let read = |path: &str| rt.block_on(read(&op, path)).map(|s| s.name);
+        // Made up, as all the rest here.
+        std::fs::write(dir.join("d/text.jpg.xmp"), b"made-up text, not XML").unwrap();
+        std::fs::write(dir.join("d/cut.jpg.xmp"), &EMPTY[..EMPTY.len() - 2]).unwrap();
+        assert_eq!((read("d/text.jpg"), read("d/cut.jpg")), (None, None));
+        // After one that is not, the other name is still looked at.
+        std::fs::write(dir.join("d/text.xmp"), EMPTY).unwrap();
+        assert_eq!(read("d/text.jpg").as_deref(), Some("text.xmp"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            std::fs::write(dir.join("outside.xmp"), EMPTY).unwrap();
+            std::fs::write(dir.join("d/shared.xmp"), EMPTY).unwrap();
+            symlink(dir.join("outside.xmp"), dir.join("d/out.jpg.xmp")).unwrap();
+            symlink("shared.xmp", dir.join("d/in.jpg.xmp")).unwrap();
+            symlink("nowhere.xmp", dir.join("d/lost.jpg.xmp")).unwrap();
+            assert_eq!((read("d/out.jpg"), read("d/lost.jpg")), (None, None));
+            assert_eq!(rt.block_on(key(&op, "d/out.jpg")), "");
+            assert_eq!(read("d/in.jpg").as_deref(), Some("in.jpg.xmp"));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
