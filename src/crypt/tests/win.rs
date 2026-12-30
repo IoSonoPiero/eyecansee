@@ -1,6 +1,6 @@
 //! What only Windows can try, on its own disk (NTFS) and with its own programs, in folders of the
-//! tests. Left out of `cargo test`: they change the attributes of files, make links and start other
-//! programs; one after the other in the Windows test machine (`tools/ignored-tests.md`).
+//! tests. Those that change the attributes of files, make links or start other programs are left out of
+//! `cargo test`: one after the other in the Windows test machine (`tools/ignored-tests.md`).
 
 use std::io::BufRead;
 use std::os::windows::fs::{MetadataExt, symlink_file};
@@ -177,8 +177,22 @@ fn crypt_open_elsewhere_live() {
     assert!(done.left.is_empty() && tree_names(&d.at("in")).is_empty());
 }
 
+/// Audit 30/12 X30b.d8: open to be read in a program that lets others delete it, as the viewers and the
+/// indexers do: its name goes at once, not when that program closes it, and so does its folder.
+#[test]
+fn one_open_elsewhere_leaves_its_folder_empty() {
+    let d = Dir::new("win-shared");
+    let src = d.put("in/a.jpg", b"a made-up photo");
+    // Shared for everything, as the standard library opens.
+    let other = std::fs::File::open(&src).unwrap();
+    let done = gone(checked(&[d.at("in")], &d.at("in.zip.age")));
+    assert!(done.left.is_empty() && !d.at("in").exists(), "{done:?}");
+    drop(other);
+}
+
 /// Links put in place of the originals once they were checked: a link to a file, a junction in place
-/// of a folder; and a second name given to a file. What is outside stays.
+/// of a folder; and a second name given to a file, by then (which changes it) or before. What is outside
+/// stays.
 #[test]
 #[ignore = "Windows: mklink and links to files (administrator, or developer mode), in the Windows test machine"]
 fn crypt_links_put_after_the_check_live() {
@@ -186,7 +200,9 @@ fn crypt_links_put_after_the_check_live() {
     // With "\\" only: `mklink` takes "/" for an option, and a link does not follow it.
     let native = |name: &str| d.at(name).components().collect::<PathBuf>();
     let (a, inner, named) = (d.put("in/Trip/a.jpg", b"first"), d.put("in/Trip/sub/x", b"x"), d.put("in/Trip/two names", b"two names"));
+    let late = d.put("in/Trip/two names since", b"named since");
     let (secret, x) = (d.put("outside/secret", b"first"), d.put("outside/x", b"x"));
+    std::fs::hard_link(&named, d.at("outside/other name")).unwrap();
     let ok = checked(&[d.at("in/Trip")], &d.at("Trip.zip.age"));
     std::fs::remove_file(&a).unwrap();
     symlink_file(native("outside/secret"), &a).unwrap();
@@ -194,17 +210,17 @@ fn crypt_links_put_after_the_check_live() {
     std::fs::remove_dir_all(d.at("in/Trip/sub")).unwrap();
     let junction = Command::new("cmd").args(["/c", "mklink", "/J"]).args([native("in/Trip/sub"), native("outside")]).output().unwrap();
     assert!(junction.status.success(), "{}", String::from_utf8_lossy(&junction.stderr));
-    std::fs::hard_link(&named, d.at("outside/other name")).unwrap();
+    std::fs::hard_link(&late, d.at("outside/other name since")).unwrap();
     let done = gone(ok);
     assert_eq!(done.gone, [(named.clone(), Promise::Unsure(Why::OtherName))], "{done:?}");
     let left = |path: &Path| done.left.iter().find(|(p, _)| p == path).map(|(_, why)| why.clone());
     assert_eq!(left(&a), Some(Left::Changed));
-    assert_eq!(left(&inner), Some(Left::Changed));
+    assert_eq!((left(&inner), left(&late)), (Some(Left::Changed), Some(Left::Changed)));
     assert_eq!(left(&d.at("in/Trip/sub")), Some(Left::Changed));
     assert_eq!(left(&d.at("in/Trip")), Some(Left::NotEmpty));
     assert_eq!((std::fs::read(&secret).unwrap(), std::fs::read(&x).unwrap(), std::fs::read(d.at("outside/other name")).unwrap()), (b"first".to_vec(), b"x".to_vec(), b"two names".to_vec()));
-    assert_eq!(tree_names(&d.at("outside")), ["other name", "secret", "x"]);
-    assert_eq!(tree_names(&d.at("in/Trip")), ["a.jpg", "sub"]);
+    assert_eq!(tree_names(&d.at("outside")), ["other name", "other name since", "secret", "x"]);
+    assert_eq!(tree_names(&d.at("in/Trip")), ["a.jpg", "sub", "two names since"]);
 }
 
 /// There and back with paths over 260 characters, written as the program has them ("\\?\C:\"), and

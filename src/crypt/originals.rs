@@ -211,7 +211,7 @@ fn under((hidden, going): (&Path, &Going), path: &Path, expected: &Stamp, (over,
     if !path.symlink_metadata().map_err(refused)?.is_file() {
         return Err(Left::Changed);
     }
-    let same = |stamp: &Stamp| if stamp == expected { Ok(()) } else { Err(Left::Changed) };
+    let same = |stamp: &Stamp| if expected.is(stamp) { Ok(()) } else { Err(Left::Changed) };
     let (file, stamp) = list::open(path).map_err(refused)?;
     same(&stamp)?;
     // Written over, the file would be lost under its other name too, which nobody chose.
@@ -242,7 +242,10 @@ fn under((hidden, going): (&Path, &Going), path: &Path, expected: &Stamp, (over,
         Left::Refused(why) if over => Left::Ruined(why),
         left => left,
     })?;
-    Ok((promise, Stamp::of(&file).ok()))
+    let after = Stamp::of(&file).ok();
+    #[cfg(windows)]
+    let after = after.map(Stamp::undated);
+    Ok((promise, after))
 }
 
 /// How the file is opened: to write in it without emptying it (`over`), and, on Windows, to delete
@@ -384,11 +387,17 @@ fn show(path: &Path, hidden: &Path, file: &File, left: Left) -> Left {
     }
 }
 
-/// The open `file` deleted, once it is closed.
+/// The open `file` deleted, once it is closed: also by a program that has it open to be read, on the disks
+/// that can take its name away before that one closes it (NTFS), or its folder would not be empty.
 #[cfg(windows)]
 fn dispose(file: &File) -> std::io::Result<()> {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FileDispositionInfo, FileDispositionInfoEx, SetFileInformationByHandle};
+    let at_once = FILE_DISPOSITION_INFO_EX { Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS };
+    // SAFETY: a plain structure, alive for the call, of the size said.
+    if unsafe { SetFileInformationByHandle(file.as_raw_handle(), FileDispositionInfoEx, (&raw const at_once).cast(), size_of::<FILE_DISPOSITION_INFO_EX>() as u32) != 0 } {
+        return Ok(());
+    }
     let gone = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // SAFETY: a plain structure, alive for the call, of the size said.
     let ok = unsafe { SetFileInformationByHandle(file.as_raw_handle(), FileDispositionInfo, (&raw const gone).cast(), size_of::<FILE_DISPOSITION_INFO>() as u32) != 0 };

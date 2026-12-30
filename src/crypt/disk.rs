@@ -169,7 +169,8 @@ pub(super) fn volume(dir: &Path) -> Option<String> {
 }
 
 /// What tells the file open as `file` from any other, and one written again from itself: disk, number,
-/// and when anything of it changed last, which no program can set (Linux; Windows says none).
+/// and when anything of it changed last, which no program sets by chance as it does the date (0 on a disk
+/// of Windows that does not say).
 /// `None` on FAT and exFAT, which keep no such number: the system makes one up, another each time.
 pub(super) type Node = (u64, u64, i64, i64);
 
@@ -195,7 +196,7 @@ pub(super) fn node(file: &File) -> std::io::Result<Option<Node>> {
 pub(super) fn node(file: &File) -> std::io::Result<Option<Node>> {
     use std::os::windows::io::AsRawHandle;
     use std::ptr::null_mut;
-    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx, GetVolumeInformationByHandleW};
     let mut kind = [0u16; 64];
     // SAFETY: the buffer is written within the length given (in characters); what is not wanted is null.
     let ok = unsafe { GetVolumeInformationByHandleW(file.as_raw_handle(), null_mut(), 0, null_mut(), null_mut(), null_mut(), kind.as_mut_ptr(), kind.len() as u32) != 0 };
@@ -206,7 +207,10 @@ pub(super) fn node(file: &File) -> std::io::Result<Option<Node>> {
         return Ok(None);
     }
     let (disk, number) = place(file)?;
-    Ok(Some((disk, number, 0, 0)))
+    let mut info = FILE_BASIC_INFO::default();
+    // SAFETY: a plain structure, of the size said, filled by the call on a file that stays open meanwhile.
+    let ok = unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), FileBasicInfo, (&raw mut info).cast(), size_of::<FILE_BASIC_INFO>() as u32) != 0 };
+    Ok(Some((disk, number, if ok { info.ChangeTime } else { 0 }, 0)))
 }
 
 /// What tells the file open as `file` from any other after a restart too: its number, and that of its

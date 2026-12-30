@@ -161,14 +161,17 @@ fn a_file_with_two_names() {
     assert_ne!(held(&mut open), data);
 }
 
-/// Written again with the same bytes, and its date put back by hand: another file all the same.
-#[cfg(target_os = "linux")]
+/// Written again with the same bytes, and its date put back by hand: another file all the same. On Windows
+/// on NTFS (audit 30/12 X30b.d7).
+#[cfg(any(target_os = "linux", windows))]
 #[test]
 fn the_same_bytes_and_date_written_again_stay() {
     let d = Dir::new("same");
     let src = d.put("a", b"the same");
     let date = src.metadata().unwrap().modified().unwrap();
     let ok = checked(std::slice::from_ref(&src), &d.at("a.age"));
+    // The clock of the disk goes on by steps: past the one the file was made at.
+    crate::test_wait::Wait::new().until("a later date on the disk", || d.put("clock", b"made up").metadata().unwrap().modified().unwrap() > date);
     std::fs::write(&src, b"the same").unwrap();
     std::fs::File::options().write(true).open(&src).unwrap().set_modified(date).unwrap();
     let done = destroy_with(ok, &Progress::default(), |_| OVER);

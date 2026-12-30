@@ -33,6 +33,18 @@ impl Stamp {
         let of_file = |s: &Self| (s.len, s.modified, s.node.map(|(disk, number, ..)| (disk, number)));
         of_file(self) == of_file(now)
     }
+
+    /// Whether `now` is the file expected as `self` says; one `undated` changes meanwhile.
+    pub(super) fn is(&self, now: &Self) -> bool {
+        self == now || (cfg!(windows) && matches!(self.node, Some((_, _, 0, 0))) && self.renamed(now))
+    }
+
+    /// Without when anything of it changed last: what is known, from one of its names being deleted, of a file
+    /// with another, which Windows changes only once that is over.
+    #[cfg(windows)]
+    pub(super) fn undated(self) -> Self {
+        Self { node: self.node.map(|(disk, number, ..)| (disk, number, 0, 0)), ..self }
+    }
 }
 
 /// A file or a folder to encrypt.
