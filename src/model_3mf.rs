@@ -361,7 +361,7 @@ fn mesh_part(b: &mut Builder, files: &mut Files, model: &Model, object: Node, me
     b.add_textured(pos, tris, colors, place)
 }
 
-/// XML of 3D formats: a DTD is allowed (X3D has one), its entities stay limited by roxmltree;
+/// XML of 3D formats: a DTD is allowed (X3D has one), its entities counted first (`parse_within`);
 /// the nodes at most those of the format that allows the most (`tree_most`), each format's own
 /// set by `parse_xml`.
 pub(crate) fn xml_options<'a>() -> roxmltree::ParsingOptions<'a> {
@@ -414,9 +414,16 @@ pub(crate) fn parse_xml(text: &str, limit: crate::model_limit::Limit) -> Result<
 fn parse_within<'t>(text: &'t str, limit: crate::model_limit::Limit, left: &mut Tree) -> Result<Document<'t>, String> {
     let (nodes, attributes) = tree_most(limit);
     let refused = |n: usize| crate::model_limit::too_many(crate::model_limit::MEMORY, n);
-    let equals = text.bytes().filter(|&b| b == b'=').count();
+    let written = |t: &str| t.bytes().filter(|&b| b == b'=').count();
+    let equals = written(text).saturating_add(entities_made(text, &written));
     if equals > left.attributes {
         return Err(refused(attributes));
+    }
+    // roxmltree keeps each piece of a text by itself until the text ends, 24 bytes besides its letters.
+    let made = entities_made(text, &|v| v.len().max(ENTITY_LEAST));
+    let most = may_unpack(text.len() as u64).min(MAX_UNPACKED);
+    if made as u64 > most {
+        return Err(crate::model_limit::too_many(crate::model_limit::MEMORY, most));
     }
     let options = roxmltree::ParsingOptions { allow_dtd: limit != crate::model_limit::THREE_MF, nodes_limit: u32::try_from(left.nodes).unwrap_or(u32::MAX), ..xml_options() };
     let doc = Document::parse_with_options(text, options).map_err(|e| match e {
@@ -426,6 +433,38 @@ fn parse_within<'t>(text: &'t str, limit: crate::model_limit::Limit, left: &mut 
     left.nodes = left.nodes.saturating_sub(doc.descendants().count());
     left.attributes -= equals;
     Ok(doc)
+}
+
+/// What a reference to an entity counts at least in `entities_made`.
+const ENTITY_LEAST: usize = 32;
+
+/// How much the references of the XML `text` to the entities of its doctype make, `count` of each
+/// value, counted without reading it and never less than roxmltree makes: every `<!ENTITY` counts, in
+/// a comment too, and every reference. roxmltree copies an entity at each reference, with no limit: one
+/// of 1 MB named 100,000 times asked for 100 GB, already for a thumbnail (audit 30/12, as N25.1 for the
+/// SVGs, `decode::svg_limit`).
+fn entities_made(text: &str, count: &dyn Fn(&str) -> usize) -> usize {
+    const BLANKS: [char; 4] = [' ', '\t', '\n', '\r'];
+    let mut declared = HashMap::<&str, Vec<&str>>::new();
+    for after in text.split("<!ENTITY").skip(1) {
+        // Of `text`, not only up to the next `<!ENTITY`, which may be inside the value.
+        let after = &text[after.as_ptr() as usize - text.as_ptr() as usize..];
+        let Some((name, value)) = after.strip_prefix(BLANKS).and_then(|d| d.trim_start_matches(BLANKS).split_once(BLANKS)) else { continue };
+        let value = value.trim_start_matches(BLANKS);
+        let Some(quote) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) else { continue };
+        declared.entry(name).or_default().extend(value[1..].split_once(quote).map(|(v, _)| v));
+    }
+    if declared.is_empty() {
+        return 0;
+    }
+    let names = |t: &str, made: &dyn Fn(&str) -> usize| t.split('&').skip(1).filter_map(|r| r.split_once(';')).fold(0usize, |n, (name, _)| n.saturating_add(made(name)));
+    // An entity may name others, 10 one inside the other: roxmltree refuses more.
+    let mut made = HashMap::<&str, usize>::new();
+    for _ in 0..10 {
+        let inside = |name: &str| made.get(name).copied().unwrap_or(0);
+        made = declared.iter().map(|(name, values)| (*name, values.iter().fold(0usize, |n, v| n.saturating_add(count(v)).saturating_add(names(v, &inside))))).collect();
+    }
+    names(text, &|name| made.get(name).copied().unwrap_or(0))
 }
 
 #[cfg(test)]
@@ -455,6 +494,38 @@ pub(crate) fn text(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// Audit 30/12 (N25.1 for 3D models): the text the entities of a doctype make is counted before
+    /// the XML is read. roxmltree copies an entity at each reference, with no limit: one of 64 KB
+    /// named 1024 times makes 64 MB from a file of 70 KB, and as many GB as wanted from a larger one.
+    /// Made-up Collada, AMF and X3D, the entity in an attribute and in a text.
+    #[test]
+    fn entities_counted_before_the_xml_is_read() {
+        let named = |root: &str, value: &str, times: usize, attribute: bool| {
+            let all = "&e;".repeat(times);
+            let (a, t) = if attribute { (all.as_str(), "") } else { ("a", all.as_str()) };
+            format!(r#"<!DOCTYPE {root} [<!ENTITY x "1234567890"><!ENTITY e "{value}">]><{root}><b c="{a}"/>{t}</{root}>"#)
+        };
+        for (limit, root) in [(crate::model_limit::COLLADA, "COLLADA"), (crate::model_limit::AMF, "amf"), (crate::model_limit::X3D, "X3D")] {
+            for (value, times) in [(" ".repeat(64 << 10), 1024), ("&x;".repeat(255), 8000)] {
+                for attribute in [true, false] {
+                    let text = named(root, &value, times, attribute);
+                    let (r, peak) = crate::test_alloc::peak(|| parse_xml(&text, limit).map(|_| ()));
+                    assert!(r.as_ref().is_err_and(|e| e.starts_with(crate::model_limit::MEMORY)), "{root}, attribute {attribute}: {r:?}, {} MiB held", peak >> 20);
+                    assert!(peak < 1 << 20, "{root}, attribute {attribute}: {} MiB held", peak >> 20);
+                }
+            }
+            // An entity used as they are in real files.
+            let text = named(root, "made up &x;", 100, true);
+            let doc = parse_xml(&text, limit).unwrap();
+            assert_eq!(doc.descendants().find_map(|n| n.attribute("c")).map(str::len), Some(100 * 18));
+        }
+        // The attributes an entity makes count as those written in the file.
+        let text = named("X3D", "<i a='1' b='2'/>", 100, false);
+        let within = |attributes| parse_within(&text, crate::model_limit::X3D, &mut Tree { nodes: 1000, attributes }).map(|_| ());
+        assert_eq!(within(300), Ok(()));
+        assert!(within(150).is_err_and(|e| e.starts_with(crate::model_limit::MEMORY)));
+    }
 
     fn zip(model: &str) -> Vec<u8> {
         let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
