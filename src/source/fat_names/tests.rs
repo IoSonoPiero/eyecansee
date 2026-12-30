@@ -474,6 +474,37 @@ fn a_new_file_has_all_its_clusters_before_its_name() {
     assert!(std::fs::read(dir.join("new.jpg")).unwrap() == photo);
 }
 
+/// Audit 30/12 N04.1 and K30b.5: the undo of a move of many files to a stick writes the whole disk once for many of them, not
+/// once for each, and all of it before it is said ended; the folders of a merge go and come back as any other of a stick.
+#[test]
+fn the_undo_of_many_is_written_off_together() {
+    use crate::file_undo::{Entry, Record, Undoing, back_with, undo};
+    let s = stick("undo-many");
+    let other = |_: &Path, _: &Path| Err(std::io::ErrorKind::CrossesDevices.into());
+    let written = || s.steps().iter().filter(|s| s.starts_with("disk ")).count();
+    let u = Arc::new(Undoing::default());
+    let names: Vec<String> = (0..super::going::MOST + 5).map(|n| format!("{n:03}.jpg")).collect();
+    for n in &names {
+        std::fs::write(s.dir.join("stick/b").join(n), "made up").unwrap();
+        back_with(&s.dir.join("pc/back").join(n), &s.dir.join("stick/b").join(n), &u, other).unwrap();
+    }
+    assert!(names.iter().all(|n| s.dir.join("pc/back").join(n).exists() && !s.dir.join("stick/b").join(n).exists()));
+    assert_eq!(written(), 1, "one for each");
+    let entry = |from: &str, to: &str| {
+        let (from_abs, to_abs) = (s.dir.join(from), s.dir.join(to));
+        Entry { from: from_abs, to: to_abs, to_path: to.into(), from_path: from.into(), stamp: None, replaced: None, original: None }
+    };
+    std::fs::create_dir(s.dir.join("stick/b/merged")).unwrap();
+    let entries = vec![entry("stick/a/merged", "stick/b/merged")];
+    let rec = Record { cut: true, saved: false, to: s.op.clone(), to_base: "made up".into(), from_base: "made up".into(), entries };
+    let report = s.rt.block_on(undo(rec, None, u));
+    assert!(report.left.is_empty() && report.rest.is_empty(), "{report:?}");
+    assert!(s.dir.join("stick/a/merged").is_dir() && !s.dir.join("stick/b/merged").exists());
+    let steps = s.steps();
+    assert!(steps.iter().any(|s| s.starts_with("disk stick/b")), "the folder removed, and the files before, not written off: {steps:?}");
+    assert!(steps.iter().any(|s| s == "folder stick/a"), "the folder made not written: {steps:?}");
+}
+
 /// The other removals of ours on a stick are held too: the undo of a move, all together, a file given up, and the
 /// file a kept version takes the name of.
 #[test]
