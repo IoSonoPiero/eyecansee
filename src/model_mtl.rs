@@ -30,6 +30,28 @@ fn roughness_of(ns: f32) -> f32 {
     1.0 - (ns.clamp(0.0, 1000.0) / 1000.0).sqrt()
 }
 
+/// The text of a `.mtl` with its colours of three numbers each: with fewer the library stops. One
+/// alone stands for the three, as the format says; a missing one is taken as the first, and a line
+/// without any is left out (audit 30/12, C30b.8).
+pub(crate) fn whole_colours(mtl: &str) -> String {
+    let mut out = String::with_capacity(mtl.len());
+    for line in mtl.lines() {
+        let mut words = line.split_whitespace();
+        let numbers: Vec<&str> = match words.next() {
+            Some("Ka" | "Kd" | "Ks" | "Ke") => words.take_while(|w| w.parse::<f32>().is_ok()).take(3).collect(),
+            _ => vec![""; 3],
+        };
+        if numbers.len() == 3 {
+            out.push_str(line);
+        } else if let Some(first) = numbers.first() {
+            let at = |i: usize| numbers.get(i).unwrap_or(first);
+            out.extend([line.split_whitespace().next().unwrap_or_default(), " ", first, " ", at(1), " ", at(2)]);
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// "-bm 0.5 wood_normal.png": the options before the name left out.
 fn file_name(t: &str) -> &str {
     if t.starts_with('-') { t.rsplit(' ').next().unwrap_or(t) } else { t }
@@ -39,9 +61,9 @@ fn file_name(t: &str) -> &str {
 /// height map in grey (classic `map_Bump`), which would light the model wrongly.
 fn normal_map(b: &mut Builder, name: &str, sibling: Sibling) -> u16 {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    let Some(img) = [name, base].into_iter().find_map(sibling).and_then(|d| image::load_from_memory(&d).ok()) else { return 0 };
-    let img = img.to_rgba8();
-    if is_normal_map(&img) { b.texture(img) } else { 0 }
+    let Some((img, cut)) = [name, base].into_iter().find_map(sibling).and_then(|d| crate::model::picture(&d)) else { return 0 };
+    let img = img.into_rgba8();
+    if is_normal_map(&img) { b.keep((img.into(), cut)) } else { 0 }
 }
 
 /// Bluish on average, as normal maps are (pointing out of the surface is blue), and not grey.
@@ -86,6 +108,24 @@ mod tests {
         assert!((s.roughness - 0.5).abs() < 1e-6 && s.metallic == 0.0, "{s:?}");
         let s = surface(&material("newmtl a\nPr 0.2\nPm 1\nKe 0 0.5 0\n"), &mut b, &none).unwrap();
         assert_eq!((s.roughness, s.metallic, s.glow), (0.2, 1.0, [0.0, 0.5, 0.0]));
+    }
+
+    /// Audit 30/12, C30b.8: a colour with one number, which the format allows (it stands for the
+    /// three), stopped the library: the OBJ did not open at all.
+    #[test]
+    fn colours_with_fewer_numbers_than_three() {
+        let obj = "mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl a\nf 1 2 3\n";
+        let color = |kd: &str| {
+            let mtl = format!("newmtl a\n{kd}\nKa 1\nKs 0\n\tKe 0 0\nNs 10\n");
+            let m = crate::model::parse_with(obj.as_bytes(), "a.obj", &|n| (n == "m.mtl").then(|| mtl.clone().into_bytes())).unwrap();
+            m.colors.first().copied()
+        };
+        assert_eq!(color("Kd 0.8"), Some([204; 3]));
+        assert_eq!(color("Kd 1 0"), Some([255, 0, 255]));
+        assert_eq!(color("Kd 1 0 0"), Some([255, 0, 0]));
+        assert_eq!(color("Kd 1 0 0 # red"), Some([255, 0, 0]));
+        assert_eq!(color("Kd"), None);
+        assert_eq!(color("Kd 1 # white"), Some([255; 3]));
     }
 
     #[test]

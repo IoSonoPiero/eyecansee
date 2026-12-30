@@ -117,14 +117,19 @@ fn answer_cut_short() {
 }
 
 /// Counts past the caps are refused before a byte is read, as the cap of the triangles says
-/// (`model_limit::OTHER`): no memory asked for them, no wait for bytes that never come.
+/// (`model_limit::OTHER`): no memory asked for them, no wait for bytes that never come, and the
+/// engine that would send them is stopped.
 #[test]
 fn counts_past_the_caps() {
     let t = Instant::now();
-    let e = said_by("huge", &format!("{HELLO_SH}echo 'ok 4000000000 4000000000 1'\nexec sleep 600\n"), LONG);
-    assert_eq!(e, Err(OTHER.error()));
-    let e = said_by("points", &format!("{HELLO_SH}echo 'ok 99999999999 1 0'\nexec sleep 600\n"), LONG);
-    assert_eq!(e, Err(too_many(OFFERED, OTHER.offered())));
+    for (name, counts, error) in [("huge", "4000000000 4000000000 1", OTHER.error()), ("points", "99999999999 1 0", too_many(OFFERED, OTHER.offered()))] {
+        let dir = Scratch::new(&format!("eyecansee-occt-engine-{name}"));
+        let model = dir.join("model.step");
+        std::fs::write(&model, format!("{HELLO_SH}echo $$ > \"$2.pid\"\necho 'ok {counts}'\nexec sleep 600\n")).unwrap();
+        assert_eq!(read(&fake(&dir), &model, 0, Use::Viewer, LONG), Err(error), "{name}");
+        let pid: u32 = std::fs::read_to_string(dir.join("model.step.pid")).unwrap().trim().parse().unwrap();
+        assert!(gone(pid), "{name}: the engine {pid} is still there");
+    }
     assert!(t.elapsed() < Duration::from_secs(600), "{:?}", t.elapsed());
 }
 

@@ -24,6 +24,7 @@ mod msg;
 mod original;
 #[cfg(feature = "pdf")]
 mod pdf_load;
+mod siblings;
 mod trash_folders;
 mod turn;
 
@@ -35,6 +36,7 @@ pub(crate) use pdf_load::on_disk as pdf_on_disk;
 pub(crate) use pdf_load::LAYERS_ASKED;
 
 pub(crate) use msg::replaced;
+pub(crate) use siblings::{siblings, siblings_told};
 pub use msg::Msg;
 pub use turn::Made;
 
@@ -502,16 +504,6 @@ fn frames(bytes: Vec<u8>, path: String, tx: Sender<Msg>, ctx: Context) {
             ctx.request_repaint();
         }
     });
-}
-
-/// The files next to a 3D model (`model::Sibling`), read from its source. Called from a blocking
-/// thread (`spawn_blocking`), which may wait for the runtime.
-pub(crate) fn siblings(op: Store, model: String) -> impl Fn(&str) -> Option<Vec<u8>> + Send + 'static {
-    let rt = Handle::current();
-    move |rel| {
-        let path = crate::model::sibling_path(&model, rel)?;
-        rt.block_on(op.read(&path)).ok()
-    }
 }
 
 /// `m`, about paths of the source `base` (`Msg::At`).

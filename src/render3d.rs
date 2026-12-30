@@ -98,7 +98,12 @@ impl View {
 
     /// Turned by `dx`, `dy` radians about the axes of the screen, like a trackball: the same way
     /// whatever the model shows, all the way round, and both at once along the diagonal.
+    /// A number that is not one, from the pointer's driver, changes nothing (audit 30/12, N55.d9): the
+    /// model was gone for good. So for `move_by` and `zoom_by`.
     pub fn turn(&mut self, dx: f32, dy: f32) {
+        if !(dx.is_finite() && dy.is_finite()) {
+            return;
+        }
         let m = mul3(&screen_turn(dx, dy), &self.turned);
         // Kept a true rotation, rounding errors of many small turns taken out (Gram-Schmidt).
         let norm = |v: [f32; 3]| {
@@ -111,8 +116,17 @@ impl View {
         let z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
         self.turned = [x, y, z];
     }
+    /// Moved by `dx`, `dy`, in parts of the short side.
+    pub fn move_by(&mut self, dx: f32, dy: f32) {
+        let pan = [self.pan[0] + dx, self.pan[1] + dy];
+        if pan.iter().all(|v| v.is_finite()) {
+            self.pan = pan;
+        }
+    }
     pub fn zoom_by(&mut self, f: f32) {
-        self.zoom = (self.zoom * f).clamp(0.05, 200.0);
+        if f.is_finite() {
+            self.zoom = (self.zoom * f).clamp(0.05, 200.0);
+        }
     }
 }
 
@@ -448,6 +462,25 @@ mod tests {
 
     fn lit_pixels(img: &RgbaImage) -> usize {
         img.pixels().filter(|p| p[0] > 120).count()
+    }
+
+    /// Audit 30/12, N55.d9: a number that is not one, from the driver of a mouse, left the view without
+    /// a turn or a zoom for good: the model was gone until its file was opened again.
+    #[test]
+    fn a_move_that_is_not_a_number_changes_nothing() {
+        let start = View::angles(0.3, 0.2);
+        for odd in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut v = start;
+            v.turn(odd, 0.0);
+            v.turn(0.0, odd);
+            v.zoom_by(odd);
+            v.move_by(odd, 0.1);
+            v.move_by(0.1, odd);
+            assert_eq!((v.turned, v.zoom, v.pan), (start.turned, start.zoom, start.pan), "{odd}");
+        }
+        let mut v = start;
+        v.move_by(0.25, -0.5);
+        assert_eq!(v.pan, [0.25, -0.5]);
     }
 
     #[test]

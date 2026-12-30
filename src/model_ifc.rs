@@ -12,7 +12,7 @@ pub fn read(bytes: &[u8]) -> Result<Mesh, String> {
     if !bytes.starts_with(b"ISO-10303-21") {
         return Err("not an IFC file".into());
     }
-    let result = ifc_lite_processing::process_geometry(bytes);
+    let result = geometry(bytes)?;
     let mut b = Builder::up_to(crate::model_limit::IFC);
     for m in result.meshes {
         if m.color[3] < MIN_ALPHA || m.ifc_type.eq_ignore_ascii_case("IfcSpace") {
@@ -27,9 +27,38 @@ pub fn read(bytes: &[u8]) -> Result<Mesh, String> {
     b.finish(true)
 }
 
+/// The geometry of the elements, on threads with the stack the library asks for: it goes down
+/// nested parts one inside the other, and on the usual threads a file made for it overflowed them.
+fn geometry(bytes: &[u8]) -> Result<ifc_lite_processing::ProcessingResult, String> {
+    let work = || {
+        #[cfg(test)]
+        tests::RAN_ON.lock().unwrap().push((bytes.len(), std::thread::current().name().unwrap_or_default().to_string()));
+        ifc_lite_processing::process_geometry(bytes)
+    };
+    ifc_lite_processing::run_on_geometry_pool(work).map_err(|e| {
+        log!("IFC: its threads not started: {e}");
+        crate::model_limit::too_many(crate::model_limit::MEMORY, ifc_lite_processing::GEOMETRY_STACK_BYTES)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The files read (their length) and the thread each was read on.
+    pub(super) static RAN_ON: std::sync::Mutex<Vec<(usize, String)>> = std::sync::Mutex::new(Vec::new());
+
+    /// Audit 30/12, C30b.7: the library goes deep into nested parts on the threads that work for
+    /// it, and says to be run on its own, of 256 MiB of stack: on the usual ones, of 2 MiB, a file
+    /// nested enough ended EyeCanSee. An IFC without anything in it, of a length no other test has.
+    #[test]
+    fn read_on_the_threads_with_a_large_stack() {
+        let ifc = format!("ISO-10303-21;\nHEADER;\nENDSEC;\n/*{}*/\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n", "made up ".repeat(131));
+        assert!(read(ifc.as_bytes()).is_err());
+        let ran = RAN_ON.lock().unwrap();
+        let on: Vec<&str> = ran.iter().filter(|(len, _)| *len == ifc.len()).map(|(_, on)| on.as_str()).collect();
+        assert!(on.len() == 1 && on[0].starts_with("ifc-lite-geometry-"), "read on {on:?}");
+    }
 
     #[test]
     fn not_ifc_refused() {

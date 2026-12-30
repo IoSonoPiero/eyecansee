@@ -359,20 +359,25 @@ mod tests {
 
     /// As `export`, from the folder with `files` in it, the models `jobs` (original, new file).
     fn export_in(folder: &str, files: Vec<(String, Vec<u8>)>, jobs: Vec<(String, String)>, on_chunk: impl Fn(&Progress) + Send + 'static) -> (Vec<Exported>, Vec<String>, Arc<Progress>) {
-        export_named(folder, files, jobs, on_chunk, |_| {})
+        let (got, files, p) = export_named(folder, files, jobs, on_chunk, |_| {});
+        (got, files.into_keys().collect(), p)
     }
 
-    /// As `export_in`, with `on_name` called before each file gets its name.
+    /// The folder of a test's export.
+    fn folder_of(folder: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("eyecansee-export-job-{folder}-{}", std::process::id()))
+    }
+
+    /// As `export_in`, with `on_name` called before each file gets its name, and the files left with
+    /// what is in them.
     fn export_named(
         folder: &str,
         files: Vec<(String, Vec<u8>)>,
         jobs: Vec<(String, String)>,
         on_chunk: impl Fn(&Progress) + Send + 'static,
         on_name: impl Fn(&Progress) + Send + 'static,
-    ) -> (Vec<Exported>, Vec<String>, Arc<Progress>) {
-        let dir = std::env::temp_dir().join(format!("eyecansee-export-job-{}-{folder}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    ) -> (Vec<Exported>, std::collections::BTreeMap<String, Vec<u8>>, Arc<Progress>) {
+        let dir = crate::test_folders::Scratch::new(&format!("eyecansee-export-job-{folder}"));
         for (name, data) in files {
             std::fs::write(dir.join(name), data).unwrap();
         }
@@ -383,9 +388,7 @@ mod tests {
         *p.on_name.lock().unwrap() = Some(Box::new(on_name));
         let got = Mutex::new(Vec::new());
         tokio::runtime::Runtime::new().unwrap().block_on(run(op, jobs, Kind::Obj, p.clone(), |r| got.lock().unwrap().push(r)));
-        let mut files: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.file_name().to_string_lossy().to_string()).collect();
-        files.sort();
-        std::fs::remove_dir_all(&dir).unwrap();
+        let files = std::fs::read_dir(&*dir).unwrap().flatten().map(|f| (f.file_name().to_string_lossy().to_string(), std::fs::read(f.path()).unwrap())).collect();
         (got.into_inner().unwrap(), files, p)
     }
 
@@ -395,7 +398,7 @@ mod tests {
     fn progress_from_the_first_to_the_last() {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
-        let dir = std::env::temp_dir().join(format!("eyecansee-export-job-{}-progress", std::process::id()));
+        let dir = folder_of("progress");
         let (got, files, p) = export("progress", &["a", "b", "c"], move |p| {
             let model = p.current.lock().unwrap().clone();
             // Nor has it its name before it is whole (25/12).
@@ -454,7 +457,7 @@ mod tests {
     /// first of them leaves nothing there.
     #[test]
     fn on_a_stick_in_pieces_and_cancel_stops_it() {
-        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("eyecansee-export-job-{}-stick", std::process::id()));
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(folder_of("stick").file_name().unwrap());
         crate::stick::pretend::plug(&dir);
         let waited = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let w = waited.clone();
@@ -480,17 +483,20 @@ mod tests {
         // (Piero, 24/11, #340).
         let files = || vec![("my a.glb".to_string(), glb.clone()), ("my_a.png".to_string(), mine.clone())];
         let jobs = || vec![("my a.glb".to_string(), "my a.obj".to_string())];
-        let (got, names, _) = export_in("beside", files(), jobs(), |_| {});
+        let (got, left, _) = export_named("beside", files(), jobs(), |_| {}, |_| {});
         assert!(got[0].is_ok(), "{got:?}");
-        assert_eq!(names, ["my a.glb", "my a.obj", "my_a.mtl", "my_a.png", "my_a_2.png"]);
+        assert!(left.keys().eq(["my a.glb", "my a.obj", "my_a.mtl", "my_a.png", "my_a_2.png"]), "{:?}", left.keys());
+        assert_eq!(left["my_a.png"], mine, "the user's picture written over");
         // Stopped after the picture and the `.mtl` (a piece each), before the OBJ.
         let pieces = AtomicUsize::new(0);
-        let (got, names, _) = export_in("beside-cancel", files(), jobs(), move |p| {
+        let cancel = move |p: &Progress| {
             if pieces.fetch_add(1, Ordering::Relaxed) + 1 == 2 {
                 p.cancel.store(true, Ordering::Relaxed);
             }
-        });
-        assert_eq!(names, ["my a.glb", "my_a.png"], "{got:?}");
+        };
+        let (got, left, _) = export_named("beside-cancel", files(), jobs(), cancel, |_| {});
+        assert!(left.keys().eq(["my a.glb", "my_a.png"]), "{:?}, {got:?}", left.keys());
+        assert_eq!(left["my_a.png"], mine, "the user's picture written over");
     }
 
     /// The files of an OBJ get their names one after the other, once all are whole. Cancel then, or
@@ -501,7 +507,7 @@ mod tests {
     fn stopped_while_the_files_get_their_names() {
         let glb = crate::model_export::export(&crate::model_export::tests::pictured(), Kind::Glb);
         let run = |what: &'static str, at: usize, then: fn(&Progress, &std::path::Path)| {
-            let dir = std::env::temp_dir().join(format!("eyecansee-export-job-{}-{what}", std::process::id()));
+            let dir = folder_of(what);
             let (named, seen) = (AtomicUsize::new(0), Arc::new(Mutex::new(Vec::new())));
             let log = seen.clone();
             let on_name = move |p: &Progress| {
@@ -510,25 +516,27 @@ mod tests {
                     then(p, &dir);
                 }
             };
-            let (got, names, _) = export_named(what, vec![("a.glb".to_string(), glb.clone())], vec![("a.glb".to_string(), "a.obj".to_string())], |_| {}, on_name);
+            let (got, left, _) = export_named(what, vec![("a.glb".to_string(), glb.clone())], vec![("a.glb".to_string(), "a.obj".to_string())], |_| {}, on_name);
             let there = seen.lock().unwrap().iter().filter(|t| **t).count();
             assert_eq!(there, at, "{what}: the names given before");
-            (got.into_iter().next().unwrap(), names)
+            (got.into_iter().next().unwrap(), left)
         };
         for at in 0..3 {
-            let (got, names) = run("names-cancel", at, |p, _| p.cancel.store(true, Ordering::Relaxed));
-            assert_eq!((got.unwrap_err().1.as_str(), names), (CANCELLED, vec!["a.glb".to_string()]), "{at}");
+            let (got, left) = run("names-cancel", at, |p, _| p.cancel.store(true, Ordering::Relaxed));
+            assert_eq!((got.unwrap_err().1.as_str(), left.into_keys().collect()), (CANCELLED, vec!["a.glb".to_string()]), "{at}");
         }
-        let (got, names) = run("names-taken", 1, |_, dir| {
+        let (got, mut left) = run("names-taken", 1, |_, dir| {
             for n in ["a.mtl", "a.png"].iter().filter(|n| !dir.join(n).exists()) {
                 std::fs::write(dir.join(n), b"theirs").unwrap();
             }
         });
         assert!(got.unwrap_err().1.starts_with(TAKEN));
-        assert_eq!(names.len(), 2, "only the model and the other program's file: {names:?}");
-        let (got, names) = run("names-model", 2, |_, dir| std::fs::write(dir.join("a.obj"), b"theirs").unwrap());
+        assert!(left.remove("a.glb").is_some_and(|b| b == glb));
+        assert!(left.len() == 1 && left.values().all(|b| b == b"theirs"), "only the model and the other program's file, as it was: {:?}", left.keys());
+        let (got, left) = run("names-model", 2, |_, dir| std::fs::write(dir.join("a.obj"), b"theirs").unwrap());
         assert_eq!(got.unwrap().0, "a (2).obj");
-        assert_eq!(names, ["a (2).obj", "a.glb", "a.mtl", "a.obj", "a.png"]);
+        assert!(left.keys().eq(["a (2).obj", "a.glb", "a.mtl", "a.obj", "a.png"]), "{:?}", left.keys());
+        assert_eq!(left["a.obj"], b"theirs", "the other program's file written over");
     }
 
     /// D17 (16/12): the new file's name is asked of the folder before the model is converted,
@@ -538,20 +546,16 @@ mod tests {
     #[test]
     fn a_name_taken_during_the_export_is_never_written_over() {
         let glb = crate::model_export::export(&crate::model_export::tests::pictured(), Kind::Glb);
-        let dir = std::env::temp_dir().join(format!("eyecansee-export-job-{}-meanwhile", std::process::id()));
-        let obj = dir.join("my a.obj");
+        let obj = folder_of("meanwhile").join("my a.obj");
         let pieces = AtomicUsize::new(0);
-        let (got, _, _) = export_in("meanwhile", vec![("my a.glb".to_string(), glb)], vec![("my a.glb".to_string(), "my a.obj".to_string())], move |_| {
+        let taken = move |_: &Progress| {
             if pieces.fetch_add(1, Ordering::Relaxed) + 1 == 2 {
                 std::fs::write(&obj, b"made meanwhile").unwrap();
             }
-        });
-        // `export_in` removed the folder: what "my a.obj" held is in the outcome's path.
-        let kept = match &got[0] {
-            Ok((to, _, _)) => to != "my a.obj",
-            Err(_) => true,
         };
-        assert!(kept, "the file made meanwhile written over: {got:?}");
+        let (got, left, _) = export_named("meanwhile", vec![("my a.glb".to_string(), glb)], vec![("my a.glb".to_string(), "my a.obj".to_string())], taken, |_| {});
+        assert_eq!(left["my a.obj"], b"made meanwhile", "the file made meanwhile written over: {got:?}");
+        assert!(matches!(&got[0], Ok((to, _, _)) if to == "my a (2).obj" && left.contains_key(to)), "{got:?}");
     }
 
     /// #312: a new name already taken in the folder (the grid had not read it yet: the PLY
@@ -560,8 +564,9 @@ mod tests {
     #[test]
     fn a_name_taken_is_never_written_over() {
         let files = vec![("a.stl".to_string(), stl(10)), ("a.obj".to_string(), b"mine".to_vec())];
-        let (got, names, _) = export_in("taken", files, vec![("a.stl".to_string(), "a.obj".to_string())], |_| {});
-        assert_eq!(names, ["a (2).obj", "a.obj", "a.stl"], "{got:?}");
+        let (got, left, _) = export_named("taken", files, vec![("a.stl".to_string(), "a.obj".to_string())], |_| {}, |_| {});
+        assert!(left.keys().eq(["a (2).obj", "a.obj", "a.stl"]), "{:?}, {got:?}", left.keys());
+        assert_eq!(left["a.obj"], b"mine", "the user's file written over");
         assert!(matches!(&got[0], Ok((to, _, _)) if to == "a (2).obj"), "{got:?}");
     }
 }
