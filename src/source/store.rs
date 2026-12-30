@@ -15,6 +15,12 @@ tokio::task_local! {
     static GIVEN_BACK: ();
 }
 
+/// `ask`, which waits for a disk of this computer, off the threads of the runtime: on a stick or a share that does not
+/// answer it held one of them, and with it the other work. An error: it panicked, or the program is closing.
+pub(crate) async fn off<T: Send + 'static>(ask: impl FnOnce() -> T + Send + 'static) -> Result<T, Error> {
+    tokio::task::spawn_blocking(ask).await.map_err(|e| ("error-detail", e.to_string()))
+}
+
 /// `work`, which gives an item of this computer the name it had after a failure: its renames
 /// (`Store::rename`) are waited for in any folder (`local::rename_back`).
 pub(crate) async fn given_back<T>(work: impl Future<Output = T>) -> T {
@@ -76,8 +82,9 @@ impl Store {
     pub async fn real_path_asked(&self, path: &str) -> Result<Option<String>, Error> {
         match self {
             Store::Dal(op) if op.info().scheme() == "fs" => {
-                let real = |p: &Path| p.canonicalize().map_err(|e| ("error-detail", e.to_string()));
-                let (root, real) = (real(Path::new(&op.info().root()))?, real(&local_path(op, path))?);
+                let (root, path) = (PathBuf::from(op.info().root()), local_path(op, path));
+                let both = off(move || Ok::<_, std::io::Error>((root.canonicalize()?, path.canonicalize()?))).await?;
+                let (root, real) = both.map_err(|e| ("error-detail", e.to_string()))?;
                 let real = real.strip_prefix(&root).unwrap_or(&real);
                 Ok(Some(real.iter().map(|s| s.to_string_lossy()).collect::<Vec<_>>().join("/")))
             }
@@ -94,7 +101,10 @@ impl Store {
     pub async fn is_link(&self, path: &str) -> Result<bool, Error> {
         let link = path.trim_end_matches('/');
         let r = match self {
-            Store::Dal(op) if op.info().scheme() == "fs" => Ok(local_path(op, link).symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())),
+            Store::Dal(op) if op.info().scheme() == "fs" => {
+                let link = local_path(op, link);
+                off(move || link.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())).await
+            }
             Store::Sftp(server) => server.is_link(link).await,
             _ => Ok(false),
         };

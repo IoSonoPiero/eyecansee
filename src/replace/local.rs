@@ -53,8 +53,9 @@ pub(super) async fn write_over(op: &Store, path: &str, file: PathBuf, (size, chu
 /// saved over by the editor either, the same on every path (renaming it aside worked, and the
 /// original then could not be deleted on Windows).
 pub(super) async fn writable(file: &Path) -> Result<(), Error> {
-    match OpenOptions::new().write(true).open(file) {
-        Ok(_) => Ok(()),
+    let asked = file.to_path_buf();
+    match source::off(move || OpenOptions::new().write(true).open(asked).map(drop)).await? {
+        Ok(()) => Ok(()),
         Err(e) => Err(at_aside(file, "open", e).await),
     }
 }

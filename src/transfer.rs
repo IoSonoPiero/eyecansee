@@ -170,7 +170,10 @@ pub async fn conflicts(clip: &Clip, to: &Store, to_base: &str, to_dir: &str) -> 
 async fn real_place(op: &Store, path: &str) -> Option<PathBuf> {
     match op {
         Store::Sftp(_) => op.real_path(path).await.map(|p| PathBuf::from(format!("/{p}"))),
-        _ => op.local_file(path)?.canonicalize().ok(),
+        _ => {
+            let file = op.local_file(path)?;
+            crate::source::off(move || file.canonicalize().ok()).await.ok()?
+        }
     }
 }
 
@@ -613,11 +616,11 @@ async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, b
 /// (`create_new`): a file there that the folder's names did not show, as one with other capitals
 /// where they do not count, is never written over (#204). Not under gvfs. Never one that would then
 /// be written under another (`Store::exact`): the empty file made here would stay.
-pub(crate) fn claim(to: &Store, dest: &str) -> Result<(), Error> {
+pub(crate) async fn claim(to: &Store, dest: &str) -> Result<(), Error> {
     to.exact(dest)?;
     let Some(file) = to.local_file(dest).filter(|_| !to.gvfs(dest)) else { return Ok(()) };
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(&file) {
-        Ok(_) => Ok(()),
+    match crate::source::off(move || std::fs::OpenOptions::new().write(true).create_new(true).open(file).map(drop)).await? {
+        Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(("error-exists", name(dest).to_string())),
         Err(e) => Err(("error-detail", e.to_string())),
     }

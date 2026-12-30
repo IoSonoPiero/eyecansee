@@ -70,7 +70,7 @@ pub(crate) async fn take_name(op: &Store, path: &str) -> Result<(), source::Erro
     if op.gvfs(path) && op.exists(path).await {
         return Err(("error-exists", source::name(path).to_string()));
     }
-    crate::stick::undone(op, path, crate::transfer::claim(op, path)).await?;
+    crate::stick::undone(op, path, crate::transfer::claim(op, path).await).await?;
     if op.local_file(path).is_some() && !op.gvfs(path) {
         crate::save_stop::opened(path);
     }
@@ -530,7 +530,13 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
     let mut saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let own = source::name(path);
     let (new, old) = source::save_names(path);
-    let new = op.local_file(path).map_or(new, |photo| format!("{}{}", source::parent(path), source::fat_names::new_name(&photo, own)));
+    let new = match op.local_file(path) {
+        Some(photo) => {
+            let own = own.to_string();
+            source::parent(path) + &source::off(move || source::fat_names::new_name(&photo, &own)).await?
+        }
+        None => new,
+    };
     no_link(op, &new).await?;
     // A failed write leaves nothing (`Store::write_chunks`), the original untouched.
     // A phone that refuses the name (24/12): that of the file saved, not the hidden one.
@@ -555,7 +561,7 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
         log!("save {path:?}: {e:?}: nothing written; the new file removed: {gone:?}");
         return Err(e);
     }
-    let watch = still.and_then(|_| went::Watch::new(op, path, how));
+    let watch = if still.is_some() { went::Watch::new(op, path, how).await } else { None };
     let mut left = leave(op, path, &old, how, strict).await;
     // An original left by an earlier save cut short after its new version took the name goes first
     // (`make_room`), then this one leaves. Looked for only when needed: the
@@ -578,7 +584,7 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
     if !back_if_refused {
         let _ = IN_PLACE.try_with(|done| done());
     }
-    let held = watch.as_ref().map(went::Watch::held);
+    let watch = if let Some(watch) = watch { watch.held().await } else { None };
     if how == source::Deletion::Permanent {
         saving.over(op, path, &old).await;
     }
@@ -596,7 +602,7 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
             return Err(trash_failed(e));
         }
     }
-    Ok(watch.zip(held).and_then(|(watch, held)| watch.went(&held)))
+    Ok(if let Some(watch) = watch { watch.went().await } else { None })
 }
 
 /// The original leaves its name and waits as `old`. To the system trash it goes now with its own
@@ -690,7 +696,7 @@ async fn make_room(op: &Store, path: &str, old: &str, how: source::Deletion) -> 
     let own = source::name(path);
     // It may have the same bytes as the photo: in a trash, a copy and a deletion on a stick, they would go (K30b.3).
     if let (Some(left), Some(photo)) = (op.local_file(old), op.local_file(path))
-        && source::fat_names::shared(&left, Some(&photo))
+        && source::off(move || source::fat_names::shared(&left, Some(&photo))).await?
     {
         return op.rename(old, source::name(&crate::trash::copy_name(path))).await.map(drop);
     }
@@ -709,8 +715,14 @@ async fn make_room(op: &Store, path: &str, old: &str, how: source::Deletion) -> 
 async fn put_away(op: &Store, old: &str, own: &str, how: source::Deletion) -> Result<(), source::Error> {
     match how {
         source::Deletion::TrashFolder => op.to_trash_folder(old, own).await,
-        _ if op.local_file(old).is_some_and(|old| source::fat_names::shared(&old, None)) => Ok(()),
-        _ => op.delete(old, source::Deletion::Permanent).await,
+        _ => {
+            if let Some(file) = op.local_file(old)
+                && source::off(move || source::fat_names::shared(&file, None)).await?
+            {
+                return Ok(());
+            }
+            op.delete(old, source::Deletion::Permanent).await
+        }
     }
 }
 
