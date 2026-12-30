@@ -439,10 +439,19 @@ pub fn to_color_image(img: DynamicImage) -> ColorImage {
 
 /// Decodes applying the EXIF orientation, shared by `image` and `jxl-oxide`.
 fn oriented(mut decoder: impl ImageDecoder) -> Result<DynamicImage> {
-    let orientation = decoder.orientation()?;
+    let orientation = exif_orientation(&mut decoder)?;
     let mut img = whole(decoder)?;
     img.apply_orientation(orientation);
     Ok(img)
+}
+
+/// The orientation the EXIF of a picture asks for, also where it has the start of a JPEG's segment
+/// before it, as some programs write it in a WebP or a PNG: `image` reads none there.
+fn exif_orientation(decoder: &mut impl ImageDecoder) -> image::ImageResult<image::metadata::Orientation> {
+    let read = decoder.orientation()?;
+    let exif = decoder.exif_metadata().ok().flatten();
+    let inner = exif.as_deref().and_then(|e| e.strip_prefix(b"Exif\0\0"));
+    Ok(inner.and_then(image::metadata::Orientation::from_exif_chunk).unwrap_or(read))
 }
 
 /// The picture of a decoder, once its declared size is within the ceiling (`pixel_limit`).
