@@ -396,6 +396,28 @@ fn cancelled_or_left_behind() {
     h.app.tx.send(Msg::Crypt(Box::new(Ended::Encrypted(Err(Error::Stopped))))).unwrap();
     h.frame(Vec::new());
     assert!(h.app.crypt.job.is_none() && h.app.notice.is_none(), "Cancel said something");
+    // Stopped too late (audit 30/12 X30b.2): what was made is there, touched by another program or not on
+    // the disk for sure, and is said, in the grid too.
+    std::fs::write(std::path::Path::new(&h.app.base).join(&h.app.dir).join("a.png.age"), b"made up").unwrap();
+    for (n, ended) in [Ended::Encrypted(Err(Error::Changed("/made/up/a.png.age".into()))), Ended::Decrypted(Err(Error::Write(std::io::Error::other("made up"))))].into_iter().enumerate() {
+        let job = made_up(&h, if n == 0 { Phase::Checking } else { Phase::Decrypting });
+        job.cancel();
+        h.app.crypt.job = Some(job);
+        h.app.tx.send(Msg::Crypt(Box::new(ended))).unwrap();
+        h.frame(Vec::new());
+        assert!(h.app.crypt.job.is_none() && h.app.notice.take().is_some_and(|n| n.warning), "{n}: nothing said");
+        h.until(|a| a.files().len() == 2, "the grid read again");
+    }
+    // Cancel while the password is tried: a wrong one is nothing to say, nor to ask again.
+    let job = made_up(&h, Phase::Decrypting);
+    job.cancel();
+    h.app.crypt.job = Some(job);
+    h.app.tx.send(Msg::Crypt(Box::new(Ended::Decrypted(Err(Error::WrongPassword))))).unwrap();
+    h.frame(Vec::new());
+    assert!(h.app.crypt.job.is_none() && h.app.notice.is_none() && !h.app.crypt.asking(), "Cancel said something");
+    std::fs::remove_file(std::path::Path::new(&h.app.base).join(&h.app.dir).join("a.png.age")).unwrap();
+    h.app.relist(h.app.dir.clone());
+    h.until(|a| a.files().len() == 1, "the grid read again");
     // The same paths in another place.
     let a = h.app.files()[0].path.clone();
     h.app.crypt.job = Some(Job { base: "/made/up/".into(), items: vec![(a, "/made/up/a.png".into())], ..made_up(&h, Phase::Destroying) });
