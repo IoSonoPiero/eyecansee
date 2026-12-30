@@ -4,6 +4,8 @@
 //! arriving (Windows to a NAS through a VPN) is left after `SILENCE`, not after
 //! russh-sftp's 60 s per request, and the request is tried again on a new connection.
 
+#[cfg(test)]
+use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -35,12 +37,38 @@ fn at(us: u64) -> tokio::time::Instant {
 #[derive(Default)]
 pub(super) struct Watch {
     pub(super) heard: AtomicU64,
+    /// Tests only: the requests waiting for their answer, now and at most so far.
+    #[cfg(test)]
+    pub(super) waiting: Mutex<(usize, usize)>,
+}
+
+/// Tests only: a request counted in `Watch::waiting` until it is dropped.
+#[cfg(test)]
+struct Counted<'a>(&'a Mutex<(usize, usize)>);
+
+#[cfg(test)]
+impl<'a> Counted<'a> {
+    fn new(waiting: &'a Mutex<(usize, usize)>) -> Self {
+        let (now, most) = &mut *waiting.lock().unwrap();
+        *now += 1;
+        *most = (*most).max(*now);
+        Counted(waiting)
+    }
+}
+
+#[cfg(test)]
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().0 -= 1;
+    }
 }
 
 impl Watch {
     /// `req`, a request on the watched connection: its answer, or `Timeout` when neither it nor
     /// any other request on the connection got an answer for `silence` since it was sent.
     pub(super) async fn ask<T>(&self, silence: Duration, req: impl Future<Output = Result<T, SftpError>>) -> Result<T, SftpError> {
+        #[cfg(test)]
+        let _counted = Counted::new(&self.waiting);
         let sent = now();
         tokio::pin!(req);
         loop {

@@ -214,7 +214,10 @@ fn told(i18n: &I18n, o: &Outcome, folder: &str) -> String {
     if lines.is_empty() {
         lines.push(if nothing(o) { headed(&i18n.t("summary-nothing")) } else { left.remove(0) });
     }
-    let mut after = vec![i18n.t_args("summary-took", &[("time", &crate::human::human_time(i18n, o.took.as_secs()))])];
+    let mut after = vec![match o.took.as_secs() {
+        0 => i18n.t("summary-took-moment"),
+        secs => i18n.t_args("summary-took", &[("time", &crate::human::human_time(i18n, secs))]),
+    }];
     if let Some((before, now)) = o.sizes.filter(|&(before, _)| (o.saved > 0 || pdf) && before > 0) {
         let size = |b| crate::human::size(i18n, b);
         let percent = (now as f64 * 100.0 / before as f64).round().to_string();
@@ -471,6 +474,13 @@ pub(crate) mod tests {
         assert_eq!(summary(&i18n, "batch-title", &outcome(&[], 3, 3, 3), String::new()).copy, "3 files saved in /p/converted.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).");
         let it = summary(&I18n::new("it"), "batch-title", &outcome(&[], 2, 2, 2), String::new());
         assert!(it.text.starts_with("2 file salvati in **converted**.\n\nCi sono voluti 1 min 15 s.\nPeso dei file: 4,0\u{a0}MB prima, 1,0\u{a0}MB dopo (25%)."), "{}", it.text);
+        // Under a second (audit 30/12 N38.d1): never "0 s".
+        for (lang, short, one) in [("en", "It took less than a second.", "It took 1 s."), ("it", "Ci è voluto meno di un secondo.", "Ci sono voluti 1 s.")] {
+            for (ms, took) in [(0, short), (999, short), (1000, one)] {
+                let s = summary(&I18n::new(lang), "batch-title", &Outcome { took: Duration::from_millis(ms), ..outcome(&[], 1, 1, 1) }, String::new());
+                assert_eq!(s.text.lines().nth(2), Some(took), "{ms} ms");
+            }
+        }
     }
 
     /// The files that do not decode, as Convert… leaves them out, in the order of their names: a

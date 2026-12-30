@@ -96,20 +96,22 @@ impl Engine {
         #[cfg(windows)]
         let job = crate::win_job::hold("pdf engine", &child, None);
         let (input, output) = (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"));
-        let (tx, said) = std::sync::mpsc::channel();
+        // No room in it: what nobody asked is not read on into the memory (M30.1, audit 30/12).
+        let (tx, said) = std::sync::mpsc::sync_channel(0);
         let start = self.starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let mut r = Running {
             program: program.to_path_buf(),
             child,
             #[cfg(windows)]
             job,
-            input,
+            input: super::feed::Feed::new(input, self.wait).map_err(failed)?,
             said,
             given: None,
+            asked: Default::default(),
             last: Instant::now(),
             start,
         };
-        std::thread::Builder::new().name("pdf-engine-reader".into()).spawn(move || listen(BufReader::new(output), &tx)).map_err(failed)?;
+        std::thread::Builder::new().name("pdf-engine-reader".into()).spawn(move || listen(BufReader::new(output), |s| tx.send(s).is_ok())).map_err(failed)?;
         let left = || by.saturating_duration_since(Instant::now()).max(self.later_start);
         match r.said.recv_timeout(left()) {
             Ok(Said::Ready) => {}
@@ -146,7 +148,7 @@ impl Engine {
     fn close_when_idle(&self, start: u64) {
         loop {
             std::thread::sleep((self.idle / 4).clamp(Duration::from_millis(20), Duration::from_secs(5)));
-            let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut running = self.running();
             match running.as_ref() {
                 Some(r) if r.start == start => {
                     if r.last.elapsed() >= self.idle {

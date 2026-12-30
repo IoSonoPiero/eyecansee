@@ -116,6 +116,11 @@ impl Drawing {
         d
     }
 
+    /// Whether any layer has something on it (`used_layers`).
+    pub(crate) fn has_used_layers(&self) -> bool {
+        std::iter::once(self).chain(self.sheets.iter().map(|(_, s)| s.as_ref())).any(|d| d.sets.iter().flatten().any(|&l| (l as usize) < self.layers.len()))
+    }
+
     /// Whether each layer has something on it, in the model or in a layout: those worth a switch.
     pub fn used_layers(&self) -> Vec<bool> {
         let mut used = vec![false; self.layers.len()];
@@ -178,6 +183,19 @@ pub(crate) mod tests {
         // A off: its line and the one inside the block go, B's own line stays.
         on[a] = false;
         assert_eq!(d.with_layers(&on).shown_items().count(), 2);
+    }
+
+    /// N01.6: asked at every frame, without the list of the layers: the same answer.
+    #[test]
+    fn n01_6_any_layer_used_as_the_list_says() {
+        let used = |d: &Drawing| {
+            assert_eq!(d.has_used_layers(), d.used_layers().contains(&true));
+            d.has_used_layers()
+        };
+        let d = crate::cad::read(DXF.as_bytes(), "l.dxf").unwrap();
+        let sheet = |d: &Drawing| Drawing { sheets: vec![("A".into(), std::sync::Arc::new(d.clone()))], layers: d.layers.clone(), ..Default::default() };
+        assert!(used(&d) && used(&sheet(&d)), "on the model, only on a layout");
+        assert!(!used(&Drawing { sets: Vec::new(), ..d.clone() }) && !used(&Drawing { layers: Vec::new(), ..d }) && !used(&Drawing::default()));
     }
 
     #[test]

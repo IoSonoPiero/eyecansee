@@ -111,7 +111,10 @@ impl App {
     pub(crate) fn undo_files_key(&mut self, ctx: &egui::Context) {
         // A window that asks or tells is on top, or the guide: the keys are not the grid's.
         let elsewhere = self.asking() || self.help.open || self.list_hidden() || ctx.egui_wants_keyboard_input();
-        if elsewhere || !ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
+        // Ctrl+Z alone: Shift or Alt held too is another shortcut (Ctrl+Shift+Z is Redo elsewhere, D530),
+        // which `consume_key` takes for it.
+        let other = |e: &egui::Event| matches!(e, egui::Event::Key { key: Key::Z, pressed: true, modifiers, .. } if modifiers.shift || modifiers.alt);
+        if elsewhere || ctx.input(|i| i.events.iter().any(other)) || !ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
             return;
         }
         match self.undo_files_off().or_else(|| self.waits(&crate::Act::UndoFiles)) {
@@ -252,13 +255,18 @@ impl App {
             self.quit(ctx);
             return;
         }
-        // Stopped by Cancel: the rest can still be undone.
-        if !report.rest.is_empty() {
-            self.files_undo.last = Last::Local(Record { entries: report.rest.clone(), ..rec.clone() });
+        // Stopped by Cancel, or the copies kept by a No in Windows' question: they can still be undone.
+        let again: Vec<_> = report.kept.iter().chain(&report.rest).cloned().collect();
+        if !again.is_empty() {
+            self.files_undo.last = Last::Local(Record { entries: again, ..rec.clone() });
         }
         self.reread_undone(&rec);
         if rec.saved {
             self.undone_save(ctx, rec, report);
+            return;
+        }
+        // Only cancelled: nothing to say.
+        if report.done == 0 && !report.kept.is_empty() && report.left.is_empty() && report.rest.is_empty() {
             return;
         }
         let dir = crate::navigation::shown(&rec.from_base, &rec.entries.first().map(|e| crate::source::parent(&e.from_path)).unwrap_or_default());
@@ -284,7 +292,10 @@ impl App {
             return;
         };
         let id = match why {
-            Why::Cancelled => return,
+            Why::Cancelled => {
+                self.files_undo.last = Last::Local(rec);
+                return;
+            }
             Why::Changed | Why::Arrived => "undo-save-changed",
             Why::Gone | Why::InTrash => "undo-save-gone",
             Why::BothInTrash => "undo-save-not-back",
@@ -294,7 +305,7 @@ impl App {
         let mut text = self.i18n.t_args(id, &[("name", &name)]);
         if let Why::Failed(e) = why {
             if !e.is_empty() {
-                text = format!("{text}\n\n({})", self.i18n.told_known(e).unwrap_or_else(|| md(e)));
+                text = format!("{text}\n\n({})", md(&self.i18n.undo_failed(e)));
             }
             // Everything is as it was: it can be tried again.
             self.files_undo.last = Last::Local(rec);
@@ -574,6 +585,9 @@ pub(crate) mod tests {
         h.key_with(Key::Z, Modifiers::COMMAND);
         assert!(!h.app.undoing_files() && matches!(h.app.files_undo.last, Last::Local(_)), "undone behind a message");
         h.app.notice = None;
+        // Audit 30/12 N51.d1 (D530): Ctrl + Shift + Z is Redo elsewhere: in the grid it undoes nothing.
+        h.key_with(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
+        assert!(!h.app.undoing_files() && matches!(h.app.files_undo.last, Last::Local(_)) && h.app.status.status_note.is_none(), "undone with Ctrl + Shift + Z");
         h.key_with(Key::Z, Modifiers::COMMAND);
         h.until(|app| !app.undoing_files() && app.status.status_note.is_some(), "the undo done");
         assert!(!dir.join("dest/a.png").exists() && dir.join("a.png").exists());
@@ -642,7 +656,7 @@ pub(crate) mod tests {
         let op = h.app.loader.as_ref().unwrap().store();
         h.app.clip = Some(crate::transfer::Clip { op, base: h.app.base.clone(), paths: vec![format!("{here}a.png")], cut: true, text: String::new() });
         h.app.paste(Some(format!("{here}f4-held/")));
-        h.until_within(5, |app| app.paste_ask.is_none() && app.transfer.is_none(), "the move ended while its undo is made");
+        h.until(|app| app.paste_ask.is_none() && app.transfer.is_none(), "the move ended while its undo is made");
         assert!(dir.join("f4-held/a.png").exists() && !dir.join("a.png").exists());
         h.key_with(Key::Z, Modifiers::COMMAND);
         assert!(!h.app.undoing_files(), "undone before the undo was made");
@@ -897,6 +911,38 @@ pub(crate) mod tests {
                 assert!(text.contains(&format!("{heading}\n- x.jpg: {said}")) && copy.contains(&format!("- /d/b/x.jpg: {said}")), "{lang}: {text}\n{copy}");
             }
         }
+    }
+
+    /// Audit 30/12 N51.2 and N20.8: the undo of a copy, and of a save, cancelled in Windows' own question: nothing is said, and
+    /// it can be asked again; that of a save failed says why in words, never as the system gave it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_undo_cancelled_can_be_asked_again() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("file_undo_app::tests::an_undo_cancelled_can_be_asked_again") {
+            return;
+        }
+        let mut h = Harness::new(&folder("undo-no", &["a.png"]));
+        let ctx = h.ctx.clone();
+        let entry = || crate::file_undo::Entry { from: "/a/x.jpg".into(), to: "/b/x.jpg".into(), to_path: "b/x.jpg".into(), from_path: "a/x.jpg".into(), stamp: None, replaced: None, original: None };
+        let mut ended = |saved: bool, report: Report| {
+            let Last::Local(mut rec) = record(false) else { unreachable!() };
+            (rec.saved, rec.entries) = (saved, vec![entry()]);
+            (h.app.files_undo.last, h.app.status.status_note, h.app.notice) = (Last::Nothing, None, None);
+            let u = Arc::new(Undoing::default());
+            let _ = u.report.set(report);
+            h.app.undo_files_ended(&ctx, Running { u, rec, since: 0.0 });
+            let again = matches!(&h.app.files_undo.last, Last::Local(r) if r.entries.len() == 1);
+            (again, h.app.status.status_note.take(), h.app.notice.take().map(|n| n.text))
+        };
+        let copy = ended(false, Report { kept: vec![entry()], ..Report::default() });
+        let left = |why| Report { left: vec![("/b/x.jpg".into(), why)], ..Report::default() };
+        let save = ended(true, left(Why::Cancelled));
+        let (again, _, text) = ended(true, left(Why::Failed("made up".into())));
+        assert_eq!((copy, save), ((true, None, None), (true, None, None)));
+        let said = text.expect("nothing said");
+        let words = h.app.i18n.undo_failed("made up");
+        assert!(again && !said.contains("made up") && said.ends_with(&format!("({words})")), "{said}");
     }
 
     /// #377 on Windows: the items left are listed as File Explorer writes them, without the "\\?\"

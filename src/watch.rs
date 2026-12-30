@@ -586,7 +586,14 @@ impl App {
     pub(crate) fn phone_events(&mut self, ctx: &egui::Context) {
         let changes = crate::mtp::take_changes();
         let Some(serial) = self.base.strip_prefix("mtp://").map(|s| s.trim_end_matches('/')) else { return };
-        let Some(Ok(l)) = self.listings.get(&self.dir) else { return };
+        let Some(Ok(l)) = self.listings.get(&self.dir) else {
+            // Being read, maybe from before the change: read again after it (audit 30/12 N49.d5).
+            if changes.iter().any(|(from, _)| from == serial) {
+                self.changed_at = Some(ctx.input(|i| i.time) + PHONE_QUIET_SECS);
+                ctx.request_repaint();
+            }
+            return;
+        };
         let shown = |p: &str| l.files.iter().any(|f| f.path == p) || l.dirs.iter().any(|d| d == p) || l.trashed.iter().any(|f| f.path == p);
         let mut reread = false;
         for (from, change) in changes {
@@ -1447,5 +1454,26 @@ mod tests {
         std::fs::remove_file(dir.join("b.png")).unwrap();
         h.until(|a| a.files().len() == 1, "the deleted file gone from the grid by itself");
         println!("TD12B: {long} characters, the deleted file went by itself");
+    }
+
+    /// Audit 30/12 N49.d5: a photo taken on the phone while its folder is still being read may not be in the listing
+    /// that comes: the folder is read again after it. Not for another phone. Made-up serials.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_photo_taken_while_its_folder_is_read_is_not_lost() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("watch::tests::a_photo_taken_while_its_folder_is_read_is_not_lost") {
+            return;
+        }
+        let mut h = Harness::new(&folder("phone-reading", &["a.png"]));
+        (h.app.watcher, h.app.changed_at) = (None, None);
+        h.app.base = "mtp://made-up/".into();
+        h.app.listings.remove(&h.app.dir);
+        for (serial, again) in [("another-made-up", false), ("made-up", true)] {
+            crate::mtp::pretend_change(serial, crate::mtp::Change::Added);
+            let ctx = h.ctx.clone();
+            h.app.phone_events(&ctx);
+            assert_eq!(h.app.changed_at.is_some(), again, "{serial}");
+        }
     }
 }

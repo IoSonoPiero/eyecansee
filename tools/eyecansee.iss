@@ -970,13 +970,19 @@ begin
   Exe := Lowercase(ExpandConstant('{app}\eyecansee.exe'));
   if FindFirst(Dir + '\EyeCanSee*.lnk', Find) then
   try
-    Shell := CreateOleObject('WScript.Shell');
-    repeat
-      Link := Shell.CreateShortcut(Dir + '\' + Find.Name);
-      Target := Link.TargetPath;
-      if Lowercase(Target) = Exe then
-        DeleteFile(Dir + '\' + Find.Name);
-    until not FindNext(Find);
+    // Without Windows Script Host (some companies turn it off) the icon stays and the uninstallation
+    // goes on: no error message for an icon (audit 30/12 N57.d1).
+    try
+      Shell := CreateOleObject('WScript.Shell');
+      repeat
+        Link := Shell.CreateShortcut(Dir + '\' + Find.Name);
+        Target := Link.TargetPath;
+        if Lowercase(Target) = Exe then
+          DeleteFile(Dir + '\' + Find.Name);
+      until not FindNext(Find);
+    except
+      Log('RemoveOwnIcons: ' + GetExceptionMessage);
+    end;
   finally
     FindClose(Find);
   end;

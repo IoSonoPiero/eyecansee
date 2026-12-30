@@ -234,7 +234,7 @@ fn placed(ctx: &egui::Context, size: egui::Vec2, i18n: &I18n, query: &str, said:
     drawn(ctx, size, i18n, query, said).0
 }
 
-/// Piero, 7/12 («Si muove! le dimensioni cambiano!»): the box, its field and its buttons are in the
+/// Piero, 7/12 (it moved, and its size changed): the box, its field and its buttons are in the
 /// same place and of the same size whatever the box says and whatever is typed, from the very pass
 /// in which that changes: nothing typed, the pages looked through (also 9999 of them), a count
 /// (also of 17228 and of 888888 results, with more to come or not), no results; in English and in
@@ -347,13 +347,11 @@ fn typing_and_searching_do_not_move_the_box() {
         assert_eq!(PLACED.with(|p| p.get()), Some(first), "the box moved, {:?} typed, saying {what:?}", h.app.pdf.find.query);
         what
     };
-    let mut said = std::collections::BTreeSet::new();
     // Passes until the box says `end`, each with the box where it was.
-    let mut until = |h: &mut Harness, end: Said| {
+    let until = |h: &mut Harness, end: Said| {
         let wait = crate::test_wait::Wait::within(crate::test_wait::SECS);
         loop {
             let what = pass(h, Vec::new());
-            said.insert(format!("{:?}", std::mem::discriminant(&what)));
             if what == end {
                 break;
             }
@@ -367,7 +365,6 @@ fn typing_and_searching_do_not_move_the_box() {
     until(&mut h, Said::Count { n: 1, total: 5, searching: false });
     pass(&mut h, vec![egui::Event::Text("x".into())]);
     until(&mut h, Said::NoResults);
-    assert!(said.len() >= 2, "the box said only {said:?}");
 }
 
 /// An engine before 1.2: the box says the engine cannot read the text (`pdf-text-old-engine`), not

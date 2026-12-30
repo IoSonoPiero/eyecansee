@@ -87,7 +87,7 @@ ffmpeg -loglevel error -y -i "$P/Bees on flowers.webm" -i "$WORK/bees.it.srt" -i
     -metadata:s:a:0 language=ita -metadata:s:a:1 language=eng -metadata:s:s:0 language=ita -metadata:s:s:1 language=eng \
     -disposition:s:0 0 -disposition:s:1 0 "$D/Documents/Film/Bees, with subtitles.mkv"
 # A PDF that asks a password to be opened (#425): the locked file of the PDF engine's tests (ours,
-# two blank pages), with a long name, alone in a folder no other scene opens.
+# two pages of test text), with a long name, alone in a folder no other scene opens.
 mkdir -p "$D/Documents/Contracts"
 cp "$(dirname "$0")/../../pdf-engine/src/fixtures/locked-r6.pdf" \
     "$D/Documents/Contracts/Tenancy agreement for the flat in Quebec City, signed by both parties.pdf"

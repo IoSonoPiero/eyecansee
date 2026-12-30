@@ -138,6 +138,7 @@ mod tests {
         Device { name: name.into(), path: path.into(), phone, serial: None, block: None, internal }
     }
 
+    /// The devices, servers and folders are made up.
     #[test]
     fn icons_by_where_the_bookmark_is() {
         let devices = [

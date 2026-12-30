@@ -428,7 +428,7 @@ pub(crate) async fn replace_written<W: Future<Output = Result<(), source::Error>
     let made = |new: String| async move {
         let Some(file) = op.local_file(&new) else { return Err(("error-detail", new)) };
         let to = file.clone();
-        source::off(move || new_hidden(&to, false).map(drop)).await?.map_err(said)?;
+        source::off(move || new_hidden(&to, None).map(drop)).await?.map_err(said)?;
         let to = file.clone();
         let on_disk = move || std::fs::File::options().write(true).open(&to).and_then(|f| source::fat_names::new_on_disk(&f, &to));
         let r = match write(file.clone()).await {
@@ -1162,7 +1162,7 @@ mod tests {
     #[test]
     fn turned_only_when_it_fits_the_memory() {
         use crate::transform::{Op, Turn};
-        let dir = std::env::temp_dir().join(format!("eyecansee-turn-memory-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ecs-turn-memory-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = |format| {

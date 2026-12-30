@@ -151,6 +151,8 @@ impl App {
                 self.error = None;
                 self.status.status_note = None;
                 self.set_dir(s.dir);
+                // An encrypted one only asks its password (`start_found`).
+                self.names.asked = s.start.clone().filter(|f| !crate::decode::is_encrypted(f));
                 self.start = s.start;
                 if s.home && let Some(loader) = &self.loader {
                     loader.home();
@@ -329,6 +331,8 @@ impl App {
         // A file to select belongs to the folder before (the same one sorted again keeps it).
         if dir != self.dir {
             (self.select_after, self.grid_only) = (None, None);
+            self.names.asked = None;
+            self.compare_let_go();
         }
         self.dir = dir;
         self.before_error = None;
@@ -358,7 +362,7 @@ impl App {
         // A folder read before is read again: its changes made meanwhile were seen only after F5,
         // as only the open folder is watched (audit 1.7). On this computer it is shown at once
         // meanwhile; on another place (a share, a phone, a server) the grid turns until the place
-        // answers (Piero, 10/12 evening: «né l'elenco di prima», `share_wait`).
+        // answers (Piero, 10/12 evening: not even the list of before, `share_wait`).
         if self.listings.contains_key(&dir) {
             self.relist(dir.clone());
         }
@@ -387,7 +391,8 @@ impl App {
     }
 
     /// Reads the folders again. The viewer keeps the same image open, if it still exists: until
-    /// the new listing arrives the old one is used, so the grid does not flash for a moment.
+    /// the new listing arrives the old one is used, so the grid does not flash for a moment. What is
+    /// marked stays (audit 30/12 N51.5), but for what the new listing no longer has (`marks_shown`).
     pub(crate) fn refresh(&mut self) {
         log!("refresh");
         self.pixels_to_read_again();
@@ -400,8 +405,9 @@ impl App {
         // Only the folder open (Piero, 26/11): every listing was emptied, and the left panel read
         // again each folder it shows open, on a phone one call after the other.
         let old = self.listings.remove(&self.dir);
-        let dir = self.dir.clone();
-        self.set_dir(dir);
+        let marked = std::mem::take(&mut self.marked);
+        self.set_dir(self.dir.clone());
+        self.marked = marked;
         if matches!(old, Some(Ok(_))) {
             self.reread_shown();
         }
@@ -489,7 +495,7 @@ impl App {
     }
 
     /// Changes the sort order: re-sorts the listings already read and restarts from the current
-    /// folder (thumbnails and selection are by position), keeping the same item selected (a
+    /// folder (thumbnails and selection are by position), keeping the same items marked and selected (a
     /// folder too: sorted by date the folders move as well, Piero 7/12). From
     /// the viewer, the viewer stays on its image, with its zoom and turns not saved: they went to
     /// the image sorted into its place, and Save wrote that one turned (audit 1.5, #198).
@@ -505,7 +511,9 @@ impl App {
             l.sort_items(by, desc);
         }
         self.filter_sorted();
+        let marked = std::mem::take(&mut self.marked);
         self.set_dir(self.dir.clone());
+        self.marked = marked;
         if let Some(path) = path
             && let Some(Ok(l)) = self.listings.get(&self.dir)
             && let Some(i) = crate::listing::place(l, &path)
@@ -527,6 +535,7 @@ impl App {
     pub(crate) fn set_show(&mut self, show: settings::Show) {
         self.settings.show = show;
         self.settings.save();
+        self.names.asked = None;
         self.refresh();
     }
 
@@ -715,6 +724,101 @@ mod tests {
         h.until(|a| a.listings.contains_key(&a.dir), "the folder listed again");
     }
 
+    /// Audit 30/12 N28.1 (D487) and E.1: a picture opened from outside, or from the page of the duplicates, is
+    /// shown also with View > Show on the videos or a filter that hides it: the filter closes, Show stays as it is.
+    /// Nothing happened, and nothing said why.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_picture_asked_for_is_shown_whatever_hides_it() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::settings::Show;
+        if own_folder("navigation::tests::a_picture_asked_for_is_shown_whatever_hides_it") {
+            return;
+        }
+        let dir = folder("asked", &["a.png", "b.png", "c.png"]);
+        let other = folder("asked-other", &["d.png"]);
+        std::fs::write(dir.join("made up.mp4"), "made up").unwrap();
+        std::fs::write(other.join("made up.mp4"), "made up").unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 4, "the folder listed");
+        let shown = |a: &crate::App, name: &str| a.viewing.and_then(|i| a.files().get(i)).is_some_and(|f| f.path.ends_with(name));
+        let b = format!("{}b.png", h.app.dir);
+        let ctx = h.ctx.clone();
+        // From outside, then from the page of the duplicates.
+        let ask = |h: &mut Harness, outside: bool| if outside { h.app.open_outside(&ctx, &dir.join("b.png").to_string_lossy()) } else { h.app.dup_view(b.clone()) };
+        for outside in [true, false] {
+            h.app.close_viewer();
+            h.app.open_filter();
+            h.frame(Vec::new());
+            h.frame(vec![eframe::egui::Event::Text("a".into())]);
+            h.until(|a| a.files().iter().all(|f| !f.path.ends_with("b.png")), "b.png hidden by the filter");
+            ask(&mut h, outside);
+            h.until(|a| shown(a, "/b.png"), "the picture hidden by the filter, in the viewer");
+            assert!(h.app.names.filter.is_none(), "the filter still open");
+            h.app.close_viewer();
+            h.app.set_show(Show::Videos);
+            h.until(|a| a.files().len() == 1, "the videos alone");
+            ask(&mut h, outside);
+            h.until(|a| shown(a, "/b.png"), "the picture Show leaves out, in the viewer");
+            assert_eq!((h.app.settings.show, h.app.files().len()), (Show::Videos, 2), "the other pictures shown too");
+            // The folder read again by itself: it stays.
+            h.app.relist(h.app.dir.clone());
+            h.until(|a| a.listing_pending.is_empty(), "the folder read again");
+            assert!(shown(&h.app, "/b.png"), "the viewer left it");
+            h.app.close_viewer();
+            h.app.set_show(Show::Videos);
+            h.until(|a| a.files().len() == 1, "Show chosen again: the videos alone");
+            h.app.set_show(Show::All);
+            h.until(|a| a.files().len() == 4, "everything");
+        }
+        // In another folder it goes with the folder.
+        h.app.set_show(Show::Videos);
+        h.app.open_outside(&ctx, &other.join("d.png").to_string_lossy());
+        h.until(|a| shown(a, "/d.png"), "the picture of another folder");
+        let there = h.app.dir.clone();
+        h.app.set_dir(format!("{}/", dir.display()).trim_start_matches('/').to_string());
+        h.until(|a| a.files().len() == 1, "the folder before");
+        h.app.set_dir(there);
+        h.until(|a| a.listing_pending.is_empty() && a.files().len() == 1, "Show as it is, back in the other folder");
+        assert!(h.app.files()[0].path.ends_with(".mp4"));
+    }
+
+    /// Audit 30/12 N51.5 (D496): another order, F5 and View > Show keep the items marked; those no longer in the
+    /// folder, or left out by Show, go.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_marks_stay_when_the_folder_is_shown_again() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::settings::{Show, SortBy};
+        if own_folder("navigation::tests::the_marks_stay_when_the_folder_is_shown_again") {
+            return;
+        }
+        let dir = folder("marks", &["a.png", "b.png", "c.png", "d.png"]);
+        std::fs::write(dir.join("made up.mp4"), "made up").unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 5, "the folder listed");
+        for name in ["b.png", "c.png", "made up.mp4"] {
+            let path = format!("{}{name}", h.app.dir);
+            h.app.marked.insert(path);
+        }
+        let marked = |h: &Harness| h.app.marked_paths().iter().map(|p| crate::source::name(p).to_string()).collect::<Vec<_>>();
+        h.app.set_sort(SortBy::Name, true);
+        h.until(|a| a.listing_pending.is_empty(), "the folder read again");
+        assert_eq!(marked(&h), ["made up.mp4", "c.png", "b.png"], "after another order");
+        std::fs::remove_file(dir.join("c.png")).unwrap();
+        h.app.refresh();
+        h.until(|a| a.files().len() == 4 && a.listing_pending.is_empty(), "read again with F5");
+        assert_eq!(marked(&h), ["made up.mp4", "b.png"], "after F5");
+        h.app.set_show(Show::Images);
+        h.until(|a| a.files().len() == 3 && a.listing_pending.is_empty(), "the pictures alone");
+        assert_eq!(marked(&h), ["b.png"], "after Show");
+        // Not only out of sight: with nothing marked left, the item under the cursor is the selection again.
+        std::fs::remove_file(dir.join("b.png")).unwrap();
+        h.app.refresh();
+        h.until(|a| a.files().len() == 2 && a.listing_pending.is_empty(), "read again without it");
+        assert!(h.app.marked.is_empty());
+    }
+
     /// Sorted by date the folders move too (Piero, 7/12): a folder selected stays selected in its
     /// new place, as an image does; it lost the selection, and by position it would have been
     /// another folder. The files always after the folders.
@@ -867,6 +971,33 @@ mod tests {
         h.app.tx.send(crate::loader::Msg::Devices(Vec::new())).unwrap();
         h.frame(Vec::new());
         assert_eq!(h.app.last_dirs.get(&disk), None, "the last folder of a disk unplugged kept");
+    }
+
+    /// Audit 30/12 N04.d7: the last folder of a disk on the network was looked for by the click, which held the
+    /// window while the share did not answer. Not looked for: opened as it is (its error says it).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_last_folder_of_a_disk_of_the_network_is_not_looked_for() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("navigation::tests::the_last_folder_of_a_disk_of_the_network_is_not_looked_for") {
+            return;
+        }
+        let dir = folder("disk-network", &["a.png"]);
+        std::fs::create_dir_all(dir.join("disk/DCIM")).unwrap();
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        let mut h = Harness::new(&dir);
+        let root = h.app.dir.clone();
+        let disk = devices::Device { name: "Disk".into(), path: format!("/{root}disk/"), phone: false, serial: None, block: None, internal: false };
+        h.app.devices = vec![disk.clone()];
+        h.app.set_dir(format!("{root}disk/DCIM/"));
+        h.app.set_dir(format!("{root}home/"));
+        // Gone, so that a look at it shows: it would open the root.
+        std::fs::remove_dir(dir.join("disk/DCIM")).unwrap();
+        crate::watch::AS_NETWORK.set(true);
+        let ctx = h.ctx.clone();
+        h.app.open_device(&ctx, &disk);
+        crate::watch::AS_NETWORK.set(false);
+        assert_eq!(h.app.dir, format!("{root}disk/DCIM/"));
     }
 
     /// An address from outside while the editor is open is kept (the last one) and opened once it

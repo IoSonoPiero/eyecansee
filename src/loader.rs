@@ -568,16 +568,16 @@ mod tests {
     }
 
     /// Issue #47: a temporary copy made by Windows (a phone photo opened from File Explorer) is
-    /// never saved over: the change would not reach the phone. Save as… is offered instead.
+    /// never saved over: the change would not reach the phone. Save as… is offered instead. The names are made up.
     #[test]
     fn replace_refused_on_windows_temp_copy() {
         let dir = std::env::temp_dir().join(format!("eyecansee-inetcache-{}", std::process::id()));
-        let p = dir.join("Microsoft").join("Windows").join("INetCache").join("IE").join("OC6EAUQ4");
+        let p = dir.join("Microsoft").join("Windows").join("INetCache").join("IE").join("MADEUP01");
         std::fs::create_dir_all(&p).unwrap();
         std::fs::write(p.join("a[1].jpg"), b"copy").unwrap();
         std::fs::write(dir.join("b.jpg"), b"normal").unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
-        let path = "Microsoft/Windows/INetCache/IE/OC6EAUQ4/a[1].jpg";
+        let path = "Microsoft/Windows/INetCache/IE/MADEUP01/a[1].jpg";
         let rt = tokio::runtime::Runtime::new().unwrap();
         assert_eq!(rt.block_on(replace(&op, path, b"new".to_vec(), Deletion::Permanent)).unwrap_err().0, "error-save-temp-copy");
         assert_eq!(std::fs::read(p.join("a[1].jpg")).unwrap(), b"copy");

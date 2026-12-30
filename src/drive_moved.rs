@@ -98,7 +98,8 @@ impl App {
     }
 
     /// Every frame: the place whose drive leads to another share opened again there, once nothing
-    /// holds it; at the drive's root if its folder is not there.
+    /// holds it; at the drive's root if its folder is not there, the home folder if the share does
+    /// not open.
     pub(crate) fn poll_drive_moved(&mut self, ctx: &egui::Context) {
         let Some(step) = self.drive_moved.step.take() else { return };
         let (Step::Wait { base } | Step::Opening { base, .. }) = &step;
@@ -131,6 +132,15 @@ impl App {
                     log!("drive changed: the folder is not on the new share ({id}), {address:?} opened");
                     let job = self.drive_opening(&address, ctx);
                     self.drive_moved.step = Some(Step::Opening { base, dir, address, root: true, job });
+                }
+                // Nor its root: staying, the listings of the share before were shown under the drive's
+                // name, and copies and deletions went there (audit 30/12 N26.2). Not where home is.
+                Some(Err((id, _))) if !crate::navigation::home_or("/").starts_with(&base) => {
+                    log!("drive changed: the new share does not open ({id}), the home folder");
+                    self.go_home_lost(ctx, &self.place_name());
+                    // What is remembered of it goes once home is open.
+                    self.drive_moved.step = Some(Step::Wait { base });
+                    ctx.request_repaint();
                 }
                 Some(opened) => self.reopen_moved(ctx, &address, opened),
             },
@@ -336,6 +346,37 @@ pub(crate) mod tests {
         h.app.listing_pending.remove("");
         h.until(|a| a.listing_pending.is_empty() && matches!(a.listings.get("foto/"), Some(Ok(l)) if l.files.iter().any(|f| f.path.ends_with("b.png"))), "the folder entered meanwhile, on the new share");
         assert_eq!((h.app.base.as_str(), h.app.dir.as_str(), h.app.drive_moved.step.is_none()), ("Z:\\", "foto/", true));
+        let _ = std::fs::remove_dir_all(&run);
+    }
+
+    /// Audit 30/12 N26.2 (D489): `Z:` mapped to a share that does not open: the home folder, and the bar says why. The
+    /// window stayed on the share before under the name `Z:\`, and copies and deletions went there.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_drive_mapped_to_a_share_that_does_not_open_leaves_it() {
+        if crate::audit_family_1::own_folder("drive_moved::tests::a_drive_mapped_to_a_share_that_does_not_open_leaves_it") {
+            return;
+        }
+        crate::devices::UNWATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
+        let run = folder("drive-moved-off", &["c.png"]);
+        let one = run.join("one");
+        std::fs::create_dir_all(one.join("foto")).unwrap();
+        std::fs::copy(run.join("c.png"), one.join("foto/a.png")).unwrap();
+        let mut h = Harness::start(&format!("{}/", run.display()));
+        h.until(|a| a.listing_pending.is_empty() && a.listings.contains_key(&a.dir), "listed");
+        let ctx = h.ctx.clone();
+        h.app.opened(&ctx, "Z:\\foto\\", false, on_drive(&one, "foto/"));
+        h.until(|a| a.listing_pending.is_empty() && a.listings.contains_key("foto/"), "Z:\\foto\\ listed");
+        h.app.on_network(scan(&[("Z:\\", r"\\nas-prova\photos")]));
+        for address in ["Z:\\foto\\", "Z:\\"] {
+            GIVEN.with(|g| g.borrow_mut().insert(address.into(), Err((crate::source::NETWORK_UNREACHED, address.into()))));
+        }
+        h.app.on_network(scan(&[("Z:\\", r"\\nas-prova\other")]));
+        h.until(|a| a.base != "Z:\\" && a.drive_moved.step.is_none(), "the share before left");
+        h.until(crate::place_watch::tests::at_home, "the home folder");
+        let said = h.app.i18n.t_plain("place-unreached-home", &[("place", r"\\nas-prova\other (Z:\)")]);
+        assert_eq!(h.app.error, Some(said));
+        assert!(h.app.seen_place("Z:\\foto\\").is_none(), "Z:\\foto\\ entered again on the share before");
         let _ = std::fs::remove_dir_all(&run);
     }
 

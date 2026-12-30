@@ -475,7 +475,7 @@ impl App {
             Act::Filter => self.open_filter(),
             Act::Layers => self.layers_clicked(),
             Act::Measure => self.toggle_measure(),
-            Act::Compare => self.start_compare(ctx),
+            Act::Compare => self.start_compare(),
             Act::FullScreen => self.full_screen_act(ctx),
         }
     }

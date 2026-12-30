@@ -101,6 +101,35 @@ fn an_engine_ended_while_given_a_file_crashed() {
     assert_eq!(starts_of(&program), 1, "not asked again on its own");
 }
 
+/// Audit 30/12 E.33: an engine that does not read what it is given (one tampered with) is waited for as long as
+/// one that does not answer, then ended: what does not fit in the pipe was written for ever, and every PDF after
+/// it waited too. Made-up bytes, more than a pipe holds.
+#[test]
+fn an_engine_that_does_not_read_is_not_waited_for_without_end() {
+    let program = fake("given-deaf", HELLO, "given-deaf");
+    let e = engine();
+    let dir = scratch("given-deaf");
+    let (small, large) = (dir.join("small.pdf"), dir.join("large.pdf"));
+    std::fs::write(&small, b"123").unwrap();
+    std::fs::write(&large, vec![b'1'; 1 << 20]).unwrap();
+    assert_eq!(e.count(&program, &small).unwrap(), 3);
+    let pid = e.pid().unwrap();
+    let hurried = hurried(e, Duration::from_secs(1));
+    let (tx, rx) = std::sync::mpsc::channel();
+    // In a thread of its own, left there if it never comes back.
+    std::thread::spawn(move || tx.send(hurried.count(&program, &large)));
+    let count = rx.recv_timeout(crate::test_wait::limit(60));
+    if count.is_err() {
+        // SAFETY: the pretend engine this test started, which would stay there with the thread.
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(pid as i32, libc::SIGKILL)
+        };
+    }
+    assert_eq!(count.expect("still writing"), Err(("pdf-error-timeout".to_string(), "1".to_string())));
+    assert!(soon(|| ended(pid)), "the engine left there");
+}
+
 /// What the engine would not open is not read by EyeCanSee either: a FIFO (with no one writing it
 /// would wait for ever) and a file past the engine's largest, which is not read at all. Not on
 /// Windows, which has no FIFO, and where a file made so long takes its room on the disk.

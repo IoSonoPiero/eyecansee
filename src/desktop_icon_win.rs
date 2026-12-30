@@ -112,6 +112,10 @@ pub(crate) fn read(path: &Path) -> Result<Target, String> {
             return Ok(target_of(Path::new(&program), &wide(&args)));
         }
         let pidl = link.GetIDList().map_err(err)?;
+        // A shortcut with neither a path nor an item: "done" all the same, with no list (N26.d1).
+        if pidl.is_null() {
+            return Err("a shortcut to nothing".into());
+        }
         let name = SHGetNameFromIDList(pidl, SIGDN_DESKTOPABSOLUTEPARSING);
         ILFree(Some(pidl));
         let name = name.map_err(err)?;

@@ -429,6 +429,7 @@ impl App {
     pub(crate) fn quit_jobs_spot(&self) -> &'static str {
         match self.quit_jobs().first() {
             Some(Job::Write) if self.saving.iter().all(|(_, path)| path.to_ascii_lowercase().ends_with(".pdf")) => "help:pdf",
+            Some(Job::Write) if self.editor.is_some() => "help:editor-save",
             job => job.map_or("help:start", |job| job.texts().2),
         }
     }
@@ -627,6 +628,25 @@ mod tests {
             // The close egui gives back in the next frame goes through, the job still under way.
             assert!(h.close(), "{what}: the close of Close EyeCanSee held back");
         }
+    }
+
+    /// Audit 30/12 G30.d4: F1 on the question during a save of the editor opens the page about saving in
+    /// the editor, not the one of the rotations.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn f1_during_a_save_of_the_editor() {
+        if own_folder("quit_jobs::tests::f1_during_a_save_of_the_editor") {
+            return;
+        }
+        let mut h = Harness::new(&folder("quit-jobs-editor", &["a.png"]));
+        // The ✕ closes EyeCanSee from every page.
+        h.app.settings.close_to_grid = false;
+        let (base, path) = (h.app.base.clone(), h.app.files()[0].path.clone());
+        h.app.open_editor(Some(path.clone()), crate::edit_page::Tool::Select);
+        h.until(|a| a.editor.as_ref().is_some_and(crate::edit_page::Window::read), "the picture in the editor");
+        // Its save under way, made up: nothing is written.
+        h.app.saving.begin(&base, path);
+        asks(&mut h, "editor", "help:editor-save");
     }
 
     /// LL3 (Piero, 16/12): the ✕ during an Export as a 3D model closed EyeCanSee without a word,

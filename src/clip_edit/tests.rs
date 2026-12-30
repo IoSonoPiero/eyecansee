@@ -35,6 +35,30 @@ fn items_taken_out_of_a_copy() {
     assert_eq!(left.text, "/home/a/b\nc.jpg");
 }
 
+/// Audit 30/12 N26.5: the marks of a large copy come from a set made once, and follow what is taken
+/// out and the next copy (made-up names beside the two files).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_marks_of_a_large_copy() {
+    if own_folder("clip_edit::tests::the_marks_of_a_large_copy") {
+        return;
+    }
+    let mut h = Harness::new(&folder("clip-large", &["a.png", "b.png"]));
+    h.until(|a| a.files().len() == 2, "the folder");
+    let ctx = h.ctx.clone();
+    let files: Vec<String> = h.app.files().iter().map(|f| f.path.clone()).collect();
+    h.app.clip(&ctx, Some(files[0].clone()), false);
+    h.app.clip.as_mut().unwrap().paths.extend((0..200).map(|n| format!("made up {n}.png")));
+    let marked = |h: &Harness| files.iter().map(|p| h.app.copied(h.app.clip.as_ref().unwrap(), p)).collect::<Vec<_>>();
+    assert_eq!(marked(&h), [true, false]);
+    assert_eq!(h.app.grid_shown.copied.borrow().as_ref().map(|c| c.len()), Some(201), "looked for in the whole list");
+    h.app.take_out(&ctx, &files[..1]);
+    assert_eq!(marked(&h), [false, false], "taken out");
+    h.app.clip(&ctx, Some(files[1].clone()), false);
+    h.app.clip.as_mut().unwrap().paths.extend((0..200).map(|n| format!("made up {n}.png")));
+    assert_eq!(marked(&h), [false, true], "another copy");
+}
+
 /// "Take this file out" only on an item with the mark; "Take the N selected out" with more than
 /// one of the selected in the copy, also when they are the whole copy (Piero, 9/12): the two items
 /// always one under the other.

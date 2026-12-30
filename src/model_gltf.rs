@@ -125,7 +125,7 @@ fn cut(bytes: &[u8]) -> Option<String> {
 
 /// The sentence of a GLB cut short with its two lengths (`CUT_SIZES`, its detail `declared
 /// actual` and then Convert's name), the sizes as the program writes them (`human::size`); the
-/// sentence without them when the two read the same ("1 KB").
+/// sentence without them when the two read the same ("3.1 MB").
 pub(crate) fn cut_text(i18n: &crate::i18n::I18n, id: &str, detail: &str) -> Option<String> {
     if id != CUT_SIZES {
         return None;
@@ -143,19 +143,7 @@ fn read_plain(bytes: &[u8], sibling: Sibling, limit: crate::model_limit::Limit) 
     if !g.document.meshes().all(|m| m.primitives().all(|p| readable(&p))) {
         return Err("an accessor of a kind the reading does not take".into());
     }
-    let inside: Vec<Option<Vec<u8>>> = g
-        .document
-        .buffers()
-        .map(|b| {
-            let read = match b.source() {
-                gltf::buffer::Source::Uri(uri) if uri.starts_with("data:") => uri.split_once(";base64,").and_then(|(_, data)| base64::engine::general_purpose::STANDARD.decode(data).ok()),
-                gltf::buffer::Source::Uri(uri) => sibling(uri),
-                gltf::buffer::Source::Bin => return if g.blob.is_some() { Ok(None) } else { Err(unread_buffer(b.source())) },
-            };
-            // Said at once: why a file was not read is known until the next one is.
-            read.map(Some).ok_or_else(|| unread_buffer(b.source()))
-        })
-        .collect::<Result<_, _>>()?;
+    let inside = buffers(&g, sibling)?;
     let data = |b: gltf::Buffer<'_>| match b.source() {
         gltf::buffer::Source::Bin => g.blob.as_deref(),
         gltf::buffer::Source::Uri(_) => inside[b.index()].as_deref(),
@@ -218,6 +206,22 @@ fn read_plain(bytes: &[u8], sibling: Sibling, limit: crate::model_limit::Limit) 
     }
     crate::model_lines::add(&mut b, &extra.0, &extra.1)?;
     b.finish(false)
+}
+
+/// The data of each buffer, written in the file or in one next to it; `None` for that of a GLB.
+fn buffers(g: &gltf::Gltf, sibling: Sibling) -> Result<Vec<Option<Vec<u8>>>, String> {
+    g.document
+        .buffers()
+        .map(|b| {
+            let read = match b.source() {
+                gltf::buffer::Source::Uri(uri) if uri.starts_with("data:") => uri.split_once(";base64,").and_then(|(_, data)| base64::engine::general_purpose::STANDARD.decode(data).ok()),
+                gltf::buffer::Source::Uri(uri) => sibling(uri),
+                gltf::buffer::Source::Bin => return if g.blob.is_some() { Ok(None) } else { Err(unread_buffer(b.source())) },
+            };
+            // Said at once: why a file was not read is known until the next one is.
+            read.map(Some).ok_or_else(|| unread_buffer(b.source()))
+        })
+        .collect()
 }
 
 /// Counted from the accessors before the data is read (T5, Piero 22/11/2026): the triangles,
@@ -662,9 +666,10 @@ mod tests {
                 let short = &glb[..cut];
                 let (e, _) = refused(short);
                 assert_eq!(e, format!("{}\u{1}{} {cut}", super::CUT_SIZES, glb.len()), "packed {packed} cut {cut}");
-                // Sizes of less than a KB read the same ("1 KB"): the sentence without them.
-                assert_eq!(said(&e), [CUT_EN, CUT_IT], "packed {packed} cut {cut}");
-                assert_eq!(converted(short, "a.glb"), "The file is incomplete (a.glb)");
+                // Sizes of less than a KB, in bytes.
+                let sizes = format!("it should be {}\u{a0}bytes but it is {cut}\u{a0}bytes", glb.len());
+                assert!(said(&e)[0].starts_with(&format!("{CUT_EN}: {sizes}")), "packed {packed} cut {cut}");
+                assert!(converted(short, "a.glb").starts_with(&format!("The file is incomplete (a.glb): {sizes}")), "packed {packed} cut {cut}");
                 // The header gives the cut length: nothing to compare. Cut right after its JSON,
                 // it is a whole GLB without its block of data.
                 let mut lying = short.to_vec();
@@ -785,6 +790,24 @@ mod tests {
         ];
         let wrong: Vec<_> = cases.into_iter().map(|(what, g)| (what, std::panic::catch_unwind(|| read(g)))).filter(|(_, r)| r.as_ref().ok() != Some(&damaged)).collect();
         assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    /// Audit 30/12, N56.4: the numbers of a material were taken as the file writes them, and one
+    /// beyond what a number can hold was written "inf" in the GLB exported, which nothing opens.
+    #[test]
+    fn numbers_of_a_material_within_their_range() {
+        for (metal, rough, glow) in [("5", "1e39", "1e39"), ("-1", "-3", "0"), ("1e39", "7", "2")] {
+            let material = format!(r#""materials":[{{"pbrMetallicRoughness":{{"metallicFactor":{metal},"roughnessFactor":{rough}}},"emissiveFactor":[0,0.5,1],"extensions":{{"KHR_materials_emissive_strength":{{"emissiveStrength":{glow}}}}}}}],"meshes""#);
+            let gltf = triangle("0").replace(r#""meshes""#, &material).replace(r#"{"POSITION":0}"#, r#"{"POSITION":0},"material":0"#);
+            let within = |m: &crate::model::Mesh| m.surfaces.iter().all(|s| [s.metallic, s.roughness, s.occlusion].iter().chain(&s.glow).all(|v| (0.0..=1.0).contains(v)));
+            // That of the triangle: without normals in its file, the model has a matte one besides.
+            let used = |m: &crate::model::Mesh| m.surface.first().and_then(|&k| m.surfaces.get((k as usize).wrapping_sub(1))).copied();
+            let m = crate::model::parse(gltf.as_bytes(), "a.gltf").unwrap();
+            assert!(!m.surfaces.is_empty() && within(&m), "{metal} {rough} {glow}: {:?}", m.surfaces);
+            let glb = crate::model_export::export(&m, crate::model_export::Kind::Glb);
+            let back = crate::model::parse(&glb, "a.glb").unwrap();
+            assert!(within(&back) && used(&back).is_some() && used(&back) == used(&m), "{:?} {:?}", m.surfaces, back.surfaces);
+        }
     }
 
     /// #178: the data file in the folder above, there for real, is not read; next to the model it is.
@@ -1089,7 +1112,7 @@ mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_GLTF"]
     fn pictures_time_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_GLTF") else { return };
+        let dir = std::env::var("EYECANSEE_GLTF").expect("EYECANSEE_GLTF");
         let mut stack = vec![std::path::PathBuf::from(dir)];
         while let Some(d) = stack.pop() {
             for f in std::fs::read_dir(&d).unwrap().flatten() {
@@ -1168,21 +1191,24 @@ mod tests {
         }
     }
 
-    /// Audit 6.6: a chain of 60 nodes, each one with the next as its child twice, none with a
-    /// mesh: 2^60 visits in a .gltf of a few hundred bytes (`gltf` accepts a node with more than
-    /// one parent). It must end (refused, or found empty) without visiting them all.
-    /// `AUDIT_N` = fewer levels, to measure how the time grows. Run alone, with a time limit.
+    /// Audit 6.6: a chain of nodes, each one with the next as its child twice (`gltf` accepts a
+    /// node with more than one parent), and a triangle on the last: with 60 of them 2^60 visits in
+    /// a .gltf of a few hundred bytes. Every node is placed once; without that these 18 make
+    /// 131 072 triangles, and the test fails at once.
     #[test]
     fn audit_6_6_gltf_node() {
-        let levels: u32 = std::env::var("AUDIT_N").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
-        let nodes: Vec<String> = (1..=levels).map(|k| if k < levels { format!(r#"{{"children":[{k},{k}]}}"#) } else { "{}".into() }).collect();
-        let gltf = format!(r#"{{"asset":{{"version":"2.0"}},"scenes":[{{"nodes":[0]}}],"scene":0,"nodes":[{}]}}"#, nodes.join(","));
-        println!("glTF of {} bytes, 2^{} visits", gltf.len(), levels - 1);
-        let t = std::time::Instant::now();
-        let r = crate::model::parse(gltf.as_bytes(), "a.gltf");
-        println!("ended in {:.2?}: {:?}", t.elapsed(), r.as_ref().map(|m| m.tris.len()));
-        assert!(r.is_err());
+        let levels = 18;
+        let nodes: Vec<String> = (1..=levels).map(|k| if k < levels { format!(r#"{{"children":[{k},{k}]}}"#) } else { r#"{"mesh":0}"#.into() }).collect();
+        let corners: Vec<u8> = [0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0].iter().flat_map(|f| f.to_le_bytes()).collect();
+        let data = base64::engine::general_purpose::STANDARD.encode(corners);
+        let gltf = format!(
+            r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"uri":"data:application/octet-stream;base64,{data}","byteLength":36}}],"bufferViews":[{{"buffer":0,"byteLength":36}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","max":[1,1,0],"min":[0,0,0]}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}}}}]}}],"scenes":[{{"nodes":[0]}}],"scene":0,"nodes":[{}]}}"#,
+            nodes.join(",")
+        );
+        let m = crate::model::parse(gltf.as_bytes(), "a.gltf").unwrap();
+        assert_eq!((m.tris.len(), m.warnings), (1, vec![super::NODE_AGAIN]));
     }
+
     /// Audit 6.16: a "specular-glossiness" material (KHR_materials_pbrSpecularGlossiness, older
     /// exporters) gives its colour and its picture (`diffuse`), and how glossy it is; they were
     /// left out, the model grey and matte.

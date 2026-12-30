@@ -423,7 +423,6 @@ mod tests {
         }
     }
 
-    /// #429: the share of a path, in each form Windows writes it.
     /// #429: the made-up shares of the guide's pictures, named as gvfs names a share of `nas`.
     #[test]
     fn made_up_shares_of_the_pictures() {

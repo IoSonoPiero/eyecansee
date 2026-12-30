@@ -1,8 +1,8 @@
-# Image information
+# File information
 
 Under the grid, the metadata panel shows what is known about the selected file: its name and size, and what the camera or phone wrote in it (when, with which camera, where).
 
-![Image information](../img/metadata-panel.webp)
+![File information](../img/metadata-panel.webp)
 
 ## The boxes
 

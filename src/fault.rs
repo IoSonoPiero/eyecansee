@@ -340,7 +340,7 @@ const BRIEF: [&str; 8] = [
 
 /// Ids whose sentence says all the user can act on (Fable's reading of the texts, 7/12): the
 /// text the phone, the server, the trash or the system gave, in English, is not shown under it
-/// any more but goes to the log (`log_alone`); under the sentence only why said in the user's
+/// any more but goes to the log (`log_said`); under the sentence only why said in the user's
 /// language, when it can be (`I18n::said_plainly`).
 const ALONE: [&str; 18] = [
     "error-phone-disconnected",
@@ -387,16 +387,26 @@ pub(crate) fn said_not_there((id, detail): &source::Error) -> bool {
     }
 }
 
-/// The raw detail of an error said without it (`ALONE`), in the log: once while it is the same,
-/// as a window draws its error at every frame.
-fn log_alone(id: &str, detail: &str) {
-    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-    let line = format!("error {id}, said without its detail: {detail}");
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if *last != line {
-        log!("{line}");
-        *last = line;
+/// The raw detail of an error (`how` it is said), in the log: once while it is among the last ones, as
+/// a window draws its errors at every frame (audit 30/12 N01.2).
+fn log_said(id: &str, how: impl std::fmt::Display, detail: &str) {
+    static LAST: std::sync::Mutex<std::collections::VecDeque<String>> = std::sync::Mutex::new(std::collections::VecDeque::new());
+    if crate::logging::log_enabled() {
+        let line = format!("error {id}, said {how}: {detail}");
+        if new_line(&mut LAST.lock().unwrap_or_else(|e| e.into_inner()), &line) {
+            log!("{line}");
+        }
     }
+}
+
+/// Whether `line` is none of the `last` eight, which it joins.
+fn new_line(last: &mut std::collections::VecDeque<String>, line: &str) -> bool {
+    if last.iter().any(|l| l == line) {
+        return false;
+    }
+    last.truncate(7);
+    last.push_front(line.to_string());
+    true
 }
 
 /// `said`, the text of an error as it is shown, and `raw`, its detail: when nothing better than
@@ -532,7 +542,7 @@ impl I18n {
             let text = self.t_plain(id, &[("detail", detail)]);
             return if NAMED.contains(&id) { text } else { crate::error_bar::with_detail(&text, detail) };
         };
-        log!("error {id}, said as {kind:?}: {detail}");
+        log_said(id, format_args!("as {kind:?}"), detail);
         let plain = self.fault(kind, name.as_deref());
         if WRAPPERS.contains(&id) { plain } else { self.t_plain(id, &[("detail", &plain)]) }
     }
@@ -602,6 +612,11 @@ impl I18n {
             return (self.t_args("cannot-load", &[("file", file), ("error", &said)]), None);
         }
         let sentence = self.t_args("cannot-load", &[("file", file), ("error", "")]).trim_end().to_string();
+        // A library that fell on the file: tokio's words ("task 7 panicked with message …") are for the log (D534).
+        if e.starts_with("task ") && e.contains(" panicked") {
+            log_said(NOT_OPENED, "without its detail", e);
+            return (sentence, None);
+        }
         (sentence, Some(e.trim().to_string()).filter(|raw| !raw.is_empty()))
     }
 
@@ -611,7 +626,7 @@ impl I18n {
     /// A reason the system gave (no permission, a full disk) is said plainly, as everywhere.
     pub(crate) fn not_opened(&self, name: &str, raw: &str) -> (String, Option<String>) {
         if let Some((kind, file)) = recognise(raw) {
-            log!("error {NOT_OPENED}, said as {kind:?}: {raw}");
+            log_said(NOT_OPENED, format_args!("as {kind:?}"), raw);
             return (self.fault(kind, Some(file.as_deref().unwrap_or(name))), None);
         }
         self.cannot_load_apart(name, raw)
@@ -675,7 +690,7 @@ impl I18n {
             let text = self.t_args(id, &[("detail", &md(detail))]);
             return if NAMED.contains(&id) { text } else { detail_under_md(text, detail) };
         };
-        log!("error {id}, said as {kind:?}: {detail}");
+        log_said(id, format_args!("as {kind:?}"), detail);
         let known = if name.is_some() { "yes" } else { "no" };
         let said = self.t_args(kind.id(), &[("known", known), ("name", &md(name.as_deref().unwrap_or_default()))]);
         if WRAPPERS.contains(&id) { said } else { self.t_args(id, &[("detail", &said)]) }
@@ -737,7 +752,7 @@ impl I18n {
     /// An error of `ALONE`: its sentence, and under it in brackets why, when it can be said
     /// plainly; the raw detail to the log.
     fn alone(&self, id: &str, detail: &str, bold: bool) -> String {
-        log_alone(id, detail);
+        log_said(id, "without its detail", detail);
         let text = if bold { self.t(id) } else { self.t_plain(id, &[]) };
         // Not the phone's own words again: the sentence says them, or they add nothing to it.
         match self.said_plainly(detail, bold).filter(|_| crate::mtp::in_words(detail).is_none()) {
@@ -827,8 +842,8 @@ pub(crate) mod tests {
         // A stick pulled out on Linux: EIO, looked into where the file is written.
         let marked = format!("write, context: {{ path: .video.mkv.eyecansee-new }} => made up (os error 5){}", crate::stick::GONE);
         for (lang, said, brief, alone, cannot) in [
-            ("en", "video.mkv: the disk was disconnected", "the disk was disconnected", "The disk was disconnected.", "Cannot save."),
-            ("it", "video.mkv: il disco è stato scollegato", "il disco è stato scollegato", "Il disco è stato scollegato.", "Impossibile salvare."),
+            ("en", "\"video.mkv\": the disk was disconnected.", "the disk was disconnected", "The disk was disconnected.", "Cannot save."),
+            ("it", "\"video.mkv\": il disco è stato scollegato.", "il disco è stato scollegato", "Il disco è stato scollegato.", "Impossibile salvare."),
         ] {
             let i18n = I18n::new(lang);
             for raw in [&dal, &local, &marked] {
@@ -837,9 +852,9 @@ pub(crate) mod tests {
                 assert_eq!(crate::save_dialogs::plain(&i18n.error_md("error-detail", raw)), said, "{lang}");
                 assert_eq!(i18n.save_failed(&("error-detail", raw.clone())), format!("{cannot}\n{said}"), "{lang}");
                 assert_eq!(i18n.brief("error-detail", raw).as_deref(), Some(brief), "{lang}");
-                // A file of a job, and a video turned.
-                let (id, detail) = job_failed("video.mkv", raw);
-                assert_eq!((i18n.error(id, &detail), i18n.error_md(id, &detail)), (said.to_string(), md(said)), "{lang}");
+                // A file of a job, and a video turned: its name and a few words, as any other reason.
+                let ((id, detail), said) = (job_failed("video.mkv", raw), format!("video.mkv: {brief}"));
+                assert_eq!((i18n.error(id, &detail), i18n.error_md(id, &detail)), (said.clone(), md(&said)), "{lang}");
             }
             assert_eq!(i18n.error("error-detail", &format!("made up (os error {code})")), alone, "{lang}");
         }
@@ -1086,6 +1101,53 @@ pub(crate) mod tests {
         for t in [not_found, too_big, "Permission denied (os error 13)"] {
             assert!(!cancelled(t), "{t}");
         }
+    }
+
+    /// Audit 30/12 N26.3: a code in the name of the file, or in a server's answer, is not the error's: a
+    /// deletion refused passed for one cancelled in Windows' question, and nothing was said; or for a file gone. Made-up names.
+    #[test]
+    fn a_code_in_a_name_is_not_the_error() {
+        let dal = |name: &str, why: &str| format!("PermissionDenied (permanent) at delete, context: {{ service: sftp, path: {name} }} => {why}");
+        for name in ["a (0x80270000).jpg", "a (0x80270001) } => b.jpg"] {
+            for t in [dal(name, "made up"), format!("{name}: made up"), format!("made up: {name}"), name.to_string()] {
+                assert!(!cancelled(&t), "{t}");
+            }
+        }
+        for name in ["a (os error 2).jpg", "a (0x80070002).jpg", "a (os error 28) } => b.jpg"] {
+            let t = dal(name, "made up");
+            assert_eq!((os_code(&t), recognise(&t).map(|k| k.0)), (None, Some(Kind::Denied)), "{t}");
+        }
+        // The error's own code, after the name.
+        let t = dal("a (os error 2).jpg", "made up (os error 13)");
+        assert_eq!((os_code(&t), recognise(&t).map(|k| k.0)), (Some(13), Some(Kind::Denied)));
+    }
+
+    /// Audit 30/12 N01.2: a window draws its errors at every frame, and the log had a line for each frame; also
+    /// with two on screen, one after the other.
+    #[test]
+    fn an_error_on_screen_is_logged_once() {
+        let mut last = Default::default();
+        let new: Vec<bool> = ["a", "b", "a", "b", "a"].map(|l| super::new_line(&mut last, l)).into();
+        assert_eq!(new, [true, true, false, false, false]);
+        // Eight others since: said again.
+        assert!((0..8).all(|i| super::new_line(&mut last, &i.to_string())));
+        assert!(super::new_line(&mut last, "a") && last.len() == 8);
+    }
+
+    /// Audit 30/12 C30b.d9 (D534): a library that falls on a damaged file is said with the sentence alone; what the
+    /// runtime wrote of it, in English, is for the log.
+    #[test]
+    fn a_library_that_fell_is_said_without_its_words() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let fell = rt.block_on(rt.spawn_blocking::<_, ()>(|| panic!("made up"))).unwrap_err().to_string();
+        assert!(fell.contains("panicked"), "{fell}");
+        for (lang, said) in [("en", "Cannot open a.stl"), ("it", "Impossibile aprire a.stl")] {
+            let i18n = I18n::new(lang);
+            assert_eq!(i18n.cannot_load("a.stl", &fell), said);
+            assert_eq!(i18n.not_opened("a.stl", &fell), (said.to_string(), None));
+        }
+        // Any other text stays as the detail.
+        assert_eq!(I18n::new("en").cannot_load("a.stl", "made up"), "Cannot open a.stl\n(made up)");
     }
 
     /// #207: the `trash` crate on Windows, a folder deleted by another program: the error the

@@ -2,7 +2,7 @@
 //! seen before in this run is entered at once, whichever way (the address bar, a bookmark, a row
 //! of the Network block, a drive letter, File > Open location), as after a move (`share_wait`):
 //! the grid turns until the new listing comes, never over the one read before (Piero, 10/12
-//! evening: «né l'elenco di prima»), and after `GIVE_UP` EyeCanSee gives up, back to the place it
+//! evening), and after `GIVE_UP` EyeCanSee gives up, back to the place it
 //! came from. Opening the
 //! address looks at the share (`source::open` makes it canonical), which waits when the share does
 //! not answer (Windows 11, 9/12: `Y:\` entered again turned 20 s, then was given up): the place is
@@ -343,7 +343,7 @@ mod tests {
     }
 
     /// The share entered again is entered at once, the grid turning, its listing before not shown
-    /// (Piero, 10/12 evening: «né l'elenco di prima»); after `GIVE_UP`, back to the folder it came
+    /// (Piero, 10/12 evening); after `GIVE_UP`, back to the folder it came
     /// from with the share out of reach said, nothing else.
     fn shown_at_once_then_given_up(mut a: Again, openings: crate::opening::HeldOpenings) -> Harness {
         let h = &mut a.h;

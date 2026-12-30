@@ -307,11 +307,20 @@ impl App {
         painter.galley(pos2(thumb_rect.center().x, sign.max.y + 4.0), painter.layout_job(job), dim);
     }
 
+    /// Whether `path` is among those of `clip`. Of many, from a set made once: each cell went through
+    /// the whole list at every frame (audit 30/12 N26.5).
+    pub(crate) fn copied(&self, clip: &crate::transfer::Clip, path: &String) -> bool {
+        if clip.paths.len() < 100 {
+            return clip.paths.contains(path);
+        }
+        self.grid_shown.copied.borrow_mut().get_or_insert_with(|| clip.paths.iter().cloned().collect()).contains(path)
+    }
+
     /// Copied or cut, waiting for Ctrl+V: a badge in the corner; cut items also fade.
     pub(crate) fn clip_badge(&self, painter: &egui::Painter, visuals: &egui::Visuals, thumb_rect: Rect, path: &String) {
         if let Some(clip) = &self.clip
             && clip.base == self.base
-            && clip.paths.contains(path)
+            && self.copied(clip, path)
         {
             if clip.cut {
                 painter.rect_filled(thumb_rect.expand(4.0), 6.0, crate::theme::canvas(visuals).gamma_multiply(0.55));

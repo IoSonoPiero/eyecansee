@@ -53,6 +53,13 @@ impl Edit {
         self.turn.apply(img);
         *img = rotate_crop(img, self.angle, self.crop, self.fill);
     }
+
+    /// Whether what is left of an image of `w` × `h` pixels is not all of it, as it lay: cropped, moved in its frame or
+    /// turned by an angle. Its flips and quarter turns aside.
+    pub fn cuts(&self, (w, h): (u32, u32)) -> bool {
+        let whole = if self.turn.sideways() { (h, w) } else { (w, h) };
+        self.angle.rem_euclid(360.0) != 0.0 || self.crop.pixels() != whole || self.crop.cx.abs() >= 0.5 || self.crop.cy.abs() >= 0.5
+    }
 }
 
 /// The angle that makes a line drawn on the screen (`dx`, `dy`, y down) level, or upright if it is

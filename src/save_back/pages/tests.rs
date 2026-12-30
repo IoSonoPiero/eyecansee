@@ -43,7 +43,7 @@ fn saved(op: &Store, path: &str, turn: Turn, only: Option<usize>) -> Result<(), 
 
 /// A folder of its own with `bytes` in the file `name`.
 fn on_disk(folder: &str, name: &str, bytes: &[u8]) -> (std::path::PathBuf, Store) {
-    let dir = std::env::temp_dir().join(format!("eyecansee-turn-pages-{folder}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ecs-turn-pages-{folder}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(name), bytes).unwrap();

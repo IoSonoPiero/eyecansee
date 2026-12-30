@@ -65,6 +65,12 @@ fn enough(free: u64, size: u64, margin: u64) -> bool {
     free >= size.saturating_add(margin)
 }
 
+/// The bytes of `blocks` of `size` each: as many as fit in the number, when a disk says more.
+#[cfg(unix)]
+fn bytes(blocks: u64, size: u64) -> u64 {
+    blocks.saturating_mul(size)
+}
+
 /// The free bytes of the disk holding `dir`, for this user; `None` when not known.
 pub(crate) fn free_space(dir: &Path) -> Option<u64> {
     #[cfg(unix)]
@@ -74,7 +80,7 @@ pub(crate) fn free_space(dir: &Path) -> Option<u64> {
         // SAFETY: statvfs is plain data, for which all zeros is a valid value.
         let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
         // SAFETY: `c` is a valid C string, `st` a writable statvfs.
-        (unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0).then(|| st.f_bavail as u64 * st.f_frsize as u64)
+        (unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0).then(|| bytes(st.f_bavail as u64, st.f_frsize as u64))
     }
     #[cfg(windows)]
     {
@@ -105,8 +111,13 @@ fn folder() -> Option<PathBuf> {
 // ponytail: four times the original, or all the stick has room for; a ProRes can be larger, and the disk
 // filled up half way it is made again on the stick (`Input::again_on_stick`)
 pub(crate) fn room_for(size: u64, stick: &Path) -> bool {
-    let most = size.saturating_mul(4).min(free_space(stick).unwrap_or(u64::MAX));
-    folder().and_then(|dir| free_space(&dir)).is_some_and(|free| enough(free, most, PC_MARGIN))
+    fits(size, free_space(stick), folder().and_then(|dir| free_space(&dir)))
+}
+
+/// `room_for` with the free bytes of the stick and of the disk, `None` when not known.
+fn fits(size: u64, stick: Option<u64>, disk: Option<u64>) -> bool {
+    let most = size.saturating_mul(4).min(stick.unwrap_or(u64::MAX));
+    disk.is_some_and(|free| enough(free, most, PC_MARGIN))
 }
 
 /// An empty file in `folder`, with the extension of `name`, which FFmpeg reads: for a video on its way
@@ -335,7 +346,7 @@ async fn counted(mut from: Receiver<std::io::Result<Bytes>>, to: Sender<std::io:
 /// once; the writing, at the end of the file (a phone must receive a file whole, `copy_until`).
 /// The copy must be there with all its bytes, or it is an error, and a move keeps its original.
 pub(super) async fn copy(from: &Store, src: &str, to: (&Store, &str, Option<bool>), size: u64, cancel: &AtomicBool, p: &Progress) -> Result<Went, Fail> {
-    let dir = folder().ok_or(Fail::Stop(("error-pc-space", name(src).to_string())))?;
+    let dir = folder().ok_or(Fail::Stop(("error-detail", "no cache folder".into())))?;
     copy_via(&dir, from, src, to, size, cancel, p).await
 }
 
@@ -438,10 +449,14 @@ mod tests {
     fn free_space_needed() {
         assert!(enough(3 << 30, 2 << 30, PC_MARGIN));
         assert!(!enough((2 << 30) + 100, 2 << 30, PC_MARGIN), "the file, but not the margin");
-        assert!(free_space(&std::env::temp_dir()).is_some_and(|f| f > 0), "this computer's disk is read");
-        // Here the "stick" is on the disk of the cache folder: all it has free, and the margin, is not there.
-        let here = std::env::temp_dir();
-        assert!(room_for(1 << 20, &here) && !room_for(u64::MAX, &here), "a video on its way to a stick");
+        assert!(free_space(&std::env::temp_dir()).is_some(), "this computer's disk is read");
+        // A video on its way to a stick, with made-up disks: how much this one has free is not known here.
+        let (stick, disk) = (Some(8 << 30), Some(PC_MARGIN + (4 << 20)));
+        assert!(fits(1 << 20, stick, disk) && !fits((1 << 20) + 1, stick, disk), "four times the video");
+        assert!(fits(u64::MAX, Some(4 << 20), disk) && !fits(u64::MAX, None, disk), "all the stick has room for");
+        assert!(!fits(1, stick, None), "the disk does not say");
+        #[cfg(unix)]
+        assert_eq!((bytes(3, 4096), bytes(u64::MAX, 4096)), (12288, u64::MAX));
     }
 
     /// Both halves together count the file once, whatever the chunks.

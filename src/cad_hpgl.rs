@@ -89,7 +89,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, String> {
         }
         if &name == b"LB" {
             let end = bytes[i..].iter().position(|&b| b == ETX).map_or(bytes.len(), |k| i + k);
-            p.label(&String::from_utf8_lossy(&bytes[i..end]));
+            p.label(&String::from_utf8_lossy(&bytes[i..end]))?;
             i = end + 1;
             continue;
         }
@@ -98,7 +98,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, String> {
             p.encoded(&bytes[i..end])?;
         } else {
             let args: Vec<f64> = String::from_utf8_lossy(&bytes[i..end]).split(|c: char| c == ',' || c.is_whitespace()).filter_map(|s| s.parse().ok()).collect();
-            // A number of hundreds of digits, `inf` or `nan`: the command is left out, so that the
+            // A number of hundreds of digits (a letter ends the numbers, so never `inf`): the command is left out, so that the
             // pen stays on the last point that is one.
             if args.iter().all(|v: &f64| v.is_finite()) {
                 p.command(name, &args)?;
@@ -128,16 +128,20 @@ impl Plotter {
         self.add(pts, None)
     }
 
+    /// `n` more points in the drawing, or the error of one with too many.
+    fn points(&mut self, n: usize) -> Result<(), String> {
+        self.out.points += n;
+        if self.out.points > MAX_POINTS { Err(crate::model_limit::too_many(crate::model_limit::DRAWING_POINTS, MAX_POINTS)) } else { Ok(()) }
+    }
+
     fn add(&mut self, pts: Vec<P>, fill: Option<f32>) -> Result<(), String> {
-        self.out.points += pts.len();
-        if self.out.points > MAX_POINTS {
-            return Err(crate::model_limit::too_many(crate::model_limit::DRAWING_POINTS, MAX_POINTS));
-        }
+        self.points(pts.len())?;
         // Scaled or worked out beyond what an `f64` holds: left out, as the drawings do (`cad::line`).
         let pts: Vec<P> = pts.into_iter().filter(|p| p[0].is_finite() && p[1].is_finite()).collect();
         if pts.len() >= 2 && self.pen > 0 {
             let weight = self.widths.get(self.pen.wrapping_sub(1)).copied().unwrap_or(0.0);
-            self.out.items.push(Item::Line { pts, color: self.color(), fill, stroke: Stroke { dash: self.dash.clone(), weight } });
+            let item = Item::Line { pts, color: self.color(), fill, stroke: Stroke { dash: self.dash.clone(), weight } };
+            std::sync::Arc::make_mut(&mut self.out.items).push(item);
         }
         Ok(())
     }
@@ -298,12 +302,16 @@ impl Plotter {
         Ok(())
     }
 
-    fn label(&mut self, text: &str) {
+    fn label(&mut self, text: &str) -> Result<(), String> {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let finite = self.at.iter().all(|v| v.is_finite()) && self.label_height.is_finite();
         if !text.trim().is_empty() && self.pen > 0 && finite {
-            self.out.items.push(Item::Text { at: self.at, height: self.label_height, angle: self.label_angle, text, color: self.color(), anchor: (Anchor::Start, Baseline::Alphabetic) });
+            let item = Item::Text { at: self.at, height: self.label_height, angle: self.label_angle, text, color: self.color(), anchor: (Anchor::Start, Baseline::Alphabetic) };
+            std::sync::Arc::make_mut(&mut self.out.items).push(item);
+            // As the texts of the other drawings (`cad::Walk::text`).
+            self.points(2)?;
         }
+        Ok(())
     }
 
     /// PE: coordinates written as base-64 (or, after `7`, base-32) numbers, relative unless
@@ -372,11 +380,10 @@ impl Numbers<'_> {
 mod tests {
     use super::*;
 
-    /// Audit 6.21: a number of 400 digits (endless as an `f64`), `inf` and `nan` are left out
-    /// with their command; the moves after them, also relative, go on from the last good point.
+    /// Audit 6.21: a number of 400 digits (endless as an `f64`) is left out with its command; the moves after them, also relative, go on from the last good point.
     #[test]
     fn audit_6_21_endless_numbers() {
-        let plt = format!("IN;SP1;PU0,0;PD100,100;PD1{},0;PDinf,5;PDnan,5;PR10,10;LBx\x03CI1{};", "0".repeat(400), "0".repeat(400));
+        let plt = format!("IN;SP1;PU0,0;PD100,100;PD1{},0;PR10,10;LBx\x03CI1{};", "0".repeat(400), "0".repeat(400));
         let d = read(plt.as_bytes()).unwrap();
         let b = d.bounds().unwrap();
         assert!(b.iter().all(|v| v.is_finite()), "{b:?}");
@@ -384,6 +391,14 @@ mod tests {
         // The label after them widens the box a little, at the last good point.
         assert!((110.0..1e6).contains(&b[2]) && (110.0..1e6).contains(&b[3]), "{b:?}");
         assert!(d.items.iter().any(|i| matches!(i, Item::Text { at: [110.0, 110.0], .. })));
+    }
+
+    /// C30.d3: labels were not counted among the points: a file of `LB` alone made as many texts as
+    /// it had bytes for. Two points each, as the texts of the other drawings.
+    #[test]
+    fn c30_d3_labels_are_counted() {
+        let d = read(b"IN;SP1;LBA\x03LBB\x03LBC\x03").unwrap();
+        assert_eq!((d.items.len(), d.points), (3, 6));
     }
 
     #[test]

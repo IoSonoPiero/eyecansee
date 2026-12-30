@@ -20,8 +20,8 @@
 #
 # The site's pictures (site/img, docs/screenshots) have their scenes in tools/shots/site/, left out
 # when no scene is named: tools/shots.sh site/guide site/guide-search site/bookmarks
-# site/open-location site/servers, with EYECANSEE_SHOTS_TO=<folder> for the pictures (default
-# docs/help/img). site/grid, site/viewer, site/devices, site/video-convert, site/convert, site/rotate,
+# site/open-location site/servers, with EYECANSEE_SHOTS_TO=<folder> for the pictures, asked for by
+# every scene in a folder (docs/help/img has the guide's, some with the same names). site/grid, site/viewer, site/devices, site/video-convert, site/convert, site/rotate,
 # site/model-3d and site/cad-drawing are those of the README and of its pages in docs/ too, site/pdf
 # only of the metainfo (docs/screenshots/<name>.png, the first command below only); devices wants a
 # real phone, listed and not opened (docs/screenshots/SOURCES.txt), and the FTP server below.
@@ -53,7 +53,7 @@
 # only: it needs pyftpdlib, taken from the Python of EYECANSEE_SHOTS_PYTHON (default python3), for
 # example from a venv made for it:
 #   python3 -m venv /tmp/shots-ftp && /tmp/shots-ftp/bin/pip install pyftpdlib
-#   EYECANSEE_SHOTS_PYTHON=/tmp/shots-ftp/bin/python tools/shots.sh site/devices
+#   EYECANSEE_SHOTS_TO=<folder> EYECANSEE_SHOTS_PYTHON=/tmp/shots-ftp/bin/python tools/shots.sh site/devices
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
@@ -186,6 +186,18 @@ if (( ${#SCENES[@]} == 0 )); then
         [[ $(basename "$f") == SOURCES.txt ]] || SCENES+=("$(basename "$f" .txt)")
     done
 fi
+# The pictures have the name of the scene without its folder: `site/pdf` would be written over the
+# guide's `pdf`, and two of the same name in one run one over the other.
+declare -A TAKEN=()
+for n in "${SCENES[@]}"; do
+    if [[ $n == */* && -z ${EYECANSEE_SHOTS_TO:-} ]]; then
+        echo "$n: say where its pictures go with EYECANSEE_SHOTS_TO=<folder>" >&2; exit 1
+    fi
+    if [[ -n ${TAKEN[${n##*/}]:-} ]]; then
+        echo "$n and ${TAKEN[${n##*/}]} have pictures of the same name: one run each" >&2; exit 1
+    fi
+    TAKEN[${n##*/}]=$n
+done
 [[ -d $FILES/foto-video ]] || { echo "test files not found in $FILES (EYECANSEE_SHOTS_FILES)" >&2; exit 1; }
 for n in "${SCENES[@]}"; do
     if grep -q '^ftp-server' "$ROOT/tools/shots/$n.txt" && ! "${EYECANSEE_SHOTS_PYTHON:-python3}" -c 'import pyftpdlib' 2>/dev/null; then

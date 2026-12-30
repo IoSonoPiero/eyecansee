@@ -51,9 +51,13 @@ pub(crate) fn on_close(working: bool, confirmed: bool, cancelled: bool) -> Close
 
 /// What becomes of the file under way after "Close EyeCanSee", for the question: a copy inside
 /// one storage, which Cancel removes, is removed the next time EyeCanSee opens the phone
-/// (`mtp::left`); a move, or a copy of the other storage (`stays`), stays.
+/// (`mtp::left`); a copy of the other storage (`stays`) stays; a move leaves the file in its new place.
 fn later(what: &str, stays: bool) -> &'static str {
-    if what == "copy" && !stays { "removed" } else { "other" }
+    match what {
+        "move" => "moved",
+        _ if stays => "other",
+        _ => "removed",
+    }
 }
 
 /// What a cancel does to the file under way, for the question of the copy (`quit-copy-ask`), as
@@ -231,6 +235,9 @@ mod tests {
                 assert!(!said(&ask(what, kept)), "{lang}: {what}, stays {kept}");
             }
             assert!(stays.contains(["may then stay", "può restare"][usize::from(lang == "it")]), "{lang}: {stays}");
+            // Audit 30/12 N48.d3 (D529): a move leaves no copy.
+            let moved = ask("move", true);
+            assert!(moved.contains(["the file is then in its new place.", "in quel caso il file si trova nel posto nuovo."][usize::from(lang == "it")]), "{lang}: {moved}");
         }
     }
 

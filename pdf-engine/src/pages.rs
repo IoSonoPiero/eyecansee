@@ -99,7 +99,7 @@ impl Doc {
     fn new(key: Key, raw: Bytes) -> Result<Self, Answer> {
         let data = match &key.hidden {
             None => raw.clone(),
-            Some(hidden) => Arc::new(crate::layers::with_hidden(raw.to_vec(), hidden).ok_or_else(|| Answer::Error(Code::Request, "layers not changeable".into()))?),
+            Some(hidden) => Arc::new(crate::layers::with_hidden(raw.clone(), hidden).ok_or_else(|| Answer::Error(Code::Request, "layers not changeable".into()))?),
         };
         Ok(Doc { key, raw, data, tried: false, pdfium: None, hayro: None, hayro_refused: false, kept: Kept::default() })
     }

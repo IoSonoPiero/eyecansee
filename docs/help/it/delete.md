@@ -7,13 +7,13 @@ Elimina file e cartelle, e li recupera dal cestino. Sul computer i file vanno ne
 1. Seleziona i file o le cartelle nella griglia, oppure apri l'immagine nel visore.
 2. Premi **Canc**, oppure fai clic su ![Elimina…](icon://trash) nella barra strumenti, oppure scegli **File > Elimina…**, oppure fai clic destro e scegli **Elimina…**. Per eliminare una cartella dell'albero a sinistra, fai clic destro su di essa.
 3. Una finestra chiede conferma, con il nome e il peso (con più elementi: quanti sono e il peso delle loro immagini). Il pulsante dice che cosa succede: **Sposta nel cestino**, oppure **Elimina** quando è definitivo.
-4. **Invio** conferma, **Esc** annulla.
+4. **Invio** conferma, **Esc** annulla. Quando l'eliminazione è definitiva è evidenziato **Annulla**, e anche **Invio** annulla: fai clic su **Elimina**, oppure raggiungilo con **Tab** e premi **Invio**.
 
 Nel visore compare subito l'immagine successiva.
 
 ## Eliminare una cartella
 
-Una cartella viene eliminata con tutto quello che contiene. Quando tra gli elementi c'è una cartella, EyeCanSee legge il suo primo livello mentre si apre la finestra, e il pulsante di conferma aspetta un momento. Se la cartella contiene file o cartelle che la griglia non mostra (documenti, file nascosti e simili), che verrebbero eliminati anche loro, la finestra lo dice con un esempio; se la cartella non si riesce a leggere, dice anche questo. Con una cartella, **Invio** annulla, come **Esc**: per eliminare fai clic sul pulsante.
+Una cartella viene eliminata con tutto quello che contiene. Quando tra gli elementi c'è una cartella, EyeCanSee legge il suo primo livello mentre si apre la finestra, e il pulsante di conferma aspetta un momento. Se la cartella contiene file o cartelle che la griglia non mostra (documenti, file nascosti e simili), che verrebbero eliminati anche loro, la finestra lo dice con un esempio; se la cartella non si riesce a leggere, dice anche questo. Con una cartella, **Invio** annulla, come **Esc**: per eliminare fai clic sul pulsante, oppure raggiungilo con **Tab** e premi **Invio**.
 
 ## Dove vanno i file eliminati
 

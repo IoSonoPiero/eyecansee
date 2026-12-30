@@ -268,6 +268,34 @@ mod tests {
         TailParts::new(8.0, 8.0, 100.0)
     }
 
+    /// Audit 30/12 N39.d2: in a window where what follows the address goes on a second row, that row is
+    /// whole in the first frame of the grid after the viewer, whose toolbar has one row.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_second_row_there_at_once_after_the_viewer() {
+        if crate::audit_family_1::own_folder("toolbar_end::tests::the_second_row_there_at_once_after_the_viewer") {
+            return;
+        }
+        let dir = crate::audit_family_1::folder("second-row", &["a.png", "b.png"]);
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        h.keep_painted = true;
+        let sort = h.app.i18n.t(h.app.settings.sort_by.label());
+        let place = |h: &crate::audit_family_1::Harness| h.painted.iter().find(|(t, _)| *t == sort).map(|(_, r)| r.top());
+        h.until(|a| a.files().len() == 2, "the grid");
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        let one = place(&h).expect("the sorting in the toolbar");
+        h.size.x = 800.0;
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        assert!(place(&h).is_some_and(|two| two > one + 10.0), "not on a second row");
+        assert!(h.visible(&sort), "the second row cut in the grid itself");
+        h.app.activate(0);
+        h.until(|a| a.viewing == Some(0) && a.zoom_of == a.viewing, "the viewer");
+        assert_eq!(place(&h), None, "the sorting in the viewer's toolbar");
+        h.app.close_viewer();
+        h.frame(Vec::new());
+        assert!(h.visible(&sort), "the second row cut in the first frame: {:?}", place(&h));
+    }
+
     /// The sum, part by part: Copy and Paste 29 wide each (13 + 8 + 8), not the 64 points kept
     /// for both before; in the grid the drop-down 150, the arrow and the view 34 each, the picture 18, the slider
     /// 100, its size 48; 8 before each item.

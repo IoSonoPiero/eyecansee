@@ -553,7 +553,7 @@ mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_DRACO"]
     fn draco_without_a_panic_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_DRACO") else { return };
+        let dir = std::env::var("EYECANSEE_DRACO").expect("EYECANSEE_DRACO");
         let mut stack = vec![std::path::PathBuf::from(dir)];
         let mut panicked = Vec::new();
         while let Some(d) = stack.pop() {
@@ -588,7 +588,7 @@ mod tests {
     #[test]
     #[ignore = "a model of the private collection: EYECANSEE_FERRARI"]
     fn draco_opens_in_debug_live() {
-        let Ok(path) = std::env::var("EYECANSEE_FERRARI") else { return };
+        let path = std::env::var("EYECANSEE_FERRARI").expect("EYECANSEE_FERRARI");
         let path = std::path::PathBuf::from(path);
         let bytes = std::fs::read(&path).unwrap();
         let folder = path.parent().unwrap().to_path_buf();

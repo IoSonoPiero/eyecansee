@@ -45,6 +45,8 @@ pub(crate) enum After {
     Page(usize),
     /// Extract pages… or Remove pages… on it (`pages_page.rs`).
     Pages(crate::pages_jobs::Op),
+    /// Two drawings compared meanwhile, shown in the viewer (`App::show_compared`).
+    Compared(Box<crate::cad_compare::Compared>),
     /// The slideshow, from a file or from the one shown (`App::start_show`).
     Slideshow(Option<String>),
 }
@@ -140,6 +142,7 @@ impl App {
             After::Outside(address) => self.open_outside(ctx, &address),
             After::Page(n) => self.turn_to_page(ctx, n),
             After::Pages(op) => self.open_pages(op, None),
+            After::Compared(c) => self.show_compared(*c),
             After::Slideshow(path) => self.start_show(ctx, path),
         }
     }

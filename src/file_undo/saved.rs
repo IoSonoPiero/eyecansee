@@ -138,11 +138,14 @@ mod tests {
         }
         let r = swap_back(&e, &Trash::default(), Deletion::TrashFolder);
         let now = files(&dir);
+        // For good, never: refused with both still there.
+        let for_good = swap_back(&e, &Trash::default(), Deletion::Permanent);
+        let after = files(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(matches!(r, Err(Why::Failed(_))), "{r:?}");
         assert!(now.contains(&("a.pdf".into(), b"%PDF- saved".to_vec())) && now.iter().any(|f| f.1 == b"%PDF- the original"), "{now:?}");
-        // For good, never.
-        assert!(matches!(swap_back(&e, &Trash::default(), Deletion::Permanent), Err(Why::Changed | Why::Gone | Why::Failed(_))));
+        assert!(matches!(for_good, Err(Why::Failed(_))), "{for_good:?}");
+        assert_eq!(now, after);
     }
 
     /// RIMSOS: a folder takes the place once the version saved has gone, and neither comes back: said

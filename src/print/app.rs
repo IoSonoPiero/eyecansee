@@ -250,6 +250,8 @@ impl App {
         }
         if self.print.running || self.print.asking.is_some() {
             log!("print: one under way already");
+            self.status.status_note = Some(self.i18n.t("print-under-way"));
+            self.status.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
             return;
         }
         match self.print_job().map(|job| self.placed(job)) {
@@ -433,6 +435,9 @@ impl App {
             Outcome::Printed { pages, unreadable } => {
                 if pages > 0 {
                     note.push(self.i18n.t_args("status-printed", &[("n", &n(pages))]));
+                } else if unreadable == 0 {
+                    // The pages written in the system's print window are past the last sheet.
+                    note.push(self.i18n.t("print-none-in-range"));
                 }
                 if left_out > 0 {
                     note.push(self.i18n.t_args(text::SKIPPED, &[("n", &n(left_out))]));
@@ -759,8 +764,14 @@ pub(crate) mod tests {
         assert_eq!(h.app.status.note_until, None, "until the pages are counted");
         // Ctrl + P again meanwhile.
         h.app.ask_print(&ctx);
+        let under_way = h.app.i18n.t("print-under-way");
+        assert_eq!(h.app.status.status_note.take().as_ref(), Some(&under_way), "why nothing happens");
+        assert!(h.app.status.note_until.is_some(), "for a while");
         h.until(|a| a.print.asking.is_some(), "the pages counted");
         assert!(!h.app.print.running);
+        // And with the print window open.
+        h.app.ask_print(&ctx);
+        assert_eq!(h.app.status.status_note.take(), Some(under_way));
         assert_ne!(h.app.status.status_note.as_ref(), Some(&preparing), "no more once counted");
         assert_eq!(h.app.print.asking.as_ref().map(|o| o.job.parts.len()), Some(25));
         h.app.print.asking = None;

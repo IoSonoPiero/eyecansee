@@ -64,7 +64,7 @@ The choice stays for every folder until you change it. The status bar counts ima
 
 **Ctrl + I**, or **View > Filter…**, shows only the folders and files whose name **contains** what you type in the field above the grid (`sea`), or that **match** it when it has a **\*** (`*.jpg`: the names ending in `.jpg`; `IMG_*`: those starting with `IMG_`). The grid follows as you type. **Enter** or **↓** goes back to the grid with the filter on, and **Ctrl + I** back to the field. The status bar says the filter is on and how many items it shows (**Filter "sea": 3 of 40**).
 
-With the filter on, the viewer, the slideshow and **Ctrl + A** see only the files shown, and a file the filter hides is no longer selected. **Esc**, or the ![Close](icon://x) button at the end of the field, closes it and shows everything again; so does opening another folder. The folder is not read again for the filter, so it is quick on phones and servers too; **F5** keeps it.
+With the filter on, the viewer, the slideshow and **Ctrl + A** see only the files shown, and a file the filter hides is no longer selected. **Esc**, or the ![Close](icon://x) button at the end of the field, closes it and shows everything again; so does opening another folder, or a picture that the filter hides (from the address bar, or from the page of the duplicates). The folder is not read again for the filter, so it is quick on phones and servers too; **F5** keeps it.
 
 ## Size of the thumbnails
 

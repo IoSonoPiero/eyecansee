@@ -394,7 +394,7 @@ fn encoded(bytes: &[u8], name: &str, job: &Job, image: image::DynamicImage, cut:
         None => return crate::save_back::encoded_beside(bytes, name, image, sidecar, job.turn, cut).map(|(data, _)| (name.to_string(), data, LeftOut::default())).map_err(|e| inside_or_missing(name, &e)),
         Some(format) => (with_ext(name, format), Options { format, turn: Turn::default(), ..job.options }),
     };
-    let original = encode::Original::with_meta_beside(image, bytes, name, sidecar).changed(cut).alone().turned(job.turn);
+    let original = encode::Original::with_meta_beside(image, bytes, name, sidecar).changed(cut).part(cut).alone().turned(job.turn);
     let data = original.encode(&options).map_err(|e| pdf::refused(&out, name, e))?;
     let data = if cut { data } else { crate::save_back::with_samsung_tail_as(data, bytes, &options) };
     Ok((out, data, original.left_out(&options)))

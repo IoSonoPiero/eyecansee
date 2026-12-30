@@ -49,14 +49,15 @@ fn a_link_listed_as_a_folder_is_not_gone_down() {
 }
 
 /// N48.d2: a server that stops answering while the links of a folder are looked at: said so at the
-/// first one, not after the wait of each. Once the first is asked the clock of the runtime, stopped,
-/// goes to the next wait at once.
+/// first ones, asked together, not after the wait of each: this server gets one a connection, and no
+/// more connections are made than for one link. Once the first is asked the clock of the runtime,
+/// stopped, goes to the next wait at once.
 #[test]
 fn a_silent_server_is_left_at_the_first_link() {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
         let (server, world) = fake::start(&[]).await;
         world.deaf.store(true, Ordering::SeqCst);
-        let listing = tokio::spawn(async move { server.list("three-links/").await.map(|_| ()).map_err(|e| e.0) });
+        let listing = tokio::spawn(async move { server.list("many-links/").await.map(|_| ()).map_err(|e| e.0) });
         let wait = crate::test_wait::Wait::new();
         while world.asked.lock().unwrap().is_empty() {
             wait.check(|| "the first link asked".into());
@@ -64,6 +65,29 @@ fn a_silent_server_is_left_at_the_first_link() {
         }
         tokio::time::pause();
         assert_eq!(listing.await.unwrap(), Err(crate::source::SILENT));
-        assert!(world.asked.lock().unwrap().iter().all(|p| p == "/three-links/a"), "another link asked");
+        let asked = world.asked.lock().unwrap().len();
+        assert!(asked <= crate::sftp::READ_TRIES as usize, "{asked} links waited for");
+    });
+}
+
+/// N03.d1: the links of a folder are asked about together, `IN_FLIGHT` at most, not each after the
+/// answer about the one before; the names stay in the server's order.
+#[test]
+fn the_links_of_a_folder_asked_together() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (server, _world) = fake::start(&[]).await;
+        let expected: Vec<(String, bool)> = fake::MANY_LINKS.chars().map(|c| (c.to_string(), true)).collect();
+        for listed in [true, false] {
+            if let Some(conn) = server.conn.lock().await.as_ref() {
+                *conn.watch.waiting.lock().unwrap() = (0, 0);
+            }
+            if listed {
+                assert_eq!(server.list("many-links/").await.map(|l| l.dirs.len()), Ok(expected.len()));
+            } else {
+                assert_eq!(server.kinds("many-links/").await.as_ref(), Ok(&expected));
+            }
+            let most = server.conn.lock().await.as_ref().unwrap().watch.waiting.lock().unwrap().1;
+            assert!((2..=crate::sftp::IN_FLIGHT).contains(&most), "{most} requests together, listed: {listed}");
+        }
     });
 }

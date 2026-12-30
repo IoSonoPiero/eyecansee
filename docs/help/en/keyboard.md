@@ -9,7 +9,7 @@ All the keys of EyeCanSee, grouped by where they work. The menus show the key ne
 | F1 | Open this guide on the page about what you are doing; again to close it |
 | Esc twice, quickly | Close this guide, with the pointer or the keyboard in it (while you type in its search field, a single Esc only leaves the field). When the guide is open over a window, a message for instance, it closes wherever the pointer is, and the window stays open |
 | Tab, **Shift + Tab** (this guide open) | Go through the search field, the contents and the page of this guide; they do not reach the grid or the viewer under it |
-| F6 | Move the keyboard to **Cancel** of a job in progress: a copy or its undo, a conversion, an export of 3D models, an encryption or a decryption (with more than one, F6 again goes to the next); **Enter** or **Space** stops it. It also goes to **Close** of the box of a cancelled copy removed from the phone |
+| F6 | Move the keyboard to **Cancel** of a job in progress: a copy or its undo, a conversion, an export of 3D models, an encryption or a decryption, on Linux a deletion on a FAT32 or exFAT USB stick or memory card (with more than one, F6 again goes to the next); **Enter** or **Space** stops it. When a copy goes through the computer, F6 again also goes to **Why does it go through the computer?**, and **Enter** or **Space** opens the explanation. It also goes to **Close** of the box of a cancelled copy removed from the phone |
 
 **Ctrl + +** and **Ctrl + -** make the whole interface larger and smaller, **Ctrl + 0** restores the normal size.
 
@@ -68,7 +68,7 @@ In the first-start window, each page opens with its main button highlighted: **N
 | **Ctrl + I** | Filter: only the names that match (**Esc** closes it) |
 | **Ctrl + 1**, **Ctrl + 2** | Grid, details (see [The thumbnail grid](grid.md), "The details view") |
 | **Ctrl + A** | Select everything in the folder |
-| Tab | Next item; from the last one to the bookmarks on the left, if there are any, otherwise to the devices |
+| Tab | Next item; from the last one to the first part of the left panel that has something in it: the bookmarks, the devices, the network folders or the tree |
 | **Shift + Tab** | Previous item; from the first one to the box of a job in progress (the jobs of **F6**), if there is one, otherwise to the folder open on the left |
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copy, cut, paste (see [Copying and moving](copy-move.md)) |
 | **Ctrl + Shift + C** | Stop copying or cutting the selected files (see [Copying and moving](copy-move.md), "Correcting the copy") |

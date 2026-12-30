@@ -49,6 +49,40 @@ pub(crate) fn boundary(path: &acadrust::entities::BoundaryPath) -> Vec<P> {
     pts
 }
 
+/// Steps an entity takes to go through beyond its own one, when it is long and may draw nothing (a
+/// text of spaces, a multiline without its distances, a table's cells): placed in many blocks it is
+/// gone over each time. About a step every 16 letters; few or none for the entities of real drawings.
+pub(crate) fn weight(e: &EntityType) -> usize {
+    use acadrust::entities::BoundaryEdge as E;
+    let long = |s: &str| s.len() / 16;
+    let own = match e {
+        EntityType::Text(x) => long(&x.value),
+        EntityType::MText(m) => long(&m.value),
+        EntityType::Tolerance(x) => long(&x.text),
+        EntityType::Dimension(d) => d.base().user_text.as_deref().map_or(0, long),
+        EntityType::Insert(i) => {
+            let places = usize::from(i.column_count.max(1)).saturating_mul(usize::from(i.row_count.max(1)));
+            i.attributes.iter().map(|a| 1 + long(&a.value)).sum::<usize>().saturating_add(places.saturating_mul(i.block_name.len() / 256))
+        }
+        EntityType::Table(t) => t.rows.iter().flat_map(|r| &r.cells).map(|c| 1 + long(c.text_value())).sum(),
+        EntityType::MLine(m) => m.vertices.len().saturating_mul(m.vertices.iter().map(|v| v.segments.len()).max().unwrap_or(0)),
+        EntityType::LwPolyline(p) => p.vertices.len() / 16,
+        EntityType::Polyline2D(p) => p.vertices.len() / 16,
+        EntityType::Spline(s) => cad_geom::spline_steps(s.degree.max(0) as usize, s.control_points.len(), &s.weights),
+        EntityType::Hatch(h) => {
+            let edges = h.paths.iter().flat_map(|p| &p.edges).map(|e| match e {
+                E::Spline(s) => 1 + cad_geom::spline_steps(s.degree.max(0) as usize, s.control_points.len(), &[]),
+                E::Polyline(p) => 1 + p.vertices.len() / 16,
+                _ => 1,
+            });
+            edges.sum::<usize>() + h.pattern.lines.iter().map(|l| 1 + l.dash_lengths.len() / 16).sum::<usize>()
+        }
+        _ => 0,
+    };
+    // Names are looked up in lower case.
+    own.saturating_add((e.common().layer.len() + e.common().linetype.len()) / 256)
+}
+
 /// Lines and filled outlines, in their coordinate system: points and the fill's opacity.
 pub(crate) fn shape(e: &EntityType) -> Option<(Affine, Vec<P>, Option<f32>)> {
     let ocs = |n: &Vector3| Affine::ocs(n3(n));

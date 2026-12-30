@@ -87,9 +87,8 @@ fn the_keys_go_to_the_question_on_top() {
 }
 
 /// Done, Skip and Esc close at once with nothing ticked; with a card ticked and not
-/// downloaded the add-ons page asks first, the welcome page closes as before. A tick whose
-/// download is under way, or on an add-on already here, does not ask; one whose download
-/// failed does.
+/// downloaded the add-ons page asks first, and so does the welcome page. A tick whose download is
+/// under way or failed, or on an add-on already here, does not ask (Piero, 22/11).
 #[test]
 fn closing_asks_with_ticks_not_downloaded() {
     let rows: Vec<_> = crate::component::addons().into_iter().map(|a| (a, Have::Missing, false)).collect();
@@ -245,6 +244,9 @@ fn skip_on_the_last_page_shows_the_tip() {
     if own_folder("first_start_ui::tests::skip_on_the_last_page_shows_the_tip") {
         return;
     }
+    // Known already, so the window of a start with an address (`first_start_later`) has had its turn
+    // before the pages of the test: it waits for this, and came back once they were closed.
+    let _ = crate::ffmpeg::system_version();
     let mut h = Harness::new(&folder("first-start-skip", &["a.png"]));
     if crate::component::addons().is_empty() {
         return;

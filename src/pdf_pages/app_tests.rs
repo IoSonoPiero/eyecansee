@@ -372,6 +372,33 @@ fn shift_click_in_a_slow_frame() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// E30.2 (audit 30/12): a page dragged goes where it was let go, also in a slow frame that brings
+/// the moves of the pointer after it, or another press of the button.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_page_let_go_in_a_slow_frame() {
+    if own("a_page_let_go_in_a_slow_frame") {
+        return;
+    }
+    let mut h = opened("pages-slow-drop", &fake::file(5, None));
+    let (from, to, past) = (at(&mut h, 0), at(&mut h, 2) + egui::vec2(50.0, 0.0), at(&mut h, 4) + egui::vec2(50.0, 0.0));
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    for again in [false, true] {
+        for events in [vec![Event::PointerMoved(from)], vec![button(from, true)], vec![Event::PointerMoved(from + (to - from) * 0.5)]] {
+            h.frame(events);
+        }
+        assert!(page(&h).look.held.is_some(), "not dragged");
+        let mut slow = vec![Event::PointerMoved(to), button(to, false), Event::PointerMoved(past)];
+        slow.extend(again.then(|| button(past, true)));
+        h.frame(slow);
+        h.frame(Vec::new());
+        assert_eq!((state(&h).0.as_str(), page(&h).look.held), ("1-2 0 3-4", None), "pressed again: {again}");
+        h.frame(vec![button(past, false)]);
+        assert!(h.app.pdf_pages.page.as_mut().unwrap().order.undo());
+        h.frame(Vec::new());
+    }
+}
+
 /// A click ticks, with Shift up to there; a page dragged goes where the line is, alone when it is not
 /// ticked, with the others when it is; Esc while dragging leaves all as it was and the page open.
 #[test]

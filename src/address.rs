@@ -496,14 +496,14 @@ mod tests {
             super::AddressForm { host: host.into(), port: port.into(), user: user.into(), password: password.into(), folder: folder.into(), ..Default::default() }.address()
         };
         assert_eq!(f("", "", "", "", ""), None);
-        assert_eq!(f("nas.lan", "", "", "", ""), Some("ftp://nas.lan/".into()));
+        assert_eq!(f("nas.example", "", "", "", ""), Some("ftp://nas.example/".into()));
         assert_eq!(f("127.0.0.1", "2121", "", "", "/Foto/2026/"), Some("ftp://127.0.0.1:2121/Foto/2026/".into()));
-        assert_eq!(f("nas.lan", "", "me@home", "p:w/d", "Foto"), Some("ftp://me%40home:p%3Aw%2Fd@nas.lan/Foto/".into()));
-        assert_eq!(f("nas.lan", "porta", "", "", ""), None);
+        assert_eq!(f("nas.example", "", "me@home", "p:w/d", "Foto"), Some("ftp://me%40home:p%3Aw%2Fd@nas.example/Foto/".into()));
+        assert_eq!(f("nas.example", "porta", "", "", ""), None);
         // Every character of a password comes back as it was typed, "%" too.
         for c in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ €àèé§°£".chars() {
             let typed = format!("ab{c}cd{c}");
-            let u = url::Url::parse(&f("nas.lan", "", &typed, &typed, "").unwrap()).unwrap();
+            let u = url::Url::parse(&f("nas.example", "", &typed, &typed, "").unwrap()).unwrap();
             let back = |s: &str| super::percent_decode_str(s).decode_utf8_lossy().into_owned();
             // The user without the spaces around it (`fields_trimmed`).
             assert_eq!((back(u.username()), u.password().map(back)), (typed.trim().to_string(), Some(typed)), "{c:?}");
@@ -559,30 +559,30 @@ mod tests {
 
     #[test]
     fn password_asked_at_start() {
-        let f = super::AddressForm::asking_password("ftp://me%40home@nas.lan:2121/Sea%20photos/").unwrap();
-        assert_eq!((f.scheme, f.host.as_str(), f.port.as_str(), f.user.as_str()), (0, "nas.lan", "2121", "me@home"));
+        let f = super::AddressForm::asking_password("ftp://me%40home@nas.example:2121/Sea%20photos/").unwrap();
+        assert_eq!((f.scheme, f.host.as_str(), f.port.as_str(), f.user.as_str()), (0, "nas.example", "2121", "me@home"));
         assert_eq!((f.folder.as_str(), f.password.as_str(), f.password_focus), ("/Sea photos/", "", true));
         let typed = super::AddressForm { password: "p:w".into(), ..f };
-        assert_eq!(typed.address(), Some("ftp://me%40home:p%3Aw@nas.lan:2121/Sea%20photos/".into()));
-        assert_eq!(super::AddressForm::asking_password("ftps://me@nas.lan/").map(|f| f.scheme), Some(1));
+        assert_eq!(typed.address(), Some("ftp://me%40home:p%3Aw@nas.example:2121/Sea%20photos/".into()));
+        assert_eq!(super::AddressForm::asking_password("ftps://me@nas.example/").map(|f| f.scheme), Some(1));
         // Anonymous FTP, a password already there, SFTP (keys), local folders: nothing to ask.
-        for a in ["ftp://nas.lan/Foto/", "ftp://me:secret@nas.lan/", "sftp://me@nas.lan/", "/home/me/Foto/", "mtp://X/"] {
+        for a in ["ftp://nas.example/Foto/", "ftp://me:secret@nas.example/", "sftp://me@nas.example/", "/home/me/Foto/", "mtp://X/"] {
             assert!(super::AddressForm::asking_password(a).is_none(), "{a}");
         }
     }
 
     #[test]
     fn saved_server_fields() {
-        let nas = crate::servers::Saved { name: "NAS".into(), scheme: "sftp".into(), host: "nas.lan".into(), port: Some(2222), user: "me".into(), password: "pw".into(), key_file: "~/.ssh/id".into(), ..Default::default() };
+        let nas = crate::servers::Saved { name: "NAS".into(), scheme: "sftp".into(), host: "nas.example".into(), port: Some(2222), user: "me".into(), password: "pw".into(), key_file: "~/.ssh/id".into(), ..Default::default() };
         let mut f = super::AddressForm { servers: vec![nas.clone()], url: "typed".into(), ..Default::default() };
         f.choose(Some(0));
         assert_eq!((f.scheme, f.port.as_str(), f.url.as_str(), f.chosen), (2, "2222", "", Some(0)));
         assert_eq!(f.saved(), Some(nas));
-        assert_eq!(f.address(), Some("sftp://me:pw@nas.lan:2222/".into()));
+        assert_eq!(f.address(), Some("sftp://me:pw@nas.example:2222/".into()));
         // No name: the server's; FTP keeps no key; a bad port or a whole address saves nothing.
         f.name.clear();
         f.scheme = 0;
-        assert_eq!(f.saved().map(|s| (s.name, s.key_file)), Some(("nas.lan".into(), String::new())));
+        assert_eq!(f.saved().map(|s| (s.name, s.key_file)), Some(("nas.example".into(), String::new())));
         let bad = super::AddressForm { port: "x".into(), ..f.clone() };
         assert_eq!(bad.saved(), None);
         let whole = super::AddressForm { url: "ftp://other/".into(), ..f.clone() };
@@ -597,7 +597,7 @@ mod tests {
         let f = super::AddressForm {
             scheme: 2,
             name: " NAS ".into(),
-            host: " nas.lan ".into(),
+            host: " nas.example ".into(),
             port: " 2222 ".into(),
             user: " me ".into(),
             password: " pw ".into(),
@@ -607,26 +607,26 @@ mod tests {
             ..Default::default()
         };
         let s = f.saved().unwrap();
-        assert_eq!((s.name.as_str(), s.host.as_str(), s.port, s.user.as_str(), s.folder.as_str()), ("NAS", "nas.lan", Some(2222), "me", "/Foto/"));
+        assert_eq!((s.name.as_str(), s.host.as_str(), s.port, s.user.as_str(), s.folder.as_str()), ("NAS", "nas.example", Some(2222), "me", "/Foto/"));
         assert_eq!((s.key_file.as_str(), s.password.as_str(), s.key_passphrase.as_str()), ("~/.ssh/id", " pw ", " phrase "));
-        assert_eq!(s.address(), Some("sftp://me@nas.lan:2222/Foto/".into()));
-        assert_eq!(f.address(), Some("sftp://me:%20pw%20@nas.lan:2222/Foto/".into()));
+        assert_eq!(s.address(), Some("sftp://me@nas.example:2222/Foto/".into()));
+        assert_eq!(f.address(), Some("sftp://me:%20pw%20@nas.example:2222/Foto/".into()));
     }
 
     #[test]
     fn save_and_open_server() {
         // Asked after a refused login: the fields, named after the server, the password as typed.
-        let asked = super::AddressForm::for_password("sftp://me@nas.lan:2222/srv/photos/").unwrap();
+        let asked = super::AddressForm::for_password("sftp://me@nas.example:2222/srv/photos/").unwrap();
         let s = super::AddressForm { password: " p w ".into(), ..asked }.to_keep().unwrap();
-        assert_eq!((s.name.as_str(), s.scheme.as_str(), s.host.as_str(), s.port, s.user.as_str()), ("nas.lan", "sftp", "nas.lan", Some(2222), "me"));
+        assert_eq!((s.name.as_str(), s.scheme.as_str(), s.host.as_str(), s.port, s.user.as_str()), ("nas.example", "sftp", "nas.example", Some(2222), "me"));
         assert_eq!((s.password.as_str(), s.folder.as_str(), s.key_file.as_str()), (" p w ", "/srv/photos/", ""));
         // A whole server address: its parts, the password decoded.
         let whole = |url: &str| super::AddressForm { url: url.into(), host: "ignored".into(), ..Default::default() }.to_keep();
-        let s = whole(" ftp://me%40home:p%3Aw@nas.lan/Foto/ ").unwrap();
-        assert_eq!((s.scheme.as_str(), s.host.as_str(), s.port, s.user.as_str(), s.password.as_str(), s.folder.as_str()), ("ftp", "nas.lan", None, "me@home", "p:w", "/Foto/"));
+        let s = whole(" ftp://me%40home:p%3Aw@nas.example/Foto/ ").unwrap();
+        assert_eq!((s.scheme.as_str(), s.host.as_str(), s.port, s.user.as_str(), s.password.as_str(), s.folder.as_str()), ("ftp", "nas.example", None, "me@home", "p:w", "/Foto/"));
         // In quotes, as `address` opens it: the same server; quotes in its password stay.
-        assert_eq!(whole(r#" "ftp://me%40home:p%3Aw@nas.lan/Foto/" "#), Some(s));
-        assert_eq!(whole(r#""ftp://me:%22pw%22@nas.lan/""#).map(|s| s.password), Some(r#""pw""#.into()));
+        assert_eq!(whole(r#" "ftp://me%40home:p%3Aw@nas.example/Foto/" "#), Some(s));
+        assert_eq!(whole(r#""ftp://me:%22pw%22@nas.example/""#).map(|s| s.password), Some(r#""pw""#.into()));
         assert_eq!(whole(r#""""#), None);
         // A local folder, a phone, a picture: nothing to save.
         for a in ["/home/me/Foto/", "C:\\Foto", "mtp://X/", "~/beach.jpg"] {
@@ -689,7 +689,7 @@ mod tests {
         }
         let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("addr-unreadable", &["a.jpg"]));
         let file = crate::settings::config_path("servers.json").unwrap();
-        let ansi = b"[{\"name\": \"Citt\xe0\", \"scheme\": \"ftp\", \"host\": \"nas.lan\"}]".to_vec();
+        let ansi = b"[{\"name\": \"Citt\xe0\", \"scheme\": \"ftp\", \"host\": \"nas.example\"}]".to_vec();
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, &ansi).unwrap();
         let mut f = super::AddressForm { host: "new.invalid".into(), ..Default::default() };
@@ -703,8 +703,8 @@ mod tests {
 
     #[test]
     fn password_out_of_log() {
-        assert_eq!(super::without_password("ftp://me:secret@nas.lan/Foto/"), "ftp://me:***@nas.lan/Foto/");
-        assert_eq!(super::without_password("ftp://nas.lan/"), "ftp://nas.lan/");
+        assert_eq!(super::without_password("ftp://me:secret@nas.example/Foto/"), "ftp://me:***@nas.example/Foto/");
+        assert_eq!(super::without_password("ftp://nas.example/"), "ftp://nas.example/");
         assert_eq!(super::without_password("C:\\Foto"), "C:\\Foto");
     }
 }

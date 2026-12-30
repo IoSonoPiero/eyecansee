@@ -87,6 +87,23 @@ fn a_server_with_large_limits_is_written_whole() {
     });
 }
 
+/// Audit 30/12 N03.d2: a chunk of many pieces, as a copy from this computer gives them, goes out
+/// `IN_FLIGHT` pieces at a time, not all at once: the file is there whole.
+#[test]
+fn a_long_chunk_goes_out_a_few_pieces_at_a_time() {
+    let data = pattern(100 * (32 << 10) + 123);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (server, world) = fake::start(&[]).await;
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        tx.try_send(Ok(bytes::Bytes::from(data.clone()))).unwrap();
+        drop(tx);
+        assert_eq!(server.write_chunks("up/many.bin", rx, true).await, Ok(()));
+        assert!(world.wrote("many.bin") == Some(data), "the file not there whole");
+        let most = server.conn.lock().await.as_ref().unwrap().watch.waiting.lock().unwrap().1;
+        assert!((2..=crate::sftp::IN_FLIGHT).contains(&most), "{most} pieces together");
+    });
+}
+
 /// A folder listed in one answer of some 400 KB (`/wide/`), over the 256 KiB that were the
 /// longest packet taken: the channel ended, on every try. It is read now, on the one connection.
 /// An answer over `PACKET_IN` (`/too-wide/`) is still refused, not kept in memory: an error, and

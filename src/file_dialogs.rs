@@ -54,6 +54,7 @@ impl App {
         let text = paths.iter().map(|p| self.display(p)).collect::<Vec<_>>().join("\n");
         ctx.copy_text(text.clone());
         self.clip = Some(transfer::Clip { op: loader.store(), base: self.base.clone(), paths, cut, text });
+        self.grid_shown.copied.take();
     }
 
     /// Where a paste can go: a folder of the open source, not its root on a phone, not a trash.
@@ -421,7 +422,8 @@ impl App {
     /// with a folder chosen Enter cancels too, Delete waits for the reading of the folders' first
     /// level, and a warning appears if they hold something the grid does not show.
     pub(crate) fn delete_window(&mut self, ctx: &egui::Context) {
-        let Some(asked) = self.delete_restore.delete_confirm.clone() else { return };
+        // Taken, not copied at every frame with all its items (audit 30/12 N04.7): put back unless answered.
+        let Some(asked) = self.delete_restore.delete_confirm.take() else { return };
         let (paths, how) = (&asked.paths, asked.how());
         let folders = paths.iter().any(|p| p.ends_with('/')) && !source::is_trash(&paths[0]);
         // The button says what happens: to the trash, or deleted for good.
@@ -452,7 +454,9 @@ impl App {
         match confirm::yes_no(ctx, "delete", ask, yes, !reading, no, keys, safe) {
             Some(true) => {
                 self.stop_delete_check();
-                self.start_delete_each(asked.items());
+                if !self.dup_confirmed(ctx, &asked.items()) {
+                    self.start_delete_each(asked.items());
+                }
                 self.marked.clear();
                 self.delete_restore.delete_confirm = None;
             }
@@ -460,7 +464,7 @@ impl App {
                 self.stop_delete_check();
                 self.delete_restore.delete_confirm = None;
             }
-            None => {}
+            None => self.delete_restore.delete_confirm = Some(asked),
         }
     }
 
@@ -846,12 +850,48 @@ mod tests {
         assert!(some.contains("**1 ") && some.ends_with(&disk), "{some}");
     }
 
+    /// What the guide says (`delete.md`, audit 30/12 N36.1 and N36.d5): with a folder chosen, or a file
+    /// deleted for good, Cancel is highlighted and Enter deletes nothing; Tab goes to Delete, and
+    /// Enter presses it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn enter_cancels_and_tab_reaches_delete() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui::Key;
+        if own_folder("file_dialogs::tests::enter_cancels_and_tab_reaches_delete") {
+            return;
+        }
+        let dir = folder("delete-tab", &["a.png", "b.png"]);
+        std::fs::create_dir(dir.join("album")).unwrap();
+        let mut h = Harness::new(&dir);
+        for name in ["album/", "a.png"] {
+            let path = format!("{}{name}", h.app.dir);
+            let ask = |h: &mut Harness| {
+                h.app.ask_delete_paths(vec![path.clone()], true, None);
+                h.until(|a| !matches!(a.delete_restore.delete_check, Some(super::DeleteCheck::Checking(_))), "the folder looked into");
+                h.frame(Vec::new());
+                h.frame(Vec::new());
+            };
+            ask(&mut h);
+            h.key(Key::Enter);
+            h.frame(Vec::new());
+            assert!(h.app.delete_restore.delete_confirm.is_none() && h.app.deleting.left == 0 && dir.join(name).exists(), "{name}: Enter did not cancel");
+            ask(&mut h);
+            h.key(Key::Tab);
+            h.key(Key::Enter);
+            h.frame(Vec::new());
+            assert!(h.app.delete_restore.delete_confirm.is_none(), "{name}: Enter on Delete did not press it");
+            h.until(|a| a.deleting.left == 0 && !dir.join(name).exists(), "deleted");
+        }
+    }
+
     /// G3: the copy box names the destination folder, with its whole place in the tip; at the top
     /// of a place, the place.
     #[test]
     fn the_copy_box_names_the_folder() {
         let i18n = crate::i18n::I18n::new("it");
-        assert_eq!(super::to_line(&i18n, "/", "home/piero/Arrivo_it/"), ("In Arrivo_it".to_string(), "/home/piero/Arrivo_it/".to_string()));
+        // A made-up folder.
+        assert_eq!(super::to_line(&i18n, "/", "home/me/Arrivo_it/"), ("In Arrivo_it".to_string(), "/home/me/Arrivo_it/".to_string()));
         assert_eq!(super::to_line(&i18n, "/", ""), ("In /".to_string(), "/".to_string()));
         assert_eq!(super::to_line(&i18n, "sftp://host/", ""), ("In sftp://host/".to_string(), "sftp://host/".to_string()));
         assert_eq!(super::to_line(&i18n, "sftp://host/", "foto/2026/").0, "In 2026");

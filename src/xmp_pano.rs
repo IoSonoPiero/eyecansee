@@ -3,7 +3,8 @@
 //! picture of the same shape, the right way up. Made smaller or larger with the same proportions,
 //! their sizes follow the new size, as the other sizes of the XMP do; cropped, turned on its side,
 //! turned upside down or flipped top to bottom, they all go (`Fix::Drop`), the rest of the XMP as
-//! it was. Upside down is not seen from the size: who saves says it (`xmp::without_pano`).
+//! it was. Upside down is not seen from the size, nor a part with the shape of the whole: who saves
+//! says it (`encode::Original::upside`, `part`).
 
 use crate::pano::GPANO;
 
@@ -194,6 +195,54 @@ mod tests {
         let x = xmp_of(&crate::encode::Original::with_meta(small, &file).encode(&Default::default()).unwrap());
         for v in [r#"GPano:FullPanoWidthPixels="8""#, r#"GPano:FullPanoHeightPixels="4""#, r#"GPano:CroppedAreaImageWidthPixels="8""#, r#"GPano:CroppedAreaImageHeightPixels="4""#, r#"GPano:ProjectionType="equirectangular""#, "Drone &amp; co"] {
             assert!(x.contains(v), "{v} not in {x}");
+        }
+    }
+
+    /// Audit 30/12 N31.d3 (D562): a part of a panorama is not one, whatever its shape: cropped to the
+    /// same proportions in the editor, or by Convert to nearly the same (what `fix_for` cannot tell
+    /// from a picture made smaller), the tags go; made smaller, or covered in part, they stay.
+    #[test]
+    fn a_part_of_the_same_shape() {
+        use crate::batch::{Job, Size};
+        use crate::edit::doc::{Area, Doc, Obj, Pt, Shape, Style};
+        use crate::encode::{Format, Original};
+        let props = WHOLE.replace("\"32\"", "\"400\"").replace("\"16\"", "\"200\"");
+        let file = jpeg(400, 200, &props);
+        let original = || Original::with_meta(crate::decode::decode_full(&file, "pano.jpg").unwrap(), &file);
+        let fonts = crate::edit::render::tests::options();
+        let doc = |w: f32, h: f32, cx: f32| {
+            let mut doc = Doc::new(400, 200, None);
+            doc.crop = crate::rotate::Crop { cx, ..crate::rotate::Crop::centred(w, h) };
+            doc
+        };
+        let saved = |doc: &Doc| crate::edit::save::save_keeping(doc, &original(), &file, "pano.jpg", &fonts, crate::meta_strip::Keep::All).unwrap();
+        let saved_as = |doc: &Doc| crate::edit::save::for_save_as(doc, &original(), None, &fonts).encode(&Default::default()).unwrap();
+        // The middle; and the frame moved half out of the picture, as large as it.
+        for doc in [doc(200.0, 100.0, 0.0), doc(400.0, 200.0, 200.0)] {
+            without_tags(&saved(&doc));
+            without_tags(&saved_as(&doc));
+        }
+        // Upside down, in the editor's Save in another format.
+        without_tags(&saved_as(&Doc { turn: turn(Op::Half), ..doc(400.0, 200.0, 0.0) }));
+        let mut line = doc(400.0, 200.0, 0.0);
+        line.objects.push(Obj { shape: Shape::Cover(Area { centre: Pt::new(0.0, 0.0), w: 40.0, h: 20.0, rot: 0.0 }), style: Style::default() });
+        assert!(xmp_of(&saved(&line)).contains("GPano:ProjectionType"), "covered in part");
+        assert!(xmp_of(&saved_as(&line)).contains("GPano:ProjectionType"), "covered in part, Save in another format");
+
+        let png = {
+            let mut png = Vec::new();
+            original().image.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+            crate::meta_write::png_chunks(png, Some(xmp_of(&file).as_bytes()), None)
+        };
+        for (bytes, name, format) in [(&file, "pano.jpg", None), (&file, "pano.jpg", Some(Format::Png)), (&png, "pano.png", None), (&png, "pano.png", Some(Format::Jpeg))] {
+            let kept = |size| {
+                let (_, out) = crate::batch::convert(bytes, name, &Job { size, format, ..Default::default() }).unwrap();
+                let text = String::from_utf8_lossy(&out).into_owned();
+                assert!(text.contains("Drone &amp; co"), "{name} to {format:?}: no XMP");
+                text.contains("GPano:ProjectionType")
+            };
+            assert!(!kept(Size::Crop(396, 200)), "{name} to {format:?}: cropped");
+            assert!(kept(Size::Fit(200, 200)), "{name} to {format:?}: made smaller");
         }
     }
 

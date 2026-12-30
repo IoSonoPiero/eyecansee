@@ -54,7 +54,8 @@ impl Saved {
         if !self.user.trim().is_empty() {
             u.set_username(self.user.trim()).ok()?;
         }
-        let folder = self.folder.trim().trim_matches('/');
+        // As typed: `set_path` leaves a "%" as it is and takes a "\" for a "/" (audit 30/12 E.14).
+        let folder = self.folder.trim().trim_matches('/').replace('%', "%25").replace('\\', "%5C");
         u.set_path(&if folder.is_empty() { "/".to_string() } else { format!("/{folder}/") });
         Some(u.to_string())
     }
@@ -431,8 +432,7 @@ impl Files<'_> {
 fn plain_list(path: &std::path::Path, text: &str) -> std::io::Result<Vec<Saved>> {
     serde_json::from_str(text.trim_start_matches('\u{feff}')).or_else(|_| {
         // Beside the one set aside before, never in its place (audit 30/12 T30c.5).
-        let bad = |n: u32| path.with_extension(if n == 1 { "json.bad".to_string() } else { format!("json.bad.{n}") });
-        std::fs::rename(path, (1..).map(bad).find(|p| !p.is_file()).ok_or(std::io::ErrorKind::AlreadyExists)?)?;
+        std::fs::rename(path, crate::set_aside::beside(path))?;
         Ok(Vec::new())
     })
 }
@@ -657,6 +657,20 @@ mod tests {
         assert_eq!(super::find_in(vec![s.clone()], &s.address().unwrap()).map(|s| s.password), Some("pw".into()));
         let ftp = Saved { scheme: "ftp".into(), host: "nas.lan".into(), ..Default::default() };
         assert_eq!(ftp.address(), Some("ftp://nas.lan/".into()));
+    }
+
+    /// Audit 30/12 E.14: a folder whose name holds a "%", or a "\", is the one opened, as it was
+    /// typed: "%41" was read as "A", and "\" as "/". Made-up names.
+    #[test]
+    fn a_folder_with_a_percent_or_a_backslash() {
+        for scheme in ["sftp", "ftp", "ftps"] {
+            for folder in ["100%41 made up", "Trip/50%25 off", r"a\b", "100%", "a#b?c"] {
+                let s = Saved { scheme: scheme.into(), host: "nas.invalid".into(), user: "made-up".into(), password: "pw".into(), folder: folder.into(), ..Default::default() };
+                let address = s.address().unwrap();
+                assert_eq!(crate::source::open(&address).map(|o| o.dir).ok(), Some(format!("{folder}/")), "{address}");
+                assert_eq!(super::find_in(vec![s], &address).map(|s| s.password), Some("pw".into()), "{address}");
+            }
+        }
     }
 
     #[test]

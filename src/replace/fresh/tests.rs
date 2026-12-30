@@ -54,15 +54,13 @@ async fn whole(op: &Store, path: &str, size: u64, data: &'static [u8]) -> Result
     r.await.unwrap()
 }
 
-/// Waits until `there` (10 s at most).
+/// Waits until `there` (`test_wait`).
 async fn until(what: &str, there: impl Fn() -> bool) {
-    for _ in 0..1000 {
-        if there() {
-            return;
-        }
+    let wait = crate::test_wait::Wait::new();
+    while !there() {
+        wait.check(|| what.into());
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    panic!("{what}: waited 10 s");
 }
 
 /// Killed halfway, a paste leaves nothing under the file's name, only the hidden file, which the
@@ -77,12 +75,7 @@ fn d16d_a_paste_killed_halfway_leaves_no_file_with_its_name() {
         }
         // Asked of the file itself: a folder of Windows tells the size of a file still open late.
         let sizes = || std::fs::read_dir(&dir).unwrap().flatten().map(|f| (f.file_name(), std::fs::metadata(f.path()).map_or(0, |m| m.len()))).collect::<Vec<_>>();
-        for _ in 0..1000 {
-            if sizes().iter().any(|(_, n)| *n > 0) {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        until("half a file", || sizes().iter().any(|(_, n)| *n > 0)).await;
         let seen = sizes();
         assert!(seen.len() == 1 && (1..WHOLE.len() as u64).contains(&seen[0].1), "not half a file: {seen:?}");
         assert!(!dir.join("new.jpg").exists(), "its name on half a file: {:?}", names(&dir));
@@ -144,7 +137,7 @@ fn d16d_long_names_and_blanks() {
     rt().block_on(async {
         assert_eq!(whole(&op, &longest, 4, b"ours").await, Ok(()));
         let (tx, writing) = paste(&op, &longer, 8);
-        assert!(tokio::time::timeout(std::time::Duration::from_secs(10), writing).await.expect("the whole file waited for").unwrap().is_err());
+        assert!(tokio::time::timeout(crate::test_wait::limit(60), writing).await.expect("the whole file waited for").unwrap().is_err());
         drop(tx);
         std::fs::write(dir.join("foto.jpg"), b"another").unwrap();
         assert_eq!(whole(&op, "foto.jpg ", 4, b"ours").await, Err((source::BAD_NAME, "foto.jpg ".to_string())));

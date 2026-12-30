@@ -47,6 +47,8 @@ fn start(text: Option<&str>, dir: &std::path::Path, address: Option<&str>) -> Ha
         std::fs::create_dir_all(file().parent().unwrap()).unwrap();
         std::fs::write(file(), text).unwrap();
     }
+    // Known already, so the window comes with the grid: after a photo it waits for it (N03.1).
+    let _ = crate::ffmpeg::system_version();
     let here = format!("{}/", dir.display());
     let mut h = Harness::start_with(address.unwrap_or(&here), |s| *s = Settings::load_from(&file()));
     h.app.i18n = I18n::new("en");
@@ -388,6 +390,26 @@ fn installed_new_and_started_with_a_photo() {
     h.key(egui::Key::Escape);
     settle(&mut h);
     assert!(h.app.viewing.is_none() && h.app.first_start.is_none(), "seen in another window");
+}
+
+/// Audit 30/12 N03.1: started with a photo, at the grid the window looked for the system's FFmpeg and
+/// stood still until it answered. It comes once that is known (a fake `ffmpeg` that sleeps).
+#[test]
+#[cfg(unix)]
+fn after_a_photo_the_window_waits_for_no_ffmpeg() {
+    if crate::audit_family_1::own_folder_with_slow_ffmpeg("first_start_count::tests::after_a_photo_the_window_waits_for_no_ffmpeg") {
+        return;
+    }
+    let photo = folder("photo-slow-ffmpeg", &["a.png"]).join("a.png").display().to_string();
+    let mut h = Harness::start_with(&photo, |s| *s = read(r#"{"check_updates": false, "tips": false}"#));
+    h.until(|a| a.viewing.is_some(), "the photo");
+    h.app.first_start_opens(true);
+    crate::ffmpeg::WAITED.with(|w| w.set(0));
+    h.key(egui::Key::Escape);
+    settle(&mut h);
+    assert!(h.app.viewing.is_none());
+    assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
+    assert!(h.app.first_start.is_none() && h.app.first_start_after.grid != crate::first_start::Later::No, "still to come");
 }
 
 /// Two windows on their first pages, the question answered in the other: this one does not ask it

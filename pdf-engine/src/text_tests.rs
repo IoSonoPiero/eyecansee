@@ -135,13 +135,9 @@ fn text_of(c: &[CharBox], first: u32, count: u32) -> String {
     string(&c[first as usize..(first + count) as usize])
 }
 
-/// The collection's folder, or nothing (the test says so and passes).
-fn collection() -> Option<PathBuf> {
-    let d = std::env::var_os("EYECANSEE_TEST_FILES").map(PathBuf::from);
-    if d.is_none() {
-        eprintln!("EYECANSEE_TEST_FILES not given: nothing to try");
-    }
-    d
+/// The collection's folder: without it the test fails, as without PDFium.
+fn collection() -> PathBuf {
+    std::env::var_os("EYECANSEE_TEST_FILES").expect("EYECANSEE_TEST_FILES").into()
 }
 
 /// Copying forbidden by the owner (`enc-owner-only.pdf`: no password to open, copy not allowed,
@@ -149,7 +145,7 @@ fn collection() -> Option<PathBuf> {
 #[test]
 #[ignore = "needs PDFium and the collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES"]
 fn copy_forbidden_by_the_owner() {
-    let Some(files) = collection() else { return };
+    let files = collection();
     let mut pages = pdfium();
     let owner = files.join("pdf/enc-owner-only.pdf");
     let (copy, _, c) = chars(&mut pages, &owner, 0);
@@ -173,7 +169,7 @@ fn copy_forbidden_by_the_owner() {
 #[test]
 #[ignore = "needs PDFium and the collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES"]
 fn aes_256_with_only_the_owners_password() {
-    let Some(files) = collection() else { return };
+    let files = collection();
     let mut pages = pdfium();
     for (name, allowed) in [("r6-owner-nocopy", false), ("r6-owner-copy", true), ("r5-owner-nocopy", false), ("r5-owner-copy", true)] {
         let pdf = files.join(format!("pdf/enc-aes256-{name}.pdf"));
@@ -208,7 +204,7 @@ fn aes_256_with_only_the_owners_password() {
 #[test]
 #[ignore = "needs PDFium and the collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES"]
 fn a_password_to_open_is_said() {
-    let Some(files) = collection() else { return };
+    let files = collection();
     let mut pages = pdfium();
     for name in ["enc-aes256-r6-user", "enc-aes256-r5-user", "enc-aes256-user", "enc-rc4-40-user"] {
         let pdf = files.join(format!("pdf/{name}.pdf"));
@@ -325,7 +321,7 @@ fn a_page_of_too_many_characters_has_no_text() {
 #[test]
 #[ignore = "needs PDFium and the collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES"]
 fn printing_and_copying_as_the_owner_says() {
-    let Some(files) = collection() else { return };
+    let files = collection();
     let mut pages = pdfium();
     for (name, print, copy) in [
         ("enc-owner-only", false, false),

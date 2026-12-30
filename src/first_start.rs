@@ -311,7 +311,8 @@ pub(crate) struct Card {
     pub(crate) ticked: bool,
     /// Something to download here: neither downloaded nor on the system.
     pub(crate) offers: bool,
-    /// Its download is under way or has arrived (one that failed has not: it can start again).
+    /// Its download was started: under way, arrived or failed (it can start again, but Done closes
+    /// without asking: Piero, 22/11).
     pub(crate) started: bool,
 }
 

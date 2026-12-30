@@ -159,8 +159,8 @@ fn back_on_a_device_reopens_its_last_folder() {
 
 /// Audit 15/12 T.2: on a server, a folder the user may not read, entered from another folder of
 /// the server. It went back to the home folder, saying the server could not be reached, while the
-/// server had answered. Piero, 15/12: «una cartella senza permesso dice "permesso negato" e si
-/// resta dove si era»: the folder entered from, its grid, access denied said in the bar.
+/// server had answered. Piero, 15/12: such a folder says access denied and one
+/// stays where one was: the folder entered from, its grid, access denied said in the bar.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn a_server_folder_not_allowed_stays_where_it_was() {
@@ -188,8 +188,8 @@ fn a_server_folder_not_allowed_stays_where_it_was() {
 /// Audit 15/12 T.2, point 3: a folder of a server gone meanwhile (deleted by another program
 /// while the grid still showed it), entered from another folder of the server, or typed in the
 /// bar. It went back to the home folder, saying the server could not be reached, while the server
-/// had answered. Piero, 15/12: «resto nella cartella dove ero, con "Non trovato: …". La griglia si
-/// rilegge, così la cartella che non c'è più sparisce.»
+/// had answered. Piero, 15/12: back in the folder one was in, with "Not found: …"; the grid is
+/// read again, so that the folder no longer there goes.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn a_server_folder_gone_stays_where_it_was() {
@@ -234,8 +234,8 @@ fn a_server_folder_gone_stays_where_it_was() {
 
 /// Audit 15/12 T.2, point 4: the password of a server changed while it is open, the login of a
 /// new connection refused as the user enters another of its folders. It went back to the home
-/// folder, saying the server could not be reached. Piero, 15/12: «chiede di nuovo la password,
-/// come faceva la 0.78.0»: File > Open location, on the folder entered, asks for it.
+/// folder, saying the server could not be reached. Piero, 15/12: the password is asked again,
+/// as 0.78.0 did: File > Open location, on the folder entered, asks for it.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn a_server_password_changed_asks_for_it_again() {
@@ -265,8 +265,8 @@ fn a_server_password_changed_asks_for_it_again() {
 }
 
 /// Audit 15/12 T.2, point 6: F5 on a folder of a server that now refuses it showed the server's
-/// own words, «Permesso negato» with the path under it, not the sentence of the double click.
-/// Piero, 15/12: «la stessa frase del doppio clic». Typed in the bar, it is a move as the double
+/// own words, permission denied with the path under it, not the sentence of the double click.
+/// Piero, 15/12: the same sentence as the double click. Typed in the bar, it is a move as the double
 /// click: back on the folder shown, the sentence in the bar.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -310,8 +310,8 @@ fn f5_on_a_server_folder_not_allowed_says_it_as_the_double_click() {
 /// made on this side: the certificate confirmed before, in `known_certs`, made another (made up),
 /// which is what the client sees of a server whose certificate changed. With `trust` off, the
 /// folder entered is one listed before (read twice: its listing and its reading again), the root.
-/// With `f5`, F5 on the folder open instead (Piero, 15/12 evening: «come quando entro in una
-/// cartella»).
+/// With `f5`, F5 on the folder open instead (Piero, 15/12 evening: as when a folder is
+/// entered).
 fn certificate_changed_while_open(trust: bool, f5: bool) {
     let server = fake_ftps::start("secret");
     let mut h = asked(&album(&server, "secret"));

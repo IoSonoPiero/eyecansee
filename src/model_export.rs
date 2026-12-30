@@ -717,7 +717,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_MODELS"]
     fn model_export_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_MODELS") else { return };
+        let dir = std::env::var("EYECANSEE_MODELS").expect("EYECANSEE_MODELS");
         let mut stack = vec![std::path::PathBuf::from(dir)];
         while let Some(d) = stack.pop() {
             for f in std::fs::read_dir(&d).unwrap().flatten() {
@@ -752,7 +752,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_AXES"]
     fn axes_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_AXES") else { return };
+        let dir = std::env::var("EYECANSEE_AXES").expect("EYECANSEE_AXES");
         for f in std::fs::read_dir(dir).unwrap().flatten() {
             let name = f.path().to_string_lossy().to_string();
             if !crate::model::is_model(&name) {
@@ -955,7 +955,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "a measure: EYECANSEE_BIG_KIND, in --release"]
     fn export_big_live() {
-        let Some(kind) = std::env::var("EYECANSEE_BIG_KIND").ok().and_then(|k| Kind::of_ext(&k)) else { return };
+        let kind = Kind::of_ext(&std::env::var("EYECANSEE_BIG_KIND").expect("EYECANSEE_BIG_KIND")).expect("a format to write");
         let n = 2236u32;
         let mut ply = format!("ply\nformat binary_little_endian 1.0\nelement vertex {}\nproperty float x\nproperty float y\nproperty float z\nelement face {}\nproperty list uchar uint vertex_indices\nend_header\n", (n + 1) * (n + 1), 2 * n * n).into_bytes();
         for i in 0..=n {

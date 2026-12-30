@@ -126,6 +126,7 @@ struct Files(std::collections::HashMap<Vec<u8>, Vec<u8>>);
 /// - `given-forgets`: the same, but it lets go of a file after each `pages` about it;
 /// - `given-never`: never has the file;
 /// - `given-ends`: ends when it is given a file, without reading its bytes;
+/// - `given-deaf`: as `given` for a file of 3 bytes; the bytes of any other it never reads, and it does not end;
 /// - `given-nopdfium`: as `given`, but says its PDFium is not loaded.
 fn given(mode: &str, asked: &Asked, input: &mut impl Read, files: &mut Files) -> Option<Vec<u8>> {
     let line = |s: String| Some(format!("{s}\n").into_bytes());
@@ -135,6 +136,7 @@ fn given(mode: &str, asked: &Asked, input: &mut impl Read, files: &mut Files) ->
         "protocol" if v2 => line("protocol 2".into()),
         "protocol" => line(format!("error request unknown request \"protocol {} 0\\n\"", asked.first)),
         "file" if mode == "given-ends" => std::process::exit(0),
+        "file" if mode == "given-deaf" && asked.first != "3" => never(),
         "file" if v2 => {
             let mut bytes = vec![0; asked.first.parse().ok()?];
             input.read_exact(&mut bytes).ok()?;
@@ -177,6 +179,21 @@ fn answer(mode: &str, asked: &Asked, open: &mut bool) -> Vec<u8> {
             let mut out = std::io::stdout().lock();
             let _ = out.write_all(&answer("good", asked, open)).and_then(|()| out.flush());
             std::process::exit(0)
+        }
+        // Answers, then says ten pictures nobody asked (1 MB each, more than a pipe holds): a line in
+        // `flooded`, beside it, for each one taken from it.
+        ("flood", _) => {
+            let mut out = std::io::stdout().lock();
+            let mut picture = b"image 512 512 x\n".to_vec();
+            picture.resize(picture.len() + 512 * 512 * 4, 0);
+            let mut taken = std::fs::File::create(std::env::current_exe().expect("its path").with_file_name("flooded")).expect("written");
+            let _ = out.write_all(b"pages 3\n").and_then(|()| out.flush());
+            for _ in 0..10 {
+                if out.write_all(&picture).and_then(|()| out.flush()).and_then(|()| taken.write_all(b"x\n")).is_err() {
+                    std::process::exit(0)
+                }
+            }
+            Vec::new()
         }
         ("good" | "old" | "crash" | "hang" | "nonsense", "pages") => line("pages 3"),
         ("good" | "old", "render") => IMAGE.to_vec(),

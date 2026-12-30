@@ -4,13 +4,41 @@
 
 use resvg::tiny_skia::{PathSegment, Point, Transform};
 use resvg::usvg;
+use std::collections::HashSet;
 
 /// Size the text is laid out at, then scaled to the model's size: enough for smooth curves.
 const LAYOUT: f32 = 100.0;
 /// How many outlines before and after one are looked at for the letter it is a hole of.
 const NEAR: usize = 256;
+/// What laying out a letter and filling it is worth among the bytes a model may have gone over
+/// (`Builder::work`): some 300,000 letters for an X3D, seconds of work.
+const LETTER_WORK: usize = 1 << 16;
+/// In a line longer than this each letter takes longer to lay out, the more the longer it is.
+const LONG_LINE: usize = 4096;
+/// What looking for a letter in every font installed is worth: 2 ms with 300 fonts, each opened,
+/// where a letter "a" takes 5 µs to lay out (audit 30/12, E.24).
+const SCRIPT_WORK: usize = 64 * LETTER_WORK;
 /// Points along each curve of a letter.
 const CURVE_STEPS: usize = 6;
+
+/// What `mesh` of `lines` is worth, for `Builder::work` (audit 30/12, C30.2).
+pub(crate) fn work(lines: &[String]) -> usize {
+    // A line costs as a letter even when empty: its own element for the layout.
+    let line = |n: usize| (n + 1).saturating_mul(LETTER_WORK).saturating_mul(1 + n / LONG_LINE);
+    let looked_for = |l: &String| l.chars().filter_map(script).collect::<HashSet<u32>>().len() * SCRIPT_WORK;
+    lines.iter().map(|l| line(l.chars().count()).saturating_add(looked_for(l))).fold(0, usize::saturating_add)
+}
+
+/// Roughly the script of a letter that the font of the text may not have, as a number: the letters
+/// of one are found in the same font. `None` for those of Latin 1, which every font has.
+fn script(c: char) -> Option<u32> {
+    match c {
+        '\0'..='\x7f' | '\u{a0}'..='\u{ff}' => None,
+        // Ideograms, kana and Hangul come together in one line.
+        '\u{2e80}'..='\u{d7ff}' | '\u{20000}'..='\u{3ffff}' => Some(0),
+        _ => Some(c as u32 >> 7),
+    }
+}
 
 /// The triangles of `lines` (positions, triangles), `size` high, lines `spacing` × `size` apart,
 /// aligned by `justify` (BEGIN, MIDDLE, END).
@@ -179,6 +207,18 @@ mod tests {
         rings.extend((1..=20).map(|i| square(i as f32 * 5.0, 0.0, 4.0)));
         rings.push(square(0.0, 1.0, 3.0));
         assert_eq!(fill(&rings).1.len(), 8 + 20 * 2);
+    }
+
+    /// Audit 30/12, E.24: a letter that the font of the text does not have is looked for in all those
+    /// installed, once for each line and each script: 2 ms, as hundreds of letters. A long line of
+    /// ideograms asks once, and the letters every font has never do.
+    #[test]
+    fn letters_looked_for_in_every_font_cost_more() {
+        let w = |s: &str| work(&[s.to_string()]);
+        assert!(w("\u{378}") >= 30 * w("a"), "a letter no font has: {} and {}", w("\u{378}"), w("a"));
+        assert!(w("\u{905}\u{e01}\u{10d0}") > 2 * w("\u{905}"), "three scripts as one");
+        assert!(w(&"\u{4e2d}\u{6587}".repeat(50)) < 2 * w(&"a".repeat(100)), "ideograms looked for one by one");
+        assert_eq!(w("\u{e9}"), w("a"));
     }
 
     #[test]

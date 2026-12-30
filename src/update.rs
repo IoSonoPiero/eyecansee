@@ -447,12 +447,31 @@ pub fn open_store() -> Result<(), String> {
 /// must have no `&`, `^` or `"` for cmd (a `%` alone stays as it is: cmd expands only `%name%`).
 #[cfg(windows)]
 pub fn open_uri(uri: &str) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     if uri.contains(['&', '^', '"', '|', '<', '>']) {
         return Err(said("default-app-bad-address", uri));
     }
-    std::process::Command::new("cmd").args(["/C", "start", "", uri]).creation_flags(CREATE_NO_WINDOW).spawn().map(drop).map_err(|e| e.to_string())
+    uri_command(&crate::desktop_icon::system_root()?, uri).spawn().map(drop).map_err(|e| e.to_string())
+}
+
+/// `cmd` opening `uri` (`open_uri`): Windows' own, by its whole path (`desktop_icon::powershell_in`).
+#[cfg(any(windows, test))]
+fn uri_command(system_root: &Path, uri: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new(system_root.join("System32").join("cmd.exe"));
+    cmd.args(["/C", "start", "", uri]);
+    no_console(&mut cmd);
+    cmd
+}
+
+/// A program started without a console window.
+fn no_console(cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
 }
 
 /// Off Windows there is no such address.
@@ -802,12 +821,7 @@ fn powershell(script: &str) -> std::io::Result<()> {
 fn powershell_command(system_root: &Path, script: &str) -> std::process::Command {
     let mut cmd = std::process::Command::new(crate::desktop_icon::powershell_in(system_root));
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    no_console(&mut cmd);
     cmd
 }
 
@@ -1071,6 +1085,11 @@ pub(crate) mod tests {
         let program = Path::new(cmd.get_program());
         assert!(program.starts_with(root.join("System32")) && program.ends_with("powershell.exe"), "{program:?}");
         assert_eq!(cmd.get_args().last(), Some("made up".as_ref()));
+        // Audit 30/12 E.27: cmd, for an address of a Windows app, and Explorer, for a folder, too.
+        let cmd = uri_command(root, "ms-settings:made-up");
+        assert_eq!(Path::new(cmd.get_program()), root.join("System32").join("cmd.exe"));
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["/C", "start", "", "ms-settings:made-up"]);
+        assert_eq!(crate::desktop_icon::explorer_in(root), root.join("explorer.exe"));
     }
 
     /// An EyeCanSee opened after the click on the red button (a photo opened from Explorer while

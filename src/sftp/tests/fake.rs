@@ -88,6 +88,9 @@ const ENDLESS_NAME: usize = 60;
 const TOLD_DIR: &str = "shown-as-a-folder";
 /// Answers of no names the listing of `/blank/` gives before its end: a hostile server has no end.
 const BLANKS: usize = 1000;
+/// The names of the links of `/many-links/`, a letter each, all to `/led-to/`: more than the client
+/// asks about together.
+pub const MANY_LINKS: &str = "abcdefghijklmnopqrstuvwxyz";
 /// The bytes a file whose name holds `full-` takes in `/up/` before its writes are refused.
 pub const FULL: usize = 64 << 10;
 /// The limits a real server said on 24/12 (packet, read, write, open handles), twice those of
@@ -148,10 +151,7 @@ const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("told-dir", TOLD_DIR, Item::Link("led-to")),
     ("", "led-to", Item::Dir),
     ("led-to", "kept.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
-    ("", "three-links", Item::Dir),
-    ("three-links", "a", Item::Link("led-to")),
-    ("three-links", "b", Item::Link("led-to")),
-    ("three-links", "c", Item::Link("led-to")),
+    ("", "many-links", Item::Dir),
     ("", "unsaid", Item::Dir),
     ("unsaid", "a.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("unsaid", "sub", Item::Dir),
@@ -276,7 +276,8 @@ impl World {
         let made = made.into_iter().map(|n| (n.rsplit('/').next().unwrap_or(n), Item::File(self.wrote(n).map_or(0, |w| w.len() as u64), &[])));
         let trash = (dir == "up" && self.trash.load(Ordering::SeqCst)).then_some((TRASH_DIR, Item::Dir));
         let deep = deeper(dir).then_some(("a", Item::Dir));
-        root.chain(items).chain(deep).chain(made).chain(trash).filter(|(n, _)| !removed.contains(&(dir.to_string(), n.to_string()))).collect()
+        let links = (0..MANY_LINKS.len()).filter(|_| dir == "many-links").map(|i| (&MANY_LINKS[i..=i], Item::Link("led-to")));
+        root.chain(items).chain(links).chain(deep).chain(made).chain(trash).filter(|(n, _)| !removed.contains(&(dir.to_string(), n.to_string()))).collect()
     }
 
     fn item(&self, dir: &str, name: &str) -> Option<Item<'_>> {
