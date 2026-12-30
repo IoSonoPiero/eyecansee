@@ -1,5 +1,5 @@
-//! Audit 15/12 T.1: a server that goes on sending is answering (Piero, 15/12: «Un server che sta
-//! mandando dati sta rispondendo: finché i dati arrivano non si torna alla Home»), against the
+//! Audit 15/12 T.1: a server that goes on sending is answering (Piero, 15/12: as
+//! long as the data arrives the program does not go back to the Home folder), against the
 //! server of `fake.rs`: a whole read or a listing longer than `GIVE_UP` keeps its place while its
 //! bytes arrive; with nothing for `GIVE_UP`, the place is lost, as before.
 
