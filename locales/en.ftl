@@ -3974,6 +3974,8 @@ quit-destroy-ask = **The originals are still being destroyed.**
     - those already destroyed **do not come back**: they are in the encrypted file
     - the others **stay as they are**
 quit-destroy-no = Keep destroying
+# The window's ✕ again, while EyeCanSee waits for the file being destroyed ("quit-save-stuck-yes", "-no").
+quit-destroy-stuck-ask = **{ $name }**: the original may stay on the disk half overwritten. The encrypted file has already been checked.
 quit-decrypt-ask = **A decryption is still in progress.**
 
     If you close now, the decryption **is cancelled**:

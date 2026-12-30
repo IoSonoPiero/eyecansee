@@ -11,7 +11,8 @@
 //! is (CHISAL, 25/12: the ✕ cut it off, the turn lost or the original left hidden); one only
 //! prepared is given up. A phone or a share that no longer answers may never end it: the ✕ once more
 //! offers to close anyway (`Quit::stuck`). An encryption or a decryption is cancelled as by its
-//! Cancel, waited for as an export; originals being destroyed, to the end of the file under way (#19). One that fails by itself calls the close off, its
+//! Cancel, waited for as an export; originals being destroyed, to the end of the file under way (#19),
+//! the ✕ once more offering to close anyway there too (D492). One that fails by itself calls the close off, its
 //! error on the page. The others stop with EyeCanSee, not waited for (a print given up first, so that
 //! nothing comes out). "Keep …" changes nothing. Files being saved that are all written before the
 //! answer: EyeCanSee closes by itself, the ✕ was pressed already (D399, 26/12); with one that failed
@@ -30,8 +31,8 @@ use crate::save_dialogs::saving::same_place;
 /// Seconds after "Close EyeCanSee" before EyeCanSee closes anyway, an export or a Save as… not
 /// stopped (a server that no longer answers): as after an undo (`file_undo_app::CLOSE_AT_MOST`).
 /// Never while a Save as… goes to a phone, nor while a Save writes over its file: they are waited
-/// for to their end; nor while an original is
-/// being destroyed (#19): it ends with the file under way, which must not stay half written over.
+/// for to their end; nor while an original is being destroyed (#19): it ends with the file under way,
+/// which must not stay half written over unless the user says so, at the ✕ once more (`Quit::stuck`).
 const CLOSE_AT_MOST: f64 = 40.0;
 
 /// A job whose ✕ asks here, in the order the question names them when more than one runs.
@@ -126,8 +127,8 @@ pub(crate) struct Quit {
     /// "Close EyeCanSee" answered (egui's clock): EyeCanSee closes once the jobs it waits for
     /// (`Job::waited`) have ended, or `CLOSE_AT_MOST` later all the same.
     answered: Option<f64>,
-    /// The ✕ once more while a file waited for to its end is still written: its question, to close
-    /// anyway, is open.
+    /// The ✕ once more while a file waited for to its end is still written, or destroyed: its question,
+    /// to close anyway, is open.
     pub stuck: bool,
     /// "Close anyway" answered: a Save still being written is let go too, as long as `let_go` lasts.
     given_up: bool,
@@ -253,8 +254,8 @@ impl App {
         let writing = jobs.contains(&Job::Write);
         let q = &mut self.ending.quit_jobs;
         q.given_up &= q.let_go;
-        // Nothing ends these: a phone or a share that no longer answers would keep EyeCanSee open.
-        let no_limit = writing || q.to_a_phone();
+        // Nothing ends these: a phone, a share or a disk that no longer answers would keep EyeCanSee open.
+        let no_limit = writing || q.to_a_phone() || jobs.contains(&Job::Destroy);
         q.stuck &= q.answered.is_some() && no_limit;
         if self.end_the_wait(ctx, ctx.input(|i| i.time), &jobs) {
             return false;
@@ -281,7 +282,7 @@ impl App {
             self.ending.quit_after_transfer = false;
             self.question_follows(ctx, &jobs);
         } else if no_limit && !q.stuck {
-            log!("close during a job: asked again with a file still being saved");
+            log!("close during a job: asked again with a file still being saved or destroyed");
             q.stuck = true;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -481,15 +482,25 @@ impl App {
         }
     }
 
-    /// The ✕ again while a Save, or a Save as… to a phone, is waited for: "Close anyway" leaves it as
-    /// it is, "Keep waiting" (the one highlighted, and Esc) changes nothing. It goes by itself when the
-    /// file is written. The original is named only for a Save: a Save as… goes over none.
+    /// What the question to close anyway says: of the original being destroyed, then of the files being
+    /// saved. The original is named only for a Save: a Save as… goes over none.
+    fn stuck_text(&self) -> String {
+        let destroying = self.crypt.job.as_ref().filter(|job| job.phase() == Phase::Destroying);
+        let destroying = destroying.map(|job| self.i18n.t_args("quit-destroy-stuck-ask", &[("name", &crate::save_dialogs::md(&job.progress.name.lock().unwrap()))]));
+        let saving = self.saves_being_written() > 0 || self.ending.quit_jobs.to_a_phone();
+        let saving = saving.then(|| self.i18n.t_args("quit-save-stuck-ask", &[("to", self.stuck_told())]));
+        destroying.into_iter().chain(saving).collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// The ✕ again while a Save, a Save as… to a phone or an original being destroyed (D492) is waited
+    /// for: "Close anyway" leaves it as it is, "Keep waiting" (the one highlighted, and Esc) changes
+    /// nothing. It goes by itself when the file is done.
     fn quit_stuck_window(&mut self, ctx: &egui::Context) {
-        let question = (self.i18n.t("quit-convert-title"), self.i18n.t_args("quit-save-stuck-ask", &[("to", self.stuck_told())]));
+        let question = (self.i18n.t("quit-convert-title"), self.stuck_text());
         let Some(yes) = self.quit_question(ctx, question, (self.i18n.t("quit-save-stuck-yes"), self.i18n.t("quit-save-stuck-no"))) else { return };
         self.ending.quit_jobs.stuck = false;
         if yes {
-            log!("close during a job: closing anyway, still being saved: {:?}, {:?}", self.saving, self.ending.quit_jobs.saves);
+            log!("close during a job: closing anyway, still under way: {:?}, saves {:?}, {:?}", self.quit_jobs(), self.saving, self.ending.quit_jobs.saves);
             // Its page would let the ✕ through over the editor's changes (`convert_saved`).
             if !self.ending.quit_jobs.saves.is_empty() {
                 self.convert = None;

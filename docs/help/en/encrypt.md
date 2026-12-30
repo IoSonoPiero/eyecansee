@@ -29,7 +29,7 @@ A box at the bottom right shows the progress.
 - **Cancel** while the originals are being destroyed stops after the current file. Those already destroyed do not come back: they are in the encrypted file. The others stay as they are.
 - If the destruction is interrupted, at the next start EyeCanSee finishes destroying the file it was working on, without asking, if the encrypted file is there and whole. If it cannot, it tells you that the original is still there and asks whether to delete it: that original may already be partly overwritten, so trust only the encrypted file, if it is there. It also asks about the originals it had not reached yet.
 
-If you close EyeCanSee (the window's ✕) meanwhile, it asks first. **Keep encrypting** (**Keep destroying** while the originals are being destroyed, **Keep decrypting** during a decryption; highlighted, **Esc** too) lets it go on. **Close EyeCanSee** stops it as **Cancel** does, and EyeCanSee closes as soon as the work has stopped.
+If you close EyeCanSee (the window's ✕) meanwhile, it asks first. **Keep encrypting** (**Keep destroying** while the originals are being destroyed, **Keep decrypting** during a decryption; highlighted, **Esc** too) lets it go on. **Close EyeCanSee** stops it as **Cancel** does, and EyeCanSee closes as soon as the work has stopped. If the original being destroyed never ends, click the ✕ again: **Keep waiting** (highlighted, **Esc** too) leaves everything as it is; **Close anyway** closes at once, and that original may stay on the disk half overwritten. The encrypted file has already been checked.
 
 ## Can the originals be recovered?
 
