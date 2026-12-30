@@ -148,6 +148,40 @@ pub(crate) mod linux {
         format!("{:o}", mode(&new))
     }
 
+    /// E.51: a private file pasted as a new one is private from before its first byte: under the hidden name, or under its
+    /// own where no hidden file can be made. A new file that is a copy of none, a conversion, is as any other.
+    #[test]
+    fn a_new_copy_of_a_private_file_is_private_while_it_is_written() {
+        for (hides, like) in [(true, true), (false, true), (true, false)] {
+            let (dir, op, rt) = folder(&format!("new-{hides}-{like}"));
+            std::fs::create_dir(dir.join("to")).unwrap();
+            if !hides {
+                fresh::takes_none(&op, "to/a.jpg");
+            }
+            let own = private(&dir.join("a.jpg"));
+            let any = dir.join("any");
+            std::fs::write(&any, b"").unwrap();
+            let expected = if like { own } else { (mode(&any), String::new()) };
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let rights = rights::Rights::of(&dir.join("a.jpg")).filter(|_| like);
+            let paste = rt.spawn(rights::given(rights, async move { write_replacing(&op, "to/a.jpg", 6, rx, None, None, None).await.map(drop) }));
+            for piece in [&b"ne"[..], b"we"] {
+                rt.block_on(tx.send(Ok(bytes::Bytes::from_static(piece)))).unwrap();
+            }
+            let there = || std::fs::read_dir(dir.join("to")).unwrap().flatten().map(|e| e.path()).next().filter(|p| p.metadata().is_ok_and(|m| m.len() > 0));
+            crate::test_wait::Wait::new().until("a piece written", || there().is_some());
+            let new = there().unwrap();
+            let meanwhile = (new.ends_with("a.jpg"), (mode(&new), attribute(&new)));
+            rt.block_on(tx.send(Ok(bytes::Bytes::from_static(b"st")))).unwrap();
+            drop(tx);
+            rt.block_on(paste).unwrap().unwrap();
+            let file = dir.join("to/a.jpg");
+            let now = (std::fs::read(&file).unwrap(), (mode(&file), attribute(&file)));
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!((meanwhile, now), ((!hides, expected.clone()), (b"newest".to_vec(), expected)), "hidden: {hides}, a copy: {like}");
+        }
+    }
+
     /// E.47: a kept version, or a picture, copied over a file only its owner can read: the new one was open to others while
     /// it was written, and from then on.
     #[test]

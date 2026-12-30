@@ -28,7 +28,12 @@ pub(crate) struct Part {
 impl Part {
     /// A new empty file for `wanted`.
     pub(crate) fn file(wanted: &Path) -> Result<(Self, File), Error> {
-        Self::make(wanted, |path| File::options().read(true).write(true).create_new(true).open(path))
+        Self::file_like(wanted, None)
+    }
+
+    /// `file`, with the rights `like` of the one it is made from.
+    pub(super) fn file_like(wanted: &Path, like: Option<&crate::replace::rights::Rights>) -> Result<(Self, File), Error> {
+        Self::make(wanted, |path| crate::replace::rights::file(path, like))
     }
 
     /// A new empty folder for `wanted`; on a disk that is pulled out whole there before its name.

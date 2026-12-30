@@ -92,6 +92,42 @@ fn an_archive_is_private_while_it_is_unpacked() {
     assert_eq!(now, [mode(&d.at("out")), mode(&items[0]), "640".into()]);
 }
 
+/// E.51: a private file encrypted, and decrypted, was open to others, in clear the second time. Each has the permissions
+/// and the attributes of the one it is made from, before its first byte; one that is read-only too, once whole.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_encrypted_or_decrypted_keeps_its_permissions() {
+    use crate::replace::private_tests::linux::{attribute, mode, private};
+    let d = Dir::new("kept-private");
+    let src = d.at("a.bin");
+    let own = private(&src);
+    std::fs::write(&src, bytes(4 * PIECE)).unwrap();
+    std::fs::create_dir(d.at("out")).unwrap();
+    let seen = |path: &Path| (mode(path), attribute(path));
+    // Stopped after its first piece, the new file begun.
+    let half_way = |phase, hidden: &Path, job: &(dyn Fn(&Progress) -> PathBuf + Sync)| {
+        let p = Progress::default();
+        std::thread::scope(|s| {
+            let (reached, go) = p.part_way(phase);
+            let running = s.spawn(|| job(&p));
+            reached.recv_timeout(crate::test_wait::limit(60)).expect("nothing written");
+            let meanwhile = seen(hidden);
+            drop(go);
+            (meanwhile, running.join().unwrap())
+        })
+    };
+    for left in [0o600, 0o400] {
+        std::fs::set_permissions(&src, PermissionsExt::from_mode(left)).unwrap();
+        let sealed = d.at(&format!("{left:o}.age"));
+        let whole = (left, own.1.clone());
+        let (meanwhile, made) = half_way(Phase::Encrypting, &crate::trash::part_name(&sealed, 0), &|p| encrypt_with(CHEAP, std::slice::from_ref(&src), &sealed, &good(), true, p).unwrap().path);
+        assert_eq!((meanwhile, seen(&made)), (own.clone(), whole.clone()), "encrypted, {left:o}");
+        let (meanwhile, made) = half_way(Phase::Decrypting, &crate::trash::part_name(&d.at(&format!("out/{left:o}")), 0), &|p| decrypt(&sealed, &d.at("out"), &good(), p).unwrap().path);
+        assert_eq!((meanwhile, seen(&made)), (own.clone(), whole), "decrypted, {left:o}");
+        assert_eq!(std::fs::read(&made).unwrap(), std::fs::read(&src).unwrap());
+    }
+}
+
 /// A folder that cannot be written: an error, and nothing left.
 #[test]
 fn a_folder_read_only() {

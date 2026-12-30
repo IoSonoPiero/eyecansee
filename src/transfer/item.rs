@@ -9,6 +9,7 @@ use super::across::Went;
 use super::left_out::{Fail, make_folder, not_copied, not_to_come};
 use super::{Clip, Error, Names, Planned, Progress, Store, across, keep_thumbnail, name, parent, through_pc};
 use crate::paste_stop::CANCELLED;
+use crate::replace::rights::{Rights, given};
 use crate::thumbcache;
 
 /// Copies one item of the plan, `list`: everything of it (`paste`), the photo's sidecars last.
@@ -38,7 +39,7 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec
             continue;
         }
         let moved = if from.ends_with('/') {
-            if !make_folder(to, (&from, &dest), merging.then_some((&mut *there, i > 0)), p).await? {
+            if !make_folder((&clip.op, to), (&from, &dest), merging.then_some((&mut *there, i > 0)), p).await? {
                 without.push(from);
                 continue;
             }
@@ -197,7 +198,8 @@ pub(super) async fn copy_until(from: &Store, src: &str, (to, dest, existed): (&S
     let away = p.replaced.how(to, dest).filter(|_| existed != Some(false));
     // A phone takes the date only with the file, never after it (`keep_date`).
     let dated = if to_phone { original_date(from, src, p).await } else { None };
-    let write = crate::paste_stop::heeded(cancel, crate::replace::write_replacing(to, dest, size, rx, existed, away, dated));
+    let rights = rights(from, src, (to, dest)).await;
+    let write = crate::paste_stop::heeded(cancel, given(rights, crate::replace::write_replacing(to, dest, size, rx, existed, away, dated)));
     let (read, write) = futures_util::future::join(from.send_whole(src, size, tx, &p.done, reading), write).await;
     let write = write.map(|gone| gone.into_iter().for_each(|a| p.went(dest, a)));
     if read.is_ok() && write.is_ok() {
@@ -210,6 +212,13 @@ pub(super) async fn copy_until(from: &Store, src: &str, (to, dest, existed): (&S
     }
     outcome(read, write, cancel)?;
     Ok(if to_phone { Went::to_a_phone(p) } else { Went::Copied })
+}
+
+/// The permissions of the item `src` of `from` for its copy `dest` of `to`, both on this computer's disks (`Rights::of`).
+pub(super) async fn rights(from: &Store, src: &str, (to, dest): (&Store, &str)) -> Option<Rights> {
+    to.local_file(dest).filter(|_| !to.gvfs(dest))?;
+    let from = from.local_file(src).filter(|_| !from.gvfs(src))?;
+    crate::source::off(move || Rights::of(&from)).await.ok()?
 }
 
 /// `copy_until` of a file alone, as the tests ask it: what stops the paste after it is an error.
@@ -272,7 +281,7 @@ mod tests {
         // "album" was there when the paste began.
         let mut there = Present::new("to/", Names::new(["album".to_string()].into(), false));
         let (made, file) = rt.block_on(async {
-            let made = make_folder(&op, ("from/album/sub/", "to/album/sub/"), Some((&mut there, true)), &p).await;
+            let made = make_folder((&op, &op), ("from/album/sub/", "to/album/sub/"), Some((&mut there, true)), &p).await;
             (made, there.has(&op, "to/album/a.jpg").await)
         });
         let made = (made, dir.join("to/album/sub").is_dir());

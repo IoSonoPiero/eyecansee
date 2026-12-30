@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
+use crate::replace::rights::Rights;
 use crate::source::fat_names::{Going, create_dirs};
 use crate::source::{Deletion, Store, parent, rename_free};
 use crate::transfer::{Clip, Progress};
@@ -271,8 +272,8 @@ pub struct Undoing {
     /// it is whole and takes its name, or is taken away: what a close that does not wait for the
     /// undo leaves halfway (D16, 16/12; hidden, D16B).
     pub half: Half,
-    /// The item copied back has permissions of its own, and its folders dates: it comes from the trash.
-    /// One moved to another disk has there those of its copy (755 on exFAT), which stay there.
+    /// The item copied back has all it had, its folders their dates too: it comes from the trash. One moved to another
+    /// disk has the permissions it was moved with, where that disk keeps them (`replace::rights`): not 755 from exFAT.
     pub own: bool,
     /// What stayed where it was of the items copied back from another disk (`still_there`).
     pub stayed: Mutex<Vec<(PathBuf, Why)>>,
@@ -491,9 +492,7 @@ pub(crate) fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Pa
         (_, Some(Err(e))) | (Err(e), None) => return Err(failed(e)),
         (Ok(_), None) => return Err(None),
     }
-    if u.own {
-        dress_folders(to, from, &hidden, &made);
-    }
+    dress_folders((to, u.own), from, &hidden, &made);
     #[cfg(test)]
     back_there(to);
     take_moved(to, (&hidden, &made), &was, u).map_err(failed)?;
@@ -508,11 +507,17 @@ fn below(dir: &Path, rel: &Path) -> PathBuf {
 
 /// The folders of the item `to`, copied as `hidden` (`made`) and now back at `from`, given their
 /// permissions and date: once nothing more is written in them, or taken away if the copy fails (a
-/// read-only folder refuses both). What the disk refuses (FAT, gvfs) is skipped.
-fn dress_folders(to: &Path, from: &Path, hidden: &Path, made: &[PathBuf]) {
+/// read-only folder refuses both). What the disk refuses (FAT, gvfs) is skipped. One moved, not from the trash (`own`),
+/// has its permissions already (`copy_all`), and what it needed to be written in goes.
+fn dress_folders((to, own): (&Path, bool), from: &Path, hidden: &Path, made: &[PathBuf]) {
     for rel in made.iter().rev().filter_map(|copy| copy.strip_prefix(hidden).ok()) {
-        let Some(meta) = below(to, rel).symlink_metadata().ok().filter(|m| m.is_dir()) else { continue };
+        let there = below(to, rel);
+        let Some(meta) = there.symlink_metadata().ok().filter(|m| m.is_dir()) else { continue };
         let new = below(from, rel);
+        if !own {
+            Rights::of(&there).iter().for_each(|like| like.end(&new));
+            continue;
+        }
         let _ = meta.modified().and_then(|t| crate::source::set_modified(&new, t));
         let _ = std::fs::set_permissions(&new, meta.permissions());
     }
@@ -588,9 +593,11 @@ fn copy_all(from: &Path, to: &Path, u: &Undoing, made: &mut Vec<PathBuf>) -> std
         return copy_file(from, to, u, made);
     }
     crate::source::fat_names::make_dir(to)?;
+    // Until `dress_folders`.
     if u.own {
-        // Until `dress_folders`.
         crate::open_copy::private(to);
+    } else if let Some(like) = Rights::of(from) {
+        let _ = std::fs::File::open(to).map(|new| like.begin(&new));
     }
     made.push(to.to_path_buf());
     for item in std::fs::read_dir(from)? {
@@ -628,7 +635,8 @@ fn take_back(made: &[PathBuf], u: &Undoing) {
 fn copy_file(from: &Path, to: &Path, u: &Undoing, made: &mut Vec<PathBuf>) -> std::io::Result<bool> {
     let mut src = std::fs::File::open(from)?;
     // With permissions of its own, open to nobody else until it has them (audit 30/12 E.52).
-    let mut dst = if u.own { crate::temp_file::new_private(to)? } else { std::fs::File::create_new(to)? };
+    let like = if u.own { None } else { Rights::of(from) };
+    let mut dst = if u.own { crate::temp_file::new_private(to)? } else { crate::replace::rights::file(to, like.as_ref())? };
     made.push(to.to_path_buf());
     let mut steps = crate::stick::Steps::new(to.to_path_buf());
     let mut buf = vec![0u8; 1 << 20];
@@ -655,6 +663,7 @@ fn copy_file(from: &Path, to: &Path, u: &Undoing, made: &mut Vec<PathBuf>) -> st
         }
         let _ = meta.modified().and_then(|t| dst.set_modified(t));
     }
+    like.iter().for_each(|like| like.end(to));
     Ok(true)
 }
 
@@ -1280,10 +1289,10 @@ mod tests {
     }
 
     /// A file and a folder, with permissions and dates of their own, copied back from another disk, as from
-    /// the trash (`own`) or as moved there: the permissions and dates where they were, once back, and the
-    /// permissions of new ones. Made-up contents.
-    fn back_dressed(own: bool) -> [Vec<(&'static str, std::fs::Permissions, SystemTime)>; 3] {
-        let dir = folder(if own { "back-own" } else { "back-moved" });
+    /// the trash (`own`) or as moved there, that disk one of `kind` (`None`: the one of the test): the permissions and
+    /// dates where they were, once back, and the permissions of new ones. Made-up contents.
+    fn back_dressed(own: bool, kind: Option<&'static str>) -> [Vec<(&'static str, std::fs::Permissions, SystemTime)>; 3] {
+        let dir = folder(&format!("back-{own}-{}", kind.unwrap_or("same")));
         let other = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
         for file in ["there/one.jpg", "there/sub/in/two.jpg", "new/one.jpg", "new/sub/in/two.jpg"] {
             std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
@@ -1304,6 +1313,9 @@ mod tests {
             items.into_iter().map(one).collect::<Vec<_>>()
         };
         let before = look("there");
+        if let Some(kind) = kind {
+            crate::crypt::pretend::mount(&dir.join("there"), kind);
+        }
         for item in ["one.jpg", "sub"] {
             let u = Undoing { own, ..Default::default() };
             assert_eq!(back_with(&dir.join("back").join(item), &dir.join("there").join(item), &u, other), Ok(()), "{item}");
@@ -1317,18 +1329,24 @@ mod tests {
     /// permissions of a new one, and a folder with its date: it has those it had in the trash.
     #[test]
     fn back_from_the_trash_with_its_permissions_and_dates() {
-        let [before, back, _] = back_dressed(true);
+        let [before, back, _] = back_dressed(true, None);
         assert_eq!(back, before);
     }
 
-    /// An item moved to another disk has there the permissions of its copy, not its own (755 on exFAT):
-    /// put back, it has those of a new one, and a file its date.
+    /// An item moved to a disk without permissions has there those the disk shows for all (755 on exFAT), not its own:
+    /// put back, it has those of a new one. On any other the move took them there (E.51), and they come back; not on
+    /// Windows, where a new file has those of its folder. A file has its date.
     #[test]
-    fn put_back_without_the_permissions_of_the_copy() {
-        let [before, back, new] = back_dressed(false);
-        for ((back, before), new) in back.iter().zip(&before).zip(&new) {
-            assert_eq!((back.0, &back.1), (new.0, &new.1));
-            assert!(!back.0.ends_with(".jpg") || back.2 == before.2, "{}: its date", back.0);
+    fn put_back_with_the_permissions_it_was_moved_with() {
+        for (kind, kept) in [(None, cfg!(target_os = "linux")), (Some("exfat"), false)] {
+            let [before, back, new] = back_dressed(false, kind);
+            for ((back, before), new) in back.iter().zip(&before).zip(&new) {
+                // On a disk without permissions one closed to others stays so.
+                let private = kind.is_some() && cfg!(target_os = "linux") && back.0 == "sub/in";
+                let expected = if kept || private { before } else { new };
+                assert_eq!((back.0, &back.1), (expected.0, &expected.1), "{kind:?}");
+                assert!(!back.0.ends_with(".jpg") || back.2 == before.2, "{}: its date", back.0);
+            }
         }
     }
 
@@ -1512,7 +1530,7 @@ mod tests {
 
     #[cfg(unix)]
     fn held_copy(dir: &Path, item: &str, fifo: &Path, own: bool) -> Held {
-        assert!(std::process::Command::new("mkfifo").arg(fifo).status().unwrap().success());
+        assert!(std::process::Command::new("mkfifo").args(["-m", "600"]).arg(fifo).status().unwrap().success());
         let other = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
         let u = Arc::new(Undoing { own, ..Default::default() });
         let (from, to, task_u) = (dir.join("c").join(item), dir.join("b").join(item), u.clone());
@@ -1553,25 +1571,28 @@ mod tests {
     }
 
     /// E.52: a private folder back from a trash on another disk was open to others while it was copied, with the file
-    /// under way, and a file came back without its attributes. Made-up names and contents.
+    /// under way, and a file came back without its attributes; E.51: one moved there too. Made-up names and contents.
     #[cfg(target_os = "linux")]
     #[test]
-    fn back_from_the_trash_is_private_meanwhile_and_keeps_its_attributes() {
+    fn back_from_another_disk_is_private_meanwhile_and_keeps_its_attributes() {
         use crate::replace::private_tests::linux::{attribute, mode, private};
-        let dir = folder("e52-back");
-        std::fs::create_dir_all(dir.join("b/sub")).unwrap();
-        let own = private(&dir.join("b/sub/a.bin"));
-        let (gate, u, undo) = held_copy(&dir, "sub", &dir.join("b/sub/gate"), true);
-        let half = u.half.lock().unwrap().clone().unwrap();
-        // The other file may have been copied first.
-        crate::test_wait::Wait::new().until("the file under way never written", || half.join("gate").metadata().is_ok_and(|m| m.len() > 0));
-        let meanwhile = [&half, &half.join("gate")].map(|p| format!("{:o}", mode(p)));
-        drop(gate);
-        assert_eq!(undo.join().unwrap(), Ok(()));
-        let back = dir.join("c/sub/a.bin");
-        let now = (mode(&back), attribute(&back));
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!((meanwhile, now), (["700".into(), "600".into()], own));
+        for from_the_trash in [true, false] {
+            let dir = folder("e52-back");
+            std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+            std::fs::set_permissions(dir.join("b/sub"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+            let own = private(&dir.join("b/sub/a.bin"));
+            let (gate, u, undo) = held_copy(&dir, "sub", &dir.join("b/sub/gate"), from_the_trash);
+            let half = u.half.lock().unwrap().clone().unwrap();
+            // The other file may have been copied first.
+            crate::test_wait::Wait::new().until("the file under way never written", || half.join("gate").metadata().is_ok_and(|m| m.len() > 0));
+            let meanwhile = [&half, &half.join("gate")].map(|p| format!("{:o}", mode(p)));
+            drop(gate);
+            assert_eq!(undo.join().unwrap(), Ok(()));
+            let back = dir.join("c/sub/a.bin");
+            let now = (mode(&back), attribute(&back));
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!((meanwhile, now), (["700".into(), "600".into()], own), "from the trash: {from_the_trash}");
+        }
     }
 
     /// D16B: the item's place taken by another program while the copy back is made under its

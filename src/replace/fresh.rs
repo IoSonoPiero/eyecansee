@@ -126,11 +126,12 @@ async fn begin(op: &Store, path: &str, hidden: &str) -> Result<bool, Error> {
     let (Some(to), Some(new)) = (op.local_file(path), op.local_file(hidden)) else { return Ok(false) };
     // Before it is made: stopped meanwhile, a save would leave it.
     crate::save_stop::opened(hidden);
+    let like = super::rights::here();
     let free = off(move || match to.symlink_metadata() {
         Ok(_) => Ok(false),
         // Never seen before the end otherwise: a name too long, as the hidden one is cut to fit.
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        Err(_) => std::fs::OpenOptions::new().write(true).create_new(true).open(new).map(|_| true),
+        Err(_) => super::rights::file(&new, like.as_deref()).map(|_| true),
     });
     match free.await {
         Ok(true) => Ok(true),

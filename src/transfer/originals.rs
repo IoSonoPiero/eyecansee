@@ -703,6 +703,9 @@ mod tests {
         let mut there = Vec::new();
         let mut dirs = vec![to_dir.clone()];
         while let Some(dir) = dirs.pop() {
+            // The copy of a protected folder is protected too (audit 30/12 E.51).
+            #[cfg(unix)]
+            protected(&dir, false);
             for e in std::fs::read_dir(dir).unwrap().flatten() {
                 if e.path().is_dir() { dirs.push(e.path()) } else { there.push(e.path().strip_prefix(&to_dir).unwrap().to_string_lossy().replace('\\', "/")) }
             }

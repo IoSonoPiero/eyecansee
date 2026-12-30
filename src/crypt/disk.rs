@@ -64,6 +64,30 @@ pub(crate) fn written_whole(dir: &Path) -> bool {
     said_by_the_system(dir).is_some_and(|fs| fat_magic(&fs))
 }
 
+/// Whether the disk of `path` keeps the permissions of each file: those of Linux and NFS. On any other (FAT, NTFS, a
+/// disc, a share, FUSE) they may be one for all, said when it was mounted. One call of the system.
+#[cfg(target_os = "linux")]
+pub(crate) fn own_rights(path: &Path) -> bool {
+    #[cfg(test)]
+    if let Some(kind) = pretend::said(path) {
+        return matches!(kind, "ext4" | "btrfs" | "xfs" | "tmpfs");
+    }
+    said_by_the_system(path).is_some_and(|fs| rights_kind(&fs))
+}
+
+#[cfg(target_os = "linux")]
+fn rights_kind(fs: &libc::statfs) -> bool {
+    /// Those `libc` does not name.
+    const ZFS: libc::__fsword_t = 0x2fc1_2fc1;
+    const BCACHEFS: libc::__fsword_t = 0xca45_1a4e;
+    const JFS: libc::__fsword_t = 0x3153_464a;
+    matches!(
+        fs.f_type,
+        libc::EXT4_SUPER_MAGIC | libc::BTRFS_SUPER_MAGIC | libc::XFS_SUPER_MAGIC | libc::F2FS_SUPER_MAGIC | libc::TMPFS_MAGIC | libc::OVERLAYFS_SUPER_MAGIC
+            | libc::NFS_SUPER_MAGIC | libc::ECRYPTFS_SUPER_MAGIC | libc::REISERFS_SUPER_MAGIC | libc::NILFS_SUPER_MAGIC | ZFS | BCACHEFS | JFS
+    )
+}
+
 /// The file system of `dir`; never one of gvfs.
 #[cfg(target_os = "linux")]
 fn said_by_the_system(dir: &Path) -> Option<libc::statfs> {
@@ -500,6 +524,10 @@ mod tests {
         }
         for external in [true, false] {
             assert_eq!(late_kind(&fs(0x6573_5546), || external), external);
+        }
+        // E.51: whether the permissions a file shows are its own: FAT, exFAT, NTFS, FUSE, a disc, a share; ext4, btrfs, XFS, NFS.
+        for (kind, own) in [(0x4d44, false), (0x2011_bab0, false), (0x7366_746e, false), (0x6573_5546, false), (0x9660, false), (0xff53_4d42, false), (0xef53, true), (0x9123_683e, true), (0x5846_5342, true), (0x6969, true)] {
+            assert_eq!(rights_kind(&fs(kind)), own, "{kind:x}");
         }
     }
 

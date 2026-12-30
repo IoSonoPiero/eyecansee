@@ -48,6 +48,8 @@ mod progress;
 mod renames;
 #[cfg(test)]
 mod replaced_moved;
+#[cfg(all(test, target_os = "linux"))]
+mod rights;
 #[cfg(test)]
 mod stopped;
 mod synced;
@@ -303,6 +305,7 @@ pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: 
     let r = crate::aside_back::folders_once(Box::pin(paste(&clip, to, to_base, to_dir, choices, p, &mut gone))).await;
     // Also of a paste stopped: the files already there stay.
     let written = p.on_disk(to).await;
+    p.folders_done().await;
     let r = match r {
         // A phone unplugged said as that, also with an error of its own not known (`mtp::stops`), and so
         // a disk; one that does not open without "retries by itself": no paste does.
@@ -599,7 +602,7 @@ fn skips(clip: &Clip, here: &HashSet<String>, choices: &HashMap<String, Choice>)
 async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, bool), p: &Progress) -> Result<List, Error> {
     // Made before looking inside, which can take seconds on a phone: the folder shows up at once.
     if make {
-        if !make_folder(to, (src, dest), None, p).await? {
+        if !make_folder((&clip.op, to), (src, dest), None, p).await? {
             return Ok(Vec::new());
         }
         p.touched.lock().unwrap().push(parent(dest));
@@ -630,7 +633,8 @@ async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, b
 pub(crate) async fn claim(to: &Store, dest: &str) -> Result<(), Error> {
     to.exact(dest)?;
     let Some(file) = to.local_file(dest).filter(|_| !to.gvfs(dest)) else { return Ok(()) };
-    match crate::source::off(move || std::fs::OpenOptions::new().write(true).create_new(true).open(file).map(drop)).await? {
+    let like = crate::replace::rights::here();
+    match crate::source::off(move || crate::replace::rights::file(&file, like.as_deref()).map(drop)).await? {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(("error-exists", name(dest).to_string())),
         Err(e) => Err(("error-detail", e.to_string())),

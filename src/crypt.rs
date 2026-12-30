@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use crate::replace::rights::Rights;
 pub(crate) use aged::SecretString;
 #[cfg(all(test, not(windows)))]
 pub(crate) use disk::MOUNTS;
@@ -36,7 +37,7 @@ mod verify;
 
 pub(crate) use disk::{FAT_MOST, file_system, holds};
 #[cfg(target_os = "linux")]
-pub(crate) use disk::{late_names, written_whole};
+pub(crate) use disk::{late_names, own_rights, written_whole};
 #[cfg(test)]
 pub(crate) use disk::pretend;
 pub(crate) use part::{Part, tidy, tidying};
@@ -214,7 +215,9 @@ fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretStr
     let needed = aged::sealed_size(if is_archive(items) { list.zip_size() } else { list.size() });
     disk::room(dir, needed)?;
     disk::file_fits(dir, needed)?;
-    let (mut part, file) = part::Part::file(wanted)?;
+    // One file has the permissions of its original (audit 30/12 E.51); an archive, those of a new one.
+    let like = if is_archive(items) { None } else { Rights::of(&items[0]) };
+    let (mut part, file) = part::Part::file_like(wanted, like.as_ref())?;
     let out = aged::seal(std::io::BufWriter::new(unfinished::Printed::new(file)), password, work)?;
     let out = if is_archive(items) { archive::write(&mut list, out, p)? } else { list.write_one(out, p)? };
     let (file, print) = out.finish().and_then(|w| w.into_inner().map_err(|e| e.into_error())).map_err(Error::Write)?.end();
@@ -222,6 +225,7 @@ fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretStr
         // The date of the original, which decrypting gives back; an archive has its own of each file.
         list.items[0].date(&file);
     }
+    like.iter().for_each(|like| like.end(&part.path));
     crate::source::fat_names::new_on_disk(&file, &part.path).map_err(Error::Write)?;
     drop(file);
     let skipped = std::mem::take(&mut list.skipped);
@@ -260,12 +264,14 @@ pub(crate) fn decrypt(file: &Path, dir: &Path, password: &SecretString, p: &Prog
     }
     disk::room(dir, size)?;
     let wanted = dir.join(strip(&own, AGE).map_or_else(|| format!("{own}.decrypted"), str::to_string));
-    let (part, mut new) = part::Part::file(&wanted)?;
+    let like = Rights::of(file);
+    let (part, mut new) = part::Part::file_like(&wanted, like.as_ref())?;
     disk::file_fits(dir, plain.len())?;
     copy(&mut plain, &mut new, p, |e, at| aged::read_error(e, file, at))?;
     if let Ok(date) = std::fs::metadata(file).and_then(|m| m.modified()) {
         let _ = new.set_modified(date);
     }
+    like.iter().for_each(|like| like.end(&part.path));
     crate::source::fat_names::new_on_disk(&new, &part.path).map_err(Error::Write)?;
     drop(new);
     p.stopped()?;
