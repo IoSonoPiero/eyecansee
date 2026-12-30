@@ -36,6 +36,10 @@ fn parts(b: &[u8]) -> Option<Parts> {
     let gain = m.tiff + u32_at(b, m.table + 16 + 8, m.little)? as usize;
     let end = gain.checked_add(size)?;
     let jpeg = b.get(gain..end)?;
+    // Anything but padding between the two (a maker's data, a video) would go with a turn.
+    if crate::save_back::jpeg_end(b).is_some_and(|(photo, _)| b.get(photo..gain).is_some_and(|between| between.iter().any(|&x| x != 0))) {
+        return None;
+    }
     let video = b.get(end + 4..end + 8) == Some(b"ftyp");
     (jpeg.starts_with(&[0xFF, 0xD8, 0xFF]) && (video || b[end..].iter().all(|&x| x == 0))).then_some(Parts { gain, end, video })
 }
@@ -464,6 +468,20 @@ pub(crate) mod tests {
         let kept = keep_segments(&file, out.clone(), true, false);
         assert!(kept.len() > out.len() + 100, "nothing copied from the sample");
         assert_eq!(keep_segments(&filled, out, true, false), kept);
+    }
+
+    /// Data of another kind between the photo and its gain map: not taken for an Ultra HDR that a
+    /// turn keeps whole, as the file written has the two pictures one after the other. Zeros there
+    /// are only padding.
+    #[test]
+    fn data_before_the_gain_map() {
+        let file = sample(64, 48);
+        let (m, gain) = (mpf_at(&file), parts(&file).unwrap().gain);
+        for (between, known) in [(0u8, true), (7, false)] {
+            let mut f = [&file[..gain], &[between; 100], &file[gain..]].concat();
+            write_u32(&mut f, m.table + 16 + 8, (gain + 100 - m.tiff) as u32, true);
+            assert_eq!((is(&f), other_pictures(&f)), (known, true), "bytes {between} between");
+        }
     }
 
     fn jpeg(w: u32, h: u32) -> Vec<u8> {
