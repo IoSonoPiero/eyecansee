@@ -31,8 +31,8 @@ fn line(e: &Event, typing: bool, text: bool) -> Option<String> {
             // Without Ctrl or Alt it may be text also outside a field: the grid finds a name by its
             // letters, and a field has the keyboard only from the frame after. Its release never:
             // it comes when the field may have closed (Enter), or with a Ctrl pressed since. With
-            // Alt alone a letter can still be text, which then comes with it.
-            let shortcut = *pressed && !typing && (modifiers.ctrl || modifiers.command || modifiers.mac_cmd || (modifiers.alt && !text));
+            // Alt, alone or with Ctrl (AltGr on Windows), a key can still be text, which then comes with it.
+            let shortcut = *pressed && !typing && !(modifiers.alt && text) && (modifiers.ctrl || modifiers.command || modifiers.mac_cmd || modifiers.alt);
             let hidden = writes(*key) && !shortcut;
             let name = |k: Key| if hidden { "a character key".to_string() } else { k.name().to_string() };
             let physical = physical_key.filter(|p| p != key).map(|p| format!(" ({})", name(p))).unwrap_or_default();
@@ -128,6 +128,15 @@ mod tests {
         let alt = key(Key::A, Key::A, Modifiers::ALT);
         assert_eq!(lines(&[alt.clone(), Event::Text("a".into())], false), ["KEY a character key down, alt", "TEXT 1 characters"]);
         assert_eq!(lines(&[alt], false), ["KEY A down, alt"]);
+    }
+
+    /// Audit 30/12 S30.2: AltGr, which is Ctrl+Alt on Windows, writes a character outside a field too (a name
+    /// looked for in the grid); a shortcut with Ctrl+Alt writes nothing, and keeps its name.
+    #[test]
+    fn a_character_of_alt_gr_is_not_named() {
+        let q = key(Key::Q, Key::Q, Modifiers { ctrl: true, alt: true, command: true, ..Default::default() });
+        assert_eq!(lines(&[q.clone(), Event::Text("@".into())], false), ["KEY a character key down, ctrl+alt", "TEXT 1 characters"]);
+        assert_eq!(lines(&[q], false), ["KEY Q down, ctrl+alt"]);
     }
 
     /// In a field Alt with a number, and AltGr (Ctrl+Alt), write characters.
