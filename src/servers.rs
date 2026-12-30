@@ -385,7 +385,9 @@ impl Files<'_> {
 /// no servers then, or the error when it stays where it is.
 fn plain_list(path: &std::path::Path, text: &str) -> std::io::Result<Vec<Saved>> {
     serde_json::from_str(text.trim_start_matches('\u{feff}')).or_else(|_| {
-        std::fs::rename(path, path.with_extension("json.bad"))?;
+        // Beside the one set aside before, never in its place (audit 30/12 T30c.5).
+        let bad = |n: u32| path.with_extension(if n == 1 { "json.bad".to_string() } else { format!("json.bad.{n}") });
+        std::fs::rename(path, (1..).map(bad).find(|p| !p.is_file()).ok_or(std::io::ErrorKind::AlreadyExists)?)?;
         Ok(Vec::new())
     })
 }
@@ -805,6 +807,25 @@ mod tests {
         assert_eq!(removed_twice, Ok(()), "removed in both windows: an error");
         assert_eq!(after, three);
         assert!(!still_locked);
+    }
+
+    /// Audit 30/12 T30c.5: a second file that is not JSON does not take the place of the first one
+    /// set aside: both stay, as they were.
+    #[test]
+    fn each_file_set_aside_stays() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-servers-aside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (plain, key) = (dir.join("servers.json"), std::sync::Mutex::new(None));
+        let files = super::Files { plain: Some(plain.clone()), vault: Some(dir.join("servers.vault")), key: &key };
+        for made_up in ["{one", "{two", "{three"] {
+            std::fs::write(&plain, made_up).unwrap();
+            assert_eq!(files.load(), []);
+        }
+        let mut kept: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap()).collect();
+        kept.sort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(kept, ["{one", "{three", "{two"]);
     }
 
     /// Audit 8/12 T8.3: a new master password, or none, waits while another window holds the lock
