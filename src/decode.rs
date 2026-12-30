@@ -47,6 +47,8 @@ pub use shown_size::{header_shown, quarter};
 
 // The depth of SVGs (audit 27/11, DS2): in `decode/svg_limit.rs`.
 mod svg_depth;
+// The font of the letters a font lacks (E.34): in `decode/svg_fallback.rs`.
+mod svg_fallback;
 mod svg_limit;
 mod svg_made;
 // The memory resvg takes to draw an SVG (DS2N): in `decode/svg_layers.rs`.
@@ -684,7 +686,8 @@ pub(crate) fn usvg_options() -> usvg::Options<'static> {
         }
         Arc::new(db)
     });
-    usvg::Options { fontdb: fontdb.clone(), ..usvg_plain() }
+    let font_resolver = usvg::FontResolver { select_font: usvg::FontResolver::default_font_selector(), select_fallback: Box::new(svg_fallback::fallback) };
+    usvg::Options { fontdb: fontdb.clone(), font_resolver, ..usvg_plain() }
 }
 
 /// usvg's options without the system fonts, for SVGs that use none (icons, sizes), and with only
