@@ -285,7 +285,8 @@ fn write_over(file: &mut File, len: u64, p: &Progress) -> std::io::Result<()> {
     #[cfg(test)]
     part::step("written over", Path::new(""));
     let random = SystemRandom::new();
-    let mut buf = vec![0; 1 << 20];
+    // No larger than the file: made for each.
+    let mut buf = vec![0; usize::try_from(len).unwrap_or(usize::MAX).min(1 << 20)];
     let mut todo = len;
     while todo > 0 {
         let n = buf.len().min(usize::try_from(todo).unwrap_or(usize::MAX));

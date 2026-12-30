@@ -330,7 +330,9 @@ pub(super) fn has_platters(_: &Path) -> bool {
 
 #[cfg(target_os = "linux")]
 pub(super) fn has_platters(dir: &Path) -> bool {
-    if virtual_machine(&std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default()) {
+    // Read once: asked for each folder, and the system makes it anew at each reading, a part for each core.
+    static VIRTUAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *VIRTUAL.get_or_init(|| virtual_machine(&std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default())) {
         return false;
     }
     let Ok(meta) = std::fs::metadata(folder(dir)) else { return false };

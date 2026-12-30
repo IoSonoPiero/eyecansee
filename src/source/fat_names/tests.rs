@@ -218,6 +218,10 @@ fn the_originals_of_a_folder_encrypted_go_together() {
     assert_eq!((did.gone.len(), did.left.len(), s.dir.join("stick/a").exists()), (2, 0, false));
     let steps = s.steps();
     assert_eq!(steps.iter().filter(|s| s.starts_with("disk ")).count(), 2, "{steps:?}");
+    // The hidden name of each, in the file and in the folder, is on the disk before it is written over, and
+    // each of the two is written there once (audit 30/12 N05.1).
+    let names: Vec<&str> = steps.iter().take_while(|s| !s.starts_with("disk ")).map(|s| s.split(' ').next().unwrap()).filter(|s| ["renamed", "item", "folder"].contains(s)).collect();
+    assert_eq!(names, ["renamed", "item", "folder"].repeat(2), "{steps:?}");
 }
 
 /// Audit 30/12 K30b.4: a folder decrypted: each new folder whole before its name, the clusters of each file before
