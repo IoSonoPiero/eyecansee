@@ -33,7 +33,16 @@ fn an_update_does_not_make_the_desktop_icon_again() {
     let icon: Vec<&str> = section("Icons").into_iter().filter(|l| l.starts_with(r#"Name: "{autodesktop}"#)).collect();
     assert_eq!(icon, [r#"Name: "{autodesktop}\EyeCanSee"; Filename: "{app}\eyecansee.exe"; Tasks: desktopicon; Check: NewDesktopIcon"#]);
     assert!(section("Tasks").iter().any(|l| l.starts_with(r#"Name: "desktopicon";"#)));
-    assert!(code_of("function NewDesktopIcon: Boolean;").contains("Result := not HadDesktopIcon;"));
+    assert!(code_of("function NewDesktopIcon: Boolean;").contains("Result := BoxCleared or not HadDesktopIcon;"));
+    // R18.2 (D597): installed again by hand with the icon deleted, its box came up ticked and did nothing. Without its tick,
+    // once; ticked by the user then, the icon is made. Never when silent: a box asked for with /TASKS stays.
+    in_order(code_of("procedure CurPageChanged(CurPageID: Integer);"), &[
+        "if (CurPageID = wpSelectTasks) and not WizardSilent and not BoxCleared and",
+        "ChoseDesktopIcon(ExpandConstant('{app}'))",
+        r"not FileExists(ExpandConstant('{autodesktop}\EyeCanSee.lnk')) then",
+        "BoxCleared := True;",
+        "WizardSelectTasks('!desktopicon');",
+    ]);
     let had = code_of("function ChoseDesktopIcon(App: String): Boolean;");
     in_order(had, &["Root := HKCU;\n  if IsAdminInstallMode then\n    Root := HKLM;", "(InstalledVersionIn(Root, App) <> '')", "'Inno Setup: Selected Tasks', Tasks)", "(Pos('desktopicon', Tasks) > 0)"]);
     // Before the uninstall key is written anew.

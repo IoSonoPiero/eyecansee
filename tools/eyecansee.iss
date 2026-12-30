@@ -880,7 +880,7 @@ const
   MagickNames = 'CORE_RL_*.dll|mfc140u.dll|msvcp140*.dll|vcomp140.dll|vcruntime140*.dll|sRGB.icc|colors.xml|configure.xml|delegates.xml|english.xml|locale.xml|log.xml|mime.xml|policy.xml|thresholds.xml|type-ghostscript.xml|type.xml|modules';
 
 var
-  OldMagickHere, Own, SetRights, Cleared, HadDesktopIcon: Boolean;
+  OldMagickHere, Own, SetRights, Cleared, HadDesktopIcon, BoxCleared: Boolean;
   // The types registered, with their dot: read by the uninstaller before their key goes.
   Types: TArrayOfString;
 
@@ -1106,7 +1106,7 @@ end;
 // time (audit 0.80.0 N57.2). Made the first time, or when its box is ticked for the first time now.
 function NewDesktopIcon: Boolean;
 begin
-  Result := not HadDesktopIcon;
+  Result := BoxCleared or not HadDesktopIcon;
 end;
 
 // Whether the installation of EyeCanSee already in App, for the same users, chose the desktop icon:
@@ -1122,6 +1122,20 @@ begin
   Result := (InstalledVersionIn(Root, App) <> '') and
     RegQueryStringValue(Root, ExpandConstant(UninstallKey), 'Inno Setup: Selected Tasks', Tasks) and
     (Pos('desktopicon', Tasks) > 0);
+end;
+
+// Installed again by hand, the icon chosen then and deleted since: its box comes up ticked, as Inno
+// Setup remembers it, and would do nothing. Without its tick, the first time the page is shown; ticked
+// again, the icon is made (NewDesktopIcon).
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpSelectTasks) and not WizardSilent and not BoxCleared and
+    ChoseDesktopIcon(ExpandConstant('{app}')) and
+    not FileExists(ExpandConstant('{autodesktop}\EyeCanSee.lnk')) then
+  begin
+    BoxCleared := True;
+    WizardSelectTasks('!desktopicon');
+  end;
 end;
 
 // Installed over an open EyeCanSee, nothing was installed: CloseApplications did not manage to close
