@@ -6,25 +6,29 @@ use std::sync::atomic::Ordering;
 use russh_sftp::protocol::FileAttributes;
 
 use super::{IN_FLIGHT, Server};
-use crate::source::{Error, Listing, SILENT};
+use crate::source::{Error, Listing};
+
+/// An item of a folder: its name, its attributes, and what the server says of what it leads to (`led_to`).
+type Led = (String, FileAttributes, Result<FileAttributes, Error>);
 
 impl Server {
     /// The attributes `a` of the entry `path`, those of what it leads to for a symlink: asked, one
     /// request. The listing has those of the link itself, its size the few bytes of the path it
-    /// holds (24/12, SPL).
-    async fn led_to(&self, path: &str, a: &FileAttributes) -> Result<FileAttributes, Error> {
-        if a.file_type().is_symlink() { self.stat(path).await } else { Ok(a.clone()) }
+    /// holds (24/12, SPL). The error outside: the server has stopped (`answer`), and whoever asks stops
+    /// too, with no waiting again for each link after it (audit 30/12 N48.d2).
+    async fn led_to(&self, path: &str, a: &FileAttributes) -> Result<Result<FileAttributes, Error>, Error> {
+        if a.file_type().is_symlink() { self.answer(path).await } else { Ok(Ok(a.clone())) }
     }
 
     /// The `entries` of `dir`, in their order, each with what it leads to (`led_to`): the links asked
     /// about `IN_FLIGHT` at a time (audit 30/12 N03.d1).
-    fn led_all(&self, dir: &str, entries: Vec<(String, FileAttributes)>) -> impl futures_util::Stream<Item = (String, FileAttributes, Result<FileAttributes, Error>)> {
+    fn led_all(&self, dir: &str, entries: Vec<(String, FileAttributes)>) -> impl futures_util::Stream<Item = Result<Led, Error>> {
         use futures_util::StreamExt;
         let ask = move |(name, a): (String, FileAttributes)| {
             let path = format!("{dir}{name}");
             async move {
-                let real = self.led_to(&path, &a).await;
-                (name, a, real)
+                let real = self.led_to(&path, &a).await?;
+                Ok((name, a, real))
             }
         };
         futures_util::stream::iter(entries).map(ask).buffered(IN_FLIGHT)
@@ -34,12 +38,8 @@ impl Server {
         use futures_util::StreamExt;
         let mut listing = Listing::default();
         let mut entries = std::pin::pin!(self.led_all(dir, self.entries(dir).await?));
-        while let Some((name, a, real)) = entries.next().await {
-            let real = match real {
-                // The server has stopped: no waiting again for each link after it (audit 30/12 N48.d2).
-                Err(e) if e.0 == SILENT => return Err(e),
-                real => real,
-            };
+        while let Some(led) = entries.next().await {
+            let (name, a, real) = led?;
             let is_dir = real.as_ref().is_ok_and(|r| r.file_type().is_dir());
             let path = format!("{dir}{name}{}", if is_dir { "/" } else { "" });
             let modified = a.mtime.map(|t| t.to_string()).unwrap_or_default();
@@ -54,9 +54,9 @@ impl Server {
 
     /// `names`, each with whether it is a folder (`Store::entries`); a link is followed.
     pub async fn kinds(&self, dir: &str) -> Result<Vec<(String, bool)>, Error> {
-        use futures_util::StreamExt;
+        use futures_util::TryStreamExt;
         let entries = self.led_all(dir, self.entries(dir).await?);
-        Ok(entries.map(|(n, _, real)| (n, real.is_ok_and(|r| r.file_type().is_dir()))).collect().await)
+        entries.map_ok(|(n, _, real)| (n, real.is_ok_and(|r| r.file_type().is_dir()))).try_collect().await
     }
 
     /// Everything below a folder, hidden items and EyeCanSee's trash folders too
@@ -78,9 +78,8 @@ impl Server {
             *p.current.lock().unwrap() = d.clone();
             for (name, a) in self.entries(&d).await? {
                 let path = format!("{d}{name}");
-                let real = match self.led_to(&path, &a).await {
+                let real = match self.led_to(&path, &a).await? {
                     Ok(real) => real,
-                    Err(e) if e.0 == SILENT => return Err(e),
                     // Never copied by the size of the link: cut there without a word, and a move
                     // would then delete the link (24/12, SPL; on FTP `ftp::tree`).
                     Err(e) => {

@@ -195,8 +195,8 @@ pub struct World {
     pub steps: crate::test_wait::Steps,
     /// What the server says in `limits@openssh.com` (as `LARGE`); `None`: no such extension.
     pub limits: Mutex<Option<[u64; 4]>>,
-    /// The paths whose attributes are refused when asked one by one (`stat`).
-    pub untold: Mutex<HashSet<String>>,
+    /// The paths whose attributes are refused when asked one by one (`stat`), and how.
+    pub untold: Mutex<HashMap<String, StatusCode>>,
     /// The dates of the files changed meanwhile, by path.
     pub dates: Mutex<HashMap<String, u32>>,
     /// The writes and the deletions asked, done or not; and the SFTP sessions that are over.
@@ -518,8 +518,8 @@ impl russh_sftp::server::Handler for Sftp {
             tokio::time::resume();
             std::future::pending::<()>().await;
         }
-        if self.world.untold.lock().unwrap().contains(&path) {
-            return Err(StatusCode::Failure);
+        if let Some(how) = self.world.untold.lock().unwrap().get(&path) {
+            return Err(*how);
         }
         Ok(Attrs { id, attrs: self.world.attrs(&path)? })
     }
@@ -806,7 +806,8 @@ fn listen(files: &[(&str, u64, &[u8])], key: PrivateKey, socket: tokio::net::Tcp
     let files = files.iter().map(|(name, declared, content)| (name.to_string(), *declared, content.to_vec())).collect();
     let ssh = ssh_with_known_host(port, &key);
     let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), trash: Default::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), steps: Default::default(), limits: Mutex::default(), untold: Mutex::default(), dates: Mutex::default(), first_dates: Default::default(), writes: AtomicUsize::new(0), removes: AtomicUsize::new(0), over: AtomicUsize::new(0), deaf: Default::default(), blanks: AtomicUsize::new(0), at_request: Mutex::default(), alone: Default::default(), refused: AtomicUsize::new(0) });
-    let config = Arc::new(russh::server::Config { keys: vec![key], ..Default::default() });
+    // A login refused (`World::alone`) is refused at once, not after a second.
+    let config = Arc::new(russh::server::Config { keys: vec![key], auth_rejection_time: std::time::Duration::ZERO, ..Default::default() });
     let mut listener = Listener(world.clone());
     tokio::spawn(async move { listener.run_on_socket(config, &socket).await });
     (Server::with_ssh_dir(target(port), ssh), world)

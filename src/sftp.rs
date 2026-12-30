@@ -248,7 +248,16 @@ impl Server {
     }
 
     async fn stat(&self, path: &str) -> Result<FileAttributes, Error> {
-        retry!(self, path, READ_TRIES, |c| c.ask(c.raw.stat(abs(path))).await.map(|a| a.attrs))
+        self.answer(path).await?
+    }
+
+    /// `stat` as the server answers it, a no too; the error outside: no answer came, on a new connection
+    /// neither, or none could be made (audit 0.80.0 E.55).
+    async fn answer(&self, path: &str) -> Result<Result<FileAttributes, Error>, Error> {
+        retry!(self, path, READ_TRIES, |c| match c.ask(c.raw.stat(abs(path))).await {
+            Err(e) if !lost(c.handle.is_closed(), &e) => Ok(Err(error(e, path, &self.target.host))),
+            r => r.map(|a| Ok(a.attrs)),
+        })
     }
 
     /// Everything in a folder but "." and "..", with its attributes.
