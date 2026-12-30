@@ -111,7 +111,10 @@ impl App {
     pub(crate) fn undo_files_key(&mut self, ctx: &egui::Context) {
         // A window that asks or tells is on top, or the guide: the keys are not the grid's.
         let elsewhere = self.asking() || self.help.open || self.list_hidden() || ctx.egui_wants_keyboard_input();
-        if elsewhere || !ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
+        // Ctrl+Z alone: Shift or Alt held too is another shortcut (Ctrl+Shift+Z is Redo elsewhere, D530),
+        // which `consume_key` takes for it.
+        let other = |e: &egui::Event| matches!(e, egui::Event::Key { key: Key::Z, pressed: true, modifiers, .. } if modifiers.shift || modifiers.alt);
+        if elsewhere || ctx.input(|i| i.events.iter().any(other)) || !ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
             return;
         }
         match self.undo_files_off().or_else(|| self.waits(&crate::Act::UndoFiles)) {
@@ -574,6 +577,9 @@ pub(crate) mod tests {
         h.key_with(Key::Z, Modifiers::COMMAND);
         assert!(!h.app.undoing_files() && matches!(h.app.files_undo.last, Last::Local(_)), "undone behind a message");
         h.app.notice = None;
+        // Audit 30/12 N51.d1 (D530): Ctrl + Shift + Z is Redo elsewhere: in the grid it undoes nothing.
+        h.key_with(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
+        assert!(!h.app.undoing_files() && matches!(h.app.files_undo.last, Last::Local(_)) && h.app.status.status_note.is_none(), "undone with Ctrl + Shift + Z");
         h.key_with(Key::Z, Modifiers::COMMAND);
         h.until(|app| !app.undoing_files() && app.status.status_note.is_some(), "the undo done");
         assert!(!dir.join("dest/a.png").exists() && dir.join("a.png").exists());
