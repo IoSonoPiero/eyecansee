@@ -88,6 +88,57 @@ pub fn filtered(doc: &Doc) -> Vec<Filtered<'_>> {
     doc.objects.iter().filter_map(|f| if let Shape::Filter { area, preview: Preview(Some((at, _, p))), .. } = &f.shape { Some((*area, *at, p.image())) } else { None }).collect()
 }
 
+/// The filters of `doc` over the box `part`, pixel by pixel as the saved file has them, each as `Filtered`
+/// has it: made only where the part, or a filter after it, takes its pixels, not the whole box of
+/// each, that on a large photo took seconds at every copy (R32.3). Pixelate alone is made whole, its
+/// blocks going from the corner of its box.
+pub fn filtered_under(doc: &Doc, photo: &DynamicImage, part: &Area) -> Vec<(Area, Area, RgbaImage)> {
+    use super::filter::Filter;
+    let (w, h) = (photo.width() as f32 / 2.0, photo.height() as f32 / 2.0);
+    let half = if doc.turn.parts().1 % 2 == 1 { Pt::new(h, w) } else { Pt::new(w, h) };
+    // From the last one back, where each is taken.
+    let (mut taken, mut order) = (vec![*part], Vec::new());
+    for o in doc.objects.iter().rev() {
+        let Shape::Filter { area, filter, amount, .. } = &o.shape else { continue };
+        let along = *filter == Filter::Pixelate;
+        let whole = layer_box(doc, area, along, photo);
+        // How far around a pixel the filter looks, and more.
+        let around = if matches!(filter, Filter::Blur | Filter::Sharpen) { 4.0 * amount + 2.0 } else { 0.0 };
+        let Some(at) = taken_of([&whole, area], &taken, around, half) else { continue };
+        let at = if along { whole } else { at };
+        taken.push(at);
+        order.push((*area, at, *filter, *amount));
+    }
+    let mut made: Vec<(Area, Area, RgbaImage)> = Vec::new();
+    for (area, at, filter, amount) in order.into_iter().rev() {
+        let before: Vec<Filtered> = made.iter().map(|(a, at, p)| (*a, *at, p)).collect();
+        let under = under(doc, photo, &at, 1.0, &before);
+        made.push((area, at, super::filter::apply(&DynamicImage::ImageRgba8(under), filter, amount, 1.0).to_rgba8()));
+    }
+    made
+}
+
+/// The box, on whole pixels of the photo (`half` its sides from its centre), of what the boxes `taken`
+/// take of a filter, with `around` pixels more on every side, not past what the file filters: `whole`, its
+/// `layer_box`, and the upright box around its own `area`. `None`: nothing.
+fn taken_of([whole, area]: [&Area; 2], taken: &[Area], around: f32, half: Pt) -> Option<Area> {
+    let bounds = |a: &Area| {
+        let (s, c) = a.rot.to_radians().sin_cos();
+        let (ex, ey) = ((c.abs() * a.w + s.abs() * a.h) / 2.0, (s.abs() * a.w + c.abs() * a.h) / 2.0);
+        [a.centre.x - ex, a.centre.y - ey, a.centre.x + ex, a.centre.y + ey]
+    };
+    let (w, a) = (bounds(whole), bounds(area));
+    let w = [w[0].max(a[0]), w[1].max(a[1]), w[2].min(a[2]), w[3].min(a[3])];
+    let touching = taken.iter().map(bounds).filter(|a| a[0] < w[2] && a[2] > w[0] && a[1] < w[3] && a[3] > w[1]);
+    let all = touching.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
+    // A side a hair over a pixel's edge is on it.
+    let low = |v: f32, end: f32, half: f32| ((v - around).max(end) + half + 0.01).floor() - half;
+    let high = |v: f32, end: f32, half: f32| ((v + around).min(end) + half - 0.01).ceil() - half;
+    let (l, t) = (low(all[0], w[0], half.x), low(all[1], w[1], half.y));
+    let (r, b) = (high(all[2], w[2], half.x).max(l + 1.0), high(all[3], w[3], half.y).max(t + 1.0));
+    Some(Area { centre: Pt::new((l + r) / 2.0, (t + b) / 2.0), w: r - l, h: b - t, rot: 0.0 })
+}
+
 /// What the saved file has already put on the photo where the filter or highlighter `i` goes:
 /// for a filter the filters before it, for a highlighter all the filters and the highlighters
 /// before it; only those whose box reaches `i`'s. The filters as their previews (each made over
@@ -135,7 +186,7 @@ fn hash_area(h: &mut impl Hasher, a: &Area) {
 }
 
 /// Whether the boxes `a` and `b` may overlap (their circles do).
-pub fn reaches(a: &Area, b: &Area) -> bool {
+fn reaches(a: &Area, b: &Area) -> bool {
     let d = (a.centre.x - b.centre.x).hypot(a.centre.y - b.centre.y);
     d <= (a.w.hypot(a.h) + b.w.hypot(b.h)) / 2.0
 }
@@ -373,6 +424,20 @@ mod tests {
             a.centre.x = 22.0;
         }
         assert_eq!(refresh_layers(&mut doc, &photo, |_| 100.0), 1, "away from the others");
+    }
+
+    /// Reading again after the audit 0.80.0, R32.3: of the filters over a part only what it takes is
+    /// made, with what a blur after them looks at around it; one away from the part is not made.
+    #[test]
+    fn filters_made_only_under_the_part() {
+        use crate::edit::{doc::Obj, filter::Filter};
+        let photo = DynamicImage::ImageRgb8(RgbImage::from_pixel(900, 600, Rgb([200; 3])));
+        let mut doc = Doc::new(900, 600, None);
+        let filter = |x: f32, w: f32, filter, amount| Obj { shape: Shape::Filter { area: Area { centre: Pt::new(x, 0.0), w, h: 600.0, rot: 0.0 }, filter, amount, preview: Default::default() }, style: Default::default() };
+        doc.objects = vec![filter(0.0, 900.0, Filter::Gray, 0.0), filter(400.0, 20.0, Filter::Sepia, 0.0), filter(0.0, 900.0, Filter::Blur, 3.0)];
+        let part = Area { centre: Pt::new(10.0, 20.0), w: 40.0, h: 30.0, rot: 0.0 };
+        let made = filtered_under(&doc, &photo, &part);
+        assert_eq!(made.iter().map(|(_, _, p)| p.dimensions()).collect::<Vec<_>>(), [(68, 58), (68, 58)]);
     }
 
     /// A lens over a cover box shows the box, also where only its edge is in view; over a filter
