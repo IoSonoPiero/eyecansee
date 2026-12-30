@@ -201,7 +201,9 @@ async fn turned_copy(op: &crate::source::Store, path: &str, output: &Path, quart
     let turn = move || {
         let mut copy = std::fs::File::options().read(true).write(true).open(&output)?;
         if let Some(file) = local {
-            std::io::copy(&mut std::fs::File::open(file)?, &mut copy)?;
+            let mut file = std::fs::File::open(file)?;
+            let size = file.metadata()?.len();
+            copy_all(&mut file, size, &mut copy)?;
         }
         crate::mp4::turn_file(&mut copy, quarters)
     };
@@ -216,6 +218,11 @@ async fn turned_copy(op: &crate::source::Store, path: &str, output: &Path, quart
             Err(crate::ffmpeg_files::failed(name, e))
         }
     }
+}
+
+/// The `size` bytes of `from` copied into `to`: fewer, without an error, is one (the disk gone).
+fn copy_all(from: &mut impl std::io::Read, size: u64, to: &mut impl std::io::Write) -> std::io::Result<()> {
+    if std::io::copy(from, to)? < size { Err(std::io::ErrorKind::UnexpectedEof.into()) } else { Ok(()) }
 }
 
 /// The Matroska or WebM `path`, whose right name is `real`, written into `output` by FFmpeg
@@ -261,6 +268,15 @@ mod tests {
             let _ = std::fs::remove_file(&file);
             assert!(name.starts_with(&format!("{}-turn-{what}-", crate::test_copy::NAME)) && name.ends_with(".mov") && !name.contains("a:b?c"), "{name}");
         }
+    }
+
+    /// A video that ends before its size, its disk gone without an error, is not taken for whole: it
+    /// would go in place of the original (audit V30.d1).
+    #[test]
+    fn copy_cut_short() {
+        let mut to = Vec::new();
+        assert!(copy_all(&mut &b"made-up video"[..], 13, &mut to).is_ok() && to == b"made-up video");
+        assert_eq!(copy_all(&mut &b"made-up"[..], 13, &mut Vec::new()).map_err(|e| e.kind()), Err(std::io::ErrorKind::UnexpectedEof));
     }
 
     /// Audit 4.16 (a): the containers a video turns in (`holds_rotation`) and the one it is copied
