@@ -1317,7 +1317,7 @@ mod tests {
     #[test]
     fn card_probe_limit() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("eyecansee-card-limit-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ecs-card-limit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fake = dir.join("ffmpeg");
         std::fs::write(&fake, "#!/bin/sh\n[ \"$1\" = ready ] && exit 0\nexec sleep 40\n").unwrap();

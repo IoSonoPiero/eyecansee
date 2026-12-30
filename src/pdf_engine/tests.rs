@@ -17,7 +17,7 @@ fn listen(output: impl std::io::BufRead, tx: &std::sync::mpsc::Sender<Said>) {
 
 /// A folder of the test's own, in the temporary folder, removed at the end of the test (TD24).
 fn scratch(name: &str) -> crate::test_folders::Scratch {
-    crate::test_folders::Scratch::new(&format!("eyecansee-pdf-engine-{name}"))
+    crate::test_folders::Scratch::new(&format!("ecs-pdf-engine-{name}"))
 }
 
 /// The folder of the pretend engines, beside this test program: a hard link to it there takes no

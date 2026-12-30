@@ -738,14 +738,13 @@ mod tests {
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn an_engine_without_protection_says_why() {
         const NAME: &str = "pdf_view::tests::an_engine_without_protection_says_why";
-        let engine = std::env::temp_dir().join(format!("eyecansee-unsafe-engine-{}", std::process::id()));
         if std::env::var_os("AUDIT_ENV").is_none() {
+            let own = crate::test_folders::Scratch::new("ecs-unsafe-engine");
+            let engine = own.join("engine");
             std::fs::write(&engine, "#!/bin/sh\necho x >> \"$0.starts\"\nexit 20\n").unwrap();
             assert!(std::process::Command::new("chmod").arg("+x").arg(&engine).status().unwrap().success());
             own_folder_with(NAME, &[("EYECANSEE_PDF_ENGINE", engine.as_os_str())]);
-            let starts = std::path::PathBuf::from(format!("{}.starts", engine.display()));
-            assert_eq!(std::fs::read_to_string(&starts).unwrap().lines().count(), 1, "the engine started again and again");
-            let _ = (std::fs::remove_file(&starts), std::fs::remove_file(&engine));
+            assert_eq!(std::fs::read_to_string(own.join("engine.starts")).unwrap().lines().count(), 1, "the engine started again and again");
             return;
         }
         let dir = folder("pdf-unsafe", &["a.png"]);

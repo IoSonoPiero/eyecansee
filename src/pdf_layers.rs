@@ -262,8 +262,7 @@ mod tests {
 
     #[test]
     fn a_file_with_layers_seen_without_the_engine() {
-        let dir = std::env::temp_dir().join(format!("ecs-pdf-layers-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_folders::Scratch::new("ecs-pdf-layers");
         let with = dir.join("with.pdf");
         // Across the first megabyte's end.
         let mut bytes = vec![b' '; (1 << 20) - 5];
@@ -272,6 +271,5 @@ mod tests {
         let without = dir.join("without.pdf");
         std::fs::write(&without, b"%PDF-1.4 /OCPropertie").unwrap();
         assert!(marked(&with) && !marked(&without) && !marked(&dir.join("missing.pdf")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

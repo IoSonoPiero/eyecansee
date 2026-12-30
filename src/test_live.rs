@@ -275,7 +275,7 @@ fn asked_for_nowhere_else() {
 /// still the one told; one that was there stays.
 #[test]
 fn a_folder_made_goes_also_when_the_test_fails() {
-    let here = crate::test_folders::Scratch::new("eyecansee-in-a-folder");
+    let here = crate::test_folders::Scratch::new("ecs-in-a-folder");
     let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(here.to_str().unwrap())).unwrap());
     let rt = tokio::runtime::Runtime::new().unwrap();
     let step = |fails: bool| {
