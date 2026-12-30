@@ -2,7 +2,6 @@
 //! network, a phone or a server, goes through them.
 
 use std::collections::HashSet;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use bytes::Bytes;
