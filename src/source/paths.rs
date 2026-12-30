@@ -117,6 +117,12 @@ pub fn windows_folder(windows: bool, store: &Store) -> bool {
     windows && matches!(store, Store::Dal(_))
 }
 
+/// The name of a server for the system and for its certificate: an IPv6 address without the "[" and
+/// "]" it has in an address (audit 30/12 N49.4).
+pub(crate) fn bare_host(host: &str) -> &str {
+    host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host)
+}
+
 /// The base of the source `url` opens, on a server or a phone: without the password, which never
 /// appears in the address bar.
 pub(crate) fn server_base(url: &Url) -> Option<String> {

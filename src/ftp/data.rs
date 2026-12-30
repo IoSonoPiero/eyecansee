@@ -35,7 +35,7 @@ pub(super) async fn open_data(s: &mut Stream, tls: Option<&tokio_rustls::TlsConn
         answer.await?;
         return Ok(Box::new(tcp));
     };
-    let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| FtpError::SecureError(e.to_string()))?;
+    let name = rustls::pki_types::ServerName::try_from(crate::source::bare_host(host).to_string()).map_err(|e| FtpError::SecureError(e.to_string()))?;
     let handshake = async { tls.connect(name, tcp).await.map_err(FtpError::ConnectionError) };
     let (_, data) = tokio::try_join!(answer, handshake)?;
     Ok(Box::new(data))

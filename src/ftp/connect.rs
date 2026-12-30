@@ -8,7 +8,7 @@ use suppaftp::types::FileType;
 use suppaftp::{FtpError, Mode, Status};
 
 use super::{Server, Stream, error, silent, tls, tree, waited};
-use crate::source::{Error, SILENT};
+use crate::source::{Error, SILENT, bare_host};
 
 impl Server {
     /// A new connection, logged in, binary transfers, passive mode to the server's own address.
@@ -33,7 +33,7 @@ impl Server {
         }
         if let Some(tls) = &self.tls {
             let key = format!("{}:{}", t.host, t.port);
-            s = waited(s.into_secure(AsyncRustlsConnector::from(tls.clone()), &t.host)).await.map_err(|e| match tls::waiting(&key) {
+            s = waited(s.into_secure(AsyncRustlsConnector::from(tls.clone()), bare_host(&t.host))).await.map_err(|e| match tls::waiting(&key) {
                 true => ("error-cert-unknown", label.clone()),
                 false if silent(&e) => (SILENT, label.clone()),
                 false => ("error-detail", format!("{label}: {e}")),
