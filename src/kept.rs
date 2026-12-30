@@ -477,12 +477,14 @@ fn checked(root: &Path, file: &Path, to: &Path) -> std::io::Result<()> {
 /// `file` copied to `to` on this computer under the hidden name of a "Save" next to it, renamed at
 /// the end: a copy that fails (a full disk) leaves nothing, and a file it replaces stays as it was
 /// (#90). In a folder where no file can be made, a file `to` that can be written is written in
-/// place, and has its bytes back at a failure (`replace::over`, SOSCHI).
+/// place, and has its bytes back at a failure (`replace::over`, SOSCHI). The new file has the permissions of the one it
+/// replaces, and is open to nobody else while it is written (E.47).
 pub(crate) fn copy_whole(file: &Path, to: &Path) -> Result<(), source::Error> {
     let mut from = std::fs::File::open(file).map_err(said)?;
     let own = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = to.with_file_name(source::fat_names::new_name(to, &own));
-    let mut out = match crate::replace::new_hidden(&tmp, None) {
+    let old = to.exists().then_some(to);
+    let mut out = match crate::replace::new_hidden(&tmp, old) {
         Ok(f) => f,
         Err(e) if crate::replace::closed_folder(&e) && std::fs::OpenOptions::new().write(true).open(to).is_ok() => {
             log!("copy {file:?} to {to:?}: no hidden file next to it ({e}), written in place");
@@ -492,6 +494,7 @@ pub(crate) fn copy_whole(file: &Path, to: &Path) -> Result<(), source::Error> {
     };
     let r = std::io::copy(&mut from, &mut out).and_then(|_| source::fat_names::new_on_disk(&out, &tmp));
     drop(out);
+    let r = r.and_then(|()| old.map_or(Ok(()), |old| crate::replace::like_old(&tmp, old)));
     let named = || source::rename_patient(&tmp, to);
     let r = match r {
         Err(e) => Err(e),

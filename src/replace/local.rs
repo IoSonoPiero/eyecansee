@@ -135,7 +135,8 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
     drop(original);
     let own = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = real.with_file_name(source::fat_names::new_name(real, &own));
-    let f = match new_hidden(&temp, (!shared).then_some(real)) {
+    // With more names too, though its bytes then go into the old file: next to it they are open to nobody else (E.47).
+    let f = match new_hidden(&temp, Some(real)) {
         Ok(f) => f,
         // The file opened for writing above: it can take the new content in place.
         Err(e) if closed_folder(&e) => {
@@ -144,7 +145,7 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
         }
         Err(e) => return Err(at(&temp, "write")(e)),
     };
-    write_new(f, &temp, (&mut chunks, &cancel), (!shared).then_some((real, &meta)))?;
+    write_new(f, &temp, (&mut chunks, &cancel), Some((real, &meta)))?;
     // The new file whole: the one it replaces goes to the trash, then the new one takes its name.
     let away = away.filter(|_| !shared && real == file);
     // Windows: what is not content of the old file, kept for the new one (`ReplaceFileW` did it).
@@ -289,7 +290,7 @@ pub(super) async fn write_hidden<W: Future<Output = Result<(), Error>>>(op: &Sto
     }
     let to = temp.clone();
     let r = match write(new.to_string()).await {
-        Ok(()) => match source::off(move || kept(&to, &real)).await? {
+        Ok(()) => match source::off(move || like_old(&to, &real)).await? {
             Ok(()) => Ok(()),
             Err(e) => Err(at_aside(&temp, "write", e).await),
         },
@@ -304,7 +305,7 @@ pub(super) async fn write_hidden<W: Future<Output = Result<(), Error>>>(op: &Sto
 
 /// The new file `temp`, whole, given what is not content of `real`, which it will replace. Nothing when that is no longer
 /// there: the save finds out by itself.
-fn kept(temp: &Path, real: &Path) -> std::io::Result<()> {
+pub(crate) fn like_old(temp: &Path, real: &Path) -> std::io::Result<()> {
     let Ok(meta) = real.metadata() else { return Ok(()) };
     keep(&unlinked(OpenOptions::new().write(true)).open(temp)?, real, &meta);
     super::like::give(&super::like::take(real, temp), temp);

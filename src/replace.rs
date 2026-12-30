@@ -36,7 +36,7 @@ pub(crate) use together::together;
 pub(crate) use {fresh::takes_none, in_place::tests::unplug};
 #[cfg(target_os = "linux")]
 pub(crate) use local::begins;
-pub(crate) use local::{closed_folder, copy_in_place, in_place_there, new_hidden};
+pub(crate) use local::{closed_folder, copy_in_place, in_place_there, like_old, new_hidden};
 #[cfg(target_os = "linux")]
 pub(crate) use local::keep;
 

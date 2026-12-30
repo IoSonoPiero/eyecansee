@@ -140,6 +140,67 @@ mod linux {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!((left, now), (vec!["refused.jpg".into()], (BEFORE.to_vec(), own)));
     }
+
+    /// The mode of the new version of `file` once a piece of it is written.
+    fn half_way(file: &Path) -> String {
+        let new = hidden(file);
+        crate::test_wait::Wait::new().until("a piece written", || std::fs::metadata(&new).is_ok_and(|m| m.len() > 0));
+        format!("{:o}", mode(&new))
+    }
+
+    /// E.47: a kept version, or a picture, copied over a file only its owner can read: the new one was open to others while
+    /// it was written, and from then on.
+    #[test]
+    fn a_copy_over_a_private_file_is_private() {
+        use std::io::Write;
+        let (dir, _, _) = folder("copy");
+        let (from, file) = (dir.join("from"), dir.join("copied.jpg"));
+        let own = private(&file);
+        // A pipe: the copy goes on as the test writes into it.
+        // SAFETY: a C string ending in a zero.
+        assert_eq!(unsafe { libc::mkfifo(c(from.to_str().unwrap()).as_ptr(), 0o600) }, 0);
+        let copy = std::thread::spawn({
+            let (from, file) = (from.clone(), file.clone());
+            move || crate::kept::copy_whole(&from, &file)
+        });
+        let mut pipe = std::fs::File::options().write(true).open(&from).unwrap();
+        pipe.write_all(b"new").unwrap();
+        let meanwhile = half_way(&file);
+        pipe.write_all(b"est").unwrap();
+        drop(pipe);
+        copy.join().unwrap().unwrap();
+        let now = (std::fs::read(&file).unwrap(), (mode(&file), attribute(&file)));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((meanwhile.as_str(), now), ("600", (b"newest".to_vec(), own)));
+    }
+
+    /// E.47: a paste over a private file with two names, written next to it and then into it: open to nobody else meanwhile,
+    /// and both names keep what they have. Where the disk takes no more, the new file takes the name, private too.
+    #[test]
+    fn a_paste_over_a_private_file_with_two_names_is_private() {
+        if crate::audit_family_1::own_folder("replace::private_tests::linux::a_paste_over_a_private_file_with_two_names_is_private") {
+            return;
+        }
+        for gone in [false, true] {
+            let (dir, op, rt) = folder(&format!("names-{gone}"));
+            let (file, second) = (dir.join("a.jpg"), dir.join("b.jpg"));
+            let own = private(&file);
+            std::fs::hard_link(&file, &second).unwrap();
+            if gone {
+                unplug(&op.local_file("a.jpg").unwrap());
+            }
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let saving = rt.spawn(async move { write_file(&op, "a.jpg", 6, rx, Some(true)).await });
+            rt.block_on(tx.send(Ok(bytes::Bytes::from_static(b"new")))).unwrap();
+            let meanwhile = half_way(&file);
+            rt.block_on(tx.send(Ok(bytes::Bytes::from_static(b"est")))).unwrap();
+            drop(tx);
+            assert_eq!(rt.block_on(saving).unwrap().is_err(), gone);
+            let now = (std::fs::read(&file).unwrap(), (mode(&file), attribute(&file)), (mode(&second), attribute(&second)));
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!((meanwhile.as_str(), now), ("600", (b"newest".to_vec(), own.clone(), own)), "the disk gone: {gone}");
+        }
+    }
 }
 
 /// The same on Windows: who may read the file (its ACL), its attributes and its other streams.
