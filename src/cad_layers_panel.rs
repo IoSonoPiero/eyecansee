@@ -32,7 +32,9 @@ impl App {
     /// Why the layers panel cannot open: no DWG or DXF drawing in the viewer, or nothing drawn on
     /// its layers.
     pub(crate) fn cad_layers_off(&self) -> Option<String> {
-        let ok = self.cad_layer_rows().is_some_and(|r| r.used.iter().any(|&u| u));
+        // Asked at every frame: nothing copied, as the panel's rows are.
+        let shown = self.viewing.and_then(|i| self.files().get(i)).and_then(|f| self.model.cad.drawings.get(&f.path));
+        let ok = shown.is_some_and(|d| d.has_used_layers());
         (!ok).then(|| self.i18n.t("cad-layers-off"))
     }
 
