@@ -125,7 +125,7 @@ fn cut(bytes: &[u8]) -> Option<String> {
 
 /// The sentence of a GLB cut short with its two lengths (`CUT_SIZES`, its detail `declared
 /// actual` and then Convert's name), the sizes as the program writes them (`human::size`); the
-/// sentence without them when the two read the same ("1 KB").
+/// sentence without them when the two read the same ("3.1 MB").
 pub(crate) fn cut_text(i18n: &crate::i18n::I18n, id: &str, detail: &str) -> Option<String> {
     if id != CUT_SIZES {
         return None;
@@ -662,9 +662,10 @@ mod tests {
                 let short = &glb[..cut];
                 let (e, _) = refused(short);
                 assert_eq!(e, format!("{}\u{1}{} {cut}", super::CUT_SIZES, glb.len()), "packed {packed} cut {cut}");
-                // Sizes of less than a KB read the same ("1 KB"): the sentence without them.
-                assert_eq!(said(&e), [CUT_EN, CUT_IT], "packed {packed} cut {cut}");
-                assert_eq!(converted(short, "a.glb"), "The file is incomplete (a.glb)");
+                // Sizes of less than a KB, in bytes.
+                let sizes = format!("it should be {}\u{a0}bytes but it is {cut}\u{a0}bytes", glb.len());
+                assert!(said(&e)[0].starts_with(&format!("{CUT_EN}: {sizes}")), "packed {packed} cut {cut}");
+                assert!(converted(short, "a.glb").starts_with(&format!("The file is incomplete (a.glb): {sizes}")), "packed {packed} cut {cut}");
                 // The header gives the cut length: nothing to compare. Cut right after its JSON,
                 // it is a whole GLB without its block of data.
                 let mut lying = short.to_vec();

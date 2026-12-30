@@ -238,7 +238,7 @@ fn the_title_counts_them() {
 #[test]
 fn a_small_file_has_its_bytes() {
     for (lang, one, few, more) in [("en", "1\u{a0}byte", "15\u{a0}bytes", "2\u{a0}KB"), ("it", "1\u{a0}byte", "15\u{a0}byte", "2\u{a0}KB")] {
-        assert_eq!([1, 15, 2048].map(|n| size(&I18n::new(lang), n)), [one, few, more]);
+        assert_eq!([1, 15, 2048].map(|n| crate::human::size(&I18n::new(lang), n)), [one, few, more]);
     }
 }
 
