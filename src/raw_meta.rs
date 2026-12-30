@@ -108,11 +108,12 @@ pub fn exif(bytes: &[u8]) -> Option<Vec<u8>> {
 /// cut in its EXIF, renamed as a RAW, or a RAW damaged at its start: audits 3.18 and RW; fixed in
 /// dnglab's main by its PR #839, not yet in a release). Such a file gets the error rawler gives a
 /// file it does not know, and so does one whose directories ask for more memory than its length can
-/// need, or go round for ever (`raw_counts`). Every call that asks rawler for a decoder goes through
-/// here.
+/// need, or go round for ever (`raw_counts`). And a Sigma X3F, which rawler 0.8.0 never develops: it
+/// reads its EXIF from the wrong byte, and sets aside the GBs those numbers happen to say. Every
+/// call that asks rawler for a decoder goes through here.
 pub(crate) fn raw_decoder(src: &RawSource) -> rawler::Result<Box<dyn rawler::decoders::Decoder>> {
     let bytes = src.buf();
-    if bytes.starts_with(&[0xFF, 0xD8, 0xFF, 0xE1]) || !crate::raw_counts::sane(bytes) {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF, 0xE1]) || bytes.starts_with(b"FOVb") || !crate::raw_counts::sane(bytes) {
         return Err(rawler::RawlerError::Unsupported { what: "No decoder found".into(), model: String::new(), make: String::new(), mode: String::new() });
     }
     rawler::get_decoder(src)
@@ -801,6 +802,7 @@ pub(crate) mod tests {
     fn x3f_metadata() {
         let x3f = [&b"FOVb\0\0\0\0SECd"[..], &0x0002_0000u32.to_le_bytes(), &0u32.to_le_bytes(), &8u32.to_le_bytes()].concat();
         assert!(rawler::get_decoder(&RawSource::new_from_slice(&x3f)).is_ok());
+        assert!(raw_decoder(&RawSource::new_from_slice(&x3f)).is_err());
         assert!(exif(&x3f).is_none());
         assert!(read(&x3f).is_none());
         assert!(crate::meta::read_file(&x3f, "a.x3f").is_none());

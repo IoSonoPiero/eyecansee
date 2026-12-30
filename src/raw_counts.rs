@@ -2,10 +2,11 @@
 //! rawler sets aside the memory of a field for the count written there (32 bits, up to 32 GB)
 //! before it looks whether the file has the bytes, and follows for ever a length or a directory
 //! that takes it back to where it was. Read here as rawler reads them: the directories of a TIFF and
-//! those right below them (and the two TIFF parts of a RAF), the maker note of a Phase One or Leaf,
-//! the boxes of a CR3 with their tables and TIFF parts, the blocks of an MRW, the heaps of a CRW.
-//! Not read here: the other maker notes, and an ICC profile, which rawler takes for a directory
-//! too: a good one would declare nonsense.
+//! those right below them (and the two TIFF parts of a RAF), the maker notes and the directories it
+//! reads for one maker only, the boxes of a CR3 with their tables and TIFF parts, the blocks of an
+//! MRW, the heaps of a CRW.
+//! Not read here: the directories in the samples of a CR3 (CTMD), and an ICC profile, which rawler
+//! takes for a directory too: a good one would declare nonsense.
 
 use rawler::formats::bmff::ext_cr3::cr3desc::Cr3DescBox;
 
@@ -41,14 +42,15 @@ pub(crate) fn sane(bytes: &[u8]) -> bool {
         // Where the EXIF (in a JPEG, after 12 bytes) and the directory of the sensor are.
         [(84, 12), (100, 0)].into_iter().try_for_each(|(at, more)| {
             let base = u64::from(u32_at(bytes, at, false).unwrap_or(0)) + more;
-            tiff(bytes.get(base as usize..).unwrap_or(&[]), base, &mut left).map(|_| ())
+            let Some(found) = tiff(bytes.get(base as usize..).unwrap_or(&[]), base, &mut left)? else { return Ok(()) };
+            found.notes.iter().try_for_each(|note| found.tiff.maker_note(note, false, &mut left))
         })
     } else if bytes.get(6..14) == Some(b"HEAPCCDR") {
         heap(bytes, u32_at(bytes, 2, true).unwrap_or(0) as usize, bytes.len(), 1, &mut left)
     } else {
         boxes(bytes, 0, bytes.len(), 0, &mut left)
             .and_then(|()| tiff(bytes, 0, &mut left))
-            .and_then(|phase_one| if phase_one { phase_one_note(bytes, &mut left) } else { Ok(()) })
+            .and_then(|found| found.map_or(Ok(()), |found| found.of_the_maker(&mut left)))
     };
     read.is_ok()
 }
@@ -65,8 +67,7 @@ fn mrw(bytes: &[u8], left: &mut Left) -> Result<(), TooMuch> {
         }
         at += length(at + 4)?;
     }
-    let tiff = Tiff { bytes: bytes.get(tiff..).unwrap_or(&[]), little: false, base: 0 };
-    tiff.directory(8, left, |_, _, _, _| {}).map(|_| ())
+    Tiff { bytes: bytes.get(tiff..).unwrap_or(&[]), little: false, base: 0, corr: 0 }.alone(8, left)
 }
 
 /// The heap of a Canon CRW from `start` to `end`, and those in it, 10 deep as rawler goes: the
@@ -95,58 +96,148 @@ fn heap(bytes: &[u8], start: usize, end: usize, depth: usize, left: &mut Left) -
     Ok(())
 }
 
-/// The directories of a TIFF that starts at `base` in its file, one after the other: is it of a
-/// Phase One or a Leaf?
-fn tiff(bytes: &[u8], base: u64, left: &mut Left) -> Result<bool, TooMuch> {
+/// A field: its type, its data, and where they are in the TIFF.
+type Field<'a> = (u16, &'a [u8], usize);
+
+/// What the directories of a TIFF hold that rawler reads afterwards, by the maker of the camera.
+struct Found<'a> {
+    tiff: Tiff<'a>,
+    /// The makers it says: of a good file one.
+    makers: Vec<&'a [u8]>,
+    notes: Vec<Field<'a>>,
+    /// Sony's own directory, Kodak's, Panasonic's of the camera.
+    sony: Vec<Field<'a>>,
+    kodak: Vec<Field<'a>>,
+    panasonic: Vec<Field<'a>>,
+    dng: bool,
+    strips: bool,
+}
+
+/// The directories of a TIFF that starts at `base` in its file, one after the other, and those
+/// right below them. `None` if it is not one.
+fn tiff<'a>(bytes: &'a [u8], base: u64, left: &mut Left) -> Result<Option<Found<'a>>, TooMuch> {
     let little = match bytes.get(..2) {
         Some(b"II") => true,
         Some(b"MM") => false,
-        _ => return Ok(false),
+        _ => return Ok(None),
     };
     // TIFF, Panasonic, Olympus, OM System.
     if !matches!(u16_at(bytes, 2, little), Some(42 | 85 | 21330 | 20306)) {
-        return Ok(false);
+        return Ok(None);
     }
-    let tiff = Tiff { bytes, little, base };
-    let mut phase_one = false;
+    let tiff = Tiff { bytes, little, base, corr: 0 };
+    let (mut makers, mut notes, mut sony, mut kodak, mut panasonic) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut dng, mut strips) = (false, false);
+    let mut anywhere = |tag, field| match tag {
+        0x927C => notes.push(field),
+        0x111 => strips = true,
+        _ => {}
+    };
     let mut next = u32_at(bytes, 4, little).unwrap_or(0);
     while next != 0 {
         let mut below = Vec::new();
-        next = tiff.directory(next, left, |tag, kind, data, at| match tag {
-            0x10F => phase_one |= data.starts_with(b"Phase One") || data.starts_with(b"Leaf"),
-            // The directories below: SubIFDs, Exif, GPS, Kodak's, Fujifilm's.
-            0x14A | 0x8769 | 0x8825 | 33424 | 0xF000 => match kind {
-                4 => below.extend((0..data.len() / 4).filter_map(|i| u32_at(data, i * 4, little))),
-                7 => below.push(at as u32),
-                // A type rawler does not know: the first byte (13 is one, where it is wrong).
-                0 | 13.. => below.extend(data.first().map(|b| u32::from(*b))),
+        next = tiff.directory(next, left, |tag, kind, data, at| {
+            let field = (kind, data, at);
+            match tag {
+                0x10F => makers.push(data),
+                // rawler reads this one as a Canon, whoever says made it.
+                0x110 if data.starts_with(b"DCS560C") => makers.push(b"Canon"),
+                0x120 => panasonic.push(field),
+                0xC612 => dng = true,
+                0xC634 => sony.push(field),
+                33424 => kodak.push(field),
                 _ => {}
-            },
-            _ => {}
+            }
+            // SubIFDs, Exif, GPS, Kodak's, Fujifilm's.
+            if matches!(tag, 0x14A | 0x8769 | 0x8825 | 33424 | 0xF000) {
+                below.extend(places(field, little));
+            }
+            anywhere(tag, field);
         })?;
         for at in below {
-            tiff.directory(at, left, |_, _, _, _| {})?;
+            tiff.directory(at, left, |tag, kind, data, at| anywhere(tag, (kind, data, at)))?;
         }
     }
-    Ok(phase_one)
+    Ok(Some(Found { tiff, makers, notes, sony, kodak, panasonic, dng, strips }))
 }
 
-/// A TIFF, from its first byte, which is at `base` in the file.
+/// Where rawler looks for the directories below that a field points at.
+fn places((kind, data, at): Field, little: bool) -> Vec<u32> {
+    match kind {
+        4 => (0..data.len() / 4).filter_map(|i| u32_at(data, i * 4, little)).collect(),
+        7 => vec![at as u32],
+        // A type rawler does not know: the first byte (13 is one, where it is wrong).
+        0 | 13.. => data.first().map(|b| u32::from(*b)).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The first number of a field, as rawler takes one: 0 where there is none or it is not of numbers.
+/// Refused in a type no camera writes a place in, which rawler would turn into one.
+fn number((kind, data, _): Field, little: bool) -> Result<u32, TooMuch> {
+    match kind {
+        1 => Ok(data.first().map_or(0, |b| u32::from(*b))),
+        3 => Ok(u16_at(data, 0, little).map_or(0, u32::from)),
+        4 => Ok(u32_at(data, 0, little).unwrap_or(0)),
+        0 | 2 | 7 | 13.. => Ok(0),
+        _ => Err(TooMuch),
+    }
+}
+
+impl Found<'_> {
+    /// What rawler reads once it knows the maker, for each one the file says. Not in a DNG, whoever
+    /// made it.
+    fn of_the_maker(&self, left: &mut Left) -> Result<(), TooMuch> {
+        let Tiff { bytes, little, .. } = self.tiff;
+        let by = |names: &[&str]| !self.dng && self.makers.iter().any(|m| names.iter().any(|name| m.starts_with(name.as_bytes())));
+        if by(&["Phase One", "Leaf"]) {
+            phase_one_note(bytes, left)?;
+        }
+        if by(&["Canon"]) {
+            self.notes.iter().try_for_each(|note| self.tiff.alone(note.2, left))?;
+        }
+        if by(&["OLYMPUS", "OM Digital Solutions"]) {
+            self.notes.iter().try_for_each(|note| self.tiff.olympus_note(note, left))?;
+        }
+        if by(&["SAMSUNG"]) {
+            self.notes.iter().try_for_each(|note| self.tiff.maker_note(note, true, left))?;
+        }
+        if by(&["SONY", "Nikon", "NIKON CORPORATION", "PENTAX", "RICOH IMAGING", "SEIKO EPSON", "EASTMAN KODAK", "Eastman Kodak"]) {
+            self.notes.iter().try_for_each(|note| self.tiff.maker_note(note, false, left))?;
+        }
+        // Without strips it is a DSLR-A100, which has something else there.
+        if by(&["SONY"]) && self.strips {
+            self.sony.iter().try_for_each(|(_, data, _)| sony(bytes, u32_at(data, 0, true).unwrap_or(0), left))?;
+        }
+        if by(&["Kodak"]) {
+            self.kodak.iter().try_for_each(|field| self.tiff.alone(number(*field, little)? as usize, left))?;
+        }
+        if by(&["Panasonic", "LEICA"]) {
+            self.panasonic.iter().try_for_each(|(_, data, _)| tiff(data, 0, left).map(|_| ()))?;
+        }
+        Ok(())
+    }
+}
+
+/// A TIFF, from its first byte, which is at `base` in the file. Its fields say where their data are
+/// from `corr` bytes further on.
+#[derive(Clone, Copy)]
 struct Tiff<'a> {
     bytes: &'a [u8],
     little: bool,
     base: u64,
+    corr: u32,
 }
 
-impl Tiff<'_> {
+impl<'a> Tiff<'a> {
     /// A directory: `field` gets the tag, type, data and place of each entry whose data the file
     /// has. Where the next directory is, read where rawler's reader is left: after the last entry,
     /// or after the fifth in a row it could not read; 0 if that one's data are past the end, as the
     /// reader is then there.
-    fn directory(&self, at: u32, left: &mut Left, mut field: impl FnMut(u16, u16, &[u8], usize)) -> Result<u32, TooMuch> {
+    fn directory(&self, at: u32, left: &mut Left, mut field: impl FnMut(u16, u16, &'a [u8], usize)) -> Result<u32, TooMuch> {
         /// The last place rawler can go to: its places are of 32 bits, from the start of the file.
         const LAST: u64 = u32::MAX as u64;
-        let &Tiff { bytes, little, base } = self;
+        let &Tiff { bytes, little, base, corr } = self;
         left.take(EACH)?;
         // rawler reads no more entries than these.
         let count = usize::from(u16_at(bytes, at as usize, little).unwrap_or(0)).min(4096);
@@ -160,7 +251,7 @@ impl Tiff<'_> {
             let (Some(tag), Some(kind), Some(items)) = (u16_at(bytes, entry, little), u16_at(bytes, entry + 2, little), u32_at(bytes, entry + 4, little)) else { return Ok(0) };
             let size = u64::from(items) * [1, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8].get(usize::from(kind)).unwrap_or(&1);
             left.take(size)?;
-            let data_at = if size <= 4 { entry + 8 } else { u32_at(bytes, entry + 8, little).unwrap_or(u32::MAX) as usize };
+            let data_at = if size <= 4 { entry + 8 } else { u32_at(bytes, entry + 8, little).map_or(u32::MAX, |at| at.wrapping_add(corr)) as usize };
             // rawler does not go to a place like this (Olympus E-P2): its reader stays where it was.
             let nowhere = size > 4 && (data_at as u64 == LAST || base + data_at as u64 > LAST);
             let data = bytes.get(data_at..).and_then(|b| b.get(..usize::try_from(size).ok()?)).filter(|_| !nowhere);
@@ -176,6 +267,99 @@ impl Tiff<'_> {
         }
         Ok(if at_end { 0 } else { u32_at(bytes, entry, little).unwrap_or(0) })
     }
+
+    /// A directory, and none after it nor below.
+    fn alone(&self, at: usize, left: &mut Left) -> Result<(), TooMuch> {
+        self.directory(at as u32, left, |_, _, _, _| {}).map(|_| ())
+    }
+
+    /// The directory of a maker note, after the name some makers put first (rawler's
+    /// `parse_makernote`). `relative`: its places count from the directory.
+    fn maker_note(&self, &(kind, data, at): &Field, relative: bool, left: &mut Left) -> Result<(), TooMuch> {
+        if kind != 7 {
+            return Ok(());
+        }
+        let marked = |at: usize, mark: &[u8]| data.get(at..at + 2) == Some(mark);
+        if data.starts_with(b"PENTAX") {
+            return Tiff { little: marked(8, b"II"), corr: at as u32, ..*self }.alone(at + 10, left);
+        }
+        if data.starts_with(b"Nikon\0\x02") {
+            let bytes = self.bytes.get(at + 10..).unwrap_or(&[]);
+            return Tiff { bytes, little: marked(10, b"II"), base: self.base + at as u64 + 10, corr: 0 }.alone(8, left);
+        }
+        const NAMES: [(&[u8], usize); 6] = [(b"OLYMPUS", 12), (b"OLYMP", 8), (b"EPSON", 8), (b"FUJIFILM", 12), (b"SONY DSC ", 12), (b"AOC\0", 4)];
+        let mut start = NAMES.iter().find(|(name, _)| data.starts_with(name)).map_or(0, |(_, len)| *len);
+        let mut little = self.little;
+        for (mark, order) in [(b"II", true), (b"MM", false)] {
+            if marked(start, mark) {
+                (start, little) = (start + 2, order);
+            }
+        }
+        Tiff { little, corr: if relative { (at + start) as u32 } else { 0 }, ..*self }.alone(at + start, left)
+    }
+
+    /// The maker note of an Olympus or OM System, and the directories below it: of the lens and
+    /// flash, of the picture's development (their places from the start of the note), and an old one
+    /// of the sensor.
+    fn olympus_note(&self, &(kind, data, at): &Field, left: &mut Left) -> Result<(), TooMuch> {
+        if kind != 7 {
+            return Ok(());
+        }
+        const NAMES: [(&[u8], usize); 3] = [(b"OLYMPUS", 12), (b"OLYMP", 8), (b"OM SYSTEM", 16)];
+        let start = NAMES.iter().find(|(name, _)| data.starts_with(name)).map_or(0, |(_, len)| *len);
+        let (mut inside, mut sensor) = (Vec::new(), Vec::new());
+        self.directory((at + start) as u32, left, |tag, kind, data, place| {
+            // Whatever the type and the count, rawler takes the 4 bytes that are there.
+            let four = u32_at(self.bytes, place, self.little);
+            match tag {
+                0x2010 => inside.extend(four),
+                0x2040 if start >= 12 => inside.extend(four.filter(|at| *at != 0)),
+                0x3000 => sensor.extend(places((kind, data, place), self.little)),
+                _ => {}
+            }
+        })?;
+        let note = Tiff { bytes: self.bytes.get(at..).unwrap_or(&[]), base: self.base + at as u64, ..*self };
+        inside.into_iter().try_for_each(|at| note.alone(at as usize, left))?;
+        sensor.into_iter().try_for_each(|at| self.alone(at as usize, left))
+    }
+}
+
+/// Sony's own directory at `at`, and the one it says where to find, in code.
+fn sony(bytes: &[u8], at: u32, left: &mut Left) -> Result<(), TooMuch> {
+    let (mut start, mut length, mut key) = (Ok(0), Ok(0), 0);
+    Tiff { bytes, little: true, base: 0, corr: 0 }.directory(at, left, |tag, kind, data, at| match tag {
+        0x7200 => start = number((kind, data, at), true),
+        0x7201 => length = number((kind, data, at), true),
+        0x7221 => key = u32_at(data, 0, true).unwrap_or(0),
+        _ => {}
+    })?;
+    let (start, length) = (start?, length? / 4 * 4);
+    // Past the end of the file rawler does not read it.
+    let Some(coded) = bytes.get(start as usize..).and_then(|b| b.get(..length as usize)) else { return Ok(()) };
+    left.take(length.into())?;
+    // Its places count from the start of the file.
+    Tiff { bytes: &sony_decoded(coded, key), little: true, base: 0, corr: start.wrapping_neg() }.alone(0, left)
+}
+
+/// The bytes Sony keeps in code, with their key (the method of dcraw, as rawler has it).
+fn sony_decoded(coded: &[u8], key: u32) -> Vec<u8> {
+    let (mut pad, mut last) = ([0u32; 128], key);
+    for p in &mut pad[..4] {
+        last = last.wrapping_mul(48_828_125).wrapping_add(1);
+        *p = last;
+    }
+    pad[3] = pad[3] << 1 | (pad[0] ^ pad[2]) >> 31;
+    for p in 4..127 {
+        pad[p] = (pad[p - 4] ^ pad[p - 2]) << 1 | (pad[p - 3] ^ pad[p - 1]) >> 31;
+    }
+    pad.iter_mut().for_each(|p| *p = p.swap_bytes());
+    let words = coded.as_chunks::<4>().0.iter().enumerate();
+    let decoded = words.flat_map(|(i, word)| {
+        let p = (i + 127) % 128;
+        pad[p] = pad[(p + 1) % 128] ^ pad[(p + 65) % 128];
+        (u32::from_le_bytes(*word) ^ pad[p]).to_le_bytes()
+    });
+    decoded.collect()
 }
 
 /// The maker note of a Phase One or Leaf: entries of 16 bytes (tag, type, length, place), as many
@@ -431,6 +615,110 @@ mod tests {
         let huge = [one(&entries((0x9999, 7, 5, MANY - 50)), 0), directory(&[(0x9999, 5, MANY, 0)], 0)].concat();
         let raf = [&b"FUJIFILM"[..], &[0; 92], &104u32.to_be_bytes(), &huge].concat();
         assert!(!sane(&raf) && sane(&huge));
+    }
+
+    /// The last field of a directory of a RAF at a place past 4 GB from the start of the file: rawler
+    /// does not go there, and reads where the next directory is.
+    #[test]
+    fn last_field_past_4_gb() {
+        let raf = |many| {
+            let parts = [one(&[(0x9999, 7, 5, MANY - 50)], 26), directory(&[(0x9999, 5, many, 0)], 0)].concat();
+            [&b"FUJIFILM"[..], &[0; 92], &104u32.to_be_bytes(), &parts].concat()
+        };
+        assert!(!sane(&raf(MANY)) && sane(&raf(1)));
+    }
+
+    /// A TIFF whose main directory says `make` and has `more`, with an EXIF directory whose maker
+    /// note is `note`, at 200.
+    fn noted(make: &str, more: &[(u16, u16, u32, u32)], note: &[u8]) -> Vec<u8> {
+        let mut out = one(&[&[(0x10F, 2, make.len() as u32, 120), (0x8769, 4, 1, 160)], more].concat(), 0);
+        out.resize(120, 0);
+        out.extend(make.as_bytes());
+        out.resize(160, 0);
+        out.extend(directory(&[(0x927C, 7, note.len() as u32, 200)], 0));
+        out.resize(200, 0);
+        out.extend(note);
+        out
+    }
+
+    /// A directory of one field of `count` made-up items.
+    fn field(count: u32) -> Vec<u8> {
+        directory(&[(0x9999, 5, count, 0)], 0)
+    }
+
+    /// The maker notes, after the name each maker puts first, and the directories below that of an
+    /// Olympus: all made up. rawler reads that of a Canon before it looks for the camera.
+    #[test]
+    fn maker_notes() {
+        let big_endian = |count: u32| [&[0, 1, 0x99, 0x99, 0, 5][..], &count.to_be_bytes(), &[0; 8]].concat();
+        let after = |name: &'static [u8]| move |count: u32| [name, &field(count)].concat();
+        let below = |tag: u16, kind: u16| {
+            move |count: u32| {
+                // From the start of the note, or of the file.
+                let at = if tag == 0x3000 { 230 } else { 30 };
+                [b"OLYMPUS\0II\x03\0", &directory(&[(tag, kind, 1, at)], 0)[..], &field(count)].concat()
+            }
+        };
+        // The maker, and its note with a field of that many items.
+        type Note = (&'static str, Box<dyn Fn(u32) -> Vec<u8>>);
+        let notes: Vec<Note> = vec![
+            ("Canon\0", Box::new(field)),
+            ("SONY \0", Box::new(field)),
+            ("SONY\0", Box::new(after(b"SONY DSC \0\0\0"))),
+            ("NIKON CORPORATION\0", Box::new(|count| [b"Nikon\0\x02\x10\0\0", &one(&[(0x9999, 5, count, 0)], 0)[..]].concat())),
+            ("PENTAX Corporation\0", Box::new(after(b"AOC\0II"))),
+            ("PENTAX Corporation\0", Box::new(move |count| [b"AOC\0MM", &big_endian(count)[..]].concat())),
+            ("RICOH IMAGING COMPANY, LTD.\0", Box::new(after(b"PENTAX \0II"))),
+            ("SAMSUNG\0", Box::new(field)),
+            ("SEIKO EPSON CORP.\0", Box::new(after(b"EPSON\0\x01\0"))),
+            ("EASTMAN KODAK COMPANY\0", Box::new(field)),
+            ("OLYMPUS IMAGING CORP.\0", Box::new(after(b"OLYMP\0\x01\0"))),
+            ("OLYMPUS CORPORATION\0", Box::new(after(b"OLYMPUS\0II\x03\0"))),
+            ("OM Digital Solutions\0", Box::new(after(b"OM SYSTEM\0\0\0II\x04\0"))),
+            ("OLYMPUS CORPORATION\0", Box::new(below(0x2010, 13))),
+            ("OLYMPUS CORPORATION\0", Box::new(below(0x2040, 4))),
+            ("OLYMPUS CORPORATION\0", Box::new(below(0x3000, 4))),
+        ];
+        for (n, (make, note)) in notes.iter().enumerate() {
+            assert!(sane(&noted(make, &[], &note(1))), "{n}: {make}");
+            assert!(!sane(&noted(make, &[], &note(MANY))), "{n}: {make}");
+            // The same in a DNG, where rawler does not read it.
+            assert!(sane(&noted(make, &[(0xC612, 1, 4, 1)], &note(MANY))), "{n}: {make}, a DNG");
+        }
+        assert!(sane(&noted("Not a real maker\0", &[], &field(MANY))));
+        // 320 MB, that a computer has if they are asked for.
+        let canon = noted("Canon\0", &[], &field(40 << 20));
+        let (opened, most) = crate::test_alloc::peak(|| crate::raw_meta::raw_decoder(&rawler::rawsource::RawSource::new_from_slice(&canon)).is_ok());
+        assert!(!opened && most < 64 << 20, "{most} bytes held");
+        // The EXIF of a RAF, whose places count from its own start.
+        let raf = |count| [&b"FUJIFILM"[..], &[0; 76], &92u32.to_be_bytes(), &[0; 16], &noted("FUJIFILM\0", &[], &[b"FUJIFILM\x0C\0\0\0", &field(count)[..]].concat())].concat();
+        assert!(sane(&raf(1)) && !sane(&raf(MANY)));
+    }
+
+    /// The directories rawler reads for one maker only: Sony's own, with the one it keeps in code (by
+    /// the key 0x01020304 here, made with the method of dcraw apart from this program), Kodak's at a
+    /// place in 16 bits, Panasonic's of the camera.
+    #[test]
+    fn directories_of_one_maker() {
+        let strips = (0x111, 4, 1, 1);
+        let sony = |inside: &[u8]| noted("SONY\0", &[strips, (0xC634, 1, 4, 200)], inside);
+        assert!(sane(&sony(&field(1))) && !sane(&sony(&field(MANY))));
+        // Without strips it is not a directory (DSLR-A100).
+        assert!(sane(&noted("SONY\0", &[(0xC634, 1, 4, 200)], &[&[0; 12][..], &field(MANY)].concat())));
+        let coded = |kind: u16, bytes: &[u8]| {
+            // At 242, after the directory of 42 bytes at 200.
+            sony(&[&directory(&[(0x7200, kind, 1, 242), (0x7201, 4, 1, bytes.len() as u32), (0x7221, 7, 4, 0x0102_0304)], 0), bytes].concat())
+        };
+        let good = [119, 102, 225, 207, 229, 34, 39, 79, 141, 234, 18, 237, 190, 199, 237, 113, 247, 24, 213, 118];
+        let mut bad = good;
+        bad[6..10].copy_from_slice(&[217, 176, 114, 21]);
+        assert!(sane(&coded(4, &good)) && !sane(&coded(4, &bad)));
+        // A place as a number with a sign, which no camera writes there.
+        assert!(!sane(&coded(9, &bad)));
+        let kodak = |count| noted("Kodak\0", &[(0x8290, 3, 1, 200)], &field(count));
+        assert!(sane(&kodak(1)) && !sane(&kodak(MANY)));
+        let panasonic = |count| noted("Panasonic\0", &[(0x120, 7, 26, 200)], &one(&[(0x9999, 5, count, 0)], 0));
+        assert!(sane(&panasonic(1)) && !sane(&panasonic(MANY)));
     }
 
     /// The blocks of a Minolta MRW: one whose length goes round to nothing, which rawler reads for
