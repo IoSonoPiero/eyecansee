@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use eframe::egui::{self, ColorImage, Key};
 
@@ -19,6 +20,9 @@ const THUMB: f32 = 96.0;
 /// How many thumbnails are kept: a page of them is some dozens, each some hundred KB.
 const KEPT: usize = 500;
 
+/// How long after its end a check still says how the files are: the page reads it at its next frame.
+const FRESH: Duration = Duration::from_secs(5);
+
 /// Over `KEPT` thumbnails, those not `drawn` in this frame go: asked again, they come from the cache on disk.
 fn trim<T>(thumbs: &mut HashMap<String, T>, drawn: &HashSet<String>) {
     if thumbs.len() > KEPT {
@@ -29,8 +33,8 @@ fn trim<T>(thumbs: &mut HashMap<String, T>, drawn: &HashSet<String>) {
 /// Thumbnails arrived from the background, to turn into textures.
 type Incoming = Arc<Mutex<Vec<(String, Result<ColorImage, String>)>>>;
 
-/// Which files changed since the search, once their folders are read again (`duplicates::changed`).
-type Changed = Arc<Mutex<Option<Result<HashSet<String>, source::Error>>>>;
+/// Which files changed since the search, once their folders are read again (`duplicates::changed`), and when that ended.
+type Changed = Arc<Mutex<Option<(SystemTime, Result<HashSet<String>, source::Error>)>>>;
 
 /// The copies marked when Delete was pressed, or confirmed, while the folders of their groups are read again.
 struct Check {
@@ -301,9 +305,12 @@ impl App {
         if delete {
             self.dup_check(&mut w, &ctx, None);
         }
-        // Back from the viewer: a check of before is of files that may have changed since (E.57).
+        // Back from the viewer, or the window not drawn for a while after the check ended (minimised): it is of files that may
+        // have changed since (E.57, E.62). From its end, however long it took. A clock set back: done again too.
         let now = ctx.cumulative_frame_nr();
-        if now > std::mem::replace(&mut w.shown, now) + 1
+        let away = now > std::mem::replace(&mut w.shown, now) + 1;
+        let ended = w.check.as_ref().and_then(|c| c.changed.lock().unwrap().as_ref().map(|(ended, _)| *ended));
+        if (away || ended.is_some_and(|t| t.elapsed().map_or(true, |age| age > FRESH)))
             && let Some(confirmed) = w.check.take_if(|c| c.confirmed.is_some()).and_then(|c| c.confirmed)
         {
             self.dup_check(&mut w, &ctx, Some(confirmed));
@@ -356,7 +363,7 @@ impl App {
                 let _ = tokio::task::spawn_blocking(move || crate::opening::wait_at(&door)).await;
             }
             let r = crate::duplicates::changed(&op, &files).await;
-            *changed.lock().unwrap() = Some(r);
+            *changed.lock().unwrap() = Some((SystemTime::now(), r));
             ctx.request_repaint();
         });
     }
@@ -376,7 +383,7 @@ impl App {
     /// Its answer: the copies marked then, and still, are asked about, or deleted if they were; a group with a file
     /// changed or gone is left as it is, with no copy marked: the one that stays may no longer be the same.
     fn dup_checked(&mut self, w: &mut Window) {
-        let Some(r) = w.check.as_ref().and_then(|c| c.changed.lock().unwrap().take()) else { return };
+        let Some((_, r)) = w.check.as_ref().and_then(|c| c.changed.lock().unwrap().take()) else { return };
         let Some(Check { marked, confirmed, .. }) = w.check.take() else { return };
         let changed = match r {
             Ok(changed) => changed,
@@ -830,6 +837,26 @@ mod tests {
         h.frame(Vec::new());
         written_again(&dir.join("b1.png"));
         h.key(eframe::egui::Key::Escape);
+        h.until(|a| a.duplicates.as_ref().unwrap().ticks().len() < 2 && a.deleting.left == 0, "the groups that did not change deleted");
+        let left: Vec<_> = ["a1", "a2", "a3", "b1", "b2", "b3", "c1", "c2", "c3"].into_iter().filter(|n| dir.join(format!("{n}.png")).exists()).collect();
+        assert_eq!(left, ["a1", "b1", "b2", "b3", "c1"]);
+        says_left(&mut h, "1");
+    }
+
+    /// E.62: so when the page was not drawn since the check ended, the window minimised.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_check_ended_long_ago_is_done_again() {
+        if own_folder("dup_page::tests::a_check_ended_long_ago_is_done_again") {
+            return;
+        }
+        let (dir, mut h) = three_groups("dup-minimised");
+        let held = said_yes(&mut h);
+        let check = h.app.duplicates.as_ref().unwrap().check.as_ref().unwrap().changed.clone();
+        drop(held);
+        crate::test_wait::Wait::new().until("the check done", || check.lock().unwrap().is_some());
+        check.lock().unwrap().as_mut().unwrap().0 -= std::time::Duration::from_secs(3600);
+        written_again(&dir.join("b1.png"));
         h.until(|a| a.duplicates.as_ref().unwrap().ticks().len() < 2 && a.deleting.left == 0, "the groups that did not change deleted");
         let left: Vec<_> = ["a1", "a2", "a3", "b1", "b2", "b3", "c1", "c2", "c3"].into_iter().filter(|n| dir.join(format!("{n}.png")).exists()).collect();
         assert_eq!(left, ["a1", "b1", "b2", "b3", "c1"]);
