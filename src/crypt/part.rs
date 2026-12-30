@@ -42,11 +42,15 @@ impl Part {
         Self::make(wanted, new).map(|(part, ())| part)
     }
 
-    fn make<T>(wanted: &Path, new: impl Fn(&Path) -> std::io::Result<T>) -> Result<(Self, T), Error> {
+    pub(super) fn make<T>(wanted: &Path, new: impl Fn(&Path) -> std::io::Result<T>) -> Result<(Self, T), Error> {
         for n in 0.. {
             let path = crate::trash::part_name(wanted, n);
-            // Written down first: made and not written down, a crash would leave it for good.
             let disk = disk_of(&path);
+            // Before it is made: cut short just after, it would have the name of the whole one.
+            if gone(&path) && !forget_kept(&path, disk.as_deref()) {
+                continue;
+            }
+            // Written down first: made and not written down, a crash would leave it for good.
             let note = note(&path, disk.as_deref());
             match new(&path) {
                 Ok(made) => {
@@ -183,6 +187,8 @@ thread_local! {
     pub(super) static STEPS: std::cell::RefCell<Vec<(&'static str, PathBuf)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The disk is one that cannot write the names of a folder when asked (`folder_on_disk`).
     pub(super) static NOT_SURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A note of a whole file cannot be removed, as one another program has open on Windows (`forget_kept`).
+    pub(super) static HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The folder that fails when asked.
     pub(super) static FAILS: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
@@ -280,16 +286,32 @@ pub(super) fn forget(note: Option<&Path>) {
 }
 
 /// The other notes of `path`, just made anew on `disk`, but for those of another disk: what they say of
-/// it is of a file that had that name before, and one to keep (`keep_as`) would make of this one, cut
-/// short, a good one.
+/// it is of a file that had that name before.
 fn forget_older(path: &Path, disk: Option<&str>, own: Option<&Path>) {
-    let Some(entries) = notes().and_then(|dir| std::fs::read_dir(dir).ok()) else { return };
-    let Ok(path) = std::path::absolute(path) else { return };
-    for note in entries.flatten().map(|e| e.path()).filter(|n| Some(n.as_path()) != own) {
-        if read(&note).is_some_and(|said| said.path == path && (said.disk.is_none() || disk.is_none() || said.disk.as_deref() == disk)) {
-            forget(Some(&note));
-        }
+    for (note, _) in notes_of(path, disk).iter().filter(|(note, _)| Some(note.as_path()) != own) {
+        forget(Some(note));
     }
+}
+
+/// The notes of whole files (`keep_as`) that were at `path` on `disk`, where nothing is now: each has its
+/// name, but stays written down where the disk does not say so (`publish`), as on Windows. Whether they
+/// are all gone.
+fn forget_kept(path: &Path, disk: Option<&str>) -> bool {
+    notes_of(path, disk).iter().filter(|(_, said)| said.keep.is_some()).all(|(note, _)| {
+        #[cfg(test)]
+        if HELD.get() {
+            return false;
+        }
+        std::fs::remove_file(note).is_ok() || note.symlink_metadata().is_err_and(|e| e.kind() == ErrorKind::NotFound)
+    })
+}
+
+/// The notes of `path`, but for those of a disk that is not `disk`.
+fn notes_of(path: &Path, disk: Option<&str>) -> Vec<(PathBuf, Said)> {
+    let Some(entries) = notes().and_then(|dir| std::fs::read_dir(dir).ok()) else { return Vec::new() };
+    let Ok(path) = std::path::absolute(path) else { return Vec::new() };
+    let said = entries.flatten().filter_map(|e| Some((e.path(), read(&e.path())?)));
+    said.filter(|(_, said)| said.path == path && (said.disk.is_none() || disk.is_none() || said.disk.as_deref() == disk)).collect()
 }
 
 /// What a note says.
