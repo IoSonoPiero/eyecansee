@@ -18,7 +18,7 @@ use crate::source::Store;
 type Place = (f64, f64, Option<f64>);
 
 /// What the frame keeps of its video.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct FrameMeta {
     make: Option<String>,
     model: Option<String>,
@@ -54,6 +54,12 @@ pub(crate) fn frame_meta(tags: &[(&str, String)], at: f64, track: Option<Place>,
         taken,
         place: track.or(located).or(srt.map(|(lat, lon)| (lat, lon, None))),
     }
+}
+
+/// What the log says of `meta`: which data there are, never the place, the date or the camera, as
+/// people send the log with what they report (audit N11.1).
+fn said(meta: &FrameMeta) -> String {
+    format!("camera: {}, date: {}, place: {}", meta.make.is_some() || meta.model.is_some(), meta.taken.is_some(), meta.place.is_some())
 }
 
 /// `meta` as an EXIF block (TIFF data, as `encode::Original` keeps it); `None` with nothing to say.
@@ -113,7 +119,7 @@ pub(crate) async fn original(op: &Store, path: &str, at: f64, image: Receiver<Rg
         });
         let track = track.map(|(_, lat, lon, alt)| (lat, lon, Some(alt)));
         let meta = frame_meta(&info.tags, at, track, srt, &jiff::tz::TimeZone::system());
-        log!("frame at {at:.3} s of {path:?}: {}×{}, {meta:?}", image.width(), image.height());
+        log!("frame at {at:.3} s of {path:?}: {}×{}, {}", image.width(), image.height(), said(&meta));
         // Opaque: no note about transparency in Save as….
         let image = DynamicImage::ImageRgb8(DynamicImage::ImageRgba8(image).into_rgb8());
         let preview = crate::mipmap::Halved::of(crate::decode::preview(&image));
@@ -204,6 +210,19 @@ mod tests {
         let (lat, lon) = read.gps.unwrap();
         assert!((lat + 33.8568).abs() < 1e-5 && (lon + 151.2153).abs() < 1e-5, "{lat} {lon}");
         assert!(exif(&FrameMeta::default()).is_none());
+    }
+
+    /// Audit N11.1: the log, which people send with what they report, says which data there are and
+    /// not the place, the date nor the camera. Made up, at sea.
+    #[test]
+    fn the_log_says_no_place() {
+        let tags = vec![("creation_time", "2001-02-03T04:05:06Z".to_string()), ("com.android.manufacturer", "FakeMake".into()), ("com.android.model", "FakeModel".into())];
+        let whole = frame_meta(&tags, 0.0, Some((-12.345678, 67.876543, Some(4.5))), None, &jiff::tz::TimeZone::UTC);
+        for meta in [&whole, &FrameMeta::default()] {
+            let line = said(meta);
+            assert!(["12.34", "67.87", "4.5", "2001", "FakeMake", "FakeModel"].iter().all(|v| !line.contains(v)), "{line}");
+        }
+        assert_ne!(said(&whole), said(&FrameMeta { place: None, ..whole.clone() }), "whether there is a place is said");
     }
 
     /// The place as degrees, minutes and seconds in ten-thousandths: seconds that round to 60 are

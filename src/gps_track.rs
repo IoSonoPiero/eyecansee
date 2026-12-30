@@ -16,6 +16,9 @@ pub type Point = (i64, f64, f64, f64);
 /// `cam_front/normal/`).
 const UP: usize = 4;
 
+/// Points read at most: eighty hours of a dashcam's.
+const MOST: usize = 100_000;
+
 /// The points recorded from `start` to `end` (Unix seconds) by the dashcam whose card holds
 /// `video`; empty without a track.
 pub fn points(video: &Path, start: i64, end: i64) -> Vec<Point> {
@@ -46,9 +49,9 @@ fn read(db: &Path, start: i64, end: i64) -> rusqlite::Result<Vec<Point>> {
     )?;
     let mut q = conn.prepare(
         "SELECT timestamp_s, latitude_e6, longitude_e6, altitude_dm FROM gps_track \
-         WHERE timestamp_s BETWEEN ?1 AND ?2 ORDER BY timestamp_s",
+         WHERE timestamp_s BETWEEN ?1 AND ?2 ORDER BY timestamp_s LIMIT ?3",
     )?;
-    let rows = q.query_map([start, end], |r| {
+    let rows = q.query_map([start, end, MOST as i64], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)? as f64 / 1e6, r.get::<_, i64>(2)? as f64 / 1e6, r.get::<_, i64>(3)? as f64 / 10.0))
     })?;
     rows.collect()
@@ -204,5 +207,24 @@ mod tests {
         }
         std::fs::remove_dir_all(dir).unwrap();
         assert!(read_anyway.is_empty(), "{read_anyway:#?}");
+    }
+
+    /// Audit N26.1: a `gps.sqlite` with any number of points at the same moment gives so many at
+    /// most: a file made on purpose filled the memory.
+    #[test]
+    fn points_have_a_limit() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-gps-many-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("gps.sqlite");
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE gps_track (timestamp_s, latitude_e6, longitude_e6, altitude_dm);
+             WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 200000) INSERT INTO gps_track SELECT 100, 1, 1, 1 FROM c;",
+        )
+        .unwrap();
+        drop(conn);
+        let got = read(&db, 0, 1000).unwrap().len();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(got, MOST);
     }
 }

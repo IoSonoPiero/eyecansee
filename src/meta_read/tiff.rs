@@ -35,7 +35,7 @@ pub(crate) const TIFF: Dialect = Dialect { magic: &[(b"II*\0", true), (b"MM\0*",
 
 /// Olympus ORF has another number in the header.
 pub(crate) const RAW: Dialect = Dialect {
-    magic: &[(b"II*\0", true), (b"MM\0*", false), (b"IIRO", true), (b"MMOR", false), (b"IISR", true)],
+    magic: &[(b"II*\0", true), (b"MM\0*", false), (b"IIRO", true), (b"MMOR", false), (b"IIRS", true)],
     pointers: POINTERS,
     pictures: PICTURES,
     to_the_end: &[],
@@ -58,9 +58,12 @@ pub(crate) const FUJI: Dialect = Dialect {
     raw: true,
 };
 
-/// Directories read at most: a broken file could point at many. Also the most directories one
-/// entry may point at, and the most waiting to be read (real files: a few, audit E.1).
+/// Directories read at most, the pages apart: a broken file could point at many. Also the most
+/// directories one entry may point at, and the most waiting to be read (real files: a few, audit E.1).
 const MOST: usize = 256;
+
+/// Pages read at most: the main directories, each named by the one before it (audit N15.2).
+const PAGES: usize = 1 << 16;
 
 /// Strips or tiles noted at most, of all the pictures of a file: a large tiled TIFF has hundreds
 /// of thousands, a file made to point many directories at the same table many more (audit E.4).
@@ -105,12 +108,13 @@ pub(crate) fn walk(s: &Sparse, base: usize, d: &Dialect, needs: &mut Vec<Range<u
     let little = d.magic.iter().find(|(m, _)| head == *m).ok_or(Stop::Whole)?.1;
     let mut found = Found { structure: vec![base..base + 8], ..Default::default() };
     let mut todo = vec![(base + s.u32(base + 4, little)? as usize, true)];
-    let mut seen = HashSet::new();
+    let (mut seen, mut pages) = (HashSet::new(), 0);
     while let Some((at, main)) = todo.pop() {
         if at == base || !seen.insert(at) {
             continue;
         }
-        if seen.len() > MOST {
+        pages += usize::from(main);
+        if pages > PAGES || seen.len() - pages > MOST {
             return Err(Stop::Whole);
         }
         if let Some((next, inner)) = noted(directory(s, (base, at, main), little, d, &mut found, needs), needs)? {

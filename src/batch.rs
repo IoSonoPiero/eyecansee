@@ -17,6 +17,7 @@ use crate::meta_strip::Keep;
 use crate::source::{self, Store};
 use crate::transform::Turn;
 
+mod grown;
 mod made_dir;
 pub(crate) mod pages;
 pub(crate) mod pdf;
@@ -358,6 +359,7 @@ fn prepared(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling,
         image = image.crop_imm(x, y, cw, ch);
     }
     if (w, h) != (image.width(), image.height()) {
+        grown::can_grow(&image, (w, h), name, crate::thumb_memory::ram())?;
         image = image.resize_exact(w, h, job.filter.kind());
     }
     Ok(Prepared { image, cut, resized })

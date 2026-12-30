@@ -319,9 +319,9 @@ fn c1_copy_left_removed_live() {
             let phone = Phone::new(&serial);
             phone.list("").await.map_err(|e| format!("open: {e:?}"))?;
             let size = phone.size(&big).await.map_err(|e| format!("size: {e:?}"))?;
-            if !phone.exists(&folder_there).await {
-                phone.create_dir(&folder_there).await.map_err(|e| format!("folder: {e:?}"))?;
-            }
+            // Deleted at the end: only one made here.
+            assert!(!phone.exists(&folder_there).await, "{folder_there} already exists");
+            phone.create_dir(&folder_there).await.map_err(|e| format!("folder: {e:?}"))?;
             // Cancel pressed, then the wait left 10 s in, while the phone copies.
             let cancel = std::sync::atomic::AtomicBool::new(true);
             super::super::stay();

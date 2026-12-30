@@ -401,9 +401,12 @@ fn model(output: &mut impl BufRead, rest: &str) -> Said {
         Ok(p) => p,
         Err(e) => return Said::Wrong(e),
     };
-    let f32s = pos.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect::<Vec<_>>();
-    let u32s = tris.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect::<Vec<_>>();
-    Said::Model(Raw { pos: f32s.as_chunks::<3>().0.to_vec(), tris: u32s.as_chunks::<3>().0.to_vec(), colors: colors.map(|c| c.as_chunks::<3>().0.to_vec()) })
+    // The bytes of each let go once read: up to 240 MB of points.
+    fn threes<T: Copy>(bytes: Vec<u8>, number: fn([u8; 4]) -> T) -> Vec<[T; 3]> {
+        bytes.as_chunks::<12>().0.iter().map(|b| std::array::from_fn(|i| number(std::array::from_fn(|k| b[i * 4 + k])))).collect()
+    }
+    let pos = threes(pos, f32::from_le_bytes);
+    Said::Model(Raw { pos, tris: threes(tris, u32::from_le_bytes), colors: colors.map(|c| c.as_chunks::<3>().0.to_vec()) })
 }
 
 /// The sentence of `TIMEOUT`, `MEMORY`, `NO_SURFACES`, `ENDLESS`, `VERSION` or of a drawing with

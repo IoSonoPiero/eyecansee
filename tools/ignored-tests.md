@@ -48,7 +48,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 
 ## Every release, with the test phone or the test server
 
-The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the big copies); the server is only a test account, given as `EYECANSEE_SFTP=sftp://<user>:<password>@<host>/<folder>/` and `EYECANSEE_FTP=ftp://…`, never written in a file.
+The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the big copies); the server is only the test container on this computer, given as `EYECANSEE_SFTP=sftp://<user>:<password>@127.0.0.1:<port>/<folder>/` and `EYECANSEE_FTP=ftp://…`, never written in a file. With `EYECANSEE_SFTP` goes `EYECANSEE_SSH_DIR=<folder>`, a folder in place of `~/.ssh` with the server in its `known_hosts`. The tests refuse, saying why, any other server than `127.0.0.1` and `localhost`, a gvfs mount of another server, and `~/.ssh` with its keys (`src/test_live.rs`).
 
 `tools/live-tests.sh` runs all of these the same way at the start of each cycle, and by group: `phone`, `sftp`, `ftp`, `gvfs`, `disks`, `killed` (none named: all). It takes the tests of this section by the variables a line names; one that a test can do without goes in brackets. What is missing is said "skipped: why", never passed; it ends with an error if a test failed. With `EYECANSEE_KILLED_SAY=1` a test of the group `killed` says each of its kills and what it left, not only those that left something wrong (`--nocapture`).
 
@@ -122,6 +122,7 @@ In the Windows test machine, with the test executable built there (`--no-default
 - `a_folder_of_a_windows_share_is_a_place_live` (src/place_watch.rs): needs the share \\localhost\C$ (administrator)
 - `crypt_read_only_live` (src/crypt/tests/win.rs): changes attributes of files
 - `crypt_name_refused_live` (src/crypt/tests/win.rs): icacls
+- `an_encrypted_file_replaced_stays_encrypted` (src/replace/local.rs): Windows Pro, a disk with EFS (`cipher`), which makes a certificate of the user if there is none: a file encrypted by Windows and replaced by a paste, the old one to the trash, stays encrypted
 - `crypt_compressed_live` (src/crypt/tests/win.rs): compact
 - `crypt_holes_live` (src/crypt/tests/win.rs): fsutil
 - `crypt_encrypted_by_windows_live` (src/crypt/tests/win.rs): cipher (EFS, not in Windows Home), in the session: through SSH Windows may not open the user's key, and the test says SKIPPED
@@ -224,9 +225,9 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `ftl_proftpd_live` (src/ftp/tests/links_off.rs): needs the ProFTPD of a test container, with ShowSymlinks off and on: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
 - `ftprb_proftpd_live` (src/ftp/tests/broken_links.rs): needs the ProFTPD of a test container with the data made: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, _SYMLINKS
 - `ftplf_proftpd_live` (src/ftp/tests/file_links.rs): needs the ProFTPD of a test container with the data made: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
-- `links_live` (src/ftp/tests/links_listed.rs): a real FTP server with made-up data (vsftpd, pyftpdlib, ProFTPD with ShowSymlinks on and off in throwaway containers, a Storage Box's test account): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, EYECANSEE_FTP_DIR
+- `links_live` (src/ftp/tests/links_listed.rs): a real FTP server with made-up data (vsftpd, pyftpdlib, ProFTPD with ShowSymlinks on and off, in throwaway containers): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, EYECANSEE_FTP_DIR
 - `spaces_live` (src/ftp/tests/links_listed.rs): names with a space at an end beside a link, on a real FTP server with made-up data (the servers of `links_live`); prints what went, to compare with the server's own files: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, EYECANSEE_FTP_DIR
-- `synftp_live` (src/ftp/tests/folders_asked.rs): needs a Synology NAS (only the test account) with the data made before over SFTP, links included: folders told from links, deleted, put in the trash and cut: EYECANSEE_FTP
+- `synftp_live` (src/ftp/tests/folders_asked.rs): written for a Synology NAS, now only on a test container (`src/test_live.rs`) with the data made before over SFTP, links included: folders told from links, deleted, put in the trash and cut: EYECANSEE_FTP
 - `spaces_vsftpd_live` (src/ftp/tests/spaces.rs): needs the vsftpd of a test container with the data made (names with a space in front, and with a dot): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
 - `hidden_names_ftp_live` (src/ftp/tests/hidden_live.rs): needs a real FTP server that leaves the names with a dot out of its lists (vsftpd as installed, in a throwaway container): every way to write under a name a hidden item has; in a folder of its own, made-up data: EYECANSEE_FTP
 - `hidden_names_sftp_live` (src/ftp/tests/hidden_live.rs): the same on a real SFTP server, to compare (only the test account): EYECANSEE_SFTP
@@ -234,7 +235,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `ftpfc_live` (src/ftp/tests/files_told.rs): a link to a file beside the file, in the duplicates, on a real FTP server with made-up data (the Apache FtpServer, pyftpdlib and others in throwaway containers): EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD
 - `the_class_of_the_window_shown` (src/window_options/x11_class.rs): the program itself on an X server without a screen: needs mutter, Xwayland, dbus-run-session and the program built (`cargo build`)
 - `ftp_speeds` (src/still_reads.rs): a measure: libmpv and EYECANSEE_STILL_FILES
-- `ftp_links_live` (src/ftp.rs): needs a real FTP server: EYECANSEE_FTP_HOST
+- `ftp_links_live` (src/ftp.rs): needs the FTP server of a test container: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, _DIR
 - `ftp_read_real_files` (src/ftp.rs): the private collection: notes/test-files or EYECANSEE_TEST_FILES
 - `heic_files_live` (src/heic_write/live.rs): needs FFmpeg and files: EYECANSEE_HEIC_FILES
 - `ifc_files_live` (src/model_ifc.rs): the private collection: notes/test-files or EYECANSEE_TEST_FILES; printed, to compare two versions of ifc-lite
@@ -257,7 +258,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `mtp_long_name_live` (src/loader.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp_ten_deletes_live` (src/loader.rs): needs the phone, EYECANSEE_MTP=<serial>
 - `mtp_two_storages_live` (src/mtp.rs): needs the phone, EYECANSEE_MTP=<serial>
-- `mtp42sd_live` (src/mtp/sd_live.rs): needs the phone with an SD card, EYECANSEE_MTP=<serial> MTP42SD_SIZE=<bytes> MTP42SD_RUN=<label>
+- `mtp42sd_live` (src/mtp/sd_live.rs): needs the phone with an SD card, EYECANSEE_MTP=<serial> MTP42SD_SIZE=<bytes> MTP42SD_RUN=<label>, and MTP42SD_PICTURES=<folder of pictures of the internal storage>/ if not `Download/BingWallpaper/`
 - `mwg_live` (src/mwg/tests.rs): files of your own: EYECANSEE_MWG
 - `nv_many_tiny_pictures` (src/cad_image.rs): a measure for NV other 9 (doubts of 16/12): by name, in --release, --nocapture
 - `occt_engine_cost_live` (src/occt_engine/live_tests.rs): the cost of the CAD engine as a program for each file (#175: its start, then each model read whole, with its bytes): EYECANSEE_OCCT, EYECANSEE_STEP, --nocapture
@@ -306,7 +307,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `a_new_trash_is_whole_on_a_real_exfat_live` (src/source/fat_names/live_ex.rs): the same on the exFAT image, where those moments are counted and not asked to be none, and the trash is whole at the end: EYECANSEE_EXFAT_DIR, EYECANSEE_EXFAT_IMAGE
 - `a_group_never_loses_a_photo_on_a_real_fat_live` (src/source/fat_names/live_group.rs): the same FAT32 image, mounted with flush, read while Delete sends from 5 to 32 files to the trash together, 20 times with what is in them read and 20 with the names alone (D467): each photo whole under a name that shows it at each moment, no two names of the same bytes, none on clusters said free: EYECANSEE_FAT_DIR, EYECANSEE_FAT_IMAGE
 - `a_group_never_loses_a_photo_on_a_real_exfat_live` (src/source/fat_names/live_group.rs): the same on the exFAT image: EYECANSEE_EXFAT_DIR, EYECANSEE_EXFAT_IMAGE
-- `no_way_leaves_a_name_on_free_clusters_on_a_real_fat_live` (src/source/fat_names/live_ways.rs): the same FAT32 image, mounted with flush, read while files and folders are deleted for good, moved to another disk, saved, undone, encrypted, and new folders made, 20 times each: no moment with a name on clusters said free, nor of a folder whose cluster is not it yet; EYECANSEE_LIVE_WAY: only those with this in their name: EYECANSEE_FAT_DIR, EYECANSEE_FAT_IMAGE
+- `no_way_leaves_a_name_on_free_clusters_on_a_real_fat_live` (src/source/fat_names/live_ways.rs): the same FAT32 image, mounted with flush, read while files and folders are sent to the trash, restored, renamed, moved, deleted for good, saved, undone, encrypted, decrypted, and new folders made, 20 times each: no moment with a name on clusters said free, nor of a folder whose cluster is not it yet; EYECANSEE_LIVE_WAY: only those with this in their name: EYECANSEE_FAT_DIR, EYECANSEE_FAT_IMAGE
 - `no_way_leaves_a_name_on_free_clusters_on_a_real_exfat_live` (src/source/fat_names/live_ways.rs): the same on the exFAT image: EYECANSEE_EXFAT_DIR, EYECANSEE_EXFAT_IMAGE
 - `times_for_good_live` (src/source/fat_names/live_ways.rs): a measure, 200 photos of 200 KB and 20 of 5 MB deleted for good, moved to another disk and copied from it, five times each: EYECANSEE_FAT_DIR
 - `times_to_the_trash_live` (src/source/fat_names/live_ex.rs): a measure, 20 photos of 5 MB, 200 of 200 KB and a video of 200 MB, many at a time as Delete does it, one by one, and by the `trash` crate alone, and 20 saves over a photo of 5 MB, once with FAT32 and once with exFAT: EYECANSEE_FAT_DIR
@@ -324,8 +325,8 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `a_real_stick_known_on_windows_live` (src/stick.rs): Windows, needs a USB stick: EYECANSEE_STICK=<a folder of it>, TEMP on a disk inside
 - `save_live_usbw_paste_on_a_stick` (src/transfer/on_stick.rs): needs a USB stick: EYECANSEE_STICK
 - `save_live_recover` (src/loader.rs): leaves its files to look at: EYECANSEE_SAVE_OUT
-- `save_live_trash_leftover` (src/loader.rs): uses the real system trash
-- `save_live_trash` (src/loader.rs): uses the real system trash
+- `save_live_trash_leftover` (src/loader.rs): uses the system trash (on Linux its own)
+- `save_live_trash` (src/loader.rs): uses the system trash (on Linux its own)
 - `save_live` (src/edit/save/tests.rs): files of your own: EYECANSEE_SAMPLES
 - `select_and_copy_with_the_engine_live` (src/pdf_select_view_tests.rs): needs the PDF engine 1.2 and the private collection (#425), to select and copy the text in the whole app, a word broken by a hyphen, copying forbidden and a character past the basic plane: EYECANSEE_PDF_ENGINE, EYECANSEE_TEST_FILES
 - `sftp_key_live` (src/sftp/tests/key_live.rs): needs a real SSH server: EYECANSEE_SFTP, EYECANSEE_SSH_KEY, EYECANSEE_SSH_DIR

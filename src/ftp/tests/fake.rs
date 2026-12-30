@@ -18,6 +18,7 @@
 //!   whose LIST sends nothing until then (audit 15/12 T.1);
 //! - `/endless/`, as a hostile server could list it (audit 27/11 S.10): its LIST goes on, a line
 //!   that is no item after another, for `ENDLESS` bytes or until the client stops reading;
+//! - `/deep/`, folders one inside another (`deeper`);
 //! - `/long/`, as a hostile server could send a file (audit 27/11 S.10): `declared.png`, whose
 //!   SIZE says 1 MiB, and any other name, with no SIZE; RETR sends 64 MiB of each;
 //! - `/disk/`: the files of a folder of this computer (`Seen::disk`), for the tests on real files;
@@ -142,7 +143,8 @@
 //! does. A link leads nowhere once what it leads to is gone or renamed. A file sent (STOR) is kept
 //! apart, by its path (`Seen::stored`), whatever the folder; DELE and a rename take that path.
 //! One named `slow-up…` is taken 16 KiB every 50 ms, there from its start; `mute-up…` the same up to
-//! 64 KiB, then the server never answers again (`Seen::mute`). STOR of a name with `refused-` and a
+//! 64 KiB, then the server never answers again (`Seen::mute`). Of one named `cut-up…` half is kept, and the
+//! answer is still "226"; after the "226" of `open-up…` the data connection stays open on the server's side. STOR of a name with `refused-` and a
 //! code is refused with it, with `late-` and a code only once the bytes are taken, and with
 //! `unanswered` closes the connection (ALTFIL). It has no MLSD (as vsftpd) but in `GO` and in
 //! the folders of `DIALECTS`: the client falls back to LIST, whose Unix lines describe the links.
@@ -656,10 +658,21 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("", "end-space-two", Kind::Dir),
     ("end-space-two", "foto.jpg", Kind::File(PHOTO)),
     ("end-space-two", "foto.jpg ", Kind::File(UNO)),
+    ("", "deep", Kind::Dir),
     ("", "annsrv", Kind::Dir),
     ("annsrv", "slow-up.jpg", Kind::File(UNO)),
     ("annsrv", "held-up.jpg", Kind::File(UNO)),
 ];
+
+/// The folders one inside another in `/deep/`, each named "a", here and on the fake SFTP server
+/// (audit 30/12 T30c.2): a hostile server has no end of them, these end so that a client that goes
+/// down them all harms nothing.
+const DEEP: usize = 100;
+
+/// Whether the real folder `dir` is `/deep/` or one below it, with another "a" in it.
+pub(crate) fn deeper(dir: &str) -> bool {
+    dir.strip_prefix("deep").is_some_and(|below| below.len() < DEEP * 2 && below.split("/a").all(str::is_empty))
+}
 
 /// The folder where a move from elsewhere and a file sent are refused (TFD).
 pub const IN_REFUSED: &str = "in-refused";
@@ -714,12 +727,19 @@ pub struct Seen {
     /// RETR of the files of `disk`, and their bytes sent.
     pub retrs: AtomicUsize,
     pub sent: std::sync::atomic::AtomicU64,
+    /// Not 0: of a file of `disk` no more than these bytes are sent until the client closes the data
+    /// connection, as one that wants no more of it does.
+    pub hold: std::sync::atomic::AtomicU64,
+    /// The transfers of `disk` the client cut before their end ("426").
+    pub cuts: AtomicUsize,
     /// Every SIZE and CWD, with its path, in order.
     pub asked: Mutex<Vec<String>>,
     /// The server stopped answering (a STOR of `mute-up`): neither the connections open nor new ones.
     pub mute: std::sync::atomic::AtomicBool,
     /// The path of every DELE, in order.
     pub deles: Mutex<Vec<String>>,
+    /// QUIT is never answered.
+    pub no_bye: std::sync::atomic::AtomicBool,
     /// Every folder listed as ProFTPD lists it, "." and ".." too (`fake/proftpd.rs`), as a server
     /// whose listings tell a link from a folder (B2C, 19/12).
     pub tells: std::sync::atomic::AtomicBool,
@@ -757,6 +777,9 @@ impl Seen {
         };
         if self.removed.lock().unwrap().contains(&original) {
             return None;
+        }
+        if deeper(&original.0) && original.1 == "a" {
+            return Some((&Kind::Dir, original));
         }
         let kind = ITEMS.iter().find(|(d, n, _)| *d == original.0 && *n == original.1).map(|(_, _, k)| k)?;
         Some((kind, original))
@@ -799,7 +822,7 @@ impl Seen {
     fn children(&self, dir: &str) -> Vec<(String, &'static Kind)> {
         let moved: Vec<String> = self.moved.lock().unwrap().keys().filter(|k| k.0 == dir).map(|k| k.1.clone()).collect();
         let mut seen = HashSet::new();
-        let names = ITEMS.iter().filter(|(d, _, _)| *d == dir).map(|(_, n, _)| n.to_string()).chain(moved);
+        let names = ITEMS.iter().filter(|(d, _, _)| *d == dir).map(|(_, n, _)| n.to_string()).chain(deeper(dir).then(|| "a".to_string())).chain(moved);
         // A name of `ITEMS` that is there with other capitals (renamed) is listed as it is there.
         names.filter(|n| seen.insert(n.clone()) && self.as_there(dir, n) == *n).filter_map(|n| self.item(dir, &n).map(|k| (n, k))).collect()
     }

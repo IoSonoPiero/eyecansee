@@ -146,7 +146,7 @@ pub fn can_replace(to: &Store, to_dir: &str) -> bool {
 /// question (`Names::in_the_way`).
 pub async fn conflicts(clip: &Clip, to: &Store, to_base: &str, to_dir: &str) -> Result<Vec<(String, String)>, Error> {
     let taken = Names::read_there(to, to_dir).await?;
-    let sides = sidecars(clip).await;
+    let (sides, _) = sidecars(clip).await;
     let dest = dest_place(clip, to, to_base, to_dir).await;
     for p in clip.paths.iter().filter(|p| p.ends_with('/')) {
         if inside(clip, to_base, to_dir, dest.as_ref(), p).await {
@@ -230,10 +230,11 @@ async fn in_own_folder(clip: &Clip, to_base: &str, to_dir: &str, dest: Option<&P
 
 /// The sidecars of the photos of the clip (`sidecar_follow::following`), by photo; each folder
 /// read once. One shared by two photos (`sidecar::shared`) is in the list of each, in a move only
-/// when all of them move (TD13, Piero 19/12); `planned` gives it once.
-async fn sidecars(clip: &Clip) -> HashMap<String, Vec<String>> {
+/// when all of them move (TD13, Piero 19/12); `planned` gives it once. Then the links left out, as
+/// they lead out of their folder (`sidecar::leads_out`), each once.
+async fn sidecars(clip: &Clip) -> (HashMap<String, Vec<String>>, Vec<String>) {
     let mut folders = crate::sidecar_follow::Folders::new();
-    let mut out = HashMap::new();
+    let (mut out, mut outside) = (HashMap::new(), Vec::new());
     for src in clip.paths.iter().filter(|p| !crate::sidecar::names(p).is_empty()) {
         let dir = parent(src);
         if !folders.contains_key(&dir) {
@@ -249,13 +250,19 @@ async fn sidecars(clip: &Clip) -> HashMap<String, Vec<String>> {
             if shared && clip.cut && !crate::sidecar::photos_named(src, &folders[&dir]).all(|n| clip.paths.contains(&format!("{dir}{n}"))) {
                 continue;
             }
+            if crate::sidecar::leads_out(&clip.op, &side).await {
+                if !outside.contains(&side) {
+                    outside.push(side);
+                }
+                continue;
+            }
             found.push(side);
         }
         if !found.is_empty() {
             out.insert(src.clone(), found);
         }
     }
-    out
+    (out, outside)
 }
 
 /// What goes where: source, destination, whether there is already an item with that name, and
@@ -288,7 +295,7 @@ pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: 
     let top = crate::notice_list::common_folder(clip.paths.iter().map(String::as_str));
     let _ = p.from.set(crate::navigation::shown(&clip.base, top));
     let _ = p.tops.set([top.to_string(), to_dir.to_string()]);
-    clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p) && exact::for_a_phone(to, src, name(src), p));
+    clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p) && exact::for_a_phone(to, to_dir, src, name(src), p));
     // Apart, for the stack: held here, it took its room twice (`folders_once`).
     let r = crate::aside_back::folders_once(Box::pin(paste(&clip, to, to_base, to_dir, choices, p, &mut gone))).await;
     // Also of a paste stopped: the files already there stay.
@@ -366,7 +373,11 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     let present = Names::read_there(to, to_dir).await?;
     crate::aside_back::folder_read(to_dir, present.all());
     let here = in_own_folder(clip, to_base, to_dir, dest_place(clip, to, to_base, to_dir).await.as_ref()).await;
-    let sides_of = sidecars(clip).await;
+    let (sides_of, outside) = sidecars(clip).await;
+    if !outside.is_empty() {
+        p.links_out.store(true, Ordering::Relaxed);
+        p.links_skipped.lock().unwrap().extend(outside);
+    }
     let mut plan = planned(clip, to, to_dir, &here, choices, &present, &sides_of);
     // Before anything is made; a rename (`std::fs`) keeps any name, asked below if it cannot be made.
     plan.retain(|e| renames::renamed(clip, same, e) || exact::item(clip, to, e, p));
@@ -594,7 +605,7 @@ async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, b
     let mut list = vec![(src.to_string(), dest.to_string(), 0)];
     let mut trashes = HashMap::new();
     for (path, size) in below {
-        if !allowed(&clip.op, to_windows(to), &path, &path[src.len()..], p) || !exact::for_a_phone(to, &path, &path[src.len()..], p) {
+        if !allowed(&clip.op, to_windows(to), &path, &path[src.len()..], p) || !exact::for_a_phone(to, dest, &path, &path[src.len()..], p) {
             continue;
         }
         let Some(rel) = place(to, (&clip.op, src), dest, &path[src.len()..], clip.cut, &mut trashes).await else {
@@ -848,6 +859,46 @@ pub(crate) mod tests {
             assert_eq!(date("two/x.jpg"), then, "a move to another disk");
         });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Audit L30.2: a link beside a photo, named as its sidecar and leading out of its folder, does
+    /// not go with it, copied or moved: the file it leads to, a private one, was copied under that
+    /// name. A link to a file of the same folder goes, as before.
+    #[cfg(unix)]
+    #[test]
+    fn a_sidecar_that_leads_out_of_the_folder_stays() {
+        use std::os::unix::fs::symlink;
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = std::env::temp_dir().join(format!("eyecansee-transfer-xmp-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["a", "b", "c"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let w = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
+        w("private.txt", "made-up private text");
+        w("a/p.jpg", "jpg");
+        w("a/q.jpg", "jpg");
+        w("a/shared.xmp", "dt");
+        symlink(dir.join("private.txt"), dir.join("a/p.jpg.xmp")).unwrap();
+        symlink("shared.xmp", dir.join("a/q.jpg.xmp")).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        let base = format!("test-xmp-link-{}://", std::process::id());
+        let clip = |cut| Clip { op: op.clone(), base: base.clone(), paths: vec!["a/p.jpg".into(), "a/q.jpg".into()], cut, text: String::new() };
+        let names = |d: &str| {
+            let mut v: Vec<String> = std::fs::read_dir(dir.join(d)).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            v.sort();
+            v
+        };
+        for (cut, to) in [(false, "b"), (true, "c")] {
+            assert_eq!(rt.block_on(sidecars(&clip(cut))).1, ["a/p.jpg.xmp"], "told to who copies");
+            let p = Progress::default();
+            rt.block_on(run(&clip(cut), &op, &base, &format!("{to}/"), &HashMap::new(), &p)).1.unwrap();
+            assert_eq!(names(to), ["p.jpg", "q.jpg", "q.jpg.xmp"], "moved: {cut}");
+            assert_eq!(*p.links_skipped.lock().unwrap(), ["a/p.jpg.xmp"], "told at the end");
+            assert!(p.links_out.load(Ordering::Relaxed));
+        }
+        assert_eq!(names("a"), ["p.jpg.xmp", "shared.xmp"], "the link stays where it was");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A photo's sidecars (#24) follow it: a conflict of a sidecar's name is one of the photo, Keep
@@ -1113,7 +1164,7 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A paste that does not fit (`/dev/full` behind the name written, as a full disk answers)
+    /// A paste that does not fit (`/dev/full` behind the name written, or the new file refused, as a full disk answers)
     /// leaves nothing (#90): a new file is gone; a file it was replacing stays as it was, also in
     /// a move, whose original stays too. (The new file written by `write_file` itself, as a save: a
     /// paste gives the name at the end, `replace::fresh`, and a link there is a name taken.)
@@ -1142,15 +1193,14 @@ pub(crate) mod tests {
             crate::replace::write_file(&op, "b/new.jpg", 3 << 20, rx, Some(false)).await.unwrap_err();
             assert_eq!(names("b"), ["x.jpg"]);
             // Replacing x.jpg, in a copy and in a move (another device: copied, then deleted).
-            std::os::unix::fs::symlink("/dev/full", dir.join("b/.x.jpg.eyecansee-new")).unwrap();
+            crate::source::fat_names::steps::never(&dir.join("b"), "new", libc::ENOSPC);
             let clip = |cut| Clip { op: op.clone(), base: "test-full-a://".into(), paths: vec!["a/x.jpg".into()], cut, text: String::new() };
             for cut in [false, true] {
                 let (gone, r) = run(&clip(cut), &op, "test-full-b://", "b/", &HashMap::new(), &Progress::default()).await;
                 assert!(r.is_err() && gone.is_empty(), "{r:?} {gone:?}");
                 assert_eq!(std::fs::read(dir.join("b/x.jpg")).unwrap(), b"old");
-                assert_eq!(names("b"), ["x.jpg"], "the hidden new version gone (the link to /dev/full)");
+                assert_eq!(names("b"), ["x.jpg"], "the hidden new version gone");
                 assert_eq!(std::fs::read(dir.join("a/x.jpg")).unwrap().len(), 3 << 20);
-                std::os::unix::fs::symlink("/dev/full", dir.join("b/.x.jpg.eyecansee-new")).unwrap();
             }
         });
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1385,9 +1435,9 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// #194: a folder moved to another device that holds a link to a folder outside it (followed by
-    /// the walk on this computer): what the link leads to is copied, the link goes, the folder it
-    /// leads to stays whole. Before, the folder was deleted whole at the end.
+    /// #194: a folder moved to another device that holds links out of it: they are left out and
+    /// stay, with the folder that holds them and the sidecar of a photo (audit 30/12 L30.4), and what they
+    /// lead to stays whole. Before, the folder was deleted whole at the end.
     #[cfg(unix)]
     #[test]
     fn move_removes_a_link_not_what_it_leads_to() {
@@ -1400,16 +1450,25 @@ pub(crate) mod tests {
         std::fs::write(dir.join("album/a.jpg"), b"a").unwrap();
         std::fs::write(dir.join("album/sub/b.jpg"), b"b").unwrap();
         std::fs::write(dir.join("elsewhere/c.jpg"), b"c").unwrap();
-        std::os::unix::fs::symlink(dir.join("elsewhere"), dir.join("album/link")).unwrap();
+        std::fs::write(dir.join("album/far.jpg.xmp"), b"its xmp").unwrap();
+        for (to, at) in [("../elsewhere", "album/out"), ("../elsewhere/c.jpg", "album/far.jpg")] {
+            std::os::unix::fs::symlink(to, dir.join(at)).unwrap();
+        }
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
         let clip = Clip { op: op.clone(), base: "test-a://".into(), paths: vec!["album/".into()], cut: true, text: String::new() };
         let p = Progress::default();
         let (gone, r) = rt.block_on(run(&clip, &op, "test-b://", "pc/", &HashMap::new(), &p));
         r.unwrap();
-        assert_eq!(gone, ["album/"]);
-        assert!(!dir.join("album").exists());
+        assert!(gone.is_empty(), "{gone:?}");
+        let mut stay: Vec<String> = std::fs::read_dir(dir.join("album")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        stay.sort();
+        assert_eq!(stay, ["far.jpg", "far.jpg.xmp", "out"]);
+        let mut named = p.links_skipped.lock().unwrap().clone();
+        named.sort();
+        assert_eq!(named, ["album/far.jpg", "album/out"]);
+        assert!(!dir.join("pc/album/out").exists() && !dir.join("pc/album/far.jpg").exists(), "what is out of the folder copied");
         assert_eq!(std::fs::read(dir.join("elsewhere/c.jpg")).unwrap(), b"c", "what the link leads to stays");
-        for f in ["a.jpg", "sub/b.jpg", "link/c.jpg"] {
+        for f in ["a.jpg", "sub/b.jpg", "far.jpg.xmp"] {
             assert!(dir.join("pc/album").join(f).exists(), "{f}");
         }
         assert!(p.left.lock().unwrap().is_empty());

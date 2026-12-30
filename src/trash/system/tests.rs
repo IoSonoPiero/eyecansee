@@ -218,8 +218,7 @@ fn the_same_trash_as_the_crate() {
             }
         }
         all.sort();
-        // Not those of the other disks there.
-        let listed: Vec<_> = ::trash::os_limited::list().unwrap().into_iter().filter(|i| Path::new(&i.id).starts_with(&trash)).collect();
+        let listed = crate::test_live::trashed(&run);
         let near = jiff::Timestamp::now().as_second();
         assert!(listed.iter().all(|i| (near - 600..=near + 1).contains(&i.time_deleted)), "{listed:?}");
         let mut from: Vec<_> = listed.iter().map(|i| i.original_path()).collect();
@@ -387,4 +386,47 @@ fn a_file_of_the_trash_that_may_be_of_others_stays() {
         assert_eq!((there.exists(), note.exists()), (what != "ours", what == "noted"), "{what}");
         let _ = (std::fs::remove_file(&there), std::fs::remove_file(&note));
     }
+}
+
+/// The trash on another disk (K30.5): the crate copies there, and at an error takes back the note alone. What it copied goes
+/// if all of it is in its place still; if not it is seen in the trash, with its note, and nothing of it is deleted.
+#[test]
+fn half_a_copy_to_the_trash_of_another_disk_is_not_left_unseen() {
+    if own_folder("trash::system::tests::half_a_copy_to_the_trash_of_another_disk_is_not_left_unseen") {
+        return;
+    }
+    let (run, _) = work(&["x.jpg", "album/a.jpg", "album/in/b.jpg"]);
+    let bin = run.join("data/Trash");
+    for d in ["files", "info"] {
+        std::fs::create_dir_all(bin.join(d)).unwrap();
+    }
+    crate::replaced::OTHER_DISK.store(true, std::sync::atomic::Ordering::Relaxed);
+    let (photo, album) = (run.join("work/x.jpg"), run.join("work/album"));
+    let left = |item: &Path, make: &dyn Fn(&Path)| {
+        let seats = Seats::before(item).unwrap();
+        make(&bin.join("files").join(item.file_name().unwrap()));
+        seats.clear();
+        let there = held(&run);
+        let note = std::fs::read_to_string(bin.join(format!("info/{}.trashinfo", item.file_name().unwrap().to_str().unwrap())));
+        ["files", "info"].iter().for_each(|d| {
+            std::fs::remove_dir_all(bin.join(d)).unwrap();
+            std::fs::create_dir(bin.join(d)).unwrap();
+        });
+        (there.map(|n| n.len()), note.unwrap_or_default())
+    };
+    let none = ([0, 0], String::new());
+    assert_eq!(left(&photo, &|to| std::fs::write(to, "made").unwrap()), none, "half a file");
+    assert_eq!(left(&photo, &|to| std::fs::write(to, "made up").unwrap()), none, "a whole one, the file not deleted");
+    assert_eq!(left(&album, &|to| {
+        std::fs::create_dir(to).unwrap();
+        std::fs::write(to.join("a.jpg"), "made").unwrap();
+    }), none, "half a folder");
+    let kept = |(there, note): ([usize; 2], String), item: &Path| assert!(there == [1, 1] && note.contains(&format!("\nPath={}\n", item.display())), "{item:?}: {there:?} {note:?}");
+    kept(left(&photo, &|to| std::fs::write(to, "other").unwrap()), &photo);
+    // The folder copied whole, and part of it deleted from its place.
+    kept(left(&album, &|to| {
+        std::fs::create_dir_all(to.join("in")).unwrap();
+        ["a.jpg", "in/b.jpg"].iter().for_each(|f| _ = std::fs::copy(album.join(f), to.join(f)).unwrap());
+        std::fs::remove_file(album.join("a.jpg")).unwrap();
+    }), &album);
 }

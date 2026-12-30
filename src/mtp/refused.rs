@@ -30,10 +30,16 @@ pub(crate) fn ends_badly(name: &str) -> bool {
     name.ends_with(['.', ' '])
 }
 
-/// Whether `name`, typed for an item of `store` (Rename, New folder), is one a phone is never
-/// given (`ends_badly`): "not a valid name" there, on each of its storages.
-pub(crate) fn typed_badly(store: &crate::source::Store, name: &str) -> bool {
-    matches!(store, crate::source::Store::Mtp(_)) && ends_badly(name)
+/// Whether `name`, typed for an item of the folder `dir` of `store` (Rename, New folder), is one a phone
+/// is never given (`ends_badly`): "not a valid name" there, on each of its storages.
+pub(crate) fn typed_badly(store: &crate::source::Store, dir: &str, name: &str) -> bool {
+    ends_badly(name) && on_a_phone(store, dir)
+}
+
+/// Whether the folder `dir` of `store` is a phone's: opened as one, or through the file manager (gvfs), which
+/// writes to the same memory card (audit 30/12 T30.1).
+pub(crate) fn on_a_phone(store: &crate::source::Store, dir: &str) -> bool {
+    matches!(store, crate::source::Store::Mtp(_)) || store.local_file(dir).is_some_and(|dir| crate::devices::gvfs_device(&dir.to_string_lossy()))
 }
 
 /// Whether `name` is a hidden name this program gives an item for a moment (a save's new file and

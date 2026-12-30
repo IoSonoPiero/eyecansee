@@ -102,16 +102,25 @@ pub fn exif(bytes: &[u8]) -> Option<Vec<u8>> {
     crate::meta::write_exif(&fields, little)
 }
 
+/// What `raw_decoder` says of a file refused for what it declares, for `decode::raw`.
+pub(crate) const COUNTS: &str = "the file declares more than it can hold";
+
 /// rawler's decoder for the file, never for one that begins as a JPEG with an EXIF segment
 /// (`FF D8 FF E1`): rawler 0.8.0 reads that as a Minolta "JPEG with EXIF" whatever its name, and
 /// its JPEG reader (`Jfif::parse`) goes round for ever on an APP1 segment it cannot read (a JPEG
 /// cut in its EXIF, renamed as a RAW, or a RAW damaged at its start: audits 3.18 and RW; fixed in
 /// dnglab's main by its PR #839, not yet in a release). Such a file gets the error rawler gives a
-/// file it does not know, and so does one whose directories ask for more memory than its length can
-/// need (`raw_counts`). Every call that asks rawler for a decoder goes through here.
+/// file it does not know, and so does a Sigma X3F, which rawler 0.8.0 never develops: it reads its
+/// EXIF from the wrong byte, and sets aside the GBs those numbers happen to say. One whose
+/// directories ask for more memory than its length can need, or go round for ever (`raw_counts`), is
+/// damaged (`COUNTS`). Every call that asks rawler for a decoder goes through here.
 pub(crate) fn raw_decoder(src: &RawSource) -> rawler::Result<Box<dyn rawler::decoders::Decoder>> {
     let bytes = src.buf();
-    if bytes.starts_with(&[0xFF, 0xD8, 0xFF, 0xE1]) || !crate::raw_counts::sane(bytes) {
+    let unknown = bytes.starts_with(&[0xFF, 0xD8, 0xFF, 0xE1]) || bytes.starts_with(b"FOVb");
+    if !unknown && !crate::raw_counts::sane(bytes) {
+        return Err(rawler::RawlerError::DecoderFailed(COUNTS.into()));
+    }
+    if unknown {
         return Err(rawler::RawlerError::Unsupported { what: "No decoder found".into(), model: String::new(), make: String::new(), mode: String::new() });
     }
     rawler::get_decoder(src)
@@ -151,7 +160,7 @@ pub(crate) fn xmp(bytes: &[u8]) -> Option<Vec<u8>> {
 fn exif_fields(bytes: &[u8]) -> Option<(Vec<Field>, bool)> {
     let u32_be = |at: usize| Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize);
     match bytes.get(..4)? {
-        b"IIRO" => return crate::meta::exif_fields(&[b"II*\0", &bytes[4..]].concat()),
+        b"IIRO" | b"IIRS" => return crate::meta::exif_fields(&[b"II*\0", &bytes[4..]].concat()),
         // RW2: the whole EXIF is in the JPEG it holds (tag 0x002E); the main directory fills in.
         b"IIU\0" => {
             let tiff = [b"II*\0", &bytes[4..]].concat();
@@ -611,11 +620,13 @@ pub(crate) mod tests {
     fn exif_of_orf_and_cr3() {
         let make = field(Tag::Make, ascii("OM"));
         let shot = field(Tag::DateTimeOriginal, ascii("2026:11:04 10:00:00"));
-        // ORF: a TIFF with "IIRO" in place of "II*\0".
-        let mut orf = tiff(&[make.clone(), shot.clone()]);
-        orf[..4].copy_from_slice(b"IIRO");
-        let (fields, _) = exif_fields(&orf).unwrap();
-        assert!(fields.iter().any(|f| f.tag == Tag::Make) && fields.iter().any(|f| f.tag == Tag::DateTimeOriginal));
+        // ORF: a TIFF with "IIRO", or "IIRS", in place of "II*\0".
+        for start in [b"IIRO", b"IIRS"] {
+            let mut orf = tiff(&[make.clone(), shot.clone()]);
+            orf[..4].copy_from_slice(start);
+            let (fields, _) = exif_fields(&orf).unwrap_or_default();
+            assert!(fields.iter().any(|f| f.tag == Tag::Make) && fields.iter().any(|f| f.tag == Tag::DateTimeOriginal), "{start:?}");
+        }
         // CR3: the EXIF directory as the main one of the CMT2 box, the GPS one in CMT4.
         let boxed = |name: &[u8; 4], data: Vec<u8>| [&(data.len() as u32 + 8).to_be_bytes()[..], name, &data].concat();
         let as_main = |tag: Tag, value| tiff(&[field(Tag(exif::Context::Tiff, tag.1), value)]);
@@ -693,7 +704,7 @@ pub(crate) mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let file = ciff(&looped);
         std::thread::spawn(move || tx.send(ciff_orientation(&file)));
-        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(None), "the heap holding itself still read");
+        assert_eq!(rx.recv_timeout(crate::test_wait::limit(crate::test_wait::SECS)), Ok(None), "the heap holding itself still read");
         // Offsets past the end, a table past the end.
         let mut far = crw(90);
         let n = far.len();
@@ -711,7 +722,7 @@ pub(crate) mod tests {
             let (done, ended) = std::sync::mpsc::channel();
             let file = cut.to_vec();
             std::thread::spawn(move || done.send(exif(&file)));
-            assert_eq!(ended.recv_timeout(std::time::Duration::from_secs(10)), Ok(None), "{cut:?}");
+            assert_eq!(ended.recv_timeout(crate::test_wait::limit(crate::test_wait::SECS)), Ok(None), "{cut:?}");
         }
     }
 
@@ -798,6 +809,7 @@ pub(crate) mod tests {
     fn x3f_metadata() {
         let x3f = [&b"FOVb\0\0\0\0SECd"[..], &0x0002_0000u32.to_le_bytes(), &0u32.to_le_bytes(), &8u32.to_le_bytes()].concat();
         assert!(rawler::get_decoder(&RawSource::new_from_slice(&x3f)).is_ok());
+        assert!(raw_decoder(&RawSource::new_from_slice(&x3f)).is_err());
         assert!(exif(&x3f).is_none());
         assert!(read(&x3f).is_none());
         assert!(crate::meta::read_file(&x3f, "a.x3f").is_none());

@@ -26,10 +26,6 @@ pub fn can_convert(name: &str) -> bool {
     lower.ends_with(".dwg") || lower.ends_with(".dxf")
 }
 
-fn document(bytes: &[u8], name: &str) -> Result<CadDocument, String> {
-    crate::cad_dxf::document(bytes, name).map_err(|e| e.to_string())
-}
-
 /// Why `convert_checked` gave no file.
 #[derive(Debug, PartialEq)]
 pub enum Refused {
@@ -48,13 +44,16 @@ fn not_read_back(e: String) -> Refused {
     Refused::NotMade(format!("the new file read back: {}", e.replace('\u{1}', " ")))
 }
 
-/// As `convert`, read back and compared with the original: refused when it shows less than the
+/// The drawing `bytes` (named `name`) as `to` (`written`), read back and compared with the original: refused when it shows less than the
 /// original (`Refused::WouldLose`), since `acadrust` drops some things on the way (layouts of DXF
 /// files saved as DWG, some table cells; 84 of 102 real drawings came out the same, 2026-11-02).
 /// More is accepted: a DWG's tables showed more of themselves as DXF.
 pub fn convert_checked(bytes: &[u8], name: &str, to: Target) -> Result<Vec<u8>, Refused> {
-    let before = crate::cad::read(bytes, name).map_err(Refused::NotRead)?;
-    let out = convert(bytes, name, to).map_err(Refused::NotMade)?;
+    // Read once, for both.
+    let doc = crate::cad::document(bytes, name).map_err(Refused::NotRead)?;
+    let before = crate::cad::drawn(&doc, &crate::cad_image::none, true).map_err(Refused::NotRead)?;
+    let out = written(&doc, to).map_err(Refused::NotMade)?;
+    drop(doc);
     let after = crate::cad::read(&out, &format!("x.{}", to.ext())).map_err(not_read_back)?;
     match lost(&before, &after) {
         Some(what) => Err(Refused::WouldLose(what)),
@@ -127,14 +126,13 @@ fn used_layers(d: &crate::cad::Drawing) -> Vec<&str> {
     used.into_iter().filter_map(|l| d.layers.get(l as usize)).map(|l| l.name.as_str()).collect()
 }
 
-/// The drawing `bytes` (named `name`) as `to`, in the AutoCAD version it was saved with.
-pub fn convert(bytes: &[u8], name: &str, to: Target) -> Result<Vec<u8>, String> {
-    let doc = document(bytes, name)?;
+/// The drawing `doc` as a file of `to`, in the AutoCAD version it was saved with.
+fn written(doc: &CadDocument, to: Target) -> Result<Vec<u8>, String> {
     match to {
-        Target::Dwg => DwgWriter::write_to_vec(&doc).map_err(|e| e.to_string()),
+        Target::Dwg => DwgWriter::write_to_vec(doc).map_err(|e| e.to_string()),
         Target::Dxf => {
             let mut out = Vec::new();
-            DxfWriter::new(&doc).write_to_writer(&mut out).map_err(|e| e.to_string())?;
+            DxfWriter::new(doc).write_to_writer(&mut out).map_err(|e| e.to_string())?;
             Ok(out)
         }
     }
@@ -143,6 +141,10 @@ pub fn convert(bytes: &[u8], name: &str, to: Target) -> Result<Vec<u8>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn convert(bytes: &[u8], name: &str, to: Target) -> Result<Vec<u8>, String> {
+        written(&crate::cad::document(bytes, name)?, to)
+    }
 
     /// A new file that does not open is not said with the words of the user's file (ERR2D).
     #[test]

@@ -232,6 +232,65 @@ fn an_error_at_each_step_of_an_exchange_loses_nothing() {
     }
 }
 
+/// The same for a folder where the names cannot be exchanged (exFAT): renamed to a name made free, it is in its place until
+/// then, and in the trash with its note whatever fails after.
+#[test]
+fn an_error_at_each_step_of_a_folder_renamed_loses_nothing() {
+    if own_folder("trash::system::copied_tests::an_error_at_each_step_of_a_folder_renamed_loses_nothing") {
+        return;
+    }
+    let disk = Disk::of("exfat", PHOTO);
+    let all = disk.all("album/");
+    let renamed = at(&all, "trashed work/album");
+    disk.each("album/", &all, |n, on, r, what| {
+        // That step only tells the tests of the rename.
+        assert_eq!(r.is_ok(), n == renamed && !on, "{what}: {r:?}");
+        assert_eq!(disk.whole("album/", "album"), (n < renamed, n >= renamed), "{what}");
+        assert!(n >= renamed || on || held(&disk.run) == <[Vec<String>; 2]>::default(), "{what}");
+    });
+}
+
+/// Save over a photo of a stick, its original to the trash of the stick (K30b.1), with an error at each step, once or from
+/// there on. The folder opened again: a whole photo under its name, the one before or the new one, and then the one
+/// before is whole in the trash with its note.
+#[test]
+fn an_error_at_each_step_of_a_save_to_the_trash_loses_nothing() {
+    if own_folder("trash::system::copied_tests::an_error_at_each_step_of_a_save_to_the_trash_loses_nothing") {
+        return;
+    }
+    // As FAT and exFAT.
+    crate::source::NO_LINKS.store(true, std::sync::atomic::Ordering::Relaxed);
+    let disk = Disk::of("vfat", PHOTO);
+    for kind in ["vfat", "exfat"] {
+        if kind == "exfat" {
+            steps::no_swap(&disk.run);
+        }
+        let save = || disk.rt.block_on(crate::replace::replace(&disk.op, "x.jpg", b"saved".to_vec(), Deletion::SystemTrash));
+        let photo = || std::fs::read(disk.run.join("work/x.jpg")).unwrap_or_default();
+        disk.anew("x.jpg");
+        save().unwrap();
+        let all = steps::taken(&disk.run);
+        assert_eq!((photo(), disk.whole("x.jpg", "x.jpg").1), (b"saved".to_vec(), true), "{kind}");
+        // The new file, then the second name of the original, a copy: of each the clusters before the name (K30.3).
+        assert_eq!(all[..at(&all, "renamed work/(hidden)")], ["folder work"; 2], "{kind}: {all:?}");
+        for (n, on) in (0..all.len()).flat_map(|n| [(n, false), (n, true)]) {
+            disk.anew("x.jpg");
+            steps::fail(&disk.run, n, on);
+            let r = save();
+            steps::fail(&disk.run, usize::MAX, false);
+            let what = format!("{kind}: {:?} fails, those after it too: {on}: {r:?}, {:?}", all[n], steps::taken(&disk.run));
+            // With the disk failing on, the one before may be seen again as "x (2).jpg": whole.
+            for seen in disk.rt.block_on(disk.op.list("")).unwrap().files {
+                let data = std::fs::read(disk.run.join("work").join(&seen.path)).unwrap();
+                assert!(data == PHOTO || data == b"saved", "{what}: {:?} is {data:?}", seen.path);
+            }
+            let now = photo();
+            assert!(now == PHOTO || now == b"saved" && disk.whole("x.jpg", "x.jpg").1, "{what}: {:?}, {:?}", String::from_utf8_lossy(&now), held(&disk.run));
+            assert!(r.is_err() || now == b"saved", "{what}");
+        }
+    }
+}
+
 /// A copy refused half way (a limit of the process) on exFAT, then the rename, an error at each step: the file is in its
 /// place until it is renamed, then in the trash whatever fails; half a copy never shows.
 #[test]
@@ -587,3 +646,34 @@ fn the_mark_of_a_file() {
         assert_eq!(marked(&not), None, "{not}");
     }
 }
+/// A copy whose file is no longer in the folder goes once it is a week old (K30.4): the file goes only when its copy has its
+/// name in the trash, so a hidden one is never the only one. Not while it is worked on, nor if it may be the bytes of a
+/// file of the trash.
+#[test]
+fn an_old_copy_goes_without_its_file() {
+    if own_folder("trash::system::copied_tests::an_old_copy_goes_without_its_file") {
+        return;
+    }
+    let disk = Disk::of("vfat", PHOTO);
+    let (dir, bin) = (disk.run.join("work").canonicalize().unwrap(), disk.run.join("data/Trash"));
+    let item = dir.join("x.jpg");
+    let ours = bin.join(format!(".eyecansee-trash-{}-1", item_mark(&item, &item.metadata().unwrap()).unwrap()));
+    let after = |days: u64| super::left::copies_of(&dir, &disk.run, &bin, SystemTime::now() + Duration::from_secs(days * 24 * 3600));
+    std::fs::remove_file(&item).unwrap();
+    put(&ours, PHOTO, date());
+    after(0);
+    after(6);
+    assert!(ours.exists(), "of this week");
+    put(&bin.join("files/other.jpg"), PHOTO, date());
+    after(8);
+    assert!(ours.exists(), "maybe the bytes of a file of the trash");
+    std::fs::remove_file(bin.join("files/other.jpg")).unwrap();
+    let working = File::open(&ours).unwrap();
+    working.lock().unwrap();
+    after(8);
+    assert!(ours.exists(), "being worked on");
+    drop(working);
+    after(8);
+    assert_eq!(disk.hidden(), Vec::<String>::new());
+}
+

@@ -12,20 +12,20 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use bytes::Bytes;
-use suppaftp::tokio::{AsyncRustlsConnector, AsyncRustlsFtpStream};
-use suppaftp::types::FileType;
-use suppaftp::{FtpError, Mode, Status};
+use suppaftp::tokio::AsyncRustlsFtpStream;
+use suppaftp::{FtpError, Status};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::source::grown::{Span, grew};
 use crate::source::{Error, Listing, NOT_FOUND, SILENT};
 
+mod connect;
 mod data;
 mod listing;
 mod spaces;
 pub(crate) mod stopped;
 mod tls;
-use data::{Data, abort, close_data, open_data, resync, send_chunks};
+use data::{Data, abort, close_data, not_whole, open_data, resync, send_chunks};
 #[cfg(test)]
 use data::{epsv_port, pasv_port};
 use listing::{Dots, Item};
@@ -69,7 +69,7 @@ async fn read_up_to(r: &mut (impl AsyncRead + Unpin), limit: u64) -> Result<Vec<
 type Stream = AsyncRustlsFtpStream;
 
 /// Where to connect, as the address and the saved server give it.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Target {
     pub host: String,
     pub port: u16,
@@ -78,6 +78,13 @@ pub struct Target {
     pub password: String,
     /// FTPS: TLS on the control and data connections (explicit, AUTH TLS).
     pub secure: bool,
+}
+
+/// Without its password, which a line of the log could show (audit 30/12 S30.d1).
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target").field("host", &self.host).field("port", &self.port).field("user", &self.user).field("password", &"***").field("secure", &self.secure).finish()
+    }
 }
 
 pub struct Server {
@@ -99,6 +106,8 @@ pub struct Server {
     lists_links: AtomicBool,
     /// It takes ".." off a path as text (`asked.rs`), once known.
     up_by_text: std::sync::OnceLock<bool>,
+    /// The folder it starts in, as told to the first connection.
+    home: std::sync::OnceLock<String>,
 }
 
 const UNKNOWN: u8 = 0;
@@ -223,7 +232,7 @@ pub async fn disconnect(host: String, port: u16, user: String) {
     for s in at(&host, port, &user) {
         let idle: Vec<Stream> = std::mem::take(&mut *s.idle.lock().unwrap());
         for mut c in idle {
-            let _ = c.quit().await;
+            let _ = waited(c.quit()).await;
         }
         log!("ftp: disconnected from {host}");
     }
@@ -293,8 +302,10 @@ macro_rules! with {
     ($server:expr, $path:expr, transfer |$c:ident| $op:expr) => {{
         let server: &Server = $server;
         let _permit = server.permits.acquire().await.map_err(|e| ("error-detail", e.to_string()))?;
+        // Again only on a new connection: every idle one may be dead, each waited for `WAIT` (audit 30/12 N48.2).
+        let mut tried = false;
         loop {
-            let idle = server.idle.lock().unwrap().pop();
+            let idle = if tried { None } else { server.idle.lock().unwrap().pop() };
             let fresh = idle.is_none();
             let s = match idle {
                 Some(s) => s,
@@ -308,6 +319,7 @@ macro_rules! with {
             let (ok, again) = after(fresh, conn.ok, r.as_ref().err());
             conn.ok = ok;
             if again {
+                tried = true;
                 continue;
             }
             if conn.ok {
@@ -335,7 +347,7 @@ impl Server {
         }
         let key = format!("{}:{}", target.host, target.port);
         let tls = target.secure.then(|| tls::connector(&target.host, &key));
-        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), dates: Mutex::default(), lists_links: AtomicBool::new(false), up_by_text: Default::default() });
+        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), dates: Mutex::default(), lists_links: AtomicBool::new(false), up_by_text: Default::default(), home: Default::default() });
         servers.push(Arc::downgrade(&s));
         s
     }
@@ -351,47 +363,6 @@ impl Server {
         if t.port == 21 { t.host.clone() } else { format!("{}:{}", t.host, t.port) }
     }
 
-    /// A new connection, logged in, binary transfers, passive mode to the server's own address.
-    async fn connect(&self) -> Result<Stream, Error> {
-        let t = &self.target;
-        let label = self.label();
-        let started = std::time::Instant::now();
-        let connecting = Stream::connect(format!("{}:{}", t.host, t.port));
-        let mut s = match tokio::time::timeout(Duration::from_secs(20), connecting).await {
-            Err(_) => return Err((SILENT, label)),
-            Ok(Err(e)) => return Err(("error-detail", format!("{label}: {e}"))),
-            Ok(Ok(s)) => s,
-        };
-        self.lists_links.store(tree::lists_links(s.get_welcome_msg().unwrap_or_default()), Ordering::Relaxed);
-        // EPSV in IPv6, where PASV cannot work (a Storage Box answers it with 421); PASV in IPv4,
-        // where old servers may lack EPSV.
-        if s.get_ref().await.peer_addr().inspect(|a| crate::save_dialogs::saving::reached(&t.host, a.ip())).is_ok_and(|a| a.is_ipv6()) {
-            s.set_mode(Mode::ExtendedPassive);
-        } else {
-            s.set_mode(Mode::Passive);
-            s.set_passive_nat_workaround(true);
-        }
-        if let Some(tls) = &self.tls {
-            let key = format!("{}:{}", t.host, t.port);
-            s = waited(s.into_secure(AsyncRustlsConnector::from(tls.clone()), &t.host)).await.map_err(|e| match tls::waiting(&key) {
-                true => ("error-cert-unknown", label.clone()),
-                false if silent(&e) => (SILENT, label.clone()),
-                false => ("error-detail", format!("{label}: {e}")),
-            })?;
-        }
-        let (user, password) = if t.user.is_empty() { ("anonymous", "anonymous@") } else { (t.user.as_str(), t.password.as_str()) };
-        waited(s.login(user, password)).await.map_err(|e| match e {
-            FtpError::UnexpectedResponse(r) if r.status == Status::NotLoggedIn => ("error-login", format!("{user}@{label}")),
-            e if silent(&e) => (SILENT, label.clone()),
-            e => ("error-detail", format!("{label}: {e}")),
-        })?;
-        waited(s.transfer_type(FileType::Binary)).await.map_err(|e| error(e, &label, &label))?;
-        // The time on a line of its own: the first connection comes before the names may be written (`address_log`).
-        log!("ftp {label}: connected as {user}");
-        log!(told: "ftp: connected in {:.2} s", started.elapsed().as_secs_f64());
-        Ok(s)
-    }
-
     /// `open_data` with this server's TLS.
     async fn data(&self, s: &mut Stream, cmd: String, offset: u64) -> Result<Data, FtpError> {
         open_data(s, self.tls.as_ref(), &self.target.host, cmd, offset, &AtomicBool::new(false)).await
@@ -399,7 +370,9 @@ impl Server {
 
     /// The folder the server starts in (usually the user's home), as a source path.
     pub async fn home(&self) -> Result<String, Error> {
-        let home = with!(self, "", |c| c.s.pwd().await)?;
+        let asked = with!(self, "", |c| c.s.pwd().await)?;
+        // As told to the first connection, just opened (audit 30/12 N48.1).
+        let home = self.home.get().unwrap_or(&asked);
         let home = home.trim_matches('/');
         Ok(if home.is_empty() { String::new() } else { format!("{home}/") })
     }
@@ -495,7 +468,9 @@ impl Server {
             if f.link {
                 links.push(path.clone());
             }
-            listing.add(path, &f.name, is_dir, size, modified, true);
+            // A trash that is a link is none (audit of 30/12, S30b.4).
+            let linked = is_dir && f.link && f.name == crate::source::TRASH_DIR;
+            listing.add(path, &f.name, is_dir, size, modified, !linked);
         }
         self.saw_links(dir, links);
         listing.sort();
@@ -646,7 +621,8 @@ impl Server {
                 let mut d = waited(open_data(&mut c.s, self.tls.as_ref(), &self.target.host, format!("STOR {}", abs(path)), 0, &accepted)).await?;
                 once(&began)?;
                 crate::save_stop::opened(path);
-                if let Some(e) = send_chunks(&mut d, &mut chunks).await? {
+                let mut sent = 0;
+                if let Some(e) = send_chunks(&mut d, &mut chunks, &mut sent).await? {
                     *source.lock().unwrap() = Some(e);
                     // The transfer ended here, its answer read: the connection stays in step.
                     if let Err(e) = waited(close_data(&mut c.s, d, true)).await {
@@ -658,7 +634,9 @@ impl Server {
                 waited(close_data(&mut c.s, d, true)).await.inspect_err(|e| {
                     let no = matches!(e, FtpError::UnexpectedResponse(r) if [Status::FileUnavailable, Status::BadFilename].contains(&r.status));
                     refused.store(no, Ordering::Relaxed);
-                })
+                })?;
+                *source.lock().unwrap() = not_whole(&mut c.s, path, sent).await?;
+                Ok(())
             }
             .await)
         })
@@ -826,6 +804,7 @@ pub(crate) mod tests {
     mod files_told;
     mod folders_asked;
     mod hidden_live;
+    pub(crate) mod hostile;
     mod hidden_names;
     mod links_listed;
     mod links_off;
@@ -835,6 +814,7 @@ pub(crate) mod tests {
     pub(crate) mod names_told;
     mod pool;
     mod proftpd_live;
+    mod sent_whole;
     mod size_told;
     mod slow;
     mod spaces;
@@ -1257,16 +1237,15 @@ pub(crate) mod tests {
     /// `<dir>link-file/` (`foto.jpg`, a link to `../collegamenti/uno.jpg`, made for the test with
     /// `symlink` of sftp and removed after: on 2026-11-21 it was). Nothing is written on the
     /// server. Plain FTP, the address from the environment:
-    /// `EYECANSEE_FTP_HOST=… EYECANSEE_FTP_USER=… EYECANSEE_FTP_PASSWORD=… EYECANSEE_FTP_DIR=prove-078/
+    /// `EYECANSEE_FTP_HOST=127.0.0.1 EYECANSEE_FTP_PORT=… EYECANSEE_FTP_USER=… EYECANSEE_FTP_PASSWORD=… EYECANSEE_FTP_DIR=prove-078/
     /// cargo test ftp_links_live -- --ignored --nocapture`
     #[test]
-    #[ignore = "needs a real FTP server: EYECANSEE_FTP_HOST"]
+    #[ignore = "needs the FTP server of a test container: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, _DIR"]
     fn ftp_links_live() {
         use crate::source::Store;
         use crate::transfer::{Clip, Progress, run};
-        let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
-        let target = super::Target { host: var("EYECANSEE_FTP_HOST"), port: 21, user: var("EYECANSEE_FTP_USER"), password: var("EYECANSEE_FTP_PASSWORD"), secure: false };
-        let top = var("EYECANSEE_FTP_DIR");
+        let target = crate::test_live::ftp_target();
+        let top = std::env::var("EYECANSEE_FTP_DIR").expect("EYECANSEE_FTP_DIR not set");
         let dir = std::env::temp_dir().join(format!("eyecansee-ftp-live-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

@@ -215,25 +215,28 @@ fn extracted_on_a_server() {
 #[ignore = "needs a server: EYECANSEE_SFTP or EYECANSEE_FTP"]
 fn pages_on_a_server_live() {
     rt().block_on(async {
-        for var in ["EYECANSEE_SFTP", "EYECANSEE_FTP"].into_iter().filter(|v| std::env::var_os(v).is_some()) {
+        let set: Vec<_> = ["EYECANSEE_SFTP", "EYECANSEE_FTP"].into_iter().filter(|v| std::env::var_os(v).is_some()).collect();
+        assert!(!set.is_empty(), "neither EYECANSEE_SFTP nor EYECANSEE_FTP set");
+        for var in set {
             let (store, top, base) = crate::kept::tests::server(var).await;
             let dir = format!("{top}eyecansee-pages-{}/", std::process::id());
-            store.create_dir(&dir).await.unwrap();
-            let path = format!("{dir}scan.tif");
-            crate::replace::write_whole(&store, &path, scan()).await.unwrap();
-            let file = read(&store, &base, &path).await.unwrap();
-            let new = extract(&store, &format!("{dir}new.tif"), file.clone(), vec![1, 2], &Stop::default()).await;
-            let removed = remove(&store, &base, &path, file, vec![0, 4], Deletion::TrashFolder).await;
-            let made = match &new {
-                Ok(p) => store.read(p).await,
-                Err(e) => Err(e.clone()),
-            };
-            let (left, trashed) = (store.read(&path).await, store.read(&format!("{dir}{}/scan.tif", crate::trash::TRASH_DIR)).await);
-            store.delete(&dir, Deletion::Permanent).await.unwrap();
-            assert_eq!(greys(made.unwrap()), [50, 90], "{var}");
-            assert!(removed.is_ok(), "{var}: {:?}", removed.map_err(|e| e.0));
-            assert_eq!((greys(left.unwrap()), trashed.unwrap()), (vec![10, 170], scan()), "{var}");
-            println!("{var}: done, its folder deleted");
+            crate::test_live::in_a_folder(&store, &dir, async {
+                let path = format!("{dir}scan.tif");
+                crate::replace::write_whole(&store, &path, scan()).await.unwrap();
+                let file = read(&store, &base, &path).await.unwrap();
+                let new = extract(&store, &format!("{dir}new.tif"), file.clone(), vec![1, 2], &Stop::default()).await;
+                let removed = remove(&store, &base, &path, file, vec![0, 4], Deletion::TrashFolder).await;
+                let made = match &new {
+                    Ok(p) => store.read(p).await,
+                    Err(e) => Err(e.clone()),
+                };
+                let (left, trashed) = (store.read(&path).await, store.read(&format!("{dir}{}/scan.tif", crate::trash::TRASH_DIR)).await);
+                assert_eq!(greys(made.unwrap()), [50, 90], "{var}");
+                assert!(removed.is_ok(), "{var}: {:?}", removed.map_err(|e| e.0));
+                assert_eq!((greys(left.unwrap()), trashed.unwrap()), (vec![10, 170], scan()), "{var}");
+                println!("{var}: done");
+            })
+            .await;
         }
     });
 }

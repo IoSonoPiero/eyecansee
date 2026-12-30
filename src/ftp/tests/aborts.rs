@@ -5,7 +5,6 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use super::fake;
 use crate::ftp::Server;
@@ -44,24 +43,22 @@ async fn cancelled_copy(server: &Server, path: &str, size: u64, strict: bool) {
     assert_eq!(server.read_range(path, 5, 3).await.unwrap(), [byte(5), byte(6), byte(7)]);
 }
 
-/// The fake server, with `big.bin` (1 MiB of `byte`) in its `disk/`, sent at 1 MiB/s: a read of
-/// its first bytes stops the transfer long before its end, and the server answers "426" and then
-/// the ABOR, as a real one.
+/// The fake server, with `big.bin` (1 MiB of `byte`) in its `disk/`, of which it sends 128 KiB and
+/// then waits for the client to stop the transfer: it answers "426" and then the ABOR, as a real one.
 fn fake_server(name: &str) -> (Arc<Server>, Arc<fake::Seen>, std::path::PathBuf) {
     let disk = std::env::temp_dir().join(format!("eyecansee-ftp-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&disk).unwrap();
     std::fs::write(disk.join("big.bin"), (0..1 << 20).map(byte).collect::<Vec<u8>>()).unwrap();
     let (target, seen) = fake::start();
     *seen.disk.lock().unwrap() = Some(disk.clone());
-    *seen.pace.lock().unwrap() = Some((Duration::ZERO, 1 << 20));
+    seen.hold.store(128 << 10, Ordering::SeqCst);
     (Server::shared(target), seen, disk)
 }
 
 /// The two transfers of a test (each of the whole 1 MiB file, from near its start) were stopped
-/// by the abort, not sent to their end: less than one file's worth sent in all.
+/// by the abort, not sent to their end.
 fn stopped_early(seen: &fake::Seen) {
-    let sent = seen.sent.load(Ordering::SeqCst);
-    assert!(sent < 1 << 20, "{sent} bytes sent: the server was not stopped");
+    assert_eq!((seen.retrs.load(Ordering::SeqCst), seen.cuts.load(Ordering::SeqCst)), (2, 2), "transfers, and those stopped");
 }
 
 /// Within the usual limit: an abort that waits for an answer the server gives only after it fails here.
@@ -95,8 +92,7 @@ fn a_cancelled_copy_is_aborted_and_the_connection_kept() {
 #[test]
 #[ignore = "needs a real FTP server with big.bin: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD"]
 fn abort_live() {
-    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
-    let target = crate::ftp::Target { host: var("EYECANSEE_FTP_HOST"), port: var("EYECANSEE_FTP_PORT").parse().unwrap(), user: var("EYECANSEE_FTP_USER"), password: var("EYECANSEE_FTP_PASSWORD"), secure: false };
+    let target = crate::test_live::ftp_target();
     let server = Server::shared(target);
     in_time(async {
         part_reads(&server, "big.bin", 8 << 20, false).await;

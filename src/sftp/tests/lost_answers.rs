@@ -81,3 +81,22 @@ fn the_log_says_what_was_taken_as_done() {
     assert!(said[0].contains("sftp: a deletion") && said[1].contains("sftp: a rename"), "{said:?}");
     assert!(!said.iter().any(|l| l.contains("unsaid") || l.contains(".jpg")), "a name in the log: {said:?}");
 }
+
+/// Audit 30/12 T30c.4: a new file made by the server and the answer lost with the connection: asked
+/// again, its own name was taken, and the paste said "there is already an item with this name". It is
+/// written, on the new connection. An empty file of someone else, with no connection lost, stays
+/// (Q42).
+#[test]
+fn a_new_file_whose_answer_was_lost_is_written() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (server, world) = fake::start(&[]).await;
+        world.lose_open.store(true, Ordering::SeqCst);
+        assert_eq!(server.write_chunks("up/new.jpg", chunks(b"ours"), true).await, Ok(()));
+        assert_eq!((world.wrote("new.jpg"), world.connections.load(Ordering::SeqCst)), (Some(b"ours".to_vec()), 2));
+        let (tx, none) = tokio::sync::mpsc::channel(1);
+        drop(tx);
+        server.write_chunks("up/empty.jpg", none, true).await.unwrap();
+        assert_eq!(server.write_chunks("up/empty.jpg", chunks(b"ours"), true).await.map_err(|e| e.0), Err("error-exists"));
+        assert_eq!(world.wrote("empty.jpg"), Some(Vec::new()), "written over an item there");
+    });
+}

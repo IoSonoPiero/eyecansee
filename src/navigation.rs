@@ -1,6 +1,8 @@
 //! Moving between sources and folders: opening an address, the current folder and its listing,
 //! next and previous, the sort order and the window title.
 
+use std::borrow::Cow;
+
 use eframe::egui;
 
 use crate::address::without_password;
@@ -18,8 +20,8 @@ fn last_folder_in(last: &std::collections::HashMap<String, String>, from: &str, 
     if base == from || !base.contains("://") {
         return None;
     }
-    let folder = last.get(row)?.strip_prefix(base)?;
-    (folder.starts_with(dir) && folder != dir).then(|| folder.to_string())
+    let folder = crate::source::decode(last.get(row)?.strip_prefix(base)?);
+    (folder.starts_with(dir) && folder != dir).then_some(folder)
 }
 
 /// #314: the folder last visited inside the device or saved server of the panel's row `row` (its
@@ -29,7 +31,7 @@ fn last_folder_in(last: &std::collections::HashMap<String, String>, from: &str, 
 /// remembered there.
 pub(crate) fn folder_under(last: &std::collections::HashMap<String, String>, row: &str) -> Option<(String, String)> {
     let remote = row.contains("://");
-    last.iter().filter(|(k, _)| if remote { *k == row } else { !k.contains("://") }).find_map(|(_, full)| Some((full.clone(), rest_under(full, row)?)))
+    last.iter().filter(|(k, _)| if remote { *k == row } else { !k.contains("://") }).find_map(|(_, full)| Some((full.clone(), rest_under(full, row)?))).map(|(full, rest)| (full, if remote { crate::source::decode(&rest) } else { rest }))
 }
 
 /// #314: "Close connection" on a server forgets where you were on it, so that its row no longer
@@ -123,7 +125,7 @@ impl App {
                 }
                 if !self.base.is_empty() {
                     let key = if self.base == "/" { self.local_key(&self.dir) } else { self.place_key.clone().unwrap_or_else(|| self.base.clone()) };
-                    self.last_dirs.insert(key, format!("{}{}", self.base, self.dir));
+                    self.last_dirs.insert(key, format!("{}{}", self.base, in_address(&self.base, &self.dir)));
                 }
                 if other || row.is_some() {
                     self.place_key = row;
@@ -594,12 +596,23 @@ pub(crate) fn window_title(editing: Option<&str>, viewing: Option<(&str, String)
     }
 }
 
+/// The folder `dir` of the source `base` as its address has it: in a server's or a phone's a "%" with two
+/// hexadecimal digits after it is written "%25", or read back it would be another name ("50%20" is
+/// "50 "; audit 30/12 N49.1). Everything else as it is.
+fn in_address<'a>(base: &str, dir: &'a str) -> Cow<'a, str> {
+    let read_back = |at: usize| dir.as_bytes().get(at + 1..at + 3).is_some_and(|d| d.iter().all(u8::is_ascii_hexdigit));
+    if !base.contains("://") || !dir.match_indices('%').any(|(at, _)| read_back(at)) {
+        return Cow::Borrowed(dir);
+    }
+    Cow::Owned(dir.char_indices().map(|(at, c)| if c == '%' && read_back(at) { "%25".to_string() } else { c.to_string() }).collect())
+}
+
 /// A folder of a source as the address bar shows it: `base` plus the folder, with `\` on Windows,
 /// one separator between them also after a base without one at its end.
 pub(crate) fn shown(base: &str, dir: &str) -> String {
     let sep = if base.contains("://") || !base.contains('\\') { "/" } else { "\\" };
     let between = if base.is_empty() || dir.is_empty() || base.ends_with(['/', '\\']) { "" } else { sep };
-    format!("{base}{between}{}", dir.replace('/', sep))
+    format!("{base}{between}{}", in_address(base, dir).replace('/', sep))
 }
 
 /// An address from outside (`""`: just come forward): `Some` to open now; kept in `held` while

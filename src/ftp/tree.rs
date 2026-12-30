@@ -174,6 +174,17 @@ fn by_unique<'a>(items: &'a [Item], seen: &HashSet<String>) -> HashMap<&'a str, 
     told
 }
 
+/// A folder being deleted (`Server::delete_below`).
+struct Level {
+    path: String,
+    /// Its `unique`, for the folders in it.
+    here: Option<String>,
+    /// What is left of its listing: each name, a folder with what the listing tells of it.
+    left: std::vec::IntoIter<(String, Option<Found>)>,
+    /// Whether all that was looked at went.
+    emptied: bool,
+}
+
 /// The first folder of a trash being emptied that could not go (`Server::remove_emptied`).
 type Stays = std::sync::Mutex<Option<String>>;
 
@@ -278,46 +289,67 @@ impl Server {
         Ok((what, dots.here.clone()))
     }
 
-    /// `delete_but` of `path`, found in the folder whose `unique` is `above`; `found`: what the
+    /// `delete_but` of `top`, found in the folder whose `unique` is `above`; `found`: what the
     /// listing of that folder told of it (`told`); `stays`: a trash is being emptied (`empty_trash`).
-    async fn delete_below(&self, path: &str, kept: &[String], above: Option<&str>, found: Found, stays: Option<&Stays>) -> Result<bool, Error> {
-        if found.told == Some(Told::Link) {
-            // Not listed first: the folder it leads to may have gone already (`zsib` beside `sib`).
-            return self.remove_link(path).await.map(|()| true);
-        }
-        let (items, dots) = self.entries_below(path).await?;
-        let (what, here) = self.told_or_asked(path, &found, &dots, above).await?;
-        match what {
-            Folder::Real => {}
-            Folder::Link => return self.remove_link(path).await.map(|()| true),
-            Folder::Unknown => return Err(found.untold(path)),
-        }
-        // An item whose name is not read for sure: its path may be another item's, a link's.
-        if let Some(f) = items.iter().find(|f| !f.sure) {
-            return Err(stopped::by_name(path, &stopped::odd_name(items.iter()).unwrap_or_else(|| f.name.clone())));
-        }
-        let seen = dots.here.iter().cloned().collect();
-        let (by, alone) = (by_unique(&items, &seen), alone(&items));
-        let mut emptied = true;
-        for f in &items {
-            let child = format!("{path}{}", f.name);
+    /// The folders open from `top` down are kept in a list, not in calls one inside another, which
+    /// ended the stack of the thread before `MAX_DEPTH` (audit 30/12 T30c.2). The order is that of the
+    /// calls: a folder whole, itself last, before the item after it.
+    async fn delete_below(&self, top: &str, kept: &[String], above: Option<&str>, found: Found, stays: Option<&Stays>) -> Result<bool, Error> {
+        let Some(first) = self.go_down(top, top.to_string(), above, found).await? else { return Ok(true) };
+        let mut open = vec![first];
+        loop {
+            let at = open.last_mut().expect("a folder open until the return");
+            let Some((name, folder)) = at.left.next() else {
+                let went = match stays {
+                    _ if !at.emptied => false,
+                    Some(stays) => self.remove_emptied(&at.path, stays).await?,
+                    None => self.remove_dir(&at.path).await.map(|()| true)?,
+                };
+                open.pop();
+                match open.last_mut() {
+                    Some(holding) => holding.emptied &= went,
+                    None => return Ok(went),
+                }
+                continue;
+            };
+            let child = format!("{}{name}", at.path);
             if kept.contains(&child) {
-                emptied = false;
-            } else if f.dir && !f.link {
-                // A symlink is removed, never followed.
-                let folder = format!("{child}/");
-                let found = Found { told: told_by(f, &by, self.lists_links()), odd: None, unique: alone.get(f.name.as_str()).map(|u| u.to_string()) };
-                let below = Box::pin(self.delete_below(&folder, kept, here.as_deref(), found, stays));
-                emptied &= below.await?;
+                at.emptied = false;
+            } else if let Some(found) = folder {
+                let below = self.go_down(top, format!("{child}/"), at.here.as_deref(), found).await?;
+                open.extend(below);
             } else {
                 self.remove(&child, false).await?;
             }
         }
-        match stays {
-            _ if !emptied => Ok(false),
-            Some(stays) => self.remove_emptied(path, stays).await,
-            None => self.remove_dir(path).await.map(|()| true),
+    }
+
+    /// The folder `path` of a deletion (`delete_below`), `top` or one below it, told from a link and
+    /// listed; `None`: a link, removed. No deeper than a copy goes (`source::too_deep`), as a hostile
+    /// server could tell of folders without an end.
+    async fn go_down(&self, top: &str, path: String, above: Option<&str>, found: Found) -> Result<Option<Level>, Error> {
+        crate::source::too_deep(top, &path)?;
+        if found.told == Some(Told::Link) {
+            // Not listed first: the folder it leads to may have gone already (`zsib` beside `sib`).
+            return self.remove_link(&path).await.map(|()| None);
         }
+        let (items, dots) = self.entries_below(&path).await?;
+        let (what, here) = self.told_or_asked(&path, &found, &dots, above).await?;
+        match what {
+            Folder::Real => {}
+            Folder::Link => return self.remove_link(&path).await.map(|()| None),
+            Folder::Unknown => return Err(found.untold(&path)),
+        }
+        // An item whose name is not read for sure: its path may be another item's, a link's.
+        if let Some(f) = items.iter().find(|f| !f.sure) {
+            return Err(stopped::by_name(&path, &stopped::odd_name(items.iter()).unwrap_or_else(|| f.name.clone())));
+        }
+        let seen = dots.here.iter().cloned().collect();
+        let (by, alone, lists) = (by_unique(&items, &seen), alone(&items), self.lists_links());
+        // A symlink is removed, never followed.
+        let folder = |f: &Item| (f.dir && !f.link).then(|| Found { told: told_by(f, &by, lists), odd: None, unique: alone.get(f.name.as_str()).map(|u| u.to_string()) });
+        let left: Vec<_> = items.iter().map(|f| (f.name.clone(), folder(f))).collect();
+        Ok(Some(Level { path, here, left: left.into_iter(), emptied: true }))
     }
 
     /// The folder `path` of a trash being emptied, everything its listing showed gone, removed;

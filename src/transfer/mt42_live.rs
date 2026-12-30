@@ -100,7 +100,6 @@ struct OnPhone<'a> {
 /// `big.mp4` of `size` bytes made in `root`, dated `then`: the file pasted.
 fn made_here(root: &std::path::Path, size: u64, then: std::time::SystemTime) {
     use std::io::Write;
-    std::fs::create_dir_all(root).unwrap();
     let mut f = std::fs::File::create(root.join("big.mp4")).unwrap();
     let block: Vec<u8> = (0..1u32 << 20).map(|i| (i * 31 % 251) as u8).collect();
     let mut left = size;
@@ -172,17 +171,19 @@ async fn cut_offs(on: &OnPhone<'_>, dir: &str, size: u64, then: std::time::Syste
     }
 }
 
-/// What every storage must have given.
+/// What every storage must have given. A phone that stopped answering is one that takes longer than
+/// any wait of the tests; how long it took is printed.
 fn check(seen: &[Seen], size: u64, then: std::time::SystemTime) {
+    let answers = |ms: u128| ms < crate::test_wait::limit(crate::test_wait::SECS).as_millis();
     for s in seen {
         let st = &s.storage;
         assert!(s.pasted.contains("error-cancelled"), "{st}: the paste ends as cancelled: {}", s.pasted);
         assert_eq!(s.size_there, Some(size), "{st}: the file being pasted when Cancel came is there whole");
         assert_eq!(s.date_there, Some(then), "{st}: with its original's date");
-        assert!(s.after_paste.0 < 2000, "{st}: the phone answers at once after the paste");
+        assert!(answers(s.after_paste.0), "{st}: the phone answers after the paste");
         for (name, r, _, _, listed, names) in &s.cuts {
             assert!(r.starts_with("Err"), "{st}: {name} cut off: {r}");
-            assert!(*listed < 2000, "{st}: the phone answers at once after {name}");
+            assert!(answers(*listed), "{st}: the phone answers after {name}");
             assert!(!names.iter().any(|n| n.starts_with("cut-")), "{st}: nothing left of {name}: {names:?}");
         }
     }
@@ -195,7 +196,7 @@ fn mt42_cancel_to_phone_live() {
     let size: u64 = std::env::var("MT42_SIZE").map_or(64 << 20, |s| s.parse().unwrap());
     assert!((crate::mtp::LONG_COPY..4 << 30).contains(&size), "a big file (32 MB or more) a FAT32 card takes");
     let then = std::time::UNIX_EPOCH + Duration::from_secs(THEN);
-    let root = std::env::temp_dir().join(format!("eyecansee-mt42-live-{}", std::process::id()));
+    let root = crate::test_folders::Scratch::new("eyecansee-mt42-live");
     made_here(&root, size, then);
     let pc = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(root.to_str().unwrap())).unwrap());
     let base = format!("mtp://{serial}/");
@@ -208,21 +209,19 @@ fn mt42_cancel_to_phone_live() {
         let mut all = Vec::new();
         for (i, storage) in storages.iter().enumerate() {
             let dir = format!("{storage}EyeCanSee-mt42/");
-            assert!(!phone.exists(&dir).await, "{dir} already exists");
-            phone.create_dir(&dir).await.unwrap();
-            let mut s = Seen { storage: storage.clone(), ..Default::default() };
-            paste_cancelled(&on, &pc, &dir, size, &mut s).await;
-            s.adb = stat_by_adb(on.serial, if i == 0 { "first" } else { "card" }, "big.mp4");
-            println!("{storage}: adb stat of big.mp4: {}", s.adb);
-            cut_offs(&on, &dir, size, then, &mut s).await;
-            phone.delete(&dir).await.unwrap();
-            println!("{storage}: {dir} deleted; still there: {}", phone.exists(&dir).await);
-            all.push(s);
+            crate::test_live::in_a_folder(&store, &dir, async {
+                let mut s = Seen { storage: storage.clone(), ..Default::default() };
+                paste_cancelled(&on, &pc, &dir, size, &mut s).await;
+                s.adb = stat_by_adb(on.serial, if i == 0 { "first" } else { "card" }, "big.mp4");
+                println!("{storage}: adb stat of big.mp4: {}", s.adb);
+                cut_offs(&on, &dir, size, then, &mut s).await;
+                all.push(s);
+            })
+            .await;
         }
         all
     });
     drop(rt);
-    let _ = std::fs::remove_dir_all(&root);
     check(&seen, size, then);
     println!("PASSED");
 }

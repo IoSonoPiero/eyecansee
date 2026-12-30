@@ -60,8 +60,8 @@ pub fn turned_file_beside(bytes: &[u8], name: &str, turn: Turn, sidecar: Option<
 /// Whether turning the file `bytes` (all of it) by `turn`, as `turned_file_beside` does it,
 /// decodes its picture, and so needs the memory of a decoding (#177): every format but JPEG, and
 /// a JPEG not turned without re-encoding (its size not whole blocks for that turn, or carrying
-/// more than one picture). A phone photo (Ultra HDR, Motion Photo) by its photo: its gain map,
-/// a sixteenth of it, is not counted. Save over the original and Convert ask the same.
+/// more than one picture). A phone photo (Ultra HDR, Motion Photo) by its photo, not by its gain
+/// map, a sixteenth of it. Save over the original and Convert ask the same.
 pub fn turn_decodes(bytes: &[u8], name: &str, turn: Turn) -> bool {
     let name = &*crate::inside::real_name(bytes, name);
     let jpeg = Format::of_file(name) == Some(Format::Jpeg);
@@ -71,13 +71,16 @@ pub fn turn_decodes(bytes: &[u8], name: &str, turn: Turn) -> bool {
 
 /// The memory turning `bytes` (the start of a file of `size` bytes, or all of it) needs, when
 /// the turn decodes them (`turn_decodes`) and that is over half of `ram` (`view_memory`, Piero,
-/// 21/11/2026). Of a JPEG only all of it can tell: from its start, nothing yet.
+/// 21/11/2026), the gain map of a phone photo with it. Of a JPEG only all of it can tell: from its
+/// start, nothing yet.
 pub fn turn_too_large(bytes: &[u8], size: u64, name: &str, turn: Turn, ram: u64) -> Option<u64> {
     let name = &*crate::inside::real_name(bytes, name);
     if Format::of_file(name) == Some(Format::Jpeg) && (bytes.len() as u64) < size || !turn_decodes(bytes, name, turn) {
         return None;
     }
-    crate::view_memory::estimate(bytes, size, name, crate::view_memory::Use::Whole).over_half(bytes.len(), size, name, ram)
+    let estimate = |bytes: &[u8], size| crate::view_memory::estimate(bytes, size, name, crate::view_memory::Use::Whole);
+    let gain = crate::ultrahdr::split(bytes).map_or(0, |(_, gain)| estimate(gain, gain.len() as u64).need);
+    estimate(bytes, size).plus(gain).over_half(bytes.len(), size, name, ram)
 }
 
 /// The file decoded, changed by `edit` and encoded again in its own format: a JPEG at its own
@@ -396,6 +399,10 @@ pub(crate) mod tests {
         assert_eq!(super::turn_too_large(&not, len(&not), "a.jpg", cw, 0), Some(need(&not, "a.jpg")));
         assert_eq!(super::turn_too_large(&not, len(&not), "a.jpg", cw, 1 << 40), None, "room enough");
         assert_eq!(super::turn_too_large(&not, len(&not) + 1, "a.jpg", cw, 0), None, "only its start");
+        // An Ultra HDR photo: its gain map is decoded too.
+        let hdr = crate::ultrahdr::tests::sample(68, 44);
+        let gain = crate::ultrahdr::split(&hdr).unwrap().1;
+        assert_eq!(super::turn_too_large(&hdr, len(&hdr), "a.jpg", cw, 0), Some(need(&hdr, "a.jpg") + need(gain, "a.jpg")));
         let mut png = Vec::new();
         DynamicImage::new_rgb8(30, 20).write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         assert_eq!(super::turn_too_large(&png, len(&png), "a.png", cw, 0), Some(need(&png, "a.png")));

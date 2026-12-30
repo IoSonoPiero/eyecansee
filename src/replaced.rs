@@ -88,6 +88,10 @@ pub fn put_away(file: &Path, how: Deletion) -> Result<Away, Error> {
     let meta = file.symlink_metadata().map_err(|e| failed(&e))?;
     if how == Deletion::TrashFolder {
         let trash = file.with_file_name(TRASH_DIR);
+        // As `Store::to_trash_folder`.
+        if trash.is_symlink() {
+            return Err(failed(&std::io::Error::from_raw_os_error(if cfg!(windows) { 183 } else { 17 })));
+        }
         crate::source::fat_names::create_dirs(&trash).map_err(|e| failed(&e))?;
         let taken = std::fs::read_dir(&trash).map_err(|e| failed(&e))?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         let held = trash.join(crate::source::free_name(&taken, &own));
@@ -247,7 +251,7 @@ fn restore(item: ::trash::TrashItem, place: &Path, half: &Half) -> Result<(), Wh
 /// that does not wait (it said "no copy left halfway" with one there, 25/12).
 pub async fn back_from_trash(away: &Away, trash: &Arc<Trash>, half: &Half) -> Result<(), Why> {
     let (away, trash, half) = (away.clone(), trash.clone(), half.clone());
-    tokio::task::spawn_blocking(move || bring_back_told(&away, &trash, &half, crate::source::rename_patient)).await.unwrap_or_else(|e| Err(Why::Failed(e.to_string())))
+    tokio::task::spawn_blocking(move || bring_back_told(&away, &trash, &half, crate::source::rename_free)).await.unwrap_or_else(|e| Err(Why::Failed(e.to_string())))
 }
 
 /// A replaced file whose new one could not take its name after all: back at once. When it does not

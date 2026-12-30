@@ -48,6 +48,10 @@ pub(crate) struct AddressForm {
     pub(crate) key_pick: Arc<Mutex<Option<PathBuf>>>,
     /// Server manager: setting, changing or removing the master password.
     pub(crate) master: crate::vault_page::Change,
+    /// Server manager: the new master password being set, on a thread of its own.
+    pub(crate) setting: Option<crate::vault_page::Answer<Result<(), String>>>,
+    /// Server manager: the saved servers just changed.
+    pub(crate) changed: bool,
     /// Server manager: a new master password just saved (audit 8/12 SVA).
     pub(crate) master_set: bool,
     /// Server manager: the plain file of the servers is there and cannot be read (SVL).
@@ -97,7 +101,7 @@ impl AddressForm {
             host: u.host_str()?.to_string(),
             port: u.port().map(|p| p.to_string()).unwrap_or_default(),
             user: decode(u.username()),
-            folder: decode(u.path()),
+            folder: crate::source::server_path(&u),
             password_focus: true,
             ..Default::default()
         })
@@ -207,6 +211,7 @@ impl AddressForm {
         let was = self.chosen.and_then(|i| self.servers.get(i)).cloned();
         let (list, chosen) = servers::changed(servers::load_now()?, &self.servers, was.as_ref(), now);
         servers::save(&list)?;
+        self.changed |= list != self.servers;
         (self.servers, self.chosen, self.unreadable) = (list, chosen, false);
         Ok(())
     }
@@ -381,6 +386,35 @@ impl App {
                 ctx.request_repaint();
             }
         });
+    }
+}
+
+/// What was typed as an address and is none, for the screen and the log: what may be a password, after
+/// the user's ":", becomes "***" (audit 30/12 A30b.1). Not a path of this computer, nor one on the network.
+pub(crate) fn typed_covered(typed: &str) -> String {
+    let drive = matches!(typed.as_bytes(), [d, b':', ..] if d.is_ascii_alphabetic());
+    if drive || typed.starts_with(['/', '\\']) || typed.starts_with("file:") {
+        return typed.to_string();
+    }
+    let whole = typed.find("://");
+    let scheme = SCHEMES.iter().map(|s| format!("{s}:")).find(|s| typed.starts_with(s.as_str())).map_or(0, |s| s.len());
+    let from = whole.map_or(scheme, |at| at + 3);
+    let Some(colon) = typed[from..].find(':').map(|at| from + at + 1) else { return typed.to_string() };
+    match typed[colon..].rfind('@') {
+        Some(at) => format!("{}***{}", &typed[..colon], &typed[colon + at..]),
+        None if whole.is_none() => format!("{}***", &typed[..colon]),
+        None => typed.to_string(),
+    }
+}
+
+/// The address to keep: without its password.
+pub(crate) fn to_keep(address: &str) -> String {
+    match url::Url::parse(address.trim()) {
+        Ok(mut u) if u.password().is_some() => {
+            let _ = u.set_password(None);
+            u.to_string()
+        }
+        _ => address.to_string(),
     }
 }
 

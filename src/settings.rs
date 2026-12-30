@@ -562,6 +562,11 @@ impl Settings {
             }
             self.edit_multiply = true;
         }
+        // Until 0.79.0 a password typed in a bookmark stayed as "***", and was then tried as one (audit
+        // 30/12 N50.2).
+        for b in &mut self.bookmarks {
+            b.address = crate::address::to_keep(&b.address);
+        }
         self.double_click_ms = crate::double_click::within(self.double_click_ms);
         self
     }

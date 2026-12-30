@@ -309,3 +309,14 @@ fn big_tiff_is_no_raw_photo() {
         assert_eq!(crate::tiff_file::count(&bytes, name), Some(1));
     }
 }
+
+/// A directory of 2000 fields, each of 32 directories below it, all that directory itself: the
+/// places still to look at stay few (they were 512 KB more at each directory read).
+#[test]
+fn directories_below_kept_few() {
+    use crate::raw_size::tests::directory;
+    let fields: Vec<_> = (0..2000).map(|_| (330, 4, 32, 8 + 2 + 2000 * 12 + 4)).collect();
+    let file = [&b"II*\0\x08\0\0\0"[..], &directory(&fields, 0), &8u32.to_le_bytes().repeat(32)].concat();
+    let (raw, most) = crate::test_alloc::peak(|| super::raw_tiff(&file));
+    assert!(!raw && most < 64 << 10, "{most} bytes held");
+}

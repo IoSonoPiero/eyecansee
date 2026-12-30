@@ -236,7 +236,7 @@ pub fn with_sidecar(inside: Option<&[u8]>, sidecar: &[u8]) -> Vec<u8> {
         seen.extend(d.attributes().map(|a| key(a.namespace(), a.name())));
         seen.extend(d.children().filter(|n| n.is_element()).map(|n| key(n.tag_name().namespace(), n.tag_name().name())));
     }
-    let esc = |v: &str| quick_xml::escape::escape(v).into_owned();
+    let esc = attribute;
     let mut added = String::new();
     for d in descriptions(&doc) {
         let prefix = |uri: &str| d.namespaces().find(|n| n.uri() == uri).and_then(|n| n.name());
@@ -253,6 +253,12 @@ pub fn with_sidecar(inside: Option<&[u8]>, sidecar: &[u8]) -> Vec<u8> {
         added += &format!("<rdf:Description rdf:about=\"\"{decls}{}>{}</rdf:Description>", attrs.concat(), elements.concat());
     }
     [&sidecar[..end], added.as_bytes(), &sidecar[end..]].concat()
+}
+
+/// `v` written as the value of an attribute: the ends of its lines and its tabs as references, which
+/// a reader takes for blanks when they are written as they are (audit N31.1).
+pub(crate) fn attribute(v: &str) -> String {
+    quick_xml::escape::escape(v).replace('\n', "&#xA;").replace('\r', "&#xD;").replace('\t', "&#x9;")
 }
 
 /// `xmp` without its Photo Sphere tags (#188), the rest as it was: the picture was turned upside

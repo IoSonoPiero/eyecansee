@@ -106,8 +106,8 @@ fn with_in_udta(moov: &[u8], extra: &[u8]) -> Option<Vec<u8>> {
 /// Offset and size of the top-level box `kind` of a file, reading only the headers.
 pub(crate) fn find_in_file(f: &mut (impl std::io::Read + std::io::Seek), len: u64, kind: &[u8; 4]) -> std::io::Result<Option<(u64, u64)>> {
     use std::io::SeekFrom;
-    let mut at = 0;
-    while at + 8 <= len {
+    let mut at = 0u64;
+    while at.checked_add(8).is_some_and(|end| end <= len) {
         let mut header = [0u8; 16];
         f.seek(SeekFrom::Start(at))?;
         let n = f.read(&mut header)?;
@@ -593,6 +593,12 @@ pub(crate) mod tests {
         let len = f.metadata().unwrap().len();
         assert_eq!(super::find_in_file(&mut f, len, b"moov").unwrap(), None);
         assert_eq!(super::find_in_file(&mut f, len, b"free").unwrap(), Some((0, 16)));
+        // One that ends a few bytes before the largest number, where the next header would go past
+        // it (audit 0.80.0, N07.2).
+        let last = [&1u32.to_be_bytes()[..], b"skip", &(u64::MAX - 20).to_be_bytes()].concat();
+        std::fs::write(&path, [mp4_box(b"free", &[0; 8]), last, mp4_box(b"moov", &[0; 8])].concat()).unwrap();
+        let mut f = std::fs::File::open(&path).unwrap();
+        assert_eq!(super::find_in_file(&mut f, len, b"moov").unwrap(), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

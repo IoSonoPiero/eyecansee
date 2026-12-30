@@ -240,7 +240,7 @@ fn layer_simple(c: &mut Cur) -> Option<bool> {
     Some(true)
 }
 
-/// `img` as a PSD, with the colour profile, EXIF (now upright, sizes of `img`, no thumbnail), XMP
+/// `img` as a PSD, with the resolution, colour profile (an RGB one), EXIF (now upright, sizes of `img`, no thumbnail), XMP
 /// (made to fit, `xmp::fit`) and IPTC of `original`. The result is checked to be a PSD
 /// (ImageMagick may write another format without saying so). `cut`: `img` is a part of the original,
 /// and no picture of the whole goes with it (`Original::edited`).
@@ -261,8 +261,21 @@ pub fn encode(img: &DynamicImage, original: &[u8], cut: bool) -> Result<Vec<u8>,
     img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
     let mut wand = magick_rust::MagickWand::new();
     wand.read_image_blob(&png).map_err(|e| e.to_string())?;
-    if let Some(icc) = &info.icc {
+    // Only with pixels of its colour space, as in the other formats (`encode::profile_fits`).
+    let icc = if cut { info.icc.and_then(crate::encode::whole_profile) } else { info.icc };
+    if let Some(icc) = icc.filter(|p| crate::encode::profile_fits(p, false)) {
         wand.profile_image("icc", icc.as_slice()).map_err(|e| e.to_string())?;
+    }
+    if let Some(d) = crate::encode::density::read(&[], None, Some(&info.resolution)) {
+        // ImageMagick writes the resolution of the picture it holds, not that of the block below.
+        // ponytail: a quarter turn is told by the sizes exchanged; turned and cut, only a resolution
+        // not the same across and down (rare) would ask for more.
+        let turned = header(original).is_some_and(|h| h.size[0] != h.size[1] && h.size == [img.height(), img.width()]);
+        let d = if turned { d.swapped() } else { d };
+        let per = |(n, d): crate::encode::density::Ratio| f64::from(n) / f64::from(d);
+        // The unit first: changing it converts the resolution there is.
+        wand.set_image_units(if d.unit == crate::encode::density::Unit::Cm { magick_rust::ResolutionType::PixelsPerCentimeter } else { magick_rust::ResolutionType::PixelsPerInch }).map_err(|e| e.to_string())?;
+        wand.set_image_resolution(per(d.x), per(d.y)).map_err(|e| e.to_string())?;
     }
     // In a PSD ImageMagick writes only the image resources it gets as one "8bim" block (tried:
     // "exif" and "xmp" profiles were dropped), so EXIF and XMP go back as resources 1058 and 1060.
@@ -413,6 +426,53 @@ mod tests {
         let e = exif::Reader::new().read_raw(back.exif.unwrap()).unwrap();
         assert_eq!(e.get_field(exif::Tag::Orientation, exif::In::PRIMARY).unwrap().value.get_uint(0), Some(1));
         assert_eq!(e.get_field(exif::Tag::PixelXDimension, exif::In::PRIMARY).unwrap().value.get_uint(0), Some(30));
+    }
+
+    /// `psd(1, …)` with these image resources.
+    #[cfg(feature = "magick")]
+    fn with_resources(resources: &[u8]) -> Vec<u8> {
+        let mut file = psd(1, &[], false);
+        file.splice(30..34, [&(resources.len() as u32).to_be_bytes()[..], resources].concat());
+        file
+    }
+
+    /// Audit E30b.3, E30.d2: a PSD saved over itself, or turned, or cut, keeps its resolution (it
+    /// became 72 dpi, and the picture another size on paper). One turned a quarter exchanges the
+    /// resolution across and down.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn written_back_with_its_resolution() {
+        use crate::encode::density::{Density, Unit};
+        // Dots per inch, as a number of 65536ths, its unit, that of the width.
+        let axis = |dpi: u32| [&(dpi << 16).to_be_bytes()[..], &[0, 1, 0, 1]].concat();
+        let density = |file: &[u8]| crate::encode::density::read(&[], None, metadata(file).unwrap().irb.as_deref());
+        let img = |w, h| DynamicImage::ImageRgb8(image::RgbImage::new(w, h));
+        let file = |x, y| with_resources(&crate::meta_write::resource(1005, &[axis(x), axis(y)].concat()));
+        for cut in [false, true] {
+            let out = encode(&img(30, 20), &file(300, 300), cut).unwrap();
+            assert_eq!(density(&out), Density::new(Unit::Inch, (300, 1), (300, 1)), "cut: {cut}");
+        }
+        // 4 × 4 in `psd`: made 4 × 6 here, to tell the quarter turn.
+        let mut tall = file(300, 200);
+        tall[14..18].copy_from_slice(&6u32.to_be_bytes());
+        assert_eq!(density(&encode(&img(4, 6), &tall, false).unwrap()), Density::new(Unit::Inch, (300, 1), (200, 1)));
+        assert_eq!(density(&encode(&img(6, 4), &tall, false).unwrap()), Density::new(Unit::Inch, (200, 1), (300, 1)));
+    }
+
+    /// Audit M30.6: the pixels are written in RGB, so a grey or CMYK profile does not go with them;
+    /// an RGB one does, and changes no pixel.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn only_an_rgb_profile_is_written_back() {
+        let rgb = include_bytes!("../assets/icc/AdobeCompat-v2.icc").to_vec();
+        let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(30, 20, |x, _| image::Rgb([(x * 8) as u8, 100, 200])));
+        for space in [b"GRAY", b"CMYK", b"RGB "] {
+            let mut icc = rgb.clone();
+            icc[16..20].copy_from_slice(space);
+            let out = encode(&img, &with_resources(&crate::meta_write::resource(1039, &icc)), false).unwrap();
+            assert_eq!(metadata(&out).unwrap().icc, (space == b"RGB ").then_some(icc), "{space:?}");
+            assert_eq!(crate::decode::decode_full(&out, "x.psd").unwrap().to_rgb8(), img.to_rgb8());
+        }
     }
 
     /// The resolution info (1005) goes with the Photoshop block of a file converted from the PSD:

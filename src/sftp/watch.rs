@@ -34,7 +34,7 @@ fn at(us: u64) -> tokio::time::Instant {
 /// When a connection last answered.
 #[derive(Default)]
 pub(super) struct Watch {
-    heard: AtomicU64,
+    pub(super) heard: AtomicU64,
 }
 
 impl Watch {

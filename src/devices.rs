@@ -205,7 +205,7 @@ fn is_external(dev: &str) -> bool {
 #[cfg(target_os = "linux")]
 pub(crate) fn on_external(path: &Path) -> bool {
     let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-    disk_of(&mounts, &real_on_this_computer(path).to_string_lossy()).and_then(|d| d.strip_prefix("/dev/")).is_some_and(is_external)
+    disk_of(&mounts, &real_on_this_computer(path).to_string_lossy()).is_some_and(|disk| internal::external_below(Path::new("/dev"), Path::new("/sys/class/block"), disk))
 }
 
 /// `is_external` with `block` in place of /sys/class/block (a folder made by a test). A disk on
@@ -247,10 +247,18 @@ pub fn unplugged_name(old: &[Device], new: &[Device], base: &str, current: &str)
     old.iter().find(went).map(|d| d.name.clone())
 }
 
+/// Tests: each of these folders, a real path, is the top of a disk for `mount_of`.
+#[cfg(test)]
+pub(crate) static TOPS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 /// Where the disk that holds the absolute `path` of this computer is mounted, the deepest above it
 /// as it is written (no link followed): only the mount table is read, never the disk. `None` on
 /// Windows, where a disk unplugged takes its root with it.
 pub fn mount_of(path: &str) -> Option<String> {
+    #[cfg(test)]
+    if let Some(top) = TOPS.lock().unwrap().iter().find(|top| std::path::Path::new(path).starts_with(top)) {
+        return Some(top.clone());
+    }
     let mounts = if cfg!(windows) { return None } else { std::fs::read_to_string("/proc/self/mounts").ok()? };
     mount_in(&mounts, path).map(|(_, mount, _)| mount)
 }
@@ -887,18 +895,19 @@ mod tests {
     /// "1a2b3c4d"), and gvfs writes it as it is at the end of its mount name. The serial was
     /// recognised only in upper case: a file of such a phone handed over by the file manager
     /// stayed on gvfs, and the phone showed up twice (its gvfs mount and its direct connection).
+    /// The names and the serials are made up.
     #[test]
     fn gvfs_phone_with_a_lower_case_serial() {
         let phone = |serial: &str| Device { name: "Phone".into(), path: format!("mtp://{serial}/"), phone: true, serial: Some(serial.into()), block: None, internal: false };
-        let gvfs = "/run/user/1000/gvfs/mtp:host=Google_Pixel_7_1a2b3c4d5e6f/Internal shared storage/DCIM/a.jpg";
-        assert_eq!(direct_address(gvfs, &[phone("1a2b3c4d5e6f")]).as_deref(), Some("mtp://1a2b3c4d5e6f/Internal shared storage/DCIM/a.jpg"));
-        let mixed = "/run/user/1000/gvfs/mtp:host=OnePlus_Nord_ab12CD34/DCIM/";
-        assert_eq!(direct_address(mixed, &[phone("ab12CD34")]).as_deref(), Some("mtp://ab12CD34/DCIM/"));
+        let gvfs = "/run/user/1000/gvfs/mtp:host=Made_Up_Phone_fake0serial1/Internal shared storage/DCIM/a.jpg";
+        assert_eq!(direct_address(gvfs, &[phone("fake0serial1")]).as_deref(), Some("mtp://fake0serial1/Internal shared storage/DCIM/a.jpg"));
+        let mixed = "/run/user/1000/gvfs/mtp:host=Made_Up_Nord_fake00SERIAL/DCIM/";
+        assert_eq!(direct_address(mixed, &[phone("fake00SERIAL")]).as_deref(), Some("mtp://fake00SERIAL/DCIM/"));
         // The list of devices and the gvfs mount of a phone by its serial (`scan`, `gvfs_mount`).
-        let entry = "mtp:host=Google_Pixel_7_1a2b3c4d5e6f";
-        assert_eq!(gvfs_name(entry, &["1a2b3c4d5e6f"]), Some(("Google Pixel 7".into(), Some("1a2b3c4d5e6f".into()))));
+        let entry = "mtp:host=Made_Up_Phone_fake0serial1";
+        assert_eq!(gvfs_name(entry, &["fake0serial1"]), Some(("Made Up Phone".into(), Some("fake0serial1".into()))));
         // A phone the direct connection does not see: its name as gvfs writes it, no serial.
-        assert_eq!(gvfs_name(entry, &[]), Some(("Google Pixel 7 1a2b3c4d5e6f".into(), None)));
+        assert_eq!(gvfs_name(entry, &[]), Some(("Made Up Phone fake0serial1".into(), None)));
         assert_eq!(gvfs_name("mtp:host=Maker_tablet_notebook", &["other123"]), Some(("Maker tablet notebook".into(), None)));
     }
 
@@ -924,7 +933,7 @@ mod tests {
     #[test]
     fn mount_reply() {
         assert_eq!(gvariant_path("('/run/media/me/Backup Linux',)\n").as_deref(), Some("/run/media/me/Backup Linux"));
-        assert_eq!(gvariant_path("(\"/run/media/me/Pier's\",)").as_deref(), Some("/run/media/me/Pier's"));
+        assert_eq!(gvariant_path("(\"/run/media/me/Made-up's\",)").as_deref(), Some("/run/media/me/Made-up's"));
         assert_eq!(gvariant_path("()"), None);
         let e = "Error mounting /dev/sdb1: GDBus.Error:org.freedesktop.UDisks2.Error.AlreadyMounted: Device /dev/sdb1 is already mounted at `/run/media/me/SD CARD'.";
         assert_eq!(already_mounted(e).as_deref(), Some("/run/media/me/SD CARD"));
@@ -942,11 +951,12 @@ mod tests {
         assert_eq!(it.told_in("error-mount", &not_allowed(e.into())), "Impossibile aprire il disco.\n(il sistema non ha dato il permesso)");
     }
 
+    /// The names and the serials are made up.
     #[test]
     fn names() {
         let name = |e| gvfs_name(e, &[]).map(|(n, s)| (n, s.unwrap_or_default()));
         assert_eq!(name("gphoto2:host=Xiaomi_POCO_X7_Pro_ABCD1234EFGH5678"), Some(("Xiaomi POCO X7 Pro".into(), "ABCD1234EFGH5678".into())));
-        assert_eq!(name("mtp:host=SAMSUNG_Galaxy_S24_R5CX12345AB"), Some(("SAMSUNG Galaxy S24".into(), "R5CX12345AB".into())));
+        assert_eq!(name("mtp:host=MADEUP_Phone_FAKESERIAL01"), Some(("MADEUP Phone".into(), "FAKESERIAL01".into())));
         assert_eq!(name("mtp:host=Pixel"), Some(("Pixel".into(), String::new())));
         assert_eq!(gvfs_name("smb-share:server=nas,share=photos", &[]), None);
         assert_eq!(unescape_mount("/mnt/Sea\\040photos"), "/mnt/Sea photos");

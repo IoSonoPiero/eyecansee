@@ -358,6 +358,7 @@ pub fn watch(tx: Sender<Msg>, ctx: Context) {
 
 #[cfg(test)]
 mod tests {
+    // The servers, shares, disks and folders of these tests are made up.
     use super::*;
 
     /// #429: the shares mounted as folders, with their names; not gvfs' own folder, not the

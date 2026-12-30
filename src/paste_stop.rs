@@ -45,6 +45,22 @@ pub(crate) async fn wait() {
     }
 }
 
+/// `f`, a folder being read for a copy, or `CANCELLED` as soon as `cancel` is set (audit 30/12
+/// T30c.1): looked at between two folders only, Cancel did nothing while a server went on listing one.
+/// Not on a phone: a request to it dropped half way leaves its session out of step.
+/// `f` on the heap, as in `place_watch::watched`.
+pub(crate) async fn unless_cancelled<T>(cancel: &AtomicBool, f: impl Future<Output = Result<T, crate::source::Error>>) -> Result<T, crate::source::Error> {
+    let mut f = Box::pin(f);
+    loop {
+        tokio::select! {
+            r = &mut f => return r,
+            () = tokio::time::sleep(std::time::Duration::from_millis(100)) => if cancel.load(Ordering::Relaxed) {
+                return Err(CANCELLED);
+            }
+        }
+    }
+}
+
 /// What the writer ends with.
 pub(crate) const CANCELLED: crate::source::Error = ("error-cancelled", String::new());
 

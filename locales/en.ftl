@@ -501,6 +501,12 @@ transfer-links-heading = { $n ->
 }
 transfer-links-why = Links to folders are not copied in two cases: on an FTP server, and when they lead back into the folders being copied.
 transfer-links-why-moved = Links to folders stay where they were, with the folder that holds them, in two cases: on an FTP server, and when they lead back into the folders being moved.
+transfer-links-out-heading = { $n ->
+    [one] 1 link skipped
+   *[other] { $n } links skipped
+}
+transfer-links-out-why = They lead out of the folder being copied, so they are not copied.
+transfer-links-out-why-moved = They lead out of the folder being moved, so they stay where they were, with the folder that holds them.
 notice-guide = More in the guide (F1).
 error-move-same-item = Move stopped: the destination already has **{ $detail }**, and it is the same item, reached through another address or a link.
     It stayed as it was.
@@ -582,7 +588,7 @@ error-phone-space = Not enough free space on the phone for **{ $detail }**.
 error-phone-not-made = The phone did not create **"{ $detail }"** and gives no reason. Try another name or another folder.
 error-phone-not-made-brief = the phone did not create it and gives no reason
 error-cancelled = Cancelled.
-error-too-deep = Copy stopped: too many folders one inside another in **{ $detail }**
+error-too-deep = Too many folders one inside another in **{ $detail }**
 menu-about = About EyeCanSee
 menu-meta = Metadata boxes
 about-slogan = Photos, videos, 3D, CAD and PDFs: one program.
@@ -1385,6 +1391,8 @@ error-drawing-too-many-placed = The drawing repeats its blocks more than { $max 
 error-model-needs-too-much-memory = The file would take too much memory to open.
 # A model that places the same parts so many times that reading them again would take too long: no number.
 error-model-takes-too-long = The model repeats its parts so many times that it would take too long to open.
+# A model not exported as GLB: the file cannot be larger than 4 GB.
+error-model-glb-too-large = The new GLB would be too large: at most 4 GB.
 # A STEP, IGES or BREP model on which the CAD engine, a program of its own, worked longer than its time: it was stopped (#175). $seconds: 120 in the viewer, 15 for a thumbnail.
 error-model-timeout = The CAD engine took too long on this model and was stopped (after { $seconds } seconds).
 # A STEP, IGES or BREP model that needed more memory than the CAD engine may take (4 GB): it was stopped (#175).
@@ -1419,6 +1427,7 @@ error-drawing-too-many-entities-brief = more than { $max } million elements
 error-drawing-too-many-placed-brief = blocks repeated more than { $max } million times
 error-model-needs-too-much-memory-brief = too much memory to open
 error-model-takes-too-long-brief = parts repeated too many times
+error-model-glb-too-large-brief = the new GLB would be too large: at most 4 GB
 error-model-timeout-brief = took too long to read
 error-model-memory-brief = needs too much memory
 error-model-no-surfaces-brief = no surfaces to show

@@ -119,9 +119,9 @@ struct Files {
 type Read = Result<usize, String>;
 
 impl Files {
-    /// `None` without `EYECANSEE_OCCT`.
-    fn new(name: &str) -> Option<Self> {
-        let engine = PathBuf::from(std::env::var_os("EYECANSEE_OCCT")?);
+    /// Fails without `EYECANSEE_OCCT`: whoever starts these tests wants them done.
+    fn new(name: &str) -> Self {
+        let engine = PathBuf::from(std::env::var_os("EYECANSEE_OCCT").expect("EYECANSEE_OCCT"));
         let dir = Scratch::new(&format!("eyecansee-occt-engine-{name}"));
         let folder = dir.join("folder");
         std::fs::create_dir_all(folder.join("inner")).unwrap();
@@ -134,7 +134,7 @@ impl Files {
         files.face("inner/inner.stp", 7);
         files.face("../other/outside.stp", 7);
         files.face("../other/beside.stp", 7);
-        Some(files)
+        files
     }
 
     fn face(&self, name: &str, sides: usize) {
@@ -172,7 +172,7 @@ impl Files {
 #[test]
 #[ignore = "needs the CAD engine: EYECANSEE_OCCT"]
 fn occt_engine_parts_beside_live() {
-    let Some(f) = Files::new("parts-beside") else { return };
+    let f = Files::new("parts-beside");
     for k in 0..4 {
         let mut name = [""; 4];
         name[k] = "beside.stp";
@@ -189,7 +189,7 @@ fn occt_engine_parts_beside_live() {
 #[test]
 #[ignore = "needs the CAD engine: EYECANSEE_OCCT"]
 fn occt_engine_parts_beside_by_path_live() {
-    let Some(f) = Files::new("parts-by-path") else { return };
+    let f = Files::new("parts-by-path");
     let whole = step_text(&f.folder.join("beside.stp"));
     let slashes = f.folder.to_str().unwrap().replace('\\', "/");
     let mut taken = vec![
@@ -364,7 +364,7 @@ fn paths_elsewhere(f: &Files) -> Vec<String> {
 #[test]
 #[ignore = "needs the CAD engine: EYECANSEE_OCCT"]
 fn occt_engine_parts_outside_live() {
-    let Some(f) = Files::new("parts-outside") else { return };
+    let f = Files::new("parts-outside");
     let outside = step_text(&f.outside());
     let refused = [names_elsewhere(&f), paths_elsewhere(&f)].concat();
     for name in &refused {
@@ -397,7 +397,7 @@ fn occt_engine_parts_elsewhere_not_opened_live() {
     use std::io::Read as _;
     use std::os::fd::FromRawFd;
     use std::os::unix::ffi::OsStrExt;
-    let Some(f) = Files::new("parts-not-opened") else { return };
+    let f = Files::new("parts-not-opened");
     let other = f.dir.join("other");
     // SAFETY: no pointers; the descriptor, when there is one, is this `File`'s alone.
     let mut events = unsafe {
@@ -433,7 +433,7 @@ fn occt_engine_parts_elsewhere_not_opened_live() {
 #[test]
 #[ignore = "needs the CAD engine: EYECANSEE_OCCT"]
 fn occt_engine_parts_of_parts_live() {
-    let Some(f) = Files::new("parts-of-parts") else { return };
+    let f = Files::new("parts-of-parts");
     let middle = |part: &str| {
         let mut s = Step::new();
         s.face(6);
@@ -458,7 +458,7 @@ fn occt_engine_parts_of_parts_live() {
 #[test]
 #[ignore = "needs the CAD engine: EYECANSEE_OCCT"]
 fn occt_engine_parts_windows_paths_live() {
-    let Some(f) = Files::new("parts-paths") else { return };
+    let f = Files::new("parts-paths");
     assert_eq!(f.parts(&["BESIDE.STP"]), Ok(3));
     let outside = step_text(&f.outside());
     let model = f.model.display().to_string();

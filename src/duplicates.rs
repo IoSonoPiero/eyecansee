@@ -281,9 +281,10 @@ async fn collect(op: &Store, dir: &str, sub: bool, p: &Progress) -> Result<Vec<F
 
 /// The same file reached by two paths (a link to it, or to a folder of it) is one file, not two
 /// copies: deleting the "copy" would delete it. The path that goes through no link stays, or else
-/// the first found; the others count as examined. The paths of those not told go in `unknown`.
+/// the first found; the others count as examined. So two names of one file (hard links, audit 30/12
+/// N50.5): the first stays. The paths of those not told go in `unknown`.
 async fn distinct(op: &Store, files: Vec<File>, unknown: &mut HashSet<String>, p: &Progress) -> Vec<File> {
-    let (mut seen, mut out) = (HashMap::new(), Vec::new());
+    let (mut seen, mut names, mut out) = (HashMap::new(), HashMap::new(), Vec::new());
     for f in files {
         let Some(real) = op.identity(&f.path).await else {
             unknown.insert(f.path.clone());
@@ -295,12 +296,31 @@ async fn distinct(op: &Store, files: Vec<File>, unknown: &mut HashSet<String>, p
             if f.path == real {
                 out[i] = f;
             }
+        } else if let Some(file) = more_names(op, &f.path).await
+            && *names.entry(file).or_insert(out.len()) != out.len()
+        {
+            p.examined.fetch_add(1, Ordering::Relaxed);
         } else {
             seen.insert(real, out.len());
             out.push(f);
         }
     }
     out
+}
+
+/// What tells the file `path` of this computer from any other, when it has more than one name.
+#[cfg(unix)]
+async fn more_names(op: &Store, path: &str) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let file = op.local_file(path)?;
+    let meta = tokio::task::spawn_blocking(move || file.metadata()).await.ok()?.ok()?;
+    (meta.nlink() > 1).then(|| (meta.dev(), meta.ino()))
+}
+
+// ponytail: on Windows the names of a file are not told (NTFS has them): GetFileInformationByHandle, if it matters
+#[cfg(not(unix))]
+async fn more_names(_: &Store, _: &str) -> Option<(u64, u64)> {
+    None
 }
 
 /// Tells the files of a group from links to files on FTP, where they have no identity (FTPFC,
@@ -488,5 +508,30 @@ mod tests {
         // x.jpg reached as A/x.jpg, B/x.jpg, l.jpg, A/up/A/x.jpg… is one file, shown by the path
         // that goes through no link (deleting it frees the space); c.jpg is the only copy.
         assert_eq!(groups, [["c.jpg", "A/x.jpg"]]);
+    }
+
+    /// Audit 30/12 N50.5: two names of one file (hard links) are no copies: deleting one frees nothing. A
+    /// real copy beside them still is.
+    #[cfg(unix)]
+    #[test]
+    fn two_names_of_a_file_are_not_copies() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-dup-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.png"), b"made up").unwrap();
+        std::fs::hard_link(dir.join("a.png"), dir.join("b.png")).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        let groups = || {
+            let p = Progress::default();
+            let groups = rt.block_on(find(&op, "", true, &p)).unwrap();
+            assert_eq!(p.found.into_inner(), p.examined.into_inner(), "the bar does not come to its end");
+            groups.into_iter().map(|g| g.files.into_iter().map(|f| f.path).collect::<Vec<_>>()).collect::<Vec<_>>()
+        };
+        let one = groups();
+        std::fs::write(dir.join("c.png"), b"made up").unwrap();
+        let copy = groups();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((one, copy), (vec![], vec![vec!["a.png".to_string(), "c.png".to_string()]]));
     }
 }

@@ -108,7 +108,7 @@ impl App {
         // With the filter on, what it hides too (audit 6/12 F.1).
         let taken = self.names_of(dir).and_then(|l| taken(l.dirs.iter().chain(l.files.iter().map(|f| &f.path)).map(|p| source::name(p)), name, old, folds));
         let store = self.loader.as_ref().map(|l| l.store());
-        name_problem_in(store.as_ref(), folds, name, taken.is_some()).map(|id| self.i18n.t(id))
+        name_problem_in(store.as_ref(), dir, folds, name, taken.is_some()).map(|id| self.i18n.t(id))
     }
 
     /// Asks the place whether `dir` tells capitals apart, once per window (`Folds::ask`; `fresh`:

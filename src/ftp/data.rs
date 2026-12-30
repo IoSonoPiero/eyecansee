@@ -35,7 +35,7 @@ pub(super) async fn open_data(s: &mut Stream, tls: Option<&tokio_rustls::TlsConn
         answer.await?;
         return Ok(Box::new(tcp));
     };
-    let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| FtpError::SecureError(e.to_string()))?;
+    let name = rustls::pki_types::ServerName::try_from(crate::source::bare_host(host).to_string()).map_err(|e| FtpError::SecureError(e.to_string()))?;
     let handshake = async { tls.connect(name, tcp).await.map_err(FtpError::ConnectionError) };
     let (_, data) = tokio::try_join!(answer, handshake)?;
     Ok(Box::new(data))
@@ -79,7 +79,8 @@ pub(super) async fn resync(s: &mut Stream) -> Result<(), FtpError> {
 
 /// The chunks of a copy sent, all of them, or up to what ended them, returned: an error of theirs,
 /// or Cancel (`paste_stop`), heeded at once, in the middle of a chunk and before those already read.
-pub(super) async fn send_chunks(d: &mut Data, chunks: &mut crate::source::ChunksIn) -> Result<Option<Error>, FtpError> {
+/// `sent`: their bytes.
+pub(super) async fn send_chunks(d: &mut Data, chunks: &mut crate::source::ChunksIn, sent: &mut u64) -> Result<Option<Error>, FtpError> {
     loop {
         let chunk = tokio::select! {
             biased;
@@ -94,8 +95,9 @@ pub(super) async fn send_chunks(d: &mut Data, chunks: &mut crate::source::Chunks
         tokio::select! {
             biased;
             () = crate::paste_stop::wait() => return Ok(Some(crate::paste_stop::CANCELLED)),
-            sent = waited(async { d.write_all(&chunk).await.map_err(FtpError::ConnectionError) }) => sent?,
+            gone = waited(async { d.write_all(&chunk).await.map_err(FtpError::ConnectionError) }) => gone?,
         }
+        *sent += chunk.len() as u64;
         crate::place_watch::arrived(chunk.len() as u64);
     }
 }
@@ -103,16 +105,41 @@ pub(super) async fn send_chunks(d: &mut Data, chunks: &mut crate::source::Chunks
 /// The end of a transfer: the data connection closed (`writing`: flushed and shut first), then
 /// the server's "transfer complete".
 pub(super) async fn close_data(s: &mut Stream, mut data: Data, writing: bool) -> Result<(), FtpError> {
+    const DONE: &[Status] = &[Status::ClosingDataConnection, Status::RequestedFileActionOk];
     if writing {
         data.flush().await.map_err(FtpError::ConnectionError)?;
         data.shutdown().await.map_err(FtpError::ConnectionError)?;
         // Until the server closes its side too: a socket closed while the server's own TLS
         // close is still arriving is reset, and a Synology then dropped the end of the file
-        // (10 MB arrived as 9.3-9.5 MB over FTPS).
-        let _ = tokio::time::timeout(WAIT, async { data.read_to_end(&mut Vec::new()).await }).await;
+        // (10 MB arrived as 9.3-9.5 MB over FTPS). Or until it says that it has the file: one that left its
+        // side open was waited for as long as its answer, and taken for silent (audit 30/12 T30c.3).
+        let (mut end, mut answer) = (Vec::new(), std::pin::pin!(s.read_response_in(DONE)));
+        tokio::select! {
+            done = &mut answer => return done.map(drop),
+            _ = data.read_to_end(&mut end) => {}
+            // One that waits for this side to close whole before both.
+            _ = tokio::time::sleep(WAIT / 3) => {}
+        }
+        drop(data);
+        return answer.await.map(drop);
     }
     drop(data);
-    s.read_response_in(&[Status::ClosingDataConnection, Status::RequestedFileActionOk]).await.map(|_| ())
+    s.read_response_in(DONE).await.map(drop)
+}
+
+/// The file `path`, just sent with `sent` bytes and said received, as its server has it now: an error when it has
+/// not all of them (audit 30/12 T30b.1: a move then deleted the original). `None` too when the server does
+/// not say how large it is.
+pub(super) async fn not_whole(s: &mut Stream, path: &str, sent: u64) -> Result<Option<Error>, FtpError> {
+    let there = match waited(s.size(super::abs(path))).await {
+        Ok(there) => there as u64,
+        Err(FtpError::UnexpectedResponse(_) | FtpError::BadResponse) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if there != sent {
+        log!("ftp: write {path:?}: {sent} bytes sent and said received, there: {there}");
+    }
+    Ok((there != sent).then(|| (crate::source::arrived::NOT_WHOLE, crate::source::name(path).to_string())))
 }
 
 /// Where to open a data connection: the port from EPSV (IPv6) or PASV (IPv4), at the address of
@@ -155,7 +182,8 @@ async fn annsrv_no_chunk_goes_after_cancel() {
     }
     drop(tx);
     let cancel = std::sync::Arc::new(AtomicBool::new(false));
-    let sending = crate::paste_stop::heeded(&cancel, send_chunks(&mut d, &mut chunks));
+    let mut counted = 0;
+    let sending = crate::paste_stop::heeded(&cancel, send_chunks(&mut d, &mut chunks, &mut counted));
     let press = async {
         // Taken by the server: the first chunk is under way, and stops there.
         server.read_exact(&mut [0; 1 << 10]).await.unwrap();

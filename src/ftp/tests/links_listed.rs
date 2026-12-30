@@ -128,9 +128,8 @@ fn lists_links_by_greeting() {
 #[ignore = "needs a real FTP server with the data made: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD"]
 fn links_live() {
     use crate::source::{Deletion, Store, TRASH_DIR};
-    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
     let top = std::env::var("EYECANSEE_FTP_DIR").unwrap_or_default();
-    let target = crate::ftp::Target { host: var("EYECANSEE_FTP_HOST"), port: var("EYECANSEE_FTP_PORT").parse().unwrap(), user: var("EYECANSEE_FTP_USER"), password: var("EYECANSEE_FTP_PASSWORD"), secure: false };
+    let target = crate::test_live::ftp_target();
     let server = Server::shared(target);
     let op = Store::Ftp(server.clone());
     let mut wrong = Vec::new();
@@ -204,9 +203,8 @@ fn links_live() {
 #[ignore = "needs a real FTP server with the data made: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD"]
 fn spaces_live() {
     use crate::source::{Deletion, Store};
-    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
     let top = std::env::var("EYECANSEE_FTP_DIR").unwrap_or_default();
-    let target = crate::ftp::Target { host: var("EYECANSEE_FTP_HOST"), port: var("EYECANSEE_FTP_PORT").parse().unwrap(), user: var("EYECANSEE_FTP_USER"), password: var("EYECANSEE_FTP_PASSWORD"), secure: false };
+    let target = crate::test_live::ftp_target();
     let server = Server::shared(target);
     let op = Store::Ftp(server.clone());
     let mut wrong = Vec::new();

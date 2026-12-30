@@ -1,7 +1,7 @@
 //! Windows (#377, Piero, 30/11): a file a paste replaces goes to the Recycle Bin, so `ReplaceFileW`
 //! (`local::put_over`) cannot give the new file what is not content of the old one. Given here as
 //! it did: the other streams (`Zone.Identifier`) not already in the new file, the creation time,
-//! the attributes and the permissions (the ACL). What the disk refuses is skipped, as
+//! the attributes, the encryption of Windows (EFS) and the permissions (the ACL). What the disk refuses is skipped, as
 //! `ReplaceFileW` did with `REPLACEFILE_IGNORE_ACL_ERRORS` and `REPLACEFILE_IGNORE_MERGE_ERRORS`.
 
 use std::ffi::OsString;
@@ -11,7 +11,7 @@ use std::time::SystemTime;
 
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, GetFileSecurityW, GetSecurityDescriptorControl, PROTECTED_DACL_SECURITY_INFORMATION, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERITED, SE_DACL_PROTECTED, SetFileSecurityW, SetSecurityDescriptorControl, UNPROTECTED_DACL_SECURITY_INFORMATION};
-use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM, FindClose, FindFirstStreamW, FindNextStreamW, FindStreamInfoStandard, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW, WIN32_FIND_STREAM_DATA};
+use windows_sys::Win32::Storage::FileSystem::{EncryptFileW, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_ENCRYPTED, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM, FindClose, FindFirstStreamW, FindNextStreamW, FindStreamInfoStandard, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW, WIN32_FIND_STREAM_DATA};
 
 /// The attributes a file can be given back (the others belong to the disk: compressed, sparse…).
 const KEPT: u32 = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
@@ -41,9 +41,15 @@ pub(super) fn take(real: &Path, temp: &Path) -> Like {
         }
     }
     // SAFETY: a NUL-terminated wide string alive for the call.
-    let attributes = unsafe { GetFileAttributesW(wide(real).as_ptr()) };
+    let read = |file: &Path| Some(unsafe { GetFileAttributesW(wide(file).as_ptr()) }).filter(|a| *a != INVALID_FILE_ATTRIBUTES);
+    let attributes = read(real);
+    let encrypted = |a: Option<u32>| a.is_some_and(|a| a & FILE_ATTRIBUTE_ENCRYPTED != 0);
+    // SAFETY: as above.
+    if encrypted(attributes) && !encrypted(read(temp)) && unsafe { EncryptFileW(wide(temp).as_ptr()) } == 0 {
+        log!("replace {real:?}: not encrypted by Windows as the old file: {}", std::io::Error::last_os_error());
+    }
     Like {
-        attributes: (attributes != INVALID_FILE_ATTRIBUTES).then_some(attributes & KEPT),
+        attributes: attributes.map(|a| a & KEPT),
         created: real.metadata().and_then(|m| m.created()).ok(),
         security: security(real),
     }
@@ -61,7 +67,8 @@ pub(super) fn give(like: &Like, file: &Path) {
     }
     let path = wide(file);
     if let Some(attributes) = like.attributes {
-        let attributes = if attributes == 0 { FILE_ATTRIBUTE_NORMAL } else { attributes };
+        // To be archived, whatever the old one was: a program of backups would take the new one for already saved.
+        let attributes = attributes | FILE_ATTRIBUTE_ARCHIVE;
         // SAFETY: a NUL-terminated wide string alive for the call.
         if unsafe { SetFileAttributesW(path.as_ptr(), attributes) } == 0 {
             log!("replace {file:?}: attributes not kept: {}", std::io::Error::last_os_error());

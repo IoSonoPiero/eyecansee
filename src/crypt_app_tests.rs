@@ -122,7 +122,7 @@ fn off_with_files_in_use() {
         assert!(h.app.crypt.encrypt.is_none());
     }
     h.app.transfer = None;
-    h.app.paste_ask = Some(crate::file_dialogs::PasteAsk { dir: String::new(), conflicts: None, choices: Default::default(), all: false, dropped: None });
+    h.app.paste_ask = Some(crate::file_dialogs::PasteAsk { dir: String::new(), conflicts: None, choices: Default::default(), all: false, what: None, dropped: false });
     assert_eq!(off(&h), (busy.clone(), None), "a copy about to start");
     h.app.paste_ask = None;
     h.app.batch = Some(crate::batch_page::running(&h.app.dir, vec![a.clone()]).0);

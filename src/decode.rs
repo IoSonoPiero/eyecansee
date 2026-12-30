@@ -46,6 +46,7 @@ mod shown_size;
 pub use shown_size::{header_shown, quarter};
 
 // The depth of SVGs (audit 27/11, DS2): in `decode/svg_limit.rs`.
+mod svg_depth;
 mod svg_limit;
 // The memory resvg takes to draw an SVG (DS2N): in `decode/svg_layers.rs`.
 mod svg_layers;
@@ -268,7 +269,7 @@ fn run(kind: Kind, bytes: &[u8], name: &str) -> Result<DynamicImage> {
         Kind::Image => with_image(bytes, name),
         Kind::Jxl => jxl(bytes),
         Kind::Heif => heif(bytes),
-        Kind::Svg => svg(bytes),
+        Kind::Svg => svg(bytes).map(|(img, _)| img),
         // A RAW rawler cannot read (a camera missing from its list, such as the Phase One P40+):
         // ImageMagick, told the format, develops it at full size where it has LibRaw. Read by its
         // content instead, as below, it gave only the small TIFF thumbnail inside (304×220, #7).
@@ -296,10 +297,14 @@ pub fn decode(bytes: &[u8], name: &str) -> std::result::Result<ColorImage, Strin
     let turbo = bytes.starts_with(&[0xFF, 0xD8, 0xFF]).then(|| jpeg_scaled_sized(bytes, MAX_SIDE).or_else(|_| jpeg_scaled_sized(bytes, u32::MAX)).ok()).flatten();
     let (img, own) = match turbo {
         Some((img, own)) => (img, Some(own)),
+        // Its own size from the reading that draws it, not from another one.
+        None if is_svg(name) => match svg(bytes) {
+            Ok((img, own)) => (img, Some(own)),
+            Err(e) => (otherwise(Kind::Svg, Err(e), bytes, name)?, None),
+        },
         None => (decode_any(bytes, name)?, None),
     };
-    let svg = (kind(name) == Some(Kind::Svg)).then(|| svg_header(bytes)).flatten();
-    let [w, h] = svg.map(|h| h.size).or(own).unwrap_or([img.width(), img.height()]);
+    let [w, h] = own.unwrap_or([img.width(), img.height()]);
     Ok(to_color_image(fit_texture(img)).with_source_size(eframe::egui::vec2(w as f32, h as f32)))
 }
 
@@ -379,15 +384,21 @@ fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Fai
         return Ok(cad_picture(bytes, name, CAD_SIDE)?);
     }
     let kind = kind(name).unwrap_or(Kind::Image);
+    otherwise(kind, run(kind, bytes, name), bytes, name)
+}
+
+/// The picture `first` of the file `bytes`, read as the `kind` its name says; if it could not be, read
+/// by its content.
+fn otherwise(kind: Kind, first: Result<DynamicImage>, bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Failed> {
     // Wrong extension (e.g. an iPhone HEIC saved as .jpg): look at the content, then try
     // ImageMagick. The error shown is still the one from the decoder chosen by the extension (or,
     // for a format only ImageMagick reads, that it is missing: `magick_after`).
-    // A picture too large is not handed to the next decoder (`pixel_limit`).
-    let img = run(kind, bytes, name)
+    // A picture too large, or a RAW refused, is not handed to the next decoder (`last_word`).
+    let img = first
         // Neither HEIF nor JPEG XL inside: `image` recognises the rest from the content (a PNG named
         // .heic failed in builds without ImageMagick to fall back on).
         .or_else(|e| match sniff(bytes).unwrap_or(Kind::Image) {
-            _ if too_large(&*e) => Err(e),
+            _ if last_word(&*e) => Err(e),
             k if k != kind => run(k, bytes, name).map_err(|_| e),
             _ => Err(e),
         })
@@ -396,8 +407,15 @@ fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Fai
     Ok(img)
 }
 
-fn too_large(e: &(dyn Error + Send + Sync)) -> bool {
-    crate::pixel_limit::is_too_large(&e.to_string())
+/// An error after which no other reader is tried: a picture too large, or a RAW refused for what it
+/// declares (`refused_raw`; D532).
+fn last_word(e: &(dyn Error + Send + Sync)) -> bool {
+    crate::pixel_limit::is_too_large(&e.to_string()) || refused_raw(e)
+}
+
+/// Is `e` that of a RAW refused for what it declares (`raw`)?
+fn refused_raw(e: &(dyn Error + Send + Sync)) -> bool {
+    e.to_string().starts_with(crate::fault::JOB_UNREADABLE)
 }
 
 /// Without an RGBA copy in between: on a UHD photo the copy took as long as a third of the decoding.
@@ -553,8 +571,7 @@ pub fn header(bytes: &[u8], name: &str) -> Option<Header> {
 /// fonts: the size does not depend on them. Shown rasterised at `SVG_SIDE`, but that is not the file's.
 fn svg_header(bytes: &[u8]) -> Option<Header> {
     let tree = svg_tree(bytes, usvg_plain()).ok()?;
-    let size = tree.size();
-    Some(Header { format: "SVG".into(), size: [size.width().round() as u32, size.height().round() as u32], color: None })
+    Some(Header { format: "SVG".into(), size: svg_own(&tree), color: None })
 }
 
 /// HEIC and AVIF. libheif applies the container's rotations and mirroring by itself.
@@ -572,7 +589,8 @@ fn heif(bytes: &[u8]) -> Result<DynamicImage> {
     Ok(DynamicImage::ImageRgba8(RgbaImage::from_raw(w, h, data).ok_or("HEIF: inconsistent dimensions")?))
 }
 
-fn svg(bytes: &[u8]) -> Result<DynamicImage> {
+/// An SVG drawn at `SVG_SIDE`, with the size it declares.
+fn svg(bytes: &[u8]) -> Result<(DynamicImage, [u32; 2])> {
     svg_sized(bytes, SVG_SIDE, usvg_options())
 }
 
@@ -592,7 +610,7 @@ pub fn cad_render(d: &crate::cad::Drawing, side: u32, region: Option<([f32; 4], 
     };
     let Some(([x, y, w, h], [ow, oh])) = region else {
         let img = svg_sized(d.svg(side, 1.0)?.as_bytes(), side as f32, crate::cad_svg::options()).map_err(|e| not_drawn(e.to_string()))?;
-        return Ok(img.into_rgba8());
+        return Ok(img.0.into_rgba8());
     };
     let (sx, sy) = (ow as f32 / w.max(f32::MIN_POSITIVE), oh as f32 / h.max(f32::MIN_POSITIVE));
     let tree = usvg::Tree::from_data(d.svg_part(side, 1.0 / sx, Some([x, y, w, h].map(f64::from)))?.as_bytes(), &crate::cad_svg::options()).map_err(|e| not_drawn(e.to_string()))?;
@@ -610,20 +628,26 @@ pub(crate) fn pixmap_rgba(pixmap: &tiny_skia::Pixmap) -> RgbaImage {
     RgbaImage::from_raw(pixmap.width(), pixmap.height(), data.collect()).unwrap_or_default()
 }
 
-fn svg_sized(bytes: &[u8], side: f32, options: usvg::Options<'static>) -> Result<DynamicImage> {
+fn svg_sized(bytes: &[u8], side: f32, options: usvg::Options<'static>) -> Result<(DynamicImage, [u32; 2])> {
     svg_within(bytes, side, options, svg_layers::LAYERS_MOST)
 }
 
-/// The SVG `bytes` drawn at `side`, or smaller when at `side` the layers resvg makes to draw it
-/// would take more than `most` (DS2N, Piero 19/12: drawn smaller, not refused).
-fn svg_within(bytes: &[u8], side: f32, options: usvg::Options<'static>, most: svg_layers::Layers) -> Result<DynamicImage> {
+/// The size `tree` declares, in whole pixels.
+fn svg_own(tree: &usvg::Tree) -> [u32; 2] {
+    [tree.size().width().round() as u32, tree.size().height().round() as u32]
+}
+
+/// The SVG `bytes`, with its own size (`svg_own`), drawn at `side`, or smaller when at `side` the layers resvg makes to draw it
+/// would take more than `most` (DS2N, Piero 19/12: drawn smaller, not refused). Refused only when
+/// they would at any size tried (`svg_layers::fit`), a file made for that.
+fn svg_within(bytes: &[u8], side: f32, options: usvg::Options<'static>, most: svg_layers::Layers) -> Result<(DynamicImage, [u32; 2])> {
     let tree = svg_tree(bytes, options)?;
     let size = tree.size();
-    let scale = svg_layers::fit(&tree, side / size.width().max(size.height()), most);
+    let scale = svg_layers::fit(&tree, side / size.width().max(size.height()), most).ok_or_else(|| format!("{}\u{1}", crate::model_limit::MEMORY))?;
     let (w, h) = ((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32);
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or("SVG: invalid dimensions")?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
-    Ok(DynamicImage::ImageRgba8(pixmap_rgba(&pixmap)))
+    Ok((DynamicImage::ImageRgba8(pixmap_rgba(&pixmap)), svg_own(&tree)))
 }
 
 #[cfg(test)]
@@ -690,11 +714,17 @@ pub fn app_icon(side: u32) -> Option<RgbaImage> {
     Some(pixmap_rgba(&pixmap))
 }
 
-/// RAW: the full-resolution preview embedded by the camera if present (fast, camera colours),
-/// otherwise full development of the sensor data.
+/// RAW: the sensor's data developed (rawler 0.8.0 gives no format's own full-size picture:
+/// `full_image` is there for one that will).
 fn raw(bytes: &[u8]) -> Result<DynamicImage> {
     let src = RawSource::new_from_slice(bytes);
-    let decoder = crate::raw_meta::raw_decoder(&src)?;
+    let decoder = crate::raw_meta::raw_decoder(&src).map_err(|e| match e {
+        rawler::RawlerError::DecoderFailed(why) if why == crate::raw_meta::COUNTS => {
+            log!("decode: RAW: {why}");
+            Box::from(crate::fault::said(crate::fault::JOB_UNREADABLE, ""))
+        }
+        e => Box::<dyn Error + Send + Sync>::from(e),
+    })?;
     crate::raw_meta::tiff_size(decoder.as_ref(), &src, bytes)?;
     let params = RawDecodeParams::default();
     let mut img = match decoder.full_image(&src, &params) {
@@ -703,21 +733,23 @@ fn raw(bytes: &[u8]) -> Result<DynamicImage> {
             crate::raw_size::dng(decoder.as_ref(), &src, bytes)?;
             let raw = decoder.raw_image(&src, &params, false)?;
             let img = RawDevelop::default().develop_intermediate(&raw)?.to_dynamic_image().ok_or("RAW: development failed")?;
-            // rawler 0.8.0 develops the DNGs of Samsung Galaxy phones (linear DNG with restart markers and
-            // black levels repeated per pixel: dnglab #805, #810) into a plain white image. Their preview
-            // is full size, so it takes the place of a development that came out of a single colour.
-            let px = img.as_bytes().len() / (img.width() as usize * img.height() as usize).max(1);
-            let flat = px > 0 && img.as_bytes().chunks_exact(px).all(|p| p == &img.as_bytes()[..px]);
-            match decoder.preview_image(&src, &params) {
-                Ok(Some(preview)) if flat => preview,
-                _ => img,
-            }
+            or_preview(img, || decoder.preview_image(&src, &params).ok().flatten())
         }
     };
     if let Some(o) = crate::raw_meta::orientation_of(decoder.as_ref(), &src, bytes) {
         img.apply_orientation(o);
     }
     Ok(img)
+}
+
+/// `img`, a RAW developed, or the camera's `preview` when it came out of a single colour: rawler 0.8.0
+/// develops the DNGs of Samsung Galaxy phones (linear DNG with restart markers and black levels
+/// repeated per pixel: dnglab #805, #810) into a plain white image, and their preview is full size.
+/// Asked for only then: it is a picture more to decode.
+fn or_preview(img: DynamicImage, preview: impl FnOnce() -> Option<DynamicImage>) -> DynamicImage {
+    let px = img.as_bytes().len() / (img.width() as usize * img.height() as usize).max(1);
+    let flat = px > 0 && img.as_bytes().chunks_exact(px).all(|p| p == &img.as_bytes()[..px]);
+    if flat { preview().unwrap_or(img) } else { img }
 }
 
 fn extra(bytes: &[u8], name: &str) -> Result<DynamicImage> {
@@ -779,6 +811,21 @@ fn heif(_: &[u8]) -> Result<DynamicImage> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The camera's preview is decoded only for a RAW that came out of a single colour.
+    #[test]
+    fn preview_only_for_a_flat_raw() {
+        let mut img = DynamicImage::new_rgb8(4, 2);
+        assert_eq!(or_preview(img.clone(), || Some(DynamicImage::new_rgb8(9, 9))).width(), 9);
+        assert_eq!(or_preview(img.clone(), || None).width(), 4);
+        img.as_mut_rgb8().unwrap().put_pixel(3, 1, image::Rgb([1, 2, 3]));
+        let mut asked = false;
+        let kept = or_preview(img, || {
+            asked = true;
+            None
+        });
+        assert!(!asked && kept.width() == 4);
+    }
 
     /// A MIFF written by ImageMagick from a JPEG with EXIF and an sRGB profile: both come back.
     #[cfg(feature = "magick")]
@@ -981,7 +1028,7 @@ pub(crate) mod tests {
     fn svg_pixels_come_unmultiplied() {
         let half = r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#ff8000" fill-opacity="0.5"/></svg>"##;
         let near = |got: [u8; 4], what: &str| assert!(got.iter().zip([255u8, 128, 0, 128]).all(|(&g, w)| g.abs_diff(w) <= 2), "{what}: {got:?}");
-        let img = svg(half.as_bytes()).unwrap().to_rgba8();
+        let img = svg(half.as_bytes()).unwrap().0.to_rgba8();
         near(img.get_pixel(img.width() / 2, img.height() / 2).0, "picture");
         near(crate::icons::render(half, 8).pixels()[4 * 8 + 4].to_srgba_unmultiplied(), "interface icon");
         // The app's icon: its pixels as tiny-skia draws them, each one unmultiplied.
@@ -1471,6 +1518,23 @@ pub(crate) mod tests {
         }
     }
 
+    /// Audit 0.80.0, N06.1: ImageMagick reads the version of an XCF with `strtoul` (a space or a sign
+    /// before the digits) and its signature in either case; the header was walked as version 0 there, or
+    /// not at all, and its layers were not counted. Here 2049 layers of 1 x 1, one more than allowed:
+    /// refused before ImageMagick's ping of all of them, when it takes the file as an XCF.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn n06_1_xcf_whose_version_is_written_otherwise() {
+        magick_init().unwrap();
+        for magic in [b"gimp xcf v 11\0", b"gimp xcf v+11\0", b"gimp xcf x011\0", b"gimp xcf v11 \0", b"gimp xcf v0110", b"GIMP XCF v011\0"] {
+            let mut file = xcf(2049, 1, true);
+            file[..14].copy_from_slice(magic);
+            let name = String::from_utf8_lossy(magic).into_owned();
+            assert!(xcf::check(&file).is_err(), "{name:?}: its layers not counted");
+            assert!(magick_size(&file, Some("xcf")).is_err(), "{name:?}: every layer read");
+        }
+    }
+
     /// Every picture under `EYECANSEE_SAMPLES` (the private collection, `notes/test-files`), by
     /// its name and renamed `.jpg` (read by its content), with its thumbnail and, for the formats
     /// handed to ImageMagick, the metadata it gives: one line each, to compare between two builds.
@@ -1518,7 +1582,10 @@ pub(crate) mod tests {
     /// groups with an opacity (drawn each on a layer of its own); `svg`: SVGs in SVGs; `a`: links;
     /// `tspan`: spans of a text; `svgz`: those spans gzipped; `image`: those spans in an SVG
     /// embedded (a data address) in an SVG one level deep; `chain`: SVGs embedded `levels` times,
-    /// each one as deep as allowed; `use`: a chain of `<use>` each naming the group before.
+    /// each one as deep as allowed; `use`: a chain of `<use>` each naming the group before;
+    /// `twice`, `both`, `spaced`: that chain with each name taken again by an empty group after, with an
+    /// `xlink:href` to nothing beside each `href`, with spaces around the address (audit 0.80.0, N25.2:
+    /// usvg reads each as the chain); `ring`: groups whose `<use>` name each other in a ring.
     fn ds2_svg(case: &str) -> (Vec<u8>, usize) {
         let (kind, levels) = case.split_once('-').unwrap();
         let levels: usize = levels.parse().unwrap();
@@ -1545,9 +1612,35 @@ pub(crate) mod tests {
             }
             "image" => (svg(&ds2_image(&svg(&body))), 2),
             // Groups each holding a `<use>` of the one before, flat in the file.
-            "use" => {
-                let chain: String = (1..=levels).map(|k| format!(r##"<g id="u{k}"><use href="#u{}"/></g>"##, k - 1)).collect();
-                (svg(&format!(r##"<defs><g id="u0">{square}</g>{chain}</defs><use href="#u{levels}"/>"##)), 2 * levels + 4)
+            "use" | "twice" | "both" | "spaced" => {
+                let named = |k: usize| match kind {
+                    "both" => format!(r##"<use href="#u{k}" xlink:href="#nothing"/>"##),
+                    "spaced" => format!(r##"<use href=" #u{k} "/>"##),
+                    _ => format!(r##"<use href="#u{k}"/>"##),
+                };
+                let chain: String = (1..=levels).map(|k| format!(r#"<g id="u{k}">{}</g>"#, named(k - 1))).collect();
+                let again: String = (0..=levels).filter(|_| kind == "twice").map(|k| format!(r#"<g id="u{k}"/>"#)).collect();
+                let body = format!(r#"<defs><g id="u0">{square}</g>{chain}</defs>{}{again}"#, named(levels));
+                (svg(&format!(r#"<g xmlns:xlink="http://www.w3.org/1999/xlink">{body}</g>"#)), 2 * levels + 5)
+            }
+            // Clip paths, masks, patterns, markers and filters each naming the next, flat in the file (N25.d1).
+            "clip" | "mask" | "pattern" | "marker" | "filter" => {
+                let one = |k: usize, next: usize| match kind {
+                    "clip" => format!(r##"<clipPath id="r{k}" clip-path="url(#r{next})">{square}</clipPath>"##),
+                    "mask" => format!(r##"<mask id="r{k}" mask="url(#r{next})"><rect width="9" height="9" fill="white"/></mask>"##),
+                    "pattern" => format!(r##"<pattern id="r{k}" width="1" height="1"><rect width="0.1" height="0.1" fill="url(#r{next}) red"/></pattern>"##),
+                    "marker" => format!(r##"<marker id="r{k}"><path d="M0 0H1V1" stroke="red" marker-end="url(#r{next})"/></marker>"##),
+                    _ => format!(r##"<filter id="r{k}"><feImage href="#i{k}"/></filter><g id="i{k}" filter="url(#r{next})">{square}</g>"##),
+                };
+                let tie = match kind { "clip" => "clip-path", "pattern" => "fill", "marker" => "marker-end", other => other };
+                let chain: String = (0..levels).map(|k| one(k, k + 1)).collect();
+                let depth = match kind { "clip" | "mask" => levels + 3, "filter" => 3 * levels + 3, _ => 2 * levels + 2 };
+                (svg(&format!(r##"<defs>{chain}</defs><path d="M0 0H0.1V0.1z" {tie}="url(#r0)"/>"##)), depth)
+            }
+            // usvg follows a ring of three or more until its own limit of depth.
+            "ring" => {
+                let ring: String = (0..levels).map(|k| format!(r##"<g id="u{k}"><use href="#u{}"/></g>"##, (k + 1) % levels)).collect();
+                (svg(&ring), usize::MAX)
             }
             // Each SVG within the limit, in groups up to it around the next one.
             "chain" => {
@@ -1583,8 +1676,11 @@ pub(crate) mod tests {
             // Each kind as deep as allowed (read), one level deeper (refused), and far deeper.
             let at = |kind: &str, more: usize| format!("{kind}-{}", SVG_MAX_DEPTH + more - ds2_svg(&format!("{kind}-0")).1);
             let edges = ["g", "o", "svg", "a", "tspan", "svgz"].into_iter().flat_map(|k| [at(k, 0), at(k, 1)]);
-            let far = ["g-1000", "g-100000", "tspan-1000", "tspan-100000", "svgz-10000", "image-10000", "chain-12", "use-62", "use-63", "use-200"].map(String::from);
-            for case in edges.chain(far) {
+            let far = ["g-1000", "g-100000", "tspan-1000", "tspan-100000", "svgz-10000", "image-10000", "chain-12", "use-61", "use-62", "use-200", "ring-3"].map(String::from);
+            // Read otherwise by us than by usvg, each counted three levels and overflowed the stack.
+            let otherwise = ["twice", "both", "spaced"].into_iter().flat_map(|k| [61, 62, 200, 500].map(|n| format!("{k}-{n}")));
+            let named = [("clip", 125), ("mask", 125), ("pattern", 63), ("marker", 63), ("filter", 41)].into_iter().flat_map(|(k, most)| [most, most + 1, 5000].map(|n| format!("{k}-{n}")));
+            for case in edges.chain(far).chain(otherwise).chain(named) {
                 let (bytes, depth) = ds2_svg(&case);
                 let name = if case.starts_with("svgz") { "deep.svgz" } else { "deep.svg" };
                 println!("ds2\t{case}");

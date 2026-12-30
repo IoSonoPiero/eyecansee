@@ -326,7 +326,6 @@ mod tests {
         assert_eq!(s(&[2.0, 3.0, -1.0], 0.0, 10.0), r#" stroke-dasharray="50.00 10.00""#);
     }
 
-    /// A grid of `n` × `n` short lines, 10 units apart.
     /// Audit M.1: a picture written once in the SVG and placed with `<use>` is drawn at every
     /// place, and kept once in the tree that draws it.
     #[test]
@@ -417,6 +416,7 @@ mod tests {
         assert!(now.data() == then.data(), "the pictures are drawn otherwise than before");
     }
 
+    /// A grid of `n` × `n` short lines, 10 units apart.
     fn grid(n: usize) -> Drawing {
         let line = |x: f64, y: f64| Item::Line { pts: vec![[x, y], [x + 5.0, y + 5.0]], color: [200; 3], fill: None, stroke: Stroke::default() };
         let items: Vec<_> = (0..n * n).map(|i| line((i % n) as f64 * 10.0, (i / n) as f64 * 10.0)).collect();

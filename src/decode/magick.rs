@@ -110,9 +110,10 @@ pub(super) fn magick_door(bytes: &[u8]) -> std::result::Result<(), String> {
 /// with `missing_said` (a RAW rawler does not know, which only ImageMagick can develop) the user
 /// is told it is missing and offered it, the first error in the log; a file with a reader of its
 /// own keeps that reader's error, the true one, and the viewer offers the download under it as a
-/// last try (`magick_addon::may_help`; Piero, 6/12/2026). A picture too large never goes to it.
+/// last try (`magick_addon::may_help`; Piero, 6/12/2026). A picture too large never goes to it, nor
+/// a RAW refused for what it declares (`last_word`).
 pub(super) fn magick_after(e: Box<dyn Error + Send + Sync>, bytes: &[u8], format: Option<&str>, missing_said: bool) -> Result<DynamicImage> {
-    if too_large(&*e) {
+    if last_word(&*e) {
         return Err(e);
     }
     magick(bytes, format).map_err(|m| {

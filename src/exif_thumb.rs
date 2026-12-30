@@ -73,11 +73,15 @@ fn own_size(head: &[u8], exif: &exif::Exif) -> Option<[u32; 2]> {
     Some([uint(Tag::PixelXDimension)?, uint(Tag::PixelYDimension)?])
 }
 
+/// The longest side of a picture inside: larger ones are not decoded for a thumbnail, as a few KB
+/// can say any size, tens of MB once decoded (audit M30.5).
+const LONGEST: u32 = 4096;
+
 /// Whether a picture of `(w, h)` stands for a photo of `own` in a thumbnail of `side`: at least
-/// that long, no bigger than the photo, with its proportions (3% apart at most: rounding; a
+/// that long, at most `LONGEST`, no bigger than the photo, with its proportions (3% apart at most: rounding; a
 /// picture of another shape has black bands, or another crop).
 fn fits((w, h): (u32, u32), [ow, oh]: [u32; 2], side: u32) -> bool {
-    if w == 0 || h == 0 || ow == 0 || oh == 0 || w.max(h) < side || w > ow || h > oh {
+    if w == 0 || h == 0 || ow == 0 || oh == 0 || w.max(h) < side || w.max(h) > LONGEST || w > ow || h > oh {
         return false;
     }
     let (a, b) = (u64::from(w) * u64::from(oh), u64::from(h) * u64::from(ow));

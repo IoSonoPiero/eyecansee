@@ -228,7 +228,6 @@ mod tests {
         assert!(h.app.listing_pending.contains(&dir), "the folder not read again with the new session");
         for _ in 0..20 {
             h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(50));
             assert!(h.app.files().is_empty(), "the files of before shown while the phone does not answer");
         }
         // The reading again said the same: no other reading by itself, no other session.

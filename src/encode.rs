@@ -373,7 +373,8 @@ impl Original {
             let m = crate::decode::magick_meta(bytes);
             x = crate::meta_write::Extra { xmp: x.xmp.or(m.xmp), irb: x.irb.or(m.irb), icc: x.icc.or(m.icc), exif: x.exif.or(m.exif) };
         }
-        let exif = exif.or(x.exif).or_else(|| crate::meta::exif_chunk(bytes));
+        // Some programs write the EXIF of a WebP or a PNG with the start of a JPEG's segment before it.
+        let exif = exif.or(x.exif).map(|e| e.strip_prefix(b"Exif\0\0").map(<[u8]>::to_vec).unwrap_or(e)).or_else(|| crate::meta::exif_chunk(bytes));
         // The sidecar's position in the EXIF too, as for a RAW photo: one place in the copy.
         let exif = match (exif, place) {
             (Some(e), Some(p)) => Some(crate::exif_place::placed(&e, p).unwrap_or(e)),
@@ -455,15 +456,15 @@ impl Original {
     }
 
     /// Records the place where the photo was taken, in a `format` file: a position in the EXIF, or
-    /// a place that "All but the place" would take out of the XMP or the IPTC. An XMP that cannot
-    /// be read counts, as that choice leaves it out whole.
+    /// a place that "All but the place" would take out of the XMP or the IPTC. An EXIF or an XMP that
+    /// cannot be read counts, as that choice leaves it out whole.
     pub fn has_place(&self, format: Format) -> bool {
         if self.exif.as_deref().is_some_and(crate::meta_strip::exif_has_position) {
             return true;
         }
         let (w, h) = (self.image.width(), self.image.height());
         let (all, other) = (self.blocks(format, w, h, false, Keep::All), self.blocks(format, w, h, false, Keep::NoPlace));
-        (all.xmp, all.irb) != (other.xmp, other.irb)
+        (all.exif.is_some(), all.xmp, all.irb) != (other.exif.is_some(), other.xmp, other.irb)
     }
 
     /// "Keep the metadata" for a `format` file: whether it can be changed (something of this
@@ -492,15 +493,17 @@ impl Original {
     /// Photoshop block only what is known to hold no picture stays.
     fn blocks(&self, format: Format, w: u32, h: u32, sideways: bool, keep: Keep) -> Blocks {
         let png_color = self.texts.png_color.clone();
+        let icc = if self.edited { self.icc.clone().and_then(whole_profile) } else { self.icc.clone() };
         if keep == Keep::Nothing {
-            return Blocks { icc: self.icc.clone(), png_color, ..Blocks::default() };
+            return Blocks { icc, png_color, ..Blocks::default() };
         }
         let no_place = keep == Keep::NoPlace;
         let mut exif = if self.edited { self.exif.as_deref().and_then(crate::meta::exif_of_fields) } else { self.exif.clone() };
         if let Some(e) = &mut exif {
             crate::meta::fit_exif(e, w, h);
-            if no_place {
-                crate::meta_strip::exif_without_gps(e);
+            // One that cannot be walked may still have the place: it goes whole, as such an XMP.
+            if no_place && !crate::meta_strip::exif_without_gps(e) {
+                exif = None;
             }
         }
         let density = self.density.map(|d| if sideways { d.swapped() } else { d });
@@ -529,7 +532,7 @@ impl Original {
             (false, false) => crate::xmp::fit_with(own, w, h, iim, ext, fields),
         };
         let (png_text, jpeg_comments) = (texts.png_text, texts.jpeg_comments);
-        Blocks { exif, icc: self.icc.clone(), xmp, irb, density, png_text, png_color, jpeg_comments }
+        Blocks { exif, icc, xmp, irb, density, png_text, png_color, jpeg_comments }
     }
 
     /// `blocks` for the pixels turned by `o.turn`: upside down, without the Photo Sphere tags (#188).
@@ -545,7 +548,7 @@ impl Original {
     /// JPEG's segments (#217); nothing for the other formats. Known before encoding: the
     /// metadata do not need the pixels.
     pub fn left_out(&self, o: &Options) -> encoders::LeftOut {
-        // The pictures of a PDF with a quality are JPEG files; their XMP is whole beside them.
+        // The pictures of a PDF with a quality are JPEG files; their XMP and profile are whole beside them.
         let pdf = o.format == Format::Pdf && !o.pdf_lossless;
         if !(o.format == Format::Jpeg || pdf) || o.meta == Keep::Nothing {
             return encoders::LeftOut::default();
@@ -553,7 +556,7 @@ impl Original {
         let (w, h) = (self.image.width(), self.image.height());
         let (w, h) = if o.turn.sideways() { (h, w) } else { (w, h) };
         let left = encoders::jpeg_left_out(&self.blocks_turned(Format::Jpeg, w, h, o));
-        encoders::LeftOut { xmp: left.xmp && !pdf, ..left }
+        encoders::LeftOut { xmp: left.xmp && !pdf, icc: left.icc && !pdf, ..left }
     }
 
     /// The file as it would be saved.
@@ -626,6 +629,16 @@ impl Original {
 /// bytes 16-20 of its header. A CMYK or Lab profile describes neither.
 pub(crate) fn profile_fits(icc: &[u8], grey: bool) -> bool {
     icc.get(16..20) == Some(if grey { b"GRAY" } else { b"RGB " })
+}
+
+/// The colour profile `icc` up to the end its header says, for a picture the editor changed: what
+/// follows it is not colour, and can be a picture (audit N46.3). `None` for one cut short.
+pub(crate) fn whole_profile(mut icc: Vec<u8>) -> Option<Vec<u8>> {
+    let len = u32::from_be_bytes(icc.get(..4)?.try_into().ok()?) as usize;
+    (128..=icc.len()).contains(&len).then(|| {
+        icc.truncate(len);
+        icc
+    })
 }
 
 /// The largest side an ICO holds.
@@ -1392,7 +1405,7 @@ pub(crate) mod tests {
         let irb = crate::meta_write::irb_of_iim(&vec![0x1C; 70_000]);
         let original = Original::upright(DynamicImage::new_rgb8(8, 6), Some(caption_exif(70_000)), None, Some(vec![b'<'; 70_000]), Some(irb));
         let jpeg = Options::default();
-        assert_eq!(original.left_out(&jpeg), LeftOut { exif: true, xmp: true, iptc: true, pictures: false });
+        assert_eq!(original.left_out(&jpeg), LeftOut { exif: true, xmp: true, iptc: true, icc: false, pictures: false });
         assert_eq!(original.left_out(&jpeg).parts("and"), "EXIF, XMP and IPTC");
         assert_eq!(original.left_out(&Options { meta: Keep::Nothing, ..jpeg }), LeftOut::default());
         assert_eq!(original.left_out(&Options { format: Format::Png, ..jpeg }), LeftOut::default());

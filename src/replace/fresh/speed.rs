@@ -122,16 +122,17 @@ fn d16d_speed_server_live() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (op, top, _) = crate::kept::tests::server("EYECANSEE_SFTP").await;
         let dir = format!("{top}eyecansee-speed-{}/", std::process::id());
-        op.create_dir(&dir).await.unwrap();
-        for (files, size) in [(30, 8 << 10), (10, 1 << 20), (1, 200 << 20)] {
-            for round in 0..5 {
-                let mut took = [Duration::ZERO; 2];
-                for i in [round % 2, 1 - round % 2] {
-                    took[i] = pasted(&op, &dir, &format!("{size}-{round}-{i}"), (files, size), WAYS[i]).await;
+        crate::test_live::in_a_folder(&op, &dir, async {
+            for (files, size) in [(30, 8 << 10), (10, 1 << 20), (1, 200 << 20)] {
+                for round in 0..5 {
+                    let mut took = [Duration::ZERO; 2];
+                    for i in [round % 2, 1 - round % 2] {
+                        took[i] = pasted(&op, &dir, &format!("{size}-{round}-{i}"), (files, size), WAYS[i]).await;
+                    }
+                    println!("server, {files} files of {size} bytes: own name {:.1?} each, hidden first {:.1?}", took[0], took[1]);
                 }
-                println!("server, {files} files of {size} bytes: own name {:.1?} each, hidden first {:.1?}", took[0], took[1]);
             }
-        }
-        op.delete(&dir, Deletion::Permanent).await.unwrap();
+        })
+        .await;
     });
 }

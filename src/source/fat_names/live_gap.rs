@@ -212,8 +212,7 @@ pub(super) fn all_written(top: &Path) {
 
 /// What is in the trash from `dir` goes, for good.
 pub(super) fn emptied(dir: &Path) {
-    let ours = ::trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path().starts_with(dir));
-    ::trash::os_limited::purge_all(ours).unwrap();
+    ::trash::os_limited::purge_all(crate::test_live::trashed(dir)).unwrap();
 }
 
 /// The path a variable has.
@@ -278,12 +277,17 @@ impl Disk {
     pub(super) fn saved(&self, item: &Path, new: &[u8]) {
         self.rt.block_on(crate::replace::write_file(&self.op, &Self::path(item), new.len() as u64, crate::replace::whole(new.to_vec()), Some(true))).unwrap();
     }
+
+    /// Save over `item`, as the editor does, the original to the trash.
+    pub(super) fn saved_to_the_trash(&self, item: &Path, new: &[u8]) {
+        self.rt.block_on(crate::replace::replace(&self.op, &Self::path(item), new.to_vec(), Deletion::SystemTrash)).unwrap();
+    }
 }
 
 impl Drop for Disk {
     fn drop(&mut self) {
         // Nothing fails here: the test may have failed already.
-        let left = ::trash::os_limited::list().unwrap_or_default().into_iter().filter(|i| i.original_path().starts_with(&self.dir));
+        let left = std::panic::catch_unwind(|| crate::test_live::trashed(&self.dir)).unwrap_or_default();
         let _ = (::trash::os_limited::purge_all(left), std::fs::remove_dir_all(&self.dir));
         if !self.had_trash {
             ["files", "info", ""].iter().for_each(|d| _ = std::fs::remove_dir(self.trash.join(d)));
@@ -437,9 +441,9 @@ fn never_a_name_on_free_clusters_on_a_real_fat_live() {
     emptied(&disk.dir);
     all_written(&disk.top);
     let bin = [find(&disk.trash), find(&disk.trash.join("files")), find(&disk.trash.join("info"))];
-    let mut with = [0; 3];
+    let mut with = [0; 4];
     let start_at = std::time::Instant::now();
-    for (kind, name) in ["photo", "save", "plain"].iter().enumerate() {
+    for (kind, name) in ["photo", "save", "saved-trash", "plain"].iter().enumerate() {
         for n in 0..20 {
             let dir = disk.dir.join(format!("{name}-{n:02}"));
             std::fs::create_dir(&dir).unwrap();
@@ -450,20 +454,21 @@ fn never_a_name_on_free_clusters_on_a_real_fat_live() {
             let [gaps, _, looks] = gaps(&disk.top, &|| Some((!broken(&image, &folders), false)), || match kind {
                 0 => disk.deleted(&item),
                 1 => disk.saved(&item, &new),
+                2 => disk.saved_to_the_trash(&item, &new),
                 _ => std::fs::remove_file(&item).unwrap(),
             });
-            assert!(kind != 1 || std::fs::read(&item).unwrap() == new);
+            assert!(![1, 2].contains(&kind) || std::fs::read(&item).unwrap() == new);
             println!("{name} {n}: {gaps} moments with a name on free clusters, looked at {looks} times");
             with[kind] += usize::from(gaps > 0);
             emptied(&disk.dir);
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
-    let said = format!("FAT32, runs of 20 with a name on free clusters: a file deleted {}, a save over a file {}, a plain deletion {}; {:.1} s", with[0], with[1], with[2], start_at.elapsed().as_secs_f64());
+    let said = format!("FAT32, runs of 20 with a name on free clusters: a file deleted {}, a save over a file {}, the same with the original to the trash {}, a plain deletion {}; {:.1} s", with[0], with[1], with[2], with[3], start_at.elapsed().as_secs_f64());
     println!("{said}");
     told(&said);
-    assert!(with[2] > 0, "a plain deletion not seen");
-    assert_eq!(with[..2], [0, 0]);
+    assert!(with[3] > 0, "a plain deletion not seen");
+    assert_eq!(with[..3], [0; 3]);
 }
 
 /// A line for who runs the test: one that passes in a folder of its own shows nothing.
@@ -496,9 +501,9 @@ fn never_without_a_name_on_a_real_fat_live() {
     all_written(&disk.top);
     let (top, bin) = (start(&find(&disk.trash).1), start(&find(&disk.trash.join("files")).1));
 
-    let (mut with_gaps, mut with_two) = ([0; 3], [0; 3]);
+    let (mut with_gaps, mut with_two) = ([0; 4], [0; 4]);
     for n in 0..20 {
-        for (kind, name) in ["photo", "album", "save"].iter().enumerate() {
+        for (kind, name) in ["photo", "album", "save", "saved-trash"].iter().enumerate() {
             let (item, data) = (disk.dir.join(format!("{name}-{n:02}{}", if kind == 1 { "" } else { ".jpg" })), made(n, 95_775));
             if kind == 1 {
                 std::fs::create_dir(&item).unwrap();
@@ -512,22 +517,25 @@ fn never_without_a_name_on_a_real_fat_live() {
             let watched = match kind {
                 0 => Item { at, start: None, data: vec![data.clone()], bin: Some(bin) },
                 1 => Item { at, start: Some(start(&e)), data: Vec::new(), bin: Some(bin) },
-                _ => Item { at, start: None, data: vec![data.clone(), new.clone()], bin: None },
+                2 => Item { at, start: None, data: vec![data.clone(), new.clone()], bin: None },
+                // For a moment the original is in the trash alone.
+                _ => Item { at, start: None, data: vec![data.clone(), new.clone()], bin: Some(bin) },
             };
             let [gaps, twice, looks] = gaps(&disk.top, &|| watched.look(&image, top), || match kind {
                 2 => disk.saved(&item, &new),
+                3 => disk.saved_to_the_trash(&item, &new),
                 _ => disk.deleted(&item),
             });
-            assert!(kind != 2 || std::fs::read(&item).unwrap() == new);
+            assert!(kind < 2 || std::fs::read(&item).unwrap() == new);
             println!("{name} {n}: {gaps} moments without a whole name, {twice} with two of the same bytes, looked at {looks} times");
             with_gaps[kind] += usize::from(gaps > 0);
             with_two[kind] += usize::from(twice > 0);
             emptied(&disk.dir);
         }
     }
-    println!("runs of 20 with a moment without a whole name: a file {}, a folder {}, a save over a file {}", with_gaps[0], with_gaps[1], with_gaps[2]);
+    println!("runs of 20 with a moment without a whole name: a file {}, a folder {}, a save over a file {}, with the original to the trash {}", with_gaps[0], with_gaps[1], with_gaps[2], with_gaps[3]);
     println!("with a moment with two names of the same bytes: a file {}, a save over a file {}", with_two[0], with_two[2]);
-    told(&format!("FAT32, runs of 20 with a moment without a whole name: a file {}, a folder {}, a save over a file {}; with two names of the same bytes: a file {}, a save over a file {}", with_gaps[0], with_gaps[1], with_gaps[2], with_two[0], with_two[2]));
+    told(&format!("FAT32, runs of 20 with a moment without a whole name: a file {}, a folder {}, a save over a file {}, with the original to the trash {}; with two names of the same bytes: a file {}, a save over a file {}", with_gaps[0], with_gaps[1], with_gaps[2], with_gaps[3], with_two[0], with_two[2]));
     // A file is copied. A save exchanges two names, and says so (D462).
-    assert_eq!((with_gaps, with_two[0]), ([0; 3], 0));
+    assert_eq!((with_gaps, with_two[0]), ([0; 4], 0));
 }

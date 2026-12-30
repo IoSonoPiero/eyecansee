@@ -21,12 +21,20 @@ use crate::source::{flag_refused, folder_on_disk, rename_flagged, rename_unflagg
 /// as short.
 const MOST: u64 = 256 << 20;
 
+/// `MOST`, less in a test on a real disk.
+#[cfg(test)]
+pub(crate) static MOST_HERE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(MOST);
+
 /// The beginning of the hidden name of a copy, before `mark` and a number.
 const HIDDEN: &str = ".eyecansee-trash-";
 
 /// Whether an item so is copied.
 pub(super) fn copies(meta: &Metadata) -> bool {
-    meta.is_file() && meta.len() <= MOST
+    #[cfg(not(test))]
+    let most = MOST;
+    #[cfg(test)]
+    let most = MOST_HERE.load(Ordering::Relaxed);
+    meta.is_file() && meta.len() <= most
 }
 
 /// What the hidden name of the copy of a file says of it: its place from the top of its disk, its size and its

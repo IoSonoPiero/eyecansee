@@ -352,6 +352,8 @@ mod test_alloc;
 #[cfg(test)]
 mod test_folders;
 #[cfg(test)]
+mod test_live;
+#[cfg(test)]
 mod test_skip;
 #[cfg(test)]
 mod test_wait;

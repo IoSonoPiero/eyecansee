@@ -14,7 +14,7 @@ use crate::sidecar::Sidecar;
 use crate::source::{self, Store};
 
 /// A first read so small, and reads so cheap, that every plan walks in several rounds.
-const STRESS: Reading = Reading { fill: 0, head: 1024, cost: 0 };
+const STRESS: Reading = Reading { fill: 0, head: 1024, cost: 0, rounds: super::ROUNDS };
 
 /// The fills of the bytes not read.
 const FILLS: [u8; 2] = [0, 0xA5];

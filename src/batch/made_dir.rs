@@ -178,12 +178,11 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let (op, top, _) = rt.block_on(crate::kept::tests::server_dir(secs));
         let dir = pictures("server");
-        rt.block_on(async {
-            op.create_dir(&top).await.unwrap();
+        let sent = async {
             for name in ["a.png", "bad.png"] {
                 crate::replace::write_whole(&op, &format!("{top}{name}"), std::fs::read(dir.join(name)).unwrap()).await.unwrap();
             }
-        });
+        };
         let work = |names: &[&str], cancel| {
             let p = Arc::new(Progress::default());
             p.cancel.store(cancel, Ordering::Relaxed);
@@ -191,8 +190,10 @@ mod tests {
             rt.block_on(run(&op, names.iter().map(|n| format!("{top}{n}")).collect(), to_dir, to(Format::Jpeg), p));
             rt.block_on(op.names(&top)).unwrap().iter().any(|n| n.trim_end_matches('/') == "out")
         };
-        let there = [work(&["a.png"], true), work(&["bad.png"], false), work(&["a.png"], false), work(&["a.png"], true)];
-        rt.block_on(op.delete(&top, crate::source::Deletion::Permanent)).unwrap();
+        let there = crate::test_live::in_a_folder_of(&rt, &op, &top, || {
+            rt.block_on(sent);
+            [work(&["a.png"], true), work(&["bad.png"], false), work(&["a.png"], false), work(&["a.png"], true)]
+        });
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(there, [false, false, true, true]);
     }

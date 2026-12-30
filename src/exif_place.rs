@@ -2,7 +2,7 @@
 //! RAW (those have it from `raw_meta::read_placed`): the copy's XMP had the sidecar's position and
 //! its EXIF still the camera's, two places in one file, and most programs read the EXIF (Piero,
 //! 17/11, altitude). Only the GPS directory changes: a new one is written at the end of the block
-//! and pointed to, nothing else moves, so every offset (the maker note's too) stays right, as
+//! and pointed to, the old one is blanked, nothing else moves, so every offset (the maker note's too) stays right, as
 //! `density::exif_with` does for the resolution (`binary::push_main_directory`).
 
 use crate::binary;
@@ -75,11 +75,29 @@ fn write(t: &[u8], ((lat, lon), alt): Place) -> Option<Vec<u8>> {
     let ifd0 = binary::u32_at(t, 4, little)? as usize;
     let main = entries_at(ifd0)?;
     let pointer = main.iter().position(|e| tag(e) == GPS_POINTER);
-    let old = match pointer {
-        Some(i) => binary::u32_at(&main[i], 8, little).and_then(|at| entries_at(at as usize)).unwrap_or_default(),
-        None => Vec::new(),
-    };
+    let (old_at, old) = pointer.and_then(|i| binary::u32_at(&main[i], 8, little)).and_then(|at| Some((at as usize, entries_at(at as usize)?))).unwrap_or_default();
+    let gone = |tag: u16| POSITION.contains(&tag) || (alt.is_some() && ALTITUDE.contains(&tag));
     let mut out = t.to_vec();
+    // The old directory and the values that go are blanked: no field leads to them any more, and the
+    // camera's position would stay in the file unseen (audit N14.1).
+    let dir = ifd0..ifd0 + 6 + 12 * main.len();
+    let mut blank = |at: usize, len: usize| {
+        let end = at.saturating_add(len).min(t.len());
+        if at >= 8 && at < end && (end <= dir.start || at >= dir.end) {
+            out[at..end].fill(0);
+        }
+    };
+    if !old.is_empty() {
+        for e in old.iter().filter(|e| gone(tag(e))) {
+            let size = |i: usize| binary::u32_at(e, i, little).map_or(0, |v| v as usize);
+            let len = binary::u16_at(e, 2, little).and_then(binary::type_size).unwrap_or(0).saturating_mul(size(4));
+            // Three fractions take 24 bytes: a length that is not true does not blank the rest.
+            if len > 4 {
+                blank(size(8), len.min(64));
+            }
+        }
+        blank(old_at, 6 + 12 * old.len());
+    }
     if out.len() % 2 == 1 {
         out.push(0);
     }
@@ -94,7 +112,6 @@ fn write(t: &[u8], ((lat, lon), alt): Place) -> Option<Vec<u8>> {
     let alt_at = alt.map(|a| data(vec![(a.abs() * 100.0).round() as u32, 100]));
     let entry = |tag: u16, ty: u16, count: u32, value: [u8; 4]| binary::entry(tag, ty, count, value, little);
     let side = |v: f64, plus: u8, minus: u8| [if v < 0.0 { minus } else { plus }, 0, 0, 0];
-    let gone = |tag: u16| POSITION.contains(&tag) || (alt.is_some() && ALTITUDE.contains(&tag));
     let mut list: Vec<Vec<u8>> = old.into_iter().filter(|e| !gone(tag(e))).collect();
     if !list.iter().any(|e| tag(e) == 0) {
         list.push(entry(0, BYTE, 4, [2, 3, 0, 0]));
@@ -270,6 +287,53 @@ mod tests {
             assert!(placed(&with_gps[..entries_end(&with_gps)], ((1.0, 2.0), None)).is_some(), "little {little}");
             assert!(placed(&without[..entries_end(&without)], ((1.0, 2.0), None)).is_none(), "little {little}");
             assert!(placed(&without[..entries_end(&without) + 4], ((1.0, 2.0), None)).is_some(), "little {little}");
+        }
+    }
+
+    /// Audit N14.1: the camera's position is not left in the bytes of the copy, where no field leads
+    /// to it: neither beside the sidecar's, nor when the place is left out. All made up, at sea.
+    #[test]
+    fn the_old_position_leaves_no_bytes() {
+        use crate::encode::{Format, Options, Original};
+        use crate::meta_strip::Keep;
+        let r = |n, d| Rational { num: n, denom: d };
+        let ascii = |s: &str| Value::Ascii(vec![s.as_bytes().to_vec()]);
+        let bytes_of = |v: &[u32], little: bool| v.iter().flat_map(|&n| binary::long(n, little)).collect::<Vec<u8>>();
+        // Numbers that nothing else writes.
+        let (lat, lon, height) = ([30, 1, 15, 1, 254_301, 10_007], [45, 1, 31, 1, 147_001, 10_007], [826_903, 10_007]);
+        let pairs = |v: &[u32]| Value::Rational(v.chunks(2).map(|p| r(p[0], p[1])).collect());
+        let fields = [
+            field(Tag::Make, ascii("Made-up camera")),
+            field(Tag::GPSLatitudeRef, ascii("N")),
+            field(Tag::GPSLatitude, pairs(&lat)),
+            field(Tag::GPSLongitudeRef, ascii("W")),
+            field(Tag::GPSLongitude, pairs(&lon)),
+            field(Tag::GPSAltitude, pairs(&height)),
+            field(Tag::GPSImgDirection, Value::Rational(vec![r(312, 1)])),
+        ];
+        let holds = |file: &[u8], v: &[u32]| [true, false].iter().any(|&l| binary::find(file, &bytes_of(v, l)).is_some());
+        for little in [true, false] {
+            let t = crate::meta::write_exif(&fields, little).unwrap();
+            assert!(holds(&t, &lat) && holds(&t, &lon) && holds(&t, &height));
+            let out = placed(&t, ((12.345678, 67.875), Some(95.0))).unwrap();
+            assert!(!holds(&out, &lat) && !holds(&out, &lon) && !holds(&out, &height), "little {little}");
+            assert_eq!((get(&out, Tag::GPSImgDirection), get(&out, Tag::GPSAltitude)), (Some("312".into()), Some("95".into())), "what stays is still read");
+            // Without an altitude in the sidecar the camera's stays, read from where it was.
+            let out = placed(&t, ((12.345678, 67.875), None)).unwrap();
+            assert!(!holds(&out, &lat) && !holds(&out, &lon) && holds(&out, &height));
+            assert_eq!(get(&out, Tag::GPSAltitude), get(&t, Tag::GPSAltitude));
+        }
+        let image = image::DynamicImage::new_rgb8(8, 6);
+        let exif = crate::meta::write_exif(&fields, true);
+        let jpeg = Original::with_exif(image.clone(), exif).encode(&Options::default()).unwrap();
+        assert!(holds(&jpeg, &lat));
+        let sidecar = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:GPSLatitude="12,20.74N" exif:GPSLongitude="67,52.5E"/></rdf:RDF></x:xmpmeta>"#;
+        let original = Original::with_meta_beside(image, &jpeg, "a.jpg", Some(sidecar));
+        for format in [Format::Jpeg, Format::Png, Format::Webp] {
+            for meta in [Keep::All, Keep::NoPlace] {
+                let out = original.encode(&Options { format, meta, ..Options::default() }).unwrap();
+                assert!(!holds(&out, &lat) && !holds(&out, &lon), "{format:?}, {meta:?}");
+            }
         }
     }
 }

@@ -173,6 +173,25 @@ fn an_undo_writes_the_copy_back_before_the_item_goes() {
     assert_eq!((s.holds("stick/b/sub/in/y.jpg").as_deref(), to.exists()), (Some("moved, made up"), false));
 }
 
+/// Audit 30/12 F30.2: on a disk that is no FAT too, the folder where the item is back is written before the
+/// item goes from the other disk; refused, the item stays there whole.
+#[test]
+fn an_undo_writes_the_folder_on_any_disk() {
+    let s = on("undo-any", "ext4");
+    let other = |_: &Path, _: &Path| Err(std::io::ErrorKind::CrossesDevices.into());
+    let (from, to) = (s.dir.join("stick/b/y.jpg"), s.dir.join("pc/new.jpg"));
+    let there = to.clone();
+    crate::file_undo::BACK.lock().unwrap().push((to.clone(), Box::new(move || steps::note("going", &there).unwrap())));
+    crate::file_undo::back_with(&from, &to, &Arc::default(), other).unwrap();
+    assert_eq!(s.steps(), ["folder stick/b", "going pc/new.jpg"]);
+    assert_eq!((s.holds("stick/b/y.jpg").as_deref(), to.exists()), (Some("pc/new.jpg"), false));
+    steps::never(&s.dir.join("stick/a"), "folder", libc::EIO);
+    let (from, to) = (s.dir.join("stick/a/again.jpg"), from);
+    let r = crate::file_undo::back_with(&from, &to, &Arc::default(), other);
+    assert!(matches!(r, Err(Some(crate::file_undo::Why::Failed(_)))), "{r:?}");
+    assert_eq!(s.holds("stick/b/y.jpg").as_deref(), Some("pc/new.jpg"), "gone, its folder not written");
+}
+
 /// Encryption: the encrypted file is written under its name before the original is touched.
 #[test]
 fn an_encrypted_file_is_written_before_the_original_goes() {
@@ -234,6 +253,28 @@ fn a_rename_through_a_hidden_name_gives_it_back() {
     assert!(super::super::local::rename_by_step(&from, &to, true).is_err());
     let names: Vec<_> = std::fs::read_dir(s.dir.join("stick/a")).unwrap().map(|f| f.unwrap().file_name()).collect();
     assert!(names.len() == 2 && from.exists(), "{names:?}");
+}
+
+/// The capitals alone: the name hidden for a moment is never the one written to the disk (K30.1), and an error gives the
+/// item its own back, by way of the hidden one: asked directly, a FAT disk does nothing.
+#[test]
+fn a_rename_of_the_capitals_is_written_under_the_new_name_alone() {
+    let s = stick("capitals");
+    let (from, to) = (s.dir.join("stick/a/x.jpg"), s.dir.join("stick/a/X.jpg"));
+    let rename = || super::super::local::rename_by_step(&from, &to, true);
+    rename().unwrap();
+    let all = ["renamed stick/a/X.jpg", "item stick/a/X.jpg", "folder stick/a"];
+    assert_eq!(s.steps(), all);
+    for (n, on) in [(1, false), (1, true), (2, false), (2, true)] {
+        std::fs::rename(&to, &from).unwrap();
+        steps::fail(&s.dir, n, on);
+        rename().unwrap_err();
+        steps::fail(&s.dir, usize::MAX, false);
+        let did = s.steps();
+        assert_eq!((s.holds("stick/a/x.jpg").as_deref(), std::fs::read_dir(s.dir.join("stick/a")).unwrap().count()), (Some("stick/a/x.jpg"), 2), "{did:?}");
+        assert_eq!(did[..n + 2], [&all[..=n], &["renamed stick/a/(hidden)"]].concat(), "{did:?}");
+        std::fs::rename(&from, &to).unwrap();
+    }
 }
 
 /// Save over a file, which goes for good: the clusters of the new one are taken on the disk before its hidden

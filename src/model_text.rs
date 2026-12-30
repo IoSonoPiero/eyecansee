@@ -7,6 +7,8 @@ use resvg::usvg;
 
 /// Size the text is laid out at, then scaled to the model's size: enough for smooth curves.
 const LAYOUT: f32 = 100.0;
+/// How many outlines before and after one are looked at for the letter it is a hole of.
+const NEAR: usize = 256;
 /// Points along each curve of a letter.
 const CURVE_STEPS: usize = 6;
 
@@ -100,6 +102,8 @@ fn area(r: &[[f32; 2]]) -> f32 {
 }
 
 fn inside(p: [f32; 2], r: &[[f32; 2]]) -> bool {
+    #[cfg(test)]
+    tests::COMPARED.set(tests::COMPARED.get() + 1);
     let mut odd = false;
     for i in 0..r.len() {
         let (a, b) = (r[i], r[(i + 1) % r.len()]);
@@ -112,17 +116,27 @@ fn inside(p: [f32; 2], r: &[[f32; 2]]) -> bool {
 
 /// Outlines inside an even number of others are letters, the others their holes (the inside of
 /// an "o"): each hole goes with the smallest letter around it, then each letter is triangulated.
+/// Each is looked for among the `NEAR` ones before and after it, as the outlines of a letter come
+/// together: among all of them, a long text took minutes (audit 30/12, C30.2).
 fn fill(rings: &[Vec<[f32; 2]>]) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
-    let around = |i: usize| (0..rings.len()).filter(|&j| j != i && inside(rings[i][0], &rings[j])).collect::<Vec<_>>();
+    let bounds = |r: &Vec<[f32; 2]>| r.iter().fold([[f32::MAX; 2], [f32::MIN; 2]], |[lo, hi], p| [[lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]]);
+    let boxes: Vec<[[f32; 2]; 2]> = rings.iter().map(bounds).collect();
+    let within = |p: [f32; 2], [lo, hi]: [[f32; 2]; 2]| (0..2).all(|k| lo[k] <= p[k] && p[k] <= hi[k]);
+    let near = |i: usize| i.saturating_sub(NEAR)..(i + NEAR + 1).min(rings.len());
+    let around = |i: usize| near(i).filter(|&j| j != i && within(rings[i][0], boxes[j]) && inside(rings[i][0], &rings[j])).collect::<Vec<_>>();
     let depth: Vec<Vec<usize>> = (0..rings.len()).map(around).collect();
+    let areas: Vec<f32> = rings.iter().map(|r| area(r).abs()).collect();
+    let mut holes = vec![Vec::new(); rings.len()];
+    for h in (0..rings.len()).filter(|&h| depth[h].len() % 2 == 1) {
+        if let Some(&letter) = depth[h].iter().filter(|&&o| depth[o].len().is_multiple_of(2)).min_by(|&&a, &&b| areas[a].total_cmp(&areas[b])) {
+            holes[letter].push(h);
+        }
+    }
     let (mut pos, mut tris) = (Vec::new(), Vec::new());
     for outer in (0..rings.len()).filter(|&i| depth[i].len().is_multiple_of(2)) {
-        let holes: Vec<usize> = (0..rings.len())
-            .filter(|&h| depth[h].len() % 2 == 1 && depth[h].iter().filter(|&&o| depth[o].len().is_multiple_of(2)).min_by(|&&a, &&b| area(&rings[a]).abs().total_cmp(&area(&rings[b]).abs())) == Some(&outer))
-            .collect();
         let mut flat: Vec<f32> = rings[outer].iter().flatten().copied().collect();
         let mut starts = Vec::new();
-        for &h in &holes {
+        for &h in &holes[outer] {
             starts.push(flat.len() / 2);
             flat.extend(rings[h].iter().flatten());
         }
@@ -137,6 +151,35 @@ fn fill(rings: &[Vec<[f32; 2]>]) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// The outlines gone over by `inside` on this thread.
+        pub(super) static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Audit 30/12, C30.2: each letter was compared with every other of its text, and one of 100,000
+    /// letters kept a processor busy for some twenty minutes. 3000 made-up letters, squares with a
+    /// square hole: the work grows as the letters do, and each keeps its hole.
+    #[test]
+    fn a_long_text_is_not_compared_letter_by_letter() {
+        let square = |x: f32, a: f32, b: f32| vec![[x + a, a], [x + b, a], [x + b, b], [x + a, b]];
+        let rings: Vec<_> = (0..3000).flat_map(|i| [square(i as f32 * 5.0, 0.0, 4.0), square(i as f32 * 5.0, 1.0, 3.0)]).collect();
+        COMPARED.set(0);
+        let (_, tris) = fill(&rings);
+        assert_eq!(tris.len(), 3000 * 8);
+        assert!(COMPARED.get() <= rings.len() * 2 * NEAR, "{} outlines compared", COMPARED.get());
+    }
+
+    /// The outlines of a letter need not come one after the other: its hole is found also when
+    /// others (the accents, the parts of an ideogram) come between them.
+    #[test]
+    fn a_hole_after_other_outlines() {
+        let square = |x: f32, a: f32, b: f32| vec![[x + a, a], [x + b, a], [x + b, b], [x + a, b]];
+        let mut rings = vec![square(0.0, 0.0, 4.0)];
+        rings.extend((1..=20).map(|i| square(i as f32 * 5.0, 0.0, 4.0)));
+        rings.push(square(0.0, 1.0, 3.0));
+        assert_eq!(fill(&rings).1.len(), 8 + 20 * 2);
+    }
 
     #[test]
     fn letters_with_their_holes() {

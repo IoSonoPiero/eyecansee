@@ -500,6 +500,12 @@ transfer-links-heading = { $n ->
 }
 transfer-links-why = I collegamenti a cartelle non vengono copiati in due casi: su un server FTP, e quando portano all'interno delle cartelle che stai copiando.
 transfer-links-why-moved = I collegamenti a cartelle restano dov'erano, con la cartella che li contiene, in due casi: su un server FTP, e quando portano all'interno delle cartelle che stai spostando.
+transfer-links-out-heading = { $n ->
+    [one] 1 collegamento saltato
+   *[other] { $n } collegamenti saltati
+}
+transfer-links-out-why = Portano fuori dalla cartella che stai copiando, quindi non vengono copiati.
+transfer-links-out-why-moved = Portano fuori dalla cartella che stai spostando, quindi restano dov'erano, con la cartella che li contiene.
 notice-guide = Altro nella guida (F1).
 error-name-too-long = Il nome è troppo lungo per il telefono: { $detail } caratteri, mentre un telefono ne accetta al massimo 254 (un'emoji conta per due).
     Accorcialo e riprova; sul telefono non è stato scritto niente.
@@ -580,7 +586,7 @@ error-move-not-told = Spostamento fermato prima di copiare **{ $detail }**: è r
     EyeCanSee non è riuscito a capire se l'elemento da sostituire e l'originale erano la stessa cosa.
 error-paste-inside = Una cartella non può andare dentro se stessa: **{ $detail }**
 error-cancelled = Annullato.
-error-too-deep = Copia fermata: troppe cartelle una dentro l'altra in **{ $detail }**
+error-too-deep = Troppe cartelle una dentro l'altra in **{ $detail }**
 menu-about = Informazioni su EyeCanSee
 menu-meta = Riquadri dei metadati
 about-slogan = Foto, video, 3D, CAD e PDF: un programma solo.
@@ -1386,6 +1392,8 @@ error-drawing-too-many-placed = Il disegno ripete i suoi blocchi più di { $max 
 error-model-needs-too-much-memory = Per aprire il file servirebbe troppa memoria.
 # A model that places the same parts so many times that reading them again would take too long: no number.
 error-model-takes-too-long = Il modello ripete le sue parti così tante volte che aprirlo richiederebbe troppo tempo.
+# A model not exported as GLB: the file cannot be larger than 4 GB.
+error-model-glb-too-large = Il nuovo GLB sarebbe troppo grande: al massimo 4 GB.
 # Un modello STEP, IGES o BREP su cui il motore CAD, un programma a parte, ha lavorato più del suo tempo: è stato fermato (#175). $seconds: 120 nel visore, 15 per una miniatura.
 error-model-timeout = Il motore CAD ci ha messo troppo con questo modello ed è stato fermato (dopo { $seconds } secondi).
 # Un modello STEP, IGES o BREP che chiedeva più memoria di quella che il motore CAD può prendere (4 GB): è stato fermato (#175).
@@ -1426,6 +1434,7 @@ error-drawing-too-many-placed-brief = blocchi ripetuti più di { $max } { $max -
     } di volte
 error-model-needs-too-much-memory-brief = troppa memoria per aprirlo
 error-model-takes-too-long-brief = parti ripetute troppe volte
+error-model-glb-too-large-brief = il nuovo GLB sarebbe troppo grande: al massimo 4 GB
 error-model-timeout-brief = lettura troppo lunga
 error-model-memory-brief = richiede troppa memoria
 error-model-no-surfaces-brief = nessuna superficie da mostrare

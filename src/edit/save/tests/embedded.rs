@@ -149,12 +149,12 @@ fn edited(bytes: &[u8], name: &str, sidecar: Option<&[u8]>, doc: &Doc, keep: Kee
 
 /// Which of `pictures` (what each is, and its bytes) the copies of `bytes` still hold after each
 /// edit, whatever is kept of the metadata; and whether the author went from a copy that keeps
-/// them. Only the pictures the file made for the test does hold are looked for: which, is printed.
+/// them. The file made for the test must hold them all (N46.6: without one, nothing was tried).
 fn left(bytes: &[u8], name: &str, sidecar: Option<&[u8]>, pictures: &[(&str, &[u8])]) -> Vec<String> {
     let there: Vec<_> = pictures.iter().filter(|(_, p)| holds(bytes, p) || sidecar.is_some_and(|s| holds(s, p))).collect();
+    assert!(!pictures.is_empty() && there.len() == pictures.len(), "{name}: in the file made for the test only {:?}", there.iter().map(|p| p.0).collect::<Vec<_>>());
     let (w, h) = crate::decode::decode_full(bytes, name).unwrap().dimensions();
     let author = signed(bytes) || sidecar.is_some_and(signed);
-    println!("{name}: in the file made for the test: {:?}", there.iter().map(|p| p.0).collect::<Vec<_>>());
     let mut left = Vec::new();
     for (edit, doc) in edits(w, h) {
         for keep in Keep::ALL {
@@ -295,7 +295,8 @@ fn photoshop_block_keeps_no_picture() {
     files.extend([(Format::Png, "a.png"), (Format::Tiff, "a.tif")].map(|(format, name)| (from.encode(&Options { format, ..Options::default() }).unwrap(), name)));
     let mut all = Vec::new();
     for (bytes, name) in &files {
-        all.extend(left(bytes, name, None, &named));
+        // The thumbnails are not in the two written by the program itself.
+        all.extend(left(bytes, name, None, if *name == "a.jpg" { &named } else { &named[2..] }));
         for (edit, doc) in edits(64, 48) {
             let out = edited(bytes, name, None, &doc, Keep::All);
             assert!(places(&out).iter().any(|p| find(p, &author).is_some()), "{name}: the author of the IPTC, after {edit}");
@@ -367,6 +368,10 @@ fn ultra_hdr_copy_keeps_no_picture() {
     let mut named: Vec<(&str, &[u8])> = OTHER.iter().zip(&p).map(|(what, p)| (*what, &p[..])).collect();
     named.push(("GImage:Data in the XMP", &p[4]));
     let mut all: Vec<_> = left(&bytes, "a.jpg", None, &named).into_iter().map(|l| format!("Ultra HDR, {l}")).collect();
+    // With a sidecar that has one too.
+    let mine = picture(75, 40, 30);
+    let side = packet(&format!("GImage:Data=\"{}\"", b64(&mine)), "");
+    all.extend(left(&bytes, "a.jpg", Some(side.as_bytes()), &[("GImage:Data of the sidecar", &mine)]).into_iter().map(|l| format!("Ultra HDR, {l}")));
     let original = Original::with_meta_of(crate::decode::decode_full(&bytes, "a.jpg").unwrap(), &bytes, "a.jpg");
     for (edit, doc) in edits(64, 32) {
         let o = for_save_as(&doc, &original, Some(std::sync::Arc::new(bytes.clone())), &options());
@@ -395,6 +400,26 @@ fn png_keeps_no_picture() {
     none_left(left(&png, "a.png", None, &named));
 }
 
+/// Audit N46.3: the colour chunks of a PNG longer than the standard says, and what follows the end
+/// of a colour profile, can hold anything: they do not go into the copy. The profile itself stays.
+#[test]
+fn colour_data_keep_no_picture() {
+    let p = pictures(140, 5);
+    let mut all = Vec::new();
+    for (kind, p) in [b"gAMA", b"cHRM", b"sRGB", b"cICP"].into_iter().zip(&p) {
+        all.extend(left(&png_with(&[(kind, [&[0, 0, 0xB1, 0x8F][..], p].concat())]), "a.png", None, &[(std::str::from_utf8(kind).unwrap(), p)]));
+    }
+    let icc = include_bytes!("../../../../assets/icc/sRGB-v2-micro.icc");
+    let bytes = jpeg_with(&[segment(0xE2, &[b"ICC_PROFILE\0\x01\x01", &icc[..], &p[4]].concat())], &[]);
+    all.extend(left(&bytes, "a.jpg", None, &[("a picture after a colour profile", &p[4])]));
+    for (edit, doc) in edits(64, 48) {
+        for keep in Keep::ALL {
+            assert_eq!(profile(&edited(&bytes, "a.jpg", None, &doc, keep)).as_deref(), Some(&icc[..]), "after {edit}, metadata {keep:?}");
+        }
+    }
+    none_left(all);
+}
+
 /// Every format the editor writes back, each from a file of its own format made here with a
 /// picture in its XMP, one in a maker note the program moves to a new EXIF (it begins as
 /// Nikon's, which hold a preview) and one in the EXIF copied in the Photoshop block.
@@ -409,7 +434,8 @@ fn every_format_keeps_no_picture() {
     let mut all = Vec::new();
     for (format, name, webp_lossless) in [(Format::Jpeg, "a.jpg", false), (Format::Png, "a.png", false), (Format::Webp, "a.webp", true), (Format::Webp, "a.webp", false), (Format::Avif, "a.avif", false), (Format::Tiff, "a.tif", false)] {
         let bytes = from.encode(&Options { format, webp_lossless, ..Options::default() }).unwrap();
-        all.extend(left(&bytes, name, None, &named));
+        // WebP and AVIF have no place for the Photoshop block.
+        all.extend(left(&bytes, name, None, if matches!(format, Format::Webp | Format::Avif) { &named[..2] } else { &named }));
     }
     none_left(all);
 }
