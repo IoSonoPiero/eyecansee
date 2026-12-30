@@ -1472,6 +1472,23 @@ pub(crate) mod tests {
         }
     }
 
+    /// Audit 0.80.0, N06.1: ImageMagick reads the version of an XCF with `strtoul` (a space or a sign
+    /// before the digits) and its signature in either case; the header was walked as version 0 there, or
+    /// not at all, and its layers were not counted. Here 2049 layers of 1 x 1, one more than allowed:
+    /// refused before ImageMagick's ping of all of them, when it takes the file as an XCF.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn n06_1_xcf_whose_version_is_written_otherwise() {
+        magick_init().unwrap();
+        for magic in [b"gimp xcf v 11\0", b"gimp xcf v+11\0", b"gimp xcf x011\0", b"gimp xcf v11 \0", b"gimp xcf v0110", b"GIMP XCF v011\0"] {
+            let mut file = xcf(2049, 1, true);
+            file[..14].copy_from_slice(magic);
+            let name = String::from_utf8_lossy(magic).into_owned();
+            assert!(xcf::check(&file).is_err(), "{name:?}: its layers not counted");
+            assert!(magick_size(&file, Some("xcf")).is_err(), "{name:?}: every layer read");
+        }
+    }
+
     /// Every picture under `EYECANSEE_SAMPLES` (the private collection, `notes/test-files`), by
     /// its name and renamed `.jpg` (read by its content), with its thumbnail and, for the formats
     /// handed to ImageMagick, the metadata it gives: one line each, to compare between two builds.
