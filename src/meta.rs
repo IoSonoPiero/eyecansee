@@ -753,7 +753,7 @@ pub fn first(t: &str) -> &str {
     t.split(';').next().unwrap_or(t).trim()
 }
 
-/// ISO 6709 as phones write it: "+45.4641+009.1919/", with the altitude "+45.4641+009.1919+123.5/".
+/// ISO 6709 as phones write it: "+12.3000+067.8000/", with the altitude "+12.3000+067.8000+123.5/".
 pub(crate) fn iso6709(s: &str) -> Option<(f64, f64, Option<f64>)> {
     let s = s.trim().trim_end_matches('/');
     let mut parts = Vec::new();
@@ -959,8 +959,9 @@ mod tests {
 
     #[test]
     fn video_fields() {
-        assert_eq!(iso6709("+45.4641+009.1919/"), Some((45.4641, 9.1919, None)));
-        assert_eq!(iso6709("-33.8688+151.2093+012.500/"), Some((-33.8688, 151.2093, Some(12.5))));
+        // Every place here is made up.
+        assert_eq!(iso6709("+12.3000+067.8000/"), Some((12.3, 67.8, None)));
+        assert_eq!(iso6709("-12.3000+167.8000+012.500/"), Some((-12.3, 167.8, Some(12.5))));
         assert_eq!(iso6709("nonsense"), None);
         assert_eq!(local_time("1904-01-01T00:00:00.000000Z"), None);
         // Written twice by FFmpeg 9 in a converted MP4.
@@ -968,7 +969,7 @@ mod tests {
         assert_eq!(trimmed(29.976), "29.98");
         assert_eq!(trimmed(48.0), "48");
         let info = crate::mpv::Info {
-            tags: vec![("creation_time", "2026-01-01T12:00:00.000000Z".into()), ("com.android.version", "15".into()), ("location", "+45.4641+009.1919/".into()), ("speed_average_kmh", "32".into()), ("speed_top_kmh", "51".into())],
+            tags: vec![("creation_time", "2026-01-01T12:00:00.000000Z".into()), ("com.android.version", "15".into()), ("location", "+12.3000+067.8000/".into()), ("speed_average_kmh", "32".into()), ("speed_top_kmh", "51".into())],
             duration: Some(180.0),
             video: Some(("hevc".into(), [1920, 1080], 90, Some(30.0))),
             audio: Some(("aac".into(), Some(48000), Some(2))),
@@ -986,7 +987,7 @@ mod tests {
         assert_eq!(get("meta-bitrate"), Some("2"));
         assert_eq!(get("meta-duration"), Some("3:00"));
         assert!(get("meta-taken").is_some());
-        assert_eq!(m.gps, Some((45.4641, 9.1919)));
+        assert_eq!(m.gps, Some((12.3, 67.8)));
         assert_eq!((get("meta-speed-avg"), get("meta-speed-max")), (Some("32"), Some("51")));
         // An MKV written by Convert and resize: the date only as `date_recorded`.
         let mkv = crate::mpv::Info { tags: vec![("date_recorded", "2026-10-19T15:11:29.000000Z".into())], duration: None, video: None, audio: None };
@@ -1085,7 +1086,8 @@ mod tests {
 
     #[test]
     fn meta_roundtrip() {
-        let m = super::Meta { fields: vec![(super::Group::Shot, "meta-taken", "2026-01-01 12:00:00".into()), (super::Group::Gps, "meta-altitude", "12".into())], gps: Some((45.4641, 9.1919)) };
+        // The place is made up.
+        let m = super::Meta { fields: vec![(super::Group::Shot, "meta-taken", "2026-01-01 12:00:00".into()), (super::Group::Gps, "meta-altitude", "12".into())], gps: Some((12.3, 67.8)) };
         assert_eq!(super::Meta::from_json(&m.to_json()), Some(m));
         // Saved with the units in the values (audit 4.16, MU), or with the sizes as stored (D238):
         // read from the file again.

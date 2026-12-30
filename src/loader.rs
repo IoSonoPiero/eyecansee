@@ -946,9 +946,14 @@ mod tests {
         check_recover(Some(dir));
     }
 
-    /// On a real phone, not mounted by the desktop and with EyeCanSee closed: a test photo in a
-    /// folder of its own, turned twice (the originals in its trash folder as "a.jpg" and
-    /// "a (2).jpg"), the first one restored; then everything it made is deleted.
+    /// `f` done on the phone, its time printed; its error, with `what` it was.
+    fn timed(what: &str, f: impl FnOnce() -> Result<(), source::Error>) -> Result<(), String> {
+        let t = std::time::Instant::now();
+        let r = f();
+        println!("{what}: {r:?} in {:.2} s", t.elapsed().as_secs_f32());
+        r.map_err(|e| format!("{what}: {e:?}"))
+    }
+
     /// The listing after a delete on the phone: on Windows (WPD) the listing of `DCIM` asked right
     /// after the deletion of its trash folder took 301 s (POCO X7 Pro, 2026-10-28). What hangs:
     /// a file, a folder, the parent's listing or any listing?
@@ -963,61 +968,47 @@ mod tests {
         let other = format!("{}DCIM/", root.dirs[0]);
         println!("mtp_delete_then_list: {dir}");
         let jpeg = encode(&picture(640, 480), image::ImageFormat::Jpeg);
-        let timed = |what: &str, f: &dyn Fn() -> Result<(), source::Error>| {
-            let t = std::time::Instant::now();
-            let r = f();
-            println!("{what}: {:?} in {:.2} s", r, t.elapsed().as_secs_f32());
-        };
         let list = |d: &str| rt.block_on(op.list(d)).map(|_| ());
-        rt.block_on(async {
-            op.create_dir(&dir).await?;
-            op.create_dir(&format!("{dir}sub/")).await?;
+        let delete = |path: String, how| rt.block_on(op.delete(&path, how));
+        let write = |names: &[&str]| -> Result<(), source::Error> { names.iter().try_for_each(|n| rt.block_on(write_whole(&op, &format!("{dir}{n}"), jpeg.clone()))) };
+        let run = || -> Result<(), String> {
+            timed("folders and files made", || {
+                rt.block_on(op.create_dir(&dir))?;
+                rt.block_on(op.create_dir(&format!("{dir}sub/")))?;
+                write(&["f0.jpg", "f1.jpg", "f2.jpg", "sub/s0.jpg", "sub/s1.jpg", "sub/s2.jpg"])
+            })?;
+            timed("list dir", || list(&dir))?;
+            timed("delete f0.jpg", || delete(format!("{dir}f0.jpg"), Deletion::Permanent))?;
+            timed("list dir after file", || list(&dir))?;
+            timed("delete f1.jpg", || delete(format!("{dir}f1.jpg"), Deletion::Permanent))?;
+            timed("list other after file", || list(&other))?;
+            timed("delete sub/", || delete(format!("{dir}sub/"), Deletion::Permanent))?;
+            timed("list dir after folder", || list(&dir))?;
+            timed("two files made again", || write(&["f0.jpg", "f1.jpg"]))?;
+            // As in the app on 2026-10-28: files in the folder's trash, the trash listed and its files
+            // read (thumbnails), then the trash emptied and the folder listed again.
             for i in 0..3 {
-                write_whole(&op, &format!("{dir}f{i}.jpg"), jpeg.clone()).await?;
-                write_whole(&op, &format!("{dir}sub/s{i}.jpg"), jpeg.clone()).await?;
+                timed(&format!("trash f{i}.jpg"), || delete(format!("{dir}f{i}.jpg"), Deletion::TrashFolder))?;
             }
-            Ok::<_, source::Error>(())
-        })
-        .unwrap();
-        timed("list dir", &|| list(&dir));
-        timed("delete f0.jpg", &|| rt.block_on(op.delete(&format!("{dir}f0.jpg"), Deletion::Permanent)));
-        timed("list dir after file", &|| list(&dir));
-        timed("delete f1.jpg", &|| rt.block_on(op.delete(&format!("{dir}f1.jpg"), Deletion::Permanent)));
-        timed("list other after file", &|| list(&other));
-        timed("delete sub/", &|| rt.block_on(op.delete(&format!("{dir}sub/"), Deletion::Permanent)));
-        timed("list dir after folder", &|| list(&dir));
-        rt.block_on(async {
-            for i in 0..2 {
-                write_whole(&op, &format!("{dir}f{i}.jpg"), jpeg.clone()).await?;
-            }
-            Ok::<_, source::Error>(())
-        })
-        .unwrap();
-        // As in the app on 2026-10-28: files in the folder's trash, the trash listed and its files
-        // read (thumbnails), then the trash emptied and the folder listed again.
-        for i in 0..3 {
-            timed(&format!("trash f{i}.jpg"), &|| rt.block_on(op.delete(&format!("{dir}f{i}.jpg"), Deletion::TrashFolder)));
-        }
-        let trash = format!("{dir}{TRASH_DIR}/");
-        timed("list trash", &|| list(&trash));
-        timed("read trash files", &|| {
-            for i in 0..3 {
-                rt.block_on(op.read(&format!("{trash}f{i}.jpg")))?;
-            }
-            Ok(())
-        });
-        timed("delete trash/", &|| rt.block_on(op.delete(&trash, Deletion::Permanent)));
-        timed("list dir after trash", &|| list(&dir));
-        timed("delete dir", &|| rt.block_on(op.delete(&dir, Deletion::Permanent)));
-        timed("list root after folder", &|| list(&root.dirs[0]));
+            let trash = format!("{dir}{TRASH_DIR}/");
+            timed("list trash", || list(&trash))?;
+            timed("read trash files", || (0..3).try_for_each(|i| rt.block_on(op.read(&format!("{trash}f{i}.jpg"))).map(|_| ())))?;
+            timed("delete trash/", || delete(trash.clone(), Deletion::Permanent))?;
+            timed("list dir after trash", || list(&dir))
+        };
+        // The folder goes also after an error, which is said once it is gone.
+        let outcome = run();
+        let cleaned = timed("delete dir", || delete(dir.clone(), Deletion::Permanent));
+        let listed = timed("list root after folder", || list(&root.dirs[0]));
+        outcome.and(cleaned).and(listed).unwrap();
     }
 
-    #[test]
-    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     /// Android's trash on a phone: a hidden ".trashed-<seconds>-<name>" file is shown in the folder's
     /// trash and goes back by renaming, in its own folder (no move: the POCO X7 Pro answered
     /// `GeneralError` to a move into the folder the file was already in, 2026-10-28).
     ///   EYECANSEE_MTP=<serial> cargo test --release mtp_android_trash_live -- --ignored --nocapture
+    #[test]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_android_trash_live() {
         let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -1066,10 +1057,6 @@ mod tests {
         cleaned.unwrap();
     }
 
-    /// As in the app on Windows on 2026-10-28: ten WebP files written to a folder of the phone
-    /// (Convert and resize), then deleted one by one. The sixth delete hung for about five minutes
-    /// (WPD), with every later call waiting behind it. Times of every call, to find the trigger.
-    ///   EYECANSEE_MTP=<serial> cargo test --release mtp_ten_deletes_live -- --ignored --nocapture
     /// A name longer than MTP allows (254 UTF-16 units): mtp-rs 0.36 refuses it before sending
     /// anything, and the user reads a plain message. Prints what the app shows, in both languages.
     ///   EYECANSEE_MTP=<serial> cargo test --release mtp_long_name_live -- --ignored --nocapture
@@ -1086,8 +1073,9 @@ mod tests {
         let t = std::time::Instant::now();
         let r = rt.block_on(write_whole(&op, &format!("{dir}{name}"), encode(&picture(640, 480), image::ImageFormat::Jpeg)));
         println!("upload of a {}-character name: {r:?} in {:.2} s", name.chars().count(), t.elapsed().as_secs_f32());
-        let left = rt.block_on(op.names(&dir)).unwrap();
+        let left = rt.block_on(op.names(&dir));
         rt.block_on(op.delete(&dir, Deletion::Permanent)).unwrap();
+        let left = left.unwrap();
         let (id, detail) = r.expect_err("a 255-character name must be refused");
         for lang in ["en", "it"] {
             println!("{lang}: {}", crate::i18n::I18n::detect(Some(lang)).t_args(id, &[("detail", &detail)]));
@@ -1096,6 +1084,10 @@ mod tests {
         assert!(left.is_empty(), "nothing must be created: {left:?}");
     }
 
+    /// As in the app on Windows on 2026-10-28: ten WebP files written to a folder of the phone
+    /// (Convert and resize), then deleted one by one. The sixth delete hung for about five minutes
+    /// (WPD), with every later call waiting behind it. Times of every call, to find the trigger.
+    ///   EYECANSEE_MTP=<serial> cargo test --release mtp_ten_deletes_live -- --ignored --nocapture
     #[test]
     #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_ten_deletes_live() {
@@ -1106,25 +1098,24 @@ mod tests {
         let dir = format!("{}EyeCanSee-deletes-test/", root.dirs[0]);
         println!("mtp_ten_deletes_live: {dir}");
         let webp = encode(&picture(800, 600), image::ImageFormat::WebP);
-        let timed = |what: &str, f: &dyn Fn() -> Result<(), source::Error>| {
-            let t = std::time::Instant::now();
-            let r = f();
-            println!("{what}: {:?} in {:.2} s", r, t.elapsed().as_secs_f32());
+        let list = |d: &str| rt.block_on(op.list(d)).map(|_| ());
+        let delete = |path: &str| rt.block_on(op.delete(path, Deletion::Permanent));
+        let made = |dir: &str, n: usize| -> Result<(), source::Error> {
+            rt.block_on(op.create_dir(dir))?;
+            (0..n).try_for_each(|i| rt.block_on(write_whole(&op, &format!("{dir}w{i}.webp"), webp.clone())))
         };
-        rt.block_on(async {
-            op.create_dir(&dir).await?;
+        let first = || -> Result<(), String> {
+            timed("files made", || made(&dir, 10))?;
+            timed("list dir", || list(&dir))?;
             for i in 0..10 {
-                write_whole(&op, &format!("{dir}w{i}.webp"), webp.clone()).await?;
+                timed(&format!("delete w{i}.webp"), || delete(&format!("{dir}w{i}.webp")))?;
             }
-            Ok::<_, source::Error>(())
-        })
-        .unwrap();
-        timed("list dir", &|| rt.block_on(op.list(&dir)).map(|_| ()));
-        for i in 0..10 {
-            timed(&format!("delete w{i}.webp"), &|| rt.block_on(op.delete(&format!("{dir}w{i}.webp"), Deletion::Permanent)));
-        }
-        timed("list dir after", &|| rt.block_on(op.list(&dir)).map(|_| ()));
-        timed("delete dir", &|| rt.block_on(op.delete(&dir, Deletion::Permanent)));
+            timed("list dir after", || list(&dir))
+        };
+        // Each folder goes also after an error, which is said once it is gone.
+        let outcome = first();
+        let cleaned = timed("delete dir", || delete(&dir));
+        outcome.and(cleaned).unwrap();
         // Under DCIM (indexed by Android), and each file read just before it is deleted, as the
         // thumbnails and the metadata panel do in the app.
         // EYECANSEE_MTP_DIR=<folder under the storage, with the final "/">: where the second part
@@ -1132,33 +1123,34 @@ mod tests {
         let under = std::env::var("EYECANSEE_MTP_DIR").unwrap_or_else(|_| "DCIM/".to_string());
         let dcim = format!("{}{under}EyeCanSee-deletes-test/", root.dirs[0]);
         println!("second part in {dcim}");
-        rt.block_on(async {
-            op.create_dir(&dcim).await?;
+        let second = || -> Result<(), String> {
+            timed("dcim files made", || made(&dcim, 6))?;
+            timed("list dcim dir", || list(&dcim))?;
+            // EYECANSEE_DELETE_WAIT=<seconds>: time for the phone's gallery to notice the new files
+            // (in the app they were deleted 2-3 minutes after being written).
+            if let Some(secs) = std::env::var("EYECANSEE_DELETE_WAIT").ok().and_then(|v| v.parse::<u64>().ok()) {
+                println!("waiting {secs} s before deleting");
+                std::thread::sleep(std::time::Duration::from_secs(secs));
+            }
             for i in 0..6 {
-                write_whole(&op, &format!("{dcim}w{i}.webp"), webp.clone()).await?;
+                let path = format!("{dcim}w{i}.webp");
+                if i % 2 == 0 {
+                    timed(&format!("read w{i}.webp"), || rt.block_on(op.read(&path)).map(|_| ()))?;
+                } else {
+                    timed(&format!("read_range w{i}.webp"), || rt.block_on(op.read_range(&path, 0, 4096)).map(|_| ()))?;
+                }
+                timed(&format!("delete w{i}.webp"), || delete(&path))?;
             }
-            Ok::<_, source::Error>(())
-        })
-        .unwrap();
-        timed("list dcim dir", &|| rt.block_on(op.list(&dcim)).map(|_| ()));
-        // EYECANSEE_DELETE_WAIT=<seconds>: time for the phone's gallery to notice the new files
-        // (in the app they were deleted 2-3 minutes after being written).
-        if let Some(secs) = std::env::var("EYECANSEE_DELETE_WAIT").ok().and_then(|v| v.parse::<u64>().ok()) {
-            println!("waiting {secs} s before deleting");
-            std::thread::sleep(std::time::Duration::from_secs(secs));
-        }
-        for i in 0..6 {
-            if i % 2 == 0 {
-                timed(&format!("read w{i}.webp"), &|| rt.block_on(op.read(&format!("{dcim}w{i}.webp"))).map(|_| ()));
-            } else {
-                timed(&format!("read_range w{i}.webp"), &|| rt.block_on(op.read_range(&format!("{dcim}w{i}.webp"), 0, 4096)).map(|_| ()));
-            }
-            timed(&format!("delete w{i}.webp"), &|| rt.block_on(op.delete(&format!("{dcim}w{i}.webp"), Deletion::Permanent)));
-        }
-        timed("list dcim dir after", &|| rt.block_on(op.list(&dcim)).map(|_| ()));
-        timed("delete dcim dir", &|| rt.block_on(op.delete(&dcim, Deletion::Permanent)));
+            timed("list dcim dir after", || list(&dcim))
+        };
+        let outcome = second();
+        let cleaned = timed("delete dcim dir", || delete(&dcim));
+        outcome.and(cleaned).unwrap();
     }
 
+    /// On a real phone, not mounted by the desktop and with EyeCanSee closed: a test photo in a
+    /// folder of its own, turned twice (the originals in its trash folder as "a.jpg" and
+    /// "a (2).jpg"), the first one restored; then everything it made is deleted.
     #[test]
     #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_save_live() {

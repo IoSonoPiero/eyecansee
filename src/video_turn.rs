@@ -559,6 +559,7 @@ esac"#;
     fn marks_kept_when_turned() {
         // One too old to turn an MKV writes nothing: `matroska_tracks_kept`.
         if !crate::test_skip::ffmpeg_turns("a.mkv") {
+            crate::test_skip::too_old("ffmpeg older than 6.1");
             return;
         }
         if let Some(why) = crate::test_skip::ffmpeg_lacks(&["aac", "srt", "libvpx", "libopus", "webvtt"]) {
@@ -776,6 +777,7 @@ esac"#;
     #[test]
     fn a_title_with_the_word_webm() {
         if !crate::test_skip::ffmpeg_turns("a.mkv") {
+            crate::test_skip::too_old("ffmpeg older than 6.1");
             return;
         }
         if let Some(why) = crate::test_skip::ffmpeg_lacks(&["libvpx"]) {

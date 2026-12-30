@@ -857,11 +857,11 @@ mod tests {
         println!("{program:?}, copies with {:?}", crate::ffmpeg::copier());
         let dir = std::env::temp_dir().join(format!("eyecansee-audio-jobs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("s.srt"), "1\n00:00:00,000 --> 00:00:00,800\nCiao\n").unwrap();
+        std::fs::write(dir.join("s.srt"), "1\n00:00:00,000 --> 00:00:00,800\nMade-up line\n").unwrap();
         let clip = |name: &str, extra: &[&str]| {
             let mut a: Vec<String> = ["-hide_banner", "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-f", "lavfi", "-i", "sine=frequency=880:duration=1"].map(String::from).to_vec();
             a.extend(extra.iter().map(|s| s.replace("{dir}", &dir.to_string_lossy())));
-            a.extend(["-metadata", "title=Prova", "-metadata", "location=+45.0+009.0/"].map(String::from));
+            a.extend(["-metadata", "title=Made-up title", "-metadata", "location=+45.0+009.0/"].map(String::from));
             a.push(dir.join(name).to_string_lossy().into());
             let r = crate::ffmpeg::command(&program).args(&a).output().unwrap();
             assert!(r.status.success(), "{name}: {}", String::from_utf8_lossy(&r.stderr));
@@ -884,7 +884,7 @@ mod tests {
         for name in ["a.mp4", "b.mkv", "c.mov", "d.avi"] {
             let text = about(&dir.join("strip").join(name));
             assert!(audio_codecs(&text).is_empty() && text.contains("Video: mpeg4"), "{name}: {text}");
-            assert!(text.contains("Prova"), "{name}: the title is lost\n{text}");
+            assert!(text.contains("Made-up title"), "{name}: the title is lost\n{text}");
             if name != "d.avi" {
                 assert!(text.contains("+45.0"), "{name}: the place is lost\n{text}");
             }
@@ -897,7 +897,7 @@ mod tests {
             assert_eq!(audio_codecs(&text), [codec], "{name}: {text}");
             assert!(!text.contains("Video:"), "{name}: {text}");
             if name != "d.wav" {
-                assert!(text.contains("Prova"), "{name}: the title is lost\n{text}");
+                assert!(text.contains("Made-up title"), "{name}: the title is lost\n{text}");
             }
         }
         // A camera's video with its own preview (`EYECANSEE_PREVIEW_VIDEO`, a dashcam's):

@@ -1003,6 +1003,8 @@ mod tests {
             h.app.tx.send(crate::loader::Msg::Loaded { generation, index: 1, thumb: false, image: Err(crate::view_memory::NOT_AHEAD.into()), halves: Vec::new() }).unwrap();
             h.app.receive(&h.ctx.clone());
             assert!(!h.app.full.contains_key(&1), "kept for the drawing not prepared: {:?}", h.app.full.get(&1).map(|r| r.as_ref().err()));
+            // Otherwise "asked for again" below would be the request of before.
+            assert!(!h.app.pending.contains(&1), "still waited for once answered");
         };
         not_ahead(&mut h);
         h.app.prefetch_full(0);

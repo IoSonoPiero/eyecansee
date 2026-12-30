@@ -612,16 +612,33 @@ pub(crate) mod tests {
 
     struct Slow(Bytes, bool);
 
-    /// The bytes of `Bytes`, read at `.1` bytes a second, as a phone or a server.
-    struct Paced(Bytes, f64);
+    /// The bytes of `Bytes`, as from a phone or a server, each read given by the test (`steps`): the
+    /// start is given at once, and `asked` is where the last read held begins.
+    struct Paced {
+        bytes: Bytes,
+        steps: crate::test_wait::Steps,
+        asked: std::sync::atomic::AtomicU64,
+    }
 
     impl Reader for Paced {
         fn size(&self) -> u64 {
-            self.0.size()
+            self.bytes.size()
         }
         fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, String> {
-            std::thread::sleep(Duration::from_secs_f64(len as f64 / self.1));
-            self.0.read(offset, len)
+            if offset > 0 {
+                self.asked.store(offset, std::sync::atomic::Ordering::SeqCst);
+                self.steps.take_blocking();
+            }
+            self.bytes.read(offset, len)
+        }
+    }
+
+    /// Every read still held given, however the test ends: the player waits for them to close.
+    struct Opened(Arc<Paced>);
+
+    impl Drop for Opened {
+        fn drop(&mut self) {
+            self.0.steps.open();
         }
     }
 
@@ -718,7 +735,9 @@ pub(crate) mod tests {
     /// error of its own (`Failure::NoSound`, #327).
     fn settled(player: &Player) -> Option<Failure> {
         let id = |p: &str| player.mpv.property::<i64>(p, FORMAT_INT64);
+        let wait = crate::test_wait::Wait::new();
         loop {
+            wait.check(|| format!("mpv settled on the file: {}", mpv_state(player)));
             if let Some(e) = player.error() {
                 return Some(e);
             }
@@ -996,7 +1015,7 @@ pub(crate) mod tests {
     /// fast as it reads them: the rule of `sound_under_a_picture_that_does_not_decode` (seconds
     /// of sound with no picture) never began, and it was said only at the end of the file, once
     /// all of it had been read (a file here at once, from a phone or a server as long as reading
-    /// all of it takes; here 11 MB read in about 6 s). Said a few seconds in here too, and
+    /// all of it takes; here 11 MB, a block at a time). Said a few seconds in here too, and
     /// paused. On Linux in a child process whose sound server cannot be reached
     /// (`in_a_child_without_sound`); elsewhere only on a computer with no sound output (a virtual machine).
     /// Skipped without libmpv or ffmpeg.
@@ -1022,21 +1041,34 @@ pub(crate) mod tests {
             return;
         }
         let _ = CHILD;
-        // 3 Mbit/s: 11 MB, read through a phone or a server at about 2 MB/s.
+        // 3 Mbit/s: 11 MB, read through a phone or a server.
         let bytes = picture_that_does_not_decode(&["-b:v", "3M", "-minrate", "3M", "-maxrate", "3M", "-bufsize", "1M", "-x264-params", "nal-hrd=cbr", "-s", "320x240"]);
-        let rate = bytes.len() as f64 / 6.0;
-        let player = Player::open(Input::Stream(Arc::new(Paced(Bytes(bytes), rate))), 0, true, || {}).unwrap();
-        // Tracks chosen first, as in `sound_under_a_picture_that_does_not_decode`.
+        let second = bytes.len() as f64 / 30.0;
+        let paced = Arc::new(Paced { bytes: Bytes(bytes), steps: Default::default(), asked: Default::default() });
+        let player = Player::open(Input::Stream(paced.clone()), 0, true, || {}).unwrap();
+        let _opened = Opened(paced.clone());
+        // Tracks chosen first, as in `sound_under_a_picture_that_does_not_decode`: until then
+        // whatever is asked is given.
         let wait = crate::test_wait::Wait::new();
         while player.error().is_none() && player.tracks().is_empty() && !wait.over() {
+            if paced.steps.held() {
+                paced.steps.give();
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
-        let wait = crate::test_wait::Wait::within(60);
+        // Then a block only once the decoders have come to the one before, however slow the
+        // computer is (audit N07.4: given by the clock, a late thread found the file read).
+        let wait = crate::test_wait::Wait::new();
         while player.error().is_none() && !player.ended() && !wait.over() {
+            let asked = paced.asked.load(std::sync::atomic::Ordering::SeqCst) as f64 / second;
+            let block = crate::mpv_stream::BLOCK as f64 / second;
+            if paced.steps.held() && player.reader_pts().is_some_and(|at| at + block >= asked) {
+                paced.steps.give();
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
         // Without sound the file's time stays at its start: how far it was read says when, by
-        // blocks of 1 MB (2.8 s here), so up to a few of them under load; the end is at 30 s.
+        // blocks of 1 MB (2.8 s here); the end is at 30 s.
         let (said, read, ended) = (player.error(), player.reader_pts().unwrap_or(0.0), player.ended());
         let wait = crate::test_wait::Wait::new();
         while said.is_some() && !ended && !player.paused() && !wait.over() {

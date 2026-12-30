@@ -85,7 +85,7 @@ pub(crate) type OpenFn = unsafe extern "C" fn(*mut c_void, *mut c_char, *mut Str
 
 /// Bytes asked of the `Reader` at a time: mpv reads in small pieces, a phone answers each request slowly.
 // ponytail: one block kept, no read-ahead; mpv's own cache covers playback
-const BLOCK: u64 = 1 << 20;
+pub(crate) const BLOCK: u64 = 1 << 20;
 
 /// The stream of a player: its `Reader` and what the player needs to know of its reads, shared
 /// with mpv's threads (the user data of `mpv_stream_cb_add_ro`, kept by `Mpv`).

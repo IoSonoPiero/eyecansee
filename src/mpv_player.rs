@@ -1313,14 +1313,12 @@ pub(crate) mod tests {
         wrong
     }
 
-    /// The video, audio and subtitle tracks playing (`current-tracks/*/id`), once loaded.
+    /// The video, audio and subtitle tracks playing (`current-tracks/*/id`), once there is a video
+    /// one: mpv chooses the others in the same step. None there within the limit fails the test.
     fn tracks_chosen(mpv: &Mpv) -> [Option<i64>; 3] {
-        let wait = Wait::within(5);
-        while mpv.property::<i64>("current-tracks/video/id", FORMAT_INT64).is_none() && !wait.over() {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        std::thread::sleep(Duration::from_millis(300));
-        ["video", "audio", "sub"].map(|k| mpv.property::<i64>(&format!("current-tracks/{k}/id"), FORMAT_INT64))
+        let playing = |k: &str| mpv.property::<i64>(&format!("current-tracks/{k}/id"), FORMAT_INT64);
+        Wait::new().until("a video track chosen", || playing("video").is_some());
+        ["video", "audio", "sub"].map(playing)
     }
 
     /// #173 (Piero, 22/11): opening every video with no track and turning them on after the
@@ -1372,6 +1370,7 @@ pub(crate) mod tests {
             before.load(Input::File(file.clone())).unwrap();
             let before = tracks_chosen(&before);
             let player = Player::open(Input::File(file.clone()), 0, true, || {}).unwrap();
+            Wait::new().until("the player's tracks set", || player.tracks_ready());
             let now = tracks_chosen(&player.mpv);
             println!("{name}: video, audio, subtitles before {before:?}, now {now:?}");
             if before != now {

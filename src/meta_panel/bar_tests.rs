@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui::Rect;
 
-use crate::audit_family_1::{Harness, folder, own_folder};
+use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
 
 /// The loader's answers held back, as from a slow disk, until given back to `Harness::app`.
 pub(super) fn hold(h: &mut Harness) -> Receiver<crate::loader::Msg> {
@@ -101,7 +101,8 @@ fn a_bar_without_the_zoom_stays_low() {
         match i {
             2 => h.until(|a| a.viewed_mesh().is_some(), "the model shown"),
             3 => h.until(|a| matches!(a.full.get(&3), Some(Ok(_))), "the drawing shown"),
-            _ => {}
+            _ if crate::mpv::available() => h.until_within(PLAYER_SECS, |a| a.video_size().is_some(), "the video shown"),
+            _ => crate::test_skip::skip("no libmpv: the video's bar only before it is shown"),
         }
         let [shown, keys_shown] = places(&mut h);
         assert!(read.top() > picture.top() && read.top() == shown.top(), "{name}: {read:?} read, {shown:?} shown, a picture's {picture:?}");

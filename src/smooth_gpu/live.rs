@@ -43,8 +43,9 @@ fn descriptor(size: [u32; 2], format: wgpu::TextureFormat, usage: wgpu::TextureU
     }
 }
 
-/// The photos filtered on the card, all in one encoder: the RGBA of each, `out` pixels.
-fn on_card(device: &wgpu::Device, queue: &wgpu::Queue, filter: &Filter, photos: &[&Photo], mitchell: bool) -> Vec<Vec<u8>> {
+/// The photos filtered on the card, all in one encoder: the RGBA of each, `out` pixels. A card that
+/// does not end within the usual limit of the tests is an error, not a wait without end.
+fn on_card(device: &wgpu::Device, queue: &wgpu::Queue, filter: &Filter, photos: &[&Photo], mitchell: bool) -> Result<Vec<Vec<u8>>, wgpu::PollError> {
     use wgpu::TextureUsages as Use;
     let mut encoder = device.create_command_encoder(&Default::default());
     // As the slots: larger than what is asked. A row of `GRAIN` pixels is also the 256 bytes, or
@@ -68,14 +69,12 @@ fn on_card(device: &wgpu::Device, queue: &wgpu::Queue, filter: &Filter, photos: 
     }
     queue.submit([encoder.finish()]);
     copies.iter().for_each(|(copy, ..)| copy.map_async(wgpu::MapMode::Read, .., |r| r.unwrap()));
-    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    copies
-        .iter()
-        .map(|(copy, row, out)| {
-            let bytes = copy.get_mapped_range(..).unwrap();
-            bytes.chunks(*row).take(out[1]).flat_map(|r| &r[..out[0] * 4]).copied().collect()
-        })
-        .collect()
+    device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(crate::test_wait::limit(crate::test_wait::SECS)) })?;
+    let pixels = |(copy, row, out): &(wgpu::Buffer, usize, [usize; 2])| {
+        let bytes = copy.get_mapped_range(..).unwrap();
+        bytes.chunks(*row).take(out[1]).flat_map(|r| &r[..out[0] * 4]).copied().collect()
+    };
+    Ok(copies.iter().map(pixels).collect())
 }
 
 /// The farthest a channel of `card` is from the processor's.
@@ -114,7 +113,8 @@ fn smooth_live_passes_as_the_processor() {
         let filter = Filter::new(&device);
         for mitchell in [false, true] {
             for photos in [&[&wide][..], &[&tall], &[&wide, &tall]] {
-                for (p, made) in photos.iter().zip(on_card(&device, &queue, &filter, photos, mitchell)) {
+                let made = on_card(&device, &queue, &filter, photos, mitchell).unwrap_or_else(|e| panic!("{name}: {e}"));
+                for (p, made) in photos.iter().zip(made) {
                     let away = worst(p, &made, mitchell);
                     let what = format!("{:?} made {:?}, {} in the encoder, mitchell {mitchell}: {away:.2} levels away", p.size, p.out, photos.len());
                     eprintln!("  {what}");

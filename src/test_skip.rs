@@ -15,6 +15,13 @@ use std::io::Write;
 /// part that `why` names.
 #[track_caller]
 pub(crate) fn skip(why: &str) {
+    let line = too_old(why);
+    assert!(!no_skip(std::env::var_os("EYECANSEE_NO_SKIP").as_deref()), "{line}, and EYECANSEE_NO_SKIP is set");
+}
+
+/// `skip` for a tool that is there but too old for this test, on the Linux CI too (`ffmpeg_turns`):
+/// written down, never a failure (audit N11.2). The line written.
+pub(crate) fn too_old(why: &str) -> String {
     let test = std::thread::current().name().unwrap_or("a test").to_string();
     let line = format!("{test}: {why}");
     say(&format!("SKIPPED {line}"));
@@ -23,7 +30,7 @@ pub(crate) fn skip(why: &str) {
         let file = std::fs::OpenOptions::new().create(true).append(true).open(&list);
         let _ = file.and_then(|mut f| f.write_all(format!("{line}\n").as_bytes()));
     }
-    assert!(!no_skip(std::env::var_os("EYECANSEE_NO_SKIP").as_deref()), "{line}, and EYECANSEE_NO_SKIP is set");
+    line
 }
 
 /// What the variable `var` says, to a test run by hand (`#[ignore]`) that is nothing without it: a failure where it is not

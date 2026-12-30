@@ -68,7 +68,8 @@ fn the_wheel_passes_a_damaged_file() {
     // Not a picture at all: made up, named as one.
     let mut h = among_pictures("card-wheel-damaged", "b.png", b"not a picture, made up for the test", false);
     h.until(|a| matches!(a.full.get(&1), Some(Err(_))), "the damaged file read");
-    let start = h.app.viewer_error().unwrap_or_default().chars().take(6).collect::<String>();
+    let start = h.app.viewer_error().expect("no error for the damaged file").chars().take(6).collect::<String>();
+    assert!(!start.is_empty(), "an error without a word: any text would be its card");
     the_wheel_passes(&mut h, &start);
 }
 

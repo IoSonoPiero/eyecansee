@@ -275,7 +275,7 @@ mod tests {
     fn every_language_named_has_its_name() {
         for lang in ["en", "it"] {
             let i18n = I18n::new(lang);
-            for code in ["it", "en", "fr", "de", "es", "pt", "nl", "ru", "pl", "ja", "zh", "ko"] {
+            for (code, _) in crate::video_tracks::NAMED {
                 assert_eq!(crate::video_tracks::named(code), Some(code));
                 let id = format!("lang-{code}");
                 assert_ne!(i18n.t(&id), id, "{lang}: {id}");
