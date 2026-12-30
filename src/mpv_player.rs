@@ -3,6 +3,7 @@
 //! played. Split from `mpv.rs` on 2026-11-22.
 
 use std::ffi::c_int;
+use std::mem::ManuallyDrop;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -181,7 +182,8 @@ const PICTURELESS: f64 = 3.0;
 /// A video playing (with sound), its frames drawn by a thread of its own at the size the
 /// window asks (`set_size`).
 pub struct Player {
-    pub(crate) mpv: Arc<Mpv>,
+    /// Taken out by `Drop`: the thread that closes the player has the last one (audit N08.d1).
+    pub(crate) mpv: ManuallyDrop<Arc<Mpv>>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
@@ -269,7 +271,7 @@ impl Player {
         let mpv = Arc::new(mpv);
         let (m, s) = (mpv.clone(), shared.clone());
         let thread = crate::logging::spawn_named("mpv-draw", move || draw_loop(&m, &s, seek, &choice, repaint));
-        Ok(Player { mpv, shared, thread: Some(thread) })
+        Ok(Player { mpv: ManuallyDrop::new(mpv), shared, thread: Some(thread) })
     }
 
     /// Where the video is: its time, paused or not, at its end or not (#211).
@@ -516,7 +518,7 @@ impl Player {
         // Hidden from this thread, waited for; shown again from the player's without waiting: a
         // command that waits there could wait on the drawing itself.
         let _ = self.mpv.command(&["set", "sub-visibility", "no"]);
-        let mpv = self.mpv.clone();
+        let mpv = Arc::clone(&self.mpv);
         self.grab(move |image| {
             let _ = mpv.command_async(&["set", "sub-visibility", "yes"]);
             done(image);
@@ -586,11 +588,17 @@ impl Drop for Player {
         }
         self.shared.change(|st| st.quit = true);
         self.mpv.wake();
-        let (mpv, shared, thread) = (self.mpv.clone(), self.shared.clone(), self.thread.take());
+        // SAFETY: taken once, here, and not used after. Kept until the end of `Drop`, it could be the
+        // last one, and mpv was destroyed on the window's thread (audit N08.d1).
+        let mpv = unsafe { ManuallyDrop::take(&mut self.mpv) };
+        let (shared, thread) = (self.shared.clone(), self.thread.take());
         let closing = crate::logging::spawn_named("mpv-close", move || {
             if let Some(t) = thread {
                 let _ = t.join();
             }
+            // A frame asked and never given holds mpv too (`grab_without_subtitles`).
+            let asked = shared.state.lock().unwrap().grab.take();
+            drop(asked);
             Player::log_stats(&mpv, &shared);
             drop(mpv);
             for copy in std::mem::take(&mut shared.state.lock().unwrap().copies) {
@@ -598,7 +606,7 @@ impl Drop for Player {
             }
         });
         #[cfg(test)]
-        tests::closed_at_exit();
+        tests::let_go(&closing);
         let mut all = CLOSING.lock().unwrap();
         all.retain(|t| !t.is_finished());
         all.push(closing);
@@ -1009,6 +1017,41 @@ pub(crate) mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         // SAFETY: C's own function, given one that takes nothing and does not unwind.
         ONCE.call_once(|| assert_eq!(unsafe { atexit(closed) }, 0));
+    }
+
+    thread_local! {
+        /// A player closed on this thread is still there, whole, until the thread that closes it is done.
+        static CLOSING_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// A player is closing, its thread `closing` just started (`Drop for Player`).
+    pub(super) fn let_go(closing: &JoinHandle<()>) {
+        closed_at_exit();
+        let wait = Wait::new();
+        while CLOSING_FIRST.get() && !closing.is_finished() && !wait.over() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Audit N08.d1: mpv is destroyed by the thread that closes the player, never by the one that
+    /// lets it go (the window's), also when that one is the slower of the two, and with a frame
+    /// asked for (Save frame) and not given yet.
+    #[test]
+    fn the_window_never_destroys_mpv() {
+        if !crate::mpv::available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        CLOSING_FIRST.set(true);
+        for ask in [false, true] {
+            let before = crate::mpv::tests::DESTROYED.get();
+            let player = Player::open_silent(Input::File(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4").into())).unwrap();
+            if ask {
+                player.grab_without_subtitles(|_| {});
+            }
+            drop(player);
+            assert_eq!(crate::mpv::tests::DESTROYED.get(), before, "mpv destroyed here, a frame asked: {ask}");
+        }
     }
 
     /// #211 with the real player: opened at a time, it is there, paused when asked, playing when

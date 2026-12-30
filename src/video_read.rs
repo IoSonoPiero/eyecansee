@@ -139,7 +139,7 @@ pub(crate) async fn video_meta(op: &Store, path: &str) -> Result<Option<crate::m
         let mut meta = crate::meta::from_video(&info, size);
         // A dashcam's track beside the videos, for the files on this computer.
         if let (Some(file), Some(start)) = (file, crate::meta::video_start(&info)) {
-            let end = start + info.duration.unwrap_or(0.0).ceil() as i64;
+            let end = crate::gps_track::after(start, info.duration.unwrap_or(0.0).ceil());
             crate::meta::add_track(&mut meta, &crate::gps_track::points(&file, start, end));
         }
         if meta.gps.is_none() {
@@ -170,7 +170,7 @@ pub(crate) async fn track_tags(op: &Store, path: &str) -> Vec<(String, String)> 
                 return Some((tags, true));
             }
             let points = crate::meta::video_start(&info)
-                .map(|start| crate::gps_track::points(&file, start, start + info.duration.unwrap_or(0.0).ceil() as i64))
+                .map(|start| crate::gps_track::points(&file, start, crate::gps_track::after(start, info.duration.unwrap_or(0.0).ceil())))
                 .unwrap_or_default();
             let Some(&(_, lat, lon, alt)) = points.first() else { return Some((tags, false)) };
             tags.push(("location".to_string(), crate::gps_track::location(lat, lon, Some(alt))));

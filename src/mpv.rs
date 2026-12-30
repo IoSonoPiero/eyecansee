@@ -76,7 +76,8 @@ pub enum Input {
 /// opens nothing a file names (HLS segments, MOV references, ordered chapters, archives); the
 /// file itself still opens, and EyeCanSee gives mpv only local paths and "eyecansee://" streams.
 /// ytdl=no: no yt-dlp run on an address. load-scripts=no: no user scripts (libmpv already reads
-/// no configuration). All in mpv's manual since 0.34 (the oldest we take, see `MIN_API`).
+/// no configuration). All in mpv's manual since 0.34 (the oldest we take, see `MIN_API`). Without
+/// the first, mpv does not start (audit N07.1); a libmpv may be built without the other two.
 const UNTRUSTED: &[(&str, &str)] = &[("access-references", "no"), ("ytdl", "no"), ("load-scripts", "no")];
 
 /// An mpv core with its software renderer. `update` is called (from an mpv thread) when there is
@@ -99,6 +100,11 @@ unsafe impl Sync for Mpv {}
 
 impl Mpv {
     pub(crate) fn new(options: &[(&str, &str)], update: impl Fn() + Send + Sync + 'static) -> Result<Mpv, String> {
+        Mpv::with(UNTRUSTED, options, update)
+    }
+
+    /// `new`, with the options against untrusted files given.
+    fn with(untrusted: &[(&str, &str)], options: &[(&str, &str)], update: impl Fn() + Send + Sync + 'static) -> Result<Mpv, String> {
         let api = api()?;
         // SAFETY: calls as documented in client.h and render.h; `Drop` frees what was created.
         unsafe {
@@ -111,8 +117,17 @@ impl Mpv {
             // video-rotate=no: the software renderer crops with the rotated rectangle but scales the
             // unrotated frame (libmpv_sw.c, mpv 0.41): a phone's portrait video (rotation 90 in
             // the file) aborted on an assertion. The rotation is applied by us: see `rotation`.
-            for (k, v) in [("vo", "libmpv"), ("terminal", "no"), ("video-rotate", "no")].iter().chain(UNTRUSTED).chain(options) {
+            for (k, v) in [("vo", "libmpv"), ("terminal", "no"), ("video-rotate", "no")].iter().chain(options) {
                 (api.set_option_string)(handle, cstr(k)?.as_ptr(), cstr(v)?.as_ptr());
+            }
+            // Last, so that no option of ours takes them back.
+            for (i, (k, v)) in untrusted.iter().enumerate() {
+                let r = (api.set_option_string)(handle, cstr(k)?.as_ptr(), cstr(v)?.as_ptr());
+                if r < 0 && i == 0 {
+                    return Err(not_started(&format!("the option {k}={v} (error {r})")));
+                } else if r < 0 {
+                    log!("mpv: no option {k}={v} (error {r})");
+                }
             }
             if (api.initialize)(handle) < 0 {
                 return Err(not_started("mpv_initialize"));
@@ -300,6 +315,8 @@ fn zeroed_pixels(n: usize) -> Vec<Color32> {
 
 impl Drop for Mpv {
     fn drop(&mut self) {
+        #[cfg(test)]
+        tests::DESTROYED.set(tests::DESTROYED.get() + 1);
         let this = &*self;
         let end = move || {
             // SAFETY: the render context goes before the core (render.h), each freed once.
@@ -308,6 +325,9 @@ impl Drop for Mpv {
                     (this.api.render_free)(this.render);
                 }
                 (this.api.terminate_destroy)(this.handle);
+            }
+            if let Some(stream) = &this.stream {
+                stream.let_closed_go();
             }
         };
         // On Windows, on a thread of its own. The last handle destroys mpv's core on the thread
@@ -573,6 +593,11 @@ pub fn clock(seconds: f64) -> String {
 pub(crate) mod tests {
     use super::*;
 
+    thread_local! {
+        /// The mpv cores destroyed on this thread (`Drop for Mpv`).
+        pub(crate) static DESTROYED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
     /// A file read through `Reader`, as a phone would be.
     struct Bytes(Vec<u8>);
 
@@ -743,6 +768,21 @@ pub(crate) mod tests {
         plays(0.0, "from its start");
         player.seek(5.0, true);
         plays(5.0, "after the jump");
+    }
+
+    /// Audit N07.1: an mpv that does not take the option keeping it from what a file names does not
+    /// start, with the error of an engine that does not; one without what the others switch off (a
+    /// libmpv with no scripts) does. The option refused is a made-up name.
+    #[test]
+    fn a_defence_refused_starts_no_mpv() {
+        if !available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        let start = |untrusted: &[(&str, &str)]| Mpv::with(untrusted, &[("ao", "null")], || {}).map(drop);
+        assert_eq!(start(UNTRUSTED), Ok(()));
+        assert_eq!(start(&[UNTRUSTED[0], ("made-up-option", "no")]), Ok(()), "one that may be missing");
+        assert_eq!(start(&[("made-up-option", "no"), UNTRUSTED[1]]), Err(NOT_STARTED.into()));
     }
 
     /// #209: a file mpv cannot play says why instead of a spinner forever: one it does not

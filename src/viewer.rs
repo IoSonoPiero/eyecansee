@@ -736,13 +736,15 @@ pub(crate) fn plain_press(i: &egui::InputState, key: Key) -> bool {
     presses(i, key).any(|m| !m.command)
 }
 
-/// Notches of a wheel event, up positive: a mouse gives lines, a touchpad points.
+/// Notches of a wheel event, up positive: a mouse gives lines, a touchpad points. Fifty at most, and
+/// none of what is no number: `wheel_go` counts them down one by one (audit V30b.d8).
 pub(crate) fn notches(unit: egui::MouseWheelUnit, delta: egui::Vec2) -> f32 {
-    match unit {
+    let n = match unit {
         egui::MouseWheelUnit::Line => delta.y,
         egui::MouseWheelUnit::Point => delta.y / 50.0,
         egui::MouseWheelUnit::Page => delta.y * 3.0,
-    }
+    };
+    if n.is_nan() { 0.0 } else { n.clamp(-50.0, 50.0) }
 }
 
 /// Ctrl+S (Save) or Ctrl+Shift+S (Save copy) pressed this pass, taken from the input: the same
@@ -797,6 +799,22 @@ fn speed_key(key: Key, physical: Option<Key>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Audit V30b.d8: one turn of the wheel, whatever the driver says of it, is so many notches at
+    /// most, and one that is no number is none: `wheel_go` changed file once for each, without end
+    /// for an infinite one or one so large that a notch less left it as it was.
+    #[test]
+    fn a_turn_of_the_wheel_is_a_few_notches() {
+        use egui::MouseWheelUnit::{Line, Page, Point};
+        for unit in [Line, Page, Point] {
+            for delta in [f32::INFINITY, f32::NEG_INFINITY, f32::MAX, 3.0e7, 1.0e4] {
+                let n = notches(unit, egui::vec2(0.0, delta));
+                assert!(n.abs() <= 100.0 && n * delta >= 0.0, "{unit:?} {delta}: {n}");
+            }
+            assert_eq!(notches(unit, egui::vec2(0.0, f32::NAN)), 0.0, "{unit:?}");
+        }
+        assert_eq!([notches(Line, egui::vec2(0.0, -2.0)), notches(Point, egui::vec2(0.0, 75.0)), notches(Page, egui::vec2(0.0, 1.0))], [-2.0, 1.5, 3.0]);
+    }
+
     use egui::{Event, Modifiers};
 
     /// Audit 4.11: what a frame of the viewer asks of the images it moves among (`prefetch_full`

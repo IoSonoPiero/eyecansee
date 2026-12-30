@@ -114,8 +114,8 @@ pub(crate) async fn original(op: &Store, path: &str, at: f64, image: Receiver<Rg
         let info = crate::mpv::info(input).unwrap_or_default();
         let start = crate::meta::video_start(&info);
         let track = file.zip(start).and_then(|(f, s)| {
-            let t = s + at.max(0.0).round() as i64;
-            crate::gps_track::points(&f, t - 2, t + 2).into_iter().min_by_key(|p| (p.0 - t).abs())
+            let t = crate::gps_track::after(s, at.max(0.0).round());
+            crate::gps_track::points(&f, t.saturating_sub(2), t.saturating_add(2)).into_iter().min_by_key(|p| p.0.abs_diff(t))
         });
         let track = track.map(|(_, lat, lon, alt)| (lat, lon, Some(alt)));
         let meta = frame_meta(&info.tags, at, track, srt, &jiff::tz::TimeZone::system());
