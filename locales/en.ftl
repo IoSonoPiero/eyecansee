@@ -2945,6 +2945,8 @@ dup-mark = Delete this copy
 dup-last-one = At least one copy stays
 dup-view = Open in the viewer
 dup-summary = Groups: { $groups }. Copies to delete: { $n }, freeing { $size }.
+dup-checking = Checking that the files have not changed…
+dup-closed-checking = The page was closed during the check: nothing was deleted.
 dup-delete = Delete the marked copies…
 dup-none = No duplicates in this folder.
 # On an FTP server that does not tell a link to a folder from a folder.

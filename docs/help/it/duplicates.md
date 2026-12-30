@@ -42,7 +42,7 @@ All'inizio ogni gruppo tiene la prima copia e segna le altre. **Ordine** decide 
 
 ## Eliminare
 
-La riga in fondo dice quanti gruppi ci sono, quante copie verranno eliminate e quanto spazio si libera. **Elimina le copie segnate…** chiede conferma e le elimina come fa **Canc**: nel cestino, nel cestino della cartella o per sempre, come scelto nelle opzioni (vedi [Eliminare e cestino](delete.md)). Prima di chiedere, e di nuovo prima di eliminare, EyeCanSee guarda di nuovo i file: un gruppo in cui un file è cambiato o non c'è più dopo la ricerca resta com'è, e una riga sopra i risultati dice quanti sono. **Chiudi** o **Esc** chiudono i risultati; **Tasti**, lì accanto, elenca i tasti della pagina, in due gruppi (**Copie** e **Altro**).
+La riga in fondo dice quanti gruppi ci sono, quante copie verranno eliminate e quanto spazio si libera. **Elimina le copie segnate…** chiede conferma e le elimina come fa **Canc**: nel cestino, nel cestino della cartella o per sempre, come scelto nelle opzioni (vedi [Eliminare e cestino](delete.md)). Prima di chiedere, e di nuovo prima di eliminare, EyeCanSee guarda di nuovo i file: un gruppo in cui un file è cambiato o non c'è più dopo la ricerca resta com'è, e una riga sopra i risultati dice quanti sono. Mentre li guarda, la riga in fondo dice **Controllo che i file non siano cambiati…**; se in quel momento chiudi i risultati, non viene eliminato niente. **Chiudi** o **Esc** chiudono i risultati; **Tasti**, lì accanto, elenca i tasti della pagina, in due gruppi (**Copie** e **Altro**).
 
 ## Tasti
 

@@ -2953,6 +2953,8 @@ dup-mark = Elimina questa copia
 dup-last-one = Almeno una copia resta
 dup-view = Apri nel visore
 dup-summary = Gruppi: { $groups }. Copie da eliminare: { $n }, spazio liberato { $size }.
+dup-checking = Controllo che i file non siano cambiati…
+dup-closed-checking = La pagina è stata chiusa durante il controllo: non è stato eliminato niente.
 dup-delete = Elimina le copie segnate…
 dup-none = Nessun duplicato in questa cartella.
 # Su un server FTP che non distingue un collegamento a una cartella da una cartella.

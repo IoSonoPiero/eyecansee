@@ -306,6 +306,11 @@ impl App {
         self.dup_checked(&mut w);
         if !close {
             self.duplicates = Some(w);
+        } else if w.check.is_some_and(|c| c.confirmed.is_some()) {
+            // Never deleted without the check: whoever said Yes is told (R04.2, D596).
+            log!("duplicates: closed during the check, nothing deleted");
+            self.status.status_note = Some(self.i18n.t("dup-closed-checking"));
+            self.status.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
         }
         if let Some(path) = view {
             self.dup_view(path);
@@ -321,7 +326,13 @@ impl App {
         let marked = groups().flat_map(Group::marked).map(|f| f.path.clone()).collect();
         let (op, changed, ctx) = (loader.store(), Changed::default(), ctx.clone());
         w.check = Some(Check { marked, changed: changed.clone(), confirmed });
+        #[cfg(test)]
+        let gate = crate::opening::door();
         self.rt.spawn(async move {
+            #[cfg(test)]
+            if let Some(door) = gate {
+                let _ = tokio::task::spawn_blocking(move || crate::opening::wait_at(&door)).await;
+            }
             let r = crate::duplicates::changed(&op, &files).await;
             *changed.lock().unwrap() = Some(r);
             ctx.request_repaint();
@@ -435,7 +446,10 @@ impl App {
         let (mut close, mut delete) = (false, false);
         ui.add_space(4.0);
         let keys = ui.horizontal(|ui| {
-            if !groups.is_empty() {
+            // A place that is slow to answer left the page as if Delete, or the Yes, had done nothing (R03.4, D596).
+            if w.check.is_some() {
+                ui.label(self.i18n.t("dup-checking"));
+            } else if !groups.is_empty() {
                 let args = [("groups", groups.len().to_string()), ("n", n.to_string()), ("size", self.human_size(size))];
                 ui.label(self.i18n.t_args("dup-summary", &args.each_ref().map(|(k, v)| (*k, v.as_str()))));
             }
@@ -723,6 +737,45 @@ mod tests {
         assert_eq!(left, ["a2", "a3", "b2", "b3", "c1"]);
         assert_eq!(h.app.duplicates.as_ref().unwrap().ticks(), [[false; 3]; 2]);
         says_left(&mut h, "2");
+    }
+
+    /// R03.4, R04.2 (D596): while the files are looked at again, before the question and after its Yes, the page says it; it can be
+    /// closed all the same, and then nothing is deleted, which the bar says.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_check_is_said_and_closing_during_it_deletes_nothing() {
+        use eframe::egui::Key;
+        if own_folder("dup_page::tests::the_check_is_said_and_closing_during_it_deletes_nothing") {
+            return;
+        }
+        let (dir, mut h) = three_groups("dup-checking");
+        let checking = h.app.i18n.t("dup-checking");
+        h.frame(Vec::new());
+        assert!(!h.visible(&checking), "said with nothing to check");
+        // A place that does not answer.
+        let held = crate::opening::hold_openings();
+        let label = h.app.i18n.t("dup-delete");
+        let at = h.painted.iter().find(|(t, _)| *t == label).expect("no Delete").1.center();
+        h.click(at);
+        h.frame(Vec::new());
+        assert!(h.visible(&checking), "Delete pressed, and nothing said");
+        drop(held);
+        h.until(|a| a.delete_restore.delete_confirm.is_some(), "the question");
+        let held = crate::opening::hold_openings();
+        // Deleting for good opens on Cancel (#311): Tab to Delete, then Enter.
+        h.key(Key::Tab);
+        h.key(Key::Enter);
+        h.frame(Vec::new());
+        assert!(h.app.delete_restore.delete_confirm.is_none() && h.visible(&checking), "Yes said, and nothing after it");
+        let check = h.app.duplicates.as_ref().unwrap().check.as_ref().unwrap().changed.clone();
+        h.key(Key::Escape);
+        assert!(h.app.duplicates.is_none(), "Esc did not close the page");
+        assert_eq!(h.app.status.status_note, Some(h.app.i18n.t("dup-closed-checking")));
+        drop(held);
+        crate::test_wait::Wait::new().until("the check done", || check.lock().unwrap().is_some());
+        h.frame(Vec::new());
+        assert_eq!(h.app.deleting.left, 0);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 9, "deleted with the page closed");
     }
 
     /// Audit 30/12 N58.d1: a page of many groups gone through does not keep every thumbnail.
