@@ -706,6 +706,26 @@ mod tests {
         std::fs::remove_dir_all(&top).unwrap();
     }
 
+    /// Audit 30/12 E.15: a server seen through gvfs can tell of folders without an end: the walk stops past `MAX_DEPTH`, as
+    /// on the servers opened directly. A disk has an end: its folders are walked to the last. Made-up names.
+    #[cfg(unix)]
+    #[test]
+    fn a_walk_through_gvfs_has_an_end() {
+        let top = std::env::temp_dir().join(format!("eyecansee-walk-deep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        let op = Store::Dal(Operator::new(services::Fs::default().root(&top.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let walked = |dir: &str, deep: usize| {
+            std::fs::create_dir_all(top.join(dir).join("a/".repeat(deep))).unwrap();
+            rt.block_on(op.walk(dir, &crate::transfer::Progress::default())).map(|found| found.len()).map_err(|e| e.0)
+        };
+        let server = "gvfs/smb-share:server=made-up.invalid,share=x";
+        let most = crate::source::MAX_DEPTH;
+        let all = [walked(&format!("{server}/fits/"), most), walked(&format!("{server}/deep/"), most + 1), walked("disk/", most + 1)];
+        std::fs::remove_dir_all(&top).unwrap();
+        assert_eq!(all, [Ok(most), Err("error-too-deep"), Ok(most + 1)]);
+    }
+
     /// Issue #82: links to folders are folders when listing (debug builds panicked inside
     /// OpenDAL) and when copying; deleting one takes the link away, never what it points to.
     #[cfg(unix)]

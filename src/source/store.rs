@@ -517,7 +517,12 @@ impl Store {
                 let (mut found, mut todo, mut seen) = (Vec::new(), vec![dir.to_string()], HashSet::new());
                 let (op_top, dir_top) = (op.clone(), dir.to_string());
                 let top = tokio::task::spawn_blocking(move || local::walked_key(&local_path(&op_top, &dir_top))).await.map_err(|e| ("error-detail", e.to_string()))?;
+                let first = dir;
                 while let Some(dir) = todo.pop() {
+                    // A server seen through gvfs may tell of folders without an end; a disk does not.
+                    if fs_gvfs(op, &dir) {
+                        super::too_deep(first, &dir)?;
+                    }
                     // Links to folders are followed, but a folder already walked (a link to a
                     // folder above) is not walked again.
                     if !seen.insert(local::walked_key(&local_path(op, &dir))) {
