@@ -1216,6 +1216,31 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         assert!(changed.is_err() && !left, "{changed:?}, file left: {left}");
     }
 
+    /// Audit 0.80.0 P30b.4: a download with the SHA-256 GitHub gives but signed for another file is
+    /// refused before it takes its name: neither the file nor its `.part` is left. The same with its
+    /// own signature is there. A made-up file and the throwaway key A, served on 127.0.0.1.
+    #[test]
+    fn a_right_sha_with_a_wrong_signature_leaves_nothing() {
+        let dir = scratch("wrong-signature");
+        let file = dir.join("EyeCanSee.AppImage.new");
+        let get = |body: &[u8]| {
+            let (url, sha) = (serve_once(body.to_vec(), body.len(), Duration::ZERO), sha256_of(&mut &body[..]).unwrap());
+            let signed = |p: &Path| {
+                assert!(!file.exists(), "in its place before its signature was checked");
+                verify(&std::fs::read(p).unwrap(), SIGNED_A, &[KEY_A])
+            };
+            fetch_here(&agent_with(crate::test_wait::limit(60)), &url, &file, &sha, MAX_UPDATE, signed, None, || {})
+        };
+        let other = get(b"another program");
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let own = get(FILE);
+        let there = std::fs::read(&file).ok();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(other, Err(said("update-bad-signature", NAME)));
+        assert!(left.is_empty(), "left behind: {left:?}");
+        assert_eq!((own, there.as_deref()), (Ok(()), Some(FILE)));
+    }
+
     #[test]
     fn signatures() {
         assert_eq!(verify(FILE, SIGNED_A, &[KEY_A]), Ok(()));
