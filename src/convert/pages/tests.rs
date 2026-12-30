@@ -65,10 +65,19 @@ fn the_size_is_of_the_page_shown() {
                 h.frame(Vec::new());
                 let said: Vec<_> = h.painted.iter().filter(|(t, _)| t.starts_with(page)).collect();
                 if whole && many(format) {
-                    let [(text, at)] = said[..] else { panic!("{lang} {format:?}: {:?}", h.painted) };
-                    assert!(text.ends_with(all), "{text}");
-                    let line = h.painted.iter().find(|(t, _)| t.starts_with(&format!("{} · ", format.label()))).unwrap().1.height();
-                    assert!(at.height() < line * 1.5, "{text:?} on more lines: {at:?}");
+                    // As made, and as others would be: 1023 bytes, 123.4 MB (zeros never touched,
+                    // which take no memory).
+                    for len in [None, Some(1023), Some(129_394_278)] {
+                        if let Some(len) = len {
+                            h.app.convert.as_mut().unwrap().result = Some(Ok((std::sync::Arc::new(vec![0; len]), None)));
+                            h.frame(Vec::new());
+                        }
+                        let said: Vec<_> = h.painted.iter().filter(|(t, _)| t.starts_with(page)).collect();
+                        let [(text, at)] = said[..] else { panic!("{lang} {format:?}: {:?}", h.painted) };
+                        assert!(text.ends_with(all), "{text}");
+                        let line = h.painted.iter().find(|(t, _)| t.starts_with(&format!("{} · ", format.label()))).unwrap().1.height();
+                        assert!(at.height() < line * 1.5, "{text:?} on more lines: {at:?}");
+                    }
                 } else {
                     assert!(said.is_empty() && !h.painted.iter().any(|(t, _)| t.ends_with(all)), "{lang} {format:?} {whole}: {said:?}");
                     assert!(h.painted.iter().filter(|(t, _)| t.ends_with(alone)).count() >= 2, "{lang} {format:?} {whole}: {:?}", h.painted);
