@@ -263,7 +263,7 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
     let mut data: Option<TcpListener> = None;
     let mut renaming: Option<String> = None;
     let mut rest = 0;
-    // The folder of the last CWD, for a LIST with no path.
+    // The folder of the last CWD, for PWD and a LIST with no path.
     let mut cwd = "/".to_string();
     for line in BufReader::new(control).lines() {
         let line = line?;
@@ -281,7 +281,7 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
             "USER" => say("331 password, please")?,
             "PASS" => say(&logged_in(path))?,
             "TYPE" | "NOOP" => say("200 fine")?,
-            "PWD" => say("257 \"/\" is the current folder")?,
+            "PWD" => say(&format!("257 \"{cwd}\" is the current folder"))?,
             "QUIT" => return say("221 bye"),
             "PASV" => data = Some(passive(&mut say)?),
             "CWD" => say(changed(seen, path, &mut cwd))?,

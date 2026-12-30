@@ -99,6 +99,8 @@ pub struct Server {
     lists_links: AtomicBool,
     /// It takes ".." off a path as text (`asked.rs`), once known.
     up_by_text: std::sync::OnceLock<bool>,
+    /// The folder it starts in, as told to the first connection.
+    home: std::sync::OnceLock<String>,
 }
 
 const UNKNOWN: u8 = 0;
@@ -293,8 +295,10 @@ macro_rules! with {
     ($server:expr, $path:expr, transfer |$c:ident| $op:expr) => {{
         let server: &Server = $server;
         let _permit = server.permits.acquire().await.map_err(|e| ("error-detail", e.to_string()))?;
+        // Again only on a new connection: every idle one may be dead, each waited for `WAIT` (audit 30/12 N48.2).
+        let mut tried = false;
         loop {
-            let idle = server.idle.lock().unwrap().pop();
+            let idle = if tried { None } else { server.idle.lock().unwrap().pop() };
             let fresh = idle.is_none();
             let s = match idle {
                 Some(s) => s,
@@ -308,6 +312,7 @@ macro_rules! with {
             let (ok, again) = after(fresh, conn.ok, r.as_ref().err());
             conn.ok = ok;
             if again {
+                tried = true;
                 continue;
             }
             if conn.ok {
@@ -335,7 +340,7 @@ impl Server {
         }
         let key = format!("{}:{}", target.host, target.port);
         let tls = target.secure.then(|| tls::connector(&target.host, &key));
-        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), dates: Mutex::default(), lists_links: AtomicBool::new(false), up_by_text: Default::default() });
+        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), dates: Mutex::default(), lists_links: AtomicBool::new(false), up_by_text: Default::default(), home: Default::default() });
         servers.push(Arc::downgrade(&s));
         s
     }
@@ -358,7 +363,9 @@ impl Server {
 
     /// The folder the server starts in (usually the user's home), as a source path.
     pub async fn home(&self) -> Result<String, Error> {
-        let home = with!(self, "", |c| c.s.pwd().await)?;
+        let asked = with!(self, "", |c| c.s.pwd().await)?;
+        // As told to the first connection, just opened (audit 30/12 N48.1).
+        let home = self.home.get().unwrap_or(&asked);
         let home = home.trim_matches('/');
         Ok(if home.is_empty() { String::new() } else { format!("{home}/") })
     }

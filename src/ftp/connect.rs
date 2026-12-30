@@ -48,6 +48,14 @@ impl Server {
             e => ("error-detail", format!("{label}: {}", e.to_string().replace(&t.password, "***"))),
         })?;
         waited(s.transfer_type(FileType::Binary)).await.map_err(|e| error(e, &label, &label))?;
+        // Asked now: on a connection used before the answer is the folder it was left in.
+        if self.home.get().is_none() {
+            match waited(s.pwd()).await {
+                Ok(home) => _ = self.home.set(home),
+                Err(e) if silent(&e) => return Err((SILENT, label)),
+                Err(_) => {}
+            }
+        }
         // The time on a line of its own: the first connection comes before the names may be written (`address_log`).
         log!("ftp {label}: connected as {user}");
         log!(told: "ftp: connected in {:.2} s", started.elapsed().as_secs_f64());
