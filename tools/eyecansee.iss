@@ -87,7 +87,7 @@ Type: files; Name: "{app}\type.xml"; Check: OldMagick
 
 [Icons]
 Name: "{autoprograms}\EyeCanSee"; Filename: "{app}\eyecansee.exe"
-Name: "{autodesktop}\EyeCanSee"; Filename: "{app}\eyecansee.exe"; Tasks: desktopicon
+Name: "{autodesktop}\EyeCanSee"; Filename: "{app}\eyecansee.exe"; Tasks: desktopicon; Check: NewDesktopIcon
 
 [Registry]
 ; "Open with" for images: EyeCanSee is offered, the default program stays the user's choice.
@@ -856,7 +856,8 @@ Root: HKCU; Subkey: "Software\Classes\Local Settings\Software\Microsoft\Windows\
 
 [UninstallDelete]
 ; Components the app downloaded on request (the video engine): gone with the program. Settings
-; (%APPDATA%\EyeCanSee) and the thumbnail cache (%LOCALAPPDATA%\EyeCanSee\thumbs.db) stay.
+; (%APPDATA%\EyeCanSee) and the thumbnail cache (%LOCALAPPDATA%\EyeCanSee\thumbs.db) stay. Those of
+; the user who uninstalls: the profiles of the other users of the computer are not touched.
 Type: filesandordirs; Name: "{localappdata}\EyeCanSee\components"
 
 [Run]
@@ -879,7 +880,9 @@ const
   MagickNames = 'CORE_RL_*.dll|mfc140u.dll|msvcp140*.dll|vcomp140.dll|vcruntime140*.dll|sRGB.icc|colors.xml|configure.xml|delegates.xml|english.xml|locale.xml|log.xml|mime.xml|policy.xml|thresholds.xml|type-ghostscript.xml|type.xml|modules';
 
 var
-  OldMagickHere, Own, SetRights, WasEmpty: Boolean;
+  OldMagickHere, Own, SetRights, Cleared, HadDesktopIcon: Boolean;
+  // The types registered, with their dot: read by the uninstaller before their key goes.
+  Types: TArrayOfString;
 
 // Check of [InstallDelete].
 function OldMagick: Boolean;
@@ -1028,44 +1031,91 @@ begin
     Result := False;
 end;
 
+// icacls on Target alone, never /T: a folder that another user made may hold a link to a folder
+// elsewhere, and what is behind it is not EyeCanSee's. Whether it managed; if not, in the log.
+function Icacls(Target, Args: String): Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Target + '" ' + Args, '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  if not Result then
+    Log('icacls ' + Args + ' on ' + Target + ' failed: ' + IntToStr(Code));
+end;
+
+// Administrators (S-1-5-32-544) the owner of Target: the owner can always give the rights back to
+// everyone (Windows 11, 8/12).
+function AdminsOwn(Target: String): Boolean;
+begin
+  Result := Icacls(Target, '/setowner *S-1-5-32-544');
+end;
+
 // The rights of Program Files on Target: administrators (S-1-5-32-544) and SYSTEM (S-1-5-18) full
 // control, users (S-1-5-32-545) read and run, nothing from the folder above. Flags '(OI)(CI)' for
-// a folder: everything in it gets them too.
+// a folder: everything in it gets them too. The rights given by hand stay: see Cleared.
 procedure Restrict(Target, Flags: String);
-var
-  Code: Integer;
 begin
-  if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Target + '" /inheritance:r /grant:r *S-1-5-32-544:' + Flags + 'F *S-1-5-18:' + Flags + 'F *S-1-5-32-545:' + Flags + 'RX', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-    Log('icacls on ' + Target + ' failed: ' + IntToStr(Code));
+  Icacls(Target, '/inheritance:r /grant:r *S-1-5-32-544:' + Flags + 'F *S-1-5-18:' + Flags + 'F *S-1-5-32-545:' + Flags + 'RX');
 end;
 
-// Administrators (S-1-5-32-544) the owner of Target and of everything in it, and the rights its
-// maker gave by hand gone: as owner, a user could have given himself full control, which the
-// grants of Restrict would leave (Windows 11, 8/12). Restrict follows at once.
-procedure AdminsOwn(Target: String);
+// Whether an installation before this one took away the rights given by hand on App, EyeCanSee's own
+// folder (/reset). Done once: from /reset until Restrict the folder has the rights of the one above,
+// which may let everyone write in it.
+function WasCleared(App: String): Boolean;
 var
-  Code: Integer;
+  Value: String;
 begin
-  if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Target + '" /setowner *S-1-5-32-544 /T', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-    Log('icacls /setowner on ' + Target + ' failed: ' + IntToStr(Code));
-  if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Target + '" /reset /T', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-    Log('icacls /reset on ' + Target + ' failed: ' + IntToStr(Code));
+  Result := (InstalledVersionIn(HKLM, App) <> '') and
+    RegQueryStringValue(HKLM, ExpandConstant(UninstallKey), 'EyeCanSee: Cleared', Value) and (Value = '1');
 end;
 
-// In a folder of other programs: EyeCanSee's files only, the exe, the licences, the uninstaller
-// and its log (which the uninstaller, run as administrator, trusts). Each update writes them anew.
-procedure RestrictOurFiles(App: String);
+// One of EyeCanSee's files. In its own folder it takes the folder's rights, already set, and only
+// those; in a folder of other programs it gets rights of its own.
+procedure SecureFile(Name: String; InOwnFolder: Boolean);
+begin
+  if not FileExists(Name) then
+    Exit;
+  AdminsOwn(Name);
+  if InOwnFolder then
+    Icacls(Name, '/reset')
+  else
+    Restrict(Name, '');
+end;
+
+// EyeCanSee's files: the exe, the licences, the uninstaller and its log (which the uninstaller, run
+// as administrator, trusts). Each update writes them anew.
+procedure SecureOurFiles(App: String; InOwnFolder: Boolean);
 var
   Uninst: String;
 begin
-  Restrict(App + '\eyecansee.exe', '');
-  Restrict(App + '\LICENSE.txt', '');
-  Restrict(App + '\THIRD-PARTY-LICENSES.txt', '');
+  SecureFile(App + '\eyecansee.exe', InOwnFolder);
+  SecureFile(App + '\LICENSE.txt', InOwnFolder);
+  SecureFile(App + '\THIRD-PARTY-LICENSES.txt', InOwnFolder);
   Uninst := ExpandConstant('{uninstallexe}');
-  Restrict(Uninst, '');
-  Restrict(ChangeFileExt(Uninst, '.dat'), '');
-  if FileExists(ChangeFileExt(Uninst, '.msg')) then
-    Restrict(ChangeFileExt(Uninst, '.msg'), '');
+  SecureFile(Uninst, InOwnFolder);
+  SecureFile(ChangeFileExt(Uninst, '.dat'), InOwnFolder);
+  SecureFile(ChangeFileExt(Uninst, '.msg'), InOwnFolder);
+end;
+
+// Check of the desktop icon: not made again by an update, or one deleted by the user came back every
+// time (audit 0.80.0 N57.2). Made the first time, or when its box is ticked for the first time now.
+function NewDesktopIcon: Boolean;
+begin
+  Result := not HadDesktopIcon;
+end;
+
+// Whether the installation of EyeCanSee already in App, for the same users, chose the desktop icon:
+// the boxes ticked then, as Inno Setup keeps them in the uninstall key.
+function ChoseDesktopIcon(App: String): Boolean;
+var
+  Root: Integer;
+  Tasks: String;
+begin
+  Root := HKCU;
+  if IsAdminInstallMode then
+    Root := HKLM;
+  Result := (InstalledVersionIn(Root, App) <> '') and
+    RegQueryStringValue(Root, ExpandConstant(UninstallKey), 'Inno Setup: Selected Tasks', Tasks) and
+    (Pos('desktopicon', Tasks) > 0);
 end;
 
 // Installed over an open EyeCanSee, nothing was installed: CloseApplications did not manage to close
@@ -1137,12 +1187,14 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   App: String;
+  Owned: Boolean;
 begin
   App := ExpandConstant('{app}');
   if CurStep = ssInstall then
   begin
     OldMagickHere := CarriedMagick(InstalledVersionIn(HKLM, App)) or CarriedMagick(InstalledVersionIn(HKCU, App));
-    WasEmpty := DirExists(App) and (CountIn(App, '*') = 0);
+    HadDesktopIcon := ChoseDesktopIcon(App);
+    Cleared := WasCleared(App);
     Own := FolderIsOurs(App);
     SetRights := IsAdminInstallMode and not UnderProgramFiles(App);
   end
@@ -1150,14 +1202,17 @@ begin
   begin
     if Own then
     begin
-      // A folder made beforehand by a user is that user's, who could give the rights back to
-      // everyone: administrators own it first.
-      if WasEmpty then
-        AdminsOwn(App);
+      // A folder made beforehand by a user is that user's, empty or with an EyeCanSee of 0.78.x or
+      // 0.79.0 in it, which did not change its owner (audit 0.80.0 N57.1): administrators own it first.
+      Owned := AdminsOwn(App);
+      if Owned and not Cleared then
+        Cleared := Icacls(App, '/reset');
       Restrict(App, '(OI)(CI)');
-    end
-    else
-      RestrictOurFiles(App);
+      // Kept for the next update, in the uninstall key just written, gone with it.
+      if Cleared then
+        RegWriteStringValue(HKLM, ExpandConstant(UninstallKey), 'EyeCanSee: Cleared', '1');
+    end;
+    SecureOurFiles(App, Own);
   end;
 end;
 
@@ -1199,6 +1254,26 @@ begin
   end;
 end;
 
+// The keys of the types registered that are left empty, those of each type in "Open with" and in the
+// right-click menu (audit 0.80.0 P30.4): [Registry] takes away EyeCanSee's values only. One with
+// anything in it, of Windows or of other programs, stays.
+procedure RemoveEmptyKeys;
+var
+  I: Integer;
+  Key: String;
+begin
+  for I := 0 to GetArrayLength(Types) - 1 do
+    if Copy(Types[I], 1, 1) = '.' then
+    begin
+      Key := 'Software\Classes\' + Types[I];
+      RegDeleteKeyIfEmpty(HKA, Key + '\OpenWithProgids');
+      RegDeleteKeyIfEmpty(HKA, Key);
+      Key := 'Software\Classes\SystemFileAssociations\' + Types[I];
+      RegDeleteKeyIfEmpty(HKA, Key + '\shell');
+      RegDeleteKeyIfEmpty(HKA, Key);
+    end;
+end;
+
 // Uninstalled with EyeCanSee open, eyecansee.exe and its folder stayed, with no word on why and exit
 // code 0. What AppMutex does in Inno Setup's own uninstaller, at the same point and with its own
 // message ("... is currently running. Please close all instances of it now..."; suppressed, it
@@ -1218,6 +1293,7 @@ begin
     CloseFirst
   else if CurUninstallStep = usUninstall then
   begin
+    RegGetValueNames(HKA, 'Software\EyeCanSee\Capabilities\FileAssociations', Types);
     RemoveOwnIcons(ExpandConstant('{userdesktop}'));
     // The public desktop only when installed for all users: it needs the rights it had.
     if IsAdminInstallMode then
@@ -1225,5 +1301,8 @@ begin
   end
   // After the files: EyeCanSee and its PDF engine are closed by then.
   else if CurUninstallStep = usPostUninstall then
+  begin
     RemovePdfBox;
+    RemoveEmptyKeys;
+  end;
 end;
