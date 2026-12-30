@@ -29,6 +29,8 @@ pub(crate) struct Ending {
     /// The window's ✕ over the editor with "goes back to the grid" off: EyeCanSee closes once the
     /// editor has (`window_close`); `Some(true)`: the editor asked about its changes.
     pub(crate) quit_after_editor: Option<bool>,
+    /// The ✕ while a new master password is being set: EyeCanSee closes once it is (`quit_after_master`).
+    pub(crate) quit_after_master: bool,
     /// EyeCanSee closes itself (`App::quit`), from this frame on: the close that egui gives back
     /// closes EyeCanSee from any page, as the ✕ with "goes back to the grid" off; dropped when
     /// the close is held back.
@@ -193,7 +195,7 @@ impl App {
         }
         // Asked about a save being written: the question closes EyeCanSee by itself (`quit_jobs`).
         let saving = self.after_save.is_some() && !self.ending.quit_jobs.waits();
-        let waiting = self.after_turn.is_some() || saving || self.save_ready.is_some() || self.ending.quit_after_editor.is_some() || self.pdf_pages_wait();
+        let waiting = self.after_turn.is_some() || saving || self.save_ready.is_some() || self.ending.quit_after_editor.is_some() || self.ending.quit_after_master || self.pdf_pages_wait();
         let later = self.ending.quitting.is_some_and(|at| ctx.cumulative_frame_nr() > at);
         if later && !asked && !waiting {
             self.stays_open();
@@ -258,15 +260,47 @@ impl App {
         }
     }
 
+    /// A new master password is being set, on its thread.
+    fn setting_master(&self) -> bool {
+        self.server_manager.as_ref().is_some_and(|f| f.setting.is_some())
+    }
+
+    /// The ✕ that would close EyeCanSee while a new master password is being set: held back, and
+    /// EyeCanSee closes once it is (`quit_after_master`); whether it was. One not set would be known
+    /// to nobody. Not the next ✕: the end waits for it then, as for a save (`save_end`).
+    pub(crate) fn close_during_master(&mut self, ctx: &egui::Context) -> bool {
+        let held = ctx.viewport(|v| v.commands.contains(&egui::ViewportCommand::CancelClose));
+        if held || self.ending.quit_after_master || !self.setting_master() || self.editor.is_some() || self.x_goes_back() || !ctx.input(|i| i.viewport().close_requested()) {
+            return false;
+        }
+        log!("close while the master password is being set: once it is");
+        self.ending.quit_after_master = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        true
+    }
+
+    /// After the server manager's window is drawn: the master password waited for by the ✕ set,
+    /// EyeCanSee closes; not set, the window says why, and EyeCanSee stays.
+    pub(crate) fn quit_after_master(&mut self, ctx: &egui::Context) {
+        if !self.ending.quit_after_master || self.setting_master() {
+            return;
+        }
+        self.ending.quit_after_master = false;
+        if self.server_manager.as_ref().is_none_or(|f| f.error.is_none()) {
+            self.quit(ctx);
+        }
+    }
+
     /// The first of the end, before any wait for a save, as the system may end the process meanwhile: the
     /// settings of the close saved. No phone nor place a save is using is let go here.
-    fn first_at_exit(&mut self) {
+    pub(crate) fn first_at_exit(&mut self) {
         // First: a start from now on must not hand its address to a copy closing (#192).
         self.single = Default::default();
         // Always saved, so if "remember" is chosen later there is already a folder.
         if self.loader.is_some() {
             self.settings.last_location = Some(self.display(&self.dir));
         }
+        self.end_configure();
         self.settings.save_at_exit();
     }
 

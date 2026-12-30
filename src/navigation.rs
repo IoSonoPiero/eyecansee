@@ -486,7 +486,7 @@ impl App {
             let counter = self.i18n.t_args("counter", &[("n", &(at + 1).to_string()), ("total", &set.len().to_string())]);
             (self.files().get(i).map_or("", |f| source::shown(&f.path)), counter)
         });
-        let title = window_title(editing, viewing, &self.display(&self.dir));
+        let title = window_title(editing, viewing, &as_text(&self.display(&self.dir)));
         if title != self.title {
             log!("title {title:?}");
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
@@ -613,6 +613,24 @@ fn in_address<'a>(base: &str, dir: &'a str) -> Cow<'a, str> {
         return Cow::Borrowed(dir);
     }
     Cow::Owned(dir.char_indices().map(|(at, c)| if c == '%' && read_back(at) { "%25".to_string() } else { c.to_string() }).collect())
+}
+
+/// The address `address` (`shown`) as text to read, each name as it is: "%20" again where `in_address`
+/// wrote "%2520". Never to open it.
+pub(crate) fn as_text(address: &str) -> Cow<'_, str> {
+    let written = |rest: &str| rest.as_bytes().get(2..4).is_some_and(|d| d.iter().all(u8::is_ascii_hexdigit));
+    if !address.contains("://") || !address.contains("%25") {
+        return Cow::Borrowed(address);
+    }
+    let mut parts = address.split("%25");
+    let mut text = parts.next().unwrap_or_default().to_string();
+    let mut at = text.len() + 3;
+    for part in parts {
+        text += if written(&address[at - 2..]) { "%" } else { "%25" };
+        text += part;
+        at += part.len() + 3;
+    }
+    Cow::Owned(text)
 }
 
 /// A folder of a source as the address bar shows it: `base` plus the folder, with `\` on Windows,
@@ -1087,5 +1105,43 @@ mod tests {
         assert_eq!(window_title(Some("b.jpg"), None, "/home/a/Pictures"), "b.jpg - EyeCanSee");
         assert_eq!(window_title(Some("b.jpg"), Some(("c.jpg", "3 of 5".into())), "/home/a/Pictures"), "b.jpg - EyeCanSee");
         assert_eq!(window_title(Some("New image.png"), None, "/home/a/Pictures"), "New image.png - EyeCanSee");
+    }
+
+    /// `as_text` gives back each name as `in_address` found it.
+    #[test]
+    fn an_address_as_text() {
+        for dir in ["Made%20up/", "100%/", "a%25b%2520/", "%25%25ff/%2", "50% off/", "%é5/"] {
+            let address = shown("sftp://nas.invalid/", dir);
+            assert_eq!(as_text(&address), format!("sftp://nas.invalid/{dir}"), "{address}");
+        }
+        assert_eq!(as_text("/made up/a%2520b"), "/made up/a%2520b", "a folder of this computer");
+    }
+
+    /// R05.3: a name with "%20" in it, on a server, is said as it is; only the address that opens it
+    /// again (the bar, a bookmark) has "%2520". Made-up server and names.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_name_with_a_percent_is_said_as_it_is() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("navigation::tests::a_name_with_a_percent_is_said_as_it_is") {
+            return;
+        }
+        let mut h = Harness::new(&folder("percent-said", &["a.png"]));
+        let op = h.app.loader.as_ref().unwrap().store();
+        (h.app.base, h.app.dir) = ("sftp://me@nas.invalid/".into(), "Made%20up/".into());
+        let address = h.app.display("Made%20up/");
+        assert_eq!(address, "sftp://me@nas.invalid/Made%2520up/", "the address to open again");
+        assert_eq!(h.app.here(), address, "the bookmark's");
+        let ctx = h.ctx.clone();
+        h.app.update_title(&ctx);
+        assert_eq!(h.app.title, "sftp://me@nas.invalid/Made%20up/ - EyeCanSee");
+        assert_eq!(h.app.folder_called(&address), "Made%20up");
+        h.app.clip = Some(crate::transfer::Clip { op, base: h.app.base.clone(), paths: vec!["Made%20up/My%20photo.jpg".into()], cut: false, text: String::new() });
+        let from = h.app.clip_from().unwrap();
+        assert!(from.contains("/Made%20up") && !from.contains("%25"), "{from}");
+        h.app.tell_saved_as("convert-saved-elsewhere-title", "convert-saved-elsewhere", &h.app.display("Made%20up/My%20photo.jpg"));
+        let n = h.app.notice.take().unwrap();
+        let text = crate::save_dialogs::plain(&n.text);
+        assert!(text.contains("My%20photo.jpg") && !text.contains("%25"), "{text}");
     }
 }

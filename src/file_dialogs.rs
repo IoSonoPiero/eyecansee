@@ -736,7 +736,7 @@ pub(crate) struct PasteAsk {
 /// name of the destination folder, as file managers say it (G3, 30/11: the whole path, cut at the
 /// box's width, did not show it), or the whole place at the top of a disk, phone or server.
 fn to_line(i18n: &crate::i18n::I18n, base: &str, dest: &str) -> (String, String) {
-    let whole = shown(base, dest);
+    let whole = crate::navigation::as_text(&shown(base, dest)).into_owned();
     let name = match source::name(dest) {
         "" => whole.as_str(),
         name => name,
@@ -896,6 +896,8 @@ mod tests {
         assert_eq!(super::to_line(&i18n, "sftp://host/", ""), ("In sftp://host/".to_string(), "sftp://host/".to_string()));
         assert_eq!(super::to_line(&i18n, "sftp://host/", "foto/2026/").0, "In 2026");
         assert_eq!(super::to_line(&i18n, r"C:\", "Users/Demo/").1, r"C:\Users\Demo\");
+        // A name with "%20" in it as it is, not as its address has it (R05.3).
+        assert_eq!(super::to_line(&i18n, "sftp://host/", "Mia%20foto/"), ("In Mia%20foto".to_string(), "sftp://host/Mia%20foto/".to_string()));
     }
 
     /// #311: Rename and New folder keep their keys, also with nothing focused (a click on the

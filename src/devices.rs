@@ -335,6 +335,17 @@ pub fn real_on_this_computer(path: &Path) -> std::path::PathBuf {
     lead(&mounts, path, |p| std::fs::read_link(p).ok())
 }
 
+/// Whether `path` leads into an automount not mounted yet: looking at it mounts what is there, often a
+/// share whose server may not answer.
+pub(crate) fn not_mounted_yet(path: &Path) -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    let mounts = crate::mounts::text().unwrap_or_default();
+    let full = lead(&mounts, path, |p| std::fs::read_link(p).ok());
+    mount_kind(&mounts, &full.to_string_lossy()) == Some("autofs")
+}
+
 /// Where `path` leads: its items followed one at a time, a link read (`read_link`) only on a file
 /// system of this computer, by the mount table `mounts`; from the first item on a share of the
 /// network (gvfs too), or an automount, the rest as written, without touching it: a share that does not answer

@@ -48,15 +48,17 @@ fn answered<T>(job: &mut Option<Answer<T>>) -> Option<T> {
     Some(answer)
 }
 
-/// How strong `password` is, reckoned again only when it changes (audit 30/12 N03.4).
-pub(crate) fn strength(ctx: &egui::Context, password: &str) -> u8 {
-    let (at, typed) = (egui::Id::unique("vault-strength"), egui::Id::unique(password));
-    if let Some((_, score)) = ctx.data(|d| d.get_temp::<(egui::Id, u8)>(at)).filter(|(last, _)| *last == typed) {
-        return score;
+/// How strong `password` is, reckoned again only when it has `changed` (audit 30/12 N03.4). `kept` goes
+/// with the window of the password: in egui's memory it would stay until EyeCanSee closes.
+pub(crate) fn strength(kept: &mut Option<u8>, changed: bool, password: &str) -> u8 {
+    if changed {
+        *kept = None;
     }
-    let score = servers::vault::strength(password);
-    ctx.data_mut(|d| d.insert_temp(at, (typed, score)));
-    score
+    *kept.get_or_insert_with(|| {
+        #[cfg(test)]
+        tests::RECKONED.with(|n| n.set(n.get() + 1));
+        servers::vault::strength(password)
+    })
 }
 
 /// The window asking for the master password.
@@ -109,6 +111,8 @@ pub(crate) fn strength_color(score: u8) -> Color32 {
 impl App {
     /// The master password before what waits for it; locked servers: nothing else happens.
     pub(crate) fn ask_master(&mut self, then: Then) {
+        // Whoever asks has just looked at the file: what was drawn before may say that there is none.
+        servers::look_again();
         self.unlock = Some(Unlock::new(then));
     }
 
@@ -207,7 +211,7 @@ impl App {
                     ui.horizontal(|ui| {
                         // One question at a time: "Delete this server?" goes (audit 8/12 T8.5).
                         if ui.button(t(if encrypted { "vault-change" } else { "vault-set" })).clicked() {
-                            (f.master, f.deleting) = (Change::New { first: String::new(), again: String::new() }, false);
+                            (f.master, f.strength, f.deleting) = (Change::New { first: String::new(), again: String::new() }, None, false);
                         }
                         if encrypted && ui.button(t("vault-remove")).clicked() {
                             (f.master, f.deleting) = (Change::Remove, false);
@@ -239,15 +243,16 @@ impl App {
         let Change::New { mut first, mut again } = f.master.clone() else { return };
         // While it is being set, nothing here can be changed.
         let idle = f.setting.is_none();
+        let mut changed = false;
         egui::Grid::new("vault-new").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
             let label = ui.label(t("vault-new"));
-            crate::password_form::secret_field(ui, idle, egui::TextEdit::singleline(&mut first).password(true).desired_width(260.0)).labelled_by(label.id);
+            changed = crate::password_form::secret_field(ui, idle, egui::TextEdit::singleline(&mut first).password(true).desired_width(260.0)).labelled_by(label.id).changed();
             ui.end_row();
             let label = ui.label(t("vault-again"));
             crate::password_form::secret_field(ui, idle, egui::TextEdit::singleline(&mut again).password(true).desired_width(260.0)).labelled_by(label.id);
             ui.end_row();
         });
-        let score = if first.is_empty() { 0 } else { strength(ui.ctx(), &first) };
+        let score = strength(&mut f.strength, changed, &first);
         let color = strength_color(score);
         let label = self.i18n.t(&format!("vault-strength-{score}"));
         ui.add(egui::ProgressBar::new((score as f32 + 1.0) / 5.0).fill(color).desired_width(380.0).text(label));
@@ -262,7 +267,10 @@ impl App {
         ui.horizontal(|ui| {
             if ui.add_enabled(idle && same && score >= STRONG, egui::Button::new(t("vault-save"))).clicked() {
                 let password = first.clone();
-                f.setting = Some(aside(ui.ctx(), move || servers::set_password(&password).map_err(|e| e.to_string())));
+                // The end waits for it (`save_end`), and the ✕ too (`close_during_master`).
+                let set = crate::save_end::under_way(async move { servers::set_password(&password).map_err(|e| e.to_string()) });
+                let rt = self.rt.handle().clone();
+                f.setting = Some(aside(ui.ctx(), move || rt.block_on(set)));
             }
             if ui.add_enabled(idle, egui::Button::new(t("delete-no"))).clicked() {
                 f.master = Change::None;
@@ -277,6 +285,11 @@ impl App {
 mod tests {
     use super::Then;
     use crate::audit_family_1::own_folder;
+
+    thread_local! {
+        /// How many times `strength` reckoned one.
+        pub(super) static RECKONED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 
     /// Audit 8/12 T8.2: the master password changed in another window while this one still has the
     /// old key. A saved server opened from the panel, or "Save and open", asks for the new master
@@ -324,14 +337,54 @@ mod tests {
     }
 
     /// Audit 30/12 N03.4: how strong a password is follows what is typed, and is kept while it stays.
+    /// R12.1: nothing made from the password stays in egui's memory, which nobody empties. In the
+    /// window itself, the first field typed in.
     #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn the_strength_follows_the_password() {
-        let ctx = eframe::egui::Context::default();
-        let strong = "violet-harbor-lantern-93";
-        for password in ["a", "a", strong, strong, "a"] {
-            assert_eq!(super::strength(&ctx, password), crate::servers::vault::strength(password), "{password}");
+        use eframe::egui::{Event, Id, Key};
+        if own_folder("vault_page::tests::the_strength_follows_the_password") {
+            return;
         }
-        assert!(super::strength(&ctx, strong) > super::strength(&ctx, "a"));
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("vault-strength", &["a.jpg"]));
+        h.app.open_server_manager(None, |_| {});
+        let strong = "violet-harbor-lantern-93";
+        h.app.server_manager.as_mut().unwrap().master = super::Change::New { first: "a".into(), again: String::new() };
+        h.keep_painted = true;
+        let said = |h: &mut crate::audit_family_1::Harness, password: &str| {
+            for _ in 0..30 {
+                h.frame(Vec::new());
+            }
+            let word = h.app.i18n.t(&format!("vault-strength-{}", crate::servers::vault::strength(password)));
+            assert!(h.painted.iter().any(|(t, _)| *t == word), "{password}: {word:?} not said: {:?}", h.painted);
+            RECKONED.with(|n| n.replace(0))
+        };
+        assert_eq!(said(&mut h, "a"), 1, "reckoned again with the password as it was");
+        // Its field, under its label.
+        let label = h.app.i18n.t("vault-new");
+        let at = h.painted.iter().find(|(t, _)| *t == label).unwrap().1.right_center();
+        h.click(at + eframe::egui::vec2(60.0, 0.0));
+        h.key_with(Key::A, eframe::egui::Modifiers::COMMAND);
+        h.frame(vec![Event::Text(strong.into())]);
+        assert_eq!(said(&mut h, strong), 1, "of the new password, once");
+        assert!(h.ctx.data(|d| d.get_temp::<(Id, u8)>(Id::unique("vault-strength"))).is_none(), "kept in egui's memory");
+    }
+
+    /// R12.2: the master password set in another window a moment ago, this window having just drawn
+    /// that there is none: it is asked all the same.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_master_password_just_set_elsewhere_is_asked() {
+        if own_folder("vault_page::tests::a_master_password_just_set_elsewhere_is_asked") {
+            return;
+        }
+        let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("vault-just-set", &["a.jpg"]));
+        crate::servers::changed_in_another_window("Made-up-master-password-for-the-tests");
+        // As drawn just before: the second it is kept cannot run out during the test.
+        crate::servers::drawn_as(false);
+        assert!(!h.app.open_server_manager(None, |_| {}), "opened without the master password");
+        h.frame(Vec::new());
+        assert!(h.app.unlock.is_some() && h.app.server_manager.is_none(), "not asked");
     }
 
     /// Audit 8/12 T8.2: the master password asked, then removed in another window: nothing to

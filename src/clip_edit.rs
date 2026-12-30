@@ -343,7 +343,7 @@ impl App {
         let clip = self.clip.as_ref()?;
         let dir = crate::source::parent(clip.paths.first()?);
         let shown = crate::address::without_password(&crate::navigation::shown(&clip.base, &dir));
-        Some(self.clip_text("status-clip-from", &[("dir", &shown)]))
+        Some(self.clip_text("status-clip-from", &[("dir", &crate::navigation::as_text(&shown))]))
     }
 }
 

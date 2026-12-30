@@ -9,6 +9,7 @@ use eframe::egui::{self, ColorImage, Key};
 
 use crate::duplicates::{Group, Keep, Order, Progress};
 use crate::mipmap::{self, Picture};
+use crate::navigation::as_text;
 use crate::{App, BOLD, browser, icons, source, theme};
 use crate::confirm::FollowList;
 use crate::confirm::FollowArea;
@@ -209,7 +210,7 @@ impl App {
     fn where_to_look(&self, ctx: &egui::Context, w: &mut Window) -> Option<bool> {
         let t = |id| self.i18n.t(id);
         let mut answer = None;
-        let folder = crate::save_dialogs::md(&self.display(&w.dir));
+        let folder = crate::save_dialogs::md(&as_text(&self.display(&w.dir)));
         let text = self.i18n.t_args("dup-ask", &[("folder", &folder)]);
         let phone = self.base.starts_with("mtp://") || source::in_gvfs(&self.base, &w.dir);
         // As the windows that ask (FD): a plain question.
@@ -377,7 +378,7 @@ impl App {
     /// Title, order and the buttons that mark every group at once; `false` once closed.
     fn dup_header(&self, ui: &mut egui::Ui, w: &mut Window) -> bool {
         let t = |id| self.i18n.t(id);
-        let open = !crate::theme::page_title(ui, &self.i18n.t_args("dup-title", &[("folder", &self.display(&w.dir))]));
+        let open = !crate::theme::page_title(ui, &self.i18n.t_args("dup-title", &[("folder", &as_text(&self.display(&w.dir)))]));
         // On FTP: the folders not searched (FTPDUP) and the files not given as copies (FTPFC), said
         // also when nothing was found.
         // The first names alone, drawn from the lists themselves: a copy of all was made at every
@@ -551,8 +552,8 @@ impl App {
                 let date = self.file_date(&file.modified).unwrap_or_default();
                 // Below the folder searched, which the title shows: the full path on hover. With
                 // the separator of the system, as in the title ("\\" on Windows).
-                let full = self.display(&file.path);
-                let text = format!("{date}    {}", full.strip_prefix(&self.display(&w.dir)).unwrap_or(&full));
+                let full = as_text(&self.display(&file.path)).into_owned();
+                let text = format!("{date}    {}", full.strip_prefix(&*as_text(&self.display(&w.dir))).unwrap_or(&full));
                 let text = if g.delete[i] {
                     ui.add(icons::image(ui.ctx(), icons::Icon::Trash, 16.0));
                     egui::RichText::new(text).weak().strikethrough()
@@ -561,7 +562,7 @@ impl App {
                     egui::RichText::new(text)
                 };
                 // The text too marks and unmarks, like the box: a small target is easy to miss.
-                let label = ui.add(egui::Label::new(text).sense(egui::Sense::click())).on_hover_text(self.display(&file.path));
+                let label = ui.add(egui::Label::new(text).sense(egui::Sense::click())).on_hover_text(&full);
                 if label.clicked() {
                     g.toggle(i);
                     w.row = at;

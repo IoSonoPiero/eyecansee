@@ -100,8 +100,8 @@ pub(crate) fn draw(ctx: &egui::Context, id: &str, texts: &Texts, field: Field, k
 }
 
 /// The field, as wide as the window, with the eye at its right; `field` and `eye`: their names for
-/// a screen reader, the eye's also said on hover with `tip`.
-pub(crate) fn password_row(ui: &mut egui::Ui, typed: &mut String, shown: &mut bool, focus: &mut bool, busy: bool, (field, eye): (&str, &str), tip: bool) {
+/// a screen reader, the eye's also said on hover with `tip`. Whether what is typed has changed.
+pub(crate) fn password_row(ui: &mut egui::Ui, typed: &mut String, shown: &mut bool, focus: &mut bool, busy: bool, (field, eye): (&str, &str), tip: bool) -> bool {
     let size = egui::vec2(ui.available_width(), FIELD);
     ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let mut r = ui.add(icons::toggle(ui, *shown, Line::Eye)).accessible_name(eye);
@@ -123,7 +123,9 @@ pub(crate) fn password_row(ui: &mut egui::Ui, typed: &mut String, shown: &mut bo
                 field.request_focus();
             }
         }
-    });
+        field.changed()
+    })
+    .inner
 }
 
 /// The field `edit` of a password, without the undo egui keeps by the field's id until the program

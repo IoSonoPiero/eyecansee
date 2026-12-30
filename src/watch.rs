@@ -1457,7 +1457,7 @@ mod tests {
     }
 
     /// Audit 30/12 N49.d5: a photo taken on the phone while its folder is still being read may not be in the listing
-    /// that comes: the folder is read again after it. Not for another phone. Made-up serials.
+    /// that comes: the folder is read again after it, and the photo shows. Not for another phone. Made-up serials.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_photo_taken_while_its_folder_is_read_is_not_lost() {
@@ -1465,15 +1465,29 @@ mod tests {
         if own_folder("watch::tests::a_photo_taken_while_its_folder_is_read_is_not_lost") {
             return;
         }
-        let mut h = Harness::new(&folder("phone-reading", &["a.png"]));
+        let on_disk = folder("phone-reading", &["a.png"]);
+        let mut h = Harness::new(&on_disk);
+        h.until(|a| a.files().len() == 1 && a.listing_pending.is_empty(), "the folder read");
         (h.app.watcher, h.app.changed_at) = (None, None);
-        h.app.base = "mtp://made-up/".into();
-        h.app.listings.remove(&h.app.dir);
+        let base = std::mem::replace(&mut h.app.base, "mtp://made-up/".into());
+        // Read before the photo, and still on its way.
+        let dir = h.app.dir.clone();
+        let read_before = h.app.listings.remove(&dir).unwrap();
+        h.app.listing_pending.insert(dir.clone());
         for (serial, again) in [("another-made-up", false), ("made-up", true)] {
             crate::mtp::pretend_change(serial, crate::mtp::Change::Added);
             let ctx = h.ctx.clone();
             h.app.phone_events(&ctx);
             assert_eq!(h.app.changed_at.is_some(), again, "{serial}");
         }
+        // The folder of the test is on this computer: its place is back, to be read again there.
+        h.app.base = base;
+        std::fs::copy(on_disk.join("a.png"), on_disk.join("b.png")).unwrap();
+        h.app.changed_at = Some(0.0);
+        h.frame(Vec::new());
+        assert!(h.app.changed_at.is_some(), "the change dropped with a listing on its way");
+        h.app.listing_pending.remove(&dir);
+        h.app.listings.insert(dir, read_before);
+        h.until(|a| a.files().len() == 2, "the photo in the grid, from a second reading");
     }
 }

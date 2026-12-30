@@ -121,7 +121,8 @@ pub(crate) fn missing(address: &str, devices: &[Device]) -> Option<&'static str>
         Some(u) if u.scheme() == "file" => u.to_file_path().ok()?,
         Some(_) => return None,
     };
-    if crate::share_wait::network_address(address) {
+    // Nor what may be one: a letter not seen yet in this run on Windows, an automount not mounted yet.
+    if crate::share_wait::network_address(address) || !crate::win_root::seen_here(&path) || devices::not_mounted_yet(&path) {
         return None;
     }
     (!path.exists()).then_some("bm-missing-place")
@@ -345,16 +346,25 @@ impl App {
                 close |= ui.button(self.i18n.t("srv-close")).clicked();
             });
         });
+        (self.bookmarks.list, self.bookmarks.editing, self.bookmarks.before) = (Some(list), editing, before);
         if close {
-            end_change(&mut list, &mut editing, &before);
-            list.iter_mut().for_each(read_as_typed);
-            self.settings.bookmarks = list;
-            self.bookmarks.configuring = false;
-            self.bookmarks.editing = None;
+            self.end_configure();
             self.settings.save();
-        } else {
-            (self.bookmarks.list, self.bookmarks.editing, self.bookmarks.before) = (Some(list), editing, before);
         }
+    }
+
+    /// Configure… is over, closed or with EyeCanSee: its list is the settings', still to be saved.
+    pub(crate) fn end_configure(&mut self) {
+        let State { list, editing, before, configuring, .. } = &mut self.bookmarks;
+        *configuring = false;
+        let Some(mut list) = list.take() else { return };
+        end_change(&mut list, editing, before);
+        // The others as they are: read when they were changed.
+        for b in &mut list {
+            let as_it_is = b.address.clone();
+            read_as_typed(b, &as_it_is);
+        }
+        self.settings.bookmarks = list;
     }
 
     /// One box per bookmark: its name and address, up, down, change (the pencil: name and address
@@ -366,7 +376,7 @@ impl App {
             return;
         }
         let n = list.len();
-        let off = editing.and_then(|i| refused(list, i));
+        let off = editing.and_then(|i| refused(list, i, before));
         let mut done = false;
         // (row, -1 up, 1 down, 0 remove), done after the rows are drawn.
         let mut change = None;
@@ -439,10 +449,10 @@ impl App {
 }
 
 /// Why the address being changed in the row `i` cannot stay (Fluent id): it is another bookmark's;
-/// "" when there is none, which shows by itself (audit 30/12 N50.4).
-fn refused(list: &[Bookmark], i: usize) -> Option<&'static str> {
+/// "" when there is none, which shows by itself (audit 30/12 N50.4). `before`: as it was.
+fn refused(list: &[Bookmark], i: usize, before: &str) -> Option<&'static str> {
     let mut b = list.get(i)?.clone();
-    read_as_typed(&mut b);
+    read_as_typed(&mut b, before);
     let taken = || list.iter().enumerate().any(|(j, other)| j != i && same(&other.address, &b.address));
     if b.address.is_empty() { Some("") } else { taken().then_some("bm-already") }
 }
@@ -450,15 +460,16 @@ fn refused(list: &[Bookmark], i: usize) -> Option<&'static str> {
 /// The change of the row `editing` is over: its address read, or the one `before` when it is refused.
 fn end_change(list: &mut [Bookmark], editing: &mut Option<usize>, before: &str) {
     let Some(i) = editing.take().filter(|i| *i < list.len()) else { return };
-    if refused(list, i).is_some() {
+    if refused(list, i, before).is_some() {
         list[i].address = before.to_string();
     }
-    read_as_typed(&mut list[i]);
+    read_as_typed(&mut list[i], before);
 }
 
-/// The address typed for `b`, as the address bar reads it and as it is kept: without a password.
-fn read_as_typed(b: &mut Bookmark) {
-    b.address = crate::address::to_keep(&crate::navigation::typed_address(&b.address));
+/// The address typed for `b` in place of `before`, as the address bar reads it and as it is kept:
+/// without a password.
+fn read_as_typed(b: &mut Bookmark, before: &str) {
+    b.address = crate::address::typed_to_keep(&crate::navigation::typed_address(&b.address), before);
 }
 
 /// The Bookmarks drop-down of the toolbar: its icon and a small arrow (`toolbar::RowParts`).
@@ -569,8 +580,15 @@ mod tests {
         assert_eq!(default_name("E:\\", &devices), "E:");
     }
 
+    /// The disk of the temporary folder, found as the list of the disks finds it (on Windows).
+    fn temporary_disk_seen() {
+        #[cfg(windows)]
+        crate::win_root::seen(&std::env::temp_dir().to_string_lossy()[..3]);
+    }
+
     #[test]
     fn missing_places() {
+        temporary_disk_seen();
         let dir = std::env::temp_dir().join(format!("eyecansee-bookmarks-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let here = format!("{}/", dir.display());
@@ -588,6 +606,7 @@ mod tests {
     /// window's thread, which stood still with its server off: the opening looks, on a thread, and says it.
     #[test]
     fn a_place_of_the_network_is_not_looked_for() {
+        temporary_disk_seen();
         let gone = std::env::temp_dir().join(format!("eyecansee-bookmarks-made-up-{}/", std::process::id())).display().to_string();
         assert_eq!(missing(&gone, &[]), Some("bm-missing-place"));
         crate::watch::AS_NETWORK.set(true);
@@ -596,6 +615,80 @@ mod tests {
         assert_eq!(seen, None, "looked for on a share");
         #[cfg(windows)]
         assert_eq!(missing(r"\\made-up-server\share\folder\", &[]), None);
+    }
+
+    /// R03.2: nor is a folder of an automount not mounted yet, whose server may be off (a made-up mount
+    /// table), nor on Windows a letter not seen yet, which may be a drive of the network.
+    #[test]
+    fn a_place_that_may_be_of_the_network_is_not_looked_for() {
+        #[cfg(windows)]
+        assert_eq!(missing(r"Y:\made-up\", &[]), None);
+        #[cfg(target_os = "linux")]
+        {
+            let table = "/dev/made-up / btrfs rw 0 0\nsystemd-1 /made-up/nas autofs rw 0 0\n";
+            let seen = |address: &str| crate::mounts::pretend(table, || missing(address, &[]));
+            assert_eq!(seen("/made-up/nas/foto/"), None, "looked for: that mounts it");
+            assert_eq!(seen("/made-up/nas-2/foto/"), Some("bm-missing-place"));
+        }
+    }
+
+    /// R03.5: EyeCanSee closed with Configure… still open keeps what was changed there; an address
+    /// still being typed goes in as at the end of its change, or not at all when it is refused.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_changes_of_configure_are_kept_at_the_close() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("bookmarks::tests::the_changes_of_configure_are_kept_at_the_close") {
+            return;
+        }
+        let list = ["/made up/a/", "/made up/b/", "/made up/c/"].map(|a| Bookmark { name: String::new(), address: a.into() }).to_vec();
+        let mut h = Harness::new(&folder("bookmark-close", &["a.png"]));
+        for (typed, kept) in [("ftp://me:made-up-password@nas.invalid/a/", "ftp://me@nas.invalid/a/"), ("/made up/c", "/made up/b/"), ("", "/made up/b/")] {
+            h.app.settings.bookmarks = list.clone();
+            h.app.settings.save();
+            h.app.bookmarks = State { configuring: true, ..Default::default() };
+            h.frame(Vec::new());
+            let state = &mut h.app.bookmarks;
+            let changed = state.list.as_mut().unwrap();
+            changed.remove(0);
+            changed[0].address = typed.into();
+            (state.editing, state.before) = (Some(0), "/made up/b/".into());
+            h.app.first_at_exit();
+            let saved = std::fs::read_to_string(crate::settings::config_path("settings.json").unwrap()).unwrap();
+            let there: Vec<_> = crate::settings::Settings::load_from(&crate::settings::config_path("settings.json").unwrap()).bookmarks.into_iter().map(|b| b.address).collect();
+            assert_eq!(there, [kept, "/made up/c/"], "{typed:?}");
+            assert!(!saved.contains("made-up-password"), "{saved}");
+        }
+    }
+
+    /// R08.2: a password written so that the address is not read as one, or is read as a port and a
+    /// folder, is not kept either: typed in Configure…, or in the settings from before. Made up.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_password_not_read_as_one_is_not_kept() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("bookmarks::tests::a_password_not_read_as_one_is_not_kept") {
+            return;
+        }
+        let file = crate::settings::config_path("settings.json").unwrap();
+        let mut h = Harness::new(&folder("bookmark-unread", &["a.png"]));
+        for (typed, before, kept) in [
+            ("ftp://u5er:made/up@nas.invalid/", "/a/", "ftp://u5er@nas.invalid/"),
+            ("ftp://u5er:12/made-up@nas.invalid/", "/a/", "ftp://u5er@nas.invalid/"),
+            // The folder of a server known already, with an "@" in its name.
+            ("ftp://nas.invalid:2121/made@up/", "ftp://nas.invalid:2121/b/", "ftp://nas.invalid:2121/made@up/"),
+        ] {
+            h.app.settings.bookmarks = vec![Bookmark { name: "x".into(), address: before.into() }];
+            h.app.bookmarks = State { configuring: true, editing: Some(0), before: before.into(), list: Some(vec![Bookmark { name: "x".into(), address: typed.into() }]), ..Default::default() };
+            h.frame(Vec::new());
+            h.key(egui::Key::Escape);
+            assert_eq!(h.app.settings.bookmarks[0].address, kept, "{typed}");
+            assert!(std::fs::read_to_string(&file).unwrap().contains(kept), "{typed}: not saved");
+        }
+        let old = r#"{"bookmarks": [{"name": "x", "address": "ftp://u5er:made/up@nas.invalid/"}, {"name": "y", "address": "ftp://nas.invalid:2121/photo/@made-up/"}]}"#;
+        std::fs::write(&file, old).unwrap();
+        let read: Vec<_> = crate::settings::Settings::load_from(&file).bookmarks.into_iter().map(|b| b.address).collect();
+        assert_eq!(read, ["ftp://u5er@nas.invalid/", "ftp://nas.invalid:2121/photo/@made-up/"], "from the settings: the bookmark stays, its password does not");
     }
 
     /// An address changed in Configure… is read as in the address bar, and kept as the bar shows it.

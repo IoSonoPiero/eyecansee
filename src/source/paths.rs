@@ -170,7 +170,11 @@ pub(crate) fn server_folder(url: &Url) -> String {
 /// with what may be a password covered.
 pub fn open(arg: &str) -> Result<Source, Error> {
     crate::address_log::opening(arg);
-    open_typed(arg).map_err(|(id, detail)| (id, crate::address::typed_covered(&detail)))
+    open_typed(arg).map_err(|(id, detail)| match id {
+        // What the system said: covered already where it names the path (`local`).
+        "error-path" | "error-source" => (id, detail),
+        _ => (id, crate::address::typed_covered(&detail)),
+    })
 }
 
 fn open_typed(arg: &str) -> Result<Source, Error> {
@@ -216,7 +220,7 @@ fn local(path: &Path) -> Result<Source, Error> {
         // An address typed, given on the command line or chosen that is not there: said with the
         // address, not as a file gone meanwhile (NT, 5/12); a network one as out of reach (P87).
         true => (missing(cfg!(windows), &lossy, crate::network::network_letter), lossy.to_string()),
-        false => ("error-path", format!("{}: {e}", path.display())),
+        false => ("error-path", format!("{}: {e}", crate::address::typed_covered(&lossy))),
     })?;
     let given = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let drive_root = |letter: char| Path::new(&format!(r"{letter}:\")).canonicalize().ok().map(|p| p.to_string_lossy().into_owned());
@@ -374,12 +378,28 @@ mod tests {
             ("sftp:u5er:made-up-password@nas.invalid", "sftp:u5er:***@nas.invalid"),
             ("sftp://u5er:made-up-password@", "sftp://u5er:***@"),
             ("sftp://u5er:made-up@password@", "sftp://u5er:***@"),
+            // Without the server after it, or with the server before it (R01.1).
+            ("sftp://u5er:made-up-password", "sftp://u5er:***"),
+            ("ftp://u5er@nas.invalid:made-up-password", "ftp://u5er@nas.invalid:***"),
+            ("//u5er:made-up-password@nas.invalid/", "//u5er:***@nas.invalid/"),
+            ("a:made-up-password@nas.invalid", "a:***@nas.invalid"),
+            ("u5er:made://up-password@nas.invalid", "u5er:***@nas.invalid"),
             ("sftp:///al*b_1/c_d.jpg", "sftp:///al*b_1/c_d.jpg"),
             ("/made up/a:b@c/not there", "/made up/a:b@c/not there"),
         ] {
             let e = open(typed).err().unwrap_or_else(|| panic!("{typed} opened"));
             assert!(e.1.contains(said) && !e.1.contains("password"), "{typed}: {e:?}");
         }
+    }
+
+    /// R01.2: a relative path that is there and does not open is said with why; "***" took its place.
+    /// The tests run in the folder of the sources: a path through a file of it.
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_path_not_opened_says_why() {
+        let (id, detail) = open("Cargo.toml/made up").err().unwrap();
+        assert_eq!(id, "error-path");
+        assert!(detail.starts_with("Cargo.toml/made up: ") && crate::fault::os_code(&detail) == Some(libc::ENOTDIR), "{detail}");
     }
 
     /// Only a folder of this computer, on Windows, keeps out the names Windows cannot hold; a

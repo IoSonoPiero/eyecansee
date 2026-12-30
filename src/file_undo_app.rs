@@ -271,7 +271,7 @@ impl App {
         }
         let dir = crate::navigation::shown(&rec.from_base, &rec.entries.first().map(|e| crate::source::parent(&e.from_path)).unwrap_or_default());
         let called = self.folder_called(&dir);
-        let intro = [called.as_str(), dir.as_str()].map(|dir| undone(&self.i18n, rec.cut, report, dir));
+        let intro = [called.as_str(), &crate::navigation::as_text(&dir)].map(|dir| undone(&self.i18n, rec.cut, report, dir));
         if report.left.is_empty() && report.rest.is_empty() {
             self.status.status_note = Some(crate::save_dialogs::plain(&intro[1]));
             self.status.note_until = Some(ctx.input(|i| i.time) + 6.0);
