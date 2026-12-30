@@ -140,8 +140,13 @@ pub(crate) fn remove_left(own: bool) {
 
 fn remove_left_in(dir: &Path, own: bool) -> Option<String> {
     let mine = format!("{}-", owner());
-    crate::temp_file::remove_in(dir, "copies left on this computer", |name| !name.starts_with(RECOVERED) && (!own || name.starts_with(&mine)))
+    let kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    crate::temp_file::remove_in(dir, "copies left on this computer", |name| !name.starts_with(RECOVERED) && (!own || name.starts_with(&mine)) && !kept.contains(&dir.join(name)))
 }
+
+/// The files that stay in `folder` under the name they had (`spared`).
+// ponytail: known to this run alone; the next start removes them, as nothing else could be written there
+static KEPT: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 /// The files of this run on this computer now.
 #[cfg(test)]
@@ -219,21 +224,34 @@ impl Held {
             std::fs::create_dir_all(&dir)?;
             named_free(&dir, own, |to| moved(&self.path, to))
         });
-        let kept = kept.or_else(|e| {
-            log!("{own:?} not kept in the data folder: {e}");
-            // The name it has, for its own may be too long there.
-            let ending = crate::trash::plain_ext(own).map_or_else(String::new, |e| format!(".{e}"));
-            let to = self.path.with_file_name(format!("{RECOVERED}{}{ending}", self.path.file_name().unwrap_or_default().display()));
-            crate::source::rename_free(&self.path, &to).map(|()| to)
-        });
         kept.unwrap_or_else(|e| {
-            log!("{own:?} kept as it was named: {e}");
-            let path = self.path.clone();
+            log!("{own:?} not kept in the data folder: {e}");
+            let path = spared(&self.path, own, &[crate::source::rename_free, |from, to| std::fs::rename(from, to)]);
             // Not removed by its drop.
             std::mem::forget(self);
             path
         })
     }
+}
+
+/// The file `path` of `folder`, to be kept there: given by the first of `renames` that can a name that
+/// `remove_left` spares, or spared under its own (audit 30/12 N49.2: it went at exit). Where it is now.
+fn spared(path: &Path, own: &str, renames: &[fn(&Path, &Path) -> std::io::Result<()>]) -> PathBuf {
+    // The name it has, for its own may be too long there.
+    let ending = crate::trash::plain_ext(own).map_or_else(String::new, |e| format!(".{e}"));
+    let to = path.with_file_name(format!("{RECOVERED}{}{ending}", path.file_name().unwrap_or_default().display()));
+    for rename in renames {
+        match rename(path, &to) {
+            Ok(()) => return to,
+            Err(e) => log!("{own:?} kept as it was named: {e}"),
+        }
+        // Renamed, and not said to be on the disk.
+        if path.symlink_metadata().is_err() && to.symlink_metadata().is_ok() {
+            return to;
+        }
+    }
+    KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(path.to_path_buf());
+    path.to_path_buf()
 }
 
 /// `put` of a path in `dir`, `own` or the first "own (2)" that is free.
@@ -503,6 +521,25 @@ mod tests {
         assert_eq!(Staged::new(&dir, (2 << 30, Some((2 << 30) + 100)), "a.mp4").err(), Some(("error-pc-space", "a.mp4".to_string())));
         assert_eq!(files_in(&dir), 0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit 30/12 N49.2: the only whole copy of a file of the user, which could be given no name of those that
+    /// stay, is not tidied away at exit; one renamed by the second way is told where it is.
+    #[test]
+    fn a_file_kept_under_its_own_name_stays() {
+        let dir = own_dir("kept-own-name");
+        let no = |_: &Path, _: &Path| Err(std::io::ErrorKind::PermissionDenied.into());
+        let (file, _) = new_file(&dir, "").unwrap();
+        std::fs::write(&file, b"made up").unwrap();
+        let kept = spared(&file, "a.jpg", &[no, no]);
+        for own in [true, false] {
+            remove_left_in(&dir, own);
+        }
+        let stays = std::fs::read(&kept).ok();
+        let second = spared(&new_file(&dir, "").unwrap().0, "b.jpg", &[no, |a, b| std::fs::rename(a, b)]);
+        let named = second.exists() && second.file_name().unwrap().to_string_lossy().starts_with(RECOVERED);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((kept, stays.as_deref(), named), (file, Some(&b"made up"[..]), true));
     }
 
     /// The log says how many went and how many did not, with why, as for the old temporary copies:
