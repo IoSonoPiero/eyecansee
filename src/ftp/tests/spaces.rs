@@ -275,7 +275,14 @@ mod vsftpd_live {
             let whole = path.trim_end_matches('/');
             let (dir, name) = whole.rsplit_once('/').map_or(("", whole), |(d, n)| (d, n));
             let dir = if dir.is_empty() { String::new() } else { format!("{dir}/") };
-            let there = self.server.names(&dir).await.map(|n| n.contains(name));
+            let there = match name.starts_with('.') {
+                // vsftpd leaves such a name out of its lists: the folder itself is asked for (R09.2).
+                true => match self.server.check_dir(path).await {
+                    Err(e) if e.0 == crate::source::NOT_FOUND => Ok(false),
+                    r => r.map(|()| true),
+                },
+                false => self.server.names(&dir).await.map(|n| n.contains(name)),
+            };
             self.check(there == Ok(r.is_err()), &format!("{path:?} deleted: {r:?}; there after it: {there:?}"));
             if r.is_err() {
                 self.reads(&format!("{path}{inside}"), data).await;
@@ -433,6 +440,9 @@ mod vsftpd_live {
 
         for (path, inside, data) in [("ddel/ sub/", "x.jpg", SPACED), ("ddel2/sub/", "x.jpg", PLAIN), ("dpar/", "sub/x.jpg", PLAIN), ("solo/ sub/", "x.jpg", SPACED)] {
             t.deleted_or_whole(path, inside, data).await;
+        }
+        if t.server.is_dir("dpar/").await {
+            t.reads("dpar/ sub/x.jpg", SPACED).await;
         }
         t.reads("ddel/sub/x.jpg", PLAIN).await;
         t.reads("ddel2/ sub/x.jpg", SPACED).await;
