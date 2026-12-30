@@ -87,7 +87,13 @@ async fn found(op: &Store, path: &str, names: &HashSet<String>) -> Vec<Side> {
             }
             continue;
         }
-        let (xmp, unread) = match op.read(&full).await {
+        let read = match op.size(&full).await {
+            // Larger than any sidecar: not one, and not read to know it (audit L30.5).
+            Ok(size) if size > crate::sidecar::MAX => continue,
+            Ok(_) => op.read(&full).await,
+            Err(e) => Err(e),
+        };
+        let (xmp, unread) = match read {
             Ok(xmp) => (xmp, None),
             Err((_, why)) => (Default::default(), Some(why)),
         };
@@ -983,5 +989,20 @@ mod tests {
         std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(r.is_err(), "the trash taken for empty: {r:?}");
         assert_eq!(f.files(&format!("d/{TRASH_DIR}")), s(&[("a.CR2", "old raw"), ("a.CR2.xmp", "old dt")]));
+    }
+
+    /// Audit L30.5: a `foo.xmp` larger than any sidecar is not one, and is not read to know it (a
+    /// file of many GB filled the memory).
+    #[test]
+    fn a_file_too_large_is_not_read_as_a_sidecar() {
+        let f = Folder::new("large");
+        f.put("d/a.jpg", "jpg");
+        // Sparse: it takes no room on the disk.
+        std::fs::File::create(f.root.join("d/a.xmp")).unwrap().set_len(9 << 20).unwrap();
+        let names = f.rt.block_on(f.op.names("d/")).unwrap();
+        crate::source::BYTES_READ.with(|n| n.set(0));
+        let found = f.rt.block_on(following(&f.op, "d/a.jpg", &names));
+        assert_eq!((found, crate::source::BYTES_READ.with(std::cell::Cell::get)), (vec![], 0));
+        let _ = std::fs::remove_dir_all(&f.root);
     }
 }
