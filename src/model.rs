@@ -292,7 +292,12 @@ impl Builder {
     }
 
     /// A surface for the triangles that follow: its number for `add_shiny`, the same for the same.
+    /// Its numbers within 0 to 1, whatever the file says (audit 30/12, N56.4: one beyond what a
+    /// number can hold was written "inf" in a GLB).
     pub(crate) fn surface(&mut self, s: Surface) -> u16 {
+        // + 0.0: a -0 as a 0.
+        let within = |v: f32| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) + 0.0 };
+        let s = Surface { metallic: within(s.metallic), roughness: within(s.roughness), occlusion: within(s.occlusion), glow: s.glow.map(within), ..s };
         let numbers = [s.metallic, s.roughness, s.occlusion, s.glow[0], s.glow[1], s.glow[2]].map(f32::to_bits);
         let key = (numbers, [s.bumps, s.rough_metal, s.occlusion_map, s.glow_map]);
         if let Some(&k) = self.surface_of.get(&key) {

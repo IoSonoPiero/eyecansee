@@ -791,6 +791,24 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:?}");
     }
 
+    /// Audit 30/12, N56.4: the numbers of a material were taken as the file writes them, and one
+    /// beyond what a number can hold was written "inf" in the GLB exported, which nothing opens.
+    #[test]
+    fn numbers_of_a_material_within_their_range() {
+        for (metal, rough, glow) in [("5", "1e39", "1e39"), ("-1", "-3", "0"), ("1e39", "7", "2")] {
+            let material = format!(r#""materials":[{{"pbrMetallicRoughness":{{"metallicFactor":{metal},"roughnessFactor":{rough}}},"emissiveFactor":[0,0.5,1],"extensions":{{"KHR_materials_emissive_strength":{{"emissiveStrength":{glow}}}}}}}],"meshes""#);
+            let gltf = triangle("0").replace(r#""meshes""#, &material).replace(r#"{"POSITION":0}"#, r#"{"POSITION":0},"material":0"#);
+            let within = |m: &crate::model::Mesh| m.surfaces.iter().all(|s| [s.metallic, s.roughness, s.occlusion].iter().chain(&s.glow).all(|v| (0.0..=1.0).contains(v)));
+            // That of the triangle: without normals in its file, the model has a matte one besides.
+            let used = |m: &crate::model::Mesh| m.surface.first().and_then(|&k| m.surfaces.get((k as usize).wrapping_sub(1))).copied();
+            let m = crate::model::parse(gltf.as_bytes(), "a.gltf").unwrap();
+            assert!(!m.surfaces.is_empty() && within(&m), "{metal} {rough} {glow}: {:?}", m.surfaces);
+            let glb = crate::model_export::export(&m, crate::model_export::Kind::Glb);
+            let back = crate::model::parse(&glb, "a.glb").unwrap();
+            assert!(within(&back) && used(&back).is_some() && used(&back) == used(&m), "{:?} {:?}", m.surfaces, back.surfaces);
+        }
+    }
+
     /// #178: the data file in the folder above, there for real, is not read; next to the model it is.
     #[test]
     fn data_file_above_not_read() {
