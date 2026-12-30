@@ -616,9 +616,14 @@ fn card_clip(encoder: &str) -> std::io::Result<PathBuf> {
     crate::ffmpeg_files::temp("card", &format!("{encoder}.mkv"))
 }
 
-/// Audio encoders of `ffmpeg -encoders` (lines " A..... name  description").
+/// Audio encoders of `ffmpeg -encoders` (lines " A..... name  description"). When it does not answer, all
+/// those EyeCanSee uses: a file whose one is not there fails and is said, where a video came out
+/// without its sound, unsaid (R20.1).
 fn audio_encoders(program: &Path) -> Vec<String> {
-    let Some((list, _)) = system::asked(program, &["-hide_banner", "-encoders"]) else { return Vec::new() };
+    let Some((list, _)) = system::asked(program, &["-hide_banner", "-encoders"]) else {
+        let sounds = crate::audio_convert::FORMATS.iter().map(|f| f.encoder);
+        return CONTAINERS.iter().flat_map(|c| c.audio).copied().chain(sounds).map(String::from).collect();
+    };
     parse_list(&String::from_utf8_lossy(&list), 'A')
 }
 
@@ -984,6 +989,19 @@ mod tests {
                 assert_eq!(card(card_turn(turn), &pic), by_cpu, "{turn:?}");
             }
         }
+    }
+
+    /// R20.1: with an FFmpeg whose list of encoders was not read (here none at all), a video keeps its
+    /// sound in every container that has one, or fails; it is not made without a word about it.
+    #[test]
+    fn r20_1_no_video_without_sound_for_a_list_not_read() {
+        let audio = audio_encoders(Path::new("no-such-program"));
+        for (container, c) in CONTAINERS.iter().enumerate().filter(|(_, c)| !c.audio.is_empty()) {
+            let v = Video { container, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: true };
+            let a = args(&v, Size::Same, false, Turn::default(), false, ("a.mp4", "b"), &audio, (&[], &Default::default()));
+            assert!(a.iter().any(|a| a == "-c:a") && !a.iter().any(|a| a == "-an"), "{}: {a:?}", c.name);
+        }
+        assert_eq!(crate::audio_convert::available(&audio).len(), crate::audio_convert::FORMATS.len());
     }
 
     #[test]
