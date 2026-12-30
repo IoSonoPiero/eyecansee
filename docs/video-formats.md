@@ -64,6 +64,6 @@ H.264 from x264, OpenH264 and MPEG-4 is written with 8 bits per colour, so that 
 
 ## Other choices
 
-- **Turn and flip** and **Size** are the same as for images. A phone video recorded sideways is first shown upright, as the phone meant it, then turned. The sides stay even numbers, as most codecs want.
+- **Rotate and flip** and **Size** are the same as for images. A phone video recorded sideways is first shown upright, as the phone meant it, then turned. The sides stay even numbers, as most codecs want.
 - **Keep the metadata**: date, place and camera of the original are copied into the new file.
 - A video on a phone or a server is copied into a temporary file first; a destination there gets the new file at the end.
