@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use eframe::egui::{self, ColorImage, Key};
 
@@ -20,6 +21,9 @@ const THUMB: f32 = 96.0;
 /// How many thumbnails are kept: a page of them is some dozens, each some hundred KB.
 const KEPT: usize = 500;
 
+/// How long after its end a check still says how the files are: the page reads it at its next frame.
+const FRESH: Duration = Duration::from_secs(5);
+
 /// Over `KEPT` thumbnails, those not `drawn` in this frame go: asked again, they come from the cache on disk.
 fn trim<T>(thumbs: &mut HashMap<String, T>, drawn: &HashSet<String>) {
     if thumbs.len() > KEPT {
@@ -30,8 +34,8 @@ fn trim<T>(thumbs: &mut HashMap<String, T>, drawn: &HashSet<String>) {
 /// Thumbnails arrived from the background, to turn into textures.
 type Incoming = Arc<Mutex<Vec<(String, Result<ColorImage, String>)>>>;
 
-/// Which files changed since the search, once their folders are read again (`duplicates::changed`).
-type Changed = Arc<Mutex<Option<Result<HashSet<String>, source::Error>>>>;
+/// Which files changed since the search, once their folders are read again (`duplicates::changed`), and when that ended.
+type Changed = Arc<Mutex<Option<(SystemTime, Result<HashSet<String>, source::Error>)>>>;
 
 /// The copies marked when Delete was pressed, or confirmed, while the folders of their groups are read again.
 struct Check {
@@ -62,6 +66,8 @@ pub struct Window {
     asked: Vec<String>,
     /// How many groups the last Delete left as they were (`dup_checked`).
     left: usize,
+    /// The last frame that drew the page.
+    shown: u64,
 }
 
 impl Window {
@@ -98,12 +104,7 @@ impl Window {
         self.groups.is_some()
     }
 
-    /// The search under way, if any, stops: the window goes.
-    pub fn stop(self) {
-        self.cancel();
-    }
-
-    /// The search under way, if any, stops; the window stays (the ✕ during it, `quit_jobs`).
+    /// The search under way, if any, stops: the window closes, or stays (the ✕ during it, `quit_jobs`).
     pub fn cancel(&self) {
         if let Some(p) = &self.progress {
             p.cancel.store(true, Ordering::Relaxed);
@@ -150,6 +151,7 @@ impl App {
             check: None,
             asked: Vec::new(),
             left: 0,
+            shown: 0,
         });
     }
 
@@ -304,18 +306,45 @@ impl App {
         if delete {
             self.dup_check(&mut w, &ctx, None);
         }
+        // Back from the viewer, or the window not drawn for a while after the check ended (minimised): it is of files that may
+        // have changed since (E.57, E.62). From its end, however long it took. A clock set back: done again too.
+        let now = ctx.cumulative_frame_nr();
+        let away = now > std::mem::replace(&mut w.shown, now) + 1;
+        let ended = w.check.as_ref().and_then(|c| c.changed.lock().unwrap().as_ref().map(|(ended, _)| *ended));
+        if (away || ended.is_some_and(|t| t.elapsed().map_or(true, |age| age > FRESH)))
+            && let Some(confirmed) = w.check.take_if(|c| c.confirmed.is_some()).and_then(|c| c.confirmed)
+        {
+            self.dup_check(&mut w, &ctx, Some(confirmed));
+        }
         self.dup_checked(&mut w);
-        if !close {
+        if close {
+            self.dup_closed(w);
+            self.dup_closed_note(&ctx);
+        } else {
             self.duplicates = Some(w);
-        } else if w.check.is_some_and(|c| c.confirmed.is_some()) {
-            // Never deleted without the check: whoever said Yes is told (R04.2, D596).
-            log!("duplicates: closed during the check, nothing deleted");
-            self.status.status_note = Some(self.i18n.t("dup-closed-checking"));
-            self.status.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
         }
         if let Some(path) = view {
             self.dup_view(path);
         }
+    }
+
+    /// `w` closed, by the user or because another place opens. Nothing is deleted without the check: during that of a Yes,
+    /// the status bar says it (R04.2, D596, E.58).
+    pub(crate) fn dup_closed(&mut self, w: Window) {
+        w.cancel();
+        if w.check.is_some_and(|c| c.confirmed.is_some()) {
+            log!("duplicates: closed during the check, nothing deleted");
+            self.status.status_note = Some(self.i18n.t("dup-closed-checking"));
+        }
+    }
+
+    /// Whether the bar says so: for a while from now.
+    pub(crate) fn dup_closed_note(&mut self, ctx: &egui::Context) -> bool {
+        let said = self.status.status_note.as_ref() == Some(&self.i18n.t("dup-closed-checking"));
+        if said {
+            self.status.note_until = Some(ctx.input(|i| i.time) + crate::watch::NOTE_SECS);
+        }
+        said
     }
 
     /// Before the question, and again at its Yes (`confirmed`): whether the files of the groups with copies marked
@@ -335,7 +364,7 @@ impl App {
                 let _ = tokio::task::spawn_blocking(move || crate::opening::wait_at(&door)).await;
             }
             let r = crate::duplicates::changed(&op, &files).await;
-            *changed.lock().unwrap() = Some(r);
+            *changed.lock().unwrap() = Some((SystemTime::now(), r));
             ctx.request_repaint();
         });
     }
@@ -355,7 +384,7 @@ impl App {
     /// Its answer: the copies marked then, and still, are asked about, or deleted if they were; a group with a file
     /// changed or gone is left as it is, with no copy marked: the one that stays may no longer be the same.
     fn dup_checked(&mut self, w: &mut Window) {
-        let Some(r) = w.check.as_ref().and_then(|c| c.changed.lock().unwrap().take()) else { return };
+        let Some((_, r)) = w.check.as_ref().and_then(|c| c.changed.lock().unwrap().take()) else { return };
         let Some(Check { marked, confirmed, .. }) = w.check.take() else { return };
         let changed = match r {
             Ok(changed) => changed,
@@ -777,6 +806,90 @@ mod tests {
         h.frame(Vec::new());
         assert_eq!(h.app.deleting.left, 0);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 9, "deleted with the page closed");
+    }
+
+    /// The question of `three_groups` said Yes, its check held until what is returned is dropped.
+    fn said_yes(h: &mut Harness) -> crate::opening::HeldOpenings {
+        asked(h);
+        let held = crate::opening::hold_openings();
+        // Deleting for good opens on Cancel (#311): Tab to Delete, then Enter.
+        h.key(eframe::egui::Key::Tab);
+        h.key(eframe::egui::Key::Enter);
+        assert!(h.app.duplicates.as_ref().unwrap().check.is_some(), "deleted without looking");
+        held
+    }
+
+    /// E.57: an image opened from the page during the check, which ends meanwhile. Back on the page the files are looked at once
+    /// more: they may have changed while the viewer was open, and that check was of before.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_check_done_behind_the_viewer_is_done_again() {
+        if own_folder("dup_page::tests::a_check_done_behind_the_viewer_is_done_again") {
+            return;
+        }
+        let (dir, mut h) = three_groups("dup-viewer");
+        let held = said_yes(&mut h);
+        let w = h.app.duplicates.as_ref().unwrap();
+        let (check, first) = (w.check.as_ref().unwrap().changed.clone(), w.groups.as_ref().unwrap()[0].files[0].path.clone());
+        h.app.dup_view(first);
+        h.until(|a| a.viewing.is_some(), "the viewer");
+        drop(held);
+        crate::test_wait::Wait::new().until("the check done", || check.lock().unwrap().is_some());
+        h.frame(Vec::new());
+        written_again(&dir.join("b1.png"));
+        h.key(eframe::egui::Key::Escape);
+        h.until(|a| a.duplicates.as_ref().unwrap().ticks().len() < 2 && a.deleting.left == 0, "the groups that did not change deleted");
+        let left: Vec<_> = ["a1", "a2", "a3", "b1", "b2", "b3", "c1", "c2", "c3"].into_iter().filter(|n| dir.join(format!("{n}.png")).exists()).collect();
+        assert_eq!(left, ["a1", "b1", "b2", "b3", "c1"]);
+        says_left(&mut h, "1");
+    }
+
+    /// E.62: so when the page was not drawn since the check ended, the window minimised.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_check_ended_long_ago_is_done_again() {
+        if own_folder("dup_page::tests::a_check_ended_long_ago_is_done_again") {
+            return;
+        }
+        let (dir, mut h) = three_groups("dup-minimised");
+        let held = said_yes(&mut h);
+        let check = h.app.duplicates.as_ref().unwrap().check.as_ref().unwrap().changed.clone();
+        drop(held);
+        crate::test_wait::Wait::new().until("the check done", || check.lock().unwrap().is_some());
+        check.lock().unwrap().as_mut().unwrap().0 -= std::time::Duration::from_secs(3600);
+        written_again(&dir.join("b1.png"));
+        h.until(|a| a.duplicates.as_ref().unwrap().ticks().len() < 2 && a.deleting.left == 0, "the groups that did not change deleted");
+        let left: Vec<_> = ["a1", "a2", "a3", "b1", "b2", "b3", "c1", "c2", "c3"].into_iter().filter(|n| dir.join(format!("{n}.png")).exists()).collect();
+        assert_eq!(left, ["a1", "b1", "b2", "b3", "c1"]);
+        says_left(&mut h, "1");
+    }
+
+    /// E.58: another place opened during the check of a Yes closes the page: nothing is deleted, and the bar says it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn another_place_during_the_check_is_said() {
+        if own_folder("dup_page::tests::another_place_during_the_check_is_said") {
+            return;
+        }
+        let (dir, mut h) = three_groups("dup-elsewhere");
+        let held = said_yes(&mut h);
+        let check = h.app.duplicates.as_ref().unwrap().check.as_ref().unwrap().changed.clone();
+        // This folder as another place would have it: only its base is made up.
+        let mut other = {
+            let _guard = h.app.rt.enter();
+            crate::source::open(&format!("{}/", dir.display())).map_err(|e| e.0).unwrap()
+        };
+        other.base = "Z:\\".into();
+        let ctx = h.ctx.clone();
+        h.app.opened(&ctx, "Z:\\", false, Ok(other));
+        assert!(h.app.duplicates.is_none(), "the page stays over another place");
+        assert_eq!(h.app.status.status_note, Some(h.app.i18n.t("dup-closed-checking")));
+        assert!(h.app.status.note_until.is_some(), "it stays for ever");
+        drop(held);
+        crate::test_wait::Wait::new().until("the check done", || check.lock().unwrap().is_some());
+        h.frame(Vec::new());
+        assert_eq!(h.app.deleting.left, 0);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 9, "deleted from another place");
     }
 
     /// Audit 30/12 N58.d1: a page of many groups gone through does not keep every thumbnail.
