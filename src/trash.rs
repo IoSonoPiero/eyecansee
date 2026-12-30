@@ -361,39 +361,70 @@ impl Store {
     /// Then `from` goes, only if still empty (`remove_empty_dir`),
     /// never whole: something put in it meanwhile went for good with it (audit 6/12, F.6, as
     /// F.2); it stays in the trash with that, said only in the log. Each folder is read once
-    /// (audit 2.25): a name given on the way is remembered with the names of both.
+    /// (audit 2.25): a name given on the way is remembered with the names of both. The folders open
+    /// from `from` down are kept in a list, not in calls one inside another, which could end the stack
+    /// of the thread (audit 30/12 E.11).
     async fn merge(&self, from: &str, to: &str) -> Result<(), Error> {
-        let present: HashMap<String, bool> = self.entries(to).await?.into_iter().collect();
-        let items = self.children(from).await?;
-        let mut taken: HashSet<String> = present.keys().cloned().chain(items.iter().map(|p| name(p).to_string())).collect();
-        // A photo and its sidecars keep both together (TD13).
-        let files: HashSet<String> = items.iter().filter(|p| !p.ends_with('/')).map(|p| name(p).to_string()).collect();
-        let pairs = crate::sidecar_follow::new_pair_names(self, (from, self.count()), &files, &mut present.keys().cloned().collect()).await;
-        taken.extend(pairs.values().cloned());
-        for src in items {
+        let mut open = vec![self.merging(from, from.to_string(), to.to_string()).await?];
+        while let Some(at) = open.last_mut() {
+            let Some(src) = at.left.next() else {
+                #[cfg(test)]
+                crate::source::removing();
+                if let Err(e) = self.remove_empty_dir(&at.from).await {
+                    log!("restore: {:?} kept in the trash: {e:?}", at.from);
+                }
+                open.pop();
+                continue;
+            };
             let (child, is_dir) = (name(&src).to_string(), src.ends_with('/'));
-            if let Some(new) = pairs.get(&child).filter(|_| !is_dir) {
-                self.move_into(&src, to, new).await?;
+            if let Some(new) = at.pairs.get(&child).filter(|_| !is_dir) {
+                self.move_into(&src, &at.to, new).await?;
                 continue;
             }
-            match present.get(&child) {
+            match at.present.get(&child).copied() {
                 // Not there with other capitals either, or the move would replace it (`is_taken`).
-                None if !present.keys().any(|n| same_name(n, &child)) => self.move_into(&src, to, &child).await.map(|_| ())?,
-                Some(true) if is_dir => Box::pin(self.merge(&src, &format!("{to}{child}/"))).await?,
+                None if !at.present.keys().any(|n| same_name(n, &child)) => self.move_into(&src, &at.to, &child).await.map(|_| ())?,
+                Some(true) if is_dir => {
+                    let below = self.merging(from, src, format!("{}{child}/", at.to)).await?;
+                    open.push(below);
+                }
                 _ => {
-                    let free = self.free_name(&taken, &child);
-                    self.move_into(&src, to, &free).await?;
-                    taken.insert(free);
+                    let free = self.free_name(&at.taken, &child);
+                    self.move_into(&src, &at.to, &free).await?;
+                    at.taken.insert(free);
                 }
             }
         }
-        #[cfg(test)]
-        crate::source::removing();
-        if let Err(e) = self.remove_empty_dir(from).await {
-            log!("restore: {from:?} kept in the trash: {e:?}");
-        }
         Ok(())
     }
+
+    /// The folder `from` of a merge (`merge`), `top` or one below it, and `to`, read: no deeper than a
+    /// copy goes (`source::too_deep`), as a hostile server could tell of folders without an end.
+    async fn merging(&self, top: &str, from: String, to: String) -> Result<Merging, Error> {
+        crate::source::too_deep(top, &from)?;
+        let present: HashMap<String, bool> = self.entries(&to).await?.into_iter().collect();
+        let items = self.children(&from).await?;
+        let mut taken: HashSet<String> = present.keys().cloned().chain(items.iter().map(|p| name(p).to_string())).collect();
+        // A photo and its sidecars keep both together (TD13).
+        let files: HashSet<String> = items.iter().filter(|p| !p.ends_with('/')).map(|p| name(p).to_string()).collect();
+        let pairs = crate::sidecar_follow::new_pair_names(self, (&from, self.count()), &files, &mut present.keys().cloned().collect()).await;
+        taken.extend(pairs.values().cloned());
+        Ok(Merging { from, to, left: items.into_iter(), present, taken, pairs })
+    }
+}
+
+/// A folder of the trash being merged into another (`Store::merge`).
+struct Merging {
+    from: String,
+    to: String,
+    /// Its items still to move.
+    left: std::vec::IntoIter<String>,
+    /// What was in `to`, and whether each is a folder.
+    present: HashMap<String, bool>,
+    /// The names of both folders and those given on the way.
+    taken: HashSet<String>,
+    /// The new names of the photos with their sidecars.
+    pairs: HashMap<String, String>,
 }
 
 #[cfg(test)]
@@ -899,6 +930,32 @@ mod tests {
         assert_eq!(kept.as_deref(), Some(&b"arrived meanwhile"[..]), "the file put in the folder of the trash stays");
         assert_eq!(back.as_deref(), Some(&b"trashed"[..]), "what the folder held is back");
         assert_eq!(r, Ok("d/sub/".to_string()), "the merge done, the folder left in the trash without an error");
+    }
+
+    /// Audit 30/12 E.11: folders one inside another past `MAX_DEPTH`, in the trash and where they go
+    /// back to: the merge stops, with the file at the bottom still in the trash; it called itself at
+    /// each one, as deep as they went.
+    #[test]
+    fn a_merge_goes_no_deeper_than_a_copy() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-merge-deep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let below = |n: usize| "a/".repeat(n);
+        let trash = dir.join("d").join(TRASH_DIR);
+        for (name, deep) in [("deep", crate::source::MAX_DEPTH + 1), ("fits", crate::source::MAX_DEPTH)] {
+            for at in [&trash, &dir.join("d")] {
+                std::fs::create_dir_all(at.join(name).join(below(deep))).unwrap();
+            }
+            std::fs::write(trash.join(name).join(below(deep)).join("a.jpg"), b"trashed").unwrap();
+        }
+        let op = Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let [deep, fits] = ["deep", "fits"].map(|name| rt.block_on(op.restore(&format!("d/{TRASH_DIR}/{name}/"), Conflict::Merge)).map_err(|e| e.0));
+        let stays = trash.join("deep").join(below(crate::source::MAX_DEPTH + 1)).join("a.jpg").exists();
+        let back = dir.join("d/fits").join(below(crate::source::MAX_DEPTH)).join("a.jpg").exists();
+        let gone = !trash.join("fits").exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((deep, stays), (Err("error-too-deep"), true));
+        assert_eq!((fits, back, gone), (Ok("d/fits/".to_string()), true, true));
     }
 
     /// TD13 (#24): a folder of the trash put back by merging it into the one there, its photos
