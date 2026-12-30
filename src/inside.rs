@@ -106,6 +106,8 @@ fn raw_tiff(bytes: &[u8]) -> bool {
                 SUB_DIRECTORIES => todo.extend((0..(count as usize).min(MOST)).filter_map(|n| u32_at(value as usize + n * 4)).map(|at| at as usize)),
                 _ => {}
             }
+            // The last are looked at first: of the others none would be reached.
+            todo.drain(..todo.len().saturating_sub(MOST));
         }
         todo.extend(u32_at(at + 2 + entries * 12).filter(|next| *next != 0).map(|next| next as usize));
     }
