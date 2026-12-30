@@ -1163,6 +1163,31 @@ mod tests {
         assert_eq!(got, cases.map(|(new, _, kept)| (new, kept, kept, true)));
     }
 
+    /// R21.1 (D508): a picture written as a text among the tags of a video does not go into one whose
+    /// frames are encoded again, whatever its container, nor for a moment into an MP4 (FFmpeg is told
+    /// not to write it); the other tags do, and all of them where the streams are copied. All made up.
+    #[cfg(unix)]
+    #[test]
+    fn r21_1_a_picture_among_the_tags_goes_into_no_converted_video() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("picture-tag") else { return };
+        clip(&dir, "plain.mp4", None);
+        let picture = format!("com.example.text={}", "QUJD".repeat(400));
+        let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-i", "plain.mp4", "-c", "copy", "-metadata", "title=Made-up title", "-metadata", &picture, "-movflags", "+use_metadata_tags", "phone.mp4"]).status();
+        assert!(made.unwrap().success());
+        let video = |container, encoder| Video { container, encoder, quality: Quality::Medium, audio: true, meta: true };
+        let cases = [("a.mkv", video(1, "mpeg4"), false), ("b.mp4", video(0, "mpeg4"), false), ("c.mkv", video(1, "copy"), true)];
+        let mut got = Vec::new();
+        for (new, v, _) in &cases {
+            let ran = converted(&dir, &op, &probe, ("phone.mp4", new), v, Turn::default());
+            let (about, whole) = read_by_ffmpeg(&dir.join("out").join(new));
+            let told = ran.windows(2).any(|a| a == ["-metadata", "com.example.text="]);
+            got.push((*new, about.contains("QUJDQUJD"), !told, about.contains("Made-up title"), whole));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, cases.map(|(new, _, kept)| (new, kept, kept, true, true)));
+    }
+
     /// #457 (Piero's rule: the original's metadata always go into the new file): when the classic tags
     /// cannot be written, here because no file can be made in the folder any more, the video is saved
     /// as FFmpeg made it, with the phone's keys, the place, the date, the title and the rotation, as
