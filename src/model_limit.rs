@@ -98,8 +98,10 @@ pub(crate) const WORK: &str = "error-model-takes-too-long";
 /// The rarer refusals said in millions (`said`); the others as their number is.
 const IN_MILLIONS: [&str; 6] = [OFFERED, LINES, PLACED, DRAWING_POINTS, DRAWING_ENTITIES, DRAWING_PLACED];
 const AS_IT_IS: [&str; 3] = [INLINED, UNPACKED, UNPACKED_TIMES];
+/// A model not exported as GLB: its lengths, in 32 bits, hold 4 GB (`model_export::glb_lengths`).
+pub(crate) const GLB_TOO_LARGE: &str = "error-model-glb-too-large";
 /// The rarer refusals said without their number.
-const WITHOUT_NUMBER: [&str; 2] = [MEMORY, WORK];
+const WITHOUT_NUMBER: [&str; 3] = [MEMORY, WORK, GLB_TOO_LARGE];
 
 /// The error `id` of a rarer refusal, beyond `max` (`OFFERED` and the others).
 pub(crate) fn too_many(id: &str, max: impl std::fmt::Display) -> String {
