@@ -101,7 +101,8 @@ pub(crate) fn default_name(address: &str, devices: &[Device]) -> String {
         return d.name.clone();
     }
     let last = address.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default();
-    if last.is_empty() { address.to_string() } else { last.to_string() }
+    // In a server's or a phone's address a "%" may be written "%25" (`navigation::shown`).
+    if last.is_empty() { address.to_string() } else if address.contains("://") { crate::source::decode(last) } else { last.to_string() }
 }
 
 /// Why a bookmark cannot be opened now (Fluent id): a phone that is not connected, a place on

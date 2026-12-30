@@ -453,7 +453,7 @@ fn find_index(servers: &[Saved], address: &str) -> Option<usize> {
     let host = u.host_str()?;
     let user = percent_decode_str(u.username()).decode_utf8_lossy();
     let wanted = port(u.scheme(), u.port());
-    let path = percent_decode_str(u.path()).decode_utf8_lossy().trim_matches('/').to_string();
+    let path = crate::source::server_path(&u).trim_matches('/').to_string();
     // How much of the path the saved folder covers: none for another folder.
     let covers = |s: &Saved| {
         let folder = s.folder.trim().trim_matches('/');

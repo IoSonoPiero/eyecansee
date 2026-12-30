@@ -97,7 +97,7 @@ impl AddressForm {
             host: u.host_str()?.to_string(),
             port: u.port().map(|p| p.to_string()).unwrap_or_default(),
             user: decode(u.username()),
-            folder: decode(u.path()),
+            folder: crate::source::server_path(&u),
             password_focus: true,
             ..Default::default()
         })

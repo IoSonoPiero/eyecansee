@@ -224,16 +224,16 @@ impl App {
             }
             // A server that refused the login: File > Open location asks for the password.
             Err((id @ ("error-login" | "error-login-ssh"), detail)) if dir == self.dir && self.open_address.is_none() => {
-                self.open_address = AddressForm::for_password(&format!("{}{}", self.base, self.dir));
+                self.open_address = AddressForm::for_password(&crate::navigation::shown(&self.base, &self.dir));
                 if let Some(f) = &mut self.open_address {
                     f.refused = Some(self.i18n.error(id, detail));
-                    f.enter_saves = crate::servers::find(&format!("{}{}", self.base, self.dir)).is_some();
+                    f.enter_saves = crate::servers::find(&crate::navigation::shown(&self.base, &self.dir)).is_some();
                 }
             }
             // A server's folder that is gone (moved, deleted, reopened at startup): the saved
             // server's folder instead, or the server's starting folder.
             Err((crate::source::NOT_FOUND, _)) if dir == self.dir && !dir.is_empty() && self.base.contains("://") => {
-                let saved = crate::servers::find(&format!("{}{}", self.base, self.dir)).map(|s| s.folder.trim().trim_matches('/').to_string());
+                let saved = crate::servers::find(&crate::navigation::shown(&self.base, &self.dir)).map(|s| s.folder.trim().trim_matches('/').to_string());
                 let back = saved.filter(|f| !f.is_empty()).map(|f| format!("{f}/")).filter(|f| *f != dir);
                 log!("folder {dir:?} gone: {back:?}");
                 match back {
@@ -251,7 +251,7 @@ impl App {
             // the message inside it, over the fields of that server. Not in the bar too, as a
             // login refused (Piero, 21/11, the rule of 20/11): closed there while it lasts.
             Err((id, detail)) if *id == "error-key-failed" && dir == self.dir && self.server_manager.is_none() => {
-                let address = format!("{}{}", self.base, self.dir);
+                let address = crate::navigation::shown(&self.base, &self.dir);
                 let problem = self.i18n.error("error-key-failed-open", detail);
                 let opened = self.open_server_manager(None, |f| {
                     f.choose(f.servers.iter().position(|s| crate::servers::find(&address).is_some_and(|found| found == *s)));
