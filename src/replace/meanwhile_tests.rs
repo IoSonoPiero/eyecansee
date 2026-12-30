@@ -306,3 +306,29 @@ fn one_save_of_a_file_at_a_time() {
     assert_eq!(save(op, OTHER), Ok(()), "once the first is over");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// As above, with a Paste that replaces the file in place of the second save: it wrote the same hidden
+/// file, and the save then gave the photo's name to the bytes of the Paste and said it was done (audit
+/// 30/12 E.29). Also through a link to the photo, which is replaced under the photo's own name.
+#[test]
+fn no_paste_over_a_file_being_saved() {
+    let dir = folder("paste-in-save");
+    let name = "paste-in-save.jpg";
+    let op = disk(&dir);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(name, dir.join("link.jpg")).unwrap();
+    for over in [name].into_iter().chain(cfg!(unix).then_some("link.jpg")) {
+        std::fs::write(dir.join(name), BEFORE).unwrap();
+        let paste = move |op: Store| rt().block_on(async { Box::pin(write_replacing(&op, over, OTHER.len() as u64, whole(OTHER), Some(true), None, None)).await.map(drop) });
+        let (tx, pasted) = std::sync::mpsc::channel();
+        let other = disk(&dir);
+        meanwhile::once(name, move || tx.send(std::thread::spawn(move || paste(other)).join().unwrap()).unwrap());
+        let saved = rt().block_on(async { Box::pin(replace_seen(&op, name, MADE.to_vec(), Deletion::Permanent, false, None)).await });
+        let pasted = pasted.try_recv().expect("the Paste tried");
+        let real = std::fs::read(dir.join(name)).unwrap();
+        assert_eq!((&saved, &pasted, real == MADE), (&Ok(()), &Err(("edit-overwrite-busy", format!("{name}\u{1}"))), true), "over {over}: {:?}", files(&dir));
+        assert_eq!(paste(op.clone()), Ok(()), "over {over}, once the save is over");
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), OTHER, "over {over}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
