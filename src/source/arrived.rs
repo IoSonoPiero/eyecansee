@@ -70,7 +70,8 @@ type Late = (std::path::PathBuf, Box<dyn FnOnce() + Send>);
 /// just before `file` is opened to be written; to `<file>/naming` and `<file>/named`, just before and
 /// after a new file of this computer gets its name (`replace::fresh`); to `<file>/arrived`, once a paste
 /// has told it whole, before the next one; to `<item>/refused`, at a rename of `item` that Windows
-/// refuses for a moment (`local::patient`); to `<file>/away`, once `replaced::put_away` sent it to the trash.
+/// refuses for a moment (`local::patient`); to `<file>/away`, once `replaced::put_away` sent it to the trash; to
+/// `<file>/back`, just before it has its name back from the trash folder.
 #[cfg(test)]
 pub(crate) static LATE: std::sync::Mutex<Vec<Late>> = std::sync::Mutex::new(Vec::new());
 

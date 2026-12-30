@@ -368,6 +368,19 @@ pub(crate) fn flag_refused(e: &std::io::Error) -> bool {
 /// does nothing there). Tried again when refused for a moment (`patient`): not in the thread of the window.
 #[cfg(windows)]
 pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename_free_waiting(from, to, false)
+}
+
+/// `rename_free` of an item to the name it had, waited for as `rename_back`.
+pub(crate) fn rename_back_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    return rename_free_waiting(from, to, true);
+    #[cfg(not(windows))]
+    rename_free(from, to)
+}
+
+#[cfg(windows)]
+fn rename_free_waiting(from: &Path, to: &Path, always: bool) -> std::io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
     let (a, b) = (wide(from)?, wide(to)?);
     // SAFETY: two paths ending in a zero, alive for the call.
@@ -375,7 +388,7 @@ pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
         true => Ok(()),
         false => Err(std::io::Error::last_os_error()),
     };
-    patiently((from, to), false, rename)
+    patiently((from, to), always, rename)
 }
 
 /// `path` for a call of Windows, ending in a zero. A long one, which Windows does not find as it is

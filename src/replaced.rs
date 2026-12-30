@@ -93,9 +93,11 @@ pub fn put_away(file: &Path, how: Deletion) -> Result<Away, Error> {
             return Err(failed(&std::io::Error::from_raw_os_error(if cfg!(windows) { 183 } else { 17 })));
         }
         crate::source::fat_names::create_dirs(&trash).map_err(|e| failed(&e))?;
-        let taken = std::fs::read_dir(&trash).map_err(|e| failed(&e))?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        let held = trash.join(crate::source::free_name(&taken, &own));
-        crate::source::rename_patient(file, &held).map_err(|e| failed(&e))?;
+        // Each name asked by itself: the trash grows, and it was read whole for each file of the paste. One that cannot be
+        // asked, or taken meanwhile, is refused by the rename.
+        let taken = |own: &str| trash.join(own).symlink_metadata().is_ok();
+        let held = trash.join(crate::trash::free_name_by(crate::trash::Count::HERE, taken, &own));
+        crate::source::rename_free(file, &held).map_err(|e| failed(&e))?;
         #[cfg(test)]
         crate::source::arrived::late(&file.join("away"));
         return Ok(Away::Folder { place: file.to_path_buf(), held, size: meta.len(), modified: meta.modified().ok() });
@@ -176,7 +178,7 @@ pub(crate) fn there(away: &Away, trash: &Trash) -> bool {
 /// The replaced file back at its place from the trash, never over another item: `Taken` when its
 /// place has one, `Gone` when it is no longer in the trash as it went there.
 pub fn bring_back(away: &Away, trash: &Trash) -> Result<(), Why> {
-    bring_back_told(away, trash, &Default::default(), crate::source::rename_back)
+    bring_back_told(away, trash, &Default::default(), crate::source::rename_back_free)
 }
 
 /// `bring_back`, the hidden copy it makes from another disk told in `half` while it is made; `rename`:
@@ -191,6 +193,8 @@ fn bring_back_told(away: &Away, trash: &Trash, half: &Half, rename: fn(&Path, &P
             if meta.len() != *size || meta.modified().ok() != *modified {
                 return Err(Why::Gone);
             }
+            #[cfg(test)]
+            crate::source::arrived::late(&place.join("back"));
             rename(held, place).map_err(|e| match e.kind() {
                 std::io::ErrorKind::AlreadyExists => Why::Taken,
                 _ => Why::Failed(e.to_string()),
@@ -251,7 +255,7 @@ fn restore(item: ::trash::TrashItem, place: &Path, half: &Half) -> Result<(), Wh
 /// that does not wait (it said "no copy left halfway" with one there, 25/12).
 pub async fn back_from_trash(away: &Away, trash: &Arc<Trash>, half: &Half) -> Result<(), Why> {
     let (away, trash, half) = (away.clone(), trash.clone(), half.clone());
-    tokio::task::spawn_blocking(move || bring_back_told(&away, &trash, &half, crate::source::rename_patient)).await.unwrap_or_else(|e| Err(Why::Failed(e.to_string())))
+    tokio::task::spawn_blocking(move || bring_back_told(&away, &trash, &half, crate::source::rename_free)).await.unwrap_or_else(|e| Err(Why::Failed(e.to_string())))
 }
 
 /// A replaced file whose new one could not take its name after all: back at once. When it does not
@@ -393,6 +397,48 @@ mod tests {
         std::fs::remove_file(dir.join(TRASH_DIR).join("x.jpg")).unwrap();
         assert_eq!(bring_back(&away, &none), Err(Why::Gone));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file that comes to the place just as the replaced one is brought back stays as it is, and the other in the trash.
+    #[test]
+    fn a_file_born_as_it_comes_back_is_not_written_over() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-replaced-born-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("x.jpg");
+        for now in [true, false] {
+            std::fs::write(&file, b"old").unwrap();
+            let away = put_away(&file, Deletion::TrashFolder).unwrap();
+            let born = file.clone();
+            crate::source::arrived::LATE.lock().unwrap().push((file.join("back"), Box::new(move || std::fs::write(born, b"born").unwrap())));
+            let back = if now { bring_back(&away, &Trash::default()) } else { tokio::runtime::Runtime::new().unwrap().block_on(back_from_trash(&away, &Arc::default(), &Half::default())) };
+            assert_eq!((back, std::fs::read(&file).unwrap()), (Err(Why::Taken), b"born".to_vec()));
+            assert_eq!(std::fs::read(dir.join(TRASH_DIR).join("x.jpg")).unwrap(), b"old");
+            std::fs::remove_dir_all(dir.join(TRASH_DIR)).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The trash folder is not read for each file replaced: a name is asked by itself, so one that cannot be listed takes
+    /// the file too, never over what is in it.
+    #[cfg(unix)]
+    #[test]
+    fn the_trash_folder_is_not_listed_for_each_file() {
+        use std::os::unix::fs::PermissionsExt;
+        crate::test_skip::as_a_user();
+        let dir = std::env::temp_dir().join(format!("eyecansee-replaced-unlisted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let trash = dir.join(TRASH_DIR);
+        std::fs::create_dir_all(&trash).unwrap();
+        std::fs::write(trash.join("x.jpg"), "there before").unwrap();
+        std::fs::write(dir.join("x.jpg"), "replaced").unwrap();
+        std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let away = put_away(&dir.join("x.jpg"), Deletion::TrashFolder);
+        std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let there = ["x.jpg", "x (2).jpg"].map(|own| std::fs::read_to_string(trash.join(own)).unwrap_or_default());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(away.is_ok(), "{away:?}");
+        assert_eq!(there, ["there before", "replaced"]);
     }
 
     /// D459: a file to replace on a stick pulled out: the refusal is of the disk, in the list of the files
