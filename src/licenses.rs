@@ -59,6 +59,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Audit 0.80.0 N59.4: Windows PowerShell 5.1, which builds the PDF engine's archive, reads a file
+    /// without a BOM in the system's code page unless told UTF-8: the dashes of the OFL came out broken.
+    #[test]
+    fn licence_texts_read_as_utf8_on_windows() {
+        for (name, script) in [("third-party-licenses", include_str!("../tools/third-party-licenses.ps1")), ("build-pdf-engine-windows", include_str!("../tools/build-pdf-engine-windows.ps1")), ("magick-component", include_str!("../tools/magick-component.ps1"))] {
+            let read: Vec<&str> = script.lines().filter(|l| l.contains("Get-Content -Raw")).collect();
+            assert!(!read.is_empty(), "{name}");
+            for l in read {
+                assert!(l.contains("Get-Content -Raw -Encoding utf8 "), "{name}: {l}");
+            }
+        }
+    }
+
     /// The places above are those the packages use: if a script moves the file, this fails.
     #[test]
     fn places_match_the_packages() {

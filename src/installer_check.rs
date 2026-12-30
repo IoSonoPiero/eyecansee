@@ -16,6 +16,51 @@ fn code_of(head: &str) -> &'static str {
     ISS.split(head).nth(1).unwrap_or_else(|| panic!("no {head}")).split("\nend;").next().unwrap()
 }
 
+/// `parts` are all in `text`, each after the one before.
+fn in_order(text: &str, parts: &[&str]) {
+    let mut rest = text;
+    for part in parts {
+        let at = rest.find(part).unwrap_or_else(|| panic!("{part} not where it belongs\n{text}"));
+        rest = &rest[at + part.len()..];
+    }
+}
+
+/// Audit 0.80.0 N57.2 (D494): the desktop icon deleted by the user came back at every update, Inno
+/// Setup remembering that its box was ticked. Made only when the installation there already (in
+/// this folder, for the same users) had not chosen it: the first time, or the box ticked now.
+#[test]
+fn an_update_does_not_make_the_desktop_icon_again() {
+    let icon: Vec<&str> = section("Icons").into_iter().filter(|l| l.starts_with(r#"Name: "{autodesktop}"#)).collect();
+    assert_eq!(icon, [r#"Name: "{autodesktop}\EyeCanSee"; Filename: "{app}\eyecansee.exe"; Tasks: desktopicon; Check: NewDesktopIcon"#]);
+    assert!(section("Tasks").iter().any(|l| l.starts_with(r#"Name: "desktopicon";"#)));
+    assert!(code_of("function NewDesktopIcon: Boolean;").contains("Result := not HadDesktopIcon;"));
+    let had = code_of("function ChoseDesktopIcon(App: String): Boolean;");
+    in_order(had, &["Root := HKCU;\n  if IsAdminInstallMode then\n    Root := HKLM;", "(InstalledVersionIn(Root, App) <> '')", "'Inno Setup: Selected Tasks', Tasks)", "(Pos('desktopicon', Tasks) > 0)"]);
+    // Before the uninstall key is written anew.
+    in_order(code_of("procedure CurStepChanged(CurStep: TSetupStep);"), &["if CurStep = ssInstall then", "HadDesktopIcon := ChoseDesktopIcon(App);", "else if (CurStep = ssPostInstall)"]);
+}
+
+/// Audit 0.80.0 P30.4: uninstalled, the keys of each type stayed in the registry, empty. They go if
+/// nothing is left in them, never with something of others inside; the types are those the
+/// installer registered (`FileAssociations`, the same as "Open with": `default_app.rs`), read before
+/// their key goes.
+#[test]
+fn empty_keys_go_with_the_program() {
+    let step = code_of("procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);");
+    in_order(step, &["CurUninstallStep = usUninstall then", r"RegGetValueNames(HKA, 'Software\EyeCanSee\Capabilities\FileAssociations', Types);", "CurUninstallStep = usPostUninstall then", "RemoveEmptyKeys;"]);
+    let remove = code_of("procedure RemoveEmptyKeys;");
+    in_order(remove, &[
+        "if Copy(Types[I], 1, 1) = '.' then",
+        r"Key := 'Software\Classes\' + Types[I];",
+        r"RegDeleteKeyIfEmpty(HKA, Key + '\OpenWithProgids');",
+        "RegDeleteKeyIfEmpty(HKA, Key);",
+        r"Key := 'Software\Classes\SystemFileAssociations\' + Types[I];",
+        r"RegDeleteKeyIfEmpty(HKA, Key + '\shell');",
+        "RegDeleteKeyIfEmpty(HKA, Key);",
+    ]);
+    assert!(!ISS.contains("RegDeleteKeyIncludingSubkeys"), "a key with something in it");
+}
+
 /// The installer's own file says EyeCanSee and its version in its properties: without the line, Inno
 /// Setup writes 0.0.0.0. It takes numbers and dots only, and release.yml passes `VERSION`.
 #[test]
@@ -73,34 +118,45 @@ fn in1_old_imagemagick_only_where_our_installer_put_it() {
 /// Whose the folder is: recorded by the installation that found it (`OwnFolder` in the uninstall
 /// key); a folder not there yet is ours; after an older installer that recorded nothing, only a
 /// folder with nothing but what EyeCanSee's installers put there; an empty folder already there
-/// is ours too, and administrators own it first, without the rights its maker gave (audit 8/12 C8.7;
-/// Windows 11 8/12). Never because of eyecansee.exe.
+/// is ours too. Never because of eyecansee.exe. Administrators own what gets the rights, whoever made
+/// it, at every installation (audit 0.80.0 N57.1: only in an empty folder, before), and the rights
+/// its maker gave by hand go (audit 8/12 C8.7; Windows 11 8/12): on the folder only once, as until
+/// `Restrict` it has those of the folder above. One by one, never `/T`: what another user left in
+/// the folder may be a link to a folder elsewhere.
 #[test]
 fn s2_in1_rights_only_on_what_is_ours() {
     let step = code_of("procedure CurStepChanged(CurStep: TSetupStep);");
     let decided = step.find("if CurStep = ssInstall then").expect("decided at ssInstall");
     let applied = step.find("else if (CurStep = ssPostInstall) and SetRights then").expect("applied after the files");
     let rule = &step[decided..applied];
-    for part in ["WasEmpty := DirExists(App) and (CountIn(App, '*') = 0);", "Own := FolderIsOurs(App);", "SetRights := IsAdminInstallMode and not UnderProgramFiles(App);"] {
+    for part in ["Cleared := WasCleared(App);", "Own := FolderIsOurs(App);", "SetRights := IsAdminInstallMode and not UnderProgramFiles(App);"] {
         assert!(rule.contains(part), "{part}\n{rule}");
     }
-    let apply = &step[applied..];
-    let own = ["if Own then\n    begin", "if WasEmpty then\n        AdminsOwn(App);", "Restrict(App, '(OI)(CI)');\n    end\n    else\n      RestrictOurFiles(App);"];
-    let at: Vec<usize> = own.iter().map(|p| apply.find(p).unwrap_or_else(|| panic!("{p}\n{apply}"))).collect();
-    assert!(at.windows(2).all(|w| w[0] < w[1]), "{apply}");
-    let owner = code_of("procedure AdminsOwn(Target: String);");
-    let take = ["'\" /setowner *S-1-5-32-544 /T'", "'\" /reset /T'"];
-    let at: Vec<usize> = take.iter().map(|p| owner.find(p).unwrap_or_else(|| panic!("{p}\n{owner}"))).collect();
-    assert!(at[0] < at[1], "the owner first, then the rights its maker gave gone: {owner}");
+    // The folder's own rights are set before those of its files, which take them from it.
+    in_order(&step[applied..], &[
+        "if Own then\n    begin",
+        "Owned := AdminsOwn(App);",
+        "if Owned and not Cleared then\n        Cleared := Icacls(App, '/reset');",
+        "Restrict(App, '(OI)(CI)');",
+        "if Cleared then\n        RegWriteStringValue(HKLM, ExpandConstant(UninstallKey), 'EyeCanSee: Cleared', '1');\n    end;",
+        "SecureOurFiles(App, Own);",
+    ]);
+    in_order(code_of("function WasCleared(App: String): Boolean;"), &["(InstalledVersionIn(HKLM, App) <> '')", "RegQueryStringValue(HKLM, ExpandConstant(UninstallKey), 'EyeCanSee: Cleared', Value)", "(Value = '1')"]);
+    let icacls = code_of("function Icacls(Target, Args: String): Boolean;");
+    assert!(icacls.contains("Exec(ExpandConstant('{sys}\\icacls.exe'), '\"' + Target + '\" ' + Args,"), "{icacls}");
+    let owner = code_of("function AdminsOwn(Target: String): Boolean;");
+    assert!(owner.contains("Result := Icacls(Target, '/setowner *S-1-5-32-544');"), "{owner}");
+    assert!(!ISS.lines().any(|l| l.contains("Icacls(") && l.contains(" /T")), "icacls /T");
 
     let restrict = code_of("procedure Restrict(Target, Flags: String);");
-    let icacls = "Exec(ExpandConstant('{sys}\\icacls.exe'), '\"' + Target + '\" /inheritance:r /grant:r *S-1-5-32-544:' + Flags + 'F *S-1-5-18:' + Flags + 'F *S-1-5-32-545:' + Flags + 'RX'";
-    assert!(restrict.contains(icacls), "{restrict}");
-    let files = code_of("procedure RestrictOurFiles(App: String);");
+    let grants = "Icacls(Target, '/inheritance:r /grant:r *S-1-5-32-544:' + Flags + 'F *S-1-5-18:' + Flags + 'F *S-1-5-32-545:' + Flags + 'RX');";
+    assert!(restrict.contains(grants), "{restrict}");
+    let files = code_of("procedure SecureOurFiles(App: String; InOwnFolder: Boolean);");
     for part in [r"'\eyecansee.exe'", r"'\LICENSE.txt'", r"'\THIRD-PARTY-LICENSES.txt'", "ExpandConstant('{uninstallexe}')", "'.dat'", "'.msg'"] {
         assert!(files.contains(part), "{part}\n{files}");
     }
     assert!(!files.contains("(OI)") && !files.contains("(CI)"), "files only, nothing inherited: {files}");
+    in_order(code_of("procedure SecureFile(Name: String; InOwnFolder: Boolean);"), &["AdminsOwn(Name);", "if InOwnFolder then\n    Icacls(Name, '/reset')\n  else\n    Restrict(Name, '');"]);
 
     let ours = code_of("function FolderIsOurs(App: String): Boolean;");
     let order = ["GetPreviousData('OwnFolder', '')", "Result := Recorded = '1'", "else if not DirExists(App) then\n    Result := True", "HoldsOnly(App, Names)", "else if CountIn(App, '*') = 0 then\n    Result := True", "Result := False;"];
@@ -134,7 +190,7 @@ fn rec_the_pdf_engine_box_goes_with_the_program() {
     }
     assert!(!remove.contains("MsgBox") && !remove.contains("RaiseException") && !remove.contains("Abort"), "{remove}");
     let step = code_of("procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);");
-    let post = step.find("else if CurUninstallStep = usPostUninstall then\n    RemovePdfBox;").unwrap_or_else(|| panic!("not after the files: {step}"));
+    let post = step.find("else if CurUninstallStep = usPostUninstall then\n  begin\n    RemovePdfBox;").unwrap_or_else(|| panic!("not after the files: {step}"));
     assert_eq!(step.matches("RemovePdfBox").count(), 1, "{step}");
     assert!(step.find("RemoveOwnIcons").is_some_and(|i| i < post), "{step}");
 }

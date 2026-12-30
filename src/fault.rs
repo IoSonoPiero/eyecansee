@@ -289,23 +289,21 @@ pub(crate) fn unreached(windows: bool, detail: &str) -> bool {
     os_code(detail).is_some_and(|c| codes.contains(&c)) || (windows && WINDOWS.iter().any(|c| detail.contains(&format!("(0x{:08X})", 0x8007_0000u32 | *c as u32))))
 }
 
+/// The keys that can follow the path in the context of an OpenDAL error (0.59.5: `error_context.rs`,
+/// `Error::with_operation`, and the service's own when it named the path first).
+const AFTER_PATH: [&str; 16] =
+    ["accepted", "called", "copied", "deleted", "from", "listed", "processed", "range", "read", "service", "service_operation", "size", "source", "to", "version", "written"];
+
 /// The path of an OpenDAL error's context: "context: { service: fs, path: a/b, c.jpg, size: 1 }".
-/// It ends at the next ", key: " or at " }": a name with a comma stays whole.
+/// It ends at the next key OpenDAL writes after a path (`AFTER_PATH`), or where the context does
+/// (" } => "): a name with ", word: " or " }" in it stays whole (audit 0.80.0 N57.4).
 fn context_path(text: &str) -> Option<String> {
     let (_, after) = text.split_once("context: { ")?;
     let start = if after.starts_with("path: ") { 6 } else { after.find(", path: ")? + 8 };
     let after = &after[start..];
-    let mut end = after.find(" }").unwrap_or(after.len());
-    let mut from = 0;
-    while let Some(i) = after[from..end].find(", ").map(|i| i + from) {
-        let key = after[i + 2..end].split_once(": ").map(|(k, _)| k);
-        if key.is_some_and(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_lowercase() || c == '_')) {
-            end = i;
-            break;
-        }
-        from = i + 2;
-    }
-    let path = after[..end].trim();
+    let context = &after[..after.find(" } => ").or_else(|| after.find(" }")).unwrap_or(after.len())];
+    let end = context.match_indices(", ").find(|(i, _)| context[i + 2..].split_once(": ").is_some_and(|(key, _)| AFTER_PATH.contains(&key)));
+    let path = context[..end.map_or(context.len(), |(i, _)| i)].trim();
     (!path.is_empty()).then(|| path.to_string())
 }
 
@@ -913,6 +911,18 @@ pub(crate) mod tests {
         assert_eq!(recognise(t), Some((Kind::NotFound, Some("1, 2.jpg".into()))));
         let t = "AlreadyExists (permanent) at rename, context: { path: x/a, b.jpg, to: y.jpg } => exists";
         assert_eq!(recognise(t), Some((Kind::Exists, Some("a, b.jpg".into()))));
+    }
+
+    /// Audit 0.80.0 N57.4: a name with ", word: " or " }" in it is said whole, not cut there: only
+    /// what OpenDAL writes after the path ends it. Made-up names.
+    #[test]
+    fn names_that_look_like_the_context() {
+        for name in ["foto, mare: 1.jpg", "a }b.jpg", "a } b, c: d.jpg"] {
+            for rest in ["", ", size: 84, written: 0", ", range: 0-9, read: 0", ", to: y.jpg"] {
+                let t = format!("NotFound (permanent) at stat, context: {{ service: fs, path: a/{name}{rest} }} => entry not found, source: x {{ y }} => z");
+                assert_eq!(recognise(&t), Some((Kind::NotFound, Some(name.into()))), "{t}");
+            }
+        }
     }
 
     #[test]

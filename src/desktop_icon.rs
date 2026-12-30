@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 
 #[cfg(windows)]
 use crate::desktop_icon_win as shell;
+pub(crate) use shell::system_root;
 
 /// A copy that can have a desktop icon.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -218,11 +219,16 @@ pub(crate) fn spec(me: &Me, system_root: &Path) -> Option<Spec> {
         Copy::Store => Spec { target: Target::App(me.aumid.clone()?), args: String::new(), dir, icon },
         Copy::Zip | Copy::Installer => Spec { target: Target::Exe(me.exe.clone()), args: String::new(), dir, icon },
         Copy::Test => {
-            let powershell = system_root.join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe");
             let args = format!(r#"-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{}""#, dir.join("avvia.ps1").display());
-            Spec { target: Target::Exe(powershell), args, dir, icon }
+            Spec { target: Target::Exe(powershell_in(system_root)), args, dir, icon }
         }
     })
+}
+
+/// Windows' own PowerShell, by its whole path: a name alone is looked for in EyeCanSee's folder
+/// first.
+pub(crate) fn powershell_in(system_root: &Path) -> PathBuf {
+    system_root.join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe")
 }
 
 /// This copy, when it can have a desktop icon (`copy_kind`): read once.
@@ -295,7 +301,7 @@ pub(crate) fn create() -> Result<Made, String> {
         let name = match &place {
             Place::New(n) | Place::Replace(n) => n.clone(),
         };
-        let spec = spec(me, &shell::system_root()?).ok_or("the app of the package could not be read")?;
+        let spec = spec(me, &system_root()?).ok_or("the app of the package could not be read")?;
         let folder = shell::desktop(false)?;
         log!("desktop icon: {place:?} in {} -> {spec:?}", folder.display());
         shell::write(&folder.join(format!("{name}.lnk")), &spec)?;
@@ -335,7 +341,7 @@ mod shell {
     pub(super) fn links() -> Result<Vec<Link>, String> {
         Ok(Vec::new())
     }
-    pub(super) fn system_root() -> Result<PathBuf, String> {
+    pub(crate) fn system_root() -> Result<PathBuf, String> {
         Err("Windows only".into())
     }
     pub(super) fn desktop(_public: bool) -> Result<PathBuf, String> {
