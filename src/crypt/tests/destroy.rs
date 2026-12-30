@@ -96,6 +96,41 @@ fn nothing_goes_without_the_encrypted_file() {
     }
 }
 
+/// Reading again after the audit 0.80.0, R15.1: a program that keeps the folder in step marks the
+/// encrypted file, not a byte of it changed: read again whole, it is the same, and the originals go.
+/// With another byte, and its size and date as before, nothing goes. Not on FAT, which has no such mark.
+#[test]
+fn an_encrypted_file_only_marked_is_read_again() {
+    for other in [false, true] {
+        let d = Dir::new(&format!("marked-{other}"));
+        let src = folder(&d);
+        let sealed = d.at("Trip.zip.age");
+        let ok = checked(std::slice::from_ref(&src), &sealed);
+        let (_, before) = list::open(&sealed).unwrap();
+        if other {
+            let mut data = std::fs::read(&sealed).unwrap();
+            *data.last_mut().unwrap() ^= 1;
+            std::fs::write(&sealed, data).unwrap();
+            std::fs::File::options().write(true).open(&sealed).unwrap().set_modified(before.modified.unwrap()).unwrap();
+        }
+        // The clock of the disk goes on by steps: until the mark is seen.
+        crate::test_wait::Wait::new().until("another mark on the encrypted file", || {
+            let may = sealed.metadata().unwrap().permissions();
+            let mut only = may.clone();
+            only.set_readonly(true);
+            std::fs::set_permissions(&sealed, only).unwrap();
+            std::fs::set_permissions(&sealed, may).unwrap();
+            list::open(&sealed).unwrap().1 != before
+        });
+        let done = destroy_with(ok, &Progress::default(), |_| OVER);
+        if other {
+            assert!(done.gone.is_empty() && done.left.iter().filter(|(_, why)| *why == Left::NoCopy).count() == 4, "{done:?}");
+        } else {
+            assert_eq!((done.gone.len(), done.left), (4, Vec::new()));
+        }
+    }
+}
+
 #[test]
 fn cancel_before_a_file_keeps_it() {
     let d = Dir::new("stop");

@@ -205,8 +205,9 @@ fn the_cache_forgets_the_files_destroyed() {
     assert!(crate::thumbcache::load_meta(&base, &seen("b.jpg")).is_some() && b.exists(), "another file's gone");
     // Files out of the place they were seen in cannot be looked for: said, not taken for done.
     let gone = Destroyed { gone: vec![(a, crate::crypt::Promise::Flash)], left: Vec::new() };
-    assert!(!erase_traces("mtp://made-up/", &gone, Default::default()));
-    assert!(erase_traces("mtp://made-up/", &Destroyed::default(), Default::default()));
+    assert!(!erase_traces("mtp://made-up/", &gone, &HashMap::new(), Some(&[])));
+    // Nothing gone, nothing to say, even where the folders lead not known.
+    assert!(erase_traces("mtp://made-up/", &Destroyed::default(), &HashMap::new(), None));
 }
 
 /// Audit 30/12 N43.1: the thumbnail, the metadata and the details of a file destroyed go also where it was
@@ -235,6 +236,38 @@ fn the_cache_forgets_them_under_another_path_too() {
     assert!(!a.exists(), "{done:?}");
     let there = |one: &File| [stored(&base, &one.path).is_some(), load_meta(&base, one).is_some(), load_info(&base, one).is_some()];
     assert_eq!((there(&link), there(&larger), there(&other)), ([false; 3], [true; 3], [true; 3]));
+}
+
+/// Reading again after the audit 0.80.0, R15.4: also when the file was changed since it was seen through
+/// the link; one of that name in another folder keeps its own. The same when its folder goes with it.
+#[cfg(unix)]
+#[test]
+fn the_cache_forgets_an_earlier_version_under_another_path() {
+    use crate::source::File;
+    use crate::thumbcache::{load_info, load_meta, save_data, save_info, save_meta, stored};
+    for whole in [false, true] {
+        let d = Dir::new(&format!("cache-earlier-{whole}"));
+        for dir in ["real", "other"] {
+            std::fs::create_dir(d.0.join(dir)).unwrap();
+        }
+        std::os::unix::fs::symlink(d.0.join("real"), d.0.join("link")).unwrap();
+        let a = d.put("real/a.jpg", b"a made-up photo, changed since");
+        d.put("other/a.jpg", b"another made-up photo");
+        let job = d.job(&[if whole { d.0.join("real") } else { a.clone() }], "a.age");
+        let file = |path: &str, size: u64| File { path: path.into(), size, modified: "Fake date 1".into() };
+        let (link, other) = (file("link/a.jpg", 3), file("other/a.jpg", 4));
+        for one in [&link, &other] {
+            save_data(&job.base, one, vec![1]);
+            save_meta(&job.base, one, "{}".into());
+            save_info(&job.base, one, &Default::default());
+        }
+        let base = job.base.clone();
+        assert!(crate::thumbcache::written(crate::test_wait::limit(60)));
+        let done = encrypt(job, &Progress::default()).unwrap();
+        assert!(!a.exists(), "{done:?}");
+        let there = |one: &File| [stored(&base, &one.path).is_some(), load_meta(&base, one).is_some(), load_info(&base, one).is_some()];
+        assert_eq!((there(&link), there(&other)), ([false; 3], [true; 3]), "the whole folder: {whole}");
+    }
 }
 
 /// On Windows the files have "\\?\" before them, and the place they were seen in has not: still in it.

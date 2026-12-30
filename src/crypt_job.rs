@@ -11,6 +11,7 @@ use std::sync::mpsc::channel;
 
 use crate::crypt::{self, AGE, Decrypted, Destroyed, Error, Left, Progress, SecretString, Skip, ZIP_AGE};
 use crate::sidecar_follow::Along;
+use crate::source::File;
 
 /// The sidecars (#24) of the photos to encrypt, as they are read at one moment (D263): those a
 /// deletion of the photos takes too (`sidecar_follow::along`); as listed and on the disk.
@@ -131,8 +132,14 @@ pub(crate) fn encrypt(job: Encrypt, p: &Progress) -> Result<Done, Error> {
     let checked = made.checked.is_some();
     // Only a file read again and compared can be here; Cancel from here on is seen by `destroy`
     // before each file.
-    let (destroyed, seen) = made.checked.filter(|_| job.destroy).map(|c| (c.seen(), crypt::destroy(c, p))).map_or((None, HashMap::new()), |(seen, d)| (Some(d), seen));
-    let traces = destroyed.as_ref().is_some_and(|d| !erase_traces(&job.base, d, seen));
+    let destroyed = made.checked.filter(|_| job.destroy).map(|c| {
+        let seen = c.seen();
+        // Asked now: their folders can go with them.
+        let earlier = other_versions(&seen);
+        (crypt::destroy(c, p), seen, earlier)
+    });
+    let traces = destroyed.as_ref().is_some_and(|(did, seen, earlier)| !erase_traces(&job.base, did, seen, earlier.as_deref()));
+    let destroyed = destroyed.map(|(did, ..)| did);
     let gone = match destroyed {
         Some(_) => job.items.into_iter().filter(|i| i.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)).collect(),
         None => Vec::new(),
@@ -141,18 +148,30 @@ pub(crate) fn encrypt(job: Encrypt, p: &Progress) -> Result<Done, Error> {
 }
 
 /// The thumbnails, the metadata and the details of the files destroyed, out of the cache all
-/// together (`thumbcache::erase` writes it whole again): whether they went. `seen`: `Checked::seen`.
-fn erase_traces(base: &str, did: &Destroyed, mut seen: HashMap<PathBuf, crate::source::File>) -> bool {
+/// together (`thumbcache::erase` writes it whole again): whether they went. `seen`: `Checked::seen`;
+/// `earlier`: `other_versions` of them.
+fn erase_traces(base: &str, did: &Destroyed, seen: &HashMap<PathBuf, File>, earlier: Option<&[(PathBuf, File)]>) -> bool {
     let ruined = did.left.iter().filter(|(_, left)| matches!(left, Left::Ruined(_))).map(|(path, _)| path);
     let over: Vec<&PathBuf> = did.gone.iter().map(|(path, _)| path).chain(ruined).collect();
     let Some(paths) = over.iter().map(|path| listed(base, path)).collect::<Option<Vec<_>>>() else { return false };
     if paths.is_empty() {
         return true;
     }
-    let seen = over.into_iter().filter_map(|path| seen.remove(path)).collect();
+    let other = earlier.unwrap_or_default().iter().filter(|(path, _)| over.contains(&path)).map(|(_, f)| f);
+    let seen = over.iter().filter_map(|path| seen.get(*path)).chain(other).cloned().collect();
     let (tx, rx) = channel();
     crate::thumbcache::erase(base, paths, seen, move |ok| _ = tx.send(ok));
-    rx.recv().unwrap_or(false)
+    rx.recv().unwrap_or(false) && earlier.is_some()
+}
+
+/// What the cache has of the files `seen` as they were before, under another path (`thumbcache::
+/// other_versions`). `None`: not known, a disk of the network does not say where its folders lead, and
+/// the job goes on without.
+fn other_versions(seen: &HashMap<PathBuf, File>) -> Option<Vec<(PathBuf, File)>> {
+    let files: Vec<PathBuf> = seen.keys().cloned().collect();
+    let (tx, rx) = channel();
+    std::thread::spawn(move || _ = tx.send(crate::thumbcache::other_versions(&files)));
+    rx.recv_timeout(std::time::Duration::from_secs(10)).inspect_err(|_| log!("crypt: where the folders of the cache lead is not known after 10 s")).ok()
 }
 
 /// `path` as the listings of the place `base` write it: from there on, with "/", what is not text

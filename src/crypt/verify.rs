@@ -1,6 +1,7 @@
 //! The encrypted file read again from the disk, decrypted whole and compared, byte by byte, with the
 //! originals. Only what passes here (`Checked`) may cost the originals anything.
 
+use std::cell::RefCell;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -15,8 +16,8 @@ use super::{Error, Left, PIECE, Phase, Progress, SecretString, aged};
 #[derive(Debug)]
 pub(crate) struct Checked {
     pub(super) items: Vec<Original>,
-    /// The encrypted file, and how it was when it was read.
-    sealed: (PathBuf, Stamp),
+    /// The encrypted file, and how it was when it was read last; `None`: read again, it was not whole.
+    sealed: (PathBuf, RefCell<Option<Stamp>>),
     /// The SHA-256 of what was written in it, once it has its own name.
     print: Option<Print>,
 }
@@ -28,10 +29,10 @@ impl Checked {
     /// `Error::Different`.
     pub(super) fn named(self, path: &Path, print: Print) -> Result<Self, Error> {
         let (_, now) = list::open(path).map_err(|e| Error::Read(path.into(), e))?;
-        if !self.sealed.1.renamed(&now) {
+        if !self.sealed.1.borrow().as_ref().is_some_and(|was| was.renamed(&now)) {
             return Err(Error::Changed(path.into()));
         }
-        Ok(Self { sealed: (path.into(), now), print: Some(print), ..self })
+        Ok(Self { sealed: (path.into(), RefCell::new(Some(now))), print: Some(print), ..self })
     }
 
     /// Each original as the listing of any folder that leads to it has it: its name alone, its size, its date.
@@ -45,13 +46,39 @@ impl Checked {
 
     /// What tells later that the encrypted file is whole: its path, its size, its SHA-256.
     pub(super) fn whole(&self) -> Option<(&Path, u64, &str)> {
-        Some((&self.sealed.0, self.sealed.1.len, self.print.as_deref()?))
+        Some((&self.sealed.0, self.sealed.1.borrow().as_ref()?.len, self.print.as_deref()?))
     }
 
     /// Whether the encrypted file is still there, as it was read, or why an original stays: without it they
-    /// are the only copy.
-    pub(super) fn still_there(&self) -> Result<(), Left> {
-        there(&self.sealed.0, &self.sealed.1)
+    /// are the only copy. One only marked since, as a program that keeps the folder in step does (the same
+    /// file, as long and with the same date, but touched: R15.1), is read again whole from the disk, and is
+    /// good only if every byte is still the one written.
+    pub(super) fn still_there(&self, p: &Progress) -> Result<(), Left> {
+        let path = &self.sealed.0;
+        let Some(was) = self.sealed.1.borrow().clone() else { return Err(Left::NoCopy) };
+        let marked = match (there(path, &was), &self.print) {
+            (Err(Left::NoCopy), Some(print)) if list::open(path).is_ok_and(|(_, now)| was.renamed(&now)) => print,
+            (as_it_is, _) => return as_it_is,
+        };
+        log!("crypt: the encrypted file {path:?} was touched: read again");
+        // It can be marked again while it is read.
+        for _ in 0..3 {
+            forget_cached(path);
+            let now = super::unfinished::whole_now(path, (was.len, marked), || p.stopped().is_err());
+            if p.stopped().is_err() {
+                return Err(Left::Stopped);
+            }
+            match now {
+                Ok(now) if was.renamed(&now) => {
+                    *self.sealed.1.borrow_mut() = Some(now);
+                    return Ok(());
+                }
+                Ok(_) => break,
+                Err(why) => log!("crypt: {why}"),
+            }
+        }
+        *self.sealed.1.borrow_mut() = None;
+        Err(Left::NoCopy)
     }
 }
 
@@ -90,7 +117,7 @@ pub(super) fn check(sealed: &Path, password: &SecretString, list: List, archive:
     } else {
         compare(&mut plain, &list.items[0], sealed, p)?;
     }
-    Ok(Checked { items: list.items, sealed: (sealed.into(), stamp), print: None })
+    Ok(Checked { items: list.items, sealed: (sealed.into(), RefCell::new(Some(stamp))), print: None })
 }
 
 /// `copy`, what `sealed` holds of the original `one`, to its end, as that file is now.
