@@ -27,7 +27,7 @@ pub(crate) use dal::{delete as dal_delete, is_folder as dal_is_folder};
 pub use listing::{File, Listing, natural};
 #[cfg(target_os = "linux")]
 pub(crate) use local::{flag_refused, rename_flagged, rename_unflagged};
-pub(crate) use local::{folder_on_disk, gone, local_path, rename_back, rename_free, rename_patient, set_modified};
+pub(crate) use local::{folder_on_disk, gone, listed_date, local_path, rename_back, rename_free, rename_patient, set_modified};
 #[cfg(windows)]
 pub(crate) use local::patiently;
 pub(crate) use store::given_back;

@@ -129,13 +129,18 @@ async fn local_entries(op: &Operator, dir: &str, top: Option<PathBuf>) -> Result
             };
             let name = e.file_name().to_string_lossy().into_owned();
             let path = format!("{dir}{name}{}", if is_dir { "/" } else { "" });
-            let modified = modified.ok().and_then(|t| jiff::Timestamp::try_from(t).ok()).map(|t| t.to_string());
+            let modified = modified.ok().and_then(listed_date);
             items.push((path, name, is_dir, size, modified.unwrap_or_default(), hidden, out));
         }
         Ok(Some(items))
     })
     .await
     .map_err(|e| ("error-detail", e.to_string()))?
+}
+
+/// The date of a file of this computer as its folder's listing has it (`File::modified`).
+pub(crate) fn listed_date(modified: std::time::SystemTime) -> Option<String> {
+    jiff::Timestamp::try_from(modified).ok().map(|t| t.to_string())
 }
 
 /// A path of this computer that is there and is neither a file nor a folder, a link followed: a

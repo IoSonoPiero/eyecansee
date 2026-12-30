@@ -34,6 +34,15 @@ impl Checked {
         Ok(Self { sealed: (path.into(), now), print: Some(print), ..self })
     }
 
+    /// Each original as the listing of any folder that leads to it has it: its name alone, its size, its date.
+    pub(crate) fn seen(&self) -> std::collections::HashMap<PathBuf, crate::source::File> {
+        let listed = |one: &Original| {
+            let modified = one.stamp.modified.and_then(crate::source::listed_date)?;
+            Some((one.path.clone(), crate::source::File { path: one.path.file_name()?.to_string_lossy().into_owned(), size: one.stamp.len, modified }))
+        };
+        self.items.iter().filter(|one| !one.dir).filter_map(listed).collect()
+    }
+
     /// What tells later that the encrypted file is whole: its path, its size, its SHA-256.
     pub(super) fn whole(&self) -> Option<(&Path, u64, &str)> {
         Some((&self.sealed.0, self.sealed.1.len, self.print.as_deref()?))

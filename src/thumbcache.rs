@@ -7,6 +7,8 @@
 //!
 //! Reads: one connection per thread (WAL, in parallel). Writes: a single thread, in batches.
 
+mod here;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -18,6 +20,7 @@ use image::{DynamicImage, ImageFormat};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 
 use crate::source::File;
+pub(crate) use here::kept;
 
 /// The thumbnail folder inside the cache folder `base`.
 pub(crate) fn dir_in(base: &std::path::Path) -> PathBuf {
@@ -240,8 +243,8 @@ enum Write {
     /// Deleted like `Delete`, then `done` is called once they are committed.
     Forget { source: String, paths: Vec<String>, done: Box<dyn FnOnce() + Send> },
     /// Deleted like `Delete`, and no bytes of them left in the cache file; then `done` is called,
-    /// with whether it went so.
-    Erase { source: String, paths: Vec<String>, done: Erased },
+    /// with whether it went so. `seen`: see `erase`.
+    Erase { source: String, paths: Vec<String>, seen: Vec<File>, done: Erased },
 }
 
 /// What waits for an erase.
@@ -319,9 +322,9 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
                     forgot |= !paths.is_empty();
                     paths.iter().try_fold(0, |n, path| forget_row(&tx, &source, path).map(|m| n + m))
                 }
-                Write::Erase { source, paths, done: d } => {
+                Write::Erase { source, paths, seen, done: d } => {
                     // What is deleted from here on is written over with zeros.
-                    let gone = tx.pragma_update(None, "secure_delete", true).and_then(|()| forget_everywhere(&tx, &source, &paths));
+                    let gone = tx.pragma_update(None, "secure_delete", true).and_then(|()| Ok(forget_everywhere(&tx, &source, &paths)? + here::forget_twins(&tx, &seen)?));
                     erases.push((d, gone.is_ok()));
                     gone
                 }
@@ -430,20 +433,6 @@ pub fn entries(source: &str) -> Vec<File> {
     rows().unwrap_or_default()
 }
 
-/// The files right in the folder `dir` of this computer that the cache keeps something of, by their
-/// whole paths, as `erase` takes them from the source "".
-pub(crate) fn kept_of(dir: &std::path::Path) -> Vec<String> {
-    let rows = || -> rusqlite::Result<Vec<String>> {
-        let conn = open()?;
-        let mut all = conn.prepare("SELECT source, path FROM thumbs UNION SELECT source, path FROM meta UNION SELECT source, path FROM info")?;
-        let rows = all.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-        rows.filter(|r| r.as_ref().is_ok_and(|(source, _)| !source.is_empty() && !source.contains("://"))).map(|r| r.map(|(source, path)| source + &path)).collect()
-    };
-    let mut whole = rows().unwrap_or_default();
-    whole.retain(|p| std::path::Path::new(p).parent() == Some(dir));
-    whole
-}
-
 pub fn delete(source: &str, path: &str) {
     send(Write::Delete { source: source.to_string(), path: path.to_string() });
 }
@@ -483,8 +472,10 @@ pub(crate) fn unless_forgotten<T>(before: u64, f: impl FnOnce() -> T) -> Option<
 /// or missing cache says no. Once for a job, with all its files: it writes the whole cache file
 /// again. What the disk keeps of the old pages is as for the files themselves.
 /// Under every place of this computer the files were seen through: a stick from its own entry and
-/// from the root of the disk are two sources.
-pub fn erase(source: &str, paths: Vec<String>, done: impl FnOnce(bool) + Send + 'static) {
+/// from the root of the disk are two sources. `seen`: the same files by their name, size and date, gone in
+/// every other folder of this computer too, where a link can have shown them (audit 30/12 N43.1).
+// ponytail: a copy with the same name, size and date loses its thumbnail too, and it is made again.
+pub fn erase(source: &str, paths: Vec<String>, seen: Vec<File>, done: impl FnOnce(bool) + Send + 'static) {
     {
         let mut pending = PENDING.lock().unwrap();
         paths.iter().for_each(|path| drop(pending.remove(path)));
@@ -496,7 +487,7 @@ pub fn erase(source: &str, paths: Vec<String>, done: impl FnOnce(bool) + Send + 
     }
     match writer() {
         Some(tx) => {
-            if let Err(e) = tx.send(Write::Erase { source: source.to_string(), paths, done: Box::new(done) })
+            if let Err(e) = tx.send(Write::Erase { source: source.to_string(), paths, seen, done: Box::new(done) })
                 && let Write::Erase { done, .. } = e.0
             {
                 done(false);
@@ -1224,7 +1215,7 @@ mod tests {
         let mine = ["FIRSTTHUMB", "SECONDTHUMB", "PLACEOFTHEPHOTO", "DETAILSOFTHEPHOTO", "mine.jpg"];
         assert!(mine[1..].iter().all(|m| on_disk(m)));
         let (tx, rx) = channel();
-        session(vec![Write::Erase { source: "s".into(), paths: vec!["mine.jpg".into()], done: Box::new(move |ok| tx.send(ok).unwrap()) }]);
+        session(vec![Write::Erase { source: "s".into(), paths: vec!["mine.jpg".into()], seen: Vec::new(), done: Box::new(move |ok| tx.send(ok).unwrap()) }]);
         assert!(rx.recv().unwrap());
         assert_eq!(mine.iter().filter(|m| on_disk(m)).collect::<Vec<_>>(), Vec::<&&str>::new());
         assert!(on_disk("OTHERTHUMB"));
@@ -1238,7 +1229,7 @@ mod tests {
         save_data("erase", &file, vec![1, 2, 3]);
         keep(&file.path, 7, vec![1]);
         let (tx, rx) = channel();
-        erase("erase", vec![file.path.clone()], move |ok| tx.send(ok).unwrap());
+        erase("erase", vec![file.path.clone()], Vec::new(), move |ok| tx.send(ok).unwrap());
         // Whether no other test was reading at that moment is not looked at.
         rx.recv_timeout(Duration::from_secs(60)).unwrap();
         assert!(stored("erase", &file.path).is_none() && take(&file.path, 7).is_none());
@@ -1254,7 +1245,7 @@ mod tests {
         save_data("/made-up/stick/", &own, vec![2]);
         save_data("/made-up/stick/", &beside, vec![3]);
         let (tx, rx) = channel();
-        erase("/", vec![whole.path.clone()], move |ok| tx.send(ok).unwrap());
+        erase("/", vec![whole.path.clone()], Vec::new(), move |ok| tx.send(ok).unwrap());
         rx.recv_timeout(Duration::from_secs(60)).unwrap();
         assert!(stored("/", &whole.path).is_none(), "left under the disk");
         assert!(stored("/made-up/stick/", &own.path).is_none(), "left under the stick");
