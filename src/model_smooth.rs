@@ -120,7 +120,7 @@ mod tests {
         tris.push([0, 3 * N, 3 * N + 1]);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || tx.send(normals(&pos, &tris)).unwrap());
-        let n = rx.recv_timeout(std::time::Duration::from_secs(20)).expect("normals still being worked out after 20 s");
+        let n = rx.recv_timeout(crate::test_wait::limit(crate::test_wait::SECS)).expect("normals still being worked out");
         assert!(n[..N as usize].iter().all(|c| *c == [[0.0; 3]; 3]));
         assert_eq!(n[N as usize], [[0.0, 0.0, 1.0]; 3]);
     }

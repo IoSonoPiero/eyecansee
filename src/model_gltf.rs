@@ -790,7 +790,7 @@ mod tests {
     /// #178: the data file in the folder above, there for real, is not read; next to the model it is.
     #[test]
     fn data_file_above_not_read() {
-        let dir = std::env::temp_dir().join(format!("ecs-gltf-above-{}", std::process::id()));
+        let dir = crate::test_folders::Scratch::new("ecs-gltf-above");
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let floats: Vec<u8> = [0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0].iter().flat_map(|f| f.to_le_bytes()).collect();
         std::fs::write(dir.join("x.bin"), &floats).unwrap();
@@ -803,7 +803,6 @@ mod tests {
             let beside = with_buffer(r#"{"uri":"x.bin","byteLength":36}"#, packed);
             assert_eq!(crate::model::parse_with(beside.as_bytes(), &model, &next).unwrap().tris.len(), 1);
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// #179: a node with two parents (outside the standard) is placed once, as before, and the

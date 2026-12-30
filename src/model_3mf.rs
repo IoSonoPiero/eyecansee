@@ -611,7 +611,8 @@ mod tests {
         let t = std::time::Instant::now();
         let r = crate::model::parse(&bytes, "a.3mf");
         println!("ended in {:.2?}: {:?}", t.elapsed(), r.as_ref().map(|m| m.tris.len()));
-        assert!(r.is_err());
+        // The cap of the placements, not any error: a file that is not read proves nothing.
+        assert!(r.as_ref().is_err_and(|e| e.starts_with(crate::model_limit::PLACED)), "{:?}", r.map(|m| m.tris.len()));
     }
 
     /// A 3MF whose build places object 1 of each model file in `paths` (named as given), each
