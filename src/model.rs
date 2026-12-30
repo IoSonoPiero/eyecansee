@@ -608,13 +608,14 @@ pub(crate) fn percent_decoded(s: &str) -> Option<String> {
 /// their pictures (`map_Kd`) and the rest of the material (`model_mtl`: highlight, glow, normal map).
 fn obj(bytes: &[u8], sibling: Sibling) -> Result<Mesh, String> {
     // Counted before tobj reads it all (`model_limit`).
-    crate::model_limit::OBJ.check(crate::model_limit::obj_triangles(bytes))?;
+    let text = utf8(bytes);
+    crate::model_limit::OBJ.check(crate::model_limit::obj_triangles(text.as_bytes()))?;
     let options = tobj::LoadOptions { triangulate: true, single_index: true, ignore_points: true, ignore_lines: true };
     let mtl = |p: &std::path::Path| match p.to_str().and_then(sibling) {
         Some(data) => tobj::load_mtl_buf(&mut Cursor::new(utf8(&data).as_bytes())),
         None => Err(tobj::LoadError::OpenFileFailed),
     };
-    let (models, materials) = tobj::load_obj_buf(&mut Cursor::new(utf8(bytes).as_bytes()), &options, mtl).map_err(|e| e.to_string())?;
+    let (models, materials) = tobj::load_obj_buf(&mut Cursor::new(text.as_bytes()), &options, mtl).map_err(|e| e.to_string())?;
     let materials = materials.unwrap_or_default();
     let mut b = Builder::up_to(crate::model_limit::OBJ);
     let mut surfaces: std::collections::HashMap<usize, u16> = std::collections::HashMap::new();
@@ -657,7 +658,7 @@ pub(crate) fn average(colors: &[[f32; 3]], t: [u32; 3]) -> Option<[f32; 3]> {
 }
 
 /// Text files of old programs: UTF-8, UTF-16 with its mark, or else Latin-1 (3ds Max's OBJ).
-fn utf8(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+pub(crate) fn utf8(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
     if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
         return crate::model_3mf::text(bytes).into();
     }
