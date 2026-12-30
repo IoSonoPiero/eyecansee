@@ -688,6 +688,12 @@ pub(crate) async fn put_away_leftover(op: &Store, old: &str, own: &str, how: sou
 /// (`save_lock::saving`, SALEDI). With no trash that takes it, it is seen again under a free name.
 async fn make_room(op: &Store, path: &str, old: &str, how: source::Deletion) -> Result<(), source::Error> {
     let own = source::name(path);
+    // It may have the same bytes as the photo: in a trash, a copy and a deletion on a stick, they would go (K30b.3).
+    if let (Some(left), Some(photo)) = (op.local_file(old), op.local_file(path))
+        && source::fat_names::shared(&left, Some(&photo))
+    {
+        return op.rename(old, source::name(&crate::trash::copy_name(path))).await.map(drop);
+    }
     if how != source::Deletion::Permanent {
         return put_away_leftover(op, old, own, how, false).await;
     }

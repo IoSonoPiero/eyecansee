@@ -110,3 +110,22 @@ fn the_next_save_leaves_it() {
         }
     }
 }
+
+/// The same for the original of a save cut short (K30b.3): with originals deleted for good the next save sent it to a trash,
+/// and it freed the bytes of the photo. It gets another hidden name, and the save goes on.
+#[test]
+fn the_next_save_leaves_the_original_of_one_cut_short() {
+    if own_folder("source::fat_names::shared_tests::the_next_save_leaves_the_original_of_one_cut_short") {
+        return;
+    }
+    set(Goes::Into(Deletion::Permanent));
+    let fat = Place::new("vfat");
+    fat.put(&[(".a.jpg.eyecansee-old", "a photo"), ("a.jpg", "a photo")]);
+    fat.rt.block_on(crate::replace::replace(&fat.op, "p/a.jpg", b"the saved".to_vec(), Deletion::Permanent)).unwrap();
+    for when in ["saved", "opened again"] {
+        let all = if when == "saved" { fat.files() } else { fat.opened() };
+        assert!(all.len() == 3 && all.contains(&("a.jpg".into(), "the saved".into())), "{when}: {all:?}");
+        assert_eq!(all.iter().filter(|(n, t)| t == "a photo" && n.starts_with(".a.jpg.eyecansee-")).count(), 2, "{when}: {all:?}");
+        assert!(!fat.dir.join(crate::source::TRASH_DIR).exists() && !guard().join("data/Trash/files").exists(), "{when}: in a trash");
+    }
+}
