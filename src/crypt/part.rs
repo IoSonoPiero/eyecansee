@@ -31,9 +31,15 @@ impl Part {
         Self::make(wanted, |path| File::options().read(true).write(true).create_new(true).open(path))
     }
 
-    /// A new empty folder for `wanted`.
+    /// A new empty folder for `wanted`; on a disk that is pulled out whole there before its name.
     pub(super) fn folder(wanted: &Path) -> Result<Self, Error> {
-        Self::make(wanted, |path| std::fs::create_dir(path)).map(|(part, ())| part)
+        use crate::source::fat_names::{goes, make_dir};
+        let new = |path: &Path| {
+            // One found there is another job's: `make_dir` alone would take it.
+            std::fs::create_dir(path)?;
+            if goes(path.parent().unwrap_or(path)) { make_dir(path).inspect_err(|_| _ = std::fs::remove_dir(path)) } else { Ok(()) }
+        };
+        Self::make(wanted, new).map(|(part, ())| part)
     }
 
     fn make<T>(wanted: &Path, new: impl Fn(&Path) -> std::io::Result<T>) -> Result<(Self, T), Error> {

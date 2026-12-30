@@ -629,6 +629,22 @@ fn a_folder_that_fails_after_the_name_was_given() {
     assert_eq!(notes_of(&d, &crate::trash::part_name(&d.at("out/a.jpg.age"), 0)).len(), 1, "no note left on a disk that is not sure");
 }
 
+/// Audit 30/12 X30.4: the same of a folder decrypted, which has its name with all it holds: decrypted, not said
+/// failed with everything there.
+#[test]
+fn a_folder_decrypted_whose_own_folder_fails_after_the_name() {
+    let d = Dir::new("asked-folder");
+    let src = folder(&d);
+    let before = tree(&d.at("in"));
+    lock(&[src], &d.at("Trip.zip.age")).unwrap();
+    std::fs::create_dir(d.at("out")).unwrap();
+    part::FAILS.set(Some(d.at("out")));
+    let made = unlock(&d.at("Trip.zip.age"), &d.at("out"));
+    part::FAILS.set(None);
+    assert_eq!(made.expect("said as not decrypted"), d.at("out/Trip"));
+    assert_eq!(tree(&d.at("out")), before);
+}
+
 /// The encrypted file touched by another program just after it had its name: it stays there, so
 /// what is said is that it changed, not that it was deleted (audit 24/12, F.3).
 #[test]

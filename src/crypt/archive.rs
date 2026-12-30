@@ -15,6 +15,7 @@ use super::aged::{Plain, read_error};
 use super::list::{self, List};
 use super::part::Part;
 use super::{Decrypted, Error, Progress, Skip};
+use crate::source::fat_names;
 
 /// The comment at the end of an archive made here: only one with it is unpacked. A zip a person
 /// encrypts by itself comes back as that zip, byte for byte.
@@ -190,7 +191,13 @@ pub(super) fn unpack(plain: Plain, file: &Path, dir: &Path, own: &str, p: &Progr
     }
     // After what they hold, which changes them.
     for one in all.iter().rev().filter(|e| e.dir) {
-        dress(&part.path.join(&one.place), one);
+        if let Ok(folder) = folder(&part.path.join(&one.place)) {
+            dress(&folder, one);
+        }
+    }
+    // The names of all it holds, before the one the user sees; on a FAT disk alone, as the copy of a folder.
+    if fat_names::goes(dir) {
+        fat_names::tree_on_disk(&part.path).map_err(Error::Write)?;
     }
     p.stopped()?;
     let mut tops = all.iter().filter_map(|e| e.place.components().next());
@@ -200,7 +207,10 @@ pub(super) fn unpack(plain: Plain, file: &Path, dir: &Path, own: &str, p: &Progr
     }
     let wanted = dir.join(first);
     let path = super::part::rename(&part.path.join(first), &wanted)?;
-    super::part::folder_on_disk(dir)?;
+    // Whole under its name: a folder that fails when asked takes nothing from it, as in `Part::publish`.
+    if let Err(e) = super::part::folder_on_disk(dir) {
+        log!("crypt: {path:?} has its name, not known to be on the disk: {e:?}");
+    }
     Ok(Decrypted { path, wanted })
 }
 
@@ -209,10 +219,10 @@ fn put(zip: &mut Zip, i: usize, one: &Entry, into: &Path, file: &Path, p: &Progr
     let mut to = into.join(&one.place);
     p.at(&to);
     if one.dir {
-        return std::fs::create_dir_all(&to).map_err(Error::Write);
+        return fat_names::create_dirs(&to).map_err(Error::Write);
     }
     let folder = to.parent().unwrap_or(into).to_path_buf();
-    std::fs::create_dir_all(&folder).map_err(Error::Write)?;
+    fat_names::create_dirs(&folder).map_err(Error::Write)?;
     let mut tried = std::fs::File::options().write(true).create_new(true).open(&to);
     if tried.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists) {
         // "A.jpg" and "a.jpg" of Linux, on a disk where they are one name.
@@ -227,30 +237,39 @@ fn put(zip: &mut Zip, i: usize, one: &Entry, into: &Path, file: &Path, p: &Progr
     if n != one.size {
         return Err(Error::Damaged(before + n));
     }
-    drop(new);
-    dress(&to, one);
+    dress(&new, one);
+    // Whole on a stick before the folder it is in has its name (audit 30/12 K30b.4).
+    if fat_names::goes(&folder) {
+        fat_names::new_on_disk(&new, &to).map_err(Error::Write)?;
+    }
     Ok(())
 }
 
-/// The permissions and the date of the item `one` given back to `path`; what the disk refuses is skipped.
-fn dress(path: &Path, one: &Entry) {
+/// The folder `path` open to have its date and its permissions changed.
+fn folder(path: &Path) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    return std::fs::File::open(path);
+    // A folder opens only with a flag of its own.
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES};
+        let mut how = std::fs::File::options();
+        std::os::windows::fs::OpenOptionsExt::access_mode(&mut how, FILE_WRITE_ATTRIBUTES);
+        std::os::windows::fs::OpenOptionsExt::custom_flags(&mut how, FILE_FLAG_BACKUP_SEMANTICS);
+        how.open(path)
+    }
+}
+
+/// The permissions and the date of the item `one` given back to the open `new`; what the disk refuses is
+/// skipped.
+fn dress(new: &std::fs::File, one: &Entry) {
     if let Some(date) = one.date {
-        #[cfg(unix)]
-        let _ = std::fs::File::open(path).and_then(|f| f.set_modified(date));
-        // A folder opens only with a flag of its own.
-        #[cfg(windows)]
-        let _ = {
-            use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES};
-            let mut how = std::fs::File::options();
-            std::os::windows::fs::OpenOptionsExt::access_mode(&mut how, FILE_WRITE_ATTRIBUTES);
-            std::os::windows::fs::OpenOptionsExt::custom_flags(&mut how, FILE_FLAG_BACKUP_SEMANTICS);
-            how.open(path).and_then(|f| f.set_modified(date))
-        };
+        let _ = new.set_modified(date);
     }
     #[cfg(unix)]
     if let Some(mode) = one.mode {
         // Never less than its owner needs to open it and delete it.
         let least = if one.dir { 0o700 } else { 0o600 };
-        let _ = std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode & 0o777 | least));
+        let _ = new.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(mode & 0o777 | least));
     }
 }

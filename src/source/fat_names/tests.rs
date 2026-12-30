@@ -220,6 +220,55 @@ fn the_originals_of_a_folder_encrypted_go_together() {
     assert_eq!(steps.iter().filter(|s| s.starts_with("disk ")).count(), 2, "{steps:?}");
 }
 
+/// Audit 30/12 K30b.4: a folder decrypted: each new folder whole before its name, the clusters of each file before
+/// that of the file, then all the folders again, and only then the name the user sees. The disk failing at any
+/// step before that: an error, nothing under that name nor hidden, the encrypted file as it was.
+#[test]
+fn an_archive_decrypted_is_on_the_disk_before_its_name() {
+    let s = stick("unpack");
+    std::fs::create_dir_all(s.dir.join("pc/Trip/in")).unwrap();
+    for f in ["pc/Trip/c.jpg", "pc/Trip/in/d.jpg"] {
+        std::fs::write(s.dir.join(f), f).unwrap();
+    }
+    let password = "made up for this test".to_string().into();
+    let p = crate::crypt::Progress::default();
+    let sealed = s.dir.join("stick/a/Trip.zip.age");
+    crate::crypt::encrypt(&[s.dir.join("pc/Trip")], &sealed, &password, true, &p).unwrap();
+    let before = std::fs::read(&sealed).unwrap();
+    let open = || crate::crypt::decrypt(&sealed, &s.dir.join("stick/b"), &password, &p);
+    s.steps();
+    assert_eq!(open().unwrap().path, s.dir.join("stick/b/Trip"));
+    let steps = s.steps();
+    let named = steps.iter().position(|s| s == "renamed stick/b/Trip").unwrap_or_else(|| panic!("{steps:?}"));
+    // Those in the hidden folder, by the end of their paths.
+    let hidden: Vec<&str> = steps[..named].iter().filter_map(|s| Some((s.split_once(' ')?.0, s.split_once(".eyecansee-")?.1.split_once('/').map_or("", |(_, rest)| rest)))).map(|(what, at)| match (what, at) {
+        ("table", "") => "table",
+        ("table", "Trip") => "table Trip",
+        ("table", "Trip/in") => "table in",
+        ("folder", "") => "folder",
+        ("folder", "Trip") => "folder Trip",
+        ("folder", "Trip/in") => "folder in",
+        _ => "other",
+    }).collect();
+    let at = |what: &str| hidden.iter().position(|s| *s == what).unwrap_or_else(|| panic!("no {what:?}: {steps:?}"));
+    // Which folder it is in is only known by its end here: "(hidden)" for the first.
+    assert!(steps[0] == "table stick/b/(hidden)" && steps[1] == "folder stick/b", "{steps:?}");
+    assert!(at("table Trip") < at("table in"), "{steps:?}");
+    // Once for the clusters of the file in it, once at the end.
+    let in_it = |what: &str| hidden.iter().filter(|s| **s == what).count();
+    assert!(in_it("folder in") >= 2 && in_it("folder Trip") >= 3, "{steps:?}");
+    assert_eq!((s.holds("stick/b/Trip/c.jpg").as_deref(), s.holds("stick/b/Trip/in/d.jpg").as_deref()), (Some("pc/Trip/c.jpg"), Some("pc/Trip/in/d.jpg")));
+    std::fs::remove_dir_all(s.dir.join("stick/b/Trip")).unwrap();
+    for (n, step) in steps[..named].iter().enumerate() {
+        steps::fail(&s.dir.join("stick/b"), n, false);
+        let r = open();
+        steps::fail(&s.dir.join("stick/b"), usize::MAX, false);
+        let names: Vec<_> = std::fs::read_dir(s.dir.join("stick/b")).unwrap().map(|f| f.unwrap().file_name()).collect();
+        assert!(r.is_err() && names == ["there.jpg"], "step {n}, {step}: {r:?}, {names:?}");
+        assert!(std::fs::read(&sealed).unwrap() == before);
+    }
+}
+
 /// The disk refuses to write the file once it has its name: never "done", and the original stays.
 #[test]
 fn a_file_not_written_is_an_error_and_the_original_stays() {
