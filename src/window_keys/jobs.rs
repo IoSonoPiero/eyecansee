@@ -137,7 +137,7 @@ fn f6_goes_to_cancel_of_the_jobs() {
     h.app.batch = Some(w);
     boxes_up(&mut h, 2);
     let boxes = crate::box_keys::controls(&h.ctx);
-    let area =|h: &Harness, id: egui::Id| h.ctx.read_response(id).and_then(|r| h.ctx.memory(|m| m.area_rect(r.layer_id.id))).expect("box drawn");
+    let area = |h: &Harness, id: egui::Id| h.ctx.read_response(id).and_then(|r| h.ctx.memory(|m| m.area_rect(r.layer_id.id))).expect("box drawn");
     assert!(!area(&h, boxes[0]).intersects(area(&h, boxes[1])), "the two boxes overlap");
     // Pressed and let go in two frames, as on a real keyboard: the release moved it on again
     // (Piero, 24/11: the second F6 went to the other box and back to the first).
