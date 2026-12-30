@@ -31,6 +31,7 @@ cargo test --release -- --ignored --nocapture <name>   # one name at a time, or 
 - `convert_through_names_taken_first_live` (src/batch.rs): needs FFmpeg
 - `ffmpeg_with_this_computer_full_live` (src/ffmpeg_files/on_stick.rs): needs FFmpeg
 - `heic_live` (src/heic_write/live.rs): needs FFmpeg with libx265 or libkvazaar
+- `heic_keeps_no_picture_live` (src/edit/save/tests/embedded/others.rs): needs FFmpeg with libx265 or libkvazaar: no picture of the original in the metadata of an edited copy
 - `video_turn_live` (src/video_turn.rs): needs FFmpeg
 - `video_saved_turned_live` (src/video_turn.rs): needs FFmpeg
 - `damaged_matroska_turned_live` (src/video_turn.rs): needs FFmpeg 6.1 or later, with libx264, libvpx and libopus; makes its own files (D454)
