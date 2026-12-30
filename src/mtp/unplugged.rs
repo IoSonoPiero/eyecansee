@@ -67,7 +67,7 @@ impl Cable {
 static CABLES: Mutex<Vec<Cable>> = Mutex::new(Vec::new());
 
 fn cable<T>(serial: &str, f: impl FnOnce(&mut Cable) -> T) -> Option<T> {
-    CABLES.lock().unwrap().iter_mut().find(|c| c.serial == serial).map(f)
+    CABLES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter_mut().find(|c| c.serial == serial).map(f)
 }
 
 /// The error of the request `what` for `path`, with the cable of `phone` out, or put back in since its
@@ -148,7 +148,7 @@ impl Plugged {
         }
         let listed = Some(plug(&serial, &root, true));
         let error = || mtp_rs::Error::Io { message: "hardware fault or protocol violation".into() };
-        CABLES.lock().unwrap().push(Cable { serial: serial.clone(), when: None, out: false, listed, error, once: None, asked: Vec::new(), plugs: 0, seen: Vec::new(), shut: None });
+        CABLES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Cable { serial: serial.clone(), when: None, out: false, listed, error, once: None, asked: Vec::new(), plugs: 0, seen: Vec::new(), shut: None });
         Plugged { store: Store::Mtp(Arc::new(Phone::new(&serial))), serial, root }
     }
 
@@ -258,7 +258,7 @@ impl Plugged {
 
 impl Drop for Plugged {
     fn drop(&mut self) {
-        let mut all = CABLES.lock().unwrap();
+        let mut all = CABLES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(at) = all.iter().position(|c| c.serial == self.serial) {
             all.swap_remove(at).pull();
         }

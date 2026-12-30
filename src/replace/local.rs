@@ -580,6 +580,22 @@ mod tests {
         assert_eq!((left, held.unwrap()), (vec![crate::source::TRASH_DIR.to_string(), "a.jpg".to_string()], b"old".to_vec()));
     }
 
+    /// Audit 30/12 F30b.2: a file, instead, that takes that name in that moment is what was asked to be replaced: the new one
+    /// goes over it, the one before is in the trash, and nothing hidden is left.
+    #[test]
+    fn a_file_in_the_place_of_the_one_replaced_is_replaced_too() {
+        let (dir, op, rt) = setup("place-taken");
+        let place = op.local_file("a.jpg").unwrap();
+        std::fs::write(&place, b"old").unwrap();
+        let taken = place.clone();
+        crate::source::arrived::LATE.lock().unwrap().push((place.join("away"), Box::new(move || std::fs::write(taken, b"theirs").unwrap())));
+        let r = rt.block_on(super::super::write_replacing(&op, "a.jpg", 3, super::super::whole(b"new".to_vec()), Some(true), Some(crate::source::Deletion::TrashFolder), None));
+        let (left, held, now) = (names(&dir), std::fs::read(dir.join(crate::source::TRASH_DIR).join("a.jpg")), std::fs::read(&place));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(r.is_ok_and(|away| away.is_some()));
+        assert_eq!((left, held.unwrap(), now.unwrap()), (vec![crate::source::TRASH_DIR.to_string(), "a.jpg".to_string()], b"old".to_vec(), b"new".to_vec()));
+    }
+
     /// #377 (Piero, 30/11): a file replaced by a paste goes to the trash (here the `.EyeCanSee-trash`
     /// of its folder), and the new one takes what is not content of it, as `ReplaceFileW` gave:
     /// the other streams (`Zone.Identifier`), the creation time, the attributes, the ACL.

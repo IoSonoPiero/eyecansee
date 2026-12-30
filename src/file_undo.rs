@@ -1430,7 +1430,7 @@ mod tests {
         let (from, to, task_u) = (dir.join("c/sub"), dir.join("b/sub"), u.clone());
         let undo = std::thread::spawn(move || back_with(&from, &to, &task_u, other));
         // Open for writing: back once the copy back opened it for reading, its folder made.
-        let mut gate = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+        let mut gate = gate_of(&fifo);
         // D16: the copy under way is known, for the log of a close that does not wait for it.
         let hidden = crate::trash::back_name(&dir.join("c/sub"), 0);
         assert_eq!(u.half.lock().unwrap().as_deref(), Some(hidden.as_path()));
@@ -1444,6 +1444,22 @@ mod tests {
         assert!(!hidden.join("gate").exists() && !dir.join("c/sub").exists(), "the half copy left");
         assert!(dir.join("b/sub/gate").exists(), "the item moved is gone");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The writing end of `fifo`, once something reads it: asked without waiting, or a copy that never reads it would
+    /// hold the test for good.
+    #[cfg(unix)]
+    fn gate_of(fifo: &Path) -> std::fs::File {
+        use std::os::unix::fs::OpenOptionsExt;
+        let wait = crate::test_wait::Wait::new();
+        loop {
+            match std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo) {
+                Ok(gate) => return gate,
+                Err(e) if e.raw_os_error() == Some(libc::ENXIO) => wait.check(|| "the copy back never read the FIFO".into()),
+                Err(e) => panic!("{e}"),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 
     /// A copy back from another disk held by a FIFO in `item` (of "b/", the place it was put),
@@ -1460,7 +1476,7 @@ mod tests {
         let u = Arc::new(Undoing::default());
         let (from, to, task_u) = (dir.join("c").join(item), dir.join("b").join(item), u.clone());
         let undo = std::thread::spawn(move || back_with(&from, &to, &task_u, other));
-        let mut gate = std::fs::OpenOptions::new().write(true).open(fifo).unwrap();
+        let mut gate = gate_of(fifo);
         gate.write_all(b"x").unwrap();
         let since = std::time::Instant::now();
         while u.bytes.load(Ordering::Relaxed) == 0 {

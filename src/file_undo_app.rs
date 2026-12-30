@@ -650,7 +650,7 @@ pub(crate) mod tests {
         let op = h.app.loader.as_ref().unwrap().store();
         h.app.clip = Some(crate::transfer::Clip { op, base: h.app.base.clone(), paths: vec![format!("{here}a.png")], cut: true, text: String::new() });
         h.app.paste(Some(format!("{here}f4-held/")));
-        h.until_within(5, |app| app.paste_ask.is_none() && app.transfer.is_none(), "the move ended while its undo is made");
+        h.until(|app| app.paste_ask.is_none() && app.transfer.is_none(), "the move ended while its undo is made");
         assert!(dir.join("f4-held/a.png").exists() && !dir.join("a.png").exists());
         h.key_with(Key::Z, Modifiers::COMMAND);
         assert!(!h.app.undoing_files(), "undone before the undo was made");

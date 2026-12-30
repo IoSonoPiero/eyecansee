@@ -243,6 +243,30 @@ fn files_copied_cut_and_pasted_once() {
     assert_eq!(h.app.files().len(), 3, "pasted twice");
 }
 
+/// Audit 30/12 F30b.2: Ctrl + V held down in the grid pastes once.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_paste_held_down_pastes_once() {
+    if own_folder("clip_keys::tests::a_paste_held_down_pastes_once") {
+        return;
+    }
+    let mut h = grid("clip-keys-held");
+    let before = h.app.files().len();
+    h.frame(press(Key::C, CTRL).to_vec());
+    let there = h.app.clip.as_ref().map(|c| c.text.clone()).unwrap_or_default();
+    clipboard(&mut h, text(&there));
+    let held = |repeat| Event::Key { key: Key::V, physical_key: Some(Key::V), pressed: true, repeat, modifiers: CTRL };
+    h.frame(vec![held(false)]);
+    for _ in 0..10 {
+        h.frame(vec![held(true)]);
+    }
+    h.until(|a| a.paste_ask.is_none() && a.transfer.is_none() && a.files().len() == before + 1, "pasted");
+    for _ in 0..10 {
+        h.frame(vec![held(true)]);
+    }
+    assert!(h.app.paste_ask.is_none() && h.app.transfer.is_none() && h.app.files().len() == before + 1, "pasted again");
+}
+
 /// In a text field (the address bar, the name of a file) the keys are the field's: the text goes in
 /// once, before what is typed after it in the same frame, is copied and cut, and the files are left
 /// alone, also with the viewer's image on the clipboard.

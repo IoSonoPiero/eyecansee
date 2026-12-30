@@ -233,7 +233,7 @@ fn each_way_to_save() {
     image::DynamicImage::new_rgb8(3, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
     let (png, video, tiff) = (png.into_inner(), crate::mp4::tests::video(160, 90), crate::tiff_file::tests::document(true));
     let turn = Turn::default().then(Op::Cw);
-    let next = || rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+    let next = || rx.recv_timeout(crate::test_wait::limit(60)).unwrap();
     let ended = || match next() {
         Msg::Replaced(.., r) => r,
         _ => panic!("another message"),

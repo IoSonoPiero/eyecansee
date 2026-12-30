@@ -69,7 +69,9 @@ fn save_live_usbw_paste_on_a_stick() {
         let start = Instant::now();
         let (copied, reached) = rt.block_on(async {
             let watch = async {
+                let wait = crate::test_wait::Wait::within(600);
                 while p.done.load(Ordering::Relaxed) < cancel_at {
+                    wait.check(|| format!("{cancel_at} bytes copied"));
                     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                 }
                 p.cancel.store(cancel_at < size, Ordering::Relaxed);
