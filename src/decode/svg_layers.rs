@@ -236,7 +236,7 @@ mod tests {
     /// the memory held at most and asked for in all, beyond what an empty SVG takes.
     fn drawn(text: &str, most: Layers) -> ([u32; 2], bool, usize, usize) {
         drop(usvg_options());
-        let draw = |t: &str| crate::test_alloc::peak_and_asked(|| svg_within(t.as_bytes(), 2048.0, crate::decode::usvg_plain(), most).unwrap());
+        let draw = |t: &str| crate::test_alloc::peak_and_asked(|| svg_within(t.as_bytes(), 2048.0, crate::decode::usvg_plain(), most).unwrap().0);
         let (_, base_held, base_asked) = draw(&svg(""));
         let (img, held, asked) = draw(text);
         let img = img.to_rgba8();

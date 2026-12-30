@@ -268,7 +268,7 @@ fn run(kind: Kind, bytes: &[u8], name: &str) -> Result<DynamicImage> {
         Kind::Image => with_image(bytes, name),
         Kind::Jxl => jxl(bytes),
         Kind::Heif => heif(bytes),
-        Kind::Svg => svg(bytes),
+        Kind::Svg => svg(bytes).map(|(img, _)| img),
         // A RAW rawler cannot read (a camera missing from its list, such as the Phase One P40+):
         // ImageMagick, told the format, develops it at full size where it has LibRaw. Read by its
         // content instead, as below, it gave only the small TIFF thumbnail inside (304×220, #7).
@@ -296,10 +296,14 @@ pub fn decode(bytes: &[u8], name: &str) -> std::result::Result<ColorImage, Strin
     let turbo = bytes.starts_with(&[0xFF, 0xD8, 0xFF]).then(|| jpeg_scaled_sized(bytes, MAX_SIDE).or_else(|_| jpeg_scaled_sized(bytes, u32::MAX)).ok()).flatten();
     let (img, own) = match turbo {
         Some((img, own)) => (img, Some(own)),
+        // Its own size from the reading that draws it, not from another one.
+        None if is_svg(name) => match svg(bytes) {
+            Ok((img, own)) => (img, Some(own)),
+            Err(e) => (otherwise(Kind::Svg, Err(e), bytes, name)?, None),
+        },
         None => (decode_any(bytes, name)?, None),
     };
-    let svg = (kind(name) == Some(Kind::Svg)).then(|| svg_header(bytes)).flatten();
-    let [w, h] = svg.map(|h| h.size).or(own).unwrap_or([img.width(), img.height()]);
+    let [w, h] = own.unwrap_or([img.width(), img.height()]);
     Ok(to_color_image(fit_texture(img)).with_source_size(eframe::egui::vec2(w as f32, h as f32)))
 }
 
@@ -379,11 +383,17 @@ fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Fai
         return Ok(cad_picture(bytes, name, CAD_SIDE)?);
     }
     let kind = kind(name).unwrap_or(Kind::Image);
+    otherwise(kind, run(kind, bytes, name), bytes, name)
+}
+
+/// The picture `first` of the file `bytes`, read as the `kind` its name says; if it could not be, read
+/// by its content.
+fn otherwise(kind: Kind, first: Result<DynamicImage>, bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Failed> {
     // Wrong extension (e.g. an iPhone HEIC saved as .jpg): look at the content, then try
     // ImageMagick. The error shown is still the one from the decoder chosen by the extension (or,
     // for a format only ImageMagick reads, that it is missing: `magick_after`).
     // A picture too large is not handed to the next decoder (`pixel_limit`).
-    let img = run(kind, bytes, name)
+    let img = first
         // Neither HEIF nor JPEG XL inside: `image` recognises the rest from the content (a PNG named
         // .heic failed in builds without ImageMagick to fall back on).
         .or_else(|e| match sniff(bytes).unwrap_or(Kind::Image) {
@@ -553,8 +563,7 @@ pub fn header(bytes: &[u8], name: &str) -> Option<Header> {
 /// fonts: the size does not depend on them. Shown rasterised at `SVG_SIDE`, but that is not the file's.
 fn svg_header(bytes: &[u8]) -> Option<Header> {
     let tree = svg_tree(bytes, usvg_plain()).ok()?;
-    let size = tree.size();
-    Some(Header { format: "SVG".into(), size: [size.width().round() as u32, size.height().round() as u32], color: None })
+    Some(Header { format: "SVG".into(), size: svg_own(&tree), color: None })
 }
 
 /// HEIC and AVIF. libheif applies the container's rotations and mirroring by itself.
@@ -572,7 +581,8 @@ fn heif(bytes: &[u8]) -> Result<DynamicImage> {
     Ok(DynamicImage::ImageRgba8(RgbaImage::from_raw(w, h, data).ok_or("HEIF: inconsistent dimensions")?))
 }
 
-fn svg(bytes: &[u8]) -> Result<DynamicImage> {
+/// An SVG drawn at `SVG_SIDE`, with the size it declares.
+fn svg(bytes: &[u8]) -> Result<(DynamicImage, [u32; 2])> {
     svg_sized(bytes, SVG_SIDE, usvg_options())
 }
 
@@ -592,7 +602,7 @@ pub fn cad_render(d: &crate::cad::Drawing, side: u32, region: Option<([f32; 4], 
     };
     let Some(([x, y, w, h], [ow, oh])) = region else {
         let img = svg_sized(d.svg(side, 1.0)?.as_bytes(), side as f32, crate::cad_svg::options()).map_err(|e| not_drawn(e.to_string()))?;
-        return Ok(img.into_rgba8());
+        return Ok(img.0.into_rgba8());
     };
     let (sx, sy) = (ow as f32 / w.max(f32::MIN_POSITIVE), oh as f32 / h.max(f32::MIN_POSITIVE));
     let tree = usvg::Tree::from_data(d.svg_part(side, 1.0 / sx, Some([x, y, w, h].map(f64::from)))?.as_bytes(), &crate::cad_svg::options()).map_err(|e| not_drawn(e.to_string()))?;
@@ -610,21 +620,26 @@ pub(crate) fn pixmap_rgba(pixmap: &tiny_skia::Pixmap) -> RgbaImage {
     RgbaImage::from_raw(pixmap.width(), pixmap.height(), data.collect()).unwrap_or_default()
 }
 
-fn svg_sized(bytes: &[u8], side: f32, options: usvg::Options<'static>) -> Result<DynamicImage> {
+fn svg_sized(bytes: &[u8], side: f32, options: usvg::Options<'static>) -> Result<(DynamicImage, [u32; 2])> {
     svg_within(bytes, side, options, svg_layers::LAYERS_MOST)
 }
 
-/// The SVG `bytes` drawn at `side`, or smaller when at `side` the layers resvg makes to draw it
+/// The size `tree` declares, in whole pixels.
+fn svg_own(tree: &usvg::Tree) -> [u32; 2] {
+    [tree.size().width().round() as u32, tree.size().height().round() as u32]
+}
+
+/// The SVG `bytes`, with its own size (`svg_own`), drawn at `side`, or smaller when at `side` the layers resvg makes to draw it
 /// would take more than `most` (DS2N, Piero 19/12: drawn smaller, not refused). Refused only when
 /// they would at any size tried (`svg_layers::fit`), a file made for that.
-fn svg_within(bytes: &[u8], side: f32, options: usvg::Options<'static>, most: svg_layers::Layers) -> Result<DynamicImage> {
+fn svg_within(bytes: &[u8], side: f32, options: usvg::Options<'static>, most: svg_layers::Layers) -> Result<(DynamicImage, [u32; 2])> {
     let tree = svg_tree(bytes, options)?;
     let size = tree.size();
     let scale = svg_layers::fit(&tree, side / size.width().max(size.height()), most).ok_or_else(|| format!("{}\u{1}", crate::model_limit::MEMORY))?;
     let (w, h) = ((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32);
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or("SVG: invalid dimensions")?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
-    Ok(DynamicImage::ImageRgba8(pixmap_rgba(&pixmap)))
+    Ok((DynamicImage::ImageRgba8(pixmap_rgba(&pixmap)), svg_own(&tree)))
 }
 
 #[cfg(test)]
@@ -982,7 +997,7 @@ pub(crate) mod tests {
     fn svg_pixels_come_unmultiplied() {
         let half = r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#ff8000" fill-opacity="0.5"/></svg>"##;
         let near = |got: [u8; 4], what: &str| assert!(got.iter().zip([255u8, 128, 0, 128]).all(|(&g, w)| g.abs_diff(w) <= 2), "{what}: {got:?}");
-        let img = svg(half.as_bytes()).unwrap().to_rgba8();
+        let img = svg(half.as_bytes()).unwrap().0.to_rgba8();
         near(img.get_pixel(img.width() / 2, img.height() / 2).0, "picture");
         near(crate::icons::render(half, 8).pixels()[4 * 8 + 4].to_srgba_unmultiplied(), "interface icon");
         // The app's icon: its pixels as tiny-skia draws them, each one unmultiplied.
