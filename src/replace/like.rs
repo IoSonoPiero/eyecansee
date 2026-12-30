@@ -7,6 +7,7 @@
 use std::ffi::OsString;
 use std::fs::File;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::FromRawHandle;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -32,7 +33,8 @@ fn wide(p: &Path) -> Vec<u16> {
 
 /// The new file `to`, empty, made with the permissions of `old`, which it will replace: nobody who cannot read `old` can
 /// open it, not even before anything is in it (audit 30/12 E.32). A disk that does not take them so (a share, FAT) makes
-/// it as any other file, and `ReplaceFileW` or `give` gives them at the end, as before.
+/// it as any other file, and `ReplaceFileW` or `give` gives them at the end, as before. So does an `old` this user may
+/// read and not write: with its permissions the new file could not be opened again to be written (R05.1).
 pub(super) fn new_as(to: &Path, old: &Path) -> std::io::Result<File> {
     // One already there would keep its own permissions, and who has it open would go on reading it.
     if let Err(e) = std::fs::remove_file(to)
@@ -40,18 +42,50 @@ pub(super) fn new_as(to: &Path, old: &Path) -> std::io::Result<File> {
     {
         return Err(e);
     }
+    // Encrypted by Windows (EFS) from its making, as `old`: encrypted at the end (`take`), what was in it had been on the
+    // disk in clear (R05.2). Refused, it is made without, and `take` tries again.
+    let encrypted = is_encrypted(attributes(old));
     if let Some(mut sd) = security(old) {
         let with = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd.as_mut_ptr().cast(), bInheritHandle: 0 };
         let shared = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
         // SAFETY: a NUL-terminated wide string, and a self-relative descriptor read by `GetFileSecurityW`, alive for the call.
-        let handle = unsafe { CreateFileW(wide(to).as_ptr(), GENERIC_WRITE, shared, &with, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, std::ptr::null_mut()) };
+        let make = |kind| unsafe { CreateFileW(wide(to).as_ptr(), GENERIC_WRITE, shared, &with, CREATE_NEW, kind, std::ptr::null_mut()) };
+        let mut handle = if encrypted { make(FILE_ATTRIBUTE_ENCRYPTED) } else { INVALID_HANDLE_VALUE };
+        if handle == INVALID_HANDLE_VALUE {
+            handle = make(FILE_ATTRIBUTE_NORMAL);
+        }
         if handle != INVALID_HANDLE_VALUE {
             // SAFETY: the handle just opened, owned by nothing else.
-            return Ok(unsafe { File::from_raw_handle(handle) });
+            let file = unsafe { File::from_raw_handle(handle) };
+            // Who writes it opens it by its name.
+            match std::fs::OpenOptions::new().write(true).open(to) {
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    log!("replace {old:?}: the new file cannot be written with its permissions: {e}");
+                    drop(file);
+                    std::fs::remove_file(to)?;
+                }
+                _ => return Ok(file),
+            }
+        } else {
+            log!("replace {old:?}: the new file not made with its permissions: {}", std::io::Error::last_os_error());
         }
-        log!("replace {old:?}: the new file not made with its permissions: {}", std::io::Error::last_os_error());
     }
-    std::fs::OpenOptions::new().write(true).create_new(true).open(to)
+    let mut new = std::fs::OpenOptions::new();
+    new.write(true).create_new(true);
+    if encrypted && let Ok(file) = new.clone().attributes(FILE_ATTRIBUTE_ENCRYPTED).open(to) {
+        return Ok(file);
+    }
+    new.open(to)
+}
+
+/// The attributes of `file`, if they can be read.
+fn attributes(file: &Path) -> Option<u32> {
+    // SAFETY: a NUL-terminated wide string alive for the call.
+    Some(unsafe { GetFileAttributesW(wide(file).as_ptr()) }).filter(|a| *a != INVALID_FILE_ATTRIBUTES)
+}
+
+fn is_encrypted(attributes: Option<u32>) -> bool {
+    attributes.is_some_and(|a| a & FILE_ATTRIBUTE_ENCRYPTED != 0)
 }
 
 /// What `real` has, read now; its other streams copied into `temp` (the new file, whole, still
@@ -68,16 +102,13 @@ pub(super) fn take(real: &Path, temp: &Path) -> Like {
             log!("replace {real:?}: stream {stream:?} not kept: {e}");
         }
     }
+    let old = attributes(real);
     // SAFETY: a NUL-terminated wide string alive for the call.
-    let read = |file: &Path| Some(unsafe { GetFileAttributesW(wide(file).as_ptr()) }).filter(|a| *a != INVALID_FILE_ATTRIBUTES);
-    let attributes = read(real);
-    let encrypted = |a: Option<u32>| a.is_some_and(|a| a & FILE_ATTRIBUTE_ENCRYPTED != 0);
-    // SAFETY: as above.
-    if encrypted(attributes) && !encrypted(read(temp)) && unsafe { EncryptFileW(wide(temp).as_ptr()) } == 0 {
+    if is_encrypted(old) && !is_encrypted(attributes(temp)) && unsafe { EncryptFileW(wide(temp).as_ptr()) } == 0 {
         log!("replace {real:?}: not encrypted by Windows as the old file: {}", std::io::Error::last_os_error());
     }
     Like {
-        attributes: attributes.map(|a| a & KEPT),
+        attributes: old.map(|a| a & KEPT),
         created: real.metadata().and_then(|m| m.created()).ok(),
         security: security(real),
     }
