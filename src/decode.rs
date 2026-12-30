@@ -53,6 +53,10 @@ mod svg_limit;
 mod svg_made;
 // The memory resvg takes to draw an SVG (DS2N): in `decode/svg_layers.rs`.
 mod svg_layers;
+// The pixels its shapes paint (E.53): in `decode/svg_painted.rs`.
+mod svg_painted;
+// What tiny-skia cannot draw of an SVG (E.40, E.41, E.42): in `decode/svg_strokes.rs`.
+mod svg_strokes;
 #[cfg(test)]
 use svg_limit::SVG_MAX_DEPTH;
 pub(crate) use svg_limit::svg_size;
@@ -595,9 +599,9 @@ fn heif(bytes: &[u8]) -> Result<DynamicImage> {
     Ok(DynamicImage::ImageRgba8(RgbaImage::from_raw(w, h, data).ok_or("HEIF: inconsistent dimensions")?))
 }
 
-/// An SVG drawn at `SVG_SIDE`, with the size it declares.
+/// An SVG drawn at `SVG_SIDE`, with the size it declares: a file's, looked at by `svg_strokes`.
 fn svg(bytes: &[u8]) -> Result<(DynamicImage, [u32; 2])> {
-    svg_sized(bytes, SVG_SIDE, usvg_options())
+    svg_within(bytes, SVG_SIDE, usvg_options(), svg_layers::LAYERS_MOST, true)
 }
 
 /// A CAD drawing (`cad`) as a picture whose long side is `side`.
@@ -634,8 +638,12 @@ pub(crate) fn pixmap_rgba(pixmap: &tiny_skia::Pixmap) -> RgbaImage {
     RgbaImage::from_raw(pixmap.width(), pixmap.height(), data.collect()).unwrap_or_default()
 }
 
+/// An SVG we wrote ourselves, a CAD drawing (`cad_svg`): lines, texts without a stroke and
+/// pictures, inside the picture, with dashes no finer than four times their stroke. Not looked
+/// at by `svg_strokes`, whose count of the dashes would refuse a large drawing, and drawn at
+/// `side` however much it paints.
 fn svg_sized(bytes: &[u8], side: f32, options: usvg::Options<'static>) -> Result<(DynamicImage, [u32; 2])> {
-    svg_within(bytes, side, options, svg_layers::LAYERS_MOST)
+    svg_within(bytes, side, options, svg_layers::Layers { painted: u64::MAX, ..svg_layers::LAYERS_MOST }, false)
 }
 
 /// The size `tree` declares, in whole pixels.
@@ -645,11 +653,22 @@ fn svg_own(tree: &usvg::Tree) -> [u32; 2] {
 
 /// The SVG `bytes`, with its own size (`svg_own`), drawn at `side`, or smaller when at `side` the layers resvg makes to draw it
 /// would take more than `most` (DS2N, Piero 19/12: drawn smaller, not refused). Refused only when
-/// they would at any size tried (`svg_layers::fit`), a file made for that.
-fn svg_within(bytes: &[u8], side: f32, options: usvg::Options<'static>, most: svg_layers::Layers) -> Result<(DynamicImage, [u32; 2])> {
+/// they would at any size tried (`svg_layers::fit`), or when tiny-skia cannot draw it
+/// (`svg_strokes`, for a `file`, not for what we wrote ourselves), a file made for that.
+fn svg_within(bytes: &[u8], side: f32, options: usvg::Options<'static>, most: svg_layers::Layers, file: bool) -> Result<(DynamicImage, [u32; 2])> {
     let tree = svg_tree(bytes, options)?;
     let size = tree.size();
-    let scale = svg_layers::fit(&tree, side / size.width().max(size.height()), most).ok_or_else(|| format!("{}\u{1}", crate::model_limit::MEMORY))?;
+    let whole = side / size.width().max(size.height());
+    // Before `svg_layers::fit`: the boxes it asks usvg for are made from the outlines of the
+    // strokes (E.40).
+    if file {
+        svg_strokes::drawable(&tree, whole)?;
+    }
+    let scale = svg_layers::fit(&tree, whole, most).ok_or_else(|| format!("{}\u{1}", crate::model_limit::MEMORY))?;
+    // Drawn smaller, its dashes are finer: looked at again.
+    if file && scale != whole {
+        svg_strokes::drawable(&tree, scale)?;
+    }
     let (w, h) = ((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32);
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or("SVG: invalid dimensions")?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());

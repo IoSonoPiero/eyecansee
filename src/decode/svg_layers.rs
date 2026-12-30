@@ -7,32 +7,41 @@
 //! The count follows resvg's own steps (`render.rs`, `mask.rs`, `clip.rs`, `image.rs`,
 //! `path.rs`), with the same sizes; a filter's results are counted as one layer each.
 
+use super::svg_painted;
 use resvg::{tiny_skia, usvg};
 
 /// Bytes of the layers resvg makes to draw a tree, added up to the largest number and no further
 /// (audit 0.80.0, S30b.5: they went round to 0): the most held at once, and all of them made one after the other (their time: about 1.5 s a GB in a release build, measured 19/12/2026).
+/// And the pixels its shapes paint on them (`svg_painted`, E.53).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Layers {
     pub held: u64,
     pub all: u64,
+    pub painted: u64,
 }
 
 impl Layers {
     /// `self` made, then `next`: what they hold is not held together.
     fn then(self, next: Layers) -> Layers {
-        Layers { held: self.held.max(next.held), all: self.all.saturating_add(next.all) }
+        Layers { held: self.held.max(next.held), all: self.all.saturating_add(next.all), painted: self.painted.saturating_add(next.painted) }
     }
 
     /// A layer of `bytes` held while `inside` is made.
     fn around(bytes: u64, inside: Layers) -> Layers {
-        Layers { held: bytes.saturating_add(inside.held), all: bytes.saturating_add(inside.all) }
+        Layers { held: bytes.saturating_add(inside.held), all: bytes.saturating_add(inside.all), ..inside }
+    }
+
+    /// Whether this is no more than `most`.
+    fn within(self, most: Layers) -> bool {
+        self.held <= most.held && self.all <= most.all && self.painted <= most.painted
     }
 }
 
 /// The most the layers of one SVG may take (DS2N, Piero 19/12): 1 GiB at once, 4 GiB in all
 /// (about 6 s). The 3101 SVGs of a Fedora system take at most about 150 MiB at once and 1.3 GiB
-/// in all at 2048 px [measured 19/12/2026 with a first count].
-pub(super) const LAYERS_MOST: Layers = Layers { held: 1 << 30, all: 4 << 30 };
+/// in all at 2048 px [measured 19/12/2026 with a first count]. And what may be painted on them
+/// (E.53): drawn smaller beyond it as well.
+pub(super) const LAYERS_MOST: Layers = Layers { held: 1 << 30, all: 4 << 30, painted: svg_painted::PAINTED_MOST };
 
 /// `scale`, or the largest smaller one found at which drawing `tree` takes no more than `most`.
 /// The layers go with the square of the scale, but for the 2 pixels resvg adds a side: tried
@@ -45,10 +54,10 @@ pub(super) fn fit(tree: &usvg::Tree, scale: f32, most: Layers) -> Option<f32> {
     for _ in 0..=8 {
         let canvas = [(size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32];
         let taken = layers(tree, tiny_skia::Transform::from_scale(scale, scale), canvas);
-        if taken.held <= most.held && taken.all <= most.all {
+        if taken.within(most) {
             return Some(scale);
         }
-        let share = (most.held as f64 / taken.held as f64).min(most.all as f64 / taken.all as f64);
+        let share = [(most.held, taken.held), (most.all, taken.all), (most.painted, taken.painted)].map(|(most, taken)| most as f64 / taken as f64).into_iter().fold(1.0, f64::min);
         scale *= (share.sqrt() * 0.95) as f32;
     }
     None
@@ -71,6 +80,11 @@ fn bytes([w, h]: [u32; 2]) -> u64 {
     (4 * u64::from(w)).saturating_mul(u64::from(h))
 }
 
+/// No layer, but `pixels` painted.
+fn painted(pixels: u64) -> Layers {
+    Layers { painted: pixels, ..Layers::default() }
+}
+
 /// One drawing, with resvg's `Context`: the largest layer of the pixmap it began on.
 struct Walk {
     most: tiny_skia::IntRect,
@@ -85,11 +99,13 @@ impl Walk {
         match node {
             usvg::Node::Group(g) => self.group(g, transform, size),
             usvg::Node::Text(t) => self.group(t.flattened(), transform, size),
-            usvg::Node::Path(p) => self.path(p, transform),
+            usvg::Node::Path(p) if p.is_visible() => self.path(p, transform).then(painted(svg_painted::path(p, transform, size, true))),
+            usvg::Node::Path(_) => Layers::default(),
+            usvg::Node::Image(i) if !i.is_visible() => Layers::default(),
             // An SVG inside: drawn on a pixmap as large as the one it is drawn on (`image.rs`).
             usvg::Node::Image(i) => match i.kind() {
                 usvg::ImageKind::SVG(tree) => Layers::around(bytes(size), layers(tree, transform, size)),
-                _ => Layers::default(),
+                _ => painted(svg_painted::picture(i, transform, size)),
             },
         }
     }
@@ -148,7 +164,14 @@ impl Walk {
         // 400 MiB held 811 MiB, measured, about one copy more.
         let results: usize = g.filters().iter().map(|f| f.primitives().len()).sum();
         let copies = (results as u64).saturating_mul(bytes(own));
-        inside = inside.then(Layers { held: copies, all: copies });
+        inside = inside.then(Layers { held: copies, all: copies, painted: 0 });
+        // What a filter takes from elsewhere in the file, drawn on its region (`filter/mod.rs`).
+        let (sx, sy) = transform.get_scale();
+        for primitive in g.filters().iter().flat_map(|f| f.primitives()) {
+            if let usvg::filter::Kind::Image(image) = primitive.kind() {
+                inside = inside.then(self.nodes(image.root(), tiny_skia::Transform::from_scale(sx, sy), own));
+            }
+        }
         if let Some(clip) = g.clip_path() {
             inside = inside.then(self.clip(clip, shifted, own));
         }
@@ -193,10 +216,16 @@ impl Walk {
         done
     }
 
-    /// The groups with a clip inside a clip, each drawn on a pixmap as large as the layer.
+    /// The shapes of a clip, filled only, and the groups with a clip inside it, each drawn on a
+    /// pixmap as large as the layer.
     fn clipped(&self, group: &usvg::Group, transform: tiny_skia::Transform, size: [u32; 2]) -> Layers {
         group.children().iter().fold(Layers::default(), |done, node| {
-            let usvg::Node::Group(g) = node else { return done };
+            let g = match node {
+                usvg::Node::Group(g) => g,
+                usvg::Node::Text(t) => t.flattened(),
+                usvg::Node::Path(p) => return done.then(painted(svg_painted::path(p, transform, size, false))),
+                usvg::Node::Image(_) => return done,
+            };
             let transform = transform.pre_concat(g.transform());
             done.then(match g.clip_path() {
                 Some(clip) => Layers::around(bytes(size), self.clipped(g, transform, size).then(self.clip(clip, transform, size))),
@@ -220,7 +249,7 @@ mod tests {
 
     /// Limits smaller than `LAYERS_MOST`, for tests that stay quick in a debug build (resvg
     /// draws about 45 s a GB there).
-    const SMALL: Layers = Layers { held: 64 << 20, all: 128 << 20 };
+    const SMALL: Layers = Layers { held: 64 << 20, all: 128 << 20, ..super::LAYERS_MOST };
 
     /// A made-up SVG of 10 × 10 around `body` (test data, nothing real).
     fn svg(body: &str) -> String {
@@ -236,7 +265,7 @@ mod tests {
     /// the memory held at most and asked for in all, beyond what an empty SVG takes.
     fn drawn(text: &str, most: Layers) -> ([u32; 2], bool, usize, usize) {
         drop(usvg_options());
-        let draw = |t: &str| crate::test_alloc::peak_and_asked(|| svg_within(t.as_bytes(), 2048.0, crate::decode::usvg_plain(), most).unwrap().0);
+        let draw = |t: &str| crate::test_alloc::peak_and_asked(|| svg_within(t.as_bytes(), 2048.0, crate::decode::usvg_plain(), most, true).unwrap().0);
         let (_, base_held, base_asked) = draw(&svg(""));
         let (img, held, asked) = draw(text);
         let img = img.to_rgba8();
@@ -367,7 +396,8 @@ mod tests {
     }
 
     /// The system SVGs known to ask for more than `LAYERS_MOST` at 2048 px, by the end of their path:
-    /// rightly drawn smaller. In Fedora 45, an icon with 27 masks, at 1819 px (25/12).
+    /// rightly drawn smaller. In Fedora 45, an icon with 27 masks and 9 pictures, 42 s at 2048 px: at
+    /// 1819 px for its layers (25/12), at about 1150 for what it paints (E.53).
     const KNOWN_BEYOND: [&str; 1] = ["/Adwaita/symbolic/legacy/preferences-desktop-appearance-symbolic.svg"];
 
     /// DS2N: no SVG of the system is drawn smaller but those that do ask for more than the limit
@@ -384,7 +414,7 @@ mod tests {
             let scale = crate::decode::SVG_SIDE / size.width().max(size.height());
             let canvas = [(size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32];
             let taken = super::layers(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), canvas);
-            let beyond = taken.held > super::LAYERS_MOST.held || taken.all > super::LAYERS_MOST.all;
+            let beyond = !taken.within(super::LAYERS_MOST);
             let drawn = super::fit(&tree, scale, super::LAYERS_MOST).unwrap_or_else(|| panic!("{path}: refused"));
             assert_eq!(drawn < scale, beyond, "{path}: drawn at {drawn} of {scale}, {} MiB at once, {} MiB in all", taken.held >> 20, taken.all >> 20);
             read += 1;
@@ -393,7 +423,7 @@ mod tests {
                 smaller.push(path.to_string());
                 continue;
             }
-            largest = Layers { held: largest.held.max(taken.held), all: largest.all.max(taken.all) };
+            largest = Layers { held: largest.held.max(taken.held), all: largest.all.max(taken.all), painted: largest.painted.max(taken.painted) };
         }
         println!("{read} system SVGs, the others at most {} MiB at once, {} MiB in all", largest.held >> 20, largest.all >> 20);
         smaller.retain(|path| !KNOWN_BEYOND.iter().any(|known| path.ends_with(known)));
