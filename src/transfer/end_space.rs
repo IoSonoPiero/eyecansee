@@ -646,7 +646,7 @@ fn a_move_whose_rename_fails_leaves_it_there() {
     let _ = std::fs::remove_dir_all(&from.0);
     let dev = |p: &Path| std::fs::metadata(p).unwrap().dev();
     if std::fs::create_dir_all(&from.0).is_err() || dev(&from.0) == dev(&to.0) {
-        // No second disk to try.
+        crate::test_skip::skip("no second disk (/dev/shm)");
         return;
     }
     from.put(&[("album/foto.jpg", PLAIN), ("album/foto.jpg ", SPACED), ("foto.jpg ", SPACED)]);

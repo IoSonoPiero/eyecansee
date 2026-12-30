@@ -66,6 +66,14 @@ impl Drop for Stick {
     }
 }
 
+/// The writer of an empty file has made nothing by the time it closes it: there is no size to give it, and that is no error.
+#[test]
+fn an_empty_file_is_not_there_before_it_is_closed() {
+    let s = stick("empty-file");
+    s.rt.block_on(super::table_before_close(s.dir.join("stick/b/none.jpg"), 0)).unwrap();
+    assert_eq!((s.steps(), s.holds("stick/b/none.jpg")), (vec!["folder stick/b".to_string()], None));
+}
+
 /// A copy and a move from another disk: the clusters of the new file (`table_first`), the file, then its folder, then only for
 /// the move the original goes.
 #[test]

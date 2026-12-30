@@ -195,7 +195,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `axes_live` (src/model_export.rs): models of your own: EYECANSEE_AXES
 - `real_cr3_live` (src/decode/magick_cr3.rs): CR3 photos of the private collection: EYECANSEE_CR3
 - `bar_cost` (src/magick_addon.rs): a measure of time, printed with --nocapture
-- `beyond_phone_samples` (src/edit/save/tests.rs): phone photos of the private collection
+- `beyond_phone_samples` (src/edit/save/tests/beyond.rs): phone photos of the private collection
 - `binary_as_before_live` (src/model_ply.rs): models of your own: EYECANSEE_PLY
 - `cad_convert_live` (src/cad_convert.rs): drawings of your own: EYECANSEE_CAD
 - `cad_live` (src/cad.rs): drawings of your own: EYECANSEE_CAD
@@ -309,6 +309,9 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `no_way_leaves_a_name_on_free_clusters_on_a_real_fat_live` (src/source/fat_names/live_ways.rs): the same FAT32 image, mounted with flush, read while files and folders are sent to the trash, restored, renamed, moved, deleted for good, saved, undone, encrypted, decrypted, and new folders made, 20 times each: no moment with a name on clusters said free, nor of a folder whose cluster is not it yet; EYECANSEE_LIVE_WAY: only those with this in their name: EYECANSEE_FAT_DIR, EYECANSEE_FAT_IMAGE
 - `no_way_leaves_a_name_on_free_clusters_on_a_real_exfat_live` (src/source/fat_names/live_ways.rs): the same on the exFAT image: EYECANSEE_EXFAT_DIR, EYECANSEE_EXFAT_IMAGE
 - `times_for_good_live` (src/source/fat_names/live_ways.rs): a measure, 200 photos of 200 KB and 20 of 5 MB deleted for good, moved to another disk and copied from it, five times each: EYECANSEE_FAT_DIR
+- `times_to_move_on_the_disk_live` (src/source/fat_names/live_ways.rs): a measure, 200 photos of 200 KB, half of them with a sidecar, moved between two folders of the disk, three times, and how many files and folders are written: EYECANSEE_FAT_DIR=<a folder of the stick, FAT32 or exFAT, or of an image mounted>, EYECANSEE_LIVE_OUT=<the file for the times>; EYECANSEE_PRETEND=1: any folder, to try the test itself
+- `times_to_save_a_large_video_live` (src/source/fat_names/live_ways.rs): a measure, Save over a video of 1 GB (EYECANSEE_SAVE_MB: another size), the original to the trash and for good, and the second name of the original made before; 3 GB free there and 1 GB in TMPDIR: the same variables
+- `time_to_look_into_a_full_trash` (src/trash/system/copied_tests.rs): a measure, by name, nothing to plug in: what a trash of 10,000 files adds to the opening of a folder of a stick: EYECANSEE_LIVE_OUT=<the file for the times>
 - `times_to_the_trash_live` (src/source/fat_names/live_ex.rs): a measure, 20 photos of 5 MB, 200 of 200 KB and a video of 200 MB, many at a time as Delete does it, one by one, and by the `trash` crate alone, and 20 saves over a photo of 5 MB, once with FAT32 and once with exFAT: EYECANSEE_FAT_DIR
 - `the_trash_shared_with_gio_live` (src/trash/system/live.rs): `gio` in a session of the desktop (it keeps a `gio monitor` of its own open meanwhile), and a disk mounted where you can write, once with FAT32 and once with exFAT; only what comes from its own folder is touched in the trash: EYECANSEE_FAT_DIR
 - `the_empty_file_left_goes_on_a_real_fat_live` (src/trash/system/live.rs): the FAT32 image: EYECANSEE_FAT_DIR

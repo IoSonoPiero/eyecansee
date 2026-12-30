@@ -26,6 +26,13 @@ pub(crate) fn skip(why: &str) {
     assert!(!no_skip(std::env::var_os("EYECANSEE_NO_SKIP").as_deref()), "{line}, and EYECANSEE_NO_SKIP is set");
 }
 
+/// What the variable `var` says, to a test run by hand (`#[ignore]`) that is nothing without it: a failure where it is not
+/// set, or the test would pass with nothing done.
+#[track_caller]
+pub(crate) fn needed(var: &str) -> std::ffi::OsString {
+    std::env::var_os(var).unwrap_or_else(|| panic!("{var} is not set, and this test needs it: tools/ignored-tests.md"))
+}
+
 /// From here on the permissions of files and folders hold for this thread and those it starts, also
 /// as root (the CI's container), who reads and writes everything: without it "the folder cannot be
 /// written" is not tried there. At the top of the test, before a runtime starts its threads.

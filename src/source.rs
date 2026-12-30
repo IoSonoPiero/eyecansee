@@ -27,10 +27,10 @@ pub(crate) use dal::{delete as dal_delete, is_folder as dal_is_folder};
 pub use listing::{File, Listing, natural};
 #[cfg(target_os = "linux")]
 pub(crate) use local::{flag_refused, rename_flagged, rename_unflagged};
-pub(crate) use local::{folder_on_disk, gone, local_path, rename_back, rename_free, rename_patient, set_modified};
+pub(crate) use local::{folder_on_disk, gone, local_path, rename_back_free, rename_free, rename_patient, set_modified};
 #[cfg(windows)]
-pub(crate) use local::patiently;
-pub(crate) use store::given_back;
+pub(crate) use local::{patiently, rename_back};
+pub(crate) use store::{given_back, off};
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use local::NO_LINKS;
 use local::{bad_name, fs_gvfs, gvfs_permit, list, local_items};
@@ -631,7 +631,7 @@ mod tests {
             let r = rt.block_on(op.write_chunks("folder.jpg", size, chunks));
             (what, r.is_err(), dir.join("folder.jpg").is_dir())
         });
-        crate::transfer::claim(&op, "held.jpg").unwrap();
+        rt.block_on(crate::transfer::claim(&op, "held.jpg")).unwrap();
         let held = rt.block_on(op.write_chunks("held.jpg", 5, broken()));
         let left = dir.join("held.jpg").exists();
         let _ = std::fs::remove_dir_all(&dir);

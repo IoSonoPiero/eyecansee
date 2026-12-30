@@ -91,7 +91,7 @@ fn i422_a_name_taken_with_other_capitals_on_a_phone_is_not_free() {
 /// phone, which tells nothing of what is written in its folder. It writes a file over a file
 /// there instead of refusing it, and a read-only file does not stop it when the tests run as root
 /// (the CI's container), so the name is taken by a folder: writing a file over it fails for
-/// anyone, and the phone answers GeneralError, as Android does for a name taken.
+/// anyone, and the phone answers GeneralError, as Android does for a name taken. All names made up.
 #[test]
 fn i212c_a_name_the_phone_refuses_is_said_taken() {
     let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

@@ -167,7 +167,7 @@ impl<'a> Copy<'a> {
             folder_on_disk(&info)?;
             match name_free(&self.at, &held) {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                    std::fs::remove_file(&note)?;
+                    fat_names::remove(&note)?;
                     self.note = None;
                     continue;
                 }

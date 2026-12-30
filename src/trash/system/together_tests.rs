@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use super::copied_tests::{THERE, trash_made};
 use super::tests::{held, work};
 use crate::audit_family_1::own_folder;
-use crate::source::{Store, fat_names::steps};
+use crate::source::{Store, fat_names::{HIDDEN_READ, steps}};
 
 const NAMES: [&str; 3] = ["a.jpg", "b.jpg", "c.jpg"];
 
@@ -162,6 +162,26 @@ fn an_error_at_each_step_of_a_group_loses_nothing() {
             assert_eq!((disk.hidden(), files.len()), (0, info.len()), "{what}: then {info:?}");
         }
     }
+}
+
+/// The mount table and the hidden files of the folder are read once for a group, not for each file; the table once for a
+/// file deleted by itself too.
+#[test]
+fn the_mounts_and_the_folder_are_read_once_for_a_group() {
+    if own_folder("trash::system::together_tests::the_mounts_and_the_folder_are_read_once_for_a_group") {
+        return;
+    }
+    let disk = Disk::of("vfat");
+    let reads = |job: &dyn Fn()| {
+        crate::mounts::READ.set(0);
+        HIDDEN_READ.set(0);
+        job();
+        (crate::mounts::READ.get(), HIDDEN_READ.get())
+    };
+    assert_eq!(reads(&|| assert_eq!(disk.send(), ["ok"; 3])), (1, 1), "a group");
+    disk.anew();
+    assert_eq!(reads(&|| super::delete(&disk.work("a.jpg")).unwrap()), (1, 1), "a file");
+    assert_eq!(disk.whole("a.jpg"), (false, true));
 }
 
 /// A file that cannot go, or was written to while it was copied or just before it goes, stays whole as it is now, to

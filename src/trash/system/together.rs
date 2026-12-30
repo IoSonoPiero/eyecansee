@@ -15,7 +15,7 @@ use std::sync::atomic::AtomicBool;
 use super::copied::{Copy, name_free, removed};
 use super::fat::{bin_of, make, mark_to_copy, not_here, parent, seen};
 use super::linux::opened;
-use crate::source::fat_names::{names_on_disk, table_first, written};
+use crate::source::fat_names::{hidden_in, names_on_disk, shared_with, table_first, written};
 use crate::source::folder_on_disk;
 
 /// A file on its way.
@@ -37,8 +37,13 @@ struct One<'a> {
 
 type Failed<'a> = Vec<(One<'a>, Error)>;
 
-/// `items` sent to the trash of their disk. By item, as `fat::send`: `None`, it is as it was, to be sent by itself.
+/// `items` sent to the trash of their disk, the mount table read once for them all. By item, as `fat::send`: `None`, it is as
+/// it was, to be sent by itself.
 pub(super) fn send(items: &[PathBuf]) -> Vec<Option<Result<()>>> {
+    crate::mounts::once(|| sent_together(items))
+}
+
+fn sent_together(items: &[PathBuf]) -> Vec<Option<Result<()>>> {
     let mut sent: Vec<Option<Result<()>>> = items.iter().map(|_| None).collect();
     let first = |item: &PathBuf| {
         let file = opened(item)?;
@@ -51,9 +56,11 @@ pub(super) fn send(items: &[PathBuf]) -> Vec<Option<Result<()>>> {
         log!("{} files not sent to {bin:?} together: {e}", items.len());
         return sent;
     }
+    // Of one folder, read once for them all.
+    let hidden = items.first().map(|item| hidden_in(parent(item))).unwrap_or_default();
     let mut all = Vec::new();
     for (n, item) in items.iter().enumerate() {
-        match One::of(n, item, &bin) {
+        match One::of(n, item, &bin, &hidden) {
             Some(Ok(one)) => all.push(one),
             Some(Err(e)) => sent[n] = not_here(item, &bin, e),
             None => {}
@@ -130,12 +137,13 @@ fn again(e: &Error) -> Error {
 }
 
 impl<'a> One<'a> {
-    /// The item `n` with an empty copy in `bin`. `None`: not one that is copied there.
-    fn of(n: usize, item: &Path, bin: &'a Path) -> Option<Result<Self>> {
+    /// The item `n` with an empty copy in `bin`; `hidden`: those of its folder. `None`: not one that is copied there.
+    fn of(n: usize, item: &Path, bin: &'a Path, hidden: &[PathBuf]) -> Option<Result<Self>> {
         let file = opened(item)?;
         let (item, was) = seen(item, &file)?;
         let (own, place) = bin_of(&item)?;
-        let mark = mark_to_copy(&item, &was).filter(|_| own == bin)?;
+        let shared = |item: &Path| shared_with(item, hidden.iter().map(PathBuf::as_path));
+        let mark = mark_to_copy(&item, &was, shared).filter(|_| own == bin)?;
         Some(Copy::made(bin, &mark).map(|copy| Self { n, item, file, was, place, copy, open: None, held: PathBuf::new() }))
     }
 

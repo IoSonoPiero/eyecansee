@@ -165,7 +165,7 @@ impl Store {
             let empty: Vec<_> = files.iter().filter(|f| f.size == 0).filter_map(|f| self.local_file(&f.path)).collect();
             let Some(dir) = self.local_file(dir).filter(|_| !files.is_empty() && !self.gvfs(dir)) else { return false };
             let clear = move || {
-                super::system::left::clear_copies(&dir);
+                crate::mounts::once(|| super::system::left::clear_copies(&dir));
                 super::system::left::clear(&empty)
             };
             tokio::task::spawn_blocking(clear).await.unwrap_or(false)

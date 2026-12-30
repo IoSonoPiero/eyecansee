@@ -264,6 +264,16 @@ impl Store {
         }
     }
 
+    /// An error when the trash folder `trash`, where `path` goes, is a link: it would leave the folder for the one the
+    /// link leads to (audit of 30/12, L30.7).
+    pub(crate) async fn trash_is_there(&self, path: &str, trash: &str) -> Result<(), Error> {
+        if self.is_known_link(trash) || self.is_link(trash).await.unwrap_or(false) {
+            log!("{path:?} not moved: {trash:?} is a link");
+            return Err(("error-exists", TRASH_DIR.to_string()));
+        }
+        Ok(())
+    }
+
     /// Moves an item into the trash folder of its folder, named `own`, or "own (2)"… if taken.
     pub async fn to_trash_folder(&self, path: &str, own: &str) -> Result<(), Error> {
         // A phone's trash found empty and going waits for this one (`remove_empty_dir`, F.2).
@@ -274,11 +284,7 @@ impl Store {
         let _trash = match self { Store::Mtp(phone) => Some(phone.trash_turn.lock().await), _ => None };
         let dir = parent(path);
         let trash = format!("{dir}{TRASH_DIR}/");
-        // It would leave the folder for the one the link leads to (audit of 30/12, L30.7).
-        if self.is_known_link(&trash) || self.is_link(&trash).await.unwrap_or(false) {
-            log!("{path:?} not moved: {trash:?} is a link");
-            return Err(("error-exists", TRASH_DIR.to_string()));
-        }
+        self.trash_is_there(path, &trash).await?;
         let mut taken = self.trash_names(&trash).await?;
         // On a phone the item is renamed before being moved: free in its folder too, apart from itself.
         if let Store::Mtp(_) = self {

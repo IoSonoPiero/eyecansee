@@ -219,7 +219,7 @@ fn an_error_at_each_step_of_an_exchange_loses_nothing() {
         let own = path.trim_end_matches('/');
         let all = disk.all(path);
         assert!(all.ends_with(&sent(own)), "{all:?}");
-        let (swapped, last) = (at(&all, &format!("swapped data/Trash/files/{own}")), all.len() - 1);
+        let (swapped, last) = (at(&all, &format!("swapped data/Trash/files/{own}")), at(&all, "disk work"));
         disk.each(path, &all, |n, on, r, what| {
             assert!(r.is_err(), "{what}");
             let (here, there) = disk.whole(path, own);
@@ -306,8 +306,9 @@ fn an_error_at_each_step_after_a_copy_refused_loses_nothing() {
     // The name of the copy given up written off the disk: an error there ends it, the file in its place.
     let off = at(&all, "folder data/Trash");
     assert!(cleared < off && off < renamed);
-    // The name taken in the trash for the rename: nothing of it is there before.
-    let taken = at(&all, "item data/Trash/info/x.jpg.trashinfo");
+    // The name taken in the trash for the rename: nothing of it is there before. Its first step is the table (K30.3).
+    let taken = at(&all, "item data/Trash/info/x.jpg.trashinfo") - 1;
+    assert_eq!(all[taken], "folder data/Trash");
     for (n, on) in (0..all.len()).flat_map(|n| [(n, false), (n, true)]) {
         let r = disk.delete_limited(Some((n, on)));
         let what = format!("{:?} fails, those after it too: {on}: {:?}", all[n], steps::taken(&disk.run));
@@ -509,6 +510,8 @@ fn a_name_taken_in_the_trash_is_never_written_over() {
     let steps = steps::taken(&disk.run);
     assert!(at(&steps, "named data/Trash/files/x.jpg") < at(&steps, "item data/Trash/info/x.jpg.2.trashinfo"), "{steps:?}");
     want("x.jpg.2", &["x.jpg.2"], &["x.jpg.2.trashinfo"], "a moment before");
+    // The note given up is held until its name is off the disk (K30.3).
+    assert_eq!(steps[at(&steps, "named data/Trash/files/x.jpg")..][1..3], ["disk data/Trash/info", "folder data/Trash/info"], "{steps:?}");
     for links in [true, false] {
         crate::source::NO_LINKS.store(!links, std::sync::atomic::Ordering::Relaxed);
         for (n, own) in ["", ".2", ".3"].iter().enumerate() {
@@ -587,6 +590,37 @@ fn what_a_copy_cut_short_leaves_goes_only_when_surely_ours() {
     assert_eq!(there(), Default::default());
 }
 
+/// A copy whose file is no longer in the folder goes once it is a week old (K30.4): the file goes only when its copy has its
+/// name in the trash, so a hidden one is never the only one. Not while it is worked on, nor if it may be the bytes of a
+/// file of the trash.
+#[test]
+fn an_old_copy_goes_without_its_file() {
+    if own_folder("trash::system::copied_tests::an_old_copy_goes_without_its_file") {
+        return;
+    }
+    let disk = Disk::of("vfat", PHOTO);
+    let (dir, bin) = (disk.run.join("work").canonicalize().unwrap(), disk.run.join("data/Trash"));
+    let item = dir.join("x.jpg");
+    let ours = bin.join(format!(".eyecansee-trash-{}-1", item_mark(&item, &item.metadata().unwrap()).unwrap()));
+    let after = |days: u64| super::left::copies_of(&dir, &disk.run, &bin, SystemTime::now() + Duration::from_secs(days * 24 * 3600));
+    std::fs::remove_file(&item).unwrap();
+    put(&ours, PHOTO, date());
+    after(0);
+    after(6);
+    assert!(ours.exists(), "of this week");
+    put(&bin.join("files/other.jpg"), PHOTO, date());
+    after(8);
+    assert!(ours.exists(), "maybe the bytes of a file of the trash");
+    std::fs::remove_file(bin.join("files/other.jpg")).unwrap();
+    let working = File::open(&ours).unwrap();
+    working.lock().unwrap();
+    after(8);
+    assert!(ours.exists(), "being worked on");
+    drop(working);
+    after(8);
+    assert_eq!(disk.hidden(), Vec::<String>::new());
+}
+
 /// Not on a disk that is not FAT.
 #[test]
 fn on_another_disk_a_copy_stays() {
@@ -625,6 +659,34 @@ fn the_folder_opened_during_a_deletion() {
     assert!(names.iter().all(|n| disk.whole(n, n) == (false, true)) && disk.hidden().is_empty());
 }
 
+/// A measure (K30.7): what a trash of 10,000 files adds to the opening of a folder of its disk, with nothing left to clear.
+/// In a folder said to be such a disk: a stick is slower the first time.
+#[test]
+#[ignore = "a measure: by name"]
+fn time_to_look_into_a_full_trash() {
+    if own_folder("trash::system::copied_tests::time_to_look_into_a_full_trash") {
+        return;
+    }
+    let disk = Disk::of("vfat", PHOTO);
+    let (dir, bin) = (disk.run.join("work"), disk.run.join("data/Trash"));
+    let look = || {
+        let start = std::time::Instant::now();
+        super::left::clear_copies(&dir);
+        start.elapsed()
+    };
+    let empty: Vec<_> = (0..5).map(|_| look()).collect();
+    for n in 0..10_000 {
+        std::fs::write(bin.join(format!("files/made-up-{n:05}.jpg")), "").unwrap();
+        std::fs::write(bin.join(format!("info/made-up-{n:05}.jpg.trashinfo")), "").unwrap();
+    }
+    let full: Vec<_> = (0..5).map(|_| look()).collect();
+    let said = format!("an empty trash {empty:.1?}, one of 10,000 files {full:.1?}\n");
+    // A test in a folder of its own shows nothing: a file for who runs it.
+    if let Some(out) = std::env::var_os("EYECANSEE_LIVE_OUT") {
+        std::fs::write(out, said).unwrap();
+    }
+}
+
 /// The mark of a file: its place, its size, its date to the 2 seconds FAT keeps.
 #[test]
 fn the_mark_of_a_file() {
@@ -646,34 +708,3 @@ fn the_mark_of_a_file() {
         assert_eq!(marked(&not), None, "{not}");
     }
 }
-/// A copy whose file is no longer in the folder goes once it is a week old (K30.4): the file goes only when its copy has its
-/// name in the trash, so a hidden one is never the only one. Not while it is worked on, nor if it may be the bytes of a
-/// file of the trash.
-#[test]
-fn an_old_copy_goes_without_its_file() {
-    if own_folder("trash::system::copied_tests::an_old_copy_goes_without_its_file") {
-        return;
-    }
-    let disk = Disk::of("vfat", PHOTO);
-    let (dir, bin) = (disk.run.join("work").canonicalize().unwrap(), disk.run.join("data/Trash"));
-    let item = dir.join("x.jpg");
-    let ours = bin.join(format!(".eyecansee-trash-{}-1", item_mark(&item, &item.metadata().unwrap()).unwrap()));
-    let after = |days: u64| super::left::copies_of(&dir, &disk.run, &bin, SystemTime::now() + Duration::from_secs(days * 24 * 3600));
-    std::fs::remove_file(&item).unwrap();
-    put(&ours, PHOTO, date());
-    after(0);
-    after(6);
-    assert!(ours.exists(), "of this week");
-    put(&bin.join("files/other.jpg"), PHOTO, date());
-    after(8);
-    assert!(ours.exists(), "maybe the bytes of a file of the trash");
-    std::fs::remove_file(bin.join("files/other.jpg")).unwrap();
-    let working = File::open(&ours).unwrap();
-    working.lock().unwrap();
-    after(8);
-    assert!(ours.exists(), "being worked on");
-    drop(working);
-    after(8);
-    assert_eq!(disk.hidden(), Vec::<String>::new());
-}
-

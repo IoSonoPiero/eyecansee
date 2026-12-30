@@ -25,7 +25,7 @@ use crate::source::{flag_refused, folder_on_disk, rename_flagged};
 pub(super) fn send(item: &Path, file: &File, stop: &AtomicBool) -> Option<Result<()>> {
     let (item, meta) = seen(item, file)?;
     let (bin, place) = bin_of(&item)?;
-    if let Some(mark) = mark_to_copy(&item, &meta)
+    if let Some(mark) = mark_to_copy(&item, &meta, |item| fat_names::shared(item, None))
         && let Some(sent) = copied::send((file, &item, &meta), &bin, (&place, &mark), stop)
     {
         return Some(sent);
@@ -64,8 +64,9 @@ pub(super) fn seen(item: &Path, file: &File) -> Option<(PathBuf, Metadata)> {
 }
 
 /// The `item_mark` of an item that is copied. One that may share its bytes with a hidden file is not deleted: moved.
-pub(super) fn mark_to_copy(item: &Path, meta: &Metadata) -> Option<String> {
-    if copied::copies(meta) && pulled_out(item) && !fat_names::shared(item, None) { item_mark(item, meta) } else { None }
+/// `shared` says so, asked last.
+pub(super) fn mark_to_copy(item: &Path, meta: &Metadata, shared: impl FnOnce(&Path) -> bool) -> Option<String> {
+    if copied::copies(meta) && pulled_out(item) && !shared(item) { item_mark(item, meta) } else { None }
 }
 
 /// A name taken in the trash.
@@ -121,8 +122,10 @@ impl Seat {
         Err(ErrorKind::AlreadyExists.into())
     }
 
-    /// The note, still open, on the disk, and the empty one with it.
+    /// The note, still open, on the disk, and the empty one with it. The table first by way of the trash itself, which has
+    /// no new name: "info" would have that of the note, still empty there.
     fn on_disk(&self, note: &File) -> Result<()> {
+        fat_names::table_first(parent(parent(&self.note)))?;
         fat_names::written(note, &self.note)?;
         fat_names::written(&self.file, &self.held)
     }
@@ -136,7 +139,8 @@ impl Seat {
             }
             return Err(e);
         }
-        folder_on_disk(parent(item)).map(drop)
+        // The cluster of an empty folder is given back as `self` is closed, never before its name is off the disk.
+        fat_names::names_on_disk(parent(item))
     }
 
     /// `item` renamed to the name taken, given free for it. An error leaves nothing.

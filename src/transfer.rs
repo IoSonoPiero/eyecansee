@@ -170,7 +170,10 @@ pub async fn conflicts(clip: &Clip, to: &Store, to_base: &str, to_dir: &str) -> 
 async fn real_place(op: &Store, path: &str) -> Option<PathBuf> {
     match op {
         Store::Sftp(_) => op.real_path(path).await.map(|p| PathBuf::from(format!("/{p}"))),
-        _ => op.local_file(path)?.canonicalize().ok(),
+        _ => {
+            let file = op.local_file(path)?;
+            crate::source::off(move || file.canonicalize().ok()).await.ok()?
+        }
     }
 }
 
@@ -624,11 +627,11 @@ async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, b
 /// (`create_new`): a file there that the folder's names did not show, as one with other capitals
 /// where they do not count, is never written over (#204). Not under gvfs. Never one that would then
 /// be written under another (`Store::exact`): the empty file made here would stay.
-pub(crate) fn claim(to: &Store, dest: &str) -> Result<(), Error> {
+pub(crate) async fn claim(to: &Store, dest: &str) -> Result<(), Error> {
     to.exact(dest)?;
     let Some(file) = to.local_file(dest).filter(|_| !to.gvfs(dest)) else { return Ok(()) };
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(&file) {
-        Ok(_) => Ok(()),
+    match crate::source::off(move || std::fs::OpenOptions::new().write(true).create_new(true).open(file).map(drop)).await? {
+        Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(("error-exists", name(dest).to_string())),
         Err(e) => Err(("error-detail", e.to_string())),
     }
@@ -1208,7 +1211,7 @@ pub(crate) mod tests {
 
     /// Issue #91: in a folder opened through gvfs a paste never replaces. A file answered
     /// "Replace", or one whose name came after the question, is kept both; a folder is not merged
-    /// but kept both; a move on the same device too. Elsewhere Replace stays.
+    /// but kept both; a move on the same device too. Elsewhere Replace stays. The phone's name is made up.
     // gvfs mounts are Linux's; the mount's name has a ':' no Windows path may hold.
     #[cfg(unix)]
     #[test]
@@ -1216,7 +1219,7 @@ pub(crate) mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let dir = std::env::temp_dir().join(format!("eyecansee-paste-gvfs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let dcim = "gvfs/mtp:host=Phone_ABCD1234EFGH/DCIM/";
+        let dcim = "gvfs/mtp:host=Made_up_phone_ABCD1234EFGH/DCIM/";
         for d in ["src/f", &format!("{dcim}f")] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
         }
@@ -1772,7 +1775,7 @@ pub(crate) mod tests {
         let dir = std::env::temp_dir().join(format!("eyecansee-f1-file-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&shm);
         if std::fs::create_dir_all(&shm).is_err() {
-            // No /dev/shm here: no second disk to try.
+            crate::test_skip::skip("no second disk (/dev/shm)");
             return;
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -1782,6 +1785,7 @@ pub(crate) mod tests {
             // One disk: the rename itself replaces the link, nothing to try.
             let _ = std::fs::remove_dir_all(&shm);
             let _ = std::fs::remove_dir_all(&dir);
+            crate::test_skip::skip("no second disk (/dev/shm is the one of the temporary folder)");
             return;
         }
         std::fs::write(shm.join("x.jpg"), b"the only copy").unwrap();

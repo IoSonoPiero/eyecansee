@@ -385,6 +385,12 @@ fn unchanged(e: &Entry) -> bool {
     e.stamp.is_some() && stamp(&e.to) == e.stamp
 }
 
+/// `unchanged`, off the threads of the runtime: it walks a whole folder.
+async fn as_stamped(e: &Entry) -> bool {
+    let e = e.clone();
+    crate::source::off(move || unchanged(&e)).await.unwrap_or(false)
+}
+
 /// Whether the original of `e` stayed in its place on purpose (`Did::Stayed`) and is still there as
 /// it was at the end of the move.
 async fn original_there(e: &Entry) -> bool {
@@ -394,7 +400,7 @@ async fn original_there(e: &Entry) -> bool {
 
 /// A copy to the trash (`how`, or as Delete does there).
 async fn trash_copy(to: &Store, e: &Entry, how: Option<Deletion>) -> Result<(), Option<Why>> {
-    if !unchanged(e) {
+    if !as_stamped(e).await {
         return Err(Some(Why::Changed));
     }
     let how = how.unwrap_or_else(|| to.deletion(&e.to_path, false, crate::settings::RemoteDelete::default(), crate::recycle_bin::Check::Keep));
@@ -404,7 +410,7 @@ async fn trash_copy(to: &Store, e: &Entry, how: Option<Deletion>) -> Result<(), 
 /// A moved item back to its place, under its own name, never over another item: a rename, or on
 /// another disk a copy and then the removal of the item moved. `Err(None)`: Cancel during that copy.
 async fn put_back(e: &Entry, u: &Arc<Undoing>) -> Result<(), Option<Why>> {
-    if !unchanged(e) {
+    if !as_stamped(e).await {
         return Err(Some(Why::Changed));
     }
     let (from, to, u) = (e.from.clone(), e.to.clone(), u.clone());

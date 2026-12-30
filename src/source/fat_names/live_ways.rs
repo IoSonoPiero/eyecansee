@@ -288,6 +288,84 @@ fn no_way_leaves_a_name_on_free_clusters_on_a_real_exfat_live() {
     each_way("exFAT", &disk, &|dirs| Box::new(ExFatTree::open(&image, &disk.top, dirs)));
 }
 
+/// The disk of a measure. With `EYECANSEE_PRETEND` any folder is said to be on a FAT32 disk: to try the test itself, its
+/// times say nothing.
+fn measured(own: &str) -> Disk {
+    if std::env::var_os("EYECANSEE_PRETEND").is_some() {
+        crate::crypt::pretend::mount(&var("EYECANSEE_FAT_DIR"), "vfat");
+    }
+    Disk::of("EYECANSEE_FAT_DIR", own)
+}
+
+/// A measure (R30.1): 200 photos of 200 KB, half of them with a sidecar, moved to another folder of the same disk as Cut
+/// and Paste does it, three times: how long, and how many times something is written to the disk.
+#[test]
+#[ignore = "a measure, on a FAT32 or exFAT stick, or an image mounted: EYECANSEE_FAT_DIR"]
+fn times_to_move_on_the_disk_live() {
+    if own_folder("source::fat_names::live_ways::times_to_move_on_the_disk_live") {
+        return;
+    }
+    let disk = measured("eyecansee-times-move");
+    super::steps::watch(&disk.dir);
+    for n in 0..3 {
+        let [from, to] = ["from", "to"].map(|d| disk.dir.join(format!("{d}-{n}")));
+        [&from, &to].iter().for_each(|d| std::fs::create_dir(d).unwrap());
+        let photo = |n: usize| format!("photo-{n:03}.jpg");
+        (0..200).for_each(|n| std::fs::write(from.join(photo(n)), made(n, 200_000)).unwrap());
+        (0..100).for_each(|n| std::fs::write(from.join(format!("{}.xmp", photo(n))), "made up").unwrap());
+        all_written(&disk.top);
+        super::steps::taken(&disk.dir);
+        let clip = Clip { op: disk.op.clone(), base: "made up".into(), paths: (0..200).map(|n| Disk::path(&from.join(photo(n)))).collect(), cut: true, text: String::new() };
+        let start = std::time::Instant::now();
+        let to_dir = format!("{}/", Disk::path(&to));
+        disk.rt.block_on(crate::transfer::run(&clip, &disk.op, "made up", &to_dir, &Default::default(), &Progress::default())).1.unwrap();
+        let took = start.elapsed().as_secs_f64();
+        let steps = super::steps::taken(&disk.dir);
+        let of = |what: &str| steps.iter().filter(|s| s.starts_with(what)).count();
+        told(&format!("200 photos and 100 sidecars moved on the disk: {took:.2} s, {} files and {} folders written", of("item "), of("folder ")));
+        assert_eq!([&from, &to].map(|d| std::fs::read_dir(d).unwrap().count()), [0, 300]);
+    }
+}
+
+/// A measure (K30b.7): Save over a video of 1 GB (`EYECANSEE_SAVE_MB`: another size), as when it is turned, the original to
+/// the trash and then for good, and by itself the second name of the original made before, a copy where files have one
+/// name. The save tells no bar how far it is, and does not look at Cancel (`replace::replace_with_file`). It needs three
+/// times the video free on the disk.
+#[test]
+#[ignore = "a measure, on a FAT32 or exFAT stick, or an image mounted: EYECANSEE_FAT_DIR"]
+fn times_to_save_a_large_video_live() {
+    use crate::replace::{replace_with_file, seen::Seen};
+    if own_folder("source::fat_names::live_ways::times_to_save_a_large_video_live") {
+        return;
+    }
+    let mb: usize = std::env::var("EYECANSEE_SAVE_MB").map_or(1000, |n| n.parse().unwrap());
+    let disk = measured("eyecansee-times-save");
+    let (item, new) = (disk.dir.join("made-up.mkv"), crate::audit_family_1::guard().join("turned.mkv"));
+    let write = |file: &Path, n: usize| {
+        let (mut f, piece) = (std::fs::File::create(file).unwrap(), made(n, 1 << 20));
+        (0..mb).for_each(|_| std::io::Write::write_all(&mut f, &piece).unwrap());
+    };
+    write(&new, 1);
+    write(&item, 0);
+    all_written(&disk.top);
+    let path = Disk::path(&item);
+    let timed = |what: &str, job: &dyn Fn()| {
+        let start = std::time::Instant::now();
+        job();
+        told(&format!("a video of {mb} MB, {what}: {:.2} s", start.elapsed().as_secs_f64()));
+    };
+    let second = disk.dir.join("second.mkv");
+    timed("the second name of the original", &|| disk.rt.block_on(disk.op.link_or_copy(&path, &Disk::path(&second))).unwrap());
+    std::fs::remove_file(&second).unwrap();
+    for (what, how) in [("saved over, the original to the trash", Deletion::SystemTrash), ("saved over, the original for good", Deletion::Permanent)] {
+        write(&item, 0);
+        all_written(&disk.top);
+        timed(what, &|| disk.rt.block_on(replace_with_file(&disk.op, &path, &new, how, &Seen { stamp: None, sha: None })).unwrap());
+        assert!(std::fs::read(&item).unwrap() == std::fs::read(&new).unwrap(), "{what}: not whole");
+        emptied(&disk.dir);
+    }
+}
+
 /// A measure: 200 photos of 200 KB and 20 of 5 MB deleted for good, moved to another disk, and copied from it, five times
 /// each.
 #[test]

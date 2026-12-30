@@ -854,7 +854,7 @@ mod tests {
     }
 
     /// A folder of a USB stick goes under the stick, not under "This computer" too, on Linux
-    /// and on Windows (WD: `E:\prova-377` under both, prova W3 of 4/12).
+    /// and on Windows (WD: `E:\prova-377` under both, prova W3 of 4/12). The names are made up.
     #[test]
     fn a_stick_folder_only_under_the_stick() {
         let at = |k: &str, v: &str| (k.to_string(), v.to_string());
@@ -1000,7 +1000,7 @@ mod tests {
 
     /// Piero, 9/12: a folder of a share of the network goes under its row of the Network block,
     /// not under "This computer" too: a share mounted on Linux, a drive mapped to it or the share
-    /// by its address on Windows.
+    /// by its address on Windows. The names are made up.
     #[test]
     fn a_share_folder_only_under_its_row() {
         let at = |k: &str, v: &str| (k.to_string(), v.to_string());
@@ -1157,7 +1157,7 @@ mod tests {
 
     /// A click on a stick opens the folder last visited on it, if it is still there, otherwise
     /// its root, on Linux and on Windows (WU, Piero 4/12); a phone opened directly has its own
-    /// way back (`open_back`).
+    /// way back (`open_back`). The names are made up.
     #[test]
     fn a_stick_opens_at_its_last_folder() {
         let at = |k: &str, v: &str| (k.to_string(), v.to_string());

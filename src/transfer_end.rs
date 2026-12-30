@@ -574,11 +574,11 @@ mod tests {
     /// path, in the user's language.
     #[test]
     fn a_file_of_a_silent_server_told() {
-        let silent = (crate::source::SILENT, "nas.lan".to_string());
+        let silent = (crate::source::SILENT, "nas.example".to_string());
         let n = end("it", false, "/arrivo/", Ok(()), [&[], &[], &[]], &[("album/b.jpg", silent)]).unwrap();
         assert!(plain(&n.text).contains("\n- album/b.jpg\n"), "{}", plain(&n.text));
         let copy = n.copy.unwrap();
-        assert!(copy.ends_with("\n- album/b.jpg: Il server nas.lan non risponde: controlla che sia acceso e raggiungibile, poi riprova.\n\nL'originale è rimasto dov'era."), "{copy}");
+        assert!(copy.ends_with("\n- album/b.jpg: Il server nas.example non risponde: controlla che sia acceso e raggiungibile, poi riprova.\n\nL'originale è rimasto dov'era."), "{copy}");
     }
 
     /// FTPVUO (23/12): an empty folder a move copied but left on the server, not told from a link,
@@ -1155,8 +1155,6 @@ mod tests {
         }
     }
 
-    /// What a move left in its folders (#194): counted and named as the names left out, in one
-    /// window with them when both happened.
     /// MNT (#424, Piero, 7/12): a move stopped by `error-move-not-told` stops before anything is
     /// moved, deleted or made (`transfer::checked`), so nothing is counted ("N of M"): where it
     /// went, then what stopped it, in two paragraphs; in Italian and English.
@@ -1170,6 +1168,8 @@ mod tests {
         assert_eq!(plain(&en), "To /in/\n\nMove stopped before copying a.jpg: it stayed where it was.\nEyeCanSee could not tell whether the item to replace and the original were the same.");
     }
 
+    /// What a move left in its folders (#194): counted and named as the names left out, in one
+    /// window with them when both happened.
     #[test]
     fn left_by_a_move_told() {
         let one = end("it", true, "/arrivo/", Ok(()), [&[], &[], &["DCIM/Camera/late.jpg"]], &[]).unwrap();
