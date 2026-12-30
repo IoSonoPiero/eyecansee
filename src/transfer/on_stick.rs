@@ -47,7 +47,7 @@ fn a_big_file_reaches_the_stick_in_steps() {
 #[ignore = "needs a USB stick"]
 #[test]
 fn save_live_usbw_paste_on_a_stick() {
-    let Some(stick) = std::env::var_os("EYECANSEE_STICK").map(PathBuf::from) else { return };
+    let stick = PathBuf::from(crate::test_skip::needed("EYECANSEE_STICK"));
     let size = 100u64 << 20;
     let rt = tokio::runtime::Runtime::new().unwrap();
     let from_dir = std::env::temp_dir().join(format!("eyecansee-usbw-live-{}", std::process::id()));

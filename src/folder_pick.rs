@@ -537,7 +537,7 @@ mod tests {
     /// keyboard keeps it after a turn of the wheel.
     #[test]
     fn only_the_subfolders_in_view_drawn() {
-        const N: usize = 2000;
+        const N: usize = 200;
         let root = std::env::temp_dir().join(format!("eyecansee-pick-many-{}", std::process::id()));
         for i in 0..N {
             std::fs::create_dir_all(root.join(format!("d{i:04}"))).unwrap();

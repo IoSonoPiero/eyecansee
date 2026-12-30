@@ -547,7 +547,7 @@ mod tests {
     #[ignore = "needs a USB stick"]
     #[test]
     fn a_real_stick_known_on_windows_live() {
-        let Some(stick) = std::env::var_os("EYECANSEE_STICK").map(PathBuf::from) else { return };
+        let stick = PathBuf::from(crate::test_skip::needed("EYECANSEE_STICK"));
         let temp = std::env::temp_dir();
         for (dir, is) in [(&stick, true), (&stick.canonicalize().unwrap(), true), (&temp, false), (&temp.canonicalize().unwrap(), false)] {
             println!("{dir:?}: {}", on_stick(dir));

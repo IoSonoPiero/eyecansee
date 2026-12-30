@@ -1160,7 +1160,7 @@ pub(crate) mod tests {
 
     /// Issue #91: in a folder opened through gvfs a paste never replaces. A file answered
     /// "Replace", or one whose name came after the question, is kept both; a folder is not merged
-    /// but kept both; a move on the same device too. Elsewhere Replace stays.
+    /// but kept both; a move on the same device too. Elsewhere Replace stays. The phone's name is made up.
     // gvfs mounts are Linux's; the mount's name has a ':' no Windows path may hold.
     #[cfg(unix)]
     #[test]
@@ -1168,7 +1168,7 @@ pub(crate) mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let dir = std::env::temp_dir().join(format!("eyecansee-paste-gvfs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let dcim = "gvfs/mtp:host=Phone_ABCD1234EFGH/DCIM/";
+        let dcim = "gvfs/mtp:host=Made_up_phone_ABCD1234EFGH/DCIM/";
         for d in ["src/f", &format!("{dcim}f")] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
         }
@@ -1715,7 +1715,7 @@ pub(crate) mod tests {
         let dir = std::env::temp_dir().join(format!("eyecansee-f1-file-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&shm);
         if std::fs::create_dir_all(&shm).is_err() {
-            // No /dev/shm here: no second disk to try.
+            crate::test_skip::skip("no second disk (/dev/shm)");
             return;
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -1725,6 +1725,7 @@ pub(crate) mod tests {
             // One disk: the rename itself replaces the link, nothing to try.
             let _ = std::fs::remove_dir_all(&shm);
             let _ = std::fs::remove_dir_all(&dir);
+            crate::test_skip::skip("no second disk (/dev/shm is the one of the temporary folder)");
             return;
         }
         std::fs::write(shm.join("x.jpg"), b"the only copy").unwrap();

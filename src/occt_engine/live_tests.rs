@@ -74,7 +74,7 @@ fn occt_engine_low_cap_live() {
 #[test]
 #[ignore = "needs the CAD engine and a model: EYECANSEE_OCCT, EYECANSEE_STEP_FILE"]
 fn occt_engine_whole_or_nothing_live() {
-    let (Ok(engine), Ok(model)) = (std::env::var("EYECANSEE_OCCT"), std::env::var("EYECANSEE_STEP_FILE")) else { return };
+    let [engine, model] = ["EYECANSEE_OCCT", "EYECANSEE_STEP_FILE"].map(|var| crate::test_skip::needed(var).into_string().unwrap());
     let kind = crate::occt::kind_of(&std::fs::read(&model).unwrap(), &model);
     let answer = |cap: u64| {
         let mut cmd = Command::new(&engine);

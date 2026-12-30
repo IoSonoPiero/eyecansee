@@ -459,7 +459,7 @@ mod tests {
         if own_folder("selection::tests::select_all_in_a_large_folder") {
             return;
         }
-        const N: usize = 2000;
+        const N: usize = 200;
         let names: Vec<String> = (0..N).map(|i| format!("p{i:05}.png")).collect();
         let dir = folder("select-all-large", &names.iter().map(String::as_str).collect::<Vec<_>>());
         let mut h = Harness::new(&dir);

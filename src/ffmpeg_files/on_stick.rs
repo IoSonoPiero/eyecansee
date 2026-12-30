@@ -189,7 +189,7 @@ fn ffmpeg_with_this_computer_full_live() {
 fn save_live_convert_on_a_stick() {
     use crate::batch::{Dest, Job, run};
     use crate::save_stop::{Stop, write_free};
-    let Some(stick) = std::env::var_os("EYECANSEE_STICK").map(PathBuf::from) else { return };
+    let stick = PathBuf::from(crate::test_skip::needed("EYECANSEE_STICK"));
     crate::ffmpeg::start_probe(|| {});
     crate::ffmpeg::start_copy_probe(|| {});
     while crate::ffmpeg::probed().is_none() || crate::ffmpeg::copy_probed().is_none() {

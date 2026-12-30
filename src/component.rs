@@ -1077,7 +1077,7 @@ mod tests {
     #[test]
     #[ignore = "needs the archive of the CAD engine"]
     fn occt_component_served_live() {
-        let (Some(c), Some(gz)) = (OCCT, std::env::var_os("EYECANSEE_OCCT_COMPONENT")) else { return };
+        let (c, gz) = (OCCT.expect("no CAD engine for this system"), crate::test_skip::needed("EYECANSEE_OCCT_COMPONENT"));
         let url = crate::update::tests::serve_once(std::fs::read(gz).unwrap(), usize::MAX, std::time::Duration::ZERO).leak();
         occt_installed(&Component { url, ..c });
     }
