@@ -122,6 +122,27 @@ mod tests {
         assert!(h.app.viewing.is_some(), "Esc on the export window closed the viewer");
     }
 
+    /// Audit 30/12 N27.1: F1 on the window opens its own page of the guide, from the grid and from the
+    /// viewer.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn f1_opens_the_page_of_the_export() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("model_export_page::tests::f1_opens_the_page_of_the_export") {
+            return;
+        }
+        let mut h = Harness::new(&folder("export-f1", &["a.obj"]));
+        let model = h.app.files()[0].path.clone();
+        for viewing in [None, Some(0)] {
+            h.app.viewing = viewing;
+            h.frame(Vec::new());
+            h.app.open_model_export(Some(model.clone()));
+            h.frame(Vec::new());
+            assert_eq!(h.app.help_spot(&h.ctx), "help:model-export", "viewing {viewing:?}");
+            h.app.model_export = None;
+        }
+    }
+
     /// The model open in the viewer, of 12 million triangles: OBJ (10 million) warned, GLB (20)
     /// not; with three models chosen, two of them read and beyond, said of the two (Piero,
     /// 22/11/2026). In both languages.
