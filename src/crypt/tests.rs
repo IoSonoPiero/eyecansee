@@ -616,6 +616,47 @@ fn an_encrypted_file_under_its_hidden_name_is_kept() {
     assert!(tree_names(&d.at("notes")).is_empty());
 }
 
+/// E.48: on a disk that does not say when a name is written (Windows) the note of an encrypted file stays
+/// once it has its name. It is gone before another file is made under the same hidden name, or, cut short
+/// just then, the new one, empty, would be given the name of a whole one. One that cannot go has the
+/// next hidden name used; one of a file still there stays.
+#[test]
+fn no_note_of_a_whole_file_as_another_is_made() {
+    let d = Dir::new("made-again");
+    let (src, wanted) = (d.put("a.jpg", b"a made-up photo"), d.at("a.jpg.age"));
+    let hidden = [0, 1].map(|n| crate::trash::part_name(&wanted, n));
+    let whole = |path: &Path| {
+        let notes = std::fs::read_dir(part::notes().unwrap()).unwrap().flatten().filter_map(|n| std::fs::read_to_string(n.path()).ok());
+        notes.filter(|text| text.split('\0').next() == path.to_str() && text.split('\0').any(|said| Some(said) == wanted.to_str())).count()
+    };
+    // The name it is made under, and the notes of a whole file with that name just then.
+    let made = || {
+        let seen = std::cell::Cell::new(0);
+        let new = |path: &Path| {
+            let file = std::fs::File::create_new(path)?;
+            seen.set(whole(path));
+            Ok(file)
+        };
+        let (part, _) = part::Part::make(&wanted, new).unwrap();
+        (part.path.clone(), seen.get())
+    };
+    part::NOT_SURE.set(true);
+    lock(&[src], &wanted).unwrap();
+    part::NOT_SURE.set(false);
+    assert_eq!(whole(&hidden[0]), 1, "no note left on a disk that is not sure");
+
+    // Back under its hidden name after a power cut: whole, and the next start gives it its own.
+    std::fs::rename(&wanted, &hidden[0]).unwrap();
+    assert_eq!((made(), whole(&hidden[0])), ((hidden[1].clone(), 0), 1), "there");
+    std::fs::rename(&hidden[0], &wanted).unwrap();
+
+    part::HELD.set(true);
+    let held = made();
+    part::HELD.set(false);
+    assert_eq!([held, made()], [(hidden[1].clone(), 0), (hidden[0].clone(), 0)], "held, then not");
+    assert_eq!(whole(&hidden[0]), 0);
+}
+
 /// The encrypted file has its name, and its folder cannot be asked whether that is on the disk (a
 /// stick taken out then): encrypted all the same, its note kept for the next start (audit 24/12, F.3).
 #[test]

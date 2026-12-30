@@ -42,9 +42,14 @@ pub fn db_of(video: &Path) -> Option<std::path::PathBuf> {
 /// the card even only to read it (audit 30/12 N26.d3).
 /// ponytail: points still in a `-wal` of a card taken out while recording are not read.
 fn open(db: &Path) -> rusqlite::Result<Connection> {
+    Connection::open_with_flags(address(db), OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI)
+}
+
+/// The address of `db` for SQLite, which takes what follows "file:" decoded and as it is, also "C:\…"
+/// and a share's.
+fn address(db: &Path) -> String {
     let path = percent_encoding::percent_encode(db.as_os_str().as_encoded_bytes(), percent_encoding::NON_ALPHANUMERIC);
-    // Right after "file:", the path is taken decoded and as it is, also "C:\…" and a share's.
-    Connection::open_with_flags(format!("file:{path}?immutable=1"), OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI)
+    format!("file:{path}?immutable=1")
 }
 
 fn read(db: &Path, start: i64, end: i64) -> rusqlite::Result<Vec<Point>> {
@@ -177,7 +182,8 @@ mod tests {
     /// Made-up points, in the open sea.
     #[test]
     fn nothing_is_written_beside_the_track() {
-        let dir = crate::test_folders::Scratch::new("eyecansee-gps wal %41#?");
+        // Windows has no "?" in a name.
+        let dir = crate::test_folders::Scratch::new(if cfg!(windows) { "eyecansee-gps wal %41#" } else { "eyecansee-gps wal %41#?" });
         let db = dir.join("gps.sqlite");
         let conn = Connection::open(&db).unwrap();
         conn.execute_batch(
@@ -194,7 +200,24 @@ mod tests {
         let points: i64 = conn.query_row("SELECT count(*) FROM gps_track", [], |r| r.get(0)).unwrap();
         assert_eq!((points, beside()), (1, vec!["gps.sqlite".into()]));
         drop(conn);
-        assert_eq!((read(&db, 0, 200).unwrap().len(), beside()), (1, vec!["gps.sqlite".into()]));
+        // Also by its full path, on Windows "\\?\C:\…".
+        for db in [&db, &db.canonicalize().unwrap()] {
+            assert_eq!((read(db, 0, 200).unwrap().len(), beside()), (1, vec!["gps.sqlite".into()]), "{db:?}");
+        }
+    }
+
+    /// E.50: nothing of a path is left for SQLite to read as a part of the address: neither the "?" of a
+    /// full Windows path, nor the "//" of a share, which would be a server. Made-up paths.
+    #[test]
+    fn the_address_of_any_path() {
+        for (path, encoded) in [
+            (r"\\?\C:\made up\gps.sqlite", "%5C%5C%3F%5CC%3A%5Cmade%20up%5Cgps%2Esqlite"),
+            (r"\\server.invalid\share\gps.sqlite", "%5C%5Cserver%2Einvalid%5Cshare%5Cgps%2Esqlite"),
+            (r"\\?\UNC\server.invalid\share\%41#", "%5C%5C%3F%5CUNC%5Cserver%2Einvalid%5Cshare%5C%2541%23"),
+            ("//server.invalid/share/è?vfs=x&y", "%2F%2Fserver%2Einvalid%2Fshare%2F%C3%A8%3Fvfs%3Dx%26y"),
+        ] {
+            assert_eq!(address(Path::new(path)), format!("file:{encoded}?immutable=1"), "{path}");
+        }
     }
 
     /// A `gps.sqlite` comes from the card, not from us: a view in it must not reach the virtual

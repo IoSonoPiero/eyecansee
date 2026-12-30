@@ -116,8 +116,9 @@ impl Op {
             assert!(ran.killed || ran.ok, "{}: neither killed nor done at {stop}", self.test);
             let left = tree(&dir);
             if self.untold.is_some() {
-                notes_kept();
-                std::fs::remove_dir_all(crate::thumbcache::cache_dir().unwrap().join("saving")).unwrap();
+                let notes = crate::thumbcache::cache_dir().unwrap().join("saving");
+                std::fs::create_dir_all(&notes).unwrap();
+                std::fs::remove_dir_all(notes).unwrap();
             }
             open_again(&dir, self.left);
             let opened = tree(&dir);
@@ -149,12 +150,15 @@ impl Op {
         (self.before)(dir);
     }
 
-    /// The work in a process of its own, killed at its moment `stop`.
+    /// The work in a process of its own, killed at its moment `stop`. Its cache is that of this one, as each
+    /// EyeCanSee opened has the same: what it wrote down there (`crypt::part`, `save_lock`) is found by the one
+    /// opened again, and by the next.
     fn run(&self, dir: &Path, stop: Option<usize>) -> Ran {
+        let cache = crate::thumbcache::cache_dir().unwrap().parent().unwrap();
         let log = std::fs::File::create(dir.with_file_name("work.log")).unwrap();
         let new = || {
             let mut cmd = Command::new(std::env::current_exe().unwrap());
-            cmd.args(["--exact", self.test, "--include-ignored", "--nocapture", "--test-threads=1"]).env(DIR, dir);
+            cmd.args(["--exact", self.test, "--include-ignored", "--nocapture", "--test-threads=1"]).env(DIR, dir).env(crate::thumbcache::TEST_CACHE, cache);
             cmd.stdin(Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log.try_clone().unwrap());
             cmd
         };
@@ -313,7 +317,6 @@ fn open_again(dir: &Path, left: Option<crate::save_left::Goes>) {
     if let Some(how) = left {
         crate::save_left::set(how);
     }
-    notes_kept();
     crate::crypt::tidy();
     if let Some(work) = crate::crypt::tidying() {
         work.join().unwrap();
@@ -323,22 +326,6 @@ fn open_again(dir: &Path, left: Option<crate::save_left::Goes>) {
     folders.extend(tree(dir).into_keys().filter(|p| p.ends_with('/') && !hidden(p) && !p.starts_with(IN_TRASH)));
     let rt = tokio::runtime::Runtime::new().unwrap();
     folders.iter().for_each(|f| _ = rt.block_on(op.list(f)).unwrap());
-}
-
-/// The cache of a test is of its process alone (`thumbcache::cache_dir`): what the killed one wrote
-/// down there (`crypt::part`, `save_lock`) is given to this one, as EyeCanSee opened again would find it.
-fn notes_kept() {
-    let temp = std::env::temp_dir();
-    for notes in ["crypt", "saving"] {
-        let own = crate::thumbcache::cache_dir().unwrap().join(notes);
-        let below: PathBuf = own.strip_prefix(&temp).unwrap().components().skip(1).collect();
-        std::fs::create_dir_all(&own).unwrap();
-        for other in std::fs::read_dir(&temp).unwrap().flatten().map(|e| e.path().join(&below)).filter(|p| *p != own) {
-            for note in std::fs::read_dir(other).into_iter().flatten().flatten() {
-                std::fs::rename(note.path(), own.join(note.file_name())).unwrap();
-            }
-        }
-    }
 }
 
 fn store(dir: &Path) -> Store {
