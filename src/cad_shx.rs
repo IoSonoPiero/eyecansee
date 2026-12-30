@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::f64::consts::PI;
+use std::ops::Range;
 
 use crate::cad_geom::P;
 
@@ -21,7 +22,10 @@ pub struct Shx {
     /// Height of the capitals, in the font's units.
     pub above: f64,
     kind: Kind,
-    shapes: HashMap<u16, Vec<u8>>,
+    /// The file, and where the definition of each character is in it, without its name: many may
+    /// share one place, and a copy for each took far more memory than the file.
+    file: Vec<u8>,
+    shapes: HashMap<u16, Range<usize>>,
     /// Big font: the lead bytes of its two-byte codes.
     pub ranges: Vec<(u8, u8)>,
     /// An old DOS font (`TXT8`, `ROMANS8`): accented letters at their code page 437 numbers.
@@ -66,13 +70,20 @@ fn u16_le(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
 }
 
-/// The definition without its name (up to the first zero).
-fn body(def: &[u8]) -> Vec<u8> {
-    def.iter().position(|&c| c == 0).map_or_else(Vec::new, |i| def[i + 1..].to_vec())
+/// The longest name of a shape looked for: real ones are a few letters.
+const MAX_NAME: usize = 1024;
+
+/// Where the definition of `len` bytes at `at` is, without its name (up to the first zero); `None`
+/// when the file ends before it.
+fn body(file: &[u8], at: usize, len: usize) -> Option<Range<usize>> {
+    let def = file.get(at..at.checked_add(len)?)?;
+    let start = def.iter().take(MAX_NAME).position(|&c| c == 0).map_or(len, |i| i + 1);
+    Some(at + start..at + len)
 }
 
 /// A font file, or `None` when it is not one this reader knows.
-pub fn parse(bytes: &[u8]) -> Option<Shx> {
+pub fn parse(file: Vec<u8>) -> Option<Shx> {
+    let bytes = &file[..];
     let end = bytes.iter().take(40).position(|&c| c == 0x1A)?;
     let head = std::str::from_utf8(&bytes[..end]).ok()?.trim().to_ascii_lowercase();
     let mut shapes = HashMap::new();
@@ -98,19 +109,19 @@ pub fn parse(bytes: &[u8]) -> Option<Shx> {
             let e = at + i * 8;
             let (Some(code), Some(len)) = (u16_le(bytes, e), u16_le(bytes, e + 2)) else { break };
             let Some(offset) = bytes.get(e + 4..e + 8).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize) else { break };
-            if let (true, Some(def)) = (len > 0, bytes.get(offset..offset + len as usize)) {
-                shapes.insert(code, body(def));
+            if let (true, Some(def)) = (len > 0, body(bytes, offset, usize::from(len))) {
+                shapes.insert(code, def);
             }
         }
     } else if kind == Kind::Unifont {
         let count = u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
         let len = u16_le(bytes, at + 4)? as usize;
-        shapes.insert(0, body(bytes.get(at + 6..at + 6 + len)?));
+        shapes.insert(0, body(bytes, at + 6, len)?);
         at += 6 + len;
         for _ in 1..count {
             let (Some(code), Some(len)) = (u16_le(bytes, at), u16_le(bytes, at + 2)) else { break };
-            let Some(def) = bytes.get(at + 4..at + 4 + len as usize) else { break };
-            shapes.insert(code, body(def));
+            let Some(def) = body(bytes, at + 4, usize::from(len)) else { break };
+            shapes.insert(code, def);
             at += 4 + len as usize;
         }
     } else {
@@ -119,18 +130,18 @@ pub fn parse(bytes: &[u8]) -> Option<Shx> {
         let index: Vec<(u16, usize)> = (0..count).filter_map(|i| Some((u16_le(bytes, at + i * 4)?, u16_le(bytes, at + i * 4 + 2)? as usize))).collect();
         at += count * 4;
         for (code, len) in index {
-            let Some(def) = bytes.get(at..at + len) else { break };
-            shapes.insert(code, body(def));
+            let Some(def) = body(bytes, at, len) else { break };
+            shapes.insert(code, def);
             at += len;
         }
     }
     // Shape 0: above, below, modes; extended big fonts start with a 0 and give the height next.
-    let info = shapes.get(&0)?;
+    let info = &bytes[shapes.get(&0)?.clone()];
     let above = info.iter().take(2).copied().find(|&a| a > 0)? as f64;
     let extended = info.first() == Some(&0);
     // Accented letters where DOS has them (0x80-0x9F holds no letters in Windows code pages).
     let dos = kind == Kind::Shapes && (0x80..0xA0).filter(|c| shapes.contains_key(c)).count() >= 16;
-    let mut font = Shx { above, kind, shapes, ranges, dos };
+    let mut font = Shx { above, kind, file, shapes, ranges, dos };
     // An extended big font (height 0 first) draws its characters at their own scale: their
     // height measured on some of them instead.
     if kind == Kind::Bigfont && extended {
@@ -214,6 +225,11 @@ impl Shx {
         u16::try_from(u32::from(c)).ok().into_iter().chain(alt.iter().copied()).find(|k| *k != 0 && self.shapes.contains_key(k))
     }
 
+    /// The definition of a character.
+    fn shape(&self, code: u16) -> Option<&[u8]> {
+        self.shapes.get(&code).map(|def| &self.file[def.clone()])
+    }
+
     pub fn has(&self, code: u16) -> bool {
         code != 0 && self.shapes.contains_key(&code)
     }
@@ -223,7 +239,7 @@ impl Shx {
     pub fn glyph(&self, code: u16, left: &mut usize) -> (Vec<Vec<P>>, f64) {
         let start = (*left).min(MAX_LETTER_WORK);
         let mut pen = Pen { at: [0.0; 2], down: true, scale: 1.0, squash: 1.0, stack: Vec::new(), strokes: Vec::new(), steps: 0, left: start };
-        match self.shapes.get(&code) {
+        match self.shape(code) {
             Some(def) => self.draw(def, &mut pen, 0),
             // Not in the font: a space as wide as two thirds of the height.
             None => pen.at[0] += self.above * 2.0 / 3.0,
@@ -282,7 +298,7 @@ impl Shx {
                 7 if self.kind == Kind::Bigfont && byte(i + 1) == 0 => {
                     let code = u16::from_be_bytes([byte(i + 2), byte(i + 3)]);
                     let (w, h) = (byte(i + 6) as f64, byte(i + 7) as f64);
-                    if let (Some(sub), true, true) = (self.shapes.get(&code), depth < MAX_DEPTH, h > 0.0) {
+                    if let (Some(sub), true, true) = (self.shape(code), depth < MAX_DEPTH, h > 0.0) {
                         let (down, scale, squash, start) = (pen.down, pen.scale, pen.squash, pen.at);
                         pen.down = false;
                         pen.by(byte(i + 4) as f64, byte(i + 5) as f64);
@@ -296,7 +312,7 @@ impl Shx {
                 7 => {
                     let code = if self.kind == Kind::Unifont { u16::from_be_bytes([byte(i + 1), byte(i + 2)]) } else { u16::from(byte(i + 1)) };
                     // Drawn in place: what it does to the pen stays (big fonts lift it this way).
-                    if let (Some(sub), true) = (self.shapes.get(&code), depth < MAX_DEPTH) {
+                    if let (Some(sub), true) = (self.shape(code), depth < MAX_DEPTH) {
                         self.draw(sub, pen, depth + 1);
                     }
                 }
@@ -322,9 +338,11 @@ impl Shx {
                         k += 3;
                     }
                 }
-                // Only for vertical text: the next command is skipped.
+                // Only for vertical text: the next command is skipped, its bytes gone over.
                 14 => {
-                    i = self.next(def, i + 1);
+                    let end = self.next(def, i + 1);
+                    pen.left = pen.left.saturating_sub((end - i) / 2);
+                    i = end;
                     continue;
                 }
                 _ => {}
@@ -434,10 +452,20 @@ mod tests {
         out
     }
 
+    /// A font of the shapes `defs`, capitals 1 high.
+    fn made_of(defs: &[(u16, Vec<u8>)]) -> Shx {
+        let mut file = Vec::new();
+        let shapes = defs.iter().map(|(code, def)| {
+            file.extend(def);
+            (*code, file.len() - def.len()..file.len())
+        }).collect();
+        Shx { above: 1.0, kind: Kind::Shapes, file, shapes, ranges: Vec::new(), dos: false }
+    }
+
     #[test]
     fn letters_become_strokes() {
         let mut bytes = font();
-        let f = parse(&bytes).unwrap();
+        let f = parse(bytes.clone()).unwrap();
         assert_eq!(f.above, 10.0);
         let (strokes, len) = f.strokes("A");
         assert_eq!(strokes, vec![vec![[0.0, 0.0], [5.0, 10.0], [10.0, 0.0]]]);
@@ -451,12 +479,12 @@ mod tests {
         assert!(f.strokes("é").1 > 0.0);
         assert_eq!((cp437('é'), cp437('°'), cp437('\u{a0}'), cp437('A')), (Some(0x82), Some(0xF8), Some(0xFF), None));
         bytes.truncate(10);
-        assert!(parse(&bytes).is_none());
+        assert!(parse(bytes).is_none());
     }
 
     #[test]
     fn octant_arcs_and_bulges() {
-        let f = Shx { above: 1.0, kind: Kind::Shapes, shapes: HashMap::from([(65, vec![10, 4, 0x04, 0]), (66, vec![12, 10, 0, 127, 0])]), ranges: Vec::new(), dos: false };
+        let f = made_of(&[(65, vec![10, 4, 0x04, 0]), (66, vec![12, 10, 0, 127, 0])]);
         // Half a circle of radius 4 from octant 0 counterclockwise: ends at (-8, 0).
         let end = f.strokes("A").0[0].last().copied().unwrap();
         assert!((end[0] + 8.0).abs() < 1e-9 && end[1].abs() < 1e-9);
@@ -469,11 +497,23 @@ mod tests {
     /// text's: pen up and command 9 (two commands), then three moves.
     #[test]
     fn steps_with_the_pen_up_are_counted() {
-        let f = Shx { above: 1.0, kind: Kind::Shapes, shapes: HashMap::from([(65, vec![2, 9, 1, 0, 1, 0, 1, 0, 0, 0])]), ranges: Vec::new(), dos: false };
+        let f = made_of(&[(65, vec![2, 9, 1, 0, 1, 0, 1, 0, 0, 0])]);
         let mut left = 100;
         let (strokes, advance) = f.glyph(65, &mut left);
         assert!(strokes.is_empty() && advance == 3.0);
         assert_eq!(left, 95);
+    }
+
+    /// N55.5: the command 9 that the command 14 skips is gone over byte by byte, for one step: a
+    /// shape of 64 KB called again and again took minutes. The moves skipped are counted.
+    #[test]
+    fn n55_5_moves_skipped_are_counted() {
+        let def = [vec![14, 9], [1u8, 0].repeat(1000), vec![0, 0, 0]].concat();
+        let f = made_of(&[(65, def)]);
+        let mut left = 100_000;
+        let (strokes, advance) = f.glyph(65, &mut left);
+        assert!(strokes.is_empty() && advance == 0.0);
+        assert!(left <= 99_000, "{left} steps left of 100000 after 1000 moves skipped");
     }
 
     /// Audit 6.18 (c): `MAX_STEPS` counts the commands, but one command 9 draws up to 32 766

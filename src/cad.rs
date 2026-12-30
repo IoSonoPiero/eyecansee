@@ -758,6 +758,9 @@ impl<'a> Walk<'a> {
 mod said_tests;
 
 #[cfg(test)]
+pub(crate) mod heavy_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

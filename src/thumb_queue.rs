@@ -1133,6 +1133,23 @@ pub(super) mod tests {
         acadrust::DxfWriter::new(&doc).write_to_vec().unwrap()
     }
 
+    /// C30b.1: the fonts of a drawing are read for its thumbnail too, by all the workers together:
+    /// one made on purpose (68 KB, 1000 characters over one zone) took 60 MB for each of them.
+    #[test]
+    fn c30b_1_the_fonts_of_a_thumbnail() {
+        use crate::cad::heavy_tests::{font, styled};
+        let (font, reads) = (font(1000, 60_000), std::cell::Cell::new(0));
+        let next = |n: &str| {
+            reads.set(reads.get() + usize::from(n == "big.shx"));
+            (n == "big.shx").then(|| font.clone())
+        };
+        let file = styled(&["big.shx".into(), "./big.shx".into()]);
+        let budget = Budget::new(1 << 30);
+        let (r, held) = crate::test_alloc::peak(|| drawing(file.as_bytes(), "a.dxf", &next, &budget, |_| {}).map(|_| ()));
+        assert_eq!((r, reads.get()), (Ok(()), 1));
+        assert!(held < 8 << 20, "{} MB held", held >> 20);
+    }
+
     /// Audit 8/12 V8.1: the thumbnail of a drawing reserved no memory for the pictures next to
     /// it, so as many drawings as the workers each held a sheet of them. Three pictures: while
     /// the drawing is drawn, the memory of each (`cad_image::memory`) is reserved; then given back.
