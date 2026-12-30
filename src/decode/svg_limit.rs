@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use resvg::usvg;
 
+use super::svg_depth::svg_depth;
+
 /// The deepest nesting of elements an SVG may have, its root counted (audit 27/11, DS2). usvg
 /// reads the elements by recursion on the program's threads, which have 2 MiB of stack: groups
 /// up to 1024 levels, the spans of a text with no limit. In a build with the checks of the tests,
@@ -90,7 +92,7 @@ pub(super) fn svg_tree(bytes: &[u8], mut options: usvg::Options<'static>) -> std
         }),
         resolve_string,
     };
-    // usvg's own limit too, should `svg_depth` count fewer levels than usvg goes down: a ring of `<use>`,
+    // usvg's own limit too, for the one thing `svg_depth` counts as fewer levels than usvg goes down: a ring of `<use>`,
     // which it follows until this limit, 1024 unless told. Twice ours: to usvg a `<use>` is two levels.
     usvg::Tree::from_xmltree(&doc, &usvg::Options { image_href_resolver: resolver, max_depth: 2 * SVG_MAX_DEPTH as u32, ..options })
 }
@@ -166,7 +168,7 @@ fn svg_document<'a>(text: &'a str, left: &AtomicUsize) -> std::result::Result<(u
 }
 
 /// The blanks of XML, and of the addresses in an SVG.
-const BLANKS: [char; 4] = [' ', '\t', '\n', '\r'];
+pub(super) const BLANKS: [char; 4] = [' ', '\t', '\n', '\r'];
 
 /// How much text the references of the XML `text` to the entities of its doctype make, counted
 /// without reading it and never less than roxmltree makes: every `<!ENTITY` counts, in a comment too,
@@ -192,45 +194,6 @@ fn entities_made(text: &str) -> usize {
         made = declared.iter().map(|(name, values)| (*name, values.iter().fold(0usize, |n, v| n.saturating_add(v.len()).saturating_add(names(v, &inside))).max(ENTITY_LEAST))).collect();
     }
     names(text, &|name| made.get(name).copied().unwrap_or(0))
-}
-
-/// The levels of `doc`'s elements, `<use>` through what it names, counted without a recursion
-/// (the parser has none either). What a `<use>` names is found as usvg finds it (audit 0.80.0,
-/// N25.2): the first element of that name, `href` before `xlink:href`, the blanks around the address
-/// aside. A `<use>` that names its own ancestor counts nothing more: usvg
-/// leaves those out, or stops at its own limit (`svg_tree`).
-fn svg_depth(doc: &usvg::roxmltree::Document) -> usize {
-    use usvg::roxmltree::Node;
-    let mut named = std::collections::HashMap::<&str, Node>::new();
-    for n in doc.descendants() {
-        if let Some(id) = n.attribute("id") {
-            named.entry(id).or_insert(n);
-        }
-    }
-    let target = |n: Node| {
-        if !n.has_tag_name("use") {
-            return None;
-        }
-        let href = |space: Option<&str>| n.attributes().find(|a| a.name() == "href" && a.namespace() == space).map(|a| a.value());
-        let address = href(None).or_else(|| href(Some("http://www.w3.org/1999/xlink")))?.trim_start_matches(BLANKS);
-        named.get(address.strip_prefix('#')?.split(' ').next()?).copied()
-    };
-    let size = doc.descendants().map(|n| n.id().get_usize() + 1).max().unwrap_or(0);
-    // Each element's levels, itself and below it; `opened` while those below are counted.
-    let (mut levels, mut opened) = (vec![None; size], vec![false; size]);
-    let mut stack = vec![(doc.root_element(), false)];
-    while let Some((n, counted_below)) = stack.pop() {
-        let i = n.id().get_usize();
-        let below = n.children().filter(Node::is_element).chain(target(n));
-        if counted_below {
-            levels[i] = Some(1 + below.filter_map(|c| levels[c.id().get_usize()]).max().unwrap_or(0));
-        } else if levels[i].is_none() && !opened[i] {
-            opened[i] = true;
-            stack.push((n, true));
-            stack.extend(below.map(|c| (c, false)));
-        }
-    }
-    levels[doc.root_element().id().get_usize()].unwrap_or(0)
 }
 
 /// What the text of the SVG or SVGZ `bytes` holds, as `svg_tree` reads it (audit 15/12, S15.6):

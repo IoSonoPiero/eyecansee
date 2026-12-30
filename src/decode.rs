@@ -46,6 +46,7 @@ mod shown_size;
 pub use shown_size::{header_shown, quarter};
 
 // The depth of SVGs (audit 27/11, DS2): in `decode/svg_limit.rs`.
+mod svg_depth;
 mod svg_limit;
 // The memory resvg takes to draw an SVG (DS2N): in `decode/svg_layers.rs`.
 mod svg_layers;
@@ -1592,6 +1593,20 @@ pub(crate) mod tests {
                 let body = format!(r#"<defs><g id="u0">{square}</g>{chain}</defs>{}{again}"#, named(levels));
                 (svg(&format!(r#"<g xmlns:xlink="http://www.w3.org/1999/xlink">{body}</g>"#)), 2 * levels + 5)
             }
+            // Clip paths, masks, patterns, markers and filters each naming the next, flat in the file (N25.d1).
+            "clip" | "mask" | "pattern" | "marker" | "filter" => {
+                let one = |k: usize, next: usize| match kind {
+                    "clip" => format!(r##"<clipPath id="r{k}" clip-path="url(#r{next})">{square}</clipPath>"##),
+                    "mask" => format!(r##"<mask id="r{k}" mask="url(#r{next})"><rect width="9" height="9" fill="white"/></mask>"##),
+                    "pattern" => format!(r##"<pattern id="r{k}" width="1" height="1"><rect width="0.1" height="0.1" fill="url(#r{next}) red"/></pattern>"##),
+                    "marker" => format!(r##"<marker id="r{k}"><path d="M0 0H1V1" stroke="red" marker-end="url(#r{next})"/></marker>"##),
+                    _ => format!(r##"<filter id="r{k}"><feImage href="#i{k}"/></filter><g id="i{k}" filter="url(#r{next})">{square}</g>"##),
+                };
+                let tie = match kind { "clip" => "clip-path", "pattern" => "fill", "marker" => "marker-end", other => other };
+                let chain: String = (0..levels).map(|k| one(k, k + 1)).collect();
+                let depth = match kind { "clip" | "mask" => levels + 3, "filter" => 3 * levels + 3, _ => 2 * levels + 2 };
+                (svg(&format!(r##"<defs>{chain}</defs><path d="M0 0H0.1V0.1z" {tie}="url(#r0)"/>"##)), depth)
+            }
             // usvg follows a ring of three or more until its own limit of depth.
             "ring" => {
                 let ring: String = (0..levels).map(|k| format!(r##"<g id="u{k}"><use href="#u{}"/></g>"##, (k + 1) % levels)).collect();
@@ -1634,7 +1649,8 @@ pub(crate) mod tests {
             let far = ["g-1000", "g-100000", "tspan-1000", "tspan-100000", "svgz-10000", "image-10000", "chain-12", "use-61", "use-62", "use-200", "ring-3"].map(String::from);
             // Read otherwise by us than by usvg, each counted three levels and overflowed the stack.
             let otherwise = ["twice", "both", "spaced"].into_iter().flat_map(|k| [61, 62, 200, 500].map(|n| format!("{k}-{n}")));
-            for case in edges.chain(far).chain(otherwise) {
+            let named = [("clip", 125), ("mask", 125), ("pattern", 63), ("marker", 63), ("filter", 41)].into_iter().flat_map(|(k, most)| [most, most + 1, 5000].map(|n| format!("{k}-{n}")));
+            for case in edges.chain(far).chain(otherwise).chain(named) {
                 let (bytes, depth) = ds2_svg(&case);
                 let name = if case.starts_with("svgz") { "deep.svgz" } else { "deep.svg" };
                 println!("ds2\t{case}");

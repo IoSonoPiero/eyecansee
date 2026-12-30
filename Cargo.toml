@@ -76,6 +76,9 @@ resvg = "0.50.0"
 # The font of a text typed on the image checked before egui takes it (edit_page/field_font.rs):
 # egui closes the program on a face it cannot read. The version egui already builds.
 skrifa = "0.49.0"
+# The style sheets of an SVG, read as usvg reads them to count how deep it goes (decode/svg_depth.rs).
+# The version usvg already builds.
+simplecss = "0.2.2"
 # SFTP servers on Linux and Windows (sftp.rs): one SSH connection per server, keys from the agent or
 # ~/.ssh, ~/.ssh/config and known_hosts read as ssh does. On ring, already built for the updates.
 # Since 0.66 the algorithms are features: these keep every one 0.65 offered (sftp/connect.rs,
