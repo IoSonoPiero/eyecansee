@@ -35,7 +35,8 @@ impl Exact {
 impl Window {
     /// Resize (its button or Ctrl+Alt+I): the window opens on the size of the result now.
     pub(super) fn ask_resize(&mut self) {
-        self.resizing = Some(Form::new(self.doc.crop.pixels(), &self.doc.crop, self.size(), self.doc.angle));
+        let form = Form::new(self.doc.crop.pixels(), &self.doc.crop, self.size(), self.doc.angle);
+        self.resizing = Some(form.of_original(self.full.as_ref().map_or((0, 0), |full| (full.image.width(), full.image.height()))));
     }
 
     /// The result made `out` pixels with `filter`: one step of the history, as any other.
@@ -151,7 +152,7 @@ fn resize_form(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n, keys: Option<bool>)
     let pixels = |(w, h): (u32, u32)| i18n.t_args("resize-pixels", &[("w", &w.to_string()), ("h", &h.to_string())]);
     match why {
         Some("resize-too-big") => {
-            let most = (crate::new_image::MAX_PIXELS / 1_000_000).to_string();
+            let most = f.most_megapixels().to_string();
             crate::error_bar::hint(ui, &i18n.t_args("resize-too-big", &[("max", &MAX_SIDE.to_string()), ("mp", &most)]))
         }
         Some(id) => ui.weak(t(id)),
