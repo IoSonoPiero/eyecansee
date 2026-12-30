@@ -238,9 +238,11 @@ impl Mpv {
         (w > 0 && h > 0).then_some([w as u32, h as u32])
     }
 
-    /// The current frame scaled to `size`, opaque RGBA. `wait`: until the frame's time comes.
+    /// The current frame scaled to `size`, opaque RGBA. `wait`: until the frame's time comes. Smaller
+    /// beyond `DRAWN_MOST` pixels: the size shown (`size`) is the video's own times the proportions of
+    /// its pixels, which its file says as large as it likes (audit 0.80.0, N08.1).
     pub(crate) fn draw(&self, size: [u32; 2], wait: bool) -> RgbaImage {
-        let [w, h] = size;
+        let size @ [w, h] = within(size, DRAWN_MOST);
         let mut pixels = vec![0u8; w as usize * h as usize * 4];
         self.draw_into(size, wait, &mut pixels);
         RgbaImage::from_raw(w, h, pixels).expect("w × h × 4 bytes")
@@ -324,6 +326,22 @@ impl Drop for Mpv {
             end();
         }
     }
+}
+
+/// The most pixels of a frame drawn (`Mpv::draw`), 512 MB: more than a video of 16K has (15360 × 8640).
+/// Fewer in the tests, which ask for more on purpose.
+const DRAWN_MOST: u64 = if cfg!(test) { 1 << 24 } else { 1 << 27 };
+
+/// `size` reduced to at most `most` pixels, its proportions kept as far as they can.
+fn within([w, h]: [u32; 2], most: u64) -> [u32; 2] {
+    let pixels = u64::from(w) * u64::from(h);
+    if pixels <= most {
+        return [w, h];
+    }
+    let scale = (most as f64 / pixels as f64).sqrt();
+    let h = ((f64::from(h) * scale) as u64).clamp(1, most);
+    let w = ((f64::from(w) * scale) as u64).clamp(1, most / h);
+    [w as u32, h as u32]
 }
 
 /// `size` reduced to fit in a `side` × `side` square (0: unchanged), at least 1 × 1.
@@ -828,6 +846,53 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let same = |codec: &str, size| (Some((codec.to_string(), size)), Some((codec.to_string(), size)));
         assert_eq!(found, [same("mpeg4", [64, 32]), same("mpeg4", [64, 32]), same("h263", [176, 144])]);
+    }
+
+    /// N08.1: a size within the limit is left as it is, another reduced, its proportions kept until a
+    /// side is one pixel.
+    #[test]
+    fn n08_1_sizes_within_a_limit() {
+        let most = 1 << 27;
+        assert_eq!(super::within([15360, 8640], most), [15360, 8640]);
+        assert_eq!(super::within([32768, 16384], most), [16384, 8192]);
+        for size in [[u32::MAX, u32::MAX], [i32::MAX as u32, 1], [1, i32::MAX as u32], [1_920_000, 1080]] {
+            let [w, h] = super::within(size, most);
+            assert!(w > 0 && h > 0 && u64::from(w) * u64::from(h) <= most, "{size:?}: {w} × {h}");
+        }
+    }
+
+    /// Audit 0.80.0, N08.1: a video of 64 × 36 pixels that says each is 20,000 times wider than tall is
+    /// shown by mpv as 1,280,000 × 36: its still at full size (the slideshow) and the frame copied
+    /// or saved are drawn within `DRAWN_MOST`, not 4 bytes for each of those pixels. A made-up
+    /// video; skipped without libmpv or ffmpeg.
+    #[test]
+    fn n08_1_frames_of_very_wide_pixels_within_a_limit() {
+        if !available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mjpeg"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-n081-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("wide.mov");
+        let args = ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=1:s=64x36:r=10", "-vf", "setsar=r=20000/1:max=100000", "-an", "-c:v", "mjpeg"];
+        assert!(std::process::Command::new("ffmpeg").args(args).arg(&file).status().is_ok_and(|s| s.success()), "ffmpeg made no video");
+        let player = Player::open(Input::File(file.clone()), 0, true, || {}).unwrap();
+        let said = player_size(&player);
+        let (tx, rx) = std::sync::mpsc::channel();
+        player.grab(move |i| tx.send(i.dimensions()).unwrap());
+        let grabbed = rx.recv_timeout(Duration::from_secs(60)).expect("the frame");
+        drop(player);
+        let still = still(Input::File(file), 0).unwrap().dimensions();
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("mpv says {said:?}, grabbed {grabbed:?}, still {still:?}");
+        assert_eq!(said, [1_280_000, 36]);
+        for (w, h) in [grabbed, still] {
+            assert!(w > 0 && h > 0 && u64::from(w) * u64::from(h) <= super::DRAWN_MOST, "{w} × {h}");
+        }
     }
 
     /// 30 s of a Matroska video with sound whose frames all fail to decode: an H.264 track marked
