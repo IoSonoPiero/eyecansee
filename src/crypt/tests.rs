@@ -386,6 +386,7 @@ fn the_check_compares_with_the_originals() {
     let p = Progress::default();
     let data = bytes(150_000);
     let src = d.put("a.bin", &data);
+    crate::test_wait::an_hour_old(&src);
     let sealed = lock(std::slice::from_ref(&src), &d.at("a.bin.age")).unwrap().path;
     // Their stamps as the encryption takes them.
     let read = |items: &[PathBuf]| {
@@ -939,11 +940,35 @@ fn the_hidden_name_is_not_a_save_to_recover() {
 
 #[test]
 fn the_password_is_not_in_an_error() {
-    let secret = pw("made-up secret words");
+    let secret = pw("Pa55phrase of this test");
     let d = Dir::new("secret");
-    let sealed = lock(&[d.put("a", b"a")], &d.at("a.age")).unwrap().path;
-    let e = decrypt(&sealed, &d.0, &secret, &Progress::default()).unwrap_err();
-    assert!(!format!("{e:?} {secret:?}").contains("made-up"));
+    let (src, other) = (d.put("a", b"a"), lock(&[d.put("b", b"b")], &d.at("b.age")).unwrap().path);
+    let p = Progress::default();
+    let encrypt = |items: &[PathBuf], to: &Path| encrypt_with(CHEAP, items, to, &secret, true, &p).map(|made| made.path);
+    let sealed = encrypt(std::slice::from_ref(&src), &d.at("a.age")).unwrap();
+    let whole = std::fs::read(&sealed).unwrap();
+    let cut = d.put("cut.age", &whole[..whole.len() - 1]);
+    let decrypt = |file: &Path, dir: &Path| decrypt(file, dir, &secret, &p).map(|made| made.path);
+    // Each as the program can have it: those of the password, of the file, of the disk; the last after Cancel.
+    let mut errors = vec![
+        decrypt(&other, &d.0),
+        decrypt(&src, &d.0),
+        decrypt(&cut, &d.0),
+        decrypt(&d.at("missing.age"), &d.0),
+        decrypt(&sealed, &d.at("missing")),
+        encrypt(&[d.at("missing")], &d.at("c.age")),
+        encrypt(std::slice::from_ref(&src), &d.at("missing/c.age")),
+    ];
+    p.cancel.store(true, Ordering::Relaxed);
+    errors.push(encrypt(&[src], &d.at("c.age")));
+    let mut kinds = Vec::new();
+    for e in errors.into_iter().map(|r| r.unwrap_err()) {
+        let told = ["en", "it"].map(|lang| crate::crypt_said::error(&crate::i18n::I18n::new(lang), &e));
+        assert!(!format!("{e:?} {told:?} {secret:?}").contains("Pa55"), "{e:?}");
+        kinds.push(std::mem::discriminant(&e));
+    }
+    kinds.dedup();
+    assert!(kinds.len() >= 5, "all the same error: {kinds:?}");
 }
 
 mod destroy;

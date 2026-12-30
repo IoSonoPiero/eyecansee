@@ -256,15 +256,19 @@ fn a_ruined_file_is_told() {
     use std::os::unix::fs::PermissionsExt;
     crate::test_skip::as_a_user();
     let d = Dir::new("ruined");
-    let data = bytes(48 << 20);
+    // Two pieces of `write_over`: held between them.
+    let data = bytes(2 << 20);
     let src = d.put("in/a", &data);
     let ok = checked(std::slice::from_ref(&src), &d.at("a.age"));
     let (p, dir) = (Progress::default(), d.at("in"));
     let mode = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    let (reached, go) = p.part_way(Phase::Destroying);
+    let mode = &mode;
     let done = std::thread::scope(|s| {
-        s.spawn(|| {
-            crate::test_wait::Wait::new().until("a part written over", || *p.phase.lock().unwrap() == Phase::Destroying && p.done.load(Ordering::Relaxed) > 0);
+        s.spawn(move || {
+            reached.recv_timeout(crate::test_wait::limit(60)).expect("a part written over");
             mode(0o500);
+            drop(go);
         });
         destroy_with(ok, &p, |_| OVER)
     });

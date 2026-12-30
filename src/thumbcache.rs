@@ -978,7 +978,8 @@ mod tests {
         assert_eq!(back, Some(info));
         assert!(load_info(&source, &File { size: 21, ..file.clone() }).is_none(), "changed file: read again");
         let (tx, rx) = channel();
-        forget(&source, vec!["b.jpg".into()], move || tx.send(()).unwrap());
+        // On the thread that writes, one for all the tests: never a panic there.
+        forget(&source, vec!["b.jpg".into()], move || _ = tx.send(()));
         rx.recv_timeout(crate::test_wait::limit(60)).unwrap();
         assert!(load_info(&source, &file).is_none(), "forgotten with its thumbnail");
     }
@@ -1011,7 +1012,7 @@ mod tests {
         all_written();
         assert!(load(&source, &file).is_some(), "saved again");
         let (tx, rx) = std::sync::mpsc::channel();
-        forget(&source, vec!["a.jpg".into()], move || tx.send(()).unwrap());
+        forget(&source, vec!["a.jpg".into()], move || _ = tx.send(()));
         rx.recv_timeout(crate::test_wait::limit(60)).unwrap();
         assert!(load(&source, &file).is_none());
     }
@@ -1287,7 +1288,7 @@ mod tests {
         save_data("erase", &file, vec![1, 2, 3]);
         keep(&file.path, 7, vec![1]);
         let (tx, rx) = channel();
-        erase("erase", vec![file.path.clone()], Vec::new(), move |ok| tx.send(ok).unwrap());
+        erase("erase", vec![file.path.clone()], Vec::new(), move |ok| _ = tx.send(ok));
         // Whether no other test was reading at that moment is not looked at.
         rx.recv_timeout(Duration::from_secs(60)).unwrap();
         assert!(stored("erase", &file.path).is_none() && take(&file.path, 7).is_none());
@@ -1303,7 +1304,7 @@ mod tests {
         save_data("/made-up/stick/", &own, vec![2]);
         save_data("/made-up/stick/", &beside, vec![3]);
         let (tx, rx) = channel();
-        erase("/", vec![whole.path.clone()], Vec::new(), move |ok| tx.send(ok).unwrap());
+        erase("/", vec![whole.path.clone()], Vec::new(), move |ok| _ = tx.send(ok));
         rx.recv_timeout(Duration::from_secs(60)).unwrap();
         assert!(stored("/", &whole.path).is_none(), "left under the disk");
         assert!(stored("/made-up/stick/", &own.path).is_none(), "left under the stick");
