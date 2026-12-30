@@ -68,7 +68,7 @@ pub fn compare(first: &Drawing, second: &Drawing, names: [String; 3]) -> Drawing
     d.layers = names.into_iter().zip(COLORS).map(|(name, color)| Layer { name, color, shown: true }).collect();
     d.sets = vec![Vec::new(), vec![0], vec![1], vec![2]];
     let mut put = |item: &Item, which: u32| {
-        d.items.push(recolored(item, COLORS[which as usize]));
+        std::sync::Arc::make_mut(&mut d.items).push(recolored(item, COLORS[which as usize]));
         d.on.push(which + 1);
     };
     for item in first.shown_items() {

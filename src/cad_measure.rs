@@ -437,7 +437,7 @@ mod tests {
     fn lines(n: usize) -> Drawing {
         let mut items: Vec<Item> = (0..n * n).map(|i| line(vec![[(i % n) as f64 * 10.0, (i / n) as f64 * 10.0], [(i % n) as f64 * 10.0 + 5.0, (i / n) as f64 * 10.0 + 3.0]])).collect();
         items.push(line((0..=n * 10).map(|k| [k as f64, 501.0 + (k % 7) as f64 * 0.3]).collect()));
-        Drawing { items, ..Default::default() }
+        Drawing { items: items.into(), ..Default::default() }
     }
 
     /// Audit 6.15 (c): the point the pointer snaps to was looked for among all the segments of
@@ -482,9 +482,9 @@ mod tests {
     #[test]
     fn audit_6_15_c_snap_as_before() {
         let mut d = lines(40);
-        d.items.push(line(vec![[0.0, 0.0], [400.0, 400.0]]));
-        d.items.push(line(vec![[0.0, 400.0], [400.0, 0.0], [f64::NAN, f64::NAN], [100.0, 100.0], [300.0, 120.0], [200.0, 330.0], [100.0, 100.0]]));
-        d.items.push(line((0..2000).map(|k| [200.0 + 150.0 * (k as f64 / 300.0).cos(), 200.0 + 150.0 * (k as f64 / 300.0).sin()]).collect()));
+        std::sync::Arc::make_mut(&mut d.items).push(line(vec![[0.0, 0.0], [400.0, 400.0]]));
+        std::sync::Arc::make_mut(&mut d.items).push(line(vec![[0.0, 400.0], [400.0, 0.0], [f64::NAN, f64::NAN], [100.0, 100.0], [300.0, 120.0], [200.0, 330.0], [100.0, 100.0]]));
+        std::sync::Arc::make_mut(&mut d.items).push(line((0..2000).map(|k| [200.0 + 150.0 * (k as f64 / 300.0).cos(), 200.0 + 150.0 * (k as f64 / 300.0).sin()]).collect()));
         d.centres.push(([200.0, 200.0], 0));
         let mut snapper = Snapper::default();
         let mut seed: u64 = 7;
@@ -565,7 +565,7 @@ mod tests {
     #[test]
     fn c30b_5_the_grid_keeps_to_its_cap() {
         let at = |i: usize| [(i % 200) as f64, (i / 200) as f64];
-        let d = Drawing { items: (0..40_000).map(|i| line(vec![at(i), [at(i)[0] + 7.0, at(i)[1] + 6.5]])).collect(), ..Default::default() };
+        let d = Drawing { items: std::sync::Arc::new((0..40_000).map(|i| line(vec![at(i), [at(i)[0] + 7.0, at(i)[1] + 6.5]])).collect()), ..Default::default() };
         let grid = Grid::new(&d, &AtomicBool::new(true)).unwrap();
         assert!(grid.runs.len() <= 1 << 20, "{} places for 40000 lines", grid.runs.len());
         assert!(grid.wide.is_empty(), "{} lines looked at for every point", grid.wide.len());

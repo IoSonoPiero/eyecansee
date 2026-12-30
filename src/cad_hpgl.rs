@@ -140,7 +140,8 @@ impl Plotter {
         let pts: Vec<P> = pts.into_iter().filter(|p| p[0].is_finite() && p[1].is_finite()).collect();
         if pts.len() >= 2 && self.pen > 0 {
             let weight = self.widths.get(self.pen.wrapping_sub(1)).copied().unwrap_or(0.0);
-            self.out.items.push(Item::Line { pts, color: self.color(), fill, stroke: Stroke { dash: self.dash.clone(), weight } });
+            let item = Item::Line { pts, color: self.color(), fill, stroke: Stroke { dash: self.dash.clone(), weight } };
+            std::sync::Arc::make_mut(&mut self.out.items).push(item);
         }
         Ok(())
     }
@@ -305,7 +306,8 @@ impl Plotter {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let finite = self.at.iter().all(|v| v.is_finite()) && self.label_height.is_finite();
         if !text.trim().is_empty() && self.pen > 0 && finite {
-            self.out.items.push(Item::Text { at: self.at, height: self.label_height, angle: self.label_angle, text, color: self.color(), anchor: (Anchor::Start, Baseline::Alphabetic) });
+            let item = Item::Text { at: self.at, height: self.label_height, angle: self.label_angle, text, color: self.color(), anchor: (Anchor::Start, Baseline::Alphabetic) };
+            std::sync::Arc::make_mut(&mut self.out.items).push(item);
             // As the texts of the other drawings (`cad::Walk::text`).
             self.points(2)?;
         }

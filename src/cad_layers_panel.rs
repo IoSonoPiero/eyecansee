@@ -60,12 +60,6 @@ impl App {
         Some(Rows { used: d.used_layers(), layers: d.layers.clone(), shown, path })
     }
 
-    /// The layers of `path` shown as `on`: the pictures are drawn again.
-    fn cad_set_layers(&mut self, path: String, on: Vec<bool>) {
-        let entry = self.model.cad.layers.entry(path).or_insert((0, Vec::new()));
-        *entry = (entry.0 + 1, on);
-    }
-
     /// The layers chosen in the panel for each drawing, as Export drawing applies them.
     pub(crate) fn cad_layer_choices(&self) -> std::collections::HashMap<String, Vec<bool>> {
         self.model.cad.layers.iter().map(|(p, (_, on))| (p.clone(), on.clone())).collect()
@@ -80,7 +74,7 @@ impl App {
             close = self.cad_layers_ui(ui, &rows, &mut on);
         });
         if on != rows.shown {
-            self.cad_set_layers(rows.path, on);
+            self.model.cad.choose_layers(rows.path, on);
         }
         if close {
             self.model.cad.panel = false;

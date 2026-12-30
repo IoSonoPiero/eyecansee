@@ -406,7 +406,7 @@ mod shx_live {
             let Some(shx) = load(main) else { continue };
             let font = Font { shx, big: big.and_then(load), encoding, width: 1.0, oblique: 0.0 };
             for pts in strokes(&font, [0.0, -(i as f64) * 20.0], 10.0, 0.0, text, (Anchor::Start, Baseline::Alphabetic), &mut { usize::MAX }) {
-                d.items.push(crate::cad::Item::Line { pts, color: [255; 3], fill: None, stroke: crate::cad::Stroke { dash: Vec::new(), weight: crate::cad::THIN } });
+                Arc::make_mut(&mut d.items).push(crate::cad::Item::Line { pts, color: [255; 3], fill: None, stroke: crate::cad::Stroke { dash: Vec::new(), weight: crate::cad::THIN } });
             }
         }
         crate::decode::cad_render(&d, 1600, None).unwrap().save(format!("{out}/shx.png")).unwrap();

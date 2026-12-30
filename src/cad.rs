@@ -104,7 +104,8 @@ pub enum Baseline {
 
 #[derive(Clone, Debug, Default)]
 pub struct Drawing {
-    pub items: Vec<Item>,
+    /// Shared by its copies with other layers (`with_layers`).
+    pub items: std::sync::Arc<Vec<Item>>,
     /// The layouts (paper space) with something on them, by name, in their tab order.
     pub sheets: Vec<(String, std::sync::Arc<Drawing>)>,
     pub(crate) points: usize,
@@ -330,7 +331,7 @@ impl<'a> Walk<'a> {
 
     /// An item drawn, on the layers of the entity being drawn.
     fn put(&mut self, item: Item) {
-        self.out.items.push(item);
+        std::sync::Arc::make_mut(&mut self.out.items).push(item);
         self.out.on.push(self.set);
     }
 

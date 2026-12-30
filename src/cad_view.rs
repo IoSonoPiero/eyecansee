@@ -16,6 +16,8 @@ use crate::model_view::background::Background;
 
 /// Seconds without changes before drawing again.
 const SETTLE: f64 = 0.2;
+/// The pictures of sheets kept, the last ones shown: about 90 MB each on the graphics card.
+const SHEETS_KEPT: usize = 4;
 
 /// What is shown: the file, the part of the picture (pixels of `CAD_SIDE`) and the size on screen.
 #[derive(Clone, PartialEq)]
@@ -54,11 +56,15 @@ pub(crate) struct State {
     /// one that could not be.
     pub(crate) sheet: (String, usize),
     sheets: HashMap<SheetKey, Option<Picture>>,
+    /// The sheets shown last (`SHEETS_KEPT`), the latest at the end.
+    recent: Vec<(String, usize)>,
     sheet_done: Background<SheetDrawn>,
     sheet_failed: Option<SheetKey>,
     /// The layers shown, by drawing, as chosen in the panel during the session, with a count of
     /// the changes; drawings not here are shown as their file has them.
     pub(crate) layers: HashMap<String, (u64, Vec<bool>)>,
+    /// The changes of the layers of every drawing in the session: a count is never used again.
+    changes: u64,
     /// The layers panel is open, and what it searches.
     pub(crate) panel: bool,
     pub(crate) search: String,
@@ -72,6 +78,27 @@ pub(crate) struct State {
 }
 
 impl State {
+    /// The layers of `path` shown as `on`: its pictures are drawn again.
+    pub(crate) fn choose_layers(&mut self, path: String, on: Vec<bool>) {
+        self.changes += 1;
+        self.layers.insert(path, (self.changes, on));
+    }
+
+    /// The sheet of `key` shown now: of the pictures drawn, only the last shown are kept.
+    fn shown_last(&mut self, key: &SheetKey) {
+        self.recent.retain(|(p, i)| (p, *i) != (&key.0, key.1));
+        self.recent.push((key.0.clone(), key.1));
+        let over = self.recent.len().saturating_sub(SHEETS_KEPT);
+        self.recent.drain(..over);
+        self.keep_recent();
+    }
+
+    /// The pictures of the sheets shown last kept, and those being drawn.
+    fn keep_recent(&mut self) {
+        let recent = &self.recent;
+        self.sheets.retain(|k, t| t.is_none() || recent.iter().any(|(p, i)| (p, *i) == (&k.0, k.1)));
+    }
+
     /// The pictures of layouts and of layers chosen (`sheets`, `chosen`) kept only for `paths`,
     /// the drawings near the one open, as the drawings themselves (`App::prefetch_full`); none
     /// once the viewer closes. Each is a texture of `CAD_SIDE` pixels and its halves on the
@@ -294,10 +321,13 @@ impl App {
             return None;
         }
         let s = &mut self.model.cad;
+        s.shown_last(&key);
         match s.sheets.get(&key) {
             Some(Some(tex)) => return Some(tex.clone()),
-            Some(None) => return self.cad_earlier(&key),
-            None => {}
+            // One at a time for each sheet: with the layers changed again meanwhile, the last
+            // choice is drawn once this one is done, and those between never.
+            _ if s.sheets.iter().any(|(k, t)| t.is_none() && (&k.0, k.1) == (&key.0, key.1)) => return self.cad_earlier(&key),
+            _ => {}
         }
         let drawing = self.cad_drawn(&path)?;
         let s = &mut self.model.cad;
@@ -334,6 +364,7 @@ impl App {
                     // The pictures with the layers chosen before are no longer needed.
                     s.sheets.retain(|k, _| k.0 != done.0 || k.1 != done.1 || k.2 >= done.2);
                     s.sheets.insert(done, Some(tex));
+                    s.keep_recent();
                 }
                 // Not drawn: a layout goes back to the model, the model stays as the file has it.
                 None => {
@@ -438,6 +469,73 @@ mod tests {
         // The model as in the file: the loader's picture.
         h.app.model.cad.sheet = (path, 0);
         assert!(h.app.cad_sheet_texture(&ctx, 0).is_none());
+    }
+
+    /// C30b.6: each layout gone through with L kept its picture, about 90 MB on the graphics card,
+    /// as long as its drawing was near. The last four shown are kept.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn c30b_6_the_pictures_of_the_last_sheets_kept() {
+        if own_folder("cad_view::tests::c30b_6_the_pictures_of_the_last_sheets_kept") {
+            return;
+        }
+        let sheet = |n: usize| (format!("S{n}"), Arc::new(Drawing::default()));
+        let (mut h, path) = showing("many-layouts", Drawing { sheets: (1..=9).map(sheet).collect(), ..Default::default() }, 1);
+        let ctx = h.ctx.clone();
+        let small = || crate::mipmap::Picture::new(&ctx, "made-up", egui::ColorImage::filled([2, 2], egui::Color32::WHITE), Vec::<egui::ColorImage>::new());
+        for n in 1..=9 {
+            h.app.model.cad.sheet = (path.clone(), n);
+            h.app.model.cad.sheets.insert((path.clone(), n, 0), Some(small()));
+            assert!(h.app.cad_sheet_texture(&ctx, 0).is_some(), "layout {n}");
+        }
+        let mut kept: Vec<usize> = h.app.model.cad.sheets.keys().map(|k| k.1).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, [6, 7, 8, 9]);
+    }
+
+    /// Ten changes of the layers in a row.
+    fn change_layers(h: &mut Harness, path: &str, mut each: impl FnMut(&mut Harness, u64)) {
+        for n in 1..=10 {
+            h.app.model.cad.layers.insert(path.to_string(), (n, vec![n % 2 == 0]));
+            each(h, n);
+        }
+    }
+
+    /// N55.2: every tick in the layers panel started one more drawing of the whole sheet, all
+    /// together. One at a time, and at the end the one with the last choice.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn n55_2_one_sheet_drawn_at_a_time() {
+        if own_folder("cad_view::tests::n55_2_one_sheet_drawn_at_a_time") {
+            return;
+        }
+        let mut drawing = crate::cad::read(LINE, "a.dxf").unwrap();
+        // One layer more, with nothing on it: the drawing can be drawn whatever is chosen.
+        drawing.layers = vec![crate::cad_layers::Layer { name: "MADE-UP".into(), color: [255; 3], shown: true }];
+        drawing.sets = vec![Vec::new()];
+        let (mut h, path) = showing("fast-layers", drawing, 0);
+        h.frame(Vec::new());
+        let ctx = h.ctx.clone();
+        change_layers(&mut h, &path, |h, n| {
+            let _ = h.app.cad_sheet_texture(&ctx, 0);
+            let drawing = h.app.model.cad.sheets.values().filter(|t| t.is_none()).count();
+            assert!(drawing <= 1, "{drawing} drawings of the sheet at once after {n} changes");
+        });
+        wait(
+            || {
+                let _ = h.app.cad_sheet_texture(&ctx, 0);
+                matches!(h.app.model.cad.sheets.get(&(path.clone(), 0, 10)), Some(Some(_)))
+            },
+            "the sheet with the last choice",
+        );
+        assert_eq!(h.app.model.cad.sheets.len(), 1);
+    }
+
+    /// N55.2: each change of the layers copied everything drawn, on the thread of the window.
+    #[test]
+    fn n55_2_a_choice_of_layers_copies_nothing_drawn() {
+        let d = crate::cad::read(LINE, "a.dxf").unwrap();
+        assert_eq!(d.with_layers(&d.layers_shown()).items.as_ptr(), d.items.as_ptr());
     }
 
     /// Audit 6.17: a layout that cannot be drawn is not asked for again, and the model is shown.

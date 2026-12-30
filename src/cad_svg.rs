@@ -335,7 +335,7 @@ mod tests {
         image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         let png: std::sync::Arc<str> = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png).into();
         let at = |x: f64| Item::Image { corners: [[x, 0.0], [x + 10.0, 0.0], [x + 10.0, 10.0], [x, 10.0]], png: png.clone() };
-        let d = Drawing { items: vec![at(0.0), at(40.0), at(90.0)], ..Default::default() };
+        let d = Drawing { items: vec![at(0.0), at(40.0), at(90.0)].into(), ..Default::default() };
         let svg = d.svg(500, 1.0).unwrap();
         assert_eq!(svg.matches("base64,").count(), 1);
         let tree = usvg::Tree::from_data(svg.as_bytes(), &super::options()).unwrap();
@@ -388,7 +388,8 @@ mod tests {
                 image([[30.0, 0.0], [30.0, 10.0], [20.0, 10.0], [20.0, 0.0]]),
                 image([[50.0, 0.0], [40.0, 0.0], [40.0, 10.0], [50.0, 10.0]]),
                 image([[60.0, 0.0], [80.0, 0.0], [80.0, 10.0], [60.0, 10.0]]),
-            ],
+            ]
+            .into(),
             ..Default::default()
         };
         let svg = d.svg(400, 1.0).unwrap();
@@ -418,8 +419,8 @@ mod tests {
 
     fn grid(n: usize) -> Drawing {
         let line = |x: f64, y: f64| Item::Line { pts: vec![[x, y], [x + 5.0, y + 5.0]], color: [200; 3], fill: None, stroke: Stroke::default() };
-        let items = (0..n * n).map(|i| line((i % n) as f64 * 10.0, (i / n) as f64 * 10.0)).collect();
-        Drawing { items, ..Default::default() }
+        let items: Vec<_> = (0..n * n).map(|i| line((i % n) as f64 * 10.0, (i / n) as f64 * 10.0)).collect();
+        Drawing { items: items.into(), ..Default::default() }
     }
 
     /// Audit 6.13: to draw sharp the part of the drawing shown, at every stop of the view, the
@@ -444,12 +445,12 @@ mod tests {
     fn audit_6_13_part_drawn_as_before() {
         let mut d = grid(30);
         let thick = Stroke { dash: vec![3.0, -2.0], weight: 2.0 };
-        d.items.push(Item::Line { pts: vec![[-50.0, 140.0], [400.0, 160.0]], color: [255, 0, 0], fill: None, stroke: Stroke::default() });
-        d.items.push(Item::Line { pts: vec![[99.0, 90.0], [99.0, 200.0]], color: [0, 255, 0], fill: None, stroke: thick });
-        d.items.push(Item::Line { pts: vec![[120.0, 120.0], [130.0, 120.0], [125.0, 130.0], [f64::NAN, f64::NAN], [122.0, 122.0], [126.0, 122.0], [124.0, 126.0]], color: [0, 0, 255], fill: Some(0.5), stroke: Stroke::default() });
+        std::sync::Arc::make_mut(&mut d.items).push(Item::Line { pts: vec![[-50.0, 140.0], [400.0, 160.0]], color: [255, 0, 0], fill: None, stroke: Stroke::default() });
+        std::sync::Arc::make_mut(&mut d.items).push(Item::Line { pts: vec![[99.0, 90.0], [99.0, 200.0]], color: [0, 255, 0], fill: None, stroke: thick });
+        std::sync::Arc::make_mut(&mut d.items).push(Item::Line { pts: vec![[120.0, 120.0], [130.0, 120.0], [125.0, 130.0], [f64::NAN, f64::NAN], [122.0, 122.0], [126.0, 122.0], [124.0, 126.0]], color: [0, 0, 255], fill: Some(0.5), stroke: Stroke::default() });
         let text = |at: [f64; 2], angle: f64, text: &str| Item::Text { at, height: 4.0, angle, text: text.into(), color: [255; 3], anchor: (Anchor::End, Baseline::Middle) };
-        d.items.push(text([98.0, 150.0], 0.0, "WWWW"));
-        d.items.push(text([150.0, 205.0], 1.0, "MMMM\nWW"));
+        std::sync::Arc::make_mut(&mut d.items).push(text([98.0, 150.0], 0.0, "WWWW"));
+        std::sync::Arc::make_mut(&mut d.items).push(text([150.0, 205.0], 1.0, "MMMM\nWW"));
         let side = 2048;
         let place = d.placement(side).unwrap();
         // The drawing's square from (100, 100) to (200, 200), in the picture's pixels.
