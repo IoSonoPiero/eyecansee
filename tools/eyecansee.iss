@@ -46,6 +46,9 @@ en.OpenWithEyeCanSee=Open with EyeCanSee
 it.OpenWithEyeCanSee=Apri con EyeCanSee
 en.AppDescription=One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are.
 it.AppDescription=Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano.
+; PrepareToInstall: %1 the folder chosen.
+en.FolderIsALink=The folder %1 is a link to another folder. To install EyeCanSee for all users, run Setup again and choose a folder that is not a link.
+it.FolderIsALink=La cartella %1 è un collegamento a un'altra cartella. Per installare EyeCanSee per tutti gli utenti, riavvia l'installazione e scegli una cartella che non sia un collegamento.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -1176,6 +1179,23 @@ begin
   end;
 end;
 
+function FileAttributes(Name: String): Cardinal;
+  external 'GetFileAttributesW@kernel32.dll stdcall setuponly';
+
+// Whether Dir is there and is a link (a junction, a symbolic link), whatever it leads to.
+function IsLink(Dir: String): Boolean;
+var
+  Attributes: Cardinal;
+begin
+  Attributes := FileAttributes(Dir);
+  // INVALID_FILE_ATTRIBUTES (not there); FILE_ATTRIBUTE_REPARSE_POINT.
+  Result := (Attributes <> $FFFFFFFF) and ((Attributes and $400) <> 0);
+end;
+
+// First, for all users outside Program Files: a folder that is a link is refused. It stays of the user who
+// made it, who can lead it elsewhere afterwards: icacls and the files go to where it leads, and the program
+// opened from it by everyone would be another. Silent, the reason is said here, once.
+//
 // Before anything is touched. Cancel, or the message suppressed (winget, Chocolatey, the updates of
 // 0.79.0 and before): not installed, exit code 7. Silent, it waits first: an update starts the
 // installer as EyeCanSee closes. Silent, the message also goes above every window ($40000,
@@ -1183,10 +1203,22 @@ end;
 // a button blinking in the taskbar (Windows 11, 22/12).
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Exe: String;
+  App, Exe: String;
   Tenths, Buttons: Integer;
 begin
   Result := '';
+  App := ExpandConstant('{app}');
+  if IsAdminInstallMode and not UnderProgramFiles(App) and IsLink(App) then
+  begin
+    Result := FmtMessage(CustomMessage('FolderIsALink'), [App]);
+    Log(Result);
+    if WizardSilent then
+    begin
+      SuppressibleMsgBox(Result, mbError, MB_OK or $40000, IDOK);
+      Result := SetupMessage(msgSetupAborted);
+    end;
+    Exit;
+  end;
   Exe := ExpandConstant('{app}\eyecansee.exe');
   Tenths := 0;
   Buttons := MB_OKCANCEL;

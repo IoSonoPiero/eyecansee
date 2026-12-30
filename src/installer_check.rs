@@ -180,6 +180,22 @@ fn s2_in1_rights_only_on_what_is_ours() {
     assert!(pf.contains("{commonpf64}") && pf.contains("{commonpf32}"), "{pf}");
 }
 
+
+/// R19.2 (D598): for all users, outside Program Files, a folder that is a link stays of whoever made it, who can lead it
+/// elsewhere afterwards: not installed there, and said, before anything is touched.
+#[test]
+fn not_for_all_users_in_a_folder_that_is_a_link() {
+    let ask = code_of("function PrepareToInstall(var NeedsRestart: Boolean): String;");
+    in_order(ask, &["if IsAdminInstallMode and not UnderProgramFiles(App) and IsLink(App) then", "Result := FmtMessage(CustomMessage('FolderIsALink'), [App]);", "if WizardSilent then", "SuppressibleMsgBox(Result, mbError,", "Exit;", "StillInUse("]);
+    let link = code_of("function IsLink(Dir: String): Boolean;");
+    // INVALID_FILE_ATTRIBUTES has every bit; FILE_ATTRIBUTE_REPARSE_POINT.
+    assert!(link.contains("Result := (Attributes <> $FFFFFFFF) and ((Attributes and $400) <> 0);"), "{link}");
+    assert!(ISS.contains("external 'GetFileAttributesW@kernel32.dll stdcall setuponly';"));
+    for lang in ["en", "it"] {
+        assert!(section("CustomMessages").iter().any(|l| l.starts_with(&format!("{lang}.FolderIsALink=")) && l.contains("%1")), "{lang}");
+    }
+}
+
 /// REC (#396; the chat, 21/12, on w80rec's proposal): the uninstaller takes away the profile of the
 /// PDF engine's box (an AppContainer: a folder in `%LOCALAPPDATA%\Packages` and a key in HKCU),
 /// with `DeleteAppContainerProfile` and the box's name in `src/pdf_engine/appcontainer.rs`, after
