@@ -431,19 +431,8 @@ pub(crate) async fn replace_written<W: Future<Output = Result<(), source::Error>
     let said = |e: std::io::Error| crate::fault::refused_name(&e.to_string()).unwrap_or_else(|| ("error-detail", e.to_string()));
     let made = |new: String| async move {
         let Some(file) = op.local_file(&new) else { return Err(("error-detail", new)) };
-        let to = file.clone();
-        source::off(move || new_hidden(&to, None).map(drop)).await?.map_err(said)?;
-        let to = file.clone();
-        let on_disk = move || std::fs::File::options().write(true).open(&to).and_then(|f| source::fat_names::new_on_disk(&f, &to));
-        let r = match write(file.clone()).await {
-            Ok(()) => source::off(on_disk).await.and_then(|r| r.map_err(said)),
-            Err(e) => Err(e),
-        };
-        if r.is_err() {
-            let gone = source::off(move || source::fat_names::remove(&file)).await;
-            log!("save {new:?}: not written; what there was of it removed: {gone:?}");
-        }
-        r
+        write(file.clone()).await?;
+        source::off(move || std::fs::File::options().write(true).open(&file).and_then(|f| source::fat_names::new_on_disk(&f, &file))).await?.map_err(said)
     };
     swap(op, path, made, None, how, false, Some((seen, None))).await.map(|_| ())
 }
@@ -569,7 +558,7 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
     no_link(op, &new).await?;
     // A failed write leaves nothing (`Store::write_chunks`), the original untouched.
     // A phone that refuses the name (24/12): that of the file saved, not the hidden one.
-    write(new.clone()).await.map_err(|e| if [crate::mtp::NAME_REFUSED, crate::mtp::UNEXPLAINED].contains(&e.0) { (e.0, own.to_string()) } else { e })?;
+    local::write_hidden(op, path, &new, write).await.map_err(|e| if [crate::mtp::NAME_REFUSED, crate::mtp::UNEXPLAINED].contains(&e.0) { (e.0, own.to_string()) } else { e })?;
     #[cfg(test)]
     seen::meanwhile::run(path);
     if let Some(reread) = &reread
@@ -759,6 +748,8 @@ async fn put_away(op: &Store, old: &str, own: &str, how: source::Deletion) -> Re
 mod meanwhile_tests;
 #[cfg(test)]
 mod pdf_tests;
+#[cfg(test)]
+mod private_tests;
 #[cfg(test)]
 mod tiff_tests;
 

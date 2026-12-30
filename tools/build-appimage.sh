@@ -135,6 +135,12 @@ if [[ "${2:-}" == "--check" ]]; then
     pulseaudio -D -n --exit-idle-time=-1 -L module-null-sink \
         -L "module-native-protocol-unix auth-anonymous=1 socket=/tmp/eyecansee-pulse"
     export PULSE_SERVER=unix:/tmp/eyecansee-pulse
+    # The FFmpeg the program downloads, checked against its SHA-256 in src/component.rs, only for the
+    # tests that turn an MKV, which Ubuntu's 4.4 cannot (src/test_skip.rs, run_with_recent_ffmpeg):
+    # not in PATH, the other tests keep Ubuntu's.
+    EYECANSEE_RECENT_FFMPEG=$(python3 tools/ci-components.py install linux \
+        /cache/components-download /cache/components FFMPEG | sed -n 's/^ffmpeg=//p')
+    export EYECANSEE_RECENT_FFMPEG
     export EYECANSEE_NO_SKIP=1
     # Each test that skips itself is also written to this file, printed at the end: without
     # --nocapture its "skipped" would be hidden (audit P.2).

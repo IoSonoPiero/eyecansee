@@ -15,13 +15,6 @@ use std::io::Write;
 /// part that `why` names.
 #[track_caller]
 pub(crate) fn skip(why: &str) {
-    let line = too_old(why);
-    assert!(!no_skip(std::env::var_os("EYECANSEE_NO_SKIP").as_deref()), "{line}, and EYECANSEE_NO_SKIP is set");
-}
-
-/// `skip` for a tool that is there but too old for this test, on the Linux CI too (`ffmpeg_turns`):
-/// written down, never a failure (audit N11.2). The line written.
-pub(crate) fn too_old(why: &str) -> String {
     let test = std::thread::current().name().unwrap_or("a test").to_string();
     let line = format!("{test}: {why}");
     say(&format!("SKIPPED {line}"));
@@ -30,7 +23,7 @@ pub(crate) fn too_old(why: &str) -> String {
         let file = std::fs::OpenOptions::new().create(true).append(true).open(&list);
         let _ = file.and_then(|mut f| f.write_all(format!("{line}\n").as_bytes()));
     }
-    line
+    assert!(!no_skip(std::env::var_os("EYECANSEE_NO_SKIP").as_deref()), "{line}, and EYECANSEE_NO_SKIP is set");
 }
 
 /// What the variable `var` says, to a test run by hand (`#[ignore]`) that is nothing without it: a failure where it is not
@@ -102,6 +95,25 @@ pub(crate) fn ffmpeg_lacks(encoders: &[&str]) -> Option<String> {
 /// 6.1 (the CI's is the 4.4 of Ubuntu 22.04, where the program uses the downloaded one).
 pub(crate) fn ffmpeg_turns(name: &str) -> bool {
     crate::video_turn::writes_rotation(name, crate::ffmpeg::system_version())
+}
+
+/// For a test that turns an MKV, where the `ffmpeg` in `PATH` is too old for it (`ffmpeg_turns`): the test
+/// `name` runs again in a folder of its own with the one of the folder `EYECANSEE_RECENT_FFMPEG` first in
+/// `PATH`, the FFmpeg the program downloads (the Linux CI, `tools/build-appimage.sh --check`). `true` in
+/// the parent once it passed, and when it is skipped without that variable: the test returns (audit N11.2).
+#[track_caller]
+pub(crate) fn run_with_recent_ffmpeg(name: &str) -> bool {
+    if ffmpeg_turns("a.mkv") {
+        return false;
+    }
+    let Some(recent) = std::env::var_os("EYECANSEE_RECENT_FFMPEG") else {
+        skip("ffmpeg older than 6.1, and EYECANSEE_RECENT_FFMPEG is not set");
+        return true;
+    };
+    let old = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::iter::once(recent.into()).chain(std::env::split_paths(&old))).unwrap();
+    // `false` in the child, where that folder has no recent FFmpeg either: the test goes on and fails.
+    crate::audit_family_1::own_folder_with(name, &[("PATH", path.as_os_str())])
 }
 
 /// Whether the variable's value asks for no skip: set and not empty or "0".
