@@ -38,8 +38,20 @@ pub(crate) fn once<T>(job: impl FnOnce() -> T) -> T {
     job()
 }
 
+/// The mounts as /proc/self/mountinfo has them, which says also which folder of its disk each one shows; "" where there
+/// is none.
+pub(crate) fn info() -> String {
+    #[cfg(test)]
+    if let Some(made_up) = INFO.with_borrow(Clone::clone) {
+        return made_up;
+    }
+    std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default()
+}
+
 #[cfg(test)]
 thread_local! {
     /// How many times this thread read it.
     pub(crate) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// What `info` says on this thread.
+    pub(crate) static INFO: RefCell<Option<String>> = const { RefCell::new(None) };
 }
