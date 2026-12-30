@@ -23,8 +23,11 @@ pub(crate) const WRONG: &str = "pdf-error-password\u{1}wrong";
 /// Where a PDF is: its folder's address (`App::base`, `Loader::base`) and its path there.
 pub(crate) type Place = (String, String);
 
-fn given() -> MutexGuard<'static, HashMap<Place, Password>> {
-    static GIVEN: LazyLock<Mutex<HashMap<Place, Password>>> = LazyLock::new(Mutex::default);
+/// The passwords given, each with whether it has opened its PDF already.
+type Given = HashMap<Place, (Password, bool)>;
+
+fn given() -> MutexGuard<'static, Given> {
+    static GIVEN: LazyLock<Mutex<Given>> = LazyLock::new(Mutex::default);
     GIVEN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -35,7 +38,7 @@ pub(crate) fn is_given(place: &Place) -> bool {
 
 /// The password typed for the PDF at `place`, tried when it is read again (`open`).
 pub(crate) fn give(place: Place, password: Password) {
-    given().insert(place, password);
+    given().insert(place, (password, false));
 }
 
 /// Whether `e`, an error as the loader sends it, is that of a PDF that asks a password: `LOCKED`,
@@ -51,7 +54,8 @@ pub(crate) fn asks(e: &str) -> bool {
 
 /// Before `file`, the PDF at `place`, is opened: when it asks a password, the one given for it,
 /// or, with none, whether the engine could take one (a try with none). `Err`: `ASK`, `WRONG` (the
-/// password given does not open it, and is forgotten) or `LOCKED` (an engine before 1.4); a PDF
+/// password given does not open it, and is forgotten; `ASK` for one that did open it: the PDF was
+/// written again with another, nobody typed a wrong one) or `LOCKED` (an engine before 1.4); a PDF
 /// that asks none, or another error, is left to be opened as it is.
 pub(crate) fn open(file: &OnDisk, place: &Place) -> Result<(), String> {
     match file.pages() {
@@ -60,19 +64,25 @@ pub(crate) fn open(file: &OnDisk, place: &Place) -> Result<(), String> {
         _ => return Ok(()),
     }
     let known = given().get(place).cloned();
-    let tried = known.clone().unwrap_or_default();
-    match file.unlock(&tried)? {
-        Unlocked::Open => Ok(()),
+    let (tried, opened) = known.clone().unwrap_or_default();
+    let answer = file.unlock(&tried)?;
+    let mut g = given();
+    // Not another one given meanwhile.
+    let same = known.is_some() && g.get(place) == known.as_ref();
+    match answer {
+        Unlocked::Open => {
+            if same {
+                g.insert(place.clone(), (tried, true));
+            }
+            Ok(())
+        }
         Unlocked::OldEngine => Err(LOCKED.into()),
-        Unlocked::Wrong if known.is_some() => {
-            // Not another one given meanwhile.
-            let mut g = given();
-            if g.get(place) == known.as_ref() {
+        Unlocked::Wrong => {
+            if same {
                 g.remove(place);
             }
-            Err(WRONG.into())
+            Err(if known.is_some() && !opened { WRONG } else { ASK }.into())
         }
-        Unlocked::Wrong => Err(ASK.into()),
     }
 }
 
@@ -118,6 +128,25 @@ mod tests {
         let elsewhere = copy(&bytes);
         assert_eq!(open(&elsewhere, &place("other.pdf")), Err(ASK.to_string()));
         assert!(!elsewhere.unlocked());
+    }
+
+    /// N09.3 (audit 30/12): a PDF opened with its password, then written again with another one:
+    /// the password kept is not said wrong, nobody typed it for the new file; the next one typed
+    /// is, when it is.
+    #[test]
+    fn a_password_that_opened_is_not_said_wrong_later() {
+        let _engine = crate::pdf::pretend_engine();
+        let here = place("written-again.pdf");
+        let locked = |with: &str| copy(&fake::locked(fake::file(3, None), with, false));
+        give(here.clone(), Password::new("made-up one"));
+        assert_eq!(open(&locked("made-up one"), &here), Ok(()));
+        let file = locked("made-up two");
+        assert_eq!(open(&file, &here), Err(ASK.to_string()));
+        assert!(!is_given(&here), "kept though it opens nothing");
+        give(here.clone(), Password::new("made-up one"));
+        assert_eq!(open(&file, &here), Err(WRONG.to_string()), "typed, and wrong");
+        give(here.clone(), Password::new("made-up two"));
+        assert_eq!(open(&file, &here), Ok(()));
     }
 
     /// An engine before 1.4: no question, the notice of before; a PDF that asks none, untouched.
