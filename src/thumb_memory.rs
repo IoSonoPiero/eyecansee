@@ -487,8 +487,8 @@ fn decoded(h: &crate::decode::Header, bytes: &[u8]) -> u64 {
         None => (4, 2),
     };
     match h.format.as_str() {
-        "HEIC" | "HEIF" | "HIF" | "AVIF" => times(px * 4, HEIF),
-        "JPEG XL" => times(px * channels, JXL_CHANNEL),
+        "HEIC" | "HEIF" | "HIF" | "AVIF" => times(px.saturating_mul(4), HEIF),
+        "JPEG XL" => times(px.saturating_mul(channels), JXL_CHANNEL),
         "PSD" | "PSB" => {
             let layers = f64::from(crate::psd::layers(bytes).unwrap_or(0));
             if h.format == "PSD" && depth == 1 && h.color.is_some() {
@@ -497,7 +497,7 @@ fn decoded(h: &crate::decode::Header, bytes: &[u8]) -> u64 {
                 times(px, 8.0 * PSD_MAGICK + layers * PSD_MAGICK_LAYER)
             }
         }
-        _ => times(px * channels * depth, IMAGE),
+        _ => times(px.saturating_mul(channels * depth), IMAGE),
     }
 }
 
@@ -729,6 +729,16 @@ mod tests {
         let p16 = png(image::DynamicImage::new_rgb16(1000, 500));
         assert_eq!(estimate(&p8, "a.png"), p8.len() as u64 + times(500_000 * 3, IMAGE) + FIXED);
         assert_eq!(estimate(&p16, "a.png"), p16.len() as u64 + times(500_000 * 6, IMAGE) + FIXED);
+    }
+
+    /// The largest size a header can declare: the most memory there is, not a sum gone round.
+    #[test]
+    fn huge_declared_size() {
+        for format in ["PNG", "HEIC", "JPEG XL", "PSD"] {
+            let color = Some(crate::decode::Color { rgb: true, alpha: true, bits: 16 });
+            let h = crate::decode::Header { format: format.into(), size: [u32::MAX; 2], color };
+            assert!(decoded(&h, &[]) >= u64::MAX / 2, "{format}: {}", decoded(&h, &[]));
+        }
     }
 
     /// A PSD of 100 × 50 with `layers` layers, 8 or 16 bits, its sections empty but for the count.
