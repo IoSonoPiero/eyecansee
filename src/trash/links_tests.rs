@@ -1,4 +1,4 @@
-//! Folders made ready by others (audit of 30/12/2026: S30.1, S30b.1, S30b.2, S30b.4, L30.1, L30.7, K30.8): a link under
+//! Folders made ready by others (audit of 30/12/2026: S30.1, S30b.1, S30b.2, S30b.4, L30.1, L30.6, L30.7, K30.8): a link under
 //! one of the names of the program, or in place of a trash, leads nowhere. What it leads to, "out/", stays as it was,
 //! next to the folder opened. Made-up names and contents.
 
@@ -84,6 +84,42 @@ fn a_new_file_never_goes_through_a_link() {
             let _ = std::fs::remove_dir_all(p.join(TRASH_DIR));
             assert_eq!((all(&p), all(&dir.join("out"))), (owned(&[("a.jpg", "new")]), owned(&[("mine.jpg", "mine")])), "{way}, {to}");
         }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// L30.6 (D527): a paste over a link that leads out of the folder, there or not yet, replaces the link, which goes where a
+/// file replaced goes. One that leads to a file of the folder stays a link, and that file is the one replaced, as before.
+#[test]
+fn a_paste_over_a_link_that_leads_out_replaces_the_link() {
+    let (dir, op, rt) = place("paste-over");
+    let p = dir.join("p");
+    let paste = |away| rt.block_on(crate::replace::write_replacing(&op, "p/a.jpg", 3, crate::replace::whole(b"new".to_vec()), Some(true), away, None)).unwrap();
+    let anew = |to: &str| {
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir(&p).unwrap();
+        std::fs::write(p.join("in.jpg"), "of the folder").unwrap();
+        symlink("../out/new.jpg", p.join("far.jpg")).unwrap();
+        symlink(to, p.join("a.jpg")).unwrap();
+    };
+    // The last one leads out by another link of the folder.
+    for to in ["../out/mine.jpg", "../out/new.jpg", "far.jpg"] {
+        for away in [None, Some(Deletion::TrashFolder)] {
+            anew(to);
+            let gone = paste(away);
+            assert_eq!(all(&dir.join("out")), owned(&[("mine.jpg", "mine")]), "{to}, {away:?}");
+            assert_eq!(gone.is_some(), away.is_some(), "{to}");
+            if away.is_some() {
+                assert_eq!(all(&p.join(TRASH_DIR)), [("a.jpg".to_string(), format!("-> {to}"))]);
+                std::fs::remove_dir_all(p.join(TRASH_DIR)).unwrap();
+            }
+            assert_eq!(all(&p), owned(&[("a.jpg", "new"), ("far.jpg", "-> ../out/new.jpg"), ("in.jpg", "of the folder")]), "{to}, {away:?}");
+        }
+    }
+    for (to, made) in [("in.jpg", "in.jpg"), ("fresh.jpg", "fresh.jpg")] {
+        anew(to);
+        paste(None);
+        assert_eq!((std::fs::read_link(p.join("a.jpg")).unwrap(), std::fs::read_to_string(p.join(made)).unwrap()), (to.into(), "new".into()));
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

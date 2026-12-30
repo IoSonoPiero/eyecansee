@@ -7,7 +7,8 @@
 //! content; the same is kept here:
 //! - a file that cannot be written (read-only, no permission, held by another program on
 //!   Windows) fails the same way, before anything is written: it is opened for writing first;
-//! - a link leads to the file it points to, which is the one replaced: the link stays a link;
+//! - a link leads to the file it points to, which is the one replaced: the link stays a link. One that leads out of its
+//!   folder is replaced itself, and what it leads to is not touched (`over_link`, D527);
 //! - Linux: permissions, owner and group (where allowed), and the extended attributes, the ACL
 //!   (`system.posix_acl_access`) and the SELinux label (`security.selinux`) among them, copied to
 //!   the new file before it takes the name. Disks that have none of these (FAT, exFAT) refuse the
@@ -58,10 +59,24 @@ pub(super) async fn writable(file: &Path) -> Result<(), Error> {
     }
 }
 
-/// The file a link leads to; any other file as it is.
+/// Whether `file` is a link to a file out of its folder and of those in it, there or not, also by another link.
+fn leads_out(file: &Path) -> bool {
+    let (Ok(link), Some(dir)) = (file.read_link(), file.parent()) else { return false };
+    let Ok(dir) = dir.canonicalize() else { return true };
+    match file.canonicalize() {
+        Ok(real) => !real.is_dir() && !real.starts_with(&dir),
+        Err(_) => {
+            // It leads nowhere: in the folder only when the name it says is free there.
+            let to = dir.join(link);
+            to.symlink_metadata().is_ok() || !to.parent().and_then(|p| p.canonicalize().ok()).is_some_and(|p| p.starts_with(&dir))
+        }
+    }
+}
+
+/// The file a link leads to, in its folder (`leads_out`); any other file as it is, and any other link.
 fn real_file(file: &Path) -> PathBuf {
     match file.symlink_metadata() {
-        Ok(m) if m.file_type().is_symlink() => file.canonicalize().unwrap_or_else(|_| file.to_path_buf()),
+        Ok(m) if m.file_type().is_symlink() && !leads_out(file) => file.canonicalize().unwrap_or_else(|_| file.to_path_buf()),
         _ => file.to_path_buf(),
     }
 }
@@ -95,6 +110,9 @@ fn worded(file: &Path, what: &str, e: &std::io::Error) -> String {
 /// asked for, `real` the file it leads to. A file reached through a link, one with more than one
 /// name, or one written in place is not sent `away`: it is replaced as before (#377).
 fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, Cancel), away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
+    if leads_out(file) {
+        return over_link(file, (&mut chunks, &cancel), away);
+    }
     let original = match OpenOptions::new().write(true).open(real) {
         Ok(f) => f,
         // Gone since it was seen, or a link that leads nowhere: a new file, written through the
@@ -152,6 +170,21 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
         return Err(e);
     }
     placed.map(|()| gone).map_err(at(real, "replace"))
+}
+
+/// The new file in place of the link `file` itself, which is sent `away` as a file is (D527). It takes nothing of what
+/// the link leads to, which is not even opened; where no hidden file can be made there is no other way, and it is refused.
+fn over_link(file: &Path, new: (&mut Chunks, &Cancel), away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
+    let own = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let temp = file.with_file_name(source::fat_names::new_name(file, &own));
+    write_new(new_hidden(&temp, false).map_err(at(&temp, "write"))?, &temp, new, None)?;
+    let undone = || _ = source::fat_names::remove(&temp);
+    let gone = away.map(|how| crate::replaced::put_away(file, how)).transpose().inspect_err(|_| undone())?;
+    if let Err(e) = source::rename_patient(&temp, file) {
+        undone();
+        return Err(gone.as_ref().and_then(|a| crate::replaced::not_back(a, &e.to_string())).unwrap_or_else(|| at(file, "replace")(e)));
+    }
+    Ok(gone)
 }
 
 /// The file of `chunks` written into `f`, just made as `to`, flushed to the disk (as OpenDAL's
