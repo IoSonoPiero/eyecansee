@@ -261,9 +261,48 @@ pub(crate) fn new_hidden(to: &Path, old: Option<&Path>) -> std::io::Result<File>
     unlinked(o.write(true).create(true).truncate(true));
     #[cfg(unix)]
     if old.is_some() {
+        // One left there would keep its own permissions, and who has it open would go on reading it.
+        if let Err(e) = std::fs::remove_file(to)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e);
+        }
         std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
     }
     o.open(to)
+}
+
+/// The new version of `path` written by `write`, under its hidden name `new`: a save (`super::swap`). On this computer it
+/// can be read only by its owner while it is written (`new_hidden`), then it is given what is not content of the original
+/// before it takes its name, as a paste does (`keep`, `like`). A write that fails leaves nothing.
+pub(super) async fn write_hidden<W: Future<Output = Result<(), Error>>>(op: &Store, path: &str, new: &str, write: impl FnOnce(String) -> W) -> Result<(), Error> {
+    let Some((real, temp)) = op.local_file(path).zip(op.local_file(new)) else { return write(new.to_string()).await };
+    let (old, to) = (real.clone(), temp.clone());
+    if let Err(e) = source::off(move || new_hidden(&to, Some(&old)).map(drop)).await? {
+        return Err(at_aside(&temp, "write", e).await);
+    }
+    let to = temp.clone();
+    let r = match write(new.to_string()).await {
+        Ok(()) => match source::off(move || kept(&to, &real)).await? {
+            Ok(()) => Ok(()),
+            Err(e) => Err(at_aside(&temp, "write", e).await),
+        },
+        Err(e) => Err(e),
+    };
+    if r.is_err() {
+        let gone = source::off(move || source::fat_names::remove(&temp)).await;
+        log!("save {path:?}: not written; what there was of it removed: {gone:?}");
+    }
+    r
+}
+
+/// The new file `temp`, whole, given what is not content of `real`, which it will replace. Nothing when that is no longer
+/// there: the save finds out by itself.
+fn kept(temp: &Path, real: &Path) -> std::io::Result<()> {
+    let Ok(meta) = real.metadata() else { return Ok(()) };
+    keep(&unlinked(OpenOptions::new().write(true)).open(temp)?, real, &meta);
+    super::like::give(&super::like::take(real, temp), temp);
+    Ok(())
 }
 
 /// How many names the file has (hard links).
@@ -310,7 +349,7 @@ pub(crate) fn keep(f: &File, real: &Path, meta: &Metadata) {
     let _ = real;
 }
 
-/// On Windows `ReplaceFileW` does it (`put_over`), or `like` when the old file goes to the trash.
+/// On Windows `ReplaceFileW` does it (`put_over`), or `like` when the old file goes to the trash or is saved over.
 #[cfg(windows)]
 fn keep(_: &File, _: &Path, _: &Metadata) {}
 

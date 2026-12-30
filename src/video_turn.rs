@@ -798,6 +798,36 @@ esac"#;
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A video only its owner can read, turned and saved: only its owner can read the new one, also under its
+    /// hidden name, whole or half written (audit 0.80.0, N01.1). An MP4, and an MKV through FFmpeg.
+    #[cfg(unix)]
+    #[test]
+    fn a_private_video_stays_private() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::test_skip::run_with_recent_ffmpeg("video_turn::tests::a_private_video_stays_private") {
+            return;
+        }
+        let Some((dir, op)) = clip("private-turned.mkv", &[]) else { return };
+        std::fs::write(dir.join("private-turned.mp4"), crate::mp4::tests::video(160, 90)).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mode = |file: &Path| format!("{:o}", std::fs::metadata(file).unwrap().permissions().mode() & 0o7777);
+        let mut modes = Vec::new();
+        for name in ["private-turned.mp4", "private-turned.mkv"] {
+            let file = dir.join(name);
+            assert_ne!(mode(&file), "600", "any new file is private here: this proves nothing");
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let was = std::fs::read(&file).unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let new = file.with_file_name(crate::source::save_names(name).0);
+            crate::replace::seen::meanwhile::once(name, move || tx.send(std::fs::metadata(new).unwrap().permissions().mode() & 0o7777).unwrap());
+            rt.block_on(replace(&op, name, 1, crate::source::Deletion::TrashFolder)).unwrap();
+            assert!(std::fs::read(&file).unwrap() != was, "{name}: not turned");
+            modes.push((name, format!("{:o}", rx.recv().unwrap()), mode(&file)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(modes, [("private-turned.mp4", "600".to_string(), "600".to_string()), ("private-turned.mkv", "600".to_string(), "600".to_string())]);
+    }
+
     /// An MP4 that is not understood (cut, or no MP4 at all): an error that says so, nothing
     /// written, never through FFmpeg.
     #[test]
