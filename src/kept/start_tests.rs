@@ -73,7 +73,8 @@ impl Place {
         let folder = self.dir.join("edits/a.jpg-1");
         std::fs::create_dir_all(&folder).unwrap();
         note.write(&folder).unwrap();
-        std::fs::write(folder.join("a.jpg"), "edited").unwrap();
+        // Under its own name: of any other the note says nothing for sure (`Left::of`).
+        std::fs::write(folder.join(crate::source::name(&note.path)), "edited").unwrap();
         Left::of(&folder).unwrap()
     }
 
