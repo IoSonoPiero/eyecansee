@@ -62,27 +62,26 @@ pub fn exif_without_gps(t: &mut [u8]) -> bool {
         let Some(n) = u16_at(t, ifd0).map(usize::from).filter(|&n| t.len() >= entry(n)) else { return false };
         let Some(k) = (0..n).find(|&k| u16_at(t, entry(k)) == Some(0x8825)) else { return true };
         // The GPS directory: each value longer than 4 bytes, then the directory itself, with its
-        // "next" offset if the block goes on so far.
-        if let Some(gps) = u32_at(t, entry(k) + 8)
-            && let Some(m) = u16_at(t, gps).map(usize::from)
-        {
-            let end = gps + 2 + 12 * m;
-            if t.len() < end {
-                return false;
-            }
-            for e in (0..m).map(|j| gps + 2 + 12 * j) {
-                let size = u16_at(t, e + 2).and_then(crate::binary::type_size).unwrap_or(0);
-                let len = size.saturating_mul(u32_at(t, e + 4).unwrap_or(0));
-                if len > 4 && let Some(at) = u32_at(t, e + 8) {
-                    let end = at.saturating_add(len).min(t.len());
-                    if let Some(d) = t.get_mut(at..end) {
-                        d.fill(0);
-                    }
+        // "next" offset if the block goes on so far. One all past the end tells not where its values
+        // are, which may be in the block (E.59).
+        let Some(gps) = u32_at(t, entry(k) + 8) else { return false };
+        let Some(m) = u16_at(t, gps).map(usize::from) else { return false };
+        let end = gps + 2 + 12 * m;
+        if t.len() < end {
+            return false;
+        }
+        for e in (0..m).map(|j| gps + 2 + 12 * j) {
+            let size = u16_at(t, e + 2).and_then(crate::binary::type_size).unwrap_or(0);
+            let len = size.saturating_mul(u32_at(t, e + 4).unwrap_or(0));
+            if len > 4 && let Some(at) = u32_at(t, e + 8) {
+                let end = at.saturating_add(len).min(t.len());
+                if let Some(d) = t.get_mut(at..end) {
+                    d.fill(0);
                 }
             }
-            let end = (end + 4).min(t.len());
-            t[gps..end].fill(0);
         }
+        let end = (end + 4).min(t.len());
+        t[gps..end].fill(0);
         // The pointer out: the entries after it move up by one, the count and the "next" offset follow.
         let end = (entry(n) + 4).min(t.len());
         t.copy_within(entry(k + 1)..end, entry(k));

@@ -93,6 +93,14 @@ pub(crate) fn gain_map_need(bytes: &[u8]) -> u64 {
     crate::ultrahdr::split(bytes).map_or(0, |(_, gain)| gain_need(gain))
 }
 
+/// The memory editing the Ultra HDR photo `bytes` needs, when over half of `ram`: saved it stays one,
+/// and its gain map is decoded besides the photo (`ultrahdr::edited`). `None` for any other file.
+pub(crate) fn edit_too_large(bytes: &[u8], ram: u64) -> Option<u64> {
+    let gain = Some(gain_map_need(bytes)).filter(|&need| need > 0)?;
+    let size = bytes.len() as u64;
+    crate::view_memory::estimate(bytes, size, "a.jpg", crate::view_memory::Use::Whole).plus(gain).over_half(bytes.len(), size, "a.jpg", ram)
+}
+
 /// The memory turning `bytes` (the start of a file of `size` bytes, or all of it) needs, when
 /// the turn decodes them (`turn_decodes`) and that is over half of `ram` (`view_memory`, Piero,
 /// 21/11/2026): of a phone photo what is decoded of the two, the photo and its gain map. Of a JPEG
@@ -441,6 +449,19 @@ pub(crate) mod tests {
         let mut png = Vec::new();
         DynamicImage::new_rgb8(30, 20).write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         assert_eq!(super::turn_too_large(&png, len(&png), "a.png", cw, 0), Some(need(&png, "a.png")));
+    }
+
+    /// Reading again after the audit 0.80.0, E.60: a photo opened to be edited is counted with its gain
+    /// map, here larger than the photo, that the save decodes; only one that has it.
+    #[test]
+    fn edit_too_large_with_the_gain_map() {
+        let need = |b: &[u8]| crate::view_memory::estimate(b, b.len() as u64, "a.jpg", crate::view_memory::Use::Whole).need;
+        let gain = jpeg_of(640, 480, turbojpeg::Subsamp::Sub2x2, false);
+        let hdr = crate::ultrahdr::tests::with_gain(&crate::ultrahdr::tests::sample(64, 48), &gain);
+        let both = need(&hdr) + need(&gain);
+        assert_eq!(super::edit_too_large(&hdr, 2 * both - 2), Some(both));
+        assert_eq!(super::edit_too_large(&hdr, 2 * both), None, "exactly half");
+        assert_eq!(super::edit_too_large(&gain, 0), None, "without a gain map: asked when it is read");
     }
 
     /// Audit 3.4: the check made at every opening ("can this file be turned in place?") decodes
