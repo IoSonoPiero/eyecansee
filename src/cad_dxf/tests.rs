@@ -1,6 +1,12 @@
 //! Every file here is made up; what the counts of a file ask for is only counted, never made.
 
+use acadrust::DwgReader;
+
 use super::*;
+
+fn missing(bytes: &[u8]) -> i64 {
+    scan(bytes).missing
+}
 
 /// A DXF with one record: its name, then its pairs.
 fn record(name: &str, pairs: &str) -> String {
@@ -19,6 +25,7 @@ fn binary(text: &str) -> Vec<u8> {
             GroupCodeValueType::Int32 => out.extend((n() as i32).to_le_bytes()),
             GroupCodeValueType::Int64 => out.extend(n().to_le_bytes()),
             GroupCodeValueType::Bool => out.push(n() as u8),
+            GroupCodeValueType::BinaryData => out.extend([&[value.len() as u8][..], &value].concat()),
             _ => out.extend([&value[..], b"\0"].concat()),
         }
     }
@@ -179,10 +186,28 @@ fn the_counts_are_those_of_this_library() {
     assert_eq!(lock.nth(1), Some("version = \"0.6.9\""));
 }
 
-/// C30b.d4: a DWG of a few KB could unpack to as much as it says.
+/// E.22: for each parameter the library looks for the next in all that is left of the record.
 #[test]
-fn a_dwg_unpacks_within_its_size() {
-    assert_eq!([0, 10_000, 1 << 20].map(dwg_may_unpack), [16 << 20, 16 << 20, 100 << 20]);
+fn e_22_parameters_without_an_end() {
+    let file = |class: &str, n: usize| record("MADE_UP", &format!("100\n{class}\n90\n1\n{}", "90\n1\n40\n0\n1\nMADE-UP\n".repeat(n)));
+    let of = |class: &str, n: usize| scan(file(class, n).as_bytes()).steps;
+    assert_eq!(of("AcDbAssocParamBasedActionBody", 3), 3 * (2 + 3 * 3));
+    assert!([3, 10_000].map(|n| counts_fit(file("AcDbAssocAction", n).as_bytes(), 1 << 40)) == [true, false]);
+    // The nodes of a group are not read so.
+    assert_eq!(of("AcDbAssoc2dConstraintGroup", 10_000), 0);
+}
+
+/// E.23: the shapes inside a surface are read as those of a DWG, with counts up to their bits.
+#[test]
+fn e_23_shapes_inside_a_dxf() {
+    let shape = format!("92\n77\n93\n8000\n{}", format!("310\n{}\n", "00".repeat(100)).repeat(10));
+    for name in ["EXTRUDEDSURFACE", "ACSH_SWEEP_CLASS", "XRECORD"] {
+        let text = record(name, &shape);
+        assert_eq!((scan(text.as_bytes()).bodies, scan(&binary(&text)).bodies), (1000, 2000), "{name}");
+        assert_eq!([1 << 20, 1 << 30].map(|ram| counts_fit(text.as_bytes(), ram)), [false, true], "{name}");
+    }
+    // Pictures and other data are only bytes.
+    assert_eq!([record("OLE2FRAME", &shape), record("XRECORD", &shape.replace("92\n77\n", ""))].map(|t| scan(t.as_bytes()).bodies), [0, 0]);
 }
 
 /// Every DWG and DXF under `EYECANSEE_CAD` still opens: the DXF as they are, the DWG within what
@@ -203,10 +228,10 @@ fn counts_live() {
                 let Ok(doc) = plain else { continue };
                 let dxf = if name.ends_with(".dwg") { acadrust::DxfWriter::new(&doc).write_to_vec().unwrap_or_default() } else { bytes.clone() };
                 let t = std::time::Instant::now();
-                let more = missing(&dxf);
-                println!("{more:>8} missing, {} KB in {:.1?}: {}", dxf.len() >> 10, t.elapsed(), path.display());
+                let Found { missing, steps, bodies } = scan(&dxf);
+                println!("{missing:>8} missing, {steps} steps, {bodies} bytes of shapes, {} KB in {:.1?}: {}", dxf.len() >> 10, t.elapsed(), path.display());
                 seen += 1;
-                if !counts_fit(&dxf) || document(&bytes, &name).is_err() {
+                if !counts_fit(&dxf, 8 << 30) || document(&bytes, &name).is_err() {
                     refused.push(path);
                 }
             }

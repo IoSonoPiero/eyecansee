@@ -1,6 +1,6 @@
 //! The document of a DWG or DXF file, as `acadrust` reads it, for whoever needs one (`cad`,
-//! `cad_meta`, `cad_convert`), with what the library does not check by itself: how much a DWG
-//! unpacks to, and the counts a DXF declares.
+//! `cad_meta`, `cad_convert`), with what the library does not check by itself: what a DWG can take
+//! (`cad_dwg`), and the counts a DXF declares.
 //!
 //! Many records of a DXF say how many elements follow ("93", then "1000000"), and the library
 //! makes that many of them even when the record ends right there, some of them one inside the
@@ -13,24 +13,17 @@ use std::io::Cursor;
 
 use acadrust::io::dxf::GroupCodeValueType;
 use acadrust::io::dxf::code_page::{decode_legacy_escapes, decode_mif_escapes, has_legacy_escape};
-use acadrust::io::dwg::DwgReadOptions;
-use acadrust::{CadDocument, DwgReader, DxfError, DxfReader};
+use acadrust::{CadDocument, DxfError, DxfReader};
 
 /// The document of the drawing `name`: a DWG by its extension, a DXF otherwise.
 pub(crate) fn document(bytes: &[u8], name: &str) -> Result<CadDocument, DxfError> {
     if name.to_lowercase().ends_with(".dwg") {
-        let options = DwgReadOptions::default().with_max_decompressed_bytes(dwg_may_unpack(bytes.len()));
-        return DwgReader::from_stream_with_options(Cursor::new(bytes), options).read();
+        return crate::cad_dwg::document(bytes, crate::thumb_memory::ram());
     }
-    if !counts_fit(bytes) {
+    if !counts_fit(bytes, crate::thumb_memory::ram()) {
         return Err(DxfError::Parse("the file declares many more elements than it holds".into()));
     }
     DxfReader::from_reader(Cursor::new(bytes.to_vec())).and_then(|r| r.read())
-}
-
-/// What a DWG of `len` bytes may unpack to: as a zip (`model_3mf::may_unpack`).
-fn dwg_may_unpack(len: usize) -> usize {
-    usize::try_from(crate::model_3mf::may_unpack(len as u64)).unwrap_or(usize::MAX)
 }
 
 /// Elements declared and not there that a file may have, all its records together: some of the
@@ -150,24 +143,57 @@ fn weight(of: &str) -> i64 {
     if matches!(of, "AcDbAssoc2dConstraintGroup" | "AcDbPersSubentManager") { 8 } else { 1 }
 }
 
-/// Whether a DXF holds about as many elements as its records declare (see above).
-fn counts_fit(bytes: &[u8]) -> bool {
-    missing(bytes) <= ALLOWANCE
+/// What `scan` finds in a DXF.
+#[derive(Default)]
+struct Found {
+    /// The elements declared by the counts, and not in the record of each.
+    missing: i64,
+    /// The steps to look for the ends of the parameters of the record with the most (`PARAMETERS`).
+    steps: i64,
+    /// The bytes of the shapes written as in a DWG inside a surface or a solid (`BODIES`).
+    bodies: u64,
 }
 
-/// The elements declared by the counts of a DXF, and not in the record of each.
-fn missing(bytes: &[u8]) -> i64 {
-    let (mut all, mut record) = (0i64, Record::default());
-    for (code, value) in Pairs::new(bytes) {
-        if code == 0 && !record.group {
-            all = all.saturating_add(record.missing());
-            if all > ALLOWANCE {
-                return all;
-            }
+/// Steps the library may do in one record; the most in the real drawings is far less.
+const STEPS: i64 = 200_000_000;
+
+/// The records whose parameters are read by looking, for each, for the start of the next in all
+/// that is left: a record made on purpose has none, and took minutes (audit 0.80.0, E.22).
+const PARAMETERS: [&str; 3] = ["AcDbAssocAction", "AcDbAssocNetwork", "AcDbAssocParamBasedActionBody"];
+
+/// The records with shapes inside written as in a DWG, whose counts are believed up to a point for
+/// each bit (`cad_dwg`): the profiles and paths of surfaces and of the history of solids. In an
+/// XRECORD, those after a code 92.
+const BODIES: [&str; 4] = ["EXTRUDEDSURFACE", "LOFTEDSURFACE", "REVOLVEDSURFACE", "SWEPTSURFACE"];
+const HISTORY: &str = "ACSH_";
+const XRECORD: &str = "XRECORD";
+
+/// Whether a DXF holds about as many elements as its records declare (see above), on a computer
+/// with `ram` bytes of memory.
+fn counts_fit(bytes: &[u8], ram: u64) -> bool {
+    let found = scan(bytes);
+    found.missing <= ALLOWANCE && found.steps <= STEPS && !crate::thumb_memory::over_half(crate::cad_dwg::shapes_need(found.bodies), ram)
+}
+
+/// Reads the records of a DXF, up to one that already declares too much.
+fn scan(bytes: &[u8]) -> Found {
+    let (mut found, mut record) = (Found::default(), Record::default());
+    let mut end = |record: &Record| {
+        found.missing = found.missing.saturating_add(record.missing());
+        found.steps = found.steps.max(record.ones.saturating_mul(record.pairs));
+        found.bodies = found.bodies.saturating_add(record.bodies);
+        found.missing > ALLOWANCE
+    };
+    let pairs = Pairs::new(bytes);
+    let text = matches!(pairs, Pairs::Text(_));
+    for (code, value) in pairs {
+        if code == 0 && !record.group && end(&record) {
+            return found;
         }
-        record.pair(code, &value);
+        record.pair(code, &value, text);
     }
-    all.saturating_add(record.missing())
+    end(&record);
+    found
 }
 
 /// Values a rule of `COUNTS` met in the record being read.
@@ -187,6 +213,12 @@ struct Record {
     by_subclass: Vec<usize>,
     met: Vec<Met>,
     pairs: i64,
+    /// The codes 1 of a record of `PARAMETERS`: at most as many parameters.
+    ones: i64,
+    /// Of `Found`, and whether the binary data of this record are shapes.
+    bodies: u64,
+    shapes: bool,
+    xrecord: bool,
     /// The pairs before the part being read (`in_a_row`).
     part: i64,
     in_cell: bool,
@@ -202,7 +234,17 @@ struct Record {
 }
 
 impl Record {
-    fn pair(&mut self, code: i32, value: &[u8]) {
+    fn pair(&mut self, code: i32, value: &[u8], text: bool) {
+        if code == 0 {
+            let name = String::from_utf8_lossy(value).trim().to_uppercase();
+            let all = escaped(value);
+            let (shapes, xrecord) = (all || BODIES.contains(&&*name) || name.starts_with(HISTORY), all || name == XRECORD);
+            if !self.group {
+                *self = Record::default();
+            }
+            self.shapes |= shapes;
+            self.xrecord |= xrecord;
+        }
         match code {
             0 if self.group => {
                 let new = rules(value).into_iter().filter(|r| !self.by_name.contains(r)).collect::<Vec<_>>();
@@ -210,7 +252,7 @@ impl Record {
                 self.by_subclass.retain(|r| !self.by_name.contains(r));
                 self.cells = false;
             }
-            0 => *self = Record { by_name: rules(value), ..Default::default() },
+            0 => self.by_name = rules(value),
             // A subclass called as its record: its counts once.
             100 => {
                 if !self.group {
@@ -228,6 +270,12 @@ impl Record {
                     self.part = self.pairs;
                 }
                 self.pairs += 1;
+                self.shapes |= self.xrecord && code == 92;
+                if code == 310 && self.shapes {
+                    // Two letters for each byte in a text.
+                    self.bodies += value.len() as u64 / if text { 2 } else { 1 };
+                }
+                self.ones += i64::from(code == 1 && self.by_name.iter().chain(&self.by_subclass).any(|&r| PARAMETERS.contains(&COUNTS[r].0)));
                 self.places(code, value);
                 for i in 0..self.by_name.len() + self.by_subclass.len() {
                     let rule = self.by_name.get(i).copied().unwrap_or_else(|| self.by_subclass[i - self.by_name.len()]);
