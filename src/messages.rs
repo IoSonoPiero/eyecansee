@@ -108,7 +108,7 @@ impl App {
                 // To the page that asked for it, the editor or Save as… (#200).
                 Msg::Original(asked, r) => self.on_original(ctx, asked, r),
                 Msg::EditRead(asked, bytes, seen) => self.on_edit_read(asked, bytes, seen),
-                Msg::EditCopy(r) => self.on_edit_copy(ctx, r),
+                Msg::EditCopy(asked, r) => self.on_edit_copy(ctx, asked, r),
                 Msg::EditOffered(n, r) => self.on_edit_offered(n, r),
                 Msg::EditPicked(r) => self.on_edit_picked(ctx, r),
                 Msg::ClipImage(r) => self.on_clip_image(ctx, r),

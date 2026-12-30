@@ -472,7 +472,8 @@ fn result_failed_without_a_detail_has_no_colon() {
     let mut h = Harness::new(&white("three-three-four"));
     editor(&mut h, "a.png", Tool::Select);
     let ctx = h.ctx.clone();
-    h.app.on_edit_copy(&ctx, Err(String::new()));
+    let asked = h.app.editor.as_ref().unwrap().asked;
+    h.app.on_edit_copy(&ctx, asked, Err(String::new()));
     let copy = h.app.error.take().expect("Copy failed, said");
     h.key_with(Key::S, Modifiers::COMMAND | Modifiers::SHIFT);
     assert!(h.app.convert.is_some(), "Save as… open");

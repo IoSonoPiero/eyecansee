@@ -54,7 +54,8 @@ impl OwnSource {
 impl App {
     /// The result or the part `shown` to the clipboard, for the page and with the note given, and
     /// the part to cover. `true`: by eframe, nothing more is known; else `edit_copy_back` says it.
-    pub(super) fn copy_out(&mut self, ctx: &egui::Context, shown: ColorImage, (page, note, cut): (u64, &'static str, Option<Area>)) -> bool {
+    /// `w`: that page, while it is open.
+    pub(super) fn copy_out(&mut self, ctx: &egui::Context, shown: ColorImage, w: Option<&mut super::Window>, (page, note, cut): (u64, &'static str, Option<Area>)) -> bool {
         let print = copy_image::fingerprint_pasted(&shown);
         if !(self.copy_image.blind)() {
             self.copy_image.editor = Some(print);
@@ -63,16 +64,25 @@ impl App {
         }
         let source = &mut self.copy_image.own_source;
         let number = source.latest.fetch_add(1, Ordering::SeqCst) + 1;
+        // The cut this one takes the place of is over: the part stays, and no Paste waits for it.
+        if let (Some(before), Some(w)) = (source.going.take(), w)
+            && before.page == w.asked
+            && before.cut.is_some()
+            && before.cut != cut
+            && w.aside.cut == before.cut
+        {
+            w.aside.cut = None;
+        }
         source.going = Some(Going { number, print, page, note, cut, offered: false });
         let (offer, latest, tx, ctx) = (source.offer.clone(), source.latest.clone(), self.tx.clone(), ctx.clone());
         crate::logging::spawn_named("edit-copy-offer", move || {
             // A fault is said: a copy on its way for ever would keep Ctrl + V from the clipboard.
-            let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| copy_image::png(&crate::frames::unmultiplied(&shown))));
-            let png = made.unwrap_or_else(|p| Err(super::fault_text(p.as_ref())));
-            if latest.load(Ordering::SeqCst) != number {
-                return;
-            }
-            let r = png.and_then(|png| offer(png.into()));
+            let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let png = copy_image::png(&crate::frames::unmultiplied(&shown));
+                (latest.load(Ordering::SeqCst) == number).then(|| png.and_then(|png| offer(png.into())))
+            }));
+            // Not offered: a newer copy took its place.
+            let Some(r) = made.unwrap_or_else(|p| Some(Err(super::fault_text(p.as_ref())))) else { return };
             if tx.send(crate::loader::Msg::EditOffered(number, r)).is_ok() {
                 ctx.request_repaint();
             }
@@ -285,6 +295,48 @@ mod tests {
         h.until(|a| kinds(a) == ["cover", "patch"], "cut, then pasted");
     }
 
+    /// A Cut on its way whose place a part copied before it takes (made later): the part is not cut,
+    /// and a Paste pastes the one copied. It waited for the cut for ever, without a word.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_cut_replaced_by_a_copy_is_over() {
+        if own_folder("edit_page::own_source::tests::a_cut_replaced_by_a_copy_is_over") {
+            return;
+        }
+        let (mut h, answer, _offered) = editor("own-source-replaced", Tool::Marquee);
+        h.app.editor.as_mut().unwrap().marquee = Some(PART);
+        act(&mut h, Act::EditCut);
+        h.until(|a| a.copy_image.own_source.going(), "the cut on its way");
+        let mut w = h.app.editor.take().unwrap();
+        let other = Area { w: 30.0, h: 20.0, ..PART };
+        let pixels = crate::edit::doc::Pixels::new(image::RgbaImage::new(30, 20));
+        h.app.part_copied(&h.ctx.clone(), &mut w, (other, pixels, ColorImage::filled([30, 20], egui::Color32::RED)), None);
+        h.app.editor = Some(w);
+        // One for each, if both ask.
+        (0..2).for_each(|_| answer.send(Ok(())).unwrap());
+        h.until(|a| a.copy_image.own_source.going.as_ref().is_some_and(|g| g.offered), "offered");
+        PLACED.store(1, Ordering::SeqCst);
+        h.until(|a| !a.copy_image.own_source.going(), "copied");
+        assert!(kinds(&h.app).is_empty(), "covered");
+        act(&mut h, Act::EditPaste(None));
+        assert_eq!(kinds(&h.app), ["patch"], "the Paste still waits for the cut");
+    }
+
+    /// A fault in the offer is said, and the copy is no longer on its way: Ctrl + V stayed off the
+    /// clipboard for ever.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_fault_in_the_offer_is_said() {
+        if own_folder("edit_page::own_source::tests::a_fault_in_the_offer_is_said") {
+            return;
+        }
+        let (mut h, ..) = editor("own-source-fault", Tool::Select);
+        h.app.copy_image.own_source.offer = Arc::new(|_| panic!("made up by the test"));
+        act(&mut h, Act::EditCopy);
+        h.until(|a| a.error.is_some(), "the error said");
+        assert!(!h.app.copy_image.own_source.going(), "still on its way");
+    }
+
     /// With a clipboard for eframe the image is its own, at once, and our source gets nothing;
     /// without one eframe gets nothing.
     #[test]
@@ -297,7 +349,7 @@ mod tests {
         h.app.copy_image.blind = || false;
         let ctx = h.ctx.clone();
         let copy = |h: &mut Harness| {
-            let done = h.app.copy_out(&ctx, ColorImage::filled([8, 6], egui::Color32::RED), (0, "edit-copied", None));
+            let done = h.app.copy_out(&ctx, ColorImage::filled([8, 6], egui::Color32::RED), None, (0, "edit-copied", None));
             let commands = ctx.output_mut(|o| std::mem::take(&mut o.commands));
             (done, commands.iter().filter(|c| matches!(c, egui::OutputCommand::CopyImage(_))).count())
         };

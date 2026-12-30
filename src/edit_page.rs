@@ -586,6 +586,7 @@ impl Window {
             self.selected = None;
         }
         self.hold = None;
+        (self.drag, self.line_end) = (None, None);
     }
 
     /// Rotate and crop's Apply (or Enter): back to the tool before, which shows the result.

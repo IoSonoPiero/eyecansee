@@ -2148,6 +2148,7 @@ image-copy-memory = Image not copied: it would need about { $need } of RAM, more
 image-copy-failed = Image not copied: { $detail }
 image-copy-failed-other = Image not copied: copying it to the clipboard did not work.
 edit-part-copied = Area copied: Ctrl + V pastes it as an object, also in another program.
+edit-part-copied-reduced = Copied at 8000 pixels on the long side.
 edit-object-copied = The object is copied, not the whole image: Ctrl + V pastes it.
 edit-filters = Filters
 edit-tools-grip = Drag to move the tools; let go at the left edge to attach them again

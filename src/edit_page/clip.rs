@@ -9,6 +9,9 @@ use crate::App;
 use crate::actions::Act;
 use crate::edit::doc::{Obj, Pt, Shape, Style};
 
+/// The pixels a side a part is copied with at most (`edit-part-copied-reduced` says the number).
+const MOST_SIDE: u32 = 8000;
+
 impl App {
     /// Copy (and Ctrl+C without an object selected, `edit_copy_key`): the result at full size, made in the background (`Msg::EditCopy`); with
     /// Selection, the part chosen (kept for Paste, and in the clipboard for other programs).
@@ -25,7 +28,7 @@ impl App {
         w.copying = true;
         // Ctrl+V pastes the last thing copied: the object kept goes (`edit::dup`).
         self.edit_held = None;
-        let (doc, tx, ctx) = (w.doc.clone(), self.tx.clone(), ctx.clone());
+        let (doc, tx, ctx, asked) = (w.doc.clone(), self.tx.clone(), ctx.clone(), w.asked);
         let size = watch_size(w, blind);
         crate::logging::spawn_named("edit-copy", move || {
             // A fault while it is made is said, not a Copy greyed out for ever (audit 5.15).
@@ -39,7 +42,7 @@ impl App {
                 }
                 crate::decode::to_color_image(img)
             });
-            if tx.send(crate::loader::Msg::EditCopy(r)).is_ok() {
+            if tx.send(crate::loader::Msg::EditCopy(asked, r)).is_ok() {
                 ctx.request_repaint();
             }
         });
@@ -85,14 +88,7 @@ impl App {
         (w.aside.copying_part, w.aside.cut) = (true, cut);
         self.edit_held = None;
         w.aside(ctx, "edit-copy-part", super::work::Job::Part, move || {
-            use crate::edit::doc::Pixels;
-            // The photo at the document's size, also while it is resampled (`follow_size`), and
-            // the previews of the filters and highlighters that waited for it, as the page makes them.
-            let photo = crate::edit::resize::at_size(&photo, doc.scale);
-            crate::edit::photo::refresh_layers(&mut doc, &photo.image, |s| if matches!(s, Shape::Highlight { .. }) { 3000.0 } else { 1200.0 });
-            let filtered = crate::edit::photo::filtered(&doc);
-            let fonts = crate::decode::usvg_options();
-            let pixels = Pixels::new(crate::edit::photo::lens(&doc, &photo.image, &area, (1.0, 8000), &filtered, Some((&doc.objects, &fonts))));
+            let pixels = part_pixels(&mut doc, &photo, &area);
             let img = pixels.image();
             if let Some(size) = size
                 && let Some(n) = crate::edit::clip_limit::too_large(img.as_raw(), img.width(), img.height())
@@ -108,8 +104,10 @@ impl App {
     /// The part copied (`copy_part`) came: in the clipboard, kept for Paste, and pasted when a
     /// Paste waited for it.
     pub(super) fn part_copied(&mut self, ctx: &egui::Context, w: &mut super::Window, (area, pixels, shown): (crate::edit::doc::Area, crate::edit::doc::Pixels, ColorImage), cut: Option<crate::edit::doc::Area>) {
-        if self.copy_out(ctx, shown, (w.asked, "edit-part-copied", cut)) {
-            w.note = Some((self.i18n.t("edit-part-copied"), ctx.input(|i| i.time) + 4.0));
+        let note = if area.w.max(area.h).round() > MOST_SIDE as f32 { "edit-part-copied-reduced" } else { "edit-part-copied" };
+        let asked = w.asked;
+        if self.copy_out(ctx, shown, Some(&mut *w), (asked, note, cut)) {
+            w.note = Some((self.i18n.t(note), ctx.input(|i| i.time) + 4.0));
         }
         w.clip = Some((area, pixels));
         w.aside.copying_part = false;
@@ -152,7 +150,9 @@ impl App {
     /// it. Selected, with Select chosen to move it. Nothing to paste: a note says so (it was
     /// silent, as when the clipboard holds text).
     pub(crate) fn edit_paste(&mut self, ctx: &egui::Context, img: Option<std::sync::Arc<ColorImage>>) {
-        let Some(w) = &mut self.editor else { return };
+        // Not before the image is read: the document starts with it.
+        let Some(w) = self.editor.as_mut().filter(|w| w.history.is_some()) else { return };
+        let img = img.filter(|i| !i.resolution().contains(&0));
         // The part being copied, or cut: the clipboard does not have it yet, the Paste waits for it.
         if w.aside.copying_part || w.aside.cut.is_some() {
             w.aside.paste_after = true;
@@ -188,16 +188,22 @@ impl App {
         w.put_patch(area, pixels);
     }
 
-    pub(crate) fn on_edit_copy(&mut self, ctx: &egui::Context, r: Result<ColorImage, String>) {
-        let Some(w) = &mut self.editor else { return };
-        w.copying = false;
+    /// The result copied for the page `asked` (`edit_copy`): on the clipboard also once that page is
+    /// closed; the note, and what waited for it, only of that page.
+    pub(crate) fn on_edit_copy(&mut self, ctx: &egui::Context, asked: u64, r: Result<ColorImage, String>) {
+        let mut open = self.editor.take();
+        let mut page = open.as_mut().filter(|w| w.asked == asked);
+        if let Some(w) = &mut page {
+            w.copying = false;
+        }
         match r {
             Ok(img) => {
                 // A part cut whose image this one takes the place of stays.
-                w.aside.cut = None;
-                let page = w.asked;
-                if self.copy_out(ctx, img, (page, "edit-copied", None))
-                    && let Some(w) = &mut self.editor
+                if let Some(w) = &mut page {
+                    w.aside.cut = None;
+                }
+                if self.copy_out(ctx, img, page.as_deref_mut(), (asked, "edit-copied", None))
+                    && let Some(w) = page
                 {
                     w.note = Some((self.i18n.t("edit-copied"), ctx.input(|i| i.time) + 4.0));
                 }
@@ -207,6 +213,7 @@ impl App {
                 self.error = Some(super::result_failed(&self.i18n, &e));
             }
         }
+        self.editor = open;
     }
 }
 
@@ -247,6 +254,30 @@ impl super::Window {
         self.choose(Tool::Select);
         self.marquee = None;
     }
+}
+
+/// The part `area` of `doc` as it is seen, on `photo`.
+fn part_pixels(doc: &mut crate::edit::doc::Doc, photo: &crate::encode::Original, area: &crate::edit::doc::Area) -> crate::edit::doc::Pixels {
+    // The photo at the document's size, also while it is resampled (`follow_size`), and
+    // the previews of the filters and highlighters that waited for it, as the page makes them.
+    let photo = crate::edit::resize::at_size(photo, doc.scale);
+    // The filters under the part, and those they are made from, pixel by pixel as the file has them.
+    let mut under = vec![*area];
+    for o in doc.objects.iter().rev() {
+        if let Shape::Filter { area, .. } = &o.shape
+            && under.iter().any(|u| crate::edit::photo::reaches(u, area))
+        {
+            under.push(*area);
+        }
+    }
+    crate::edit::photo::refresh_layers(doc, &photo.image, |s| match s {
+        Shape::Highlight { .. } => 3000.0,
+        Shape::Filter { area, .. } if under[1..].contains(area) => f32::INFINITY,
+        _ => 1200.0,
+    });
+    let filtered = crate::edit::photo::filtered(doc);
+    let fonts = crate::decode::usvg_options();
+    crate::edit::doc::Pixels::new(crate::edit::photo::lens(doc, &photo.image, area, (1.0, MOST_SIDE), &filtered, Some((&doc.objects, &fonts))))
 }
 
 /// The pixels of an image from the clipboard of another program, for a patch. `None` for one
@@ -581,6 +612,115 @@ mod tests {
         h.app.part_copied(&h.ctx.clone(), &mut w, (area, pixels, ColorImage::filled([30, 20], egui::Color32::RED)), None);
         let patch = w.doc.objects.last().and_then(|o| if let Shape::Patch { pixels, .. } = &o.shape { Some(pixels.image().width()) } else { None });
         assert_eq!((patch, w.selected, w.aside.copying_part), (Some(30), Some(0), false));
+    }
+
+    fn area(w: f32, h: f32) -> crate::edit::doc::Area {
+        crate::edit::doc::Area { centre: Pt::new(0.0, 0.0), w, h, rot: 0.0 }
+    }
+
+    /// The part copied has the filters under it as sharp as the saved file: over a filter larger
+    /// than its preview on the screen (1200 pixels) it came out softer, up to seven times on a photo.
+    #[test]
+    fn a_part_under_large_filters_is_as_in_the_file() {
+        use crate::edit::filter::Filter;
+        let photo = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(2400, 400, |x, y| image::Rgb([(x * 37 + y * 101) % 251, (x ^ y) * 13 % 256, x * y % 253].map(|v| v as u8))));
+        let original = crate::encode::Original::with_meta(photo, &[]);
+        let mut doc = crate::edit::doc::Doc::new(2400, 400, None);
+        // One over the other: the second is made from the first.
+        for (filter, amount) in [(Filter::Gray, 0.0), (Filter::Brightness, 20.0)] {
+            doc.objects.push(Obj { shape: Shape::Filter { area: area(2400.0, 400.0), filter, amount, preview: Default::default() }, style: Style::default() });
+        }
+        let part = part_pixels(&mut doc.clone(), &original, &area(300.0, 200.0));
+        let file = crate::edit::save::result(&doc, &original, &crate::decode::usvg_options()).to_rgba8();
+        assert_eq!(part.image().dimensions(), (300, 200));
+        for (x, y, p) in part.image().enumerate_pixels() {
+            let f = file.get_pixel(x + 1050, y + 100);
+            assert!(p.0.iter().zip(f.0).all(|(p, f)| p.abs_diff(f) <= 2), "at {x},{y}: copied {p:?}, file {f:?}");
+        }
+    }
+
+    /// A part with a side over 8000 pixels is copied at 8000, and the status bar says so.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_part_copied_smaller_is_said() {
+        use crate::audit_family_1::{Harness, own_folder};
+        if own_folder("edit_page::clip::tests::a_part_copied_smaller_is_said") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("part-reduced"));
+        h.app.copy_image.blind = || false;
+        for (side, id) in [(8000.0, "edit-part-copied"), (8001.0, "edit-part-copied-reduced")] {
+            let mut w = super::super::Window::new("p/a.png".into(), Default::default(), Tool::Marquee);
+            let pixels = crate::edit::doc::Pixels::new(image::RgbaImage::new(8, 1));
+            h.app.part_copied(&h.ctx.clone(), &mut w, (area(10.0, side), pixels, ColorImage::filled([8, 1], egui::Color32::RED)), None);
+            assert_eq!(w.note.map(|n| n.0), Some(h.app.i18n.t(id)), "{side}");
+        }
+    }
+
+    /// Paste during a drag of Rotate and crop (the button still held) goes to Select: the drag is
+    /// over, or it went on from there when Rotate and crop was chosen again.
+    #[test]
+    fn a_paste_ends_the_drag_of_the_crop() {
+        let mut w = super::super::Window::new("p/a.png".into(), Default::default(), Tool::Crop);
+        let at = egui::Pos2::ZERO;
+        (w.drag, w.line_end) = (Some((super::super::Grab::Line, w.doc.crop, (egui::Vec2::ZERO, 1.0), at)), Some(at));
+        w.put_patch(area(10.0, 10.0), crate::edit::doc::Pixels::new(image::RgbaImage::new(10, 10)));
+        assert!(w.tool == Tool::Select && w.drag.is_none() && w.line_end.is_none());
+    }
+
+    /// The result copied comes once the page is closed, or another one is open: it goes on the
+    /// clipboard all the same, and the page open now is left as it is.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_copy_of_the_page_before_is_still_copied() {
+        use crate::audit_family_1::{Harness, own_folder};
+        if own_folder("edit_page::clip::tests::a_copy_of_the_page_before_is_still_copied") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("copy-page-before"));
+        h.app.copy_image.blind = || false;
+        let ctx = h.ctx.clone();
+        let page = || super::super::Window::new("p/a.png".into(), Default::default(), Tool::Select);
+        let before = page().asked;
+        h.app.on_edit_copy(&ctx, before, Ok(ColorImage::filled([8, 6], egui::Color32::RED)));
+        assert!(h.app.copy_image.editor.take().is_some(), "lost with its page");
+        let mut now = page();
+        (now.copying, now.aside.cut) = (true, Some(area(5.0, 5.0)));
+        h.app.editor = Some(now);
+        h.app.on_edit_copy(&ctx, before, Ok(ColorImage::filled([8, 6], egui::Color32::RED)));
+        assert!(h.app.copy_image.editor.is_some());
+        let w = h.app.editor.as_ref().unwrap();
+        assert!(w.copying && w.aside.cut.is_some() && w.note.is_none(), "given to the page open now");
+        let (asked, ok) = (w.asked, ColorImage::filled([8, 6], egui::Color32::RED));
+        h.app.on_edit_copy(&ctx, asked, Ok(ok));
+        let w = h.app.editor.as_ref().unwrap();
+        assert!(!w.copying && w.aside.cut.is_none() && w.note.is_some(), "its own");
+    }
+
+    /// Paste before the image is read does nothing: the patch was lost once it came, and an Undo of
+    /// it had nothing to go back to. An image with no pixels is nothing to paste.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn nothing_is_pasted_too_early_or_without_pixels() {
+        use crate::audit_family_1::{Harness, own_folder};
+        if own_folder("edit_page::clip::tests::nothing_is_pasted_too_early_or_without_pixels") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("paste-early"));
+        let ctx = h.ctx.clone();
+        let image = |w: usize, h: usize| Some(std::sync::Arc::new(ColorImage::filled([w, h], egui::Color32::RED)));
+        h.app.editor = Some(super::super::Window::new("p/a.png".into(), Default::default(), Tool::Crop));
+        h.app.edit_paste(&ctx, image(4, 4));
+        let w = h.app.editor.take().unwrap();
+        assert!(w.jobs_under_way() == 0 && w.doc.objects.is_empty() && w.selected.is_none() && w.tool == Tool::Crop, "pasted before the image is read");
+        super::super::defects::editor(&mut h, "a.png", Tool::Select);
+        for empty in [image(0, 4), image(4, 0)] {
+            h.app.editor.as_mut().unwrap().note = None;
+            h.app.edit_paste(&ctx, empty);
+            let w = h.app.editor.as_ref().unwrap();
+            assert_eq!(w.note.as_ref().map(|n| n.0.clone()), Some(h.app.i18n.t("edit-paste-none")));
+            assert_eq!(w.jobs_under_way(), 0);
+        }
     }
 
     /// An image pasted from another program larger than the editor takes (20 000 pixels a side)

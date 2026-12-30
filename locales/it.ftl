@@ -2156,6 +2156,7 @@ image-copy-memory = Immagine non copiata: servirebbe circa { $need } di memoria 
 image-copy-failed = Immagine non copiata: { $detail }
 image-copy-failed-other = Immagine non copiata: la copia negli appunti non è riuscita.
 edit-part-copied = Zona copiata: Ctrl + V la incolla come oggetto, anche in un altro programma.
+edit-part-copied-reduced = Copiata ridotta a 8000 pixel sul lato lungo.
 edit-object-copied = Copiato l'oggetto, non tutta l'immagine: Ctrl + V lo incolla.
 edit-filters = Filtri
 edit-tools-grip = Trascina per spostare gli strumenti; lasciali sul bordo sinistro per riattaccarli

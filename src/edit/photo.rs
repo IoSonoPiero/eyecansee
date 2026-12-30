@@ -135,7 +135,7 @@ fn hash_area(h: &mut impl Hasher, a: &Area) {
 }
 
 /// Whether the boxes `a` and `b` may overlap (their circles do).
-fn reaches(a: &Area, b: &Area) -> bool {
+pub fn reaches(a: &Area, b: &Area) -> bool {
     let d = (a.centre.x - b.centre.x).hypot(a.centre.y - b.centre.y);
     d <= (a.w.hypot(a.h) + b.w.hypot(b.h)) / 2.0
 }
