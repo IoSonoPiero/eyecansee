@@ -3,7 +3,7 @@
 Each test marked `#[ignore]` says why in its reason; here, which of them to run before each
 release and what they need. The others are measures, or need files of one's own, and run by
 hand when their part of the program changes. `cargo test` checks that every ignored test of
-`src/` and `pdf-engine/src/` is named here (`src/ignored_list.rs`): a new one goes in a group.
+`src/` and `pdf-engine/` is named here (`src/ignored_list.rs`): a new one goes in a group.
 
 Run one: `cargo test --release <name> -- --ignored --nocapture` (`--no-default-features --features heif,magick` on Windows).
 
@@ -377,6 +377,8 @@ Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build
 - `a_new_file_with_one_page_wrong_is_refused` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `signatures_and_what_the_owner_allows` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_file_open_stays_as_it_was` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `a_new_file_comes_back` (pdf-engine/tests/engine.rs, engine_windows.rs): the engine's program with PDFium next to it: on Linux EYECANSEE_PDFIUM_DIR; on Windows EYECANSEE_PDF_ENGINE=<the engine's program, pdfium.dll next to it>
+- `an_older_engine_does_not_know_a_new_file` (pdf-engine/tests/engine.rs): an engine before 1.5: EYECANSEE_PDF_ENGINE_OLD=<its program>
 - `an_encrypted_file_can_be_read_written_anew` (pdf-engine/src/locked_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `a_new_file_that_cannot_be_read_is_refused` (pdf-engine/src/locked_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `odd_pages_of_an_encrypted_file_are_not_refused` (pdf-engine/src/locked_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
