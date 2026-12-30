@@ -688,16 +688,20 @@ fn hash_is(file: &Path, sha: &str) -> String {
 
 /// The PowerShell script that runs the installer `setup` once the process `pid` has exited, then
 /// removes it and starts `exe`. The installer runs only if its SHA-256 is still `sha` (audit 6/12
-/// S.8b): otherwise it is only removed, and the version already installed starts again. Its messages
+/// S.8b): otherwise it is only removed, and the version already installed starts again. The file is
+/// held open meanwhile, shared for reading only: installed for all users, Windows asks for an
+/// administrator's rights for it, and a program of the same user could have put another one in its
+/// place after the check (audit 0.80.0 P30b.1). Not opened, `$f` is empty: it does not run. Its messages
 /// are not suppressed: with another EyeCanSee opened meanwhile (`App::install_update` stops before
 /// if one is open already) it asks to close it, and an error is told.
 fn installer_script(pid: u32, setup: &Path, sha: &str, all_users: bool, exe: &Path) -> String {
     let mode = if all_users { "/ALLUSERS" } else { "/CURRENTUSER" };
     format!(
         "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-         if {same} {{ Start-Process -Wait -FilePath {setup} -ArgumentList '/SILENT','/NORESTART','{mode}' }}; \
+         $f = [IO.File]::Open({setup}, 'Open', 'Read', 'Read'); \
+         if ($f -and (Get-FileHash -InputStream $f -Algorithm SHA256).Hash -eq '{sha}') {{ Start-Process -Wait -FilePath {setup} -ArgumentList '/SILENT','/NORESTART','{mode}' }}; \
+         if ($f) {{ $f.Close() }}; \
          Remove-Item -LiteralPath {setup}; Start-Process -FilePath {exe}",
-        same = hash_is(setup, sha),
         setup = quote(setup),
         exe = quote(exe),
     )
@@ -790,7 +794,13 @@ fn quote(path: &Path) -> String {
 }
 
 fn powershell(script: &str) -> std::io::Result<()> {
-    let mut cmd = std::process::Command::new("powershell");
+    let root = crate::desktop_icon::system_root().map_err(std::io::Error::other)?;
+    powershell_command(&root, script).spawn().map(drop)
+}
+
+/// PowerShell on `script`, without a console window: Windows' own (`powershell_in`).
+fn powershell_command(system_root: &Path, script: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new(crate::desktop_icon::powershell_in(system_root));
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
     #[cfg(windows)]
     {
@@ -798,7 +808,7 @@ fn powershell(script: &str) -> std::io::Result<()> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    cmd.spawn().map(drop)
+    cmd
 }
 
 #[cfg(test)]
@@ -1031,14 +1041,36 @@ pub(crate) mod tests {
     fn s8b_scripts_check_the_file_again() {
         let (setup, exe) = (Path::new(r"C:\Temp\EyeCanSee-9.9.9-setup.exe"), Path::new(r"C:\Apps\EyeCanSee\eyecansee.exe"));
         let s = installer_script(7, setup, "ab12", true, exe);
-        let same = format!("if ((Get-FileHash -LiteralPath {} -Algorithm SHA256).Hash -eq 'ab12') {{ Start-Process -Wait -FilePath {} ", quote(setup), quote(setup));
-        let at = |what: &str| s.find(what).unwrap_or_else(|| panic!("not in the script: {what}\n{s}"));
-        assert!(at("Wait-Process") < at(&same) && at(&same) < at(&format!("}}; Remove-Item -LiteralPath {}", quote(setup))), "{s}");
+        // Audit 0.80.0 P30b.1: the file held open from before its SHA-256 is read until the installer
+        // has ended, shared for reading only, so that nothing can change, rename or delete it between
+        // the two; not opened (another program writes in it), it does not run.
+        let mut rest = &s[..];
+        for part in [
+            "Wait-Process".to_string(),
+            format!("$f = [IO.File]::Open({}, 'Open', 'Read', 'Read');", quote(setup)),
+            format!("if ($f -and (Get-FileHash -InputStream $f -Algorithm SHA256).Hash -eq 'ab12') {{ Start-Process -Wait -FilePath {} ", quote(setup)),
+            "if ($f) { $f.Close() };".to_string(),
+            format!("Remove-Item -LiteralPath {}", quote(setup)),
+        ] {
+            let at = rest.find(&part).unwrap_or_else(|| panic!("not where it belongs: {part}\n{s}"));
+            rest = &rest[at + part.len()..];
+        }
         assert!(s.ends_with(&format!("Start-Process -FilePath {}", quote(exe))) && s.contains("'/ALLUSERS' }"), "{s}");
         let zip = Path::new(r"C:\Temp\EyeCanSee.zip");
         let z = zip_script(7, zip, "ab12", &zip.with_extension("unpacked"), Path::new(r"C:\Apps\EyeCanSee"), exe);
         let check = z.find(&format!("try {{ if (-not ((Get-FileHash -LiteralPath {} -Algorithm SHA256).Hash -eq 'ab12')) {{ throw", quote(zip)));
         assert!(check.is_some_and(|c| c < z.find("Expand-Archive").unwrap()), "{z}");
+    }
+
+    /// Audit 0.80.0 P30.d5: the helper of an update is Windows' own PowerShell, by its whole path,
+    /// not the first `powershell` found.
+    #[test]
+    fn p30_d5_the_helper_is_the_powershell_of_windows() {
+        let root = Path::new("C:/Windows");
+        let cmd = powershell_command(root, "made up");
+        let program = Path::new(cmd.get_program());
+        assert!(program.starts_with(root.join("System32")) && program.ends_with("powershell.exe"), "{program:?}");
+        assert_eq!(cmd.get_args().last(), Some("made up".as_ref()));
     }
 
     /// An EyeCanSee opened after the click on the red button (a photo opened from Explorer while
