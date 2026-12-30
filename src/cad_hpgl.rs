@@ -89,7 +89,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, String> {
         }
         if &name == b"LB" {
             let end = bytes[i..].iter().position(|&b| b == ETX).map_or(bytes.len(), |k| i + k);
-            p.label(&String::from_utf8_lossy(&bytes[i..end]));
+            p.label(&String::from_utf8_lossy(&bytes[i..end]))?;
             i = end + 1;
             continue;
         }
@@ -128,11 +128,14 @@ impl Plotter {
         self.add(pts, None)
     }
 
+    /// `n` more points in the drawing, or the error of one with too many.
+    fn points(&mut self, n: usize) -> Result<(), String> {
+        self.out.points += n;
+        if self.out.points > MAX_POINTS { Err(crate::model_limit::too_many(crate::model_limit::DRAWING_POINTS, MAX_POINTS)) } else { Ok(()) }
+    }
+
     fn add(&mut self, pts: Vec<P>, fill: Option<f32>) -> Result<(), String> {
-        self.out.points += pts.len();
-        if self.out.points > MAX_POINTS {
-            return Err(crate::model_limit::too_many(crate::model_limit::DRAWING_POINTS, MAX_POINTS));
-        }
+        self.points(pts.len())?;
         // Scaled or worked out beyond what an `f64` holds: left out, as the drawings do (`cad::line`).
         let pts: Vec<P> = pts.into_iter().filter(|p| p[0].is_finite() && p[1].is_finite()).collect();
         if pts.len() >= 2 && self.pen > 0 {
@@ -298,12 +301,15 @@ impl Plotter {
         Ok(())
     }
 
-    fn label(&mut self, text: &str) {
+    fn label(&mut self, text: &str) -> Result<(), String> {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let finite = self.at.iter().all(|v| v.is_finite()) && self.label_height.is_finite();
         if !text.trim().is_empty() && self.pen > 0 && finite {
             self.out.items.push(Item::Text { at: self.at, height: self.label_height, angle: self.label_angle, text, color: self.color(), anchor: (Anchor::Start, Baseline::Alphabetic) });
+            // As the texts of the other drawings (`cad::Walk::text`).
+            self.points(2)?;
         }
+        Ok(())
     }
 
     /// PE: coordinates written as base-64 (or, after `7`, base-32) numbers, relative unless
@@ -384,6 +390,14 @@ mod tests {
         // The label after them widens the box a little, at the last good point.
         assert!((110.0..1e6).contains(&b[2]) && (110.0..1e6).contains(&b[3]), "{b:?}");
         assert!(d.items.iter().any(|i| matches!(i, Item::Text { at: [110.0, 110.0], .. })));
+    }
+
+    /// C30.d3: labels were not counted among the points: a file of `LB` alone made as many texts as
+    /// it had bytes for. Two points each, as the texts of the other drawings.
+    #[test]
+    fn c30_d3_labels_are_counted() {
+        let d = read(b"IN;SP1;LBA\x03LBB\x03LBC\x03").unwrap();
+        assert_eq!((d.items.len(), d.points), (3, 6));
     }
 
     #[test]
