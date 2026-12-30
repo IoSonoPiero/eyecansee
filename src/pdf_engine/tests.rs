@@ -2,7 +2,6 @@
 //! fail, hang or end; and, `#[ignore]`, with the real engine built from `pdf-engine/` (`tests/live.rs`).
 
 use super::ahead::Ahead;
-use super::said::listen;
 use super::*;
 
 mod fake_engine;
@@ -10,6 +9,11 @@ mod first_start;
 mod protocol_2;
 mod live;
 mod write;
+
+/// `said::listen`, what it says kept in the channel until it is looked at.
+fn listen(output: impl std::io::BufRead, tx: &std::sync::mpsc::Sender<Said>) {
+    super::said::listen(output, |s| tx.send(s).is_ok());
+}
 
 /// A folder of the test's own, in the temporary folder, removed at the end of the test (TD24).
 fn scratch(name: &str) -> crate::test_folders::Scratch {
@@ -227,7 +231,8 @@ fn the_path_arrives_whole() {
     let program = fake("path", HELLO, "path");
     let e = engine();
     let odd = Path::new("/a b/c\td/è ü.pdf");
-    assert_eq!(e.count(&program, odd), Err(("pdf-error-read".to_string(), "[/a b/c\td/è ü.pdf]".to_string())));
+    // Said again by the engine as an error's words: the tab as a space (M30.d7, audit 30/12).
+    assert_eq!(e.count(&program, odd), Err(("pdf-error-read".to_string(), "[/a b/c d/è ü.pdf]".to_string())));
     // An error about the file leaves the engine open.
     let pid = e.pid().unwrap();
     assert!(e.count(&program, odd).is_err());
@@ -622,7 +627,59 @@ fn a_line_too_long_ends_the_engine_when_it_passes_the_ceiling() {
     }
     let (tx, rx) = std::sync::mpsc::channel();
     listen(format!("{HELLO}\nlayers 1 0 0\n0 1 1 0 {}\n", "n".repeat(100_000)).as_bytes(), &tx);
+    // Read, and cut (N09.1, audit 30/12).
     assert!(matches!(rx.try_iter().nth(1), Some(Said::Answer(Answer::Layers(l))) if l.rows[0].name.chars().count() == 200));
+}
+
+/// M30.1 (audit 30/12): an engine that goes on talking with nobody asking is read no further than
+/// one answer, which waits; that answer is not what the next request asked, and the engine is closed.
+#[test]
+fn what_nobody_asked_is_not_heaped_up() {
+    let program = fake("flood", HELLO, "flood");
+    let e = engine();
+    let file = Path::new("/x/a.pdf");
+    assert_eq!(e.count(&program, file), Ok(3));
+    let pid = e.pid().unwrap();
+    assert_eq!(e.count(&program, file).unwrap_err().0, FAILED, "a picture for a count");
+    assert_eq!(e.pid(), None, "out of step, and still open");
+    assert!(soon(|| ended(pid)));
+    let taken = std::fs::read_to_string(program.with_file_name("flooded")).unwrap().lines().count();
+    assert!(taken <= 2, "{taken} pictures taken from it");
+    // An answer of another kind ends it whatever was asked.
+    let program = fake("other-kind", HELLO, "say pages 3\\n");
+    assert_eq!(e.sizes(&program, file).unwrap_err().0, FAILED);
+    assert_eq!(e.pid(), None);
+}
+
+/// M30.3 (audit 30/12): a picture larger than the side asked is not taken, and ends the engine; a
+/// pixel more is a rounding.
+#[test]
+fn a_picture_larger_than_asked_ends_the_engine() {
+    let program = fake("large", HELLO, "say image 5 1 x\\n....,,,,....,,,,....");
+    let e = engine();
+    let file = Path::new("/x/a.pdf");
+    assert_eq!(e.draw(&program, file, 0, 4).unwrap().dimensions(), (5, 1));
+    assert!(e.pid().is_some());
+    assert_eq!(e.draw(&program, file, 0, 3).unwrap_err().0, FAILED);
+    assert_eq!(e.pid(), None);
+    // With layers hidden too.
+    let hiding = |side: u32| e.ask(&program, &format!("render 0 {side} hide 1 2"), file).map(|_| ());
+    assert_eq!(hiding(4), Ok(()));
+    assert_eq!(hiding(3).unwrap_err().0, FAILED);
+    assert_eq!(e.pid(), None);
+}
+
+/// M30.d7 (audit 30/12): what the engine says of an error, which may be a file's words, goes in the
+/// log on one line and not whole. Made up, with a new line's and a terminal's control characters.
+#[test]
+fn the_engine_s_words_are_cut() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    listen(format!("{HELLO}\nerror open a\rb\u{1b}[31m{}\n{}\n", "è".repeat(5000), "x".repeat(5000)).as_bytes(), &tx);
+    let said: Vec<Said> = rx.try_iter().collect();
+    let Said::Error(code, detail) = &said[1] else { panic!("not an error") };
+    assert_eq!(code, "open");
+    assert!(detail.starts_with("a b [31mè") && detail.chars().count() <= 400 && !detail.contains(char::is_control), "{} characters", detail.chars().count());
+    assert!(gone(said.get(2)).is_some_and(|why| why.chars().count() <= 400), "a wrong answer said whole");
 }
 
 /// C.1 (audit 15/12): one answer about the text holds at most what the engine ever sends at once:
@@ -639,6 +696,14 @@ fn an_answer_about_the_text_has_a_ceiling_on_the_whole() {
     let (tx, rx) = std::sync::mpsc::channel();
     listen(format!("{HELLO}\nfound 2 3\n{}", pages(&[9_999, 10_000])).as_bytes(), &tx);
     assert!(matches!(rx.try_iter().nth(1), Some(Said::Answer(Answer::Found(f))) if f.pages[1].hits.len() == 10_000), "the most the engine sends");
+    // M30.1 (audit 30/12): the boxes of the results too, 200,000 in all.
+    let boxes = |n: usize| format!("found 1 3\n0 10 {n}\n{}", format!("0 1{}\n", " 0 0 1 1".repeat(50_000)).repeat(n));
+    let found = |n: usize| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        listen(format!("{HELLO}\n{}", boxes(n)).as_bytes(), &tx);
+        matches!(rx.try_iter().nth(1), Some(Said::Answer(Answer::Found(_))))
+    };
+    assert_eq!([found(4), found(5)], [true, false], "the boxes of an answer without a ceiling");
 
     let mut big = std::io::Cursor::new(b"0 6\nabcdef1 6\nabcdef2 6\nabcdef".to_vec());
     assert!(text::text_within("3 1", &mut big, 12).is_err(), "18 bytes in an answer of at most 12");
