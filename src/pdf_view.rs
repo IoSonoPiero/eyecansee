@@ -37,9 +37,19 @@ pub(crate) struct State {
 }
 
 impl State {
-    /// Only those of `paths` (the viewer's neighbours): the copies of the others go.
+    /// Only those of `paths` (the file shown, then the viewer's neighbours): the copies of the others go. The pages
+    /// drawn of the neighbours go too, whatever file is shown (audit 30/12 E.25): only the PDF on
+    /// screen keeps its pages, and its thumbnails (PDF36).
     pub(crate) fn keep_only(&mut self, paths: &[&String]) {
         self.docs.retain(|p, _| paths.contains(&p));
+        for (p, open) in self.docs.iter_mut().filter(|(p, _)| paths.first() != Some(p)) {
+            // One read ahead, not shown yet, has only what was asked for it.
+            if open.pages.values().any(|d| d.picture.is_some() || d.small.is_some()) {
+                log!("pdf: the pages of {p:?} let go");
+                open.pages.clear();
+            }
+            open.strip.let_go();
+        }
     }
 
     pub(crate) fn clear(&mut self) {
@@ -566,6 +576,29 @@ mod tests {
         h.frame(Vec::new());
         assert!(page(&h.app, 1).is_some_and(|(_, small, _)| small), "back on page 2: its small copy");
         h.until(|a| page(a, 1).is_some_and(|(drawn, _, _)| drawn), "page 2 drawn again");
+    }
+
+    /// Audit 30/12 E.25: from a PDF to the photo before it, the pages drawn go, as they do going to
+    /// another PDF: they stayed in memory for as long as the PDF was near. Back on it they are drawn again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_pages_go_on_a_photo_too() {
+        if own_folder_with("pdf_view::tests::the_pages_go_on_a_photo_too", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        let dir = folder("pdf-to-photo", &["a.png"]);
+        std::fs::write(dir.join("b.pdf"), fake::file(3, None)).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.activate(1);
+        let b = h.app.files()[1].path.clone();
+        let drawn = |a: &App| a.pdf.docs.get(&b).map(|o| o.pages.values().filter(|d| d.picture.is_some() || d.small.is_some()).count());
+        h.until(|a| a.pdf.docs.get(&b).and_then(|o| o.pages.get(&1)).is_some_and(|d| d.picture.is_some()), "page 2 drawn");
+        h.key(Key::ArrowLeft);
+        h.until(|a| a.viewing == Some(0) && a.zoom_of == a.viewing, "the photo shown");
+        (0..2).for_each(|_| h.frame(Vec::new()));
+        assert_eq!(drawn(&h.app), Some(0), "pages of the PDF still in memory");
+        h.key(Key::ArrowRight);
+        h.until(|a| a.pdf.docs.get(&b).and_then(|o| o.pages.get(&1)).is_some_and(|d| d.picture.is_some()), "page 2 drawn again");
     }
 
     /// PDF-P5, step 6 (Piero, 7/12): zoomed in past the window's width, the scroll bar at the
