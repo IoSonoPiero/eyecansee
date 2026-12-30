@@ -199,7 +199,7 @@ fn read(file: &Path) -> Vec<Left> {
     std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-/// `all` written in `file`, whole or not at all (a new file renamed over the old one); none
+/// `all` written in `file`, for the user only, whole or not at all (a new file renamed over the old one); none
 /// left: the file goes.
 fn write(file: &Path, all: &[Left]) {
     if all.is_empty() {
@@ -210,7 +210,8 @@ fn write(file: &Path, all: &[Left]) {
     // This window's name, not its pid: in Flatpak two windows can have the same (audit 8/12 T8.3).
     let tmp = file.with_extension(format!("json.{}.tmp", crate::other_windows::id()));
     let written = std::fs::create_dir_all(dir).and_then(|()| {
-        let mut f = std::fs::File::create(&tmp)?;
+        let _ = std::fs::remove_file(&tmp);
+        let mut f = crate::temp_file::new_private(&tmp)?;
         std::io::Write::write_all(&mut f, text.as_bytes())?;
         f.sync_all()
     });

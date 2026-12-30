@@ -138,12 +138,14 @@ impl Note {
     }
 }
 
-/// `data` as `file`, written under another name first: one cut short is never taken for a file.
+/// `data` as `file`, for the user only, written under another name first: one cut short is never taken for a file.
 pub(super) fn put(file: &Path, data: &[u8]) -> std::io::Result<()> {
     let mut part = file.as_os_str().to_os_string();
     part.push(PART);
     let part = PathBuf::from(part);
-    let mut out = std::fs::File::create(&part)?;
+    // One left there would keep its own permissions.
+    let _ = std::fs::remove_file(&part);
+    let mut out = crate::temp_file::new_private(&part)?;
     out.write_all(data).and_then(|()| out.sync_all())?;
     drop(out);
     std::fs::rename(&part, file)
@@ -214,8 +216,10 @@ impl Left {
     }
 }
 
-/// The changed versions in `root`, in the order of their names.
+/// The changed versions in `root`, in the order of their names. The folder, which a version before 0.80.0 made open to
+/// others, is closed to them (audit 30/12 E.52).
 pub(super) fn left_in(root: &Path) -> Vec<Left> {
+    crate::open_copy::private(root);
     let mut all: Vec<Left> = std::fs::read_dir(root).into_iter().flatten().flatten().filter_map(|e| Left::of(&e.path())).collect();
     all.sort_by(|a, b| crate::source::natural(a.name(), b.name()).then_with(|| a.file.cmp(&b.file)));
     all

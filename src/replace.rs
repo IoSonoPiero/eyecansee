@@ -749,7 +749,7 @@ mod meanwhile_tests;
 #[cfg(test)]
 mod pdf_tests;
 #[cfg(test)]
-mod private_tests;
+pub(crate) mod private_tests;
 #[cfg(test)]
 mod tiff_tests;
 
