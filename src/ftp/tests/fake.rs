@@ -18,7 +18,7 @@
 //!   whose LIST sends nothing until then (audit 15/12 T.1);
 //! - `/endless/`, as a hostile server could list it (audit 27/11 S.10): its LIST goes on, a line
 //!   that is no item after another, for `ENDLESS` bytes or until the client stops reading;
-//! - `/deep/`, folders one inside another (`deeper`);
+//! - `/deep/`, `first.jpg` and folders one inside another (`deeper`), listed after it;
 //! - `/long/`, as a hostile server could send a file (audit 27/11 S.10): `declared.png`, whose
 //!   SIZE says 1 MiB, and any other name, with no SIZE; RETR sends 64 MiB of each;
 //! - `/disk/`: the files of a folder of this computer (`Seen::disk`), for the tests on real files;
@@ -659,6 +659,7 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("end-space-two", "foto.jpg", Kind::File(PHOTO)),
     ("end-space-two", "foto.jpg ", Kind::File(UNO)),
     ("", "deep", Kind::Dir),
+    ("deep", "first.jpg", Kind::File(PHOTO)),
     ("", "annsrv", Kind::Dir),
     ("annsrv", "slow-up.jpg", Kind::File(UNO)),
     ("annsrv", "held-up.jpg", Kind::File(UNO)),

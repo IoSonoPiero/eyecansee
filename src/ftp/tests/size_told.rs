@@ -5,6 +5,22 @@ use super::names_told::{VSFTPD, server};
 use crate::replace::seen::Seen;
 use crate::source::{Deletion, Store};
 
+/// R16.1: on a server without SIZE a `b.xmp` goes with its photo, as elsewhere; one larger than any sidecar
+/// is not one there either.
+#[test]
+fn a_sidecar_follows_its_photo_without_size() {
+    let (s, seen) = server(VSFTPD);
+    let (rt, op) = (tokio::runtime::Runtime::new().unwrap(), Store::Ftp(s));
+    let names = ["b.jpg", "b.xmp"].map(String::from).into();
+    let following =|xmp: Vec<u8>| {
+        seen.stored.lock().unwrap().insert("/nosize/b.xmp".into(), xmp);
+        rt.block_on(crate::sidecar_follow::following(&op, "nosize/b.jpg", &names))
+    };
+    // Made up.
+    assert_eq!(following(b"<x/>".to_vec()), ["nosize/b.xmp"]);
+    assert!(following(vec![b' '; crate::sidecar::MAX as usize + 2]).is_empty());
+}
+
 #[test]
 fn a_file_asked_without_its_folder() {
     let (s, seen) = server(VSFTPD);

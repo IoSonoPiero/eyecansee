@@ -97,7 +97,7 @@ fn is_eof(e: &SftpError) -> bool {
     matches!(e, SftpError::Status(s) if s.status_code == StatusCode::Eof)
 }
 
-/// An open file, closed when dropped (the server limits how many stay open).
+/// An open file, or folder being listed, closed when dropped (the server limits how many stay open).
 pub struct Opened {
     conn: Arc<Conn>,
     handle: SftpHandle,
@@ -148,8 +148,8 @@ macro_rules! retry {
     }};
 }
 
-/// A folder being deleted (`Server::delete_but`): what is left of its listing, and whether all that
-/// was looked at went.
+/// A folder being looked through for a deletion (`Server::delete_but`): what is left of its listing,
+/// and whether all that was looked at goes.
 struct Level {
     path: String,
     left: std::vec::IntoIter<(String, FileAttributes)>,
@@ -385,20 +385,22 @@ impl Server {
     /// them: the links to folders a move left out, #183) and the folders that hold one; whether
     /// the folder went.
     /// The folders open from `path` down are kept in a list, not in calls one inside another, which
-    /// ended the stack of the thread before `MAX_DEPTH` (audit 30/12 T30c.2).
+    /// ended the stack of the thread before `MAX_DEPTH` (audit 30/12 T30c.2). Everything is listed before
+    /// anything goes: what stops the listing leaves the folder whole, as on FTP (R09.1).
     pub async fn delete_but(&self, path: &str, kept: &[String]) -> Result<bool, Error> {
         let mut open = vec![self.level(path, path.to_string()).await?];
-        loop {
-            let at = open.last_mut().expect("a folder open until the return");
+        // What goes, in order, each with whether it is a folder: one after what it holds.
+        let mut steps = Vec::new();
+        let mut whole = true;
+        while let Some(at) = open.last_mut() {
             let Some((name, a)) = at.left.next() else {
-                let went = at.emptied;
-                if went {
-                    self.remove_dir(&at.path).await?;
+                whole = at.emptied;
+                if whole {
+                    steps.push((std::mem::take(&mut at.path), true));
                 }
                 open.pop();
-                match open.last_mut() {
-                    Some(holding) => holding.emptied &= went,
-                    None => return Ok(went),
+                if let Some(holding) = open.last_mut() {
+                    holding.emptied &= whole;
                 }
                 continue;
             };
@@ -411,9 +413,13 @@ impl Server {
                 let below = self.level(path, format!("{child}/")).await?;
                 open.push(below);
             } else {
-                self.remove(&child, false).await?;
+                steps.push((child, false));
             }
         }
+        for (path, folder) in steps {
+            self.remove(&path, folder).await?;
+        }
+        Ok(whole)
     }
 
     /// The folder `path` of a deletion (`delete_but`), `top` or one below it, listed: no deeper than a
@@ -588,11 +594,12 @@ const ITEM_BYTES: usize = 70;
 /// Everything in a folder but "." and "..", with its attributes. A hostile server could list a
 /// folder without an end (audit 6/12 T.3): past `ftp::LISTING_MAX` (its names, and `ITEM_BYTES`
 /// for each item) the reading stops, with the error of FTP.
-async fn read_dir(c: &Conn, dir: &str) -> Result<Result<Vec<(String, FileAttributes)>, Error>, SftpError> {
-    let handle = c.ask(c.raw.opendir(abs(dir))).await?.handle;
+/// Left half way (Cancel, `paste_stop::unless_cancelled`), the folder is closed all the same (R05.4).
+async fn read_dir(c: &Arc<Conn>, dir: &str) -> Result<Result<Vec<(String, FileAttributes)>, Error>, SftpError> {
+    let mut open = Opened { conn: c.clone(), handle: c.ask(c.raw.opendir(abs(dir))).await?.handle };
     let (mut all, mut bytes) = (Vec::new(), 0usize);
     let r = loop {
-        match c.ask(c.raw.readdir(&handle)).await {
+        match c.ask(c.raw.readdir(&open.handle)).await {
             // No names: the end too, as for OpenSSH's client. A hostile server could go on so for
             // ever, under the limit (audit 30/12 T30c.1).
             Ok(name) if name.files.is_empty() => break Ok(Ok(all)),
@@ -610,6 +617,7 @@ async fn read_dir(c: &Conn, dir: &str) -> Result<Result<Vec<(String, FileAttribu
         }
     };
     // Not on a connection that stopped: that would wait for the silence once more.
+    let handle = std::mem::take(&mut open.handle);
     if r.as_ref().err().is_none_or(|e| !lost(false, e)) {
         let _ = c.ask(c.raw.close(handle)).await;
     }

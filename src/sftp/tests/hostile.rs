@@ -16,22 +16,33 @@ fn an_answer_without_names_ends_the_listing() {
     });
 }
 
-/// T30c.1: Cancel of a copy while a folder of the server is being listed.
+/// T30c.1: Cancel of a copy while a folder of the server is being listed. The folder does not stay open on
+/// the server, whose connection goes on (R05.4).
 #[test]
 fn cancel_stops_a_folder_being_listed() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (server, world) = fake::start(&[]).await;
-        crate::ftp::tests::hostile::cancelled_while_listed(Store::Sftp(server), "slow/", &world.steps).await;
+        crate::ftp::tests::hostile::cancelled_while_listed(Store::Sftp(server.clone()), "slow/", &world.steps).await;
+        assert_eq!(world.open_dirs.load(Ordering::SeqCst), 1, "the server is still busy with its listing");
+        world.steps.open();
+        let wait = crate::test_wait::Wait::new();
+        while world.open_dirs.load(Ordering::SeqCst) > 0 {
+            wait.check(|| "the folder closed on the server".into());
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(server.names("loop/").await.map(|n| n.len()), Ok(2));
+        assert_eq!((world.connections.load(Ordering::SeqCst), world.open_dirs.load(Ordering::SeqCst)), (1, 0));
     });
 }
 
 /// T30c.2: folders one inside another without an end, deleted: stopped at `MAX_DEPTH`, as a copy
-/// is, with nothing deleted; it went down them all.
+/// is, with nothing deleted; it went down them all. Nor the file listed before them (R09.1).
 #[test]
 fn folders_without_an_end_are_not_deleted() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (server, world) = fake::start(&[]).await;
         assert_eq!(server.delete("deep/").await.map_err(|e| e.0), Err("error-too-deep"));
+        assert_eq!(world.removes.load(Ordering::SeqCst), 0, "a deletion asked");
         assert_eq!(world.names(&format!("deep{}", "/a".repeat(99))), ["a"], "the last folder deleted");
     });
 }

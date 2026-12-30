@@ -234,14 +234,16 @@ fn synftp_an_answer_missing_or_odd() {
     }
 }
 
-/// The same on a real server: a link itself chosen, a folder, the trash, a cut pasted to this
-/// computer; after each, the file the links lead to is as it was. The data, made up, is made before
+/// The same on a server of a test container on this computer, the only one a test connects to
+/// (`test_live`): a link itself chosen, a folder, the trash, a cut pasted to this computer; after each,
+/// the file the links lead to is as it was. Written for a Synology NAS, which no test connects to any
+/// more: its answers are tried only against `fake/synology.rs`. The data, made up, is made before
 /// over SFTP, the only way to make links there: in the folder of the address, `keep/target/kept.txt`,
 /// `link` to `keep/target`, `plain/sub/a.txt`, and `gone/`, `cut/` and `.EyeCanSee-trash/`, each with
 /// `a.txt`, `sub/b.txt` and the links `whole` and `relative` to `keep/target`, `beside` to `sub`.
-/// `EYECANSEE_FTP=ftp://user:password@host/folder/ cargo test synftp_live -- --ignored --nocapture`
+/// `EYECANSEE_FTP=ftp://user:password@127.0.0.1:port/folder/ cargo test synftp_live -- --ignored --nocapture`
 #[test]
-#[ignore = "needs a Synology NAS with the data made: EYECANSEE_FTP"]
+#[ignore = "needs the FTP server of a test container with the data made: EYECANSEE_FTP"]
 fn synftp_live() {
     use crate::source::{Deletion, Store};
     use crate::transfer::{Clip, Progress, run as transfer};

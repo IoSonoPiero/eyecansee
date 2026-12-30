@@ -34,7 +34,7 @@ fn cancel_stops_a_folder_being_listed() {
 }
 
 /// T30c.2: folders one inside another without an end, deleted: stopped at `MAX_DEPTH`, as a copy
-/// is, with nothing deleted; it went down them all.
+/// is, with nothing deleted; it went down them all. Nor the file listed before them (R09.1).
 #[test]
 fn folders_without_an_end_are_not_deleted() {
     let (target, seen) = fake::start();

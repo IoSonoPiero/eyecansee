@@ -32,7 +32,7 @@
 //!   D2); of one made in `/up/`, `slow-…` or hidden as `.slow-…`, after 2 ms, and `held-…` or
 //!   `.held-…` when the test says so;
 //! - `/blank/`, whose listing goes on with answers of no names (audit 30/12 T30c.1), and `/deep/`,
-//!   folders one inside another (`deeper`, T30c.2);
+//!   `first.jpg` and folders one inside another (`deeper`, T30c.2), listed after it;
 //! - `/up/`, the only folder where new files can be made (TFS, 19/12): `a.jpg` and `full-b.jpg`
 //!   are there. A file made there is listed and read as it was written, and can be renamed, never
 //!   over another, as OpenSSH does (D16D, 24/12); every write of a
@@ -147,6 +147,7 @@ const ITEMS: &[(&str, &str, Item<'static>)] = &[
     ("", "slow", Item::Dir),
     ("", "blank", Item::Dir),
     ("", "deep", Item::Dir),
+    ("deep", "first.jpg", Item::File(PHOTO.len() as u64, PHOTO)),
     ("", "told-dir", Item::Dir),
     ("told-dir", TOLD_DIR, Item::Link("led-to")),
     ("", "led-to", Item::Dir),
@@ -203,6 +204,8 @@ pub struct World {
     pub writes: AtomicUsize,
     pub removes: AtomicUsize,
     pub over: AtomicUsize,
+    /// The folders opened to be listed and not closed.
+    pub open_dirs: AtomicUsize,
     /// STAT is never answered, on a new connection too; the first of each makes the silence pass.
     pub deaf: std::sync::atomic::AtomicBool,
     /// The answers of no names given for `/blank/`.
@@ -543,6 +546,7 @@ impl russh_sftp::server::Handler for Sftp {
         }
         self.world.listed.lock().unwrap().push(path);
         self.opened += 1;
+        self.world.open_dirs.fetch_add(1, Ordering::SeqCst);
         let handle = format!("dir-{}", self.opened);
         self.unread.insert(handle.clone(), real);
         Ok(Handle { id, handle: handle.into() })
@@ -647,8 +651,11 @@ impl russh_sftp::server::Handler for Sftp {
         if data.is_empty() { Err(StatusCode::Eof) } else { Ok(Data { id, data: data.to_vec() }) }
     }
 
-    async fn close(&mut self, id: u32, _handle: SftpHandle) -> Result<Status, StatusCode> {
+    async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, StatusCode> {
         self.world.asked_now();
+        if text(&handle).starts_with("dir-") {
+            self.world.open_dirs.fetch_sub(1, Ordering::SeqCst);
+        }
         Ok(ok(id))
     }
 
@@ -805,7 +812,7 @@ async fn open() -> (PrivateKey, tokio::net::TcpListener) {
 fn listen(files: &[(&str, u64, &[u8])], key: PrivateKey, socket: tokio::net::TcpListener, port: u16) -> (Arc<Server>, Arc<World>) {
     let files = files.iter().map(|(name, declared, content)| (name.to_string(), *declared, content.to_vec())).collect();
     let ssh = ssh_with_known_host(port, &key);
-    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), trash: Default::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), steps: Default::default(), limits: Mutex::default(), untold: Mutex::default(), dates: Mutex::default(), first_dates: Default::default(), writes: AtomicUsize::new(0), removes: AtomicUsize::new(0), over: AtomicUsize::new(0), deaf: Default::default(), blanks: AtomicUsize::new(0), at_request: Mutex::default(), alone: Default::default(), refused: AtomicUsize::new(0) });
+    let world = Arc::new(World { files, listed: Mutex::default(), asked: Mutex::default(), trash: Default::default(), removed: Mutex::new(HashSet::new()), ssh: ssh.clone(), connections: AtomicUsize::new(0), drops: Mutex::default(), written: Mutex::default(), made: Mutex::default(), flaky: AtomicUsize::new(0), renamed: Mutex::default(), renames: Mutex::default(), lose_open: Default::default(), steps: Default::default(), limits: Mutex::default(), untold: Mutex::default(), dates: Mutex::default(), first_dates: Default::default(), writes: AtomicUsize::new(0), removes: AtomicUsize::new(0), over: AtomicUsize::new(0), open_dirs: AtomicUsize::new(0), deaf: Default::default(), blanks: AtomicUsize::new(0), at_request: Mutex::default(), alone: Default::default(), refused: AtomicUsize::new(0) });
     // A login refused (`World::alone`) is refused at once, not after a second.
     let config = Arc::new(russh::server::Config { keys: vec![key], auth_rejection_time: std::time::Duration::ZERO, ..Default::default() });
     let mut listener = Listener(world.clone());

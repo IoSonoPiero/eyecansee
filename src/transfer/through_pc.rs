@@ -152,11 +152,18 @@ pub(crate) fn remove_left(own: bool) {
 fn remove_left_in(dir: &Path, own: bool) -> Option<String> {
     let mine = format!("{}-", owner());
     let kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-    crate::temp_file::remove_in(dir, "copies left on this computer", |name| !name.starts_with(RECOVERED) && (!own || name.starts_with(&mine)) && !kept.contains(&dir.join(name)))
+    let stays = |name: &str| kept.contains(&dir.join(name)) || mark(&dir.join(name)).symlink_metadata().is_ok();
+    crate::temp_file::remove_in(dir, "copies left on this computer", |name| !name.starts_with(RECOVERED) && (!own || name.starts_with(&mine)) && !stays(name))
 }
 
-/// The files that stay in `folder` under the name they had (`spared`).
-// ponytail: known to this run alone; the next start removes them, as nothing else could be written there
+/// The empty file beside `path`, of `folder`, that says to every later run that it stays (`spared`).
+// ponytail: it is never removed, not even once the user has taken the file
+fn mark(path: &Path) -> PathBuf {
+    path.with_file_name(format!("{RECOVERED}keep-{}", path.file_name().unwrap_or_default().display()))
+}
+
+/// The files that stay in `folder` under the name they had (`spared`), for this run: the later ones go by
+/// their `mark`.
 static KEPT: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 /// The files of this run on this computer now.
@@ -227,7 +234,7 @@ impl Held {
 
     /// The file kept for the user, the only whole copy of their `own`: named so in the `recovered`
     /// folder of the app's data, next to the images kept (`kept::dir`), or, where it cannot go there,
-    /// in its own folder, spared by `remove_left`. Nothing of the app removes it. Where it is now.
+    /// in its own folder, spared by `remove_left` (`spared`). Where it is now.
     pub(crate) fn keep(self, own: &str) -> PathBuf {
         let _ = self.file.sync_all();
         let data = crate::kept::dir().map(|d| d.with_file_name("recovered"));
@@ -262,6 +269,9 @@ fn spared(path: &Path, own: &str, renames: &[fn(&Path, &Path) -> std::io::Result
         }
     }
     KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(path.to_path_buf());
+    if let Err(e) = crate::temp_file::new_private(&mark(path)) {
+        log!("{own:?}: kept until the next start only, its mark not written: {e}");
+    }
     path.to_path_buf()
 }
 
@@ -539,7 +549,8 @@ mod tests {
     }
 
     /// Audit 30/12 N49.2: the only whole copy of a file of the user, which could be given no name of those that
-    /// stay, is not tidied away at exit; one renamed by the second way is told where it is.
+    /// stay, is not tidied away at exit, nor at the next start, which knows nothing of this run (R11.1); one
+    /// renamed by the second way is told where it is.
     #[test]
     fn a_file_kept_under_its_own_name_stays() {
         let dir = own_dir("kept-own-name");
@@ -547,6 +558,8 @@ mod tests {
         let (file, _) = new_file(&dir, "").unwrap();
         std::fs::write(&file, b"made up").unwrap();
         let kept = spared(&file, "a.jpg", &[no, no]);
+        remove_left_in(&dir, true);
+        KEPT.lock().unwrap().retain(|p| !p.starts_with(&dir));
         for own in [true, false] {
             remove_left_in(&dir, own);
         }
