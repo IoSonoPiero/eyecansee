@@ -431,8 +431,7 @@ impl Files<'_> {
 fn plain_list(path: &std::path::Path, text: &str) -> std::io::Result<Vec<Saved>> {
     serde_json::from_str(text.trim_start_matches('\u{feff}')).or_else(|_| {
         // Beside the one set aside before, never in its place (audit 30/12 T30c.5).
-        let bad = |n: u32| path.with_extension(if n == 1 { "json.bad".to_string() } else { format!("json.bad.{n}") });
-        std::fs::rename(path, (1..).map(bad).find(|p| !p.is_file()).ok_or(std::io::ErrorKind::AlreadyExists)?)?;
+        std::fs::rename(path, crate::set_aside::beside(path))?;
         Ok(Vec::new())
     })
 }
