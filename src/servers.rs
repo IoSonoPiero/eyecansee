@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) mod vault;
 
-#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Saved {
     pub(crate) name: String,
@@ -27,6 +27,13 @@ pub(crate) struct Saved {
     /// SFTP: a private key file (as typed: "~/" is the home folder) and its passphrase ("" = none).
     pub(crate) key_file: String,
     pub(crate) key_passphrase: String,
+}
+
+/// Without its password and the passphrase of its key, which a line of the log could show (audit 30/12 S30.d1).
+impl std::fmt::Debug for Saved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Saved").field("name", &self.name).field("scheme", &self.scheme).field("host", &self.host).field("port", &self.port).field("user", &self.user).field("password", &"***").field("folder", &self.folder).field("key_file", &self.key_file).field("key_passphrase", &"***").finish()
+    }
 }
 
 impl Saved {
@@ -845,6 +852,19 @@ mod tests {
         assert_eq!(removed_twice, Ok(()), "removed in both windows: an error");
         assert_eq!(after, three);
         assert!(!still_locked);
+    }
+
+    /// Audit 30/12 S30.d1: a server written with `{:?}`, in a line of the log say, does not show its
+    /// password nor the passphrase of its key (made-up ones).
+    #[test]
+    fn no_password_in_a_server_as_debug_writes_it() {
+        let (password, passphrase) = ("made-up-password", "made-up-passphrase");
+        let saved = Saved { host: "nas.invalid".into(), password: password.into(), key_file: "/made up/key".into(), key_passphrase: passphrase.into(), ..Default::default() };
+        let ftp = crate::ftp::Target { host: "nas.invalid".into(), port: 21, user: "me".into(), password: password.into(), secure: false };
+        let sftp = crate::sftp::Target { user: "me".into(), host: "nas.invalid".into(), port: None, password: Some(password.into()), key: saved.key(), saved: true };
+        for text in [format!("{saved:?}"), format!("{ftp:?}"), format!("{sftp:?}")] {
+            assert!(text.contains("nas.invalid") && !text.contains("made-up-pass"), "{text}");
+        }
     }
 
     /// Audit 30/12 T30c.5: a second file that is not JSON does not take the place of the first one

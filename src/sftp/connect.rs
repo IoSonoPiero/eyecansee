@@ -14,7 +14,7 @@ use russh::keys::{self, HashAlg, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCe
 use crate::source::{Error, SILENT};
 
 /// Where to connect, as the address gives it; what is missing comes from `~/.ssh/config`.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Target {
     /// "" = the one in `~/.ssh/config`, or the user logged in on this computer.
     pub user: String,
@@ -25,6 +25,13 @@ pub struct Target {
     pub key: Option<(PathBuf, String)>,
     /// A saved server: only its own password and key, never the keys in ~/.ssh.
     pub saved: bool,
+}
+
+/// Without its password and the passphrase of its key, which a line of the log could show (audit 30/12 S30.d1).
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target").field("user", &self.user).field("host", &self.host).field("port", &self.port).field("password", &self.password.as_ref().map(|_| "***")).field("key", &self.key.as_ref().map(|k| &k.0)).field("saved", &self.saved).finish()
+    }
 }
 
 /// Servers logged in to with an RSA key in this session, each warned once, and the one whose

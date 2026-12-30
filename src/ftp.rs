@@ -69,7 +69,7 @@ async fn read_up_to(r: &mut (impl AsyncRead + Unpin), limit: u64) -> Result<Vec<
 type Stream = AsyncRustlsFtpStream;
 
 /// Where to connect, as the address and the saved server give it.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Target {
     pub host: String,
     pub port: u16,
@@ -78,6 +78,13 @@ pub struct Target {
     pub password: String,
     /// FTPS: TLS on the control and data connections (explicit, AUTH TLS).
     pub secure: bool,
+}
+
+/// Without its password, which a line of the log could show (audit 30/12 S30.d1).
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target").field("host", &self.host).field("port", &self.port).field("user", &self.user).field("password", &"***").field("secure", &self.secure).finish()
+    }
 }
 
 pub struct Server {
