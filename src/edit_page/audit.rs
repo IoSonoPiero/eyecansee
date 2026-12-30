@@ -235,7 +235,7 @@ fn late_confirmation_goes_to_no_other_page() {
     let w = h.app.editor.as_mut().unwrap();
     let target = w.path.clone();
     w.preparing = true;
-    w.overwritten.start(target.clone());
+    w.overwritten.start(target.clone(), w.doc.clone());
     h.app.on_edit_prepared(asked, Err(("error-detail", "made up".into())));
     h.app.on_edit_written(asked, super::Written::of(target.clone(), b"made up"), true);
     assert!(h.app.editor.as_ref().is_some_and(|w| w.preparing) && h.app.error.is_none(), "the error of the page closed");

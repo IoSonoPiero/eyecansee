@@ -12,6 +12,7 @@ use eframe::egui;
 use super::Window;
 use super::work::{Done, Job};
 use crate::actions::Act;
+use crate::edit::doc::Doc;
 use crate::edit::save::{Depth, Plan};
 use crate::meta_strip::Keep;
 use crate::kept::Send;
@@ -58,12 +59,14 @@ impl Written {
 pub(crate) struct Marks {
     pub(super) done: Option<Written>,
     sending: Option<Written>,
+    /// The document of the save under way.
+    doc: Option<Doc>,
 }
 
 impl Marks {
-    /// A save confirmed, to `path`: the file is not made yet.
-    fn start(&mut self, path: String) {
-        self.sending = Some(Written { path, sha: [0; 32], page: None });
+    /// A save of `doc` confirmed, to `path`: the file is not made yet.
+    fn start(&mut self, path: String, doc: Doc) {
+        (self.sending, self.doc) = (Some(Written { path, sha: [0; 32], page: None }), Some(doc));
     }
 
     /// The file of the save under way made: what it will be once sent.
@@ -73,16 +76,15 @@ impl Marks {
         }
     }
 
-    /// The save of `path` ended (`ok`); `true` if it was this one. Only one that went well becomes
-    /// the file written: a failure leaves the one before, or none.
-    fn ended(&mut self, path: &str, ok: bool) -> bool {
-        if !self.sending.as_ref().is_some_and(|m| m.path == path) {
-            return false;
+    /// The save of `path` ended (`ok`): the document it wrote, if it was this one. Only one that
+    /// went well becomes the file written: a failure leaves the one before, or none.
+    fn ended(&mut self, path: &str, ok: bool) -> Option<Doc> {
+        self.sending.as_ref().filter(|m| m.path == path)?;
+        if !ok {
+            return self.doc.clone();
         }
-        if ok {
-            self.done = self.sending.take();
-        }
-        true
+        self.done = self.sending.take();
+        self.doc.take()
     }
 
     fn paths(&self) -> impl Iterator<Item = &str> {
@@ -408,7 +410,7 @@ impl App {
         }
         // Where it goes, at once (the button waits while it is sent); what it wrote once
         // the file is made (`Msg::EditWritten`); the file written once sent (`edit_saved`).
-        if p.over { &mut w.overwritten } else { &mut w.copy }.start(target.clone());
+        if p.over { &mut w.overwritten } else { &mut w.copy }.start(target.clone(), p.doc.clone());
         self.rt.spawn(crate::save_end::under_way(async move {
             let r = job.await;
             let _ = tx.send(crate::loader::replaced(base, target, r));
@@ -573,11 +575,14 @@ impl Window {
                     }
                     log!("edit: made {target:?} ({} bytes)", data.len());
                     let _ = tx.send(crate::loader::Msg::EditWritten(asked, Written { page, ..Written::of(target.clone(), &data) }, over));
-                    let (bytes, name) = (data.clone(), target.clone());
                     let picture = shown.then(|| {
+                        let (bytes, name) = (data.clone(), target.clone());
                         tokio::task::spawn_blocking(move || {
                             // The page edited, not the first of the file.
-                            let bytes = part.map_or_else(|| bytes.clone(), |page| super::pages::first(bytes.clone(), page.at));
+                            let bytes = match part {
+                                Some(page) => super::pages::first(bytes, page.at),
+                                None => bytes,
+                            };
                             crate::decode::decode(&bytes, &name).map(crate::mipmap::Halved::of)
                         })
                     });
@@ -632,12 +637,10 @@ impl Window {
     /// nothing changed since). One that failed leaves something to save: closing asks again, and
     /// the next save goes where it would have gone before it (issue #86).
     fn saved_to(&mut self, path: &str, ok: bool) -> bool {
-        if !(self.copy.ended(path, ok) || self.overwritten.ended(path, ok)) {
-            return false;
-        }
+        let Some(doc) = self.copy.ended(path, ok).or_else(|| self.overwritten.ended(path, ok)) else { return false };
         let closing = std::mem::take(&mut self.closing);
-        if !ok && let Some(h) = &mut self.history {
-            h.unsaved();
+        if let Some(h) = &mut self.history {
+            if ok { h.sent(doc) } else { h.unsaved() }
         }
         ok && closing && !self.changed()
     }
@@ -1070,7 +1073,7 @@ mod tests {
         h.push(w.doc.clone());
         h.saved(w.doc.clone());
         (w.history, w.closing) = (Some(h), closing);
-        w.copy.start("p/a (edited).jpg".into());
+        w.copy.start("p/a (edited).jpg".into(), w.doc.clone());
         w
     }
 
@@ -1096,6 +1099,21 @@ mod tests {
         assert!(!w.saved_to(copy, true) && w.changed());
     }
 
+    /// A save that failed, then sent by Try again: the document it wrote is saved, and closing
+    /// asks nothing; a change made since is still to save.
+    #[test]
+    fn a_save_sent_again_is_saved() {
+        let copy = "p/a (edited).jpg";
+        let mut w = page(false);
+        assert!(!w.saved_to(copy, false) && w.changed(), "failed");
+        assert!(!w.saved_to(copy, true));
+        assert!(!w.changed(), "sent at the second try, still to save");
+        let mut w = page(false);
+        assert!(!w.saved_to(copy, false));
+        w.doc.objects.push(cover(9.0));
+        assert!(!w.saved_to(copy, true) && w.changed(), "the change made since");
+    }
+
     /// Issue #86: a save that failed is not the file written. Without a copy before, the next
     /// save makes a new one (the button says Save copy); after one that went well, the next updates
     /// that one. The order of the messages: the file made (`made`), then the end of sending.
@@ -1111,12 +1129,12 @@ mod tests {
         assert!(!w.saved_to(copy, true));
         assert_eq!(w.copy.done.as_ref().map(|m| m.sha), Some(sha256(b"first")));
         // A second save to the same copy fails: the first stays the copy written.
-        w.copy.start(copy.into());
+        w.copy.start(copy.into(), w.doc.clone());
         w.copy.made(Written::of(copy.into(), b"second"));
         assert!(!w.saved_to(copy, false));
         assert_eq!(w.copy.done.as_ref().map(|m| (m.path.as_str(), m.sha)), Some((copy, sha256(b"first"))));
         // An Overwrite that fails: nothing written over the original, the copy as it was.
-        w.overwritten.start("p/a.jpg".into());
+        w.overwritten.start("p/a.jpg".into(), w.doc.clone());
         assert!(!w.saved_to("p/a.jpg", false));
         assert!(w.overwritten.done.is_none());
         assert_eq!(w.copy.done.as_ref().map(|m| m.sha), Some(sha256(b"first")));
