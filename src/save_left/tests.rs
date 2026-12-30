@@ -69,12 +69,11 @@ fn as_set(local_permanent: bool) -> Goes {
 }
 
 /// The items of the trash of the system, by the name each goes back to, with their content: the test's
-/// own trash, as the list has those of every disk there (a photo in the trash of a USB stick, 25/12).
+/// own (`trashed`), as the list has those of every disk there (a photo in the trash of a USB stick, 25/12).
 #[cfg(target_os = "linux")]
 fn in_the_trash() -> Vec<(String, String)> {
-    let own = std::env::var("XDG_DATA_HOME").unwrap();
     let held = |i: &::trash::TrashItem| std::fs::read_to_string(Path::new(&i.id).parent().unwrap().with_file_name("files").join(Path::new(&i.id).file_stem().unwrap())).unwrap();
-    let mut all: Vec<_> = ::trash::os_limited::list().unwrap().iter().filter(|i| Path::new(&i.id).starts_with(&own)).map(|i| (i.original_path().file_name().unwrap().to_string_lossy().into_owned(), held(i))).collect();
+    let mut all: Vec<_> = crate::test_live::trashed(&guard()).iter().map(|i| (i.original_path().file_name().unwrap().to_string_lossy().into_owned(), held(i))).collect();
     all.sort();
     all
 }
@@ -273,7 +272,7 @@ fn to_the_trash_of_the_system_once() {
     p.has(&[("copy.jpg", "saved"), ("link.jpg", "saved"), ("other.jpg", "saved")], "left hidden");
     let one = |n: &str| (n.to_string(), "original".to_string());
     assert_eq!(in_the_trash(), [one("copy.jpg"), one("link.jpg"), ("other (2).jpg".into(), "originaL".into()), one("other.jpg")]);
-    let items = ::trash::os_limited::list().unwrap().into_iter().filter(|i| i.name.to_string_lossy() == "other (2).jpg");
+    let items = crate::test_live::trashed(&p.dir).into_iter().filter(|i| i.name.to_string_lossy() == "other (2).jpg");
     ::trash::os_limited::restore_all(items).unwrap();
     p.has(&[("copy.jpg", "saved"), ("link.jpg", "saved"), ("other (2).jpg", "originaL"), ("other.jpg", "saved")], "put back");
 }

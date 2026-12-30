@@ -354,6 +354,8 @@ impl Server {
     /// A new connection, logged in, binary transfers, passive mode to the server's own address.
     async fn connect(&self) -> Result<Stream, Error> {
         let t = &self.target;
+        #[cfg(test)]
+        crate::test_live::host(&t.host)?;
         let label = self.label();
         let started = std::time::Instant::now();
         let connecting = Stream::connect(format!("{}:{}", t.host, t.port));
@@ -1257,16 +1259,15 @@ pub(crate) mod tests {
     /// `<dir>link-file/` (`foto.jpg`, a link to `../collegamenti/uno.jpg`, made for the test with
     /// `symlink` of sftp and removed after: on 2026-11-21 it was). Nothing is written on the
     /// server. Plain FTP, the address from the environment:
-    /// `EYECANSEE_FTP_HOST=… EYECANSEE_FTP_USER=… EYECANSEE_FTP_PASSWORD=… EYECANSEE_FTP_DIR=prove-078/
+    /// `EYECANSEE_FTP_HOST=127.0.0.1 EYECANSEE_FTP_PORT=… EYECANSEE_FTP_USER=… EYECANSEE_FTP_PASSWORD=… EYECANSEE_FTP_DIR=prove-078/
     /// cargo test ftp_links_live -- --ignored --nocapture`
     #[test]
-    #[ignore = "needs a real FTP server: EYECANSEE_FTP_HOST"]
+    #[ignore = "needs the FTP server of a test container: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, _DIR"]
     fn ftp_links_live() {
         use crate::source::Store;
         use crate::transfer::{Clip, Progress, run};
-        let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
-        let target = super::Target { host: var("EYECANSEE_FTP_HOST"), port: 21, user: var("EYECANSEE_FTP_USER"), password: var("EYECANSEE_FTP_PASSWORD"), secure: false };
-        let top = var("EYECANSEE_FTP_DIR");
+        let target = crate::test_live::ftp_target();
+        let top = std::env::var("EYECANSEE_FTP_DIR").expect("EYECANSEE_FTP_DIR not set");
         let dir = std::env::temp_dir().join(format!("eyecansee-ftp-live-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

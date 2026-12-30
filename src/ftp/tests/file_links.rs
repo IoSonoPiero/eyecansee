@@ -94,6 +94,8 @@ fn ftplf_proftpd_live() {
     let server = super::proftpd_live::live_server();
     let dir = std::env::temp_dir().join(format!("eyecansee-ftplf-live-{}", std::process::id()));
     tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let real = server.names("lf-real/").await.unwrap();
+        assert!(real.contains("short.txt") && real.contains("long.bin"), "the server's data is not there: {real:?}");
         for cut in [false, true] {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();

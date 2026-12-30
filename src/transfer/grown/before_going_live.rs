@@ -4,7 +4,6 @@
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::source::Deletion;
 use crate::transfer::last_look::{AHEAD, ASKED, NEVER, SIZES};
 
 /// `paths` moved from `op` into `to`.
@@ -33,32 +32,32 @@ fn spb_move_speed_live() {
     rt().block_on(async {
         let (op, home, _) = crate::kept::tests::server(var).await;
         let top = format!("{home}eyecansee-spb-{}/", std::process::id());
-        op.create_dir(&top).await.unwrap();
-        for round in 0..rounds {
-            for i in 0..6 {
-                let ((way, _), whole) = (ways[(i + round) % 3], i < 3);
-                let from = format!("{top}{round}-{i}/");
-                op.create_dir(&from).await.unwrap();
-                let paths: Vec<String> = (0..files).map(|n| format!("{from}{n:04}.jpg")).collect();
-                let made: Vec<_> = futures_util::stream::iter(&paths).map(|f| op.write_chunks(f, size as u64, crate::replace::whole(vec![7; size]))).buffer_unordered(4).collect().await;
-                let made = made.into_iter().find_map(Result::err);
-                let to = format!("to/{round}-{i}");
-                std::fs::create_dir_all(d.0.join(&to)).unwrap();
-                ASKED.store(way, Ordering::Relaxed);
-                let paths = if whole { vec![from.clone()] } else { paths };
-                let (r, p, time) = moved(&op, "test-spb://", &paths, (&d.store(&to), "test-local://", ""), &HashMap::new()).await;
-                ASKED.store(AHEAD, Ordering::Relaxed);
-                // A server that went silent meanwhile: not a measure, and an original it did not
-                // tell of has to stay.
-                let clean = made.is_none() && r.is_ok() && p.files.load(Ordering::Relaxed) == files && p.kept.load(Ordering::Relaxed) == 0;
-                println!("folder {whole}, way {way}: {time:.1?}{}", if clean { String::new() } else { format!(", left out: {made:?}, {r:?}, {:?}, kept {:?}", not_read(&p), p.kept) });
-                if clean {
-                    took.entry((whole, way)).or_default().push(time.as_secs_f64());
+        crate::test_live::in_a_folder(&op, &top, async {
+            for round in 0..rounds {
+                for i in 0..6 {
+                    let ((way, _), whole) = (ways[(i + round) % 3], i < 3);
+                    let from = format!("{top}{round}-{i}/");
+                    op.create_dir(&from).await.unwrap();
+                    let paths: Vec<String> = (0..files).map(|n| format!("{from}{n:04}.jpg")).collect();
+                    let made: Vec<_> = futures_util::stream::iter(&paths).map(|f| op.write_chunks(f, size as u64, crate::replace::whole(vec![7; size]))).buffer_unordered(4).collect().await;
+                    let made = made.into_iter().find_map(Result::err);
+                    let to = format!("to/{round}-{i}");
+                    std::fs::create_dir_all(d.0.join(&to)).unwrap();
+                    ASKED.store(way, Ordering::Relaxed);
+                    let paths = if whole { vec![from.clone()] } else { paths };
+                    let (r, p, time) = moved(&op, "test-spb://", &paths, (&d.store(&to), "test-local://", ""), &HashMap::new()).await;
+                    ASKED.store(AHEAD, Ordering::Relaxed);
+                    // A server that went silent meanwhile: not a measure, and an original it did not
+                    // tell of has to stay.
+                    let clean = made.is_none() && r.is_ok() && p.files.load(Ordering::Relaxed) == files && p.kept.load(Ordering::Relaxed) == 0;
+                    println!("folder {whole}, way {way}: {time:.1?}{}", if clean { String::new() } else { format!(", left out: {made:?}, {r:?}, {:?}, kept {:?}", not_read(&p), p.kept) });
+                    if clean {
+                        took.entry((whole, way)).or_default().push(time.as_secs_f64());
+                    }
                 }
             }
-        }
-        op.delete(&top, Deletion::Permanent).await.unwrap();
-        println!("{top:?} deleted: {}", !op.exists(top.trim_end_matches('/')).await);
+        })
+        .await;
     });
     for whole in [true, false] {
         println!("{var}, {files} files of {size} bytes, {}:", if whole { "their folder" } else { "one by one" });
@@ -83,37 +82,38 @@ fn spb_phone_live() {
         let phone = Store::Mtp(Arc::new(crate::mtp::Phone::new(&serial)));
         let storage = phone.list("").await.unwrap().dirs[0].clone();
         let top = format!("{storage}EyeCanSee-spb/");
-        assert!(!phone.exists(&top).await, "{top} already exists");
         let base = format!("mtp://{serial}/");
         let put = async |path: &str, data: &[u8]| phone.write_chunks(&format!("{top}{path}"), data.len() as u64, crate::replace::whole(data.to_vec())).await.unwrap();
         let read = async |path: &str| phone.read(&format!("{top}{path}")).await.ok().map(|b| b.to_vec());
-        for dir in ["", "one/", "two/", "f/", "two/f/", "pc/"] {
-            phone.create_dir(&format!("{top}{dir}")).await.unwrap();
-        }
-        let long = vec![7; 20 << 20];
-        for (path, data) in [("one/a.jpg", &b"photo"[..]), ("f/b.jpg", b"new"), ("f/c.jpg", b"third"), ("two/f/b.jpg", b"the old one"), ("pc/a.jpg", b"photo"), ("pc/b.mp4", &long)] {
-            put(path, data).await;
-        }
-        let two = format!("{top}two/");
-        let inside = moved(&phone, &base, &[format!("{top}one/a.jpg")], (&phone, &base, &two), &HashMap::new()).await;
-        let merged = moved(&phone, &base, &[format!("{top}f/")], (&phone, &base, &two), &HashMap::from([(format!("{top}f/"), Choice::Replace)])).await;
-        println!("inside: {:?}, {:?} not read; merged: {:?}, {:?} not read", inside.0, not_read(&inside.1), merged.0, not_read(&merged.1));
-        let there = [read("two/a.jpg").await, read("two/f/b.jpg").await, read("two/f/c.jpg").await];
-        let left = (phone.exists(&format!("{top}one/a.jpg")).await, phone.exists(&format!("{top}f")).await);
+        crate::test_live::in_a_folder(&phone, &top, async {
+            for dir in ["one/", "two/", "f/", "two/f/", "pc/"] {
+                phone.create_dir(&format!("{top}{dir}")).await.unwrap();
+            }
+            let long = vec![7; 20 << 20];
+            for (path, data) in [("one/a.jpg", &b"photo"[..]), ("f/b.jpg", b"new"), ("f/c.jpg", b"third"), ("two/f/b.jpg", b"the old one"), ("pc/a.jpg", b"photo"), ("pc/b.mp4", &long)] {
+                put(path, data).await;
+            }
+            let two = format!("{top}two/");
+            let inside = moved(&phone, &base, &[format!("{top}one/a.jpg")], (&phone, &base, &two), &HashMap::new()).await;
+            let merged = moved(&phone, &base, &[format!("{top}f/")], (&phone, &base, &two), &HashMap::from([(format!("{top}f/"), Choice::Replace)])).await;
+            println!("inside: {:?}, {:?} not read; merged: {:?}, {:?} not read", inside.0, not_read(&inside.1), merged.0, not_read(&merged.1));
+            let there = [read("two/a.jpg").await, read("two/f/b.jpg").await, read("two/f/c.jpg").await];
+            let left = (phone.exists(&format!("{top}one/a.jpg")).await, phone.exists(&format!("{top}f")).await);
 
-        let grow = || {
-            let more = "printf ', more' >> /sdcard/EyeCanSee-spb/pc/a.jpg";
-            assert!(std::process::Command::new("adb").args(["-s", &serial, "shell", more]).status().expect("adb").success());
-        };
-        let (_, r, p) = pasted(phone.clone(), &d.store("to"), &[&format!("{top}pc/")], true, |p| p.files.load(Ordering::Relaxed) >= 1, grow).await;
-        let grown = read("pc/a.jpg").await;
-        let video = phone.exists(&format!("{top}pc/b.mp4")).await;
-        phone.delete(&top, Deletion::Permanent).await.unwrap();
-        println!("to the computer: {r:?}, not read {:?}; here {:?}; {top:?} deleted: {}", not_read(&p), d.names("to/pc"), !phone.exists(top.trim_end_matches('/')).await);
-        assert_eq!((inside.0, merged.0, left), (Ok(()), Ok(()), (false, false)));
-        assert_eq!(there.map(|t| t.map(|t| String::from_utf8(t).unwrap())), ["photo", "new", "third"].map(|t| Some(t.to_string())));
-        assert_eq!((r, not_read(&p)), (Ok(()), vec![(format!("{top}pc/a.jpg"), GREW)]));
-        assert_eq!((grown.as_deref(), video, d.names("to/pc")), (Some(&b"photo, more"[..]), false, vec!["b.mp4".to_string()]));
+            let grow = || {
+                let more = "printf ', more' >> /sdcard/EyeCanSee-spb/pc/a.jpg";
+                assert!(std::process::Command::new("adb").args(["-s", &serial, "shell", more]).status().expect("adb").success());
+            };
+            let (_, r, p) = pasted(phone.clone(), &d.store("to"), &[&format!("{top}pc/")], true, |p| p.files.load(Ordering::Relaxed) >= 1, grow).await;
+            let grown = read("pc/a.jpg").await;
+            let video = phone.exists(&format!("{top}pc/b.mp4")).await;
+            println!("to the computer: {r:?}, not read {:?}; here {:?}", not_read(&p), d.names("to/pc"));
+            assert_eq!((inside.0, merged.0, left), (Ok(()), Ok(()), (false, false)));
+            assert_eq!(there.map(|t| t.map(|t| String::from_utf8(t).unwrap())), ["photo", "new", "third"].map(|t| Some(t.to_string())));
+            assert_eq!((r, not_read(&p)), (Ok(()), vec![(format!("{top}pc/a.jpg"), GREW)]));
+            assert_eq!((grown.as_deref(), video, d.names("to/pc")), (Some(&b"photo, more"[..]), false, vec!["b.mp4".to_string()]));
+        })
+        .await;
     });
 }
 
@@ -124,7 +124,7 @@ fn spb_phone_live() {
 #[ignore = "needs a folder on a gvfs mount, of a phone or a server: EYECANSEE_GVFS_DIR"]
 fn spb_gvfs_live() {
     let d = Folders::new("gvfs-ways");
-    let there = Folders(PathBuf::from(std::env::var("EYECANSEE_GVFS_DIR").expect("EYECANSEE_GVFS_DIR")).join(format!("eyecansee-spb-{}", std::process::id())));
+    let there = Folders(crate::test_live::gvfs("EYECANSEE_GVFS_DIR").join(format!("eyecansee-spb-{}", std::process::id())));
     std::fs::create_dir(&there.0).unwrap();
     // Under what gvfs asks at once: an SFTP server was seen to drop its connection over 256 KB.
     let data: Vec<u8> = (0..200_000).map(|i| (i % 251) as u8).collect();

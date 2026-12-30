@@ -897,6 +897,7 @@ pub(crate) mod tests {
     #[cfg(target_os = "linux")]
     #[ignore = "mounts a made-up disk: run inside unshare"]
     fn a_disk_unmounted_goes_home_live() {
+        crate::test_live::own_mounts();
         if own_folder("folder_gone::tests::a_disk_unmounted_goes_home_live") {
             return;
         }

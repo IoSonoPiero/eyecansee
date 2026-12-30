@@ -714,6 +714,11 @@ pub struct Seen {
     /// RETR of the files of `disk`, and their bytes sent.
     pub retrs: AtomicUsize,
     pub sent: std::sync::atomic::AtomicU64,
+    /// Not 0: of a file of `disk` no more than these bytes are sent until the client closes the data
+    /// connection, as one that wants no more of it does.
+    pub hold: std::sync::atomic::AtomicU64,
+    /// The transfers of `disk` the client cut before their end ("426").
+    pub cuts: AtomicUsize,
     /// Every SIZE and CWD, with its path, in order.
     pub asked: Mutex<Vec<String>>,
     /// The server stopped answering (a STOR of `mute-up`): neither the connections open nor new ones.

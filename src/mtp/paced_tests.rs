@@ -171,7 +171,9 @@ fn mt62_listings_and_thumbnails_while_a_big_file_goes() {
     let (asked, base, big) = (Arc::<AtomicUsize>::default(), format!("mtp://{}/", v.serial), format!("{DCIM}big.mp4"));
     let (sent, seen) = rt.block_on(async {
         let meanwhile = async {
+            let wait = crate::test_wait::Wait::new();
             while asked.load(Ordering::Relaxed) < 2 {
+                wait.check(|| "two pieces of the file asked for".into());
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
             let picture = format!("{DCIM}a.jpg");
@@ -203,7 +205,9 @@ fn mt62_listings_and_thumbnails_while_a_big_file_goes() {
             }
         };
         let meanwhile = async {
+            let wait = crate::test_wait::Wait::new();
             while read.load(Ordering::Relaxed) < MIB as usize {
+                wait.check(|| "the first MiB read from the phone".into());
                 tokio::task::yield_now().await;
             }
             phone.list(DCIM).await.unwrap();

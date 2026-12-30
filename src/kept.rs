@@ -898,7 +898,7 @@ pub(crate) mod tests {
     /// The server of the variable `var` (EYECANSEE_SFTP or EYECANSEE_FTP), the folder where the
     /// tests make theirs (its home, or the folder of the address), its address without the password.
     pub(crate) async fn server(var: &str) -> (Store, String, String) {
-        let url = std::env::var(var).unwrap_or_else(|_| panic!("{var} not set"));
+        let url = crate::test_live::address(var);
         {
             let mut s = source::open(&url).unwrap();
             // A key with a passphrase, as a saved server has it (never the system's agent):
@@ -923,57 +923,58 @@ pub(crate) mod tests {
     async fn edit_live(root: &std::path::Path, op: &Store, dir: &str, url: &str) {
         {
             println!("{url}: {dir}");
-            op.create_dir(dir).await.unwrap();
-            let put = |path: String, data: &'static [u8]| async move { crate::replace::write_whole(op, &path, data.to_vec()).await.unwrap() };
-            put(format!("{dir}a.jpg"), b"original").await;
-            let send = |path: String, data: &'static [u8], how| {
-                let (root, url) = (root.to_path_buf(), url.to_string());
-                async move { send_in(Some(root), op, &url, &path, data.to_vec(), source::Deletion::TrashFolder, how, None).await }
-            };
-            // The copy, then the same name again: refused, kept.
-            send(format!("{dir}a (edited).jpg"), b"copy", Send::Create).await.unwrap_or_else(|_| panic!("copy not written"));
-            assert_eq!(op.read(&format!("{dir}a (edited).jpg")).await.unwrap(), b"copy");
-            let Err((e, Some(k))) = send(format!("{dir}a (edited).jpg"), b"again", Send::Create).await else { panic!("written over the copy") };
-            assert_eq!((e.0, k.send), ("error-exists", Send::Create));
-            assert_eq!(op.read(&format!("{dir}a (edited).jpg")).await.unwrap(), b"copy");
-            // Update copy: the same copy written again, the old one not trashed.
-            send(format!("{dir}a (edited).jpg"), b"copy 2", Send::Again).await.unwrap_or_else(|_| panic!("copy not updated"));
-            assert_eq!(op.read(&format!("{dir}a (edited).jpg")).await.unwrap(), b"copy 2");
-            // Overwrite: the original into the trash of the folder.
-            send(format!("{dir}a.jpg"), b"new", Send::Keeping).await.unwrap_or_else(|_| panic!("not overwritten"));
-            assert_eq!(op.read(&format!("{dir}a.jpg")).await.unwrap(), b"new");
-            assert_eq!(op.read(&format!("{dir}{}/a.jpg", crate::trash::TRASH_DIR)).await.unwrap(), b"original");
-            // Overwrite again: over what was written, the trash keeps only the true original.
-            send(format!("{dir}a.jpg"), b"newer", Send::Again).await.unwrap_or_else(|_| panic!("not overwritten again"));
-            assert_eq!(op.read(&format!("{dir}a.jpg")).await.unwrap(), b"newer");
-            assert_eq!(op.read(&format!("{dir}{}/a.jpg", crate::trash::TRASH_DIR)).await.unwrap(), b"original");
-            let trashed: Vec<String> = op.names(&format!("{dir}{}/", crate::trash::TRASH_DIR)).await.unwrap().into_iter().collect();
-            println!("trash after two overwrites and an update: {trashed:?}");
-            assert!(!trashed.iter().any(|n| n.contains("edited") || n.contains("new")), "{trashed:?}");
-            // Only over the file seen: another one of the name stays, with its bytes and its date. Of
-            // another length: written in the same second, one as long is the file seen (`Seen::same`).
-            let seen = Seen::of(op, &format!("{dir}a.jpg")).await.with(crate::tiff_file::mark::sha256(b"newer"));
-            println!("{url}: {:?}", seen.stamp);
-            let over = async |seen: &Seen| send_in(Some(root.to_path_buf()), op, url, &format!("{dir}a.jpg"), b"seen".to_vec(), source::Deletion::Permanent, Send::Replace, Some(seen)).await;
-            op.rename(&format!("{dir}a.jpg"), "c.jpg").await.unwrap();
-            put(format!("{dir}a.jpg"), b"another one").await;
-            assert_eq!(over(&seen).await.unwrap_err().0.0, "save-changed-meanwhile");
-            assert_eq!((op.read(&format!("{dir}a.jpg")).await.unwrap(), op.read(&format!("{dir}c.jpg")).await.unwrap()), (b"another one".to_vec(), b"newer".to_vec()));
-            op.delete(&format!("{dir}a.jpg"), source::Deletion::Permanent).await.unwrap();
-            op.rename(&format!("{dir}c.jpg"), "a.jpg").await.unwrap();
-            over(&seen).await.unwrap_or_else(|e| panic!("{:?}", e.0));
-            assert_eq!(op.read(&format!("{dir}a.jpg")).await.unwrap(), b"seen");
-            // A trash that cannot be made: the original stays, nothing hidden is left.
-            op.create_dir(&format!("{dir}b/")).await.unwrap();
-            put(format!("{dir}b/a.jpg"), b"original").await;
-            put(format!("{dir}b/{}", crate::trash::TRASH_DIR), b"a file").await;
-            let Err((e, Some(k))) = send(format!("{dir}b/a.jpg"), b"new", Send::Keeping).await else { panic!("overwritten without a trash") };
-            println!("blocked trash: {e:?}");
-            assert_eq!((op.read(&format!("{dir}b/a.jpg")).await.unwrap(), k.send), (b"original".to_vec(), Send::Keeping));
-            let mut names: Vec<String> = op.names(&format!("{dir}b/")).await.unwrap().into_iter().collect();
-            names.sort();
-            assert_eq!(names, [crate::trash::TRASH_DIR, "a.jpg"]);
-            op.delete(dir, source::Deletion::Permanent).await.unwrap();
+            crate::test_live::in_a_folder(op, dir, async {
+                let put = |path: String, data: &'static [u8]| async move { crate::replace::write_whole(op, &path, data.to_vec()).await.unwrap() };
+                put(format!("{dir}a.jpg"), b"original").await;
+                let send = |path: String, data: &'static [u8], how| {
+                    let (root, url) = (root.to_path_buf(), url.to_string());
+                    async move { send_in(Some(root), op, &url, &path, data.to_vec(), source::Deletion::TrashFolder, how, None).await }
+                };
+                // The copy, then the same name again: refused, kept.
+                send(format!("{dir}a (edited).jpg"), b"copy", Send::Create).await.unwrap_or_else(|_| panic!("copy not written"));
+                assert_eq!(op.read(&format!("{dir}a (edited).jpg")).await.unwrap(), b"copy");
+                let Err((e, Some(k))) = send(format!("{dir}a (edited).jpg"), b"again", Send::Create).await else { panic!("written over the copy") };
+                assert_eq!((e.0, k.send), ("error-exists", Send::Create));
+                assert_eq!(op.read(&format!("{dir}a (edited).jpg")).await.unwrap(), b"copy");
+                // Update copy: the same copy written again, the old one not trashed.
+                send(format!("{dir}a (edited).jpg"), b"copy 2", Send::Again).await.unwrap_or_else(|_| panic!("copy not updated"));
+                assert_eq!(op.read(&format!("{dir}a (edited).jpg")).await.unwrap(), b"copy 2");
+                // Overwrite: the original into the trash of the folder.
+                send(format!("{dir}a.jpg"), b"new", Send::Keeping).await.unwrap_or_else(|_| panic!("not overwritten"));
+                assert_eq!(op.read(&format!("{dir}a.jpg")).await.unwrap(), b"new");
+                assert_eq!(op.read(&format!("{dir}{}/a.jpg", crate::trash::TRASH_DIR)).await.unwrap(), b"original");
+                // Overwrite again: over what was written, the trash keeps only the true original.
+                send(format!("{dir}a.jpg"), b"newer", Send::Again).await.unwrap_or_else(|_| panic!("not overwritten again"));
+                assert_eq!(op.read(&format!("{dir}a.jpg")).await.unwrap(), b"newer");
+                assert_eq!(op.read(&format!("{dir}{}/a.jpg", crate::trash::TRASH_DIR)).await.unwrap(), b"original");
+                let trashed: Vec<String> = op.names(&format!("{dir}{}/", crate::trash::TRASH_DIR)).await.unwrap().into_iter().collect();
+                println!("trash after two overwrites and an update: {trashed:?}");
+                assert!(!trashed.iter().any(|n| n.contains("edited") || n.contains("new")), "{trashed:?}");
+                // Only over the file seen: another one of the name stays, with its bytes and its date. Of
+                // another length: written in the same second, one as long is the file seen (`Seen::same`).
+                let seen = Seen::of(op, &format!("{dir}a.jpg")).await.with(crate::tiff_file::mark::sha256(b"newer"));
+                println!("{url}: {:?}", seen.stamp);
+                let over = async |seen: &Seen| send_in(Some(root.to_path_buf()), op, url, &format!("{dir}a.jpg"), b"seen".to_vec(), source::Deletion::Permanent, Send::Replace, Some(seen)).await;
+                op.rename(&format!("{dir}a.jpg"), "c.jpg").await.unwrap();
+                put(format!("{dir}a.jpg"), b"another one").await;
+                assert_eq!(over(&seen).await.unwrap_err().0.0, "save-changed-meanwhile");
+                assert_eq!((op.read(&format!("{dir}a.jpg")).await.unwrap(), op.read(&format!("{dir}c.jpg")).await.unwrap()), (b"another one".to_vec(), b"newer".to_vec()));
+                op.delete(&format!("{dir}a.jpg"), source::Deletion::Permanent).await.unwrap();
+                op.rename(&format!("{dir}c.jpg"), "a.jpg").await.unwrap();
+                over(&seen).await.unwrap_or_else(|e| panic!("{:?}", e.0));
+                assert_eq!(op.read(&format!("{dir}a.jpg")).await.unwrap(), b"seen");
+                // A trash that cannot be made: the original stays, nothing hidden is left.
+                op.create_dir(&format!("{dir}b/")).await.unwrap();
+                put(format!("{dir}b/a.jpg"), b"original").await;
+                put(format!("{dir}b/{}", crate::trash::TRASH_DIR), b"a file").await;
+                let Err((e, Some(k))) = send(format!("{dir}b/a.jpg"), b"new", Send::Keeping).await else { panic!("overwritten without a trash") };
+                println!("blocked trash: {e:?}");
+                assert_eq!((op.read(&format!("{dir}b/a.jpg")).await.unwrap(), k.send), (b"original".to_vec(), Send::Keeping));
+                let mut names: Vec<String> = op.names(&format!("{dir}b/")).await.unwrap().into_iter().collect();
+                names.sort();
+                assert_eq!(names, [crate::trash::TRASH_DIR, "a.jpg"]);
+            })
+            .await;
             assert_eq!(op.check_dir(dir).await.unwrap_err().0, source::NOT_FOUND);
             println!("{url}: all done, {dir} deleted");
         }

@@ -218,8 +218,7 @@ fn the_same_trash_as_the_crate() {
             }
         }
         all.sort();
-        // Not those of the other disks there.
-        let listed: Vec<_> = ::trash::os_limited::list().unwrap().into_iter().filter(|i| Path::new(&i.id).starts_with(&trash)).collect();
+        let listed = crate::test_live::trashed(&run);
         let near = jiff::Timestamp::now().as_second();
         assert!(listed.iter().all(|i| (near - 600..=near + 1).contains(&i.time_deleted)), "{listed:?}");
         let mut from: Vec<_> = listed.iter().map(|i| i.original_path()).collect();

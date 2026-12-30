@@ -32,8 +32,7 @@ fn place() -> (Store, String, String) {
         let dir = std::env::var("MERGE94_DIR").expect("MERGE94_DIR not set (a folder of the phone)");
         return (Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial))), format!("mtp://{serial}/"), dir);
     }
-    let url = std::env::var("EYECANSEE_SFTP").expect("EYECANSEE_SFTP or EYECANSEE_MTP not set");
-    let s = crate::source::open(&url).unwrap();
+    let s = crate::source::open(&crate::test_live::address("EYECANSEE_SFTP")).unwrap();
     (s.op, s.base, s.dir)
 }
 
@@ -53,7 +52,7 @@ async fn pasted(pc: &Store, src: &str, to: &Store, base: &str, to_dir: &str, ove
 fn merge94_live() {
     let files: usize = std::env::var("MERGE94_FILES").map_or(300, |s| s.parse().unwrap());
     let size: usize = std::env::var("MERGE94_SIZE").map_or(20_000, |s| s.parse().unwrap());
-    let local = std::env::temp_dir().join(format!("eyecansee-merge94-{}", std::process::id()));
+    let local = crate::test_folders::Scratch::new("eyecansee-merge94");
     let folder = local.join("merge94");
     std::fs::create_dir_all(&folder).unwrap();
     // Made-up bytes, different in each file.
@@ -71,43 +70,43 @@ fn merge94_live() {
         };
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let work = format!("{dir}eyecansee-test-94-{secs}/");
-        to.create_dir(&work).await.unwrap();
-        let there = format!("{work}merge94/");
-        println!("{files} files of {size} bytes");
-        println!("paste into a new folder: {:?}", pasted(&pc, "merge94/", &to, &base, &work, false).await);
-        for run in 1..=2 {
-            println!("merge, every file replaced ({run}): {:?}", pasted(&pc, "merge94/", &to, &base, &work, true).await);
-        }
-        let t = Instant::now();
-        for i in 0..files {
-            to.exists(&format!("{there}img_{i:04}.jpg")).await;
-        }
-        println!("one round trip (a look at a file), each: {:?}", t.elapsed() / files as u32);
-        // 0.75.0's way: written over (a phone deletes the file there first, `Phone::upload`).
-        let t = Instant::now();
-        for i in 0..files {
-            let d = data(i);
-            to.write_chunks(&format!("{there}img_{i:04}.jpg"), d.len() as u64, chunks_of(&d)).await.unwrap();
-        }
-        println!("written over each: {:?}", t.elapsed());
-        // Today's way, its two halves timed apart.
-        let (mut writes, mut renames) = (Duration::ZERO, Duration::ZERO);
-        for i in 0..files {
-            let (path, d) = (format!("{there}img_{i:04}.jpg"), data(i));
-            let new = crate::source::save_names(&path).0;
-            let t = Instant::now();
-            to.write_chunks(&new, d.len() as u64, chunks_of(&d)).await.unwrap();
-            writes += t.elapsed();
-            let t = Instant::now();
-            match &to {
-                Store::Sftp(server) => server.rename_over(&new, &path).await.expect("posix-rename").unwrap(),
-                Store::Mtp(phone) => phone.put_in_place(&new, &path).await.unwrap(),
-                _ => unreachable!(),
+        crate::test_live::in_a_folder(&to, &work, async {
+            let there = format!("{work}merge94/");
+            println!("{files} files of {size} bytes");
+            println!("paste into a new folder: {:?}", pasted(&pc, "merge94/", &to, &base, &work, false).await);
+            for run in 1..=2 {
+                println!("merge, every file replaced ({run}): {:?}", pasted(&pc, "merge94/", &to, &base, &work, true).await);
             }
-            renames += t.elapsed();
-        }
-        println!("hidden + rename: writes {writes:?}, renames {renames:?}, together {:?}", writes + renames);
-        to.delete(&work, crate::source::Deletion::Permanent).await.unwrap();
+            let t = Instant::now();
+            for i in 0..files {
+                to.exists(&format!("{there}img_{i:04}.jpg")).await;
+            }
+            println!("one round trip (a look at a file), each: {:?}", t.elapsed() / files as u32);
+            // 0.75.0's way: written over (a phone deletes the file there first, `Phone::upload`).
+            let t = Instant::now();
+            for i in 0..files {
+                let d = data(i);
+                to.write_chunks(&format!("{there}img_{i:04}.jpg"), d.len() as u64, chunks_of(&d)).await.unwrap();
+            }
+            println!("written over each: {:?}", t.elapsed());
+            // Today's way, its two halves timed apart.
+            let (mut writes, mut renames) = (Duration::ZERO, Duration::ZERO);
+            for i in 0..files {
+                let (path, d) = (format!("{there}img_{i:04}.jpg"), data(i));
+                let new = crate::source::save_names(&path).0;
+                let t = Instant::now();
+                to.write_chunks(&new, d.len() as u64, chunks_of(&d)).await.unwrap();
+                writes += t.elapsed();
+                let t = Instant::now();
+                match &to {
+                    Store::Sftp(server) => server.rename_over(&new, &path).await.expect("posix-rename").unwrap(),
+                    Store::Mtp(phone) => phone.put_in_place(&new, &path).await.unwrap(),
+                    _ => unreachable!(),
+                }
+                renames += t.elapsed();
+            }
+            println!("hidden + rename: writes {writes:?}, renames {renames:?}, together {:?}", writes + renames);
+        })
+        .await;
     });
-    std::fs::remove_dir_all(&local).unwrap();
 }

@@ -32,6 +32,8 @@ passed=() failed=() skipped=()
 missing() {
     local need v
     need=$(sed 's/\[[^]]*\]//g' <<<"$2" | grep -oE 'EYECANSEE_[A-Z_]+|[A-Z][A-Z0-9_]+(=<)' | tr -d '=<' | sort -u)
+    # In place of ~/.ssh, which the tests never use.
+    [[ $1 == sftp ]] && need+=" EYECANSEE_SSH_DIR"
     for v in $need; do
         case $v in EYECANSEE_MTP | EYECANSEE_SFTP | EYECANSEE_FTP) [[ $v == "${var[$1]}" ]] || continue ;; esac
         [[ -n "${!v:-}" ]] || { echo "$v not set"; return; }
@@ -55,7 +57,7 @@ run() {
     if [[ $? != 0 ]] || ! grep -q '1 passed' "$log"; then
         failed+=("$1 $2") && echo "FAILED"
         # The address of a server holds its password.
-        sed -E 's#(sftp|ftp)://[^ "]*#\1://…#g' "$log" | tail -n 40
+        sed -E 's#(sftp|ftps|ftp)://[^ "]*#\1://…#g' "$log" | tail -n 40
     elif why=$(sed -n 's/^SKIPPED [^:]*[^ ]*: //p' "$log" | head -n 1) && [[ -n $why ]]; then
         skipped+=("$1 $2: $why") && echo "skipped: $why"
     else

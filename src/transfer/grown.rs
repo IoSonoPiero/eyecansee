@@ -357,31 +357,32 @@ fn spg_sftp_live() {
     rt().block_on(async {
         let (op, home, _) = crate::kept::tests::server("EYECANSEE_SFTP").await;
         let top = format!("{home}eyecansee-spg-{}/", std::process::id());
-        op.create_dir(&top).await.unwrap();
-        for (name, size) in [("a.jpg", 200_000), ("b.jpg", 200_000), ("empty.jpg", 0)] {
-            op.write_chunks(&format!("{top}{name}"), size as u64, crate::replace::whole(vec![7; size])).await.unwrap();
-        }
-        let paths = ["a.jpg", "b.jpg", "empty.jpg"].map(|n| format!("{top}{n}")).to_vec();
-        let clip = Clip { op: op.clone(), base: "test-spg-live://".into(), paths, cut: true, text: String::new() };
-        let (p, choices, to) = (Progress::default(), HashMap::new(), d.store("to"));
-        let r = {
-            let mut pasting = Box::pin(run(&clip, &to, "test-local://", "", &choices, &p));
-            tokio::select! {
-                biased;
-                () = async { while !listed(&p) { tokio::task::yield_now().await } } => {}
-                r = &mut pasting => panic!("ended before the file grew: {r:?}"),
+        crate::test_live::in_a_folder(&op, &top, async {
+            for (name, size) in [("a.jpg", 200_000), ("b.jpg", 200_000), ("empty.jpg", 0)] {
+                op.write_chunks(&format!("{top}{name}"), size as u64, crate::replace::whole(vec![7; size])).await.unwrap();
             }
-            // The paste is not polled meanwhile: it is still at the first photo.
-            op.write_chunks(&format!("{top}b.jpg"), 230_000, crate::replace::whole(vec![7; 230_000])).await.unwrap();
-            pasting.await.1
-        };
-        let there = op.list(&top).await.map(|l| l.files.iter().map(|f| (name(&f.path).to_string(), f.size)).collect::<Vec<_>>());
-        let here: Vec<_> = d.names("to").iter().map(|n| (n.clone(), d.read(&format!("to/{n}")).unwrap().len())).collect();
-        op.delete(&top, crate::source::Deletion::Permanent).await.unwrap();
-        println!("{r:?}, not read {:?}; here {here:?}; still there {there:?}; {top:?} deleted: {}", not_read(&p), !op.exists(top.trim_end_matches('/')).await);
-        assert_eq!(there, Ok(vec![("b.jpg".to_string(), 230_000)]));
-        assert_eq!(here, [("a.jpg".to_string(), 200_000), ("empty.jpg".to_string(), 0)]);
-        assert_eq!((r, not_read(&p)), (Ok(()), vec![(format!("{top}b.jpg"), GREW)]));
+            let paths = ["a.jpg", "b.jpg", "empty.jpg"].map(|n| format!("{top}{n}")).to_vec();
+            let clip = Clip { op: op.clone(), base: "test-spg-live://".into(), paths, cut: true, text: String::new() };
+            let (p, choices, to) = (Progress::default(), HashMap::new(), d.store("to"));
+            let r = {
+                let mut pasting = Box::pin(run(&clip, &to, "test-local://", "", &choices, &p));
+                tokio::select! {
+                    biased;
+                    () = async { while !listed(&p) { tokio::task::yield_now().await } } => {}
+                    r = &mut pasting => panic!("ended before the file grew: {r:?}"),
+                }
+                // The paste is not polled meanwhile: it is still at the first photo.
+                op.write_chunks(&format!("{top}b.jpg"), 230_000, crate::replace::whole(vec![7; 230_000])).await.unwrap();
+                pasting.await.1
+            };
+            let there = op.list(&top).await.map(|l| l.files.iter().map(|f| (name(&f.path).to_string(), f.size)).collect::<Vec<_>>());
+            let here: Vec<_> = d.names("to").iter().map(|n| (n.clone(), d.read(&format!("to/{n}")).unwrap().len())).collect();
+            println!("{r:?}, not read {:?}; here {here:?}; still there {there:?}", not_read(&p));
+            assert_eq!(there, Ok(vec![("b.jpg".to_string(), 230_000)]));
+            assert_eq!(here, [("a.jpg".to_string(), 200_000), ("empty.jpg".to_string(), 0)]);
+            assert_eq!((r, not_read(&p)), (Ok(()), vec![(format!("{top}b.jpg"), GREW)]));
+        })
+        .await;
     });
 }
 
@@ -393,7 +394,7 @@ fn spg_sftp_live() {
 #[ignore = "needs a folder on a gvfs mount whose server refuses late.jpg at its end: EYECANSEE_GVFS_DIR"]
 fn spv_gvfs_live() {
     let d = Folders::new("gvfs");
-    let to = PathBuf::from(std::env::var("EYECANSEE_GVFS_DIR").expect("EYECANSEE_GVFS_DIR"));
+    let to = crate::test_live::gvfs("EYECANSEE_GVFS_DIR");
     let data = vec![7u8; 300_000];
     let mut stay = Vec::new();
     for name in ["whole.jpg", "late.jpg"] {

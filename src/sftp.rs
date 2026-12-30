@@ -153,7 +153,15 @@ impl Server {
         if let Some(s) = servers.iter().filter_map(Weak::upgrade).find(|s| s.target == target) {
             return s;
         }
-        let s = Arc::new(Server { target, ssh: None, conn: tokio::sync::Mutex::const_new(None) });
+        let s = Arc::new(Server {
+            target,
+            #[cfg(not(test))]
+            ssh: None,
+            // Never the user's.
+            #[cfg(test)]
+            ssh: Some(crate::test_live::ssh_dir()),
+            conn: tokio::sync::Mutex::const_new(None),
+        });
         servers.push(Arc::downgrade(&s));
         s
     }
@@ -806,7 +814,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "needs a real SFTP server: EYECANSEE_SFTP"]
     fn sftp_cut_live() {
-        let url = std::env::var("EYECANSEE_SFTP").expect("EYECANSEE_SFTP not set");
+        let url = crate::test_live::address("EYECANSEE_SFTP");
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let s = source::open(&url).unwrap();
             let Store::Sftp(server) = &s.op else { panic!("not SFTP") };
@@ -814,38 +822,63 @@ pub(crate) mod tests {
             let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
             let dir = format!("{}eyecansee-test-{secs}/", if s.home { &home } else { &s.dir });
             let (op, file) = (&s.op, format!("{dir}cut.bin"));
-            op.create_dir(&dir).await.unwrap();
-            let data: Vec<u8> = (0..256u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 11) as u8).collect();
-            let conn = || async { server.conn.lock().await.clone().expect("a connection") };
-            // The connection in use cut 200 ms after the start, as a stalled one is left; the
-            // operation must have gone on, on a new one.
-            let cut = |what: &'static str| async move {
-                let before = conn().await;
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                println!("{what}: cut: {:?}", before.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await);
-                before
-            };
-            let t = std::time::Instant::now();
-            let ((), before) = tokio::join!(write(op, &file, &data), cut("write"));
-            println!("write 256 MB with a cut: {:?}", t.elapsed());
-            assert!(!std::sync::Arc::ptr_eq(&before, &conn().await), "the write ended before the cut");
-            assert_eq!(op.size(&file).await.unwrap(), data.len() as u64);
-            let t = std::time::Instant::now();
-            let (part, before) = tokio::join!(op.read_range(&file, 1 << 20, 200 << 20), cut("range"));
-            println!("range of 200 MB with a cut: {:?}", t.elapsed());
-            assert!(!std::sync::Arc::ptr_eq(&before, &conn().await), "the read ended before the cut");
-            assert!(part.unwrap() == data[1 << 20..201 << 20], "range differs");
-            let t = std::time::Instant::now();
-            let (whole, before) = tokio::join!(op.read(&file), cut("read"));
-            println!("read 256 MB with a cut: {:?}", t.elapsed());
-            assert!(!std::sync::Arc::ptr_eq(&before, &conn().await), "the read ended before the cut");
-            assert!(whole.unwrap() == data, "read back differs");
-            op.delete(&dir, Deletion::Permanent).await.unwrap();
+            crate::test_live::in_a_folder(op, &dir, async {
+                let data: Vec<u8> = (0..256u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 11) as u8).collect();
+                let conn = || async { server.conn.lock().await.clone().expect("a connection") };
+                // The connection in use closed, as a stalled one is left, once the operation is under
+                // way on it; it must have gone on, on a new one.
+                let cut = async |what: &str, before: std::sync::Arc<super::Conn>| {
+                    println!("{what}: cut: {:?}", before.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await);
+                    before
+                };
+                let reading = async |what: &str| {
+                    let (before, wait) = (conn().await, crate::test_wait::Wait::new());
+                    let (mut answers, mut last) = (0, before.watch.heard.load(std::sync::atomic::Ordering::Relaxed));
+                    // The first answers may be of what comes before the bytes (the size of the file).
+                    while answers < 10 {
+                        wait.check(|| format!("{what}: ten answers of the server"));
+                        let heard = before.watch.heard.load(std::sync::atomic::Ordering::Relaxed);
+                        answers += usize::from(heard != std::mem::replace(&mut last, heard));
+                        tokio::task::yield_now().await;
+                    }
+                    cut(what, before).await
+                };
+                let t = std::time::Instant::now();
+                // Cut with 8 pieces taken of a channel that holds 4, and 248 still to give.
+                let (tx, rx) = tokio::sync::mpsc::channel(4);
+                let feed = async {
+                    let mut before = None;
+                    for (i, c) in data.chunks(1 << 20).enumerate() {
+                        if i == 8 {
+                            before = Some(cut("write", conn().await).await);
+                        }
+                        tx.send(Ok(Bytes::copy_from_slice(c))).await.unwrap();
+                    }
+                    drop(tx);
+                    before.unwrap()
+                };
+                let (written, before) = tokio::join!(op.write_chunks(&file, data.len() as u64, rx), feed);
+                written.unwrap();
+                println!("write 256 MB with a cut: {:?}", t.elapsed());
+                assert!(!std::sync::Arc::ptr_eq(&before, &conn().await), "the write ended before the cut");
+                assert_eq!(op.size(&file).await.unwrap(), data.len() as u64);
+                let t = std::time::Instant::now();
+                let (part, before) = tokio::join!(op.read_range(&file, 1 << 20, 200 << 20), reading("range"));
+                println!("range of 200 MB with a cut: {:?}", t.elapsed());
+                assert!(!std::sync::Arc::ptr_eq(&before, &conn().await), "the read ended before the cut");
+                assert!(part.unwrap() == data[1 << 20..201 << 20], "range differs");
+                let t = std::time::Instant::now();
+                let (whole, before) = tokio::join!(op.read(&file), reading("read"));
+                println!("read 256 MB with a cut: {:?}", t.elapsed());
+                assert!(!std::sync::Arc::ptr_eq(&before, &conn().await), "the read ended before the cut");
+                assert!(whole.unwrap() == data, "read back differs");
+            })
+            .await;
         });
     }
 
     fn server_live(var: &str) {
-        let url = std::env::var(var).unwrap_or_else(|_| panic!("{var} not set"));
+        let url = crate::test_live::address(var);
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let s = source::open(&url).unwrap();
             let t = std::time::Instant::now();
@@ -865,38 +898,39 @@ pub(crate) mod tests {
             // As the app: an address without a folder opens in the server's starting folder.
             let dir = format!("{}eyecansee-test-{secs}/", if s.home { &home } else { &s.dir });
             let op = &s.op;
-            op.create_dir(&dir).await.unwrap();
-            let data: Vec<u8> = (0..10u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
-            let t = std::time::Instant::now();
-            write(op, &format!("{dir}a.bin"), &data).await;
-            println!("write 10 MB: {:?}", t.elapsed());
-            assert_eq!(op.size(&format!("{dir}a.bin")).await.unwrap(), data.len() as u64);
-            let t = std::time::Instant::now();
-            assert!(op.read(&format!("{dir}a.bin")).await.unwrap() == data, "read back differs");
-            println!("read 10 MB: {:?}", t.elapsed());
-            let part = op.read_range(&format!("{dir}a.bin"), 5_000_000, 300_000).await.unwrap();
-            assert!(part == data[5_000_000..5_300_000], "range differs");
-            write(op, &format!("{dir}x.jpg"), b"not really a jpeg").await;
-            let l = op.list(&dir).await.unwrap();
-            assert_eq!(l.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), [format!("{dir}x.jpg")]);
-            // Renames: a file, never over another item, a folder; moves into new folders.
-            op.rename(&format!("{dir}x.jpg"), "y.jpg").await.unwrap();
-            assert_eq!(op.rename(&format!("{dir}y.jpg"), "a.bin").await.unwrap_err().0, "error-exists");
-            op.create_dir(&format!("{dir}sub/")).await.unwrap();
-            op.create_dir(&format!("{dir}sub/")).await.unwrap(); // already there: fine
-            op.move_into(&format!("{dir}y.jpg"), &format!("{dir}sub/inner/"), "z.jpg").await.unwrap();
-            op.rename(&format!("{dir}sub/"), "sub2").await.unwrap();
-            assert!(op.is_dir(&format!("{dir}sub2/inner/")).await);
-            // The trash folder: a file, then a whole folder.
-            op.delete(&format!("{dir}sub2/inner/z.jpg"), Deletion::TrashFolder).await.unwrap();
-            assert_eq!(op.size(&format!("{dir}sub2/inner/{}/z.jpg", source::TRASH_DIR)).await.unwrap(), 17);
-            op.delete(&format!("{dir}sub2/"), Deletion::TrashFolder).await.unwrap();
-            assert!(op.is_dir(&format!("{dir}{}/sub2/inner/", source::TRASH_DIR)).await);
-            let walked = op.walk(&dir, &crate::transfer::Progress::default()).await.unwrap();
-            println!("walk: {walked:?}");
-            assert!(walked.iter().any(|(p, _)| p.ends_with(&format!("{}/sub2/inner/{}/z.jpg", source::TRASH_DIR, source::TRASH_DIR))), "the trash is walked too");
-            assert_eq!(op.read(&format!("{dir}nothing.jpg")).await.unwrap_err().0, source::NOT_FOUND);
-            op.delete(&dir, Deletion::Permanent).await.unwrap();
+            crate::test_live::in_a_folder(op, &dir, async {
+                let data: Vec<u8> = (0..10u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+                let t = std::time::Instant::now();
+                write(op, &format!("{dir}a.bin"), &data).await;
+                println!("write 10 MB: {:?}", t.elapsed());
+                assert_eq!(op.size(&format!("{dir}a.bin")).await.unwrap(), data.len() as u64);
+                let t = std::time::Instant::now();
+                assert!(op.read(&format!("{dir}a.bin")).await.unwrap() == data, "read back differs");
+                println!("read 10 MB: {:?}", t.elapsed());
+                let part = op.read_range(&format!("{dir}a.bin"), 5_000_000, 300_000).await.unwrap();
+                assert!(part == data[5_000_000..5_300_000], "range differs");
+                write(op, &format!("{dir}x.jpg"), b"not really a jpeg").await;
+                let l = op.list(&dir).await.unwrap();
+                assert_eq!(l.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), [format!("{dir}x.jpg")]);
+                // Renames: a file, never over another item, a folder; moves into new folders.
+                op.rename(&format!("{dir}x.jpg"), "y.jpg").await.unwrap();
+                assert_eq!(op.rename(&format!("{dir}y.jpg"), "a.bin").await.unwrap_err().0, "error-exists");
+                op.create_dir(&format!("{dir}sub/")).await.unwrap();
+                op.create_dir(&format!("{dir}sub/")).await.unwrap(); // already there: fine
+                op.move_into(&format!("{dir}y.jpg"), &format!("{dir}sub/inner/"), "z.jpg").await.unwrap();
+                op.rename(&format!("{dir}sub/"), "sub2").await.unwrap();
+                assert!(op.is_dir(&format!("{dir}sub2/inner/")).await);
+                // The trash folder: a file, then a whole folder.
+                op.delete(&format!("{dir}sub2/inner/z.jpg"), Deletion::TrashFolder).await.unwrap();
+                assert_eq!(op.size(&format!("{dir}sub2/inner/{}/z.jpg", source::TRASH_DIR)).await.unwrap(), 17);
+                op.delete(&format!("{dir}sub2/"), Deletion::TrashFolder).await.unwrap();
+                assert!(op.is_dir(&format!("{dir}{}/sub2/inner/", source::TRASH_DIR)).await);
+                let walked = op.walk(&dir, &crate::transfer::Progress::default()).await.unwrap();
+                println!("walk: {walked:?}");
+                assert!(walked.iter().any(|(p, _)| p.ends_with(&format!("{}/sub2/inner/{}/z.jpg", source::TRASH_DIR, source::TRASH_DIR))), "the trash is walked too");
+                assert_eq!(op.read(&format!("{dir}nothing.jpg")).await.unwrap_err().0, source::NOT_FOUND);
+            })
+            .await;
             assert_eq!(op.check_dir(&dir).await.unwrap_err().0, source::NOT_FOUND);
         });
     }

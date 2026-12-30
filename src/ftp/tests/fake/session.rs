@@ -100,7 +100,8 @@ fn slowly(say: &mut dyn FnMut(&str) -> std::io::Result<()>, listener: TcpListene
 
 /// Sends the file of `disk` from `from` at the pace of `Seen::pace`, a piece at a time, between
 /// "150" and "226"; a client that closes the data connection before the end (a partial read)
-/// is told "426", as a real server does, and its ABOR is answered after.
+/// is told "426", as a real server does, and its ABOR is answered after. With `Seen::hold` the
+/// rest is not sent until then.
 fn send_file(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpListener, file: &std::path::Path, from: u64, seen: &Seen) -> std::io::Result<()> {
     use std::io::{Read, Seek};
     let mut f = std::fs::File::open(file)?;
@@ -109,8 +110,13 @@ fn send_file(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpLis
     say("150 here it comes")?;
     let (mut to, _) = listener.accept()?;
     let speed = seen.pace.lock().unwrap().map(|p| p.1);
+    let (hold, mut here) = (seen.hold.load(Ordering::SeqCst), 0);
     let mut buf = vec![0; 64 << 10];
     loop {
+        if hold != 0 && here >= hold && closed(&mut to)? {
+            seen.cuts.fetch_add(1, Ordering::SeqCst);
+            return say("426 transfer aborted");
+        }
         let n = f.read(&mut buf)?;
         if n == 0 {
             break;
@@ -119,12 +125,23 @@ fn send_file(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpLis
             std::thread::sleep(std::time::Duration::from_secs_f64(n as f64 / speed as f64));
         }
         if to.write_all(&buf[..n]).is_err() {
+            seen.cuts.fetch_add(1, Ordering::SeqCst);
             return say("426 transfer aborted");
         }
         seen.sent.fetch_add(n as u64, Ordering::SeqCst);
+        here += n as u64;
     }
     drop(to);
     say("226 sent")
+}
+
+/// Waits until the client closes `data`, on which it sends nothing. `false`: not within the usual
+/// limit, it wants the rest.
+fn closed(data: &mut std::net::TcpStream) -> std::io::Result<bool> {
+    use std::io::{ErrorKind, Read};
+    data.set_read_timeout(Some(crate::test_wait::limit(crate::test_wait::SECS)))?;
+    // Closed with bytes it did not read: an error, not an end.
+    Ok(!matches!(data.read(&mut [0]), Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)))
 }
 
 /// Sends `data` on the passive connection, between "150" and "226".

@@ -278,6 +278,7 @@ fn a_folder_read_only() {
 #[ignore = "mounts a made-up disk: run inside unshare"]
 fn a_disk_full_leaves_nothing_live() {
     let (dir, op) = place("full", &[]);
+    crate::test_live::own_mounts();
     let mounted = std::process::Command::new("mount").args(["-t", "tmpfs", "-o", "size=64k", "made-up"]).arg(&dir).status().unwrap();
     assert!(mounted.success(), "inside unshare?");
     // Noise, that no JPEG makes small: a page of it is larger than the room left.
