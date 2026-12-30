@@ -814,7 +814,7 @@ mod tests {
     #[test]
     #[ignore = "drawings of your own: EYECANSEE_CAD_SIZE"]
     fn cad_size_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_CAD_SIZE") else { return };
+        let dir = std::env::var("EYECANSEE_CAD_SIZE").expect("EYECANSEE_CAD_SIZE");
         for f in std::fs::read_dir(dir).unwrap().flatten() {
             let name = f.file_name().to_string_lossy().to_string();
             if !crate::cad_convert::can_convert(&name) {
@@ -833,7 +833,7 @@ mod tests {
     #[test]
     #[ignore = "drawings of your own: EYECANSEE_CAD"]
     fn cad_live() {
-        let (Ok(dir), Ok(out)) = (std::env::var("EYECANSEE_CAD"), std::env::var("EYECANSEE_CAD_OUT")) else { return };
+        let (dir, out) = (std::env::var("EYECANSEE_CAD").expect("EYECANSEE_CAD"), std::env::var("EYECANSEE_CAD_OUT").expect("EYECANSEE_CAD_OUT"));
         let mut failed = Vec::new();
         for sub in std::fs::read_dir(&dir).unwrap().flatten().filter(|s| s.path().is_dir()) {
             for f in std::fs::read_dir(sub.path()).unwrap().flatten() {
@@ -864,7 +864,7 @@ mod tests {
                 }
             }
         }
-        println!("failed: {failed:?}");
+        assert!(failed.is_empty(), "failed: {failed:?}");
     }
 
     #[test]
@@ -942,7 +942,7 @@ mod tests {
     #[test]
     #[ignore = "drawings of your own: EYECANSEE_CAD"]
     fn audit_d3_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_CAD") else { return };
+        let dir = std::env::var("EYECANSEE_CAD").expect("EYECANSEE_CAD");
         let mut stack = vec![std::path::PathBuf::from(dir)];
         let mut paths = Vec::new();
         while let Some(d) = stack.pop() {
@@ -993,7 +993,7 @@ mod tests {
     #[test]
     #[ignore = "drawings of your own: EYECANSEE_CAD"]
     fn shx_pen_steps_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_CAD") else { return };
+        let dir = std::env::var("EYECANSEE_CAD").expect("EYECANSEE_CAD");
         let mut stack = vec![std::path::PathBuf::from(dir)];
         let mut most = 0;
         while let Some(d) = stack.pop() {
@@ -1029,20 +1029,14 @@ mod tests {
         println!("PEN most: {most}");
     }
 
-    /// Audit 6.6: one INSERT that repeats a block of one TEXT in 32767 rows and 32767 columns (the
-    /// most a DXF can say; 65535 in a DWG): a thousand million texts, which `MAX_POINTS` does not
-    /// count (only the points of the lines). It must be refused before the memory is full.
-    /// `AUDIT_N` = fewer rows and columns, to measure how time and memory grow. Run alone, with a
-    /// ceiling on the memory.
+    /// Audit 6.6: one INSERT that repeats a block of one TEXT over the most things placed (a DXF
+    /// can say 32767 rows and columns, a DWG 65535). Refused by that cap; here a little over it,
+    /// so that without the cap the test fails, not the memory.
     #[test]
     fn audit_6_6_dxf_insert() {
-        let n: u32 = std::env::var("AUDIT_N").ok().and_then(|v| v.parse().ok()).unwrap_or(32767);
         let block = "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n8\n0\n2\nK\n70\n0\n10\n0\n20\n0\n30\n0\n3\nK\n0\nTEXT\n8\n0\n10\n0\n20\n0\n30\n0\n40\n1\n1\nA\n0\nENDBLK\n8\n0\n0\nENDSEC\n";
-        let dxf = format!("{block}0\nSECTION\n2\nENTITIES\n0\nINSERT\n8\n0\n2\nK\n10\n0\n20\n0\n30\n0\n70\n{n}\n71\n{n}\n44\n2\n45\n2\n0\nENDSEC\n0\nEOF\n");
-        println!("DXF of {} bytes, {n} x {n} texts", dxf.len());
-        let t = std::time::Instant::now();
-        let r = read(dxf.as_bytes(), "a.dxf");
-        println!("ended in {:.2?}: {:?}", t.elapsed(), r.as_ref().map(|d| d.items.len()));
-        assert!(r.is_err());
+        let dxf = format!("{block}0\nSECTION\n2\nENTITIES\n0\nINSERT\n8\n0\n2\nK\n10\n0\n20\n0\n30\n0\n70\n1001\n71\n1000\n44\n2\n45\n2\n0\nENDSEC\n0\nEOF\n");
+        let r = read(dxf.as_bytes(), "a.dxf").map(|d| d.items.len());
+        assert_eq!(r, Err(crate::model_limit::too_many(crate::model_limit::DRAWING_PLACED, crate::model::MAX_VISITS)));
     }
 }

@@ -809,7 +809,7 @@ mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_MODELS"]
     fn models_live() {
-        let (Ok(dir), Ok(out)) = (std::env::var("EYECANSEE_MODELS"), std::env::var("EYECANSEE_MODELS_OUT")) else { return };
+        let (dir, out) = (std::env::var("EYECANSEE_MODELS").expect("EYECANSEE_MODELS"), std::env::var("EYECANSEE_MODELS_OUT").expect("EYECANSEE_MODELS_OUT"));
         let mut failed = Vec::new();
         for sub in std::fs::read_dir(&dir).unwrap().flatten().filter(|s| s.path().is_dir()) {
             for f in std::fs::read_dir(sub.path()).unwrap().flatten() {
@@ -845,7 +845,7 @@ mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_MODELS"]
     fn audit_d6_work_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_MODELS") else { return };
+        let dir = std::env::var("EYECANSEE_MODELS").expect("EYECANSEE_MODELS");
         let (mut stack, mut most) = (vec![std::path::PathBuf::from(dir)], (0.0f64, String::new()));
         while let Some(d) = stack.pop() {
             for f in std::fs::read_dir(&d).unwrap().flatten() {

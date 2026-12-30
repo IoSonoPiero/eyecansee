@@ -398,7 +398,7 @@ mod shx_live {
     #[test]
     #[ignore = "SHX fonts of your own: EYECANSEE_SHX"]
     fn shx_live() {
-        let (Ok(dir), Ok(out)) = (std::env::var("EYECANSEE_SHX"), std::env::var("EYECANSEE_SHX_OUT")) else { return };
+        let (dir, out) = (std::env::var("EYECANSEE_SHX").expect("EYECANSEE_SHX"), std::env::var("EYECANSEE_SHX_OUT").expect("EYECANSEE_SHX_OUT"));
         let load = |n: &str| crate::cad_shx::parse(std::fs::read(format!("{dir}/{n}")).ok()?).map(Arc::new);
         let rows = [("txt.shx", None, "ABC abc 0123 °±⌀ àèé €", encoding_rs::WINDOWS_1252), ("TXT8.SHX", None, "ABC abc 0123 àèéüß ° ± ⌀ ½", encoding_rs::WINDOWS_1252), ("ROMANS8.SHX", None, "Perché così? Größe 20°±0,1 ⌀5", encoding_rs::WINDOWS_1252), ("tssdeng.shx", Some("hztxt.shx"), "长度 66.04 中文测试 ABC", encoding_rs::GBK), ("simplex.shx", Some("hztxt.shx"), "长度 中文测试 ABC", encoding_rs::GBK), ("simplex.shx", Some("gbcbig.shx"), "长度 中文测试 ABC", encoding_rs::GBK), ("tssdeng.shx", None, "长度 中文测试 ABC", encoding_rs::GBK), ("simplex.shx", Some("chineset.shx"), "長度 中文測試 ABC", encoding_rs::BIG5), ("simplex.shx", Some("extfont.shx"), "日本語テスト ABC", encoding_rs::SHIFT_JIS), ("romans.shx", Some("GHS.SHX"), "한국어 시험 ABC", encoding_rs::EUC_KR)];
         let mut d = crate::cad::Drawing::default();

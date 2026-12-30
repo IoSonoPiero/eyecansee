@@ -98,7 +98,7 @@ pub fn read(bytes: &[u8]) -> Result<Drawing, String> {
             p.encoded(&bytes[i..end])?;
         } else {
             let args: Vec<f64> = String::from_utf8_lossy(&bytes[i..end]).split(|c: char| c == ',' || c.is_whitespace()).filter_map(|s| s.parse().ok()).collect();
-            // A number of hundreds of digits, `inf` or `nan`: the command is left out, so that the
+            // A number of hundreds of digits (a letter ends the numbers, so never `inf`): the command is left out, so that the
             // pen stays on the last point that is one.
             if args.iter().all(|v: &f64| v.is_finite()) {
                 p.command(name, &args)?;
@@ -380,11 +380,10 @@ impl Numbers<'_> {
 mod tests {
     use super::*;
 
-    /// Audit 6.21: a number of 400 digits (endless as an `f64`), `inf` and `nan` are left out
-    /// with their command; the moves after them, also relative, go on from the last good point.
+    /// Audit 6.21: a number of 400 digits (endless as an `f64`) is left out with its command; the moves after them, also relative, go on from the last good point.
     #[test]
     fn audit_6_21_endless_numbers() {
-        let plt = format!("IN;SP1;PU0,0;PD100,100;PD1{},0;PDinf,5;PDnan,5;PR10,10;LBx\x03CI1{};", "0".repeat(400), "0".repeat(400));
+        let plt = format!("IN;SP1;PU0,0;PD100,100;PD1{},0;PR10,10;LBx\x03CI1{};", "0".repeat(400), "0".repeat(400));
         let d = read(plt.as_bytes()).unwrap();
         let b = d.bounds().unwrap();
         assert!(b.iter().all(|v| v.is_finite()), "{b:?}");

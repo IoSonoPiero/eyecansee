@@ -166,7 +166,7 @@ mod tests {
     #[test]
     #[ignore = "a drawing of the private collection: EYECANSEE_LAYOUT"]
     fn layouts_live() {
-        let Ok(path) = std::env::var("EYECANSEE_LAYOUT") else { return };
+        let path = std::env::var("EYECANSEE_LAYOUT").expect("EYECANSEE_LAYOUT");
         let d = crate::cad::read(&std::fs::read(&path).unwrap(), &path).unwrap();
         for (name, sheet) in &d.sheets {
             println!("{name}: {} items", sheet.items.len());

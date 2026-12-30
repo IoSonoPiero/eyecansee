@@ -224,7 +224,7 @@ mod tests {
     #[test]
     #[ignore = "drawings of your own: EYECANSEE_CAD"]
     fn cad_convert_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_CAD") else { return };
+        let dir = std::env::var("EYECANSEE_CAD").expect("EYECANSEE_CAD");
         let out = std::env::var("EYECANSEE_CAD_OUT").ok();
         let mut stack = vec![std::path::PathBuf::from(dir)];
         let (mut same, mut total) = (0, 0);

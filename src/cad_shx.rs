@@ -519,11 +519,11 @@ mod tests {
     /// Audit 6.18 (c): `MAX_STEPS` counts the commands, but one command 9 draws up to 32 766
     /// points. A font of 66 KB next to the drawing: "A" calls 99 times a shape that calls 99
     /// times a shape of one command 9 with 32 766 moves: 9801 x 32 766 = 321 million points
-    /// (5 GB, and their copies) for one letter, in 19 701 commands. The drawing must open without
-    /// asking for that memory. `AUDIT_N` = fewer moves, to measure how the memory grows.
+    /// (5 GB, and their copies) for one letter, in 19 701 commands. The points of a letter are
+    /// counted too (`MAX_LETTER_WORK`); here 200 moves, two million points without that.
     #[test]
     fn audit_6_18_shx_points() {
-        let moves: usize = std::env::var("AUDIT_N").ok().and_then(|v| v.parse().ok()).unwrap_or(32_766);
+        let moves = 200;
         let defs: [(u16, Vec<u8>); 4] = [
             (0, [b"t\0".to_vec(), vec![10, 2, 0, 0]].concat()),
             (u16::from(b'A'), [b"a\0".to_vec(), [7, b'B'].repeat(99)].concat()),
@@ -543,11 +543,8 @@ mod tests {
             font.extend(d);
         }
         let dxf = "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nSTYLE\n70\n1\n0\nSTYLE\n2\nS\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n1\n3\nbig.shx\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n30\n0\n11\n1000\n21\n1000\n31\n0\n0\nTEXT\n8\n0\n10\n0\n20\n0\n30\n0\n40\n10\n1\nA\n7\nS\n0\nENDSEC\n0\nEOF\n";
-        println!("DXF of {} bytes, font of {} bytes, {} points for one letter", dxf.len(), font.len(), 9801 * (moves / 2) * 2);
         let next = |name: &str| (name == "big.shx").then(|| font.clone());
-        let t = std::time::Instant::now();
-        let r = crate::cad::read_with(dxf.as_bytes(), "a.dxf", &next);
-        println!("ended in {:.2?}: {:?}", t.elapsed(), r.as_ref().map(|d| (d.items.len(), d.points)));
-        assert!(r.is_ok());
+        let d = crate::cad::read_with(dxf.as_bytes(), "a.dxf", &next).unwrap();
+        assert!(d.points > 1000 && d.points <= 2 * MAX_LETTER_WORK, "{} points of one letter", d.points);
     }
 }

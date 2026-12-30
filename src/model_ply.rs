@@ -773,7 +773,7 @@ mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_PLY"]
     fn binary_as_before_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_PLY") else { return };
+        let dir = std::env::var("EYECANSEE_PLY").expect("EYECANSEE_PLY");
         let max: u64 = std::env::var("EYECANSEE_PLY_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(25) << 20;
         let mut stack = vec![std::path::PathBuf::from(dir)];
         let (mut read_by_us, mut failed) = (0, Vec::new());
@@ -806,7 +806,7 @@ mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_PLY"]
     fn audit_s4_headers_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_PLY") else { return };
+        let dir = std::env::var("EYECANSEE_PLY").expect("EYECANSEE_PLY");
         let mut stack = vec![std::path::PathBuf::from(dir)];
         while let Some(d) = stack.pop() {
             for f in std::fs::read_dir(&d).unwrap().flatten() {
@@ -852,7 +852,7 @@ mod tests {
     #[ignore = "a measure: one model a process, EYECANSEE_PROBE, in --release"]
     #[cfg(target_os = "linux")]
     fn peak_live_191() {
-        let Ok(path) = std::env::var("EYECANSEE_PROBE") else { return };
+        let path = std::env::var("EYECANSEE_PROBE").expect("EYECANSEE_PROBE");
         let bytes = std::fs::read(&path).unwrap();
         let name = std::path::Path::new(&path).file_name().unwrap().to_string_lossy().to_string();
         let file = bytes.len() >> 20;
@@ -887,7 +887,7 @@ mod tests {
     #[ignore = "writes the files for peak_live_191: EYECANSEE_PROBE, EYECANSEE_PROBE_OUT"]
     fn formats_for_191() {
         use std::io::Write;
-        let (Ok(path), Ok(out)) = (std::env::var("EYECANSEE_PROBE"), std::env::var("EYECANSEE_PROBE_OUT")) else { return };
+        let (path, out) = (std::env::var("EYECANSEE_PROBE").expect("EYECANSEE_PROBE"), std::env::var("EYECANSEE_PROBE_OUT").expect("EYECANSEE_PROBE_OUT"));
         let m = crate::model::parse(&std::fs::read(&path).unwrap(), "probe.ply").unwrap();
         let out = std::path::Path::new(&out);
         for kind in [crate::model_export::Kind::Stl, crate::model_export::Kind::Obj, crate::model_export::Kind::Glb] {
