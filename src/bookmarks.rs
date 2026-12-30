@@ -42,6 +42,8 @@ pub(crate) struct State {
     list: Option<Vec<Bookmark>>,
     /// The row of the Configure window whose name and address are being changed.
     editing: Option<usize>,
+    /// The address of that row before the change, back if the new one is refused (`refused`).
+    before: String,
     /// The star button and its menu, to open it from the keyboard.
     menu: Option<(egui::Id, egui::Id)>,
     /// The menu was opened from the keyboard: the button has the focus until it closes.
@@ -326,11 +328,12 @@ impl App {
         let mut list = self.bookmarks.list.take().unwrap_or_else(|| self.settings.bookmarks.clone());
         let file = file();
         let mut editing = self.bookmarks.editing;
+        let mut before = std::mem::take(&mut self.bookmarks.before);
         egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
             ui.set_width(640.0);
             crate::theme::title(ui, self.i18n.t("bm-title"));
             ui.add_space(8.0);
-            self.bookmark_rows(ui, &mut list, &mut editing);
+            self.bookmark_rows(ui, &mut list, &mut editing, &mut before);
             ui.add_space(8.0);
             ui.vertical_centered(|ui| {
                 ui.label(egui::RichText::new(self.i18n.t_args("bm-file", &[("path", &file)])).weak().small());
@@ -339,25 +342,28 @@ impl App {
             });
         });
         if close {
+            end_change(&mut list, &mut editing, &before);
             list.iter_mut().for_each(read_as_typed);
             self.settings.bookmarks = list;
             self.bookmarks.configuring = false;
             self.bookmarks.editing = None;
             self.settings.save();
         } else {
-            (self.bookmarks.list, self.bookmarks.editing) = (Some(list), editing);
+            (self.bookmarks.list, self.bookmarks.editing, self.bookmarks.before) = (Some(list), editing, before);
         }
     }
 
     /// One box per bookmark: its name and address, up, down, change (the pencil: name and address
     /// in fields) and remove.
-    fn bookmark_rows(&self, ui: &mut egui::Ui, list: &mut Vec<Bookmark>, editing: &mut Option<usize>) {
+    fn bookmark_rows(&self, ui: &mut egui::Ui, list: &mut Vec<Bookmark>, editing: &mut Option<usize>, before: &mut String) {
         let t = |id| self.i18n.t(id);
         if list.is_empty() {
             ui.vertical_centered(|ui| ui.label(egui::RichText::new(t("bm-empty-configure")).weak()));
             return;
         }
         let n = list.len();
+        let off = editing.and_then(|i| refused(list, i));
+        let mut done = false;
         // (row, -1 up, 1 down, 0 remove), done after the rows are drawn.
         let mut change = None;
         egui::ScrollArea::vertical().max_height(400.0).auto_shrink([false, true]).show_follow(ui, |ui| {
@@ -365,10 +371,7 @@ impl App {
                 egui::Frame::group(ui.style()).inner_margin(8.0).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     if *editing == Some(i) {
-                        if self.bookmark_fields(ui, b) {
-                            read_as_typed(b);
-                            *editing = None;
-                        }
+                        done = self.bookmark_fields(ui, b, off);
                         return;
                     }
                     ui.horizontal(|ui| {
@@ -389,22 +392,24 @@ impl App {
                 ui.add_space(4.0);
             }
         });
+        if done || change.is_some() {
+            end_change(list, editing, before);
+        }
         match change {
             Some((i, 0)) => {
                 list.remove(i);
-                *editing = None;
             }
-            Some((i, 2)) => *editing = Some(i),
+            Some((i, 2)) => (*editing, *before) = (Some(i), list[i].address.clone()),
             Some((i, step)) => {
                 shift(list, i, step < 0);
-                *editing = None;
             }
             None => {}
         }
     }
 
     /// The name and the address of a bookmark in fields, and Done: `true` when done (also Enter).
-    fn bookmark_fields(&self, ui: &mut egui::Ui, b: &mut Bookmark) -> bool {
+    /// `off`: Done is off, and why (`refused`).
+    fn bookmark_fields(&self, ui: &mut egui::Ui, b: &mut Bookmark, off: Option<&str>) -> bool {
         let t = |id| self.i18n.t(id);
         let mut done = false;
         let width = ui.available_width() - 100.0;
@@ -419,9 +424,32 @@ impl App {
             done = enter && (name.lost_focus() || address.lost_focus());
         });
         ui.add_space(4.0);
-        ui.vertical_centered(|ui| done |= ui.button(t("bm-done")).clicked());
-        done
+        ui.vertical_centered(|ui| {
+            if let Some(why) = off.filter(|why| !why.is_empty()) {
+                ui.label(crate::theme::alert(t(why)));
+            }
+            done |= ui.add_enabled(off.is_none(), egui::Button::new(t("bm-done"))).clicked();
+        });
+        done && off.is_none()
     }
+}
+
+/// Why the address being changed in the row `i` cannot stay (Fluent id): it is another bookmark's;
+/// "" when there is none, which shows by itself (audit 30/12 N50.4).
+fn refused(list: &[Bookmark], i: usize) -> Option<&'static str> {
+    let mut b = list.get(i)?.clone();
+    read_as_typed(&mut b);
+    let taken = || list.iter().enumerate().any(|(j, other)| j != i && same(&other.address, &b.address));
+    if b.address.is_empty() { Some("") } else { taken().then_some("bm-already") }
+}
+
+/// The change of the row `editing` is over: its address read, or the one `before` when it is refused.
+fn end_change(list: &mut [Bookmark], editing: &mut Option<usize>, before: &str) {
+    let Some(i) = editing.take().filter(|i| *i < list.len()) else { return };
+    if refused(list, i).is_some() {
+        list[i].address = before.to_string();
+    }
+    read_as_typed(&mut list[i]);
 }
 
 /// The address typed for `b`, as the address bar reads it and as it is kept: without a password.
@@ -570,6 +598,35 @@ mod tests {
         let home = std::env::home_dir().unwrap().join("Made up");
         let kept: Vec<_> = h.app.settings.bookmarks.iter().map(|b| b.address.as_str()).collect();
         assert_eq!(kept, [&*home.to_string_lossy(), "/made up/a", "sftp://me@nas.invalid/~/a/"]);
+    }
+
+    /// Audit 30/12 N50.4: no bookmark ends without an address, or with another's.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_address_empty_or_of_another_bookmark_is_refused() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("bookmarks::tests::an_address_empty_or_of_another_bookmark_is_refused") {
+            return;
+        }
+        let list = ["/made up/a/", "/made up/b/"].map(|a| Bookmark { name: String::new(), address: a.into() }).to_vec();
+        let mut h = Harness::new(&folder("bookmark-refused", &["a.png"]));
+        h.keep_painted = true;
+        for (typed, line, kept) in [("", false, "/made up/a/"), ("  ", false, "/made up/a/"), ("/made up/b", true, "/made up/a/"), ("/made up/c/", false, "/made up/c/")] {
+            h.app.settings.bookmarks = list.clone();
+            h.app.bookmarks = State { configuring: true, editing: Some(0), before: list[0].address.clone(), list: Some(list.clone()), ..Default::default() };
+            h.app.bookmarks.list.as_mut().unwrap()[0].address = typed.into();
+            h.frame(Vec::new());
+            h.frame(Vec::new());
+            let already = h.app.i18n.t("bm-already");
+            assert_eq!(h.painted.iter().any(|(t, _)| t.trim() == already), line, "{typed:?}: the line");
+            // The name, then Enter: done only with an address of its own.
+            h.key(egui::Key::Tab);
+            h.key(egui::Key::Enter);
+            assert_eq!(h.app.bookmarks.editing.is_none(), kept == "/made up/c/", "{typed:?}: done");
+            h.key(egui::Key::Escape);
+            assert!(!h.app.bookmarks.configuring, "{typed:?}: still open");
+            assert_eq!(h.app.settings.bookmarks[0].address, kept, "{typed:?}");
+        }
     }
 
     /// Audit 30/12 N50.2: a bookmark kept with "***" in place of its password is read without it.
