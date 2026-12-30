@@ -153,22 +153,31 @@ fn read_as(bytes: &[u8], name: &str, sibling: crate::model::Sibling, layouts: bo
     if [".plt", ".hpgl", ".hpg", ".hgl"].iter().any(|e| lower.ends_with(e)) {
         return crate::cad_hpgl::read(bytes);
     }
-    let doc = if lower.ends_with(".dwg") {
-        DwgReader::from_stream(Cursor::new(bytes)).read().map_err(|e| not_read(name, e))?
+    drawn(&document(bytes, name)?, sibling, layouts)
+}
+
+/// The document of a DWG, or of a DXF, as `acadrust` reads it.
+pub(crate) fn document(bytes: &[u8], name: &str) -> Result<CadDocument, String> {
+    if name.to_lowercase().ends_with(".dwg") {
+        DwgReader::from_stream(Cursor::new(bytes)).read().map_err(|e| not_read(name, e))
     } else {
-        DxfReader::from_reader(Cursor::new(bytes.to_vec())).and_then(|r| r.read()).map_err(|e| not_read(name, e))?
-    };
-    let (layers, index) = crate::cad_layers::table(&doc);
+        DxfReader::from_reader(Cursor::new(bytes.to_vec())).and_then(|r| r.read()).map_err(|e| not_read(name, e))
+    }
+}
+
+/// The drawing of `doc`, as `read_as` gives it.
+pub(crate) fn drawn(doc: &CadDocument, sibling: crate::model::Sibling, layouts: bool) -> Result<Drawing, String> {
+    let (layers, index) = crate::cad_layers::table(doc);
     let index = std::rc::Rc::new(index);
-    let summary = crate::cad_meta::summary(&crate::cad_meta::props(&doc));
-    let mut d = Drawing { unit: insunits(doc.header.insertion_units), extents: extents(&doc), layers: layers.clone(), summary, ..Default::default() };
-    let fonts = std::rc::Rc::new(crate::cad_text::fonts(&doc, sibling));
-    let mut walk = Walk::new(&doc, &mut d);
+    let summary = crate::cad_meta::summary(&crate::cad_meta::props(doc));
+    let mut d = Drawing { unit: insunits(doc.header.insertion_units), extents: extents(doc), layers: layers.clone(), summary, ..Default::default() };
+    let fonts = std::rc::Rc::new(crate::cad_text::fonts(doc, sibling));
+    let mut walk = Walk::new(doc, &mut d);
     walk.sibling = sibling;
     walk.fonts = fonts.clone();
     walk.index = index.clone();
     let model: Vec<&EntityType> = doc.model_space_entities().collect();
-    let model = if model.is_empty() { unplaced(&doc) } else { model };
+    let model = if model.is_empty() { unplaced(doc) } else { model };
     let top = Context { t: Affine::IDENTITY, layer: None, color: WHITE, style: CONTINUOUS, depth: 0, set: 0 };
     for e in model {
         walk.entity(e, &top)?;
@@ -180,7 +189,7 @@ fn read_as(bytes: &[u8], name: &str, sibling: crate::model::Sibling, layouts: bo
         return Err(crate::occt_engine::empty_drawing());
     }
     if layouts {
-        d.sheets = crate::cad_layout::sheets(&doc, sibling, &fonts, (&layers[..], &index), &mut spent, &mut pictures);
+        d.sheets = crate::cad_layout::sheets(doc, sibling, &fonts, (&layers[..], &index), &mut spent, &mut pictures);
     }
     Ok(d)
 }

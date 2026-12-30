@@ -9,8 +9,8 @@
 
 use resvg::{tiny_skia, usvg};
 
-/// Bytes of the layers resvg makes to draw a tree: the most held at once, and all of them made
-/// one after the other (their time: about 1.5 s a GB in a release build, measured 19/12/2026).
+/// Bytes of the layers resvg makes to draw a tree, added up to the largest number and no further
+/// (audit 0.80.0, S30b.5: they went round to 0): the most held at once, and all of them made one after the other (their time: about 1.5 s a GB in a release build, measured 19/12/2026).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Layers {
     pub held: u64,
@@ -20,12 +20,12 @@ pub(super) struct Layers {
 impl Layers {
     /// `self` made, then `next`: what they hold is not held together.
     fn then(self, next: Layers) -> Layers {
-        Layers { held: self.held.max(next.held), all: self.all + next.all }
+        Layers { held: self.held.max(next.held), all: self.all.saturating_add(next.all) }
     }
 
     /// A layer of `bytes` held while `inside` is made.
     fn around(bytes: u64, inside: Layers) -> Layers {
-        Layers { held: bytes + inside.held, all: bytes + inside.all }
+        Layers { held: bytes.saturating_add(inside.held), all: bytes.saturating_add(inside.all) }
     }
 }
 
@@ -36,20 +36,22 @@ pub(super) const LAYERS_MOST: Layers = Layers { held: 1 << 30, all: 4 << 30 };
 
 /// `scale`, or the largest smaller one found at which drawing `tree` takes no more than `most`.
 /// The layers go with the square of the scale, but for the 2 pixels resvg adds a side: tried
-/// again, a little smaller, until they fit.
-pub(super) fn fit(tree: &usvg::Tree, scale: f32, most: Layers) -> f32 {
+/// again, a little smaller, until they fit. `None` when they do not after eight times, not a scale at
+/// which they would take more (audit 0.80.0, V30b.4): groups with a filter one inside the other, each
+/// turned, make layers that grow with each at any scale.
+pub(super) fn fit(tree: &usvg::Tree, scale: f32, most: Layers) -> Option<f32> {
     let size = tree.size();
     let mut scale = scale;
-    for _ in 0..8 {
+    for _ in 0..=8 {
         let canvas = [(size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32];
         let taken = layers(tree, tiny_skia::Transform::from_scale(scale, scale), canvas);
         if taken.held <= most.held && taken.all <= most.all {
-            break;
+            return Some(scale);
         }
         let share = (most.held as f64 / taken.held as f64).min(most.all as f64 / taken.all as f64);
         scale *= (share.sqrt() * 0.95) as f32;
     }
-    scale
+    None
 }
 
 /// The layers resvg makes to draw `tree` with `transform` on a pixmap of `size` pixels.
@@ -66,7 +68,7 @@ fn most_layer([w, h]: [u32; 2]) -> tiny_skia::IntRect {
 }
 
 fn bytes([w, h]: [u32; 2]) -> u64 {
-    4 * u64::from(w) * u64::from(h)
+    (4 * u64::from(w)).saturating_mul(u64::from(h))
 }
 
 /// One drawing, with resvg's `Context`: the largest layer of the pixmap it began on.
@@ -145,7 +147,8 @@ impl Walk {
         // (`filter/mod.rs`) [Inference]: an Adwaita icon with one filter primitive on a layer of
         // 400 MiB held 811 MiB, measured, about one copy more.
         let results: usize = g.filters().iter().map(|f| f.primitives().len()).sum();
-        inside = inside.then(Layers { held: results as u64 * bytes(own), all: results as u64 * bytes(own) });
+        let copies = (results as u64).saturating_mul(bytes(own));
+        inside = inside.then(Layers { held: copies, all: copies });
         if let Some(clip) = g.clip_path() {
             inside = inside.then(self.clip(clip, shifted, own));
         }
@@ -233,7 +236,7 @@ mod tests {
     /// the memory held at most and asked for in all, beyond what an empty SVG takes.
     fn drawn(text: &str, most: Layers) -> ([u32; 2], bool, usize, usize) {
         drop(usvg_options());
-        let draw = |t: &str| crate::test_alloc::peak_and_asked(|| svg_within(t.as_bytes(), 2048.0, crate::decode::usvg_plain(), most).unwrap());
+        let draw = |t: &str| crate::test_alloc::peak_and_asked(|| svg_within(t.as_bytes(), 2048.0, crate::decode::usvg_plain(), most).unwrap().0);
         let (_, base_held, base_asked) = draw(&svg(""));
         let (img, held, asked) = draw(text);
         let img = img.to_rgba8();
@@ -267,6 +270,60 @@ mod tests {
         let (size, middle, _, asked) = drawn(&svg(&r#"<g opacity="0.9"><rect width="10" height="10"/></g>"#.repeat(64)), SMALL);
         assert!(asked as u64 <= SMALL.all, "{} MiB asked for", asked >> 20);
         assert!(middle && size[0] < 2048, "drawn at {size:?}, middle shown {middle}");
+    }
+
+    /// The layers counted for the SVG `text` at `scale`, and the scale `fit` finds for it from there
+    /// with what it counts at that one. Nothing is drawn.
+    fn counted(text: &str, scale: f32) -> (Layers, Option<(f32, Layers)>) {
+        let tree = super::super::svg_tree(text.as_bytes(), crate::decode::usvg_plain()).unwrap();
+        let at = |s: f32| {
+            let side = |n: f32| (n * s).ceil() as u32;
+            super::layers(&tree, resvg::tiny_skia::Transform::from_scale(s, s), [side(tree.size().width()), side(tree.size().height())])
+        };
+        (at(scale), super::fit(&tree, scale, super::LAYERS_MOST).map(|s| (s, at(s))))
+    }
+
+    /// Audit 0.80.0, S30b.5: a pattern of 4 GiB of pixels filled with one of 2^64 - 2^32 bytes: the
+    /// two counted together went round to 0, and the first was then made whole. A made-up SVG,
+    /// only counted.
+    #[test]
+    fn s30b_5_patterns_beyond_the_numbers_are_not_zero() {
+        let text = svg(concat!(
+            r#"<defs><pattern id="b" patternUnits="userSpaceOnUse" width="8589934592" height="1073741824"><rect width="1" height="1"/></pattern>"#,
+            r##"<pattern id="a" patternUnits="userSpaceOnUse" width="32768" height="32768"><rect width="9" height="9" fill="url(#b)"/></pattern></defs>"##,
+            r##"<rect width="10" height="10" fill="url(#a)"/>"##
+        ));
+        let (taken, found) = counted(&text, 1.0);
+        assert!(taken.held > super::LAYERS_MOST.held && taken.all > super::LAYERS_MOST.all, "{taken:?}");
+        if let Some((scale, taken)) = found {
+            assert!(taken.held <= super::LAYERS_MOST.held && taken.all <= super::LAYERS_MOST.all, "at {scale}: {taken:?}");
+        }
+    }
+
+    /// Audit 0.80.0, V30b.4: groups with a filter one inside the other, each turned by 45 degrees,
+    /// make layers that grow with each whatever the scale: `fit` tried eight times and gave a scale
+    /// all the same. None is found, and the SVG is refused, not drawn. Made up, only counted.
+    #[test]
+    fn v30b_4_no_scale_found_is_refused() {
+        let text = |n: usize| {
+            let group = r##"<g filter="url(#f)" transform="rotate(45)">"##;
+            svg(&format!(
+                r#"<defs><filter id="f" filterUnits="userSpaceOnUse" x="-5000000" y="-5000000" width="10000000" height="10000000"><feOffset dx="0"/></filter></defs>{}<rect width="10" height="10"/>{}"#,
+                group.repeat(n),
+                "</g>".repeat(n)
+            ))
+        };
+        let mut refused = Vec::new();
+        for n in 1..=28 {
+            match counted(&text(n), 204.8).1 {
+                Some((scale, taken)) => assert!(taken.held <= super::LAYERS_MOST.held && taken.all <= super::LAYERS_MOST.all, "{n} groups, drawn at {scale}: {taken:?}"),
+                None => refused.push(n),
+            }
+        }
+        // A few are drawn, smaller; some are not at all.
+        assert!(refused.first().is_some_and(|n| *n > 8), "{refused:?}");
+        let error = decode(text(refused[0]).as_bytes(), "x.svg").map(|_| ()).unwrap_err();
+        assert_eq!(error, format!("{}\u{1}", crate::model_limit::MEMORY));
     }
 
     /// resvg 0.50 draws a group with a filter on a layer that is not turned with it: turned by 45
@@ -328,7 +385,7 @@ mod tests {
             let canvas = [(size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32];
             let taken = super::layers(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), canvas);
             let beyond = taken.held > super::LAYERS_MOST.held || taken.all > super::LAYERS_MOST.all;
-            let drawn = super::fit(&tree, scale, super::LAYERS_MOST);
+            let drawn = super::fit(&tree, scale, super::LAYERS_MOST).unwrap_or_else(|| panic!("{path}: refused"));
             assert_eq!(drawn < scale, beyond, "{path}: drawn at {drawn} of {scale}, {} MiB at once, {} MiB in all", taken.held >> 20, taken.all >> 20);
             read += 1;
             if beyond {
