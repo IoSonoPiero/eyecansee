@@ -36,9 +36,17 @@ pub(crate) fn own_keys<'a>(ssh: Option<&Path>, keys: impl IntoIterator<Item = &'
     own_keys_of(std::env::home_dir().as_deref(), ssh, keys)
 }
 
+/// `path` with no link in it, in one form whether it is there or not (E.49): what is there of it as the
+/// system has it (on Windows "\\?\C:\…", with its own capitals), then the rest, on Windows in small letters.
+fn real(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let there = path.ancestors().find_map(|a| Some(a.canonicalize().ok()?.join(path.strip_prefix(a).ok()?)));
+    let real = there.unwrap_or(path);
+    if cfg!(windows) { real.to_string_lossy().to_lowercase().into() } else { real }
+}
+
 /// `own_keys` for a user whose folder is `home`. A link to `~/.ssh` is `~/.ssh`.
 fn own_keys_of<'a>(home: Option<&Path>, ssh: Option<&Path>, keys: impl IntoIterator<Item = &'a PathBuf>) -> Result<(), Error> {
-    let real = |p: &Path| p.canonicalize().or_else(|_| std::path::absolute(p)).unwrap_or_else(|_| p.to_path_buf());
     let theirs = home.map(|h| real(&h.join(".ssh")));
     let refused = |p: &Path| theirs.as_ref().is_some_and(|t| real(p).starts_with(t));
     let why = |what: String| Err(("error-detail", format!("a test never uses the user's own SSH folder: {what}")));
@@ -218,6 +226,36 @@ fn never_the_users_ssh_folder() {
         assert!(asked(Some(&home.join("link")), &[]).is_err(), "through a link");
     }
     assert!(own_keys(Some(&ssh_dir()), &[]).is_ok(), "the folder of the tests");
+}
+
+/// A key or a folder not there yet, in the user's SSH folder by any of its paths, whether that folder is
+/// there or not (E.49). Made-up homes: "real" with a `.ssh`, "bare" without.
+#[test]
+fn never_the_users_ssh_folder_for_a_file_not_there() {
+    let dir = crate::test_folders::Scratch::new("eyecansee-made-up-homes");
+    std::fs::create_dir_all(dir.join("real/.ssh")).unwrap();
+    std::fs::create_dir(dir.join("bare")).unwrap();
+    let used = |home: &str, file: &str| {
+        let (home, file) = (dir.join(home), dir.join(file));
+        let asked = |ssh: &Path, keys: &[PathBuf]| own_keys_of(Some(&home), Some(ssh), keys).is_ok();
+        asked(&file, &[]) || asked(&dir.join("own"), std::slice::from_ref(&file))
+    };
+    let mut theirs = vec![("real", "real/.ssh/new"), ("real", "real/.ssh/new/one"), ("bare", "bare/.ssh"), ("bare", "bare/.ssh/new")];
+    #[cfg(unix)]
+    {
+        std::fs::create_dir(dir.join("elsewhere")).unwrap();
+        for (to, link) in [("real", "to-real"), ("bare", "to-bare"), ("real/.ssh", "elsewhere/.ssh")] {
+            std::os::unix::fs::symlink(dir.join(to), dir.join(link)).unwrap();
+        }
+        theirs.extend([("to-real", "to-real/.ssh/new"), ("to-real", "real/.ssh/new"), ("real", "to-real/.ssh/new"), ("to-bare", "bare/.ssh/new"), ("bare", "to-bare/.ssh/new"), ("elsewhere", "elsewhere/.ssh/new")]);
+    }
+    #[cfg(windows)]
+    theirs.extend([("real", "real/.SSH/new"), ("REAL", "real/.ssh/new"), ("bare", "bare/.SSH/new"), ("bare", "BARE/.Ssh/new")]);
+    theirs.retain(|(home, file)| used(home, file));
+    assert!(theirs.is_empty(), "(home, file) let through: {theirs:?}");
+    for (home, file) in [("real", "real/new"), ("real", "real/.ssh-other/new"), ("bare", "real/.ssh/new"), ("bare", "bare/own/new")] {
+        assert!(used(home, file), "{file} is not in the SSH folder of {home}");
+    }
 }
 
 #[test]
