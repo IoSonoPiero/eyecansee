@@ -735,9 +735,11 @@ impl russh::server::Server for Listener {
 }
 
 /// A temporary folder in place of `~/.ssh`, whose `known_hosts` has the key of the server on
-/// `port`: one per server (the port is in its name), as the tests run together.
+/// `port`: one per server (its number is in the name), as the tests run together. Not by its port,
+/// which another server may be given again before this one's folder goes (audit 30/12 N19.d1).
 fn ssh_with_known_host(port: u16, key: &PrivateKey) -> std::path::PathBuf {
-    let ssh = std::env::temp_dir().join(format!("eyecansee-sftp-fake-{}-{port}", std::process::id()));
+    static SERVERS: AtomicUsize = AtomicUsize::new(0);
+    let ssh = std::env::temp_dir().join(format!("eyecansee-sftp-fake-{}-{}", std::process::id(), SERVERS.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(&ssh).unwrap();
     let line = format!("[127.0.0.1]:{port} {}\n", key.public_key().to_openssh().unwrap());
     std::fs::write(ssh.join("known_hosts"), line).unwrap();
