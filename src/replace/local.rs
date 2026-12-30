@@ -497,7 +497,7 @@ mod tests {
         let of = |file: &Path| super::at(file, "write")(std::io::Error::from_raw_os_error(libc::EIO));
         let (pulled, failing) = (of(&dir.join("stick/.a.jpg.eyecansee-new")), of(&dir.join(".a.jpg.eyecansee-new")));
         std::fs::remove_dir_all(&dir).unwrap();
-        for (lang, said) in [("en", "a.jpg: the disk was disconnected"), ("it", "a.jpg: il disco è stato scollegato")] {
+        for (lang, said) in [("en", "\"a.jpg\": the disk was disconnected."), ("it", "\"a.jpg\": il disco è stato scollegato.")] {
             assert_eq!(crate::i18n::I18n::new(lang).error(pulled.0, &pulled.1), said);
         }
         assert!(failing.1.ends_with("(os error 5)"), "{failing:?}");

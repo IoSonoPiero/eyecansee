@@ -696,5 +696,5 @@ fn d434_one_file() {
     let there = said(one());
     assert!(!there[0].contains("disconnected") && !there[1].contains("scollegato"), "{there:?}");
     crate::stick::pretend::pull(&pc.0.canonicalize().unwrap().join("disk"));
-    assert_eq!(said(one()), ["a.jpg: the disk was disconnected", "a.jpg: il disco è stato scollegato"]);
+    assert_eq!(said(one()), ["\"a.jpg\": the disk was disconnected.", "\"a.jpg\": il disco è stato scollegato."]);
 }

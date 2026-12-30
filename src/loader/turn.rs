@@ -299,6 +299,6 @@ mod tests {
         crate::stick::pretend::pull(&dir.canonicalize().unwrap().join("disk"));
         let gone = said();
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(gone, ["a.png", "b.mp4"].map(|n| [format!("{n}: the disk was disconnected"), format!("{n}: il disco è stato scollegato")]));
+        assert_eq!(gone, ["a.png", "b.mp4"].map(|n| [format!("\"{n}\": the disk was disconnected."), format!("\"{n}\": il disco è stato scollegato.")]));
     }
 }

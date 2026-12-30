@@ -91,7 +91,7 @@ Closing EyeCanSee (the window's ✕) during a copy or a move asks first (**Close
 
 ## Things to know
 
-- A photo's `.xmp` file (its "sidecar", see [Image information](metadata.md)) goes with it, even from one device to another: with **Keep both** it takes the photo's new name ("IMG_0001 (2).CR2" with "IMG_0001 (2).CR2.xmp"), with **Replace** it replaces the one there. A name taken only by an `.xmp` file in the destination counts as a name already there. Cancelled halfway, a photo is never left without its own `.xmp` file in the folder it came from.
+- A photo's `.xmp` file (its "sidecar", see [File information](metadata.md)) goes with it, even from one device to another: with **Keep both** it takes the photo's new name ("IMG_0001 (2).CR2" with "IMG_0001 (2).CR2.xmp"), with **Replace** it replaces the one there. A name taken only by an `.xmp` file in the destination counts as a name already there. Cancelled halfway, a photo is never left without its own `.xmp` file in the folder it came from.
 - A copied or moved file keeps its modification date, also from a phone or a server. It gets the time of the copy instead when it goes to a server or to a network folder opened through the file manager, when a phone copies it by itself from one of its folders to another, and when the date is not known or the phone it goes to does not accept it.
 - Each copy or cut is pasted once: to paste again, copy again.
 - After you copy something else in another program, **Ctrl + V** and Paste no longer paste the items copied in EyeCanSee. It notices at the first **Ctrl + V** (or Paste), or when you copy an image or a frame in the viewer: the badges and the text in the status bar go away.

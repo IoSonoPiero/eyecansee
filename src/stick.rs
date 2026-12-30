@@ -947,8 +947,8 @@ mod tests {
         let gone = read();
         std::fs::remove_dir_all(&dir).unwrap();
         for (lang, said, viewer) in [
-            ("en", "a.jpg: the disk was disconnected", "Cannot open a.jpg\nThe disk was disconnected."),
-            ("it", "a.jpg: il disco è stato scollegato", "Impossibile aprire a.jpg\nIl disco è stato scollegato."),
+            ("en", "\"a.jpg\": the disk was disconnected.", "Cannot open a.jpg\nThe disk was disconnected."),
+            ("it", "\"a.jpg\": il disco è stato scollegato.", "Impossibile aprire a.jpg\nIl disco è stato scollegato."),
         ] {
             let i18n = crate::i18n::I18n::new(lang);
             for (id, e) in &gone {

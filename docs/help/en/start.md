@@ -10,7 +10,7 @@ EyeCanSee shows the photos, videos, 3D models, CAD drawings and PDF documents of
 - **Toolbar** under it: the buttons for the most common operations, the bookmarks and the address bar. Pointing at a button shows its name and its key; on a greyed-out button it also says why it cannot be used now.
 - **Side panel** on the left: your disks, phones and saved servers, and the folders of this computer. See [Folders and the side panel](folders.md).
 - **Grid** in the middle: the subfolders and the files of the open folder, as thumbnails. See [The thumbnail grid](grid.md).
-- **Metadata panel** under the grid: the information about the selected file. See [Image information](metadata.md).
+- **Metadata panel** under the grid: the information about the selected file. See [File information](metadata.md).
 - **Status bar** at the bottom: how many folders and files there are, and the name, size and date of the selected file (for a folder, only its name).
 
 ## Opening a folder

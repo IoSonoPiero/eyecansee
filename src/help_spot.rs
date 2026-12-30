@@ -66,6 +66,7 @@ impl App {
             self.batch_summary.is_some().then_some("help:convert"),
             self.jobs_report.as_ref().map(crate::jobs_report::Report::help),
             self.batch.as_ref().and(self.batch_form.as_ref()).map(|f| batch_spot(f.videos_only(), f.drawings())),
+            self.model_export.is_some().then_some("help:model-export"),
             self.duplicates.as_ref().is_some_and(crate::dup_page::Window::asking).then_some("help:duplicates"),
             self.options.then_some("help:options"),
             self.update_note.is_some().then_some("help:updates"),

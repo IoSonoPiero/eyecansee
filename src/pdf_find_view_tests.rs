@@ -234,7 +234,7 @@ fn placed(ctx: &egui::Context, size: egui::Vec2, i18n: &I18n, query: &str, said:
     drawn(ctx, size, i18n, query, said).0
 }
 
-/// Piero, 7/12 («Si muove! le dimensioni cambiano!»): the box, its field and its buttons are in the
+/// Piero, 7/12 (it moved, and its size changed): the box, its field and its buttons are in the
 /// same place and of the same size whatever the box says and whatever is typed, from the very pass
 /// in which that changes: nothing typed, the pages looked through (also 9999 of them), a count
 /// (also of 17228 and of 888888 results, with more to come or not), no results; in English and in

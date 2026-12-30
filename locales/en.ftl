@@ -1314,11 +1314,11 @@ save-frame-subtitles = With the subtitles
 convert-turned = { $turn ->
     [cw] rotated 90° clockwise in the viewer
     [half] rotated 180° in the viewer
-    [ccw] rotated 90° counter-clockwise in the viewer
+    [ccw] rotated 90° anticlockwise in the viewer
     [flip-h] flipped horizontally in the viewer
     [flip-v] flipped vertically in the viewer
     [flip-h-cw] flipped horizontally and rotated 90° clockwise in the viewer
-   *[flip-h-ccw] flipped horizontally and rotated 90° counter-clockwise in the viewer
+   *[flip-h-ccw] flipped horizontally and rotated 90° anticlockwise in the viewer
 }
 model-triangles = { $n } triangles
 model-node-again = A part of the model is shown only once: the file repeats it in a way glTF does not allow
@@ -2507,8 +2507,8 @@ fault-no-space-replace = { $known ->
         Free some space and try again.
 }
 fault-too-large = { $known ->
-    [yes] **"{ $name }"** is too large for this disk: some disks, such as FAT32 USB sticks, take files of at most 4 GB.
-   *[no] The file is too large for this disk: some disks, such as FAT32 USB sticks, take files of at most 4 GB.
+    [yes] **"{ $name }"** is too large for this disk: some disks, such as FAT32 USB sticks, only take files smaller than 4 GB.
+   *[no] The file is too large for this disk: some disks, such as FAT32 USB sticks, only take files smaller than 4 GB.
 }
 fault-not-found = { $known ->
     [yes] **"{ $name }"** is not there any more: it may have been moved, renamed or deleted.
@@ -2527,7 +2527,7 @@ fault-bad-name = { $known ->
    *[no] The name is not accepted there: it is too long, or has characters this disk does not allow.
 }
 fault-unplugged = { $known ->
-    [yes] **{ $name }**: the disk was disconnected
+    [yes] **"{ $name }"**: the disk was disconnected.
    *[no] The disk was disconnected.
 }
 # As the sentences above, in a few words after a file's name in the list of a message.
@@ -2910,13 +2910,13 @@ kiod-free = Release the phone
 
 # Find duplicates
 menu-duplicates = Find duplicates…
-dup-ask = Look for identical images in **{ $folder }**?
+dup-ask = Look for identical files in **{ $folder }**?
 
     Identical means the same content, even under another name.
 dup-sub = Also in subfolders
-dup-phone = On a phone this takes time: every image that could be a copy is read in full.
+dup-phone = On a phone this takes time: every file that could be a copy is read in full.
 dup-search = Search
-dup-searching = Looking for identical images…
+dup-searching = Looking for identical files…
 dup-progress = Examined { $n } files out of { $m }, { $size } read
 dup-title = Duplicates in { $folder }
 dup-order = Order
@@ -3065,6 +3065,7 @@ summary-not-done = { $n ->
 }
 summary-nothing = No file was saved.
 summary-took = It took { $time }.
+summary-took-moment = It took less than a second.
 summary-sizes = File size: { $before } before, { $after } after ({ $percent }%).
 summary-kind = { $n ->
     [one] 1 file of a kind this entry does not work on
@@ -3319,8 +3320,8 @@ off-not-viewer = Only in the viewer.
 off-copy-image-audio = An audio file has no image to copy.
 off-copy-image-busy = Wait: the previous image is still being prepared.
 off-copy-frame-wait = The frame can be copied once the video has opened in the viewer.
-off-copy-image-pdf = Not for PDFs yet: select the text and copy it with Ctrl + C.
-off-save-as-pdf = Save as… does not work on PDFs yet.
+off-copy-image-pdf = Not for PDFs: select the text and copy it with Ctrl + C.
+off-save-as-pdf = Save as… does not work on PDFs.
 off-no-show = No image or video in this folder.
 off-no-file = Select one or more files first.
 off-save-model = A 3D model cannot be saved over its file. Use Save as… for an image of it, or Export as a 3D model… for a copy in another 3D format.
@@ -3500,7 +3501,7 @@ tip-models-text =
 
     Drag or use the arrows to rotate a model, the mouse wheel to zoom; a drawing moves with a drag, and **Ctrl + L** turns its layers on and off. **M** takes measurements, on models and on drawings.
 tip-duplicates-title = Find duplicates
-tip-duplicates-text = **Tools > Find duplicates…** (**Ctrl + D**) finds the identical images of a folder, even under another name or in a subfolder, on the computer, a disk, a phone or a server. You choose the copies to delete; one always stays.
+tip-duplicates-text = **Tools > Find duplicates…** (**Ctrl + D**) finds the identical files of a folder, even under another name or in a subfolder, on the computer, a disk, a phone or a server. You choose the copies to delete; one always stays.
 tip-trash-title = Deleted by mistake?
 tip-trash-text = Files deleted from this computer go to the system trash. Phones and servers have no trash EyeCanSee can use, so EyeCanSee keeps one of its own in each folder. A strip at the top of the folder says so; **Open the trash** lets you restore the files.
 tip-details-title = More under the thumbnails
@@ -3864,7 +3865,7 @@ crypt-err-key = This file opens with a key, not with a password: EyeCanSee canno
 crypt-err-work = Trying the password on this file would take too much memory: it is damaged, or made on purpose to block the computer.
 crypt-err-name = It holds a name that leads out of the folder, **"{ $name }"**: nothing was written.
 crypt-err-space = There is not enough space: { $needed } needed, { $free } free.
-crypt-err-fat = This disk (FAT32) cannot hold files over 4 GB. Copy the files to another disk first, or encrypt fewer files at a time.
+crypt-err-fat = This disk (FAT32) can only hold files smaller than 4 GB. Copy the files to another disk first, or encrypt fewer files at a time.
 crypt-err-disk = **"{ $name }"** is another disk or a network folder: the originals there cannot be destroyed together with the others. Keep the originals, or open that disk and encrypt its files from there.
 crypt-err-changed = **"{ $name }"** changed while it was being encrypted: close the program that uses it and try again.
 crypt-err-check = Read again from the disk, the encrypted file does not match **"{ $name }"**: it was deleted. The disk may have a problem.

@@ -827,8 +827,8 @@ pub(crate) mod tests {
         // A stick pulled out on Linux: EIO, looked into where the file is written.
         let marked = format!("write, context: {{ path: .video.mkv.eyecansee-new }} => made up (os error 5){}", crate::stick::GONE);
         for (lang, said, brief, alone, cannot) in [
-            ("en", "video.mkv: the disk was disconnected", "the disk was disconnected", "The disk was disconnected.", "Cannot save."),
-            ("it", "video.mkv: il disco è stato scollegato", "il disco è stato scollegato", "Il disco è stato scollegato.", "Impossibile salvare."),
+            ("en", "\"video.mkv\": the disk was disconnected.", "the disk was disconnected", "The disk was disconnected.", "Cannot save."),
+            ("it", "\"video.mkv\": il disco è stato scollegato.", "il disco è stato scollegato", "Il disco è stato scollegato.", "Impossibile salvare."),
         ] {
             let i18n = I18n::new(lang);
             for raw in [&dal, &local, &marked] {
@@ -837,9 +837,9 @@ pub(crate) mod tests {
                 assert_eq!(crate::save_dialogs::plain(&i18n.error_md("error-detail", raw)), said, "{lang}");
                 assert_eq!(i18n.save_failed(&("error-detail", raw.clone())), format!("{cannot}\n{said}"), "{lang}");
                 assert_eq!(i18n.brief("error-detail", raw).as_deref(), Some(brief), "{lang}");
-                // A file of a job, and a video turned.
-                let (id, detail) = job_failed("video.mkv", raw);
-                assert_eq!((i18n.error(id, &detail), i18n.error_md(id, &detail)), (said.to_string(), md(said)), "{lang}");
+                // A file of a job, and a video turned: its name and a few words, as any other reason.
+                let ((id, detail), said) = (job_failed("video.mkv", raw), format!("video.mkv: {brief}"));
+                assert_eq!((i18n.error(id, &detail), i18n.error_md(id, &detail)), (said.clone(), md(&said)), "{lang}");
             }
             assert_eq!(i18n.error("error-detail", &format!("made up (os error {code})")), alone, "{lang}");
         }

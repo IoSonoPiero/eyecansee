@@ -272,7 +272,8 @@ overflow-checks = false
 inherits = "release"
 incremental = true
 
-# magick_rust 2.1.1 imports ResourceType only on Linux and macOS, so it does not build on Windows.
+# magick_rust 2.1.1 imports ResourceType only on Linux and macOS, so it does not build on Windows;
+# its copy in vendor/ is also without the CLAUDE.md of its authors.
 # avif-serialize 0.8.9 and ravif 0.13.0 write no colour profile and no XMP: the copies in vendor/ add
 # them (`colr` of type `prof`, a `mime` item); upstream: https://github.com/kornelski/cavif-rs/issues/15.
 # Once the published versions have both, these two copies and their lines below can go.

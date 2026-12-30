@@ -37,8 +37,9 @@ fn set(docs: &mut Docs, lang: &str, id: &str, md: &str) {
     docs.pages.get_mut(lang).unwrap().insert(id.to_string(), md.to_string());
 }
 
-/// Replaces `from` with `to` in one page.
+/// Replaces `from`, which must be there, with `to` in one page.
 fn edit(docs: &mut Docs, lang: &str, id: &str, from: &str, to: &str) {
+    assert!(docs.pages[lang][id].contains(from), "{lang}/{id}: no {from:?}");
     let md = docs.pages[lang][id].replacen(from, to, 1);
     set(docs, lang, id, &md);
 }
@@ -162,7 +163,7 @@ fn images_of_a_language() {
     // Two languages with their own images have the same ones.
     let mut docs = fake();
     docs.images.insert("menu".to_string());
-    edit(&mut docs, "en", "three", "In the net", "![Menu](../img/menu.webp) In the net");
+    edit(&mut docs, "en", "three", "Online", "![Menu](../img/menu.webp) Online");
     edit(&mut docs, "it", "three", "In rete", "![Menu](../img/menu.webp) In rete");
     docs.own.insert("it".to_string(), own(&["grid", "menu"]));
     docs.own.insert("de".to_string(), own(&["grid"]));
@@ -258,6 +259,9 @@ fn issue_links_kept() {
     let it = "# A\n\nPersa.\nVedi [x](https://github.com/o/r/blob/main/x.it.md).\n";
     assert_eq!(check_same_issues("it/a.md", en, it), ["it/a.md:3: links to the issues [], the English page to [\"388\"]"]);
     assert!(check_same_issues("it/a.md", en, en).is_empty());
+    // Audit 30/12 N27.d3: past the last line of the shorter page.
+    assert_eq!(check_same_issues("it/a.md", en, "# A\n"), ["it/a.md:3: links to the issues [], the English page to [\"388\"]"]);
+    assert_eq!(check_same_issues("it/a.md", "# A\n", en), ["it/a.md:3: links to the issues [\"388\"], the English page to []"]);
 }
 
 /// CU6 (6/12): the English guide calls them add-ons, as the program does (Options > Add-ons,

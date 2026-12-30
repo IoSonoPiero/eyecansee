@@ -465,11 +465,9 @@ mod tests {
         crate::mtp::stay();
     }
 
-    /// #354 (prova W5 on Windows, 27/11): the phone unplugged, the copy window was the box in the
-    /// corner with Cancel greyed out (the ✕ had cancelled the copy), "The phone is copying…
-    /// (177 s)", and nothing to press. Cancelled while the phone copies alone, the box has the way
-    /// out in place of the greyed Cancel; pressed, the wait is left. With no phone at work the
-    /// greyed Cancel is all there is, as before.
+    /// #354 (test W5 on Windows, 27/11): the phone unplugged, the copy window is the box in the
+    /// corner. Once cancelled its Cancel is grey, and there is nothing else to press, also while the
+    /// phone copies alone: no "Stop waiting" (Piero, 27/11).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn the_corner_box_has_no_stop_waiting() {
@@ -480,11 +478,16 @@ mod tests {
         let (mut h, p) = copying("phone-copy-corner-leave", 1);
         p.by_phone.unplugged();
         p.cancel.store(true, Ordering::Relaxed);
+        h.keep_painted = true;
         frames(&mut h);
+        // The box is there, in the corner, with its Cancel, which takes no key.
+        let shown = |h: &Harness| !open(&h.app) && ["transfer-copying", "delete-no"].iter().all(|id| h.visible(&h.app.i18n.t(id)));
         let controls = |h: &Harness| crate::box_keys::controls(&h.ctx);
+        assert!(shown(&h), "no box in the corner: {:?}", h.painted);
         assert_eq!(controls(&h).len(), 0, "cancelled, no phone at work: only the greyed Cancel");
         let working = crate::mtp::copying_for_tests("Internal storage/DCIM/big.mp4", 40);
         frames(&mut h);
+        assert!(shown(&h), "no box in the corner while the phone copies: {:?}", h.painted);
         assert_eq!(controls(&h).len(), 0, "cancelled while the phone copies alone: no \"Stop waiting\" (Piero, 27/11)");
         assert!(!crate::mtp::leaving(), "the wait left without asking");
         drop(working);
