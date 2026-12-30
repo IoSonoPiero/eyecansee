@@ -25,11 +25,11 @@ struct Parts {
 }
 
 /// The two pictures of an Ultra HDR file, if it is one: an MPF segment listing exactly two
-/// images, the second starting where the photo ends and followed only by padding or by the video
+/// images (its table in it), the second starting where the photo ends and followed only by padding or by the video
 /// of a Motion Photo (an MP4 or MOV: its first box is `ftyp`; Pixel and Xiaomi, #54).
 fn parts(b: &[u8]) -> Option<Parts> {
     let m = mpf(b)?;
-    if m.images != 2 {
+    if m.images != 2 || !m.inside {
         return None;
     }
     let size = u32_at(b, m.table + 16 + 4, m.little)? as usize;
@@ -182,14 +182,16 @@ fn edited_with(b: &[u8], image: DynamicImage, edits: &[Edit], holes: &[[f32; 4]]
     let mut edge = 0.0f32;
     if let Some((w, h)) = size {
         // Its share of the photo kept, smooth as in `resized`.
-        let side = |v: u32| ((v as f32 * k).round() as u32).max(1);
         let old = g.width();
-        g = g.resize_exact(side(w), side(h), image::imageops::FilterType::Triangle);
+        let (gw, gh) = gain_size((old, g.height()), (w, h), k)?;
+        g = g.resize_exact(gw, gh, image::imageops::FilterType::Triangle);
         edge += (g.width() as f32 / old as f32).max(1.0);
         k = g.width().max(g.height()) as f32 / w.max(h) as f32;
     }
     for e in edits {
         let crop = Crop { cx: e.crop.cx * k, cy: e.crop.cy * k, w: e.crop.w * k, h: e.crop.h * k };
+        // Of another shape than its photo, it would grow.
+        crate::pixel_limit::check(crop.w as u64, crop.h as u64)?;
         // ponytail: corners outside the photo take the lowest gain (0), no boost when GainMapMin
         // is 0 as on the phones seen; read hdrgm:GainMapMin if a photo has another one.
         let whole = if e.turn.sideways() { (g.height(), g.width()) } else { (g.width(), g.height()) };
@@ -226,7 +228,7 @@ pub fn resized(b: &[u8], image: DynamicImage, turn: Turn, cut: Option<(u32, u32,
         let (gx, gy) = (at(x).min(g.width() - 1), at(y).min(g.height() - 1));
         g = g.crop_imm(gx, gy, size(cw).min(g.width() - gx), size(ch).min(g.height() - gy));
     }
-    let (gw, gh) = (size(image.width()), size(image.height()));
+    let (gw, gh) = gain_size((g.width(), g.height()), (image.width(), image.height()), k)?;
     if (gw, gh) != (g.width(), g.height()) {
         g = g.resize_exact(gw, gh, image::imageops::FilterType::Triangle);
     }
@@ -283,6 +285,16 @@ impl Source {
     }
 }
 
+/// The size of the gain map, now `from`, for a photo resized to `w` × `h`: `k` times it. Refused over
+/// `pixel_limit`, as the picture resized one side at a time on the way: a file can hold a gain
+/// map much larger than its photo, or of another shape.
+fn gain_size(from: (u32, u32), (w, h): (u32, u32), k: f32) -> Result<(u32, u32), String> {
+    let side = |v: u32| ((v as f32 * k).round() as u32).max(1);
+    let (w, h) = (side(w), side(h));
+    crate::pixel_limit::check(w.max(from.0).into(), h.max(from.1).into())?;
+    Ok((w, h))
+}
+
 /// The new photo `image` (encoded with `o`) and gain map `g` (at the old one's quality, grey if
 /// it was) in one Ultra HDR file, each with the segments of the old `photo` and `gain`. The XMP
 /// of the photo's `sidecar` (#24) joins the photo's own (`xmp::joined`): what describes the gain
@@ -326,7 +338,7 @@ pub(crate) fn split(b: &[u8]) -> Option<(&[u8], &[u8])> {
 /// and offsets written again.
 fn assemble(mut photo: Vec<u8>, gain: &[u8]) -> Result<Vec<u8>, String> {
     set_xmp_length(&mut photo, gain.len())?;
-    let m = mpf(&photo).ok_or("Ultra HDR: MPF lost")?;
+    let m = mpf(&photo).filter(|m| m.inside && m.images == 2).ok_or("Ultra HDR: MPF lost")?;
     let photo_len = photo.len();
     // First the photo (offset 0), then the gain map right after it.
     write_u32(&mut photo, m.table + 4, photo_len as u32, m.little);
@@ -393,10 +405,13 @@ struct Mpf {
     table: usize,
     images: usize,
     little: bool,
+    /// Its directory and its table are in the segment, as a camera writes them: they are still
+    /// there when the segment is copied to another photo.
+    inside: bool,
 }
 
 fn mpf(b: &[u8]) -> Option<Mpf> {
-    let (_, s, _) = segments(b).into_iter().find(|&(m, s, e)| m == 0xE2 && b[s + 4..e].starts_with(b"MPF\0"))?;
+    let (_, s, end) = segments(b).into_iter().find(|&(m, s, e)| m == 0xE2 && b[s + 4..e].starts_with(b"MPF\0"))?;
     let tiff = s + 8;
     let little = match b.get(tiff..tiff + 2)? {
         b"II" => true,
@@ -409,7 +424,8 @@ fn mpf(b: &[u8]) -> Option<Mpf> {
     let e = (0..count).map(|k| ifd + 2 + k * 12).find(|&e| u16_at(b, e, little) == Some(0xB002))?;
     let len = u32_at(b, e + 4, little)? as usize;
     let table = tiff + u32_at(b, e + 8, little)? as usize;
-    (len.is_multiple_of(16) && table + len <= b.len()).then_some(Mpf { tiff, table, images: len / 16, little })
+    let inside = ifd + 2 + count * 12 <= end && table + len <= end;
+    (len.is_multiple_of(16) && table + len <= b.len()).then_some(Mpf { tiff, table, images: len / 16, little, inside })
 }
 
 /// In the XMP of the photo, the length of the gain map (`Item:Length` of the item whose
@@ -757,6 +773,63 @@ pub(crate) mod tests {
         let xmp = String::from_utf8_lossy(&out[..p.gain]).into_owned();
         assert!(xmp.contains(&format!("Item:Length=\"{}\"", p.end - p.gain)));
         fitted(&out[..p.gain], 16);
+    }
+
+    /// A gain map that declares more pixels than EyeCanSee opens (made up): the photo is refused
+    /// with that error before any memory is asked for, turned, resized or edited.
+    #[test]
+    fn huge_gain_map_refused() {
+        let file = sample(64, 32);
+        // Neither of whole blocks nor within the limit, so that nothing turns it as it is.
+        let huge = with_gain(&file, &transform::tests::declared(split(&file).unwrap().1, 60001, 60001));
+        let image = || DynamicImage::new_rgb8(64, 32);
+        let turn = Turn::default().then(transform::Op::Cw);
+        let results = [
+            turned(&huge, turn, None).unwrap().map(|r| r.0),
+            resized(&huge, image(), turn, None, &Options::default(), None),
+            edited(&huge, image(), &[], &[], None, crate::meta_strip::Keep::All, (None, true)),
+        ];
+        for r in results {
+            assert!(r.as_ref().is_err_and(|e| crate::pixel_limit::is_too_large(e)), "{r:?}");
+        }
+    }
+
+    /// The size of a new gain map: its share of the photo, but never over the limit, nor by way of a
+    /// picture over it (a gain map much larger than its photo, or of another shape; sizes made up).
+    #[test]
+    fn new_gain_map_within_the_limit() {
+        assert_eq!(gain_size((1008, 756), (2016, 1512), 0.25), Ok((504, 378)));
+        assert_eq!(gain_size((16, 16), (1, 1), 0.01), Ok((1, 1)));
+        for (from, photo, k) in [((20000, 20000), (10000, 10000), 200.0), ((65535, 16), (1, 30), 4096.0), ((16, 16), (u32::MAX, u32::MAX), 1.0)] {
+            let r = gain_size(from, photo, k);
+            assert!(r.as_ref().is_err_and(|e| crate::pixel_limit::is_too_large(e)), "{r:?}");
+        }
+    }
+
+    /// The table of pictures outside the MPF segment (here in a comment after it, made up): in the
+    /// photo written again those places hold other bytes. Not taken for Ultra HDR, nor written.
+    #[test]
+    fn table_outside_its_segment() {
+        let file = sample(64, 32);
+        let (photo, gain) = split(&file).unwrap();
+        let m = mpf_at(photo);
+        let (_, _, e) = segments(photo).into_iter().find(|&(m, s, e)| m == 0xE2 && photo[s + 4..e].starts_with(b"MPF\0")).unwrap();
+        let comment = segment(0xFE, &photo[m.table..m.table + 32]);
+        let mut moved = [&photo[..e], &comment, &photo[e..]].concat();
+        // The field of the table: at 10 in the TIFF, its place at 18.
+        write_u32(&mut moved, m.tiff + 18, (e + 4 - m.tiff) as u32, true);
+        let end = moved.len();
+        write_u32(&mut moved, e + 4 + 4, end as u32, true);
+        write_u32(&mut moved, e + 4 + 16 + 8, (end - m.tiff) as u32, true);
+        let whole = [&moved[..], gain].concat();
+        assert!(!is(&whole), "taken for Ultra HDR");
+        assert!(other_pictures(&whole), "its pictures are still seen");
+        assert!(turned(&whole, Turn::default().then(transform::Op::Cw), None).is_none());
+        assert!(assemble(moved, gain).is_err());
+        // Nor with another number of pictures than two.
+        let mut one = photo.to_vec();
+        write_u32(&mut one, m.tiff + 14, 16, true);
+        assert!(assemble(one, gain).is_err());
     }
 
     /// Save in another format (#66): from the viewer, turned and at the quality chosen, the gain

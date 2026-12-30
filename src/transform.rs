@@ -200,9 +200,18 @@ pub fn jpeg_lossless_total(bytes: &[u8], total: Turn) -> Option<Vec<u8>> {
     jpeg_lossless_with(bytes, total, false)
 }
 
+/// Whether the JPEG `bytes` is one EyeCanSee opens (`pixel_limit`).
+fn within_limit(bytes: &[u8]) -> bool {
+    turbojpeg::read_header(bytes).is_ok_and(|h| crate::pixel_limit::check(h.width as u64, h.height as u64).is_ok())
+}
+
 /// As `jpeg_lossless_total`; `upside`: the picture as shown ends upside down, and its Photo Sphere
 /// tags go (#188).
 fn jpeg_lossless_with(bytes: &[u8], total: Turn, upside: bool) -> Option<Vec<u8>> {
+    // libjpeg-turbo would ask for the memory of the declared size: decoded instead, it is refused.
+    if !within_limit(bytes) {
+        return None;
+    }
     let mut t = turbojpeg::Transform::op(total.jpeg_op());
     t.perfect = true;
     let mut out = turbojpeg::transform(&t, bytes).ok()?.to_vec();
@@ -223,7 +232,7 @@ fn upright_exif(jpeg: &mut [u8], w: u32, h: u32) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use image::{GenericImageView, Rgb, RgbImage};
 
@@ -290,6 +299,27 @@ mod tests {
         assert_eq!(got.dimensions(), expected.dimensions());
         let diff = got.pixels().zip(expected.to_rgb8().pixels()).map(|(a, b)| (a[0] as i32 - b[0] as i32).abs().max((a[1] as i32 - b[1] as i32).abs())).max().unwrap();
         assert!(diff <= 3, "{diff}");
+    }
+
+    /// `jpeg` with `w` × `h` in its header, whatever it holds: a file made up for a limit.
+    pub(crate) fn declared(jpeg: &[u8], w: u16, h: u16) -> Vec<u8> {
+        let mut out = jpeg.to_vec();
+        let (_, at, _) = crate::jpeg_segments::segments(jpeg).into_iter().find(|s| matches!(s.0, 0xC0 | 0xC2)).unwrap();
+        out[at + 5..at + 9].copy_from_slice(&[h.to_be_bytes(), w.to_be_bytes()].concat());
+        out
+    }
+
+    /// A JPEG that declares more pixels than EyeCanSee opens is not given to libjpeg-turbo to turn,
+    /// which would ask for its memory: neither a photo nor a gain map.
+    #[test]
+    fn a_huge_jpeg_is_not_turned() {
+        let mut jpeg = Vec::new();
+        DynamicImage::new_rgb8(16, 16).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        assert!(within_limit(&jpeg) && within_limit(&declared(&jpeg, 32768, 16384)));
+        let huge = declared(&jpeg, 60000, 60000);
+        assert!(!within_limit(&huge));
+        assert!(jpeg_lossless(&huge, Turn::default().then(Op::Cw)).is_none());
+        assert!(jpeg_lossless_total(&huge, Turn::default().then(Op::Cw)).is_none());
     }
 
     /// Sizes the blocks do not divide: the JPEG is encoded again, still turned; a PNG too.
