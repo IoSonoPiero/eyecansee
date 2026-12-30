@@ -139,3 +139,19 @@ fn td3_only_jpegs_are_read_for_it() {
     assert!(named("DCIM/Camera/IMG_1.JPG") && named("a.jpeg") && named("b.jpg"));
     assert!(!named("c.png") && !named("d.heic") && !named("e.jpg.xmp"));
 }
+
+/// Audit M30.5, E30b.d5: a picture inside that says it is large is not decoded, whatever the photo
+/// says of itself: a few KB asked for tens of MB, for each photo of a folder.
+#[test]
+fn a_picture_inside_said_large_is_not_decoded() {
+    // The two JPEGs small, only their sizes changed (made up).
+    let said = |mut jpeg: Vec<u8>, w: u16, h: u16| {
+        let at = crate::binary::find(&jpeg, &[0xFF, 0xC0]).unwrap() + 5;
+        jpeg[at..at + 4].copy_from_slice(&[h.to_be_bytes(), w.to_be_bytes()].concat());
+        jpeg
+    };
+    let thumb = said(jpeg(320, 240, RED, 0), 5000, 3750);
+    let bytes = photo(&said(jpeg(640, 480, BLUE, 0), 5000, 3750), &with(&thumb)).0;
+    let (got, most) = crate::test_alloc::peak(|| from_head(&bytes, 256).is_some());
+    assert!(!got && most < 4 << 20, "taken: {got}, {most} bytes");
+}

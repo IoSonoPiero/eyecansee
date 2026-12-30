@@ -132,7 +132,10 @@ fn png(bytes: &[u8]) -> Texts {
     let mut left = INFLATED_ALL;
     for (kind, data) in chunks(bytes) {
         match &kind {
-            b"gAMA" | b"cHRM" | b"sRGB" | b"cICP" => t.png_color.push((kind, data.to_vec())),
+            // Only as long as the standard says: a longer one can hold anything (audit N46.3).
+            b"gAMA" | b"cICP" if data.len() == 4 => t.png_color.push((kind, data.to_vec())),
+            b"cHRM" if data.len() == 32 => t.png_color.push((kind, data.to_vec())),
+            b"sRGB" if data.len() == 1 => t.png_color.push((kind, data.to_vec())),
             b"tEXt" | b"zTXt" | b"iTXt" => {
                 let Some((key, value)) = png_text(&kind, data, &mut left) else { continue };
                 if key == "XML:com.adobe.xmp" || key.starts_with("Raw profile type") {

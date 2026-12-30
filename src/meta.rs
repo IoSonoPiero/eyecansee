@@ -384,11 +384,14 @@ pub fn fit_exif(t: &mut [u8], w: u32, h: u32) {
             if u16_at(t, e + 2)? == 3 { u16_at(t, e + 8).map(usize::from) } else { u32_at(t, e + 8) }
         };
         for (start, len) in [(0x0201, 0x0202), (0x0111, 0x0117)] {
-            if let (Some(s), Some(l)) = (value(t, start), value(t, len))
-                && !dirs.iter().any(|&(start, end)| s < end && start < s.saturating_add(l))
-                && let Some(d) = t.get_mut(s..s.saturating_add(l))
-            {
-                d.fill(0);
+            if let (Some(s), Some(l)) = (value(t, start), value(t, len)) {
+                // One said longer than the block: up to its end (audit N15.d1).
+                let e = s.saturating_add(l).min(t.len());
+                if !dirs.iter().any(|&(start, end)| s < end && start < e)
+                    && let Some(d) = t.get_mut(s..e)
+                {
+                    d.fill(0);
+                }
             }
         }
         t[ifd1..end + 4].fill(0);
@@ -643,13 +646,15 @@ fn value(exif: &Exif, f: &exif::Field) -> String {
     }
 }
 
-/// Degrees, minutes and seconds to decimal degrees; the reference (N/S, E/W) gives the sign.
+/// Degrees, minutes and seconds to decimal degrees; the reference (N/S, E/W) gives the sign. `None`
+/// for what is not a number (a fraction over zero) or not on the Earth (audit N15.d4).
 fn coord(exif: &Exif, tag: Tag, reference: Tag, negative: char) -> Option<f64> {
     let Value::Rational(ref v) = exif.get_field(tag, In::PRIMARY)?.value else { return None };
     let part = |i: usize, div: f64| v.get(i).map_or(0.0, |r| r.to_f64() / div);
     let degrees = v.first()?.to_f64() + part(1, 60.0) + part(2, 3600.0);
     let south_west = exif.get_field(reference, In::PRIMARY).is_some_and(|f| f.display_value().to_string().contains(negative));
-    Some(if south_west { -degrees } else { degrees })
+    let most = if tag == Tag::GPSLatitude { 90.0 } else { 180.0 };
+    (degrees <= most).then_some(if south_west { -degrees } else { degrees })
 }
 
 /// The panel's boxes for a video (`mpv::info`); `size` of the file gives the bit rate.
@@ -1253,5 +1258,34 @@ mod tests {
         let exif = exif::Reader::new().read_raw(t).unwrap();
         assert_eq!(exif.get_field(Tag::Make, In::PRIMARY).map(|f| f.display_value().to_string()), Some("\"Camera Make\"".into()));
         assert!(exif.fields().all(|f| f.ifd_num != In::THUMBNAIL));
+    }
+
+    /// Audit N15.d1: a thumbnail said longer than the block is zeroed up to its end: it stayed in the
+    /// file, where nothing named it any more.
+    #[test]
+    fn a_thumbnail_said_too_long_is_blanked() {
+        // Big-endian TIFF: an empty first directory at 8, the thumbnail's at 14 (its JPEG at 44, said
+        // of 1000 bytes and having 20).
+        let entry = |tag: u16, value: u32| [&tag.to_be_bytes()[..], &4u16.to_be_bytes(), &1u32.to_be_bytes(), &value.to_be_bytes()].concat();
+        let mut t = [&b"MM\0*"[..], &8u32.to_be_bytes(), &0u16.to_be_bytes(), &14u32.to_be_bytes()].concat();
+        t.extend([&2u16.to_be_bytes()[..], &entry(0x0201, 44), &entry(0x0202, 1000), &0u32.to_be_bytes()].concat());
+        assert_eq!(t.len(), 44);
+        t.extend([7; 20]);
+        super::fit_exif(&mut t, 10, 10);
+        assert_eq!((t.len(), &t[44..]), (64, &[0; 20][..]));
+    }
+
+    /// Audit N15.d4: a position that is not a number, or not on the Earth, is none: its details could
+    /// not be read back from the cache, and were read from the file each time.
+    #[test]
+    fn a_position_that_is_not_one_is_none() {
+        let turned = |d: (u32, u32)| Value::Rational(vec![d.into(), (30, 1).into(), (0, 1).into()]);
+        // Made up.
+        for (lat, lon, there) in [((12, 1), (67, 1), true), ((1, 0), (67, 1), false), ((0, 0), (67, 1), false), ((12, 1), (1, 0), false), ((90, 1), (67, 1), false), ((12, 1), (180, 1), false)] {
+            let fields = [field(Tag::Make, Value::Ascii(vec![b"FakeMake".to_vec()])), field(Tag::GPSLatitude, turned(lat)), field(Tag::GPSLongitude, turned(lon))];
+            let meta = super::read(&super::write_exif(&fields, true).unwrap()).unwrap();
+            assert_eq!(meta.gps.is_some(), there, "{lat:?} {lon:?}: {:?}", meta.gps);
+            assert_eq!(super::Meta::from_json(&meta.to_json()).map(|m| m.gps), Some(meta.gps), "{lat:?} {lon:?}");
+        }
     }
 }

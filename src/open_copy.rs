@@ -136,18 +136,25 @@ fn private(dir: &std::path::Path) {
     let _ = dir;
 }
 
+/// Whether `name` is one `write` gives: the index is a file anyone can change, and a name of another
+/// kind could lead out of the folder, to a file that would be removed (audit N46.4).
+fn ours(name: &str) -> bool {
+    name.len() == 16 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 impl Copies {
     /// The copies listed in `dir`'s index whose file is there, whole.
     fn open(dir: PathBuf, limit: u64) -> Self {
         let entries: Vec<Entry> = std::fs::read(dir.join(INDEX)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let whole = |e: &Entry| std::fs::metadata(dir.join(&e.name)).is_ok_and(|m| m.len() == e.len);
-        let list = entries.into_iter().filter(whole).map(|entry| Copy { entry, checked: false, owner: None }).collect();
+        let list = entries.into_iter().filter(|e| ours(&e.name) && whole(e)).map(|entry| Copy { entry, checked: false, owner: None }).collect();
         Copies { dir, list, limit, me: crate::other_windows::id().to_string() }
     }
 
     /// The list as the index has it now: another window may have changed it (#130). What this
     /// window knows of each copy (checked, its phone or server) stays; a copy no longer in the
-    /// index was removed by the other window. An index that cannot be read leaves the list as it is.
+    /// index was removed by the other window, and one whose file is gone (removed by hand, audit
+    /// N46.5) is none. An index that cannot be read leaves the list as it is.
     fn sync(&mut self) {
         let entries: Vec<Entry> = match std::fs::read(self.dir.join(INDEX)) {
             Ok(b) => match serde_json::from_slice(&b) {
@@ -158,8 +165,10 @@ impl Copies {
             Err(_) => return,
         };
         let mut known = std::mem::take(&mut self.list);
+        let gone = |e: &Entry| self.dir.join(&e.name).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
         self.list = entries
             .into_iter()
+            .filter(|e| ours(&e.name) && !gone(e))
             .map(|entry| match known.iter().position(|c| c.entry.key == entry.key && c.entry.name == entry.name) {
                 Some(at) => {
                     let c = known.swap_remove(at);
@@ -873,6 +882,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(&c.dir);
         assert!(!opened, "a copy deleted opened again");
         assert_eq!((reopened, restarted, gone), ((2, 15), (2, 15), (1, 5)), "opened again from the server, after a restart, once it can go");
+    }
+
+    /// Audit N46.4: the index is a file anyone can change: an entry whose name is not one the program
+    /// gives (16 hexadecimal digits) leads nowhere, and what it names is not removed.
+    #[test]
+    fn a_name_of_another_kind_in_the_index_is_not_followed() {
+        let mut c = copies("names", 1 << 20);
+        let outside = c.dir.with_extension("outside");
+        std::fs::write(&outside, b"made up").unwrap();
+        let (key, f) = file(1);
+        c.keep(key.clone(), &[1; 7], Some(&f), None);
+        let entry = c.list[0].entry.clone();
+        let name = |name: String| Entry { key: format!("{key}{name}"), name, modified: String::new(), ..entry.clone() };
+        let beside = outside.file_name().unwrap().to_string_lossy().into_owned();
+        let bad = [format!("../{beside}"), outside.to_string_lossy().into_owned(), INDEX.into(), String::new()];
+        let entries: Vec<Entry> = bad.into_iter().map(name).chain([entry.clone()]).collect();
+        let index = serde_json::to_vec(&entries).unwrap();
+        std::fs::write(c.dir.join(INDEX), &index).unwrap();
+        c.sync();
+        let synced = keys(&c);
+        std::fs::write(c.dir.join(INDEX), &index).unwrap();
+        let mut c = Copies::open(c.dir.clone(), 1 << 20);
+        let opened = keys(&c);
+        c.tidy();
+        c.close();
+        let there = outside.exists();
+        let _ = (std::fs::remove_file(&outside), std::fs::remove_dir_all(&c.dir));
+        assert_eq!((synced, opened, there), (vec![key.clone()], vec![key], true));
+    }
+
+    /// Audit N46.5: the copies removed by hand (or by a program that cleans caches) are no longer
+    /// counted: the question said so many copies that were not there.
+    #[test]
+    fn copies_removed_by_hand_are_not_counted() {
+        let mut c = copies("by-hand", 1 << 20);
+        for n in 1..=2 {
+            let (key, f) = file(n);
+            c.keep(key, &[n; 10], Some(&f), None);
+        }
+        for c2 in &c.list {
+            std::fs::remove_file(c.dir.join(&c2.entry.name)).unwrap();
+        }
+        c.sync();
+        let open = c.stats();
+        let mut again = Copies::open(c.dir.clone(), 1 << 20);
+        again.sync();
+        let after = again.stats();
+        let _ = std::fs::remove_dir_all(&c.dir);
+        assert_eq!((open, after), ((0, 0), (0, 0)));
     }
 
     #[test]

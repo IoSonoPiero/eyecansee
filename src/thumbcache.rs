@@ -339,7 +339,7 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
         // is enough after a cut at the limit; emptying the cache, a much lower limit, or a limit
         // lower than the last one, even a little, give it back to the disk.
         let shrink = shrink_to.is_some_and(|limit| over_with_free(&conn, limit));
-        if committed && (shrink || (trimmed > 0 && (emptied || mostly_free(&conn)))) {
+        if committed && (shrink || emptied || (trimmed > 0 && mostly_free(&conn))) {
             #[cfg(test)]
             VACUUMS.with(|n| n.set(n.get() + 1));
             let _ = conn.execute_batch("VACUUM");
@@ -1077,6 +1077,32 @@ mod tests {
         assert_eq!((at_limit, lowered, emptied), (0, 1, 1), "VACUUMs at the limit, with a lower limit, emptied");
         assert!(grown <= 1.1, "the file grew {grown:.2} times");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit N43.d1: emptying a cache without thumbnails, but with what was read of the files (their
+    /// place too), writes the file again as well: the rows went and their text stayed in it.
+    #[test]
+    fn emptying_the_details_alone_leaves_no_text() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-n43-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("thumbs.db");
+        let text = "made-up details, told from anything else";
+        let session = |write: Write| {
+            let conn = open_at(&db).unwrap();
+            let (tx, rx) = channel();
+            tx.send(write).unwrap();
+            drop(tx);
+            write_loop(conn, rx);
+        };
+        let held = || ["thumbs.db", "thumbs.db-wal"].iter().any(|f| std::fs::read(dir.join(f)).is_ok_and(|b| crate::binary::find(&b, text.as_bytes()).is_some()));
+        session(Write::SaveMeta { source: "s".into(), file: File { path: "a.jpg".into(), size: 1, modified: String::new() }, json: text.into() });
+        assert!(held());
+        VACUUMS.with(|n| n.set(0));
+        session(Write::Purge { done: Box::new(|_| ()) });
+        let (times, left) = (VACUUMS.with(|n| n.get()), held());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((times, left), (1, false), "VACUUMs, the text still in the file");
     }
 
     /// Audit 2.27, Q25: a cache limit lowered a little in Options (less than a sixth) cut the

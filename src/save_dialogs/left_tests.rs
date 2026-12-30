@@ -225,7 +225,7 @@ pub(super) fn answered_until(h: &mut Harness, answers: &Answers, what: &str, don
 /// The picture made, its answer still held: from now on the file may change.
 #[track_caller]
 pub(super) fn made(answers: &Answers) -> Msg {
-    let wait = std::time::Duration::from_secs(crate::test_wait::SECS);
+    let wait = crate::test_wait::limit(crate::test_wait::SECS);
     loop {
         let m = answers.recv_timeout(wait).expect("not prepared");
         if matches!(m, Msg::Prepared(..)) {

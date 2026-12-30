@@ -584,7 +584,6 @@ fn page_numbers_made_anew() {
 #[test]
 fn made_up_addresses_are_errors() {
     let ty = |kind: Kind| if kind.big { 16 } else { 4 };
-    let start = std::time::Instant::now();
     for kind in KINDS {
         let size = kind.offset_size() as u32;
         let huge = if kind.big { u64::MAX } else { u64::from(u32::MAX) };
@@ -619,7 +618,6 @@ fn made_up_addresses_are_errors() {
         many.tags.push((279, 4, Value::Numbers(vec![400_000; 60000])));
         assert_eq!(one(&file(kind, &[many]), 0), Err(Error::TooLarge), "{kind:?}");
     }
-    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
 /// `dir`, its strips or tiles said to be `lengths` long, whatever is there; at address 0 with

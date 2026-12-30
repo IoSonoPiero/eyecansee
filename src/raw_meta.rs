@@ -704,7 +704,7 @@ pub(crate) mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let file = ciff(&looped);
         std::thread::spawn(move || tx.send(ciff_orientation(&file)));
-        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(None), "the heap holding itself still read");
+        assert_eq!(rx.recv_timeout(crate::test_wait::limit(crate::test_wait::SECS)), Ok(None), "the heap holding itself still read");
         // Offsets past the end, a table past the end.
         let mut far = crw(90);
         let n = far.len();
@@ -722,7 +722,7 @@ pub(crate) mod tests {
             let (done, ended) = std::sync::mpsc::channel();
             let file = cut.to_vec();
             std::thread::spawn(move || done.send(exif(&file)));
-            assert_eq!(ended.recv_timeout(std::time::Duration::from_secs(10)), Ok(None), "{cut:?}");
+            assert_eq!(ended.recv_timeout(crate::test_wait::limit(crate::test_wait::SECS)), Ok(None), "{cut:?}");
         }
     }
 
