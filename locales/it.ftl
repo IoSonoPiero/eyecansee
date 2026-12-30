@@ -504,8 +504,14 @@ transfer-links-out-heading = { $n ->
     [one] 1 collegamento saltato
    *[other] { $n } collegamenti saltati
 }
-transfer-links-out-why = Portano fuori dalla cartella che stai copiando, quindi non vengono copiati.
-transfer-links-out-why-moved = Portano fuori dalla cartella che stai spostando, quindi restano dov'erano, con la cartella che li contiene.
+transfer-links-out-why = { $n ->
+    [one] Porta fuori dalla cartella che stai copiando, quindi non viene copiato.
+   *[other] Portano fuori dalla cartella che stai copiando, quindi non vengono copiati.
+}
+transfer-links-out-why-moved = { $n ->
+    [one] Porta fuori dalla cartella che stai spostando, quindi resta dov'era, con la cartella che lo contiene.
+   *[other] Portano fuori dalla cartella che stai spostando, quindi restano dov'erano, con la cartella che li contiene.
+}
 notice-guide = Altro nella guida (F1).
 error-name-too-long = Il nome è troppo lungo per il telefono: { $detail } caratteri, mentre un telefono ne accetta al massimo 254 (un'emoji conta per due).
     Accorcialo e riprova; sul telefono non è stato scritto niente.

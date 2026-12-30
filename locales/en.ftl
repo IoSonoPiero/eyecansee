@@ -505,8 +505,14 @@ transfer-links-out-heading = { $n ->
     [one] 1 link skipped
    *[other] { $n } links skipped
 }
-transfer-links-out-why = They lead out of the folder being copied, so they are not copied.
-transfer-links-out-why-moved = They lead out of the folder being moved, so they stay where they were, with the folder that holds them.
+transfer-links-out-why = { $n ->
+    [one] It leads out of the folder being copied, so it is not copied.
+   *[other] They lead out of the folder being copied, so they are not copied.
+}
+transfer-links-out-why-moved = { $n ->
+    [one] It leads out of the folder being moved, so it stays where it was, with the folder that holds it.
+   *[other] They lead out of the folder being moved, so they stay where they were, with the folder that holds them.
+}
 notice-guide = More in the guide (F1).
 error-move-same-item = Move stopped: the destination already has **{ $detail }**, and it is the same item, reached through another address or a link.
     It stayed as it was.
