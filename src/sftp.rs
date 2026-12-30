@@ -145,6 +145,14 @@ macro_rules! retry {
     }};
 }
 
+/// A folder being deleted (`Server::delete_but`): what is left of its listing, and whether all that
+/// was looked at went.
+struct Level {
+    path: String,
+    left: std::vec::IntoIter<(String, FileAttributes)>,
+    emptied: bool,
+}
+
 impl Server {
     /// The server already in use for this address, or a new one (connected at the first request).
     pub fn shared(target: Target) -> Arc<Server> {
@@ -260,7 +268,11 @@ impl Server {
     pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
         let mut listing = Listing::default();
         for (name, a) in self.entries(dir).await? {
-            let real = self.led_to(&format!("{dir}{name}"), &a).await;
+            let real = match self.led_to(&format!("{dir}{name}"), &a).await {
+                // The server has stopped: no waiting again for each link after it (audit 30/12 N48.d2).
+                Err(e) if e.0 == SILENT => return Err(e),
+                real => real,
+            };
             let is_dir = real.as_ref().is_ok_and(|r| r.file_type().is_dir());
             let path = format!("{dir}{name}{}", if is_dir { "/" } else { "" });
             let modified = a.mtime.map(|t| t.to_string()).unwrap_or_default();
@@ -303,7 +315,15 @@ impl Server {
     }
 
     async fn open_file(&self, path: &str, flags: OpenFlags) -> Result<Opened, Error> {
-        retry!(self, path, READ_TRIES, |c| open_file(c, path, flags).await)
+        self.open_counted(path, flags, &mut 0).await
+    }
+
+    /// `open_file`; `asked`: how many times, more than once when a connection dropped.
+    async fn open_counted(&self, path: &str, flags: OpenFlags, asked: &mut u32) -> Result<Opened, Error> {
+        retry!(self, path, READ_TRIES, |c| {
+            *asked += 1;
+            open_file(c, path, flags).await
+        })
     }
 
     /// A whole file. The reads below go again on a new connection when one dropped
@@ -394,23 +414,44 @@ impl Server {
     /// Deletes a folder with everything inside it but the items `kept` (paths as `walk` gives
     /// them: the links to folders a move left out, #183) and the folders that hold one; whether
     /// the folder went.
+    /// The folders open from `path` down are kept in a list, not in calls one inside another, which
+    /// ended the stack of the thread before `MAX_DEPTH` (audit 30/12 T30c.2).
     pub async fn delete_but(&self, path: &str, kept: &[String]) -> Result<bool, Error> {
-        let mut emptied = true;
-        for (name, a) in self.entries(path).await? {
-            let child = format!("{path}{name}");
+        let mut open = vec![self.level(path, path.to_string()).await?];
+        loop {
+            let at = open.last_mut().expect("a folder open until the return");
+            let Some((name, a)) = at.left.next() else {
+                let went = at.emptied;
+                if went {
+                    self.remove_dir(&at.path).await?;
+                }
+                open.pop();
+                match open.last_mut() {
+                    Some(holding) => holding.emptied &= went,
+                    None => return Ok(went),
+                }
+                continue;
+            };
+            let child = format!("{}{name}", at.path);
             if kept.contains(&child) {
-                emptied = false;
-            } else if a.file_type().is_dir() {
-                // A symlink is removed, never followed.
-                emptied &= Box::pin(self.delete_but(&format!("{child}/"), kept)).await?;
+                at.emptied = false;
+            } else if a.file_type().is_dir() && !self.is_link(&child).await? {
+                // A symlink is removed, never followed: asked for each, as a listing that showed what
+                // links lead to would have the folder behind one emptied (audit 30/12 N48.d1).
+                let below = self.level(path, format!("{child}/")).await?;
+                open.push(below);
             } else {
                 self.remove(&child, false).await?;
             }
         }
-        if emptied {
-            self.remove_dir(path).await?;
-        }
-        Ok(emptied)
+    }
+
+    /// The folder `path` of a deletion (`delete_but`), `top` or one below it, listed: no deeper than a
+    /// copy goes (`source::too_deep`), as a hostile server could tell of folders without an end.
+    async fn level(&self, top: &str, path: String) -> Result<Level, Error> {
+        crate::source::too_deep(top, &path)?;
+        let left = self.entries(&path).await?.into_iter();
+        Ok(Level { path, left, emptied: true })
     }
 
     /// Removes an empty folder; the server refuses one that is not.
@@ -645,6 +686,9 @@ async fn read_dir(c: &Conn, dir: &str) -> Result<Result<Vec<(String, FileAttribu
     let (mut all, mut bytes) = (Vec::new(), 0usize);
     let r = loop {
         match c.ask(c.raw.readdir(&handle)).await {
+            // No names: the end too, as for OpenSSH's client. A hostile server could go on so for
+            // ever, under the limit (audit 30/12 T30c.1).
+            Ok(name) if name.files.is_empty() => break Ok(Ok(all)),
             Ok(name) => {
                 crate::place_watch::arrived(name.files.len() as u64);
                 bytes = name.files.iter().fold(bytes, |n, f| n.saturating_add(f.filename.len() + ITEM_BYTES));
@@ -767,6 +811,7 @@ pub(crate) mod tests {
     mod failed;
     pub(crate) mod fake;
     mod file_links;
+    mod hostile;
     mod key_live;
     mod limits;
     mod limits_live;

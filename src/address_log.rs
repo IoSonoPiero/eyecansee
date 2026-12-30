@@ -60,7 +60,7 @@ pub(crate) fn for_log(address: &str) -> String {
         return format!("{:?}", crate::address::without_password(address));
     }
     if !met.unopened.iter().any(|u| u.address == address) {
-        let read_as = base.zip(url).map(|(base, url)| format!("{base}{}", percent_decode_str(url.path().trim_start_matches('/')).decode_utf8_lossy()));
+        let read_as = base.zip(url).map(|(base, url)| format!("{base}{}", crate::source::server_path(&url).trim_start_matches('/')));
         met.unopened.push(Unopened { address: address.to_string(), place, parts: parts(address, read_as.as_deref()) });
     }
     told(address, network)

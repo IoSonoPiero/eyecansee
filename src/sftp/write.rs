@@ -20,8 +20,12 @@ impl Server {
     /// asked then whether the name is there.
     pub async fn write_chunks(&self, path: &str, mut chunks: ChunksIn, new: bool) -> Result<(), Error> {
         let only = if new { OpenFlags::EXCLUDE } else { OpenFlags::TRUNCATE };
-        let f = match self.open_file(path, OpenFlags::WRITE | OpenFlags::CREATE | only).await {
+        let mut asked = 0;
+        let f = match self.open_counted(path, OpenFlags::WRITE | OpenFlags::CREATE | only, &mut asked).await {
             Ok(f) => f,
+            // Made, and the answer lost with the connection: asked again, its name was taken, by
+            // itself (as `hide`; audit 30/12 T30c.4). With no connection lost an empty file is not ours.
+            Err(_) if new && asked > 1 && self.size(path).await == Ok(0) => self.open_file(path, OpenFlags::WRITE).await?,
             Err(_) if new && self.exists(path).await => return Err(("error-exists", crate::source::name(path).to_string())),
             Err(e) => return Err(e),
         };

@@ -580,7 +580,7 @@ error-move-not-told = Spostamento fermato prima di copiare **{ $detail }**: è r
     EyeCanSee non è riuscito a capire se l'elemento da sostituire e l'originale erano la stessa cosa.
 error-paste-inside = Una cartella non può andare dentro se stessa: **{ $detail }**
 error-cancelled = Annullato.
-error-too-deep = Copia fermata: troppe cartelle una dentro l'altra in **{ $detail }**
+error-too-deep = Troppe cartelle una dentro l'altra in **{ $detail }**
 menu-about = Informazioni su EyeCanSee
 menu-meta = Riquadri dei metadati
 about-slogan = Foto, video, 3D, CAD e PDF: un programma solo.

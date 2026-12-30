@@ -213,7 +213,7 @@ impl App {
             self.address = self.display(&self.dir);
             return;
         }
-        let address = p.address.trim().to_string();
+        let address = crate::address::typed_covered(p.address.trim());
         self.opened(ctx, &p.address, p.back, Err((source::NETWORK_UNREACHED, address)));
     }
 

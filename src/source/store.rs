@@ -9,6 +9,7 @@ use bytes::Bytes;
 
 use super::grown::Span;
 use super::*;
+use crate::paste_stop::unless_cancelled;
 
 tokio::task_local! {
     /// This task gives an item its name back (`given_back`).
@@ -519,7 +520,7 @@ impl Store {
                     if !seen.insert(local::walked_key(&local_path(op, &dir))) {
                         continue;
                     }
-                    for (path, _, is_dir, size, modified, _) in local_items(op, &dir).await? {
+                    for (path, _, is_dir, size, modified, _) in unless_cancelled(&p.cancel, local_items(op, &dir)).await? {
                         if p.cancel.load(Ordering::Relaxed) {
                             return Err(("error-cancelled", String::new()));
                         }
@@ -537,8 +538,8 @@ impl Store {
                 Ok(found)
             }
             Store::Mtp(phone) => phone.walk(dir, p).await,
-            Store::Sftp(server) => server.walk(dir, p).await,
-            Store::Ftp(server) => server.walk(dir, p).await,
+            Store::Sftp(server) => unless_cancelled(&p.cancel, server.walk(dir, p)).await,
+            Store::Ftp(server) => unless_cancelled(&p.cancel, server.walk(dir, p)).await,
         }
     }
 

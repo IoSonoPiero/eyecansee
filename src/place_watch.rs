@@ -145,6 +145,22 @@ pub(crate) fn arrived(n: u64) {
     let _ = GOT.try_with(|got| got.fetch_add(n, Ordering::Relaxed));
 }
 
+/// `arrived` for the request under way in this task, from another thread: a folder of this computer or
+/// of a share is read there (audit 30/12 N29.1).
+pub(crate) struct Receiving(Option<std::sync::Arc<AtomicU64>>);
+
+pub(crate) fn receiving() -> Receiving {
+    Receiving(GOT.try_with(std::sync::Arc::clone).ok())
+}
+
+impl Receiving {
+    pub(crate) fn arrived(&self, n: u64) {
+        if let Some(got) = &self.0 {
+            got.fetch_add(n, Ordering::Relaxed);
+        }
+    }
+}
+
 /// A request to `place` run as `f`, watched (`start`, `Ticket::end`): what it receives meanwhile
 /// (`arrived`) is an answer, as in a copy (`watched_counting`).
 /// `f` goes on the heap, here and in `watched_counting` and `writing`, before anything is awaited:

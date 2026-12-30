@@ -52,7 +52,7 @@ pub(crate) fn split(path: &str) -> (String, Option<String>) {
     }
 }
 
-fn decode(s: &str) -> String {
+pub(crate) fn decode(s: &str) -> String {
     percent_decode_str(s).decode_utf8_lossy().into_owned()
 }
 
@@ -117,6 +117,12 @@ pub fn windows_folder(windows: bool, store: &Store) -> bool {
     windows && matches!(store, Store::Dal(_))
 }
 
+/// The name of a server for the system and for its certificate: an IPv6 address without the "[" and
+/// "]" it has in an address (audit 30/12 N49.4).
+pub(crate) fn bare_host(host: &str) -> &str {
+    host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host)
+}
+
 /// The base of the source `url` opens, on a server or a phone: without the password, which never
 /// appears in the address bar.
 pub(crate) fn server_base(url: &Url) -> Option<String> {
@@ -124,22 +130,39 @@ pub(crate) fn server_base(url: &Url) -> Option<String> {
     if url.scheme() == "mtp" {
         return Some(format!("mtp://{}/", decode(host)));
     }
-    let user = match url.username() {
-        "" => String::new(),
-        u => format!("{}@", decode(u)),
-    };
     let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
-    Some(format!("{}://{user}{host}{port}/", url.scheme()))
+    if url.username().is_empty() {
+        return Some(format!("{}://{host}{port}/", url.scheme()));
+    }
+    let with = |user: &str| format!("{}://{user}@{host}{port}/", url.scheme());
+    // As it is read by a person, unless it would open another place: on FTP a "\" ends the server's
+    // name, a ":" starts the password (audit 30/12 N49.1).
+    let user = decode(url.username());
+    let same = |u: Url| u.password().is_none() && decode(u.username()) == user && u.host_str() == Some(host) && u.port() == url.port();
+    let base = with(&user);
+    Some(if Url::parse(&base).is_ok_and(same) { base } else { with(url.username()) })
+}
+
+/// The path `url` holds, decoded: with what comes after "?" and "#", which in the address of a server
+/// or a phone are part of a name ("Album #2", Synology's "#recycle"; audit 30/12 N49.1).
+pub(crate) fn server_path(url: &Url) -> String {
+    let after = |mark: char, part: Option<&str>| part.map(|p| format!("{mark}{p}")).unwrap_or_default();
+    decode(&format!("{}{}{}", url.path(), after('?', url.query()), after('#', url.fragment())))
 }
 
 /// The folder of that source `url` opens.
 pub(crate) fn server_folder(url: &Url) -> String {
-    split(&decode(url.path())).0
+    split(&server_path(url)).0
 }
 
-/// Accepts a local path or `file://`, `ftp://`, `ftps://`, `sftp://`, `mtp://`.
+/// Accepts a local path or `file://`, `ftp://`, `ftps://`, `sftp://`, `mtp://`. The error names `arg`
+/// with what may be a password covered.
 pub fn open(arg: &str) -> Result<Source, Error> {
     crate::address_log::opening(arg);
+    open_typed(arg).map_err(|(id, detail)| (id, crate::address::typed_covered(&detail)))
+}
+
+fn open_typed(arg: &str) -> Result<Source, Error> {
     // "C:\photos" would be read as a URL with scheme "c": one-letter schemes are paths.
     let url = Url::parse(arg).ok().filter(|u| u.scheme().len() > 1);
     let Some(url) = url else { return local(Path::new(arg)) };
@@ -150,7 +173,7 @@ pub fn open(arg: &str) -> Result<Source, Error> {
 
     let host = url.host_str().ok_or(("error-no-host", arg.to_string()))?;
     let base = server_base(&url).unwrap_or_default();
-    let (dir, start) = split(&decode(url.path()));
+    let (dir, start) = split(&server_path(&url));
     if url.scheme() == "mtp" {
         let serial = decode(host);
         let op = Store::Mtp(crate::mtp::Phone::shared(&serial));
@@ -288,6 +311,63 @@ mod tests {
         }
         for bad in ["Beach 12:30.png", "NUL.png", "a.png.", "a.png ", "..\\x.png", "a\\b.png", "what?.jpg", "tab\t.png"] {
             assert!(!new_name_fits(true, bad) && new_name_fits(false, bad), "{bad:?}");
+        }
+    }
+
+    /// Audit 30/12 N49.1: a folder of a server or a phone with "#" or "?" in its name opens from its
+    /// address as the bar shows it: cut there, another folder opened (Synology has "#recycle").
+    #[test]
+    fn a_folder_with_a_hash_or_a_question_mark() {
+        for base in ["sftp://me@nas.invalid/", "ftp://me@nas.invalid:2121/", "ftps://nas.invalid/", "mtp://MADEUPSERIAL/"] {
+            for dir in ["Trip/Album #2/", "Trip/What?/", "#recycle/2024/", "a?b#c?d/", "Trip/Caffè 100%/"] {
+                let address = crate::navigation::shown(base, dir);
+                let s = open(&address).unwrap();
+                assert_eq!((s.base.as_str(), s.dir.as_str(), s.start), (base, dir, None), "{address}");
+                assert_eq!(server_folder(&Url::parse(&address).unwrap()), dir, "{address}");
+            }
+        }
+        let s = open("sftp://me@nas.invalid/Trip/a#1.jpg").unwrap();
+        assert_eq!((s.dir.as_str(), s.start.as_deref()), ("Trip/", Some("Trip/a#1.jpg")));
+    }
+
+    /// Audit 30/12 N49.1: a "%" with two digits after it in a folder's name, and a "\" or a ":" in the
+    /// user's, are written so that the address opens the same place; any other name as it is.
+    #[test]
+    fn the_address_shown_opens_the_same_place() {
+        for (scheme, user, written) in [("ftp", r"MADEUP\me", "MADEUP%5Cme"), ("sftp", "me:too", "me%3Atoo"), ("ftp", "me%41", "me%2541"), ("sftp", r"MADEUP\me", r"MADEUP\me"), ("sftp", "me too", "me too"), ("ftp", "me@home", "me@home")] {
+            let mut u = Url::parse(&format!("{scheme}://nas.invalid/")).unwrap();
+            u.set_username(&percent_encoding::utf8_percent_encode(user, percent_encoding::NON_ALPHANUMERIC).to_string()).unwrap();
+            let base = server_base(&u).unwrap();
+            assert_eq!(base, format!("{scheme}://{written}@nas.invalid/"));
+            let read = Url::parse(&base).unwrap();
+            assert_eq!((decode(read.username()).as_str(), read.host_str(), read.password()), (user, Some("nas.invalid"), None), "{base}");
+            assert_eq!(server_base(&read), Some(base));
+        }
+        for (dir, written) in [("50%20off/", "50%2520off/"), ("a%2541/", "a%252541/"), ("100%/a%b/%zz/", "100%/a%b/%zz/"), ("100%é/", "100%é/")] {
+            for base in ["sftp://me@nas.invalid/", "mtp://MADEUPSERIAL/"] {
+                let address = crate::navigation::shown(base, dir);
+                assert_eq!(address, format!("{base}{written}"));
+                assert_eq!(open(&address).unwrap().dir, dir, "{address}");
+            }
+            assert_eq!(crate::navigation::shown("/", dir), format!("/{dir}"), "a folder of this computer");
+        }
+    }
+
+    /// Audit 30/12 A30b.1: an address with a password that cannot be read was said, and drawn, with it.
+    /// Made-up users, passwords and servers.
+    #[test]
+    fn a_password_in_an_address_not_read_is_covered() {
+        for (typed, said) in [
+            ("u5er:made-up-password", "u5er:***"),
+            ("u5er:made-up password@nas.invalid/a/", "u5er:***@nas.invalid/a/"),
+            ("sftp:u5er:made-up-password@nas.invalid", "sftp:u5er:***@nas.invalid"),
+            ("sftp://u5er:made-up-password@", "sftp://u5er:***@"),
+            ("sftp://u5er:made-up@password@", "sftp://u5er:***@"),
+            ("sftp:///al*b_1/c_d.jpg", "sftp:///al*b_1/c_d.jpg"),
+            ("/made up/a:b@c/not there", "/made up/a:b@c/not there"),
+        ] {
+            let e = open(typed).err().unwrap_or_else(|| panic!("{typed} opened"));
+            assert!(e.1.contains(said) && !e.1.contains("password"), "{typed}: {e:?}");
         }
     }
 

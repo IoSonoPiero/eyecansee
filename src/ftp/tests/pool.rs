@@ -78,3 +78,30 @@ fn after_an_operation_the_connection_kept_or_tried_again() {
     }
     assert_eq!(crate::ftp::after(false, false, Some(&missing)), (false, true), "an idle connection out of step");
 }
+
+/// Audit 30/12 N48.2: a request that breaks with no answer is made at most twice, on an idle
+/// connection and on a new one, however many idle ones the pool has: it went through them all.
+#[test]
+fn a_request_goes_on_two_connections_at_most() {
+    let (target, seen) = fake::start();
+    let server = crate::ftp::Server::shared(target);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let _ = tokio::join!(server.size("meet.jpg"), server.size("meet.jpg"), server.size("meet.jpg"));
+        assert_eq!((seen.connections.load(Ordering::SeqCst), server.idle.lock().unwrap().len()), (3, 3), "three idle connections");
+        assert!(server.size("mute.jpg").await.is_err());
+        let asked = seen.asked.lock().unwrap().iter().filter(|a| *a == "SIZE /mute.jpg").count();
+        assert_eq!((asked, seen.connections.load(Ordering::SeqCst)), (2, 4));
+    });
+}
+
+/// Audit 30/12 N48.1: the folder the server starts in is the one of a new connection, also once a
+/// connection of the pool has gone into another one (CWD): "~" opened the last folder looked at.
+#[test]
+fn the_starting_folder_stays_after_another_is_asked() {
+    let (target, _seen) = fake::start();
+    let server = crate::ftp::Server::shared(target);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        assert_eq!(server.check_dir("loop/").await, Ok(()));
+        assert_eq!(server.home().await, Ok(String::new()));
+    });
+}

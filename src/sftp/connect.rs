@@ -14,7 +14,7 @@ use russh::keys::{self, HashAlg, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCe
 use crate::source::{Error, SILENT};
 
 /// Where to connect, as the address gives it; what is missing comes from `~/.ssh/config`.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Target {
     /// "" = the one in `~/.ssh/config`, or the user logged in on this computer.
     pub user: String,
@@ -25,6 +25,13 @@ pub struct Target {
     pub key: Option<(PathBuf, String)>,
     /// A saved server: only its own password and key, never the keys in ~/.ssh.
     pub saved: bool,
+}
+
+/// Without its password and the passphrase of its key, which a line of the log could show (audit 30/12 S30.d1).
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target").field("user", &self.user).field("host", &self.host).field("port", &self.port).field("password", &self.password.as_ref().map(|_| "***")).field("key", &self.key.as_ref().map(|k| &k.0)).field("saved", &self.saved).finish()
+    }
 }
 
 /// Servers logged in to with an RSA key in this session, each warned once, and the one whose
@@ -140,11 +147,12 @@ struct Resolved {
 
 /// `ssh`: the folder of `config` and of the keys; `None` = `~/.ssh`.
 fn resolve(t: &Target, ssh: Option<&Path>) -> Resolved {
+    let host = crate::source::bare_host(&t.host);
     let cfg = match ssh {
-        Some(dir) => russh_config::parse_path(dir.join("config"), &t.host),
-        None => russh_config::parse_home(&t.host),
+        Some(dir) => russh_config::parse_path(dir.join("config"), host),
+        None => russh_config::parse_home(host),
     };
-    let cfg = cfg.unwrap_or_else(|_| russh_config::Config::default(&t.host));
+    let cfg = cfg.unwrap_or_else(|_| russh_config::Config::default(host));
     let user = if t.user.is_empty() { cfg.user() } else { t.user.clone() };
     let mut files = cfg.host_config.identity_file.clone().unwrap_or_default();
     if let Some(ssh) = ssh.map(Path::to_path_buf).or_else(|| std::env::home_dir().map(|h| h.join(".ssh"))) {
@@ -156,8 +164,10 @@ fn resolve(t: &Target, ssh: Option<&Path>) -> Resolved {
 /// The server as the user wrote it, with the address it stands for when it is an alias of
 /// `~/.ssh/config`: "nas (192.0.2.10:2222)".
 fn label(t: &Target, r: &Resolved) -> String {
-    let addr = if r.port == 22 { r.host.clone() } else { format!("{}:{}", r.host, r.port) };
-    if t.host == r.host { addr } else { format!("{} ({addr})", t.host) }
+    // An IPv6 address as in the address of the server.
+    let host = if r.host.contains(':') { format!("[{}]", r.host) } else { r.host.clone() };
+    let addr = if r.port == 22 { host } else { format!("{host}:{}", r.port) };
+    if crate::source::bare_host(&t.host) == r.host { addr } else { format!("{} ({addr})", t.host) }
 }
 
 /// russh's key exchanges with ECDH before Diffie-Hellman, and the Diffie-Hellman group exchange
@@ -350,6 +360,19 @@ mod tests {
         assert!(refused(&t(None), &format!("Host localhost\n    IdentityFile {}\n", theirs.display())).contains("own SSH folder"));
         assert!(refused(&t(Some((theirs, String::new()))), "").contains("own SSH folder"));
         assert!(super::super::Server::shared(t(None)).ssh.is_some(), "~/.ssh in a test");
+    }
+
+    /// Audit 30/12 N49.4: an IPv6 address, between "[" and "]" in a server's address, is connected to
+    /// without them, and shown as it was typed. One of those kept for examples (RFC 3849).
+    #[test]
+    fn an_ipv6_address_without_its_brackets() {
+        let t = super::Target { user: "me".into(), host: "[2001:db8::1]".into(), port: None, password: None, key: None, saved: false };
+        let r = super::resolve(&t, Some(std::path::Path::new("/made up/no ssh folder")));
+        assert_eq!(r.host, "2001:db8::1");
+        assert_eq!(super::label(&t, &r), "[2001:db8::1]");
+        // Of FTPS too: the name its certificate is checked for.
+        assert!(rustls::pki_types::ServerName::try_from(crate::source::bare_host(&t.host)).is_ok());
+        assert_eq!(super::label(&t, &super::Resolved { port: 2222, ..r }), "[2001:db8::1]:2222");
     }
 
     /// An alias shows the address it stands for; an address is shown once.

@@ -258,6 +258,20 @@ fn stor(say: &mut impl FnMut(&str) -> std::io::Result<()>, data: Option<TcpListe
     }
 }
 
+/// The answer to QUIT, or nothing (`Seen::no_bye`).
+fn farewell(seen: &Seen) -> &'static str {
+    if seen.no_bye.load(Ordering::SeqCst) {
+        silence();
+    }
+    "221 bye"
+}
+
+/// The answer to a password: a made-up one beginning with "aloud-" is refused with itself in the answer
+/// (audit 30/12 T30b.2).
+fn logged_in(password: &str) -> String {
+    if password.starts_with("aloud-") { format!("421 no room for {password} now") } else { "230 logged in".into() }
+}
+
 pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
     if seen.mute.load(Ordering::SeqCst) {
         silence();
@@ -274,7 +288,7 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
     let mut data: Option<TcpListener> = None;
     let mut renaming: Option<String> = None;
     let mut rest = 0;
-    // The folder of the last CWD, for a LIST with no path.
+    // The folder of the last CWD, for PWD and a LIST with no path.
     let mut cwd = "/".to_string();
     for line in BufReader::new(control).lines() {
         let line = line?;
@@ -290,10 +304,10 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
         }
         match command.to_ascii_uppercase().as_str() {
             "USER" => say("331 password, please")?,
-            "PASS" => say("230 logged in")?,
+            "PASS" => say(&logged_in(path))?,
             "TYPE" | "NOOP" => say("200 fine")?,
-            "PWD" => say("257 \"/\" is the current folder")?,
-            "QUIT" => return say("221 bye"),
+            "PWD" => say(&format!("257 \"{cwd}\" is the current folder"))?,
+            "QUIT" => return say(farewell(seen)),
             "PASV" => data = Some(passive(&mut say)?),
             "CWD" => say(changed(seen, path, &mut cwd))?,
             c if special(c, path).is_some() => match (special(c, path), data.take()) {

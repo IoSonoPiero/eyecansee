@@ -49,7 +49,7 @@ impl App {
     }
 
     pub(crate) fn server_manager_window(&mut self, ctx: &egui::Context) {
-        let Some(mut f) = self.server_manager.clone() else { return };
+        let Some(mut f) = self.server_manager.take() else { return };
         // In a field Esc reaches the window; elsewhere it arrives as `answer`.
         let id = "server-manager";
         let esc = crate::confirm::answer(ctx, &mut self.key_answer, id) == Some(false) || ctx.input(|i| i.key_pressed(egui::Key::Escape));
@@ -60,7 +60,6 @@ impl App {
             (f.deleting, f.master) = (false, if f.master == Change::Remove { Change::None } else { f.master.clone() });
         }
         let mut connect = None;
-        let before = f.servers.clone();
         egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
             ui.set_width(700.0);
             crate::theme::title(ui, self.i18n.t("srv-title"));
@@ -84,7 +83,7 @@ impl App {
                 });
             });
             ui.add_space(6.0);
-            ui.label(egui::RichText::new(self.i18n.t_args(if crate::servers::encrypted() { "srv-file-vault" } else { "srv-file" }, &[("path", &crate::servers::file())])).weak().small());
+            ui.label(egui::RichText::new(self.i18n.t_args(if crate::servers::encrypted_drawn() { "srv-file-vault" } else { "srv-file" }, &[("path", &crate::servers::file())])).weak().small());
             if f.url.is_empty() && !f.port.trim().is_empty() && f.port.trim().parse::<u16>().is_err() {
                 crate::error_bar::hint(ui, &self.i18n.t("addr-bad-port"));
             }
@@ -101,11 +100,15 @@ impl App {
         if std::mem::take(&mut f.master_set) {
             self.settings.plain_warning_again();
         }
-        if f.servers != before {
+        if std::mem::take(&mut f.changed) {
             self.plain_servers_notice();
         }
-        (self.saved_servers, self.servers_unreadable) = (f.servers.clone(), f.unreadable);
-        self.server_manager = (!close).then_some(f);
+        if self.saved_servers != f.servers {
+            self.saved_servers = f.servers.clone();
+        }
+        self.servers_unreadable = f.unreadable;
+        // A new master password being set is waited for: its end is said here.
+        self.server_manager = (!close || f.setting.is_some()).then_some(f);
         if let Some(address) = connect {
             self.server_manager = None;
             self.open_source(ctx, &address);
@@ -465,6 +468,7 @@ mod tests {
         }
         let at = button_at(&h, &h.app.i18n.t("vault-save"));
         h.click(at);
+        h.until(|a| a.server_manager.as_ref().is_some_and(|f| f.setting.is_none()), "the master password set");
         assert!(crate::servers::encrypted() && form(&h).error.is_none(), "the master password not set: {:?}", form(&h).error);
         let file = crate::settings_merge::now(&crate::settings::config_path("settings.json").unwrap(), "servers_plain_warned");
         assert_eq!(file, Some(serde_json::Value::Bool(false)), "the settings file does not say the warning is due again");

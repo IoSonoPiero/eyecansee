@@ -18,6 +18,7 @@
 //!   whose LIST sends nothing until then (audit 15/12 T.1);
 //! - `/endless/`, as a hostile server could list it (audit 27/11 S.10): its LIST goes on, a line
 //!   that is no item after another, for `ENDLESS` bytes or until the client stops reading;
+//! - `/deep/`, folders one inside another (`deeper`);
 //! - `/long/`, as a hostile server could send a file (audit 27/11 S.10): `declared.png`, whose
 //!   SIZE says 1 MiB, and any other name, with no SIZE; RETR sends 64 MiB of each;
 //! - `/disk/`: the files of a folder of this computer (`Seen::disk`), for the tests on real files;
@@ -656,10 +657,21 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("", "end-space-two", Kind::Dir),
     ("end-space-two", "foto.jpg", Kind::File(PHOTO)),
     ("end-space-two", "foto.jpg ", Kind::File(UNO)),
+    ("", "deep", Kind::Dir),
     ("", "annsrv", Kind::Dir),
     ("annsrv", "slow-up.jpg", Kind::File(UNO)),
     ("annsrv", "held-up.jpg", Kind::File(UNO)),
 ];
+
+/// The folders one inside another in `/deep/`, each named "a", here and on the fake SFTP server
+/// (audit 30/12 T30c.2): a hostile server has no end of them, these end so that a client that goes
+/// down them all harms nothing.
+const DEEP: usize = 100;
+
+/// Whether the real folder `dir` is `/deep/` or one below it, with another "a" in it.
+pub(crate) fn deeper(dir: &str) -> bool {
+    dir.strip_prefix("deep").is_some_and(|below| below.len() < DEEP * 2 && below.split("/a").all(str::is_empty))
+}
 
 /// The folder where a move from elsewhere and a file sent are refused (TFD).
 pub const IN_REFUSED: &str = "in-refused";
@@ -725,6 +737,8 @@ pub struct Seen {
     pub mute: std::sync::atomic::AtomicBool,
     /// The path of every DELE, in order.
     pub deles: Mutex<Vec<String>>,
+    /// QUIT is never answered.
+    pub no_bye: std::sync::atomic::AtomicBool,
     /// Every folder listed as ProFTPD lists it, "." and ".." too (`fake/proftpd.rs`), as a server
     /// whose listings tell a link from a folder (B2C, 19/12).
     pub tells: std::sync::atomic::AtomicBool,
@@ -762,6 +776,9 @@ impl Seen {
         };
         if self.removed.lock().unwrap().contains(&original) {
             return None;
+        }
+        if deeper(&original.0) && original.1 == "a" {
+            return Some((&Kind::Dir, original));
         }
         let kind = ITEMS.iter().find(|(d, n, _)| *d == original.0 && *n == original.1).map(|(_, _, k)| k)?;
         Some((kind, original))
@@ -804,7 +821,7 @@ impl Seen {
     fn children(&self, dir: &str) -> Vec<(String, &'static Kind)> {
         let moved: Vec<String> = self.moved.lock().unwrap().keys().filter(|k| k.0 == dir).map(|k| k.1.clone()).collect();
         let mut seen = HashSet::new();
-        let names = ITEMS.iter().filter(|(d, _, _)| *d == dir).map(|(_, n, _)| n.to_string()).chain(moved);
+        let names = ITEMS.iter().filter(|(d, _, _)| *d == dir).map(|(_, n, _)| n.to_string()).chain(deeper(dir).then(|| "a".to_string())).chain(moved);
         // A name of `ITEMS` that is there with other capitals (renamed) is listed as it is there.
         names.filter(|n| seen.insert(n.clone()) && self.as_there(dir, n) == *n).filter_map(|n| self.item(dir, &n).map(|k| (n, k))).collect()
     }

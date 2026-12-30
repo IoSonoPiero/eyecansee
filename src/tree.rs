@@ -214,7 +214,7 @@ impl App {
     /// connection, edit it.
     fn server_block(&mut self, ui: &mut Ui) -> bool {
         // Encrypted and not unlocked yet: one row asking for the master password.
-        if self.saved_servers.is_empty() && crate::servers::locked() {
+        if self.saved_servers.is_empty() && crate::servers::locked_drawn() {
             block_title(ui, &self.i18n.t("servers"));
             if leaf(ui, Icon::Server, self.i18n.t("vault-unlock-row")).clicked() {
                 self.ask_master(crate::vault_page::Then::Panel);
