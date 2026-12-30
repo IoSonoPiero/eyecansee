@@ -288,7 +288,7 @@ pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: 
     let top = crate::notice_list::common_folder(clip.paths.iter().map(String::as_str));
     let _ = p.from.set(crate::navigation::shown(&clip.base, top));
     let _ = p.tops.set([top.to_string(), to_dir.to_string()]);
-    clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p) && exact::for_a_phone(to, src, name(src), p));
+    clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p) && exact::for_a_phone(to, to_dir, src, name(src), p));
     // Apart, for the stack: held here, it took its room twice (`folders_once`).
     let r = crate::aside_back::folders_once(Box::pin(paste(&clip, to, to_base, to_dir, choices, p, &mut gone))).await;
     // Also of a paste stopped: the files already there stay.
@@ -594,7 +594,7 @@ async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, b
     let mut list = vec![(src.to_string(), dest.to_string(), 0)];
     let mut trashes = HashMap::new();
     for (path, size) in below {
-        if !allowed(&clip.op, to_windows(to), &path, &path[src.len()..], p) || !exact::for_a_phone(to, &path, &path[src.len()..], p) {
+        if !allowed(&clip.op, to_windows(to), &path, &path[src.len()..], p) || !exact::for_a_phone(to, dest, &path, &path[src.len()..], p) {
             continue;
         }
         let Some(rel) = place(to, (&clip.op, src), dest, &path[src.len()..], clip.cut, &mut trashes).await else {

@@ -653,11 +653,11 @@ pub(crate) fn name_problem_id(windows: bool, folds: bool, name: &str, taken: boo
     }
 }
 
-/// `name_problem_id` for an item of the place `store` (Rename, New folder): a folder of Windows
+/// `name_problem_id` for an item of the folder `dir` of `store` (Rename, New folder): a folder of Windows
 /// has its own names (`source::windows_folder`), and on a phone a name that ends with a dot or a
 /// blank is not a valid one (`mtp::typed_badly`, D322), on each of its storages.
-pub(crate) fn name_problem_in(store: Option<&source::Store>, folds: bool, name: &str, taken: bool) -> Option<&'static str> {
-    if store.is_some_and(|s| crate::mtp::typed_badly(s, name)) {
+pub(crate) fn name_problem_in(store: Option<&source::Store>, dir: &str, folds: bool, name: &str, taken: bool) -> Option<&'static str> {
+    if store.is_some_and(|s| crate::mtp::typed_badly(s, dir, name)) {
         return Some("rename-bad");
     }
     name_problem_id(store.is_some_and(|s| source::windows_folder(cfg!(windows), s)), folds, name, taken)
@@ -769,15 +769,30 @@ mod tests {
         let here = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
         for bad in ["photo.jpg.", "photo.jpg..", "photo.jpg ", "photo.jpg. .", "album.", "album "] {
             for taken in [false, true] {
-                assert_eq!(super::name_problem_in(Some(&phone), true, bad, taken), Some("rename-bad"), "{bad:?}, taken {taken}");
+                assert_eq!(super::name_problem_in(Some(&phone), "", true, bad, taken), Some("rename-bad"), "{bad:?}, taken {taken}");
             }
-            assert_eq!(super::name_problem_in(Some(&here), true, bad, false), cfg!(windows).then_some("rename-bad"), "{bad:?} on this computer");
+            assert_eq!(super::name_problem_in(Some(&here), "", true, bad, false), cfg!(windows).then_some("rename-bad"), "{bad:?} on this computer");
         }
         for good in ["photo.jpg", "a.b.jpg", ".hidden", "album", "a (2)", "what?"] {
-            assert_eq!(super::name_problem_in(Some(&phone), true, good, false), None, "{good:?}");
+            assert_eq!(super::name_problem_in(Some(&phone), "", true, good, false), None, "{good:?}");
         }
-        assert_eq!(super::name_problem_in(Some(&phone), true, "photo.jpg", true), Some("rename-taken"));
-        assert_eq!(super::name_problem_in(None, true, "album.", false), None, "no place open");
+        assert_eq!(super::name_problem_in(Some(&phone), "", true, "photo.jpg", true), Some("rename-taken"));
+        assert_eq!(super::name_problem_in(None, "", true, "album.", false), None, "no place open");
+    }
+
+    /// Audit 30/12 T30.1: the same on a phone reached through the file manager (gvfs), whose folders are of
+    /// this computer; not in its other folders. Made-up mounts.
+    #[cfg(unix)]
+    #[test]
+    fn typed_names_on_a_phone_through_gvfs() {
+        let here = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root("/")).unwrap());
+        let problem = |dir: &str, name: &str| super::name_problem_in(Some(&here), dir, true, name, false);
+        for bad in ["photo.jpg.", "album ", "album."] {
+            assert_eq!(problem("run/user/1000/gvfs/mtp:host=made-up/Card/DCIM/", bad), Some("rename-bad"), "{bad:?}");
+            assert_eq!(problem("run/user/1000/gvfs/smb-share:server=made-up,share=x/", bad), None, "{bad:?} on a server");
+            assert_eq!(problem("home/made-up/", bad), None, "{bad:?} on this computer");
+        }
+        assert_eq!(problem("run/user/1000/gvfs/mtp:host=made-up/Card/DCIM/", "photo.jpg"), None);
     }
 
     /// #435: the name of EyeCanSee's trash folder is not valid on every place, before a name

@@ -547,7 +547,8 @@ impl App {
         let id = "batch-ask";
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, id);
         let (places, rt) = (self.pick_places(), self.rt.handle().clone());
-        let windows = self.loader.as_ref().is_some_and(|l| source::windows_folder(cfg!(windows), &l.store()));
+        // A name a phone is never given is as one Windows refuses.
+        let windows = self.loader.as_ref().map(|l| l.store()).is_some_and(|s| source::windows_folder(cfg!(windows), &s) || crate::mtp::typed_badly(&s, &w.dir, form.sub_name.trim()));
         // The subfolder goes into the images' folder: whether it tells capitals apart (#435).
         self.ask_folds(ctx, &w.dir, false);
         let names = (windows, self.names.folds.of(&self.base, &w.dir));

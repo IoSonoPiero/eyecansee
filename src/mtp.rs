@@ -68,7 +68,7 @@ pub(crate) use across::alone_limit;
 pub(crate) use cache::{READ, REFUSED};
 #[cfg(all(test, not(windows)))]
 pub(crate) use unexplained::LISTED_ONLY;
-pub(crate) use {across::{stops, unanswering}, refused::{NAME_REFUSED, ends_badly, typed_badly}, unexplained::UNEXPLAINED};
+pub(crate) use {across::{stops, unanswering}, refused::{NAME_REFUSED, ends_badly, on_a_phone, typed_badly}, unexplained::UNEXPLAINED};
 pub use across::{leave, leaving, stay, windows_gave_up};
 use busy::Waiting;
 use dates::{phone_modified, wire_date};

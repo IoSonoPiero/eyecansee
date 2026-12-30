@@ -131,7 +131,7 @@ impl Picker {
         let folds = self.folds.of(&self.base, &self.dir);
         let dirs = self.dirs.lock().unwrap();
         let taken = dirs.as_ref().and_then(|r| r.as_ref().ok()).and_then(|d| crate::name_case::taken(d.iter().map(|p| source::name(p)), name, None, folds));
-        crate::file_dialogs::name_problem_in(self.store.as_ref(), folds, name, taken.is_some()).map(|id| i18n.t(id))
+        crate::file_dialogs::name_problem_in(self.store.as_ref(), &self.dir, folds, name, taken.is_some()).map(|id| i18n.t(id))
     }
 
     /// Asks the place whether the folder here tells capitals apart, once per window
