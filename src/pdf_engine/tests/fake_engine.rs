@@ -178,6 +178,21 @@ fn answer(mode: &str, asked: &Asked, open: &mut bool) -> Vec<u8> {
             let _ = out.write_all(&answer("good", asked, open)).and_then(|()| out.flush());
             std::process::exit(0)
         }
+        // Answers, then says ten pictures nobody asked (1 MB each, more than a pipe holds): a line in
+        // `flooded`, beside it, for each one taken from it.
+        ("flood", _) => {
+            let mut out = std::io::stdout().lock();
+            let mut picture = b"image 512 512 x\n".to_vec();
+            picture.resize(picture.len() + 512 * 512 * 4, 0);
+            let mut taken = std::fs::File::create(std::env::current_exe().expect("its path").with_file_name("flooded")).expect("written");
+            let _ = out.write_all(b"pages 3\n").and_then(|()| out.flush());
+            for _ in 0..10 {
+                if out.write_all(&picture).and_then(|()| out.flush()).and_then(|()| taken.write_all(b"x\n")).is_err() {
+                    std::process::exit(0)
+                }
+            }
+            Vec::new()
+        }
         ("good" | "old" | "crash" | "hang" | "nonsense", "pages") => line("pages 3"),
         ("good" | "old", "render") => IMAGE.to_vec(),
         ("good", "sizes") => SIZES.as_bytes().to_vec(),

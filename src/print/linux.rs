@@ -92,7 +92,7 @@ fn sheets(pages: &[usize], paper: &Sheet, mut load: impl FnMut(usize) -> Option<
     if pages == 0 {
         return Outcome::Printed { pages, unreadable };
     }
-    let file = match pdf.finish().and_then(|bytes| unnamed(&bytes)) {
+    let file = match pdf.finish().and_then(unnamed) {
         Ok(f) => f,
         Err(e) => return Outcome::Failed(e),
     };
@@ -170,14 +170,28 @@ pub(crate) fn temp_prefix() -> String {
     format!("{}-print-", crate::test_copy::NAME)
 }
 
+/// How much of the file of the sheets is written, and given back, at a time.
+const PIECE: usize = 16 << 20;
+
 /// `bytes` in a file with no name: written in a new file only the user can read, under a name
 /// nobody can work out beforehand (`temp_file::create`, #176; audit 15/12, S.1), opened again to
 /// be read, its name taken away, even when the writing failed. The portal reads it through the
-/// descriptor; it goes when the last one is closed.
-fn unnamed(bytes: &[u8]) -> Result<std::fs::File, String> {
-    use std::io::Write;
-    let (path, mut file) = crate::temp_file::create(&temp_prefix(), "pdf").map_err(|e| e.to_string())?;
-    let read = file.write_all(bytes).and_then(|()| std::fs::File::open(&path));
+/// descriptor; it goes when the last one is closed. Written from its end, a piece at a time given
+/// back: the temporary folder is often in the memory too, and hundreds of photos are gigabytes
+/// (N02.2, audit 30/12).
+fn unnamed(mut bytes: Vec<u8>) -> Result<std::fs::File, String> {
+    use std::os::unix::fs::FileExt;
+    let (path, file) = crate::temp_file::create(&temp_prefix(), "pdf").map_err(|e| e.to_string())?;
+    let mut write = || {
+        while !bytes.is_empty() {
+            let from = (bytes.len() - 1) / PIECE * PIECE;
+            file.write_all_at(&bytes[from..], from as u64)?;
+            bytes.truncate(from);
+            bytes.shrink_to_fit();
+        }
+        std::fs::File::open(&path)
+    };
+    let read = write();
     let _ = std::fs::remove_file(&path);
     read.map_err(|e| e.to_string())
 }
@@ -413,14 +427,17 @@ mod tests {
         assert!((got.width / sheet.width - 1.0).abs() < 0.001 && got.y.abs() < 0.01, "{got:?}");
     }
 
-    /// A file with no name still reads through its descriptor.
+    /// A file with no name still reads through its descriptor, whole and from its start, also one
+    /// written in more than one piece.
     #[test]
     fn unnamed_file() {
         use std::io::Read;
-        let mut f = unnamed(b"%PDF-1.7 test").unwrap();
-        let mut s = String::new();
-        f.read_to_string(&mut s).unwrap();
-        assert_eq!(s, "%PDF-1.7 test");
+        for len in [13, PIECE, 2 * PIECE + 7] {
+            let bytes: Vec<u8> = b"%PDF-1.7 test".iter().copied().chain((0_u32..).map(|i| (i % 251) as u8)).take(len).collect();
+            let mut read = Vec::new();
+            unnamed(bytes.clone()).unwrap().read_to_end(&mut read).unwrap();
+            assert!(read == bytes, "{len} bytes, {} read", read.len());
+        }
     }
 
     /// The file of the sheets is one only the user can read, its name already gone: it was
@@ -429,7 +446,7 @@ mod tests {
     #[test]
     fn unnamed_file_only_the_user_reads() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let meta = unnamed(b"%PDF-1.7 made up for the tests").unwrap().metadata().unwrap();
+        let meta = unnamed(b"%PDF-1.7 made up for the tests".to_vec()).unwrap().metadata().unwrap();
         assert_eq!(meta.permissions().mode() & 0o777, 0o600);
         assert_eq!(meta.nlink(), 0, "its name taken away");
     }

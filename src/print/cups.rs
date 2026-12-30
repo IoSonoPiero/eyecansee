@@ -22,11 +22,16 @@ const POINT_MM: f64 = 25.4 / 72.0;
 /// a plain path, when CUPS does not answer in `WAIT`, or answers anything but the file. No proxy
 /// (the request does not leave the computer), no redirect.
 pub(super) fn ppd(base: &str, queue: &str) -> Option<String> {
+    ppd_within(base, queue, WAIT)
+}
+
+/// `ppd`, CUPS waited for `wait` at most.
+fn ppd_within(base: &str, queue: &str, wait: Duration) -> Option<String> {
     if !plain_queue(queue) {
         log!("print: printer {queue:?}: not asked to CUPS");
         return None;
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder().proxy(None).max_redirects(0).timeout_global(Some(WAIT)).user_agent(concat!("EyeCanSee/", env!("CARGO_PKG_VERSION"))).build().into();
+    let agent: ureq::Agent = ureq::Agent::config_builder().proxy(None).max_redirects(0).timeout_global(Some(wait)).user_agent(concat!("EyeCanSee/", env!("CARGO_PKG_VERSION"))).build().into();
     let read = agent.get(format!("{base}/printers/{queue}.ppd")).call().and_then(|mut r| match r.status().as_u16() {
         200 => r.body_mut().with_config().limit(MOST).lossy_utf8(true).read_to_string().map(Some),
         _ => Ok(None),
@@ -169,21 +174,33 @@ mod tests {
     #[test]
     fn the_ppd_of_the_queue() {
         let (base, asked) = pretend_cups("HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\n*PPD-Adobe: ");
-        assert_eq!(ppd(&base, "Made-up_printer").as_deref(), Some("*PPD-Adobe: "));
+        assert_eq!(patient(&base, "Made-up_printer").as_deref(), Some("*PPD-Adobe: "));
         assert_eq!(asked.recv().unwrap(), "/printers/Made-up_printer.ppd");
+    }
+
+    /// `ppd` with the time a busy computer may need: in `WAIT` alone the pretend CUPS might not
+    /// have answered, and "no PPD" would say nothing of its answer.
+    fn patient(base: &str, queue: &str) -> Option<String> {
+        ppd_within(base, queue, crate::test_wait::limit(crate::test_wait::SECS))
     }
 
     /// No queue of that name, a redirect, nobody listening, or a name that is not plain: no PPD,
     /// and nothing asked for the name.
     #[test]
     fn no_ppd_when_cups_does_not_give_it() {
-        let (base, _) = pretend_cups("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        assert_eq!(ppd(&base, "Made-up_printer"), None);
-        let (base, _) = pretend_cups("HTTP/1.1 302 Found\r\nLocation: http://example.invalid/x.ppd\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        assert_eq!(ppd(&base, "Made-up_printer"), None, "a redirect is not followed");
+        let (base, asked) = pretend_cups("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        assert_eq!(patient(&base, "Made-up_printer"), None);
+        asked.recv().expect("not asked");
+        // Redirected to another pretend CUPS, which would give the PPD.
+        let (there, elsewhere) = pretend_cups("HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\n*PPD-Adobe: ");
+        let to = format!("HTTP/1.1 302 Found\r\nLocation: {there}/x.ppd\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let (base, asked) = pretend_cups(to.leak());
+        assert_eq!(patient(&base, "Made-up_printer"), None, "a redirect is not followed");
+        asked.recv().expect("not asked");
+        assert!(elsewhere.try_recv().is_err(), "asked where the redirect said");
         let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        assert_eq!(ppd(&format!("http://127.0.0.1:{closed}"), "Made-up_printer"), None);
-        assert_eq!(ppd("http://127.0.0.1:9", "../admin"), None);
+        assert_eq!(patient(&format!("http://127.0.0.1:{closed}"), "Made-up_printer"), None);
+        assert_eq!(patient("http://127.0.0.1:9", "../admin"), None);
     }
 
     /// The real CUPS of this computer, with the queue named in `EYECANSEE_PRINTER` and its A4 (or

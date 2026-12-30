@@ -12,6 +12,12 @@ pub(crate) const OLD: &str = "pdf-layers-old";
 
 /// The most rows read from the engine (its `layers::MAX_ROWS`).
 const MAX_ROWS: usize = 2000;
+/// The deepest row (the engine's `layers::MAX_DEPTH`): each step is a wider one in the panel.
+const MAX_DEPTH: u32 = 32;
+/// The longest name kept, in characters, and the most layers in all the groups together (N09.1,
+/// audit 30/12).
+const MAX_NAME: usize = 200;
+const MAX_GROUPED: usize = 100_000;
 
 /// A row of the panel: a layer, or a title above some.
 #[derive(Clone, Debug, PartialEq)]
@@ -100,19 +106,26 @@ pub(crate) fn answer(rest: &str, output: &mut impl BufRead) -> Result<Layers, St
         next(&mut line)?;
         let mut w = line.trim_end_matches('\n').splitn(5, ' ');
         let mut word = || w.next().ok_or_else(|| format!("bad layer {line:?}"));
-        let depth = word()?.parse().map_err(|_| bad())?;
+        let depth = word()?.parse().ok().filter(|d| *d <= MAX_DEPTH).ok_or_else(bad)?;
         let ocg = match word()? {
             "-" => None,
             n => Some(n.parse().map_err(|_| bad())?),
         };
         let (on, locked) = (word()? == "1", word()? == "1");
-        let name = word().unwrap_or_default().to_string();
+        let name = word().unwrap_or_default();
+        let name = if name.chars().nth(MAX_NAME).is_none() { name.to_string() } else { name.chars().take(MAX_NAME - 1).chain(['…']).collect() };
         l.rows.push(Layer { depth, ocg, on, locked, name });
     }
+    let mut grouped = 0;
     for _ in 0..groups {
         next(&mut line)?;
         let g = line.trim_end_matches('\n');
-        l.groups.push(if g.is_empty() { Vec::new() } else { g.split(' ').map(|n| n.parse().map_err(|_| bad())).collect::<Result<_, _>>()? });
+        let g: Vec<u32> = if g.is_empty() { Vec::new() } else { g.split(' ').map(|n| n.parse().map_err(|_| bad())).collect::<Result<_, _>>()? };
+        grouped += g.len();
+        if grouped > MAX_GROUPED {
+            return Err(format!("more than {MAX_GROUPED} layers in the groups"));
+        }
+        l.groups.push(g);
     }
     Ok(l)
 }
@@ -181,6 +194,23 @@ mod tests {
         for (rest, lines) in [("1 0 1", &b""[..]), ("1 0 2", b"0 0 1 0 a\n"), ("x 0 1", b""), ("1 0", b""), ("1 0 1", b"0 x 1 0 a\n"), ("0 1 0", b"1 x\n"), ("9999 0 0", b"")] {
             assert!(answer(rest, &mut &lines[..]).is_err(), "{rest} {lines:?}");
         }
+    }
+
+    /// N09.1 (audit 30/12): the names, made up here, are cut, a row is at most 32 steps in, and the
+    /// groups have a ceiling on the whole: a file made on purpose had them all in the memory, copied
+    /// at every frame.
+    #[test]
+    fn what_the_layers_hold_has_a_ceiling() {
+        let read = |rest: &str, lines: &str| answer(rest, &mut lines.as_bytes());
+        let name = |n: usize| read("1 0 1", &format!("0 0 1 0 {}\n", "è".repeat(n))).unwrap().rows.remove(0).name;
+        assert_eq!(name(200), "è".repeat(200));
+        assert_eq!(name(201), format!("{}…", "è".repeat(199)));
+        assert_eq!(name(100_000).chars().count(), 200);
+        assert!(name(100_000).capacity() < 2000, "the room of the whole name kept");
+        assert_eq!(read("1 0 1", "32 0 1 0 a\n").unwrap().rows[0].depth, 32);
+        assert!(read("1 0 1", "33 0 1 0 a\n").is_err() && read("1 0 1", "4000000000 0 1 0 a\n").is_err());
+        let group = |n: usize| read("0 2 1", &format!("{}\n", vec!["1"; n / 2].join(" ")).repeat(2));
+        assert!(group(100_000).is_ok() && group(100_002).is_err());
     }
 
     #[test]

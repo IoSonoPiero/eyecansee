@@ -56,6 +56,30 @@ fn a_new_pdf_comes_back() {
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
+/// M30.2 (audit 30/12): a new PDF is made by an engine that was asked about no other PDF, which may
+/// have been made to take hold of it: one that was is closed first. The password goes to the new one.
+#[test]
+fn a_new_pdf_is_made_by_an_engine_that_saw_no_other() {
+    let program = fake("write-alone", HELLO, "write 1");
+    let e = engine();
+    let (file, other) = (Path::new("/x/a.pdf"), Path::new("/x/other.pdf"));
+    e.writable(&program, file).unwrap();
+    assert!(e.rebuild(&program, file, 3, "2").unwrap().is_some());
+    assert_eq!(starts_of(&program), 1, "asked about this PDF only");
+    e.writable(&program, other).unwrap();
+    assert_eq!(starts_of(&program), 1, "only a new PDF asks for it");
+    assert!(e.rebuild(&program, file, 3, "2").unwrap().is_some());
+    assert_eq!(starts_of(&program), 2, "made by the engine of another PDF");
+    assert!(e.rebuild(&program, file, 3, "2").unwrap().is_some());
+    assert_eq!(starts_of(&program), 2);
+
+    let program = fake("write-alone-locked", HELLO, LOCKED);
+    assert_eq!(e.unlock(&program, file, &Password::new("pässwörd €")), Ok(Unlocked::Open));
+    e.count(&program, other).unwrap();
+    assert!(e.rebuild(&program, file, 2, "1").unwrap().is_some(), "the password not given to the new engine");
+    assert_eq!(starts_of(&program), 2);
+}
+
 /// A new PDF whose pages are not those of the plan is not given to who asked; the engine stays.
 #[test]
 fn a_new_pdf_of_other_pages_is_refused() {
@@ -109,8 +133,10 @@ fn a_pdf_that_cannot_be_written() {
     let e = engine();
     let (id, detail) = e.rebuild(&program, Path::new("/x/write.pdf"), 3, "0").unwrap_err();
     assert_eq!((id.as_str(), detail.as_str()), ("pdf-error-write", "why"));
-    assert_eq!(e.rebuild(&program, Path::new("/x/page.pdf"), 3, "0").unwrap_err().0, "pdf-error-page");
+    assert_eq!(e.rebuild(&program, Path::new("/x/write.pdf"), 3, "0").unwrap_err().0, "pdf-error-write");
     assert_eq!(e.starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // Another PDF: another engine (M30.2, audit 30/12), which stays too.
+    assert_eq!(e.rebuild(&program, Path::new("/x/page.pdf"), 3, "0").unwrap_err().0, "pdf-error-page");
     assert!(e.pid().is_some());
     assert_eq!(crate::i18n::I18n::new("en").error(&id, &detail), "The PDF engine could not make the new PDF. The original is as it was.");
     assert_eq!(crate::i18n::I18n::new("it").error(&id, &detail), "Il motore PDF non è riuscito a fare il PDF nuovo. L'originale è rimasto com'era.");

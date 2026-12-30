@@ -252,8 +252,9 @@ fn case_accents_and_a_broken_word_with_the_stand_in() {
         f.typed(q, 0);
         let mut blocks = 0;
         while let Some(ask) = f.ask() {
-            f.got(&ask, &crate::pdf::fake::text(&pdf, &ask).map_err(|e| e.0), size);
+            assert!(f.got(&ask, &crate::pdf::fake::text(&pdf, &ask).map_err(|e| e.0), size), "{q:?}: the answer to {ask:?} not taken");
             blocks += 1;
+            assert!(blocks < 1000, "{q:?}: the search does not end");
         }
         assert_eq!(blocks, 3, "the stand-in looks through two pages at a time");
         f
@@ -327,6 +328,14 @@ fn the_list_fills_from_the_top() {
     assert_eq!(f.list_ready(), 3);
     assert_eq!(f.take_follow(), Some(1), "the row of the result shown, page 81, not followed once in the list");
     assert_eq!(f.take_follow(), None, "followed twice");
+    // N09.2 (audit 30/12): the rows ready are not gone through again in every frame: with their
+    // sentences taken away behind its back they are still ready, and their pages not asked.
+    f.list = Default::default();
+    assert_eq!(f.list_ready(), 3, "the rows ready looked at again");
+    assert_eq!(f.list_wanted(0..3), Vec::<u32>::new(), "the pages of the rows ready looked for again");
+    // Another search starts from none.
+    f.typed("xy", 0);
+    assert_eq!(f.list_ready(), 0);
     // A page the engine could not read: its row with the page number only, not waited for.
     let mut g = Find::default();
     g.open_on("a.pdf", 100);

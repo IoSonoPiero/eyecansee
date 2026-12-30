@@ -210,17 +210,16 @@ impl App {
         }
         let place = self.pdf_pages.save.place.as_ref();
         let kept_out = place.and_then(|p| p.store.no_overwrite(&p.path));
-        let chosen = page.choice.pages(true);
-        let plan = if what == What::Extract { page.order.plan_of(&chosen) } else { page.order.plan() };
+        let chosen = (what == What::Extract).then(|| page.choice.pages(true));
         match what {
             _ if source::in_trash(&page.path) => t("off-trash-change"),
             // A new file next to a temporary copy of Windows would be lost with it.
             _ if kept_out == Some("save-temp-copy") => t("pages-off-temp"),
-            What::Extract if chosen.is_empty() => t("pages-none-chosen"),
+            What::Extract if chosen.as_ref().is_some_and(Vec::is_empty) => t("pages-none-chosen"),
             What::Save | What::SaveAs if !page.order.changed() => t("pdfpages-nothing"),
             What::Save if page.signed() => t("pdfpages-signed"),
             What::Save if kept_out.is_some() => t(kept_out.unwrap_or_default()).map(|s| crate::save_dialogs::plain(&s)),
-            _ if plan.len() > PLAN_MAX => t("pdfpages-too-many"),
+            _ if page.order.plan_over(PLAN_MAX, chosen.as_deref()) => t("pdfpages-too-many"),
             _ => memory_off(page.seen.len(), crate::thumb_memory::ram()).and_then(t),
         }
     }
