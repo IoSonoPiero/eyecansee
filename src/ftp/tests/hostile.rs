@@ -33,6 +33,18 @@ fn cancel_stops_a_folder_being_listed() {
     seen.steps.open();
 }
 
+/// T30c.2: folders one inside another without an end, deleted: stopped at `MAX_DEPTH`, as a copy
+/// is, with nothing deleted; it went down them all.
+#[test]
+fn folders_without_an_end_are_not_deleted() {
+    let (target, seen) = fake::start();
+    seen.tells.store(true, Ordering::SeqCst);
+    let r = tokio::runtime::Runtime::new().unwrap().block_on(Server::shared(target).delete("deep/"));
+    assert_eq!(r.map_err(|e| e.0), Err("error-too-deep"));
+    assert!(seen.deles.lock().unwrap().is_empty(), "a deletion asked");
+    assert_eq!(seen.names(&format!("/deep{}", "/a".repeat(99))), ["a"], "the last folder deleted");
+}
+
 /// T30b.2: a server that repeats the password (a made-up one) in its refusal: not in the error.
 #[test]
 fn a_password_repeated_by_the_server_is_not_in_the_error() {

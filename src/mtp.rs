@@ -557,6 +557,13 @@ impl Phone {
     /// folders before what they contain: path and size (folders end in "/"). The names of each
     /// folder are remembered inside the phone's turn (`children`), as a listing's.
     pub async fn walk(&self, dir: &str, p: &crate::transfer::Progress) -> Result<Vec<(String, u64)>, Error> {
+        self.walk_below(dir, dir, p).await
+    }
+
+    /// `walk` of `dir`, `top` or a folder below it: no deeper than on a server (`source::too_deep`,
+    /// audit 30/12 T30c.2), as each folder more is a call inside another.
+    async fn walk_below(&self, top: &str, dir: &str, p: &crate::transfer::Progress) -> Result<Vec<(String, u64)>, Error> {
+        source::too_deep(top, dir)?;
         if p.cancel.load(Ordering::Relaxed) {
             return Err(("error-cancelled", String::new()));
         }
@@ -575,7 +582,7 @@ impl Phone {
             let path = cache::child(dir, &o.filename, o.is_folder());
             if o.is_folder() {
                 found.push((path.clone(), 0));
-                found.extend(Box::pin(self.walk(&path, p)).await?);
+                found.extend(Box::pin(self.walk_below(top, &path, p)).await?);
             } else {
                 p.dates.saw(&path, &o.modified.map(phone_modified).unwrap_or_default());
                 found.push((path, o.size));
@@ -1274,6 +1281,30 @@ mod tests {
         assert_eq!(left, [TRASH_DIR], "photo and sidecar gone from the folder");
         assert_eq!(trash, ["A.CR2", "a (2).CR2", "a (2).CR2.xmp"], "the photo and its sidecar with the same number");
         assert_eq!(content.as_deref(), Some("photo"));
+    }
+
+    /// Audit 30/12 T30c.2: folders one inside another past `MAX_DEPTH`, on a phone too: said, not gone
+    /// down for ever, on a device that could tell of folders without an end. On mtp-rs's virtual phone.
+    #[test]
+    fn folders_too_deep_are_not_gone_down() {
+        let _one = super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let root = std::env::temp_dir().join(format!("eyecansee-deep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("X").join("a/".repeat(crate::source::MAX_DEPTH + 2))).unwrap();
+        // A made-up serial.
+        let serial = format!("eyecansee-test-deep-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.clone(), read_only: false };
+        let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() });
+        let phone = super::Phone::new(&serial);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let p = crate::transfer::Progress::default();
+        let walked = |dir: String| rt.block_on(phone.walk(&dir, &p)).map(|f| f.len()).map_err(|e| e.0);
+        let (whole, below) = (walked("Internal storage/X/".into()), walked("Internal storage/X/a/a/".into()));
+        drop((phone, rt));
+        unregister_virtual_device(device.location_id);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!((whole, below), (Err("error-too-deep"), Ok(crate::source::MAX_DEPTH)));
     }
 
     /// DC4 (audit 27/11): a phone deletes a folder whole (`DeleteObject` is recursive), so a

@@ -145,6 +145,14 @@ macro_rules! retry {
     }};
 }
 
+/// A folder being deleted (`Server::delete_but`): what is left of its listing, and whether all that
+/// was looked at went.
+struct Level {
+    path: String,
+    left: std::vec::IntoIter<(String, FileAttributes)>,
+    emptied: bool,
+}
+
 impl Server {
     /// The server already in use for this address, or a new one (connected at the first request).
     pub fn shared(target: Target) -> Arc<Server> {
@@ -392,23 +400,43 @@ impl Server {
     /// Deletes a folder with everything inside it but the items `kept` (paths as `walk` gives
     /// them: the links to folders a move left out, #183) and the folders that hold one; whether
     /// the folder went.
+    /// The folders open from `path` down are kept in a list, not in calls one inside another, which
+    /// ended the stack of the thread before `MAX_DEPTH` (audit 30/12 T30c.2).
     pub async fn delete_but(&self, path: &str, kept: &[String]) -> Result<bool, Error> {
-        let mut emptied = true;
-        for (name, a) in self.entries(path).await? {
-            let child = format!("{path}{name}");
+        let mut open = vec![self.level(path, path.to_string()).await?];
+        loop {
+            let at = open.last_mut().expect("a folder open until the return");
+            let Some((name, a)) = at.left.next() else {
+                let went = at.emptied;
+                if went {
+                    self.remove_dir(&at.path).await?;
+                }
+                open.pop();
+                match open.last_mut() {
+                    Some(holding) => holding.emptied &= went,
+                    None => return Ok(went),
+                }
+                continue;
+            };
+            let child = format!("{}{name}", at.path);
             if kept.contains(&child) {
-                emptied = false;
+                at.emptied = false;
             } else if a.file_type().is_dir() {
                 // A symlink is removed, never followed.
-                emptied &= Box::pin(self.delete_but(&format!("{child}/"), kept)).await?;
+                let below = self.level(path, format!("{child}/")).await?;
+                open.push(below);
             } else {
                 self.remove(&child, false).await?;
             }
         }
-        if emptied {
-            self.remove_dir(path).await?;
-        }
-        Ok(emptied)
+    }
+
+    /// The folder `path` of a deletion (`delete_but`), `top` or one below it, listed: no deeper than a
+    /// copy goes (`source::too_deep`), as a hostile server could tell of folders without an end.
+    async fn level(&self, top: &str, path: String) -> Result<Level, Error> {
+        crate::source::too_deep(top, &path)?;
+        let left = self.entries(&path).await?.into_iter();
+        Ok(Level { path, left, emptied: true })
     }
 
     /// Removes an empty folder; the server refuses one that is not.
