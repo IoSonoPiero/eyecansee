@@ -11,7 +11,7 @@ A multimedia manager for Linux and Windows. One place to manage your photos, vid
   <a href="#appimage"><img src="https://img.shields.io/badge/AppImage-1D3557?style=for-the-badge&logo=linux&logoColor=white" height="28" alt="AppImage"/></a>
 </p>
 
-<img src="docs/screenshots/browse.gif" width="100%" alt="EyeCanSee in use: a folder of photos in the grid, a photo opened and zoomed in, the editor adding an arrow, a text and a box that covers a part, three photos converted, and a 3D model turned with the mouse">
+<img src="docs/screenshots/browse.gif" width="100%" alt="EyeCanSee in use: a folder of photos in the grid, the editor adding an arrow, a text and a box that covers a part, a photo in Save as with the original and the copy compared, three photos converted, a word searched in a PDF document, and a 3D model turned with the mouse">
 
 Website: [eyecansee.app](https://eyecansee.app/)
 
