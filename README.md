@@ -59,7 +59,7 @@ In full: [docs/features.md](docs/features.md). The guide: [English](docs/help/en
 
 ### Windows
 
-From the [Microsoft Store](https://apps.microsoft.com/detail/9PK1598MXLBK), which keeps it up to date; also as an installer or a zip, from Uptodown, or with winget, Scoop and Chocolatey ([details](docs/download.md#windows)).
+From the [Microsoft Store](https://apps.microsoft.com/detail/9PK1598MXLBK), which keeps it up to date; also as an installer or a zip, from Uptodown or FossHub, or with winget, Scoop and Chocolatey ([details](docs/download.md#windows)).
 
 <a name="linux"></a>
 

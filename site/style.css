@@ -72,6 +72,7 @@ h3 { margin-bottom: 4px; }
 /* The Store badge (original artwork, its own proportions) and the Flatpak button share one height;
    on a narrow phone the button grows to two lines instead of letting the text out. */
 .store { display: inline-block; margin: 0 0 8px; }
+.store, .how .button { vertical-align: top; } /* a badge and a button side by side stay level */
 .store img { width: auto; height: 48px; }
 /* Four badges: one row on a wide page, two by two on a tablet, one column on a phone. */
 #elsewhere p { display: grid; grid-template-columns: repeat(4, minmax(0, 244px)); gap: 12px; }
