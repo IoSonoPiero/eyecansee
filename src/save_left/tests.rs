@@ -315,19 +315,28 @@ fn trashed(content: &str) -> bool {
 }
 
 /// Stopped before the original went anywhere: the photo is still the original, and the hidden one
-/// another name of it. That goes, and nothing to the trash.
+/// another name of it. That goes, and nothing to the trash; the new file goes too, whichever of the two the
+/// folder gives first (a disk gives them as they were made, another the last one first).
 #[test]
 fn a_second_name_of_the_photo_only_goes() {
     if own_folder("save_left::tests::a_second_name_of_the_photo_only_goes") {
         return;
     }
     let p = Place::new();
+    let left = |name: &str, size| File { path: format!("p/{name}"), size, modified: String::new() };
+    let (new, old) = (left(NEW_A, 3), left(OLD_A, 8));
     for how in [None, Some(Goes::Into(Deletion::TrashFolder)), Some(as_set(true))] {
         how.into_iter().for_each(set);
-        p.put(&[("a.jpg", "original"), (".a.jpg.eyecansee-new", "sav")]);
-        std::fs::hard_link(p.dir.join("a.jpg"), p.dir.join(".a.jpg.eyecansee-old")).unwrap();
-        p.open();
-        p.has(&[("a.jpg", "original")], &format!("{how:?}"));
+        // As this folder gives them, then in each order.
+        for order in [None, Some([new.clone(), old.clone()]), Some([old.clone(), new.clone()])] {
+            p.put(&[("a.jpg", "original"), (NEW_A, "sav")]);
+            std::fs::hard_link(p.dir.join("a.jpg"), p.dir.join(OLD_A)).unwrap();
+            match &order {
+                None => p.open(),
+                Some(given) => assert!(p.rt.block_on(p.op.recover_at("p/", given, Instant::now())), "{how:?}: nothing touched"),
+            }
+            p.has(&[("a.jpg", "original")], &format!("{how:?}, the hidden ones given as {:?}", order.map(|o| o.map(|f| f.path))));
+        }
     }
 }
 

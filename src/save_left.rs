@@ -149,9 +149,12 @@ impl Store {
         if goes(self, &photo) != Some(Deletion::Permanent) {
             return false;
         }
-        match hidden_there(names, own, OLD) {
-            Some(old) => !self.same_as(&format!("{dir}{old}"), &photo).await,
-            None => crate::save_lock::new_kept(self, &photo, &format!("{dir}{new}")).await,
+        // An original gone since the names were read is none: `original_left` takes away one that is another name of the
+        // photo, and a folder may give it before the new file, which then stayed hidden until the next listing.
+        let gone = |old: &str| self.local_file(old).is_some_and(|f| f.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound));
+        match hidden_there(names, own, OLD).map(|old| format!("{dir}{old}")) {
+            Some(old) if !gone(&old) => !self.same_as(&old, &photo).await,
+            _ => crate::save_lock::new_kept(self, &photo, &format!("{dir}{new}")).await,
         }
     }
 
