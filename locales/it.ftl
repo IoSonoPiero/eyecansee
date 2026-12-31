@@ -968,7 +968,7 @@ graphics-broken-text = Un avvio con Vulkan si è chiuso prima di mostrare la fin
 graphics-no-window = EyeCanSee non è riuscito ad aprire la sua finestra: il driver della scheda video non funziona.
     Aggiornalo dal sito del produttore del PC o della scheda video, poi avvia di nuovo EyeCanSee.
 graphics-no-window-linux = EyeCanSee non è riuscito ad aprire la sua finestra con questa scheda video.
-    La guida, in Limiti noti, Scheda video, dice cosa provare: https://github.com/IoSonoPiero/eyecansee/blob/main/docs/help/it/limits.md
+    La guida, in Scheda video, dice cosa provare: https://github.com/IoSonoPiero/eyecansee/blob/main/docs/help/it/limits.md
 
 devices = Dispositivi
 servers = Server
@@ -1255,7 +1255,7 @@ restore-replace = Sostituisci
 restore-keep-both = Tieni entrambi
 restore-merge = Unisci
 delete-ntfs = Questo è un **disco NTFS**: l'app File (Nautilus) non riesce a ripristinare i file dal cestino di questo disco.
-    Il file si può comunque ripristinare: la guida (F1), in Limiti noti, dice come.
+    Il file si può comunque ripristinare: la guida (F1), in Eliminare e cestino, dice come.
 
 opt-check-updates = Controlla gli aggiornamenti all'avvio
 opt-check-updates-hint = All'avvio EyeCanSee chiede a GitHub l'ultima versione pubblicata. Se è più nuova la scarica in background e la controlla; la installa solo quando fai clic su "Installa … e riavvia". Vale per le copie Windows (installer e zip) e per l'AppImage. La copia del Microsoft Store chiede invece allo Store, e il pulsante apre la sua pagina.

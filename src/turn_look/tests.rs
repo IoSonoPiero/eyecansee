@@ -81,7 +81,7 @@ fn told_by_content_not_by_name() {
     for (name, format) in [("a.heic", ImageFormat::Jpeg), ("b.nef", ImageFormat::Jpeg), ("c.jpg", ImageFormat::Jpeg), ("d.tga", ImageFormat::Png)] {
         assert_eq!(size(&dir, name), (Some(format), 16, 32), "{name}");
     }
-    // A TIFF with the name of a RAW is taken for a RAW (the guide, Known limits).
+    // A TIFF with the name of a RAW is taken for a RAW.
     for (name, bytes) in [("e.heic", HEIC), ("f.cr2", CR2), ("g.nef", &tiff), ("h.dng", &tiff)] {
         assert!(std::fs::read(dir.join(name)).unwrap() == bytes, "{name} written");
     }
