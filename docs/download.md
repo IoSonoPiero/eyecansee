@@ -77,7 +77,7 @@ Download the `.AppImage` file from the [latest release](https://github.com/IoSon
 
 To have it in the applications menu (and in "Open with" for images and videos), open the AppImage with [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever), available from the software centre of most distributions, and let it move the file into its folder and add it to the menu. For PDFs, tick **Open PDF documents with EyeCanSee** in **Options > PDF**. EyeCanSee keeps updating itself there.
 
-With [AppMan](https://github.com/ivan-hc/AM), the version of AM that works without root: `appman -i eyecansee` downloads the AppImage of the latest release and adds it to the applications menu. Update it with `appman -u eyecansee`, remove it with `appman -r eyecansee`.
+It is also on [Portable Linux Apps](https://portable-linux-apps.github.io/en/app/eyecansee.html). With [AppMan](https://github.com/ivan-hc/AM), the version of AM that works without root: `appman -i eyecansee` downloads the AppImage of the latest release and adds it to the applications menu. Update it with `appman -u eyecansee`, remove it with `appman -r eyecansee`.
 
 ### Desktops
 

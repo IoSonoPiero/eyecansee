@@ -73,7 +73,7 @@ From the [COPR repository](https://copr.fedorainfracloud.org/coprs/iosonopiero/e
 
 ### AppImage
 
-From the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest) ([details](docs/download.md#appimage)).
+From the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest) or [Portable Linux Apps](https://portable-linux-apps.github.io/en/app/eyecansee.html) ([details](docs/download.md#appimage)).
 
 <a name="desktops"></a><a name="updates"></a>
 
