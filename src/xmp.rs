@@ -68,8 +68,17 @@ struct How {
     edited: bool,
 }
 
+/// The namespaces with a place in them (`place`).
+const PLACES: [&str; 5] = [EXIF, PHOTOSHOP, IPTC_CORE, IPTC_EXT, DJI];
+
+/// The other namespaces this program knows: their properties are never a place by their name alone.
+const NO_PLACE: [&str; 16] =
+    [XAP, TIFF, EXIF_EX, RDF, DC, CRS, XMP_NOTE, GCAMERA, CONTAINER, ITEM, HDRGM, GIMAGE, GDEPTH, XMP_GIMG, crate::pano::GPANO, crate::xmp_fields::DARKTABLE];
+
 /// A property that says where the photo was taken: the GPS of the EXIF, the place of Photoshop
-/// and of the IPTC Core and Extension, the position of a DJI drone.
+/// and of the IPTC Core and Extension, the position of a DJI drone. With a prefix nobody declared
+/// (`ns` is empty) or a namespace not known, as one written wrong, by its name alone: other
+/// programs read it all the same.
 fn place(ns: &str, local: &str) -> bool {
     match ns {
         EXIF => local.starts_with("GPS"),
@@ -77,8 +86,14 @@ fn place(ns: &str, local: &str) -> bool {
         IPTC_CORE => matches!(local, "Location" | "CountryCode"),
         IPTC_EXT => matches!(local, "LocationCreated" | "LocationShown"),
         DJI => local.starts_with("Gps") || local.ends_with("Altitude"),
-        _ => false,
+        ns => !NO_PLACE.contains(&ns) && PLACES.iter().any(|known| place(known, local)),
     }
+}
+
+/// Whether the packet says where the photo was taken: `fit_without_place` would take something out
+/// of it, or leave it out whole because it cannot be read.
+pub fn has_place(xmp: &[u8]) -> bool {
+    fit_without_place(Some(xmp), 1, 1, None, None, &[]) != fit_with(Some(xmp), 1, 1, None, None, &[])
 }
 
 /// `merged`: the extended XMP is in the packet, the GUID that pointed to it goes. The video of a
@@ -668,6 +683,45 @@ pub(crate) mod tests {
         assert!(out.contains("Iptc4xmpCore:Location=\"Sampletown\"") && !out.contains("From the file") && !out.contains("\"1\""), "{out}");
         assert_eq!(with_sidecar(None, side.as_bytes()), side.as_bytes());
         assert_eq!(with_sidecar(Some(b"<broken"), side.as_bytes()), side.as_bytes());
+    }
+
+    /// The place whose namespace is written wrong, or never declared, goes by its name: other programs
+    /// read it all the same. With everything kept it stays, and so do the properties that are not a
+    /// place, those of a namespace known too, whatever their name.
+    #[test]
+    fn place_of_a_broken_namespace() {
+        // Made-up position, in the open sea, and names.
+        let xmp = |declared: &str, props: &str| {
+            format!(
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"{RDF}\"><rdf:Description rdf:about=\"\" xmlns:dc=\"{DC}\" xmlns:xmp=\"{XAP}\" {declared} \
+                 xmp:Location=\"KEPT-A\" made:up=\"KEPT-B\" {props}><dc:State>KEPT-C</dc:State></rdf:Description></rdf:RDF></x:xmpmeta>"
+            )
+        };
+        let gps = r#"exif:GPSLatitude="12,20.74N" exif:GPSLongitude="67,52.5E""#;
+        let names = r#"photoshop:City="Sampletown" photoshop:State="Sampletown" photoshop:Country="Sampletown" core:Location="Sampletown" core:CountryCode="Sampletown" dji:GpsLatitude="12,20.74" dji:AbsoluteAltitude="12,20.74""#;
+        let own = format!("{gps} {names}");
+        let same = |a: &str| ["exif", "photoshop", "core", "dji"].map(|p| format!("xmlns:{p}=\"{a}\"")).join(" ");
+        let right = format!("xmlns:exif=\"{EXIF}\" xmlns:photoshop=\"{PHOTOSHOP}\" xmlns:core=\"{IPTC_CORE}\" xmlns:dji=\"{DJI}\"");
+        let capitals = [("exif", EXIF), ("photoshop", PHOTOSHOP), ("core", IPTC_CORE), ("dji", DJI)].map(|(p, a)| format!("xmlns:{p}=\"{}\"", a.to_uppercase())).join(" ");
+        for (what, declared, props) in [
+            ("as it should be", right.clone(), own.clone()),
+            ("not declared", String::new(), own.clone()),
+            ("another address", same("http://made-up.invalid/1.1/"), own.clone()),
+            ("an empty address", same(""), own.clone()),
+            ("without the last slash", right.replace("/\"", "\""), own.clone()),
+            ("an address in capitals", capitals, own.clone()),
+            ("a prefix in capitals", right.clone(), own.replace("exif:", "EXIF:").replace("photoshop:", "PHOTOSHOP:").replace("core:", "CORE:").replace("dji:", "DJI:")),
+        ] {
+            let elements = "<exif:GPSLatitude>12,20.74N</exif:GPSLatitude><ext:LocationShown><rdf:Bag><rdf:li>Sampletown</rdf:li></rdf:Bag></ext:LocationShown><dc:State>";
+            for packet in [xmp(&declared, &props), xmp(&declared, "").replace("<dc:State>", elements)] {
+                let out = String::from_utf8(fit_without_place(Some(packet.as_bytes()), 1, 1, None, None, &[]).unwrap()).unwrap();
+                assert!(!out.contains("12,20") && !out.contains("67,52") && !out.contains("Sampletown"), "{what}: {out}");
+                assert_eq!(out.matches("KEPT-").count(), 3, "{what}: {out}");
+                assert!(has_place(packet.as_bytes()) && !has_place(out.as_bytes()), "{what}");
+                assert_eq!(fit(Some(packet.as_bytes()), 1, 1, None).unwrap(), packet.as_bytes(), "{what}: everything kept");
+            }
+        }
+        assert!(!has_place(xmp(&right, "").as_bytes()), "nothing but what is not a place");
     }
 
     /// IPTC fields go into the XMP when it lacks them, into a new packet when there is none.
