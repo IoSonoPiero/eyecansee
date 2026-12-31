@@ -72,6 +72,8 @@ pub(crate) enum Error {
     Damaged(u64),
     /// An archive with a name that leads out of its folder: nothing of it is written.
     UnsafeName(String),
+    /// It is already an encrypted file, under whatever name: not encrypted twice.
+    Sealed(PathBuf),
     /// The disk has `free` bytes, `needed` are needed.
     NoSpace { needed: u64, free: u64 },
     /// A FAT disk holds files up to 4 GB.
@@ -209,6 +211,10 @@ pub(crate) fn encrypt(items: &[PathBuf], wanted: &Path, password: &SecretString,
 
 /// `encrypt` with the work of the password said, small in the tests.
 fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretString, check: bool, p: &Progress) -> Result<Encrypted, Error> {
+    // Those chosen, not what is in a folder; the menus know them by name only, and read nothing.
+    if let Some(sealed) = items.iter().find(|i| aged::is_sealed(i)) {
+        return Err(Error::Sealed(sealed.clone()));
+    }
     let mut list = list::read(items, p)?;
     p.start(Phase::Encrypting, list.size());
     let dir = wanted.parent().unwrap_or(Path::new(""));

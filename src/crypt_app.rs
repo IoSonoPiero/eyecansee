@@ -61,9 +61,13 @@ impl Job {
 impl App {
     /// What to encrypt: the item clicked (`path`) or those chosen (`crypt_chosen`); or why not. Not
     /// while another job has files in use: an original written over under a copy or a conversion
-    /// that reads it would come out ruined there.
+    /// that reads it would come out ruined there. A file already encrypted is not encrypted again: it
+    /// would ask for both passwords.
     pub(crate) fn encrypted_items(&self, path: Option<String>) -> Result<Vec<(String, PathBuf)>, String> {
         let items = self.crypt_chosen(path)?;
+        if items.iter().any(|(p, _)| crate::decode::is_encrypted(p)) {
+            return Err(self.i18n.t(if items.len() == 1 { "crypt-off-sealed" } else { "crypt-off-sealed-some" }));
+        }
         if self.files_in_use() { Err(self.i18n.t("tb-off-busy")) } else { Ok(items) }
     }
 
@@ -109,10 +113,10 @@ impl App {
         ]
     }
 
-    /// The same in the right-click menu of an item: Decrypt… only on an encrypted file.
+    /// The same in the right-click menu of an item: on an encrypted file Decrypt…, on the others Encrypt….
     pub(crate) fn crypt_entries(&self, path: Option<String>) -> Vec<MenuItem> {
         let sealed = path.as_deref().is_some_and(crate::decode::is_encrypted);
-        let items = self.crypt_items(path).into_iter().take(if sealed { 2 } else { 1 });
+        let items = self.crypt_items(path).into_iter().skip(usize::from(sealed)).take(1);
         items.map(|(label, off, act)| Some((label, String::new(), off.map_or(act, Act::Off)))).collect()
     }
 

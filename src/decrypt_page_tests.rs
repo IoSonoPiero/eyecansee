@@ -35,9 +35,15 @@ fn decrypted_from_the_grid() {
     h.until(|a| a.files().len() == 2, "the folder");
     let (a, sealed) = (h.app.files()[0].path.clone(), h.app.files()[1].path.clone());
     assert_eq!(h.app.decrypted_item(Some(a.clone())).err(), Some(h.app.i18n.t("crypt-off-choice")));
-    assert_eq!((h.app.crypt_entries(Some(a.clone())).len(), h.app.crypt_entries(Some(sealed.clone())).len()), (1, 2), "Decrypt only on an encrypted file");
+    // Never encrypted twice: one entry each in the right-click menu, and in Tools off with why.
+    let entry = |h: &Harness, path: &str| h.app.crypt_entries(Some(path.to_string())).into_iter().map(|e| e.unwrap().0).collect::<Vec<_>>();
+    assert_eq!((entry(&h, &a), entry(&h, &sealed)), (vec![h.app.i18n.t("menu-encrypt")], vec![h.app.i18n.t("menu-decrypt")]));
+    assert_eq!(h.app.encrypted_items(Some(sealed.clone())).err(), Some(h.app.i18n.t("crypt-off-sealed")));
     h.app.marked = [a, sealed.clone()].into_iter().collect();
     assert_eq!(h.app.decrypted_item(Some(sealed)).err(), Some(h.app.i18n.t("crypt-off-choice")));
+    assert_eq!(h.app.encrypted_items(None).err(), Some(h.app.i18n.t("crypt-off-sealed-some")));
+    h.app.open_encrypt(None);
+    assert!(h.app.crypt.encrypt.is_none(), "an encrypted file asked about again");
     h.app.marked.clear();
     h.app.activate(1);
     h.frame(Vec::new());

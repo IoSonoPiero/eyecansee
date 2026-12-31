@@ -131,6 +131,29 @@ fn folder(d: &Dir) -> PathBuf {
     d.at("in/Trip")
 }
 
+/// Known by how it starts, whatever its name; one in a folder goes in with the folder.
+#[test]
+fn never_encrypted_twice() {
+    let d = Dir::new("twice");
+    let clear = d.put("a.txt", b"made up");
+    lock(std::slice::from_ref(&clear), &d.at("a.txt.age")).unwrap();
+    let hidden = d.at("in/renamed.jpg");
+    std::fs::create_dir_all(d.at("in")).unwrap();
+    std::fs::rename(d.at("a.txt.age"), &hidden).unwrap();
+    let before = std::fs::read(&hidden).unwrap();
+    for items in [vec![hidden.clone()], vec![clear.clone(), hidden.clone()]] {
+        assert!(matches!(lock(&items, &d.at("new.age")), Err(Error::Sealed(p)) if p == hidden));
+    }
+    assert!(!d.at("new.age").exists() && std::fs::read(&hidden).unwrap() == before);
+    // Too short to be one, and one only called so.
+    for (name, data) in [("short", &b"age-enc"[..]), ("called.age", b"made up, in clear")] {
+        lock(&[d.put(name, data)], &d.at(&format!("{name}.new.age"))).unwrap();
+    }
+    lock(&[d.at("in")], &d.at("in.zip.age")).unwrap();
+    let back = unlock(&d.at("in.zip.age"), &d.at("")).unwrap();
+    assert_eq!(std::fs::read(back.join("renamed.jpg")).unwrap(), before);
+}
+
 #[test]
 fn a_folder_there_and_back() {
     let d = Dir::new("folder");

@@ -8,7 +8,7 @@
 - Una cartella, o più file insieme, diventano un solo file che finisce per `.zip.age`: da fuori non si vedono nemmeno i nomi.
 - Una foto porta con sé il suo file `.xmp`, dove programmi come Lightroom, darktable e digiKam tengono voti e modifiche: sono due file, quindi diventano un `.zip.age`. Se quel file vale anche per un'altra foto che non hai scelto, resta dov'è, in chiaro, e la finestra lo dice.
 
-Per riaprirlo: **Decifra…**, o doppio clic. I file sono nel formato aperto **age**: si aprono anche senza EyeCanSee, con i programmi gratuiti `age` e `rage`.
+Per riaprirlo: **Decifra…**, negli stessi menu, o doppio clic. I file sono nel formato aperto **age**: si aprono anche senza EyeCanSee, con i programmi gratuiti `age` e `rage`.
 
 ## La password
 

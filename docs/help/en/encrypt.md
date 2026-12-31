@@ -8,7 +8,7 @@
 - A folder, or several files together, become one file ending in `.zip.age`: not even the names can be seen from outside.
 - A photo takes its `.xmp` file along, where programs such as Lightroom, darktable and digiKam keep ratings and edits: they are two files, so they become a `.zip.age`. If that file also belongs to another photo you did not choose, it stays where it is, not encrypted, and the window says so.
 
-To open it again: **Decrypt…**, or a double click. The files are in the open **age** format: they open without EyeCanSee too, with the free programs `age` and `rage`.
+To open it again: **Decrypt…**, in the same menus, or a double click. The files are in the open **age** format: they open without EyeCanSee too, with the free programs `age` and `rage`.
 
 ## The password
 

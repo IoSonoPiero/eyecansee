@@ -29,6 +29,13 @@ const HEADER_END: &[u8] = b"\n--- ";
 const HEADER_CODE: usize = 43;
 const HEADER_MOST: u64 = 16 * 1024;
 
+/// Whether `path` is a file, not a link, that starts as the format does. Read in part only; one that
+/// cannot be read is left to who reads it whole.
+pub(super) fn is_sealed(path: &Path) -> bool {
+    let mut start = [0; ANY.len()];
+    path.symlink_metadata().is_ok_and(|m| m.is_file()) && File::open(path).and_then(|mut f| f.read_exact(&mut start)).is_ok() && start == ANY
+}
+
 /// About the size of `plain` bytes encrypted: 16 bytes more every 64 KiB, and the header.
 pub(super) fn sealed_size(plain: u64) -> u64 {
     plain + (plain / (64 * 1024) + 1) * 16 + 512

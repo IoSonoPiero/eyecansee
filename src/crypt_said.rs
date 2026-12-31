@@ -50,6 +50,7 @@ pub(crate) fn error(i18n: &I18n, e: &Error) -> String {
         Error::TooMuchWork => i18n.t("crypt-err-work"),
         Error::Damaged(at) => i18n.t_args("crypt-err-damaged", &[("where", &size(*at))]),
         Error::UnsafeName(n) => named("crypt-err-name", &md(n)),
+        Error::Sealed(p) => named("crypt-err-sealed", &name(p)),
         Error::NoSpace { needed, free } => i18n.t_args("crypt-err-space", &[("needed", &size(*needed)), ("free", &size(*free))]),
         // The one place of this sentence, for the encryption (D252).
         Error::TooLargeForDisk => i18n.t("crypt-err-fat"),
@@ -287,7 +288,7 @@ mod tests {
         let p = || PathBuf::from("/made/up/a.jpg");
         let errors = [
             Error::WrongPassword, Error::NotAge, Error::NewerAge, Error::NotPassword, Error::TooMuchWork, Error::Damaged(4096), Error::UnsafeName("../x".into()),
-            Error::NoSpace { needed: 9000, free: 1 }, Error::TooLargeForDisk, Error::Changed(p()), Error::Different(p()), Error::OtherDisk(p()), Error::Nothing, Error::Read(p(), io()), Error::Write(io()),
+            Error::NoSpace { needed: 9000, free: 1 }, Error::TooLargeForDisk, Error::Changed(p()), Error::Different(p()), Error::OtherDisk(p()), Error::Nothing, Error::Sealed(p()), Error::Read(p(), io()), Error::Write(io()),
         ];
         let said: std::collections::HashSet<String> = errors.iter().map(|e| error(&i18n, e)).collect();
         assert!(said.len() == errors.len() && !said.contains(""), "{said:?}");
