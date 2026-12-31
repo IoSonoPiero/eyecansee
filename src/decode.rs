@@ -412,7 +412,9 @@ fn otherwise(kind: Kind, first: Result<DynamicImage>, bytes: &[u8], name: &str) 
             k if k != kind => run(k, bytes, name).map_err(|_| e),
             _ => Err(e),
         })
-        .or_else(|e| magick_after(e, bytes, None, false))
+        // Nor a TIFF whose rows are not in the file: ImageMagick asks for the memory of the whole
+        // picture before it says so.
+        .or_else(|e| if kind != Kind::Raw && crate::tiff_file::rewrite::rows_outside(bytes) { Err(e) } else { magick_after(e, bytes, None, false) })
         .map_err(|e| Failed::of(&*e, bytes))?;
     Ok(img)
 }
@@ -468,7 +470,15 @@ fn with_image(bytes: &[u8], name: &str) -> Result<DynamicImage> {
     {
         reader.set_format(f);
     }
-    oriented(reader.into_decoder()?)
+    let tiff = reader.format() == Some(image::ImageFormat::Tiff);
+    let mut decoder = reader.into_decoder()?;
+    if tiff && crate::tiff_file::rewrite::rows_outside(bytes) {
+        // What the reader says at the first row that is not there, before the memory of the whole
+        // picture is asked for.
+        crate::pixel_limit::checked(&mut decoder)?;
+        return Err(image::ImageError::IoError(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "failed to fill whole buffer")).into());
+    }
+    oriented(decoder)
 }
 
 /// JPEG decoded with libjpeg-turbo at the smallest scale (from 1/8 up) whose long side is

@@ -125,6 +125,35 @@ pub(crate) mod tests {
         assert!(failed(&png[..half], "a.jpg").damaged);
     }
 
+    /// A TIFF that says many more rows than the file has: the error of its own reader, and the file
+    /// never goes to ImageMagick, which asks for the memory of the whole picture first. A TIFF that
+    /// the first reader does not know still goes there.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn a_tiff_with_rows_outside_the_file_goes_to_no_other_reader() {
+        const ROWS: u16 = 257;
+        const ROWS_PER_STRIP: u16 = 278;
+        let set = |file: &mut [u8], tag: u16, v: u32| {
+            let head = [&tag.to_le_bytes()[..], &[4, 0, 1, 0, 0, 0]].concat();
+            let at = file.windows(8).position(|w| w == head).expect("the tag");
+            file[at + 8..at + 12].copy_from_slice(&v.to_le_bytes());
+        };
+        let let_in = || crate::decode::magick::LET_IN.get();
+        let good = made_up(ImageFormat::Tiff);
+        let before = let_in();
+        for (tags, says, damaged) in [(&[ROWS][..], "nconsistent", false), (&[ROWS, ROWS_PER_STRIP], "failed to fill whole buffer", true)] {
+            let mut file = good.clone();
+            tags.iter().for_each(|tag| set(&mut file, *tag, 20_000));
+            for name in ["a.tif", "a.jpg"] {
+                let e = failed(&file, name);
+                assert!(e.text.contains(says) && e.damaged == damaged, "{name}: {}, {}", e.text, e.damaged);
+            }
+        }
+        assert_eq!(let_in(), before, "given to ImageMagick");
+        failed(&unknown_compression(), "a.tif");
+        assert!(let_in() > before);
+    }
+
     #[cfg(feature = "heif")]
     #[test]
     fn an_avif_cut_is_damaged() {

@@ -121,6 +121,46 @@ pub(crate) fn numbers(bytes: &[u8], page: usize, tag: u16) -> Vec<u64> {
     read().unwrap_or_default()
 }
 
+/// Whether the picture the header of the TIFF `bytes` points at has rows that are not in the file:
+/// strips with no address, or whose data go on past the end of the file. No reader shows any of
+/// such a picture, but only after asking for the memory of all of it: a file of a few MB can say
+/// hundreds of megapixels. Only what is certain, `false` for the rest: without compression the
+/// bytes the rows take (never the lengths said, which readers make up for when they are missing or
+/// wrong), with it only that a strip starts in the file; the first plane, when each colour has its
+/// own; not tiles, of which ImageMagick shows those that are there, nor an old JPEG, with addresses
+/// of its own.
+pub(crate) fn rows_outside(bytes: &[u8]) -> bool {
+    const PLAIN: u64 = 1;
+    const OLD_JPEG: u64 = 6;
+    const YCBCR: u64 = 6;
+    let read = || {
+        let kind = Kind::of(bytes)?;
+        let first = kind.number(bytes.get(kind.first())?);
+        let source = Source { file: bytes, kind, pages: Pages { list: Vec::new(), cut: false, first } };
+        let (entries, ..) = source.directory(first).ok()?;
+        let number = |tag, or| source.of(&entries, tag).first().copied().unwrap_or(or);
+        let (w, h) = (number(WIDTH, 0), number(HEIGHT, 0));
+        let rows = number(ROWS_PER_STRIP, h).min(h);
+        let (at, compression) = (source.of(&entries, STRIP_OFFSETS), number(COMPRESSION, PLAIN));
+        let tiled = [TILE_WIDTH, TILE_HEIGHT, TILE_OFFSETS, TILE_COUNTS].iter().any(|tag| find(&entries, *tag).is_some());
+        if w == 0 || rows == 0 || at.is_empty() || tiled || compression == OLD_JPEG {
+            return None;
+        }
+        let strips = h.div_ceil(rows);
+        // The colours of a YCbCr have fewer pixels: only that its strips start in the file, too.
+        let row = if compression == PLAIN && number(PHOTOMETRIC, 0) != YCBCR {
+            let bits = source.of(&entries, BITS_PER_SAMPLE).into_iter().min().unwrap_or(1);
+            let samples = if number(PLANAR, 1) == 2 { 1 } else { number(SAMPLES, 1) };
+            w.saturating_mul(bits).saturating_mul(samples).div_ceil(8)
+        } else {
+            0
+        };
+        let past = |(n, at): (u64, &u64)| at.saturating_add(row.saturating_mul(rows.min(h - n * rows)).max(1)) > bytes.len() as u64;
+        Some((at.len() as u64) < strips || (0..strips).zip(&at).any(past))
+    };
+    read().unwrap_or(false)
+}
+
 /// A file the pages come from.
 struct Source<'a> {
     file: &'a [u8],

@@ -751,6 +751,57 @@ fn whole_pictures_of_every_layout_are_written() {
     }
 }
 
+/// Rows whose data are not in the file, told before a picture is asked for: in each kind of a
+/// TIFF, with more rows than there are, a strip past the end, a file cut short. Never in a file that
+/// opens: whole, compressed far below the size of its pixels, with a wrong length, with tiles.
+#[test]
+fn rows_outside_the_file() {
+    use super::rewrite::rows_outside;
+    let set = |dir: &Dir, tag: u16, v: u64| {
+        let mut dir = dir.clone();
+        dir.tags.retain(|t| t.0 != tag);
+        dir.with(number(tag, v))
+    };
+    // Where the value of the tag `tag` of the only directory of `bytes` is.
+    let value = |kind: Kind, bytes: &[u8], tag: u16| {
+        let table = kind.number(&bytes[kind.first()]) as usize + kind.count_size();
+        (0..).map(|n| table + n * kind.entry_size()).find(|e| kind.number(&bytes[*e..e + 2]) == u64::from(tag)).unwrap() + 4 + kind.offset_size()
+    };
+    for kind in KINDS {
+        for (what, dir) in of_every_kind(kind) {
+            let whole = file(kind, std::slice::from_ref(&dir));
+            assert!(!rows_outside(&whole), "{kind:?}, {what}");
+            // Tiles are not judged, nor a compressed strip that says it has every row.
+            assert_eq!(rows_outside(&file(kind, &[set(&dir, 257, 5000)])), !dir.tiles, "{kind:?}, {what}");
+            let compressed = ["fax", "LZW and a predictor"].contains(&what);
+            assert_eq!(rows_outside(&file(kind, &[set(&set(&dir, 257, 5000), 278, 5000)])), !dir.tiles && !compressed, "{kind:?}, {what}, in one strip");
+            if dir.blocks.len() == 1 {
+                let mut out = whole.clone();
+                let (at, end) = (value(kind, &whole, 273), kind.bytes(whole.len() as u64, kind.offset_size()).unwrap());
+                out[at..at + end.len()].copy_from_slice(&end);
+                assert!(rows_outside(&out), "{kind:?}, {what}: a strip at the end of the file");
+                // Readers make up for a length that is wrong.
+                let (mut long, at) = (whole.clone(), value(kind, &whole, 279));
+                long[at..at + 4].copy_from_slice(&kind.bytes(1 << 30, 4).unwrap());
+                assert!(!rows_outside(&long), "{kind:?}, {what}: a wrong length");
+            }
+        }
+        // Rows by the thousand in a file far smaller: 128 zeros in two bytes (PackBits).
+        let small = file(kind, &[picture((128, 3000), (1, 8), 32773, [0x81, 0].repeat(3000))]);
+        assert!(small.len() * 50 < 128 * 3000 && !rows_outside(&small));
+        assert_eq!(decoded(&small, 0).height(), 3000);
+        // The file cut in its data, which come last.
+        let mut whole = file(kind, &[picture((40, 30), (3, 8), 1, vec![7; 3600])]);
+        let (at, end) = (value(kind, &whole, 273), kind.bytes(whole.len() as u64, kind.offset_size()).unwrap());
+        whole[at..at + end.len()].copy_from_slice(&end);
+        whole.extend([7; 3600]);
+        let cut = &whole[..whole.len() - 1];
+        assert!(!rows_outside(&whole) && rows_outside(cut), "{kind:?}: cut");
+        assert!(crate::decode::decode_full(&whole, "a.tif").is_ok() && crate::decode::decode_full(cut, "a.tif").is_err());
+    }
+    assert!(!rows_outside(b"") && !rows_outside(b"II*\0") && !rows_outside(b"made up"));
+}
+
 /// Files changed at random: never a panic, and what is written has the pages asked for.
 #[test]
 fn files_changed_at_random_are_written_whole_or_not_at_all() {
