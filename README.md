@@ -73,7 +73,7 @@ From the [COPR repository](https://copr.fedorainfracloud.org/coprs/iosonopiero/e
 
 ### AppImage
 
-From the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest) ([details](docs/download.md#appimage)).
+From the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest) or [Portable Linux Apps](https://portable-linux-apps.github.io/en/app/eyecansee.html) ([details](docs/download.md#appimage)).
 
 <a name="desktops"></a><a name="updates"></a>
 
@@ -127,10 +127,10 @@ EyeCanSee collects no personal data. It connects only to GitHub (optional compon
 
 ## Elsewhere
 
-<a href="https://alternativeto.net/software/eyecansee/about/?utm_source=badge&amp;utm_medium=referral"><img src="site/img/alternativeto-badge.svg" width="200" height="68" alt="EyeCanSee | AlternativeTo"></a>&nbsp;&nbsp;&nbsp;
-<a href="https://appimage.github.io/EyeCanSee/"><img src="site/img/appimage-badge.svg" width="200" height="68" alt="EyeCanSee | AppImage catalog"></a>&nbsp;&nbsp;&nbsp;
-<a href="https://portable-linux-apps.github.io/en/app/eyecansee.html"><img src="site/img/portable-linux-apps-badge.svg" width="200" height="68" alt="EyeCanSee | Portable Linux Apps"></a>
-<a href="https://www.fosshub.com/EyeCanSee.html"><img src="site/img/fosshub-badge.svg" width="200" height="68" alt="EyeCanSee | FossHub"></a>
+<a href="https://alternativeto.net/software/eyecansee/about/?utm_source=badge&amp;utm_medium=referral"><img src="site/img/alternativeto-badge.svg" width="190" height="65" alt="EyeCanSee | AlternativeTo"></a>&nbsp;&nbsp;&nbsp;
+<a href="https://appimage.github.io/EyeCanSee/"><img src="site/img/appimage-badge.svg" width="190" height="65" alt="EyeCanSee | AppImage catalog"></a>&nbsp;&nbsp;&nbsp;
+<a href="https://portable-linux-apps.github.io/en/app/eyecansee.html"><img src="site/img/portable-linux-apps-badge.svg" width="190" height="65" alt="EyeCanSee | Portable Linux Apps"></a>&nbsp;&nbsp;&nbsp;
+<a href="https://www.fosshub.com/EyeCanSee.html"><img src="site/img/fosshub-badge.svg" width="190" height="65" alt="EyeCanSee | FossHub"></a>
 
 ## License
 
