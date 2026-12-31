@@ -312,9 +312,11 @@ fn rebuilt(photo: &[u8], image: DynamicImage, o: &Options, gain: &[u8], mut g: D
     if gray {
         g = DynamicImage::ImageLuma8(g.to_luma8());
     }
-    let like = crate::encode::jpeg_quality::like(gain, Options { format: Format::Jpeg, ..Options::default() });
+    // The gain map is a JPEG with metadata of its own: without the place as the photo.
+    let meta = if o.meta == crate::meta_strip::Keep::NoPlace { o.meta } else { crate::meta_strip::Keep::All };
+    let like = crate::encode::jpeg_quality::like(gain, Options { format: Format::Jpeg, meta, ..Options::default() });
     let new_photo = keep_segments(photo, Original::with_meta_beside(image, photo, "", sidecar).changed(edited).part(part).encode(o)?, o.meta == crate::meta_strip::Keep::All, edited);
-    let new_gain = keep_segments(gain, Original::with_meta(g, gain).changed(edited).encode(&like)?, true, edited);
+    let new_gain = keep_segments(gain, Original::with_meta(g, gain).changed(edited).encode(&like)?, meta == crate::meta_strip::Keep::All, edited);
     assemble(new_photo, &new_gain)
 }
 
@@ -665,6 +667,38 @@ pub(crate) mod tests {
         let (turned, lossy) = crate::save_back::turned_file_beside(&plain, "a.jpg", cw, side).unwrap();
         let f = crate::xmp_fields::read(xmp_of(&turned).as_bytes());
         assert!(!lossy && f.title.as_deref() == Some("From the sidecar") && !xmp_of(&turned).contains("GainMap"), "plain JPEG: {}", xmp_of(&turned));
+    }
+
+    /// The place in the metadata of the gain map, a JPEG of its own (its XMP and its Photoshop block
+    /// here), goes from the copies without the place, and what describes the gain map stays; with
+    /// everything kept, both stay.
+    #[test]
+    fn place_out_of_the_gain_map() {
+        use crate::meta_strip::Keep;
+        use crate::meta_write::{JPEG_PHOTOSHOP, JPEG_XMP, resource};
+        // Made-up position, in the open sea.
+        let place = "<exif:GPSLatitude>12,20.0N</exif:GPSLatitude><exif:GPSLongitude>67,52.0E</exif:GPSLongitude>";
+        let file = sample_with(64, 32, |len| phone_xmp(len, ""));
+        let gain = split(&file).unwrap().1.to_vec();
+        let (xmp, irb) = (phone_xmp(1, place), resource(1060, phone_xmp(1, place).as_bytes()));
+        let gain = [&gain[..2], &segment(0xE1, &[JPEG_XMP, xmp.as_bytes()].concat()), &segment(0xED, &[JPEG_PHOTOSHOP, &irb].concat()), &gain[2..]].concat();
+        let file = with_gain(&file, &gain);
+        let image = crate::decode::decode_full(&file, "a.jpg").unwrap();
+        let edit = Edit { turn: Turn::default(), angle: 0.0, crop: Crop::centred(64.0, 32.0), fill: None };
+        for (keep, left) in [(Keep::All, 2), (Keep::NoPlace, 0)] {
+            let o = Options { format: Format::Jpeg, meta: keep, ..Options::default() };
+            for (what, out, left) in [
+                ("resized", resized(&file, image.clone(), Turn::default(), None, &o, None).unwrap(), left),
+                ("editor, turned", edited(&file, image.clone(), &[edit], &[], None, keep, (None, false)).unwrap(), left),
+                // Of a picture changed the block's copies go anyway (`irb_without_pictures`).
+                ("editor", edited(&file, image.clone(), &[edit], &[], None, keep, (None, true)).unwrap(), left / 2),
+            ] {
+                let (_, gain) = split(&out).unwrap_or_else(|| panic!("{what}: no longer Ultra HDR"));
+                let text = String::from_utf8_lossy(gain);
+                assert_eq!(text.matches("12,20.0N").count(), left, "{what}, {keep:?}: {text}");
+                assert!(xmp_of(gain).contains("hdrgm:Version=\"1.0\""), "{what}, {keep:?}");
+            }
+        }
     }
 
     fn iim() -> Vec<u8> {
