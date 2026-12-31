@@ -2,6 +2,8 @@
 open /home/demo/Pictures
 width 1000
 3 act duplicates
-5 click 698 460   # Search, in the window that asks where to look
+# Search, in the window that asks where to look: a line taller where its text is longer.
+en: 5 click 698 460
+it: 5 click 698 476
 9 shot
 9.5 end
