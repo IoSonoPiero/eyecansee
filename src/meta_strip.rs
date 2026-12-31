@@ -47,10 +47,15 @@ pub fn exif_has_position(t: &[u8]) -> bool {
 /// sublocation (2:92), province or state (2:95), country code and name (2:100, 2:101).
 const IIM_PLACE: [u8; 7] = [26, 27, 90, 92, 95, 100, 101];
 
+/// The fields of a TIFF's first directory that hold whole metadata, which can say the place: XMP, IPTC
+/// and the Photoshop block. A program that copies the metadata of a TIFF leaves them in the EXIF of a
+/// JPEG, PNG or WebP too, where the format has its own places for them.
+const IFD0_COPIES: [u16; 3] = [0x02BC, 0x83BB, 0x8649];
+
 /// The EXIF (a TIFF structure) without its GPS directory: every pointer to one taken out of the first
-/// directory, the directory and the values it points to zeroed. Nothing moves, so every other
-/// offset stays right. `false` when it cannot be walked (not a TIFF structure, a directory past the
-/// end of the block): a place may be left in it.
+/// directory, the directory and the values it points to zeroed; and without its `IFD0_COPIES`.
+/// Nothing moves, so every other offset stays right. `false` when it cannot be walked (not a TIFF
+/// structure, a directory past the end of the block): a place may be left in it.
 #[must_use]
 pub fn exif_without_gps(t: &mut [u8]) -> bool {
     let Some(little) = crate::binary::tiff_order(t) else { return false };
@@ -60,34 +65,43 @@ pub fn exif_without_gps(t: &mut [u8]) -> bool {
     let entry = |k: usize| ifd0 + 2 + 12 * k;
     loop {
         let Some(n) = u16_at(t, ifd0).map(usize::from).filter(|&n| t.len() >= entry(n)) else { return false };
-        let Some(k) = (0..n).find(|&k| u16_at(t, entry(k)) == Some(0x8825)) else { return true };
-        // The GPS directory: each value longer than 4 bytes, then the directory itself, with its
-        // "next" offset if the block goes on so far. One all past the end tells not where its values
-        // are, which may be in the block (E.59).
-        let Some(gps) = u32_at(t, entry(k) + 8) else { return false };
-        let Some(m) = u16_at(t, gps).map(usize::from) else { return false };
-        let end = gps + 2 + 12 * m;
-        if t.len() < end {
-            return false;
-        }
-        for e in (0..m).map(|j| gps + 2 + 12 * j) {
-            let size = u16_at(t, e + 2).and_then(crate::binary::type_size).unwrap_or(0);
-            let len = size.saturating_mul(u32_at(t, e + 4).unwrap_or(0));
-            if len > 4 && let Some(at) = u32_at(t, e + 8) {
-                let end = at.saturating_add(len).min(t.len());
-                if let Some(d) = t.get_mut(at..end) {
-                    d.fill(0);
-                }
+        let out = |k: &usize| u16_at(t, entry(*k)).is_some_and(|tag| tag == 0x8825 || IFD0_COPIES.contains(&tag));
+        let Some(k) = (0..n).find(out) else { return true };
+        if u16_at(t, entry(k)) == Some(0x8825) {
+            // The GPS directory: each value longer than 4 bytes, then the directory itself, with its
+            // "next" offset if the block goes on so far. One all past the end tells not where its values
+            // are, which may be in the block (E.59).
+            let Some(gps) = u32_at(t, entry(k) + 8) else { return false };
+            let Some(m) = u16_at(t, gps).map(usize::from) else { return false };
+            let end = gps + 2 + 12 * m;
+            if t.len() < end {
+                return false;
             }
+            (0..m).for_each(|j| zero_value(t, gps + 2 + 12 * j, little));
+            let end = (end + 4).min(t.len());
+            t[gps..end].fill(0);
+        } else {
+            zero_value(t, entry(k), little);
         }
-        let end = (end + 4).min(t.len());
-        t[gps..end].fill(0);
         // The pointer out: the entries after it move up by one, the count and the "next" offset follow.
         let end = (entry(n) + 4).min(t.len());
         t.copy_within(entry(k + 1)..end, entry(k));
         t[end - 12..end].fill(0);
         let count = if little { ((n - 1) as u16).to_le_bytes() } else { ((n - 1) as u16).to_be_bytes() };
         t[ifd0..ifd0 + 2].copy_from_slice(&count);
+    }
+}
+
+/// The value of the directory entry at `e` zeroed, when it is elsewhere in the block: longer than 4 bytes.
+fn zero_value(t: &mut [u8], e: usize, little: bool) {
+    let u32_at = |i: usize| crate::binary::u32_at(t, i, little).map(|v| v as usize);
+    let size = crate::binary::u16_at(t, e + 2, little).and_then(crate::binary::type_size).unwrap_or(0);
+    let len = size.saturating_mul(u32_at(e + 4).unwrap_or(0));
+    if len > 4 && let Some(at) = u32_at(e + 8) {
+        let end = at.saturating_add(len).min(t.len());
+        if let Some(d) = t.get_mut(at..end) {
+            d.fill(0);
+        }
     }
 }
 
@@ -259,6 +273,38 @@ mod tests {
         let mut junk = b"nothing here".to_vec();
         assert!(!exif_without_gps(&mut junk));
         assert_eq!(junk, b"nothing here");
+    }
+
+    /// The metadata of a TIFF copied whole into the EXIF, as `exiftool -tagsfromfile` does: XMP, IPTC
+    /// and the Photoshop block in its first directory go with the place, and stay with everything.
+    #[test]
+    fn copies_out_of_the_exif() {
+        use crate::encode::{Format, Options, Original};
+        let image = image::DynamicImage::new_rgb8(2, 2);
+        // Made up, each as long as a multiple of four: one is counted in longs.
+        let values: [&[u8]; 3] = [b"xmp Sampletown A", b"iptc Sampletown ", b"8BIM Sampletown "];
+        for big in [false, true] {
+            let (short, long) = (|v: u16| if big { v.to_be_bytes() } else { v.to_le_bytes() }, |v: u32| if big { v.to_be_bytes() } else { v.to_le_bytes() });
+            let entry = |tag: u16, kind: u16, count: u32, value: [u8; 4]| [&short(tag)[..], &short(kind), &long(count), &value].concat();
+            // The first directory from 8 to 74, the three values after it.
+            let mut exif = [if big { &b"MM\0*"[..] } else { b"II*\0" }, &long(8), &short(5)].concat();
+            exif.extend([entry(0x010F, 2, 4, *b"Abc\0"), entry(0x02BC, 1, 16, long(74)), entry(0x83BB, 4, 4, long(90)), entry(0x8649, 7, 16, long(106)), entry(0xC4A5, 7, 4, *b"kept")].concat());
+            exif.extend(long(0));
+            exif.extend(values.concat());
+            let mut without = exif.clone();
+            assert!(exif_without_gps(&mut without) && without.len() == exif.len());
+            assert!(crate::binary::find(&without, b"Sampletown").is_none(), "big endian {big}");
+            let read = crate::meta::lenient(|r| r.read_raw(without.clone())).unwrap();
+            assert_eq!(read.fields().map(|f| f.tag.number()).collect::<Vec<_>>(), [0x010F, 0xC4A5], "big endian {big}");
+            for format in [Format::Jpeg, Format::Png, Format::Webp] {
+                let held = |meta| {
+                    let options = Options { format, meta, webp_lossless: true, ..Options::default() };
+                    let file = Original::with_exif(image.clone(), Some(exif.clone())).encode(&options).unwrap();
+                    (crate::binary::find(&file, b"Sampletown").is_some(), crate::binary::find(&file, b"Abc").is_some())
+                };
+                assert_eq!((held(Keep::All), held(Keep::NoPlace)), ((true, true), (false, true)), "{format:?}, big endian {big}");
+            }
+        }
     }
 
     /// Audit N15.1: the EXIF of a WebP written with the start of a JPEG's segment ("Exif", two
