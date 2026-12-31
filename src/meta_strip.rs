@@ -97,6 +97,13 @@ pub fn iim_without_place(iim: &[u8]) -> Vec<u8> {
     iim_with(iim, |record, dataset, _| !(record == 2 && IIM_PLACE.contains(&dataset)))
 }
 
+/// Whether the IPTC-IIM has datasets of the place, or something that cannot be read: more than the
+/// zeros that pad it in a TIFF goes with `iim_without_place`.
+pub fn iim_has_place(iim: &[u8]) -> bool {
+    let new = iim_without_place(iim);
+    iim.strip_prefix(&new[..]).is_none_or(|rest| rest.iter().any(|b| *b != 0))
+}
+
 /// IPTC-IIM without the preview of the picture (2:200 to 2:202) and the object itself (the records
 /// from 7 on), nor any text that holds data (`texts::holds_data`); as `iim_without_place`.
 pub fn iim_without_pictures(iim: &[u8]) -> Vec<u8> {
@@ -288,6 +295,111 @@ mod tests {
             let unknown = Original::with_exif(image.clone(), Some([&b"made up"[..], &exif].concat()));
             for format in formats {
                 assert!(unknown.has_place(format) && !held(&unknown.encode(&options(format, Keep::NoPlace)).unwrap()), "{format:?}, not a TIFF structure");
+            }
+        }
+    }
+
+    /// The place in the Photoshop block: the copies of the EXIF (1058, 1059) and of the XMP (1060) go,
+    /// with an IPTC in the block or without; the rest as it was.
+    #[test]
+    fn place_out_of_the_photoshop_block() {
+        use crate::meta_write::{irb_has_place, irb_without_place, resource};
+        let (own, iptc) = (resource(1034, &[1]), [resource(1028, &crate::xmp::tests::iim(&[(80, "Ann")])), resource(1061, &[9; 16])].concat());
+        let copies = [resource(1058, &exif_with_gps(false)), resource(1059, &exif_with_gps(true)), resource(1060, PLACED_XMP.as_bytes())];
+        for copy in &copies {
+            for iptc in [&[][..], &iptc] {
+                let irb = [&own[..], copy, iptc].concat();
+                assert_eq!(irb_without_place(&irb), Some([&own[..], iptc].concat()));
+                assert!(irb_has_place(&irb));
+            }
+        }
+        assert_eq!(irb_without_place(&copies.concat()), None);
+        // Copies without a place go too, but are not said to have one; those that cannot be read are.
+        let mut no_gps = exif_with_gps(false);
+        assert!(exif_without_gps(&mut no_gps));
+        assert!(!irb_has_place(&[resource(1058, &no_gps), resource(1060, crate::xmp::tests::SAMPLE.as_bytes())].concat()));
+        assert!(irb_has_place(&resource(1058, b"made up")) && irb_has_place(&resource(1060, b"<made up")));
+    }
+
+    /// The place out of every IPTC of a Photoshop block, not of the first alone; the digest goes
+    /// with the change, and stays without one.
+    #[test]
+    fn place_out_of_every_iptc_of_a_block() {
+        use crate::meta_write::{irb_has_place, irb_without_place, resource};
+        let iptc = |fields: &[(u8, &str)]| resource(1028, &crate::xmp::tests::iim(fields));
+        let (plain, placed) = (iptc(&[(80, "Ann")]), iptc(&[(80, "Bob"), (90, "Sampletown"), (101, "Sampleland")]));
+        let (cleaned, digest, own) = (iptc(&[(80, "Bob")]), resource(1061, &[9; 16]), resource(1034, &[1]));
+        for (irb, left) in [
+            ([&plain[..], &placed, &digest, &own].concat(), [&plain[..], &cleaned, &own].concat()),
+            ([&placed[..], &placed, &own].concat(), [&cleaned[..], &cleaned, &own].concat()),
+            ([&plain[..], &iptc(&[(90, "Sampletown")]), &own].concat(), [&plain[..], &own].concat()),
+        ] {
+            assert_eq!(irb_without_place(&irb), Some(left.clone()));
+            assert!(irb_has_place(&irb) && !irb_has_place(&left));
+        }
+        // Without a place as it was, padded with zeros as in a TIFF too.
+        let padded = resource(1028, &[&crate::xmp::tests::iim(&[(80, "Ann")])[..], &[0; 3]].concat());
+        for iptc in [plain, padded] {
+            let no_place = [&iptc[..], &digest, &own].concat();
+            assert_eq!(irb_without_place(&no_place).as_ref(), Some(&no_place));
+            assert!(!irb_has_place(&no_place));
+        }
+    }
+
+    /// A made-up position, in the open sea, and city.
+    const PLACED_XMP: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" exif:GPSLatitude="12,20.74N" exif:GPSLongitude="67,52.5E" photoshop:City="Sampletown"/></rdf:RDF></x:xmpmeta>"#;
+
+    /// The place only in the Photoshop block of a JPEG or of a TIFF, copied to every format that has
+    /// metadata, as it is and turned: gone without the place, said by the yellow line; the whole
+    /// block there with everything kept.
+    #[test]
+    fn place_of_the_photoshop_block_in_no_copy() {
+        use crate::encode::{Format, Options, Original};
+        use crate::meta_write::{JPEG_PHOTOSHOP, irb_has_place, resource};
+        use crate::transform::{Op, Turn};
+        use image::ImageDecoder;
+        let image = image::DynamicImage::new_rgb8(16, 8);
+        let irb = |file: &[u8]| {
+            let mut d = image::ImageReader::new(std::io::Cursor::new(file)).with_guessed_format().unwrap().into_decoder().unwrap();
+            crate::meta_write::read(file, Some(&mut d as &mut dyn ImageDecoder)).irb
+        };
+        let options = |format, meta| Options { format, meta, ..Options::default() };
+        let latitude = [10u32, 1, 30, 1, 7, 1].map(u32::to_le_bytes).concat();
+        let bare = Original::with_exif(image.clone(), None).encode(&options(Format::Jpeg, Keep::All)).unwrap();
+        let kept = resource(1034, &[1]);
+        let placed = crate::xmp::tests::iim(&[(80, "Bob"), (90, "Sampletown")]);
+        let two = [resource(1028, &crate::xmp::tests::iim(&[(80, "Anna")])), resource(1028, &placed)].concat();
+        for place in [resource(1058, &exif_with_gps(false)), resource(1060, PLACED_XMP.as_bytes()), two] {
+            let block = [&kept[..], &place].concat();
+            let body = [JPEG_PHOTOSHOP, &block].concat();
+            let jpeg = [&bare[..2], &[0xFF, 0xED], &((body.len() + 2) as u16).to_be_bytes(), &body, &bare[2..]].concat();
+            // The same block in the tag of a TIFF, by another writer than the program's.
+            let mut tiff = std::io::Cursor::new(Vec::new());
+            let mut e = tiff::encoder::TiffEncoder::new(&mut tiff).unwrap();
+            let mut t = e.new_image::<tiff::encoder::colortype::RGB8>(16, 8).unwrap();
+            t.encoder().write_tag(tiff::tags::Tag::Unknown(34377), &block[..]).unwrap();
+            t.write_data(image.as_bytes()).unwrap();
+            let tiff = tiff.into_inner();
+            for (file, name) in [(&jpeg, "a.jpg"), (&tiff, "a.tif")] {
+                let original = Original::with_meta_of(image.clone(), file, name);
+                assert_eq!(irb(file).as_ref(), Some(&block), "{name}");
+                for format in [Format::Jpeg, Format::Png, Format::Tiff, Format::Webp, Format::Pdf] {
+                    for turn in [Turn::default(), Turn::default().then(Op::Cw)] {
+                        let shared = original.encode(&Options { turn, ..options(format, Keep::NoPlace) }).unwrap();
+                        for text in [&b"Sampletown"[..], b"12,20.74N", &latitude] {
+                            assert!(crate::binary::find(&shared, text).is_none(), "{name} to {format:?}: the place is still there");
+                        }
+                        if matches!(format, Format::Jpeg | Format::Png | Format::Tiff) {
+                            let left = irb(&shared).unwrap();
+                            assert!(!irb_has_place(&left) && left.starts_with(&kept), "{name} to {format:?}");
+                        }
+                    }
+                    assert!(original.has_place(format), "{name} to {format:?}");
+                    if matches!(format, Format::Jpeg | Format::Png) {
+                        let whole = original.encode(&options(format, Keep::All)).unwrap();
+                        assert_eq!(irb(&whole).as_ref(), Some(&block), "{name} to {format:?}: everything kept");
+                    }
+                }
             }
         }
     }

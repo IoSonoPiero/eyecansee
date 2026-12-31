@@ -13,6 +13,10 @@ const PIXEL_RESOURCES: [u16; 4] = [1032, 1033, 1036, 1050];
 const IPTC: u16 = 1028;
 /// MD5 of the IPTC-IIM, kept by Photoshop to know whether the XMP still matches it.
 const IPTC_DIGEST: u16 = 1061;
+/// Copies of the EXIF and of the XMP that Photoshop keeps in its block, besides the ones every
+/// program reads.
+const EXIF_COPIES: [u16; 2] = [1058, 1059];
+const XMP_COPY: u16 = 1060;
 pub const JPEG_XMP: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 /// The largest XMP packet a JPEG segment holds after `JPEG_XMP`.
 pub const JPEG_XMP_MAX: usize = 65533 - JPEG_XMP.len();
@@ -103,25 +107,38 @@ pub fn tiff_iptc(irb: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     Some((padded, block))
 }
 
-/// The Photoshop block without the place in its IPTC (#55), the other resources as they were;
-/// the IPTC digest goes with a change (it would say the IPTC was changed by another program).
+/// The Photoshop block without the place (#55): out of every IPTC in it, and without its copies of
+/// the EXIF and of the XMP, whose true ones are written beside the block; the other resources as they were.
+/// The IPTC digest goes with a change of the IPTC (it would say another program changed it).
 /// `None` if nothing is left.
 pub fn irb_without_place(irb: &[u8]) -> Option<Vec<u8>> {
-    let Some(old) = iim(irb) else { return Some(irb.to_vec()) };
-    let new = crate::meta_strip::iim_without_place(old);
-    if new == old {
-        return Some(irb.to_vec());
-    }
-    let kept: Vec<u8> = resources(irb)
+    let all = resources(irb);
+    // The new IPTC of one that has the place.
+    let changed = |id: u16, r: &[u8]| data(r).filter(|d| id == IPTC && crate::meta_strip::iim_has_place(d)).map(crate::meta_strip::iim_without_place);
+    let digest_goes = all.iter().any(|&(id, r)| changed(id, r).is_some());
+    let kept: Vec<u8> = all
         .into_iter()
-        .flat_map(|(id, r)| match id {
-            IPTC if new.is_empty() => Vec::new(),
-            IPTC => resource(IPTC, &new),
-            IPTC_DIGEST => Vec::new(),
-            _ => r.to_vec(),
+        .flat_map(|(id, r)| match changed(id, r) {
+            Some(new) if new.is_empty() => Vec::new(),
+            Some(new) => resource(IPTC, &new),
+            None if id == XMP_COPY || EXIF_COPIES.contains(&id) || (id == IPTC_DIGEST && digest_goes) => Vec::new(),
+            None => r.to_vec(),
         })
         .collect();
     (!kept.is_empty()).then_some(kept)
+}
+
+/// Whether the Photoshop block says where the photo was taken, in one of the parts
+/// `irb_without_place` cleans or leaves out; a copy of the EXIF or of the XMP that cannot be read
+/// counts, as for `Original::has_place`.
+pub fn irb_has_place(irb: &[u8]) -> bool {
+    use crate::meta_strip::{exif_has_position, exif_without_gps, iim_has_place};
+    resources(irb).into_iter().filter_map(|(id, r)| Some((id, data(r)?))).any(|(id, d)| match id {
+        IPTC => iim_has_place(d),
+        XMP_COPY => crate::xmp::has_place(d),
+        id if EXIF_COPIES.contains(&id) => exif_has_position(d) || !exif_without_gps(&mut d.to_vec()),
+        _ => false,
+    })
 }
 
 /// Whether `digest` (the Photoshop resource 1061) is the MD5 of `iim` as it is, or of `iim`

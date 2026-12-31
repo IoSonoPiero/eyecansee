@@ -462,8 +462,8 @@ impl Original {
     }
 
     /// Records the place where the photo was taken, in a `format` file: a position in the EXIF, or
-    /// a place that "All but the place" would take out of the XMP or the IPTC. An EXIF or an XMP that
-    /// cannot be read counts, as that choice leaves it out whole.
+    /// a place that "All but the place" would take out of the XMP or the Photoshop block. An EXIF or
+    /// an XMP that cannot be read counts, as that choice leaves it out whole.
     pub fn has_place(&self, format: Format) -> bool {
         #[cfg(test)]
         PLACES_ASKED.with(|n| n.set(n.get() + 1));
@@ -472,7 +472,8 @@ impl Original {
         }
         let (w, h) = (self.image.width(), self.image.height());
         let (all, other) = (self.blocks(format, w, h, false, Keep::All), self.blocks(format, w, h, false, Keep::NoPlace));
-        (all.exif.is_some(), all.xmp, all.irb) != (other.exif.is_some(), other.xmp, other.irb)
+        // Not whether the block changes: its copies of the EXIF and of the XMP go also without a place.
+        (all.exif.is_some(), all.xmp) != (other.exif.is_some(), other.xmp) || all.irb.as_deref().is_some_and(crate::meta_write::irb_has_place)
     }
 
     /// "Keep the metadata" for a `format` file: whether it can be changed (something of this
