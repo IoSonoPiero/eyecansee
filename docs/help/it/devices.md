@@ -15,6 +15,7 @@ Dischi esterni, chiavette USB e schede di memoria compaiono nel pannello a sinis
 - I dischi esterni compaiono ovunque il sistema li monti, anche in `/mnt`.
 - Un altro disco dentro il computer, per esempio montato in `/mnt/dati`, ha la sua riga sotto **Questo computer** finché è montato: un clic lo apre. Le parti del sistema (`/boot`, `/home`) non hanno una riga loro: sono nell'albero delle cartelle.
 - Una partizione che il sistema non ha montato da solo (per esempio perché ha una sua riga in `/etc/fstab`) compare con il nome sbiadito: un clic la monta e la apre. Se serve, il sistema chiede la tua password.
+- Un disco USB cifrato, una volta sbloccato, e un disco ZFS si aprono dall'albero delle cartelle o dalla barra degli indirizzi.
 - Fotocamere e iPhone si aprono tramite il collegamento del desktop.
 
 ## Su Windows
@@ -42,4 +43,4 @@ Dischi esterni, chiavette USB e schede di memoria compaiono nel pannello a sinis
 - Le cartelle del computer e dei dischi si aggiornano da sole: i file aggiunti, eliminati o rinominati da un altro programma compaiono e spariscono senza F5. Anche le cartelle di rete, entro pochi secondi, mentre la finestra di EyeCanSee è in primo piano.
 - Su Windows, se l'unità di rete in cui sei (per esempio `Z:`) viene collegata a un'altra cartella condivisa mentre EyeCanSee è aperto, entro pochi secondi la griglia mostra la stessa cartella su quella nuova, oppure `Z:\` se lì quella cartella non c'è. Una copia, uno spostamento o un salvataggio già partiti finiscono sulla cartella condivisa di prima; l'immagine o la finestra aperte lì restano su quella finché non le chiudi.
 - Su Linux, in una cartella aperta tramite il collegamento del file manager (gvfs, per esempio una cartella di rete aperta dall'app File), EyeCanSee non salva mai sopra un file: lì sostituire un file può far perdere l'originale. Usa **Salva come…**.
-- Su Linux, su un disco **NTFS** l'app File non riesce a ripristinare i file dal cestino: vedi [Limiti noti](limits.md).
+- Su Linux, su un disco **NTFS** l'app File non riesce a ripristinare i file dal cestino: [Eliminare e cestino](delete.md) spiega come riaverli.

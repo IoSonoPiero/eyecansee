@@ -99,7 +99,7 @@ The choice starts again on **All** each time the page opens.
 
 - JPEG, Radiance HDR and a lossy PDF have no transparency: transparent parts become white. The page says so.
 - An icon (ICO) holds at most 256 × 256 pixels: a larger image is reduced. The page says so.
-- An animated image (GIF, WebP, APNG, AVIF) is saved as a single image: opened from the viewer, the frame shown there, at its full quality; from the grid, the first. Where the viewer shows only the first (see [Known limits](limits.md)), that one is saved. The page says so.
+- An animated image (GIF, WebP, APNG, AVIF) is saved as a single image: opened from the viewer, the frame shown there, at its full quality; from the grid, the first. Where the viewer shows only the first, as for an AVIF, that one is saved. The page says so.
 - A glTF model that places one of its parts more than once in its hierarchy, which the format does not allow, shows that part once: the new file has it once, and the page says so.
 - An image longer than 65500 pixels on a side goes in a PDF only with **Lossless**: otherwise the page says that it is too large.
 - A PDF can be 1 GB at most. If it would be larger it is not made, and the page says so: choose a lower quality, or save fewer pages.

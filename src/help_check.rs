@@ -53,8 +53,8 @@ const CONTRACT: &[Area] = &[
         names: ["Devices and servers", "Dispositivi e server"],
         ids: &["devices", "phone", "servers", "server-manager", "passwords"],
     },
-    Area { names: ["Settings", "Impostazioni"], ids: &["options", "updates", "components"] },
-    Area { names: ["Reference", "Riferimento"], ids: &["keyboard", "formats", "limits"] },
+    Area { names: ["Settings", "Impostazioni"], ids: &["options", "updates", "components", "limits"] },
+    Area { names: ["Reference", "Riferimento"], ids: &["keyboard", "formats"] },
 ];
 
 /// The guide as read from disk.

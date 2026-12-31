@@ -45,7 +45,7 @@ Ogni cartella in cui hai eliminato qualcosa su un telefono o su un server (e su 
 - Nel cestino puoi guardare le immagini, ripristinarle (clic destro, **File** o **Modifica** > **Ripristina**: tornano nella cartella che contiene il cestino) o eliminarle per sempre. Lì **Canc** elimina sempre in modo definitivo. Taglia, Copia, Rinomina, le rotazioni, l'editor, Salva e Salva come… sono grigi: prima ripristina l'elemento.
 - Clic destro su uno spazio vuoto del cestino: **Ripristina tutto** e **Svuota il cestino…** (tutto eliminato per sempre, dopo una conferma).
 - Un cestino rimasto vuoto sparisce insieme alla sua striscia.
-- Su alcuni server FTP una cartella nel cestino non si può eliminare definitivamente: vedi [Limiti noti](limits.md).
+- Su un server EyeCanSee elimina definitivamente una cartella solo quando è sicuro che non sia un collegamento a un'altra, i cui file andrebbero persi. Quando un server FTP non lo dice, l'eliminazione si ferma lì e il messaggio nomina la cartella: apri il server con SFTP, se lo offre, ed eliminala da lì.
 
 ![Eliminare e cestino](../img/trash-strip.webp)
 
@@ -62,5 +62,5 @@ Sui telefoni Android, il cestino di una cartella mostra anche le foto e i video 
 - Il file `.xmp` di una foto (vedi [Informazioni sul file](metadata.md)) si elimina con la foto, nello stesso cestino. Nel cestino di EyeCanSee prende il nome che la foto ha lì ("IMG_0001 (2).CR2" con "IMG_0001 (2).CR2.xmp"), e **Ripristina** lo rimette al suo posto con la foto. Nel cestino di sistema sono due elementi: ripristinali tutti e due con il file manager.
 - Non si possono eliminare la cartella principale di un disco, di un telefono o di un server e le memorie di un telefono.
 - Una cartella spostata su un altro dispositivo, o unita a una cartella con lo stesso nome, si porta dietro il suo cestino; una copia lo lascia fuori.
-- Su Linux, su un disco **NTFS** (per esempio un disco esterno usato anche con Windows), l'app File non riesce a ripristinare i file dal cestino. I file però ci sono: la conferma te lo ricorda, e [Limiti noti](limits.md) spiega come ripristinarli dal terminale.
+- Su Linux, su un disco **NTFS** (per esempio un disco esterno usato anche con Windows), l'app File non riesce a ripristinare i file dal cestino. I file però ci sono, e si ripristinano dal terminale: `gio trash --list` mostra che cosa c'è nel cestino, e `gio trash --restore "<indirizzo trash:/// di quella riga>"` rimette a posto un file.
 - In una cartella aperta tramite il collegamento del file manager (su Linux), l'eliminazione segue la scelta per telefoni e server.
