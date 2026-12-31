@@ -485,10 +485,8 @@ impl App {
     pub(crate) fn update_title(&mut self, ctx: &egui::Context) {
         let editing = self.editor.as_ref().map(|w| source::shown(&w.path));
         let viewing = self.viewing.filter(|_| editing.is_none()).map(|i| {
-            // Among the images it moves through: "2 of 3" with three marked.
-            let set = self.viewer_set();
-            let at = set.find(i).unwrap_or(0);
-            let counter = self.i18n.t_args("counter", &[("n", &(at + 1).to_string()), ("total", &set.len().to_string())]);
+            let (at, total) = self.viewer_place(i);
+            let counter = self.i18n.t_args("counter", &[("n", &at.to_string()), ("total", &total.to_string())]);
             (self.files().get(i).map_or("", |f| source::shown(&f.path)), counter)
         });
         let title = window_title(editing, viewing, &as_text(&self.display(&self.dir)));

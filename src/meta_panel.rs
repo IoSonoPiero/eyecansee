@@ -371,8 +371,9 @@ impl App {
             }
             ui.label(source::shown(&f.path));
             ui.separator();
-            let total = files.len();
-            crate::bar_rows::steady(ui, &format!("{} / {total}", current + 1), &format!("{total} / {total}"));
+            // As in the title: it was "5 / 8" with "4 of 6" there, in a folder with encrypted files.
+            let (at, total) = self.viewer_place(current);
+            crate::bar_rows::steady(ui, &format!("{at} / {total}"), &format!("{total} / {total}"));
             // The picture (or the page) shown; `None` for what has no zoom beside Keys. What comes
             // with the file has its place, blank, before it is read (`bar_rows::kept`, D316).
             let mut picture = None;

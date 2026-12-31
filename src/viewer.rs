@@ -362,6 +362,13 @@ impl App {
         clear.map_or(Among::Folder(files.len()), Among::Marked)
     }
 
+    /// The place of the file at `i` among those the viewer moves through, and how many they are:
+    /// "2 of 3" with three marked, encrypted files not counted. For the title and the status bar.
+    pub(crate) fn viewer_place(&self, i: usize) -> (usize, usize) {
+        let set = self.viewer_set();
+        (set.find(i).unwrap_or(0) + 1, set.len())
+    }
+
     /// Requests the open image and its neighbours (among those it moves through), frees the
     /// distant ones.
     pub(crate) fn prefetch_full(&mut self, current: usize) {

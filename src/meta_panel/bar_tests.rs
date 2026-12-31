@@ -109,3 +109,22 @@ fn a_bar_without_the_zoom_stays_low() {
         assert!(keys_shown.top() > keys.top(), "{name}: Keys {keys_shown:?}, over a picture {keys:?}");
     }
 }
+
+/// In a folder with encrypted files the bar counts as the title does, without them: it said
+/// "3 / 4" with "2 of 2" in the title.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_bar_counts_as_the_title() {
+    if own_folder("meta_panel::bar_tests::the_bar_counts_as_the_title") {
+        return;
+    }
+    let mut h = Harness::new(&folder("bar-encrypted", &["a.png", "b.png.age", "c.png", "d.png.age"]));
+    h.until(|a| a.files().len() == 4 && a.listing_pending.is_empty(), "four files");
+    h.keep_painted = true;
+    h.app.activate(2);
+    h.until(|a| matches!(a.full.get(&2), Some(Ok(_))), "c.png shown");
+    h.frame(Vec::new());
+    let counter = h.app.i18n.t_args("counter", &[("n", "2"), ("total", "2")]);
+    assert!(h.app.title.contains(&counter), "{}", h.app.title);
+    assert!(h.painted.iter().any(|(t, _)| t == "2 / 2"), "{:?}", h.painted);
+}
