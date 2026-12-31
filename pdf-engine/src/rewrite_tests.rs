@@ -338,6 +338,51 @@ fn groups_are_followed() {
     assert!(own(b"not a PDF".to_vec()).is_err());
 }
 
+/// `grouped` with the key `/Rotate` of its first page, and of the group of the first two, written so.
+fn turned_by(page: &str, group: &str) -> Vec<u8> {
+    let text = String::from_utf8(grouped()).unwrap();
+    let (kids, contents) = ("/Kids [5 0 R 6 0 R] /Count 2 /Rotate 90", "/Contents 9 0 R ");
+    assert!(text.contains(kids) && text.contains(contents));
+    let text = text.replace(kids, &format!("/Kids [5 0 R 6 0 R] /Count 2 {group}")).replace(contents, &format!("{contents}{page}"));
+    // Its table made again: the objects have moved.
+    let objects: Vec<String> = text.split(" 0 obj\n").skip(1).map(|o| o.split("\nendobj\n").next().unwrap().to_string()).collect();
+    pdf_of(&objects)
+}
+
+/// P30b.2 (audit 30/12): a page's own turn written `/Rot#61te` is its turn, not another one beside
+/// the group's; a page or a group that has it twice is not moved.
+#[test]
+fn a_turn_written_in_another_way_is_kept() {
+    let own = |pdf: Vec<u8>| inherit::own(&std::sync::Arc::new(pdf), None);
+    let sizes = |pdf: Vec<u8>| Pdf::new(pdf).unwrap().pages().iter().map(|p| p.render_dimensions()).collect::<Vec<_>>();
+    let was = turned_by("/Rot#61te 0", "/Rotate 90");
+    assert_eq!(sizes(was.clone())[..2], [(300.0, 200.0), (200.0, 300.0)]);
+    let new = own(was.clone()).unwrap().unwrap();
+    assert_eq!(sizes(new.clone()), sizes(was.clone()));
+    let page = String::from_utf8_lossy(&new[was.len()..]).split(" 0 obj\n").find(|o| o.contains("/Contents 9 0 R")).unwrap().to_string();
+    assert!(page.matches("/Rot").count() == 1 && page.contains("/Rotate 0"), "{page}");
+    let group = own(turned_by("", "/Rot#61te 90")).unwrap().unwrap();
+    assert_eq!(sizes(group), sizes(grouped()));
+    for twice in [turned_by("/Rot#61te 0 /Rotate 180", "/Rotate 90"), turned_by("", "/Rot#61te 0 /Rotate 90")] {
+        assert!(own(twice).is_err());
+    }
+}
+
+/// The same with PDFium: the pages moved, each as it was turned.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn pdfium_moves_a_turn_written_in_another_way() {
+    let mut pages = engine();
+    give(&mut pages, "a.pdf", &turned_by("/Rot#61te 0", "/Rot#61te 90"));
+    let size = [(300.0, 200.0), (200.0, 300.0), (300.0, 200.0), (250.0, 400.0)];
+    assert_eq!(sizes(&mut pages, "a.pdf"), size);
+    made(&mut pages, "a.pdf", 4, "1 0 2-3");
+    assert_eq!(sizes(&mut pages, "new.pdf"), [size[1], size[0], size[2], size[3]]);
+    assert_eq!(texts(&mut pages, "new.pdf"), ["BRAVO", "ALPHA", "CHARLIE", "DELTA"]);
+    give(&mut pages, "b.pdf", &turned_by("/Rot#61te 0 /Rotate 180", "/Rotate 90"));
+    assert!(matches!(rebuild(&mut pages, "b.pdf", 4, "1 0 2-3"), Answer::Error(Code::Write, _)));
+}
+
 /// A plan is read as it is written, and nothing near it.
 #[test]
 fn plans_are_read() {

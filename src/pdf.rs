@@ -97,7 +97,7 @@ impl OnDisk {
         Ok(copy)
     }
 
-    /// How many pages it has (at least one).
+    /// How many pages it has: none too (`/Kids []`), which a print says (`print::pdf_pages::sheets`).
     pub(crate) fn pages(&self) -> Result<u32, String> {
         ready()?;
         #[cfg(test)]
@@ -269,6 +269,10 @@ impl OnDisk {
     /// cannot say (an older engine, an error) do not stop the PDF: they are guessed (`page_sizes`).
     pub(crate) fn opened(self) -> Result<(ColorImage, Doc), String> {
         let pages = self.pages()?;
+        if pages == 0 {
+            // What shows a PDF counts on one, whatever is drawn of it (M30.4, audit 30/12).
+            return Err(said(("pdf-error-page".into(), "no pages".into())));
+        }
         let sizes = self.sizes().unwrap_or_else(|e| {
             log!("pdf: no page sizes: {e}");
             None
@@ -780,9 +784,10 @@ pub(crate) mod fake {
 mod tests {
     use super::*;
 
-    /// A new folder of the test's own in the temporary folder.
+    /// A new folder of the test's own in the temporary folder, not named as EyeCanSee's own temporary
+    /// files (`temp_file::old`): one started meanwhile would take it away.
     fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("eyecansee-pdf-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ecs-pdf-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -901,6 +906,10 @@ mod tests {
         let _engine = pretend_engine();
         assert_eq!(file.pages(), Ok(2));
         assert_eq!(file.page(1, 100).unwrap_err(), "pdf-fake-page\u{1}1");
+        // M30.4 (audit 30/12): no pages is an error to show it, whatever is drawn of it then.
+        let none = OnDisk::copy(&fake::file(0, None)).unwrap();
+        assert_eq!(none.pages(), Ok(0), "a print says it in its own words");
+        assert_eq!(none.opened().map(|(_, doc)| doc.pages).unwrap_err(), "pdf-error-page\u{1}no pages");
         let missing = format!("{}\u{1}", crate::pdf_engine::MISSING);
         assert_eq!(crate::i18n::I18n::new("en").load_error(&missing), "The PDF engine is missing.");
         assert_eq!(crate::i18n::I18n::new("it").load_error(&missing), "Manca il motore PDF.");

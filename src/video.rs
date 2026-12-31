@@ -117,6 +117,15 @@ impl App {
         }
     }
 
+    /// The video open plays or is paused, as the slideshow is (`play`), from the frame kept shown, if any.
+    pub(crate) fn run_video(&mut self, play: bool) {
+        if let Some(Playing { player: Ok(p), back, click, .. }) = &mut self.video {
+            click.cancel();
+            back.leave(p);
+            if play { p.play() } else { p.pause() }
+        }
+    }
+
     /// Ctrl and an arrow, J and L and the jump buttons in the viewer of a video: `seconds` forward
     /// (or back), within the video.
     pub(crate) fn video_jump(&mut self, seconds: f64) {
@@ -286,6 +295,8 @@ impl App {
             time_left: self.settings.video_time_left,
         };
         let Some((response, asks)) = draw(ui, v, look) else { return };
+        self.name_shown(&response, current, egui::Role::Video);
+        let Some(v) = &mut self.video else { return };
         if response.hovered() {
             v.wheel += ui.input(|i| i.events.iter().map(|e| if let egui::Event::MouseWheel { unit, delta, .. } = e { crate::viewer::notches(*unit, *delta) } else { 0.0 }).sum::<f32>());
         }
@@ -341,7 +352,10 @@ impl App {
     pub(crate) fn show_video(&mut self, painter: &egui::Painter, rect: Rect, path: &str, size: u64) -> (bool, bool) {
         if self.video.as_ref().is_none_or(|v| v.path != path) {
             self.video = None;
-            let at = kept_for(self.video_place.take(), path);
+            // Reached with the slideshow paused: it waits too, until Space (audit N10.2).
+            let paused = self.show_paused();
+            let kept = kept_for(self.video_place.take(), path).map(|p| mpv::Place { paused, ..p });
+            let at = kept.or(paused.then_some(mpv::Place { time: 0.0, paused, at_end: false }));
             self.video = Some(self.open_video(painter.ctx(), path.to_string(), size, at));
         }
         if self.video_failed(path) {
@@ -537,7 +551,7 @@ fn draw(ui: &mut egui::Ui, v: &mut Playing, look: Look) -> Option<(egui::Respons
     let rect_bar = Rect::from_min_max(pos2(rect.min.x, rect.max.y - BAR), rect.max);
     let mut asks = Vec::new();
     let full = (!decode::is_audio(&v.path)).then(|| crate::viewer::full_screen(ui.ctx()));
-    let bar = Bar { held: v.back.held_at(), time_left, now: jiff::ZonedDateTime::now().time(), full };
+    let bar = Bar { held: v.back.held_at(), time_left, now: crate::video_times::clock(cfg!(feature = "shots")), full };
     if !bare {
         v.hide.reset();
         asks = controls(ui, rect_bar, player, sound, i18n, &bar);
@@ -703,7 +717,7 @@ mod tests {
         h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some_and(|p| p.paused() && (p.position() - 4.5).abs() < 0.05), "paused at 4.5 s");
         // As after Save: the file replaced, opened again.
         let ctx = h.ctx.clone();
-        h.app.on_replaced(&ctx, path.clone(), Ok(()));
+        h.app.on_replaced(&ctx, &h.app.base.clone(), path.clone(), Ok(()));
         assert!(h.app.video.is_none(), "the old player stays");
         h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some(), "the video open again");
         // Waited for, `PLAYER_SECS` at most (a fixed half second failed under load); what was seen is said.
@@ -851,6 +865,31 @@ mod tests {
         assert_eq!(muted, h.app.settings.video_mute, "the player's sound as the icon says");
     }
 
+    /// Shift+Tab goes back through the bars of a video as Tab goes through them (`window_keys`).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn shift_tab_goes_back_through_the_bars() {
+        use crate::audit_family_1::{Harness, PLAYER_SECS, folder, own_folder};
+        if !crate::mpv::available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        if own_folder("video::tests::shift_tab_goes_back_through_the_bars") {
+            return;
+        }
+        let dir = folder("tab-video", &["z.png"]);
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4"), dir.join("clip.mp4")).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.settings.video_mute = true;
+        let path = h.app.files()[0].path.clone();
+        h.app.activate(0);
+        h.until_within(PLAYER_SECS, |a| a.player_of(&path).is_some_and(|p| p.position() > 0.0), "the video playing");
+        h.key(eframe::egui::Key::Space);
+        h.frame(Vec::new());
+        crate::window_keys::both_ways(&mut h, "viewer, a video", 5);
+        crate::window_keys::file_named(&mut h, "clip.mp4");
+    }
+
     /// RF: a video turned in the viewer and saved over itself (Ctrl+S): frame by frame until the
     /// video opened again is drawn, it is never drawn as before its turn (wide). Skipped without
     /// libmpv or ffmpeg, which writes the turn.
@@ -962,16 +1001,26 @@ mod tests {
         let (pos, seeking) = (p.position(), p.seeking());
         println!("Ctrl + C after , at {at:.3} s: back in {took:?}, the player at {pos:.3} s, seeking {seeking}");
         assert!(seeking || (pos - at).abs() > 0.001, "the window waited {took:?} for the player to go back to {at:.3} s");
-        let copied = h.app.i18n.t("status-frame-copied");
-        h.until_within(PLAYER_SECS, |a| a.status.status_note.as_deref() == Some(copied.as_str()), "the frame copied");
-        // The frame of the player now, at the frame shown, as the copy prepares it (opaque).
-        let p = h.app.player_of(&path).unwrap();
-        assert!(!p.seeking() && (p.position() - at).abs() <= 0.001, "the player not at {at:.3} s: {:.3} s", p.position());
-        let (tx, rx) = std::sync::mpsc::channel();
-        p.grab(move |i| _ = tx.send(i));
-        let frame = rx.recv_timeout(std::time::Duration::from_secs(PLAYER_SECS)).expect("the frame of the player");
-        let opaque = image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(frame).into_rgb8());
-        let print = crate::copy_image::fingerprint_rgba(&crate::copy_image::prepared(opaque, crate::transform::Turn::default()));
-        assert_eq!(h.app.copy_image.own, Some(print), "the frame copied is not the one shown");
+        let copied = |h: &mut Harness, at: f64| {
+            let copied = h.app.i18n.t("status-frame-copied");
+            h.until_within(PLAYER_SECS, |a| a.status.status_note.as_deref() == Some(copied.as_str()), "the frame copied");
+            // The frame of the player now, at the frame shown, as the copy prepares it (opaque).
+            let p = h.app.player_of(&path).unwrap();
+            assert!(!p.seeking() && (p.position() - at).abs() <= 0.001, "the player not at {at:.3} s: {:.3} s", p.position());
+            let (tx, rx) = std::sync::mpsc::channel();
+            p.grab(move |i| _ = tx.send(i));
+            let frame = rx.recv_timeout(std::time::Duration::from_secs(PLAYER_SECS)).expect("the frame of the player");
+            let opaque = image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(frame).into_rgb8());
+            let print = crate::copy_image::fingerprint_rgba(&crate::copy_image::prepared(opaque, crate::transform::Turn::default()));
+            assert_eq!(h.app.copy_image.own, Some(print), "the frame copied is not the one shown");
+        };
+        copied(&mut h, at);
+        // Audit N10.1: , and Ctrl + C at once, the frames back still being made, the picture still
+        // where it was: the frame copied was one of those on the way, up to a second before.
+        h.app.status.status_note = None;
+        h.app.video_frame_step(false);
+        assert!(matches!(&h.app.video, Some(super::Playing { back, .. }) if back.busy()), "no frames being made");
+        h.app.copy_image(&ctx);
+        copied(&mut h, at);
     }
 }

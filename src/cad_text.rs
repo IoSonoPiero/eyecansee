@@ -65,16 +65,28 @@ fn native(c: char, encoding: &'static encoding_rs::Encoding) -> Option<u16> {
     }
 }
 
+/// Different names of font files looked for in a drawing, each in several places: real ones have a
+/// few.
+const MAX_FONTS: usize = 256;
+
+/// The fonts read for a drawing, by their path next to it in lower case: a file named in several
+/// ways (`a.shx`, `./A.shx`) is read and kept once.
+type Read = HashMap<String, Option<Arc<Shx>>>;
+
 /// The SHX fonts of the drawing's text styles, by style name in lower case; a font file read
 /// once even when several styles use it.
 pub(crate) fn fonts(doc: &CadDocument, sibling: crate::model::Sibling) -> HashMap<String, Font> {
-    let mut files: HashMap<String, Option<Arc<Shx>>> = HashMap::new();
+    let (mut files, mut read): (Read, Read) = Default::default();
     let mut load = |file: &str| {
         let file = file.trim();
         if file.is_empty() {
             return None;
         }
-        files.entry(file.to_ascii_lowercase()).or_insert_with(|| font_file(file, sibling).and_then(|b| crate::cad_shx::parse(&b)).map(Arc::new)).clone()
+        let name = file.to_ascii_lowercase();
+        if !files.contains_key(&name) && files.len() >= MAX_FONTS {
+            return None;
+        }
+        files.entry(name).or_insert_with(|| font_file(file, sibling, &mut read)).clone()
     };
     let mut out = HashMap::new();
     for st in doc.text_styles.iter() {
@@ -92,8 +104,9 @@ pub(crate) fn fonts(doc: &CadDocument, sibling: crate::model::Sibling) -> HashMa
 }
 
 /// An SHX file by the name a style gives (`.shx` added when missing): next to the drawing, in a
-/// `fonts` folder there, or (on Windows) in an AutoCAD installation's `Fonts` folder.
-fn font_file(file: &str, sibling: crate::model::Sibling) -> Option<Vec<u8>> {
+/// `fonts` folder there, or (on Windows) in an AutoCAD installation's `Fonts` folder. The files
+/// found are kept in `read`.
+fn font_file(file: &str, sibling: crate::model::Sibling, read: &mut Read) -> Option<Arc<Shx>> {
     let name = if file.contains('.') { file.to_string() } else { format!("{file}.shx") };
     let base = name.rsplit(['/', '\\']).next()?.to_string();
     if !base.to_ascii_lowercase().ends_with(".shx") {
@@ -101,7 +114,18 @@ fn font_file(file: &str, sibling: crate::model::Sibling) -> Option<Vec<u8>> {
     }
     let lower = base.to_ascii_lowercase();
     let near = [name.clone(), base.clone(), lower.clone(), format!("fonts/{base}"), format!("Fonts/{base}"), format!("fonts/{lower}")];
-    near.iter().find_map(|n| sibling(n)).or_else(|| autocad_fonts().iter().find_map(|d| std::fs::read(d.join(&base)).ok()))
+    let mut once = |path: String, bytes: &dyn Fn() -> Option<Vec<u8>>| match read.get(&path) {
+        Some(font) => Some(font.clone()),
+        None => {
+            let font = crate::cad_shx::parse(bytes()?).map(Arc::new);
+            read.insert(path, font.clone());
+            Some(font)
+        }
+    };
+    let found = near.iter().find_map(|n| once(crate::model::sibling_path("", n).unwrap_or_else(|| n.clone()).to_lowercase(), &|| sibling(n)));
+    // A name that Windows keeps for a device, or with a drive, is not looked for in its folders.
+    let folders = if crate::source::windows_name(&base) { autocad_fonts() } else { &[] };
+    found.or_else(|| folders.iter().map(|d| d.join(&base)).find_map(|p| once(p.to_string_lossy().into_owned(), &|| std::fs::read(&p).ok())))?
 }
 
 /// The `Fonts` folders of AutoCAD and its relatives under Program Files, looked for once (they
@@ -374,15 +398,15 @@ mod shx_live {
     #[test]
     #[ignore = "SHX fonts of your own: EYECANSEE_SHX"]
     fn shx_live() {
-        let (Ok(dir), Ok(out)) = (std::env::var("EYECANSEE_SHX"), std::env::var("EYECANSEE_SHX_OUT")) else { return };
-        let load = |n: &str| crate::cad_shx::parse(&std::fs::read(format!("{dir}/{n}")).ok()?).map(Arc::new);
+        let (dir, out) = (std::env::var("EYECANSEE_SHX").expect("EYECANSEE_SHX"), std::env::var("EYECANSEE_SHX_OUT").expect("EYECANSEE_SHX_OUT"));
+        let load = |n: &str| crate::cad_shx::parse(std::fs::read(format!("{dir}/{n}")).ok()?).map(Arc::new);
         let rows = [("txt.shx", None, "ABC abc 0123 °±⌀ àèé €", encoding_rs::WINDOWS_1252), ("TXT8.SHX", None, "ABC abc 0123 àèéüß ° ± ⌀ ½", encoding_rs::WINDOWS_1252), ("ROMANS8.SHX", None, "Perché così? Größe 20°±0,1 ⌀5", encoding_rs::WINDOWS_1252), ("tssdeng.shx", Some("hztxt.shx"), "长度 66.04 中文测试 ABC", encoding_rs::GBK), ("simplex.shx", Some("hztxt.shx"), "长度 中文测试 ABC", encoding_rs::GBK), ("simplex.shx", Some("gbcbig.shx"), "长度 中文测试 ABC", encoding_rs::GBK), ("tssdeng.shx", None, "长度 中文测试 ABC", encoding_rs::GBK), ("simplex.shx", Some("chineset.shx"), "長度 中文測試 ABC", encoding_rs::BIG5), ("simplex.shx", Some("extfont.shx"), "日本語テスト ABC", encoding_rs::SHIFT_JIS), ("romans.shx", Some("GHS.SHX"), "한국어 시험 ABC", encoding_rs::EUC_KR)];
         let mut d = crate::cad::Drawing::default();
         for (i, (main, big, text, encoding)) in rows.iter().enumerate() {
             let Some(shx) = load(main) else { continue };
             let font = Font { shx, big: big.and_then(load), encoding, width: 1.0, oblique: 0.0 };
             for pts in strokes(&font, [0.0, -(i as f64) * 20.0], 10.0, 0.0, text, (Anchor::Start, Baseline::Alphabetic), &mut { usize::MAX }) {
-                d.items.push(crate::cad::Item::Line { pts, color: [255; 3], fill: None, stroke: crate::cad::Stroke { dash: Vec::new(), weight: crate::cad::THIN } });
+                Arc::make_mut(&mut d.items).push(crate::cad::Item::Line { pts, color: [255; 3], fill: None, stroke: crate::cad::Stroke { dash: Vec::new(), weight: crate::cad::THIN } });
             }
         }
         crate::decode::cad_render(&d, 1600, None).unwrap().save(format!("{out}/shx.png")).unwrap();

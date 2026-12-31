@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use crate::App;
+use crate::address_log::for_log;
 use crate::source::{self, Source};
 
 /// What `source::open` gave.
@@ -163,7 +164,7 @@ impl App {
         match job.first(FIRST_WAIT) {
             Some(opened) => self.opened(ctx, address, back, opened),
             None => {
-                log!("opening {trimmed:?}: no answer yet, the window goes on");
+                log!(told: "opening {}: no answer yet, the window goes on", for_log(trimmed));
                 self.address = trimmed.to_string();
                 let chosen = self.shares.network_chosen.take();
                 let (network, since) = (crate::share_wait::network_address(trimmed), Instant::now());
@@ -178,13 +179,14 @@ impl App {
         let Some(p) = &self.opening else { return };
         let Some(opened) = p.job.ready() else { return self.opening_waited(ctx) };
         let Some(mut p) = self.opening.take() else { return };
-        log!("opening {:?}: done", p.address);
+        log!(told: "opening {}: done", for_log(&p.address));
         self.shares.network_chosen = p.chosen.take();
         if self.viewing.is_some() && self.hold_for_turn(crate::save_dialogs::After::Open(p.address.clone())) {
             return;
         }
         if p.quiet && let Err((id, detail)) = &opened {
-            log!("opening {:?} failed, not said: {id} {detail}", p.address);
+            log!(told: "opening {} failed, not said: {id}, {:?}", for_log(&p.address), crate::fault::recognise(detail).map(|k| k.0));
+            crate::address_log::log_cause(detail);
             self.address = self.display(&self.dir);
             return;
         }
@@ -196,7 +198,7 @@ impl App {
     }
 
     /// An opening of a share of the network with no answer within `share_wait::GIVE_UP` (Piero,
-    /// 9/12: «20 secondi, non 10»): given up as one that fails, the share out of reach said with
+    /// 9/12, and 10/12 for its 10 seconds): given up as one that fails, the share out of reach said with
     /// the address. Its thread is left to end on its own; what it gives is dropped.
     fn opening_waited(&mut self, ctx: &egui::Context) {
         let Some(p) = self.opening.as_ref().filter(|p| p.network) else { return };
@@ -205,13 +207,13 @@ impl App {
             return ctx.request_repaint_after(left);
         }
         let Some(mut p) = self.opening.take() else { return };
-        log!("opening {:?}: no answer in {:?}, given up", p.address, crate::share_wait::GIVE_UP);
+        log!(told: "opening {}: no answer in {:?}, given up", for_log(&p.address), crate::share_wait::GIVE_UP);
         self.shares.network_chosen = p.chosen.take();
         if p.quiet {
             self.address = self.display(&self.dir);
             return;
         }
-        let address = p.address.trim().to_string();
+        let address = crate::address::typed_covered(p.address.trim());
         self.opened(ctx, &p.address, p.back, Err((source::NETWORK_UNREACHED, address)));
     }
 
@@ -237,7 +239,7 @@ impl App {
     pub(crate) fn or_home(&mut self, ctx: &egui::Context, home: &str, keep: bool) {
         match self.opening.take() {
             Some(mut p) => {
-                log!("start: {:?} behind {:?} still opening", home, p.address);
+                log!(told: "start: {:?} behind {} still opening", home, for_log(&p.address));
                 // At once, not left to wait in its turn: home is of this computer.
                 let opened = open_here(home, self.rt.handle());
                 self.opened(ctx, home, false, opened);
@@ -363,7 +365,7 @@ mod tests {
         assert!(a.is_dir());
     }
 
-    /// NET20 (Piero, 9/12: «20 secondi, non 10»): a share of the network that does not answer
+    /// NET20 (Piero, 9/12; 10 seconds since 10/12): a share of the network that does not answer
     /// within `GIVE_UP` is given up, as an opening that fails: the folder before stays, the share
     /// out of reach said with the address. An address of this computer is waited for as before.
     #[test]
@@ -457,13 +459,13 @@ mod tests {
         let (mut h, _a, b) = two_folders("share-dropped");
         let held = super::hold_openings();
         open(&mut h, &b);
-        assert!(h.app.opening());
+        let job = h.app.opening.as_ref().expect("the share opening").job.clone();
         h.app.refresh();
         assert!(!h.app.opening(), "F5 dropped it");
         drop(held);
-        for _ in 0..20 {
+        crate::test_wait::Wait::new().until("the share answered", || job.ready().is_some());
+        for _ in 0..3 {
             h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(h.app.files().first().is_some_and(|f| f.path.ends_with("a.png")), "still the folder before");
     }
@@ -522,15 +524,14 @@ mod tests {
         let held = super::hold_openings();
         assert!(h.app.dest(&ctx, &mut d, &to).is_none(), "refused while the share does not answer");
         drop(held);
-        let mut dest = None;
-        for _ in 0..500 {
-            dest = h.app.dest(&ctx, &mut d, &to);
-            if dest.is_some() {
-                break;
+        let wait = crate::test_wait::Wait::new();
+        let dest = loop {
+            if let Some(dest) = h.app.dest(&ctx, &mut d, &to) {
+                break dest;
             }
+            wait.check(|| "the share opened".into());
             std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        let dest = dest.expect("the share opened");
+        };
         assert_eq!(format!("{}{}", dest.base, dest.dir).trim_end_matches('/'), b.display().to_string());
     }
 

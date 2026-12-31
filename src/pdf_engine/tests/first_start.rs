@@ -3,14 +3,18 @@
 
 use super::*;
 
-/// How late the pretend engines say their hello: past `SHORT`, well within `LONG`.
+/// How late the pretend engines say their hello: past `SHORT`, well within `long`.
 const LATE: u64 = 1000;
 const SHORT: Duration = Duration::from_millis(300);
-const LONG: Duration = Duration::from_secs(20);
+
+/// The time of a first start that is not reached.
+fn long() -> Duration {
+    crate::test_wait::limit(60)
+}
 
 /// An engine for the pretend ones started in `place`, with these times for the hello.
 fn starting(place: fn(&mut Command) -> container::Boxed, first_start: Duration) -> &'static Engine {
-    Box::leak(Box::new(Engine { place, first_start, later_start: SHORT, ..Engine::new(Duration::from_secs(5), Duration::from_secs(60)) }))
+    Box::leak(Box::new(Engine { place, first_start, later_start: SHORT, ..patient() }))
 }
 
 /// A PDF of five bytes: the count of the pretend engines that are given the files.
@@ -26,15 +30,19 @@ fn box_it_ends_in(cmd: &mut Command) -> container::Boxed {
 }
 
 /// Only the first start of a program waits longer; another program (the add-on updated) has its own.
+/// The later start is of an engine that never says its hello: one that said it `LATE` could be
+/// heard by a test held up for that long.
 #[test]
 fn only_the_first_start_waits_longer() {
-    let e = starting(container::unboxed, LONG);
+    let e = starting(container::unboxed, long());
     let file = Path::new("/x/a.pdf");
-    let slow = fake("late", HELLO, &format!("late {LATE} {GOOD}"));
+    let slow = fake("late", HELLO, &format!("late-once {LATE} {GOOD}"));
     assert_eq!(e.count(&slow, file), Ok(3), "the first start");
     *e.running.lock().unwrap() = None;
+    let t = Instant::now();
     let (id, detail) = e.count(&slow, file).unwrap_err();
     assert_eq!((id.as_str(), detail.as_str()), (FAILED, "the engine did not say hello"), "a later start");
+    assert!(t.elapsed() < long(), "a later start waited as the first: {:?}", t.elapsed());
     let updated = fake("late-updated", HELLO, &format!("late {LATE} {GOOD}"));
     assert_eq!(e.count(&updated, file), Ok(3), "another program");
 }
@@ -44,7 +52,7 @@ fn only_the_first_start_waits_longer() {
 fn a_slow_first_start_stays_in_its_box() {
     let dir = scratch("late-box");
     let slow = fake("late-box", HELLO, &format!("late {LATE} given"));
-    let e = starting(protocol_2::pretend_box, LONG);
+    let e = starting(protocol_2::pretend_box, long());
     assert_eq!(e.count(&slow, &five(&dir)), Ok(5));
     assert!(e.running.lock().unwrap().as_ref().unwrap().child.boxed);
     assert_eq!(starts_of(&slow), 1);
@@ -55,7 +63,7 @@ fn a_slow_first_start_stays_in_its_box() {
 fn the_rest_of_the_time_outside_the_box() {
     let dir = scratch("late-outside");
     let slow = fake("late-outside", HELLO, &format!("late {LATE} given"));
-    let e = starting(box_it_ends_in, LONG);
+    let e = starting(box_it_ends_in, long());
     assert_eq!(e.count(&slow, &five(&dir)), Ok(5));
     assert!(!e.running.lock().unwrap().as_ref().unwrap().child.boxed);
 }
@@ -65,13 +73,13 @@ fn the_rest_of_the_time_outside_the_box() {
 #[test]
 fn an_engine_that_never_says_hello_is_given_up() {
     let dir = scratch("late-never");
-    let mute = fake("late-never", HELLO, "late 60000 given");
+    let mute = fake("late-never", HELLO, "late 600000 given");
     let first = Duration::from_secs(2);
     let e = starting(protocol_2::pretend_box, first);
     let t = Instant::now();
     assert_eq!(e.count(&mute, &five(&dir)).unwrap_err().0, FAILED);
     let took = t.elapsed();
-    assert!(took >= first + SHORT && took < Duration::from_secs(30), "{took:?}");
+    assert!(took >= first + SHORT && took < long(), "{took:?}");
     assert!(starts_of(&mute) <= 2 && e.pid().is_none());
 }
 

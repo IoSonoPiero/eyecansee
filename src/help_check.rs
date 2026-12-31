@@ -213,10 +213,10 @@ fn check_same_issues(file: &str, en: &str, other: &str) -> Vec<String> {
     let issues = |line: &str| -> Vec<String> {
         line.match_indices("/issues/").map(|(at, _)| line[at + 8..].chars().take_while(char::is_ascii_digit).collect()).collect()
     };
-    let lines = en.lines().zip(other.lines()).enumerate();
-    lines
-        .filter_map(|(i, (a, b))| {
-            let (x, y) = (issues(a), issues(b));
+    // To the end of the longer page: a line one of them has not has no links.
+    (0..en.lines().count().max(other.lines().count()))
+        .filter_map(|i| {
+            let (x, y) = (issues(en.lines().nth(i).unwrap_or("")), issues(other.lines().nth(i).unwrap_or("")));
             (x != y).then(|| format!("{file}:{}: links to the issues {y:?}, the English page to {x:?}", i + 1))
         })
         .collect()

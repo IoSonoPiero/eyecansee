@@ -301,7 +301,7 @@ fn with_tracks(copy: &[u8], original: &[u8], tracks: &[Data], base: u64) -> Opti
     }
     let mut out = replaced(copy, b"mvhd", |c| {
         let mut c = c.to_vec();
-        let at = c.len() - 4;
+        let at = c.len().checked_sub(4)?;
         c[at..].copy_from_slice(&next.to_be_bytes());
         make(b"mvhd", &c)
     })?;

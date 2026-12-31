@@ -52,7 +52,7 @@ impl App {
             Some(Ok(t)) if here && t.id() == h.tex.id() => return None,
             // The file not written yet (the editor's), or written beside and not listed yet: kept
             // for when the viewer shows it.
-            _ if self.saving.contains(&h.path) || self.select_after.as_deref() == Some(h.path.as_str()) => return None,
+            _ if self.saving.has(&self.base, &h.path) || self.select_after.as_deref() == Some(h.path.as_str()) => return None,
             _ => {}
         }
         log!("viewer: the picture held for {:?} let go", h.path);
@@ -84,7 +84,8 @@ impl App {
         {
             self.own_sizes.insert(path.to_string(), if self.turn.sideways() { [h, w] } else { [w, h] });
         }
-        self.select_after = Some(path.to_string());
+        // Saved, also when it was just renamed or pasted: the viewer goes to it.
+        (self.select_after, self.grid_only) = (Some(path.to_string()), None);
         self.select_saved();
         match original.filter(|o| self.viewed(o)) {
             Some(original) => self.turn_saved_as = Some(SavedAs { original, turn: self.turn, new: path.to_string(), held }),
@@ -99,9 +100,10 @@ impl App {
     }
 
     /// The picture of a file the editor saved over the viewer (`Msg::Held`), sent before the save
-    /// ends: the viewer draws it once the page closes, until the file is read.
-    pub(crate) fn on_held(&mut self, ctx: &eframe::egui::Context, path: String, halved: crate::mipmap::Halved) {
-        if self.viewing.is_none() {
+    /// ends: the viewer draws it once the page closes, until the file is read; not for the file of
+    /// that path of another place.
+    pub(crate) fn on_held(&mut self, ctx: &eframe::egui::Context, base: &str, path: String, halved: crate::mipmap::Halved) {
+        if self.viewing.is_none() || !self.place_open(base) {
             return;
         }
         let tex = Picture::halved(ctx, &path, halved);

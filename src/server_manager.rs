@@ -49,7 +49,7 @@ impl App {
     }
 
     pub(crate) fn server_manager_window(&mut self, ctx: &egui::Context) {
-        let Some(mut f) = self.server_manager.clone() else { return };
+        let Some(mut f) = self.server_manager.take() else { return };
         // In a field Esc reaches the window; elsewhere it arrives as `answer`.
         let id = "server-manager";
         let esc = crate::confirm::answer(ctx, &mut self.key_answer, id) == Some(false) || ctx.input(|i| i.key_pressed(egui::Key::Escape));
@@ -60,7 +60,6 @@ impl App {
             (f.deleting, f.master) = (false, if f.master == Change::Remove { Change::None } else { f.master.clone() });
         }
         let mut connect = None;
-        let before = f.servers.clone();
         egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
             ui.set_width(700.0);
             crate::theme::title(ui, self.i18n.t("srv-title"));
@@ -84,7 +83,7 @@ impl App {
                 });
             });
             ui.add_space(6.0);
-            ui.label(egui::RichText::new(self.i18n.t_args(if crate::servers::encrypted() { "srv-file-vault" } else { "srv-file" }, &[("path", &crate::servers::file())])).weak().small());
+            ui.label(egui::RichText::new(self.i18n.t_args(if crate::servers::encrypted_drawn() { "srv-file-vault" } else { "srv-file" }, &[("path", &crate::servers::file())])).weak().small());
             if f.url.is_empty() && !f.port.trim().is_empty() && f.port.trim().parse::<u16>().is_err() {
                 crate::error_bar::hint(ui, &self.i18n.t("addr-bad-port"));
             }
@@ -101,11 +100,15 @@ impl App {
         if std::mem::take(&mut f.master_set) {
             self.settings.plain_warning_again();
         }
-        if f.servers != before {
+        if std::mem::take(&mut f.changed) {
             self.plain_servers_notice();
         }
-        (self.saved_servers, self.servers_unreadable) = (f.servers.clone(), f.unreadable);
-        self.server_manager = (!close).then_some(f);
+        if self.saved_servers != f.servers {
+            self.saved_servers = f.servers.clone();
+        }
+        self.servers_unreadable = f.unreadable;
+        // A new master password being set is waited for: its end is said here.
+        self.server_manager = (!close || f.setting.is_some()).then_some(f);
         if let Some(address) = connect {
             self.server_manager = None;
             self.open_source(ctx, &address);
@@ -465,6 +468,7 @@ mod tests {
         }
         let at = button_at(&h, &h.app.i18n.t("vault-save"));
         h.click(at);
+        h.until(|a| a.server_manager.as_ref().is_some_and(|f| f.setting.is_none()), "the master password set");
         assert!(crate::servers::encrypted() && form(&h).error.is_none(), "the master password not set: {:?}", form(&h).error);
         let file = crate::settings_merge::now(&crate::settings::config_path("settings.json").unwrap(), "servers_plain_warned");
         assert_eq!(file, Some(serde_json::Value::Bool(false)), "the settings file does not say the warning is due again");
@@ -482,6 +486,66 @@ mod tests {
         let title = h.app.i18n.t("vault-plain-title");
         assert_eq!(save(&mut h, "changed"), Some(title), "not said after the master password");
         assert_eq!(save(&mut h, "changed again"), None, "said twice");
+    }
+
+    /// "Save the master password" pressed, its thread held at the lock of the servers until what is
+    /// returned is dropped.
+    fn setting_held(h: &mut Harness) -> crate::proc_lock::Held {
+        let password = "Made-up-master-password-for-the-tests".to_string();
+        h.app.server_manager.as_mut().unwrap().master = Change::New { first: password.clone(), again: password };
+        h.keep_painted = true;
+        for _ in 0..30 {
+            h.frame(Vec::new());
+        }
+        let at = button_at(h, &h.app.i18n.t("vault-save"));
+        let held = crate::servers::hold().expect("the lock");
+        h.click(at);
+        h.until(|_| crate::proc_lock::waited_for("servers.lock".as_ref()), "the master password at the lock");
+        assert!(form(h).setting.is_some(), "not being set");
+        held
+    }
+
+    /// R10.1 and R12.3: the ✕ of EyeCanSee while the new master password is being set waits for its
+    /// end, then EyeCanSee closes by itself, the servers encrypted; the end without a ✕ (the session's)
+    /// waits too. Save and connect cannot be pressed meanwhile.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_close_waits_for_the_new_master_password() {
+        if own_folder("server_manager::tests::the_close_waits_for_the_new_master_password") {
+            return;
+        }
+        let mut h = manager("srv-close-setting");
+        let held = setting_held(&mut h);
+        assert_eq!(super::can_save(form(&h)), Err(Some("srv-master-first")));
+        assert!(crate::save_end::any(), "an end without a ✕ would not wait for it");
+        assert!(!h.close(), "closed, the master password not set");
+        for _ in 0..5 {
+            h.frame(Vec::new());
+        }
+        assert!(h.app.ending.quitting.is_none(), "closing before the master password is set");
+        drop(held);
+        h.until(|a| a.ending.quitting.is_some(), "EyeCanSee closes by itself");
+        assert!(crate::servers::encrypted(), "the master password not set");
+        assert!(h.close(), "its own close held back");
+    }
+
+    /// R10.1: the new master password that cannot be set keeps EyeCanSee open after the ✕, with why;
+    /// the next ✕ closes it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_master_password_not_set_is_said_after_the_close() {
+        if own_folder("server_manager::tests::a_master_password_not_set_is_said_after_the_close") {
+            return;
+        }
+        let mut h = manager("srv-close-failed");
+        let held = setting_held(&mut h);
+        assert!(!h.close(), "closed, the master password not set");
+        // Something else in the place of the file: it cannot be written.
+        std::fs::create_dir_all(crate::settings::config_path("servers.vault").unwrap()).unwrap();
+        drop(held);
+        h.until(|a| a.server_manager.as_ref().is_some_and(|f| f.setting.is_none()), "its end");
+        assert!(form(&h).error.is_some() && h.app.ending.quitting.is_none(), "not said: {:?}", form(&h).error);
+        assert!(h.close(), "the next ✕ held back");
     }
 
     /// #130: the master password changed in another window while this one still has the old key,

@@ -56,7 +56,7 @@ Da sapere:
 - Un **TIFF con più pagine** mette nel PDF tutte le sue pagine, una dopo l'altra. Se una non si legge non entra niente di quel TIFF, e il riepilogo dice quale pagina è.
 - Un'immagine che non si legge, o animata, resta fuori: il PDF si fa con le altre, e il riepilogo dice quali mancano.
 - I video e i file audio scelti insieme alle immagini non entrano nel PDF: ognuno viene convertito in un file suo. I PDF scelti insieme restano fuori, e il riepilogo li elenca.
-- Il PDF si scrive alla fine, quando tutte le sue pagine sono pronte: se annulli, non c'è nessun PDF.
+- Il PDF si scrive alla fine, quando tutte le sue pagine sono pronte: se annulli, o se prima di allora scolleghi il telefono o il disco con le immagini, non c'è nessun PDF.
 - Il PDF può arrivare a 1 GB. Se risulta più grande non viene creato, e il riepilogo lo dice: scegli meno immagini, dimensioni più piccole o una qualità più bassa.
 
 ## Rotazione e riflessioni
@@ -75,7 +75,7 @@ Scegli il tipo di misura dall'elenco; accanto ci sono i numeri da scrivere per q
 - **Percentuale dell'originale** (50 % come valore predefinito).
 - **Entro** un riquadro di pixel (1920 × 1080 come valore predefinito): ogni immagine diventa grande quanto entra nel riquadro, con le sue proporzioni, dopo la rotazione.
 - **Lato lungo**, **Lato corto**, **Larghezza** o **Altezza** di tanti pixel, con le proporzioni: un lato lungo di 1920 porta le foto orizzontali e quelle verticali a 1920 pixel sul loro lato più lungo.
-- **Misura esatta, tagliata al centro**: esattamente la misura scritta; ciò che non entra nelle proporzioni viene tagliato in parti uguali dai due lati.
+- **Misura esatta, tagliata al centro**: esattamente la misura scritta; ciò che non entra nelle proporzioni viene tagliato in parti uguali dai due lati. Un'immagine ritagliata conserva i metadati elencati in [Salvare un'immagine modificata](editor-save.md).
 - **Misura esatta, deformata**: esattamente la misura scritta, con l'immagine allungata o schiacciata.
 - Se tra i file selezionati ci sono dei video, si possono scegliere solo **Invariate**, **Percentuale dell'originale** ed **Entro**: le altre misure valgono solo per le immagini, e nell'elenco sono grigie.
 - **Ingrandisci anche i file più piccoli**, che compare quando è scelta una misura: spenta in modo predefinito, così le immagini già più piccole della misura chiesta restano come sono (con una misura esatta, nessun lato diventa più grande di quello dell'originale). Con il formato **Uguale all'originale**, per un'immagine che verrebbe uguale all'originale non si fa nessuna copia, e il messaggio la elenca.
@@ -87,7 +87,7 @@ Quando non cambierebbe niente (stesso formato, stesse dimensioni, nessuna rotazi
 
 - **Accanto agli originali**.
 - **Nella sottocartella**, col nome che scrivi ("convertite" come nome predefinito). Se non c'è viene creata, e viene tolta di nuovo se non ci è stato salvato niente (lavoro annullato subito, o nessun file che si potesse convertire).
-- **In un'altra cartella, anche su un altro dispositivo**: scrivi una cartella o un indirizzo come nella barra degli indirizzi (`mtp://…` per un telefono, `sftp://…` per un server), oppure premi **Sfoglia…**; il campo e il pulsante compaiono quando scegli questa voce. La finestra di scelta mostra a sinistra la cartella home, i dischi, i telefoni collegati e i server salvati: fai clic su una cartella per entrarci, poi **Usa questa cartella**. Un server salvato si apre nella cartella da cui parte, come nella griglia. ![Nuova cartella](icon://folder-plus) accanto all'indirizzo crea lì una cartella nuova: una piccola finestra ne chiede il nome, come **Nuova cartella** nella griglia ("Nuova cartella" già scritto e selezionato); scrivi quello che vuoi, poi **Invio** o **Crea**. La finestra di scelta entra poi nella cartella nuova.
+- **In un'altra cartella, anche su un altro dispositivo**: scrivi una cartella o un indirizzo come nella barra degli indirizzi (`mtp://…` per un telefono, `sftp://…` per un server), oppure premi **Sfoglia…**; il campo e il pulsante compaiono quando scegli questa voce. La finestra di scelta mostra a sinistra la cartella home, i dischi, i telefoni collegati e i server salvati: fai clic su una cartella per entrarci, poi **Usa questa cartella**. Un server salvato si apre nella cartella da cui parte, come nella griglia. ![Nuova cartella](icon://folder-plus) accanto all'indirizzo crea lì una cartella nuova: una piccola finestra ne chiede il nome, come **Nuova cartella** nella griglia ("Nuova cartella" già scritto e selezionato); scrivi quello che vuoi, poi **Invio** o **Crea**. La finestra di scelta entra poi nella cartella nuova. Se la cartella è condivisa e non ha ancora risposto, il lavoro parte quando risponde.
 
 Un nome già presente prende " (2)": nessun file viene mai sovrascritto. Così puoi, per esempio, convertire le foto del telefono direttamente in una cartella del computer.
 
@@ -95,14 +95,16 @@ La finestra ricorda le scelte che confermi finché EyeCanSee resta aperto. **Ann
 
 ## Mentre lavora
 
-Un riquadro in basso a destra mostra quanti file sono pronti, una barra e il file in lavorazione, con **Annulla**. Intanto puoi continuare a usare EyeCanSee. Con Annulla il lavoro si ferma dopo l'immagine in corso.
+Un riquadro in basso a destra mostra quanti file sono pronti, una barra e il file in lavorazione, con **Annulla**. Intanto puoi continuare a usare EyeCanSee. Annulla ferma il lavoro appena può: l'immagine in corso non viene salvata, quelle già fatte restano. Su un telefono, prima finisce l'immagine che sta inviando.
 
 Se chiudi EyeCanSee (la ✕ della finestra) mentre lavora, prima chiede. **Continua la conversione** (evidenziato, anche **Esc**) lascia andare avanti il lavoro. **Chiudi EyeCanSee** lo annulla come **Annulla**: i file già finiti restano, nessun file resta a metà, ed EyeCanSee si chiude appena il lavoro si è fermato. Mentre fa un solo PDF di tutte le immagini, il PDF non viene creato. Per i video vedi [Convertire i video](convert-video.md).
 
-Alla fine un riepilogo, con il nome del comando come titolo e il triangolo di avviso se qualcosa è rimasto fuori, dice:
+Il file nuovo prende il suo nome solo quando è completo. Se EyeCanSee viene chiuso a forza prima, resta solo un file nascosto, con `.eyecansee-paste-` nel nome (vedi [Copiare e spostare](copy-move.md)). Sui server FTP e nelle cartelle aperte tramite gvfs può restare mezzo file con il suo nome.
+
+Alla fine un riepilogo, con il nome del comando come titolo (o ciò che si è fermato, per esempio **Conversione interrotta** o **Ridimensionamento interrotto**, se il telefono o il disco è stato scollegato, o il telefono ha smesso di rispondere) e il triangolo di avviso se qualcosa è rimasto fuori, dice:
 
 - con **Tutte in un solo PDF**, quante immagini ci sono dentro, quante pagine ha quando sono di più (un TIFF con più pagine), come si chiama e dov'è, o perché non è stato creato;
-- quanti file sono stati salvati e in quale cartella (il nome); quanti sono stati salvati in JPEG senza una parte dei loro metadati (EXIF, XMP o IPTC) troppo grande per starci, ciascuno elencato in un gruppo con quella parte tra parentesi; quanti non sono stati fatti, se hai fermato il lavoro (un numero zero non compare);
+- quanti file sono stati salvati e in quale cartella (il nome); quanti sono stati salvati in JPEG senza una parte dei loro metadati (EXIF, XMP, IPTC o il profilo colore, ICC) troppo grande per starci, ciascuno elencato in un gruppo con quella parte tra parentesi; quanti non sono stati fatti, se hai fermato il lavoro o se il telefono o il disco è stato scollegato (un numero zero non compare);
 - per i TIFF con più pagine, quante pagine sono state salvate ognuna in un file suo, e quali non è stato possibile salvare, con il motivo: il numero dei file è sempre quello degli originali;
 - quanto tempo ci è voluto e, se sono stati salvati dei file, il loro peso su disco prima e dopo, con la percentuale;
 - i file rimasti fuori, contati e divisi per motivo (un altro tipo di file, un formato che EyeCanSee non sa scrivere, già di quella misura, animati, troppo grandi per la memoria di questo computer, FFmpeg mancante, un errore), ogni gruppo con i nomi dei suoi file, in ordine. Un gruppo di più di cinque file è chiuso: fai clic sulla sua riga per aprirlo. Se il riepilogo è lungo, scorre; il titolo e i pulsanti restano fermi. ![Copia il messaggio](icon://copy) a destra dei pulsanti copia il riepilogo con il percorso intero della cartella e tutti i file rimasti fuori, anche quelli dei gruppi chiusi.
@@ -118,7 +120,7 @@ Quando una copia o uno spostamento finisce mentre questo riepilogo è aperto, o 
 - Un **TIFF con più pagine** salvato come TIFF, o solo ridimensionato o girato, dà un file con tutte le sue pagine, ognuna con i suoi metadati; se viene solo girato, niente viene compresso di nuovo. Ridimensionando secondo un lato, le pagine che ci stanno già restano com'erano. Se una pagina non si legge il nuovo TIFF non viene creato, e il riepilogo dice quale pagina è.
 - Salvato come **PDF** dà anche lui un file con tutte le sue pagine, o nessuno se una pagina non si legge.
 - In un altro formato ogni pagina dà un file suo, con il numero nel nome: "scan.tif" dà "scan (pagina 1).jpg", "scan (pagina 2).jpg" e così via. Una pagina che non si legge è elencata nel riepilogo, e le altre vengono salvate. Se fermi il lavoro a metà, le pagine già salvate restano.
-- Un'immagine che, letta tutta, chiederebbe più di metà della memoria del computer (per esempio un HEIC, un TIFF a 16 bit o un JPEG XL di centinaia di megapixel, su un computer da 8 GB) resta fuori, senza domande: il riepilogo la elenca. Non resta fuori un'immagine che hai scelto di aprire comunque da quando EyeCanSee è partito (nel visore, nell'editor, in Salva come o salvando una rotazione), né un JPEG solo ruotato o riflesso senza perdere qualità, che non viene decodificato. Di un file più grande di 32 MB si legge solo l'inizio, quando lì sono scritte le dimensioni dell'immagine.
+- Un'immagine che, letta tutta, chiederebbe più di metà della memoria del computer (per esempio un HEIC, un TIFF a 16 bit o un JPEG XL di centinaia di megapixel, su un computer da 8 GB), o mentre viene ridimensionata, resta fuori, senza domande: il riepilogo la elenca. Non resta fuori un'immagine che hai scelto di aprire comunque da quando EyeCanSee è partito (nel visore, nell'editor, in Salva come o salvando una rotazione), né un JPEG solo ruotato o riflesso senza perdere qualità, che non viene decodificato. Di un file più grande di 32 MB si legge solo l'inizio, quando lì sono scritte le dimensioni dell'immagine.
 - Una foto in movimento del telefono tiene il suo video solo se viene soltanto ruotata e resta JPEG; altrimenti il file nuovo contiene solo la foto, e il video resta nell'originale.
 - Funziona su tutte le sorgenti: computer, dischi, telefoni e server.
 - Nella finestra **Invio** avvia la conversione (quando non stai scrivendo in un campo) ed **Esc** annulla.

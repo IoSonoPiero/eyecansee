@@ -59,6 +59,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Audit 0.80.0 N59.4: Windows PowerShell 5.1, which builds the PDF engine's archive, reads a file
+    /// without a BOM in the system's code page unless told UTF-8: the dashes of the OFL came out broken.
+    #[test]
+    fn licence_texts_read_as_utf8_on_windows() {
+        for (name, script) in [("third-party-licenses", include_str!("../tools/third-party-licenses.ps1")), ("build-pdf-engine-windows", include_str!("../tools/build-pdf-engine-windows.ps1")), ("magick-component", include_str!("../tools/magick-component.ps1"))] {
+            let read: Vec<&str> = script.lines().filter(|l| l.contains("Get-Content -Raw")).collect();
+            assert!(!read.is_empty(), "{name}");
+            for l in read {
+                assert!(l.contains("Get-Content -Raw -Encoding utf8 "), "{name}: {l}");
+            }
+        }
+    }
+
     /// The places above are those the packages use: if a script moves the file, this fails.
     #[test]
     fn places_match_the_packages() {
@@ -78,22 +91,26 @@ mod tests {
     }
 
     /// The Windows installer's notice page, before choosing the folder: one text per language of
-    /// the installer, UTF-8 with a BOM as Inno Setup reads it, with the licence, no warranty and
-    /// the backup. Updates run the installer with /SILENT, which shows no wizard page.
+    /// the installer, UTF-8 with a BOM as Inno Setup reads it, with the licence, no warranty, the
+    /// backup, the privacy policy and what is added to Windows. Updates run the installer with
+    /// /SILENT, which shows no wizard page.
     #[test]
     fn installer_notice_in_every_language() {
         let iss = include_str!("../tools/eyecansee.iss");
         let section = iss.split("[Languages]").nth(1).and_then(|s| s.split("\n[").next()).expect("no [Languages]");
         let languages: Vec<&str> = section.lines().filter(|l| l.starts_with("Name:")).collect();
         assert_eq!(languages.len(), 2, "{languages:?}");
-        let says = [("en", ["NO WARRANTY", "keep a backup", "THIRD-PARTY-LICENSES.txt"]), ("it", ["SENZA ALCUNA GARANZIA", "tieni una copia", "THIRD-PARTY-LICENSES.txt"])];
+        let says = [
+            ("en", ["NO WARRANTY", "keep a backup", "Your default programs stay as they are."]),
+            ("it", ["SENZA ALCUNA GARANZIA", "tieni una copia", "I tuoi programmi predefiniti restano quelli di prima."]),
+        ];
         for (lang, words) in says {
             let line = languages.iter().find(|l| l.starts_with(&format!("Name: \"{lang}\";"))).unwrap_or_else(|| panic!("{lang}: not in the installer"));
             let file = format!("installer-info.{lang}.txt");
             assert!(line.contains(&format!("InfoBeforeFile: \"{file}\"")), "{lang}: {line}");
             let bytes = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tools").join(&file)).unwrap();
             let text = std::str::from_utf8(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or_else(|| panic!("{file}: no BOM"))).unwrap();
-            for w in words.iter().chain(&["GNU General Public License", "LICENSE.txt"]) {
+            for w in words.iter().chain(&["GNU General Public License", "LICENSE.txt", "THIRD-PARTY-LICENSES.txt", "https://github.com/IoSonoPiero/eyecansee/blob/main/PRIVACY.md"]) {
                 assert!(text.contains(w), "{file}: no {w:?}");
             }
         }

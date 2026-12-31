@@ -7,6 +7,8 @@
 //!
 //! Reads: one connection per thread (WAL, in parallel). Writes: a single thread, in batches.
 
+mod here;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -18,11 +20,17 @@ use image::{DynamicImage, ImageFormat};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 
 use crate::source::File;
+pub(crate) use here::{kept, other_versions};
 
 /// The thumbnail folder inside the cache folder `base`.
 pub(crate) fn dir_in(base: &std::path::Path) -> PathBuf {
     base.join(crate::test_copy::NAME)
 }
+
+/// Tests: on a copy of the test program, the folder whose cache it shares with its test, as two
+/// windows do.
+#[cfg(test)]
+pub(crate) const TEST_CACHE: &str = "EYECANSEE_TEST_CACHE";
 
 /// The app's cache folder (`~/.cache/eyecansee`, `%LOCALAPPDATA%\eyecansee`, the test copy's own),
 /// made if missing: the thumbnails, and the copies of the files opened from phones and servers
@@ -36,7 +44,8 @@ pub(crate) fn cache_dir() -> Option<&'static PathBuf> {
         // Opening the user's wrote its WAL at every `cargo test`, and a test saved a row there
         // (2026-11-21). ponytail: left in the temporary folder, which the system clears.
         let base = if cfg!(test) {
-            Some(std::env::temp_dir().join(format!("eyecansee-test-cache-{}", std::process::id())))
+            // `TEST_CACHE`.
+            std::env::var_os("EYECANSEE_TEST_CACHE").map(PathBuf::from).or_else(|| Some(std::env::temp_dir().join(format!("eyecansee-test-cache-{}", std::process::id()))))
         } else if cfg!(windows) {
             std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
         } else {
@@ -44,11 +53,35 @@ pub(crate) fn cache_dir() -> Option<&'static PathBuf> {
                 .map(PathBuf::from)
                 .or_else(|| std::env::home_dir().map(|h| h.join(".cache")))
         };
-        let dir = dir_in(&base?);
-        std::fs::create_dir_all(&dir).ok()?;
-        Some(dir)
+        made_in(&base?)
     })
     .as_ref()
+}
+
+/// `dir_in`, made if missing, for the user only (audit 30/12 N43.2): on Linux the folder that holds it may be
+/// open to all.
+fn made_in(base: &std::path::Path) -> Option<PathBuf> {
+    let dir = dir_in(base);
+    let mut new = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
+    new.recursive(true).create(&dir).ok()?;
+    // One made before.
+    crate::open_copy::private(&dir);
+    Some(dir)
+}
+
+/// The cache file `path`, and those SQLite makes beside it with its permissions, for the user only: before
+/// anything is in it, or as an older version left them.
+#[cfg(unix)]
+fn for_its_user(path: &std::path::Path) {
+    // There already, most times.
+    let _ = crate::temp_file::new_private(path);
+    for end in ["", "-wal", "-shm"] {
+        let mut file = path.as_os_str().to_os_string();
+        file.push(end);
+        let _ = std::fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+    }
 }
 
 fn db_path() -> Option<&'static PathBuf> {
@@ -78,6 +111,8 @@ const BUSY_FOR: Duration = Duration::from_secs(5);
 /// The cache file at `path`, as the app keeps it (WAL).
 fn open_at(path: &std::path::Path) -> rusqlite::Result<Connection> {
     let _one = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
+    #[cfg(unix)]
+    for_its_user(path);
     let conn = Connection::open(path)?;
     conn.busy_timeout(BUSY_FOR)?;
     let start = Instant::now();
@@ -234,8 +269,8 @@ enum Write {
     /// Deleted like `Delete`, then `done` is called once they are committed.
     Forget { source: String, paths: Vec<String>, done: Box<dyn FnOnce() + Send> },
     /// Deleted like `Delete`, and no bytes of them left in the cache file; then `done` is called,
-    /// with whether it went so.
-    Erase { source: String, paths: Vec<String>, done: Erased },
+    /// with whether it went so. `seen`: see `erase`.
+    Erase { source: String, paths: Vec<String>, seen: Vec<File>, done: Erased },
 }
 
 /// What waits for an erase.
@@ -268,7 +303,7 @@ thread_local! {
 fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
     while let Ok(first) = rx.recv() {
         let Ok(tx) = conn.transaction() else { continue };
-        let (mut trimmed, mut emptied, mut shrink_to) = (0, false, None);
+        let (mut trimmed, mut emptied, mut shrink_to, mut forgot) = (0, false, None, false);
         let mut done = Vec::new();
         let mut purges: Vec<(Purged, rusqlite::Result<usize>)> = Vec::new();
         let mut erases: Vec<(Erased, bool)> = Vec::new();
@@ -310,11 +345,12 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
                 }
                 Write::Forget { source, paths, done: d } => {
                     done.push(d);
+                    forgot |= !paths.is_empty();
                     paths.iter().try_fold(0, |n, path| forget_row(&tx, &source, path).map(|m| n + m))
                 }
-                Write::Erase { source, paths, done: d } => {
+                Write::Erase { source, paths, seen, done: d } => {
                     // What is deleted from here on is written over with zeros.
-                    let gone = tx.pragma_update(None, "secure_delete", true).and_then(|()| forget_everywhere(&tx, &source, &paths));
+                    let gone = tx.pragma_update(None, "secure_delete", true).and_then(|()| Ok(forget_everywhere(&tx, &source, &paths)? + here::forget_twins(&tx, &seen)?));
                     erases.push((d, gone.is_ok()));
                     gone
                 }
@@ -322,6 +358,8 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
         }
         let ended = tx.commit();
         let committed = ended.is_ok();
+        // Before `done`: see `unless_forgotten`.
+        *FORGETS.lock().unwrap_or_else(PoisonError::into_inner) += u64::from(forgot);
         done.into_iter().for_each(|d| d());
         for (d, gone) in purges {
             d(purged_line(&conn, gone.map_err(|e| e.to_string()).and_then(|n| ended.as_ref().map(|()| n).map_err(|e| e.to_string()))));
@@ -330,7 +368,7 @@ fn write_loop(mut conn: Connection, rx: Receiver<Write>) {
         // is enough after a cut at the limit; emptying the cache, a much lower limit, or a limit
         // lower than the last one, even a little, give it back to the disk.
         let shrink = shrink_to.is_some_and(|limit| over_with_free(&conn, limit));
-        if committed && (shrink || (trimmed > 0 && (emptied || mostly_free(&conn)))) {
+        if committed && (shrink || emptied || (trimmed > 0 && mostly_free(&conn))) {
             #[cfg(test)]
             VACUUMS.with(|n| n.set(n.get() + 1));
             let _ = conn.execute_batch("VACUUM");
@@ -441,13 +479,29 @@ pub fn forget(source: &str, paths: Vec<String>, done: impl FnOnce() + Send + 'st
     }
 }
 
+/// The times thumbnails were forgotten (`forget`): one more once they are gone, before `done`.
+static FORGETS: Mutex<u64> = Mutex::new(0);
+
+pub(crate) fn forgets() -> u64 {
+    *FORGETS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `f` (a thumbnail read from the cache sent to the grid) if nothing was forgotten since `before`
+/// (`forgets`, asked before reading it): it ends before the `done` of any later `forget` is called.
+pub(crate) fn unless_forgotten<T>(before: u64, f: impl FnOnce() -> T) -> Option<T> {
+    let now = FORGETS.lock().unwrap_or_else(PoisonError::into_inner);
+    (*now == before).then(f)
+}
+
 /// `forget`, for files encrypted (#19): their thumbnails, metadata (the place where a photo was
 /// taken) and details leave no bytes in the cache file either. `done`: whether it went so; a busy
 /// or missing cache says no. Once for a job, with all its files: it writes the whole cache file
 /// again. What the disk keeps of the old pages is as for the files themselves.
 /// Under every place of this computer the files were seen through: a stick from its own entry and
-/// from the root of the disk are two sources.
-pub fn erase(source: &str, paths: Vec<String>, done: impl FnOnce(bool) + Send + 'static) {
+/// from the root of the disk are two sources. `seen`: the same files by their name, size and date, gone in
+/// every other folder of this computer too, where a link can have shown them (audit 30/12 N43.1).
+// ponytail: a copy with the same name, size and date loses its thumbnail too, and it is made again.
+pub fn erase(source: &str, paths: Vec<String>, seen: Vec<File>, done: impl FnOnce(bool) + Send + 'static) {
     {
         let mut pending = PENDING.lock().unwrap();
         paths.iter().for_each(|path| drop(pending.remove(path)));
@@ -459,7 +513,7 @@ pub fn erase(source: &str, paths: Vec<String>, done: impl FnOnce(bool) + Send + 
     }
     match writer() {
         Some(tx) => {
-            if let Err(e) = tx.send(Write::Erase { source: source.to_string(), paths, done: Box::new(done) })
+            if let Err(e) = tx.send(Write::Erase { source: source.to_string(), paths, seen, done: Box::new(done) })
                 && let Write::Erase { done, .. } = e.0
             {
                 done(false);
@@ -484,15 +538,29 @@ fn send_of(source: &str, path: &str, w: Write) {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The calls of `written` on this thread.
+    pub(crate) static WAITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Tests: the calls of `written` of the whole process, each with its question sent to the writer.
+#[cfg(test)]
+pub(crate) static WRITTEN_ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Waits, `within` at most, until the writer has committed everything sent to it before: what was
 /// saved just before (a thumbnail just made and its details) can be read then. False if it was
 /// still busy (a slow disk, a VACUUM). It blocks: never on the window's thread.
 pub fn written(within: Duration) -> bool {
+    #[cfg(test)]
+    WAITS.set(WAITS.get() + 1);
     let (tx, rx) = channel();
     // A forget of nothing: its `done` is called after the commit of what came before it.
     forget("", Vec::new(), move || {
         let _ = tx.send(());
     });
+    #[cfg(test)]
+    WRITTEN_ASKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     rx.recv_timeout(within).is_ok()
 }
 
@@ -521,13 +589,14 @@ pub fn purge(done: impl FnOnce(String) + Send + 'static) {
 
 /// Number of thumbnails and bytes used, for the confirmation before emptying.
 pub fn stats() -> (u64, u64) {
-    open()
-        .and_then(|c| {
-            c.query_row("SELECT count(*), coalesce(sum(length(data)), 0) FROM thumbs", [], |r| {
-                Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64))
-            })
-        })
-        .unwrap_or((0, 0))
+    open().and_then(|c| counted(&c)).unwrap_or((0, 0))
+}
+
+/// `stats` of the cache `conn`.
+fn counted(conn: &Connection) -> rusqlite::Result<(u64, u64)> {
+    conn.query_row("SELECT count(*), coalesce(sum(length(data)), 0) FROM thumbs", [], |r| {
+        Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64))
+    })
 }
 
 thread_local! {
@@ -732,7 +801,7 @@ impl Held {
             let _ = stopped.send(());
             let _ = wait.recv();
         });
-        held.recv_timeout(Duration::from_secs(30)).expect("the cache's writer not held");
+        held.recv_timeout(crate::test_wait::limit(60)).expect("the cache's writer not held");
         Held { _release: release }
     }
 }
@@ -754,10 +823,10 @@ impl Busy {
         Busy
     }
 
-    /// Openings fail for `long` from the first one, with an error that is not "busy" (a folder
-    /// without rights, say): not tried again at once.
-    fn failing_for(long: Duration) -> Busy {
-        *BUSY.lock().unwrap() = Some((long, None, rusqlite::ffi::SQLITE_CANTOPEN));
+    /// Openings fail until this is dropped, with an error that is not "busy" (a folder without
+    /// rights, say): not tried again at once.
+    fn failing() -> Busy {
+        *BUSY.lock().unwrap() = Some((Duration::MAX, None, rusqlite::ffi::SQLITE_CANTOPEN));
         Busy
     }
 
@@ -781,6 +850,11 @@ impl Drop for Busy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The writer, a thread of its own, has committed all that was sent to it before.
+    fn all_written() {
+        assert!(written(crate::test_wait::limit(60)), "the cache's writer still busy");
+    }
 
     /// MIN (16/12): the cache file, not there yet, opened by many threads at the same moment, as
     /// the loader's threads do at the first folder of a session (`READ` of each thread, the
@@ -825,17 +899,49 @@ mod tests {
         // Made-up file and details, of no real picture.
         let (source, file) = ("test-again://", File { path: "again.jpg".into(), size: 30, modified: "made up".into() });
         let info = Info { pixels: Some([30, 20]), ..Default::default() };
-        let failing = Busy::failing_for(Duration::from_millis(300));
+        let failing = Busy::failing();
         assert_eq!(load_info(source, &file), None);
         save_info(source, &file, &info);
-        std::thread::sleep(Duration::from_secs(6));
         drop(failing);
-        save_info(source, &file, &info);
-        let start = std::time::Instant::now();
-        while load_info(source, &file).is_none() && start.elapsed() < Duration::from_secs(10) {
+        // Neither is tried again before `OPEN_AGAIN_AFTER`: sent and read until then.
+        let wait = crate::test_wait::Wait::new();
+        while load_info(source, &file).is_none() && !wait.over() {
+            save_info(source, &file, &info);
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(load_info(source, &file), Some(info), "not written, or not read, once the cache opens");
+    }
+
+    /// Audit 30/12 N43.2 (Linux): nobody else on the computer reads the cache, which has the thumbnails and the
+    /// places of the photos seen: neither a new one nor one that is there already, open to all; the folder
+    /// that holds ours is not touched.
+    #[cfg(unix)]
+    #[test]
+    fn the_cache_is_for_its_user_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("eyecansee-private-{}", std::process::id()));
+        let mode = |path: &std::path::Path| path.metadata().unwrap().permissions().mode() & 0o777;
+        let set = |path: &std::path::Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        let files = ["thumbs.db", "thumbs.db-wal", "thumbs.db-shm"];
+        for before in [false, true] {
+            let _ = std::fs::remove_dir_all(&base);
+            std::fs::create_dir_all(&base).unwrap();
+            set(&base, 0o755);
+            // Open until the end, as another window has it: its two other files stay.
+            let mut open = None;
+            if before {
+                std::fs::create_dir(dir_in(&base)).unwrap();
+                open = Some(open_at(&dir_in(&base).join("thumbs.db")).unwrap());
+                files.iter().for_each(|f| set(&dir_in(&base).join(f), 0o644));
+                set(&dir_in(&base), 0o755);
+            }
+            let dir = made_in(&base).unwrap();
+            let conn = open_at(&dir.join("thumbs.db")).unwrap();
+            let modes = files.map(|f| mode(&dir.join(f)));
+            assert_eq!((mode(&base), mode(&dir), modes), (0o755, 0o700, [0o600; 3]), "there before: {before}");
+            drop((conn, open));
+        }
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     /// A cache made before #139 (thumbnails and metadata only) opens as it is: its rows stay, the
@@ -868,19 +974,14 @@ mod tests {
         let file = File { path: "b.jpg".into(), size: 20, modified: "yesterday".into() };
         let info = Info { pixels: Some([3000, 4000]), taken: Some("2026-11-14 21:00:00".into()), ..Default::default() };
         save_info(&source, &file, &info);
-        let mut back = None;
-        for _ in 0..100 {
-            back = load_info(&source, &file);
-            if back.is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        all_written();
+        let back = load_info(&source, &file);
         assert_eq!(back, Some(info));
         assert!(load_info(&source, &File { size: 21, ..file.clone() }).is_none(), "changed file: read again");
         let (tx, rx) = channel();
-        forget(&source, vec!["b.jpg".into()], move || tx.send(()).unwrap());
-        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // On the thread that writes, one for all the tests: never a panic there.
+        forget(&source, vec!["b.jpg".into()], move || _ = tx.send(()));
+        rx.recv_timeout(crate::test_wait::limit(60)).unwrap();
         assert!(load_info(&source, &file).is_none(), "forgotten with its thumbnail");
     }
 
@@ -889,15 +990,8 @@ mod tests {
         let source = format!("test-{}://", std::process::id());
         let file = File { path: "a.jpg".into(), size: 10, modified: "yesterday".into() };
         save(&source, &file, &DynamicImage::new_rgb8(4, 3));
-        // The write is asynchronous: wait for the writer thread to do it.
-        let mut back = None;
-        for _ in 0..100 {
-            back = load(&source, &file);
-            if back.is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        all_written();
+        let back = load(&source, &file);
         let back = back.expect("thumbnail saved");
         assert_eq!((back.width(), back.height()), (4, 3));
         // File changed: the old thumbnail is no longer valid.
@@ -912,24 +1006,15 @@ mod tests {
         assert!(stored(&source, "none.jpg").is_none());
         assert_eq!(entries(&source).iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.jpg"]);
         delete(&source, "a.jpg");
-        for _ in 0..100 {
-            if entries(&source).is_empty() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        all_written();
         assert!(entries(&source).is_empty(), "thumbnail not deleted");
         // Forgotten: gone as soon as `done` is called.
         save(&source, &file, &DynamicImage::new_rgb8(4, 3));
-        for _ in 0..100 {
-            if load(&source, &file).is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        all_written();
+        assert!(load(&source, &file).is_some(), "saved again");
         let (tx, rx) = std::sync::mpsc::channel();
-        forget(&source, vec!["a.jpg".into()], move || tx.send(()).unwrap());
-        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        forget(&source, vec!["a.jpg".into()], move || _ = tx.send(()));
+        rx.recv_timeout(crate::test_wait::limit(60)).unwrap();
         assert!(load(&source, &file).is_none());
     }
 
@@ -946,24 +1031,14 @@ mod tests {
         save(&source, &before, &DynamicImage::new_rgb8(4, 3));
         save_info(&source, &before, &crate::thumb_details::Info { pixels: Some([4, 3]), ..Default::default() });
         save_meta(&source, &before, "{}".into());
-        for _ in 0..100 {
-            if load(&source, &before).is_some() && load_info(&source, &before).is_some() && load_meta(&source, &before).is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        all_written();
         assert!(load(&source, &before).is_some(), "saved under the old key");
         let now = File { modified: clock.into(), ..before.clone() };
         assert!(load(&source, &now).is_some(), "the thumbnail is made again from the phone");
         assert!(load_info(&source, &now).is_some(), "the details are read again from the phone");
         assert!(load_meta(&source, &now).is_some(), "the metadata are read again from the phone");
         // Kept under the new key from now on.
-        for _ in 0..100 {
-            if entries(&source).iter().all(|f| f.modified == clock) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        all_written();
         assert_eq!(entries(&source).iter().map(|f| f.modified.as_str()).collect::<Vec<_>>(), [clock]);
     }
 
@@ -987,14 +1062,8 @@ mod tests {
         let source = format!("test-exr-{}://", std::process::id());
         let file = File { path: "x.exr".into(), size: 10, modified: "yesterday".into() };
         save(&source, &file, &DynamicImage::new_rgba32f(4, 3));
-        let mut back = None;
-        for _ in 0..100 {
-            back = load(&source, &file);
-            if back.is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        all_written();
+        let back = load(&source, &file);
         let back = back.expect("float thumbnail saved");
         assert_eq!((back.width(), back.height()), (4, 3));
         delete(&source, "x.exr");
@@ -1059,6 +1128,32 @@ mod tests {
         assert_eq!((at_limit, lowered, emptied), (0, 1, 1), "VACUUMs at the limit, with a lower limit, emptied");
         assert!(grown <= 1.1, "the file grew {grown:.2} times");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit N43.d1: emptying a cache without thumbnails, but with what was read of the files (their
+    /// place too), writes the file again as well: the rows went and their text stayed in it.
+    #[test]
+    fn emptying_the_details_alone_leaves_no_text() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-n43-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("thumbs.db");
+        let text = "made-up details, told from anything else";
+        let session = |write: Write| {
+            let conn = open_at(&db).unwrap();
+            let (tx, rx) = channel();
+            tx.send(write).unwrap();
+            drop(tx);
+            write_loop(conn, rx);
+        };
+        let held = || ["thumbs.db", "thumbs.db-wal"].iter().any(|f| std::fs::read(dir.join(f)).is_ok_and(|b| crate::binary::find(&b, text.as_bytes()).is_some()));
+        session(Write::SaveMeta { source: "s".into(), file: File { path: "a.jpg".into(), size: 1, modified: String::new() }, json: text.into() });
+        assert!(held());
+        VACUUMS.with(|n| n.set(0));
+        session(Write::Purge { done: Box::new(|_| ()) });
+        let (times, left) = (VACUUMS.with(|n| n.get()), held());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((times, left), (1, false), "VACUUMs, the text still in the file");
     }
 
     /// Audit 2.27, Q25: a cache limit lowered a little in Options (less than a sixth) cut the
@@ -1180,7 +1275,7 @@ mod tests {
         let mine = ["FIRSTTHUMB", "SECONDTHUMB", "PLACEOFTHEPHOTO", "DETAILSOFTHEPHOTO", "mine.jpg"];
         assert!(mine[1..].iter().all(|m| on_disk(m)));
         let (tx, rx) = channel();
-        session(vec![Write::Erase { source: "s".into(), paths: vec!["mine.jpg".into()], done: Box::new(move |ok| tx.send(ok).unwrap()) }]);
+        session(vec![Write::Erase { source: "s".into(), paths: vec!["mine.jpg".into()], seen: Vec::new(), done: Box::new(move |ok| tx.send(ok).unwrap()) }]);
         assert!(rx.recv().unwrap());
         assert_eq!(mine.iter().filter(|m| on_disk(m)).collect::<Vec<_>>(), Vec::<&&str>::new());
         assert!(on_disk("OTHERTHUMB"));
@@ -1194,7 +1289,7 @@ mod tests {
         save_data("erase", &file, vec![1, 2, 3]);
         keep(&file.path, 7, vec![1]);
         let (tx, rx) = channel();
-        erase("erase", vec![file.path.clone()], move |ok| tx.send(ok).unwrap());
+        erase("erase", vec![file.path.clone()], Vec::new(), move |ok| _ = tx.send(ok));
         // Whether no other test was reading at that moment is not looked at.
         rx.recv_timeout(Duration::from_secs(60)).unwrap();
         assert!(stored("erase", &file.path).is_none() && take(&file.path, 7).is_none());
@@ -1210,7 +1305,7 @@ mod tests {
         save_data("/made-up/stick/", &own, vec![2]);
         save_data("/made-up/stick/", &beside, vec![3]);
         let (tx, rx) = channel();
-        erase("/", vec![whole.path.clone()], move |ok| tx.send(ok).unwrap());
+        erase("/", vec![whole.path.clone()], Vec::new(), move |ok| _ = tx.send(ok));
         rx.recv_timeout(Duration::from_secs(60)).unwrap();
         assert!(stored("/", &whole.path).is_none(), "left under the disk");
         assert!(stored("/made-up/stick/", &own.path).is_none(), "left under the stick");
@@ -1266,6 +1361,48 @@ mod tests {
         assert!(main + log <= 64 * 1024, "emptied: thumbs.db {main} + thumbs.db-wal {log} bytes");
         drop(reader);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Doubt N43.d4: how long the count of "Empty the thumbnail cache" takes on a cache at its usual
+    /// limit, 1 GB of made-up thumbnails of 20 KB, each with its line of details, as the writer leaves
+    /// them: opened after the system has let go of the file, then again.
+    /// `TMPDIR=<a folder on a disk> cargo test --release count_of_a_full_cache -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measure: writes 1 GB in TMPDIR"]
+    fn count_of_a_full_cache_measured() {
+        const EACH: usize = 20 << 10;
+        let rows = (1 << 30) / EACH;
+        let dir = crate::test_folders::Scratch::new("eyecansee-full-cache");
+        let db = dir.join("thumbs.db");
+        let mut conn = open_at(&db).unwrap();
+        // Bytes no disk can pack.
+        let mut seed = 1u64;
+        let mut data = vec![0u8; EACH];
+        for batch in (0..rows).collect::<Vec<_>>().chunks(500) {
+            let tx = conn.transaction().unwrap();
+            for i in batch {
+                for b in data.chunks_mut(8) {
+                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                    b.copy_from_slice(&(seed ^ (seed >> 29)).to_le_bytes()[..b.len()]);
+                }
+                let path = format!("made-up/folder-{:03}/picture-{i:06}.jpg", i / 300);
+                tx.execute("INSERT INTO thumbs VALUES ('file:///', ?1, 1, '0', ?2, ?3)", params![path, *i as i64, data]).unwrap();
+                tx.execute("INSERT INTO info VALUES ('file:///', ?1, 1, '0', '{\"made\":\"up\"}')", params![path]).unwrap();
+            }
+            tx.commit().unwrap();
+        }
+        assert_eq!(conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0)), Ok(0));
+        drop(conn);
+        println!("{rows} thumbnails, a file of {} MB", std::fs::metadata(&db).unwrap().len() >> 20);
+        for what in ["let go by the system", "let go by the system", "still in memory", "still in memory"] {
+            if what == "let go by the system" {
+                crate::crypt::forget_cached(&db);
+            }
+            let start = Instant::now();
+            let n = counted(&open_at(&db).unwrap()).unwrap();
+            println!("{what}: counted in {:?}", start.elapsed());
+            assert_eq!(n, (rows as u64, (rows * EACH) as u64));
+        }
     }
 
     /// WL: a version before kept no limit on `thumbs.db-wal`, which stayed as big as the largest

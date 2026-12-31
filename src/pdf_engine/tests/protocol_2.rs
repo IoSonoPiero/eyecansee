@@ -11,7 +11,7 @@ use super::*;
 #[test]
 fn files_are_given_to_an_engine_of_protocol_2() {
     let program = fake("given", HELLO, "given");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let dir = scratch("given");
     // Made-up bytes: the pretend engine counts them as pages.
     let pdf = dir.join("a file.pdf");
@@ -30,7 +30,7 @@ fn files_are_given_to_an_engine_of_protocol_2() {
 #[test]
 fn an_older_engine_is_given_the_paths() {
     let program = fake("paths", HELLO, "path");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let err = e.count(&program, Path::new("/nowhere at all/a.pdf")).unwrap_err();
     assert_eq!(err, ("pdf-error-read".to_string(), "[/nowhere at all/a.pdf]".to_string()), "the path, as it was asked");
     assert!(e.running.lock().unwrap().as_ref().unwrap().given.is_none());
@@ -41,7 +41,7 @@ fn an_older_engine_is_given_the_paths() {
 #[test]
 fn a_file_let_go_is_given_again() {
     let program = fake("given-forgets", HELLO, "given-forgets");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let dir = scratch("given-forgets");
     let pdf = dir.join("a.pdf");
     std::fs::write(&pdf, b"123").unwrap();
@@ -55,7 +55,7 @@ fn a_file_let_go_is_given_again() {
 #[test]
 fn an_engine_that_never_has_the_file_is_started_again() {
     let program = fake("given-never", HELLO, "given-never");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let dir = scratch("given-never");
     let pdf = dir.join("a.pdf");
     std::fs::write(&pdf, b"123").unwrap();
@@ -78,7 +78,7 @@ fn a_path_too_long_is_not_sent() {
     let before_2 = Err(("pdf-error-read".to_string(), format!("[{}]", pdf.display())));
     for (mode, short) in [("given", Ok(5)), ("path", before_2)] {
         let program = fake(&format!("long-{mode}"), HELLO, mode);
-        let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+        let e = engine();
         assert_eq!(e.count(&program, &pdf), short, "{mode}");
         assert_eq!(e.count(&program, &long).unwrap_err(), too_long, "{mode}");
         assert_eq!(e.count(&program, &pdf), short, "{mode}: in step");
@@ -92,13 +92,43 @@ fn a_path_too_long_is_not_sent() {
 #[test]
 fn an_engine_ended_while_given_a_file_crashed() {
     let program = fake("given-ends", HELLO, "given-ends");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let dir = scratch("given-ends");
     let pdf = dir.join("a.pdf");
     std::fs::write(&pdf, vec![b'1'; 4 << 20]).unwrap();
     assert_eq!(e.count(&program, &pdf).unwrap_err().0, FAILED);
     assert!(e.running.lock().unwrap().is_none(), "a new engine at the next request");
     assert_eq!(starts_of(&program), 1, "not asked again on its own");
+}
+
+/// Audit 30/12 E.33: an engine that does not read what it is given (one tampered with) is waited for as long as
+/// one that does not answer, then ended: what does not fit in the pipe was written for ever, and every PDF after
+/// it waited too. Made-up bytes, more than a pipe holds.
+#[test]
+fn an_engine_that_does_not_read_is_not_waited_for_without_end() {
+    let program = fake("given-deaf", HELLO, "given-deaf");
+    let e = engine();
+    let dir = scratch("given-deaf");
+    let (small, large) = (dir.join("small.pdf"), dir.join("large.pdf"));
+    std::fs::write(&small, b"123").unwrap();
+    std::fs::write(&large, vec![b'1'; 1 << 20]).unwrap();
+    assert_eq!(e.count(&program, &small).unwrap(), 3);
+    let pid = e.pid().unwrap();
+    let hurried = hurried(e, Duration::from_secs(1));
+    let (tx, rx) = std::sync::mpsc::channel();
+    // In a thread of its own, left there if it never comes back.
+    std::thread::spawn(move || tx.send(hurried.count(&program, &large)));
+    let count = rx.recv_timeout(crate::test_wait::limit(60));
+    if count.is_err() {
+        // SAFETY: the pretend engine this test started, which would stay there with the thread.
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(pid as i32, libc::SIGKILL)
+        };
+    }
+    // A second, and one more for the MB to read (R23.1).
+    assert_eq!(count.expect("still writing"), Err(("pdf-error-timeout".to_string(), "2".to_string())));
+    assert!(soon(|| ended(pid)), "the engine left there");
 }
 
 /// What the engine would not open is not read by EyeCanSee either: a FIFO (with no one writing it
@@ -108,7 +138,7 @@ fn an_engine_ended_while_given_a_file_crashed() {
 #[test]
 fn what_the_engine_would_not_open_is_not_read() {
     let program = fake("given-limits", HELLO, "given");
-    let e = engine(Duration::from_secs(5), Duration::from_secs(60));
+    let e = engine();
     let dir = scratch("given-limits");
     let large = dir.join("large.pdf");
     // Sparse: it takes no room on the disk.
@@ -170,7 +200,7 @@ fn an_engine_that_does_not_work_in_its_box_is_started_again_outside_it() {
     std::fs::write(&pdf, b"12345").unwrap();
     for (name, mode, starts, boxed) in [("box-nopdfium", "given-nopdfium", 2, false), ("box-paths", "path", 2, false), ("box-given", "given", 1, true)] {
         let program = fake(name, HELLO, mode);
-        let e: &'static Engine = Box::leak(Box::new(Engine { place: pretend_box, ..Engine::new(Duration::from_secs(5), Duration::from_secs(60)) }));
+        let e: &'static Engine = Box::leak(Box::new(Engine { place: pretend_box, ..patient() }));
         let count = e.count(&program, &pdf);
         assert!(mode == "path" || count == Ok(5), "{mode}: {count:?}");
         assert_eq!(starts_of(&program), starts, "{mode}");

@@ -22,6 +22,10 @@ const MAX_DEPTH: u32 = 32;
 /// be visited 2^32 times through its 32 levels (S.5, audit 15/12). Five times the rows: a file
 /// that lists its layers has fewer items than that.
 const MAX_VISITS: usize = 5 * MAX_ROWS;
+/// The longest name said, in characters, and the most layers in all the groups together (N09.1,
+/// audit 30/12): EyeCanSee takes no more (its `pdf_layers`).
+const MAX_NAME: usize = 200;
+const MAX_GROUPED: usize = 100_000;
 
 /// A row of the list of layers, as the file orders them (`/Order`).
 #[derive(Debug, PartialEq)]
@@ -139,7 +143,7 @@ fn rows_of(pdf: &Pdf, f: &Found) -> (Vec<Row>, Vec<Vec<u32>>) {
             None if off.contains(r) => false,
             None => on.contains(r) || base_on,
         };
-        let name = ocg.get::<hayro::hayro_syntax::object::String>(b"Name").map(|s| text(s.as_bytes())).unwrap_or_default();
+        let name = ocg.get::<hayro::hayro_syntax::object::String>(b"Name").map(|s| short(s.as_bytes())).unwrap_or_default();
         Row { depth, ocg: Some(i), on: shown, locked: locked.contains(r), name }
     };
     let mut rows = Vec::new();
@@ -151,8 +155,21 @@ fn rows_of(pdf: &Pdf, f: &Found) -> (Vec<Row>, Vec<Vec<u32>>) {
     // The layers not in the list, as the file has them: the panel does not change them.
     let listed: Vec<u32> = rows.iter().filter_map(|r| r.ocg).collect();
     rows.extend((0..f.ocgs.len() as u32).filter(|i| !listed.contains(i)).map(|i| Row { depth: u32::MAX, ..row(0, i) }));
-    let groups = d.and_then(|d| d.get::<Array>(b"RBGroups")).map(|g| g.iter::<Array>().map(|a| a.raw_iter().filter_map(|o| o.as_obj_ref().and_then(place)).collect()).take(MAX_ROWS).collect()).unwrap_or_default();
+    let mut room = MAX_GROUPED;
+    let mut group = |a: Array| {
+        let g: Vec<u32> = a.raw_iter().filter_map(|o| o.as_obj_ref().and_then(place)).take(room).collect();
+        room -= g.len();
+        g
+    };
+    let groups = d.and_then(|d| d.get::<Array>(b"RBGroups")).map(|g| g.iter::<Array>().take(MAX_ROWS).map(&mut group).collect()).unwrap_or_default();
     (rows, groups)
+}
+
+/// The name `b` as `text`, one longer than `MAX_NAME` cut; not read further than that takes (at
+/// most four bytes a character, and the mark before them).
+fn short(b: &[u8]) -> String {
+    let s = text(&b[..b.len().min(4 * MAX_NAME + 8)]);
+    if s.chars().count() <= MAX_NAME { s } else { s.chars().take(MAX_NAME - 1).chain(['…']).collect() }
 }
 
 /// The rows of `/Order` (ISO 32000, 8.11.4.3): a layer is a row; an array after it, its rows one
@@ -164,7 +181,7 @@ fn walk(pdf: &Pdf, list: &Array, depth: u32, place: &impl Fn(ObjRef) -> Option<u
     }
     let mut items = list.raw_iter().peekable();
     if let Some(MaybeRef::NotRef(Object::String(s))) = items.peek() {
-        rows.push(Row { depth: depth.saturating_sub(1), ocg: None, on: false, locked: false, name: text(s.as_bytes()) });
+        rows.push(Row { depth: depth.saturating_sub(1), ocg: None, on: false, locked: false, name: short(s.as_bytes()) });
         items.next();
     }
     for item in items {
@@ -212,8 +229,8 @@ fn pdf_doc(c: u8) -> char {
 }
 
 /// The file `data` with the layers `hidden` (places in `/OCGs`) off and all the others on, as an
-/// update added to its bytes (taken, not copied); `None` when it cannot be changed.
-pub fn with_hidden(data: Vec<u8>, hidden: &[u32]) -> Option<Vec<u8>> {
+/// update added to a copy of its bytes, the only one made; `None` when it cannot be changed.
+pub fn with_hidden(data: impl Into<hayro::hayro_syntax::PdfData>, hidden: &[u32]) -> Option<Vec<u8>> {
     let pdf = Pdf::new(data).ok()?;
     let f = find(&pdf)?;
     build(pdf.data().as_ref(), &pdf, &f, hidden)

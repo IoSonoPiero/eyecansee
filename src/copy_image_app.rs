@@ -43,11 +43,16 @@ pub(crate) struct State {
     /// The clipboard read for Ctrl + V (`clip_keys`) and before a copy of the image
     /// (`App::forget_clip_before_image`); the tests put their own.
     pub(crate) clipboard: crate::clip_keys::Read,
+    /// Whether a paste from a menu is read by `clipboard` too, eframe having nothing to read it
+    /// with (`clip_keys::eframe_blind`; the tests put their own answer).
+    pub(crate) blind: fn() -> bool,
+    /// The editor's image on its way to the clipboard where eframe has none.
+    pub(crate) own_source: crate::edit_page::OwnSource,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { asked: None, busy: false, frame: false, offered: None, own: None, editor: None, still: copy_image::still_ours, alone: cfg!(windows), clipboard: crate::clip_keys::no_clipboard() }
+        Self { asked: None, busy: false, frame: false, offered: None, own: None, editor: None, still: copy_image::still_ours, alone: cfg!(windows), clipboard: crate::clip_keys::no_clipboard(), blind: crate::clip_keys::eframe_blind, own_source: Default::default() }
     }
 }
 
@@ -228,12 +233,21 @@ impl App {
         }
     }
 
-    /// Every frame: the image offered on Wayland is on the clipboard now.
+    /// Every frame: the image offered on Wayland is on the clipboard now, or never will be (the
+    /// editor's took its place); then the editor's.
     pub(crate) fn copy_image_back(&mut self, ctx: &egui::Context) {
-        if self.copy_image.offered.is_some() && wayland_set() {
+        if self.copy_image.offered.is_some()
+            && let Some(set) = wayland_set(true)
+        {
             let print = self.copy_image.offered.take().unwrap_or_default();
-            self.image_on_clipboard(ctx, print);
+            if set {
+                self.image_on_clipboard(ctx, print);
+            } else {
+                self.copy_image.busy = false;
+                self.status.status_note = None;
+            }
         }
+        self.edit_copy_back(ctx);
     }
 
     /// The clipboard holds the image copied in the viewer still, or is getting it now
@@ -284,12 +298,16 @@ fn wayland_ready() -> bool {
     false
 }
 
-/// The compositor took the image offered, since the last frame.
-fn wayland_set() -> bool {
+/// The compositor took the image offered, the `viewers` or the editor's, since the last frame;
+/// `Some(false)`: it never will.
+pub(crate) fn wayland_set(viewers: bool) -> Option<bool> {
     #[cfg(target_os = "linux")]
-    return crate::drag_out::wayland_clip::take();
+    return crate::drag_out::wayland_clip::take(viewers);
     #[cfg(not(target_os = "linux"))]
-    false
+    {
+        let _ = viewers;
+        None
+    }
 }
 
 #[cfg(test)]

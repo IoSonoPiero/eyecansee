@@ -194,19 +194,24 @@ async fn all(op: Store, base: String, top: String, here: std::path::PathBuf) -> 
     op.create_dir(&top).await.unwrap();
     let local = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(here.to_str().unwrap())).unwrap());
     let mut t = Live { op, base, top: top.clone(), here, local, lost: Vec::new() };
-    t.put("seen/.x.jpg", HIDDEN).await;
-    let listed = t.op.names(&format!("{top}seen/")).await;
-    println!("the server lists a name with a dot: {:?}", listed.map(|n| n.contains(".x.jpg")));
-    renames(&mut t).await;
-    pastes(&mut t).await;
-    writes(&mut t).await;
+    let cases = async {
+        t.put("seen/.x.jpg", HIDDEN).await;
+        let listed = t.op.names(&format!("{top}seen/")).await;
+        println!("the server lists a name with a dot: {:?}", listed.map(|n| n.contains(".x.jpg")));
+        renames(&mut t).await;
+        pastes(&mut t).await;
+        writes(&mut t).await;
+    };
+    // Not `test_live::in_a_folder`: a server that hides the names with a dot may keep the folder.
+    let ran = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(cases)).await;
     let r = crate::sidecar_follow::delete(&t.op, &top, Deletion::Permanent, &mut Default::default()).await;
     println!("the test's folder removed: {r:?}; still there: {}", t.op.there(&top).await);
+    ran.unwrap_or_else(|e| std::panic::resume_unwind(e));
     t.lost
 }
 
 fn live(var: &str) {
-    let url = std::env::var(var).unwrap_or_else(|_| panic!("{var} not set"));
+    let url = crate::test_live::address(var);
     let here = super::spaces::Folder(std::env::temp_dir().join(format!("eyecansee-hidden-live-{}", std::process::id())));
     let _ = std::fs::remove_dir_all(&here.0);
     std::fs::create_dir_all(&here.0).unwrap();

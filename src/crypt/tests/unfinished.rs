@@ -1,18 +1,27 @@
-//! Originals whose deletion is cut short between their hidden name and the end of it (audit 24/12):
-//! deleted at the next start, only when nothing is in doubt.
+//! A destruction cut short (audit 24/12): the original under its hidden name is deleted at the next
+//! start, only when nothing is in doubt; those whose turn had not come are asked about (D332).
 
 use super::*;
-use crate::crypt::Remaining;
-use crate::crypt::originals::{self, Promise, destroy_with};
+use crate::crypt::{Remaining, keep};
+use crate::crypt::originals::{self, Cut, Promise, destroy_with};
+use crate::crypt::{disk, unfinished};
+#[cfg(unix)]
+use super::destroy::held;
+use super::destroy::steps;
 
 /// `items` encrypted into `wanted`, and the program closed by force while it deletes the first
-/// original: the hidden path that has now, and the only note of it, moved from the cache into the
+/// original: the hidden path that has now, and the only note of it, moved from the data into the
 /// folder "notes" of `d`.
-fn cut(d: &Dir, items: &[PathBuf], wanted: &str, over: bool) -> (PathBuf, PathBuf) {
+pub(super) fn cut(d: &Dir, items: &[PathBuf], wanted: &str, over: bool) -> (PathBuf, PathBuf) {
+    cut_at(Cut::Hidden, d, items, wanted, over)
+}
+
+/// `cut`, at the moment `at`.
+fn cut_at(at: Cut, d: &Dir, items: &[PathBuf], wanted: &str, over: bool) -> (PathBuf, PathBuf) {
     let checked = lock(items, &d.at(wanted)).unwrap().checked.unwrap();
-    originals::CUT.set(true);
+    originals::CUT.set(Some(at));
     let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| destroy_with(checked, &Progress::default(), |_| (over, Promise::Gone))));
-    originals::CUT.set(false);
+    originals::CUT.set(None);
     assert!(ended.is_err(), "not cut short");
     let name = tree(&d.at("in")).into_keys().find(|n| originals::is_hidden(n.rsplit('/').next().unwrap())).expect("no original under a hidden name");
     let hidden = name.split('/').fold(d.at("in"), |dir, n| dir.join(n));
@@ -25,24 +34,24 @@ fn cut(d: &Dir, items: &[PathBuf], wanted: &str, over: bool) -> (PathBuf, PathBu
     (hidden, note)
 }
 
-/// The notes of originals in the cache that name `path`.
+/// The notes of originals in the data that name `path`.
 fn notes_with(path: &Path) -> Vec<PathBuf> {
-    let all = std::fs::read_dir(part::notes().unwrap()).into_iter().flatten().flatten().map(|e| e.path());
+    let all = std::fs::read_dir(unfinished::folder().unwrap()).into_iter().flatten().flatten().map(|e| e.path());
     all.filter(|n| n.extension().is_some_and(|e| e == "originals") && std::fs::read_to_string(n).is_ok_and(|t| t.contains(path.to_str().unwrap()))).collect()
 }
 
-/// The one cut short goes at the next start, its note with it; the encrypted file opens with all of
-/// it. Those whose turn had not come, still with their own names, stay.
+/// The one cut short goes at the next start, written over by then or not, and the encrypted file opens
+/// with all of it. Those whose turn had not come, still with their own names, stay: asked about.
 #[test]
 fn deleted_at_the_next_start() {
-    for over in [false, true] {
+    for (over, at) in [(false, Cut::Hidden), (true, Cut::Hidden), (true, Cut::WrittenOver)] {
         let d = Dir::new("unfinished");
         let src = folder(&d);
         let before = tree(&d.at("in"));
-        let (hidden, note) = cut(&d, std::slice::from_ref(&src), "Trip.zip.age", over);
-        tidy_in(&d.at("notes"));
+        let (hidden, note) = cut_at(at, &d, std::slice::from_ref(&src), "Trip.zip.age", over);
+        let left = tidy_in(&d.at("notes"));
         assert!(!hidden.exists(), "over {over}: still there");
-        assert!(!note.exists(), "over {over}: the note stays");
+        assert!(note.exists() && left.len() == 3 && left.iter().all(|l| l.unreached() && !l.alone() && l.path.exists()), "over {over}: {left:?}");
         let after = tree(&d.at("in"));
         assert!(after.len() == before.len() - 1 && after.iter().all(|(name, what)| before[name] == *what), "over {over}: {after:?}");
         std::fs::create_dir(d.at("out")).unwrap();
@@ -60,9 +69,9 @@ fn kept_when_anything_is_in_doubt() {
         std::fs::write(note, how(text.split('\0').map(String::from).collect()).join("\0")).unwrap();
     };
     // Of a note with one file: start, encrypted file, size, SHA-256, count, path, size, identity,
-    // written over, end.
+    // date, name, disk, day, days waited, end.
     let field = |n: usize, to: &'static str| move |mut f: Vec<String>| {
-        assert_eq!(f.len(), 10, "{f:?}");
+        assert_eq!(f.len(), 14, "{f:?}");
         f[n] = to.into();
         f
     };
@@ -75,19 +84,13 @@ fn kept_when_anything_is_in_doubt() {
     }
     use Asked::{Alone, No, Yes};
     type Doubt<'a> = (&'a str, bool, Asked, &'a dyn Fn(&Dir, &Path, &Path));
-    let doubts: [Doubt; 14] = [
+    let doubts: [Doubt; 13] = [
         ("a note of another program", false, No, &|_, _, note| change(note, &field(0, "another program"))),
         ("a note without its end", false, No, &|_, _, note| change(note, &|mut f| { f.pop(); f })),
         ("a note cut in the middle", false, No, &|_, _, note| change(note, &|mut f| { f.truncate(6); f })),
         ("a note of more files than it has", false, No, &|_, _, note| change(note, &field(4, "2"))),
         ("a file of another size", true, No, &|_, hidden, _| std::fs::write(hidden, [&data[..], b"!"].concat()).unwrap()),
         ("a disk that does not tell its files", true, Yes, &|_, _, note| change(note, &field(7, ""))),
-        ("a note of before, without what is written over", true, Yes, &|_, _, note| change(note, &|mut f| {
-            f[0] = "EyeCanSee originals 1".into();
-            f[7] = String::new();
-            f.remove(8);
-            f
-        })),
         ("another disk", true, Yes, &|_, _, note| change(note, &|mut f| { f[7] = format!("1{}", f[7]); f })),
         ("another file as long", true, No, &|d, hidden, _| {
             // Made before the other goes, or it could have its number.
@@ -145,22 +148,161 @@ fn asked_about(d: &Dir) -> (Remaining, PathBuf) {
     (left.remove(0), note)
 }
 
-/// One written over before it had the hidden name holds nothing to tell of, unless the file has
-/// another name since, which could be of what it held before.
+/// Under its hidden name before a byte is written over, and once it all was: the next start deletes it
+/// only with its encrypted file there and whole. Without, or with a byte of that changed, it stays and
+/// is asked about as the only copy that may be left, which can still have a part in clear.
 #[test]
-fn nothing_asked_of_one_written_over() {
-    for linked in [false, true] {
-        let d = Dir::new("over-asked");
-        let (hidden, note) = cut(&d, &[d.put("in/a.jpg", b"a made-up photo")], "a.jpg.age", true);
-        assert_ne!(std::fs::read(&hidden).unwrap(), b"a made-up photo");
-        std::fs::remove_file(d.at("a.jpg.age")).unwrap();
-        if linked {
-            std::fs::hard_link(&hidden, d.at("in/b.jpg")).unwrap();
+fn one_to_write_over_goes_only_with_a_whole_encrypted_file() {
+    let data = b"a made-up photo";
+    for at in [Cut::Hidden, Cut::WrittenOver] {
+        for sealed in ["whole", "changed", "gone"] {
+            let d = Dir::new("over-asked");
+            let (hidden, note) = cut_at(at, &d, &[d.put("in/a.jpg", data)], "a.jpg.age", true);
+            let before = std::fs::read(&hidden).unwrap();
+            assert_eq!(before == data, at == Cut::Hidden);
+            let age = d.at("a.jpg.age");
+            match sealed {
+                "gone" => std::fs::remove_file(&age).unwrap(),
+                "changed" => {
+                    let mut bytes = std::fs::read(&age).unwrap();
+                    *bytes.last_mut().unwrap() ^= 1;
+                    std::fs::write(&age, bytes).unwrap();
+                }
+                _ => {}
+            }
+            let left = tidy_in(&d.at("notes"));
+            if sealed == "whole" {
+                assert!(left.is_empty() && !hidden.exists() && !note.exists(), "{at:?}: {left:?}");
+            } else {
+                assert!(matches!(&left[..], [one] if one.path == hidden && one.alone() && !one.unreached()), "{at:?}, {sealed}: {left:?}");
+                assert!(note.exists() && std::fs::read(&hidden).unwrap() == before, "{at:?}, {sealed}");
+            }
+        }
+    }
+}
+
+/// Five originals and the destruction cut short at the first: the hidden path of that one, the others
+/// in the order of the job, and the note.
+fn five(d: &Dir) -> (PathBuf, Vec<PathBuf>, PathBuf) {
+    let all: Vec<PathBuf> = (0..5).map(|n| d.put(&format!("in/{n}.jpg"), format!("made-up photo {n}").as_bytes())).collect();
+    let (hidden, note) = cut(d, &all, "five.zip.age", false);
+    (hidden, all[1..].to_vec(), note)
+}
+
+fn paths(left: &[Remaining]) -> Vec<PathBuf> {
+    left.iter().map(|l| l.path.clone()).collect()
+}
+
+/// Those whose turn had not come, only if they are as they were encrypted: not one changed since (as
+/// long as before or not), moved, renamed or gone, which are the user's.
+#[test]
+fn the_ones_not_reached_are_asked_about_if_unchanged() {
+    let d = Dir::new("unreached");
+    let (hidden, others, note) = five(&d);
+    let changed = std::fs::read(&others[0]).unwrap().iter().map(|b| b ^ 1).collect::<Vec<_>>();
+    let later = others[0].metadata().unwrap().modified().unwrap() + Duration::from_secs(5);
+    std::fs::write(&others[0], &changed).unwrap();
+    std::fs::File::options().write(true).open(&others[0]).unwrap().set_modified(later).unwrap();
+    std::fs::rename(&others[1], d.at("in/renamed.jpg")).unwrap();
+    let left = tidy_in(&d.at("notes"));
+    assert_eq!(paths(&left), others[2..]);
+    assert!(left.iter().all(|l| l.unreached() && !l.alone()) && !hidden.exists() && note.exists());
+    assert_eq!((std::fs::read(&others[0]).unwrap(), std::fs::read(d.at("in/renamed.jpg")).unwrap()), (changed, b"made-up photo 2".to_vec()));
+    // Not answered: again at the next start. Gone meanwhile, nothing is asked, and the note goes.
+    assert_eq!(paths(&tidy_in(&d.at("notes"))), others[2..]);
+    others[2..].iter().for_each(|p| std::fs::remove_file(p).unwrap());
+    assert!(tidy_in(&d.at("notes")).is_empty() && !note.exists());
+}
+
+/// The thumbnails and the data of those gone leave the cache too, which the job had no time for: under
+/// every place they were seen through; not those of the ones still there, nor another file's. Also with
+/// the folder made canonical, as the program has it: on Windows with "\\?\", which the cache has not.
+#[test]
+fn the_traces_of_those_gone_are_erased() {
+    use crate::thumbcache::{load_meta, save_meta, written};
+    for canonical in [false, true] {
+        // A folder for each: what was just erased is not saved again (`thumbcache::ERASED`).
+        let mut d = Dir::new(&format!("traces-{canonical}"));
+        if canonical {
+            d.0 = d.0.canonicalize().unwrap();
+        }
+        let (hidden, others, _) = five(&d);
+        // Not written over by `five`: as it was.
+        let meta = hidden.metadata().unwrap();
+        let (first_len, first_date) = (meta.len(), meta.modified().unwrap());
+        let first = d.at("in/0.jpg");
+        let seen = |path: &Path, from: &Path| {
+            let rest = path.strip_prefix(from).unwrap().components().map(|c| c.as_os_str().to_str().unwrap().to_string()).collect::<Vec<_>>().join("/");
+            (format!("{}/", crate::source::shown_path(&from.display().to_string()).trim_end_matches(['/', '\\'])), crate::source::File { path: rest, size: 7, modified: "m".into() })
+        };
+        // As a folder that leads to theirs shows them (audit 30/12 N43.1): of the size and the date they had.
+        std::fs::create_dir(d.at("link")).unwrap();
+        let (len, date) = (first_len, crate::source::listed_date(first_date).unwrap());
+        let linked = |name: &str, size: u64| {
+            let (source, file) = seen(&d.at("link").join(name), &d.0);
+            (source, crate::source::File { size, modified: date.clone(), ..file })
+        };
+        let all = [seen(&first, &d.0), seen(&first, &d.at("in")), linked("0.jpg", len), seen(&others[0], &d.0), seen(&d.at("in/never encrypted.jpg"), &d.0), linked("never encrypted.jpg", len)];
+        all.iter().for_each(|(source, file)| save_meta(source, file, "{}".into()));
+        assert!(written(Duration::from_secs(60)));
+        let there = || all.iter().map(|(source, file)| load_meta(source, file).is_some()).collect::<Vec<_>>();
+        assert_eq!(there(), [true; 6]);
+        let left = tidy_in(&d.at("notes"));
+        assert!(written(Duration::from_secs(60)));
+        assert_eq!(there(), [false, false, false, true, true, true]);
+        assert_eq!(left[0].delete(), Ok(()));
+        assert!(written(Duration::from_secs(60)));
+        assert_eq!(there(), [false, false, false, false, true, true]);
+    }
+}
+
+/// Kept or deleted, each is asked about once: the note forgets it, and goes with the last.
+#[test]
+fn answered_once() {
+    let d = Dir::new("answered");
+    let (_, others, note) = five(&d);
+    let left = tidy_in(&d.at("notes"));
+    assert_eq!(paths(&left), others);
+    keep(&left[..2]);
+    assert!(note.exists() && others.iter().all(|p| p.exists()));
+    let left = tidy_in(&d.at("notes"));
+    assert_eq!(paths(&left), others[2..], "asked again of those kept");
+    assert_eq!(left[0].delete(), Ok(()));
+    assert!(!others[2].exists() && note.exists() && d.at("five.zip.age").exists());
+    keep(&left[1..]);
+    assert!(!note.exists() && others[3].exists() && tidy_in(&d.at("notes")).is_empty());
+    assert_eq!(tree_names(&d.at("notes")), [""; 0]);
+}
+
+/// Without the encrypted file, or with one that is not whole, they may be the only copies: said so.
+#[test]
+fn the_ones_not_reached_may_be_the_only_copies() {
+    for cut_short in [false, true] {
+        let d = Dir::new("unreached-alone");
+        let (hidden, others, _) = five(&d);
+        let sealed = d.at("five.zip.age");
+        if cut_short {
+            let file = std::fs::File::options().write(true).open(&sealed).unwrap();
+            file.set_len(file.metadata().unwrap().len() - 1).unwrap();
+        } else {
+            std::fs::remove_file(&sealed).unwrap();
         }
         let left = tidy_in(&d.at("notes"));
-        assert_eq!(left.len(), usize::from(linked), "{left:?}");
-        assert!(hidden.exists() && note.exists());
+        assert_eq!(paths(&left), [&[hidden][..], &others].concat());
+        assert!(left.iter().all(Remaining::alone));
     }
+}
+
+/// Cancel is the user's own answer: the originals it leaves are not asked about.
+#[test]
+fn nothing_asked_after_cancel() {
+    let d = Dir::new("cancelled");
+    let src = d.put("in/a.jpg", b"a made-up photo");
+    let checked = lock(std::slice::from_ref(&src), &d.at("a.age")).unwrap().checked.unwrap();
+    let p = Progress::default();
+    p.cancel.store(true, Ordering::Relaxed);
+    destroy_with(checked, &p, |_| (false, Promise::Gone));
+    assert!(src.exists() && notes_with(&d.0).is_empty());
 }
 
 /// Deleted as the user asked: the file and its note, not the encrypted file. Gone by itself meanwhile
@@ -215,9 +357,10 @@ fn the_note_waits_for_the_others() {
     let text = std::fs::read_to_string(&note).unwrap();
     let mut said: Vec<&str> = text.split('\0').collect();
     said[4] = "2";
-    let end = said.len() - 1;
+    // Before the day, the days waited and the end.
+    let end = said.len() - 3;
     let away = away.to_str().unwrap();
-    said.splice(end..end, [away, "3", "", ""]);
+    said.splice(end..end, [away, "3", "", "", "", ""]);
     std::fs::write(&note, said.join("\0")).unwrap();
     let asked = tidy_in(&d.at("notes"));
     assert_eq!(asked.iter().map(|l| &l.path).collect::<Vec<_>>(), [&left.path]);
@@ -255,7 +398,7 @@ fn done_once_its_disk_is_back() {
     let silent = Silent::new(d.at("in"));
     let (tx, rx) = std::sync::mpsc::channel();
     let notes = d.at("notes");
-    std::thread::spawn(move || tx.send(part::tidy_away(&notes)));
+    std::thread::spawn(move || tx.send(part::tidy_away(&[notes])));
     let thread = rx.recv_timeout(Duration::from_secs(20)).expect("the start waited for the folder").unwrap();
     assert!(hidden.exists());
     drop(silent);
@@ -290,4 +433,230 @@ fn a_note_that_says_little() {
     let checked = lock(std::slice::from_ref(&src), &d.at("b.age")).unwrap().checked.unwrap();
     destroy_with(checked, &Progress::default(), |_| (false, Promise::Gone));
     assert!(!src.exists() && notes_with(&d.0).is_empty(), "a note left by a job that ended");
+}
+
+/// Whole under its hidden name, and those not reached that the user has deleted: written over before
+/// they go, as the job would have, where that helps; elsewhere only deleted.
+#[test]
+fn written_over_at_the_next_start_too() {
+    for (kind, over) in [("ext4", true), ("btrfs", false)] {
+        let d = Dir::new(&format!("over-later-{kind}"));
+        disk::pretend::mount(&d.0, kind);
+        let data = bytes(100_000);
+        let all = [d.put("in/a.jpg", &data), d.put("in/b.jpg", &data)];
+        let (hidden, note) = cut(&d, &all, "two.zip.age", over);
+        // Kept open, what was in them can be read once they are gone; on Windows their names would stay too.
+        #[cfg(unix)]
+        let mut open = [&hidden, &all[1]].map(|path| std::fs::File::open(path).unwrap());
+        #[cfg(unix)]
+        assert!(open.iter_mut().all(|file| held(file) == data), "{kind}: not whole before");
+        let written_over = || steps(&d.at("in")).contains(&"written over");
+        written_over();
+        let mut left = Vec::new();
+        unfinished::finish(&note, &mut left);
+        assert!(!hidden.exists() && paths(&left) == all[1..], "{kind}: {left:?}");
+        assert_eq!(written_over(), over, "{kind}: the one cut short");
+        assert_eq!(left[0].delete(), Ok(()), "{kind}");
+        assert_eq!(written_over(), over, "{kind}: the one not reached");
+        assert!(tree_names(&d.at("in")).is_empty() && !note.exists(), "{kind}");
+        #[cfg(unix)]
+        for file in &mut open {
+            let now = held(file);
+            assert!(now.len() == data.len() && (now != data) == over, "{kind}: written over: {}", now != data);
+        }
+    }
+}
+
+/// One not reached that the user has deleted, and that is cut short too: it has the hidden name of the
+/// note by then, not its own, and the next start ends it.
+#[test]
+fn one_deleted_as_asked_and_cut_short_is_ended_too() {
+    let d = Dir::new("asked-cut");
+    disk::pretend::mount(&d.0, "ext4");
+    let (_, others, note) = five(&d);
+    let left = tidy_in(&d.at("notes"));
+    originals::CUT.set(Some(Cut::WrittenOver));
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| left[0].delete()));
+    originals::CUT.set(None);
+    assert!(ended.is_err(), "not cut short");
+    let there = tree_names(&d.at("in"));
+    assert!(!others[0].exists() && there.len() == 4 && there.iter().any(|n| originals::is_hidden(n)), "{there:?}");
+    assert_eq!(paths(&tidy_in(&d.at("notes"))), others[1..]);
+    assert!(tree_names(&d.at("in")).len() == 3 && note.exists());
+}
+
+/// One that could not be opened at the start, and was changed since, as long as before: it stays. What
+/// it was like is known all the same, and one that did not change goes.
+#[test]
+fn one_that_could_not_be_opened_is_looked_at_again() {
+    #[cfg(unix)]
+    crate::test_skip::as_a_user();
+    let d = Dir::new("not-opened");
+    let (_, others, note) = five(&d);
+    // Open in another program, which lets no other have it (Windows); not to be read (Linux).
+    let mut how = std::fs::File::options();
+    how.read(true).write(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut how, 0);
+    let mut open = how.open(&others[0]).unwrap();
+    #[cfg(unix)]
+    let mode = |mode| std::fs::set_permissions(&others[0], std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    #[cfg(unix)]
+    mode(0o000);
+    assert!(std::fs::File::open(&others[0]).is_err());
+    let left = tidy_in(&d.at("notes"));
+    assert_eq!(paths(&left), others);
+    let changed = b"MADE-UP PHOTO 1";
+    let later = open.metadata().unwrap().modified().unwrap() + Duration::from_secs(5);
+    open.write_all(changed).unwrap();
+    open.set_modified(later).unwrap();
+    drop(open);
+    #[cfg(unix)]
+    mode(0o600);
+    assert_eq!(left[0].delete(), Err(crate::crypt::Left::Changed));
+    assert!(std::fs::read(&others[0]).unwrap() == changed && note.exists());
+    assert_eq!(left[1].delete(), Ok(()));
+    assert_eq!(paths(&tidy_in(&d.at("notes"))), others[2..]);
+}
+
+/// As it is told without opening it to read is as it is told with.
+#[test]
+fn looked_at_or_opened_the_same() {
+    let d = Dir::new("looked-at");
+    let file = d.put("a", b"made up");
+    assert_eq!(list::peek(&file).unwrap().1, list::open(&file).unwrap().1);
+    assert!(list::peek(&d.0).is_err() && list::peek(&d.at("none")).is_err());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&file, d.at("link")).unwrap();
+        assert!(list::peek(&d.at("link")).is_err());
+    }
+}
+
+/// Another disk at the path of theirs, empty or with files of the same names, sizes and dates: nothing
+/// is deleted nor asked there, and the note waits, as it is, for its own. The note does not say which
+/// disk that is. The identities are made up.
+#[test]
+fn the_note_waits_for_its_own_disk() {
+    let d = Dir::new("own-disk");
+    let at = d.at("in");
+    disk::pretend::connect(&at, Some("made-up disk one"));
+    let (hidden, others, note) = five(&d);
+    // Without the day it was followed: it can change meanwhile.
+    let said = || std::fs::read_to_string(&note).ok().map(|text| text.split('\0').rev().skip(3).map(String::from).collect::<Vec<_>>());
+    let text = said();
+    assert!(text.is_some() && !format!("{text:?}").contains("made-up disk"), "{text:?}");
+    let dates = others.iter().map(|p| p.metadata().unwrap().modified().unwrap()).collect::<Vec<_>>();
+    std::fs::rename(&at, d.at("unplugged")).unwrap();
+    std::fs::create_dir(&at).unwrap();
+    disk::pretend::connect(&at, Some("made-up disk two"));
+    for full in [false, true] {
+        if full {
+            for (n, (path, date)) in others.iter().zip(&dates).enumerate() {
+                std::fs::write(path, format!("made-up photo {}", n + 1)).unwrap();
+                std::fs::File::options().write(true).open(path).unwrap().set_modified(*date).unwrap();
+            }
+        }
+        let left = tidy_in(&d.at("notes"));
+        assert!(left.is_empty(), "full {full}: {left:?}");
+        assert_eq!(said(), text, "full {full}: the note");
+    }
+    std::fs::rename(&at, d.at("two")).unwrap();
+    std::fs::rename(d.at("unplugged"), &at).unwrap();
+    disk::pretend::connect(&at, Some("made-up disk one"));
+    let left = tidy_in(&d.at("notes"));
+    assert!(!hidden.exists() && paths(&left) == others, "{left:?}");
+    // Changed again between the question and the answer, the file there or not.
+    std::fs::rename(&at, d.at("unplugged")).unwrap();
+    std::fs::rename(d.at("two"), &at).unwrap();
+    disk::pretend::connect(&at, Some("made-up disk two"));
+    std::fs::remove_file(&others[1]).unwrap();
+    assert!(left[..2].iter().all(|l| matches!(l.delete(), Err(crate::crypt::Left::Refused(_)))));
+    assert!(others[0].exists());
+    std::fs::rename(&at, d.at("two")).unwrap();
+    std::fs::rename(d.at("unplugged"), &at).unwrap();
+    disk::pretend::connect(&at, Some("made-up disk one"));
+    assert_eq!(paths(&tidy_in(&d.at("notes"))), others);
+}
+
+/// A disk that does not say which it is: nothing of theirs there, only the encrypted file, there and
+/// whole, tells that they are gone and not somewhere else.
+#[test]
+fn on_a_disk_not_known_the_encrypted_file_tells() {
+    let d = Dir::new("unknown-disk");
+    disk::pretend::connect(&d.0, None);
+    let (hidden, others, note) = five(&d);
+    others.iter().chain([&hidden]).for_each(|p| std::fs::remove_file(p).unwrap());
+    let (sealed, away) = (d.at("five.zip.age"), d.at("away.age"));
+    std::fs::rename(&sealed, &away).unwrap();
+    assert!(tidy_in(&d.at("notes")).is_empty() && note.exists(), "forgotten");
+    std::fs::rename(&away, &sealed).unwrap();
+    assert!(tidy_in(&d.at("notes")).is_empty() && !note.exists(), "never forgotten");
+}
+
+/// The day the notes of the tests below are written, made up.
+const WRITTEN: i64 = 20_000;
+
+/// `five` on a disk taken out since, its note written on the day `WRITTEN`.
+fn five_away(d: &Dir) -> (PathBuf, Vec<PathBuf>, PathBuf) {
+    disk::pretend::connect(&d.at("in"), Some("made-up disk"));
+    let five = five(d);
+    let mut said: Vec<String> = std::fs::read_to_string(&five.2).unwrap().split('\0').map(String::from).collect();
+    let day = said.len() - 3;
+    said[day] = WRITTEN.to_string();
+    std::fs::write(&five.2, said.join("\0")).unwrap();
+    std::fs::rename(d.at("in"), d.at("unplugged")).unwrap();
+    five
+}
+
+/// What a start on the day `day` finds to ask.
+fn start_on(day: i64, note: &Path) -> Vec<PathBuf> {
+    let mut left = Vec::new();
+    unfinished::finish_on(day, note, &mut left);
+    paths(&left)
+}
+
+/// A disk that never comes back: its note goes after a year, not a day before, and nothing else. Back
+/// once, the year begins again.
+#[test]
+fn a_note_waits_a_year_for_its_disk() {
+    let d = Dir::new("a-year");
+    let (_, others, note) = five_away(&d);
+    let mut day = WRITTEN;
+    let mut almost_a_year = || {
+        for days in [1, 0, 29, 100, 100, 100, 34] {
+            day += days;
+            assert!(start_on(day, &note).is_empty() && note.exists(), "day {}", day - WRITTEN);
+        }
+        day
+    };
+    let day = almost_a_year();
+    std::fs::rename(d.at("unplugged"), d.at("in")).unwrap();
+    assert_eq!(start_on(day + 1, &note), others);
+    std::fs::rename(d.at("in"), d.at("unplugged")).unwrap();
+    for days in [100, 200, 300, 364] {
+        assert!(start_on(day + 1 + days, &note).is_empty() && note.exists(), "{days} days again");
+    }
+    assert!(start_on(day + 1 + 365, &note).is_empty() && !note.exists(), "kept for more than a year");
+    assert_eq!(tree_names(&d.at("unplugged")).len(), others.len());
+}
+
+/// A clock ten years ahead or behind, at one start or at every other one, takes no note away before
+/// its time, and none is kept for good by it.
+#[test]
+fn a_wrong_clock_costs_no_note_and_keeps_none() {
+    const WRONG: i64 = 3650;
+    for wrong in [WRONG, -WRONG] {
+        let d = Dir::new(&format!("clock-{wrong}"));
+        let (.., note) = five_away(&d);
+        for day in 0..50 {
+            for clock in [WRITTEN + day + wrong, WRITTEN + day] {
+                assert!(start_on(clock, &note).is_empty() && note.exists(), "clock wrong by {wrong}: forgotten on the day {day}");
+            }
+        }
+        // Wrong at the last start, right from then on.
+        start_on(WRITTEN + 50 + wrong, &note);
+        let gone = (50..=WRONG).step_by(10).find(|day| { start_on(WRITTEN + day, &note); !note.exists() });
+        assert!(gone.is_some_and(|day| (250..=420).contains(&day)), "clock wrong by {wrong}: gone on the day {gone:?}");
+    }
 }

@@ -586,7 +586,14 @@ impl App {
     pub(crate) fn phone_events(&mut self, ctx: &egui::Context) {
         let changes = crate::mtp::take_changes();
         let Some(serial) = self.base.strip_prefix("mtp://").map(|s| s.trim_end_matches('/')) else { return };
-        let Some(Ok(l)) = self.listings.get(&self.dir) else { return };
+        let Some(Ok(l)) = self.listings.get(&self.dir) else {
+            // Being read, maybe from before the change: read again after it (audit 30/12 N49.d5).
+            if changes.iter().any(|(from, _)| from == serial) {
+                self.changed_at = Some(ctx.input(|i| i.time) + PHONE_QUIET_SECS);
+                ctx.request_repaint();
+            }
+            return;
+        };
         let shown = |p: &str| l.files.iter().any(|f| f.path == p) || l.dirs.iter().any(|d| d == p) || l.trashed.iter().any(|f| f.path == p);
         let mut reread = false;
         for (from, change) in changes {
@@ -956,6 +963,7 @@ mod tests {
         if crate::audit_family_1::own_folder("watch::tests::a_network_folder_failing_at_its_timed_reading_stays") {
             return;
         }
+        crate::test_skip::as_a_user();
         /// The folder readable again at the end, also after a failure: left without
         /// permissions, the folder of the run could not be deleted.
         struct Unlocked(std::path::PathBuf);
@@ -967,10 +975,6 @@ mod tests {
         let (mut h, dir) = network_folder("nas-failing", &["a.png"]);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
         let _unlocked = Unlocked(dir.clone());
-        // As root the folder is read all the same: nothing to try.
-        if std::fs::read_dir(&dir).is_ok() {
-            return;
-        }
         timed_reading(&mut h);
         assert!(matches!(h.app.listings.get(&h.app.dir), Some(Ok(l)) if l.files.len() == 1), "the grid not kept");
         due(&mut h);
@@ -1076,6 +1080,7 @@ mod tests {
         if crate::audit_family_1::own_folder("watch::tests::a_network_folder_failing_at_a_watcher_reading_stays") {
             return;
         }
+        crate::test_skip::as_a_user();
         /// The folder readable again at the end, also after a failure.
         struct Unlocked(std::path::PathBuf);
         impl Drop for Unlocked {
@@ -1086,10 +1091,6 @@ mod tests {
         let (mut h, dir) = network_folder("nas-watch-failing", &["a.png"]);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
         let _unlocked = Unlocked(dir.clone());
-        // As root the folder is read all the same: nothing to try.
-        if std::fs::read_dir(&dir).is_ok() {
-            return;
-        }
         watcher_reading(&mut h);
         assert!(matches!(h.app.listings.get(&h.app.dir), Some(Ok(l)) if l.files.len() == 1), "the grid not kept");
     }
@@ -1292,6 +1293,7 @@ mod tests {
         if crate::audit_family_1::own_folder("watch::tests::failed_pictures_asked_again_when_the_nas_answers_again") {
             return;
         }
+        crate::test_skip::as_a_user();
         /// The file readable again at the end, also after a failure.
         struct Unlocked(std::path::PathBuf);
         impl Drop for Unlocked {
@@ -1304,10 +1306,6 @@ mod tests {
         std::fs::copy(dir.join("a.png"), &b).unwrap();
         std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o000)).unwrap();
         let _unlocked = Unlocked(b.clone());
-        // As root the file is read all the same: nothing to try.
-        if std::fs::File::open(&b).is_ok() {
-            return;
-        }
         timed_reading(&mut h);
         h.until(|a| a.files().len() == 2 && matches!(a.thumbs.get(&1), Some(Err(_))), "b.png listed, its thumbnail failed");
         h.app.viewing = Some(1);
@@ -1456,5 +1454,40 @@ mod tests {
         std::fs::remove_file(dir.join("b.png")).unwrap();
         h.until(|a| a.files().len() == 1, "the deleted file gone from the grid by itself");
         println!("TD12B: {long} characters, the deleted file went by itself");
+    }
+
+    /// Audit 30/12 N49.d5: a photo taken on the phone while its folder is still being read may not be in the listing
+    /// that comes: the folder is read again after it, and the photo shows. Not for another phone. Made-up serials.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_photo_taken_while_its_folder_is_read_is_not_lost() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("watch::tests::a_photo_taken_while_its_folder_is_read_is_not_lost") {
+            return;
+        }
+        let on_disk = folder("phone-reading", &["a.png"]);
+        let mut h = Harness::new(&on_disk);
+        h.until(|a| a.files().len() == 1 && a.listing_pending.is_empty(), "the folder read");
+        (h.app.watcher, h.app.changed_at) = (None, None);
+        let base = std::mem::replace(&mut h.app.base, "mtp://made-up/".into());
+        // Read before the photo, and still on its way.
+        let dir = h.app.dir.clone();
+        let read_before = h.app.listings.remove(&dir).unwrap();
+        h.app.listing_pending.insert(dir.clone());
+        for (serial, again) in [("another-made-up", false), ("made-up", true)] {
+            crate::mtp::pretend_change(serial, crate::mtp::Change::Added);
+            let ctx = h.ctx.clone();
+            h.app.phone_events(&ctx);
+            assert_eq!(h.app.changed_at.is_some(), again, "{serial}");
+        }
+        // The folder of the test is on this computer: its place is back, to be read again there.
+        h.app.base = base;
+        std::fs::copy(on_disk.join("a.png"), on_disk.join("b.png")).unwrap();
+        h.app.changed_at = Some(0.0);
+        h.frame(Vec::new());
+        assert!(h.app.changed_at.is_some(), "the change dropped with a listing on its way");
+        h.app.listing_pending.remove(&dir);
+        h.app.listings.insert(dir, read_before);
+        h.until(|a| a.files().len() == 2, "the photo in the grid, from a second reading");
     }
 }

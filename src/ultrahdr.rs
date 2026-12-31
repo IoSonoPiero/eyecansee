@@ -13,6 +13,9 @@ use crate::jpeg_segments::segments;
 use crate::rotate::{Crop, Edit};
 use crate::transform::{self, Turn};
 
+/// How the APP2 segment with the gain map's data of ISO 21496-1 begins, in the photo and in the gain map.
+const ISO_GAIN_MAP: &[u8] = b"urn:iso:std:iso:ts:21496:-1\0";
+
 /// Where the parts of an Ultra HDR file are: the gain map from `gain` to `end`; after it zeros
 /// (padding) or, in a Motion Photo, its video (`video`).
 struct Parts {
@@ -22,17 +25,21 @@ struct Parts {
 }
 
 /// The two pictures of an Ultra HDR file, if it is one: an MPF segment listing exactly two
-/// images, the second starting where the photo ends and followed only by padding or by the video
+/// images (its table in it), the second starting where the photo ends and followed only by padding or by the video
 /// of a Motion Photo (an MP4 or MOV: its first box is `ftyp`; Pixel and Xiaomi, #54).
 fn parts(b: &[u8]) -> Option<Parts> {
     let m = mpf(b)?;
-    if m.images != 2 {
+    if m.images != 2 || !m.inside {
         return None;
     }
     let size = u32_at(b, m.table + 16 + 4, m.little)? as usize;
     let gain = m.tiff + u32_at(b, m.table + 16 + 8, m.little)? as usize;
     let end = gain.checked_add(size)?;
     let jpeg = b.get(gain..end)?;
+    // Anything but padding between the two (a maker's data, a video) would go with a turn.
+    if crate::save_back::jpeg_end(b).is_some_and(|(photo, _)| b.get(photo..gain).is_some_and(|between| between.iter().any(|&x| x != 0))) {
+        return None;
+    }
     let video = b.get(end + 4..end + 8) == Some(b"ftyp");
     (jpeg.starts_with(&[0xFF, 0xD8, 0xFF]) && (video || b[end..].iter().all(|&x| x == 0))).then_some(Parts { gain, end, video })
 }
@@ -152,18 +159,20 @@ fn keep_video_xmp(photo: &mut Vec<u8>, old: &[u8]) -> Result<(), String> {
 /// The photo after "Rotate and crop" (`image`: decoded upright and already edited) written back
 /// as Ultra HDR: the gain map gets the same edits, scaled to its size, so the photo stays HDR.
 /// `holes` (left, top, right, bottom in pixels of the edited photo: the editor's cover boxes and
-/// opaque objects) get the lowest gain on every pixel of the gain map they touch even in part.
+/// opaque objects) get the lowest gain on every pixel of the gain map they touch even in part, and
+/// on those next to them mixed with what was there.
 /// `size`: the photo resized in the editor (#114) to this size, upright, before the edits: the
-/// gain map is resized as Convert and resize does it (`resized`). `sidecar` as `rebuilt` takes it.
-pub fn edited(b: &[u8], image: DynamicImage, edits: &[Edit], holes: &[[f32; 4]], size: Option<(u32, u32)>, meta: crate::meta_strip::Keep, sidecar: Option<&[u8]>) -> Result<Vec<u8>, String> {
+/// gain map is resized as Convert and resize does it (`resized`). `from`: the sidecar, and whether
+/// the editor changed the picture, as `rebuilt` takes them.
+pub fn edited(b: &[u8], image: DynamicImage, edits: &[Edit], holes: &[[f32; 4]], size: Option<(u32, u32)>, meta: crate::meta_strip::Keep, from: (Option<&[u8]>, bool)) -> Result<Vec<u8>, String> {
     let (photo, _) = split(b).ok_or("not Ultra HDR")?;
     // At its own quality and subsampling: not compressed harder a second time.
     let o = crate::encode::jpeg_quality::like(photo, Options { format: Format::Jpeg, meta, ..Options::default() });
-    edited_with(b, image, edits, holes, &o, size, sidecar)
+    edited_with(b, image, edits, holes, &o, size, from)
 }
 
 /// As `edited`, the photo encoded with `o` (Save in another format, #66).
-fn edited_with(b: &[u8], image: DynamicImage, edits: &[Edit], holes: &[[f32; 4]], o: &Options, size: Option<(u32, u32)>, sidecar: Option<&[u8]>) -> Result<Vec<u8>, String> {
+fn edited_with(b: &[u8], image: DynamicImage, edits: &[Edit], holes: &[[f32; 4]], o: &Options, size: Option<(u32, u32)>, from: (Option<&[u8]>, bool)) -> Result<Vec<u8>, String> {
     let (photo, gain) = split(b).ok_or("not Ultra HDR")?;
     // The gain map upright as the photo shown, then the edits at its scale.
     let turn = transform::exif_turn(photo);
@@ -173,28 +182,45 @@ fn edited_with(b: &[u8], image: DynamicImage, edits: &[Edit], holes: &[[f32; 4]]
     turn.apply(&mut g);
     // Long side to long side: the same whatever the orientation.
     let mut k = g.width().max(g.height()) as f32 / w.max(h) as f32;
+    // How far from a hole a pixel of the gain map can still have something of what is in it.
+    let mut edge = 0.0f32;
     if let Some((w, h)) = size {
         // Its share of the photo kept, smooth as in `resized`.
-        let side = |v: u32| ((v as f32 * k).round() as u32).max(1);
-        g = g.resize_exact(side(w), side(h), image::imageops::FilterType::Triangle);
+        let old = g.width();
+        let (gw, gh) = gain_size((old, g.height()), (w, h), k)?;
+        g = g.resize_exact(gw, gh, image::imageops::FilterType::Triangle);
+        edge += (g.width() as f32 / old as f32).max(1.0);
         k = g.width().max(g.height()) as f32 / w.max(h) as f32;
     }
+    let (mut part, mut left) = (false, size.unwrap_or(if turn.sideways() { (h, w) } else { (w, h) }));
     for e in edits {
+        part |= e.turn.upside_down() || e.cuts(left);
+        left = e.crop.pixels();
         let crop = Crop { cx: e.crop.cx * k, cy: e.crop.cy * k, w: e.crop.w * k, h: e.crop.h * k };
+        // Of another shape than its photo, it would grow.
+        crate::pixel_limit::check(crop.w as u64, crop.h as u64)?;
         // ponytail: corners outside the photo take the lowest gain (0), no boost when GainMapMin
         // is 0 as on the phones seen; read hdrgm:GainMapMin if a photo has another one.
+        let whole = if e.turn.sideways() { (g.height(), g.width()) } else { (g.width(), g.height()) };
         Edit { crop, fill: Some([0; 3]), ..*e }.apply(&mut g);
+        // Its pixels no longer lie on whole pixels of the photo: one for the rounding of the crop,
+        // one mixed with its neighbours by the angle.
+        if e.angle != 0.0 || (e.crop.cx, e.crop.cy) != (0.0, 0.0) || (g.width(), g.height()) != whole {
+            edge += 2.0;
+        }
     }
     let (kx, ky) = (g.width() as f32 / image.width() as f32, g.height() as f32 / image.height() as f32);
-    lowest_gain(&mut g, holes, kx, ky);
-    rebuilt(photo, image, o, gain, g, gray, sidecar)
+    let holes: Vec<_> = holes.iter().map(|&[l, t, r, b]| [l - edge / kx, t - edge / ky, r + edge / kx, b + edge / ky]).collect();
+    lowest_gain(&mut g, &holes, kx, ky);
+    rebuilt(photo, image, o, gain, g, gray, (from.0, from.1, part))
 }
 
 /// The photo after Convert and resize (`image`: decoded upright, turned by `turn`, maybe cut to
 /// `cut` (left, top, width, height of the turned photo) and resized) written as JPEG with `o`
 /// and still Ultra HDR (#65): the gain map turned and cut the same way and resized by the same
 /// factor (bilinear: a smooth picture, no halos), at its own quality. The video of a Motion Photo
-/// is not written: the copy is a new, smaller file. `sidecar` as `rebuilt` takes it.
+/// is not written: the copy is a new, smaller file. Cut, no picture of the whole original goes with
+/// it (`Original::edited`). `sidecar` as `rebuilt` takes it.
 pub fn resized(b: &[u8], image: DynamicImage, turn: Turn, cut: Option<(u32, u32, u32, u32)>, o: &Options, sidecar: Option<&[u8]>) -> Result<Vec<u8>, String> {
     let (photo, gain) = split(b).ok_or("not Ultra HDR")?;
     let (w, h) = image::ImageReader::new(std::io::Cursor::new(photo)).with_guessed_format().map_err(|e| e.to_string())?.into_dimensions().map_err(|e| e.to_string())?;
@@ -209,11 +235,11 @@ pub fn resized(b: &[u8], image: DynamicImage, turn: Turn, cut: Option<(u32, u32,
         let (gx, gy) = (at(x).min(g.width() - 1), at(y).min(g.height() - 1));
         g = g.crop_imm(gx, gy, size(cw).min(g.width() - gx), size(ch).min(g.height() - gy));
     }
-    let (gw, gh) = (size(image.width()), size(image.height()));
+    let (gw, gh) = gain_size((g.width(), g.height()), (image.width(), image.height()), k)?;
     if (gw, gh) != (g.width(), g.height()) {
         g = g.resize_exact(gw, gh, image::imageops::FilterType::Triangle);
     }
-    rebuilt(photo, image, o, gain, g, gray, sidecar)
+    rebuilt(photo, image, o, gain, g, gray, (sidecar, cut.is_some(), cut.is_some() || turn.upside_down()))
 }
 
 /// An Ultra HDR original as "Save in another format" needs it to write a JPEG still Ultra HDR
@@ -225,12 +251,13 @@ pub struct Source {
     holes: Vec<[f32; 4]>,
     size: Option<(u32, u32)>,
     sidecar: Option<Vec<u8>>,
+    edited: bool,
 }
 
 impl Source {
     /// `None` if `file` is not an Ultra HDR JPEG. `edits` and `holes` as `edited` takes them.
     pub fn of(file: std::sync::Arc<Vec<u8>>, edits: Vec<Edit>, holes: Vec<[f32; 4]>) -> Option<Source> {
-        is(&file).then_some(Source { file, edits, holes, size: None, sidecar: None })
+        is(&file).then_some(Source { file, edits, holes, size: None, sidecar: None, edited: false })
     }
 
     /// The photo resized in the editor before the edits, as `edited` takes it.
@@ -244,6 +271,11 @@ impl Source {
         Source { sidecar, ..self }
     }
 
+    /// Whether the editor changed the picture (`Original::edited`), more than turning it.
+    pub fn changed(self, edited: bool) -> Source {
+        Source { edited, ..self }
+    }
+
     /// `image` (the original decoded upright, or the editor's result) written as JPEG with `o`,
     /// turned by `o.turn` (the viewer's; the editor's turn is in its edits), with the gain map
     /// done the same way.
@@ -255,22 +287,34 @@ impl Source {
         if self.edits.is_empty() {
             resized(&self.file, image, o.turn, None, &plain, sidecar)
         } else {
-            edited_with(&self.file, image, &self.edits, &self.holes, &plain, self.size, sidecar)
+            edited_with(&self.file, image, &self.edits, &self.holes, &plain, self.size, (sidecar, self.edited))
         }
     }
+}
+
+/// The size of the gain map, now `from`, for a photo resized to `w` × `h`: `k` times it. Refused over
+/// `pixel_limit`, as the picture resized one side at a time on the way: a file can hold a gain
+/// map much larger than its photo, or of another shape.
+fn gain_size(from: (u32, u32), (w, h): (u32, u32), k: f32) -> Result<(u32, u32), String> {
+    let side = |v: u32| ((v as f32 * k).round() as u32).max(1);
+    let (w, h) = (side(w), side(h));
+    crate::pixel_limit::check(w.max(from.0).into(), h.max(from.1).into())?;
+    Ok((w, h))
 }
 
 /// The new photo `image` (encoded with `o`) and gain map `g` (at the old one's quality, grey if
 /// it was) in one Ultra HDR file, each with the segments of the old `photo` and `gain`. The XMP
 /// of the photo's `sidecar` (#24) joins the photo's own (`xmp::joined`): what describes the gain
-/// map stays the photo's, the choice of `o.meta` applies to both.
-fn rebuilt(photo: &[u8], image: DynamicImage, o: &Options, gain: &[u8], mut g: DynamicImage, gray: bool, sidecar: Option<&[u8]>) -> Result<Vec<u8>, String> {
+/// map stays the photo's, the choice of `o.meta` applies to both. `edited`: the editor changed the
+/// picture, and no other of the original's goes with it (`Original::edited`). `part`: a part of it, or
+/// upside down, no longer a panorama (`Original::part`).
+fn rebuilt(photo: &[u8], image: DynamicImage, o: &Options, gain: &[u8], mut g: DynamicImage, gray: bool, (sidecar, edited, part): (Option<&[u8]>, bool, bool)) -> Result<Vec<u8>, String> {
     if gray {
         g = DynamicImage::ImageLuma8(g.to_luma8());
     }
     let like = crate::encode::jpeg_quality::like(gain, Options { format: Format::Jpeg, ..Options::default() });
-    let new_photo = keep_segments(photo, Original::with_meta_beside(image, photo, "", sidecar).encode(o)?, o.meta == crate::meta_strip::Keep::All);
-    let new_gain = keep_segments(gain, Original::with_meta(g, gain).encode(&like)?, true);
+    let new_photo = keep_segments(photo, Original::with_meta_beside(image, photo, "", sidecar).changed(edited).part(part).encode(o)?, o.meta == crate::meta_strip::Keep::All, edited);
+    let new_gain = keep_segments(gain, Original::with_meta(g, gain).changed(edited).encode(&like)?, true, edited);
     assemble(new_photo, &new_gain)
 }
 
@@ -302,7 +346,7 @@ pub(crate) fn split(b: &[u8]) -> Option<(&[u8], &[u8])> {
 /// and offsets written again.
 fn assemble(mut photo: Vec<u8>, gain: &[u8]) -> Result<Vec<u8>, String> {
     set_xmp_length(&mut photo, gain.len())?;
-    let m = mpf(&photo).ok_or("Ultra HDR: MPF lost")?;
+    let m = mpf(&photo).filter(|m| m.inside && m.images == 2).ok_or("Ultra HDR: MPF lost")?;
     let photo_len = photo.len();
     // First the photo (offset 0), then the gain map right after it.
     write_u32(&mut photo, m.table + 4, photo_len as u32, m.little);
@@ -325,13 +369,15 @@ fn one(jpeg: &[u8], turn: Turn, lossless: impl FnOnce(&[u8]) -> Option<Vec<u8>>)
             (Original::with_meta(img, jpeg).encode(&o)?, true)
         }
     };
-    Ok((keep_segments(jpeg, out, true), lossy))
+    Ok((keep_segments(jpeg, out, true, false), lossy))
 }
 
 /// `out` with the APP segments of `from` it does not have, after its own: the encoder writes
 /// only JFIF, EXIF and the colour profile.
 /// `all` false: the metadata was chosen (#55), the EXIF, XMP and IPTC of `from` are not copied.
-fn keep_segments(from: &[u8], mut out: Vec<u8>, all: bool) -> Vec<u8> {
+/// `edited`: the editor changed the picture, and only what keeps it Ultra HDR is copied (the MPF,
+/// the gain map's ISO 21496-1 data); the others may hold a picture of the original.
+fn keep_segments(from: &[u8], mut out: Vec<u8>, all: bool, edited: bool) -> Vec<u8> {
     // A segment is known by its marker and signature ("Exif", "MPF", the XMP namespace…), up to
     // the first zero byte: the EXIF of the turned photo has another orientation.
     let key = |b: &[u8], (m, s, e): (u8, usize, usize)| (m, b[s + 4..e].iter().take(40).take_while(|&&c| c != 0).copied().collect::<Vec<u8>>());
@@ -339,6 +385,7 @@ fn keep_segments(from: &[u8], mut out: Vec<u8>, all: bool) -> Vec<u8> {
     let missing: Vec<u8> = segments(from)
         .into_iter()
         .filter(|&(m, ..)| (0xE0..=0xEF).contains(&m) && (all || !matches!(m, 0xE1 | 0xED)))
+        .filter(|&(m, s, e)| !edited || (m == 0xE2 && (from[s + 4..e].starts_with(b"MPF\0") || from[s + 4..e].starts_with(ISO_GAIN_MAP))))
         // The extended XMP is in the main packet of `out`, or in segments of its own there.
         .filter(|&(m, s, e)| !(m == 0xE1 && from[s + 4..e].starts_with(crate::meta_write::JPEG_XMP_EXT)))
         .filter(|&s| !have.contains(&key(from, s)))
@@ -366,10 +413,13 @@ struct Mpf {
     table: usize,
     images: usize,
     little: bool,
+    /// Its directory and its table are in the segment, as a camera writes them: they are still
+    /// there when the segment is copied to another photo.
+    inside: bool,
 }
 
 fn mpf(b: &[u8]) -> Option<Mpf> {
-    let (_, s, _) = segments(b).into_iter().find(|&(m, s, e)| m == 0xE2 && b[s + 4..e].starts_with(b"MPF\0"))?;
+    let (_, s, end) = segments(b).into_iter().find(|&(m, s, e)| m == 0xE2 && b[s + 4..e].starts_with(b"MPF\0"))?;
     let tiff = s + 8;
     let little = match b.get(tiff..tiff + 2)? {
         b"II" => true,
@@ -382,7 +432,8 @@ fn mpf(b: &[u8]) -> Option<Mpf> {
     let e = (0..count).map(|k| ifd + 2 + k * 12).find(|&e| u16_at(b, e, little) == Some(0xB002))?;
     let len = u32_at(b, e + 4, little)? as usize;
     let table = tiff + u32_at(b, e + 8, little)? as usize;
-    (len.is_multiple_of(16) && table + len <= b.len()).then_some(Mpf { tiff, table, images: len / 16, little })
+    let inside = ifd + 2 + count * 12 <= end && table + len <= end;
+    (len.is_multiple_of(16) && table + len <= b.len()).then_some(Mpf { tiff, table, images: len / 16, little, inside })
 }
 
 /// In the XMP of the photo, the length of the gain map (`Item:Length` of the item whose
@@ -434,9 +485,23 @@ pub(crate) mod tests {
         assert!(is(&file) && other_pictures(&file));
         assert!(is(&filled) && other_pictures(&filled));
         let out = jpeg(64, 48);
-        let kept = keep_segments(&file, out.clone(), true);
+        let kept = keep_segments(&file, out.clone(), true, false);
         assert!(kept.len() > out.len() + 100, "nothing copied from the sample");
-        assert_eq!(keep_segments(&filled, out, true), kept);
+        assert_eq!(keep_segments(&filled, out, true, false), kept);
+    }
+
+    /// Data of another kind between the photo and its gain map: not taken for an Ultra HDR that a
+    /// turn keeps whole, as the file written has the two pictures one after the other. Zeros there
+    /// are only padding.
+    #[test]
+    fn data_before_the_gain_map() {
+        let file = sample(64, 48);
+        let (m, gain) = (mpf_at(&file), parts(&file).unwrap().gain);
+        for (between, known) in [(0u8, true), (7, false)] {
+            let mut f = [&file[..gain], &[between; 100], &file[gain..]].concat();
+            write_u32(&mut f, m.table + 16 + 8, (gain + 100 - m.tiff) as u32, true);
+            assert_eq!((is(&f), other_pictures(&f)), (known, true), "bytes {between} between");
+        }
     }
 
     fn jpeg(w: u32, h: u32) -> Vec<u8> {
@@ -484,6 +549,11 @@ pub(crate) mod tests {
         photo
     }
 
+    /// The Ultra HDR `file` with the gain map `gain`, a JPEG, in place of its own.
+    pub(crate) fn with_gain(file: &[u8], gain: &[u8]) -> Vec<u8> {
+        assemble(split(file).unwrap().0.to_vec(), gain).unwrap()
+    }
+
     /// The XMP of a phone's Ultra HDR photo (the gain map described as a Pixel does it), with
     /// the person's name and `extra` in its description.
     fn phone_xmp(len: usize, extra: &str) -> String {
@@ -505,6 +575,39 @@ pub(crate) mod tests {
     fn xmp_of(jpeg: &[u8]) -> String {
         let (_, s, e) = segments(jpeg).into_iter().find(|&(m, s, e)| m == 0xE1 && jpeg[s + 4..e].starts_with(crate::meta_write::JPEG_XMP)).expect("an XMP");
         String::from_utf8_lossy(&jpeg[s + 4 + crate::meta_write::JPEG_XMP.len()..e]).into_owned()
+    }
+
+    /// Audit 30/12 N31.d3 (D562): a part of an Ultra HDR panorama, or the whole of it upside down, is
+    /// written without the Photo Sphere tags, also with the proportions of the whole; made smaller
+    /// they stay.
+    #[test]
+    fn a_part_of_a_panorama_is_not_one() {
+        use crate::batch::{Job, Size};
+        use crate::meta_strip::Keep;
+        let tags = format!(
+            "<GPano:ProjectionType xmlns:GPano=\"{0}\">equirectangular</GPano:ProjectionType><GPano:FullPanoWidthPixels xmlns:GPano=\"{0}\">400</GPano:FullPanoWidthPixels><GPano:FullPanoHeightPixels xmlns:GPano=\"{0}\">200</GPano:FullPanoHeightPixels>",
+            crate::pano::GPANO
+        );
+        let file = sample_with(400, 200, |len| phone_xmp(len, &tags));
+        let image = crate::decode::decode_full(&file, "a.jpg").unwrap();
+        let kept = |out: Vec<u8>| {
+            assert!(is(&out), "no longer Ultra HDR");
+            xmp_of(split(&out).unwrap().0).contains("ProjectionType")
+        };
+        let whole = Edit { turn: Turn::default(), angle: 0.0, crop: Crop::centred(400.0, 200.0), fill: None };
+        let half = Edit { turn: Turn::default().then(transform::Op::Half), ..whole };
+        for (edit, stays) in [(whole, true), (half, false), (Edit { crop: Crop::centred(200.0, 100.0), ..whole }, false)] {
+            let mut made = image.clone();
+            edit.apply(&mut made);
+            assert_eq!(kept(edited(&file, made, &[edit], &[], None, Keep::All, (None, true)).unwrap()), stays, "{edit:?}");
+        }
+        for (size, stays) in [(Size::Fit(200, 200), true), (Size::Crop(396, 200), false)] {
+            let job = Job { size, format: Some(Format::Jpeg), ..Default::default() };
+            assert_eq!(kept(crate::batch::convert(&file, "a.jpg", &job).unwrap().1), stays, "{size:?}");
+        }
+        // Save in another format, turned in the viewer.
+        let o = Options { format: Format::Jpeg, turn: Turn::default().then(transform::Op::Half), ..Options::default() };
+        assert!(!kept(Source::of(std::sync::Arc::new(file.clone()), Vec::new(), Vec::new()).unwrap().write(&image, &o).unwrap()), "upside down");
     }
 
     /// The copy of an Ultra HDR photo with a sidecar (#24) has what the sidecar says, as every
@@ -530,8 +633,8 @@ pub(crate) mod tests {
             ("resized, no place", batch(job(Some(Format::Jpeg), Turn::default(), Keep::NoPlace)), false),
             ("turned", batch(job(None, cw, Keep::All)), true),
             ("save as", Source::of(std::sync::Arc::new(file.clone()), Vec::new(), Vec::new()).unwrap().beside(side.map(<[u8]>::to_vec)).write(&image, &opts(Keep::All)).unwrap(), true),
-            ("editor", edited(&file, image.clone(), &[edit], &[], None, Keep::All, side).unwrap(), true),
-            ("editor, no place", edited(&file, image.clone(), &[edit], &[], None, Keep::NoPlace, side).unwrap(), false),
+            ("editor", edited(&file, image.clone(), &[edit], &[], None, Keep::All, (side, true)).unwrap(), true),
+            ("editor, no place", edited(&file, image.clone(), &[edit], &[], None, Keep::NoPlace, (side, true)).unwrap(), false),
         ];
         for (name, out, place) in copies {
             let (photo, gain) = split(&out).unwrap_or_else(|| panic!("{name}: no longer Ultra HDR"));
@@ -614,7 +717,7 @@ pub(crate) mod tests {
         let mut img = crate::decode::decode_full(&file, "a.jpg").unwrap();
         let e = Edit { turn: Turn::default().then(transform::Op::Cw), angle: 10.0, crop: Crop::centred(20.0, 40.0), fill: Some([255; 3]) };
         e.apply(&mut img);
-        let out = edited(&file, img, &[e], &[], None, crate::meta_strip::Keep::All, None).unwrap();
+        let out = edited(&file, img, &[e], &[], None, crate::meta_strip::Keep::All, (None, true)).unwrap();
         let p = parts(&out).expect("still Ultra HDR");
         let photo = image::load_from_memory(&out[..p.gain]).unwrap();
         let gain = image::load_from_memory(&out[p.gain..]).unwrap();
@@ -636,7 +739,7 @@ pub(crate) mod tests {
         assert!(is(&motion) && split(&motion) == split(&file));
         assert!(!is(&[file.as_slice(), &[7; 40]].concat()));
         let img = crate::decode::decode_full(&motion, "a.jpg").unwrap();
-        let out = edited(&motion, img, &[Edit { turn: Turn::default(), angle: 0.0, crop: Crop::centred(64.0, 32.0), fill: None }], &[], None, crate::meta_strip::Keep::All, None).unwrap();
+        let out = edited(&motion, img, &[Edit { turn: Turn::default(), angle: 0.0, crop: Crop::centred(64.0, 32.0), fill: None }], &[], None, crate::meta_strip::Keep::All, (None, true)).unwrap();
         assert!(is(&out) && !out.windows(4).any(|w| w == b"ftyp"));
         let cw = Turn::default().then(transform::Op::Cw);
         let (out, _) = turned(&motion, cw, None).unwrap().unwrap();
@@ -727,6 +830,63 @@ pub(crate) mod tests {
         fitted(&out[..p.gain], 16);
     }
 
+    /// A gain map that declares more pixels than EyeCanSee opens (made up): the photo is refused
+    /// with that error before any memory is asked for, turned, resized or edited.
+    #[test]
+    fn huge_gain_map_refused() {
+        let file = sample(64, 32);
+        // Neither of whole blocks nor within the limit, so that nothing turns it as it is.
+        let huge = with_gain(&file, &transform::tests::declared(split(&file).unwrap().1, 60001, 60001));
+        let image = || DynamicImage::new_rgb8(64, 32);
+        let turn = Turn::default().then(transform::Op::Cw);
+        let results = [
+            turned(&huge, turn, None).unwrap().map(|r| r.0),
+            resized(&huge, image(), turn, None, &Options::default(), None),
+            edited(&huge, image(), &[], &[], None, crate::meta_strip::Keep::All, (None, true)),
+        ];
+        for r in results {
+            assert!(r.as_ref().is_err_and(|e| crate::pixel_limit::is_too_large(e)), "{r:?}");
+        }
+    }
+
+    /// The size of a new gain map: its share of the photo, but never over the limit, nor by way of a
+    /// picture over it (a gain map much larger than its photo, or of another shape; sizes made up).
+    #[test]
+    fn new_gain_map_within_the_limit() {
+        assert_eq!(gain_size((1008, 756), (2016, 1512), 0.25), Ok((504, 378)));
+        assert_eq!(gain_size((16, 16), (1, 1), 0.01), Ok((1, 1)));
+        for (from, photo, k) in [((20000, 20000), (10000, 10000), 200.0), ((65535, 16), (1, 30), 4096.0), ((16, 16), (u32::MAX, u32::MAX), 1.0)] {
+            let r = gain_size(from, photo, k);
+            assert!(r.as_ref().is_err_and(|e| crate::pixel_limit::is_too_large(e)), "{r:?}");
+        }
+    }
+
+    /// The table of pictures outside the MPF segment (here in a comment after it, made up): in the
+    /// photo written again those places hold other bytes. Not taken for Ultra HDR, nor written.
+    #[test]
+    fn table_outside_its_segment() {
+        let file = sample(64, 32);
+        let (photo, gain) = split(&file).unwrap();
+        let m = mpf_at(photo);
+        let (_, _, e) = segments(photo).into_iter().find(|&(m, s, e)| m == 0xE2 && photo[s + 4..e].starts_with(b"MPF\0")).unwrap();
+        let comment = segment(0xFE, &photo[m.table..m.table + 32]);
+        let mut moved = [&photo[..e], &comment, &photo[e..]].concat();
+        // The field of the table: at 10 in the TIFF, its place at 18.
+        write_u32(&mut moved, m.tiff + 18, (e + 4 - m.tiff) as u32, true);
+        let end = moved.len();
+        write_u32(&mut moved, e + 4 + 4, end as u32, true);
+        write_u32(&mut moved, e + 4 + 16 + 8, (end - m.tiff) as u32, true);
+        let whole = [&moved[..], gain].concat();
+        assert!(!is(&whole), "taken for Ultra HDR");
+        assert!(other_pictures(&whole), "its pictures are still seen");
+        assert!(turned(&whole, Turn::default().then(transform::Op::Cw), None).is_none());
+        assert!(assemble(moved, gain).is_err());
+        // Nor with another number of pictures than two.
+        let mut one = photo.to_vec();
+        write_u32(&mut one, m.tiff + 14, 16, true);
+        assert!(assemble(one, gain).is_err());
+    }
+
     /// Save in another format (#66): from the viewer, turned and at the quality chosen, the gain
     /// map turned with the photo; from the editor, cropped as the photo. Still Ultra HDR, lengths
     /// right; a plain JPEG is no source.
@@ -784,7 +944,7 @@ pub(crate) mod tests {
             let (w, h) = (img.width() as f32, img.height() as f32);
             let e = Edit { turn: Turn::default(), angle: 7.5, crop: crate::rotate::inside(w, h, 7.5, w / h), fill: Some([255; 3]) };
             e.apply(&mut img);
-            let out = edited(&b, img, &[e], &[], None, crate::meta_strip::Keep::All, None).unwrap();
+            let out = edited(&b, img, &[e], &[], None, crate::meta_strip::Keep::All, (None, true)).unwrap();
             assert!(is(&out), "{}", path.display());
             std::fs::write(std::path::Path::new(&out_dir).join(path.file_name().unwrap()), &out).unwrap();
         }

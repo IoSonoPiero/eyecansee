@@ -10,7 +10,7 @@ use eframe::egui::{self, Key};
 use crate::confirm::FollowArea;
 use crate::crypt::{self, AGE, Promise, SecretString, ZIP_AGE};
 use crate::crypt_job::{self, Ended, Encrypt, ReadSides, Sides};
-use crate::{App, ask_look, icons, servers};
+use crate::{App, ask_look, icons};
 
 /// The window. No `Debug`: it holds the password being typed.
 pub(crate) struct Window {
@@ -30,6 +30,8 @@ pub(crate) struct Window {
     pub(crate) name: String,
     pub(crate) first: String,
     pub(crate) again: String,
+    /// How strong `first` is (`vault_page::strength`).
+    strength: Option<u8>,
     shown: bool,
     focus: bool,
     pub(crate) destroy: bool,
@@ -68,7 +70,7 @@ impl Window {
             }
             None => _ = sides.set(Sides::default()),
         }
-        Some(Window { base, items, sides, read, settled: false, dir, end, name, first: String::new(), again: String::new(), shown: false, focus: true, destroy: true, skip_check: false, promise })
+        Some(Window { base, items, sides, read, settled: false, dir, end, name, first: String::new(), again: String::new(), strength: None, shown: false, focus: true, destroy: true, skip_check: false, promise })
     }
 
     /// The sidecars counted, once: a photo and its own are two files, an archive.
@@ -217,9 +219,9 @@ impl App {
         }
         ui.add_space(8.0);
         ui.label(t("crypt-password"));
-        crate::password_form::password_row(ui, &mut w.first, &mut w.shown, &mut w.focus, false, Some(&t("crypt-show")));
+        let changed = crate::password_form::password_row(ui, &mut w.first, &mut w.shown, &mut w.focus, false, (&t("crypt-password"), &t("crypt-show")), true);
+        let score = crate::vault_page::strength(&mut w.strength, changed, &w.first);
         if !w.first.is_empty() {
-            let score = servers::vault::strength(&w.first);
             // The word beside the bar: on its colour it could not be read in the light theme.
             ui.horizontal(|ui| {
                 let word = ui.label(t(&format!("vault-strength-{score}")));

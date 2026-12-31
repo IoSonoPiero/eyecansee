@@ -47,6 +47,25 @@ pub fn fit_irb(irb: &[u8]) -> Option<Vec<u8>> {
     (!kept.is_empty()).then_some(kept)
 }
 
+/// The Photoshop block of a picture the editor changed: only the resources known to hold no picture
+/// (resolution 1005, copyright flag 1034 and address 1035, the IPTC without its preview and its
+/// digest). The others may: a copy of the EXIF (1058) or of the XMP (1060), what a plug-in keeps.
+pub fn irb_without_pictures(irb: &[u8]) -> Option<Vec<u8>> {
+    let old = iim(irb).unwrap_or_default();
+    let new = crate::meta_strip::iim_without_pictures(old);
+    let kept: Vec<u8> = resources(irb)
+        .into_iter()
+        .flat_map(|(id, r)| match id {
+            IPTC if !new.is_empty() => resource(IPTC, &new),
+            // Still current of the IPTC written, if it was.
+            IPTC_DIGEST if data(r).is_some_and(|d| digest_current(old, d)) => resource(IPTC_DIGEST, &md5::compute(&new).0),
+            1005 | 1034 | 1035 | IPTC_DIGEST => r.to_vec(),
+            _ => Vec::new(),
+        })
+        .collect();
+    (!kept.is_empty()).then_some(kept)
+}
+
 /// The IPTC-IIM of a Photoshop block.
 pub fn iim(irb: &[u8]) -> Option<&[u8]> {
     resources(irb).into_iter().find(|(id, _)| *id == IPTC).and_then(|(_, r)| data(r))
@@ -192,7 +211,8 @@ pub(crate) fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
 
 /// A JPEG whose segments were copied from its original (lossless turn): XMP made to fit `w` × `h`
 /// and the Photoshop block without the original's thumbnails. An XMP that no longer fits its
-/// segment once made to fit is written again whole, split as in every JPEG written (#217).
+/// segment once made to fit is written again whole, split as in every JPEG written (#217), or left
+/// as it was when it cannot be split.
 /// `upside`: the picture was turned upside down, and the Photo Sphere tags go (`xmp::without_pano`).
 pub fn fit_jpeg_segments(jpeg: &[u8], w: u32, h: u32, upside: bool) -> Vec<u8> {
     let mut out = jpeg[..2.min(jpeg.len())].to_vec();
@@ -201,7 +221,7 @@ pub fn fit_jpeg_segments(jpeg: &[u8], w: u32, h: u32, upside: bool) -> Vec<u8> {
     let main = segments.iter().find_map(|&(m, s, e)| if m == 0xE1 { jpeg[s + 4..e].strip_prefix(JPEG_XMP) } else { None });
     let fit = |x: &[u8]| if upside { crate::xmp::fit(Some(&crate::xmp::without_pano(x)), w, h, None) } else { crate::xmp::fit(Some(x), w, h, None) };
     let fitted = main.and_then(fit);
-    let split = fitted.as_ref().filter(|x| x.len() > JPEG_XMP_MAX).and_then(|_| fit(&jpeg_xmp_whole(jpeg)?)).map(|x| jpeg_xmp_segments(&x));
+    let split = fitted.as_ref().filter(|x| x.len() > JPEG_XMP_MAX).and_then(|_| fit(&jpeg_xmp_whole(jpeg)?)).map(|x| jpeg_xmp_segments(&x)).filter(|b| !b.is_empty());
     for (marker, s, e) in segments {
         let body = &jpeg[s + 4..e];
         if let Some(bodies) = split.as_ref().filter(|_| marker == 0xE1 && (body.starts_with(JPEG_XMP) || body.starts_with(JPEG_XMP_EXT))) {
@@ -213,7 +233,8 @@ pub fn fit_jpeg_segments(jpeg: &[u8], w: u32, h: u32, upside: bool) -> Vec<u8> {
             continue;
         }
         let new = if marker == 0xE1 && body.starts_with(JPEG_XMP) {
-            fitted.as_ref().map(|x| [JPEG_XMP, x].concat())
+            // One that has no room and cannot be split stays as it was (audit N15.d3).
+            fitted.as_ref().map(|x| if x.len() <= JPEG_XMP_MAX { [JPEG_XMP, x].concat() } else { body.to_vec() })
         } else if marker == 0xED && body.starts_with(JPEG_PHOTOSHOP) {
             fit_irb(&body[JPEG_PHOTOSHOP.len()..]).map(|x| [JPEG_PHOTOSHOP, &x].concat())
         } else {
@@ -545,6 +566,28 @@ pub fn tiff_fields(exif: &[u8]) -> Vec<(Dir, u16, tiff::tags::Type, Vec<u8>)> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+
+    /// Audit N15.d3: a photo turned without loss whose XMP, once made to fit, has no room in its
+    /// segment and cannot be split keeps the one it had (ratings, keywords), rather than none.
+    #[test]
+    fn an_xmp_that_cannot_be_split_stays_as_it_was() {
+        use super::{JPEG_XMP, JPEG_XMP_MAX, app1, fit_jpeg_segments};
+        let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+        // One of the properties that stay in the main packet, long to a few bytes from the most
+        // there can be (made up): a size of one digit becomes one of five.
+        let packet = |fill: usize| {
+            format!(
+                "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"{rdf}\"><rdf:Description rdf:about=\"\" xmlns:tiff=\"http://ns.adobe.com/tiff/1.0/\" xmlns:hdrgm=\"http://ns.adobe.com/hdr-gain-map/1.0/\" tiff:ImageWidth=\"1\" tiff:ImageLength=\"1\" hdrgm:MadeUp=\"{}\"/></rdf:RDF></x:xmpmeta>",
+                "a".repeat(fill)
+            )
+        };
+        let xmp = packet(JPEG_XMP_MAX - packet(0).len());
+        assert_eq!(xmp.len(), JPEG_XMP_MAX);
+        let jpeg = [&[0xFF, 0xD8][..], &app1(&[JPEG_XMP, xmp.as_bytes()].concat()), &[0xFF, 0xDA, 0, 2, 0xFF, 0xD9]].concat();
+        assert!(crate::xmp::fit(Some(xmp.as_bytes()), 12345, 12345, None).is_some_and(|x| x.len() > JPEG_XMP_MAX), "it does not fit any more");
+        let out = fit_jpeg_segments(&jpeg, 12345, 12345, false);
+        assert!(super::jpeg_xmp_whole(&out).as_deref() == Some(xmp.as_bytes()), "the XMP went");
+    }
 
     /// In a TIFF the IPTC is padded to 4 bytes, in the Photoshop block too, and a current digest
     /// stays current; one already out of date is left as it was.

@@ -147,11 +147,10 @@ pub fn export_file(bytes: &[u8], name: &str, sibling: crate::model::Sibling, kin
         notes.push(crate::model_limit::BEYOND_EXPORT);
     }
     notes.extend(lost(&mesh, kind));
-    let cancelled = || crate::model_export_job::CANCELLED.to_string();
     if !tick(0.0) {
         return Err(cancelled());
     }
-    Ok((export_with(&mesh, kind, tick, beside).ok_or_else(cancelled)?, notes))
+    Ok((export_with(&mesh, kind, tick, beside)?, notes))
 }
 
 /// The files an export makes: the model, and the files next to it (an OBJ's `.mtl` and
@@ -267,19 +266,28 @@ pub fn export_made(mesh: &Mesh, kind: Kind) -> Made {
     export_with(mesh, kind, &|_| true, &Beside { stem: "x", free: &|n| n.to_string() }).unwrap()
 }
 
-/// The files of `mesh` as `kind`, telling `tick` how far it is; `None` when `tick` stopped it.
-pub fn export_with(mesh: &Mesh, kind: Kind, tick: Tick, beside: &Beside) -> Option<Made> {
+/// The error of an export that `tick` stopped.
+fn cancelled() -> String {
+    crate::model_export_job::CANCELLED.to_string()
+}
+
+/// The files of `mesh` as `kind`, telling `tick` how far it is; `cancelled` when `tick` stopped it.
+pub fn export_with(mesh: &Mesh, kind: Kind, tick: Tick, beside: &Beside) -> Result<Made, String> {
     let scale = match (kind, mesh.unit) {
         (Kind::Glb, Some(u)) => metres(u).unwrap_or(1.0),
         _ => 1.0,
     };
     let v = View { mesh, z_up: matches!(kind, Kind::Stl | Kind::Ply), scale };
-    let alone = |main: Option<Vec<u8>>| main.map(|main| Made { main, beside: Vec::new() });
+    let alone = |main: Option<Vec<u8>>| main.map(|main| Made { main, beside: Vec::new() }).ok_or_else(cancelled);
     match kind {
         Kind::Stl => alone(stl(&v, tick)),
-        Kind::Obj => crate::model_export_obj::obj(&v, tick, beside),
+        Kind::Obj => crate::model_export_obj::obj(&v, tick, beside).ok_or_else(cancelled),
         Kind::Ply => alone(ply(&v, tick)),
-        Kind::Glb => alone(glb(&v, tick)),
+        Kind::Glb => {
+            // Before anything is made: the data of the triangles alone.
+            glb_lengths(0, glb_data(mesh))?;
+            glb(&v, tick).map(|main| Made { main, beside: Vec::new() })
+        }
     }
 }
 
@@ -451,7 +459,7 @@ impl Bin {
 }
 
 /// The triangles grouped by picture and surface: one glTF primitive each, with its material.
-fn glb(v: &View, tick: Tick) -> Option<Vec<u8>> {
+fn glb(v: &View, tick: Tick) -> Result<Vec<u8>, String> {
     let m = v.mesh;
     let mut groups: BTreeMap<(u16, u16), Vec<usize>> = BTreeMap::new();
     for t in 0..m.tris.len() {
@@ -461,7 +469,7 @@ fn glb(v: &View, tick: Tick) -> Option<Vec<u8>> {
     let (mut primitives, mut materials) = (Vec::new(), Vec::new());
     let mut written = 0;
     for (&(tex, surface), tris) in &groups {
-        let attributes = glb_attributes(v, &mut bin, tris, (written, tick))?;
+        let attributes = glb_attributes(v, &mut bin, tris, (written, tick)).ok_or_else(cancelled)?;
         written += tris.len();
         let material = if tex > 0 || surface > 0 {
             materials.push(glb_material(m, tex, surface));
@@ -500,17 +508,34 @@ fn glb(v: &View, tick: Tick) -> Option<Vec<u8>> {
     while !json.len().is_multiple_of(4) {
         json.push(b' ');
     }
+    let [whole, json_len, bin_len] = glb_lengths(json.len() as u64, bin.bytes.len() as u64)?;
     let mut out = Vec::with_capacity(28 + json.len() + bin.bytes.len());
     out.extend(b"glTF");
     out.extend(2u32.to_le_bytes());
-    out.extend((12 + 8 + json.len() as u32 + 8 + bin.bytes.len() as u32).to_le_bytes());
-    out.extend((json.len() as u32).to_le_bytes());
+    out.extend(whole.to_le_bytes());
+    out.extend(json_len.to_le_bytes());
     out.extend(b"JSON");
     out.extend(json);
-    out.extend((bin.bytes.len() as u32).to_le_bytes());
+    out.extend(bin_len.to_le_bytes());
     out.extend(b"BIN\0");
     out.extend(bin.bytes);
-    Some(out)
+    Ok(out)
+}
+
+/// The lengths a GLB gives of itself, its JSON and its data, in 32 bits: an error beyond them, where
+/// they started again from 0 and nothing opened the file (audit 30/12, C30.4).
+fn glb_lengths(json: u64, bin: u64) -> Result<[u32; 3], String> {
+    let whole = json.saturating_add(bin).saturating_add(28);
+    let [Ok(whole), Ok(json), Ok(bin)] = [whole, json, bin].map(u32::try_from) else {
+        return Err(crate::model_limit::too_many(crate::model_limit::GLB_TOO_LARGE, u32::MAX));
+    };
+    Ok([whole, json, bin])
+}
+
+/// The bytes of a GLB's data that its triangles take (`glb_attributes`): 4 for each number.
+fn glb_data(m: &Mesh) -> u64 {
+    let numbers = 9 + if m.normals.is_empty() { 0 } else { 9 } + if m.colors.is_empty() { 0 } else { 9 };
+    4 * (numbers * m.tris.len() as u64 + 6 * m.uv.len().min(m.tris.len()) as u64)
 }
 
 /// Positions, normals, picture coordinates and colours of the triangles `tris`, each its own
@@ -692,7 +717,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_MODELS"]
     fn model_export_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_MODELS") else { return };
+        let dir = std::env::var("EYECANSEE_MODELS").expect("EYECANSEE_MODELS");
         let mut stack = vec![std::path::PathBuf::from(dir)];
         while let Some(d) = stack.pop() {
             for f in std::fs::read_dir(&d).unwrap().flatten() {
@@ -727,7 +752,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_AXES"]
     fn axes_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_AXES") else { return };
+        let dir = std::env::var("EYECANSEE_AXES").expect("EYECANSEE_AXES");
         for f in std::fs::read_dir(dir).unwrap().flatten() {
             let name = f.path().to_string_lossy().to_string();
             if !crate::model::is_model(&name) {
@@ -830,7 +855,8 @@ pub(crate) mod tests {
     }
 
     /// Audit 6.16: the files next to an OBJ never take the name of one already there: "x.png"
-    /// taken, the picture is "x (2).png", and the `.mtl` names it.
+    /// taken, the picture gets the name given for it (here "x_2.png"; the names given for real:
+    /// `model_export_job`), and the `.mtl` names it.
     #[test]
     fn audit_6_16_obj_names_beside_free() {
         let taken = ["x.png"];
@@ -929,7 +955,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "a measure: EYECANSEE_BIG_KIND, in --release"]
     fn export_big_live() {
-        let Some(kind) = std::env::var("EYECANSEE_BIG_KIND").ok().and_then(|k| Kind::of_ext(&k)) else { return };
+        let kind = Kind::of_ext(&std::env::var("EYECANSEE_BIG_KIND").expect("EYECANSEE_BIG_KIND")).expect("a format to write");
         let n = 2236u32;
         let mut ply = format!("ply\nformat binary_little_endian 1.0\nelement vertex {}\nproperty float x\nproperty float y\nproperty float z\nelement face {}\nproperty list uchar uint vertex_indices\nend_header\n", (n + 1) * (n + 1), 2 * n * n).into_bytes();
         for i in 0..=n {
@@ -1023,6 +1049,31 @@ pub(crate) mod tests {
         }
     }
 
+    /// Audit 30/12, C30.4: a GLB gives its lengths in 32 bits, and beyond 4 GiB they started again
+    /// from zero: a file that nothing opens, said to be exported.
+    #[test]
+    fn a_glb_beyond_its_lengths_is_not_written() {
+        assert_eq!(glb_lengths(100, 1000), Ok([1128, 100, 1000]));
+        let most = u64::from(u32::MAX) - 28;
+        assert_eq!(glb_lengths(1000, most - 1000), Ok([u32::MAX, 1000, u32::MAX - 1028]));
+        for (json, bin) in [(1000, most - 999), (0, 1 << 32), (1 << 32, 0), (100, u64::MAX)] {
+            assert!(glb_lengths(json, bin).is_err_and(|e| e.starts_with(crate::model_limit::GLB_TOO_LARGE)), "{json} {bin}");
+        }
+        let e = glb_lengths(0, 1 << 32).unwrap_err();
+        for (lang, said) in [("en", "The new GLB would be too large: at most 4 GB."), ("it", "Il nuovo GLB sarebbe troppo grande: al massimo 4 GB.")] {
+            let i18n = crate::i18n::I18n::new(lang);
+            assert_eq!(i18n.load_error(&e), said);
+            // In the list of the end, the same words: no capital, no full stop.
+            let brief = i18n.brief_load(&e).unwrap();
+            assert_eq!(brief.to_lowercase(), said.trim_end_matches('.').to_lowercase());
+        }
+        // What is told before anything is made is what the triangles then take.
+        let m = pictured();
+        let mut bin = Bin::default();
+        glb_attributes(&View { mesh: &m, z_up: false, scale: 1.0 }, &mut bin, &(0..m.tris.len()).collect::<Vec<_>>(), (0, &|_| true)).unwrap();
+        assert_eq!(glb_data(&m), bin.bytes.len() as u64);
+    }
+
     /// #312: every writer stops when told to, also on a model of one material (glTF wrote a
     /// material's triangles before asking), and says how far it is on the way.
     #[test]
@@ -1035,7 +1086,7 @@ pub(crate) mod tests {
                 seen.borrow_mut().push(f);
                 f < 0.3
             };
-            assert!(export_with(&m, kind, &stop, &Beside { stem: "x", free: &|n| n.to_string() }).is_none(), "{kind:?} did not stop");
+            assert!(export_with(&m, kind, &stop, &Beside { stem: "x", free: &|n| n.to_string() }).is_err_and(|e| e == crate::model_export_job::CANCELLED), "{kind:?} did not stop");
             assert!(seen.borrow().len() >= 2, "{kind:?}: {:?}", seen.borrow());
         }
     }

@@ -87,7 +87,6 @@ fn audit_5_1_save_as_cancelled_becomes_the_editors_photo() {
     }
     let dir = crate::audit_family_1::guard().join("five-one");
     std::fs::create_dir_all(&dir).unwrap();
-    // Large enough that the result of Save as… takes a moment to make.
     image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4000, 3000, image::Rgb([128, 128, 128]))).save(dir.join("a.png")).unwrap();
     let mut h = Harness::new(&dir);
     editor(&mut h, "a.png");
@@ -95,25 +94,28 @@ fn audit_5_1_save_as_cancelled_becomes_the_editors_photo() {
     let read = w.full.clone().unwrap();
     let side = w.doc.objects.len();
     w.doc.objects.push(Obj { shape: Shape::Cover(Area { centre: Pt::new(0.0, 0.0), w: 4000.0, h: 3000.0, rot: 0.0 }), style: Style { color: [255, 0, 0], ..Style::default() } });
-    // Ctrl+Shift+S, then Esc at once.
+    // Ctrl+Shift+S, then Esc before the result comes: it is held until then.
+    let (held, results) = std::sync::mpsc::channel();
+    let tx = std::mem::replace(&mut h.app.tx, held);
     h.key_with(egui::Key::S, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
     assert!(h.app.convert.is_some(), "Save as… open");
     let dropped = crate::convert::dropped();
+    h.app.tx = tx;
     h.key(egui::Key::Escape);
     let closed_before = h.app.convert.is_none() && h.app.editor.as_ref().unwrap().full.as_ref().is_some_and(|f| std::sync::Arc::ptr_eq(f, &read));
-    eprintln!("Save as… closed with Esc before its result came: {closed_before}");
-    assert!(closed_before, "race lost (the result came first): run again");
-    let start = std::time::Instant::now();
+    assert!(closed_before, "Esc did not close Save as…, or the editor's photo changed before the result came");
+    let wait = crate::test_wait::Wait::within(60);
     // Until the result came and went to no page, or it took the editor's photo.
-    while start.elapsed() < crate::test_wait::limit(crate::test_wait::SECS) && crate::convert::dropped() == dropped && h.app.editor.as_ref().unwrap().full.as_ref().is_some_and(|f| std::sync::Arc::ptr_eq(f, &read)) {
+    while !wait.over() && crate::convert::dropped() == dropped && h.app.editor.as_ref().unwrap().full.as_ref().is_some_and(|f| std::sync::Arc::ptr_eq(f, &read)) {
+        results.try_iter().for_each(|m| h.app.tx.send(m).unwrap());
         h.frame(Vec::new());
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(crate::convert::dropped() > dropped || !std::sync::Arc::ptr_eq(h.app.editor.as_ref().unwrap().full.as_ref().unwrap(), &read), "the result of Save as… never came");
     let w = h.app.editor.as_ref().unwrap();
     let now = w.full.clone().unwrap();
     let px = now.image.to_rgb8().get_pixel(2000, 1500).0;
-    eprintln!("after {:.1?}: the editor's photo replaced {}, its middle pixel {px:?} (read: [128, 128, 128]); objects on the page {} (before the cover {side})", start.elapsed(), !std::sync::Arc::ptr_eq(&now, &read), w.doc.objects.len());
+    eprintln!("the editor's photo replaced {}, its middle pixel {px:?} (read: [128, 128, 128]); objects on the page {} (before the cover {side})", !std::sync::Arc::ptr_eq(&now, &read), w.doc.objects.len());
     assert!(std::sync::Arc::ptr_eq(&now, &read), "the photo of the editor is now the result of Save as… (middle pixel {px:?})");
 }
 
@@ -191,7 +193,7 @@ fn audit_5_11_overwrite_drops_the_video_without_a_word() {
     assert!(p.over, "Overwrite");
     assert!(p.plan.beyond.video, "the video found");
     let losses = h.app.losses(&p.plan, true);
-    let said = ["video", "motion", "depth"].iter().any(|w| losses.to_lowercase().contains(w));
+    let said = ["video", "motion"].iter().any(|w| losses.to_lowercase().contains(w));
     h.key(enter());
     h.until(|app| app.saving.is_empty() && app.editor.as_ref().is_some_and(|w| w.ready.is_none()), "the file written");
     for _ in 0..5 {
@@ -219,15 +221,29 @@ fn late_confirmation_goes_to_no_other_page() {
     h.key_with(egui::Key::S, egui::Modifiers::COMMAND);
     h.until(|app| app.editor.as_ref().is_some_and(|w| w.ready.is_some()), "the confirmation");
     let w = h.app.editor.as_mut().unwrap();
-    let (path, prepared) = (w.path.clone(), w.ready.take().unwrap().0);
+    let (asked, prepared) = (w.asked, w.ready.take().unwrap().0);
     // Closed without saving, opened again on the same picture; the answer of the first comes now.
     h.app.editor = None;
     editor(&mut h, "a.png");
-    h.app.tx.send(crate::loader::Msg::EditPrepared(path, Ok(prepared))).unwrap();
+    h.app.tx.send(crate::loader::Msg::EditPrepared(asked, Ok(prepared))).unwrap();
     for _ in 0..5 {
         h.frame(Vec::new());
     }
     assert!(h.app.editor.as_ref().unwrap().ready.is_none(), "the confirmation of the page closed shown on the new one");
+    // Nor why it could not be made, nor what it wrote, to the new one being prepared or saved: its
+    // path may be the same in another place.
+    let w = h.app.editor.as_mut().unwrap();
+    let target = w.path.clone();
+    w.preparing = true;
+    w.overwritten.start(target.clone(), w.doc.clone());
+    h.app.on_edit_prepared(asked, Err(("error-detail", "made up".into())));
+    h.app.on_edit_written(asked, super::Written::of(target.clone(), b"made up"), true);
+    assert!(h.app.editor.as_ref().is_some_and(|w| w.preparing) && h.app.error.is_none(), "the error of the page closed");
+    let now = h.app.editor.as_ref().unwrap();
+    assert_eq!(now.overwritten.sending.as_ref().map(|m| m.sha), Some([0; 32]), "what the page closed wrote");
+    // The end of a save of that path elsewhere is not the end of its own.
+    h.app.edit_saved("made-up://elsewhere/", &target, true);
+    assert!(h.app.editor.as_ref().is_some_and(|w| w.overwritten.done.is_none()), "ended by a save of another place");
 }
 
 /// RF: the photo turned in the viewer, the editor opened on it and something drawn, then `save`;
@@ -272,4 +288,191 @@ fn editor_saves_never_show_the_turn_undone() {
         h.app.settings.edit_main_overwrite = true;
         confirmed(h);
     });
+}
+
+/// "Close anyway" while Overwrite writes over the original: it is there when its folder is opened again.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn closed_anyway_the_original_is_there() {
+    use crate::audit_family_1::{guard, own_folder_phases, phase};
+    use crate::save_dialogs::closing_tests::{left_half_written, opened_again};
+    if own_folder_phases("edit_page::save::audit::closed_anyway_the_original_is_there", &[], &["close", "open"]) {
+        return;
+    }
+    let (file, other) = (guard().join("edit-anyway/a.png"), guard().join("edit-anyway/b.png"));
+    if phase() == "open" {
+        assert_eq!(opened_again(&file), std::fs::read(other).unwrap());
+        return;
+    }
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    let (h, write) = overwriting("edit-anyway");
+    std::fs::copy(&file, &other).unwrap();
+    left_half_written(h, write, &file);
+}
+
+/// "Close anyway" while the editor's copy is written: under a new name there is no original to speak
+/// of; an update of the copy goes over the one before (D390).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_new_copy_closed_anyway_names_no_original() {
+    use crate::replace::seen::meanwhile::{Held, held};
+    if crate::audit_family_1::own_folder("edit_page::save::audit::a_new_copy_closed_anyway_names_no_original") {
+        return;
+    }
+    let save = |h: &mut Harness, x: f32| -> Held {
+        h.app.editor.as_mut().unwrap().doc.objects.push(cover(x, [255, 0, 0]));
+        h.key_with(egui::Key::S, egui::Modifiers::COMMAND);
+        h.until(|app| app.editor.as_ref().is_some_and(|w| w.ready.is_some()), "the confirmation");
+        let write = held(&h.app.editor.as_ref().unwrap().ready.as_ref().unwrap().0.target);
+        h.key(enter());
+        h.until(|_| write.begun(), "the copy being written");
+        write
+    };
+    for again in [false, true] {
+        let mut h = Harness::new(&folder(&format!("edit-copy-anyway-{again}"), &["a.png"]));
+        editor(&mut h, "a.png");
+        let mut write = save(&mut h, -2.0);
+        if again {
+            write.go();
+            h.until(|app| app.saving.is_empty(), "the copy written");
+            write = save(&mut h, 2.0);
+        }
+        assert_eq!(h.app.saving.len(), 1);
+        // What the question says is looked at there.
+        crate::save_dialogs::closing_tests::press_close_anyway(&mut h);
+        write.go();
+    }
+}
+
+/// The editor on a.png of the folder `name`, a cover drawn, Overwrite being written, held half way.
+fn overwriting(name: &str) -> (Harness, crate::replace::seen::meanwhile::Held) {
+    let mut h = Harness::new(&folder(name, &["a.png"]));
+    (h.app.settings.edit_main_overwrite, h.app.settings.local_permanent) = (true, false);
+    editor(&mut h, "a.png");
+    h.app.editor.as_mut().unwrap().doc.objects.push(cover(0.0, [255, 0, 0]));
+    let write = crate::replace::seen::meanwhile::held(&h.app.editor.as_ref().unwrap().path);
+    h.key_with(egui::Key::S, egui::Modifiers::COMMAND);
+    h.until(|app| app.editor.as_ref().is_some_and(|w| w.ready.is_some()), "the confirmation");
+    h.key(enter());
+    h.until(|_| write.begun(), "the original being written over");
+    (h, write)
+}
+
+/// Something drawn once the save has begun, then "Close anyway": the editor asks about it first.
+/// Cancel, and everything stays open, the drawing too, also when the save ends.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn drawn_during_the_save_it_is_asked_about() {
+    if crate::audit_family_1::own_folder("edit_page::save::audit::drawn_during_the_save_it_is_asked_about") {
+        return;
+    }
+    let (mut h, write) = overwriting("edit-drawn-after");
+    h.app.editor.as_mut().unwrap().doc.objects.push(cover(2.0, [0, 0, 255]));
+    crate::save_dialogs::closing_tests::press_close_anyway(&mut h);
+    assert!(!h.close(), "closed over a change not saved");
+    let open = |h: &Harness| h.app.editor.as_ref().map(|w| (w.leaving, w.doc.objects.len()));
+    h.frame(Vec::new());
+    assert_eq!(open(&h), Some((true, 2)), "not asked about, or the drawing lost");
+    h.key(egui::Key::Escape);
+    write.go();
+    h.until(|app| app.saving.is_empty(), "the save ended");
+    for _ in 0..5 {
+        h.frame(Vec::new());
+        assert!(open(&h) == Some((false, 2)) && !h.commands.contains(&egui::ViewportCommand::Close), "Cancel: {:?}", open(&h));
+    }
+}
+
+/// "Close EyeCanSee" with the editor open, in the questions that close at once: during a deletion, to
+/// a phone at work alone; and "Close anyway" during a Save as… to a phone opened from the editor, whose
+/// drawing is in no file: asked about first.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_close_goes_through_the_editor() {
+    use crate::save_dialogs::closing_tests::{goes, press_close_anyway};
+    if crate::audit_family_1::own_folder("edit_page::save::audit::the_close_goes_through_the_editor") {
+        return;
+    }
+    let closing = |h: &Harness| h.commands.contains(&egui::ViewportCommand::Close);
+    let _working = crate::mtp::copying_for_tests("Internal storage/DCIM/big.mp4", 40);
+    for how in ["delete", "phone"] {
+        let mut h = Harness::new(&folder(&format!("edit-close-{how}"), &["a.png"]));
+        editor(&mut h, "a.png");
+        // Made up, never ending.
+        if how == "delete" {
+            h.app.deleting.left = 1;
+        } else {
+            h.app.transfer = Some((Default::default(), false, "mtp://TESTPHONE/".into(), "Internal storage/Download/".into()));
+        }
+        assert!(!h.close(), "{how}: nothing asked");
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        h.key(egui::Key::ArrowLeft);
+        h.key(egui::Key::Enter);
+        assert!(closing(&h), "{how}: Close EyeCanSee");
+        goes(&mut h);
+    }
+    crate::mtp::stay();
+    let mut h = Harness::new(&folder("edit-close-save-as", &["a.png"]));
+    editor(&mut h, "a.png");
+    h.app.editor.as_mut().unwrap().doc.objects.push(cover(0.0, [255, 0, 0]));
+    let mut w = h.app.editor.take().unwrap();
+    w.saving_as = h.app.rotate_save_as(&h.ctx.clone(), &w);
+    h.app.editor = Some(w);
+    h.until(|a| a.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… over the editor");
+    h.app.save_as_made_up("made-up.jpg", true);
+    press_close_anyway(&mut h);
+    assert!(!h.close(), "closed over the drawing");
+    h.frame(Vec::new());
+    let w = h.app.editor.as_ref().expect("the editor closed");
+    assert!(w.leaving && w.doc.objects.len() == 1, "not asked about");
+    h.key(egui::Key::Escape);
+    h.frame(Vec::new());
+    assert!(h.app.editor.is_some() && !closing(&h), "Cancel closed it");
+}
+
+/// The desktop's session ends with the editor open, "goes back to the grid" on (USCSES): the editor
+/// closes, then EyeCanSee. A drawing not saved is asked about first, also with the eyedropper on, which
+/// a ✕ only stops, and under Save as…. Cancel and the log out cancelled: the ✕ closes the editor alone.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_session_ends_over_the_editor() {
+    if crate::audit_family_1::own_folder("edit_page::save::audit::the_session_ends_over_the_editor") {
+        return;
+    }
+    let mut h = Harness::new(&folder("edit-session", &["a.png"]));
+    editor(&mut h, "a.png");
+    h.app.ending.session.ends = || Some(true);
+    crate::save_dialogs::closing_tests::goes(&mut h);
+    for how in ["drawn", "picking", "save-as"] {
+        let mut h = Harness::new(&folder(&format!("edit-session-{how}"), &["a.png"]));
+        h.keep_painted = true;
+        editor(&mut h, "a.png");
+        let mut w = h.app.editor.take().unwrap();
+        w.doc.objects.push(cover(0.0, [255, 0, 0]));
+        w.picking = how == "picking";
+        w.saving_as = how == "save-as" && h.app.rotate_save_as(&h.ctx.clone(), &w);
+        h.app.editor = Some(w);
+        if how == "save-as" {
+            h.until(|a| a.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… over the editor");
+        }
+        let asks = |h: &mut Harness, ending: fn() -> Option<bool>| {
+            h.app.ending.session.ends = ending;
+            assert!(!h.close(), "{how}: closed over the drawing");
+            (0..3).for_each(|_| h.frame(Vec::new()));
+            let w = h.app.editor.as_ref().expect("the editor closed");
+            assert!(w.leaving && w.doc.objects.len() == 1 && h.app.convert.is_none(), "{how}: not asked about");
+            h.app.ending.quit_after_editor.is_some()
+        };
+        assert!(asks(&mut h, || Some(true)), "{how}: EyeCanSee would stay open");
+        h.key(egui::Key::Escape);
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        assert!(h.app.editor.is_some() && h.app.ending.quitting.is_none(), "{how}: Cancel");
+        assert!(!asks(&mut h, || Some(false)), "{how}: a real ✕ would close EyeCanSee");
+        h.key(egui::Key::Escape);
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        assert!(asks(&mut h, || Some(true)), "{how}: the second time");
+        let no = h.app.i18n.t("rc-discard");
+        let at = h.painted.iter().rev().find(|(t, _)| *t == no).unwrap_or_else(|| panic!("no Don't save: {:?}", h.painted)).1.center();
+        h.click(at);
+        assert!(h.app.editor.is_none() && h.commands.contains(&egui::ViewportCommand::Close) && h.close(), "{how}: still open after Don't save");
+    }
 }

@@ -94,6 +94,10 @@ fn read_header(data: &[u8]) -> Option<([u8; 16], Cost, [u8; 12])> {
     if cost.0 > MAX_COST.0 || cost.1 > MAX_COST.1 || cost.2 > MAX_COST.2 {
         return None;
     }
+    // The least Argon2 takes: 8 KiB for each lane.
+    if cost.1 == 0 || cost.2 == 0 || cost.0 < 8 * cost.2 {
+        return None;
+    }
     let at = MAGIC.len() + 12;
     Some((data[at..at + 16].try_into().ok()?, cost, data[at + 16..HEADER].try_into().ok()?))
 }
@@ -174,6 +178,11 @@ mod tests {
         for cost in [(u32::MAX, 3, 1), (4 << 20, 3, 1), (64 * 1024, 1_000_000_000, 1), (64 * 1024, 3, 1 << 20)] {
             assert!(super::read_header(&with(cost)).is_none(), "{cost:?} accepted");
         }
+        // Below what Argon2 takes: no program wrote it, and its refusal was said in Argon2's own words.
+        for cost in [(0, 3, 1), (64 * 1024, 0, 1), (64 * 1024, 3, 0), (4, 3, 1), (31, 3, 4)] {
+            assert_eq!(super::open("x", &with(cost)).err(), Some(Some("vault-damaged-header\u{1}".to_string())), "{cost:?}");
+        }
+        assert!(super::read_header(&with((32, 1, 4))).is_some());
         assert!(super::read_header(&with(super::COST)).is_some());
         assert!(super::read_header(&data).is_some());
     }

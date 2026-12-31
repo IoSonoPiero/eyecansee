@@ -55,12 +55,10 @@ fn a_name_that_ends_as_a_folder_of_windows() {
 /// A file that cannot be read is told, and the rest is encrypted; alone, it is an error.
 #[test]
 fn an_unreadable_file_is_told() {
+    crate::test_skip::as_a_user();
     let d = Dir::new("unreadable");
     let (bad, ok) = (d.put("in/bad", b"bad"), d.put("in/ok", b"ok"));
     std::fs::set_permissions(&bad, PermissionsExt::from_mode(0o000)).unwrap();
-    if std::fs::File::open(&bad).is_ok() {
-        return; // root reads everything
-    }
     let made = lock(&[bad.clone(), ok.clone()], &d.at("in.zip.age")).unwrap();
     assert!(matches!(&made.skipped[..], [(path, Skip::Unreadable(_))] if *path == bad));
     assert_eq!(made.checked.unwrap().items.iter().map(|i| &i.path).collect::<Vec<_>>(), [&ok]);
@@ -68,16 +66,78 @@ fn an_unreadable_file_is_told() {
     assert_eq!(tree_names(&d.0), ["in", "in.zip.age"]);
 }
 
+/// E.52: what an archive holds was open to others, in clear, while it was unpacked. Open to nobody else until it is
+/// whole; then each item has its own permissions, and the folder made for them those of any new one.
+#[test]
+fn an_archive_is_private_while_it_is_unpacked() {
+    let d = Dir::new("private");
+    let mode = |path: &Path| format!("{:o}", path.metadata().unwrap().permissions().mode() & 0o777);
+    let items = [d.put("in/a.bin", &bytes(4 * PIECE)), d.put("in/b.bin", b"b")];
+    std::fs::set_permissions(&items[1], PermissionsExt::from_mode(0o640)).unwrap();
+    let sealed = lock(&items, &d.at("Two.zip.age")).unwrap().path;
+    std::fs::create_dir(d.at("out")).unwrap();
+    let (p, hidden) = (Progress::default(), crate::trash::part_name(&d.at("out/Two"), 0));
+    let meanwhile = std::thread::scope(|s| {
+        // Stopped after its first piece, the first file begun.
+        let (reached, go) = p.part_way(Phase::Decrypting);
+        let running = s.spawn(|| decrypt(&sealed, &d.at("out"), &good(), &p));
+        reached.recv_timeout(crate::test_wait::limit(60)).expect("nothing decrypted");
+        let meanwhile = [mode(&hidden), mode(&hidden.join("a.bin"))];
+        drop(go);
+        running.join().unwrap().unwrap();
+        meanwhile
+    });
+    assert_eq!(meanwhile, ["700", "600"]);
+    let now = ["out/Two", "out/Two/a.bin", "out/Two/b.bin"].map(|name| mode(&d.at(name)));
+    assert_eq!(now, [mode(&d.at("out")), mode(&items[0]), "640".into()]);
+}
+
+/// E.51: a private file encrypted, and decrypted, was open to others, in clear the second time. Each has the permissions
+/// and the attributes of the one it is made from, before its first byte; one that is read-only too, once whole.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_encrypted_or_decrypted_keeps_its_permissions() {
+    use crate::replace::private_tests::linux::{attribute, mode, private};
+    let d = Dir::new("kept-private");
+    let src = d.at("a.bin");
+    let own = private(&src);
+    std::fs::write(&src, bytes(4 * PIECE)).unwrap();
+    std::fs::create_dir(d.at("out")).unwrap();
+    let seen = |path: &Path| (mode(path), attribute(path));
+    // Stopped after its first piece, the new file begun.
+    let half_way = |phase, hidden: &Path, job: &(dyn Fn(&Progress) -> PathBuf + Sync)| {
+        let p = Progress::default();
+        std::thread::scope(|s| {
+            let (reached, go) = p.part_way(phase);
+            let running = s.spawn(|| job(&p));
+            reached.recv_timeout(crate::test_wait::limit(60)).expect("nothing written");
+            let meanwhile = seen(hidden);
+            drop(go);
+            (meanwhile, running.join().unwrap())
+        })
+    };
+    for left in [0o600, 0o400] {
+        std::fs::set_permissions(&src, PermissionsExt::from_mode(left)).unwrap();
+        let sealed = d.at(&format!("{left:o}.age"));
+        let whole = (left, own.1.clone());
+        let (meanwhile, made) = half_way(Phase::Encrypting, &crate::trash::part_name(&sealed, 0), &|p| encrypt_with(CHEAP, std::slice::from_ref(&src), &sealed, &good(), true, p).unwrap().path);
+        assert_eq!((meanwhile, seen(&made)), (own.clone(), whole.clone()), "encrypted, {left:o}");
+        let (meanwhile, made) = half_way(Phase::Decrypting, &crate::trash::part_name(&d.at(&format!("out/{left:o}")), 0), &|p| decrypt(&sealed, &d.at("out"), &good(), p).unwrap().path);
+        assert_eq!((meanwhile, seen(&made)), (own.clone(), whole), "decrypted, {left:o}");
+        assert_eq!(std::fs::read(&made).unwrap(), std::fs::read(&src).unwrap());
+    }
+}
+
 /// A folder that cannot be written: an error, and nothing left.
 #[test]
 fn a_folder_read_only() {
+    crate::test_skip::as_a_user();
     let d = Dir::new("read-only");
     let src = d.put("in/a", b"a");
     std::fs::set_permissions(d.at("in"), PermissionsExt::from_mode(0o500)).unwrap();
     let r = lock(&[src], &d.at("in/a.age"));
     std::fs::set_permissions(d.at("in"), PermissionsExt::from_mode(0o700)).unwrap();
-    // Root writes everywhere.
-    assert!(matches!(&r, Err(Error::Write(e)) if e.kind() == std::io::ErrorKind::PermissionDenied) || r.is_ok());
+    assert!(matches!(&r, Err(Error::Write(e)) if e.kind() == std::io::ErrorKind::PermissionDenied), "{:?}", r.err());
 }
 
 /// `command` runs to its end without an error; not installed, the test fails.

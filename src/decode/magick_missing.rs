@@ -87,7 +87,7 @@ fn unknown_raw_says_missing() {
         ("a.dng", tiff),
         ("a.iiq", b"MM\0*\0\0\0\x08\0\0\0\0\0\0 a camera nobody knows"),
         ("a.raf", b"FUJIFILMCCD-RAW 0201 a camera nobody knows"),
-        ("a.mrw", b"\0MRM\0\0\0\x10 a camera nobody knows"),
+        ("a.mrw", b"\0MRM\0\0\0\x1C\0TTW\0\0\0\x14MM\0*\0\0\0\x08\0\0 a camera nobody knows"),
         ("a.rw2", b"IIU\0\x08\0\0\0\0\0\0\0\0\0 a camera nobody knows"),
         ("a.raw", b"a header nobody knows, of a camera nobody knows"),
         ("a.jpg", b"II*\0\x10\0\0\0CR\x02\0\0\0\0\0\0\0\0\0\0\0\0\0 a CR2 nobody knows"),
@@ -110,15 +110,42 @@ fn too_large_not_missing() {
     assert!(crate::pixel_limit::is_too_large(&e), "{e}");
 }
 
+/// A RAW photo refused for what it declares (`raw_counts`), here a field of 32 GB in 26 bytes, is
+/// said damaged and not tried with ImageMagick, there or missing (D532); one rawler does not know
+/// still is.
+#[cfg(feature = "magick")]
+#[test]
+fn refused_raw_is_damaged() {
+    let bytes = [&b"II*\0\x08\0\0\0"[..], &crate::raw_size::tests::directory(&[(0x9999, 5, u32::MAX, 0)], 0)].concat();
+    let refused = || {
+        magick::LET_IN.set(0);
+        for name in ["a.nef", "a.dng", "a.orf"] {
+            for e in [decode_full(&bytes, name).unwrap_err(), decode(&bytes, name).unwrap_err(), thumbnail(&bytes, name, 64).unwrap_err()] {
+                assert_eq!(crate::i18n::I18n::new("en").load_error(&e), "the file is damaged or cannot be read", "{name}: {e:?}");
+                assert!(!crate::magick_addon::may_help(name, &e), "{name}: {e:?}");
+            }
+            assert!(decode_full_with(&bytes, name, &|_| None).err().unwrap().damaged, "{name}");
+        }
+        assert_eq!(magick::LET_IN.get(), 0, "given to ImageMagick");
+    };
+    refused();
+    {
+        let _missing = pretend_missing();
+        refused();
+    }
+    assert!(decode_full(b"II*\0\x08\0\0\0\0\0\0\0\0\0 a camera nobody knows", "a.nef").is_err());
+    assert!(magick::LET_IN.get() > 0, "a RAW rawler does not know no longer tried with ImageMagick");
+}
+
 /// A PSD saved over itself: without ImageMagick writing it says it is missing; turning one its
 /// own reader cannot open says that reader's error.
 #[cfg(feature = "magick")]
 #[test]
 fn psd_save_needs_it_turning_keeps_the_reader_error() {
     let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(30, 20, |x, _| image::Rgb([(x * 8) as u8, 100, 200])));
-    let psd = crate::psd::encode(&img, b"").unwrap();
+    let psd = crate::psd::encode(&img, b"", false).unwrap();
     let _missing = pretend_missing();
-    assert_eq!(crate::psd::encode(&img, &psd).unwrap_err(), MISSING);
+    assert_eq!(crate::psd::encode(&img, &psd, false).unwrap_err(), MISSING);
     assert_eq!(crate::save_back::encoded_back(&psd, "a.psd", img.clone()).unwrap_err(), MISSING);
     // This PSD (layers compressed by ImageMagick) its own reader cannot open: turned, it says
     // that reader's error, as any picture with a reader of its own (`magick_after`).

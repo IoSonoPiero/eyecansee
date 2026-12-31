@@ -85,7 +85,7 @@ pub fn without<'a>(pdf: &'a Pdf, root: &Dict<'a>, pages_out: &'a HashSet<ObjRef>
 
 /// The keys of an element that say something; `None` when it cannot be read.
 fn said<'b>(dict: &'b Dict) -> Option<Vec<&'b [u8]>> {
-    Some(lex::entries(dict.data())?.into_iter().map(|(k, _)| k).filter(|k| !KEPT.contains(k)).collect())
+    Some(lex::entries(dict.data())?.into_iter().map(|(k, _)| k).filter(|k| !KEPT.contains(&&*lex::name(k))).collect())
 }
 
 impl<'a, F: Fn(ObjRef) -> bool> Tree<'a, F> {

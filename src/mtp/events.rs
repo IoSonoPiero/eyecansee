@@ -29,7 +29,19 @@ pub enum Change {
 }
 
 /// Changes not yet taken by the window: (phone serial, change).
-static CHANGES: Mutex<Vec<(String, Change)>> = Mutex::new(Vec::new());
+struct Changes(Mutex<Vec<(String, Change)>>);
+
+impl Changes {
+    fn push(&self, serial: &str, change: Change) {
+        self.0.lock().unwrap().push((serial.to_string(), change));
+    }
+
+    fn take(&self) -> Vec<(String, Change)> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+static CHANGES: Changes = Changes(Mutex::new(Vec::new()));
 static WAKE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
 /// `wake` is called at every change, from the phone's task: it must only wake the window up.
@@ -39,12 +51,12 @@ pub fn on_change(wake: impl Fn() + Send + Sync + 'static) {
 
 /// The changes since the last call.
 pub fn take_changes() -> Vec<(String, Change)> {
-    std::mem::take(&mut *CHANGES.lock().unwrap())
+    CHANGES.take()
 }
 
-fn push(serial: &str, change: Change) {
+pub(crate) fn push(serial: &str, change: Change) {
     log!("phone {serial}: event {change:?}");
-    CHANGES.lock().unwrap().push((serial.to_string(), change));
+    CHANGES.push(serial, change);
     if let Some(wake) = WAKE.get() {
         wake();
     }
@@ -209,9 +221,10 @@ mod tests {
 
     #[test]
     fn changes_taken_once() {
-        let _ = take_changes();
-        push("X", Change::Removed("S/a.jpg".into()));
-        assert_eq!(take_changes(), [("X".to_string(), Change::Removed("S/a.jpg".into()))]);
-        assert!(take_changes().is_empty());
+        // Not `CHANGES`: the apps without a screen of the other tests empty it at every frame.
+        let changes = Changes(Mutex::default());
+        changes.push("X", Change::Removed("S/a.jpg".into()));
+        assert_eq!(changes.take(), [("X".to_string(), Change::Removed("S/a.jpg".into()))]);
+        assert!(changes.take().is_empty());
     }
 }

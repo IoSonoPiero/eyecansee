@@ -154,8 +154,8 @@ fn buttons(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> Option<Answer> {
     let off = !w.ready();
     // On again: Enter is Print's, not of Cancel, which took the highlight meanwhile; a field, or
     // another control, keeps the keyboard.
-    if std::mem::replace(&mut w.was_off, off) && !off && !ui.ctx().text_edit_focused() {
-        ui.memory_mut(|m| m.focused().map(|id| m.surrender_focus(id)));
+    if std::mem::replace(&mut w.was_off, off) && !off {
+        crate::confirm::keyboard_off_buttons(ui.ctx());
     }
     let why = off.then(|| range_hint(w, i18n));
     let labels = [(i18n.t("menu-print"), !off), (i18n.t("delete-no"), true)];

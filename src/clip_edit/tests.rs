@@ -35,6 +35,30 @@ fn items_taken_out_of_a_copy() {
     assert_eq!(left.text, "/home/a/b\nc.jpg");
 }
 
+/// Audit 30/12 N26.5: the marks of a large copy come from a set made once, and follow what is taken
+/// out and the next copy (made-up names beside the two files).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_marks_of_a_large_copy() {
+    if own_folder("clip_edit::tests::the_marks_of_a_large_copy") {
+        return;
+    }
+    let mut h = Harness::new(&folder("clip-large", &["a.png", "b.png"]));
+    h.until(|a| a.files().len() == 2, "the folder");
+    let ctx = h.ctx.clone();
+    let files: Vec<String> = h.app.files().iter().map(|f| f.path.clone()).collect();
+    h.app.clip(&ctx, Some(files[0].clone()), false);
+    h.app.clip.as_mut().unwrap().paths.extend((0..200).map(|n| format!("made up {n}.png")));
+    let marked = |h: &Harness| files.iter().map(|p| h.app.copied(h.app.clip.as_ref().unwrap(), p)).collect::<Vec<_>>();
+    assert_eq!(marked(&h), [true, false]);
+    assert_eq!(h.app.grid_shown.copied.borrow().as_ref().map(|c| c.len()), Some(201), "looked for in the whole list");
+    h.app.take_out(&ctx, &files[..1]);
+    assert_eq!(marked(&h), [false, false], "taken out");
+    h.app.clip(&ctx, Some(files[1].clone()), false);
+    h.app.clip.as_mut().unwrap().paths.extend((0..200).map(|n| format!("made up {n}.png")));
+    assert_eq!(marked(&h), [false, true], "another copy");
+}
+
 /// "Take this file out" only on an item with the mark; "Take the N selected out" with more than
 /// one of the selected in the copy, also when they are the whole copy (Piero, 9/12): the two items
 /// always one under the other.
@@ -296,7 +320,8 @@ fn esc_held_from_the_viewer() {
 }
 
 /// The Edit menu's two entries, greyed out with why; Take everything out says how many in the
-/// status bar and leaves the clipboard as it is.
+/// status bar, and writes nothing on the clipboard before reading it (then it empties it, if it
+/// still holds the copy).
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn edit_menu_entries() {
@@ -322,7 +347,7 @@ fn edit_menu_entries() {
     assert!(h.copied.is_none());
     run(&mut h, Act::TakeOutAll);
     assert!(h.app.clip.is_none());
-    assert!(h.copied.is_none(), "taking everything out wrote the clipboard");
+    assert!(h.copied.is_none(), "taking everything out wrote the clipboard without reading it");
     assert_eq!(h.app.status.status_note, Some(h.app.i18n.t_args("status-taken-out", &[("cut", "no"), ("n", "5")])));
 }
 
@@ -421,10 +446,32 @@ fn f3_taking_one_out_leaves_another_programs_copy() {
     let five = h.app.clip.as_ref().unwrap().text.clone();
     let (b, c) = (path(&h, 1), path(&h, 2));
     run(&mut h, Act::TakeOut(b));
+    // Asked for later than now: never a second old, however slow this computer is.
+    let at = std::time::Instant::now() + Duration::from_secs(3600);
+    let fresh = |h: &Harness| h.ctx.data_mut(|d| {
+        let asked = d.get_temp::<Rewrite>(rewrite_id()).expect("the clipboard asked for");
+        d.insert_temp(rewrite_id(), Rewrite { at, ..asked });
+    });
+    fresh(&h);
     run(&mut h, Act::TakeOut(c));
+    fresh(&h);
     h.frame(vec![Event::Paste(five)]);
     let left = h.app.clip.as_ref().map(|c| c.text.clone());
     assert!(left.is_some() && h.copied == left, "the three left not written: {:?}", h.copied);
+}
+
+/// The clipboard asked for and never read (empty, it sends nothing): waited for a second, then
+/// forgotten.
+#[test]
+fn a_clipboard_never_read_is_forgotten() {
+    let ctx = egui::Context::default();
+    let at = std::time::Instant::now();
+    ctx.data_mut(|d| d.insert_temp(rewrite_id(), Rewrite { old: "made-up".into(), new: String::new(), at }));
+    let waits = |after: u64| {
+        assert_eq!(rewrite_clipboard(&ctx, &mut egui::RawInput::default(), None, at + Duration::from_millis(after)), None);
+        ctx.data(|d| d.get_temp::<Rewrite>(rewrite_id())).is_some()
+    };
+    assert_eq!([waits(500), waits(1500)], [true, false]);
 }
 
 /// XB2 (#384): the ✕ beside the copy in the status bar is seen, as the Keys button: its icon in
@@ -545,6 +592,7 @@ fn paste_into_a_folder_waits_for_a_late_read() {
     use std::time::{Duration, Instant};
     let t0 = Instant::now();
     let late = t0 + Duration::from_secs(3);
+    // A made-up folder, never opened.
     let mut to = Some(("/mnt/nas-prova/foto/".to_string(), t0));
     assert_eq!(paste_target(&mut to, true, late).as_deref(), Some("/mnt/nas-prova/foto/"), "the late paste lost its folder");
     assert!(to.is_none(), "the folder kept after its paste");

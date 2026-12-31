@@ -73,7 +73,8 @@ impl Place {
         let folder = self.dir.join("edits/a.jpg-1");
         std::fs::create_dir_all(&folder).unwrap();
         note.write(&folder).unwrap();
-        std::fs::write(folder.join("a.jpg"), "edited").unwrap();
+        // Under its own name: of any other the note says nothing for sure (`Left::of`).
+        std::fs::write(folder.join(crate::source::name(&note.path)), "edited").unwrap();
         Left::of(&folder).unwrap()
     }
 
@@ -106,6 +107,28 @@ fn as_it_was_it_is_sent() {
         let r = place.send(&left, None).unwrap().unwrap();
         assert_eq!((r.as_str(), place.get("a.jpg").as_deref(), place.get(TRASHED).as_deref()), ("p/a.jpg", Some("edited"), trashed), "{send:?}");
         assert!(!left.file.exists(), "{send:?}: still kept once sent");
+    }
+}
+
+/// EyeCanSee ends once the version has the name of the original: it is not offered again at the start
+/// after, except where the sending could still be taken back (the original to the trash).
+#[test]
+fn in_place_it_is_offered_no_more() {
+    let place = Place::new("in-place");
+    let root = place.dir.join("edits");
+    for (name, send, stays) in [("made-up-again.jpg", Send::Again, 0), ("made-up-over.jpg", Send::Replace, 1)] {
+        place.put(name, "old");
+        let folder = root.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        Note { path: format!("p/{name}"), ..note(Original::Unknown, send) }.write(&folder).unwrap();
+        std::fs::write(folder.join(name), "edited").unwrap();
+        let left = Left::of(&folder).unwrap();
+        let how = if send == Send::Again { Deletion::Permanent } else { Deletion::TrashFolder };
+        let ((tx, rx), at) = (std::sync::mpsc::channel(), root.clone());
+        crate::replace::seen::meanwhile::once(&format!("in place p/{name}"), move || tx.send(super::super::note::left_in(&at).len()).unwrap());
+        place.send(&left, Some(Way::Over(how))).unwrap().unwrap();
+        assert_eq!((rx.try_recv(), place.get(name).as_deref()), (Ok(stays), Some("edited")), "{send:?}");
+        assert!(super::super::note::left_in(&root).is_empty(), "{send:?}: still kept once sent");
     }
 }
 
@@ -403,6 +426,31 @@ fn several_files_saved() {
     let copy = std::fs::read_dir(&dir).unwrap().flatten().find(|e| std::fs::read(e.path()).is_ok_and(|d| d == b"edited b")).expect("no copy");
     assert_eq!(copy.file_name(), "b (edited).png");
     assert!(!b.exists() && plain(&h).contains("b (edited).png"), "{}", plain(&h));
+}
+
+/// The original is being saved already: its version waits for that save, and goes after it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn one_save_of_a_file_at_a_time() {
+    if own_folder("kept::start::tests::one_save_of_a_file_at_a_time") {
+        return;
+    }
+    let dir = folder("kept-held", &["a.png"]);
+    let store = source::open(&format!("{}/", dir.display())).unwrap();
+    let listing = tokio::runtime::Runtime::new().unwrap().block_on(store.op.list(&store.dir)).unwrap();
+    let file = kept(&dir, "a.png", seen(listing.files[0].size, &listing.files[0].modified), "edited a");
+    let before = std::fs::read(dir.join("a.png")).unwrap();
+    let mut h = Harness::new(&dir);
+    h.until(|a| a.kept_start_asking(), "the window");
+    let Note { base, path, .. } = h.app.kept_start.rows[0].left.note.clone();
+    h.app.saving.begin(&base, path.clone());
+    press(&mut h, 0);
+    assert!(h.app.kept_start.run.as_ref().is_some_and(|run| run.now.is_none() && run.queue.len() == 1), "sent under the other save");
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert!(h.app.saving.has(&base, &path) && std::fs::read(dir.join("a.png")).unwrap() == before);
+    h.app.saving.end(&base, &path);
+    h.until(|a| a.notice.is_some(), "saved");
+    assert!(std::fs::read(dir.join("a.png")).unwrap() == b"edited a" && !file.exists() && h.app.saving.is_empty());
 }
 
 fn plain(h: &Harness) -> String {

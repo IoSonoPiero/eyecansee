@@ -84,6 +84,15 @@ pub(crate) fn original() -> Vec<u8> {
     })
 }
 
+/// Audit N01.d4: a new file with a second `mvhd` too short for the number it should end with, which
+/// FFmpeg never writes: nothing is made of it.
+#[test]
+fn a_header_too_short_is_not_written() {
+    let copy = [mvhd(600, 2), mp4_box(b"mvhd", &[0; 2])].concat();
+    let made = std::panic::catch_unwind(|| with_tracks(&copy, &mvhd(1000, 3), &[], 0));
+    assert!(matches!(made, Ok(None)), "{made:?}");
+}
+
 /// What FFmpeg makes of it: the video alone, in a movie of time scale 600, `moov` last.
 fn ffmpeg_copy() -> Vec<u8> {
     file(b"VVVVWW", mvhd(600, 2), |at| vec![trak(&Spec { id: 1, handler: b"vide", entry: b"mp4v", duration: 1200, chunks: vec![(at, vec![4]), (at + 4, vec![2])], extra: vec![] })])

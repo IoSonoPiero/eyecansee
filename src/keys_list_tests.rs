@@ -102,7 +102,7 @@ fn every_keys_button_in_groups() {
     }
 }
 
-/// Piero, 8/12: on a PDF Ctrl + P is in the group of its pages («Pagine»), last, in both
+/// Piero, 8/12: on a PDF Ctrl + P is in the group of its pages, last, in both
 /// languages, where printing is built in (PST); the rest of the group as it is.
 #[test]
 fn ctrl_p_of_a_pdf_among_its_pages() {
@@ -120,7 +120,7 @@ fn ctrl_p_of_a_pdf_among_its_pages() {
 }
 
 /// Piero, 8/12, with a PDF open in the viewer and printing built in: the Keys list has
-/// "Ctrl + P: stampa" in the group «Pagine», after its last page, and nowhere else.
+/// Ctrl + P, print, in the group of the pages, after its last page, and nowhere else.
 #[test]
 #[cfg(all(feature = "pdf", feature = "print"))]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -494,7 +494,7 @@ fn options_open_without_an_answer() {
     assert!(in_keys(&mut h, "chiude le Opzioni"), "the Options' Esc");
     assert!(!in_keys(&mut h, "risponde alla finestra aperta"), "Enter answers nothing in the Options");
     h.app.options_tab = crate::OptTab::Thumbnails;
-    h.app.purge_confirm = Some((crate::app_dialogs::Emptying::Thumbnails, (0, 0)));
+    h.app.purge_confirm = Some((crate::app_dialogs::Emptying::Thumbnails, std::sync::Arc::new((0, 0).into())));
     assert!(in_keys(&mut h, "chiude le Opzioni") && in_keys(&mut h, "risponde alla finestra aperta"), "the question inside the Options");
 }
 

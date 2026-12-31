@@ -14,7 +14,7 @@ pub(super) async fn made(out: &Store, dest: String, create: bool, home: bool) ->
     };
     let new = create && absent(out, &dest).await;
     if create {
-        out.create_dir(&dest).await?;
+        crate::stick::undone(out, &dest, out.create_dir(&dest).await).await?;
     }
     Ok((dest, new))
 }
@@ -142,6 +142,33 @@ mod tests {
         assert!(left.is_empty(), "left aside: {left:?}");
     }
 
+    /// Convert into a new folder whose name the phone refuses (24/12): said once, with the name,
+    /// and nothing is there.
+    #[test]
+    fn a_folder_the_phone_refuses_is_said() {
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = pictures("refused");
+        // A made-up serial.
+        let serial = format!("eyecansee-test-made-refused-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: dir.clone(), read_only: false };
+        let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() });
+        let op = Store::Mtp(Arc::new(crate::mtp::Phone::new(&serial)));
+        let refused = if cfg!(windows) { "what?".to_string() } else { "\u{e8}".repeat(200) };
+        let p = Arc::new(Progress::default());
+        let to = Dest { op: op.clone(), dir: format!("Internal storage/{refused}/"), create: true, home: false };
+        let paths = ["a.png", "bad.png"].map(|n| format!("Internal storage/{n}")).to_vec();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(run(&op, paths, to, self::to(Format::Jpeg), p.clone()));
+        drop((op, rt));
+        unregister_virtual_device(device.location_id);
+        let left = std::fs::read_dir(&dir).unwrap().count();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(p.finished.load(Ordering::Relaxed) && p.saved.lock().unwrap().is_empty());
+        assert_eq!(*p.failed.lock().unwrap(), [(crate::mtp::NAME_REFUSED, refused)]);
+        assert_eq!(left, 2, "left on the phone");
+    }
+
     /// The same on a real server, in a folder of its own deleted at the end.
     /// `EYECANSEE_SFTP=sftp://user:password@host:port/folder/ cargo test unused_folder_server_live -- --ignored`
     #[test]
@@ -151,12 +178,11 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let (op, top, _) = rt.block_on(crate::kept::tests::server_dir(secs));
         let dir = pictures("server");
-        rt.block_on(async {
-            op.create_dir(&top).await.unwrap();
+        let sent = async {
             for name in ["a.png", "bad.png"] {
                 crate::replace::write_whole(&op, &format!("{top}{name}"), std::fs::read(dir.join(name)).unwrap()).await.unwrap();
             }
-        });
+        };
         let work = |names: &[&str], cancel| {
             let p = Arc::new(Progress::default());
             p.cancel.store(cancel, Ordering::Relaxed);
@@ -164,8 +190,10 @@ mod tests {
             rt.block_on(run(&op, names.iter().map(|n| format!("{top}{n}")).collect(), to_dir, to(Format::Jpeg), p));
             rt.block_on(op.names(&top)).unwrap().iter().any(|n| n.trim_end_matches('/') == "out")
         };
-        let there = [work(&["a.png"], true), work(&["bad.png"], false), work(&["a.png"], false), work(&["a.png"], true)];
-        rt.block_on(op.delete(&top, crate::source::Deletion::Permanent)).unwrap();
+        let there = crate::test_live::in_a_folder_of(&rt, &op, &top, || {
+            rt.block_on(sent);
+            [work(&["a.png"], true), work(&["bad.png"], false), work(&["a.png"], false), work(&["a.png"], true)]
+        });
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(there, [false, false, true, true]);
     }

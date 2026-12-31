@@ -8,14 +8,13 @@
 //! --nocapture`; `sftp_key_refused_live` with a key the server does not know. Any OpenSSH server
 //! with the keys in `authorized_keys` will do, such as one in a container on 127.0.0.1.
 
-use crate::source::{self, Deletion, Store};
+use crate::source::{self, Store};
 use crate::sftp::{Server, Target};
 
 /// The server of `EYECANSEE_SFTP` with the key `key` and `passphrase`, the folder where the test
 /// makes its own, and the server as the login error names it ("user@host:port").
-fn server(key: &str, passphrase: &str) -> (std::sync::Arc<Server>, source::Source, String) {
-    let url = std::env::var("EYECANSEE_SFTP").expect("EYECANSEE_SFTP not set");
-    let ssh = std::env::var("EYECANSEE_SSH_DIR").expect("EYECANSEE_SSH_DIR not set (a folder with the server in known_hosts)");
+pub(super) fn server(key: &str, passphrase: &str) -> (std::sync::Arc<Server>, source::Source, String) {
+    let url = crate::test_live::address("EYECANSEE_SFTP");
     let u = url::Url::parse(&url).unwrap();
     assert!(u.password().is_none(), "EYECANSEE_SFTP with a password: the key would not be the only way in");
     let (user, host) = (u.username().to_string(), u.host_str().unwrap().to_string());
@@ -24,7 +23,7 @@ fn server(key: &str, passphrase: &str) -> (std::sync::Arc<Server>, source::Sourc
         Some(port) if port != 22 => format!("{user}@{host}:{port}"),
         _ => format!("{user}@{host}"),
     };
-    (Server::with_ssh_dir(target, ssh.into()), source::open(&url).unwrap(), named)
+    (Server::with_ssh_dir(target, crate::test_live::ssh_dir()), source::open(&url).unwrap(), named)
 }
 
 fn key() -> (String, String) {
@@ -52,11 +51,12 @@ fn sftp_key_live() {
         let dir = format!("{}eyecansee-key-test-{secs}/", if s.home { &home } else { &s.dir });
         println!("logged in with {key}{}, rsa {rsa}: {dir}", if passphrase.is_empty() { "" } else { " (passphrase)" });
         let op = Store::Sftp(server);
-        op.create_dir(&dir).await.unwrap();
-        let data: Vec<u8> = (0..1u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
-        crate::replace::write_whole(&op, &format!("{dir}a.bin"), data.clone()).await.unwrap();
-        assert!(op.read(&format!("{dir}a.bin")).await.unwrap() == data, "read back differs");
-        op.delete(&dir, Deletion::Permanent).await.unwrap();
+        crate::test_live::in_a_folder(&op, &dir, async {
+            let data: Vec<u8> = (0..1u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+            crate::replace::write_whole(&op, &format!("{dir}a.bin"), data.clone()).await.unwrap();
+            assert!(op.read(&format!("{dir}a.bin")).await.unwrap() == data, "read back differs");
+        })
+        .await;
     });
 }
 

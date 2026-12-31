@@ -56,7 +56,7 @@ Good to know:
 - A **TIFF with several pages** puts all its pages in the PDF, one after the other. If one of them cannot be read none of that TIFF goes in, and the summary says which page it is.
 - An image that cannot be read, or is animated, is left out: the PDF is made with the others, and the summary names the ones missing.
 - Videos and audio files chosen with the images do not go in the PDF: each is converted into its own file. PDFs chosen with them are left out, and the summary names them.
-- The PDF is written at the end, once all its pages are ready: if you cancel, there is no PDF.
+- The PDF is written at the end, once all its pages are ready: if you cancel, or the phone or the disk with the images is unplugged before then, there is no PDF.
 - The PDF can be 1 GB at most. If it would be larger it is not made, and the summary says so: choose fewer images, a smaller size or a lower quality.
 
 ## Rotate and flip
@@ -75,7 +75,7 @@ Choose the kind of size from the list; next to it are the numbers to write for t
 - **Percent of the original** (50% by default).
 - **Inside** a box of pixels (1920 × 1080 by default): each image is made as large as will fit in the box, keeping its proportions, after the rotation.
 - **Long side**, **Short side**, **Width** or **Height** of a given number of pixels, keeping the proportions: a long side of 1920 makes landscape and portrait photos alike 1920 pixels on their longer side.
-- **Exactly, cropped in the middle**: exactly the size written; what does not fit the proportions is cut off equally on both sides.
+- **Exactly, cropped in the middle**: exactly the size written; what does not fit the proportions is cut off equally on both sides. A cropped image keeps the metadata listed in [Saving an edited image](editor-save.md).
 - **Exactly, stretched**: exactly the size written, with the image stretched or squeezed to fit.
 - With videos among the selected files, only **Unchanged**, **Percent of the original** and **Inside** can be chosen: the other sizes are for images only, and are greyed out in the list.
 - **Enlarge smaller files too**, there once a size is chosen: off by default, so images already smaller than the size asked stay as they are (with an exact size, no side grows larger than the original's). In the format **Same as the original**, an image that would come out the same as the original gets no copy, and the message names it.
@@ -87,7 +87,7 @@ If nothing would change (same format, same size, no rotation), **Convert** (or *
 
 - **Next to the originals**.
 - **In the subfolder**, with the name you write ("converted" by default). If it does not exist it is created, and removed again when nothing was saved in it (the work cancelled at once, or no file that could be converted).
-- **In another folder, also on another device**: type a folder or an address as in the address bar (`mtp://…` for a phone, `sftp://…` for a server), or click **Browse…**; the field and the button appear when you choose this. The chooser shows your home folder, the disks, the connected phones and the saved servers on the left: click a folder to go into it, then **Use this folder**. A saved server opens in the folder it starts in, as in the grid. ![New folder](icon://folder-plus) next to the address makes a new folder there: a small window asks for its name, as **New folder** does in the grid ("New folder" already written and selected); type the one you want, then **Enter** or **Create**. The chooser then goes into it.
+- **In another folder, also on another device**: type a folder or an address as in the address bar (`mtp://…` for a phone, `sftp://…` for a server), or click **Browse…**; the field and the button appear when you choose this. The chooser shows your home folder, the disks, the connected phones and the saved servers on the left: click a folder to go into it, then **Use this folder**. A saved server opens in the folder it starts in, as in the grid. ![New folder](icon://folder-plus) next to the address makes a new folder there: a small window asks for its name, as **New folder** does in the grid ("New folder" already written and selected); type the one you want, then **Enter** or **Create**. The chooser then goes into it. If the folder is a shared one that has not answered yet, the work starts when it does.
 
 A name already taken gets " (2)": nothing is ever written over a file. So you can, for example, convert the photos of a phone straight into a folder of the computer.
 
@@ -95,14 +95,16 @@ The window remembers the choices you confirm until EyeCanSee is closed. **Cancel
 
 ## While it works
 
-A box at the bottom right shows how many files are done, a bar and the file being worked on, with **Cancel**. You can go on using EyeCanSee meanwhile. Cancel stops after the current image.
+A box at the bottom right shows how many files are done, a bar and the file being worked on, with **Cancel**. You can go on using EyeCanSee meanwhile. Cancel stops as soon as it can: the image being converted is not saved, those already done stay. On a phone, the image being sent is finished first.
 
 If you close EyeCanSee (the window's ✕) while it works, it asks first. **Keep converting** (highlighted, also **Esc**) lets the work go on. **Close EyeCanSee** cancels it as **Cancel** does: the files already finished stay, no file is left half written, and EyeCanSee closes as soon as the work has stopped. While it makes a single PDF of all the images, the PDF is not made. For videos see [Converting videos](convert-video.md).
 
-At the end a summary, titled with the command and with the warning triangle when something was left out, says:
+The new file gets its name only once it is complete. If EyeCanSee is forced to close before that, only a hidden file is left, with `.eyecansee-paste-` in its name (see [Copying and moving](copy-move.md)). On FTP servers and in folders opened through gvfs a half-written file can be left under its own name.
+
+At the end a summary, titled with the command (or with what stopped, for example **Conversion stopped** or **Resize stopped**, when the phone or the disk was unplugged, or the phone stopped answering) and with the warning triangle when something was left out, says:
 
 - with **All in a single PDF**, how many images are in it, how many pages it has when they are more (a TIFF with several pages), its name and where it is, or why it was not made;
-- how many files were saved, and in which folder (its name); how many were saved as JPEG without a part of their metadata (EXIF, XMP or IPTC) too large for it, each named in a group with that part in brackets; how many were not done, when you stopped the work (a count of zero is not shown);
+- how many files were saved, and in which folder (its name); how many were saved as JPEG without a part of their metadata (EXIF, XMP, IPTC or the colour profile, ICC) too large for it, each named in a group with that part in brackets; how many were not done, when you stopped the work or the phone or the disk was unplugged (a count of zero is not shown);
 - for TIFF files with several pages, how many pages were saved each in a file of its own, and which pages could not be, with the reason: the count of the files is always that of the originals;
 - how long it took and, when files were saved, their size on disk before and after, with the percentage;
 - the files left out, counted and grouped by reason (another kind of file, a format EyeCanSee cannot write, already of that size, animated, too large for the memory of this computer, FFmpeg missing, an error), each group with its file names, in order. A group of more than five files is collapsed: click its line to expand it. A long summary scrolls; the title and the buttons stay in place. ![Copy the message](icon://copy) at the right of the buttons copies the summary with the whole path of the folder and every file left out, including those in collapsed groups.
@@ -118,7 +120,7 @@ When a copy or a move ends while this summary is open, or ends with something to
 - A **TIFF with several pages** saved as TIFF, or only resized or turned, makes one file with all its pages, each with its own metadata; only turned, nothing is compressed again. Resized by a side, the pages already within that size stay as they are. If a page cannot be read the new TIFF is not made, and the summary says which page it is.
 - Saved as **PDF** it makes one file with all its pages too, or none if a page cannot be read.
 - In any other format each page makes a file of its own, with its number in the name: "scan.tif" makes "scan (page 1).jpg", "scan (page 2).jpg" and so on. A page that cannot be read is named in the summary, and the others are saved. If you stop the work halfway, the pages already saved stay.
-- An image that would need more than half of the computer's memory once read whole (for example a HEIC, a 16-bit TIFF or a JPEG XL of hundreds of megapixels, on a computer with 8 GB) is left out, without asking: the summary lists it. An image you chose to open anyway since EyeCanSee started (in the viewer, the editor, Save as or when saving a rotation) is not left out, nor is a JPEG only rotated or flipped without losing quality, which is not decoded. For a file larger than 32 MB, only the start is read, when the size of the image is written there.
+- An image that would need more than half of the computer's memory once read whole (for example a HEIC, a 16-bit TIFF or a JPEG XL of hundreds of megapixels, on a computer with 8 GB), or while it is resized, is left out, without asking: the summary lists it. An image you chose to open anyway since EyeCanSee started (in the viewer, the editor, Save as or when saving a rotation) is not left out, nor is a JPEG only rotated or flipped without losing quality, which is not decoded. For a file larger than 32 MB, only the start is read, when the size of the image is written there.
 - A phone's motion photo keeps its video only when it is just rotated and stays a JPEG; otherwise the new file is the photo alone, and the video stays in the original.
 - It works on every source: the computer, disks, phones and servers.
 - In the window **Enter** starts the conversion (when no field is being typed in) and **Esc** cancels.

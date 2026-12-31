@@ -552,3 +552,90 @@ fn the_mouse_stays_with_its_file() {
         assert_eq!(name(h.app.viewing.map(|i| h.app.files()[i].path.clone())).as_deref(), Some("n.png"), "{view:?}: a double click");
     }
 }
+
+/// CLIUNO: a frame so slow that both clicks of a double click are in it. On an item never clicked
+/// before they open it, in both views; not when one is on another item: two rows side by side, or
+/// a press begun on a file that has moved away since.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn two_clicks_in_one_frame_open() {
+    if own_folder("grid_list::tests::two_clicks_in_one_frame_open") {
+        return;
+    }
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    let viewing = |h: &Harness| h.app.viewing.map(|i| h.app.files()[i].path.rsplit('/').next().unwrap().to_string());
+    for view in [View::Details, View::Grid] {
+        let dir = folder(&format!("one-frame-{view:?}"), &["m.png", "n.png", "o.png", "p.png"]);
+        let mut h = details(&dir);
+        h.app.set_view(view);
+        settle(&mut h);
+        let grid = h.app.grid_rect.unwrap();
+        let at = |h: &Harness, text: &str| h.painted.iter().find(|(t, r)| t == text && grid.contains_rect(*r)).unwrap_or_else(|| panic!("{view:?}: no {text}")).1.center();
+
+        if view == View::Details {
+            // The end of a row and the start of the next, 4 points away: a double click for egui.
+            let edge = row(&h, 1, 100.0) + vec2(0.0, ROW / 2.0);
+            let (above, below) = (edge - vec2(0.0, 2.0), edge + vec2(0.0, 2.0));
+            h.frame(vec![Event::PointerMoved(below)]);
+            h.frame(vec![button(above, true), button(above, false), button(below, true), button(below, false)]);
+            h.frame(Vec::new());
+            assert_eq!(viewing(&h), None, "two rows clicked, one opened");
+            settle(&mut h);
+        }
+
+        // Pressed on n.png; let go, and clicked again, once m.png's place is taken and all moved.
+        let n = at(&h, "n.png");
+        h.frame(vec![Event::PointerMoved(n)]);
+        h.clock = Some(h.ctx.input(|i| i.time));
+        h.frame(vec![button(n, true)]);
+        std::fs::copy(dir.join("p.png"), dir.join("a.png")).unwrap();
+        h.app.relist(h.app.dir.clone());
+        h.until(|a| a.files().len() == 5 && a.listing_pending.is_empty(), "the file that comes first");
+        h.frame(Vec::new());
+        assert_ne!(at(&h, "n.png"), n, "{view:?}: nothing moved");
+        h.frame(vec![button(n, false), button(n, true), button(n, false)]);
+        h.frame(Vec::new());
+        assert_eq!(viewing(&h), None, "{view:?}: the file that came under the mouse opened");
+
+        h.clock = Some(h.ctx.input(|i| i.time) + 2.0);
+        let o = at(&h, "o.png");
+        h.frame(vec![Event::PointerMoved(o)]);
+        h.frame(vec![button(o, true), button(o, false), button(o, true), button(o, false)]);
+        h.frame(Vec::new());
+        assert_eq!(viewing(&h).as_deref(), Some("o.png"), "{view:?}: a double click in one frame");
+    }
+}
+
+/// The time of a frame with 5000 files, in both views, with no screen reader and with one: the
+/// arrow held down from the middle of the folder. Twice, which also prints what the child says.
+#[test]
+#[ignore = "a measure: by name, in --release"]
+fn grid_frames_measure() {
+    if crate::audit_family_1::own_folder_phases("grid_list::tests::grid_frames_measure", &[], &["first", "second"]) {
+        return;
+    }
+    const N: usize = 5000;
+    let names: Vec<String> = (0..N).map(|i| format!("n{i:04}.png")).collect();
+    let dir = folder("frames-measure", &names.iter().map(String::as_str).collect::<Vec<_>>());
+    for view in [View::Grid, View::Details] {
+        let mut h = Harness::start_with(&format!("{}/", dir.display()), |s| s.view = view);
+        // The threads that make the thumbnails would be measured too.
+        h.until_within(300, |a| a.items() == N && a.thumb_state.generated.len() == N, "the thumbnails made");
+        for reader in [false, true] {
+            if reader {
+                h.ctx.enable_accesskit();
+            }
+            (h.app.cursor, h.app.selected, h.app.scroll_to_selected) = (true, N / 2, true);
+            settle(&mut h);
+            let mut took: Vec<_> = (0..1000)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    h.key(Key::ArrowRight);
+                    start.elapsed()
+                })
+                .collect();
+            took.sort();
+            println!("{view:?}, screen reader {reader}: median {:?}, 95% under {:?}", took[500], took[950]);
+        }
+    }
+}

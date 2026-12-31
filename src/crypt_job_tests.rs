@@ -7,7 +7,8 @@ use super::*;
 use crate::crypt::Phase;
 
 const PASSWORD: &str = "made-up test password";
-const LARGE: u64 = 64 << 20;
+/// Many pieces: a job stopped after the first has more to do.
+const LARGE: u64 = 4 << 20;
 
 /// An empty folder, removed when dropped.
 struct Dir(PathBuf);
@@ -25,7 +26,7 @@ impl Dir {
         self.0.join(name)
     }
 
-    /// Large enough for the job to be seen at work, and without room on the disk.
+    /// A file of `LARGE` zeros, without room on the disk.
     fn large(&self) -> PathBuf {
         let path = self.0.join("big.bin");
         std::fs::File::create(&path).unwrap().set_len(LARGE).unwrap();
@@ -54,18 +55,18 @@ impl Drop for Dir {
     }
 }
 
-/// `job` with `then` called once, when it is some way into `phase`.
+/// `job` with `then` called once, while the job waits after its first piece of `phase`.
 fn during(job: Encrypt, phase: Phase, then: impl FnOnce(&Progress) + Send) -> Result<Done, Error> {
     let p = Progress::default();
     std::thread::scope(|s| {
+        let (reached, go) = p.part_way(phase);
         let running = s.spawn(|| encrypt(job, &p));
-        while !running.is_finished() {
-            if *p.phase.lock().unwrap() == phase && p.done.load(Ordering::Relaxed) > 0 {
-                then(&p);
-                break;
-            }
-            std::thread::yield_now();
+        if reached.recv_timeout(crate::test_wait::limit(60)).is_err() {
+            drop(go);
+            panic!("no piece of {phase:?}: {:?}", running.join().unwrap());
         }
+        then(&p);
+        drop(go);
         running.join().unwrap()
     })
 }
@@ -204,8 +205,79 @@ fn the_cache_forgets_the_files_destroyed() {
     assert!(crate::thumbcache::load_meta(&base, &seen("b.jpg")).is_some() && b.exists(), "another file's gone");
     // Files out of the place they were seen in cannot be looked for: said, not taken for done.
     let gone = Destroyed { gone: vec![(a, crate::crypt::Promise::Flash)], left: Vec::new() };
-    assert!(!erase_traces("mtp://made-up/", &gone));
-    assert!(erase_traces("mtp://made-up/", &Destroyed::default()));
+    assert!(!erase_traces("mtp://made-up/", &gone, &HashMap::new(), Some(&[])));
+    // Nothing gone, nothing to say, even where the folders lead not known.
+    assert!(erase_traces("mtp://made-up/", &Destroyed::default(), &HashMap::new(), None));
+}
+
+/// Audit 30/12 N43.1: the thumbnail, the metadata and the details of a file destroyed go also where it was
+/// seen under another path, through a link to its folder, though it was never seen under its own; another
+/// file of that name, by its size or its date, keeps its own.
+#[test]
+fn the_cache_forgets_them_under_another_path_too() {
+    use crate::source::File;
+    use crate::thumbcache::{load_info, load_meta, save_data, save_info, save_meta, stored};
+    let d = Dir::new("cache-link");
+    std::fs::create_dir(d.0.join("real")).unwrap();
+    let a = d.put("real/a.jpg", b"a made-up photo");
+    let date = crate::source::listed_date(a.metadata().unwrap().modified().unwrap()).unwrap();
+    let job = d.job(&[d.0.join("real")], "real.zip.age");
+    let file = |path: &str, size: u64, modified: &str| File { path: path.into(), size, modified: modified.into() };
+    let len = a.metadata().unwrap().len();
+    let (link, larger, other) = (file("link/a.jpg", len, &date), file("larger/a.jpg", len + 1, &date), file("other/a.jpg", len, "Fake date 1"));
+    for one in [&link, &larger, &other] {
+        save_data(&job.base, one, vec![1]);
+        save_meta(&job.base, one, "{}".into());
+        save_info(&job.base, one, &Default::default());
+    }
+    let base = job.base.clone();
+    assert!(crate::thumbcache::written(crate::test_wait::limit(60)));
+    let done = encrypt(job, &Progress::default()).unwrap();
+    assert!(!a.exists(), "{done:?}");
+    let there = |one: &File| [stored(&base, &one.path).is_some(), load_meta(&base, one).is_some(), load_info(&base, one).is_some()];
+    assert_eq!((there(&link), there(&larger), there(&other)), ([false; 3], [true; 3], [true; 3]));
+}
+
+/// Reading again after the audit 0.80.0, R15.4: also when the file was changed since it was seen through
+/// the link; one of that name in another folder keeps its own. The same when its folder goes with it.
+#[cfg(unix)]
+#[test]
+fn the_cache_forgets_an_earlier_version_under_another_path() {
+    use crate::source::File;
+    use crate::thumbcache::{load_info, load_meta, save_data, save_info, save_meta, stored};
+    for whole in [false, true] {
+        let d = Dir::new(&format!("cache-earlier-{whole}"));
+        for dir in ["real", "other"] {
+            std::fs::create_dir(d.0.join(dir)).unwrap();
+        }
+        std::os::unix::fs::symlink(d.0.join("real"), d.0.join("link")).unwrap();
+        let a = d.put("real/a.jpg", b"a made-up photo, changed since");
+        d.put("other/a.jpg", b"another made-up photo");
+        let job = d.job(&[if whole { d.0.join("real") } else { a.clone() }], "a.age");
+        let file = |path: &str, size: u64| File { path: path.into(), size, modified: "Fake date 1".into() };
+        let (link, other) = (file("link/a.jpg", 3), file("other/a.jpg", 4));
+        for one in [&link, &other] {
+            save_data(&job.base, one, vec![1]);
+            save_meta(&job.base, one, "{}".into());
+            save_info(&job.base, one, &Default::default());
+        }
+        let base = job.base.clone();
+        assert!(crate::thumbcache::written(crate::test_wait::limit(60)));
+        let done = encrypt(job, &Progress::default()).unwrap();
+        assert!(!a.exists(), "{done:?}");
+        let there = |one: &File| [stored(&base, &one.path).is_some(), load_meta(&base, one).is_some(), load_info(&base, one).is_some()];
+        assert_eq!((there(&link), there(&other)), ([false; 3], [true; 3]), "the whole folder: {whole}");
+    }
+}
+
+/// On Windows the files have "\\?\" before them, and the place they were seen in has not: still in it.
+/// Only text: tried the same on Linux.
+#[test]
+fn listed_without_the_prefix_of_windows() {
+    let (base, file) = if cfg!(windows) { (r"C:\", r"C:\made-up\a.png") } else { ("/", "/made-up/a.png") };
+    for path in [file.to_string(), format!(r"\\?\{file}")] {
+        assert_eq!(listed(base, Path::new(&path)).as_deref(), Some("made-up/a.png"), "{path}");
+    }
 }
 
 /// The password is in no `Debug` of the job, nor in an error.
@@ -223,7 +295,7 @@ fn the_password_is_never_shown() {
 fn a_job_that_breaks_down_ends() {
     let (tx, rx) = channel();
     start(&Arc::default(), |_| panic!("made up"), move |ended| tx.send(matches!(ended, Ended::Broken)).unwrap());
-    assert!(rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap());
+    assert!(rx.recv_timeout(crate::test_wait::limit(60)).unwrap());
 }
 
 /// Of the sidecars the window counted, only those that are of the photo when the job starts go with

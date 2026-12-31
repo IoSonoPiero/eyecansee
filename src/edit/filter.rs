@@ -54,6 +54,12 @@ impl Filter {
     pub fn hides(self) -> bool {
         matches!(self, Filter::Blur | Filter::Pixelate)
     }
+
+    /// Does it leave almost nothing to see at this amount: all black, white or grey (the gain map
+    /// then as with `hides`)?
+    pub fn flattens(self, amount: f32) -> bool {
+        matches!((self, amount), (Filter::Brightness, ..=-90.0 | 90.0..) | (Filter::Contrast, ..=-90.0))
+    }
 }
 
 /// `img` with the filter, at `scale` of the image's size (sizes in pixels follow it); the same

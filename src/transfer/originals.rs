@@ -6,8 +6,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
-use super::{Clip, List, Planned, Progress};
-use crate::source::{Deletion, Error, NOT_FOUND, SILENT, Store, name, parent};
+use super::{Clip, List, Planned, Progress, vanished};
+use crate::source::{Deletion, Error, NOT_FOUND, SILENT, Store, given_back, name, parent};
 
 /// Before a move writes over an item there or into a folder there (`super::checked`, before
 /// anything is renamed, deleted or made: MNT, #424), for each such item of `plan`: whether it
@@ -26,7 +26,13 @@ pub(super) async fn not_onto_itself(clip: &Clip, (to, to_base, same): (&Store, &
     let mut told = HashSet::new();
     for item in plan.iter().filter(|c| c.2 && !c.0.is_empty() && !super::left_below(&c.0, p)) {
         let Some(list) = copied.get(&item.0) else {
-            if places_unknown(to) && told.insert(parent(&item.0)) {
+            let dir = parent(&item.0);
+            if places_unknown(to) && !told.contains(&dir) {
+                // Gone since the copy, it cannot be put aside: nor is it renamed (`vanished`).
+                if vanished::went(&clip.op, &item.0, &clip.op.names(&dir).await.unwrap_or_default()).await {
+                    continue;
+                }
+                told.insert(dir);
                 not_the_same(&clip.op, &item.0, to, &item.1).await?;
             }
             continue;
@@ -130,7 +136,7 @@ async fn links_into(clip: &Clip, (to, server): (&Store, &crate::ftp::Server), sr
 /// original. A source that cannot rename stops too: it cannot be told. A folder `dest` still
 /// listed but no longer to be entered while the original is aside, and again once it is back, is
 /// a link to it (audit F.1 of 27/11): a link stays listed when what it leads to is gone.
-/// Meanwhile the original put aside is held as one being saved (`SAVING`): a listing of its folder
+/// Meanwhile the original put aside is held as one being saved (`save_lock::saving`): a listing of its folder
 /// (the grid reads it again) would give it its name back halfway (`Store::recover`, which puts
 /// back one left by a move stopped there, audit F.7 of 27/11), and it would be told as not the same.
 pub(super) async fn not_the_same(from: &Store, src: &str, to: &Store, dest: &str) -> Result<(), Error> {
@@ -162,7 +168,7 @@ async fn aside_and_back(from: &Store, src: &str, to: &Store, dest: &str) -> Resu
     };
     let still = to.names(&parent(dest)).await.map(|n| n.contains(name(dest)));
     let shut = matches!(still, Ok(true)) && dest.ends_with('/') && !to.is_dir(dest).await;
-    let back = renamed(from, &aside, own).await;
+    let back = given_back(renamed(from, &aside, own)).await;
     log!("move: {src:?} aside, {dest:?} still there: {still:?}, not to be entered: {shut}; back: {:?}", back.as_ref().map_err(|n| &n.error));
     if let Err(not) = back {
         from.left_aside(&aside);
@@ -234,7 +240,7 @@ fn not_told(own: &str, not: NotRenamed) -> Error {
 /// not go (`remove_file`) or those not reached when it stops, are in `Progress::kept`.
 pub(super) async fn delete(from: &Store, src: &str, copied: &[String], p: &Progress) -> Result<bool, Error> {
     if !src.ends_with('/') {
-        let r = remove_file(from, src).await;
+        let r = remove_file(from, src, p).await;
         if !matches!(r, Ok(true)) {
             p.kept.fetch_add(1, Ordering::Relaxed);
         }
@@ -255,19 +261,39 @@ pub(super) async fn delete(from: &Store, src: &str, copied: &[String], p: &Progr
 /// one stopped it, and the files after it stayed too), unless the source answers nothing any more
 /// (`source_gone`) or its folder cannot be reached either (as `super::left_out`). Not found: gone meanwhile, nothing to keep; but
 /// an FTP server may answer so for a file it does not let go (vsftpd), which is still there then.
-async fn remove_file(from: &Store, path: &str) -> Result<bool, Error> {
+/// On this computer one no longer of the size copied, or of the date it had before (audit 30/12 F30b.1),
+/// stays too: another program wrote in it since, and the copy does not have that (SPG, 24/12); on a server
+/// or a phone, `last_look`.
+async fn remove_file(from: &Store, path: &str, p: &Progress) -> Result<bool, Error> {
     // OpenDAL says "deleted" of a file of this computer that is not there: so it would of every one
     // on a disk taken out, still there with it (D16D). Its folder tells the two apart; the delete is
     // asked all the same, for a link that leads nowhere.
-    if from.local_file(path).is_some()
-        && matches!(from.size(path).await, Err((NOT_FOUND, _)))
-        && let Err(gone) = from.check_dir(&parent(path)).await
-    {
-        log!("move: {path:?} not there, nor its folder ({gone:?}): stopping");
-        return Err(gone);
+    if from.local_file(path).is_some() {
+        let sent = p.last.size(path);
+        match from.size_now(path).await {
+            Err((NOT_FOUND, _)) => {
+                if let Err(gone) = from.check_dir(&parent(path)).await {
+                    log!("move: {path:?} not there, nor its folder ({gone:?}): stopping");
+                    return Err(gone);
+                }
+            }
+            Ok(now) if sent.is_some_and(|sent| sent != now) => {
+                log!("move: {path:?} copied, but it stays: {now} bytes now, {sent:?} copied");
+                return Ok(false);
+            }
+            Ok(_) if p.last.rewritten(from, path).await => {
+                log!("move: {path:?} copied, but it stays: written again since");
+                return Ok(false);
+            }
+            _ => {}
+        }
     }
-    let e = match from.delete(path, Deletion::Permanent).await {
-        Ok(()) => return Ok(true),
+    let gone = match from.local_file(path) {
+        Some(_) => from.delete(path, Deletion::Permanent).await.map(|()| true),
+        None => super::last_look::delete(from, path, p).await,
+    };
+    let e = match gone {
+        Ok(went) => return Ok(went),
         Err(e) if e.0 == "error-cancelled" => return Err(e),
         Err((NOT_FOUND, _)) if !from.there(path).await => return Ok(true),
         Err(e) => e,
@@ -287,7 +313,7 @@ async fn remove_file(from: &Store, path: &str) -> Result<bool, Error> {
 /// Whether `e` says the source is gone or answers nothing: nothing more is asked of it, each call
 /// would wait again (a phone, 30 s). Told by the error, not by `check_dir`: a phone's answers from
 /// what is remembered of it (`mtp::Phone::check_dir`), as if it were still there.
-fn source_gone(e: &Error) -> bool {
+pub(super) fn source_gone(e: &Error) -> bool {
     crate::mtp::unanswering(e) || e.0 == SILENT || crate::place_watch::NO_PHONE.contains(&e.0) || crate::place_watch::out_of_reach(e)
 }
 
@@ -310,6 +336,11 @@ impl<'a> Sides<'a> {
         Sides { of, photos, copied: Vec::new() }
     }
 
+    /// Whether the sidecar `side` is of one photo only.
+    pub(super) fn only(&self, side: &str) -> bool {
+        self.of.values().filter(|of| of.iter().any(|s| s == side)).count() == 1
+    }
+
     /// The sidecar `side` was copied whole.
     pub(super) fn copied(&mut self, side: &'a str) {
         self.copied.push(side);
@@ -327,7 +358,7 @@ impl<'a> Sides<'a> {
         let (stay, go): (Vec<_>, Vec<_>) = self.copied.drain(..).partition(|s| self.photos.get(s).is_some_and(|n| *n > 0));
         self.copied = stay;
         for side in go {
-            if !remove_file(from, side).await? {
+            if !remove_file(from, side, p).await? {
                 for n in [&p.files, &p.files_total, &p.kept] {
                     n.fetch_add(1, Ordering::Relaxed);
                 }
@@ -390,14 +421,16 @@ impl Drop for Removing<'_> {
 async fn remove_folder(from: &Store, dir: &str, here: &[&str], walked: &HashSet<&str>, p: &Progress) -> Result<bool, Error> {
     let (sides, others): (Vec<&str>, Vec<&str>) = here.iter().partition(|f| f.to_ascii_lowercase().ends_with(".xmp"));
     let mut stay = HashSet::new();
-    let mut held: HashSet<String> = HashSet::new();
+    // A photo left out of the copy stays: its sidecars with it (SPX, 24/12).
+    let mut held: HashSet<String> = left_out(dir, p).iter().flat_map(|photo| crate::sidecar::names(photo)).collect();
+    p.last.going(others.iter().chain(&sides).copied());
     for file in others.into_iter().chain(sides) {
         if p.cancel.load(Ordering::Relaxed) {
             return Err(("error-cancelled", String::new()));
         }
         if held.contains(file) {
             log!("move: {file:?} stays with its photo");
-        } else if remove_file(from, file).await? {
+        } else if remove_file(from, file, p).await? {
             p.removed.fetch_add(1, Ordering::Relaxed);
             continue;
         }
@@ -406,6 +439,17 @@ async fn remove_folder(from: &Store, dir: &str, here: &[&str], walked: &HashSet<
         stay.insert(file);
     }
     remove_if_empty(from, dir, (walked, &stay), p).await
+}
+
+/// The files of the folder `dir` left out of the copy, as `super::failed` tells them, those whose name the
+/// phone refused, and the links not followed.
+fn left_out(dir: &str, p: &Progress) -> Vec<String> {
+    let mut out: Vec<String> = p.failed.lock().unwrap().iter().map(|(path, _)| path.clone()).collect();
+    out.extend(p.not_replaced.lock().unwrap().iter().map(|(path, _, _)| path.clone()));
+    out.extend(p.refused.lock().unwrap().iter().cloned());
+    out.extend(p.links_skipped.lock().unwrap().iter().cloned());
+    out.retain(|path| parent(path) == dir);
+    out
 }
 
 /// A link to a folder copied through: the link goes, what it leads to stays. If it cannot go (on
@@ -456,7 +500,7 @@ async fn remove_if_empty(from: &Store, dir: &str, (walked, stay): (&HashSet<&str
     let said = |path: &str| {
         let folder = format!("{path}/");
         let named = |list: &[String]| list.iter().any(|l| *l == path || *l == folder);
-        walked.contains(folder.as_str()) || stay.contains(path) || named(&p.refused.lock().unwrap()) || named(&p.links_skipped.lock().unwrap()) || super::failed(path, p)
+        walked.contains(folder.as_str()) || stay.contains(path) || named(&p.refused.lock().unwrap()) || named(&p.links_skipped.lock().unwrap()) || super::failed(path, p) || super::failed(&folder, p)
     };
     let mut left: Vec<String> = names.iter().map(|n| format!("{dir}{n}")).filter(|path| !said(path)).collect();
     left.sort();
@@ -659,6 +703,9 @@ mod tests {
         let mut there = Vec::new();
         let mut dirs = vec![to_dir.clone()];
         while let Some(dir) = dirs.pop() {
+            // The copy of a protected folder is protected too (audit 30/12 E.51).
+            #[cfg(unix)]
+            protected(&dir, false);
             for e in std::fs::read_dir(dir).unwrap().flatten() {
                 if e.path().is_dir() { dirs.push(e.path()) } else { there.push(e.path().strip_prefix(&to_dir).unwrap().to_string_lossy().replace('\\', "/")) }
             }

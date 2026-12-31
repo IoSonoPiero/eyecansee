@@ -140,11 +140,14 @@ fn write_like(pieces: &[Piece], like: &[u8]) -> Result<Vec<u8>, Error> {
         }
     }
     let size = sources.values().map(|s| s.file.len()).sum::<usize>();
+    // Never more than the files, whatever the tags say, but for the directories, a little longer.
+    let room = pieces.iter().fold(0, |room, p| sources[&id(p.file)].room(p.page, room, size as u64)) as usize;
     // Offsets of 4 bytes reach 4 GB: files that together are near it need the longer ones.
     let big = size > CLASSIC || sources.values().any(|s| s.kind.big);
     // The other order for pages whose data hold the one of their file.
     for little in [like.little, !like.little] {
         let mut writer = Writer::new(Kind { little, big }, size);
+        writer.out.reserve_exact(room + 4096);
         match writer.pieces(pieces, |file| &sources[&id(file)]) {
             Err(Error::ByteOrder) => continue,
             r => r?,
@@ -281,6 +284,22 @@ impl<'a> Source<'a> {
         entries.sort_by_key(|e| e.tag);
         entries.dedup_by_key(|e| e.tag);
         Ok((entries, next, table.len()))
+    }
+
+    /// `room` and about the bytes the page `page` takes in a new file, with its small copies and masks:
+    /// the directories, their data, the strips or tiles. Nothing more is read once they are `most`: in
+    /// a made-up file thousands of directories have the same long lists.
+    fn room(&self, page: usize, mut room: u64, most: u64) -> u64 {
+        let Some(page) = self.pages.list.get(page) else { return room };
+        for at in std::iter::once(page.at).chain(page.beside.iter().copied()) {
+            if room >= most {
+                break;
+            }
+            let Ok((entries, _, read)) = self.directory(at) else { continue };
+            let pixels = [STRIP_COUNTS, TILE_COUNTS, JPEG_LENGTH].into_iter().flat_map(|tag| self.of(&entries, tag));
+            room = entries.iter().map(|e| e.data.len() as u64).chain(pixels).fold(room.saturating_add(read as u64), u64::saturating_add);
+        }
+        room.min(most)
     }
 
     /// The whole numbers of `e`.
@@ -467,6 +486,10 @@ impl Writer {
             self.out.push(0);
         }
         let at = self.out.len() as u64;
+        // Past the room reserved (`Source::room`), a little at a time: doubled, a file of 2 GB asks for 4.
+        if self.out.capacity() - self.out.len() < data.len() {
+            self.out.reserve_exact(data.len().max(self.out.len() / 16));
+        }
         self.out.extend_from_slice(data);
         Ok(at)
     }

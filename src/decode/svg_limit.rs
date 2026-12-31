@@ -1,7 +1,11 @@
 //! The depth of SVGs, read by usvg with recursions on threads of 2 MiB (audit 27/11, DS2): an SVG
 //! nested too deep is refused before usvg reads it, an SVG embedded in it too deep left out.
 
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
 use resvg::usvg;
+
+use super::svg_depth::{Work, svg_work};
 
 /// The deepest nesting of elements an SVG may have, its root counted (audit 27/11, DS2). usvg
 /// reads the elements by recursion on the program's threads, which have 2 MiB of stack: groups
@@ -26,46 +30,104 @@ pub(super) const SVG_UNZIPPED_FLOOR: usize = 16 << 20;
 /// 2,664 nodes, at most 2.2 for each element.
 pub(super) const SVG_MAX_NODES: u32 = 3_000_000;
 
+/// What a reference to an entity counts at least in what an SVG's entities make (`entities_made`):
+/// roxmltree keeps each piece of a text by itself until the text ends, 24 bytes besides its letters.
+const ENTITY_LEAST: usize = 32;
+
+/// The most bytes usvg may make to read the SVGs of one file, all together, beyond what each of their
+/// elements makes once (audit 0.80.0, E.16, E.17, E.20): the copies by `<use>`, markers, masks and
+/// filters, and those of the values of a style sheet. This, and `SVG_UNZIPPED_PER_BYTE` times the file.
+/// Markers of 100 vertices one in the other made 100 times more at each, from a file of a few KB.
+/// The SVGs of a Fedora system make at most 0.5 MB more.
+pub(super) const SVG_MADE_FLOOR: usize = 512 << 20;
+
+/// The most times usvg, and resvg after, may go through the elements of the SVGs of one file: once,
+/// and again each time a pattern, a mask or a clip path is used (E.16), with the letters of the texts
+/// laid out (E.34). The SVGs of a Fedora system take at most 2,200; a hatch of 100 elements on
+/// 10,000 shapes, a million.
+pub(super) const SVG_MOST_PASSES: usize = 16 << 20;
+
+/// What the SVGs of one file may still make beyond its own bytes, all together: text unzipped, and
+/// text its entities put in place of their names (audit 0.80.0, N25.1). An entity is copied at each
+/// reference, with no limit in roxmltree: one of 1 MB named 100,000 times, in a file of 1.4 MB,
+/// asked for 100 GB, already for its thumbnail. Each may be `SVG_UNZIPPED_PER_BYTE` times the file, and
+/// at least `SVG_UNZIPPED_FLOOR`: the SVGs of Illustrator, whose paths name their style by an
+/// entity, make about 3 times their text. `made`: `SVG_MADE_FLOOR`; `passes`: `SVG_MOST_PASSES`.
+struct Left {
+    unzipped: AtomicUsize,
+    entities: AtomicUsize,
+    made: AtomicUsize,
+    passes: AtomicUsize,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: `SVG_MADE_FLOOR` on this thread, lower.
+    static MADE_FLOOR: std::cell::Cell<usize> = const { std::cell::Cell::new(SVG_MADE_FLOOR) };
+}
+
+impl Left {
+    fn of(file: usize) -> Self {
+        let most = || AtomicUsize::new(file.saturating_mul(SVG_UNZIPPED_PER_BYTE).max(SVG_UNZIPPED_FLOOR));
+        #[cfg(not(test))]
+        let floor = SVG_MADE_FLOOR;
+        #[cfg(test)]
+        let floor = MADE_FLOOR.get();
+        let made = AtomicUsize::new(file.saturating_mul(SVG_UNZIPPED_PER_BYTE).saturating_add(floor));
+        Left { unzipped: most(), entities: most(), made, passes: AtomicUsize::new(SVG_MOST_PASSES) }
+    }
+
+    /// `n` taken from what is `left`, if it is there, or the error usvg gives for too many nodes.
+    fn take(left: &AtomicUsize, n: usize) -> std::result::Result<(), usvg::Error> {
+        let after = left.load(Relaxed).checked_sub(n).ok_or(usvg::roxmltree::Error::NodesLimitReached)?;
+        left.store(after, Relaxed);
+        Ok(())
+    }
+}
+
 /// The first bytes of a gzip, by which usvg tells an SVGZ.
 const GZIP: [u8; 2] = [0x1f, 0x8b];
 
 /// The SVG or SVGZ `bytes` read by usvg as `Tree::from_data` reads them, but refused when nested
 /// beyond `SVG_MAX_DEPTH`, with the error usvg gives for groups too deep, with more than
-/// `SVG_MAX_NODES`, with the error usvg gives for too many, or when its text unzips beyond what
-/// `SVG_UNZIPPED_PER_BYTE` allows, with the error usvg gives for a gzip it cannot read. An SVG embedded
+/// `SVG_MAX_NODES` or entities that make more text than `Left` allows, with the error usvg gives for
+/// too many nodes, or when its text unzips beyond what `SVG_UNZIPPED_PER_BYTE` allows, with the error
+/// usvg gives for a gzip it cannot read. An SVG embedded
 /// in it (an image, by a data address) is read while the file around it is: their levels count
 /// together, and one that would go beyond is left out, as usvg leaves out one it cannot read; so
-/// is one with too many nodes, and a gzipped one whose text would go beyond what the file has left
+/// is one with too many nodes or too much text from its entities, and a gzipped one whose text would go beyond what the file has left
 /// to unzip. Pictures named
 /// by a path are left out, as `own_pictures` does, whatever `options` says; the pictures inside
 /// are read by `options`'s resolver (a drawing's, kept once: `cad_svg::options`).
 pub(super) fn svg_tree(bytes: &[u8], mut options: usvg::Options<'static>) -> std::result::Result<usvg::Tree, usvg::Error> {
-    let left = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(bytes.len().saturating_mul(SVG_UNZIPPED_PER_BYTE).max(SVG_UNZIPPED_FLOOR)));
-    let text = svg_text(bytes, &left)?;
-    let (doc, depth) = svg_document(&text)?;
-    let _levels = SvgLevels::take(depth).ok_or(usvg::roxmltree::Error::NodesLimitReached)?;
+    let left = Left::of(bytes.len());
+    let text = svg_text(bytes, &left.unzipped)?;
+    let (doc, work) = svg_document(&text, &left)?;
+    let _levels = SvgLevels::take(work).ok_or(usvg::roxmltree::Error::NodesLimitReached)?;
     let data = std::mem::take(&mut options.image_href_resolver).resolve_data;
     let resolve_string = own_pictures().resolve_string;
     // `None`: no text, left to usvg (a PNG…). An empty `Some`: an SVG too deep here, or a text no
     // SVG usvg reads (too many nodes: usvg would parse them all again).
-    let levels = |bytes: &[u8]| std::str::from_utf8(bytes).ok().map(|t| svg_document(t).ok().and_then(|(_, depth)| SvgLevels::take(depth)));
+    let levels = |bytes: &[u8], left: &Left| std::str::from_utf8(bytes).ok().map(|t| svg_document(t, left).ok().and_then(|(_, work)| SvgLevels::take(work)));
     let resolver = usvg::ImageHrefResolver {
         resolve_data: Box::new(move |mime, bytes, o| {
             // A gzip usvg would read as an SVGZ (its only two kinds for it) is unzipped here, within
             // what is left, and usvg given the SVG's text: usvg would unzip it again with no
             // limit. One still a gzip inside is no SVG usvg reads. Of other kinds usvg unzips none.
             let (mime, bytes) = match bytes.starts_with(&GZIP) && matches!(mime, "image/svg+xml" | "text/plain") {
-                true => ("image/svg+xml", std::sync::Arc::new(unzip(&bytes, &left).ok().filter(|t| !t.starts_with(&GZIP))?)),
+                true => ("image/svg+xml", std::sync::Arc::new(unzip(&bytes, &left.unzipped).ok().filter(|t| !t.starts_with(&GZIP))?)),
                 false => (mime, bytes),
             };
-            match levels(&bytes) {
+            match levels(&bytes, &left) {
                 Some(None) => None,
                 _levels => data(mime, bytes, o),
             }
         }),
         resolve_string,
     };
-    usvg::Tree::from_xmltree(&doc, &usvg::Options { image_href_resolver: resolver, ..options })
+    // usvg's own limit too, for the one thing `svg_work` counts as fewer levels than usvg goes down: a ring of `<use>`,
+    // which it follows until this limit, 1024 unless told. Twice ours: to usvg a `<use>` is two levels.
+    usvg::Tree::from_xmltree(&doc, &usvg::Options { image_href_resolver: resolver, max_depth: 2 * SVG_MAX_DEPTH as u32, ..options })
 }
 
 /// usvg's resolver of the pictures an SVG names (`<image>`, `<feImage>`): only those inside it, by
@@ -78,32 +140,34 @@ pub(crate) fn own_pictures() -> usvg::ImageHrefResolver<'static> {
 
 thread_local! {
     /// The levels of the SVGs being read on this thread: a file, the SVG embedded in it, the one
-    /// embedded in that… usvg reads each inside the reading of the one around it.
-    static SVG_LEVELS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// embedded in that… usvg reads each inside the reading of the one around it. And how many
+    /// times one embedded in the last of them is held at most: copied with the pattern it is in.
+    static SVG_LEVELS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 1)) };
 }
 
-/// `depth` levels taken on this thread's `SVG_LEVELS` while it lives, if all of them stay within
-/// `SVG_MAX_DEPTH`.
-struct SvgLevels(usize);
+/// The levels and the copies of an SVG taken on this thread's `SVG_LEVELS` while it lives, if all
+/// the levels stay within `SVG_MAX_DEPTH`: what was there before.
+struct SvgLevels((usize, usize));
 
 impl SvgLevels {
-    fn take(depth: usize) -> Option<Self> {
-        let all = SVG_LEVELS.get() + depth;
+    fn take(work: Work) -> Option<Self> {
+        let before = SVG_LEVELS.get();
+        let all = before.0 + work.levels as usize;
         (all <= SVG_MAX_DEPTH).then(|| {
-            SVG_LEVELS.set(all);
-            Self(depth)
+            SVG_LEVELS.set((all, before.1.saturating_mul(work.copies as usize + 1)));
+            Self(before)
         })
     }
 }
 
 impl Drop for SvgLevels {
     fn drop(&mut self) {
-        SVG_LEVELS.set(SVG_LEVELS.get() - self.0);
+        SVG_LEVELS.set(self.0);
     }
 }
 
 /// The text of an SVG, unzipped if it is an SVGZ, within what is `left` to unzip.
-fn svg_text<'a>(bytes: &'a [u8], left: &std::sync::atomic::AtomicUsize) -> std::result::Result<std::borrow::Cow<'a, str>, usvg::Error> {
+fn svg_text<'a>(bytes: &'a [u8], left: &AtomicUsize) -> std::result::Result<std::borrow::Cow<'a, str>, usvg::Error> {
     if bytes.starts_with(&GZIP) {
         return String::from_utf8(unzip(bytes, left)?).map(Into::into).map_err(|_| usvg::Error::NotAnUtf8Str);
     }
@@ -114,8 +178,8 @@ fn svg_text<'a>(bytes: &'a [u8], left: &std::sync::atomic::AtomicUsize) -> std::
 /// `left` of what the file may unzip, then taken from it; past it, never read further, the
 /// error usvg gives for a gzip it cannot read. Measured first, unzipped to nowhere, and only
 /// then kept, in a text of its size: one too large holds no memory, and none grows by doubling.
-fn unzip(bytes: &[u8], left: &std::sync::atomic::AtomicUsize) -> std::result::Result<Vec<u8>, usvg::Error> {
-    use std::{io::Read, sync::atomic::Ordering::Relaxed};
+fn unzip(bytes: &[u8], left: &AtomicUsize) -> std::result::Result<Vec<u8>, usvg::Error> {
+    use std::io::Read;
     let gzip = || flate2::read::GzDecoder::new(bytes);
     // One file is read on one thread: nothing else takes from `left` in between.
     let most = left.load(Relaxed);
@@ -127,40 +191,49 @@ fn unzip(bytes: &[u8], left: &std::sync::atomic::AtomicUsize) -> std::result::Re
     Ok(text)
 }
 
-/// `text` parsed as usvg parses it, with how deep its elements nest. A `<use>` holds a copy of
-/// what it names, as usvg reads it: a chain of 200 of them, flat in the file, overflowed the stack.
-fn svg_document(text: &str) -> std::result::Result<(usvg::roxmltree::Document<'_>, usize), usvg::Error> {
+/// `text` parsed as usvg parses it, if the text its entities make, and what usvg would make and go
+/// through (`svg_work`), fit in what is `left` of each, then taken from it, with that work. A `<use>`
+/// holds a copy of what it names, as usvg reads it: a chain of 200 of them, flat in the file,
+/// overflowed the stack. An SVG inside another is read again for each use of its picture, and copied
+/// with a pattern it is in: the bytes of the file pay for none of those, so its elements count too.
+fn svg_document<'a>(text: &'a str, left: &Left) -> std::result::Result<(usvg::roxmltree::Document<'a>, Work), usvg::Error> {
+    Left::take(&left.entities, entities_made(text))?;
     let doc = usvg::roxmltree::Document::parse_with_options(text, usvg::roxmltree::ParsingOptions { allow_dtd: true, nodes_limit: SVG_MAX_NODES, ..Default::default() })?;
-    let depth = svg_depth(&doc);
-    Ok((doc, depth))
+    let work = svg_work(&doc).ok_or(usvg::roxmltree::Error::NodesLimitReached)?;
+    let (around, copies) = SVG_LEVELS.get();
+    let made = work.bytes.saturating_add(if around > 0 { work.once } else { 0 });
+    Left::take(&left.passes, (work.passes as usize).saturating_mul(copies))?;
+    Left::take(&left.made, usize::try_from(made).unwrap_or(usize::MAX).saturating_mul(copies))?;
+    Ok((doc, work))
 }
 
-/// The levels of `doc`'s elements, `<use>` through what it names, counted without a recursion
-/// (the parser has none either). A `<use>` that names its own ancestor counts nothing more: usvg
-/// leaves those out.
-fn svg_depth(doc: &usvg::roxmltree::Document) -> usize {
-    use usvg::roxmltree::Node;
-    let named: std::collections::HashMap<&str, Node> = doc.descendants().filter_map(|n| Some((n.attribute("id")?, n))).collect();
-    let target = |n: Node| {
-        let href = n.attribute(("http://www.w3.org/1999/xlink", "href")).or_else(|| n.attribute("href"))?;
-        (n.has_tag_name("use")).then(|| named.get(href.strip_prefix('#')?).copied()).flatten()
-    };
-    let size = doc.descendants().map(|n| n.id().get_usize() + 1).max().unwrap_or(0);
-    // Each element's levels, itself and below it; `opened` while those below are counted.
-    let (mut levels, mut opened) = (vec![None; size], vec![false; size]);
-    let mut stack = vec![(doc.root_element(), false)];
-    while let Some((n, counted_below)) = stack.pop() {
-        let i = n.id().get_usize();
-        let below = n.children().filter(Node::is_element).chain(target(n));
-        if counted_below {
-            levels[i] = Some(1 + below.filter_map(|c| levels[c.id().get_usize()]).max().unwrap_or(0));
-        } else if levels[i].is_none() && !opened[i] {
-            opened[i] = true;
-            stack.push((n, true));
-            stack.extend(below.map(|c| (c, false)));
-        }
+/// The blanks of XML, and of the addresses in an SVG.
+pub(super) const BLANKS: [char; 4] = [' ', '\t', '\n', '\r'];
+
+/// How much text the references of the XML `text` to the entities of its doctype make, counted
+/// without reading it and never less than roxmltree makes: every `<!ENTITY` counts, in a comment too,
+/// and every reference.
+fn entities_made(text: &str) -> usize {
+    let mut declared = std::collections::HashMap::<&str, Vec<&str>>::new();
+    for after in text.split("<!ENTITY").skip(1) {
+        // Of `text`, not only up to the next `<!ENTITY`, which may be inside the value.
+        let after = &text[after.as_ptr() as usize - text.as_ptr() as usize..];
+        let Some((name, value)) = after.strip_prefix(BLANKS).and_then(|d| d.trim_start_matches(BLANKS).split_once(BLANKS)) else { continue };
+        let value = value.trim_start_matches(BLANKS);
+        let Some(quote) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) else { continue };
+        declared.entry(name).or_default().extend(value[1..].split_once(quote).map(|(v, _)| v));
     }
-    levels[doc.root_element().id().get_usize()].unwrap_or(0)
+    if declared.is_empty() {
+        return 0;
+    }
+    let names = |t: &str, made: &dyn Fn(&str) -> usize| t.split('&').skip(1).filter_map(|r| r.split_once(';')).fold(0usize, |n, (name, _)| n.saturating_add(made(name)));
+    // An entity may name others, 10 one inside the other: roxmltree refuses more.
+    let mut made = std::collections::HashMap::<&str, usize>::new();
+    for _ in 0..10 {
+        let inside = |name: &str| made.get(name).copied().unwrap_or(0);
+        made = declared.iter().map(|(name, values)| (*name, values.iter().fold(0usize, |n, v| n.saturating_add(v.len()).saturating_add(names(v, &inside))).max(ENTITY_LEAST))).collect();
+    }
+    names(text, &|name| made.get(name).copied().unwrap_or(0))
 }
 
 /// What the text of the SVG or SVGZ `bytes` holds, as `svg_tree` reads it (audit 15/12, S15.6):
@@ -270,12 +343,13 @@ mod tests {
     }
 
     /// A file named by an SVG is not even opened. The file is a pipe nobody writes to: opening it
-    /// waits for a writer, and after 10 seconds the test becomes one, so that the reading ends and
-    /// the test fails.
+    /// waits for a writer, and past the usual limit the test becomes one, so that the reading ends
+    /// and the test fails.
     #[cfg(unix)]
     #[test]
     fn svg_opens_no_file_it_names() {
         use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+        use std::sync::mpsc::RecvTimeoutError;
         use std::time::Duration;
         let dir = dir("pipe");
         let pipe = dir.join("never.png");
@@ -294,6 +368,7 @@ mod tests {
         let read = loop {
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(read) => break read,
+                Err(RecvTimeoutError::Disconnected) => panic!("the reading panicked"),
                 // A reader is waiting on the pipe: opened for writing and closed, it gives it an empty file.
                 Err(_) if wait.over() => opened += usize::from(std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&pipe).is_ok()),
                 Err(_) => {}
@@ -364,6 +439,66 @@ mod tests {
             let (h, d, t) = read(&|z| svg_of(&data_of(mime, z)), "x.svg");
             assert_eq!((h, d, t), (true, Ok(()), true), "{mime}: the SVG around it");
         }
+    }
+
+    /// A made-up SVG of 10 × 10 all red whose doctype declares the entity `e`, `value`, named
+    /// `times` times in a row in an attribute (`attribute`) or in a text (test data, nothing real).
+    fn entity_svg(value: &str, times: usize, attribute: bool) -> Vec<u8> {
+        let named = "&e;".repeat(times);
+        let (id, text) = if attribute { (named.as_str(), "") } else { ("a", named.as_str()) };
+        format!(r#"<!DOCTYPE svg [<!ENTITY x "1234567890"><!ENTITY e "{value}">]><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect id="{id}" width="10" height="10" fill="red"/><desc>{text}</desc></svg>"#).into_bytes()
+    }
+
+    fn gzipped(bytes: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(bytes).unwrap();
+        gz.finish().unwrap()
+    }
+
+    /// Audit 0.80.0, N25.1: the text the entities of a doctype make is counted before the XML is
+    /// read. An entity of 64 KB named 1024 times, in an attribute or in a text, made 64 MB from a
+    /// file of 70 KB (and as many GB as wanted from a larger one); one of 1 KB that names a
+    /// small one 255 times, named 8000 times, 20 MB in 2 million pieces. Refused holding about the
+    /// file's text, by the metadata, the viewer and the grid, also gzipped; inside an SVG, by a data
+    /// address, left out.
+    #[test]
+    fn n25_1_entities_counted_before_the_xml_is_read() {
+        drop(usvg_options());
+        let long = " ".repeat(64 << 10);
+        let nested = "&x;".repeat(255);
+        for (what, svg) in [("attribute", entity_svg(&long, 1024, true)), ("text", entity_svg(&long, 1024, false)), ("nested", entity_svg(&nested, 8000, true)), ("nested in a text", entity_svg(&nested, 8000, false))] {
+            for (name, file) in [("x.svg", svg.clone()), ("x.svgz", gzipped(&svg))] {
+                let (read, most) = crate::test_alloc::peak(|| header(&file, name).is_some());
+                assert!(!read, "{what}, {name}: read, {} MiB held", most >> 20);
+                assert!(most < 2 * svg.len() + (1 << 20), "{what}, {name}: {} MiB held for a text of {} KiB", most >> 20, svg.len() >> 10);
+                assert!(decode(&file, name).is_err() && thumbnail(&file, name, 64).is_err(), "{what}, {name}: drawn");
+            }
+            let outer = svg_of(&data_of("image/svg+xml", &svg));
+            let (read, most) = crate::test_alloc::peak(|| header(&outer, "x.svg").is_some());
+            assert!(read && most < 8 * outer.len() + (1 << 20), "{what}, inside: read {read}, {} MiB held", most >> 20);
+        }
+    }
+
+    /// Audit 0.80.0, N25.1: SVGs with the entities Illustrator writes (addresses of namespaces,
+    /// styles named by every path: made up here) are drawn as before, a large one too: 100,000
+    /// paths, a text of 4 MB that makes 11 MB more.
+    #[test]
+    fn n25_1_entities_of_illustrator_still_drawn() {
+        let svg = |paths: usize| {
+            let path = r#"<path style="&st0;" d="M0 0H10V10H0z"/>"#.repeat(paths);
+            format!(r#"<?xml version="1.0"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [<!ENTITY ns_svg "http://www.w3.org/2000/svg"><!ENTITY st0 "fill:#FF0000;stroke:none;stroke-width:0.25;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:10;">]><svg xmlns="&ns_svg;" width="10" height="10">{path}</svg>"#)
+        };
+        for paths in [1, 100_000] {
+            let text = svg(paths);
+            for bytes in [text.clone().into_bytes(), gzipped(text.as_bytes())] {
+                let tree = super::svg_tree(&bytes, crate::decode::usvg_plain()).unwrap_or_else(|e| panic!("{paths} paths: {e}"));
+                assert_eq!(tree.root().children().len(), paths);
+            }
+        }
+        let shown = decode(svg(1).as_bytes(), "x.svg").unwrap();
+        let [r, g, b, a] = shown.pixels()[shown.pixels().len() / 2 + 100].to_array();
+        assert_eq!([r, g, b, a], [255, 0, 0, 255]);
     }
 
     /// Audit 15/12, S.2: an SVGZ within the limit is still drawn, as a file and inside an SVG; a
@@ -469,5 +604,53 @@ mod tests {
         assert_eq!(super::svg_size(&svgz, svgz.len() as u64), (len, 4));
         let bomb = padded_svgz(16 * SVG_UNZIPPED_FLOOR);
         assert_eq!(super::svg_size(&bomb, bomb.len() as u64), (0, 0));
+    }
+
+    /// Audit 0.80.0, E.17, E.20: files that make usvg hold more than the limit (lowered here to 1 MB, so
+    /// that they are small: made up) are refused by the metadata, the viewer and the grid, also
+    /// gzipped, before usvg reads them; inside another SVG, by a data address, left out.
+    #[test]
+    fn e20_what_usvg_makes_is_counted_before() {
+        drop(usvg_options());
+        let long = " x".repeat(8 << 10);
+        let zigzag = "M0 0".to_owned() + &"L1 1L2 0".repeat(10);
+        let markers: String = (0..3).map(|k| format!(r##"<marker id="r{k}"><path d="{zigzag}" marker-mid="url(#r{})" stroke="red"/></marker>"##, k + 1)).collect();
+        let svg = |body: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">{body}</svg>"#).into_bytes();
+        let files = [
+            ("style sheet", svg(&format!("<style>*{{font-family:{long}}}</style>{}", "<g/>".repeat(500)))),
+            ("markers", svg(&format!(r##"{markers}<path d="{zigzag}" marker-mid="url(#r0)" stroke="red"/>"##))),
+        ];
+        super::MADE_FLOOR.set(1 << 20);
+        for (what, file) in &files {
+            for (name, file) in [("x.svg", file.clone()), ("x.svgz", gzipped(file))] {
+                let (read, most) = crate::test_alloc::peak(|| header(&file, name).is_some());
+                assert!(!read && most < 3 << 20, "{what}, {name}: read {read}, {most} bytes held");
+                assert!(decode(&file, name).is_err() && thumbnail(&file, name, 64).is_err(), "{what}, {name}: drawn");
+            }
+            let outer = svg_of(&data_of("image/svg+xml", file));
+            let (read, most) = crate::test_alloc::peak(|| header(&outer, "x.svg").is_some());
+            assert!(read && most < 4 << 20, "{what}, inside: read {read}, {most} bytes held");
+        }
+        // An SVG inside, read again for each `<use>` of its picture: 500 outlines, 30 times (4.6 MB held).
+        let inside = data_of("image/svg+xml", &svg(&r#"<path d="M0 0h1v1"/>"#.repeat(500)));
+        let outer = svg(&(format!(r#"<image id="i" width="10" height="10" href="{inside}"/>"#) + &r##"<use href="#i"/>"##.repeat(30)));
+        let (read, most) = crate::test_alloc::peak(|| header(&outer, "x.svg").is_some());
+        assert!(read && most < 3 << 20, "inside and used: read {read}, {most} bytes held");
+    }
+
+    /// Audit 0.80.0, E.20: an SVG inside a pattern (made up here) is read once, but copied with the
+    /// pattern for each shape: left out when all the copies are beyond the limit, lowered to 1 MB.
+    #[test]
+    fn e20_an_svg_in_a_pattern_counts_for_each_copy() {
+        drop(usvg_options());
+        let svg = |body: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">{body}</svg>"#).into_bytes();
+        let inside = data_of("image/svg+xml", &svg(&r#"<path d="M0 0h1v1"/>"#.repeat(500)));
+        let file = |shapes: usize| svg(&(format!(r#"<pattern id="p" width="1" height="1"><image width="1" height="1" href="{inside}"/></pattern>"#) + &r##"<rect width="1" height="1" fill="url(#p)"/>"##.repeat(shapes)));
+        super::MADE_FLOOR.set(1 << 20);
+        let (read, few) = crate::test_alloc::peak(|| header(&file(2), "x.svg").is_some());
+        assert!(read && few > 200 << 10, "of two shapes: read {read}, {few} bytes held, left out");
+        let outer = file(100);
+        let (read, most) = crate::test_alloc::peak(|| header(&outer, "x.svg").is_some());
+        assert!(read && most < 3 << 20, "of 100 shapes: read {read}, {most} bytes held");
     }
 }

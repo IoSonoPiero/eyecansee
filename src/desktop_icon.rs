@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 
 #[cfg(windows)]
 use crate::desktop_icon_win as shell;
+pub(crate) use shell::system_root;
 
 /// A copy that can have a desktop icon.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -34,7 +35,9 @@ pub(crate) fn copy_kind(windows: bool, packaged: bool, test_copy: bool, exe: &Pa
     if packaged {
         return Some(Copy::Store);
     }
-    if exe.components().any(|c| c.as_os_str() == "target") {
+    // Where a build puts it: the folder of its profile in `target`, or in that of its system there.
+    let named = |dir: Option<&Path>, names: &[&str]| dir.and_then(Path::file_name).is_some_and(|n| names.iter().any(|name| n == *name));
+    if named(Some(dir), &["debug", "release", "dist", "prova"]) && dir.ancestors().skip(1).take(2).any(|d| named(Some(d), &["target"])) {
         return None;
     }
     Some(if exists(&dir.join("unins000.exe")) { Copy::Installer } else { Copy::Zip })
@@ -218,11 +221,22 @@ pub(crate) fn spec(me: &Me, system_root: &Path) -> Option<Spec> {
         Copy::Store => Spec { target: Target::App(me.aumid.clone()?), args: String::new(), dir, icon },
         Copy::Zip | Copy::Installer => Spec { target: Target::Exe(me.exe.clone()), args: String::new(), dir, icon },
         Copy::Test => {
-            let powershell = system_root.join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe");
             let args = format!(r#"-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{}""#, dir.join("avvia.ps1").display());
-            Spec { target: Target::Exe(powershell), args, dir, icon }
+            Spec { target: Target::Exe(powershell_in(system_root)), args, dir, icon }
         }
     })
+}
+
+/// Windows' own PowerShell, by its whole path: a name alone is looked for in EyeCanSee's folder
+/// first.
+pub(crate) fn powershell_in(system_root: &Path) -> PathBuf {
+    system_root.join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe")
+}
+
+/// Windows' own Explorer, by its whole path, as `powershell_in`.
+#[cfg(any(windows, test))]
+pub(crate) fn explorer_in(system_root: &Path) -> PathBuf {
+    system_root.join("explorer.exe")
 }
 
 /// This copy, when it can have a desktop icon (`copy_kind`): read once.
@@ -295,7 +309,7 @@ pub(crate) fn create() -> Result<Made, String> {
         let name = match &place {
             Place::New(n) | Place::Replace(n) => n.clone(),
         };
-        let spec = spec(me, &shell::system_root()?).ok_or("the app of the package could not be read")?;
+        let spec = spec(me, &system_root()?).ok_or("the app of the package could not be read")?;
         let folder = shell::desktop(false)?;
         log!("desktop icon: {place:?} in {} -> {spec:?}", folder.display());
         shell::write(&folder.join(format!("{name}.lnk")), &spec)?;
@@ -335,7 +349,7 @@ mod shell {
     pub(super) fn links() -> Result<Vec<Link>, String> {
         Ok(Vec::new())
     }
-    pub(super) fn system_root() -> Result<PathBuf, String> {
+    pub(crate) fn system_root() -> Result<PathBuf, String> {
         Err("Windows only".into())
     }
     pub(super) fn desktop(_public: bool) -> Result<PathBuf, String> {
@@ -372,6 +386,10 @@ mod tests {
         let linux = copy_kind(false, false, false, Path::new("/usr/bin/eyecansee"), |_| false);
         assert_eq!((zip, installer, store, test), (Some(Copy::Zip), Some(Copy::Installer), Some(Copy::Store), Some(Copy::Test)));
         assert_eq!((throwaway, dev, linux), (None, None, None));
+        // Audit 30/12 N26.4: only where a build puts the program, also with its target: not any folder named "target".
+        assert_eq!(kind(false, false, "C:/dev/eyecansee/target/x86_64-pc-windows-msvc/release/eyecansee.exe", &[]), None);
+        assert_eq!(kind(false, false, "D:/target/EyeCanSee/app/bin/eyecansee.exe", &[]), Some(Copy::Zip));
+        assert_eq!(kind(false, false, "D:/target/EyeCanSee/eyecansee.exe", &[]), Some(Copy::Zip));
         for c in [zip, store, test] {
             assert!(asks(c, false), "{c:?}");
             assert!(!asks(c, true), "{c:?} with an icon");

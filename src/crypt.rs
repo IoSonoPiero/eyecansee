@@ -15,10 +15,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use crate::replace::rights::Rights;
 pub(crate) use aged::SecretString;
 #[cfg(all(test, not(windows)))]
 pub(crate) use disk::MOUNTS;
-pub(crate) use disk::mounted_in;
+pub(crate) use disk::{mounted_in, two_names};
+#[cfg(all(test, unix))]
+pub(crate) use disk::NUMBER;
 pub(crate) use originals::{Destroyed, Left, Promise, Why, destroy, promise_of};
 
 mod aged;
@@ -32,9 +35,14 @@ mod tests;
 mod unfinished;
 mod verify;
 
+pub(crate) use disk::{FAT_MOST, file_system, holds};
+#[cfg(target_os = "linux")]
+pub(crate) use disk::{late_names, own_rights, written_whole};
+#[cfg(test)]
+pub(crate) use disk::pretend;
 pub(crate) use part::{Part, tidy, tidying};
-pub(crate) use unfinished::Remaining;
-pub(crate) use verify::Checked;
+pub(crate) use unfinished::{Remaining, keep};
+pub(crate) use verify::{Checked, forget_cached};
 
 /// The ending of an encrypted file.
 pub(crate) const AGE: &str = ".age";
@@ -116,9 +124,34 @@ pub(crate) struct Progress {
     pub(crate) done: AtomicU64,
     pub(crate) total: AtomicU64,
     pub(crate) cancel: AtomicBool,
+    /// Asked by `moved`, on the thread of the job, until it says so once.
+    #[cfg(test)]
+    pub(crate) at_a_piece: Mutex<Option<AtAPiece>>,
 }
 
+/// What a test does at a piece of a job: whether it was the one it waited for.
+#[cfg(test)]
+type AtAPiece = Box<dyn FnMut(&Progress) -> bool + Send>;
+
 impl Progress {
+    /// The job of this progress stops after its first piece of `phase` and says so on the first
+    /// channel, until something comes on the second or it is dropped: what a test does meanwhile
+    /// comes half way, however fast the computer.
+    #[cfg(test)]
+    pub(crate) fn part_way(&self, phase: Phase) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (here, reached) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        *self.at_a_piece.lock().unwrap() = Some(Box::new(move |p| {
+            let there = *p.phase.lock().unwrap() == phase;
+            if there {
+                let _ = here.send(());
+                let _ = wait.recv();
+            }
+            there
+        }));
+        (reached, go)
+    }
+
     fn start(&self, phase: Phase, total: u64) {
         *self.phase.lock().unwrap() = phase;
         self.done.store(0, Ordering::Relaxed);
@@ -135,6 +168,13 @@ impl Progress {
 
     fn moved(&self, bytes: usize) {
         self.done.fetch_add(bytes as u64, Ordering::Relaxed);
+        #[cfg(test)]
+        {
+            let mut at = self.at_a_piece.lock().unwrap();
+            if at.as_mut().is_some_and(|at| at(self)) {
+                *at = None;
+            }
+        }
     }
 }
 
@@ -175,7 +215,9 @@ fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretStr
     let needed = aged::sealed_size(if is_archive(items) { list.zip_size() } else { list.size() });
     disk::room(dir, needed)?;
     disk::file_fits(dir, needed)?;
-    let (mut part, file) = part::Part::file(wanted)?;
+    // One file has the permissions of its original (audit 30/12 E.51); an archive, those of a new one.
+    let like = if is_archive(items) { None } else { Rights::of(&items[0]) };
+    let (mut part, file) = part::Part::file_like(wanted, like.as_ref())?;
     let out = aged::seal(std::io::BufWriter::new(unfinished::Printed::new(file)), password, work)?;
     let out = if is_archive(items) { archive::write(&mut list, out, p)? } else { list.write_one(out, p)? };
     let (file, print) = out.finish().and_then(|w| w.into_inner().map_err(|e| e.into_error())).map_err(Error::Write)?.end();
@@ -183,7 +225,8 @@ fn encrypt_with(work: u8, items: &[PathBuf], wanted: &Path, password: &SecretStr
         // The date of the original, which decrypting gives back; an archive has its own of each file.
         list.items[0].date(&file);
     }
-    file.sync_all().map_err(Error::Write)?;
+    like.iter().for_each(|like| like.end(&part.path));
+    crate::source::fat_names::new_on_disk(&file, &part.path).map_err(Error::Write)?;
     drop(file);
     let skipped = std::mem::take(&mut list.skipped);
     let files = list.items.iter().filter(|i| !i.dir).count();
@@ -221,13 +264,15 @@ pub(crate) fn decrypt(file: &Path, dir: &Path, password: &SecretString, p: &Prog
     }
     disk::room(dir, size)?;
     let wanted = dir.join(strip(&own, AGE).map_or_else(|| format!("{own}.decrypted"), str::to_string));
-    let (part, mut new) = part::Part::file(&wanted)?;
+    let like = Rights::of(file);
+    let (part, mut new) = part::Part::file_like(&wanted, like.as_ref())?;
     disk::file_fits(dir, plain.len())?;
     copy(&mut plain, &mut new, p, |e, at| aged::read_error(e, file, at))?;
     if let Ok(date) = std::fs::metadata(file).and_then(|m| m.modified()) {
         let _ = new.set_modified(date);
     }
-    new.sync_all().map_err(Error::Write)?;
+    like.iter().for_each(|like| like.end(&part.path));
+    crate::source::fat_names::new_on_disk(&new, &part.path).map_err(Error::Write)?;
     drop(new);
     p.stopped()?;
     Ok(Decrypted { path: part.publish(&wanted)?, wanted })

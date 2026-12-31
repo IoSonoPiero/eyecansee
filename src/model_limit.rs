@@ -98,8 +98,10 @@ pub(crate) const WORK: &str = "error-model-takes-too-long";
 /// The rarer refusals said in millions (`said`); the others as their number is.
 const IN_MILLIONS: [&str; 6] = [OFFERED, LINES, PLACED, DRAWING_POINTS, DRAWING_ENTITIES, DRAWING_PLACED];
 const AS_IT_IS: [&str; 3] = [INLINED, UNPACKED, UNPACKED_TIMES];
+/// A model not exported as GLB: its lengths, in 32 bits, hold 4 GB (`model_export::glb_lengths`).
+pub(crate) const GLB_TOO_LARGE: &str = "error-model-glb-too-large";
 /// The rarer refusals said without their number.
-const WITHOUT_NUMBER: [&str; 2] = [MEMORY, WORK];
+const WITHOUT_NUMBER: [&str; 3] = [MEMORY, WORK, GLB_TOO_LARGE];
 
 /// The error `id` of a rarer refusal, beyond `max` (`OFFERED` and the others).
 pub(crate) fn too_many(id: &str, max: impl std::fmt::Display) -> String {
@@ -198,9 +200,16 @@ pub(crate) fn is_said(id: &str) -> bool {
     is_error(id) || IN_MILLIONS.contains(&id) || AS_IT_IS.contains(&id) || WITHOUT_NUMBER.contains(&id)
 }
 
-/// The lines of a file in text, as `BufRead::lines` gives them (tobj, stl_io), split into words.
+/// The lines of a file in text, as `BufRead::lines` gives them (tobj, stl_io), split into words where
+/// `str::split_whitespace` splits them: at a vertical tab and at the spaces of Unicode too. Counted
+/// as one word, a line of those gave no triangle, and the file was read (audit 30/12, N56.3).
 fn lines(bytes: &[u8]) -> impl Iterator<Item = impl Iterator<Item = &[u8]>> {
-    bytes.split(|&b| b == b'\n').map(|l| l.split(u8::is_ascii_whitespace).filter(|w| !w.is_empty()))
+    bytes.split(|&b| b == b'\n').map(|l| {
+        let text = if l.is_ascii() { None } else { std::str::from_utf8(l).ok() };
+        let plain = if text.is_some() { &[][..] } else { l };
+        let words = plain.split(|b| b.is_ascii_whitespace() || *b == 0x0B).filter(|w| !w.is_empty());
+        words.chain(text.unwrap_or_default().split_whitespace().map(str::as_bytes))
+    })
 }
 
 /// The triangles tobj makes of an OBJ: a fan of each face (`f`, and `l` of three points or more,
@@ -632,6 +641,23 @@ mod tests {
         assert_eq!(xml_triangles(xml), 3);
     }
 
+    /// Audit 30/12, N56.3: words apart by what the libraries take for a space and the count did not
+    /// (a vertical tab, a space of Unicode): counted as none, the file was read whole whatever its
+    /// triangles. Also in an OBJ that is not in UTF-8, where the byte A0 is such a space.
+    #[test]
+    fn counted_with_every_space_the_libraries_take() {
+        let tris = |bytes: &[u8], name: &str| crate::model::parse(bytes, name).map(|m| m.tris.len());
+        let points = "v 0 0 0\nv 1 0 0\nv 0 1 0\n";
+        for space in ["\u{b}", "\u{a0}", "\u{2003}", "\u{3000}"] {
+            let obj = format!("{points}f{}\n", [1, 2, 3].map(|v| format!("{space}{v}")).concat());
+            assert_eq!((obj_triangles(obj.as_bytes()), tris(obj.as_bytes(), "a.obj")), (1, Ok(1)), "{space:?}");
+            let stl = format!("solid a\n{space}facet{space}normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid a\n");
+            assert_eq!((stl_text_triangles(stl.as_bytes()), tris(stl.as_bytes(), "a.stl")), (1, Ok(1)), "{space:?}");
+        }
+        let latin = [points.as_bytes(), b"f\xa01\xa02\xa03\n"].concat();
+        assert_eq!((obj_triangles(crate::model::utf8(&latin).as_bytes()), tris(&latin, "a.obj")), (1, Ok(1)));
+    }
+
     /// Builder refuses one triangle beyond the cap it was given, with that cap's error.
     #[test]
     fn builder_up_to_its_cap_d1() {
@@ -655,7 +681,7 @@ mod tests {
     #[ignore = "a measure: one model a process, EYECANSEE_PROBE, in --release"]
     #[cfg(target_os = "linux")]
     fn peak_live_d1() {
-        let Ok(path) = std::env::var("EYECANSEE_PROBE") else { return };
+        let path = std::env::var("EYECANSEE_PROBE").expect("EYECANSEE_PROBE");
         let path = std::path::PathBuf::from(path);
         let dir = path.parent().unwrap().to_path_buf();
         let bytes = std::fs::read(&path).unwrap();
@@ -680,7 +706,7 @@ mod tests {
     #[test]
     #[ignore = "a measure: EYECANSEE_COUNT_FILES, in --release"]
     fn count_time_live() {
-        for path in std::env::var("EYECANSEE_COUNT_FILES").unwrap_or_default().split(':').filter(|p| !p.is_empty()) {
+        for path in std::env::var("EYECANSEE_COUNT_FILES").expect("EYECANSEE_COUNT_FILES").split(':').filter(|p| !p.is_empty()) {
             let bytes = std::fs::read(path).unwrap();
             for _ in 0..3 {
                 let t = std::time::Instant::now();

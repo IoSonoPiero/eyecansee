@@ -81,7 +81,7 @@ impl App {
             save_ready: None,
             save_big: None,
             ffmpeg_ask: None,
-            saving: HashSet::new(),
+            saving: Default::default(),
             preparing: None,
             grid_save: Default::default(),
             held: None,
@@ -180,6 +180,7 @@ impl App {
             pdf_pages: Default::default(),
             model_export_kind: crate::model_export::Kind::Stl,
             select_after: None,
+            grid_only: None,
             watcher: None,
             watched: None,
             gone_waiting: Default::default(),
@@ -199,6 +200,7 @@ impl App {
         let wake = ctx.clone();
         mtp::on_change(move || wake.request_repaint());
         theme::apply(ctx, app.settings.theme);
+        crate::save_left::follow(&app.settings);
         crate::open_copy::set_limit(app.settings.copies_unit.bytes(app.settings.copies_space));
         devices::watch(app.tx.clone(), ctx.clone());
         crate::network::watch(app.tx.clone(), ctx.clone());

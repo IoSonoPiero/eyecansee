@@ -42,7 +42,7 @@ At the start every group keeps its first copy and marks the others. **Order** de
 
 ## Deleting
 
-The line at the bottom says how many groups there are, how many copies will be deleted and how much space is freed. **Delete the marked copies…** asks for confirmation and deletes them as **Del** does: to the trash, to the folder's own trash, or for good, as set in the options (see [Deleting and the trash](delete.md)). **Close** or **Esc** closes the results; **Keys**, beside them, lists the keys of the page, in two groups (**Copies** and **Other**).
+The line at the bottom says how many groups there are, how many copies will be deleted and how much space is freed. **Delete the marked copies…** asks for confirmation and deletes them as **Del** does: to the trash, to the folder's own trash, or for good, as set in the options (see [Deleting and the trash](delete.md)). Before asking, and again before deleting, EyeCanSee looks at the files again: a group where a file was changed or removed after the search is left as it is, and a line above the results says how many. While it looks, the line at the bottom says **Checking that the files have not changed…**; if you close the results then, nothing is deleted. **Close** or **Esc** closes the results; **Keys**, beside them, lists the keys of the page, in two groups (**Copies** and **Other**).
 
 ## Keys
 

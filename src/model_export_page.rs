@@ -58,14 +58,14 @@ fn form(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) -> Option<Answer> {
     ui.label(i18n.t_args("model-export-count", &[("n", &f.models.to_string())]));
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        ui.label(t("model-export-format"));
+        let label = ui.label(t("model-export-format"));
         let list = egui::ComboBox::from_id_salt("model-export-format").width(160.0).selected_text(f.kind.label()).show_list(ui, |ui| {
             for k in Kind::ALL {
                 crate::confirm::choice(ui, &mut f.kind, k, k.label());
             }
         });
         // Tab reaches it with the buttons, Space opens it (#311).
-        crate::confirm::join("model-export", &list.response);
+        crate::confirm::join("model-export", &list.response.labelled_by(label.id));
     });
     if let Some(line) = beyond_line(i18n, f) {
         ui.add_space(6.0);
@@ -120,6 +120,27 @@ mod tests {
         h.frame(Vec::new());
         assert!(h.app.model_export.is_none(), "Esc should close the export window");
         assert!(h.app.viewing.is_some(), "Esc on the export window closed the viewer");
+    }
+
+    /// Audit 30/12 N27.1: F1 on the window opens its own page of the guide, from the grid and from the
+    /// viewer.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn f1_opens_the_page_of_the_export() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("model_export_page::tests::f1_opens_the_page_of_the_export") {
+            return;
+        }
+        let mut h = Harness::new(&folder("export-f1", &["a.obj"]));
+        let model = h.app.files()[0].path.clone();
+        for viewing in [None, Some(0)] {
+            h.app.viewing = viewing;
+            h.frame(Vec::new());
+            h.app.open_model_export(Some(model.clone()));
+            h.frame(Vec::new());
+            assert_eq!(h.app.help_spot(&h.ctx), "help:model-export", "viewing {viewing:?}");
+            h.app.model_export = None;
+        }
     }
 
     /// The model open in the viewer, of 12 million triangles: OBJ (10 million) warned, GLB (20)

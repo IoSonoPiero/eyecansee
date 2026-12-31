@@ -115,7 +115,11 @@ impl ServerCertVerifier for Verifier {
         }
         let saved = crate::settings::config_path("known_certs").and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         let old = earlier(&saved, &self.key, &fp);
-        log!("ftps: certificate of {} not trusted ({e}): {fp}{}", self.label, old.as_ref().map_or(String::new(), |o| format!(", confirmed before: {o}")));
+        // Why, and the fingerprint, on lines of their own: the first connection comes before the names
+        // may be written (`address_log`); the reason may name the server too, the fingerprint never.
+        log!("ftps: certificate of {} not trusted", self.label);
+        log!("ftps: certificate not trusted: {e}");
+        log!(told: "ftps: certificate not trusted: {fp}{}", old.as_ref().map_or(String::new(), |o| format!(", confirmed before: {o}")));
         *UNKNOWN.lock().unwrap() = Some(Unknown { label: self.label.clone(), key: self.key.clone(), fingerprint: fp, old });
         Err(e)
     }

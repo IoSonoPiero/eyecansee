@@ -33,7 +33,9 @@ impl App {
         let converting = self.close_during_convert(ctx);
         // And during the other long jobs, once those have asked (`quit_jobs`, LL3 and LL4).
         let others = converting || self.transfer.is_some() || self.undoing_files();
-        let jobs = self.close_during_jobs(ctx, others);
+        // After "Close EyeCanSee" to the phone at work alone nothing of the copy holds the ✕: the
+        // other jobs ask, or a file being saved elsewhere was cut off.
+        let jobs = self.close_during_jobs(ctx, others && self.ending.quit_phone.confirmed.is_none()) || self.close_during_master(ctx);
         // The editor closed after the ✕ with the option off: EyeCanSee now.
         self.quit_after_editor(ctx);
         // The ✕ (`window_close`): over the editor the page takes it (`edit_page`); in the viewer
@@ -54,7 +56,8 @@ impl App {
             }
         }
         self.receive(ctx);
-        self.forget_saves_done();
+        // Where an original left by a save cut short goes, as the Options say now.
+        crate::save_left::follow(&self.settings);
         self.leave_encrypted();
         self.poll_opening(ctx);
         self.poll_drive_moved(ctx);
@@ -103,9 +106,7 @@ impl App {
             self.ask_print(ctx);
         }
         self.turn_keeps_to_its_file();
-        if let Some(current) = self.viewing {
-            self.prefetch_full(current);
-        }
+        self.hold_for_viewer();
         if self.card_lets_go()
             && let Some(gpu) = &mut self.model.gpu
         {
@@ -113,6 +114,7 @@ impl App {
         }
         self.probe_chosen(ctx);
         self.update_title(ctx);
+        self.name_window(ctx);
         self.note_window(ctx);
     }
 
@@ -342,6 +344,7 @@ impl App {
         self.host_window(ctx);
         self.address_window(ctx);
         self.server_manager_window(ctx);
+        self.quit_after_master(ctx);
         self.bookmarks_window(ctx);
         self.unlock_window(ctx);
         #[cfg(feature = "pdf")]
@@ -349,6 +352,7 @@ impl App {
         self.paste_window(ctx);
         self.transfer_window(ctx);
         self.undo_files_window(ctx);
+        self.deletion_window(ctx);
         self.phone_left_window(ctx);
         self.quit_phone_window(ctx);
         self.quit_convert_window(ctx);
@@ -379,20 +383,22 @@ impl App {
     }
 }
 
-/// Closing EyeCanSee: a save under way is waited for; anything else in the background (the
-/// decoding of a large image, the neighbours read ahead, thumbnails) gets half a second, then is
-/// left: the runtime waited for every one of them, and the window stayed frozen for seconds on
+/// Closing EyeCanSee: what is in the background (the decoding of a large image, the neighbours
+/// read ahead, thumbnails) gets half a second, then is left. No save is waited for here: the ✕ has
+/// waited for it before, with the window open (`quit_jobs::Job::Write`), or `App::closed` has. Only a
+/// window that died by a panic (winit's when X goes), with no `on_exit`, waits here
+/// (`waits_for_saves`). The runtime waited for
+/// every one of them, and the window stayed frozen for seconds on
 /// Windows after a 45-megapixel HEIC. The video players closing on threads of their own (#276)
 /// end first, 2 s at most: mpv's threads cut off by the end of the process crashed it (a test's
 /// own process, 15 times in 20, 22/11).
 impl Drop for crate::App {
     fn drop(&mut self) {
         log!("quitting");
+        self.waits_for_saves();
         self.video = None;
         crate::mpv::wait_closed(std::time::Duration::from_secs(2));
-        if self.saving.is_empty()
-            && let Ok(small) = tokio::runtime::Builder::new_current_thread().build()
-        {
+        if let Ok(small) = tokio::runtime::Builder::new_current_thread().build() {
             std::mem::replace(&mut self.rt, small).shutdown_timeout(std::time::Duration::from_millis(500));
         }
     }
@@ -535,10 +541,7 @@ mod tests {
                 h.until(|a| a.video_has_chapters(), "the chapters of the video read");
                 h.app.video_speed(1.75);
                 h.app.video_jump(37_800.0);
-                for _ in 0..10 {
-                    h.frame(Vec::new());
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
+                h.until(|a| a.playing().is_some_and(|(_, p)| p.position() >= 37_800.0 && !p.seeking()), "the video at ten hours and a half");
                 nothing_past(&mut h, &format!("{lang}, the viewer on a video"));
             }
         }

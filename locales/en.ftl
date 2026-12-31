@@ -38,6 +38,7 @@ video-on = 30 seconds forward (L)
 video-chapter-back = Previous chapter (Ctrl + Page Up)
 video-chapter-on = Next chapter (Ctrl + Page Down)
 video-chapter-number = Chapter { $n }
+video-timeline = Playback position
 video-timeline-chapter = { $time } · { $chapter }
 video-speed = Speed
 video-speed-normal = Normal
@@ -125,6 +126,9 @@ error-transfer-lost = The connection to the server was lost while transferring *
 error-longer-than-said = **"{ $name }"** is larger than the server said ({ $size }): EyeCanSee stopped reading it.
 error-over-half-memory = The server did not say how large **"{ $name }"** is, and it is over half of this computer's memory ({ $size }): EyeCanSee stopped reading it.
 error-file-shrank = **"{ $name }"** became smaller while it was being read: another program may have changed it.
+error-file-grew = **"{ $name }"** became larger while it was being read: another program may still be writing it.
+error-file-changed = **"{ $name }"** changed while it was being moved: another program may have modified it.
+error-replace-lost = **"{ $name }"** may be damaged: it could be neither replaced nor put back as it was. The file from before is safe here: **{ $path }**
 error-not-a-link = **"{ $name }"** was not removed: it is no longer a link to a folder.
     It was left where it is.
 host-ask =
@@ -169,6 +173,7 @@ trash-emptying-stopped = Emptying the trash has stopped: the files that were not
 error-trash-folder-stays = **{ $detail }** stayed in the trash: it holds something the server does not show, perhaps a broken link.
 error-trash-stays = The trash still holds something the server does not show, perhaps a broken link.
 error-replaced-trash = **"{ $name }"** was already there and could not be moved to the trash: it was not replaced and is unchanged.
+error-replaced-not-back = **"{ $name }"** could be neither replaced nor put back in its place: it is in the trash.
 error-not-found = Not found: **{ $detail }**
 error-bad-name = The name of **"{ $detail }"** has characters EyeCanSee cannot read.
     Rename it in the file manager to open it.
@@ -187,7 +192,9 @@ error-device-busy =
 error-device-kde-back = KDE took the phone back: close Dolphin and press Release the phone again.
 error-device-kde = KDE is using the phone (its kiod service).
     Press F5 to open it in EyeCanSee anyway.
-# The -once ones: for a save that nothing tries again by itself (fault::tried_once).
+# The -once ones: for a paste or a save that nothing tries again by itself (fault::tried_once).
+error-device-busy-once = Another program is using the phone. Open the phone in EyeCanSee, then try again.
+error-use-mount-once = The phone could not be opened. Open it in EyeCanSee, then try again.
 error-no-device-once = The device was not found: if it is connected, unlock it and choose "File transfer" on it.
 error-no-device = { error-no-device-once }
     EyeCanSee retries by itself every 2 seconds.
@@ -398,6 +405,29 @@ transfer-done-before-cancel = { $n } of { $total } files copied to **{ $dir }** 
 transfer-moved-before-cancel = { $n } of { $total } files moved to **{ $dir }** before you cancelled.
 transfer-done-before-error = { $n } of { $total } files copied to **{ $dir }** before it stopped.
 transfer-moved-before-error = { $n } of { $total } files moved to **{ $dir }** before it stopped.
+transfer-not-done-after-error = { $n ->
+    [one] 1 file was not copied: the original stayed where it was.
+   *[other] { $n } files were not copied: the originals stayed where they were.
+}
+transfer-not-moved-after-error = { $n ->
+    [one] 1 file was not moved: it stayed where it was.
+   *[other] { $n } files were not moved: they stayed where they were.
+}
+# The same, under the files copied but not moved (transfer-kept-heading): the others.
+transfer-others-not-moved-after-error = { $n ->
+    [one] 1 more file was not moved: it stayed where it was.
+   *[other] { $n } more files were not moved: they stayed where they were.
+}
+# A phone gone between a photo and its .xmp file, which was not copied.
+transfer-xmp-missing = { $n ->
+    [one] The .xmp file of 1 photo is missing: it stayed where it was.
+   *[other] The .xmp file of { $n } photos is missing: it stayed where it was.
+}
+# The same, with an .xmp file already there, not replaced.
+transfer-xmp-old = { $n ->
+    [one] Next to 1 photo there is still the old .xmp file: the new one did not arrive.
+   *[other] Next to { $n } photos there is still the old .xmp file: the new one did not arrive.
+}
 # Undo of the last move or copy of files (#377): its box, its end.
 undo-moving-title = Undoing the move
 undo-copying-title = Undoing the copy
@@ -471,6 +501,18 @@ transfer-links-heading = { $n ->
 }
 transfer-links-why = Links to folders are not copied in two cases: on an FTP server, and when they lead back into the folders being copied.
 transfer-links-why-moved = Links to folders stay where they were, with the folder that holds them, in two cases: on an FTP server, and when they lead back into the folders being moved.
+transfer-links-out-heading = { $n ->
+    [one] 1 link skipped
+   *[other] { $n } links skipped
+}
+transfer-links-out-why = { $n ->
+    [one] It leads out of the folder being copied, so it is not copied.
+   *[other] They lead out of the folder being copied, so they are not copied.
+}
+transfer-links-out-why-moved = { $n ->
+    [one] It leads out of the folder being moved, so it stays where it was, with the folder that holds it.
+   *[other] They lead out of the folder being moved, so they stay where they were, with the folder that holds them.
+}
 notice-guide = More in the guide (F1).
 error-move-same-item = Move stopped: the destination already has **{ $detail }**, and it is the same item, reached through another address or a link.
     It stayed as it was.
@@ -478,12 +520,17 @@ error-move-not-told = Move stopped before copying **{ $detail }**: it stayed whe
     EyeCanSee could not tell whether the item to replace and the original were the same.
 error-paste-inside = A folder cannot go inside itself: **{ $detail }**
 error-name-too-long = The name is too long for the phone: { $detail } characters, while a phone takes at most 254 (an emoji counts as two).
-    Shorten it and try again; nothing was copied.
-error-phone-name-refused = The phone does not accept the name **"{ $detail }"**: it is too long, or it has a character a phone cannot write, such as ? or :.
-    Change the name and try again; nothing was copied.
+    Shorten it and try again; nothing was written to the phone.
+error-phone-name-refused = The phone does not accept the name **"{ $detail }"**: it is too long, it ends with a dot or a space, or it has a character a phone cannot write, such as ? or :.
+    Change the name and try again; nothing was written to the phone.
 name-refused-heading = { $n ->
-    [one] 1 file not copied because of its name
-   *[other] { $n } files not copied because of their names
+    [one] 1 item not copied because of its name
+   *[other] { $n } items not copied because of their names
+}
+# The same in a move.
+move-name-refused-heading = { $n ->
+    [one] 1 item not moved because of its name
+   *[other] { $n } items not moved because of their names
 }
 name-refused-why = { $n ->
     [one] Its name cannot be used: it stayed where it was.
@@ -498,17 +545,31 @@ move-left-why = { $n ->
    *[other] They arrived during the move, or they are not shown here: they stayed where they were, with their folders.
 }
 copy-failed-heading = { $n ->
-    [one] 1 file not copied
-   *[other] { $n } files not copied
+    [one] 1 item not copied
+   *[other] { $n } items not copied
 }
 # The same in a move.
 move-failed-heading = { $n ->
     [one] 1 file not moved
    *[other] { $n } files not moved
 }
+# The same with a folder among them; "one" is a folder alone.
+move-failed-heading-folders = { $n ->
+    [one] 1 folder not moved
+   *[other] { $n } files and folders not moved
+}
 copy-failed-why = { $n ->
     [one] The original stayed where it was.
    *[other] The originals stayed where they were.
+}
+# After it, when three files in a row that did not arrive whole stopped the paste: those not even tried.
+copy-stopped-not-whole = { $n ->
+    [one] The copy stopped after three files in a row did not arrive whole: one more file was not copied.
+   *[other] The copy stopped after three files in a row did not arrive whole: { $n } more files were not copied.
+}
+move-stopped-not-whole = { $n ->
+    [one] The move stopped after three files in a row did not arrive whole: one more file was not moved.
+   *[other] The move stopped after three files in a row did not arrive whole: { $n } more files were not moved.
 }
 list-more = { $n ->
     [one] and 1 more
@@ -530,12 +591,14 @@ error-pc-space = Not enough free space on this computer for **{ $detail }**: a b
     Free some space and try again.
 error-phone-full = The phone did not take the file: its storage is full, or the file is too big for it (on a FAT32 memory card a file must stay under 4 GB).
 error-phone-space = Not enough free space on the phone for **{ $detail }**.
+error-phone-not-made = The phone did not create **"{ $detail }"** and gives no reason. Try another name or another folder.
+error-phone-not-made-brief = the phone did not create it and gives no reason
 error-cancelled = Cancelled.
-error-too-deep = Copy stopped: too many folders one inside another in **{ $detail }**
+error-too-deep = Too many folders one inside another in **{ $detail }**
 menu-about = About EyeCanSee
 menu-meta = Metadata boxes
 about-slogan = Photos, videos, 3D, CAD and PDFs: one program.
-about-tagline = Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor, for Linux and Windows
+about-tagline = One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are.
 about-license = Free software under the GNU General Public License, version 3 or later.
 about-warranty =
     It comes with no warranty, to the extent permitted by law: you use it at your own risk.
@@ -546,7 +609,7 @@ about-third-party = Built with open source libraries: their licences come with e
 about-third-party-link = Licences of the libraries
 about-gpu = Graphics card in use:
 about-gpu-copy = Copy (to report a problem)
-about-copyright = © 2026 Pierluigi Montinaro
+about-copyright = © 2026-2027 Pierluigi Montinaro
 gpu-discrete = dedicated card
 gpu-integrated = integrated card
 gpu-virtual = virtual card
@@ -598,6 +661,7 @@ quit-phone-ask = The phone is { $what ->
 
     The phone may finish this file by itself: { $later ->
         [removed] EyeCanSee then removes the copy the next time it opens the phone.
+        [moved] the file is then in its new place.
        *[other] the copy may then stay on the phone.
     }
 quit-phone-yes = Close EyeCanSee
@@ -689,6 +753,16 @@ quit-save-as-ask = { $to ->
             { "**" }A file is still being saved.**
 
             If you close now, EyeCanSee **closes once the file is saved**.
+        [many]
+            { "**" }{ $n } files are still being saved.**
+
+            If you close now, EyeCanSee **closes once they are all saved**.
+        [mixed]
+            { "**" }Some files are still being saved.**
+
+            If you close now:
+            - the ones being written over the original **are finished**, then EyeCanSee closes
+            - the others **are cancelled**, and their originals **stay as they are**
        *[other]
             { "**" }A file is still being saved.**
 
@@ -697,6 +771,23 @@ quit-save-as-ask = { $to ->
             - the file cut short **is removed**
     }
 quit-save-as-no = Keep saving
+# The window's ✕ again, while EyeCanSee waits for that save.
+quit-save-stuck-ask = { $to ->
+        [many]
+            { "**" }The saves are not finished yet.**
+
+            If you close anyway, the changes not saved yet **may be lost**, and a new file **may be left incomplete**. The originals **are not lost**: if one is missing, open that folder again.
+        [new]
+            { "**" }The save is not finished yet.**
+
+            If you close anyway, the changes not saved yet **may be lost**, and the new file **may be left incomplete**.
+       *[one]
+            { "**" }The save is not finished yet.**
+
+            If you close anyway, the changes not saved yet **may be lost**, and the new file **may be left incomplete**. The original **is not lost**: if it is missing, open that folder again.
+    }
+quit-save-stuck-no = Keep waiting
+quit-save-stuck-yes = Close anyway
 quit-delete-ask = **A deletion is still in progress.**
 
     If you close now, the deletion **is stopped**:
@@ -843,6 +934,10 @@ opt-window-maximized = Maximized
 opt-window-remember = Size it had when closed
 opt-language = Language
 opt-language-system = Same as the system
+# Options > General: a slider in seconds (#464). In the hint, the names of opt-double and opt-double-full.
+opt-double-time = Time for a double click:
+opt-double-time-hint = How long you have to make the second click. Raise it if your double clicks are not recognised. It applies everywhere in EyeCanSee.
+    With "Double click in the viewer" set to "Goes to full screen", a click on a video waits this long before it pauses or plays.
 opt-theme = Colours
 opt-theme-system = Same as the system
 opt-theme-light = Light
@@ -907,6 +1002,8 @@ opt-copies-empty-confirm = { $n ->
 meta-title = Metadata
 meta-collapse = Collapse the panel
 meta-expand = Expand the panel
+# For screen readers only: the edge of a panel, dragged to make it wider or narrower.
+panel-resize = Resize the panel
 meta-file = File
 meta-file-name = Name
 meta-file-size = Size
@@ -914,7 +1011,10 @@ meta-file-date = File date
 meta-pixels = Pixels
 meta-pages = Pages
 meta-pages-of = { $total } (data of page { $n })
-meta-bytes = bytes
+meta-bytes = { $n ->
+    [one] byte
+   *[other] bytes
+}
 thousands-separator = ,
 meta-camera = Camera
 meta-shot = Shot
@@ -1023,6 +1123,9 @@ sort-asc = Ascending order
 column-resolution = Resolution
 # The type of a folder, in the column Type.
 column-folder = Folder
+# A folder or a disk of the tree, after its name, for screen readers only.
+tree-row-open = open folder
+tree-row-closed = closed folder
 
 menu-delete = Delete…
 key-delete = Del
@@ -1133,6 +1236,8 @@ opt-under-duration-hint = Of videos and audio files, beside the date. Read once 
 opt-under-drawing = Drawing number and revision
 opt-under-drawing-hint = Of DWG and DXF drawings, before the size: from the title block (attributes such as DWG_NO or NUMBER, and REV), otherwise from the drawing's title and revision number. Read once from each drawing and kept with its thumbnail.
 thumb-pixels = { $w } × { $h }
+# After the number of a CAD drawing, under its thumbnail: "A-101 rev. C"
+thumb-revision = rev. { $revision }
 thumb-taken-on = Taken on { $date }
 thumb-recorded-on = Recorded on { $date }
 tip-taken = Taken
@@ -1217,11 +1322,11 @@ save-frame-subtitles = With the subtitles
 convert-turned = { $turn ->
     [cw] rotated 90° clockwise in the viewer
     [half] rotated 180° in the viewer
-    [ccw] rotated 90° counter-clockwise in the viewer
+    [ccw] rotated 90° anticlockwise in the viewer
     [flip-h] flipped horizontally in the viewer
     [flip-v] flipped vertically in the viewer
     [flip-h-cw] flipped horizontally and rotated 90° clockwise in the viewer
-   *[flip-h-ccw] flipped horizontally and rotated 90° counter-clockwise in the viewer
+   *[flip-h-ccw] flipped horizontally and rotated 90° anticlockwise in the viewer
 }
 model-triangles = { $n } triangles
 model-node-again = A part of the model is shown only once: the file repeats it in a way glTF does not allow
@@ -1293,6 +1398,8 @@ error-drawing-too-many-placed = The drawing repeats its blocks more than { $max 
 error-model-needs-too-much-memory = The file would take too much memory to open.
 # A model that places the same parts so many times that reading them again would take too long: no number.
 error-model-takes-too-long = The model repeats its parts so many times that it would take too long to open.
+# A model not exported as GLB: the file cannot be larger than 4 GB.
+error-model-glb-too-large = The new GLB would be too large: at most 4 GB.
 # A STEP, IGES or BREP model on which the CAD engine, a program of its own, worked longer than its time: it was stopped (#175). $seconds: 120 in the viewer, 15 for a thumbnail.
 error-model-timeout = The CAD engine took too long on this model and was stopped (after { $seconds } seconds).
 # A STEP, IGES or BREP model that needed more memory than the CAD engine may take (4 GB): it was stopped (#175).
@@ -1301,7 +1408,7 @@ error-model-memory = The model needs more memory than the CAD engine may use.
 error-model-no-surfaces = The model has no surfaces to show.
 # A BREP model with an edge or a surface without an end, or a model of any format with points too far apart to be drawn.
 error-model-endless = The model has parts that run to infinity: EyeCanSee cannot show it.
-# A 3D model or a DWG drawing in a version of its format that is not read (glTF 1.0, VRML 1.0, OFF in four dimensions or binary, DWG before R12).
+# A 3D model or a DWG drawing in a version of its format that is not read (glTF 1.0, VRML 1.0, OFF in four dimensions or binary, DWG before R13).
 error-model-version = The file is in a version of its format that EyeCanSee cannot read.
 # A DXF, DWG or HP-GL drawing with nothing in its model space, or only things that are not drawn.
 error-drawing-empty = The drawing has nothing that EyeCanSee can show.
@@ -1327,6 +1434,7 @@ error-drawing-too-many-entities-brief = more than { $max } million elements
 error-drawing-too-many-placed-brief = blocks repeated more than { $max } million times
 error-model-needs-too-much-memory-brief = too much memory to open
 error-model-takes-too-long-brief = parts repeated too many times
+error-model-glb-too-large-brief = the new GLB would be too large: at most 4 GB
 error-model-timeout-brief = took too long to read
 error-model-memory-brief = needs too much memory
 error-model-no-surfaces-brief = no surfaces to show
@@ -1469,6 +1577,8 @@ model-export-done-title = Export finished
 model-export-partly-title = Partly exported
 model-export-none-title = No model exported
 model-export-cancelled = Export cancelled
+# Of a drawing too. Stopped because the phone was unplugged or does not answer, as transfer-copy-stopped.
+model-export-stopped = Export stopped
 model-export-pictures-heading = { $n ->
     [one] 1 model exported without its images
    *[other] { $n } models exported without their images
@@ -1678,9 +1788,13 @@ first-start-failed = The download failed: { $names }. You can try again from Too
 
 # The count of the copies in use (#443, copy_count.rs), only of who says yes: the last page of the
 # first-start window, then the box in Options > General.
-count-copy-title = One thing I ask
-count-copy-text = EyeCanSee is free and open source: no paid version, no ads, no account. The only thing I ask is to let me know that you use it: it keeps me going. If you say yes, once a day the program reads a small file on GitHub (there is one for each version and kind of copy: Microsoft Store, AppImage, Flatpak…). I only see how many times it was read in total, not who you are. GitHub sees your IP address, as with any download. You can turn it off in Options whenever you want.
+count-copy-title = Will you tell me that you use it?
+count-copy-text =
+    EyeCanSee is free, with no ads and no account. I ask one thing in return: let me know that you use it.
+
+    If you say yes, I count one more copy. I don't know who you are, and you can stop whenever you want in Options.
 count-copy-yes = Yes, count this copy
+count-copy-how = How it works: once a day the program reads a small file on GitHub, which sees your IP address, as with any download.
 count-copy-privacy = Privacy policy
 opt-count-copy = Count this copy among those in use
 opt-count-copy-hint = When you tick this box and then at startup, at most once a day, EyeCanSee reads a small file on GitHub (there is one for each version and kind of copy: Microsoft Store, AppImage, Flatpak…). We only see how many times each file has been read in all; GitHub sees your IP address, as with any download. It does not change the update check.
@@ -1760,6 +1874,7 @@ convert-all-pages = All the pages ({ $total })
 # All the pages ticked: only the one shown is made before Save, so this is its size.
 convert-page-size = Page { $n } of { $total }: { $size } on disk. All the pages are saved.
 convert-page-failed = Page { $detail } cannot be converted, so nothing was saved. Untick All the pages to save only the page shown.
+convert-pages-too-large = Saving all the pages would need more than half of the memory of this computer, so nothing was saved. Untick All the pages to save only the page shown.
 convert-no-meta = The original has no metadata.
 convert-meta-unsupported = This format cannot keep metadata.
 convert-meta-density-only = This format keeps only the resolution (dpi), when the original has one.
@@ -2003,6 +2118,8 @@ edit-head-filled = Filled head
 edit-head-open = Open head
 edit-head-double = Head at both ends
 edit-head-dot = Dot
+# The list of the fonts, for a screen reader only.
+edit-font = Font
 edit-font-default = Default
 edit-font-hint = Point at a font in the list to see the text in it; click one to choose it.
 edit-pick = Eyedropper: takes a colour from anywhere on the screen, with the system's picker (this button or Shift + I). The I key takes it from the image, drawings included
@@ -2050,6 +2167,7 @@ image-copy-memory = Image not copied: it would need about { $need } of RAM, more
 image-copy-failed = Image not copied: { $detail }
 image-copy-failed-other = Image not copied: copying it to the clipboard did not work.
 edit-part-copied = Area copied: Ctrl + V pastes it as an object, also in another program.
+edit-part-copied-reduced = Copied at 8000 pixels on the long side.
 edit-object-copied = The object is copied, not the whole image: Ctrl + V pastes it.
 edit-filters = Filters
 edit-tools-grip = Drag to move the tools; let go at the left edge to attach them again
@@ -2140,7 +2258,7 @@ resize-keep = Keep the proportions
 resize-keep-off = The image has been rotated: changing the proportions would distort it.
 resize-result = The result will be
 resize-same = It is the size the image has now.
-resize-too-big = Too large: at most { $max } pixels a side.
+resize-too-big = Too large: at most { $max } pixels per side and { $mp } megapixels in all.
 resize-apply = Resize
 edit-copy = Copy
 edit-copied = The result is on the clipboard.
@@ -2363,6 +2481,8 @@ undo-save-done = **{ $name }** is as it was before the save. The version saved i
 undo-save-changed = **{ $name }** was left as it is: it was changed, renamed or removed after the save.
 undo-save-gone = **{ $name }** was left as it is: the original is no longer in the trash.
 undo-save-failed = The save of **{ $name }** was not undone: the file is as it was saved.
+undo-save-not-back = **"{ $name }"** could not be put back in its place: the original and the saved version are in the trash.
+undo-save-one-left = **"{ $name }"** could not be put back in its place: only one of the two versions is in the trash.
 
 ## Pages of a PDF: errors of the engine (src/pdf_engine/write.rs)
 pdf-error-write = The PDF engine could not make the new PDF. The original is as it was.
@@ -2396,8 +2516,8 @@ fault-no-space-replace = { $known ->
         Free some space and try again.
 }
 fault-too-large = { $known ->
-    [yes] **"{ $name }"** is too large for this disk: some disks, such as FAT32 USB sticks, take files of at most 4 GB.
-   *[no] The file is too large for this disk: some disks, such as FAT32 USB sticks, take files of at most 4 GB.
+    [yes] **"{ $name }"** is too large for this disk: some disks, such as FAT32 USB sticks, only take files smaller than 4 GB.
+   *[no] The file is too large for this disk: some disks, such as FAT32 USB sticks, only take files smaller than 4 GB.
 }
 fault-not-found = { $known ->
     [yes] **"{ $name }"** is not there any more: it may have been moved, renamed or deleted.
@@ -2415,6 +2535,14 @@ fault-bad-name = { $known ->
     [yes] The name **"{ $name }"** is not accepted there: it is too long, or has characters this disk does not allow.
    *[no] The name is not accepted there: it is too long, or has characters this disk does not allow.
 }
+fault-unplugged = { $known ->
+    [yes] **"{ $name }"**: the disk was disconnected.
+   *[no] The disk was disconnected.
+}
+fault-trash-link = { $known ->
+    [yes] **"{ $name }"**: the trash of this disk is a link, not a folder.
+   *[no] The trash of this disk is a link, not a folder.
+}
 # As the sentences above, in a few words after a file's name in the list of a message.
 fault-denied-brief = access denied
 fault-read-only-brief = read-only disk or folder
@@ -2425,6 +2553,8 @@ fault-not-found-brief = no longer there
 fault-exists-brief = an item with this name is already there
 fault-in-use-brief = open in another program
 fault-bad-name-brief = name not accepted there
+fault-unplugged-brief = the disk was disconnected
+fault-trash-link-brief = the trash of this disk is a link, not a folder
 ## Titles of the message and confirmation windows.
 save-title = Save over the original
 save-not-possible = Cannot save over the original
@@ -2561,12 +2691,12 @@ batch-skipped = { $n ->
 batch-none = None of these **{ $n } images** can be saved over its original: Save does not write over files in this format (HEIC, RAW…).
 
     Open them one at a time and use **Save as…**.
-# A turn or a flip from the grid of images all still being saved: { $n } of them, { $name } the name of the one.
+# A turn or a flip from the grid of images and videos all still being saved: { $n } of them, { $name } the name of the one.
 batch-busy = { $n ->
     [one] A save of **{ $name }** is still in progress.
 
         Try again as soon as that save ends.
-   *[other] A save of these **{ $n } images** is still in progress.
+   *[other] A save of these **{ $n } files** is still in progress.
 
         Try again as soon as that save ends.
 }
@@ -2582,6 +2712,13 @@ save-animated = The changes cannot be saved over **{ $detail }**.
     It is animated: saving over it would keep only the first frame.
 # Under the question of Save, and of Overwrite in the editor, on a TIFF of several pages.
 save-one-page = Only page **{ $page }** of { $total } changes: the other pages stay as they are.
+# In the error bar, once, as a folder is opened again: the rest of a change cut short was taken away.
+save-cut-short = { $n ->
+    [one] The last change to { $name } did not finish.
+        The file is as it was before.
+   *[other] The last change to { $n } files did not finish.
+        The files are as they were before.
+}
 # Not saved: the file of several pages (a TIFF, a PDF) was written meanwhile by another program.
 save-file-changed = **{ $detail }** has changed in the meantime, and its pages may no longer be the same: nothing was saved.
 # The same for a file without pages: any photo, a TIFF or a PDF of one page.
@@ -2611,6 +2748,8 @@ batch-skipped-why = { $n ->
    *[other] They are animated, are motion photos or carry a depth map: Save does not write them again.
 }
 batch-skipped-format = Save does not write over files in this format (HEIC, RAW…).
+# The pictures turned from the grid, or the audio saved to a file, stopped because the phone was unplugged or does not answer.
+batch-done-stopped = Save stopped
 # $op is the id of the menu item of the change (tf-…).
 batch-done-title = { $what ->
     [videos] { $n ->
@@ -2620,17 +2759,17 @@ batch-done-title = { $what ->
     [mixed] Images and videos rotated
    *[other] { $op ->
         [tf-flip-h] { $n ->
-            [0] No image saved
+            [0] No file saved
             [one] Image flipped
            *[other] Images flipped
         }
         [tf-flip-v] { $n ->
-            [0] No image saved
+            [0] No file saved
             [one] Image flipped
            *[other] Images flipped
         }
        *[other] { $n ->
-            [0] No image saved
+            [0] No file saved
             [one] Image rotated
            *[other] Images rotated
         }
@@ -2655,7 +2794,7 @@ batch-done = { $what ->
        *[other] rotated 180°
     } and saved over their originals.
    *[other] { $n ->
-        [0] No image was saved.
+        [0] No file was saved.
         [one] 1 image was { $op ->
             [tf-flip-h] flipped horizontally
             [tf-flip-v] flipped vertically
@@ -2785,13 +2924,13 @@ kiod-free = Release the phone
 
 # Find duplicates
 menu-duplicates = Find duplicates…
-dup-ask = Look for identical images in **{ $folder }**?
+dup-ask = Look for identical files in **{ $folder }**?
 
     Identical means the same content, even under another name.
 dup-sub = Also in subfolders
-dup-phone = On a phone this takes time: every image that could be a copy is read in full.
+dup-phone = On a phone this takes time: every file that could be a copy is read in full.
 dup-search = Search
-dup-searching = Looking for identical images…
+dup-searching = Looking for identical files…
 dup-progress = Examined { $n } files out of { $m }, { $size } read
 dup-title = Duplicates in { $folder }
 dup-order = Order
@@ -2807,6 +2946,8 @@ dup-mark = Delete this copy
 dup-last-one = At least one copy stays
 dup-view = Open in the viewer
 dup-summary = Groups: { $groups }. Copies to delete: { $n }, freeing { $size }.
+dup-checking = Checking that the files have not changed…
+dup-closed-checking = The page was closed during the check: nothing was deleted.
 dup-delete = Delete the marked copies…
 dup-none = No duplicates in this folder.
 # On an FTP server that does not tell a link to a folder from a folder.
@@ -2819,6 +2960,10 @@ dup-untold = { $n ->
     [one] 1 file is not listed as a copy: EyeCanSee could not tell whether it is a copy or a link to another file.
    *[other] { $n } files are not listed as copies: EyeCanSee could not tell whether they are copies or links to another file.
 } Deleting the file a link leads to would lose the only one.
+dup-changed = { $n ->
+    [one] 1 group left as it is
+   *[other] { $n } groups left as they are
+}: a file was changed or removed after the search. Search for duplicates again.
 menu-batch = Convert…
 menu-batch-about = All the files selected in the grid at once, as they are on disk: the same format and settings for all, each with its own name. Also for resizing, and also for videos and drawings.
 menu-save-copy-about = One image, the one open or selected, as you see it: with unsaved rotations and the editor's work; for a video, the frame shown. You choose the name, the format and the folder, with a preview.
@@ -2827,6 +2972,7 @@ menu-print-about-pdf = The image or PDF document open in the viewer, or the imag
 menu-resize = Resize
 menu-resize-custom = Custom…
 batch-title-resize = Resize
+batch-title-resize-stopped = Resize stopped
 batch-working-resize = Resizing
 batch-start-resize = Resize
 batch-title-copy-meta = Copy with the metadata
@@ -2855,6 +3001,8 @@ menu-copy-meta = Copy with the metadata…
 menu-strip-audio = Copy without audio…
 menu-extract-audio = Save the audio to a file…
 batch-title = Convert
+# Convert stopped because the phone was unplugged or does not answer, as transfer-copy-stopped.
+batch-title-stopped = Conversion stopped
 batch-title-strip = Copy without audio
 batch-title-extract = Save the audio to a file
 batch-strip-hint = Makes a new video, the same as the original but without audio, in the same format. The original is not touched. Video, subtitles, chapters and metadata are copied as they are, with no loss of quality.
@@ -2933,6 +3081,7 @@ summary-not-done = { $n ->
 }
 summary-nothing = No file was saved.
 summary-took = It took { $time }.
+summary-took-moment = It took less than a second.
 summary-sizes = File size: { $before } before, { $after } after ({ $percent }%).
 summary-kind = { $n ->
     [one] 1 file of a kind this entry does not work on
@@ -3030,6 +3179,8 @@ drawing-cad-hint = The whole drawing in the other AutoCAD format, in the version
 batch-skip-format = { $detail }: EyeCanSee cannot write its format; choose another format.
 batch-skip-same-size = { $detail }: already of this size, or smaller and not enlarged; no copy made.
 batch-skip-too-large = { $detail }: it would need more than half of the memory of this computer; left out.
+# $size: "65535 × 65535", the one asked for.
+batch-skip-copy-too-large = { $name }: the copy would be { $size } pixels, more than the maximum of about 537 million; left out.
 batch-skip-inside = { $detail }: animated; the new file would have only the first image.
 # Pages of a TIFF; $detail: the page, "scan (page 3).tif".
 batch-page-not-made = { $detail } cannot be converted: the new TIFF was not made, because this page would be missing from it.
@@ -3187,8 +3338,8 @@ off-not-viewer = Only in the viewer.
 off-copy-image-audio = An audio file has no image to copy.
 off-copy-image-busy = Wait: the previous image is still being prepared.
 off-copy-frame-wait = The frame can be copied once the video has opened in the viewer.
-off-copy-image-pdf = Not for PDFs yet: select the text and copy it with Ctrl + C.
-off-save-as-pdf = Save as… does not work on PDFs yet.
+off-copy-image-pdf = Not for PDFs: select the text and copy it with Ctrl + C.
+off-save-as-pdf = Save as… does not work on PDFs.
 off-no-show = No image or video in this folder.
 off-no-file = Select one or more files first.
 off-save-model = A 3D model cannot be saved over its file. Use Save as… for an image of it, or Export as a 3D model… for a copy in another 3D format.
@@ -3368,7 +3519,7 @@ tip-models-text =
 
     Drag or use the arrows to rotate a model, the mouse wheel to zoom; a drawing moves with a drag, and **Ctrl + L** turns its layers on and off. **M** takes measurements, on models and on drawings.
 tip-duplicates-title = Find duplicates
-tip-duplicates-text = **Tools > Find duplicates…** (**Ctrl + D**) finds the identical images of a folder, even under another name or in a subfolder, on the computer, a disk, a phone or a server. You choose the copies to delete; one always stays.
+tip-duplicates-text = **Tools > Find duplicates…** (**Ctrl + D**) finds the identical files of a folder, even under another name or in a subfolder, on the computer, a disk, a phone or a server. You choose the copies to delete; one always stays.
 tip-trash-title = Deleted by mistake?
 tip-trash-text = Files deleted from this computer go to the system trash. Phones and servers have no trash EyeCanSee can use, so EyeCanSee keeps one of its own in each folder. A strip at the top of the folder says so; **Open the trash** lets you restore the files.
 tip-details-title = More under the thumbnails
@@ -3567,6 +3718,8 @@ pdf-layers-old = The PDF engine you have cannot show the layers of this document
 pdf-layers-fixed = EyeCanSee cannot change the layers of this document: it is shown with the layers that are on to begin with.
 pdf-layers-locked = The author of this document does not allow changing this layer
 pdf-page-field-hint = Click to type the page number
+pdf-scroll-down = Vertical scroll bar
+pdf-scroll-across = Horizontal scroll bar
 pdf-strip-show = Show the page thumbnails (F9)
 pdf-strip-hide = Hide the page thumbnails (F9)
 menu-pdf-strip = Page thumbnails
@@ -3588,6 +3741,8 @@ print-off-pdf = Only for images and PDF documents: the one open in the viewer, o
 print-off-editor = Close the editor to print: the image with its changes can be printed after saving it
 print-no-portal = This desktop does not offer printing: EyeCanSee prints through the system's print window, which is missing here.
 print-no-printer = No printer is installed in Windows.
+print-none-in-range = No sheets in that range.
+print-under-way = A print is already in progress.
 print-nothing = No image to print: select one or more images in the grid.
 print-nothing-pdf = No image or PDF document to print: select one or more in the grid.
 print-skipped = { $n ->
@@ -3627,6 +3782,9 @@ status-printed = { $n ->
 }
 print-failed = Cannot print: { $detail }
 print-failed-other = Cannot print: the print stopped because of an error.
+# Why a print stopped, instead of the sentences of the grid, which name F5 or a button of its own.
+print-phone-busy = Another program is using the phone. Open the phone in EyeCanSee, then print again.
+print-phone-not-opened = The phone could not be opened. Open it in EyeCanSee, then print again.
 print-unreadable = { $n ->
     [one] 1 image or page could not be read and was not printed.
    *[other] { $n } images or pages could not be read and were not printed.
@@ -3725,7 +3883,7 @@ crypt-err-key = This file opens with a key, not with a password: EyeCanSee canno
 crypt-err-work = Trying the password on this file would take too much memory: it is damaged, or made on purpose to block the computer.
 crypt-err-name = It holds a name that leads out of the folder, **"{ $name }"**: nothing was written.
 crypt-err-space = There is not enough space: { $needed } needed, { $free } free.
-crypt-err-fat = This disk (FAT32) cannot hold files over 4 GB. Copy the files to another disk first, or encrypt fewer files at a time.
+crypt-err-fat = This disk (FAT32) can only hold files smaller than 4 GB. Copy the files to another disk first, or encrypt fewer files at a time.
 crypt-err-disk = **"{ $name }"** is another disk or a network folder: the originals there cannot be destroyed together with the others. Keep the originals, or open that disk and encrypt its files from there.
 crypt-err-changed = **"{ $name }"** changed while it was being encrypted: close the program that uses it and try again.
 crypt-err-check = Read again from the disk, the encrypted file does not match **"{ $name }"**: it was deleted. The disk may have a problem.
@@ -3786,10 +3944,13 @@ crypt-left-no-copy = the encrypted file is gone, or it changed: the original is 
 crypt-left-stopped = you cancelled: it is untouched
 crypt-left-not-empty = it still holds something
 crypt-left-refused = it is untouched, the system did not let it be destroyed: { $reason }
-crypt-left-ruined = it was already overwritten, but not deleted: **use only the one in the encrypted file**, this one can be deleted. { $reason }
+crypt-left-ruined = it was already overwritten, but not deleted ({ $reason }): **use only the one in the encrypted file**, this one can be deleted.
 # At a start, the originals of a destruction cut short that are still there (src/crypt_left.rs);
 # their paths come under it.
-crypt-start-title = Original not destroyed
+crypt-start-title = { $n ->
+    [one] Original not destroyed
+   *[other] Originals not destroyed
+}
 crypt-start-left = { $n ->
     [one] The destruction of the originals was interrupted, and EyeCanSee could not finish it for this file.
 
@@ -3798,8 +3959,27 @@ crypt-start-left = { $n ->
 
     They are still on the disk, not encrypted, under a hidden name:
 }
+# In that window, before the last line: when the encrypted file is there, and whole.
+crypt-start-half = { $n ->
+    [one] It may already be partly overwritten: trust only the encrypted file.
+   *[other] They may already be partly overwritten: trust only the encrypted file.
+}
 # When the encrypted file is not there or not whole: before the reason, and alone in the question
 # before deleting for good.
+# The same window, for those whose turn had not come: under their own names.
+crypt-start-unreached = { $n ->
+    [one] The destruction of the originals was interrupted before it reached this file.
+
+    It is still on the disk, not encrypted, under its own name:
+   *[other] The destruction of the originals was interrupted before it reached these files.
+
+    They are still on the disk, not encrypted, under their own names:
+}
+# The button that leaves them there for good: nothing is asked again.
+crypt-start-keep = { $n ->
+    [one] Keep it
+   *[other] Keep them
+}
 crypt-start-only = { $n ->
     [one] It may be the only copy left
    *[other] They may be the only copies left
@@ -3821,6 +4001,8 @@ quit-destroy-ask = **The originals are still being destroyed.**
     - those already destroyed **do not come back**: they are in the encrypted file
     - the others **stay as they are**
 quit-destroy-no = Keep destroying
+# The window's ✕ again, while EyeCanSee waits for the file being destroyed ("quit-save-stuck-yes", "-no").
+quit-destroy-stuck-ask = **{ $name }**: the original may stay on the disk half overwritten. The encrypted file has already been checked.
 quit-decrypt-ask = **A decryption is still in progress.**
 
     If you close now, the decryption **is cancelled**:

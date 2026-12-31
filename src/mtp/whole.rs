@@ -27,7 +27,8 @@ impl Phone {
     /// renamed was back under its old name too, and the next write that found that name taken
     /// deleted the file (a save, its hidden new file of before: the image just saved).
     pub(super) async fn children(&self, dir: &str, storage: &Storage, handle: Option<ObjectHandle>) -> Result<Vec<ObjectInfo>, mtp_rs::Error> {
-        let objects = storage.list_objects(handle).await?;
+        let mut objects = storage.list_objects(handle).await?;
+        self.without_not_made(dir, storage, &mut objects).await;
         let found = objects.iter().map(|o| (cache::child(dir, &o.filename, o.is_folder()), o.handle)).collect();
         cache::listed(&mut self.handles.lock().unwrap(), dir, found);
         Ok(objects)
@@ -106,7 +107,7 @@ mod tests {
         let phone = Phone::new("eyecansee-test-no-phone");
         let ago = |secs| (Instant::now().checked_sub(s(secs)).expect("a clock that old"), Duration::from_millis(70));
         phone.complete.lock().unwrap().extend(["S/old/", "S/new/"].map(String::from));
-        phone.read_at.lock().unwrap().extend([("S/old/".to_string(), ago(11)), ("S/new/".to_string(), ago(1))]);
+        phone.read_at.lock().unwrap().extend([("S/old/".to_string(), ago(11)), ("S/new/".to_string(), (Instant::now(), s(60)))]);
         assert_eq!((phone.whole("S/old/"), phone.whole("S/new/")), (false, true), "(old, new)");
         assert!(!phone.complete.lock().unwrap().contains("S/old/"), "the old one is read again at its next use");
     }

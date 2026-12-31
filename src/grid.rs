@@ -2,7 +2,7 @@
 //! rectangle, and the order thumbnails are made in (the cells: `grid_cell.rs`; the scroll bar:
 //! `grid_bar.rs`).
 
-use eframe::egui::{self, Align2, Rect, ScrollArea, Sense, Ui, vec2};
+use eframe::egui::{self, Rect, ScrollArea, Sense, Ui, pos2, vec2};
 
 use std::collections::HashSet;
 
@@ -14,6 +14,8 @@ use crate::source;
 
 /// Thumbnail rows loaded right after the visible ones, above and below.
 const MARGIN_ROWS: usize = 3;
+/// Around the text of an empty folder.
+const GAP: f32 = 8.0;
 /// The height of a row of text under the thumbnails (the name, the line of details).
 pub(crate) const LINE: f32 = 18.0;
 
@@ -55,11 +57,19 @@ impl App {
         let mut open = None;
         let mut go_up = false;
         crate::grid_bar::bar_style(ui, scroll);
-        let content = rows as f32 * cell.y;
+        let empty = (n == 0).then(|| {
+            let room = vec2(ui.available_width() - scroll.allocated_width(), ui.available_height());
+            self.empty_said(ui, room, vec2((room.x / cols as f32).max(cell.x), cell.y))
+        });
+        // The text of an empty folder can be under its row.
+        let content = empty.as_ref().map_or(0.0, |(_, at)| at.max.y).max(rows as f32 * cell.y);
         let area = self.grid_area(ui, content, cell.y, cols);
         let out = area.show_viewport(ui, |ui, viewport| {
             let origin = ui.max_rect().min;
-            ui.set_height(rows as f32 * cell.y);
+            ui.set_height(content);
+            if let Some((said, at)) = empty {
+                ui.painter().galley(origin + at.center_top().to_vec2(), said, ui.visuals().text_color());
+            }
             // The width left over is shared among the columns: it used to stay as a gap on the right.
             let width = (ui.max_rect().width() / cols as f32).max(cell.x);
             // `p`: position in the grid, the ".." cell included.
@@ -79,23 +89,24 @@ impl App {
                     open = Some(p - up);
                 }
             }
+            self.reader_out_of_view(ui, first * cols..(last * cols).min(total), &cell_rect, (up, ndirs), &columns);
             // A drag from a cell outside its picture and name draws the rectangle too (#362).
-            let down = ui.input(|i| i.pointer.primary_down());
-            if !down {
+            // It marks from the frame it starts in to the one it is let go in: when the program is
+            // slow there may be no other.
+            let (down, let_go) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_released()));
+            let started = band.0 || std::mem::take(&mut self.drag.band);
+            let band = (started, band.1 || ((down || let_go) && (started || self.band.is_some())), band.2);
+            self.drag_band(ui, band, origin, &cell_rect, up, total);
+            // Pressed again in the same slow frame: another gesture.
+            if !down || let_go {
                 self.band = None;
             }
-            let band = (band.0 || std::mem::take(&mut self.drag.band), band.1 || (down && self.band.is_some()), band.2);
-            self.drag_band(ui, band, origin, &cell_rect, up, total);
             self.drag_scroll(ui);
             if std::mem::take(&mut self.scroll_to_selected) {
                 let p = if self.cursor { self.selected + up } else { 0 };
                 ui.scroll_to_rect(cell_rect(p), None);
             }
         });
-        if n == 0 {
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            ui.painter().text(out.inner_rect.center(), Align2::CENTER_CENTER, self.empty_text(), font, ui.visuals().text_color());
-        }
         self.grid_rect = Some(out.inner_rect);
         self.jump_box(ui.ctx(), out.inner_rect);
         self.track_bar(ui, out.inner_rect, content, out.state.clamped_offset().y);
@@ -107,6 +118,31 @@ impl App {
         } else if self.focus == Focus::Grid {
             self.grid_keys(ui.ctx(), cols, n, up);
         }
+    }
+
+    /// What a folder with nothing in it says, its lines centred on their own zero, and where it
+    /// goes from the top left of the grid, `room` large: in the middle, or, in a small window, beside
+    /// its only cell, "..", of the size `up`, or under it when that takes the whole row.
+    fn empty_said(&self, ui: &Ui, room: egui::Vec2, up: egui::Vec2) -> (std::sync::Arc<egui::Galley>, Rect) {
+        let laid = |width: f32| {
+            let mut job = egui::text::LayoutJob::simple(self.empty_text(), egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color(), width);
+            job.halign = egui::Align::Center;
+            ui.fonts_mut(|f| f.layout_job(job))
+        };
+        let (cell, middle) = (Rect::from_min_size(egui::Pos2::ZERO, up), (room / 2.0).to_pos2());
+        let said = laid(room.x - 2.0 * GAP);
+        let at = Rect::from_center_size(middle, said.size());
+        if !at.intersects(cell.expand(GAP)) {
+            return (said, at);
+        }
+        let beside = room.x - up.x - 2.0 * GAP;
+        if up.x < room.x && beside > 0.0 {
+            let said = laid(beside);
+            let at = Rect::from_center_size(pos2(f32::midpoint(up.x, room.x), middle.y.max(said.size().y / 2.0)), said.size());
+            return (said, at);
+        }
+        let at = Rect::from_center_size(pos2(middle.x, up.y + said.size().y / 2.0), said.size());
+        (said, at)
     }
 
     /// The style of the scroll bar, the size of a cell and the number of columns.
@@ -164,10 +200,14 @@ impl App {
     pub(crate) fn grid_background(&mut self, ui: &mut Ui) -> (bool, bool, bool) {
         // Right click on the empty space: the actions of the whole folder. The cells come later
         // and are on top, so they keep their own menu.
-        // Dragged, it draws a rectangle that selects the cells it touches.
-        let background = ui.interact(ui.max_rect(), ui.scope_id().with("grid-background"), Sense::click_and_drag());
-        let band = (background.drag_started(), background.dragged(), ui.input(|i| i.modifiers.command));
-        if background.drag_stopped() {
+        // Dragged, it draws a rectangle that selects the cells it touches. For the mouse only: Tab
+        // does not stop on it.
+        let background = ui.interact(ui.max_rect(), ui.scope_id().with("grid-background"), Sense::CLICK | Sense::DRAG);
+        let band = (background.drag_started(), background.dragged(), crate::input_hook::at_move(ui.ctx()).command);
+        // Given up (Esc), from the edge of a cell too, whose drag is not of the background: let go, it
+        // ends once it has marked what it touches (`drag_band`).
+        let (esc, let_go) = ui.input(|i| (i.key_pressed(egui::Key::Escape), i.pointer.primary_released()));
+        if esc || (background.drag_stopped() && !let_go) {
             self.band = None;
         }
         background.context_menu(|ui| {
@@ -247,8 +287,10 @@ impl App {
     /// Rectangle dragged on the grid (`band`: started, going on, Ctrl held): the cells it touches
     /// are marked. `origin`: top left of the grid, so the corner follows scrolling.
     pub(crate) fn drag_band(&mut self, ui: &mut Ui, band: (bool, bool, bool), origin: egui::Pos2, cell_rect: &impl Fn(usize) -> Rect, up: usize, total: usize) {
-        let pointer = ui.ctx().pointer_interact_pos();
-        if let (true, _, keep, Some(at)) = (band.0, band.1, band.2, pointer) {
+        let (let_go, pressed, pointer) = ui.input(|i| (crate::input_hook::drag_let_go(i).map(|(at, _)| at), i.pointer.press_origin(), i.pointer.interact_pos()));
+        let pointer = let_go.or(pointer);
+        // From where the button went down: in a slow frame the pointer is far from there already.
+        if let (true, _, keep, Some(at)) = (band.0, band.1, band.2, pressed.or(pointer)) {
             let before = if keep { self.marked.clone() } else { HashSet::new() };
             self.band = Some(((at - origin).to_pos2(), before));
         }
@@ -261,7 +303,9 @@ impl App {
             let accent = crate::theme::accent(ui.visuals());
             ui.painter().rect(r, 2.0, accent.gamma_multiply(0.15), egui::Stroke::new(1.0, accent), egui::StrokeKind::Inside);
             // Near the top or bottom edge the grid scrolls, to reach the cells out of sight.
-            crate::drag::edge_scroll(ui, at);
+            if let_go.is_none() {
+                crate::drag::edge_scroll(ui, at);
+            }
         }
     }
 
@@ -345,7 +389,7 @@ impl App {
     /// rows, then all the others in the folder from top to bottom (saved to disk only).
     /// `up`: 1 if the grid starts with the ".." cell.
     pub(crate) fn prefetch_thumbs(&mut self, rows: std::ops::Range<usize>, cols: usize, up: usize, ndirs: usize, nfiles: usize) {
-        if self.loader.is_none() || !matches!(self.listings.get(&self.dir), Some(Ok(_))) || self.no_thumbs_emptying() {
+        if self.loader.is_none() || !matches!(self.listings.get(&self.dir), Some(Ok(_))) || self.no_thumbs_emptying() || self.closing_itself() {
             return;
         }
         let to_file = |cell: usize| cell.saturating_sub(up + ndirs).min(nfiles);
@@ -437,6 +481,50 @@ fn thumb_order(
 mod tests {
     use super::{engine_sign, thumb_order, too_large_sign};
     use crate::icons::Icon;
+
+    /// An empty folder says so without covering "..", from the least window to a large one, with
+    /// thumbnails small and large, in the cells and in the rows; in the middle where there is room.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn an_empty_folder_is_said_beside_its_up_cell() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::grid_list::{ROW, View};
+        use eframe::egui::{Rect, vec2};
+        if own_folder("grid::tests::an_empty_folder_is_said_beside_its_up_cell") {
+            return;
+        }
+        let dir = folder("grid-empty", &["a.png"]);
+        std::fs::create_dir(dir.join("nothing here")).unwrap();
+        let mut h = Harness::new(&dir);
+        let inside = h.app.item_path(0).unwrap();
+        h.app.set_dir(inside);
+        h.until(|a| matches!(a.listings.get(&a.dir), Some(Ok(l)) if l.files.is_empty()), "the empty folder");
+        h.keep_painted = true;
+        for view in [View::Grid, View::Details] {
+            h.app.act = Some(crate::actions::Act::View(view));
+            for (size, thumb) in [(crate::frame::LEAST_WINDOW.into(), 160.0), (crate::frame::LEAST_WINDOW.into(), 256.0), (vec2(900.0, 500.0), 256.0), (vec2(1280.0, 800.0), 160.0)] {
+                for lang in ["it", "en"] {
+                    (h.size, h.app.thumb_size, h.app.i18n) = (size, thumb, crate::i18n::I18n::new(lang));
+                    (0..3).for_each(|_| h.frame(Vec::new()));
+                    // From the top, whatever the size before left in sight.
+                    (h.app.scroll_top, h.app.settings.remember_scroll) = (true, false);
+                    h.frame(Vec::new());
+                    let what = format!("{view:?}, {size:?}, {thumb}, {lang}");
+                    let grid = h.app.grid_rect.unwrap();
+                    let said = h.painted.iter().find(|(t, _)| *t == h.app.empty_text()).unwrap_or_else(|| panic!("{what}: not said")).1;
+                    // The first cell, "..", at the least; or its row.
+                    let up = if view == View::Details { vec2(grid.width(), ROW) } else { vec2(h.app.thumb_size + 16.0, h.app.thumb_size + 32.0) };
+                    assert!(!said.intersects(Rect::from_min_size(grid.min, up)), "{what}: {said:?} over the first {up:?} of {grid:?}");
+                    if grid.width() > 2.0 * up.x + 20.0 {
+                        assert!(grid.contains_rect(said), "{what}: {said:?} out of {grid:?}");
+                    }
+                    if size.x == 1280.0 {
+                        assert!((said.center() - grid.center()).length() < 12.0, "{what}: not in the middle");
+                    }
+                }
+            }
+        }
+    }
 
     /// Audit 1.9: a row scrolled rewrites the thumbnail queue with the positions only: it held a
     /// copy of the file (path, size, date) of nearly every file of the folder, at every row.

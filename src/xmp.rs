@@ -15,7 +15,7 @@ use quick_xml::name::{PrefixDeclaration, ResolveResult};
 use quick_xml::reader::NsReader;
 
 use crate::binary::{find, rfind};
-use crate::encode::texts::Field;
+use crate::encode::texts::{Field, holds_data};
 
 pub(crate) const CRS: &str = "http://ns.adobe.com/camera-raw-settings/1.0/";
 const XAP: &str = "http://ns.adobe.com/xap/1.0/";
@@ -30,6 +30,11 @@ pub(crate) const GCAMERA: &str = "http://ns.google.com/photos/1.0/camera/";
 pub(crate) const CONTAINER: &str = "http://ns.google.com/photos/1.0/container/";
 pub(crate) const ITEM: &str = "http://ns.google.com/photos/1.0/container/item/";
 pub(crate) const HDRGM: &str = "http://ns.adobe.com/hdr-gain-map/1.0/";
+/// The whole picture before the phone's blur, and its depth map, in base64.
+const GIMAGE: &str = "http://ns.google.com/photos/1.0/image/";
+const GDEPTH: &str = "http://ns.google.com/photos/1.0/depthmap/";
+/// The small pictures of Adobe's programs (`xmpGImg:image`).
+const XMP_GIMG: &str = "http://ns.adobe.com/xap/1.0/g/img/";
 const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
 const IPTC_EXT: &str = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/";
 const DJI: &str = "http://www.dji.com/drone-dji/1.0/";
@@ -59,6 +64,8 @@ struct How {
     only_pano: bool,
     /// Without what says which kind of file it is (`without_format`).
     no_format: bool,
+    /// The editor changed the picture: those of the original go (`fit_edited`).
+    edited: bool,
 }
 
 /// A property that says where the photo was taken: the GPS of the EXIF, the place of Photoshop
@@ -104,6 +111,7 @@ fn fix(ns: &str, local: &str, w: u32, h: u32, how: How) -> Option<Fix> {
         (PHOTOSHOP, "SidecarForExtension") if how.raw => Some(Fix::Drop),
         (CRS, "AlreadyApplied") => Some(Fix::Set("True".into())),
         (XAP, "Thumbnails") => Some(Fix::Drop),
+        (GIMAGE | GDEPTH | XMP_GIMG, _) | (XAP, "PageInfo") if how.edited => Some(Fix::Drop),
         (TIFF, "ImageWidth") | (EXIF, "PixelXDimension") => Some(Fix::Set(w.to_string())),
         (TIFF, "ImageLength") | (EXIF, "PixelYDimension") => Some(Fix::Set(h.to_string())),
         (TIFF, "Orientation") => Some(Fix::Set("1".into())),
@@ -142,6 +150,14 @@ pub fn fit_without_place(xmp: Option<&[u8]>, w: u32, h: u32, iim: Option<&[u8]>,
     fit_how(xmp, w, h, (iim, texts), ext, How { no_place: true, ..How::default() })
 }
 
+/// As `fit_with`, or `fit_without_place` with `no_place`, for a picture the editor changed: without
+/// the pictures of the original (the whole one and the depth map of a phone, the previews of the
+/// pages) and any value that holds data (`texts::holds_data`). A packet that is not well-formed XML
+/// goes whole, as there.
+pub fn fit_edited(xmp: Option<&[u8]>, w: u32, h: u32, fields: (Option<&[u8]>, &[(Field, String)]), ext: Option<&[u8]>, no_place: bool) -> Option<Vec<u8>> {
+    fit_how(xmp, w, h, fields, ext, How { no_place, edited: true, ..How::default() })
+}
+
 fn fit_how(xmp: Option<&[u8]>, w: u32, h: u32, (iim, texts): (Option<&[u8]>, &[(Field, String)]), ext: Option<&[u8]>, how: How) -> Option<Vec<u8>> {
     let mut props = iim.map(iim_props).unwrap_or_default();
     add_texts(&mut props, texts);
@@ -158,7 +174,7 @@ fn fit_how(xmp: Option<&[u8]>, w: u32, h: u32, (iim, texts): (Option<&[u8]>, &[(
     }
     match rewrite(xmp, w, h, &props, how) {
         Some(out) => Some(out),
-        None if how.no_place => None,
+        None if how.no_place || how.edited => None,
         None => Some(xmp.to_vec()),
     }
 }
@@ -212,15 +228,17 @@ pub fn with_sidecar(inside: Option<&[u8]>, sidecar: &[u8]) -> Vec<u8> {
     let (Ok(side), Ok(doc)) = (roxmltree::Document::parse(&outer), roxmltree::Document::parse(&own)) else { return sidecar.to_vec() };
     let Some(end) = sidecar.windows(10).rposition(|w| w == b"</rdf:RDF>") else { return sidecar.to_vec() };
     let key = |ns: Option<&str>, local: &str| (ns.unwrap_or("").to_string(), local.to_string());
+    // One inside a property of another goes with that property (audit 30/12 N31.d1).
     fn descriptions<'a, 'i>(d: &'a roxmltree::Document<'i>) -> impl Iterator<Item = roxmltree::Node<'a, 'i>> {
-        d.descendants().filter(|n| n.has_tag_name((RDF, "Description")))
+        let desc = |n: &roxmltree::Node| n.has_tag_name((RDF, "Description"));
+        d.descendants().filter(move |n| desc(n) && !n.ancestors().skip(1).any(|a| desc(&a)))
     }
     let mut seen = std::collections::HashSet::new();
     for d in descriptions(&side) {
         seen.extend(d.attributes().map(|a| key(a.namespace(), a.name())));
         seen.extend(d.children().filter(|n| n.is_element()).map(|n| key(n.tag_name().namespace(), n.tag_name().name())));
     }
-    let esc = |v: &str| quick_xml::escape::escape(v).into_owned();
+    let esc = attribute;
     let mut added = String::new();
     for d in descriptions(&doc) {
         let prefix = |uri: &str| d.namespaces().find(|n| n.uri() == uri).and_then(|n| n.name());
@@ -237,6 +255,12 @@ pub fn with_sidecar(inside: Option<&[u8]>, sidecar: &[u8]) -> Vec<u8> {
         added += &format!("<rdf:Description rdf:about=\"\"{decls}{}>{}</rdf:Description>", attrs.concat(), elements.concat());
     }
     [&sidecar[..end], added.as_bytes(), &sidecar[end..]].concat()
+}
+
+/// `v` written as the value of an attribute: the ends of its lines and its tabs as references, which
+/// a reader takes for blanks when they are written as they are (audit N31.1).
+pub(crate) fn attribute(v: &str) -> String {
+    quick_xml::escape::escape(v).replace('\n', "&#xA;").replace('\r', "&#xD;").replace('\t', "&#x9;")
 }
 
 /// `xmp` without its Photo Sphere tags (#188), the rest as it was: the picture was turned upside
@@ -280,6 +304,13 @@ fn rewrite(xmp: &[u8], w: u32, h: u32, props: &[Prop], how: How) -> Option<Vec<u
     let has = |s: &[u8]| xmp.windows(s.len()).any(|w| w == s);
     let mut applied = how.raw || how.only_pano || !has(CRS.as_bytes()) || has(b"AlreadyApplied");
     let mut seen: Vec<(String, String)> = Vec::new();
+    // Where the text after the last tag written begins; data in it goes from an edited picture's.
+    let mut text = 0;
+    let no_data = |out: &mut Writer<Vec<u8>>, text: usize| {
+        if how.edited && holds_data(&out.get_ref()[text..]) {
+            out.get_mut().truncate(text);
+        }
+    };
     loop {
         let (ns, event) = r.read_resolved_event().ok()?;
         let ns = bound(&ns);
@@ -298,7 +329,9 @@ fn rewrite(xmp: &[u8], w: u32, h: u32, props: &[Prop], how: How) -> Option<Vec<u
                     (set, replacing) = (Some(v), true);
                 }
                 let e = attributes(&r, e, w, h, how, &mut seen, &mut applied)?;
+                no_data(&mut out, text);
                 out.write_event(if matches!(event, Event::Start(_)) { Event::Start(e) } else { Event::Empty(e) }).ok()?;
+                text = out.get_ref().len();
             }
             Event::Text(_) | Event::GeneralRef(_) if replacing => {
                 // The whole text, entities included, becomes the new value once.
@@ -311,12 +344,17 @@ fn rewrite(xmp: &[u8], w: u32, h: u32, props: &[Prop], how: How) -> Option<Vec<u
                 if let Some(v) = set.take() {
                     out.write_event(Event::Text(BytesText::new(&v))).ok()?;
                 }
+                no_data(&mut out, text);
                 if ns == RDF && e.local_name().as_ref() == "RDF" {
                     out.get_mut().extend(description(props, &seen).as_bytes());
                 }
                 out.write_event(Event::End(e)).ok()?;
+                text = out.get_ref().len();
             }
-            Event::Eof => break,
+            Event::Eof => {
+                no_data(&mut out, text);
+                break;
+            }
             e => out.write_event(e).ok()?,
         }
     }
@@ -357,6 +395,10 @@ fn attributes<'a>(r: &NsReader<&[u8]>, e: &BytesStart<'a>, w: u32, h: u32, how: 
         }
         let (ns, local) = r.resolver().resolve_attribute(a.key);
         let ns = bound(&ns);
+        if how.edited && holds_data(value.as_bytes()) {
+            changed = true;
+            continue;
+        }
         seen.push((ns.clone(), local.as_ref().to_string()));
         match fix(&ns, local.as_ref(), w, h, how) {
             Some(Fix::Drop) => changed = true,
@@ -631,12 +673,12 @@ pub(crate) mod tests {
     /// IPTC fields go into the XMP when it lacks them, into a new packet when there is none.
     #[test]
     fn iptc_into_xmp() {
-        let block = iim(&[(80, "Ann <Author>"), (80, "Bob"), (116, "© Ann"), (25, "a"), (25, "b"), (90, "Québec"), (55, "20240102"), (200, "x")]);
+        let block = iim(&[(80, "Ann <Author>"), (80, "Bob"), (116, "© Ann"), (25, "a"), (25, "b"), (90, "Madeüp"), (55, "20240102"), (200, "x")]);
         let out = String::from_utf8(fit(Some(SAMPLE.as_bytes()), 1, 1, Some(&block)).unwrap()).unwrap();
         // dc:creator and dc:rights are there already: not twice.
         assert_eq!(out.matches("dc:creator>").count(), 2, "{out}");
         assert!(out.contains("<dc:subject><rdf:Bag><rdf:li>a</rdf:li><rdf:li>b</rdf:li></rdf:Bag></dc:subject>"), "{out}");
-        assert!(out.contains("<photoshop:City>Québec</photoshop:City>") && out.contains("<photoshop:DateCreated>2024-01-02</photoshop:DateCreated>"), "{out}");
+        assert!(out.contains("<photoshop:City>Madeüp</photoshop:City>") && out.contains("<photoshop:DateCreated>2024-01-02</photoshop:DateCreated>"), "{out}");
         let new = String::from_utf8(fit(None, 1, 1, Some(&block)).unwrap()).unwrap();
         let doc = roxmltree::Document::parse(new.trim_start_matches(|c| c != '<')).unwrap();
         let creators: Vec<_> = doc.descendants().filter(|n| n.tag_name().name() == "li" && n.parent().unwrap().tag_name().name() == "Seq").map(|n| n.text().unwrap()).collect();

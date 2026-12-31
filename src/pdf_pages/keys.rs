@@ -52,6 +52,9 @@ fn everywhere(i: &mut InputState) -> Option<Do> {
 
 /// The keyboard on the page at `at` of `len`: a row is `by[0]` pages, what is seen `by[1]`.
 fn on_the_pages(i: &mut InputState, at: usize, by: [usize; 2], len: usize) -> Option<Do> {
+    if len == 0 {
+        return None;
+    }
     if i.consume_key(Modifiers::SHIFT, Key::Space) {
         return Some(Do::Tick { at, shift: true });
     }
@@ -61,8 +64,8 @@ fn on_the_pages(i: &mut InputState, at: usize, by: [usize; 2], len: usize) -> Op
     let back = |n: usize| if at >= n { at - n } else { at };
     let on = |n: usize| if at + n < len { at + n } else { at };
     let last = len.saturating_sub(1);
-    // Down from the row before the last, which may be longer: the last page.
-    let down = if at + by[0] < len || at / by[0] == last / by[0] { on(by[0]) } else { last };
+    // Down from the row before the last, which may be longer: the last page. No row laid out yet: 0.
+    let down = if at + by[0] < len || at.checked_div(by[0]) == last.checked_div(by[0]) { on(by[0]) } else { last };
     let keys = [
         (Key::ArrowLeft, back(1)),
         (Key::ArrowRight, on(1)),
@@ -74,4 +77,26 @@ fn on_the_pages(i: &mut InputState, at: usize, by: [usize; 2], len: usize) -> Op
         (Key::PageDown, (at + by[1]).min(last)),
     ];
     keys.into_iter().find_map(|(key, to)| i.consume_key(Modifiers::NONE, key).then_some(Do::Go(to)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// M30.4 (audit 30/12): no page, or none laid out yet (the first frame): no key divides by zero.
+    #[test]
+    fn the_keys_before_any_page() {
+        let ask = |key, by, len| {
+            let event = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+            let mut asked = String::new();
+            let raw = egui::RawInput { events: vec![event], ..Default::default() };
+            egui::Context::default().run_ui(raw, |ui| asked = format!("{:?}", ui.ctx().input_mut(|i| on_the_pages(i, 0, by, len)))).textures_delta.clear();
+            asked
+        };
+        for key in [Key::ArrowDown, Key::ArrowUp, Key::End, Key::PageDown, Key::Space] {
+            assert_eq!(ask(key, [0, 0], 0), "None", "{key:?}");
+            assert_ne!(ask(key, [0, 0], 1), "None", "{key:?}");
+        }
+        assert_eq!(ask(Key::ArrowDown, [2, 4], 5), "Some(Go(2))");
+    }
 }

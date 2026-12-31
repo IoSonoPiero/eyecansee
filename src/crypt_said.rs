@@ -57,8 +57,8 @@ pub(crate) fn error(i18n: &I18n, e: &Error) -> String {
         Error::Different(p) => named("crypt-err-check", &name(p)),
         Error::OtherDisk(p) => named("crypt-err-disk", &name(p)),
         Error::Nothing => i18n.t("crypt-err-nothing"),
-        Error::Read(p, e) => i18n.t_args("crypt-err-read", &[("name", &name(p)), ("reason", &md(&e.to_string()))]),
-        Error::Write(e) => i18n.t_args("crypt-err-write", &[("reason", &md(&e.to_string()))]),
+        Error::Read(p, e) => i18n.t_args("crypt-err-read", &[("name", &name(p)), ("reason", &md(&reason(i18n, &e.to_string())))]),
+        Error::Write(e) => i18n.t_args("crypt-err-write", &[("reason", &md(&reason(i18n, &e.to_string())))]),
     }
 }
 
@@ -145,7 +145,11 @@ fn gone(i18n: &I18n, promises: impl Iterator<Item = Promise> + Clone) -> Vec<Str
 fn entries<'a>(items: impl Iterator<Item = (&'a Path, String)>) -> Vec<Entry> {
     let items: Vec<(String, String)> = items.map(|(p, why)| (p.to_string_lossy().into_owned(), why)).collect();
     let top = common_folder(items.iter().map(|(p, _)| p.as_str())).to_string();
-    items.iter().map(|(p, why)| Entry { why: why.clone(), whole: Some(format!("{p}: {why}")), ..Entry::below(&top, p) }).collect()
+    items.iter().map(|(p, why)| entry(&top, p, why)).collect()
+}
+
+fn entry(top: &str, path: &str, why: &str) -> Entry {
+    Entry { why: why.into(), whole: Some(format!("{path}: {why}")), ..Entry::below(top, path) }
 }
 
 fn skip(i18n: &I18n, why: &Skip) -> String {
@@ -153,14 +157,24 @@ fn skip(i18n: &I18n, why: &Skip) -> String {
         Skip::Link => i18n.t("crypt-skip-link"),
         Skip::NotAFile => i18n.t("crypt-skip-not-file"),
         Skip::Name => i18n.t("crypt-skip-name"),
-        Skip::Unreadable(e) => i18n.t_args("crypt-skip-unreadable", &[("reason", e)]),
+        Skip::Unreadable(e) => i18n.t_args("crypt-skip-unreadable", &[("reason", &reason(i18n, e))]),
     }
 }
 
-/// The originals of a destruction cut short that the user chose to delete, and are still there.
+/// The originals of a destruction cut short that the user chose to delete, and are still there: with
+/// their whole paths, as in the window that asked. A hidden name alone tells nobody which file it is.
 pub(crate) fn still_there(i18n: &I18n, kept: &[(std::path::PathBuf, Left)]) -> Notice {
-    let part = Part::of(i18n, "crypt-left", "", entries(kept.iter().map(|(p, why)| (p.as_path(), left_why(i18n, why)))));
-    with_guide(i18n, told(i18n, i18n.t("crypt-start-title"), ["", ""], vec![part]), HELP)
+    let part = Part::of(i18n, "crypt-left", "", kept.iter().map(|(p, why)| entry("", &p.to_string_lossy(), &left_why(i18n, why))).collect());
+    with_guide(i18n, told(i18n, crate::crypt_left::title(i18n, kept.len()), ["", ""], vec![part]), HELP)
+}
+
+/// What the system said, in the words the program has for it ("access denied"); any other as it is.
+/// Of a file left under its hidden name, that comes before: nothing else says where it is.
+fn reason(i18n: &I18n, e: &str) -> String {
+    if let Some((at, why)) = e.rsplit_once(Left::AT) {
+        return format!("{at}: {}", reason(i18n, why));
+    }
+    i18n.told_known(e).unwrap_or_else(|| e.to_string())
 }
 
 /// Plain text, as the reasons of every list.
@@ -170,8 +184,8 @@ fn left_why(i18n: &I18n, why: &Left) -> String {
         Left::NoCopy => i18n.t("crypt-left-no-copy"),
         Left::Stopped => i18n.t("crypt-left-stopped"),
         Left::NotEmpty => i18n.t("crypt-left-not-empty"),
-        Left::Refused(e) => i18n.t_args("crypt-left-refused", &[("reason", e)]),
-        Left::Ruined(e) => plain(&i18n.t_args("crypt-left-ruined", &[("reason", &md(e))])),
+        Left::Refused(e) => i18n.t_args("crypt-left-refused", &[("reason", &reason(i18n, e))]),
+        Left::Ruined(e) => plain(&i18n.t_args("crypt-left-ruined", &[("reason", &md(&reason(i18n, e)))])),
     }
 }
 
@@ -190,6 +204,38 @@ mod tests {
     fn all(i18n: &I18n, d: &Done) -> (String, bool, String) {
         let n = encrypted(i18n, d);
         (n.title, n.warning, format!("{}\n{}", n.text, n.copy.unwrap_or_default()))
+    }
+
+    /// A refusal of the system in the user's language, not "Permission denied (os error 13)"; what has
+    /// no words of ours as it came.
+    #[test]
+    fn the_system_in_the_language_of_the_user() {
+        let denied = || std::io::Error::from_raw_os_error(if cfg!(windows) { 5 } else { 13 });
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            let words = i18n.t("fault-denied-brief");
+            let told = [
+                left_why(&i18n, &Left::Refused(denied().to_string())),
+                left_why(&i18n, &Left::Ruined(denied().to_string())),
+                skip(&i18n, &Skip::Unreadable(denied().to_string())),
+                error(&i18n, &Error::Write(denied())),
+                error(&i18n, &Error::Read("/made/up/a.jpg".into(), denied())),
+            ];
+            assert!(told.iter().all(|t| t.contains(&words) && !t.contains("os error")), "{told:?}");
+            assert!(left_why(&i18n, &Left::Refused("made-up reason".into())).ends_with("made-up reason"));
+            // Left under its hidden name: where it is stays, and the marker is not shown.
+            let Left::Refused(hidden) = Left::hidden(Path::new("/made/up/.0123456789abcdef"), &denied().to_string()) else { unreachable!() };
+            for left in [Left::Refused(hidden.clone()), Left::Ruined(hidden)] {
+                let told = left_why(&i18n, &left);
+                assert!(told.contains(&format!("/made/up/.0123456789abcdef: {words}")) && !told.contains(Left::AT), "{told}");
+            }
+            // Of the ruined one, beside what failed: after "can be deleted" it would read as why it can.
+            for (why, said) in [(denied().to_string(), words.as_str()), ("made-up reason".into(), "made-up reason")] {
+                let told = left_why(&i18n, &Left::Ruined(why));
+                let (before, after) = told.split_once(&format!(" ({said}): ")).expect("the reason in brackets");
+                assert!(!before.is_empty() && after.ends_with('.') && !after.contains('('), "{told}");
+            }
+        }
     }
 
     /// The title says whether something was left out or left there; what is ruined, still readable

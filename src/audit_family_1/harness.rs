@@ -80,17 +80,18 @@ pub(crate) fn own_folder_phases(name: &str, vars: &[(&str, &std::ffi::OsStr)], p
     true
 }
 
-/// `own_folder`, with an `ffmpeg` first in `PATH` that only sleeps 30 seconds: the system's FFmpeg
-/// is looked for once per process, so the child is the first to ask (#398).
+/// `own_folder`, with an `ffmpeg` first in `PATH` that gives no answer for as long as the child runs:
+/// the system's FFmpeg is looked for once per process, so the child is the first to ask (#398).
 #[cfg(unix)]
 pub(crate) fn own_folder_with_slow_ffmpeg(name: &str) -> bool {
-    own_folder_with_ffmpeg(name, "exec sleep 30")
+    own_folder_with_ffmpeg(name, "exec cat \"$0.wait\"")
 }
 
-/// `own_folder`, with an `ffmpeg` first in `PATH` that is the shell `script`.
+/// `own_folder`, with an `ffmpeg` first in `PATH` that is the shell `script`. Beside it `ffmpeg.wait`,
+/// a pipe nothing is written to: what reads it waits until the child is over, and is left by none.
 #[cfg(unix)]
 pub(crate) fn own_folder_with_ffmpeg(name: &str, script: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
     if std::env::var_os("AUDIT_ENV").is_some() {
         return false;
     }
@@ -99,11 +100,19 @@ pub(crate) fn own_folder_with_ffmpeg(name: &str, script: &str) -> bool {
     let fake = dir.join("ffmpeg");
     std::fs::write(&fake, format!("#!/bin/sh\n{script}\n")).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let pipe = dir.join("ffmpeg.wait");
+    let c_path = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `c_path` is a valid NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0, "the pipe");
     let old = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&old))).unwrap();
-    let ran = own_folder_with(name, &[("PATH", path.as_os_str())]);
+    // A failure is said at the end: the readers are let go also then.
+    let ran = std::panic::catch_unwind(|| own_folder_with(name, &[("PATH", path.as_os_str())]));
+    // Open for reading too, it waits for no reader; closed once the folder is gone, so that none comes after.
+    let end = std::fs::File::options().read(true).write(true).open(&pipe).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
-    ran
+    drop(end);
+    ran.unwrap_or_else(|e| std::panic::resume_unwind(e))
 }
 
 /// The phase of `own_folder_phases` this child runs ("" for `own_folder`).
@@ -144,9 +153,8 @@ fn flat<'a>(shapes: impl Iterator<Item = &'a egui::Shape>, out: &mut Vec<egui::S
     }
 }
 
-/// The longest wait for the video player (`Harness::until_within`): under load it took more than
-/// the 10 s of `until` to open a video or to find it broken (three suites at once, 4/12).
-pub(crate) const PLAYER_SECS: u64 = 30;
+/// The longest wait for the video player (`Harness::until_within`), as any other.
+pub(crate) const PLAYER_SECS: u64 = crate::test_wait::SECS;
 
 /// The app without a screen, started on `dir` as from the command line.
 pub(crate) struct Harness {
@@ -187,6 +195,10 @@ pub(crate) struct Harness {
     pub shapes_clip: Vec<egui::Rect>,
     /// What a screen reader is told in the last frame (`nodes`).
     told: Option<egui::accesskit::TreeUpdate>,
+    /// The texts a screen reader says by themselves (`Live`): those of the last frame with their
+    /// nodes, and every one said until now, a node come or with another text (as AccessKit does).
+    live: Vec<(egui::accesskit::NodeId, String)>,
+    pub announced: Vec<String>,
     /// The window's clock given to the next frames, in seconds (egui's `RawInput::time`); `None`:
     /// egui's own, a sixtieth of a second more at each frame.
     pub clock: Option<f64>,
@@ -223,7 +235,7 @@ impl Harness {
     pub fn start_with(address: &str, change: impl FnOnce(&mut Settings)) -> Self {
         let ctx = egui::Context::default();
         let app = Self::app(&ctx, address, change);
-        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, maximized: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), told: None, clock: None, away: false }
+        Harness { ctx, app, frame: eframe::Frame::_new_kittest(), full_asked: false, full_wanted: None, full: false, maximized: false, commands: Vec::new(), copied: None, closing: false, two_passes: Vec::new(), focus_between: None, size: egui::vec2(1280.0, 800.0), keep_painted: false, painted: Vec::new(), painted_clip: Vec::new(), shapes: Vec::new(), shapes_clip: Vec::new(), told: None, live: Vec::new(), announced: Vec::new(), clock: None, away: false }
     }
 
     /// The app of `start_with` alone, also for a test with a real window.
@@ -276,6 +288,10 @@ impl Harness {
         self.commands = out.viewport_output.values().flat_map(|v| v.commands.iter().cloned()).collect();
         self.copied = out.platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }).next_back();
         self.told = out.platform_output.accesskit_update.take();
+        let spoken = |n: &egui::accesskit::Node| n.live().is_some_and(|l| l != egui::accesskit::Live::Off);
+        let live: Vec<_> = self.told.iter().flat_map(|t| &t.nodes).filter(|(_, n)| spoken(n)).map(|(id, n)| (*id, n.label().unwrap_or_default().to_string())).collect();
+        self.announced.extend(live.iter().filter(|l| !self.live.contains(l)).map(|l| l.1.clone()));
+        self.live = live;
         // No painter: the textures are dropped as handled.
         out.textures_delta.clear();
         if self.keep_painted {
@@ -333,7 +349,7 @@ impl Harness {
         !self.commands.contains(&egui::ViewportCommand::CancelClose)
     }
 
-    /// Frames until `done`, 10 s at most (30 on the CI, `test_wait`).
+    /// Frames until `done`, `test_wait::SECS` at most.
     #[track_caller]
     pub fn until(&mut self, done: impl Fn(&App) -> bool, what: &str) {
         self.until_within(crate::test_wait::SECS, done, what);
@@ -358,6 +374,82 @@ impl Harness {
     pub fn key_with(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
         let ev = |pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
         self.frame(vec![ev(true), ev(false)]);
+    }
+
+    /// Shift pressed (`down`) or let go, alone in its frame, as the window gives it (`Order`).
+    pub fn shift(&mut self, down: bool, order: Order) {
+        self.frame(modifier_events(egui::Key::ShiftLeft, egui::Modifiers::SHIFT, down, order));
+    }
+
+    /// Tab pressed and let go in frames of their own, Shift down meanwhile or not (`shift` before it).
+    pub fn tab(&mut self, shift: bool) {
+        let [press, release] = tab_events(shift);
+        self.frame(vec![press]);
+        self.frame(vec![release]);
+        self.frame(Vec::new());
+    }
+
+    /// The controls on screen by id, as a screen reader names them (`Context::enable_accesskit`
+    /// first): what each is called, or its kind.
+    pub fn names(&mut self) -> std::collections::HashMap<egui::accesskit::NodeId, String> {
+        self.frame(Vec::new());
+        let nodes = self.told.take().expect("no accessibility tree").nodes;
+        let own = |n: &egui::accesskit::Node| n.label().or(n.value()).map(str::to_string);
+        let by: std::collections::HashMap<_, _> = nodes.iter().map(|(id, n)| (*id, own(n))).collect();
+        nodes.iter().map(|(id, n)| (*id, own(n).or_else(|| by.get(n.labelled_by().first()?)?.clone()).unwrap_or_else(|| format!("{:?}", n.role())))).collect()
+    }
+
+    /// What a screen reader says has the keyboard in the last frame (`Context::enable_accesskit`
+    /// first): the control of egui that has it, or the item the window says has it
+    /// (`App::reader_on`), which must be told too; `None`: the window alone.
+    pub fn heard(&self) -> Option<String> {
+        self.heard_node().map(|n| n.label().unwrap_or_default().to_string())
+    }
+
+    /// The name of the window a screen reader is told in the last frame.
+    pub fn window_named(&self) -> Option<&str> {
+        let told = self.told.as_ref().expect("no accessibility tree");
+        told.nodes.iter().find(|(id, _)| *id == egui::accesskit_root_id().accesskit_id()).and_then(|(_, n)| n.label())
+    }
+
+    /// Whether the item of `heard` is said open or closed; `None`: neither.
+    pub fn heard_open(&self) -> Option<bool> {
+        self.heard_node()?.is_expanded()
+    }
+
+    /// The node of `heard`, of an item the window says has the keyboard.
+    pub fn heard_id(&self) -> Option<egui::accesskit::NodeId> {
+        let told = self.told.as_ref()?;
+        told.nodes.iter().find(|(id, _)| *id == told.focus)?.1.active_descendant()
+    }
+
+    fn heard_node(&self) -> Option<&egui::accesskit::Node> {
+        let told = self.told.as_ref().expect("no accessibility tree");
+        let node = |id| told.nodes.iter().find(|(n, _)| *n == id).map(|(_, n)| n);
+        let focus = node(told.focus).expect("the control with the keyboard not told");
+        match focus.active_descendant() {
+            Some(id) => Some(node(id).expect("the item with the keyboard not told")),
+            None => Some(focus).filter(|n| n.role() != egui::accesskit::Role::Window),
+        }
+    }
+
+    /// Those of the controls `ids` a screen reader has no name for (`Context::enable_accesskit`
+    /// first), each with its kind, its place, what it holds and its hint, which are no names: a
+    /// field would be called by what is typed in it, a slider by its number.
+    pub fn nameless(&mut self, ids: &[egui::Id]) -> Vec<String> {
+        self.frame(Vec::new());
+        let nodes: std::collections::HashMap<_, _> = self.told.take().expect("no accessibility tree").nodes.into_iter().collect();
+        let own = |n: &egui::accesskit::Node| {
+            let name = if n.role() == egui::accesskit::Role::Label { n.value() } else { n.label() };
+            name.is_some_and(|l| !l.trim().is_empty())
+        };
+        let named = |n: &egui::accesskit::Node| own(n) || n.labelled_by().iter().any(|by| nodes.get(by).is_some_and(own));
+        let said = |id: &egui::Id| match nodes.get(&id.accesskit_id()) {
+            Some(n) if named(n) => None,
+            Some(n) => Some(format!("{:?} {id:?} at {:?}, value {:?}, hint {:?}", n.role(), self.ctx.read_response(*id).map(|r| r.rect), n.value(), n.placeholder())),
+            None => Some(format!("not told {id:?}")),
+        };
+        ids.iter().filter_map(said).collect()
     }
 
     /// Nothing has the keyboard, as after a click on the body of a window.
@@ -387,6 +479,31 @@ impl Harness {
         self.frame(vec![button(false)]);
         self.frame(Vec::new());
     }
+}
+
+/// How winit gives a modifier: on Linux the key itself, then the modifiers held; on Windows the
+/// modifiers first, so the key comes with itself among them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Order {
+    Linux,
+    Windows,
+}
+
+/// The modifier `key` alone, `held` once it is down, pressed (`down`) or let go.
+pub(crate) fn modifier_events(key: egui::Key, held: egui::Modifiers, down: bool, order: Order) -> Vec<egui::Event> {
+    let after = if down { held } else { egui::Modifiers::NONE };
+    let before = if down { egui::Modifiers::NONE } else { held };
+    let event = |modifiers| egui::Event::Key { key, physical_key: Some(key), pressed: down, repeat: false, modifiers };
+    match order {
+        Order::Linux => vec![event(before), egui::Event::ModifiersChanged(after)],
+        Order::Windows => vec![egui::Event::ModifiersChanged(after), event(after)],
+    }
+}
+
+/// Tab pressed, then let go, with Shift down or not.
+pub(crate) fn tab_events(shift: bool) -> [egui::Event; 2] {
+    let modifiers = if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
+    [true, false].map(|pressed| egui::Event::Key { key: egui::Key::Tab, physical_key: Some(egui::Key::Tab), pressed, repeat: false, modifiers })
 }
 
 /// #311: a window with fields open over the grid (`open`), nothing focused (a click on its
@@ -509,7 +626,8 @@ pub(crate) fn focus_stays_in_window(h: &mut Harness) {
     }
     // Options opens with nothing focused: a click on its first control.
     if h.ctx.memory(|m| m.focused()).is_none() {
-        let first = h.ctx.viewport(|v| v.prev_pass.widgets.layers().filter(|(l, _)| l.order == egui::Order::Middle).find_map(|(_, w)| w.iter().find(|w| w.enabled && w.sense.is_focusable()).map(|w| w.id)));
+        let window = h.ctx.top_layer_id().expect("no window");
+        let first = h.ctx.viewport(|v| v.prev_pass.widgets.get_layer(window).find(|w| w.enabled && w.sense.is_focusable()).map(|w| w.id));
         h.ctx.memory_mut(|m| m.request_focus(first.unwrap()));
         h.frame(Vec::new());
     }

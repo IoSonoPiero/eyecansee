@@ -1,6 +1,6 @@
 //! What only Windows can try, on its own disk (NTFS) and with its own programs, in folders of the
-//! tests. Left out of `cargo test`: they change the attributes of files, make links and start other
-//! programs; one after the other in the Windows test machine (`tools/ignored-tests.md`).
+//! tests. Those that change the attributes of files, make links or start other programs are left out of
+//! `cargo test`: one after the other in the Windows test machine (`tools/ignored-tests.md`).
 
 use std::io::BufRead;
 use std::os::windows::fs::{MetadataExt, symlink_file};
@@ -67,6 +67,27 @@ fn crypt_read_only_live() {
         let done = gone(checked(std::slice::from_ref(&src), &d.at(&format!("{what} again.age"))));
         assert!(done.left.is_empty() && tree_names(&d.at(what)).is_empty(), "{what}: {done:?}");
     }
+}
+
+/// A folder where the user may make no file, and so give no name: refused, whole, with its own. Allowed
+/// again, it goes.
+#[test]
+#[ignore = "Windows: icacls, in the Windows test machine"]
+fn crypt_name_refused_live() {
+    let d = Dir::new("win-no-name");
+    let data = bytes(100_000);
+    let src = d.put("in/a.jpg", &data);
+    let user = std::env::var("USERNAME").unwrap();
+    let may = |args: &[&str]| assert!(Command::new("icacls").arg(d.at("in")).args(args).output().unwrap().status.success(), "icacls {args:?}");
+    // WD: to make files in it. What is in it can still be written and deleted.
+    may(&["/deny", &format!("{user}:(WD)")]);
+    let made = std::fs::write(d.at("in/new"), b"new");
+    let done = gone(checked(std::slice::from_ref(&src), &d.at("refused.age")));
+    may(&["/remove:d", &user]);
+    assert!(made.is_err(), "the folder still takes new files");
+    refused(&done, &src, &data, "no new name");
+    let done = gone(checked(std::slice::from_ref(&src), &d.at("allowed.age")));
+    assert!(done.left.is_empty() && tree_names(&d.at("in")).is_empty(), "{done:?}");
 }
 
 /// Kept by NTFS where writing over does not help: only deleted, and so told.
@@ -156,8 +177,36 @@ fn crypt_open_elsewhere_live() {
     assert!(done.left.is_empty() && tree_names(&d.at("in")).is_empty());
 }
 
+/// Audit 30/12 X30b.d8: open to be read in a program that lets others delete it, as the viewers and the
+/// indexers do: its name goes at once, not when that program closes it, and so does its folder.
+#[test]
+fn one_open_elsewhere_leaves_its_folder_empty() {
+    let d = Dir::new("win-shared");
+    let src = d.put("in/a.jpg", b"a made-up photo");
+    // Shared for everything, as the standard library opens.
+    let other = std::fs::File::open(&src).unwrap();
+    let done = gone(checked(&[d.at("in")], &d.at("in.zip.age")));
+    assert!(done.left.is_empty() && !d.at("in").exists(), "{done:?}");
+    drop(other);
+}
+
+/// Audit 30/12 X30.3: the encrypted file open to be written in another program: said with the words of the
+/// system, not as gone or changed.
+#[test]
+fn an_encrypted_file_in_use_is_not_said_gone() {
+    let d = Dir::new("win-sealed-shut");
+    let (src, sealed) = (d.put("in/a.jpg", b"a made-up photo"), d.at("a.age"));
+    let ok = checked(std::slice::from_ref(&src), &sealed);
+    let other = std::fs::File::options().append(true).open(&sealed).unwrap();
+    let done = gone(ok);
+    assert!(matches!(&done.left[..], [(path, Left::Refused(why))] if *path == src && why.starts_with(sealed.to_str().unwrap()) && why.contains("os error 32")), "{done:?}");
+    assert!(done.gone.is_empty() && std::fs::read(&src).unwrap() == b"a made-up photo");
+    drop(other);
+}
+
 /// Links put in place of the originals once they were checked: a link to a file, a junction in place
-/// of a folder; and a second name given to a file. What is outside stays.
+/// of a folder; and a second name given to a file, by then (which changes it) or before. What is outside
+/// stays.
 #[test]
 #[ignore = "Windows: mklink and links to files (administrator, or developer mode), in the Windows test machine"]
 fn crypt_links_put_after_the_check_live() {
@@ -165,7 +214,9 @@ fn crypt_links_put_after_the_check_live() {
     // With "\\" only: `mklink` takes "/" for an option, and a link does not follow it.
     let native = |name: &str| d.at(name).components().collect::<PathBuf>();
     let (a, inner, named) = (d.put("in/Trip/a.jpg", b"first"), d.put("in/Trip/sub/x", b"x"), d.put("in/Trip/two names", b"two names"));
+    let late = d.put("in/Trip/two names since", b"named since");
     let (secret, x) = (d.put("outside/secret", b"first"), d.put("outside/x", b"x"));
+    std::fs::hard_link(&named, d.at("outside/other name")).unwrap();
     let ok = checked(&[d.at("in/Trip")], &d.at("Trip.zip.age"));
     std::fs::remove_file(&a).unwrap();
     symlink_file(native("outside/secret"), &a).unwrap();
@@ -173,17 +224,17 @@ fn crypt_links_put_after_the_check_live() {
     std::fs::remove_dir_all(d.at("in/Trip/sub")).unwrap();
     let junction = Command::new("cmd").args(["/c", "mklink", "/J"]).args([native("in/Trip/sub"), native("outside")]).output().unwrap();
     assert!(junction.status.success(), "{}", String::from_utf8_lossy(&junction.stderr));
-    std::fs::hard_link(&named, d.at("outside/other name")).unwrap();
+    std::fs::hard_link(&late, d.at("outside/other name since")).unwrap();
     let done = gone(ok);
     assert_eq!(done.gone, [(named.clone(), Promise::Unsure(Why::OtherName))], "{done:?}");
     let left = |path: &Path| done.left.iter().find(|(p, _)| p == path).map(|(_, why)| why.clone());
     assert_eq!(left(&a), Some(Left::Changed));
-    assert_eq!(left(&inner), Some(Left::Changed));
+    assert_eq!((left(&inner), left(&late)), (Some(Left::Changed), Some(Left::Changed)));
     assert_eq!(left(&d.at("in/Trip/sub")), Some(Left::Changed));
     assert_eq!(left(&d.at("in/Trip")), Some(Left::NotEmpty));
     assert_eq!((std::fs::read(&secret).unwrap(), std::fs::read(&x).unwrap(), std::fs::read(d.at("outside/other name")).unwrap()), (b"first".to_vec(), b"x".to_vec(), b"two names".to_vec()));
-    assert_eq!(tree_names(&d.at("outside")), ["other name", "secret", "x"]);
-    assert_eq!(tree_names(&d.at("in/Trip")), ["a.jpg", "sub"]);
+    assert_eq!(tree_names(&d.at("outside")), ["other name", "other name since", "secret", "x"]);
+    assert_eq!(tree_names(&d.at("in/Trip")), ["a.jpg", "sub", "two names since"]);
 }
 
 /// There and back with paths over 260 characters, written as the program has them ("\\?\C:\"), and

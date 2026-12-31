@@ -61,6 +61,13 @@ pub(super) struct Item {
     pub front: Option<Front>,
 }
 
+impl Item {
+    /// Its date in Unix seconds; 0 where the listing gives none.
+    pub(super) fn seconds(&self) -> Option<i64> {
+        self.modified.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64)
+    }
+}
+
 impl From<File> for Item {
     fn from(f: File) -> Self {
         Item { name: f.name().to_string(), dir: f.is_directory(), link: f.is_symlink(), size: f.size() as u64, modified: f.modified(), unique: None, sized: false, listed: false, sure: false, written: None, front: None }
@@ -68,31 +75,35 @@ impl From<File> for Item {
 }
 
 /// A line of LIST as `suppaftp` reads it: a link with Go's letter ("Lrwxrwxrwx") as one with the
-/// usual "l". Only an "L" followed by the nine letters of the permissions.
+/// usual "l", and without the sign `ls` puts right after the permissions, "+" (an ACL), "."
+/// (SELinux) or "@" (macOS): `suppaftp` refused the line, and the item was not seen (26/12,
+/// FTPLST). Only a letter followed by the nine of the permissions; nothing after the sign changes.
 fn usual(line: &str) -> std::borrow::Cow<'_, str> {
-    let perms = line.get(1..10).is_some_and(|p| p.chars().all(|c| "-rwxsStT".contains(c)));
-    match line.strip_prefix('L') {
-        Some(rest) if perms => format!("l{rest}").into(),
-        _ => line.into(),
+    if !line.get(1..10).is_some_and(|p| p.chars().all(|c| "-rwxsStT".contains(c))) {
+        return line.into();
     }
+    let (mode, rest) = line.split_at(10);
+    let rest = rest.strip_prefix(['+', '.', '@']).unwrap_or(rest);
+    format!("{}{rest}", mode.replace('L', "l")).into()
 }
 
 /// A line of MLSD as `suppaftp` reads it: a link as ProFTPD ("type=OS.unix=symlink",
 /// "type=OS.unix=slink:<where>") and Pure-FTPd ("type=OS.unix=slink:") write it by default, as
 /// one with "type=link"; `suppaftp` refused the line, and the link was not seen (audit 27/11 DS7,
-/// Q2). Only the facts, before the last ";" (the name, as `suppaftp` reads it), are looked at.
-fn usual_mlsd(line: &str) -> std::borrow::Cow<'_, str> {
+/// Q2). Without its `UNIX.mode`, which no `Item` has: of five digits, as ProFTPD writes a special
+/// bit ("02775"), `suppaftp` 13 refused the line, and the item was not seen (26/12, FTPBIT).
+/// Only the facts are looked at, up to the first "; ", as `suppaftp` and `fact` read them (none in
+/// a line that starts with a space; without a "; ", up to the last ";").
+fn usual_mlsd(line: &str) -> String {
     let is_link = |fact: &str| {
         let fact = fact.to_ascii_lowercase();
         fact == "type=os.unix=symlink" || fact.starts_with("type=os.unix=slink:")
     };
-    match line.rsplit_once(';') {
-        Some((facts, name)) if facts.split(';').any(is_link) => {
-            let facts: Vec<&str> = facts.split(';').map(|f| if is_link(f) { "type=link" } else { f }).collect();
-            format!("{};{name}", facts.join(";")).into()
-        }
-        _ => line.into(),
-    }
+    let is_mode = |fact: &str| fact.split_once('=').is_some_and(|(key, _)| key.eq_ignore_ascii_case("unix.mode"));
+    let end = if line.starts_with(' ') { 0 } else { line.find("; ").or_else(|| line.rfind(';')).unwrap_or(0) };
+    let (facts, name) = line.split_at(end);
+    let facts: Vec<&str> = facts.split(';').filter(|f| !is_mode(f)).map(|f| if is_link(f) { "type=link" } else { f }).collect();
+    facts.join(";") + name
 }
 
 /// A listed item: a line of MLSD, or of LIST (Unix or DOS). A line that cannot be read is
@@ -496,5 +507,94 @@ mod tests {
         let file = parse("modify=20261203100000;size=10;type=file;unique=803g1; type=OS.unix=slink:x", true).unwrap();
         assert!(!file.link && !file.dir && file.name == "type=OS.unix=slink:x", "{file:?}");
         assert_eq!(parse("modify=20261203100000;type=OS.unix=chardev; tty", true), None);
+    }
+
+    /// 26/12, FTPBIT: an item with a special bit (setuid, setgid, sticky) has a `UNIX.mode` of five
+    /// digits on ProFTPD, which `suppaftp` refuses: it was not listed. Read as with a mode of three
+    /// or four, or with none.
+    #[test]
+    fn special_bits_of_mlsd_are_read() {
+        for (kind, name, dir) in [("dir", "made-up", true), ("file", "made-up.jpg", false)] {
+            let line = |mode: &str| format!("modify=20261226100000;perm=adfrw;size=10;type={kind};unique=803g1;{mode}UNIX.uid=1000; {name}");
+            let without = items(&line(""), true);
+            assert!(matches!(&without[..], [f] if f.name == name && f.dir == dir && f.size == 10 && f.sure && f.seconds() > Some(0)), "{without:?}");
+            for fact in ["UNIX.mode", "unix.mode", "Unix.Mode"] {
+                for mode in ["01777", "02775", "04755", "0755", "755"] {
+                    assert_eq!(items(&line(&format!("{fact}={mode};")), true), without, "{fact}={mode}, {kind}");
+                }
+            }
+        }
+        assert!(matches!(&items("UNIX.mode=02775; made-up", true)[..], [f] if f.name == "made-up" && f.sure), "the only fact");
+    }
+
+    /// LIST writes the same bits as letters, which `suppaftp` reads.
+    #[test]
+    fn special_bits_of_list_are_read() {
+        for mode in ["drwxrwxrwt", "drwxrwxrwT", "drwxrwsr-x", "drwxrwSr-x", "-rwsr-xr-x", "-rwSr--r--"] {
+            let found = items(&format!("{mode}    2 me       users        4096 Oct 30 09:10 made-up"), false);
+            assert!(matches!(&found[..], [f] if f.name == "made-up" && f.dir == mode.starts_with('d') && !f.link && f.sure), "{mode}: {found:?}");
+        }
+    }
+
+    /// 26/12, FTPBIT: the facts end at the first "; ", as `suppaftp` and `fact` read them: a name
+    /// with the words of a fact between two ";" stays as it is, and is no link.
+    #[test]
+    fn names_with_the_words_of_a_fact_are_kept() {
+        for name in ["a;b.jpg", "a;UNIX.mode=01777;b.jpg", "unix.mode=01777", "a; unix.mode=0777; b.jpg", "a;type=OS.unix=symlink;b.jpg", "type=OS.unix=slink:x;b.jpg"] {
+            for facts in ["type=file;size=10;UNIX.mode=04755;", "type=file;size=10;UNIX.mode=0644;"] {
+                let found = items(&format!("{facts} {name}"), true);
+                assert!(matches!(&found[..], [f] if f.name == name && !f.link && !f.dir && f.size == 10 && f.sure), "{facts} {name}: {found:?}");
+            }
+        }
+        // A line with no facts is its name, whole.
+        assert_eq!(items(" type=OS.unix=symlink;UNIX.mode=0777; x", true)[0].name, "type=OS.unix=symlink;UNIX.mode=0777; x");
+    }
+
+    /// 26/12, FTPLST: LIST of a server that runs `ls` puts a sign right after the permissions, "+"
+    /// (an ACL), "." (SELinux) or "@" (macOS), which `suppaftp` refuses: the item was not listed.
+    /// Read as without it, its name for sure or not (`Item::sure`) as before, Go's links too.
+    #[test]
+    fn signs_after_the_permissions_of_list() {
+        let at = "2 me       users        4096 Oct 30 09:10";
+        for (mode, name, read, link, sure) in [
+            ("drwxr-xr-x", "made-up", "made-up", false, true),
+            ("-rw-r--r--", "made-up.jpg", "made-up.jpg", false, true),
+            ("drwxrwsr-t", "made-up", "made-up", false, true),
+            ("lrwxrwxrwx", "made-up -> /target", "made-up", true, true),
+            ("lrwxrwxrwx", "a -> b -> /target", "a", true, false),
+            ("Lrwxrwxrwx", "made-up", "made-up", true, true),
+            // Alone, with a space in front: `items` takes it for the server's, and never for sure.
+            ("drwxr-xr-x", " made-up", "made-up", false, false),
+        ] {
+            let line = |sign: &str| format!("{mode}{sign} {at} {name}");
+            let without = items(&line(""), false);
+            assert!(matches!(&without[..], [f] if f.name == read && f.dir == mode.starts_with('d') && f.link == link && f.sure == sure && f.size == 4096), "{mode} {name}: {without:?}");
+            for sign in ["+", ".", "@"] {
+                assert_eq!(items(&line(sign), false), without, "{mode}{sign} {name}");
+                // Before the spaces are told as well (`Item::front`).
+                assert_eq!(super::read(&line(sign), false), super::read(&line(""), false), "{mode}{sign} {name}");
+            }
+        }
+        // The name as the line writes it is still there to be said (`Item::written`).
+        assert_eq!(items(&format!("drwxr-xr-x+ {at}  made-up"), false)[0].written.as_deref(), Some(" made-up"));
+        // A folder beside a link whose name could be read as its own: neither for sure.
+        let beside = items(&format!("drwxr-xr-x+ {at}  x\r\nlrwxrwxrwx. {at} x -> /target\r\n"), false);
+        assert_eq!(beside.iter().map(|f| (f.name.as_str(), f.link, f.sure)).collect::<Vec<_>>(), [(" x", false, false), ("x", true, false)]);
+    }
+
+    /// 26/12, FTPLST: only one sign, right after the ten characters of the permissions, is left
+    /// out: those of a name stay, and a line with anything else there is not read, as before.
+    #[test]
+    fn other_signs_of_list_are_kept() {
+        let at = "2 me       users        4096 Oct 30 09:10";
+        for name in ["a+b.jpg", "+", ".made-up", "@made-up.jpg", "a. b+ c@.jpg", "drwxr-xr-x+ x"] {
+            for mode in ["-rw-r--r--", "-rw-r--r--+", "-rw-r--r--."] {
+                let found = items(&format!("{mode} {at} {name}"), false);
+                assert!(matches!(&found[..], [f] if f.name == name && f.sure && f.written.is_none()), "{mode} {name}: {found:?}");
+            }
+        }
+        for mode in ["drwxr-xr-x++", "drwxr-xr-x*", "drwxr-xr-x +", "drwxr-xr+-x", "+drwxr-xr-x"] {
+            assert_eq!(parse(&format!("{mode} {at} made-up"), false), None, "{mode}");
+        }
     }
 }

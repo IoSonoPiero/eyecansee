@@ -374,11 +374,11 @@ mod tests {
         b.begin("small.jpg", 4 * MB);
         b.end(4 * MB);
         assert_eq!(b.big(), None, "a small file gives no speed");
-        b.begin("big.mp4", 64 * MB);
+        b.begin_ago("big.mp4", 64 * MB, 2);
         b.end(64 * MB);
         let (bytes, secs) = b.big().expect("a big file done");
         assert_eq!(bytes, 64 * MB);
-        assert!(secs >= 0.0);
+        assert!(secs >= 2.0, "the time of the big file: {secs} s");
         let s = Seen { big: Some((200 * MB, 2.0)), ..seen(1, 3, 200 * MB, 600 * MB) };
         assert_eq!(view(&s).speed, Some((100 * MB, 4)));
     }

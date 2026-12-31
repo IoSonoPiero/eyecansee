@@ -67,10 +67,34 @@ fn said<T: Copy>(words: &[(&'static str, T)], word: &str) -> Option<T> {
     words.iter().find(|(w, _)| *w == word).map(|(_, t)| *t)
 }
 
+/// `text` on one line: a name of a phone or a server can have line breaks, and lines of its own after them
+/// would be read as the note's (audit 30/12 S30b.6).
+fn one_line(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('\n', "\\n")
+}
+
+/// The text `one_line` was given.
+fn lines_again(text: &str) -> String {
+    let (mut out, mut chars) = (String::new(), text.chars());
+    while let Some(c) = chars.next() {
+        out.push(match c {
+            '\\' if chars.next() == Some('n') => '\n',
+            c => c,
+        });
+    }
+    out
+}
+
 impl Note {
     fn text(&self) -> String {
-        let mut out = format!("{}\n{}\n\n", self.base, self.path);
+        // Only when needed: the older versions read the two lines as they are.
+        let escaped = self.base.contains('\n') || self.path.contains('\n');
+        let own = |text: &str| if escaped { one_line(text) } else { text.to_string() };
+        let mut out = format!("{}\n{}\n\n", own(&self.base), own(&self.path));
         let mut line = |key: &str, value: &str| out.push_str(&format!("{key} {value}\n"));
+        if escaped {
+            line("one-line", "yes");
+        }
         if let Some(send) = &self.send {
             line("send", word(&SENDS, send));
         }
@@ -101,7 +125,8 @@ impl Note {
             (None, Some(size)) => Original::Seen { size, modified: get("original-date").unwrap_or_default().to_string() },
             (None, None) => Original::Unknown,
         };
-        Some(Note { base: base.to_string(), path: path.to_string(), original, send: get("send").and_then(|w| said(&SENDS, w)), how: get("original-to").and_then(|w| said(&HOWS, w)) })
+        let own = |text: &str| if get("one-line").is_some() { lines_again(text) } else { text.to_string() };
+        Some(Note { base: own(base), path: own(path), original, send: get("send").and_then(|w| said(&SENDS, w)), how: get("original-to").and_then(|w| said(&HOWS, w)) })
     }
 
     pub(super) fn write(&self, folder: &Path) -> std::io::Result<()> {
@@ -113,12 +138,14 @@ impl Note {
     }
 }
 
-/// `data` as `file`, written under another name first: one cut short is never taken for a file.
+/// `data` as `file`, for the user only, written under another name first: one cut short is never taken for a file.
 pub(super) fn put(file: &Path, data: &[u8]) -> std::io::Result<()> {
     let mut part = file.as_os_str().to_os_string();
     part.push(PART);
     let part = PathBuf::from(part);
-    let mut out = std::fs::File::create(&part)?;
+    // One left there would keep its own permissions.
+    let _ = std::fs::remove_file(&part);
+    let mut out = crate::temp_file::new_private(&part)?;
     out.write_all(data).and_then(|()| out.sync_all())?;
     drop(out);
     std::fs::rename(&part, file)
@@ -164,14 +191,19 @@ pub(crate) struct Left {
 impl Left {
     /// The one kept in `folder`: its note and its file, whole.
     pub(super) fn of(folder: &Path) -> Option<Left> {
-        let note = Note::read(folder)?;
+        let mut note = Note::read(folder)?;
         let file = folder.join(super::local_name(&note.path));
-        // A name an older version wrote in another way: the only other file there.
-        let file = Some(file).filter(|f| f.is_file()).or_else(|| {
-            let ours = |name: &str| name != NOTE && !name.ends_with(PART);
-            let files = std::fs::read_dir(folder).ok()?.flatten().filter(|e| e.path().is_file() && ours(&e.file_name().to_string_lossy()));
-            files.map(|e| e.path()).next()
-        })?;
+        if file.is_file() {
+            return Some(Left { note, file });
+        }
+        // A name an older version wrote in another way: the only other file there. What the note says of the
+        // original is not of this file for sure: asked before it goes over that one.
+        let ours = |name: &str| name != NOTE && !name.ends_with(PART);
+        let mut files = std::fs::read_dir(folder).ok()?.flatten().filter(|e| e.path().is_file() && ours(&e.file_name().to_string_lossy()));
+        let file = files.next()?.path();
+        if note.original != Original::Changed {
+            note.original = Original::Unknown;
+        }
         Some(Left { note, file })
     }
 
@@ -184,8 +216,10 @@ impl Left {
     }
 }
 
-/// The changed versions in `root`, in the order of their names.
+/// The changed versions in `root`, in the order of their names. The folder, which a version before 0.80.0 made open to
+/// others, is closed to them (audit 30/12 E.52).
 pub(super) fn left_in(root: &Path) -> Vec<Left> {
+    crate::open_copy::private(root);
     let mut all: Vec<Left> = std::fs::read_dir(root).into_iter().flatten().flatten().filter_map(|e| Left::of(&e.path())).collect();
     all.sort_by(|a, b| crate::source::natural(a.name(), b.name()).then_with(|| a.file.cmp(&b.file)));
     all
@@ -215,8 +249,25 @@ mod tests {
         assert_eq!(Note::parse("sftp://server.invalid/\n"), None);
     }
 
+    /// Audit 30/12 S30b.6: a name of a server with line breaks in it is read again as it is, and says nothing
+    /// of its own in the note. One of an older version with a "\" in it is as it was written.
+    #[test]
+    fn a_path_with_line_breaks_adds_no_line() {
+        let paths = ["made up/a\n\noriginal-size 5\noriginal-date Fake date 2\nb.jpg", "made up/a\nb.jpg", "made up/a\\n\nb.jpg", "made up/a\\nb.jpg", "a\n\n.jpg", "a\r\n.jpg"];
+        for path in paths {
+            for original in [Original::Unknown, note().original, Original::Changed] {
+                let n = Note { path: path.into(), base: "sftp://server.invalid/a\n\nb/".into(), original, ..note() };
+                assert_eq!(Note::parse(&n.text()), Some(n));
+            }
+        }
+        let old = "sftp://server.invalid/\nmade up/a\\nb.jpg\n\nsend replace\n";
+        assert_eq!(Note::parse(old).unwrap().path, "made up/a\\nb.jpg");
+        // Written as before when there is nothing to tell apart: older versions read it.
+        assert!(Note { path: "made up/a\\b.jpg".into(), ..note() }.text().starts_with("sftp://someone@server.invalid/\nmade up/a\\b.jpg\n\nsend keeping\n"));
+    }
+
     /// What was left is listed by name; a file cut short, a folder with no note, one with a note
-    /// and no file are not.
+    /// and no file are not. A file of another name than the note says is not sent without asking.
     #[test]
     fn what_is_left() {
         let root = std::env::temp_dir().join(format!("eyecansee-kept-left-{}", std::process::id()));
@@ -238,6 +289,7 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(left.iter().map(Left::name).collect::<Vec<_>>(), ["b9.jpg", "b10.jpg", "c?.jpg"]);
         assert!(left[2].file.ends_with("5/c-older-name.jpg"));
+        assert_eq!([0, 2].map(|n| left[n].note.original.clone()), [note().original, Original::Unknown]);
         assert!(left_in(&root).is_empty(), "no folder: nothing left");
     }
 }

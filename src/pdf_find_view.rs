@@ -337,7 +337,7 @@ fn find_row(ui: &mut egui::Ui, i18n: &I18n, query: &mut String, shown: &Shown) -
         let size = egui::vec2(ui.available_width() - 3.0 * (BUTTON + GAP), BUTTON);
         let lens = icons::line_in(ui.ctx(), Line::Lens, LENS, ui.visuals().weak_text_color());
         let edit = egui::TextEdit::singleline(query).id(field_id()).hint_text(i18n.t(HINT)).prefix(lens);
-        let field = ui.add_sized(size, edit.desired_width(f32::INFINITY).align(egui::Align2::LEFT_CENTER));
+        let field = ui.add_sized(size, edit.desired_width(f32::INFINITY).align(egui::Align2::LEFT_CENTER)).accessible_name(i18n.t(HINT));
         if shown.focus {
             field.request_focus();
         }

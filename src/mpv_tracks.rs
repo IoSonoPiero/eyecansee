@@ -217,7 +217,7 @@ mod tests {
         assert!(shown(&p, "FIRST LINE"), "English chosen at 30 s: the line under way not shown");
         at(&p, 45.0);
         p.set_subtitle(None);
-        std::thread::sleep(Duration::from_millis(300));
+        line_read(&p);
         p.set_subtitle(Some(english));
         assert!(shown(&p, "FIRST LINE"), "V off and on at 45 s: the line under way not shown");
         drop(p);
@@ -229,16 +229,19 @@ mod tests {
         settled(Player::open_with(Input::File(file.to_path_buf()), 0, true, None, choice, || {}).unwrap())
     }
 
-    /// `p` once its file is loaded and its first frame shown, paused.
+    /// `p` once its file is loaded, the tracks asked set (`tracks_ready`: after `set_at_open`, whose
+    /// commands are waited for) and its first frame shown, paused.
     fn settled(p: Player) -> Player {
-        let wait = Wait::new();
-        while (p.tracks().is_empty() || p.video_size().is_none()) && !wait.over() {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        Wait::new().until("the tracks set and a frame", || p.tracks_ready() && !p.tracks().is_empty() && p.video_size().is_some());
         p.pause();
-        // mpv sets the tracks asked a moment after.
-        std::thread::sleep(Duration::from_millis(300));
         p
+    }
+
+    /// mpv has a line of subtitles to draw where `p` is if a track is on, none if it is off: it
+    /// reads the line a moment after the track is set. The files here have one from their start.
+    fn line_read(p: &Player) {
+        let line = || p.mpv.string("sub-text").is_some_and(|t| !t.is_empty());
+        Wait::new().until("the line of the subtitles, or none", || p.subtitle().is_some() == line());
     }
 
     /// The id of the track of `kind` in language `lang`.
@@ -248,10 +251,10 @@ mod tests {
 
     /// The frame shown at the video's own size.
     fn grabbed(p: &Player) -> image::RgbaImage {
-        std::thread::sleep(Duration::from_millis(300));
+        line_read(p);
         let (tx, rx) = std::sync::mpsc::channel();
         p.grab(move |i| _ = tx.send(i));
-        rx.recv_timeout(Duration::from_secs(10)).expect("a frame")
+        rx.recv_timeout(crate::test_wait::limit(crate::test_wait::SECS)).expect("a frame")
     }
 
     /// #193, live: the tracks read, the subtitle track chosen at opening as `video_tracks` says, off

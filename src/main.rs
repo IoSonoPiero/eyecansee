@@ -10,6 +10,7 @@ mod actions;
 mod addons_ui;
 mod address;
 mod address_complete;
+mod address_log;
 mod audio_convert;
 mod audio_job;
 mod app_dialogs;
@@ -35,6 +36,8 @@ mod cad_geom;
 mod cad_compare;
 mod cad_compare_view;
 mod cad_convert;
+mod cad_dwg;
+mod cad_dxf;
 mod cad_hpgl;
 mod cad_image;
 mod cad_layers;
@@ -53,8 +56,10 @@ mod cad_units;
 mod cad_view;
 mod columns;
 mod component;
+mod double_click;
 mod download_fault;
 mod downloads;
+mod aside_back;
 mod ask_look;
 mod confirm;
 mod convert;
@@ -74,6 +79,7 @@ mod debug_shot;
 mod decode;
 mod default_app;
 mod delete_plan;
+mod deletion_box;
 mod desktop_icon;
 #[cfg(windows)]
 mod desktop_icon_win;
@@ -199,6 +205,7 @@ mod smooth_gpu;
 mod turn_undo;
 mod motion;
 mod motion_view;
+mod mounts;
 mod mp4;
 mod mp4_data;
 mod mpv;
@@ -238,6 +245,7 @@ mod phone_session;
 mod pano;
 mod pano_view;
 mod password_form;
+mod paste_stop;
 #[cfg(feature = "pdf")]
 mod pdf;
 #[cfg(feature = "pdf")]
@@ -282,6 +290,8 @@ mod pdf_text;
 #[cfg(feature = "pdf")]
 mod pdf_view;
 mod place_watch;
+#[cfg(any(windows, test))]
+mod pointer_back;
 mod presets;
 #[cfg(feature = "print")]
 mod print;
@@ -303,17 +313,22 @@ mod render_gpu;
 mod render_shine;
 mod replace;
 mod recycle_bin;
+mod restore_over;
 mod replaced;
 mod rotate;
 mod edit_page;
 mod save_back;
+mod save_cut;
 mod save_dialogs;
+mod save_end;
+mod save_left;
 mod save_lock;
 mod save_stop;
 mod section_view;
 mod selection;
 mod server_manager;
 mod servers;
+mod set_aside;
 mod settings;
 mod settings_merge;
 mod sidecar;
@@ -340,9 +355,13 @@ mod test_alloc;
 #[cfg(test)]
 mod test_folders;
 #[cfg(test)]
+mod test_live;
+#[cfg(test)]
 mod test_skip;
 #[cfg(test)]
 mod test_wait;
+#[cfg(test)]
+mod killed;
 #[cfg(test)]
 mod read_live;
 #[cfg(all(test, unix))]
@@ -359,6 +378,7 @@ mod transfer_end;
 mod transform;
 mod trash;
 mod tree;
+mod tree_keys;
 mod turn_look;
 mod ultrahdr;
 mod update;
@@ -550,7 +570,7 @@ struct App {
     /// FFmpeg offered to save a turned video (`ffmpeg_ask`).
     ffmpeg_ask: Option<ffmpeg_ask::Ask>,
     /// Images being prepared or saved after a turn: not saved again until done (status bar).
-    saving: HashSet<String>,
+    saving: save_dialogs::saving::Saving,
     /// The image whose "Save" is being prepared, before the confirmation (status bar).
     preparing: Option<String>,
     /// What a "Save" on the grid left out or saved, shown once every save is done (`save_dialogs`).
@@ -694,8 +714,8 @@ struct App {
     options_tab: OptTab,
     /// Options > Add-ons, while shown.
     addons_tab: addons_ui::Tab,
-    /// The question of an Empty button of Options > Thumbnails: what, (files, bytes).
-    purge_confirm: Option<(app_dialogs::Emptying, (u64, u64))>,
+    /// The question of an Empty button of Options > Thumbnails.
+    purge_confirm: Option<app_dialogs::Asked>,
     /// Sources already gone through cache maintenance in this session.
     maintained: HashSet<String>,
     /// The questions of a deletion and the items put back from the trash (`file_dialogs`).
@@ -732,6 +752,8 @@ struct App {
     /// A folder just made, or the editor's copy just saved: selected (and shown in the viewer)
     /// once its folder is read again.
     select_after: Option<String>,
+    /// The `select_after` of a paste or a rename: the viewer does not go to it.
+    grid_only: Option<String>,
     /// Enter (true) or Esc (false) pressed while a confirmation is open: taken by the window on top (`answer`).
     key_answer: Option<bool>,
     /// The open local folder, watched for changes made outside EyeCanSee.
@@ -767,6 +789,8 @@ struct App {
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.raw_input(ctx, raw_input);
+        double_click::before_frame(ctx, raw_input, self.settings.double_click_ms);
+        input_hook::note_press(ctx, &raw_input.events);
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -801,6 +825,7 @@ impl eframe::App for App {
         self.panels(ui, &ctx);
         self.windows(&ctx);
         self.start_as_it_closes(&ctx);
+        self.tell_reader(&ctx);
 
         #[cfg(debug_assertions)]
         self.debug_screenshot(&ctx);

@@ -27,8 +27,8 @@ impl App {
         // Not a stop of Tab: the keyboard does nothing on it.
         let r = at(ui, rect, "view", |ui| ui.allocate_exact_size(rect.size(), egui::Sense::DRAG).1);
         let ppp = ui.ctx().pixels_per_point();
-        if w.actual && r.dragged() {
-            w.pan -= r.drag_delta() * ppp;
+        if w.actual && let Some(d) = crate::input_hook::drag_moved(ui, &r) {
+            w.pan -= d * ppp;
         }
         let painter = ui.painter_at(rect);
         // The neutral ground of the editor, with the edge and the corners of the cards beside it.

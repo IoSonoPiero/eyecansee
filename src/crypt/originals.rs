@@ -13,6 +13,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use super::list::{self, Original, Stamp};
 use super::verify::Checked;
 use super::{Phase, Progress, disk, part, unfinished};
+use crate::source::fat_names::{self, Going};
 
 /// What can be said of the files deleted from a place.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -54,6 +55,17 @@ pub(crate) enum Left {
     /// Written over, all or in part, and then not deleted, with the system's words: what is there
     /// is ruined, and good only in the encrypted file.
     Ruined(String),
+}
+
+impl Left {
+    /// Between where the file is now and the system's words, in a reason of `hidden`.
+    pub(crate) const AT: char = '\u{2}';
+
+    /// Not deleted, with the system's words `why`, and not given its own name back: it is at `hidden`. Also
+    /// the encrypted file at `hidden`, refused by the system (`verify::there`).
+    pub(crate) fn hidden(hidden: &Path, why: &str) -> Left {
+        Left::Refused(format!("{}{}{why}", hidden.display(), Left::AT))
+    }
 }
 
 /// What `destroy` did.
@@ -116,19 +128,31 @@ pub(super) fn destroy_with(checked: Checked, p: &Progress, way: impl Fn(&Path) -
     let mut ways: HashMap<PathBuf, (bool, Promise)> = HashMap::new();
     // Files with two names, both here: deleting the first changes when the other changed last.
     let mut seen: HashMap<Stamp, Stamp> = HashMap::new();
-    // The names they are to have before they go, written down before the first has its own.
+    // Of each of those, where it is in `did.gone` as having another name.
+    let mut names: HashMap<&Stamp, Vec<usize>> = HashMap::new();
+    // The names they are to have before they go, written down before the first is touched: one that is not
+    // stays.
     let mut way_for = |path: &Path| *ways.entry(path.parent().unwrap_or(Path::new("")).to_path_buf()).or_insert_with_key(|dir| way(dir));
-    let files: Vec<_> = checked.items.iter().filter(|i| !i.dir).map(|i| (i, hidden(&i.path), way_for(&i.path))).collect();
-    let note = unfinished::write(&checked, files.iter().filter_map(|(one, hidden, way)| Some((*one, hidden.as_deref().ok()?, way.0))));
+    let mut files: Vec<_> = checked.items.iter().filter(|i| !i.dir).map(|i| (i, hidden(&i.path), way_for(&i.path))).collect();
+    let note = unfinished::write(&checked, &mut files);
+    // On a stick their names are written off the disk together.
+    let going = fat_names::going();
     for (one, hidden, way) in &files {
         let left = if p.stopped().is_err() {
             Left::Stopped
-        } else if !checked.still_there() {
-            Left::NoCopy
+        } else if let Err(left) = checked.still_there(p) {
+            left
         } else {
             p.at(&one.path);
-            match hidden.as_deref().map_err(Left::clone).and_then(|hidden| file(one, hidden, *way, &mut seen, p)) {
+            match hidden.as_deref().map_err(Left::clone).and_then(|hidden| file(one, hidden, *way, (&mut seen, &going), p)) {
                 Ok(promise) => {
+                    // With its last name goes what could be read under the names before it (audit 30/12 X30.5).
+                    let names = names.entry(&one.stamp).or_default();
+                    if promise != Promise::Unsure(Why::OtherName) {
+                        names.drain(..).for_each(|at| did.gone[at].1 = promise);
+                    } else {
+                        names.push(did.gone.len());
+                    }
                     did.gone.push((one.path.clone(), promise));
                     continue;
                 }
@@ -137,6 +161,7 @@ pub(super) fn destroy_with(checked: Checked, p: &Progress, way: impl Fn(&Path) -
         };
         did.left.push((one.path.clone(), left));
     }
+    drop(going);
     if note.is_some() {
         // Gone from the disk too before the note is, as far as it can be asked. One still there under a
         // hidden name was refused, and is told.
@@ -144,36 +169,60 @@ pub(super) fn destroy_with(checked: Checked, p: &Progress, way: impl Fn(&Path) -
         part::forget(note.as_deref());
     }
     // Each folder after what it holds, and only if nothing is left in it.
+    let going = fat_names::going();
     for one in checked.items.iter().rev().filter(|i| i.dir) {
-        if let Err(left) = folder(&one.path, p) {
+        if let Err(left) = folder(&one.path, &going, p) {
             did.left.push((one.path.clone(), left));
         }
     }
     did
 }
 
-fn folder(path: &Path, p: &Progress) -> Result<(), Left> {
+fn folder(path: &Path, going: &Going, p: &Progress) -> Result<(), Left> {
     p.stopped().map_err(|_| Left::Stopped)?;
     // Windows deletes a link to a folder as an empty folder.
     if !path.symlink_metadata().map_err(refused)?.is_dir() {
         return Err(Left::Changed);
     }
-    std::fs::remove_dir(path).map_err(|e| if e.kind() == std::io::ErrorKind::DirectoryNotEmpty { Left::NotEmpty } else { refused(e) })
+    let gone = going.delete(path, false).unwrap_or_else(|| std::fs::remove_dir(path));
+    gone.map_err(|e| if e.kind() == std::io::ErrorKind::DirectoryNotEmpty { Left::NotEmpty } else { refused(e) })
 }
 
 fn refused(e: std::io::Error) -> Left {
     Left::Refused(e.to_string())
 }
 
-/// The file `one` written over (when the first of the way says so), given the name `hidden`, that says
-/// nothing, and deleted.
-fn file(one: &Original, hidden: &Path, (over, promise): (bool, Promise), seen: &mut HashMap<Stamp, Stamp>, p: &Progress) -> Result<Promise, Left> {
+/// The file `one` given the name `hidden`, that says nothing, written over (when the first of the way
+/// says so) and deleted. In this order: cut short at any point, it is whole under its own name, or
+/// under one that the next start finds in the note and deletes (`unfinished`); the power gone, too, as
+/// the new name is on the disk before the first byte is written over. A large one takes long
+/// to write over, and one half written over under its own name would be there for good, untold.
+fn file(one: &Original, hidden: &Path, way: (bool, Promise), (seen, going): (&mut HashMap<Stamp, Stamp>, &Going), p: &Progress) -> Result<Promise, Left> {
     let expected = seen.get(&one.stamp).unwrap_or(&one.stamp).clone();
-    if !one.path.symlink_metadata().map_err(refused)?.is_file() {
+    let (promise, after) = under((hidden, going), &one.path, &expected, way, p)?;
+    if let Some(after) = after {
+        seen.insert(one.stamp.clone(), after);
+    }
+    Ok(promise)
+}
+
+/// An original that a start finds at `path`, as `stamp` says (`unfinished`): destroyed as `file` does,
+/// under the name `hidden`, which it can have already; gone from the disk too when this returns, as
+/// far as that can be asked.
+pub(super) fn left_over(path: &Path, stamp: &Stamp, hidden: &Path) -> Result<(), Left> {
+    let dir = path.parent().unwrap_or(Path::new(""));
+    under((hidden, &fat_names::going()), path, stamp, way_of(dir), &Progress::default())?;
+    let _ = part::folder_on_disk(dir);
+    Ok(())
+}
+
+/// The work of `file` on what is at `path`, only if it is as `expected`; how it is once deleted.
+fn under((hidden, going): (&Path, &Going), path: &Path, expected: &Stamp, (over, promise): (bool, Promise), p: &Progress) -> Result<(Promise, Option<Stamp>), Left> {
+    if !path.symlink_metadata().map_err(refused)?.is_file() {
         return Err(Left::Changed);
     }
-    let same = |stamp: &Stamp| if *stamp == expected { Ok(()) } else { Err(Left::Changed) };
-    let (file, stamp) = list::open(&one.path).map_err(refused)?;
+    let same = |stamp: &Stamp| if expected.is(stamp) { Ok(()) } else { Err(Left::Changed) };
+    let (file, stamp) = list::open(path).map_err(refused)?;
     same(&stamp)?;
     // Written over, the file would be lost under its other name too, which nobody chose.
     let (over, promise) = if disk::names(&file).map_err(refused)? > 1 {
@@ -186,22 +235,27 @@ fn file(one: &Original, hidden: &Path, (over, promise): (bool, Promise), seen: &
     };
     // Windows: opened again to delete it, which nobody else may have it open for.
     drop(file);
-    let (mut file, stamp) = list::open_as(&one.path, &mut to_destroy(over)).map_err(refused)?;
+    let (mut file, stamp) = list::open_as(path, &mut to_destroy(over)).map_err(refused)?;
     same(&stamp)?;
-    if over {
-        can_delete(&one.path).map_err(refused)?;
-        write_over(&mut file, stamp.len, p).map_err(|e| Left::Ruined(e.to_string()))?;
-    } else {
-        p.moved(usize::try_from(stamp.len).unwrap_or(usize::MAX));
+    if path != hidden {
+        hide(path, hidden, &file)?;
     }
-    delete(&one.path, hidden, &file).map_err(|left| match left {
+    if over {
+        name_on_disk(hidden, &file).map_err(|left| show(path, hidden, &file, left))?;
+    }
+    #[cfg(test)]
+    assert!(CUT.get() != Some(Cut::Hidden), "cut short by the test");
+    let written = if over { write_over(&mut file, stamp.len, p).map_err(refused) } else { p.moved(usize::try_from(stamp.len).unwrap_or(usize::MAX)); Ok(()) };
+    #[cfg(test)]
+    assert!(CUT.get() != Some(Cut::WrittenOver), "cut short by the test");
+    written.and_then(|()| remove((hidden, going), &file)).map_err(|left| match show(path, hidden, &file, left) {
         Left::Refused(why) if over => Left::Ruined(why),
         left => left,
     })?;
-    if let Ok(after) = Stamp::of(&file) {
-        seen.insert(one.stamp.clone(), after);
-    }
-    Ok(promise)
+    let after = Stamp::of(&file).ok();
+    #[cfg(windows)]
+    let after = after.map(Stamp::undated);
+    Ok((promise, after))
 }
 
 /// How the file is opened: to write in it without emptying it (`over`), and, on Windows, to delete
@@ -217,27 +271,22 @@ pub(super) fn to_destroy(over: bool) -> std::fs::OpenOptions {
     how
 }
 
-/// Whether the folder of `path` lets a file go: asked before the file is written over, or it would
-/// stay there ruined. On Windows the open file has the right already (`to_destroy`).
-#[cfg(unix)]
-fn can_delete(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
-    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let dir = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
-    // SAFETY: a path ending in a zero, alive for the call.
-    if unsafe { libc::access(dir.as_ptr(), libc::W_OK | libc::X_OK) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
-}
-
-#[cfg(windows)]
-fn can_delete(_: &Path) -> std::io::Result<()> {
-    Ok(())
+/// The new name `hidden` of `file` written to the disk: a power cut could give its own back to a file
+/// written over, which would look whole. A folder that cannot be asked (Windows, some disks of other
+/// programs) is no obstacle: the file is, which takes its name along on the disks that keep a journal.
+fn name_on_disk(hidden: &Path, file: &File) -> Result<(), Left> {
+    let sure = part::folder_on_disk(hidden.parent().unwrap_or(Path::new(""))).map_err(|e| refused(part::system(e)))?;
+    if sure { Ok(()) } else { file.sync_all().map_err(refused) }
 }
 
 /// The first `len` bytes of `file` written over with random ones, once, and on the disk before this
 /// returns: deleted earlier, the system would never write them.
 fn write_over(file: &mut File, len: u64, p: &Progress) -> std::io::Result<()> {
+    #[cfg(test)]
+    part::step("written over", Path::new(""));
     let random = SystemRandom::new();
-    let mut buf = vec![0; 1 << 20];
+    // No larger than the file: made for each.
+    let mut buf = vec![0; usize::try_from(len).unwrap_or(usize::MAX).min(1 << 20)];
     let mut todo = len;
     while todo > 0 {
         let n = buf.len().min(usize::try_from(todo).unwrap_or(usize::MAX));
@@ -261,76 +310,105 @@ pub(super) fn is_hidden(name: &str) -> bool {
     name.strip_prefix('.').is_some_and(|n| n.len() == 16 && n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
+/// The program closed by force, or the power gone, as a file has its hidden name or once it is
+/// written over: a panic.
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Cut {
+    Hidden,
+    WrittenOver,
+}
+
 #[cfg(test)]
 thread_local! {
-    /// The program closed by force, or the power gone, when a file has its hidden name (`delete`): a panic.
-    pub(super) static CUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(super) static CUT: std::cell::Cell<Option<Cut>> = const { std::cell::Cell::new(None) };
+    /// The disk refuses the hidden names.
+    pub(super) static NO_NAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Deletes the file open as `file`, now at `path` under a name of `hidden`; another one is left.
 #[cfg(unix)]
-pub(super) fn remove(path: &Path, file: &File) -> Result<(), Left> {
+fn remove((path, going): (&Path, &Going), file: &File) -> Result<(), Left> {
     if !disk::is_at(file, path) {
         return Err(Left::Changed);
     }
-    std::fs::remove_file(path).map_err(refused)
+    going.delete(path, false).unwrap_or_else(|| std::fs::remove_file(path)).map_err(refused)
 }
 
 /// Deletes the file open as `file` (`to_destroy`), whatever is now at its path.
 #[cfg(windows)]
-pub(super) fn remove(_: &Path, file: &File) -> Result<(), Left> {
+fn remove(_: (&Path, &Going), file: &File) -> Result<(), Left> {
     dispose(file).map_err(refused)
 }
 
-/// Deletes `path`, open as `file`, under `hidden`, a name that says nothing. The system deletes by name, and
-/// another file can have taken this one while it was written over: looked at under the new name,
-/// which nobody else knows, and given its own back.
+/// Gives `path`, open as `file`, the name `hidden`, that says nothing. The system does it by name, and
+/// another file can have taken this one: looked at under the new name, which nobody else knows, and
+/// given its own back.
 #[cfg(unix)]
-pub(super) fn delete(path: &Path, hidden: &Path, file: &File) -> Result<(), Left> {
-    crate::source::rename_free(path, hidden).map_err(refused)?;
-    #[cfg(test)]
-    assert!(!CUT.get(), "cut short by the test");
-    remove(hidden, file).map_err(|left| match part::rename(hidden, path) {
-        Ok(_) => left,
-        Err(e) => {
-            log!("crypt: {path:?} is now {hidden:?}: {e:?}");
-            Left::Refused(format!("{}: {e:?}", hidden.display()))
-        }
-    })
+pub(super) fn hide(path: &Path, hidden: &Path, file: &File) -> Result<(), Left> {
+    if let Err(left) = named(hidden, || crate::source::rename_free(path, hidden)) {
+        // Renamed, but not written to the disk (`source::fat_names`): its own name back.
+        return Err(if disk::is_at(file, hidden) { show(path, hidden, file, left) } else { left });
+    }
+    if disk::is_at(file, hidden) { Ok(()) } else { Err(show(path, hidden, file, Left::Changed)) }
 }
 
-/// Deletes `file`, open for that, whatever is now at `path`: Windows deletes the open file itself,
-/// once it is closed. Its name that says nothing is refused by some disks: deleted with its own.
+/// Gives the open `file`, whatever is now at `path`, the name `hidden`, that says nothing.
 #[cfg(windows)]
-pub(super) fn delete(path: &Path, hidden: &Path, file: &File) -> Result<(), Left> {
+pub(super) fn hide(_: &Path, hidden: &Path, file: &File) -> Result<(), Left> {
     use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
     // Windows lets a read-only file change its name, and only then refuses to delete it.
     if file.metadata().map_err(refused)?.permissions().readonly() {
         return Err(refused(std::io::Error::from_raw_os_error(ERROR_ACCESS_DENIED as i32)));
     }
-    let named = give_name(file, hidden);
-    if let Err(e) = &named {
-        log!("crypt: a file deleted under its own name: {e}");
+    named(hidden, || give_name(file, hidden))
+}
+
+/// The name `hidden` given by `give`. A disk, or a folder, that refuses it keeps the file whole, and it
+/// is told: written over under its own name and cut short there, it would be there for good, untold.
+fn named(hidden: &Path, give: impl FnOnce() -> std::io::Result<()>) -> Result<(), Left> {
+    #[cfg(test)]
+    if NO_NAME.get() {
+        return Err(Left::Refused("made up".into()));
     }
     #[cfg(test)]
-    assert!(!CUT.get(), "cut short by the test");
-    let Err(why) = dispose(file) else { return Ok(()) };
-    match named.and_then(|()| give_name(file, path)) {
-        Ok(()) => Err(refused(why)),
-        // Never given the other name: it has its own.
-        Err(_) if disk::is_at(file, path) => Err(refused(why)),
-        Err(e) => {
-            log!("crypt: {path:?} is now {hidden:?}: {e}");
-            Err(Left::Refused(format!("{}: {why}", hidden.display())))
-        }
+    part::step("named", hidden);
+    #[cfg(not(test))]
+    let _ = hidden;
+    give().map_err(refused)
+}
+
+/// Its own name, `path`, given back to what is at `hidden`, not deleted for `left`; refused too, that
+/// says where it is. One found under `hidden` (`left_over`) stays there.
+fn show(path: &Path, hidden: &Path, file: &File, left: Left) -> Left {
+    if path == hidden {
+        return left;
+    }
+    #[cfg(unix)]
+    let _ = file;
+    #[cfg(unix)]
+    let shown = part::rename(hidden, path).map(|_| ());
+    #[cfg(windows)]
+    let shown = crate::source::patiently((hidden, path), true, || give_name(file, path));
+    let Err(e) = shown else { return left };
+    log!("crypt: an original is now {hidden:?}: {e:?}");
+    match left {
+        Left::Refused(why) => Left::hidden(hidden, &why),
+        _ => Left::hidden(hidden, &format!("{e:?}")),
     }
 }
 
-/// The open `file` deleted, once it is closed.
+/// The open `file` deleted, once it is closed: also by a program that has it open to be read, on the disks
+/// that can take its name away before that one closes it (NTFS), or its folder would not be empty.
 #[cfg(windows)]
 fn dispose(file: &File) -> std::io::Result<()> {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FileDispositionInfo, FileDispositionInfoEx, SetFileInformationByHandle};
+    let at_once = FILE_DISPOSITION_INFO_EX { Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS };
+    // SAFETY: a plain structure, alive for the call, of the size said.
+    if unsafe { SetFileInformationByHandle(file.as_raw_handle(), FileDispositionInfoEx, (&raw const at_once).cast(), size_of::<FILE_DISPOSITION_INFO_EX>() as u32) != 0 } {
+        return Ok(());
+    }
     let gone = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // SAFETY: a plain structure, alive for the call, of the size said.
     let ok = unsafe { SetFileInformationByHandle(file.as_raw_handle(), FileDispositionInfo, (&raw const gone).cast(), size_of::<FILE_DISPOSITION_INFO>() as u32) != 0 };

@@ -1,7 +1,7 @@
 //! A folder of a place that is not this computer's disk (a share of the network, a phone, a
 //! server) waited for after a move (Up, a subfolder, F5, the tree, a bookmark, back to a folder):
 //! the grid turns until its listing comes, as while a place opens (`opening`), never over the
-//! listing read before (Piero, 10/12 evening: «né l'elenco di prima»). With no answer within
+//! listing read before (Piero, 10/12 evening). With no answer within
 //! `GIVE_UP`, or an error before it for a folder moved to, EyeCanSee gives up: entered from another
 //! place, back there with the place out of reach said in the bar; inside the place, back to the
 //! home folder (`App::go_home_lost`). The reading stuck is left to end on its own: its answer,
@@ -15,8 +15,8 @@ use crate::App;
 use crate::source::{self, Listing};
 
 /// How long a share of the network is waited for, a folder's listing after a move or an opening
-/// (`opening`), before EyeCanSee gives up (Piero, 9/12: «20 secondi, non 10»; 10/12, after P93:
-/// «possiamo ridurlo a 10 in tutto il programma?»). Also the metadata of a file of a share
+/// (`opening`), before EyeCanSee gives up (Piero, 9/12: 20 seconds; 10/12, after P93: 10,
+/// in the whole program). Also the metadata of a file of a share
 /// (`meta_wait`).
 pub(crate) const GIVE_UP: Duration = Duration::from_secs(10);
 
@@ -113,7 +113,7 @@ impl App {
 
     /// F5 on the open folder, whose listing was shown (`refresh`): its wait is of the place open,
     /// as after a move inside it, for a server's key or certificate changed (`moved_to_failed`;
-    /// Piero, 15/12 evening: «come quando entro in una cartella»).
+    /// Piero, 15/12 evening: as when a folder is entered).
     pub(crate) fn reread_shown(&mut self) {
         if let Some(w) = self.network_folders.waiting.as_mut().filter(|w| w.dir == self.dir) {
             w.reread = true;
@@ -192,7 +192,7 @@ impl App {
     /// The deletion waited for given up (`give_up_deleting`, `drop_deletion_wait`): nothing under
     /// way, its items kept with its place and `folder`, its folder as the bar just named it out
     /// of reach, so that its files not deleted are said with the same name (`not_deleted`; Piero,
-    /// 17/12: «nel secondo messaggio usa lo stesso nome leggibile del primo»).
+    /// 17/12: the second message has the same readable name as the first).
     fn keep_given(&mut self, w: DeletionWait, folder: String) {
         self.deleting.left = 0;
         self.deleting.late.given.push(Given { base: self.base.clone(), folder, paths: w.paths });
@@ -226,7 +226,7 @@ impl App {
     /// loader stops at its first error, so none of its items left was deleted. The system gave
     /// it up, the share out of reach (Windows "not found" after 56 s, gvfs EIO after 40 s): said
     /// once for all of them, with how many, until something else is done; none is deleted again
-    /// (WIN2A, Piero 16/12: «Nessuna cancellazione riparte da sola»). `false`: not one given up,
+    /// (WIN2A, Piero 16/12: no deletion starts again by itself). `false`: not one given up,
     /// or another error, said as always.
     fn not_deleted(&mut self, base: &str, path: &str, detail: &str) -> bool {
         let late = &mut self.deleting.late.given;
@@ -291,7 +291,7 @@ impl App {
     }
 
     /// Whether the open folder is waited for with the grid turning (`grid_counts`), at once, also
-    /// over a listing read before (Piero, 10/12 evening: «né l'elenco di prima»).
+    /// over a listing read before (Piero, 10/12 evening).
     pub(crate) fn waiting(&self) -> bool {
         self.network_folders.waiting.as_ref().is_some_and(|w| w.dir == self.dir)
     }
@@ -535,8 +535,8 @@ mod tests {
     }
 
     /// P89 (9/12): Up from a folder of a NAS out of reach showed the old grid of the folder above
-    /// under its address, for 45 s, nothing said. Piero, 10/12 evening («né l'elenco di prima»):
-    /// the grid turns at once, the window free, and shows the folder once its listing comes.
+    /// under its address, for 45 s, nothing said. Piero, 10/12 evening (not the listing before
+    /// either): the grid turns at once, the window free, and shows the folder once its listing comes.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_move_on_a_share_turns_the_grid_until_its_listing() {
@@ -652,7 +652,7 @@ mod tests {
 
     /// Audit 15/12 T.2: a folder a phone refuses (mtp-rs's `AccessDenied`, as `mtp::error` gives
     /// it), entered from another of its folders, went back to the home folder saying the phone
-    /// out of reach. Piero, 15/12: «una cartella vietata si tratta come sui server»: access denied
+    /// out of reach. Piero, 15/12: a folder refused is treated as on the servers: access denied
     /// said with the folder's name, back to the folder entered from. A share stands in for the
     /// phone: the same wait, the phone's answer given by hand.
     #[test]
@@ -699,8 +699,8 @@ mod tests {
         assert!(!h.app.host_ask && h.app.host_question.is_none(), "a changed key asked about");
     }
 
-    /// Audit 15/12 T.2, point 5, with F5 on the folder open (Piero, 15/12 evening: «come quando
-    /// entro in una cartella»): the key of the SFTP server changed, the sentence of a changed key
+    /// Audit 15/12 T.2, point 5, with F5 on the folder open (Piero, 15/12 evening: as when a
+    /// folder is entered): the key of the SFTP server changed, the sentence of a changed key
     /// in place of the grid; back to the home folder with it, never asked about. Its answer given
     /// by hand, as above.
     #[test]
@@ -726,7 +726,7 @@ mod tests {
 
     /// F5 on a folder of a share that does not answer: the grid turns, never over the listing
     /// before; given up, the place is left for the home folder, said in the bar (Piero, 10/12
-    /// evening: «I file di quel posto non restano a schermo»).
+    /// evening: the files of that place do not stay on screen).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn f5_on_a_share_with_no_answer_goes_home() {
@@ -899,7 +899,7 @@ mod tests {
     /// WIN2A (NAS of the tests, 17/12): a deletion on a network folder GNOME opens given up, the
     /// place still shown: both sentences said the raw gvfs path (`/run/user/…/gvfs/smb-share:…`).
     /// They name the place as the Network block does, as when the place is left (Piero, 17/12:
-    /// «nel secondo messaggio usa lo stesso nome leggibile del primo»).
+    /// the second message has the same readable name as the first).
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_deletion_given_up_on_a_share_of_the_network_block_says_its_name() {
@@ -946,7 +946,7 @@ mod tests {
     /// Windows' own answer to the deletion, 56 s after it ("not found", os error 53), said it out
     /// of reach again, over the NAS back, the file not deleted. Once the share answers, the giving
     /// up is not said any more; Windows giving up says the file not deleted, until something else
-    /// is done (Piero, 16/12: «potrei non guardare lo schermo»), and nothing is deleted again.
+    /// is done (Piero, 16/12: one may not be looking at the screen), and nothing is deleted again.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_deletion_given_up_is_said_not_done_once_the_system_gives_up() {
@@ -981,7 +981,7 @@ mod tests {
 
     /// Three files chosen, one done, the next left with no answer: given up, the system gives up
     /// that one and the loader does not try the last. One sentence, with how many (Piero, 16/12:
-    /// «un messaggio solo, col numero dei file non cancellati»); the one done not counted.
+    /// a single message, with the number of the files not deleted); the one done not counted.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn files_given_up_are_said_not_deleted_together() {

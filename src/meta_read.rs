@@ -51,6 +51,10 @@ const PADDING: usize = 16;
 /// Rounds of reads at most: each structure found (a directory, an embedded JPEG) can point at others.
 const ROUNDS: usize = 8;
 
+/// The same where a read costs little, on this computer's disks and on a phone: the pages of a TIFF
+/// name one the next, far apart (audit N15.2).
+const ROUNDS_NEAR: usize = 1024;
+
 /// The file as read so far: its bytes where read, `fill` elsewhere.
 pub(crate) struct Sparse {
     pub bytes: Vec<u8>,
@@ -107,7 +111,9 @@ impl Sparse {
 
     /// Whether all of `r` was read.
     pub fn has(&self, r: &Range<usize>) -> bool {
-        r.is_empty() || self.have.iter().any(|h| h.start <= r.start && r.end <= h.end)
+        // The last part that starts before it, the only one that can hold it.
+        let before = self.have.partition_point(|h| h.start <= r.start);
+        r.is_empty() || before.checked_sub(1).is_some_and(|i| r.end <= self.have[i].end)
     }
 
     /// The bytes of `r`: `Need` if not all read, `Whole` if past the end of the file.
@@ -234,9 +240,11 @@ pub(crate) struct Reading {
     pub head: u64,
     /// What one more read costs, in bytes.
     pub cost: u64,
+    /// The most rounds of reads.
+    pub rounds: usize,
 }
 
-const PANEL: Reading = Reading { fill: 0, head: HEAD, cost: READ_COST };
+const PANEL: Reading = Reading { fill: 0, head: HEAD, cost: READ_COST, rounds: ROUNDS };
 
 /// The bytes the metadata panel reads of `path` (`size` bytes, from the listing): the parts its
 /// readers need, or the whole file when it is small, of a format without a plan, or on a phone
@@ -257,7 +265,8 @@ pub(crate) async fn read_for(op: &Store, path: &str, size: u64, ram: u64) -> Res
     if size <= WHOLE_UNDER || crate::video_read::whole_only(op) {
         return op.read(path).await;
     }
-    match pieces(op, path, size, PANEL).await {
+    let near = matches!(op, Store::Mtp(_)) || (op.local_file(path).is_some() && !op.gvfs(path));
+    match pieces(op, path, size, Reading { rounds: if near { ROUNDS_NEAR } else { ROUNDS }, ..PANEL }).await {
         Some(bytes) => Ok(bytes),
         None => op.read(path).await,
     }
@@ -268,7 +277,7 @@ pub(crate) async fn pieces(op: &Store, path: &str, size: u64, how: Reading) -> O
     let plan = planner(path)?;
     let mut s = Sparse::new(usize::try_from(size).ok()?, how.fill);
     fetch(op, path, &mut s, vec![0..how.head.min(size) as usize], how.cost).await?;
-    for _ in 0..ROUNDS {
+    for _ in 0..how.rounds {
         let wanted: Vec<Range<usize>> = match plan(&s) {
             Plan::Need(needs) => needs.into_iter().map(|r| r.start..r.end.max(r.start + MIN_READ).min(s.len())).collect(),
             Plan::Skip(skip) => {

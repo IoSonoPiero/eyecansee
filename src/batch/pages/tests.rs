@@ -41,6 +41,12 @@ pub(crate) fn all(bytes: &[u8], name: &str, job: &Job) -> Result<Vec<(String, Ve
     Ok(made.into_iter().map(|(name, data, _)| (name, data)).collect())
 }
 
+/// The PDF `job` makes of the TIFF of several pages `bytes`.
+pub(crate) fn pdf(bytes: &[u8], name: &str, job: &Job) -> Result<Vec<u8>, Error> {
+    let paged = Paged::of(bytes.to_vec(), name, None, job, false).unwrap_or_else(|_| panic!("{name}: one page"));
+    paged.pdf_of(job, |_| true).map(|(_, data, _)| data)
+}
+
 /// The long side, the grey and the camera of a picture.
 fn seen(bytes: &[u8], name: &str) -> (u32, u8, String) {
     let image = crate::decode::decode_full(bytes, name).unwrap().to_luma8();
@@ -315,6 +321,33 @@ fn each_page_within_the_memory() {
     assert_eq!(paged.file_of(1, &job).unwrap_err(), (SKIP_TOO_LARGE, "scan (pagina 2).tif".to_string()));
     paged.anyway = true;
     assert!(paged.file_of(1, &job).is_ok());
+}
+
+/// The pages made stay in the memory until the new TIFF is put together: it is left out as soon as
+/// they, with the file they make, take more than half of the memory, not when all are made.
+#[test]
+fn the_pages_made_within_the_memory() {
+    // Sixty pages of 500 kB each once written without compression, small in the file they come from.
+    let pages: Vec<_> = (0..60).map(|n| (1000, 10 + n)).collect();
+    let options = Options { format: Format::Tiff, tiff: crate::encode::TiffCompression::None, ..Options::default() };
+    let job = Job { format: Some(Format::Tiff), options, ..Job::default() };
+    let mut paged = Paged::of(tiff(&pages), "scan.tif", None, &job, false).ok().unwrap();
+    let steps = std::cell::Cell::new(0);
+    let made = |paged: &Paged| {
+        steps.set(0);
+        paged.tiff_of(&job, |n| {
+            steps.set(n + 1);
+            true
+        })
+    };
+    // Half of it holds a page, decoded and written, and not two copies of them all.
+    paged.ram = 96 << 20;
+    assert_eq!(made(&paged).map(|m| m.1.len()), Err((SKIP_TOO_LARGE, "scan.tif".to_string())));
+    assert!((2..60).contains(&steps.get()), "stopped at page {}", steps.get());
+    paged.anyway = true;
+    assert_eq!(rewrite::whole(&made(&paged).unwrap().1), Ok(60));
+    (paged.anyway, paged.ram) = (false, 1 << 30);
+    assert!(made(&paged).is_ok());
 }
 
 /// Cancelled after the first page: the pages saved stay, whole, and the original is not done.

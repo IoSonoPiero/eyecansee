@@ -13,13 +13,13 @@
 //! under a hidden name (`part`) until it is whole; a phone that does not rename gets it in one
 //! piece under its own name.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 use futures_util::{Stream, StreamExt};
 use mtp_rs::mtp::{FileUpload, NewObjectInfo, ObjectHandle, Storage, UploadPacing};
 
 use super::part::{self, Part};
-use super::{Bytes, Error, LONG_COPY, Ordering, Phone, Waiting, cache, error, gone, turn};
+use super::{Bytes, Error, LONG_COPY, Ordering, Phone, Waiting, cache, error, gone, left, turn, wire_date};
 use crate::source;
 
 /// How long a window of an upload lasts at most, about.
@@ -42,27 +42,136 @@ pub(super) struct Ways {
     windows: [AtomicBool; 2],
     /// The phone refused to rename: every file in one piece, under its own name.
     no_rename: AtomicBool,
+    /// The files on their way to it: with one, EyeCanSee closing leaves the session as it is
+    /// (`let_go.rs`).
+    sending: AtomicUsize,
+    /// The files being written, each until it has its name, or what it left is gone.
+    writing: AtomicUsize,
+    /// "Close anyway": the files on their way stop (`stops`), and no other begins.
+    stop: AtomicBool,
 }
+
+/// Asked by `let_go.rs`, which Windows does not have.
+#[cfg(not(windows))]
+impl Ways {
+    pub(super) fn sending(&self) -> bool {
+        self.sending.load(Ordering::Relaxed) > 0
+    }
+
+    pub(super) fn writing(&self) -> bool {
+        self.writing.load(Ordering::SeqCst) > 0
+    }
+
+    pub(super) fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Ways {
+    pub(super) fn stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
+    /// Whether `upload` stops here: between two windows, or anywhere in a file that goes in one piece.
+    fn stops(&self, upload: &FileUpload) -> bool {
+        self.stopped() && !(upload.is_windowed() && upload.holds_session())
+    }
+}
+
+/// One more in a count of `Ways` while it lives, however that ends: `sending`, from before the
+/// phone is told of a file until its last byte; `writing`, to the end of `send_whole`.
+struct Counted<'a>(&'a AtomicUsize);
+
+impl<'a> Counted<'a> {
+    fn start(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Counted(count)
+    }
+}
+
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The bytes given to mtp-rs at a time: its windows are of whole MiB, so each ends with a piece,
+/// also those of a save, which comes in one chunk.
+const PIECE: usize = 1 << 20;
 
 /// An upload that failed: what went wrong, and the object it left on the phone.
 pub(super) type Failed = (mtp_rs::Error, Option<ObjectHandle>);
 
 impl Phone {
+    /// Writes a file of `size` bytes from a stream, replacing one with the same name, deleted
+    /// first (MTP has no replace: Android refuses the name, other devices [Unverified]). A partial
+    /// file left by an error is deleted. `modified`: the date the phone gives the file (a copy
+    /// keeps its original's, DT), which MTP takes only with it, on Windows too (mtp-rs 0.39,
+    /// MT41); `None`: today.
+    pub async fn upload<S>(&self, path: &str, size: u64, modified: Option<std::time::SystemTime>, data: S) -> Result<(), Error>
+    where
+        S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
+    {
+        let there = self.taken(path).await?;
+        left::taken(&self.serial, path);
+        if there {
+            self.delete(path).await?;
+        }
+        self.send_new(path, size, modified, data).await
+    }
+
+    /// `upload` under a name the caller saw free: an item that has it by now stays, "already
+    /// exists" (`still_free`). Looked at once: a second look, that of `upload`, took a file come
+    /// in between for the one to replace, and deleted it (TELUPL). What comes after it is never
+    /// deleted either: only the object this upload made goes, by its handle (`name_whole`,
+    /// `not_uploaded`).
+    pub async fn upload_new<S>(&self, path: &str, size: u64, modified: Option<std::time::SystemTime>, data: S) -> Result<(), Error>
+    where
+        S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
+    {
+        self.still_free(path).await?;
+        // In the tests: what happens meanwhile (a file that takes the name).
+        #[cfg(test)]
+        part::answered(path).await;
+        left::taken(&self.serial, path);
+        self.send_new(path, size, modified, data).await
+    }
+
+    /// The end of both: `path`, a free name, written.
+    async fn send_new<S>(&self, path: &str, size: u64, modified: Option<std::time::SystemTime>, data: S) -> Result<(), Error>
+    where
+        S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
+    {
+        let (storage, parent) = self.locate(&source::parent(path)).await?;
+        // mtp-rs takes each chunk as the phone takes the one before (back pressure).
+        let data = futures_util::StreamExt::inspect(data, |_| Waiting::moved(&self.serial));
+        let mut info = NewObjectInfo::file(source::name(path), size);
+        info.modified = modified.and_then(wire_date);
+        // The date first, in windows when that keeps it, then under a hidden name until whole;
+        // the phone's turn held only while a transfer is in flight (`paced`).
+        self.send_whole((&storage, parent), info, path, data).await
+    }
+
     /// Writes `data` as the new file `path`, a free name, described by `info` (`Phone::upload`):
     /// in one piece under its own name, in windows under a hidden one (`part`) until it is whole.
     pub(super) async fn send_whole<S>(&self, (storage, parent): (&Storage, Option<ObjectHandle>), info: NewObjectInfo, path: &str, data: S) -> Result<(), Error>
     where
         S: Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
     {
+        let (_writing, sending) = (Counted::start(&self.ways.writing), Counted::start(&self.ways.sending));
+        if self.ways.stopped() {
+            return Err(error(mtp_rs::Error::Cancelled));
+        }
         // Refused with the bytes of the file on their way, Android answers nothing more; an empty
         // file is asked too, for the refusal to tell the name.
-        if part::may_be_refused(&info.filename) {
+        if part::asked_first(path) {
             self.takes_name((storage, parent), path).await?;
         }
         let sent = match self.begin((storage, parent), info, path).await {
             Ok((upload, part)) => self.feed(upload, path, data).await.map(|h| (h, part)),
             Err(e) => Err(e),
         };
+        drop(sending);
         let (h, part) = match sent {
             Ok(sent) => sent,
             Err((cause, partial)) => return Err(self.not_uploaded(storage, path, cause, partial).await),
@@ -80,7 +189,7 @@ impl Phone {
     /// the name taken, and the file, arrived, was thrown away as "already exists"); in one piece
     /// nothing is on the phone yet, and it is begun again under its own. The first one in windows
     /// with, or without, a date (`Ways`) tries that the phone renames a file (`renames`); one that
-    /// refuses gets every file in one piece. So does a name the phone may refuse (`may_be_refused`),
+    /// refuses gets every file in one piece. So does a name the phone may refuse (`asked_first`),
     /// which it has just been asked about (`takes_name`).
     async fn begin(&self, (storage, parent): (&Storage, Option<ObjectHandle>), info: NewObjectInfo, path: &str) -> Result<(FileUpload, Option<Part>), Failed> {
         let own = source::name(path);
@@ -88,7 +197,7 @@ impl Phone {
             return Ok((self.start_own(storage, parent, info, path, PACING).await?, None));
         }
         let can_rename = self.open.get().is_some_and(|(device, _)| device.capabilities().can_rename);
-        if !can_rename || self.ways.no_rename.load(Ordering::Relaxed) || part::may_be_refused(own) {
+        if !can_rename || self.ways.no_rename.load(Ordering::Relaxed) || part::asked_first(path) {
             return Ok((self.start_own(storage, parent, info, path, UploadPacing::HeldOpen).await?, None));
         }
         let hidden = async || {
@@ -207,7 +316,7 @@ impl Phone {
             }
         }
         let own = source::name(path);
-        match error(e) {
+        match self.unexplained(path, error(e)).await {
             ("error-detail", detail) => ("error-detail", format!("{own}: {detail}")),
             e => e,
         }
@@ -264,43 +373,87 @@ impl Phone {
             let chunk = match chunk {
                 Ok(chunk) => chunk,
                 Err(e) => {
-                    // Cut short (Cancel, a source that failed): what the phone took stays, named.
-                    let _window = match window.take() {
-                        Some(w) => w,
-                        None => self.turn.lock().await,
-                    };
-                    let partial = upload.cancel().await;
                     let cause = if e.kind() == std::io::ErrorKind::Interrupted { mtp_rs::Error::Cancelled } else { mtp_rs::Error::Io { message: e.to_string() } };
-                    return Err((cause, partial));
+                    return Err(self.cut(upload, window, cause).await);
                 }
             };
             if window.is_none() {
-                window = Some(self.turn.lock().await);
+                window = Some(self.take_turn().await);
                 opened = (std::time::Instant::now(), upload.bytes_written());
             }
             let r = {
                 let _waiting = Waiting::start(&self.serial, "upload", path);
-                upload.write_chunk(chunk).await
+                self.hand(&mut upload, path, chunk).await
             };
-            r.map_err(|e| (e.source, e.partial))?;
+            #[cfg(test)]
+            let r = turn::pulled(&self.serial).map_or(r, |e| Err((e, None)));
+            match r {
+                Ok(true) => {}
+                Ok(false) => return Err(self.cut(upload, window, mtp_rs::Error::Cancelled).await),
+                Err(mut e) => {
+                    self.heard("upload", path, &mut e.0).await;
+                    return Err(e);
+                }
+            }
             if !upload.holds_session() && window.take().is_some() {
                 windows += 1;
                 log!("phone {}: upload of {path}: window {windows}, {} bytes in {:.2} s", self.serial, upload.bytes_written() - opened.1, opened.0.elapsed().as_secs_f32());
             }
         }
         if window.is_none() {
-            window = Some(self.turn.lock().await);
+            window = Some(self.take_turn().await);
         }
-        let r = {
+        // Fewer bytes than the file has: mtp-rs's `Io` is then of `data`, not of the link.
+        let whole = upload.bytes_written() == upload.size();
+        let mut r = {
             let _waiting = Waiting::start(&self.serial, "upload", path);
-            upload.finish().await
+            upload.finish().await.map_err(|e| (e.source, e.partial))
         };
+        if let Err(e) = &mut r
+            && whole
+        {
+            self.heard("upload", path, &mut e.0).await;
+        }
         drop(window);
-        let r = r.map_err(|e| (e.source, e.partial));
         if let Some(h) = r.as_ref().ok().copied().or(r.as_ref().err().and_then(|e| e.1)) {
             self.own.mark(h);
         }
         r
+    }
+
+    /// `chunk` given to `upload` a piece at a time: `false` when it stops before the end of it
+    /// (`Ways::stops`).
+    async fn hand(&self, upload: &mut FileUpload, path: &str, mut chunk: Bytes) -> Result<bool, Failed> {
+        loop {
+            #[cfg(test)]
+            if upload.bytes_written() > 0 && !upload.holds_session() {
+                crate::replace::seen::meanwhile::run(&format!("between windows {path}"));
+            }
+            if self.ways.stops(upload) {
+                log!("phone {}: upload of {path}: stopped at {} bytes, EyeCanSee is closing", self.serial, upload.bytes_written());
+                return Ok(false);
+            }
+            // Before the piece goes: the virtual phone makes the file of what it was given.
+            #[cfg(test)]
+            if let Some(e) = super::unplugged::cut(&self.serial) {
+                return Err((e, None));
+            }
+            let piece = chunk.split_to(chunk.len().min(PIECE));
+            upload.write_chunk(piece).await.map_err(|e| (e.source, e.partial))?;
+            if chunk.is_empty() {
+                return Ok(true);
+            }
+        }
+    }
+
+    /// `upload` cut short for `cause` (a source that failed, EyeCanSee closing), in the turn `window`
+    /// or in one of its own: what the phone took stays, named.
+    async fn cut(&self, upload: FileUpload, window: Option<turn::Turn<'_>>, cause: mtp_rs::Error) -> Failed {
+        let _window = match window {
+            Some(w) => w,
+            None => self.take_turn().await,
+        };
+        (cause, upload.cancel().await)
     }
 }
 

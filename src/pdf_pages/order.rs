@@ -8,6 +8,9 @@ pub(crate) struct Sheet {
     pub(crate) turn: u8,
 }
 
+/// The most changes kept to undo: each is a copy of the whole order.
+const STEPS: usize = 200;
+
 /// `chosen` and `before` are places in `sheets`, from 0; those past the end count for nothing.
 pub(crate) struct Order {
     /// How many pages the file has.
@@ -98,6 +101,15 @@ impl Order {
         plan(&self.split(chosen).0)
     }
 
+    /// Whether the plan, of the pages `chosen` alone if given, is longer than `most`; asked in every
+    /// frame, it is written only when there are pages enough for that.
+    pub(crate) fn plan_over(&self, most: usize, chosen: Option<&[usize]>) -> bool {
+        // A page takes at most its number, "r1" and a space; a run of two or more takes less.
+        let each = self.pages.max(1).ilog10() as usize + 4;
+        let pages = chosen.map_or(self.sheets.len(), <[usize]>::len);
+        pages * each > most && chosen.map_or_else(|| self.plan(), |c| self.plan_of(c)).len() > most
+    }
+
     /// For each page, whether it is among `chosen`.
     fn marks(&self, chosen: &[usize]) -> Vec<bool> {
         let mut on = vec![false; self.sheets.len()];
@@ -119,6 +131,9 @@ impl Order {
     /// One more change, to undo; one that changes nothing is none.
     fn change(&mut self, new: Vec<Sheet>) {
         if new != self.sheets {
+            if self.before.len() == STEPS {
+                self.before.remove(0);
+            }
             self.before.push(std::mem::replace(&mut self.sheets, new));
             self.after.clear();
         }
@@ -196,6 +211,37 @@ mod tests {
         o.undo();
         o.restore();
         assert_eq!((o.plan(), o.steps().1), ("0-4".to_string(), false));
+    }
+
+    /// N02.5 (audit 30/12): the steps to undo have a ceiling, the oldest go first; those undone are
+    /// still done again.
+    #[test]
+    fn the_steps_to_undo_have_a_ceiling() {
+        let mut o = Order::new(3);
+        (0..STEPS + 50).for_each(|_| o.turn(&[0], 1));
+        let now = o.plan();
+        assert_eq!(o.before.len(), STEPS);
+        let undone = std::iter::from_fn(|| o.undo().then_some(())).count();
+        assert_eq!((undone, o.plan()), (STEPS, "0r2 1-2".to_string()), "the 50 oldest are not undone");
+        while o.redo() {}
+        assert_eq!((o.plan(), o.before.len()), (now, STEPS));
+    }
+
+    /// N02.3 (audit 30/12): whether a plan is too long is asked in every frame: said right, and
+    /// without writing it while its pages are too few for that.
+    #[test]
+    fn a_plan_too_long_without_writing_it() {
+        let mut o = Order::new(4000);
+        // One page in two turned: every one is named.
+        o.turn(&(0..4000).step_by(2).collect::<Vec<_>>(), 1);
+        let long = o.plan().len();
+        assert!(!o.plan_over(long, None) && o.plan_over(long - 1, None));
+        let some: Vec<usize> = (0..4000).step_by(4).collect();
+        let long = o.plan_of(&some).len();
+        assert!(!o.plan_over(long, Some(&some)) && o.plan_over(long - 1, Some(&some)));
+        for chosen in [None, Some(&some[..])] {
+            assert_eq!(crate::test_alloc::peak_and_asked(|| o.plan_over(60 << 10, chosen)), (false, 0, 0), "memory asked for to say it");
+        }
     }
 
     /// Places past the end count for nothing; four quarters are none; the last page stays.

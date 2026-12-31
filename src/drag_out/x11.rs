@@ -88,13 +88,14 @@ fn ours() -> Option<u32> {
 }
 
 /// The drag of the system with `files`, as a copy; `scale`: pixels of the window for one of its
-/// logical pixels.
+/// logical pixels. The connection too is made in the thread: a server far away or busy held the
+/// window (audit 30/12 N04.10); one that fails ends the drag.
 pub(super) fn start(files: &[PathBuf], scale: f32) -> Result<(), String> {
     let ours = ours().ok_or("no X11 window")?;
-    let wire = Wire::open(super::uri_list(files))?;
+    let list = super::uri_list(files);
     let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
     crate::logging::spawn_named("drag-out-x11", move || {
-        if let Err(e) = wire.run(turn, ours, scale) {
+        if let Err(e) = Wire::open(list).and_then(|wire| wire.run(turn, ours, scale)) {
             log!("drag out: {e}; the drag is over");
             tell(turn, super::Back::Ended);
         }

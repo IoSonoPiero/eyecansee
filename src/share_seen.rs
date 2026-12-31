@@ -2,7 +2,7 @@
 //! seen before in this run is entered at once, whichever way (the address bar, a bookmark, a row
 //! of the Network block, a drive letter, File > Open location), as after a move (`share_wait`):
 //! the grid turns until the new listing comes, never over the one read before (Piero, 10/12
-//! evening: «né l'elenco di prima»), and after `GIVE_UP` EyeCanSee gives up, back to the place it
+//! evening), and after `GIVE_UP` EyeCanSee gives up, back to the place it
 //! came from. Opening the
 //! address looks at the share (`source::open` makes it canonical), which waits when the share does
 //! not answer (Windows 11, 9/12: `Y:\` entered again turned 20 s, then was given up): the place is
@@ -191,7 +191,7 @@ impl App {
         });
         match answer.recv_timeout(crate::opening::window_wait(crate::opening::FIRST_WAIT)) {
             Ok(gone) => return gone.then_some("bm-missing-place"),
-            Err(_) => log!("bookmark {:?}: no answer yet whether it is there", mark.address),
+            Err(_) => log!(told: "bookmark {}: no answer yet whether it is there", crate::address_log::for_log(&mark.address)),
         }
         let place = Some(format!("{}{}", self.base, self.dir)).filter(|b| !self.base.is_empty() && *b != format!("{}{}", s.base, s.dir));
         let unreached = self.i18n.error(crate::source::NETWORK_UNREACHED, &crate::navigation::shown(&s.base, &s.dir));
@@ -213,7 +213,7 @@ impl App {
         if !gone {
             return;
         }
-        log!("bookmark {:?}: its share answered it is gone", c.mark.address);
+        log!(told: "bookmark {}: its share answered it is gone", crate::address_log::for_log(&c.mark.address));
         // Answered: no longer waited for, nor given up.
         self.listing_came(&c.dir);
         let on_it = self.base == c.base && c.dir.starts_with(self.dir.as_str());
@@ -290,12 +290,15 @@ mod tests {
         here: String,
         nas: PathBuf,
         held: Option<Receiver<crate::loader::Msg>>,
+        /// While it is kept, what is asked of the share waits (`place_watch::hold`).
+        silent: Option<Box<dyn std::any::Any>>,
     }
 
     /// The folder `foto` (a.png) of a NAS `name`, opened on the network (`AS_NETWORK`) by its
     /// address (with `drive`, by a link to it, as `Y:\` on Windows), then the folder `name-here`
     /// (b.png) opened from the address bar; then the NAS switched off: moved away, its readings
-    /// held, its openings waiting (`hold_openings`, given back with `openings`).
+    /// held, its openings waiting (`hold_openings`, given back with `openings`), and what is asked of it silent: the
+    /// folder moved away would say that it is not there, an answer that can come at any moment.
     fn switched_off(name: &str, drive: bool) -> (Again, crate::opening::HeldOpenings) {
         crate::watch::AS_NETWORK.set(true);
         let share = folder(&format!("{name}/foto"), &["a.png"]);
@@ -314,6 +317,7 @@ mod tests {
         h.app.watcher = None;
         h.app.share_watch.only(None);
         let share = h.app.dir.clone();
+        let place = h.app.place_of(&share).expect("not on the network");
         h.app.open_source(&h.ctx.clone(), &format!("{}/", here.display()));
         h.until(|a| a.listing_pending.is_empty() && a.files().first().is_some_and(|f| f.path.ends_with("b.png")), "the folder here listed");
         let here = h.app.dir.clone();
@@ -321,9 +325,12 @@ mod tests {
         std::fs::rename(&nas, nas.with_extension("off")).unwrap();
         let held = Some(std::mem::replace(&mut h.app.rx, channel().1));
         let openings = crate::opening::hold_openings();
+        let silent: Option<Box<dyn std::any::Any>> = Some(Box::new(crate::place_watch::hold(Path::new(&place), crate::place_watch::Held::Silent)));
+        // What was asked of it before, as the thumbnail of a.png, ends as no answer.
+        crate::place_watch::forget(&place);
         h.keep_painted = true;
         h.app.focus = crate::Focus::Grid;
-        (Again { h, share, address, here, nas, held }, openings)
+        (Again { h, share, address, here, nas, held, silent }, openings)
     }
 
     /// The NAS of the folder `share` (of the app's root): the folder above it.
@@ -336,7 +343,7 @@ mod tests {
     }
 
     /// The share entered again is entered at once, the grid turning, its listing before not shown
-    /// (Piero, 10/12 evening: «né l'elenco di prima»); after `GIVE_UP`, back to the folder it came
+    /// (Piero, 10/12 evening); after `GIVE_UP`, back to the folder it came
     /// from with the share out of reach said, nothing else.
     fn shown_at_once_then_given_up(mut a: Again, openings: crate::opening::HeldOpenings) -> Harness {
         let h = &mut a.h;
@@ -348,7 +355,7 @@ mod tests {
         assert!(h.app.target().is_none(), "the keys act on a listing not shown");
         h.app.cursor = false;
         drop(openings);
-        crate::share_wait::waited_silent_for(&mut h.app, GIVE_UP);
+        silent_for_long(h, &a.share);
         h.frame(Vec::new());
         h.frame(Vec::new());
         let said = h.app.i18n.error(crate::source::NETWORK_UNREACHED, &h.app.display(&a.share));
@@ -358,7 +365,16 @@ mod tests {
             h.app.rx = held;
         }
         let _ = std::fs::rename(a.nas.with_extension("off"), &a.nas);
+        a.silent = None;
         a.h
+    }
+
+    /// The share `share`, entered, silent for `GIVE_UP`. Asked for its folder first: a request that starts later would be
+    /// the first of the place, and its silence would count from there.
+    fn silent_for_long(h: &mut Harness, share: &str) {
+        let place = h.app.place_of(share).expect("not on the network");
+        h.until(|_| crate::place_watch::asked(&place), "its folder asked for");
+        crate::share_wait::waited_silent_for(&mut h.app, GIVE_UP);
     }
 
     /// The address bar: the share's address typed, Enter.
@@ -409,6 +425,7 @@ mod tests {
         }
         let (mut a, openings) = switched_off("again-gone", false);
         drop(openings);
+        a.silent = None;
         std::fs::rename(a.nas.with_extension("off"), &a.nas).unwrap();
         let foto = format!("/{}", a.share.trim_end_matches('/'));
         std::fs::rename(&foto, format!("{foto}-gone")).unwrap();
@@ -462,8 +479,9 @@ mod tests {
         if own_folder("share_seen::tests::a_late_answer_that_a_bookmarked_folder_is_gone") {
             return;
         }
-        let (a, openings, mark) = bookmark_answered_late("again-late");
+        let (mut a, openings, mark) = bookmark_answered_late("again-late");
         drop(openings);
+        a.silent = None;
         said_gone_as_today(a, mark);
     }
 
@@ -476,10 +494,11 @@ mod tests {
             return;
         }
         let (mut a, openings, mark) = bookmark_answered_late("again-later");
-        crate::share_wait::waited_silent_for(&mut a.h.app, GIVE_UP);
+        silent_for_long(&mut a.h, &a.share);
         a.h.frame(Vec::new());
         assert!(a.h.app.error.is_some() && a.h.app.notice.is_none(), "not given up");
         drop(openings);
+        a.silent = None;
         said_gone_as_today(a, mark);
     }
 
@@ -536,6 +555,7 @@ mod tests {
             return;
         }
         let (mut a, openings) = switched_off("again-local", false);
+        a.silent = None;
         crate::watch::AS_NETWORK.set(false);
         std::fs::rename(a.nas.with_extension("off"), &a.nas).unwrap();
         typed(&mut a.h, &a.address);

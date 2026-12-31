@@ -28,9 +28,28 @@ impl Drop for Held {
 /// waits while another window holds it. `None` when it cannot be made: the caller goes on without
 /// it, as before #130.
 pub(crate) fn hold(path: &Path) -> Option<Held> {
-    let file = open(path)?;
-    file.lock().ok()?;
-    Some(Held(file))
+    #[cfg(test)]
+    return hold_noting(path, || WAITED.lock().unwrap().push(path.to_path_buf()));
+    #[cfg(not(test))]
+    {
+        let file = open(path)?;
+        file.lock().ok()?;
+        Some(Held(file))
+    }
+}
+
+/// Tests: the locks `hold` found held, and waited for.
+#[cfg(test)]
+static WAITED: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Tests: whether `hold` waited, or is waiting, for `path` (its last names are enough) since last
+/// asked.
+#[cfg(test)]
+pub(crate) fn waited_for(path: &Path) -> bool {
+    let mut waited = WAITED.lock().unwrap();
+    let before = waited.len();
+    waited.retain(|p| !p.ends_with(path));
+    waited.len() < before
 }
 
 /// As `hold`, calling `waiting` first when another window holds it.
@@ -47,9 +66,18 @@ pub(crate) fn hold_noting(path: &Path, waiting: impl FnOnce()) -> Option<Held> {
 
 /// As `hold`, without waiting: `None` also while another window holds it.
 pub(crate) fn hold_now(path: &Path) -> Option<Held> {
-    let file = open(path)?;
-    file.try_lock().ok()?;
-    Some(Held(file))
+    hold_alone(path).ok().flatten()
+}
+
+/// As `hold_now`, telling the two apart: an error while another holder has it, `None` when it cannot
+/// be made.
+pub(crate) fn hold_alone(path: &Path) -> Result<Option<Held>, ()> {
+    let Some(file) = open(path) else { return Ok(None) };
+    match file.try_lock() {
+        Ok(()) => Ok(Some(Held(file))),
+        Err(std::fs::TryLockError::WouldBlock) => Err(()),
+        Err(std::fs::TryLockError::Error(_)) => Ok(None),
+    }
 }
 
 /// As `hold`, shared with any other holder that takes it shared too; waits only while one holds

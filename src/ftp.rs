@@ -12,19 +12,20 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use bytes::Bytes;
-use suppaftp::tokio::{AsyncRustlsConnector, AsyncRustlsFtpStream};
-use suppaftp::types::FileType;
-use suppaftp::{FtpError, Mode, Status};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use suppaftp::tokio::AsyncRustlsFtpStream;
+use suppaftp::{FtpError, Status};
+use tokio::io::{AsyncRead, AsyncReadExt};
 
+use crate::source::grown::{Span, grew};
 use crate::source::{Error, Listing, NOT_FOUND, SILENT};
 
+mod connect;
 mod data;
 mod listing;
 mod spaces;
 pub(crate) mod stopped;
 mod tls;
-use data::{Data, abort, close_data, open_data, resync};
+use data::{Data, abort, close_data, not_whole, open_data, resync, send_chunks};
 #[cfg(test)]
 use data::{epsv_port, pasv_port};
 use listing::{Dots, Item};
@@ -68,7 +69,7 @@ async fn read_up_to(r: &mut (impl AsyncRead + Unpin), limit: u64) -> Result<Vec<
 type Stream = AsyncRustlsFtpStream;
 
 /// Where to connect, as the address and the saved server give it.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Target {
     pub host: String,
     pub port: u16,
@@ -77,6 +78,13 @@ pub struct Target {
     pub password: String,
     /// FTPS: TLS on the control and data connections (explicit, AUTH TLS).
     pub secure: bool,
+}
+
+/// Without its password, which a line of the log could show (audit 30/12 S30.d1).
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target").field("host", &self.host).field("port", &self.port).field("user", &self.user).field("password", &"***").field("secure", &self.secure).finish()
+    }
 }
 
 pub struct Server {
@@ -92,8 +100,14 @@ pub struct Server {
     no_mlst: AtomicBool,
     /// The links the listings showed, to folders and to files (`is_known_link`).
     links: Mutex<HashSet<String>>,
+    /// The dates in the last folders listed (`listed_date`).
+    dates: Mutex<stamp::Dates>,
     /// Its greeting names a server whose LIST writes every link as one (`tree::lists_links`).
     lists_links: AtomicBool,
+    /// It takes ".." off a path as text (`asked.rs`), once known.
+    up_by_text: std::sync::OnceLock<bool>,
+    /// The folder it starts in, as told to the first connection.
+    home: std::sync::OnceLock<String>,
 }
 
 const UNKNOWN: u8 = 0;
@@ -218,7 +232,7 @@ pub async fn disconnect(host: String, port: u16, user: String) {
     for s in at(&host, port, &user) {
         let idle: Vec<Stream> = std::mem::take(&mut *s.idle.lock().unwrap());
         for mut c in idle {
-            let _ = c.quit().await;
+            let _ = waited(c.quit()).await;
         }
         log!("ftp: disconnected from {host}");
     }
@@ -288,8 +302,10 @@ macro_rules! with {
     ($server:expr, $path:expr, transfer |$c:ident| $op:expr) => {{
         let server: &Server = $server;
         let _permit = server.permits.acquire().await.map_err(|e| ("error-detail", e.to_string()))?;
+        // Again only on a new connection: every idle one may be dead, each waited for `WAIT` (audit 30/12 N48.2).
+        let mut tried = false;
         loop {
-            let idle = server.idle.lock().unwrap().pop();
+            let idle = if tried { None } else { server.idle.lock().unwrap().pop() };
             let fresh = idle.is_none();
             let s = match idle {
                 Some(s) => s,
@@ -303,6 +319,7 @@ macro_rules! with {
             let (ok, again) = after(fresh, conn.ok, r.as_ref().err());
             conn.ok = ok;
             if again {
+                tried = true;
                 continue;
             }
             if conn.ok {
@@ -314,6 +331,8 @@ macro_rules! with {
 }
 
 // After `with!`, which they use.
+mod asked;
+mod lost;
 mod stamp;
 mod tree;
 pub(crate) use tree::FileTold;
@@ -328,7 +347,7 @@ impl Server {
         }
         let key = format!("{}:{}", target.host, target.port);
         let tls = target.secure.then(|| tls::connector(&target.host, &key));
-        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), lists_links: AtomicBool::new(false) });
+        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), dates: Mutex::default(), lists_links: AtomicBool::new(false), up_by_text: Default::default(), home: Default::default() });
         servers.push(Arc::downgrade(&s));
         s
     }
@@ -344,53 +363,16 @@ impl Server {
         if t.port == 21 { t.host.clone() } else { format!("{}:{}", t.host, t.port) }
     }
 
-    /// A new connection, logged in, binary transfers, passive mode to the server's own address.
-    async fn connect(&self) -> Result<Stream, Error> {
-        let t = &self.target;
-        let label = self.label();
-        let started = std::time::Instant::now();
-        let connecting = Stream::connect(format!("{}:{}", t.host, t.port));
-        let mut s = match tokio::time::timeout(Duration::from_secs(20), connecting).await {
-            Err(_) => return Err((SILENT, label)),
-            Ok(Err(e)) => return Err(("error-detail", format!("{label}: {e}"))),
-            Ok(Ok(s)) => s,
-        };
-        self.lists_links.store(tree::lists_links(s.get_welcome_msg().unwrap_or_default()), Ordering::Relaxed);
-        // EPSV in IPv6, where PASV cannot work (a Storage Box answers it with 421); PASV in IPv4,
-        // where old servers may lack EPSV.
-        if s.get_ref().await.peer_addr().is_ok_and(|a| a.is_ipv6()) {
-            s.set_mode(Mode::ExtendedPassive);
-        } else {
-            s.set_mode(Mode::Passive);
-            s.set_passive_nat_workaround(true);
-        }
-        if let Some(tls) = &self.tls {
-            let key = format!("{}:{}", t.host, t.port);
-            s = waited(s.into_secure(AsyncRustlsConnector::from(tls.clone()), &t.host)).await.map_err(|e| match tls::waiting(&key) {
-                true => ("error-cert-unknown", label.clone()),
-                false if silent(&e) => (SILENT, label.clone()),
-                false => ("error-detail", format!("{label}: {e}")),
-            })?;
-        }
-        let (user, password) = if t.user.is_empty() { ("anonymous", "anonymous@") } else { (t.user.as_str(), t.password.as_str()) };
-        waited(s.login(user, password)).await.map_err(|e| match e {
-            FtpError::UnexpectedResponse(r) if r.status == Status::NotLoggedIn => ("error-login", format!("{user}@{label}")),
-            e if silent(&e) => (SILENT, label.clone()),
-            e => ("error-detail", format!("{label}: {e}")),
-        })?;
-        waited(s.transfer_type(FileType::Binary)).await.map_err(|e| error(e, &label, &label))?;
-        log!("ftp {label}: connected as {user} in {:.2} s", started.elapsed().as_secs_f64());
-        Ok(s)
-    }
-
     /// `open_data` with this server's TLS.
     async fn data(&self, s: &mut Stream, cmd: String, offset: u64) -> Result<Data, FtpError> {
-        open_data(s, self.tls.as_ref(), &self.target.host, cmd, offset).await
+        open_data(s, self.tls.as_ref(), &self.target.host, cmd, offset, &AtomicBool::new(false)).await
     }
 
     /// The folder the server starts in (usually the user's home), as a source path.
     pub async fn home(&self) -> Result<String, Error> {
-        let home = with!(self, "", |c| c.s.pwd().await)?;
+        let asked = with!(self, "", |c| c.s.pwd().await)?;
+        // As told to the first connection, just opened (audit 30/12 N48.1).
+        let home = self.home.get().unwrap_or(&asked);
         let home = home.trim_matches('/');
         Ok(if home.is_empty() { String::new() } else { format!("{home}/") })
     }
@@ -475,16 +457,20 @@ impl Server {
 
     pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
         let (mut listing, mut links) = (Listing::default(), Vec::new());
-        for f in self.entries(dir).await? {
+        let items = self.entries(dir).await?;
+        self.saw_dates(dir, &items);
+        for f in items {
             let at = format!("{dir}{}", f.name);
             let is_dir = self.entry_is_dir(&at, &f).await;
             let size = if is_dir { f.size } else { self.file_size(&at, &f).await };
             let path = format!("{at}{}", if is_dir { "/" } else { "" });
-            let modified = f.modified.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs().to_string()).unwrap_or_default();
+            let modified = f.seconds().map(|s| s.to_string()).unwrap_or_default();
             if f.link {
                 links.push(path.clone());
             }
-            listing.add(path, &f.name, is_dir, size, modified, true);
+            // A trash that is a link is none (audit of 30/12, S30b.4).
+            let linked = is_dir && f.link && f.name == crate::source::TRASH_DIR;
+            listing.add(path, &f.name, is_dir, size, modified, !linked);
         }
         self.saw_links(dir, links);
         listing.sort();
@@ -529,7 +515,9 @@ impl Server {
     }
 
     pub async fn names(&self, dir: &str) -> Result<HashSet<String>, Error> {
-        Ok(self.entries(dir).await?.into_iter().map(|f| f.name).collect())
+        let items = self.entries(dir).await?;
+        self.saw_dates(dir, &items);
+        Ok(items.into_iter().map(|f| f.name).collect())
     }
 
     /// `names`, each with whether it is a folder (`Store::entries`); a link is followed.
@@ -617,35 +605,38 @@ impl Server {
     /// `new`: a name the caller saw free; a SIZE answered just before says an item took it
     /// meanwhile, which stays: "already exists" (Q57). Any other answer (550, a server without
     /// SIZE) writes as before; a moment between the two commands stays uncovered.
+    /// Removed only if it is ours (ALTFIL): a STOR refused, or never answered, made nothing we know
+    /// of, and what is there may be someone else's. Nor after a "550" or a "553" that comes once the
+    /// server had said yes, as some do instead of refusing at once, unless the name was seen free.
     pub async fn write_chunks(&self, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool) -> Result<(), Error> {
-        if new && self.size(path).await.is_ok() {
-            return Err(("error-exists", crate::source::name(path).to_string()));
-        }
+        // Without `new` it is a hidden name of ours (`replace::write_here`).
+        let free = !new || match self.size(path).await {
+            Ok(_) => return Err(("error-exists", crate::source::name(path).to_string())),
+            Err(e) => e.0 == NOT_FOUND,
+        };
         let source: Mutex<Option<Error>> = Mutex::new(None);
-        let began = AtomicBool::new(false);
+        let (began, accepted, refused) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
         let r: Result<(), Error> = (async {
             with!(self, path, transfer |c| async {
-                let mut d = waited(self.data(&mut c.s, format!("STOR {}", abs(path)), 0)).await?;
+                let mut d = waited(open_data(&mut c.s, self.tls.as_ref(), &self.target.host, format!("STOR {}", abs(path)), 0, &accepted)).await?;
                 once(&began)?;
-                crate::save_stop::opened();
-                while let Some(chunk) = chunks.recv().await {
-                    match chunk {
-                        Ok(chunk) => {
-                            waited(async { d.write_all(&chunk).await.map_err(FtpError::ConnectionError) }).await?;
-                            crate::place_watch::arrived(chunk.len() as u64);
-                        }
-                        Err(e) => {
-                            *source.lock().unwrap() = Some(("error-detail", e.to_string()));
-                            // The transfer ended here, its answer read: the connection stays in step.
-                            if let Err(e) = waited(close_data(&mut c.s, d, true)).await {
-                                log!("ftp: closing the upload of {path} cut short: {e}");
-                                c.ok = false;
-                            }
-                            return Ok(());
-                        }
+                crate::save_stop::opened(path);
+                let mut sent = 0;
+                if let Some(e) = send_chunks(&mut d, &mut chunks, &mut sent).await? {
+                    *source.lock().unwrap() = Some(e);
+                    // The transfer ended here, its answer read: the connection stays in step.
+                    if let Err(e) = waited(close_data(&mut c.s, d, true)).await {
+                        log!("ftp: closing the upload of {path} cut short: {e}");
+                        c.ok = false;
                     }
+                    return Ok(());
                 }
-                waited(close_data(&mut c.s, d, true)).await
+                waited(close_data(&mut c.s, d, true)).await.inspect_err(|e| {
+                    let no = matches!(e, FtpError::UnexpectedResponse(r) if [Status::FileUnavailable, Status::BadFilename].contains(&r.status));
+                    refused.store(no, Ordering::Relaxed);
+                })?;
+                *source.lock().unwrap() = not_whole(&mut c.s, path, sent).await?;
+                Ok(())
             }
             .await)
         })
@@ -654,8 +645,13 @@ impl Server {
             Some(e) => Err(e),
             None => r,
         };
-        if r.is_err() {
-            let _ = self.delete(path).await;
+        if let Err(e) = &r {
+            if accepted.into_inner() && (free || !refused.into_inner()) {
+                let gone = self.delete(path).await;
+                log!("ftp: write {path:?} failed ({e:?}), what was written deleted: {gone:?}");
+            } else {
+                log!("ftp: write {path:?} failed ({e:?}), not seen made here: what is there, if anything, is left");
+            }
         }
         r
     }
@@ -686,13 +682,28 @@ impl Server {
     /// (vsftpd, the names with a dot: #459). "Already exists" then. A server without SIZE renames
     /// as before; one that does not answer is not asked for the rename too.
     pub async fn rename(&self, from: &str, to: &str) -> Result<(), Error> {
-        let there = if from.ends_with('/') { self.check_dir(to).await } else { self.size(to).await.map(drop) };
-        match there {
+        let folder = from.ends_with('/');
+        let there = if folder { self.check_dir(to).await } else { self.size(to).await.map(drop) };
+        let free = match there {
             Ok(()) => return Err(("error-exists", to.to_string())),
             Err(e) if e.0 == SILENT => return Err(e),
-            Err(_) => {}
+            Err(e) => e.0 == NOT_FOUND,
+        };
+        let mut tries = 0;
+        let r = with!(self, from, |c| {
+            tries += 1;
+            c.s.rename(abs(from), abs(to)).await
+        });
+        match r {
+            Err((NOT_FOUND, _)) if free && tries > 1 && self.renamed(from, to).await => Ok(()),
+            r => r,
         }
-        with!(self, from, |c| c.s.rename(abs(from), abs(to)).await)
+    }
+
+    /// Tests: as on a server that refuses to rename over a file (`rename_over`).
+    #[cfg(test)]
+    pub(crate) fn refuses_over(&self) {
+        self.over.store(REFUSES, Ordering::Relaxed);
     }
 
     /// `from` renamed `to`, replacing the file there, with one RNFR/RNTO (issue #92): many
@@ -700,12 +711,17 @@ impl Server {
     /// they were. `None` where it is refused (see `over`): the caller moves the file aside first.
     pub async fn rename_over(&self, from: &str, to: &str) -> Option<Result<(), Error>> {
         over(&self.over, from, || async {
-            with!(self, from, |c| match c.s.rename(abs(from), abs(to)).await {
-                // An answer of the server: refused. 421 is a connection closing, as for `broken`.
-                Err(FtpError::UnexpectedResponse(r)) if r.status != Status::NotAvailable => Ok(Some(r.status)),
-                Err(e) => Err(e),
-                Ok(()) => Ok(None),
-            })
+            let mut tries = 0;
+            let refused = with!(self, from, |c| {
+                tries += 1;
+                match c.s.rename(abs(from), abs(to)).await {
+                    // An answer of the server: refused. 421 is a connection closing, as for `broken`.
+                    Err(FtpError::UnexpectedResponse(r)) if r.status != Status::NotAvailable => Ok(Some(r.status)),
+                    Err(e) => Err(e),
+                    Ok(()) => Ok(None),
+                }
+            })?;
+            self.refused_over(from, refused, tries).await
         })
         .await
     }
@@ -715,8 +731,8 @@ impl Server {
         self.names(&crate::source::parent(path)).await.is_ok_and(|n| n.contains(name))
     }
 
-    /// Reads a file of `size` bytes from `from` in chunks of `chunk` bytes, handing each to `push`.
-    pub async fn send<F, Fut>(&self, path: &str, from: u64, size: u64, chunk: u64, cancel: &AtomicBool, push: F) -> Result<(), Error>
+    /// Reads a span of a file in chunks of `chunk` bytes, handing each to `push`.
+    pub async fn send<F, Fut>(&self, path: &str, Span { from, size, whole }: Span, chunk: u64, cancel: &AtomicBool, push: F) -> Result<(), Error>
     where
         F: Fn(Bytes) -> Fut,
         Fut: std::future::Future<Output = Result<(), Error>>,
@@ -758,6 +774,14 @@ impl Server {
                         return Ok(());
                     }
                 }
+                // The server sends to the end of the file: one byte more, it is longer.
+                if whole && waited(async { r.read_exact(&mut [0]).await.map_err(FtpError::ConnectionError) }).await.is_ok() {
+                    *pushed.lock().unwrap() = Some(grew(path));
+                    if waited(async { abort(&mut c.s, r).await?; resync(&mut c.s).await }).await.is_err() {
+                        c.ok = false;
+                    }
+                    return Ok(());
+                }
                 waited(close_data(&mut c.s, r, false)).await
             }
             .await)
@@ -774,21 +798,27 @@ impl Server {
 pub(crate) mod tests {
     pub(crate) mod fake;
     mod aborts;
+    mod not_ours;
     mod broken_links;
     mod file_links;
     mod files_told;
+    mod folders_asked;
     mod hidden_live;
+    pub(crate) mod hostile;
     mod hidden_names;
     mod links_listed;
     mod links_off;
     mod links_told;
+    mod lost_answers;
     mod move_told;
     pub(crate) mod names_told;
     mod pool;
     mod proftpd_live;
+    mod sent_whole;
     mod size_told;
     mod slow;
     mod spaces;
+    mod special_bits;
     mod why_told;
 
     /// Audit 2.30: a server that stopped answering in the middle of a command or a transfer is
@@ -1207,16 +1237,15 @@ pub(crate) mod tests {
     /// `<dir>link-file/` (`foto.jpg`, a link to `../collegamenti/uno.jpg`, made for the test with
     /// `symlink` of sftp and removed after: on 2026-11-21 it was). Nothing is written on the
     /// server. Plain FTP, the address from the environment:
-    /// `EYECANSEE_FTP_HOST=… EYECANSEE_FTP_USER=… EYECANSEE_FTP_PASSWORD=… EYECANSEE_FTP_DIR=prove-078/
+    /// `EYECANSEE_FTP_HOST=127.0.0.1 EYECANSEE_FTP_PORT=… EYECANSEE_FTP_USER=… EYECANSEE_FTP_PASSWORD=… EYECANSEE_FTP_DIR=prove-078/
     /// cargo test ftp_links_live -- --ignored --nocapture`
     #[test]
-    #[ignore = "needs a real FTP server: EYECANSEE_FTP_HOST"]
+    #[ignore = "needs the FTP server of a test container: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD, _DIR"]
     fn ftp_links_live() {
         use crate::source::Store;
         use crate::transfer::{Clip, Progress, run};
-        let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
-        let target = super::Target { host: var("EYECANSEE_FTP_HOST"), port: 21, user: var("EYECANSEE_FTP_USER"), password: var("EYECANSEE_FTP_PASSWORD"), secure: false };
-        let top = var("EYECANSEE_FTP_DIR");
+        let target = crate::test_live::ftp_target();
+        let top = std::env::var("EYECANSEE_FTP_DIR").expect("EYECANSEE_FTP_DIR not set");
         let dir = std::env::temp_dir().join(format!("eyecansee-ftp-live-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1378,7 +1407,7 @@ pub(crate) mod tests {
     /// Audit 2.29 (h): another computer is saving `shared/a.jpg` on the server, and its new
     /// version is on its way as `.a.jpg.eyecansee-new`. This computer opens the folder: the hidden
     /// file looked like the rest of a save cut short, and was deleted (the other computer's save
-    /// failed). `SAVING` knows only the saves of this process. Its date cannot tell: it is the
+    /// failed). `save_lock::saving_now` knows only the saves of this process. Its date cannot tell: it is the
     /// server's clock (LIST: in the server's time zone, to the minute), not this computer's.
     #[test]
     fn audit_2_29_h_upload_of_another_computer_left_alone() {

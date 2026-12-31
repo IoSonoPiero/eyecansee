@@ -122,12 +122,12 @@ fn rewrite_id() -> egui::Id {
 /// Items taken out of the copy: the clipboard is written again with `new`, the items left (empty
 /// once everything is out, Piero, 5/12: the file manager would still paste those files, and move
 /// them after a cut), only if it still holds the copy's `old` text: something copied in another
-/// program since stays (audit 6/12, F.3). It is read as Ctrl+V reads it (`RequestPaste`), and
+/// program since stays (audit 6/12, F.3). It is read as Ctrl+V reads it (`App::request_paste`), and
 /// `rewrite_clipboard` writes it. A rewrite still waiting keeps its `old`: the clipboard holds that.
-fn ask_to_rewrite(ctx: &egui::Context, old: String, new: String) {
+fn ask_to_rewrite(app: &App, ctx: &egui::Context, old: String, new: String) {
     let old = ctx.data(|d| d.get_temp::<Rewrite>(rewrite_id())).map_or(old, |w| w.old);
     ctx.data_mut(|d| d.insert_temp(rewrite_id(), Rewrite { old, new, at: std::time::Instant::now() }));
-    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+    app.request_paste(ctx);
 }
 
 /// Before the frame (`raw_input_hook`): the clipboard read for `ask_to_rewrite` arrives as a
@@ -135,10 +135,10 @@ fn ask_to_rewrite(ctx: &egui::Context, old: String, new: String) {
 /// Ctrl+V), it gets the items left, or is emptied; otherwise (another program's copy since) it stays
 /// as it is, and the text of the items left is given back: the copy with that text goes (as
 /// `forget_stale_clip`). Nothing read within a second (an empty clipboard sends nothing): forgotten.
-fn rewrite_clipboard(ctx: &egui::Context, raw: &mut egui::RawInput, own: Option<u64>) -> Option<String> {
+fn rewrite_clipboard(ctx: &egui::Context, raw: &mut egui::RawInput, own: Option<u64>, now: std::time::Instant) -> Option<String> {
     let w = ctx.data(|d| d.get_temp::<Rewrite>(rewrite_id()))?;
     let read = raw.events.iter().position(|e| matches!(e, egui::Event::Paste(_) | egui::Event::PasteImage(_)));
-    if read.is_none() && w.at.elapsed() < std::time::Duration::from_secs(1) {
+    if read.is_none() && now.saturating_duration_since(w.at) < std::time::Duration::from_secs(1) {
         return None;
     }
     ctx.data_mut(|d| d.remove::<Rewrite>(rewrite_id()));
@@ -221,9 +221,10 @@ impl App {
         if self.own_image_held() {
             log!("take out: the viewer's image still on the clipboard, left as it is");
         } else {
-            ask_to_rewrite(ctx, clip.text.clone(), left.as_ref().map(|l| l.text.clone()).unwrap_or_default());
+            ask_to_rewrite(self, ctx, clip.text.clone(), left.as_ref().map(|l| l.text.clone()).unwrap_or_default());
         }
         self.clip = left;
+        self.grid_shown.copied.take();
     }
 
     /// The selected items with the mark (`None`: as Edit > Take the selected out of the copy).
@@ -244,7 +245,7 @@ impl App {
         if self.own_image_held() {
             log!("take out: the viewer's image still on the clipboard, left as it is");
         } else {
-            ask_to_rewrite(ctx, clip.text, String::new());
+            ask_to_rewrite(self, ctx, clip.text, String::new());
         }
         let cut = if clip.cut { "yes" } else { "no" };
         self.status.status_note = Some(self.i18n.t_args("status-taken-out", &[("cut", cut), ("n", &n)]));
@@ -288,7 +289,7 @@ impl App {
     /// goes, as below: Ctrl+V would not paste it (audit 6/12, F.3). Only that copy: not one made
     /// since.
     pub(crate) fn clipboard_read_for_take_out(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if let Some(left) = rewrite_clipboard(ctx, raw, self.copy_image.own)
+        if let Some(left) = rewrite_clipboard(ctx, raw, self.copy_image.own, std::time::Instant::now())
             && self.clip.as_ref().is_some_and(|c| c.text == left)
         {
             log!("the clipboard holds something else: the copy left goes");
@@ -342,7 +343,7 @@ impl App {
         let clip = self.clip.as_ref()?;
         let dir = crate::source::parent(clip.paths.first()?);
         let shown = crate::address::without_password(&crate::navigation::shown(&clip.base, &dir));
-        Some(self.clip_text("status-clip-from", &[("dir", &shown)]))
+        Some(self.clip_text("status-clip-from", &[("dir", &crate::navigation::as_text(&shown))]))
     }
 }
 

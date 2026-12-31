@@ -250,7 +250,7 @@ fn letter(key: egui::Key) -> Option<char> {
 }
 
 /// Shift, Ctrl, Alt or the Windows key, which egui also sends as keys.
-fn is_modifier(key: egui::Key) -> bool {
+pub(crate) fn is_modifier(key: egui::Key) -> bool {
     use egui::Key as K;
     matches!(key, K::ShiftLeft | K::ShiftRight | K::ControlLeft | K::ControlRight | K::AltLeft | K::AltRight | K::SuperLeft | K::SuperRight)
 }
@@ -304,14 +304,24 @@ impl App {
     }
 }
 
+/// The bar has the keyboard: one of its menus is lit.
+pub(crate) fn lit_bar(ctx: &egui::Context) -> bool {
+    with_drawn(ctx, |d| d.menu_lit.is_some())
+}
+
 /// The entries lit: in the open menu, and in its submenu.
 fn lit(bar: &Bar, drawn: &[Noted]) -> [Option<(Id, usize)>; 2] {
     let Open { menu, sub, .. } = bar.menus(drawn);
     [menu.zip(bar.nav.lit), sub.zip(bar.nav.sub.flatten())]
 }
 
-/// At the start of the bar: its menus' entries are noted from here.
+/// At the start of the bar: its menus' entries are noted from here, and Shift+Tab passes over the
+/// menus (`menu::skip_tab`).
 pub(crate) fn start(ctx: &egui::Context) {
+    if !egui::Popup::is_any_open(ctx) {
+        let buttons = ctx.data(|d| d.get_temp::<Bar>(bar_id())).unwrap_or_default().buttons;
+        crate::tab_order::pass_back(ctx, |id| buttons.iter().any(|b| b.0 == id));
+    }
     let pass = ctx.cumulative_pass_nr();
     with_drawn(ctx, |d| {
         d.drawing = true;
@@ -378,6 +388,9 @@ pub(crate) fn bar_menu<R>(ui: &mut Ui, label: String, content: impl FnOnce(&mut 
     let lit = with_drawn(ui.ctx(), |d| d.menu_lit == Some(d.buttons.len()));
     let (r, _) = MenuButton::from_button(egui::Button::new(text).selected(lit)).ui(ui, content);
     with_drawn(ui.ctx(), |d| d.buttons.push((r.id, letter)));
+    if lit {
+        crate::tab_order::said::lit(&r);
+    }
     r
 }
 
@@ -398,17 +411,18 @@ pub(crate) fn note(ui: &Ui, r: &Response, letter: Option<char>, sub: bool) {
     });
     if lit {
         ui.ctx().highlight_widget(r.id);
+        crate::tab_order::said::lit(r);
     }
 }
 
-/// A greyed out entry says why under the mouse, and when the keys light it.
+/// A greyed out entry says why under the mouse, and when the keys light it; one that can be chosen says nothing.
 pub(crate) fn greyed(r: Response, why: String) -> Response {
     let deepest = with_drawn(&r.ctx, |d| {
         let lit = d.lit[1].or(d.lit[0]);
         let mut at = d.entries.iter().filter(|e| Some(e.0) == lit.map(|l| l.0));
         lit.is_some_and(|(_, i)| at.nth(i).is_some_and(|e| e.1 == r.id))
     });
-    if deepest {
+    if deepest && !r.enabled() {
         r.show_tooltip_text(why.clone());
     }
     r.on_disabled_hover_text(why)
@@ -532,6 +546,81 @@ mod tests {
         h.frame(Vec::new());
     }
 
+    /// The Options opened from the menu with the keys close at the first Esc, also with a screen reader,
+    /// and just after an entry of a list is chosen with the keys. Over an open list Esc is the list's, as
+    /// over a menu: the next one closes them.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn one_esc_closes_the_options() {
+        use crate::options_tabs::OptTab;
+        if own_folder("menu::keys_ui::tests::one_esc_closes_the_options") {
+            return;
+        }
+        // As the window gives them: a key let go in a frame of its own.
+        let press = |h: &mut Harness, key| {
+            for pressed in [true, false] {
+                h.frame(vec![Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }]);
+            }
+            h.frame(Vec::new());
+        };
+        let mut h = Harness::new(&folder("menu-keys-options-esc", &["a.png", "b.png"]));
+        let mut wrong = Vec::new();
+        for reader in [false, true] {
+            if reader {
+                h.ctx.enable_accesskit();
+            }
+            options_from_the_keys(&mut h);
+            assert!(h.app.options, "Enter on Options opened them");
+            press(&mut h, Key::Escape);
+            if h.app.options {
+                wrong.push(format!("reader {reader}: open after an Esc"));
+            }
+            h.app.options = false;
+            h.frame(Vec::new());
+        }
+        // The lists are found by what the reader says of them: the name, then the entry chosen, the last
+        // of its list for the unit (GB) in Thumbnails.
+        for (tab, name, other) in [(OptTab::Thumbnails, "opt-copies-space", Key::ArrowUp), (OptTab::Resize, "batch-size", Key::ArrowDown)] {
+            let name = format!("{}, ", h.app.i18n.t(name).trim_end_matches(':'));
+            for choose in [false, true] {
+                options_from_the_keys(&mut h);
+                h.app.options_tab = tab;
+                h.frame(Vec::new());
+                let on = |h: &Harness| h.heard().filter(|n| n.starts_with(&name));
+                for _ in 0..60 {
+                    if on(&h).is_some() {
+                        break;
+                    }
+                    press(&mut h, Key::Tab);
+                }
+                let before = on(&h).unwrap_or_else(|| panic!("{tab:?}: Tab did not reach the list {name:?}"));
+                press(&mut h, Key::Space);
+                assert!(open(&h), "{tab:?}: Space did not open the list");
+                if choose {
+                    press(&mut h, other);
+                    press(&mut h, Key::Enter);
+                    let now = on(&h);
+                    if open(&h) || now.is_none() || now.as_ref() == Some(&before) {
+                        wrong.push(format!("{tab:?}: chosen, list open {}, {before:?} then {now:?}", open(&h)));
+                    }
+                } else {
+                    press(&mut h, Key::Escape);
+                    if open(&h) || !h.app.options {
+                        wrong.push(format!("{tab:?}: Esc over the list: list open {}, Options {}", open(&h), h.app.options));
+                    }
+                }
+                press(&mut h, Key::Escape);
+                if h.app.options {
+                    wrong.push(format!("{tab:?}, chosen {choose}: open after an Esc, list open {}", open(&h)));
+                }
+                egui::Popup::close_all(&h.ctx);
+                h.app.options = false;
+                h.frame(Vec::new());
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// A1 (audit of 6/12): the Enter that chooses an entry reaches nothing else. With a file
     /// highlighted in the grid, Options opens and the file does not open in the viewer.
     #[test]
@@ -567,6 +656,47 @@ mod tests {
             h.frame(Vec::new());
         }
         assert_eq!(h.app.dir, here, "the Enter also opened the bookmark");
+    }
+
+    /// Bookmarks opened with the keys: Add, lit and there to be chosen, does not say why it is greyed
+    /// out; it does when the folder is a bookmark already.
+    #[test]
+    fn only_an_entry_greyed_out_says_why() {
+        if own_folder("menu::keys_ui::tests::only_an_entry_greyed_out_says_why") {
+            return;
+        }
+        let mut h = Harness::new(&folder("menu-keys-greyed", &["a.png"]));
+        // The texts of a frame are kept only when asked: without this nothing is ever found.
+        h.keep_painted = true;
+        let says = |h: &Harness, id: &str| h.painted.iter().any(|(t, _)| *t == h.app.i18n.t(id));
+        let bookmarks = |h: &mut Harness| {
+            alt_alone(h);
+            for _ in 0..4 {
+                h.key(Key::ArrowRight);
+            }
+            h.key(Key::ArrowDown);
+            // The menu measured, drawn, and what it says measured and drawn.
+            for _ in 0..3 {
+                h.frame(Vec::new());
+            }
+        };
+        bookmarks(&mut h);
+        assert!(open(&h) && nav(&h.ctx).menu == 4, "Bookmarks open");
+        assert!(!says(&h, "tb-off-no-folder"), "a folder is open: nothing to say");
+        h.key(Key::Enter);
+        h.frame(Vec::new());
+        assert_eq!(h.app.settings.bookmarks.len(), 1, "Enter on Add kept the folder");
+        // The bookmark is the first entry now, Add the second one, greyed out.
+        bookmarks(&mut h);
+        assert!(!says(&h, "bm-already"), "on the bookmark: nothing to say");
+        h.key(Key::ArrowDown);
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        assert_eq!(nav(&h.ctx).lit, Some(1), "Add lit");
+        assert!(says(&h, "bm-already"), "greyed out: it says why");
+        h.key(Key::Enter);
+        h.frame(Vec::new());
+        assert!(open(&h) && h.app.settings.bookmarks.len() == 1, "Enter on it does nothing");
     }
 
     /// A1: New image chosen with its letter shows its window, and does not make the picture at once.

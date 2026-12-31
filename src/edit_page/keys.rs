@@ -58,7 +58,11 @@ impl App {
         } else if cw {
             w.turn(crate::transform::Op::Cw);
         }
-        let (zoom_in, zoom_out, fit) = ctx.input(|i| (i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals), i.key_pressed(Key::Minus), i.key_pressed(Key::Num0)));
+        // Not with Ctrl: that is the size of the whole interface (egui), here as in the viewer.
+        let (zoom_in, zoom_out, fit) = ctx.input_mut(|i| {
+            let mut key = |k| i.consume_key(M::NONE, k);
+            (key(Key::Plus) || key(Key::Equals), key(Key::Minus), key(Key::Num0))
+        });
         if zoom_in {
             w.zoom(1.25);
         } else if zoom_out {
@@ -72,6 +76,46 @@ impl App {
             // Save copy, or Overwrite when chosen as the main save (issue #96).
             _ if save && !w.preparing && w.changed() => Some(if self.main_overwrites(w) { Ask::Overwrite } else { Ask::Save }),
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{Key, Modifiers as M};
+
+    use super::super::{Tool, defects};
+    use crate::audit_family_1::{Harness, own_folder};
+
+    /// Ctrl with +, - and 0 makes the interface larger, smaller and as it was in the grid and in the
+    /// editor, whose picture stays as it is; without Ctrl they are of the picture alone.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn ctrl_plus_is_of_the_interface() {
+        if own_folder("edit_page::keys::tests::ctrl_plus_is_of_the_interface") {
+            return;
+        }
+        let press = |h: &mut Harness, key, modifiers| {
+            h.key_with(key, modifiers);
+            (0..2).for_each(|_| h.frame(Vec::new()));
+            h.ctx.zoom_factor()
+        };
+        let mut h = Harness::new(&defects::white("edit-zoom-keys"));
+        assert_eq!([Key::Plus, Key::Plus, Key::Minus, Key::Num0].map(|k| press(&mut h, k, M::COMMAND)), [1.1, 1.2, 1.1, 1.0], "in the grid");
+        defects::editor(&mut h, "a.png", Tool::Select);
+        let view = |h: &Harness| h.app.editor.as_ref().unwrap().view.map(|(_, zoom)| zoom);
+        for tool in [Tool::Select, Tool::Crop] {
+            h.app.editor.as_mut().unwrap().choose(tool);
+            (0..2).for_each(|_| h.frame(Vec::new()));
+            press(&mut h, Key::Plus, M::NONE);
+            let zoomed = view(&h);
+            assert!(zoomed.is_some() && h.ctx.zoom_factor() == 1.0, "{tool:?}");
+            let done = [Key::Plus, Key::Plus, Key::Minus, Key::Num0].map(|k| (press(&mut h, k, M::COMMAND), view(&h)));
+            assert_eq!(done, [1.1, 1.2, 1.1, 1.0].map(|z| (z, zoomed)), "{tool:?}");
+            press(&mut h, Key::Minus, M::NONE);
+            assert!(view(&h) < zoomed, "{tool:?}");
+            press(&mut h, Key::Num0, M::NONE);
+            assert_eq!((view(&h), h.ctx.zoom_factor()), (None, 1.0), "{tool:?}");
         }
     }
 }

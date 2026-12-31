@@ -218,14 +218,14 @@ fn page_shown_stays_when_its_file_is_written_again() {
     assert_eq!(size(&h), Some([20, 30]));
     let made = rewrite::turn(&scan(), Turn::default().then(Op::Cw), Some(1)).unwrap();
     std::fs::write(folder("page-again", &[]).join("a.tif"), &made).unwrap();
-    h.app.on_replaced(&ctx, path.clone(), Ok(()));
+    h.app.on_replaced(&ctx, &h.app.base.clone(), path.clone(), Ok(()));
     assert_eq!((h.app.page_count(&path), size(&h)), (None, None), "what was read of the old file is still there");
     h.until(|a| a.frame_shown(&path).is_some(), "the pages of the new file");
     assert_eq!((shown(&h), size(&h), h.app.page_count(&path)), (Some(1), Some([30, 20]), Some(3)));
     h.until(|a| a.page_now(0) == PageNow::Drawn && a.frames.drawn.get(&path) == Some(&1), "the page drawn");
     // One page left: a picture as any other, that the editor opens.
     std::fs::write(folder("page-again", &[]).join("a.tif"), rewrite::one(&made, 0).unwrap()).unwrap();
-    h.app.on_replaced(&ctx, path.clone(), Ok(()));
+    h.app.on_replaced(&ctx, &h.app.base.clone(), path.clone(), Ok(()));
     h.until(|a| a.page_count(&path) == Some(1), "the page left");
     assert!(!h.app.has_pages(&path) && !h.app.animated.contains(&path));
 

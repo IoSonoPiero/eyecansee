@@ -36,6 +36,7 @@ fn every_ignored_test_is_listed() {
     let mut ignored = Vec::new();
     ignored_in(&root.join("src"), &mut ignored);
     ignored_in(&root.join("pdf-engine/src"), &mut ignored);
+    ignored_in(&root.join("pdf-engine/tests"), &mut ignored);
     let list = listed(&std::fs::read_to_string(root.join("tools/ignored-tests.md")).unwrap());
     let missing: Vec<_> = ignored.iter().filter(|n| !list.contains(n)).collect();
     assert!(missing.is_empty(), "ignored tests not in tools/ignored-tests.md: {missing:?}");

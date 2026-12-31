@@ -120,14 +120,25 @@ const KEPT_NAME: usize = 200;
 
 /// Writes `data` as the image `path` of `base` in its folder in `root`, with a note saying where
 /// it was going and how (`note::Note`); gives the file. Another version of it still kept there (not
-/// sent, nothing chosen for it yet) is never written over: this one gets a folder of its own.
+/// sent, nothing chosen for it yet) is never written over: this one gets a folder of its own, the one it has
+/// already before any that is free (audit 30/12 X30b.1).
 /// `seen`: the original as it was when the save read it.
 fn keep_in(root: &Path, base: &str, path: &str, data: &[u8], (send, how): (Send, source::Deletion), seen: Option<&Stamp>) -> std::io::Result<PathBuf> {
     let name = local_name(path);
-    let free = |f: &PathBuf| !f.join(&name).exists() || holds(&f.join(&name), data);
-    let folder = (1..).map(|n| folder(root, base, path, n)).find(free).expect("a folder not taken");
+    let numbered = |n| folder(root, base, path, n);
+    // Of the folders there, those of this image: the one before them can be gone, sent.
+    let first = numbered(1).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let mut there: Vec<usize> = std::fs::read_dir(root).into_iter().flatten().flatten().filter_map(|e| match e.file_name().to_str()?.strip_prefix(&first)? {
+        "" => Some(1),
+        number => number.strip_prefix('-')?.parse().ok(),
+    }).collect();
+    there.sort_unstable();
+    let its_own = there.into_iter().map(numbered).find(|f| holds(&f.join(&name), data));
+    let folder = its_own.unwrap_or_else(|| (1..).map(numbered).find(|f| !f.join(&name).exists()).expect("a folder not taken"));
     let file = folder.join(name);
     std::fs::create_dir_all(&folder)?;
+    // For the user only, also made before (audit 30/12 E.52).
+    [root, &folder].into_iter().for_each(crate::open_copy::private);
     let original = match note::take_seen(base, path) {
         Some(listed) => note::Original::read(seen, listed),
         // "Try again", or nothing listed: one already known to be another file stays so.
@@ -148,10 +159,23 @@ fn holds(file: &Path, data: &[u8]) -> bool {
     std::fs::metadata(file).is_ok_and(|m| m.len() == data.len() as u64) && std::fs::read(file).is_ok_and(|there| there == data)
 }
 
+/// `save`, the image kept as `file` in `root` gone as soon as the new file has its name for good
+/// (`replace::IN_PLACE`), not once the original is gone too: EyeCanSee closed in between, the next start
+/// said of a photo already there that it was not saved. `forget_in` again at the end does nothing.
+async fn until_in_place<T>(root: Option<&Path>, file: Option<&Path>, save: impl Future<Output = T>) -> T {
+    let kept = root.zip(file).map(|(root, file)| (root.to_path_buf(), file.to_path_buf()));
+    let gone = move || {
+        if let Some((root, file)) = &kept {
+            forget_in(root, file);
+        }
+    };
+    crate::replace::IN_PLACE.scope(Box::new(gone), Box::pin(save)).await
+}
+
 /// The folder of a kept image in `root`, gone once the image has been sent. Only a folder right
 /// inside `root`: nothing else is ever removed.
 fn forget_in(root: &Path, file: &Path) {
-    if let Some(folder) = file.parent().filter(|f| f.parent() == Some(root)) {
+    if let Some(folder) = file.parent().filter(|f| f.parent() == Some(root) && f.exists()) {
         let r = std::fs::remove_dir_all(folder);
         log!("kept copy {folder:?} removed: {r:?}");
     }
@@ -174,6 +198,8 @@ async fn create(store: &Store, path: &str, data: Vec<u8>) -> Result<(), source::
     if store.names(&source::parent(path)).await?.contains(source::name(path)) {
         return Err(("error-exists", source::name(path).to_string()));
     }
+    #[cfg(test)]
+    crate::replace::seen::meanwhile::run(path);
     // Asked again where it goes as it is written: an item that took the name since, or one
     // with other capitals where they do not count, is not written over (D17).
     crate::replace::write_new(store, path, data).await
@@ -188,7 +214,7 @@ pub(crate) async fn replace_pdf(store: &Store, base: &str, path: &str, data: byt
 
 async fn replace_pdf_in(root: Option<PathBuf>, store: &Store, base: &str, path: &str, data: bytes::Bytes, how: source::Deletion, still: crate::replace::Still) -> Result<Option<crate::replaced::Away>, (source::Error, Option<Box<Kept>>)> {
     let file = keep(root.clone(), base, path, data.clone(), (Send::Keeping, how), None).await;
-    let sent = crate::replace::replace_pdf(store, path, data, how, still.clone()).await;
+    let sent = until_in_place(root.as_deref(), file.as_deref(), crate::replace::replace_pdf(store, path, data, how, still.clone())).await;
     settle(root, store, base, path, file, how, Send::Keeping, sent).map_err(|(e, kept)| (e, kept.map(|k| Box::new(Kept { still: Some(still), ..*k }))))
 }
 
@@ -202,12 +228,15 @@ async fn keep(root: Option<PathBuf>, base: &str, path: &str, data: impl AsRef<[u
 #[allow(clippy::too_many_arguments)]
 async fn send_in(root: Option<PathBuf>, store: &Store, base: &str, path: &str, data: Vec<u8>, how: source::Deletion, send: Send, seen: Option<&Seen>) -> Result<(), (source::Error, Option<Box<Kept>>)> {
     let file = if root.is_some() { keep(root.clone(), base, path, data.clone(), (send, how), seen.and_then(|s| s.stamp.clone())).await } else { None };
-    let sent = match send {
-        Send::Replace => crate::replace::replace_seen(store, path, data, how, false, seen).await,
-        Send::Keeping => crate::replace::replace_seen(store, path, data, how, true, seen).await,
-        Send::Create => create(store, path, data).await,
-        Send::Again => crate::replace::replace_seen(store, path, data, source::Deletion::Permanent, false, seen).await,
+    let save = async {
+        match send {
+            Send::Replace => crate::replace::replace_seen(store, path, data, how, false, seen).await,
+            Send::Keeping => crate::replace::replace_seen(store, path, data, how, true, seen).await,
+            Send::Create => create(store, path, data).await,
+            Send::Again => crate::replace::replace_seen(store, path, data, source::Deletion::Permanent, false, seen).await,
+        }
     };
+    let sent = until_in_place(root.as_deref(), file.as_deref(), save).await;
     settle(root, store, base, path, file, how, send, sent).map_err(|(e, kept)| (e, kept.map(|k| Box::new(Kept { seen: seen.cloned(), ..*k }))))
 }
 
@@ -275,7 +304,7 @@ fn forget_broken(k: &Kept) {
 /// the save, which reads that folder again.
 pub(crate) fn retried(base: &str, path: String, renewed: Option<Store>, r: Result<(), (source::Error, Option<Box<Kept>>)>) -> Vec<crate::loader::Msg> {
     let renewed = renewed.filter(|_| r.is_ok()).map(|store| crate::loader::Msg::Renewed(base.to_string(), store));
-    renewed.into_iter().chain([crate::loader::replaced(path, r)]).collect()
+    renewed.into_iter().chain([crate::loader::replaced(base.to_string(), path, r)]).collect()
 }
 
 /// The text of the window of a kept image (Markdown): its name, the error said plainly, that the
@@ -334,9 +363,9 @@ impl App {
     /// A save that did not reach the phone or server, its image kept: the window, then the usual
     /// end of a save.
     pub(crate) fn on_not_replaced(&mut self, ctx: &egui::Context, kept: Box<Kept>) {
-        let (path, error) = (kept.path.clone(), kept.error.clone());
+        let (base, path, error) = (kept.base.clone(), kept.path.clone(), kept.error.clone());
         self.kept.push(*kept);
-        self.on_replaced(ctx, path, Err(error));
+        self.on_replaced(ctx, &base, path, Err(error));
     }
 
     /// The first kept image: what happened, where it is, and what can be done. A message as the
@@ -358,6 +387,7 @@ impl App {
             }
         });
         match answer {
+            Some(Some(Choice::Retry)) if self.told_held(&k.base, &k.path) => {}
             Some(Some(Choice::Retry)) if k.left.is_some() => {
                 forget_broken(&k);
                 self.kept_start_send(ctx, k.left.into_iter().map(|l| *l).collect());
@@ -365,12 +395,13 @@ impl App {
             Some(Some(Choice::Retry)) => {
                 self.kept.remove(0);
                 if self.loader.is_some() {
-                    self.save_begins(&k.base, k.path.clone());
+                    self.saving.begin_as(&k.base, k.path.clone(), k.send == Send::Create);
                 }
                 if let Some(loader) = &self.loader {
                     log!("save {:?}: again from {:?}", k.path, k.file);
-                    // The editor's copy: shown once it is there, as after a Save that went well.
-                    if matches!(k.send, Send::Create | Send::Again) {
+                    // The editor's copy: shown once it is there, as after a Save that went well; not
+                    // the file of that path of another place, open since.
+                    if matches!(k.send, Send::Create | Send::Again) && self.place_open(&k.base) {
                         self.select_after = Some(k.path.clone());
                     }
                     loader.replace_kept(k);
@@ -399,30 +430,38 @@ impl App {
         self.rt.spawn(async move {
             let Some(to) = dialog.save_file().await else { return };
             let to = to.path().to_path_buf();
-            let r = dir().ok_or_else(|| std::io::ErrorKind::NotFound.into()).and_then(|root| moved_out(&root, &file, &to)).map(|()| to.display().to_string()).map_err(|e| ("error-detail", e.to_string()));
+            // Off the threads of the runtime: an error of a disk may be waited on (`stick::told`).
+            let (from, dest) = (file.clone(), to.clone());
+            let work = move || dir().ok_or_else(|| said(std::io::ErrorKind::NotFound.into())).and_then(|root| moved_out(&root, &from, &dest)).map(|()| dest.display().to_string());
+            let r = tokio::task::spawn_blocking(work).await.unwrap_or_else(|e| Err(("error-detail", e.to_string())));
             log!("kept copy {file:?} saved as {to:?}: {r:?}");
-            let _ = tx.send(crate::loader::Msg::KeptSaved(file, r));
+            let _ = tx.send(crate::loader::Msg::KeptSaved(file, to, r));
             ctx.request_repaint();
         });
     }
 
-    pub(crate) fn on_kept_saved(&mut self, file: &Path, r: Result<String, source::Error>) {
+    pub(crate) fn on_kept_saved(&mut self, file: &Path, asked: &Path, r: Result<String, source::Error>) {
         match r {
             Ok(to) => {
                 self.kept.retain(|k| k.file != file);
                 self.kept_start.forget(file);
                 self.tell_saved_as("kept-saved-title", "kept-saved", &to);
             }
-            Err((id, detail)) => self.error = Some(self.i18n.save_failed(&(id, detail))),
+            Err((id, detail)) => self.say_failed(&[asked.display().to_string()], self.i18n.save_failed(&(id, detail))),
         }
     }
 }
 
 /// The kept `file` of `root` saved as `to`: copied whole, both read again, and only then no longer
 /// kept. One saved inside `root` itself stays: its folder would go with it.
-fn moved_out(root: &Path, file: &Path, to: &Path) -> std::io::Result<()> {
+fn moved_out(root: &Path, file: &Path, to: &Path) -> Result<(), source::Error> {
     copy_whole(file, to)?;
-    checked(root, file, to)
+    checked(root, file, to).map_err(said)
+}
+
+/// An error of the disk, as `I18n::error` takes it.
+fn said(e: std::io::Error) -> source::Error {
+    ("error-detail", e.to_string())
 }
 
 /// The kept `file`, just copied as `to`, is no longer kept if the copy is as it is.
@@ -440,27 +479,35 @@ fn checked(root: &Path, file: &Path, to: &Path) -> std::io::Result<()> {
 /// `file` copied to `to` on this computer under the hidden name of a "Save" next to it, renamed at
 /// the end: a copy that fails (a full disk) leaves nothing, and a file it replaces stays as it was
 /// (#90). In a folder where no file can be made, a file `to` that can be written is written in
-/// place, as up to 0.75.0 (`replace::closed_folder`).
-fn copy_whole(file: &Path, to: &Path) -> std::io::Result<()> {
-    let mut from = std::fs::File::open(file)?;
+/// place, and has its bytes back at a failure (`replace::over`, SOSCHI). The new file has the permissions of the one it
+/// replaces, and is open to nobody else while it is written (E.47).
+pub(crate) fn copy_whole(file: &Path, to: &Path) -> Result<(), source::Error> {
+    let mut from = std::fs::File::open(file).map_err(said)?;
     let own = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = to.with_file_name(source::save_names(&own).0);
-    let mut out = match std::fs::File::create(&tmp) {
+    let tmp = to.with_file_name(source::fat_names::new_name(to, &own));
+    let old = to.exists().then_some(to);
+    let mut out = match crate::replace::new_hidden(&tmp, old) {
         Ok(f) => f,
         Err(e) if crate::replace::closed_folder(&e) && std::fs::OpenOptions::new().write(true).open(to).is_ok() => {
             log!("copy {file:?} to {to:?}: no hidden file next to it ({e}), written in place");
-            let mut out = std::fs::OpenOptions::new().write(true).truncate(true).open(to)?;
-            return std::io::copy(&mut from, &mut out).and_then(|_| out.sync_all());
+            return crate::replace::over(file, to).map_err(|(e, _)| e);
         }
-        Err(e) => return Err(e),
+        Err(e) => return Err(said(e)),
     };
-    let r = std::io::copy(&mut from, &mut out).and_then(|_| out.sync_all());
+    let r = std::io::copy(&mut from, &mut out).and_then(|_| source::fat_names::new_on_disk(&out, &tmp));
     drop(out);
-    let r = r.and_then(|()| std::fs::rename(&tmp, to));
+    let r = r.and_then(|()| old.map_or(Ok(()), |old| crate::replace::like_old(&tmp, old)));
+    let named = || source::rename_patient(&tmp, to);
+    let r = match r {
+        Err(e) => Err(e),
+        // On a stick the file it replaces keeps its bytes until its name is off the disk.
+        Ok(()) if source::fat_names::goes(to.parent().unwrap_or(to)) => return source::fat_names::over(&tmp, to, named).map_err(said),
+        Ok(()) => named(),
+    };
     if r.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = source::fat_names::remove(&tmp);
     }
-    r
+    r.map_err(said)
 }
 
 /// A folder in the system's file manager, or a file in the program the system opens it with (the
@@ -468,7 +515,7 @@ fn copy_whole(file: &Path, to: &Path) -> std::io::Result<()> {
 pub(crate) fn open_path(path: &Path) {
     let path = crate::win_root::for_a_child(path.to_path_buf());
     #[cfg(windows)]
-    let r = std::process::Command::new("explorer").arg(&path).spawn();
+    let r = crate::desktop_icon::system_root().and_then(|root| std::process::Command::new(crate::desktop_icon::explorer_in(&root)).arg(&path).spawn().map_err(|e| e.to_string()));
     #[cfg(not(windows))]
     let r = std::process::Command::new("xdg-open").arg(&path).spawn();
     log!("open {path:?}: {:?}", r.map(|_| ()));
@@ -610,13 +657,13 @@ pub(crate) mod tests {
         let ok = retried("mtp://TESTPHONE0040/", "DCIM/a.jpg".into(), Some(phone.clone()), Ok(()));
         assert_eq!(ok.len(), 2, "the new session not handed to the window");
         assert!(matches!(&ok[0], Msg::Renewed(base, Store::Mtp(p)) if base == "mtp://TESTPHONE0040/" && matches!(&phone, Store::Mtp(q) if std::sync::Arc::ptr_eq(p, q))));
-        assert!(matches!(&ok[1], Msg::Replaced(path, Ok(())) if path == "DCIM/a.jpg"));
+        assert!(matches!(&ok[1], Msg::Replaced(base, path, Ok(())) if base == "mtp://TESTPHONE0040/" && path == "DCIM/a.jpg"));
         let file = PathBuf::from("/k/a.jpg-1f/a.jpg");
         let kept = Kept { store: None, base: "mtp://TESTPHONE0040/".into(), path: "DCIM/a.jpg".into(), file, how: source::Deletion::Permanent, send: Send::Replace, error: ("error-phone-disconnected", "x".into()), broke: Default::default(), still: None, seen: None, left: None };
         let failed = retried("mtp://TESTPHONE0040/", "DCIM/a.jpg".into(), Some(phone), Err((kept.error.clone(), Some(Box::new(kept)))));
         assert!(matches!(failed.as_slice(), [Msg::NotReplaced(_)]), "a Try again that failed handed its session");
         let server = retried("sftp://h/", "a.jpg".into(), None, Ok(()));
-        assert!(matches!(server.as_slice(), [Msg::Replaced(_, Ok(()))]));
+        assert!(matches!(server.as_slice(), [Msg::Replaced(base, _, Ok(()))] if base == "sftp://h/"));
     }
 
     /// Audit 2.29 (g): the copy of an image being sent is made also for a name Windows keeps for a
@@ -663,6 +710,55 @@ pub(crate) mod tests {
         forget_in(&root, &outside);
         assert!(outside.exists());
         std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    /// E.52: the photos kept, from a phone or a server, were open to others. The folder a version before made is closed at
+    /// the start too, with what is in it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kept_for_its_user_only() {
+        use crate::replace::private_tests::linux::mode;
+        let data = std::env::temp_dir().join(format!("eyecansee-kept-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let root = data.join("edits");
+        std::fs::create_dir_all(&root).unwrap();
+        assert_ne!(mode(&root), 0o700, "any new folder is private here: this proves nothing");
+        note::left_in(&root);
+        let at_the_start = mode(&root);
+        let folder = folder(&root, "mtp://phone/", "DCIM/a.jpg", 1);
+        std::fs::create_dir_all(&folder).unwrap();
+        // Left by a write cut short: its permissions are not those of the new one.
+        std::fs::write(folder.join("a.jpg.part"), b"made up, half").unwrap();
+        let file = keep_in(&root, "mtp://phone/", "DCIM/a.jpg", b"made up", SENT, None).unwrap();
+        let now = [&root, &folder, &file, &folder.join("from.txt")].map(|p| format!("{:o}", mode(p)));
+        let whole = std::fs::read(&file).unwrap();
+        std::fs::remove_dir_all(&data).unwrap();
+        assert_eq!((format!("{at_the_start:o}"), now), ("700".into(), ["700", "700", "600", "600"].map(String::from)));
+        assert_eq!(whole, b"made up");
+    }
+
+    /// Audit 30/12 X30b.1: two versions kept, the first sent, then "Try again" of the second: its own folder is
+    /// used, and goes, whatever number it has; nothing is left for the next start to say not saved.
+    #[test]
+    fn the_second_version_sent_leaves_nothing() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-kept-second-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("p")).unwrap();
+        std::fs::write(dir.join("p/a.jpg"), b"old").unwrap();
+        let root = dir.join("edits");
+        let store = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let [first, second, third] = [&b"first"[..], b"second", b"third"].map(|data| keep_in(&root, "sftp://x.invalid/", "p/a.jpg", data, SENT, None).unwrap());
+        forget_in(&root, &first);
+        // The third, with the two numbers before it free or not.
+        for (data, file) in [(b"third".to_vec(), third), (b"second".to_vec(), second)] {
+            assert_eq!(keep_in(&root, "sftp://x.invalid/", "p/a.jpg", &data, SENT, None).unwrap(), file, "kept twice");
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(send_in(Some(root.clone()), &store, "sftp://x.invalid/", "p/a.jpg", data.clone(), source::Deletion::Permanent, Send::Replace, None)).unwrap_or_else(|e| panic!("{:?}", e.0));
+            assert_eq!(std::fs::read(dir.join("p/a.jpg")).unwrap(), data);
+            assert!(!file.exists(), "still kept once sent");
+        }
+        assert!(note::left_in(&root).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A save that fails (a folder that cannot be written): the original as it was, the new image
@@ -740,6 +836,39 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// EyeCanSee ends with the new photo under its name and the original not gone yet: the copy kept is
+    /// gone already, or the next start said "not yet saved, the original is unchanged" of a photo that
+    /// is there. Not when the save can still be taken back (`strict`, the original to the trash of its
+    /// folder): there the copy stays to the end. What is on the disk then is what the next start finds.
+    #[test]
+    fn a_photo_in_place_is_kept_no_more() {
+        use source::Deletion::{Permanent, TrashFolder};
+        let dir = std::env::temp_dir().join(format!("eyecansee-kept-in-place-{}", std::process::id()));
+        let (p, root) = (dir.join("p"), dir.join("edits"));
+        std::fs::create_dir_all(&p).unwrap();
+        let store = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let still: crate::replace::Still = std::sync::Arc::new(|_| Ok(()));
+        for (n, (send, how, stays)) in [(Some(Send::Replace), Permanent, 0), (Some(Send::Replace), TrashFolder, 0), (Some(Send::Keeping), Permanent, 0), (Some(Send::Keeping), TrashFolder, 1), (None, Permanent, 0), (None, TrashFolder, 1)].into_iter().enumerate() {
+            let (name, what) = (format!("made-up-{n}.pdf"), format!("{send:?} {how:?}"));
+            let (path, old) = (format!("p/{name}"), dir.join(source::save_names(&format!("p/{name}")).1));
+            std::fs::write(p.join(&name), b"old").unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (file, at) = (p.join(&name), root.clone());
+            crate::replace::seen::meanwhile::once(&format!("in place {path}"), move || {
+                tx.send((std::fs::read(&file).unwrap(), std::fs::read(&old).unwrap(), note::left_in(&at).len())).unwrap();
+            });
+            let sent = match send {
+                Some(send) => rt.block_on(send_in(Some(root.clone()), &store, "sftp://x/", &path, b"new".to_vec(), how, send, None)),
+                None => rt.block_on(replace_pdf_in(Some(root.clone()), &store, "sftp://x/", &path, b"new"[..].into(), how, still.clone())).map(drop),
+            };
+            assert!(sent.is_ok(), "{what}: not saved");
+            assert_eq!(rx.try_recv().unwrap(), (b"new".to_vec(), b"old".to_vec(), stays), "{what}");
+            assert!(note::left_in(&root).is_empty() && std::fs::read(p.join(&name)).unwrap() == b"new", "{what}: at the end");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A PDF made anew (`replace_pdf`) that a server refuses to take: the original as it was, the new
     /// one kept on the computer, and "Try again" too replaces only the file it was made from. Taken,
     /// it is in its place and the copy kept goes. Server: `ftp::tests::fake`, `/in-refused/`,
@@ -800,6 +929,27 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The same steps on mtp-rs's virtual phone, made of a folder of this computer: its dates too are
+    /// to the second, as a server's.
+    #[cfg(unix)]
+    #[test]
+    fn edit_steps_on_the_virtual_phone() {
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("eyecansee-kept-virtual-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("phone/DCIM")).unwrap();
+        let serial = format!("eyecansee-test-kept-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+        let location = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() }).location_id;
+        let op = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(edit_live(&root.join("kept"), &op, "Internal storage/DCIM/edit-test/", &format!("mtp://{serial}/")));
+        drop((op, runtime));
+        unregister_virtual_device(location);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// The server of EYECANSEE_SFTP or EYECANSEE_FTP, the test folder in its home, its address
     /// without the password.
     pub(crate) async fn server_dir(secs: u64) -> (Store, String, String) {
@@ -811,7 +961,7 @@ pub(crate) mod tests {
     /// The server of the variable `var` (EYECANSEE_SFTP or EYECANSEE_FTP), the folder where the
     /// tests make theirs (its home, or the folder of the address), its address without the password.
     pub(crate) async fn server(var: &str) -> (Store, String, String) {
-        let url = std::env::var(var).unwrap_or_else(|_| panic!("{var} not set"));
+        let url = crate::test_live::address(var);
         {
             let mut s = source::open(&url).unwrap();
             // A key with a passphrase, as a saved server has it (never the system's agent):
@@ -836,59 +986,124 @@ pub(crate) mod tests {
     async fn edit_live(root: &std::path::Path, op: &Store, dir: &str, url: &str) {
         {
             println!("{url}: {dir}");
-            op.create_dir(dir).await.unwrap();
-            let put = |path: String, data: &'static [u8]| async move { crate::replace::write_whole(op, &path, data.to_vec()).await.unwrap() };
-            put(format!("{dir}a.jpg"), b"original").await;
-            let send = |path: String, data: &'static [u8], how| {
-                let (root, url) = (root.to_path_buf(), url.to_string());
-                async move { send_in(Some(root), op, &url, &path, data.to_vec(), source::Deletion::TrashFolder, how, None).await }
-            };
-            // The copy, then the same name again: refused, kept.
-            send(format!("{dir}a (edited).jpg"), b"copy", Send::Create).await.unwrap_or_else(|_| panic!("copy not written"));
-            assert_eq!(op.read(&format!("{dir}a (edited).jpg")).await.unwrap(), b"copy");
-            let Err((e, Some(k))) = send(format!("{dir}a (edited).jpg"), b"again", Send::Create).await else { panic!("written over the copy") };
-            assert_eq!((e.0, k.send), ("error-exists", Send::Create));
-            assert_eq!(op.read(&format!("{dir}a (edited).jpg")).await.unwrap(), b"copy");
-            // Update copy: the same copy written again, the old one not trashed.
-            send(format!("{dir}a (edited).jpg"), b"copy 2", Send::Again).await.unwrap_or_else(|_| panic!("copy not updated"));
-            assert_eq!(op.read(&format!("{dir}a (edited).jpg")).await.unwrap(), b"copy 2");
-            // Overwrite: the original into the trash of the folder.
-            send(format!("{dir}a.jpg"), b"new", Send::Keeping).await.unwrap_or_else(|_| panic!("not overwritten"));
-            assert_eq!(op.read(&format!("{dir}a.jpg")).await.unwrap(), b"new");
-            assert_eq!(op.read(&format!("{dir}{}/a.jpg", crate::trash::TRASH_DIR)).await.unwrap(), b"original");
-            // Overwrite again: over what was written, the trash keeps only the true original.
-            send(format!("{dir}a.jpg"), b"newer", Send::Again).await.unwrap_or_else(|_| panic!("not overwritten again"));
-            assert_eq!(op.read(&format!("{dir}a.jpg")).await.unwrap(), b"newer");
-            assert_eq!(op.read(&format!("{dir}{}/a.jpg", crate::trash::TRASH_DIR)).await.unwrap(), b"original");
-            let trashed: Vec<String> = op.names(&format!("{dir}{}/", crate::trash::TRASH_DIR)).await.unwrap().into_iter().collect();
-            println!("trash after two overwrites and an update: {trashed:?}");
-            assert!(!trashed.iter().any(|n| n.contains("edited") || n.contains("new")), "{trashed:?}");
-            // Only over the file seen: another one of the name stays, with its bytes and its date.
-            let seen = Seen::of(op, &format!("{dir}a.jpg")).await.with(crate::tiff_file::mark::sha256(b"newer"));
-            println!("{url}: {:?}", seen.stamp);
-            let over = async |seen: &Seen| send_in(Some(root.to_path_buf()), op, url, &format!("{dir}a.jpg"), b"seen".to_vec(), source::Deletion::Permanent, Send::Replace, Some(seen)).await;
-            op.rename(&format!("{dir}a.jpg"), "c.jpg").await.unwrap();
-            put(format!("{dir}a.jpg"), b"other").await;
-            assert_eq!(over(&seen).await.unwrap_err().0.0, "save-changed-meanwhile");
-            assert_eq!((op.read(&format!("{dir}a.jpg")).await.unwrap(), op.read(&format!("{dir}c.jpg")).await.unwrap()), (b"other".to_vec(), b"newer".to_vec()));
-            op.delete(&format!("{dir}a.jpg"), source::Deletion::Permanent).await.unwrap();
-            op.rename(&format!("{dir}c.jpg"), "a.jpg").await.unwrap();
-            over(&seen).await.unwrap_or_else(|e| panic!("{:?}", e.0));
-            assert_eq!(op.read(&format!("{dir}a.jpg")).await.unwrap(), b"seen");
-            // A trash that cannot be made: the original stays, nothing hidden is left.
-            op.create_dir(&format!("{dir}b/")).await.unwrap();
-            put(format!("{dir}b/a.jpg"), b"original").await;
-            put(format!("{dir}b/{}", crate::trash::TRASH_DIR), b"a file").await;
-            let Err((e, Some(k))) = send(format!("{dir}b/a.jpg"), b"new", Send::Keeping).await else { panic!("overwritten without a trash") };
-            println!("blocked trash: {e:?}");
-            assert_eq!((op.read(&format!("{dir}b/a.jpg")).await.unwrap(), k.send), (b"original".to_vec(), Send::Keeping));
-            let mut names: Vec<String> = op.names(&format!("{dir}b/")).await.unwrap().into_iter().collect();
-            names.sort();
-            assert_eq!(names, [crate::trash::TRASH_DIR, "a.jpg"]);
-            op.delete(dir, source::Deletion::Permanent).await.unwrap();
+            crate::test_live::in_a_folder(op, dir, async {
+                let put = |path: String, data: &'static [u8]| async move { crate::replace::write_whole(op, &path, data.to_vec()).await.unwrap() };
+                put(format!("{dir}a.jpg"), b"original").await;
+                let send = |path: String, data: &'static [u8], how| {
+                    let (root, url) = (root.to_path_buf(), url.to_string());
+                    async move { send_in(Some(root), op, &url, &path, data.to_vec(), source::Deletion::TrashFolder, how, None).await }
+                };
+                // The copy, then the same name again: refused, kept.
+                send(format!("{dir}a (edited).jpg"), b"copy", Send::Create).await.unwrap_or_else(|_| panic!("copy not written"));
+                assert_eq!(op.read(&format!("{dir}a (edited).jpg")).await.unwrap(), b"copy");
+                let Err((e, Some(k))) = send(format!("{dir}a (edited).jpg"), b"again", Send::Create).await else { panic!("written over the copy") };
+                assert_eq!((e.0, k.send), ("error-exists", Send::Create));
+                assert_eq!(op.read(&format!("{dir}a (edited).jpg")).await.unwrap(), b"copy");
+                // Update copy: the same copy written again, the old one not trashed.
+                send(format!("{dir}a (edited).jpg"), b"copy 2", Send::Again).await.unwrap_or_else(|_| panic!("copy not updated"));
+                assert_eq!(op.read(&format!("{dir}a (edited).jpg")).await.unwrap(), b"copy 2");
+                // Overwrite: the original into the trash of the folder.
+                send(format!("{dir}a.jpg"), b"new", Send::Keeping).await.unwrap_or_else(|_| panic!("not overwritten"));
+                assert_eq!(op.read(&format!("{dir}a.jpg")).await.unwrap(), b"new");
+                assert_eq!(op.read(&format!("{dir}{}/a.jpg", crate::trash::TRASH_DIR)).await.unwrap(), b"original");
+                // Overwrite again: over what was written, the trash keeps only the true original.
+                send(format!("{dir}a.jpg"), b"newer", Send::Again).await.unwrap_or_else(|_| panic!("not overwritten again"));
+                assert_eq!(op.read(&format!("{dir}a.jpg")).await.unwrap(), b"newer");
+                assert_eq!(op.read(&format!("{dir}{}/a.jpg", crate::trash::TRASH_DIR)).await.unwrap(), b"original");
+                let trashed: Vec<String> = op.names(&format!("{dir}{}/", crate::trash::TRASH_DIR)).await.unwrap().into_iter().collect();
+                println!("trash after two overwrites and an update: {trashed:?}");
+                assert!(!trashed.iter().any(|n| n.contains("edited") || n.contains("new")), "{trashed:?}");
+                // Only over the file seen: another one of the name stays, with its bytes and its date. Of
+                // another length: written in the same second, one as long is the file seen (`Seen::same`).
+                let seen = Seen::of(op, &format!("{dir}a.jpg")).await.with(crate::tiff_file::mark::sha256(b"newer"));
+                println!("{url}: {:?}", seen.stamp);
+                let over = async |seen: &Seen| send_in(Some(root.to_path_buf()), op, url, &format!("{dir}a.jpg"), b"seen".to_vec(), source::Deletion::Permanent, Send::Replace, Some(seen)).await;
+                op.rename(&format!("{dir}a.jpg"), "c.jpg").await.unwrap();
+                put(format!("{dir}a.jpg"), b"another one").await;
+                assert_eq!(over(&seen).await.unwrap_err().0.0, "save-changed-meanwhile");
+                assert_eq!((op.read(&format!("{dir}a.jpg")).await.unwrap(), op.read(&format!("{dir}c.jpg")).await.unwrap()), (b"another one".to_vec(), b"newer".to_vec()));
+                op.delete(&format!("{dir}a.jpg"), source::Deletion::Permanent).await.unwrap();
+                op.rename(&format!("{dir}c.jpg"), "a.jpg").await.unwrap();
+                over(&seen).await.unwrap_or_else(|e| panic!("{:?}", e.0));
+                assert_eq!(op.read(&format!("{dir}a.jpg")).await.unwrap(), b"seen");
+                // A trash that cannot be made: the original stays, nothing hidden is left.
+                op.create_dir(&format!("{dir}b/")).await.unwrap();
+                put(format!("{dir}b/a.jpg"), b"original").await;
+                put(format!("{dir}b/{}", crate::trash::TRASH_DIR), b"a file").await;
+                let Err((e, Some(k))) = send(format!("{dir}b/a.jpg"), b"new", Send::Keeping).await else { panic!("overwritten without a trash") };
+                println!("blocked trash: {e:?}");
+                assert_eq!((op.read(&format!("{dir}b/a.jpg")).await.unwrap(), k.send), (b"original".to_vec(), Send::Keeping));
+                let mut names: Vec<String> = op.names(&format!("{dir}b/")).await.unwrap().into_iter().collect();
+                names.sort();
+                assert_eq!(names, [crate::trash::TRASH_DIR, "a.jpg"]);
+            })
+            .await;
             assert_eq!(op.check_dir(dir).await.unwrap_err().0, source::NOT_FOUND);
             println!("{url}: all done, {dir} deleted");
         }
+    }
+
+    /// SOSCHI (Piero, 25/12): a kept image saved over the file of a folder where no file can be made,
+    /// and refused half way (the largest file this process may write is longer than the one there,
+    /// shorter than the new one): that one is as it was, and the image is still kept.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn soschi_a_kept_image_leaves_the_file_of_a_closed_folder() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if crate::audit_family_1::own_folder("kept::tests::soschi_a_kept_image_leaves_the_file_of_a_closed_folder") {
+            return;
+        }
+        crate::test_skip::as_a_user();
+        let dir = crate::audit_family_1::folder("kept-closed", &[]);
+        let (root, closed) = (dir.join("kept"), dir.join("closed"));
+        std::fs::create_dir_all(root.join("1")).unwrap();
+        std::fs::create_dir_all(&closed).unwrap();
+        let (kept, to) = (root.join("1/a.jpg"), closed.join("a.jpg"));
+        std::fs::write(&kept, vec![7; 4 << 20]).unwrap();
+        let theirs: Vec<u8> = (0..1u32 << 18).flat_map(u32::to_le_bytes).collect();
+        std::fs::write(&to, &theirs).unwrap();
+        let mode = |m| std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        let is = || std::fs::metadata(&to).map(|m| (m.ino(), m.mode(), m.modified().unwrap())).unwrap();
+        let before = is();
+        crate::test_skip::limit(2 << 20);
+        let r = moved_out(&root, &kept, &to);
+        crate::test_skip::limit(libc::RLIM_INFINITY);
+        let now = std::fs::read(&to).unwrap();
+        assert!(now == theirs, "the file there has {} bytes, not its {}: {r:?}", now.len(), theirs.len());
+        assert_eq!((is(), kept.exists(), crate::transfer::staged_here()), (before, true, 0));
+        let e = r.unwrap_err().1;
+        assert_eq!(crate::fault::recognise(&e), Some((crate::fault::Kind::TooLarge, Some("a.jpg".into()))), "{e}");
+        moved_out(&root, &kept, &to).unwrap();
+        assert_eq!((std::fs::read(&to).unwrap(), kept.exists()), (vec![7; 4 << 20], false));
+        mode(0o755);
+    }
+
+    /// The same with the disk of that file gone half way: the error of the window says where a whole
+    /// copy of it is, and the image is still kept.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn soschi_a_kept_image_and_a_disk_gone_say_where_the_copy_is() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::audit_family_1::own_folder("kept::tests::soschi_a_kept_image_and_a_disk_gone_say_where_the_copy_is") {
+            return;
+        }
+        crate::test_skip::as_a_user();
+        let dir = crate::audit_family_1::folder("kept-gone", &[]);
+        let (root, closed) = (dir.join("kept"), dir.join("closed"));
+        std::fs::create_dir_all(root.join("1")).unwrap();
+        std::fs::create_dir_all(&closed).unwrap();
+        let (kept, to) = (root.join("1/a.jpg"), closed.join("a.jpg"));
+        std::fs::write(&kept, b"ours").unwrap();
+        std::fs::write(&to, b"theirs, made up").unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
+        crate::replace::unplug(&to);
+        let e = moved_out(&root, &kept, &to).unwrap_err();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let copy = super::dir().unwrap().with_file_name("recovered").join("a.jpg");
+        let text = crate::i18n::I18n::new("en").save_failed(&e);
+        assert!(text.contains(&*copy.to_string_lossy()), "{text}");
+        assert_eq!((std::fs::read(&copy).unwrap(), kept.exists()), (b"theirs, made up".to_vec(), true));
     }
 
     /// "Save a copy" of a kept image: it replaces a file through a hidden name; a copy that fails
@@ -905,8 +1120,8 @@ pub(crate) mod tests {
         assert_eq!((std::fs::read(dir.join("a.jpg")).unwrap(), names()), (b"old".to_vec(), 2));
         #[cfg(target_os = "linux")]
         {
-            std::os::unix::fs::symlink("/dev/full", dir.join(".a.jpg.eyecansee-new")).unwrap();
-            assert!(copy_whole(&dir.join("kept.jpg"), &dir.join("a.jpg")).is_err());
+            // A folder opens as a file does, and cannot be read: it fails with the hidden file made.
+            assert!(copy_whole(&dir, &dir.join("a.jpg")).is_err());
             assert_eq!((std::fs::read(dir.join("a.jpg")).unwrap(), names()), (b"old".to_vec(), 2));
         }
         copy_whole(&dir.join("kept.jpg"), &dir.join("a.jpg")).unwrap();

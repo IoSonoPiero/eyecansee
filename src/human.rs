@@ -22,19 +22,28 @@ pub(crate) fn date(i18n: &I18n, modified: &str) -> Option<String> {
     Some(local.strftime(&i18n.t("date-format")).to_string())
 }
 
-/// 850 KB, 3.9 MB, 6.1 GB (1024-based, the language's decimal separator): GB from where MB would
+/// 43 bytes, 850 KB, 3.9 MB, 6.1 GB (1024-based, the language's decimal separator): the bytes under
+/// 1 KB (D497: a file of 43 bytes was "0 KB"), GB from where MB would
 /// be "1024.0 MB" (G1: a 2 GB video was "2048.0 MB"). The one function that writes the size of
 /// a file or of a download (MB2: FFmpeg was "67 MB" where it was offered, in megabytes of a
 /// million bytes, and "64.2 MB" in the Options); the limits in the texts are in the same unit.
 /// Number and unit are kept on one line by a no-break space (`NBSP`, CAC: "10,7" at the end of a
 /// line and "MB" alone under it).
 pub(crate) fn size(i18n: &I18n, bytes: u64) -> String {
+    if bytes < 1024 {
+        return format!("{bytes}{NBSP}{}", bytes_word(i18n, bytes));
+    }
     let kb = bytes as f64 / 1024.0;
     if kb / 1024.0 >= 1023.95 {
         return crate::view_memory::gigabytes(i18n, bytes);
     }
     let (n, unit) = if kb < 1024.0 { (format!("{kb:.0}"), "unit-kb") } else { (format!("{:.1}", kb / 1024.0), "unit-mb") };
     format!("{}{NBSP}{}", n.replace('.', &i18n.t("decimal-separator")), i18n.t(unit))
+}
+
+/// "bytes" after the number `n`, "byte" after one.
+pub(crate) fn bytes_word(i18n: &I18n, n: u64) -> String {
+    i18n.t_args("meta-bytes", &[("n", &n.to_string())])
 }
 
 /// A number as it is saved, with a dot ("44.1", "f/1.8"), in the language's decimal separator (MBN).
@@ -209,6 +218,10 @@ mod tests {
         assert_eq!(size(&en, 1023 * MB), "1023.0 MB");
         // Never "1024.0 MB" just under 1 GB.
         assert_eq!(size(&en, GB - 1), "1.0 GB");
+        // Audit 30/12 N51.6 (D497): the bytes under 1 KB, never "0 KB".
+        for (bytes, in_en, in_it) in [(0, "0 bytes", "0 byte"), (1, "1 byte", "1 byte"), (43, "43 bytes", "43 byte"), (1023, "1023 bytes", "1023 byte"), (1024, "1 KB", "1 KB")] {
+            assert_eq!((size(&en, bytes), size(&it, bytes)), (in_en.into(), in_it.into()));
+        }
     }
 
     #[test]

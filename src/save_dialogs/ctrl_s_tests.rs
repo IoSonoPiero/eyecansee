@@ -354,7 +354,7 @@ fn not_turned_while_the_grid_saves_it() {
     let path = h.app.files()[0].path.clone();
     press_turn(&mut h, true);
     assert!(h.app.turn.is_none(), "not taken back");
-    h.app.saving.insert(path.clone());
+    h.app.saving.begin(&h.app.base, path.clone());
     press_turn(&mut h, false);
     assert!(h.app.turn.is_none(), "turned under the save, to be lost");
     told_busy(&mut h);
@@ -364,7 +364,7 @@ fn not_turned_while_the_grid_saves_it() {
     h.app.saving.clear();
     h.key_with(Key::Y, Modifiers::COMMAND);
     assert!(h.app.turn_unsaved(), "not turned once saved");
-    h.app.saving.insert(path);
+    h.app.saving.begin(&h.app.base, path);
     h.key_with(Key::Y, Modifiers::COMMAND);
     assert!(h.app.notice.is_none(), "told of a save with nothing to do again");
 }

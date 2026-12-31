@@ -237,7 +237,7 @@ fn the_size_does_not_wait_for_a_page() {
     std::thread::scope(|s| {
         let decoding = p.file.lock().unwrap();
         s.spawn(|| tx.send(p.file_size()));
-        let told = rx.recv_timeout(std::time::Duration::from_secs(5));
+        let told = rx.recv_timeout(crate::test_wait::limit(60));
         drop(decoding);
         assert_eq!(told, Ok(size));
     });

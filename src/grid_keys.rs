@@ -4,6 +4,7 @@
 use eframe::egui::{self, Key};
 
 use crate::App;
+use crate::viewer::presses;
 
 impl App {
     /// Marks the items from `anchor` to `i` (Shift+click, Shift+arrows), and only those.
@@ -31,8 +32,9 @@ impl App {
         };
         let (mut enter, mut back, mut shift, mut all) = (false, false, false, false);
         let to = ctx.input(|i| {
-            shift = i.modifiers.shift;
-            all = i.modifiers.command && i.key_pressed(Key::A);
+            // Ctrl and Shift as they were at the press (`presses`).
+            shift = MOVES.iter().find_map(|&key| presses(i, key).next()).is_some_and(|m| m.shift);
+            all = presses(i, Key::A).any(|m| m.command);
             enter = i.key_pressed(Key::Enter) && pos.is_some();
             back = i.key_pressed(Key::Backspace);
             moved(pos, |key| i.key_pressed(key), cols, total, up)
@@ -114,6 +116,9 @@ fn field_keys(ctx: &egui::Context) -> bool {
     let had = || ctx.data(|d| d.get_temp(egui::Id::unique(HAD_FIELD))).unwrap_or(false);
     ctx.egui_wants_keyboard_input() || (had() && ctx.input(|i| i.key_pressed(Key::Escape)))
 }
+
+/// The keys `moved` reads.
+const MOVES: [Key; 6] = [Key::ArrowRight, Key::ArrowLeft, Key::ArrowDown, Key::ArrowUp, Key::Home, Key::End];
 
 /// Where the arrows, Home and End pressed in a frame (`pressed`) take the position `pos` in a grid
 /// of `total` cells (at least one), `cols` to a row, the ".." cell first when `up` is 1. `pos` as

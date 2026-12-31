@@ -51,9 +51,13 @@ pub(crate) fn on_close(working: bool, confirmed: bool, cancelled: bool) -> Close
 
 /// What becomes of the file under way after "Close EyeCanSee", for the question: a copy inside
 /// one storage, which Cancel removes, is removed the next time EyeCanSee opens the phone
-/// (`mtp::left`); a move, or a copy of the other storage (`stays`), stays.
+/// (`mtp::left`); a copy of the other storage (`stays`) stays; a move leaves the file in its new place.
 fn later(what: &str, stays: bool) -> &'static str {
-    if what == "copy" && !stays { "removed" } else { "other" }
+    match what {
+        "move" => "moved",
+        _ if stays => "other",
+        _ => "removed",
+    }
 }
 
 /// What a cancel does to the file under way, for the question of the copy (`quit-copy-ask`), as
@@ -119,7 +123,8 @@ impl App {
         }
         let asked = ctx.input(|i| i.viewport().close_requested());
         if !asked {
-            if self.ending.quit_phone.confirmed.is_some_and(|at| at.elapsed() >= AT_MOST) {
+            // Not over a question of the other jobs, or a save waited for: these close it at their end.
+            if self.ending.quit_phone.confirmed.is_some_and(|at| at.elapsed() >= AT_MOST) && !self.ending.quit_jobs.waits() {
                 log!("close during a copy: the copy has not let go in {} s, closing now", AT_MOST.as_secs());
                 self.quit(ctx);
             }
@@ -157,7 +162,13 @@ impl App {
     /// other; `None`: still open.
     pub(crate) fn quit_question(&mut self, ctx: &egui::Context, question: (String, String), (yes, no): (String, String)) -> Option<bool> {
         let answer = confirm::answer(ctx, &mut self.key_answer, ID);
-        confirm::yes_no(ctx, ID, confirm::Ask::warning(question.0, question.1), yes, true, no, answer, true)
+        let answer = confirm::yes_no(ctx, ID, confirm::Ask::warning(question.0, question.1), yes, true, no, answer, true);
+        // The close comes in the next frame: over the editor its ✕ was taken for the end of a typing,
+        // and EyeCanSee stayed open.
+        if answer.is_some() {
+            confirm::keyboard_off_buttons(ctx);
+        }
+        answer
     }
 
     /// The copy `p` cancelled, and EyeCanSee closed at its end (`on_pasted`).
@@ -224,6 +235,9 @@ mod tests {
                 assert!(!said(&ask(what, kept)), "{lang}: {what}, stays {kept}");
             }
             assert!(stays.contains(["may then stay", "può restare"][usize::from(lang == "it")]), "{lang}: {stays}");
+            // Audit 30/12 N48.d3 (D529): a move leaves no copy.
+            let moved = ask("move", true);
+            assert!(moved.contains(["the file is then in its new place.", "in quel caso il file si trova nel posto nuovo."][usize::from(lang == "it")]), "{lang}: {moved}");
         }
     }
 
@@ -304,8 +318,8 @@ mod tests {
         for cut in [false, true] {
             let from = folder(&format!("quit-paste-from-{cut}"), &[]);
             let to = folder(&format!("quit-paste-to-{cut}"), &["there.png"]);
-            const SIZE: u64 = 4 << 30;
-            // Zeros, not on the disk: the copy is stopped long before its end.
+            // The copy waits half way (`HALF_WAY`) until it is told to stop.
+            const SIZE: u64 = 8 << 20;
             std::fs::File::create(from.join("big.mp4")).unwrap().set_len(SIZE).unwrap();
             let mut h = Harness::new(&to);
             let path = |f: &std::path::Path| format!("{}big.mp4", crate::source::open(&f.to_string_lossy()).unwrap().dir);
@@ -313,7 +327,8 @@ mod tests {
             let p = Arc::new(transfer::Progress::default());
             let dest = transfer::Dest { op: h.app.loader.as_ref().unwrap().store(), base: "another-place://".into(), dir: h.app.dir.clone(), home: false };
             h.app.transfer = Some((p.clone(), cut, h.app.base.clone(), h.app.dir.clone()));
-            h.app.loader.as_ref().unwrap().paste(clip, dest, Default::default(), p.clone());
+            let go = Arc::new(tokio::sync::Semaphore::new(0));
+            crate::source::HALF_WAY.sync_scope(go.clone(), || h.app.loader.as_ref().unwrap().paste(clip, dest, Default::default(), p.clone()));
             let names = || std::fs::read_dir(&to).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
             h.until(|_| names().iter().any(|n| crate::trash::is_paste(n)) && p.done.load(Ordering::Relaxed) > 0, "the hidden file");
             assert!(!h.close() && h.app.ending.quit_phone.asking.is_some(), "no question");
@@ -321,10 +336,15 @@ mod tests {
             h.key(Key::ArrowLeft);
             h.key(Key::Enter);
             let mut closed = h.commands.contains(&ViewportCommand::Close);
-            let start = Instant::now();
-            while !closed && start.elapsed() < Duration::from_secs(30) {
+            let wait = crate::test_wait::Wait::new();
+            while !closed && !wait.over() {
                 h.frame(Vec::new());
                 closed = h.commands.contains(&ViewportCommand::Close);
+                // Told to stop: the copy goes on, and finds it out.
+                if p.cancel.load(Ordering::Relaxed) {
+                    go.close();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
             assert!(closed && p.cancel.load(Ordering::Relaxed), "not closed");
             assert_eq!(names(), ["there.png"], "cut {cut}: left in the destination");
@@ -585,6 +605,59 @@ mod tests {
         h.frame(Vec::new());
         assert!(h.commands.contains(&ViewportCommand::Close), "not closed {} s after the answer", AT_MOST.as_secs());
         assert!(h.close(), "the ✕ after the answer did not close the window");
+        crate::mtp::stay();
+    }
+
+    /// "Close EyeCanSee" to the phone at work alone closed at once, also over a file being saved
+    /// elsewhere, cut off. That one asks then: Keep saving stays open, the phone's time over too;
+    /// Close EyeCanSee waits for it, and nothing asks again meanwhile.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_save_elsewhere_is_waited_for() {
+        if own_folder("quit_phone::tests::a_save_elsewhere_is_waited_for") {
+            return;
+        }
+        crate::mtp::stay();
+        let closes = |h: &Harness| h.commands.contains(&ViewportCommand::Close);
+        let (mut h, _p) = pasting("quit-phone-saving");
+        let _working = crate::mtp::copying_for_tests("Internal storage/DCIM/big.mp4", 40);
+        // Made up: its end is told below.
+        let (base, path) = ("sftp://someone@server.invalid/", "up/a.png");
+        h.app.saving.begin(base, path);
+        for keep in [true, false] {
+            assert!(!h.close() && matches!(h.app.ending.quit_phone.asking, Some(Asked::Phone(..))), "the phone's question did not come");
+            h.frame(Vec::new());
+            h.key(Key::ArrowLeft);
+            h.key(Key::Enter);
+            assert!(closes(&h), "Close EyeCanSee to the phone's question");
+            assert!(!h.close() && h.app.ending.quit_jobs.asking, "closed over the file being saved");
+            // The time of the phone is up, the question open.
+            h.app.ending.quit_phone.confirmed = Instant::now().checked_sub(AT_MOST);
+            h.frame(Vec::new());
+            assert!(!closes(&h), "closed under the question");
+            if keep {
+                h.key(Key::Escape);
+                for _ in 0..3 {
+                    h.frame(Vec::new());
+                    assert!(!closes(&h) && !h.app.ending.quit_jobs.asking, "Keep saving: closing, or asked again");
+                }
+            }
+        }
+        h.key(Key::ArrowLeft);
+        h.key(Key::Enter);
+        // The copy lets go: the file is still waited for.
+        h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), Err(("error-cancelled", String::new())))).unwrap();
+        h.until(|a| a.transfer.is_none(), "the copy let go");
+        for _ in 0..3 {
+            assert!(!closes(&h) && !h.app.ending.quit_jobs.asks(), "closed over the file being saved, or asked again");
+            h.frame(Vec::new());
+        }
+        h.app.tx.send(crate::loader::Msg::Replaced(base.into(), path.into(), Ok(()))).unwrap();
+        h.until(|a| a.saving.is_empty(), "the file saved");
+        if !closes(&h) {
+            h.frame(Vec::new());
+        }
+        assert!(closes(&h) && h.close(), "not closed once the file was saved");
         crate::mtp::stay();
     }
 }

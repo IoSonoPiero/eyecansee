@@ -3,7 +3,7 @@ name = "eyecansee"
 version = "0.80.0"
 edition = "2024"
 rust-version = "1.95"
-description = "A viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor, for Linux and Windows"
+description = "A multimedia manager for Linux and Windows. One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are."
 license = "GPL-3.0-or-later"
 repository = "https://github.com/IoSonoPiero/eyecansee"
 
@@ -67,7 +67,8 @@ libheif-rs = { version = "3.0.0", optional = true }
 # The version libheif-rs already builds.
 libheif-sys = { version = "5.3.2", optional = true }
 magick_rust = { version = "2.1.1", optional = true }
-mtp-rs = "0.43.1"
+# This exact version: `unstable-raw` (used outside Windows, below) may change in any release.
+mtp-rs = "=0.43.1"
 opendal = { version = "0.59.5", default-features = false, features = ["services-fs"] }
 percent-encoding = "2.3.2"
 rawler = "0.8.0"
@@ -75,6 +76,13 @@ resvg = "0.50.0"
 # The font of a text typed on the image checked before egui takes it (edit_page/field_font.rs):
 # egui closes the program on a face it cannot read. The version egui already builds.
 skrifa = "0.49.0"
+# The style sheets of an SVG, read as usvg reads them to count how deep it goes (decode/svg_depth.rs).
+# The version usvg already builds.
+simplecss = "0.2.2"
+# Its lengths and outlines, and the curves its arcs become, as usvg makes them (decode/svg_made.rs): the
+# versions usvg already builds.
+svgtypes = "0.16.2"
+kurbo = "0.13.2"
 # SFTP servers on Linux and Windows (sftp.rs): one SSH connection per server, keys from the agent or
 # ~/.ssh, ~/.ssh/config and known_hosts read as ssh does. On ring, already built for the updates.
 # Since 0.66 the algorithms are features: these keep every one 0.65 offered (sftp/connect.rs,
@@ -110,6 +118,7 @@ sys-locale = "0.3.2"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync"] }
 turbojpeg = { version = "1.5.1", default-features = false, features = ["cmake", "require-simd"] }
 unic-langid = "0.9.6"
+unicode-segmentation = "1.14.0"
 url = "2.5.8"
 kamadak-exif = "0.6.1"
 interprocess = "2.4.6"
@@ -174,8 +183,14 @@ earcutr = "0.5.0"
 [dev-dependencies]
 # A store that is not on this computer, like a phone or a server, in the tests (ffmpeg_files.rs).
 opendal = { version = "0.59.5", default-features = false, features = ["services-memory"] }
+# A clock that stands still, for the waits of a connection that stopped answering (sftp/watch.rs).
+tokio = { version = "1.54.1", features = ["test-util"] }
 # A phone made of folders of this computer (mtp-rs's virtual device), to count what a copy asks the phone.
-mtp-rs = { version = "0.43.1", features = ["virtual-device"] }
+mtp-rs = { version = "=0.43.1", features = ["virtual-device"] }
+
+[target."cfg(not(windows))".dependencies]
+# The USB pipe of a phone before its session, to empty it (mtp/leftover.rs).
+mtp-rs = { version = "=0.43.1", features = ["unstable-raw"] }
 
 [target."cfg(windows)".dependencies]
 # Drives (C:, D:, …): type, label and bus (USB/SD = external) for "This computer" and Devices.
@@ -186,7 +201,8 @@ mtp-rs = { version = "0.43.1", features = ["virtual-device"] }
 # (Win32_System_DataExchange).
 # The PDF engine's box (REC, pdf_engine/appcontainer.rs): the AppContainer's SID (Win32_Security_Isolation) and the
 # pipes to the engine in it (Win32_System_Pipes).
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_NetworkManagement_WNet", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_Storage_Xps", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
+# The pointer back over the window without a movement (pointer_back.rs): the window's messages seen before winit (Win32_UI_Shell).
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_NetworkManagement_WNet", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_Storage_Xps", "Win32_System_DataExchange", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The single instance (single.rs, S.6): the user SID of a process (Win32_System_Threading), as text
 # (Win32_Security_Authorization), in the rights of the pipe; interprocess takes them as UTF-16 text.
 widestring = "1.2.1"
@@ -204,9 +220,12 @@ libc = "0.2"
 
 [target."cfg(target_os = \"linux\")".dependencies]
 # The desktop's portal (eyedropper.rs, system_theme/portal.rs, print/linux.rs, gpu_start.rs): the
-# editor's eyedropper on the whole screen, the theme, printing, a notice. zbus 6 with its own runtime
+# editor's eyedropper on the whole screen, the theme, printing, a notice; and Plasma's end of the
+# session (window_close/session.rs). zbus 6 with its own runtime
 # (`default-rt`) and `Proxy` (`proxy`); the accessibility of egui (accesskit) still builds zbus 5.
-zbus = { version = "6.8.0", default-features = false, features = ["default-rt", "proxy"] }
+zbus = { version = "6.9.0", default-features = false, features = ["default-rt", "proxy"] }
+# SIGTERM, at the end of the desktop's session (mtp/let_go.rs).
+tokio = { version = "1.54.1", features = ["signal"] }
 # Whether the clipboard goes through X11, as arboard decides it (edit/clip_limit.rs); already built
 # for arboard, with the same (no) features.
 wl-clipboard-rs = "0.9.4"
@@ -257,7 +276,8 @@ overflow-checks = false
 inherits = "release"
 incremental = true
 
-# magick_rust 2.1.1 imports ResourceType only on Linux and macOS, so it does not build on Windows.
+# magick_rust 2.1.1 imports ResourceType only on Linux and macOS, so it does not build on Windows;
+# its copy in vendor/ is also without the CLAUDE.md of its authors.
 # avif-serialize 0.8.9 and ravif 0.13.0 write no colour profile and no XMP: the copies in vendor/ add
 # them (`colr` of type `prof`, a `mime` item); upstream: https://github.com/kornelski/cavif-rs/issues/15.
 # Once the published versions have both, these two copies and their lines below can go.

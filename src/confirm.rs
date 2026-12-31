@@ -2,6 +2,7 @@
 //! reaches them as `App::key_answer` (`raw_input_hook`), taken by the window on top (`App::answer`)
 //! and passed in as `answer`. Tab, Shift+Tab and the arrows move between the buttons, Enter and
 //! Space press the one highlighted (#311): they reach the row of buttons (`buttons`) as a `Nav`.
+//! Page Down and Page Up scroll a text longer than its window (`turn_page`).
 //! Each window opens on its default button: the main choice, or the safe one when the main choice
 //! cannot be undone (decided with Piero on 24/11: `bozze/issue-311-pulsanti-fable.md`).
 
@@ -83,9 +84,40 @@ fn nav_id() -> egui::Id {
     egui::Id::unique("confirm-nav")
 }
 
-/// The keys of the buttons are not for the windows of this frame (the guide over them, #196).
+/// The keys of the buttons, and those of a long text, are not for the windows of this frame (the
+/// guide over them, #196).
 pub(crate) fn drop_nav(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.remove::<Nav>(nav_id()));
+    ctx.data_mut(|d| {
+        d.remove::<Nav>(nav_id());
+        d.remove::<Page>(page_id());
+    });
+}
+
+/// Page Down (`true`) or Page Up pressed over a window that asks or tells.
+#[derive(Clone, Copy)]
+struct Page(bool);
+
+/// Where the `Page` of this frame waits for the text of the window on top.
+fn page_id() -> egui::Id {
+    egui::Id::unique("confirm-page")
+}
+
+/// In a scroll area of a window that asks or tells, `height` tall: Page Down and Page Up of this
+/// frame turn it, a line of the page before still in sight. Only of the window on top.
+pub(crate) fn turn_page(ui: &egui::Ui, height: f32) {
+    if ui.ctx().memory(|m| m.top_modal_layer()).is_some_and(|top| top != ui.layer_id()) {
+        return;
+    }
+    let asked = ui.ctx().data_mut(|d| {
+        let p = d.get_temp::<Page>(page_id());
+        d.remove::<Page>(page_id());
+        p
+    });
+    let Some(Page(down)) = asked else { return };
+    let line = ui.text_style_height(&egui::TextStyle::Body);
+    let by = (height - line).max(line);
+    // At once: a second press during an animation would start from where the first one is by then.
+    ui.scroll_with_delta_animation(egui::vec2(0.0, if down { -by } else { by }), egui::style::ScrollAnimation::none());
 }
 
 /// The button highlighted after `nav`, and the one pressed: `on`, which buttons can be used;
@@ -174,6 +206,14 @@ pub(crate) fn keys(ui: &egui::Ui, id: &str, rows: &[egui::Response], default: us
         rows[to].request_focus();
     }
     clicked.or(pressed.filter(|&p| p < n))
+}
+
+/// The keyboard leaves the button of a window that has it: one closed keeps it for the frame after,
+/// where the page under it takes that for typing. Never out of a field being typed in.
+pub(crate) fn keyboard_off_buttons(ctx: &egui::Context) {
+    if !ctx.text_edit_focused() {
+        ctx.memory_mut(|m| m.focused().map(|id| m.surrender_focus(id)));
+    }
 }
 
 /// The controls joined to rows of buttons (`join`): for each, its window and the frame it was
@@ -301,7 +341,7 @@ impl App {
     /// Open location, Convert and resize and the editor's Resize have fields to type in: there
     /// the keys go to the field. `true`: the keys were the confirmation's (`raw_input_hook`).
     pub(crate) fn asking_keys(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) -> bool {
-        ctx.data_mut(|d| d.remove::<Nav>(nav_id()));
+        drop_nav(ctx);
         // The folder chooser of Save as and Convert, a modal: its folders and buttons take Tab,
         // the arrows and Enter as egui gives them (Piero, 24/11, W3.4).
         let picking = self.convert.as_ref().is_some_and(crate::convert::Window::picking) || (self.batch.is_some() && self.batch_form.as_ref().is_some_and(crate::batch_page::Form::picking)) || self.pdf_pages_name() == Some(Front::Chooser);
@@ -340,7 +380,7 @@ impl App {
         // Only with the tip on top: a message over it keeps its arrows for its buttons (#311).
         let tip = self.tip.is_some() && !self.help.open && on_top(ctx, "tip");
         let mut turn = None;
-        let mut nav = None;
+        let (mut nav, mut page) = (None, None);
         let chosen = chosen(ctx);
         raw_input.events.retain(|e| match e {
             e if crate::help::stays(typing, e) => true,
@@ -351,7 +391,7 @@ impl App {
             egui::Event::Key { key: egui::Key::Enter | egui::Key::Space, .. } if chosen => true,
             egui::Event::Key { key: egui::Key::Tab, pressed: true, .. } if free_tab => true,
             egui::Event::Key { key, pressed: true, repeat, modifiers, .. } => {
-                use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Enter, Escape, Space, Tab};
+                use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Enter, Escape, PageDown, PageUp, Space, Tab};
                 match key {
                     Enter | Escape | Space if *repeat => {}
                     // Enter still says "yes" to the windows that read `answer` only; the rows of
@@ -368,6 +408,7 @@ impl App {
                     Tab => nav = Some(if modifiers.shift { Nav::Prev } else { Nav::Next }),
                     ArrowRight | ArrowDown => nav = Some(Nav::Next),
                     ArrowLeft | ArrowUp => nav = Some(Nav::Prev),
+                    PageDown | PageUp => page = Some(Page(*key == PageDown)),
                     _ => {}
                 }
                 false
@@ -377,6 +418,9 @@ impl App {
         });
         if let Some(n) = nav {
             ctx.data_mut(|d| d.insert_temp(nav_id(), n));
+        }
+        if let Some(p) = page {
+            ctx.data_mut(|d| d.insert_temp(page_id(), p));
         }
         if let (Some(next), Some(open)) = (turn, &mut self.tip) {
             open.turn(next);
@@ -397,7 +441,7 @@ impl App {
     /// (emptying the thumbnail cache, `form_asks`) is answered.
     pub(crate) fn answering(&self) -> bool {
         let pasting = self.paste_ask.as_ref().is_some_and(|a| a.conflicts.as_ref().is_some_and(|c| !c.is_empty()));
-        self.delete_restore.delete_confirm.is_some() || self.delete_restore.restore_conflict.is_some() || pasting || self.save_ready.is_some() || self.save_big.is_some() || self.left_asking() || self.ffmpeg_ask.is_some() || self.batch_turn.is_some() || self.notice.is_some() || !self.kept.is_empty() || self.kept_start_asking() || self.crypt_left_asking() || self.batch_summary.is_some() || self.jobs_report.is_some() || self.update_note.is_some() || self.about || self.kiod_ask || self.host_ask || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.duplicates.as_ref().is_some_and(crate::dup_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::asking) || self.after_turn.is_some() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.convert.as_ref().is_some_and(crate::convert::Window::asking) || self.first_start.as_ref().is_some_and(crate::first_start_ui::Open::asking) || self.tip.is_some() || self.model_export.is_some() || self.page_choice.open() || self.phone_copy_modal() || self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.ending.quit_jobs.asking || self.undo_quit_asking() || self.other_forms() || self.form_asks() || self.pdf_password_open() || self.pdf_pages_question() || self.crypt.asking()
+        self.delete_restore.delete_confirm.is_some() || self.delete_restore.restore_conflict.is_some() || pasting || self.save_ready.is_some() || self.save_big.is_some() || self.left_asking() || self.ffmpeg_ask.is_some() || self.batch_turn.is_some() || self.notice.is_some() || !self.kept.is_empty() || self.kept_start_asking() || self.crypt_left_asking() || self.batch_summary.is_some() || self.jobs_report.is_some() || self.update_note.is_some() || self.about || self.kiod_ask || self.host_ask || self.open_address.is_some() || self.server_manager.is_some() || self.bookmarks.configuring || self.unlock.is_some() || self.duplicates.as_ref().is_some_and(crate::dup_page::Window::asking) || self.editor.as_ref().is_some_and(crate::edit_page::Window::asking) || self.after_turn.is_some() || self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) || self.convert.as_ref().is_some_and(crate::convert::Window::asking) || self.first_start.as_ref().is_some_and(crate::first_start_ui::Open::asking) || self.tip.is_some() || self.model_export.is_some() || self.page_choice.open() || self.phone_copy_modal() || self.ending.quit_phone.asking.is_some() || self.ending.quit_convert.asking || self.ending.quit_jobs.asks() || self.undo_quit_asking() || self.other_forms() || self.form_asks() || self.pdf_password_open() || self.pdf_pages_question() || self.crypt.asking()
     }
 
     /// The window that asks the password of a PDF (PDFPW); never without the PDFs.
@@ -444,20 +488,21 @@ impl App {
     /// A question inside a form, in place of its buttons: deleting a server, removing the master
     /// password, emptying the thumbnail cache (#311).
     fn form_asks(&self) -> bool {
-        let purge = self.options && self.options_tab == crate::OptTab::Thumbnails && self.purge_confirm.is_some();
+        let purge = self.options && self.options_tab == crate::OptTab::Thumbnails && self.purge_confirm.as_ref().is_some_and(|(_, found)| found.get().is_some());
         purge || self.server_manager.as_ref().is_some_and(|f| f.deleting || f.master == crate::vault_page::Change::Remove)
     }
 }
 
 /// A combo box whose list follows the keyboard (`follow_focus`): `show_list` in place of egui's
-/// `show_ui`, in every combo box of the app.
+/// `show_ui`, in every combo box of the app. An entry chosen with the keyboard gives it back to the
+/// list: it was on nothing, and Tab went on from the start of the window.
 pub(crate) trait FollowList {
     fn show_list<R>(self, ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<Option<R>>;
 }
 
 impl FollowList for egui::ComboBox<'_> {
     fn show_list<R>(self, ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<Option<R>> {
-        self.show_ui(ui, |ui| {
+        let list = self.show_ui(ui, |ui| {
             // Just opened: no frame of this list right before this one (`choice`).
             let (seen, now) = (egui::Id::unique(LIST_ID).with(ui.layer_id()), ui.ctx().cumulative_frame_nr());
             let fresh = ui.data(|d| d.get_temp::<u64>(seen)).is_none_or(|f| f.saturating_add(1) < now);
@@ -468,7 +513,17 @@ impl FollowList for egui::ComboBox<'_> {
             let r = contents(ui);
             follow_focus(ui);
             r
-        })
+        });
+        // In the frame after, drawn with the new entry: a screen reader said the one before.
+        let (back, now) = (egui::Id::unique(LIST_BACK), ui.ctx().cumulative_frame_nr());
+        if ui.data(|d| d.get_temp(back)) == Some((list.response.id, now.saturating_sub(1))) {
+            ui.memory_mut(|m| m.request_focus(list.response.id));
+        }
+        if ui.data_mut(|d| d.remove_temp::<()>(egui::Id::unique(LIST_CHOSEN))).is_some() {
+            ui.data_mut(|d| d.insert_temp(back, (list.response.id, now)));
+            ui.ctx().request_repaint();
+        }
+        list
     }
 }
 
@@ -491,6 +546,12 @@ impl FollowArea for egui::ScrollArea {
 /// The list of `show_list` drawn now: its layer, and whether it has just opened.
 const LIST_ID: &str = "list-open";
 
+/// An entry of the list drawn now was just chosen with the keyboard (`list_entry`).
+const LIST_CHOSEN: &str = "list-chosen";
+
+/// The list it was chosen in, and the frame.
+const LIST_BACK: &str = "list-back";
+
 /// An entry of a drop-down list opened with `show_list`, as `selectable_value` (#311, Piero,
 /// 24/11): the list opens with the keyboard on the entry chosen, so the arrows go on from it and
 /// not from the first; Enter or Space on an entry chooses it and closes the list, as a click.
@@ -508,7 +569,7 @@ pub(crate) fn choice<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, value: V,
 /// A drop-down list in place of a row of round buttons for each of many choices: every entry in
 /// view, `current` with the keyboard on it (`choice`). Each of `entries` is its value, its text and,
 /// when it cannot be chosen, why (under the pointer).
-pub(crate) fn list<V: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, current: &mut V, entries: Vec<(V, String, Option<String>)>) {
+pub(crate) fn list<V: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, current: &mut V, entries: Vec<(V, String, Option<String>)>) -> egui::Response {
     let shown = entries.iter().find(|(v, ..)| v == current).map(|(_, text, _)| text.clone()).unwrap_or_default();
     egui::ComboBox::from_id_salt(id).width(150.0).height(300.0).selected_text(shown).show_list(ui, |ui| {
         for (value, text, off) in entries {
@@ -517,7 +578,8 @@ pub(crate) fn list<V: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, current: &m
                 r.on_disabled_hover_text(why);
             }
         }
-    });
+    })
+    .response
 }
 
 /// What `choice` does for an entry drawn otherwise (`selectable_label` with its own logic).
@@ -531,6 +593,9 @@ pub(crate) fn list_entry(ui: &egui::Ui, r: &egui::Response, selected: bool) {
     }
     if r.clicked() {
         ui.close();
+        if !r.clicked_by(egui::PointerButton::Primary) {
+            ui.data_mut(|d| d.insert_temp(egui::Id::unique(LIST_CHOSEN), ()));
+        }
     }
 }
 
@@ -571,6 +636,49 @@ pub(crate) fn follow_focus(ui: &egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Page Down and Page Up turn a text longer than its window (a message; `ask_look::told`, the
+    /// same for the others): to its last line and back, a line of the page before still in sight;
+    /// the highlighted button and what is under the window stay as they are.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn page_down_and_up_turn_a_long_message() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("confirm::tests::page_down_and_up_turn_a_long_message") {
+            return;
+        }
+        let mut h = Harness::new(&folder("confirm-page", &["a.png", "b.png"]));
+        (h.size, h.keep_painted) = (egui::vec2(675.0, 400.0), true);
+        let lines: Vec<String> = (0..60).map(|i| format!("Made-up line {i}")).collect();
+        h.app.tell_notice(crate::save_dialogs::Notice::new("Made-up title".into(), lines.join("\n\n")));
+        // The handle of the bar of the window: narrow, at the right of its middle.
+        let bar = |h: &Harness| {
+            let window = h.ctx.memory(|m| m.area_rect(egui::Id::unique("notice"))).unwrap();
+            let handle = |r: &egui::Rect| r.width() <= 12.0 && r.height() >= 12.0 && r.left() > window.center().x && window.contains_rect(*r);
+            h.shapes.iter().find_map(|s| if let egui::Shape::Rect(r) = s { (r.fill.a() > 0 && handle(&r.rect)).then_some(r.rect) } else { None })
+        };
+        let settle = |h: &mut Harness| (0..3).for_each(|_| h.frame(Vec::new()));
+        let seen = |h: &Harness| (0..60).filter(|i| h.visible(&lines[*i])).collect::<Vec<_>>();
+        settle(&mut h);
+        let (first, selected, button) = (seen(&h), h.app.selected, h.ctx.memory(|m| m.focused()));
+        assert!(first.first() == Some(&0) && first.len() > 2 && first.len() < 30, "{first:?}");
+        assert!(bar(&h).is_some_and(|b| h.painted.iter().filter(|(t, _)| lines.contains(t)).all(|(_, r)| r.right() <= b.left())), "no bar beside the text, the pointer away: {:?}", bar(&h));
+        h.key(egui::Key::PageDown);
+        settle(&mut h);
+        let second = seen(&h);
+        assert!(second[0] > 0 && second[0] <= first.last().unwrap() + 1, "a line skipped: {first:?} {second:?}");
+        // One press for each frame, as a key held down: to the end, not beyond.
+        (0..60).for_each(|_| h.key(egui::Key::PageDown));
+        settle(&mut h);
+        assert_eq!(seen(&h).last(), Some(&59));
+        h.key(egui::Key::PageUp);
+        settle(&mut h);
+        assert!(!seen(&h).contains(&59));
+        (0..60).for_each(|_| h.key(egui::Key::PageUp));
+        settle(&mut h);
+        assert_eq!(seen(&h), first);
+        assert!(h.app.notice.is_some() && h.app.selected == selected && button.is_some() && h.ctx.memory(|m| m.focused()) == button, "the keys reached something else");
+    }
 
     /// Enter and Esc go to the modal on top only, and to any window when none is on top (#196).
     #[test]
@@ -668,18 +776,29 @@ mod tests {
     }
 
     /// #311 (Piero, 24/11): a drop-down list opened from the keyboard starts on the entry chosen,
-    /// not on the first; the arrows go on from there; Enter chooses the entry and closes the list.
+    /// not on the first; the arrows go on from there; Enter chooses the entry and closes the list,
+    /// which has the keyboard again, and Tab goes on from it; chosen with the mouse it has not.
     #[test]
     fn a_list_opens_on_its_choice_and_enter_closes_it() {
         let ctx = egui::Context::default();
         let mut chosen = 6usize;
+        // The list, the button after it, and the entry 3 while the list is open.
+        let drawn = std::cell::Cell::new((egui::Id::NULL, egui::Id::NULL, egui::Rect::NOTHING));
         let draw = |ui: &mut egui::Ui, chosen: &mut usize| {
-            egui::ComboBox::from_id_salt("list-test").selected_text(chosen.to_string()).show_list(ui, |ui| {
+            let (mut third, before) = (egui::Rect::NOTHING, *chosen);
+            let list = egui::ComboBox::from_id_salt("list-test").selected_text(chosen.to_string()).show_list(ui, |ui| {
                 for i in 0..10 {
-                    choice(ui, chosen, i, format!("entry {i}"));
+                    let r = choice(ui, chosen, i, format!("entry {i}"));
+                    if i == 3 {
+                        third = r.rect;
+                    }
                 }
             });
+            drawn.set((list.response.id, ui.button("after").id, third));
+            let old = *chosen != before && ui.memory(|m| m.has_focus(list.response.id));
+            assert!(!old, "the list has the keyboard while it still shows {before}: a screen reader says that");
         };
+        let focused = || ctx.memory(|m| m.focused());
         let key = |k| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
         let frame = |ctx: &egui::Context, events, chosen: &mut usize| crate::addons_ui::tests::frame(ctx, events, |ui| draw(ui, chosen));
         frame(&ctx, Vec::new(), &mut chosen);
@@ -695,6 +814,23 @@ mod tests {
         frame(&ctx, Vec::new(), &mut chosen);
         assert_eq!(chosen, 7, "the arrow did not go on from the entry chosen (6), or Enter did not choose");
         assert!(!egui::Popup::is_any_open(&ctx), "Enter chose but left the list open");
+        assert_eq!(focused(), Some(drawn.get().0), "the list has not the keyboard again");
+        frame(&ctx, vec![key(egui::Key::Space)], &mut chosen);
+        frame(&ctx, Vec::new(), &mut chosen);
+        frame(&ctx, Vec::new(), &mut chosen);
+        assert!(egui::Popup::is_any_open(&ctx), "Space did not open the list again");
+        let at = drawn.get().2.center();
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], Vec::new()] {
+            frame(&ctx, events, &mut chosen);
+        }
+        assert_eq!((chosen, egui::Popup::is_any_open(&ctx)), (3, false), "the click did not choose");
+        assert_ne!(focused(), Some(drawn.get().0), "the keyboard went to the list after a click");
+        ctx.memory_mut(|m| m.request_focus(drawn.get().0));
+        frame(&ctx, Vec::new(), &mut chosen);
+        frame(&ctx, vec![key(egui::Key::Tab)], &mut chosen);
+        frame(&ctx, Vec::new(), &mut chosen);
+        assert_eq!(focused(), Some(drawn.get().1), "Tab does not go on from the list");
     }
 
     /// Audit 27/11 A.4 (#177): the question of Save in the viewer on a picture too large for the

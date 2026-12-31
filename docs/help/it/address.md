@@ -23,7 +23,7 @@ Quando cambi cartella, la barra mostra quella nuova. In fondo alla barra ![Copia
 
 ![Barra degli indirizzi e Apri indirizzo](../img/open-location.webp)
 
-1. Scrivi l'indirizzo intero nel campo in alto, oppure lascialo vuoto e compila i campi sotto.
+1. Scrivi l'indirizzo intero nel campo in alto, oppure lascialo vuoto e compila i campi sotto. L'indirizzo intero si scrive come nella barra degli indirizzi: anche `~/Immagini`, o tra virgolette.
 2. **Protocollo**: FTP, FTPS o SFTP.
 3. **Server**: il nome o l'indirizzo del server.
 4. **Porta**: solo se non è quella solita (21 per FTP, 22 per SFTP).

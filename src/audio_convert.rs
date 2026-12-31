@@ -84,6 +84,9 @@ pub fn args(s: Sound, (input, output): (&str, &str), cover: bool) -> Vec<String>
         // ID3v2.3: what Windows reads; FFmpeg writes 2.4 unless asked.
         a.extend(["-id3v2_version".into(), "3".into()]);
     }
+    if f.muxer == "wav" {
+        a.extend(crate::audio_job::LARGE_WAV.map(String::from));
+    }
     a.extend(["-f".into(), f.muxer.into(), output.into()]);
     a
 }
@@ -102,27 +105,39 @@ pub async fn run(op: &Store, path: &str, (out, dest, taken): (&Store, &str, &Has
     // Nothing of the phones' video decoders is needed: an FFmpeg without them does it too.
     let Some(probe) = crate::ffmpeg::copy_probed() else { return Err((SKIP_AUDIO, name)) };
     p.fits(&new_name(&name, s))?;
-    let input = Input::fetch(op, path, (out, dest), p).await?;
-    let new_name = source::free_name(taken, &new_name(&name, s));
-    let mut output = Output::free(out, dest, &new_name, &name).await?;
-    let mut r = Err(String::new());
-    // With the cover, then without it: a cover the format cannot take (a BMP into M4A) does not
-    // stop the conversion.
-    for cover in [true, false] {
-        if input.cancelled() || (!cover && !FORMATS[s.format].cover) {
-            break;
+    let mut input = Input::fetch(op, path, (out, dest), p).await?;
+    let new_name = out.free_name(taken, &new_name(&name, s));
+    let (mut output, r) = loop {
+        let output = Output::free(out, dest, &new_name, &name, input.aside).await?;
+        input.placed(std::slice::from_ref(&output));
+        let r = made(&probe.program, &input, &output, s).await;
+        if !input.again_on_stick(&r) {
+            break (output, r);
         }
-        r = input.ffmpeg(&probe.program, args(s, (&input.file.to_string_lossy(), &output.file.to_string_lossy()), cover)).await;
-        if r.is_ok() {
-            break;
-        }
-        log!("ffmpeg: failed ({}), again without the cover", r.as_ref().unwrap_err());
-    }
+    };
     let phases = input.phases.clone();
     drop(input);
     let r = r.map_err(|e| failed(&name, e));
     deliver(out, &mut output, &phases, r, |e| failed(&new_name, e)).await?;
     Ok(output.name().to_string())
+}
+
+/// FFmpeg's work for `run`: with the cover, then without it, as a cover the format cannot take (a BMP
+/// into M4A) does not stop the conversion.
+async fn made(program: &std::path::Path, input: &Input, output: &Output, s: Sound) -> Result<(), String> {
+    let mut r = Err(String::new());
+    for cover in [true, false] {
+        if input.cancelled() || (!cover && !FORMATS[s.format].cover) {
+            break;
+        }
+        r = input.ffmpeg(program, args(s, (&input.file.to_string_lossy(), &output.file.to_string_lossy()), cover)).await;
+        let Err(e) = &r else { break };
+        if input.filled(e) {
+            break;
+        }
+        log!("ffmpeg: failed ({e}), again without the cover");
+    }
+    r
 }
 
 /// `ffmpeg -i` of a file: its streams and tags, as FFmpeg prints them.
@@ -153,6 +168,9 @@ mod tests {
         assert!(a.contains("-c:a flac -sn"), "{a}");
         let a = args(Sound { format: 1, quality: Quality::Small }, ("a.mp3", "b.m4a"), true).join(" ");
         assert!(a.contains("-c:a aac -b:a 128k") && a.ends_with("-f ipod b.m4a"), "{a}");
+        // E.45: a WAV past 4 GB with its true size.
+        let a = args(Sound { format: 4, quality: Quality::High }, ("a.flac", "b.wav"), true).join(" ");
+        assert!(a.ends_with("-map_metadata 0 -rf64 auto -f wav b.wav"), "{a}");
     }
 
     #[test]
@@ -175,10 +193,7 @@ mod tests {
             crate::engine::set_choice(crate::settings::EngineChoice::Downloaded);
         }
         crate::ffmpeg::start_copy_probe(|| {});
-        while crate::ffmpeg::copy_probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let p = crate::ffmpeg::copy_probed().unwrap();
+        let p = crate::test_wait::probed(crate::ffmpeg::copy_probed);
         println!("{:?}\naudio formats: {:?}", p.program, available(&p.audio).iter().map(|&i| FORMATS[i].name).collect::<Vec<_>>());
         let dir = std::env::temp_dir().join(format!("eyecansee-audio-matrix-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

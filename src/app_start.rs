@@ -50,15 +50,13 @@ pub(crate) fn run() -> eframe::Result {
     if matches!(start, single::Start::Listening(_) | single::Start::Alone) && other_windows::alone() {
         temp_file::remove_old_copies();
     }
-    // The log of Options gets its file only now: a start that hands its address over makes none.
-    if !matches!(start, single::Start::HandedOver) {
-        logging::keep();
-    }
     let inbox = match start {
         single::Start::HandedOver => return Ok(()),
         single::Start::Listening(inbox) => Some(inbox),
         single::Start::Alone | single::Start::NextTo => None,
     };
+    // The log of Options gets its file only now: a start that hands its address over makes none.
+    logging::keep();
     // Read while the window is made, so the first frame already has the desktop's colours.
     #[cfg(any(target_os = "linux", windows))]
     system_theme::start();
@@ -78,6 +76,8 @@ pub(crate) fn run() -> eframe::Result {
     };
     window_options::gpu(&mut options, settings.graphics, backends);
     let language = settings.language.clone();
+    #[cfg(target_os = "linux")]
+    crate::save_end::code::keep();
     let result = eframe::run_native(
         "EyeCanSee",
         options,
@@ -98,8 +98,9 @@ pub(crate) fn run() -> eframe::Result {
             if fit_window {
                 window_place::place(cc);
             }
-            let mut app = App::new(&cc.egui_ctx, settings, arg).with_gpu(cc).with_clipboard(cc).with_single(&cc.egui_ctx, inbox);
+            let mut app = App::new(&cc.egui_ctx, settings, arg).with_gpu(cc).with_clipboard(cc).with_single(&cc.egui_ctx, inbox).with_term();
             app.maximize_at_start();
+            app.ending.running = true;
             Ok(Box::new(app))
         }),
     );
@@ -113,6 +114,15 @@ pub(crate) fn run() -> eframe::Result {
         crate::process_end::now(0);
     }
     result
+}
+
+impl App {
+    /// On Linux, SIGTERM (the desktop's session ends) lets the phones go before it ends the process.
+    fn with_term(self) -> Self {
+        #[cfg(target_os = "linux")]
+        crate::mtp::Phone::close_all_at_term(&self.rt);
+        self
+    }
 }
 
 #[cfg(test)]

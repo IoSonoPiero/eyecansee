@@ -192,6 +192,7 @@ fn the_keys_of_the_page() {
         h.frame(Vec::new());
         assert!(h.ctx.memory(|m| m.focused()).is_some(), "Tab {n}: the keyboard lost");
     }
+    crate::window_keys::both_ways(&mut h, "Edit pages of a PDF", 5);
     h.app.pdf_pages.page.as_mut().unwrap().look.go(0);
     h.frame(Vec::new());
     h.frame(Vec::new());
@@ -259,10 +260,7 @@ fn f1_opens_their_section() {
                 open(&mut h);
             }
             h.key(Key::F1);
-            for _ in 0..20 {
-                h.frame(Vec::new());
-                std::thread::sleep(std::time::Duration::from_millis(30));
-            }
+            crate::help::tests::page_at_rest(&mut h);
             let down = h.app.help.scrolled;
             assert!(h.app.help.open && if pages { down > 200.0 } else { down < 1.0 }, "{lang}, pages {pages}: at {down}");
             h.key(Key::F1);
@@ -314,10 +312,8 @@ fn only_the_pages_in_sight_are_drawn() {
     assert!(all < 100, "{all} pages in sight");
     let made = |a: &App| a.pdf_pages.page.as_ref().unwrap().look.pictures.len();
     h.until(|a| made(a) >= 14, "the small pictures of the first pages");
-    for _ in 0..20 {
-        h.frame(Vec::new());
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    // Those of the pages out of sight would be asked by then.
+    h.until(|a| a.pdf_pages.page.as_ref().unwrap().look.small.at_rest(), "every small picture asked made");
     assert!(page(&h).look.pictures.keys().all(|n| *n < all), "{:?}", page(&h).look.pictures.keys());
     h.key(Key::End);
     h.frame(Vec::new());
@@ -341,6 +337,66 @@ fn only_the_pages_in_sight_are_drawn() {
     h.key_with(Key::R, both());
     h.frame(Vec::new());
     assert!(h.large_pictures().contains(&(id, true, [1, 0])), "not anticlockwise: {:?}", h.large_pictures());
+}
+
+/// CTRLAL: Shift + click ticks up to there by Shift as it was at the click, not when a slow frame ends.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn shift_click_in_a_slow_frame() {
+    if own("shift_click_in_a_slow_frame") {
+        return;
+    }
+    let mut h = opened("pages-slow-click", &fake::file(5, None));
+    let (first, to) = (at(&mut h, 1), at(&mut h, 3));
+    let (none, shift) = (Modifiers::NONE, Modifiers::SHIFT);
+    let mut wrong = Vec::new();
+    for (m, after, wanted) in [(shift, none, vec![1, 2, 3]), (none, shift, vec![1, 3])] {
+        for apart in [true, false] {
+            h.app.pdf_pages.page.as_mut().unwrap().choice.all(false);
+            h.click(first);
+            let button = |pressed| Event::PointerButton { pos: to, button: PointerButton::Primary, pressed, modifiers: m };
+            let events = [Event::ModifiersChanged(m), button(true), button(false), Event::ModifiersChanged(after)];
+            h.frame(vec![Event::PointerMoved(to)]);
+            match apart {
+                true => events.into_iter().for_each(|e| h.frame(vec![e])),
+                false => h.frame(events.to_vec()),
+            }
+            h.frame(vec![Event::ModifiersChanged(none)]);
+            h.frame(Vec::new());
+            let got = state(&h).1;
+            if got != wanted {
+                wrong.push(format!("held {m:?}, after it {after:?}, a frame for each event {apart}: {got:?}, not {wanted:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// E30.2 (audit 30/12): a page dragged goes where it was let go, also in a slow frame that brings
+/// the moves of the pointer after it, or another press of the button.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_page_let_go_in_a_slow_frame() {
+    if own("a_page_let_go_in_a_slow_frame") {
+        return;
+    }
+    let mut h = opened("pages-slow-drop", &fake::file(5, None));
+    let (from, to, past) = (at(&mut h, 0), at(&mut h, 2) + egui::vec2(50.0, 0.0), at(&mut h, 4) + egui::vec2(50.0, 0.0));
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    for again in [false, true] {
+        for events in [vec![Event::PointerMoved(from)], vec![button(from, true)], vec![Event::PointerMoved(from + (to - from) * 0.5)]] {
+            h.frame(events);
+        }
+        assert!(page(&h).look.held.is_some(), "not dragged");
+        let mut slow = vec![Event::PointerMoved(to), button(to, false), Event::PointerMoved(past)];
+        slow.extend(again.then(|| button(past, true)));
+        h.frame(slow);
+        h.frame(Vec::new());
+        assert_eq!((state(&h).0.as_str(), page(&h).look.held), ("1-2 0 3-4", None), "pressed again: {again}");
+        h.frame(vec![button(past, false)]);
+        assert!(h.app.pdf_pages.page.as_mut().unwrap().order.undo());
+        h.frame(Vec::new());
+    }
 }
 
 /// A click ticks, with Shift up to there; a page dragged goes where the line is, alone when it is not
@@ -549,7 +605,7 @@ fn the_errors_of_the_engine_in_words() {
         let come = |h: &mut Harness, read| {
             let (tx, come) = std::sync::mpsc::channel();
             tx.send(read).unwrap();
-            h.app.pdf_pages.opening = Some(super::open::Opening { path: "doc.pdf".into(), shown: None, come });
+            h.app.pdf_pages.opening = Some(super::open::Opening { path: "doc.pdf".into(), at: h.app.display("doc.pdf"), shown: None, come });
             h.frame(Vec::new());
         };
         come(&mut h, Err(error.clone()));
@@ -564,6 +620,28 @@ fn the_errors_of_the_engine_in_words() {
         assert!(barred.starts_with(said) && !barred.contains("pdf-engine-failed"), "{lang}: {barred:?}");
         h.app.close_pdf_pages();
     }
+}
+
+/// A PDF of a phone unplugged while it was read for the page: its error is of the phone, over the
+/// sentence of the home folder opened in its place.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn not_read_after_the_home_folder_opened() {
+    if own("not_read_after_the_home_folder_opened") {
+        return;
+    }
+    let mut h = on_pdf("pages-phone-left", &fake::file(3, None));
+    // A made-up phone.
+    (h.app.base, h.app.dir) = ("mtp://FAKE-SERIAL/".into(), "DCIM/".into());
+    let (tx, come) = std::sync::mpsc::channel();
+    h.app.pdf_pages.opening = Some(super::open::Opening { path: "DCIM/doc.pdf".into(), at: h.app.display("DCIM/doc.pdf"), shown: None, come });
+    let ctx = h.ctx.clone();
+    h.app.go_home_lost(&ctx, "Made-up phone");
+    h.until(crate::place_watch::tests::at_home, "the home folder");
+    let home = h.app.error.clone().expect("nothing said");
+    tx.send(Err("pdf-engine-failed\u{1}made up".into())).unwrap();
+    h.until(|a| !a.pdf_pages_shown(), "the PDF not read");
+    assert_eq!(h.app.error, Some(format!("{}\n{home}", h.app.i18n.load_error("pdf-engine-failed\u{1}made up"))));
 }
 
 /// The commands of the Keys list, each asked by its key and by no other: Ctrl + Shift + R is not

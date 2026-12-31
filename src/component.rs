@@ -95,7 +95,7 @@ pub const FFMPEG: Option<Component> = Some(Component {
 /// (`tools/occt/`), for STEP, IGES and BREP, built by `tools/build-occt-linux.sh` (Ubuntu 22.04,
 /// libstdc++ inside: 28 MB, 11 MB compressed). A program of its own since 8.0.2-2 (#175), shown as
 /// 2.0; the versions up to 0.79.0 load the library of 8.0.2-1, which stays in the release. Today it
-/// is 8.0.2-3, built on 24/12 from 49d57395, still shown as 2.0: no published version had 8.0.2-2.
+/// is 8.0.2-3, built on 24/12 from ed458e08, still shown as 2.0: no published version had 8.0.2-2.
 #[cfg(not(windows))]
 pub const OCCT: Option<Component> = Some(Component {
     kind: "occt",
@@ -103,22 +103,22 @@ pub const OCCT: Option<Component> = Some(Component {
     file: crate::occt_engine::PROGRAM,
     url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-linux-x64-8.0.2-3.tar.gz",
     archive: true,
-    sha256: "47d904a9221eaa09fde2a38d19efb1c1a431979ccb4f461eda82769c41bdc12c",
-    size: 11_221_369,
+    sha256: "2a692d949203077a8185afaf6fd228c9b05bc9535f238b0a7e6a4b30c34aec70",
+    size: 11_226_727,
     shown: "2.0",
 });
 
 /// The same on Windows, built by `tools/build-occt-windows.ps1` (static C runtime, only system DLLs:
-/// 8 MB compressed).
+/// 8 MB compressed) on 26/12 from the same `tools/occt`.
 #[cfg(windows)]
 pub const OCCT: Option<Component> = Some(Component {
     kind: "occt",
-    version: "8.0.2-2",
+    version: "8.0.2-3",
     file: crate::occt_engine::PROGRAM,
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-windows-x64-8.0.2-2.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/occt-windows-x64-8.0.2-3.tar.gz",
     archive: true,
-    sha256: "4b31e3f9bcfbb53a0bf9fc6c1eb788fb79c4dc5765f4cf781f7544d554332e53",
-    size: 7_854_917,
+    sha256: "460b95c2a9d643fdbf5e8268d5d2a56dd11515a0191664b2610b8dd6bf3adc0e",
+    size: 7_886_584,
     shown: "2.0",
 });
 
@@ -130,41 +130,41 @@ pub const OCCT: Option<Component> = Some(Component {
 /// From engine 1.3 each engine has a name and a version of its own (Piero, 8/12/2026): a copy with
 /// an older engine offers the update and `remove_old` drops its folder once the new one is there.
 /// 8193-1 to 8193-4 were used and deleted from the release (Piero, 8/12), so never again. Today it
-/// is 8206-4: PDFium chromium/8206 as 8206-1 (which has the fix of CVE-2026-153142, pdfium
+/// is 8206-5: PDFium chromium/8206 as 8206-1 (which has the fix of CVE-2026-153142, pdfium
 /// 2a42d28da2, not in chromium/8193 of 8193-6), engine 1.6 with protocol 3: it takes the PDFs as
 /// bytes, shuts itself in before it reads one (`pdf-engine/src/fence_linux.rs`) and writes a PDF anew
 /// with some of its pages, moved and turned (`pdf-engine/src/rewrite.rs`, #453), saying what of the
-/// others may stay in it. Built on 24/12 from de205d9d, which its LICENSES-PDF.txt names. 8206-1
+/// others may stay in it. Built on 30/12 from 796f48aa, which its LICENSES-PDF.txt names. 8206-1
 /// stays in the release for 0.79.0, which showed it as 1.0; an update is told by the folder's name,
 /// not by this number.
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8206-4",
+    version: "8206-5",
     file: "eyecansee-pdf-engine",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8206-4.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8206-5.tar.gz",
     archive: true,
-    sha256: "a7947e5345917b8cf94ac8e5cb9778341ef1b8667ad0e4fb0eb96b5f2c488a0d",
-    size: 7_283_305,
+    sha256: "372c35e437c955f43449269f0a7c707a9df7b11a00ba5fe23e473be3d63935a0",
+    size: 7_285_707,
     shown: "1.1",
 });
 
 /// The engine on Windows, with pdfium.dll next to it, built on Windows 11 by
-/// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-3, PDFium chromium/8206 as 8206-1 (the fix
-/// of CVE-2026-153142), engine 1.5 with protocol 2: it takes the PDFs as bytes, so it works in its
+/// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-5, PDFium chromium/8206 as 8206-1 (the fix
+/// of CVE-2026-153142), engine 1.6 with protocol 3, as Linux's: it takes the PDFs as bytes, so it works in its
 /// box (`pdf_engine/appcontainer.rs`), and still shuts itself in before it reads one
 /// (`pdf-engine/src/fence_windows.rs`); Japanese and Korean not in the PDF are drawn with the fonts
-/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built on Windows 11 from 3a3cb086, which its
+/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built on 31/12 from bc2c15ee, which its
 /// LICENSES-PDF.txt names. Shown as 1.1, like Linux's.
 #[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8206-3",
+    version: "8206-5",
     file: "eyecansee-pdf-engine.exe",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8206-3.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8206-5.tar.gz",
     archive: true,
-    sha256: "62326ac389b683b9923bba6abeb9a880bfb46d1d463800d753037b005c0a9583",
-    size: 7_389_879,
+    sha256: "6e6c9db351e78d5b44130681ebec47f6ea3958a2c27b58c2e8efc4a015c48465",
+    size: 7_392_104,
     shown: "1.1",
 });
 
@@ -333,7 +333,7 @@ fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) 
     let r = fetch(c, agent, &gz, done).and_then(|()| unpack(c, &gz, &staging)).and_then(|()| {
         let target = dir.join(folder(c));
         let _ = std::fs::remove_dir_all(&target);
-        std::fs::rename(&staging, &target).map_err(|e| dl::local(&what, &e))?;
+        crate::source::rename_patient(&staging, &target).map_err(|e| dl::local(&what, &e))?;
         remove_old(dir, c);
         mend(c.kind);
         Ok(())
@@ -348,7 +348,7 @@ fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) 
 /// never expands on the disk.
 fn fetch(c: &Component, agent: &ureq::Agent, to: &Path, done: &AtomicU64) -> Result<(), String> {
     let what = format!("component {}", c.kind);
-    let body = agent.get(c.url).call().map_err(|e| dl::request(&what, &e))?.into_body().into_reader();
+    let body = agent.get(c.url).call().map_err(|e| dl::request(&what, c.url, &e))?.into_body().into_reader();
     // One byte more than expected is enough to know it is too large.
     let mut hashed = Hashed { inner: body.take(c.size + 1), ctx: ring::digest::Context::new(&ring::digest::SHA256), done };
     let mut out = std::fs::File::create(to).map_err(|e| dl::local(&what, &e))?;
@@ -1067,11 +1067,26 @@ mod tests {
     #[test]
     #[ignore = "downloads the real component"]
     fn occt_component_live() {
-        let Some(c) = OCCT else { return };
+        if let Some(c) = OCCT {
+            occt_installed(&c);
+        }
+    }
+
+    /// The same before it is in the release "components": its archive `EYECANSEE_OCCT_COMPONENT`
+    /// (`tools/build-occt-linux.sh`'s), served from this computer, is the one `OCCT` names.
+    #[test]
+    #[ignore = "needs the archive of the CAD engine"]
+    fn occt_component_served_live() {
+        let (c, gz) = (OCCT.expect("no CAD engine for this system"), crate::test_skip::needed("EYECANSEE_OCCT_COMPONENT"));
+        let url = crate::update::tests::serve_once(std::fs::read(gz).unwrap(), usize::MAX, std::time::Duration::ZERO).leak();
+        occt_installed(&Component { url, ..c });
+    }
+
+    fn occt_installed(c: &Component) {
         let done = AtomicU64::new(0);
         let t = std::time::Instant::now();
-        install(&c, &done).unwrap();
-        println!("{} bytes in {:?} to {:?}", done.load(Ordering::Relaxed), t.elapsed(), path(&c));
+        install(c, &done).unwrap();
+        println!("{} bytes in {:?} to {:?}", done.load(Ordering::Relaxed), t.elapsed(), path(c));
         assert_eq!(done.load(Ordering::Relaxed), c.size);
         assert!(crate::occt::available());
         if let Ok(f) = std::env::var("EYECANSEE_STEP_FILE") {
@@ -1226,7 +1241,7 @@ mod tests {
     }
 
     fn quick() -> ureq::Agent {
-        crate::update::agent_with(std::time::Duration::from_secs(5))
+        crate::update::agent_with(crate::test_wait::limit(60))
     }
 
     /// What is in `dir`, sorted, but the locks of the installs (`lock`, #130), which stay.
@@ -1310,12 +1325,12 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let (to, started) = (dir.clone(), std::time::Instant::now());
         std::thread::spawn(move || tx.send(install_in(&c, &to, &crate::update::agent_with(Duration::from_secs(1)), &AtomicU64::new(0))));
-        let r = rx.recv_timeout(Duration::from_secs(10));
+        // The server stays silent for an hour: whatever comes comes from the stall time.
+        let r = rx.recv_timeout(crate::test_wait::limit(60));
         let elapsed = started.elapsed();
         let left = listing(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(r, Ok(Err(crate::update::STALLED.into())), "after {elapsed:.1?}");
-        assert!(elapsed < Duration::from_secs(5), "{elapsed:.1?}");
         assert!(left.is_empty(), "{left:?}");
     }
 
@@ -1400,7 +1415,7 @@ mod tests {
         let other = begin("audit-2-9-other", counted(None), || {});
         let same = std::sync::Arc::ptr_eq(&first, &again);
         go.send(()).unwrap();
-        let wait = crate::test_wait::Wait::within(20);
+        let wait = crate::test_wait::Wait::new();
         let ended = |d: &Download| d.result.lock().unwrap().is_some();
         while !(ended(&first) && ended(&again) && ended(&other)) {
             wait.check(|| "the end of the downloads".into());

@@ -1,10 +1,15 @@
 //! The system's FFmpeg or the downloaded one (`engine.rs`): which one, its version and its
 //! decoders, looked for once (`system`), in the background where the window asks (#398).
 
-use std::path::PathBuf;
+use std::cell::Cell;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
-use super::{command, parse_list, probed};
+use super::{PROBE_LIMIT, command, parse_list, probed, wait_or_stop};
 
 /// The oldest FFmpeg EyeCanSee works with. `force_divisible_by` of the `scale` filter (`scale`
 /// above) arrived in FFmpeg 4.3 (June 2020); `-progress`, `-map_metadata`, `-movflags
@@ -41,9 +46,9 @@ pub(super) fn system() -> Option<&'static System> {
     SYSTEM
         .get_or_init(|| {
             let path = system_path()?;
-            let out = command(&path).arg("-decoders").output().ok()?;
-            let text = version_text(&String::from_utf8_lossy(&out.stderr));
-            let list = String::from_utf8_lossy(&out.stdout);
+            let (out, err) = asked(&path, &["-decoders"])?;
+            let text = version_text(&String::from_utf8_lossy(&err));
+            let list = String::from_utf8_lossy(&out);
             let decoders = list.contains("------").then(|| parse_list(&list, 'V'));
             log!("ffmpeg {path:?}: version {text:?}, without {:?}", decoders.as_deref().map(crate::engine::lacking));
             Some(System { path, version: parse_version(&text), text, decoders })
@@ -51,7 +56,51 @@ pub(super) fn system() -> Option<&'static System> {
         .as_ref()
 }
 
-/// "ffmpeg version 8.1.3 Copyright …" → "8.1.3" (BtbN's builds: "n9.0-20261026", git: "N-121000-g…").
+/// What `c` writes, on its normal output and on that of errors, once it ends; `None` when it does not
+/// start, or when `stop` says so first: it is killed then.
+fn output_unless(c: &mut Command, stop: impl Fn() -> bool) -> Option<(Vec<u8>, Vec<u8>)> {
+    fn read(mut from: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut all = Vec::new();
+            let _ = from.read_to_end(&mut all);
+            all
+        })
+    }
+    let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
+    let (out, err) = (read(child.stdout.take()?), read(child.stderr.take()?));
+    let stopped = Cell::new(false);
+    let ended = wait_or_stop(&mut child, || {
+        stopped.set(stop());
+        stopped.get()
+    });
+    // Stopped, the readers are not waited for: a program started by this one may still hold the pipes.
+    ended.ok().filter(|_| !stopped.get())?;
+    Some((out.join().ok()?, err.join().ok()?))
+}
+
+/// What the FFmpeg `program` writes with `args`, only a question to it: one that does not answer within
+/// `PROBE_LIMIT`, nor asked again within `AGAIN_LIMIT`, counts as not there (audit N06.d4), and the window
+/// no longer says for ever that it is checking. Longer in the tests, some of which need an answer that
+/// does not come.
+pub(super) fn asked(program: &Path, args: &[&str]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let (start, limit) = (Instant::now(), if cfg!(test) { Duration::from_secs(60) } else { PROBE_LIMIT });
+    answered(program, args, [&|| start.elapsed() > limit, &|| start.elapsed() > limit + AGAIN_LIMIT])
+}
+
+/// How long the second question may take (R20.1): what is found out holds until EyeCanSee is closed, and
+/// a disk that woke up or an antivirus reading a new program may take more than `PROBE_LIMIT` once.
+const AGAIN_LIMIT: Duration = Duration::from_secs(60);
+
+/// `asked`, each of the two times until its one of `stops`.
+fn answered(program: &Path, args: &[&str], stops: [&dyn Fn() -> bool; 2]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let said = stops.into_iter().find_map(|stop| output_unless(command(program).args(args), stop));
+    if said.is_none() {
+        log!("ffmpeg {program:?} {args:?}: no answer");
+    }
+    said
+}
+
+/// "ffmpeg version 8.1.3 Copyright …" →"8.1.3" (BtbN's builds: "n9.0-20261026", git: "N-121000-g…").
 pub(super) fn version_text(output: &str) -> String {
     output.lines().next().unwrap_or_default().split_whitespace().nth(2).unwrap_or_default().to_string()
 }
@@ -150,9 +199,14 @@ pub(crate) fn system_path() -> Option<PathBuf> {
 /// The first `name` in the folders of `path`, written as `PATH` is. Only the folders written
 /// whole: an empty entry (a `;;` or a `;` at the end, frequent on Windows) or a relative one
 /// would be the folder EyeCanSee was started from, maybe the one of a photo opened with a double
-/// click, and an `ffmpeg.exe` put there would be run (audit 15/12 S.4).
+/// click, and an `ffmpeg.exe` put there would be run (audit 15/12 S.4). A file that cannot be run is
+/// passed over, as the shell does (audit N06.d3).
 fn find_in(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
-    std::env::split_paths(path).filter(|d| d.is_absolute()).map(|d| d.join(name)).find(|p| p.is_file())
+    #[cfg(unix)]
+    let runs = |p: &PathBuf| p.metadata().is_ok_and(|m| m.is_file() && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0);
+    #[cfg(not(unix))]
+    let runs = |p: &PathBuf| p.is_file();
+    std::env::split_paths(path).filter(|d| d.is_absolute()).map(|d| d.join(name)).find(runs)
 }
 
 /// The `ffmpeg` to use: the system's or the downloaded component, by the option (`engine.rs`).
@@ -243,6 +297,8 @@ mod tests {
         for folder in [&near, &system] {
             std::fs::create_dir_all(folder).unwrap();
             std::fs::write(folder.join(name), b"made up, never run").unwrap();
+            #[cfg(unix)]
+            std::fs::set_permissions(folder.join(name), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         }
         // `near` as seen from the folder the tests run in.
         let relative = near.strip_prefix(&here).unwrap().to_path_buf();
@@ -252,5 +308,55 @@ mod tests {
         let path = std::env::join_paths([PathBuf::new(), relative]).unwrap();
         assert_eq!(find_in(&path, name), None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Audit N06.d3: a file of that name that cannot be run is not the program: the shell goes on to
+    /// the next folder too.
+    #[test]
+    #[cfg(unix)]
+    fn a_file_that_cannot_be_run_is_passed_over() {
+        let (dir, name) = (crate::test_folders::Scratch::new("ffmpeg-not-run"), "made-up-ffmpeg");
+        let folders = [("first", 0o644), ("second", 0o755)].map(|(folder, mode)| {
+            let folder = dir.join(folder);
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join(name), b"made up, never run").unwrap();
+            std::fs::set_permissions(folder.join(name), std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+            folder
+        });
+        assert_eq!(find_in(&std::env::join_paths(&folders).unwrap(), name), Some(folders[1].join(name)));
+    }
+
+    /// Audit N06.d4: a program that never ends is stopped, and does not count. The made-up one ends by
+    /// itself in the end, for the test alone; the stop comes once it runs.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_program_that_never_ends_is_stopped() {
+        let dir = crate::test_folders::Scratch::new("ffmpeg-never-ends");
+        let running = dir.join("running");
+        let mut c = command(std::path::Path::new("sh"));
+        c.args(["-c", "echo made up; echo $$ > \"$1.new\"; mv \"$1.new\" \"$1\"; exec sleep 20", "sh"]).arg(&running);
+        assert!(output_unless(&mut c, || running.exists()).is_none(), "waited for its end");
+        let id = std::fs::read_to_string(&running).unwrap();
+        assert!(!std::path::Path::new("/proc").join(id.trim()).exists(), "still running");
+        // One that ends is read whole, more than a pipe holds.
+        let (out, err) = output_unless(command(std::path::Path::new("sh")).args(["-c", "head -c 200000 /dev/zero; echo made up >&2"]), || false).unwrap();
+        assert_eq!((out.len(), err.as_slice()), (200_000, &b"made up\n"[..]));
+    }
+
+    /// R20.1: a program that once does not answer in time (a disk or an antivirus busy with it) is asked
+    /// again: it was "not there", or without sound, until EyeCanSee was closed. The made-up one answers
+    /// from its second start on; the first is stopped once it runs.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn r20_1_a_program_late_once_is_asked_again() {
+        let dir = crate::test_folders::Scratch::new("ffmpeg-late-once");
+        let started = dir.join("started");
+        let started_name = started.to_string_lossy();
+        let args = ["-c", "if [ -e \"$1\" ]; then echo made up; else : > \"$1\"; exec sleep 20; fi", "sh", &started_name];
+        let start = Instant::now();
+        let said = answered(Path::new("sh"), &args, [&|| started.exists(), &|| start.elapsed() > Duration::from_secs(60)]);
+        assert_eq!(said.map(|(out, _)| out), Some(b"made up\n".to_vec()));
+        // One that never answers is still given up.
+        assert!(answered(Path::new("sh"), &["-c", "exec sleep 20"], [&|| true, &|| true]).is_none());
     }
 }

@@ -111,7 +111,7 @@ pub(crate) fn quiet_copy(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2], r: 
         Err(_) if cancelled => i18n.t_args(if cut { "transfer-moved-before-cancel" } else { "transfer-done-before-cancel" }, &[("n", &files.to_string()), ("total", &total.to_string()), ("dir", dir)]),
         // How many files and folders, where; how much, in how long; the items skipped (#356).
         Ok(()) => ended_lines(i18n, &done, dir),
-        Err(e) => stopped_lines(i18n, cut, dir, e, p),
+        Err(e) => stopped_lines(i18n, cut, dir, e, p, false),
     });
     let warning = !cancelled && (r.is_err() || done.kept > 0);
     Part { title: i18n.t(end_title(r, cut, done.kept > 0, nothing_arrived(p))), copy: plain(&whole), text, groups: Vec::new(), warning, help: None, folder: None }
@@ -119,15 +119,20 @@ pub(crate) fn quiet_copy(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2], r: 
 
 /// What `say` says of the folder `to` (Markdown), for its name and for its address.
 fn in_folder(to: [&str; 2], say: impl Fn(&str) -> String) -> [String; 2] {
-    to.map(|dir| say(&md(&crate::address::without_password(dir))))
+    to.map(|dir| say(&md(&crate::navigation::as_text(&crate::address::without_password(dir)))))
 }
 
 /// The top of the message of a copy (`cut`: a move) into `dir` (Markdown already) stopped by the
 /// error `e`: what was done before it, then the error in its paragraph, its first line in bold (P7 of 26/11: a phone
 /// unplugged; the error bar that said it, a change of place clears). The same with a list under it
-/// (audit F.6 (b) of 27/11: that one said only where). Last, the files a move replaced (`in_trash`).
-fn stopped_lines(i18n: &crate::i18n::I18n, cut: bool, dir: &str, (id, detail): &source::Error, p: &transfer::Progress) -> String {
-    let (files, total) = (p.files.load(Ordering::Relaxed).saturating_sub(Done::of(p, cut).kept), p.files_total.load(Ordering::Relaxed));
+/// (audit F.6 (b) of 27/11: that one said only where). Under the count, the files only copied, their
+/// originals still there (D350, `only_copied`). Last, the files a move replaced (`in_trash`). For a
+/// phone gone, or a disk unplugged (D434), the error comes first, alone, and after the count how many
+/// did not arrive (P267, Piero, 26/12: "in evidenza in alto"), unless they are `listed` below under
+/// that count (D441); gone before the files were counted, there is nothing else.
+fn stopped_lines(i18n: &crate::i18n::I18n, cut: bool, dir: &str, (id, detail): &source::Error, p: &transfer::Progress, listed: bool) -> String {
+    let kept = Done::of(p, cut);
+    let (files, total) = (p.files.load(Ordering::Relaxed).saturating_sub(kept.kept), p.files_total.load(Ordering::Relaxed));
     let done = if total > 0 {
         let id = if cut { "transfer-moved-before-error" } else { "transfer-done-before-error" };
         i18n.t_args(id, &[("n", &files.to_string()), ("total", &total.to_string()), ("dir", dir)])
@@ -135,7 +140,42 @@ fn stopped_lines(i18n: &crate::i18n::I18n, cut: bool, dir: &str, (id, detail): &
         i18n.t_args("transfer-to", &[("dir", dir)])
     };
     let error = crate::save_dialogs::headed(&i18n.error_md(id, detail));
-    [done, error].into_iter().chain(in_trash(i18n, cut, p)).collect::<Vec<_>>().join("\n\n")
+    let copied = only_copied(i18n, &kept);
+    // Without those left out before it for a reason of their own, which have their own count below.
+    let rest = if listed { 0 } else { not_arrived(p).saturating_sub(p.left_files.load(Ordering::Relaxed)) };
+    let lines = match crate::mtp::unanswering(&(*id, detail.clone())) {
+        true => [Some(error), (total > 0).then_some(done), copied, not_done(i18n, cut, p, rest), xmp_missing(i18n, p)],
+        false => [Some(done), copied, Some(error), None, None],
+    };
+    lines.into_iter().flatten().chain(in_trash(i18n, cut, p)).collect::<Vec<_>>().join("\n\n")
+}
+
+/// How many files of a copy stopped by a phone gone did not arrive: with those that did, moved or only
+/// copied, all of them. 0 inside one phone, which may still end the file it was given.
+fn not_arrived(p: &transfer::Progress) -> usize {
+    let n = p.files_total.load(Ordering::Relaxed).saturating_sub(p.files.load(Ordering::Relaxed));
+    if p.inside_phone.load(Ordering::Relaxed) { 0 } else { n }
+}
+
+/// That `n` files of a copy (`cut`: a move) stopped by a phone gone did not arrive (`not_arrived`).
+/// "More" under those only copied (`only_copied`), which begin with the same words. `None` for none.
+fn not_done(i18n: &crate::i18n::I18n, cut: bool, p: &transfer::Progress, n: usize) -> Option<String> {
+    let id = match cut {
+        true if Done::of(p, cut).kept > 0 => "transfer-others-not-moved-after-error",
+        true => "transfer-not-moved-after-error",
+        false => "transfer-not-done-after-error",
+    };
+    (n > 0).then(|| i18n.t_args(id, &[("n", &n.to_string())]))
+}
+
+/// The photos that arrived without their `.xmp`, the phone gone between the two (XMPDET): none is
+/// there, or the one of before. `None` for none, and inside one phone, as `not_done`.
+fn xmp_missing(i18n: &crate::i18n::I18n, p: &transfer::Progress) -> Option<String> {
+    let (id, n) = match (p.without_xmp.load(Ordering::Relaxed), p.old_xmp.load(Ordering::Relaxed)) {
+        (0, old) => ("transfer-xmp-old", old),
+        (n, _) => ("transfer-xmp-missing", n),
+    };
+    (n > 0 && !p.inside_phone.load(Ordering::Relaxed)).then(|| i18n.t_args(id, &[("n", &n.to_string())]))
 }
 
 /// What a move that did not reach its end says of the files already there that it replaced: how many
@@ -147,6 +187,17 @@ fn in_trash(i18n: &crate::i18n::I18n, cut: bool, p: &transfer::Progress) -> Opti
     (cut && n > 0).then(|| format!("**{}**\n{}", md(&say("transfer-in-trash-heading")), say("undo-in-trash-why")))
 }
 
+/// The links left out, in words: those of a server, or those that lead out of the folder (`Progress::links_out`).
+fn links_part(i18n: &crate::i18n::I18n, cut: bool, p: &transfer::Progress, named: Vec<crate::notice_list::Entry>) -> crate::notice_list::Part {
+    let (heading, why) = match (p.links_out.load(Ordering::Relaxed), cut) {
+        (true, true) => ("transfer-links-out-heading", "transfer-links-out-why-moved"),
+        (true, false) => ("transfer-links-out-heading", "transfer-links-out-why"),
+        (false, true) => ("transfer-links-heading", "transfer-links-why-moved"),
+        (false, false) => ("transfer-links-heading", "transfer-links-why"),
+    };
+    crate::notice_list::Part::of(i18n, heading, why, named)
+}
+
 /// What the end of a copy (`cut`: a move) into `to` has to say, all in one window
 /// (`notice_list::told`, as the end of an export): the title says the whole ("Partly copied", "No
 /// file copied", or "Copy stopped" when it ended at an error), then what was done and where, and
@@ -155,12 +206,13 @@ fn in_trash(i18n: &crate::i18n::I18n, cut: bool, p: &transfer::Progress) -> Opti
 /// copy worked: the log has them otherwise), with the guide's page for F1 (`Notice::help`);
 /// the items left out for their name (`transfer::allowed`: #203, #205); what a move left in its
 /// folders, arrived while it ran (#194); the empty folders it could not remove (FTPVUO), and why
-/// unless `ended_lines` says it; the files that could not be read (L17 of 2026-11-21),
-/// each with why in a few words when it is known, the whole sentence in Copy. It was a long error
+/// unless `only_copied` says it; the files that could not be read (L17 of 2026-11-21),
+/// each with why in a few words when it is known, the whole sentence in Copy; stopped by a phone or
+/// a disk gone, first, under one count of all the files that did not arrive (D441). It was a long error
 /// in the bar (Piero, 20/11: "non si capisce niente"), then a window for each. `None` with
 /// nothing to say, or when it was cancelled (`tell_transfer` then).
 pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2], r: &Result<(), source::Error>, p: &transfer::Progress) -> Option<Notice> {
-    use crate::notice_list::{Entry, Part, told, with_guide};
+    use crate::notice_list::{Entry, Part, past_name, told, with_guide};
     if r.as_ref().is_err_and(|(id, _)| *id == "error-cancelled") {
         return None;
     }
@@ -173,31 +225,62 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
     if links.is_empty() && names.is_empty() && left.is_empty() && failed.is_empty() && kept.is_empty() && empty.is_empty() {
         return None;
     }
+    // Stopped by a phone or a disk gone, the files it never came to and those listed as failed are told
+    // under one count (D441: 46 over 13, the originals said twice). Not with one that went away, which
+    // did not stay where it was, nor beside others left out, which that count would take in; nor with
+    // more names than files, as a photo and its `.xmp`.
+    let missing = not_arrived(p);
+    let alone = names.is_empty() && kept.is_empty() && p.never_tried.load(Ordering::Relaxed) == 0;
+    let whole = !failed.is_empty() && failed.len() <= missing && !failed.iter().any(|(_, e)| source::is_gone(e));
+    let count = r.as_ref().is_err_and(crate::mtp::unanswering) && alone && whole;
+    let count = count.then(|| not_done(i18n, cut, p, missing)).flatten();
     // Each named from the folder pasted on (Piero, 23/12), its whole path in Copy.
     let [from, into] = p.tops.get().map_or(["", ""], |[from, into]| [from.as_str(), into.as_str()]);
     let named = |paths: &[String]| paths.iter().map(|path| Entry::below(from, path)).collect::<Vec<_>>();
-    let failing = |top: &str, path: &str, why: String, (id, detail): &source::Error| Entry { why, whole: Some(format!("{path}: {}", i18n.error(id, detail).replace('\n', " "))), ..Entry::below(top, path) };
-    // Not replaced (#377): the file there, and the system's words; the whole sentence in Copy.
-    let kept = kept.iter().map(|(_, dest, e)| failing(into, dest, e.1.split_once('\u{1}').map_or(e.1.as_str(), |(_, raw)| raw).to_string(), e));
-    let failed = failed.iter().map(|(path, e)| failing(from, path, i18n.brief(e.0, &e.1).unwrap_or_default(), e));
+    let failing = |top: &str, path: &str, why: String, (id, detail): &source::Error| Entry { why, whole: Some(format!("{path}: {}", past_name(source::name(path), &i18n.error(id, detail)).replace('\n', " "))), ..Entry::below(top, path) };
+    // Not replaced (#377): the file there, and why; the whole sentence in Copy.
+    let kept = kept.iter().map(|(_, dest, e)| failing(into, dest, i18n.why_under(e.0, e.1.split_once('\u{1}').map_or(e.1.as_str(), |(_, raw)| raw)), e));
+    let folder = failed.iter().any(|(path, _)| path.ends_with('/'));
+    // No original stayed where it was when all of them went away (D437); `count` says it already.
+    let failed_why = if count.is_some() || failed.iter().all(|(_, e)| source::is_gone(e)) { "" } else { "copy-failed-why" };
+    // Of a file gone a phone gives only the path.
+    let brief = |(id, detail): &source::Error| i18n.brief(id, detail).or_else(|| (*id == source::NOT_FOUND).then(|| i18n.t("fault-not-found-brief"))).unwrap_or_default();
+    let failed = failed.iter().map(|(path, e)| failing(from, path, brief(e), e));
     let done = Done::of(p, cut);
-    let why = done.why.filter(|_| r.is_err() || done.kept == 0).and_then(|e| crate::ftp::stopped::kept(i18n, e));
-    let parts = vec![
-        Part::of(i18n, "transfer-links-heading", if cut { "transfer-links-why-moved" } else { "transfer-links-why" }, named(&links)),
-        Part::of(i18n, "name-refused-heading", "name-refused-why", named(&names)),
+    let why = done.why.filter(|_| done.kept == 0).and_then(|e| crate::ftp::stopped::kept(i18n, e));
+    // Stopped by files that did not arrive whole, one after the other: those not even tried (D347).
+    let untried = Some(p.never_tried.load(Ordering::Relaxed)).filter(|n| *n > 0);
+    let untried = untried.map(|n| i18n.t_args(if cut { "move-stopped-not-whole" } else { "copy-stopped-not-whole" }, &[("n", &n.to_string())]));
+    let listed = count.is_some();
+    // Beside files copied and not moved ("2 files not moved" over them), those not even copied.
+    let failed = Part::of(i18n, failed_heading(cut && done.kept == 0, folder), failed_why, failed.collect()).because(untried).counting(count, missing);
+    let mut parts = vec![
+        links_part(i18n, cut, p, named(&links)),
+        Part::of(i18n, if cut { "move-name-refused-heading" } else { "name-refused-heading" }, "name-refused-why", named(&names)),
         Part::of(i18n, "move-left-heading", "move-left-why", named(&left)),
         Part::of(i18n, "transfer-empty-heading", "transfer-empty-why", named(empty)).because(why),
-        // Beside files copied and not moved ("2 files not moved" over them), those not even copied.
-        Part::of(i18n, if cut && done.kept == 0 { "move-failed-heading" } else { "copy-failed-heading" }, "copy-failed-why", failed.collect()),
         Part::of(i18n, "not-replaced-heading", "not-replaced-why", kept.collect()),
     ];
+    // The one count follows what was done; the files not replaced come last.
+    parts.insert(if listed { 0 } else { parts.len() - 1 }, failed);
     // On top what the copy says without a list: done (#356), or stopped (audit F.6 (b)).
     let to = in_folder(to, |dir| match r {
         Ok(()) => ended_lines(i18n, &done, dir),
-        Err(e) => stopped_lines(i18n, cut, dir, e, p),
+        Err(e) => stopped_lines(i18n, cut, dir, e, p, listed),
     });
     let told = told(i18n, i18n.t(end_title(r, cut, true, nothing_arrived(p))), [&to[0], &to[1]], parts);
     Some(if links.is_empty() { told } else { with_guide(i18n, told, "help:copy-move") })
+}
+
+/// The heading of what was not copied, with why. `moved`: of a move that says no files copied and not
+/// moved ("2 files not moved" over them; beside those, these are not even copied), then naming the
+/// folders, if one is among them (`folder`; D331 of 24/12).
+fn failed_heading(moved: bool, folder: bool) -> &'static str {
+    match (moved, folder) {
+        (false, _) => "copy-failed-heading",
+        (true, false) => "move-failed-heading",
+        (true, true) => "move-failed-heading-folders",
+    }
 }
 
 /// A copy or a move lasting at least this long says when it ends (`tell_transfer`).
@@ -266,16 +349,21 @@ pub(crate) fn ended_lines(i18n: &crate::i18n::I18n, d: &Done, dir: &str) -> Stri
         ]));
     }
     let counted = |id: &str, v: usize| i18n.t_args(id, &[("n", &n(v))]);
-    if d.kept > 0 {
-        let heading = format!("**{}**", md(&counted("transfer-kept-heading", d.kept)));
-        let why = d.why.and_then(|e| crate::ftp::stopped::kept(i18n, e));
-        blocks.push([heading, counted("transfer-kept-why", d.kept)].into_iter().chain(why).collect::<Vec<_>>().join("\n"));
-    }
+    blocks.extend(only_copied(i18n, d));
     let left: Vec<String> = [("transfer-skipped", d.skipped), ("transfer-trash-skipped", d.trash)].into_iter().filter(|(_, v)| *v > 0).map(|(id, v)| counted(id, v)).collect();
     if !left.is_empty() {
         blocks.push(left.join("\n"));
     }
     blocks.join("\n\n")
+}
+
+/// The files of a move copied but not moved, under their heading, and why on FTP (NOMSP); `None`
+/// when there is none.
+fn only_copied(i18n: &crate::i18n::I18n, d: &Done) -> Option<String> {
+    let counted = |id: &str| i18n.t_args(id, &[("n", &d.kept.to_string())]);
+    let heading = (d.kept > 0).then(|| format!("**{}**", md(&counted("transfer-kept-heading"))))?;
+    let why = d.why.and_then(|e| crate::ftp::stopped::kept(i18n, e));
+    Some([heading, counted("transfer-kept-why")].into_iter().chain(why).collect::<Vec<_>>().join("\n"))
 }
 
 #[cfg(test)]
@@ -314,12 +402,38 @@ mod tests {
         let one = end("it", false, "/arrivo/", Ok(()), [&[], &[], &[]], &[("album/b.jpg", cut("b.jpg"))]).unwrap();
         assert_eq!(one.title, "Nessun file copiato");
         assert!(one.warning && one.help.is_none());
-        assert_eq!(plain(&one.text), "In /arrivo/\n\n1 file non copiato\n- album/b.jpg: il server ha smesso di inviarlo prima della fine\n\nL'originale è rimasto dov'era.");
-        assert_eq!(one.copy.as_deref(), Some("In /arrivo/\n\n1 file non copiato\n- album/b.jpg: Il server ha smesso di inviare \"b.jpg\" prima della fine. (550 read error)\n\nL'originale è rimasto dov'era."));
+        assert_eq!(plain(&one.text), "In /arrivo/\n\n1 elemento non copiato\n- album/b.jpg: il server ha smesso di inviarlo prima della fine\n\nL'originale è rimasto dov'era.");
+        assert_eq!(one.copy.as_deref(), Some("In /arrivo/\n\n1 elemento non copiato\n- album/b.jpg: Il server ha smesso di inviare \"b.jpg\" prima della fine. (550 read error)\n\nL'originale è rimasto dov'era."));
         let two = end("en", true, "/in/", Ok(()), [&[], &[], &[]], &[("a/c.jpg", ("error-detail", "timeout".into())), ("a/b.jpg", cut("b.jpg"))]).unwrap();
         assert_eq!(two.title, "No file moved");
         assert_eq!(plain(&two.text), "To /in/\n\n2 files not moved\n- a/b.jpg: the server stopped sending it before the end\n- a/c.jpg\n\nThe originals stayed where they were.");
         assert!(two.copy.unwrap().contains("\n- a/c.jpg: timeout\n\n"));
+        // The disk pulled out (27/12): the name once, in Copy too.
+        let raw = format!("write, context: {{ path: c.jpg }} => made up (os error {})", if cfg!(windows) { 433 } else { 19 });
+        for (lang, why) in [("en", "the disk was disconnected"), ("it", "il disco è stato scollegato")] {
+            let gone = end(lang, false, "/in/", Ok(()), [&[], &[], &[]], &[("a/c.jpg", ("error-detail", raw.clone()))]).unwrap();
+            let (text, copy) = (plain(&gone.text), gone.copy.unwrap());
+            assert!(text.contains(&format!("\n- a/c.jpg: {why}\n")) && copy.contains(&format!("\n- a/c.jpg: {why}.\n")), "{lang}: {text}\n{copy}");
+        }
+        // Not made by a phone that gives no reason (24/12): in the same list, not among the names.
+        let phone = |lang| end(lang, false, "/in/", Ok(()), [&[], &[], &[]], &[("a/b.jpg", (crate::mtp::UNEXPLAINED, "b.jpg".into()))]).unwrap();
+        assert_eq!(plain(&phone("it").text), "In /in/\n\n1 elemento non copiato\n- a/b.jpg: il telefono non l'ha creato e non dice perché\n\nL'originale è rimasto dov'era.");
+        assert!(phone("en").copy.unwrap().contains("- a/b.jpg: The phone did not create \"b.jpg\" and gives no reason. Try another name or another folder.\n"));
+        // In a move the heading names the folders, if there are any (D331).
+        let heading = |lang, paths: &[&str]| {
+            let failed: Vec<_> = paths.iter().map(|path| (*path, (crate::mtp::UNEXPLAINED, "made up".to_string()))).collect();
+            let text = plain(&end(lang, true, "/in/", Ok(()), [&[], &[], &[]], &failed).unwrap().text);
+            text.lines().nth(2).unwrap().to_string()
+        };
+        for (paths, it, en) in [
+            (&["a.jpg"][..], "1 file non spostato", "1 file not moved"),
+            (&["a.jpg", "b.jpg"], "2 file non spostati", "2 files not moved"),
+            (&["trip/"], "1 cartella non spostata", "1 folder not moved"),
+            (&["trip/", "album/"], "2 tra file e cartelle non spostati", "2 files and folders not moved"),
+            (&["a.jpg", "trip/"], "2 tra file e cartelle non spostati", "2 files and folders not moved"),
+        ] {
+            assert_eq!((heading("it", paths), heading("en", paths)), (it.to_string(), en.to_string()), "{paths:?}");
+        }
     }
 
     /// #454: "No file copied" (or moved) only when nothing at all arrived; "partly" with one file, a
@@ -432,9 +546,9 @@ mod tests {
         let it = crate::i18n::I18n::new("it");
         let n = super::transfer_notice(&it, false, ["Arrivo", "/pc/Arrivo/"], &r, &p).unwrap();
         let text = plain(&n.text);
-        assert!(text.starts_with("1 file copiato in Arrivo.\n\n1 file non copiato\n- viaggio/b.jpg") && !text.contains("foto/"), "{text}");
+        assert!(text.starts_with("1 file copiato in Arrivo.\n\n1 elemento non copiato\n- viaggio/b.jpg") && !text.contains("foto/"), "{text}");
         let copy = n.copy.unwrap();
-        assert!(copy.starts_with("1 file copiato in /pc/Arrivo/.\n\n1 file non copiato\n- foto/viaggio/b.jpg: "), "{copy}");
+        assert!(copy.starts_with("1 file copiato in /pc/Arrivo/.\n\n1 elemento non copiato\n- foto/viaggio/b.jpg: "), "{copy}");
         let moved = plain(&super::transfer_notice(&it, true, ["Arrivo", "/pc/Arrivo/"], &r, &p).unwrap().text);
         assert!(moved.contains("\n\n1 file non spostato\n- viaggio/b.jpg"), "{moved}");
         // The windows with no list too.
@@ -446,7 +560,7 @@ mod tests {
     /// differ ("2 files not moved" stood twice, for two things). Made-up names.
     #[test]
     fn a_move_never_says_the_same_heading_twice() {
-        for (lang, kept, failed) in [("it", "\n\n2 file non spostati\nSono stati copiati", "\n\n2 file non copiati\n- a.jpg"), ("en", "\n\n2 files not moved\nThey were copied", "\n\n2 files not copied\n- a.jpg")] {
+        for (lang, kept, failed) in [("it", "\n\n2 file non spostati\nSono stati copiati", "\n\n2 elementi non copiati\n- a.jpg"), ("en", "\n\n2 files not moved\nThey were copied", "\n\n2 items not copied\n- a.jpg")] {
             let p = crate::transfer::Progress::default();
             p.files.store(3, Ordering::Relaxed);
             p.kept.store(2, Ordering::Relaxed);
@@ -461,11 +575,11 @@ mod tests {
     /// path, in the user's language.
     #[test]
     fn a_file_of_a_silent_server_told() {
-        let silent = (crate::source::SILENT, "nas.lan".to_string());
+        let silent = (crate::source::SILENT, "nas.example".to_string());
         let n = end("it", false, "/arrivo/", Ok(()), [&[], &[], &[]], &[("album/b.jpg", silent)]).unwrap();
         assert!(plain(&n.text).contains("\n- album/b.jpg\n"), "{}", plain(&n.text));
         let copy = n.copy.unwrap();
-        assert!(copy.ends_with("\n- album/b.jpg: Il server nas.lan non risponde: controlla che sia acceso e raggiungibile, poi riprova.\n\nL'originale è rimasto dov'era."), "{copy}");
+        assert!(copy.ends_with("\n- album/b.jpg: Il server nas.example non risponde: controlla che sia acceso e raggiungibile, poi riprova.\n\nL'originale è rimasto dov'era."), "{copy}");
     }
 
     /// FTPVUO (23/12): an empty folder a move copied but left on the server, not told from a link,
@@ -508,6 +622,45 @@ mod tests {
             let text = plain(&n.text);
             assert!(n.warning && text.contains(heading) && text.contains("- b/x.jpg: Permission denied"), "{text}");
             assert!(n.copy.unwrap().contains("b/x.jpg: \"x.jpg\""), "the whole sentence in Copy");
+        }
+    }
+
+    /// D458: why the trash of Linux refused it, in words, in the list and in Copy.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn files_not_replaced_told_in_words() {
+        let raw = ::trash::Error::FileSystem { path: "/made-up/x.jpg".into(), source: std::io::Error::from_raw_os_error(28) };
+        for (lang, why) in [("en", "no space left on the disk"), ("it", "sul disco non c'è più spazio")] {
+            let p = crate::transfer::Progress::default();
+            p.not_replaced.lock().unwrap().push(("a/x.jpg".into(), "b/x.jpg".into(), (crate::fault::REPLACED_TRASH, format!("x.jpg\u{1}{raw}"))));
+            let n = super::transfer_notice(&crate::i18n::I18n::new(lang), false, ["/b/"; 2], &Ok(()), &p).unwrap();
+            let (text, copy) = (plain(&n.text), n.copy.unwrap());
+            assert!(text.contains(&format!("- b/x.jpg: {why}")) && copy.contains(why), "{text}\n{copy}");
+            assert!(!text.contains("Os {") && !copy.contains("Os {"), "{text}\n{copy}");
+        }
+    }
+
+    /// D458: a refusal of the trash that nothing says in words: the name alone under the heading, which
+    /// says that it could not go to the trash, and the whole sentence in Copy.
+    #[test]
+    fn files_not_replaced_without_words() {
+        for raw in crate::fault::tests::trash_unsaid_texts() {
+            for (lang, heading) in [("en", "1 file not replaced"), ("it", "1 file non sostituito")] {
+                let p = crate::transfer::Progress::default();
+                p.not_replaced.lock().unwrap().push(("a/x.jpg".into(), "b/x.jpg".into(), (crate::fault::REPLACED_TRASH, format!("x.jpg\u{1}{raw}"))));
+                let n = super::transfer_notice(&crate::i18n::I18n::new(lang), false, ["/b/"; 2], &Ok(()), &p).unwrap();
+                let (text, copy) = (plain(&n.text), n.copy.unwrap());
+                assert!(text.contains(&format!("{heading}\n")) && text.lines().any(|l| l == "- b/x.jpg"), "{text}");
+                assert!(copy.contains("b/x.jpg: \"x.jpg\"") && !copy.contains("made-up") && !copy.contains("operation"), "{copy}");
+            }
+        }
+        // What Windows says of an HRESULT that is not known: as before.
+        for raw in crate::fault::tests::trash_hresult_texts() {
+            let p = crate::transfer::Progress::default();
+            p.not_replaced.lock().unwrap().push(("a/x.jpg".into(), "b/x.jpg".into(), (crate::fault::REPLACED_TRASH, format!("x.jpg\u{1}{raw}"))));
+            let n = super::transfer_notice(&crate::i18n::I18n::new("it"), false, ["/b/"; 2], &Ok(()), &p).unwrap();
+            let (text, copy) = (plain(&n.text), n.copy.unwrap());
+            assert!(text.contains(&format!("- b/x.jpg: {raw}")) && copy.contains(&format!("({raw})")), "{text}\n{copy}");
         }
     }
 
@@ -557,6 +710,36 @@ mod tests {
         assert!(plain(&end("it", true, "/a/", Ok(()), [&links, &[], &[]], &[]).unwrap().text).contains("\n- e altri 2\n\nI collegamenti a cartelle restano dov'erano, con la cartella che li contiene, in due casi: su un server FTP, e quando portano all'interno delle cartelle che stai spostando.\n"));
     }
 
+    /// Audit 30/12 L30.4 (D542): the links of this computer that lead out of the folder, as walked: said with their own words.
+    #[cfg(unix)]
+    #[test]
+    fn links_out_of_the_folder_told() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-links-told-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("album")).unwrap();
+        std::fs::write(dir.join("out.jpg"), "made up").unwrap();
+        std::os::unix::fs::symlink("../out.jpg", dir.join("album/far.jpg")).unwrap();
+        let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        let p = crate::transfer::Progress::default();
+        let walked = tokio::runtime::Runtime::new().unwrap().block_on(op.walk("album/", &p));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(walked, Ok(Vec::new()));
+        let told = |lang: &str, cut: bool, said: &str| {
+            let text = plain(&super::transfer_notice(&crate::i18n::I18n::new(lang), cut, ["/to/"; 2], &Ok(()), &p).unwrap().text);
+            assert!(text.contains(said), "{lang}, move {cut}: {text}");
+        };
+        // R07.2: of one link, as of one.
+        told("en", false, "1 link skipped\n- album/far.jpg\n\nIt leads out of the folder being copied, so it is not copied.");
+        told("en", true, "1 link skipped\n- album/far.jpg\n\nIt leads out of the folder being moved, so it stays where it was, with the folder that holds it.");
+        told("it", false, "1 collegamento saltato\n- album/far.jpg\n\nPorta fuori dalla cartella che stai copiando, quindi non viene copiato.");
+        told("it", true, "1 collegamento saltato\n- album/far.jpg\n\nPorta fuori dalla cartella che stai spostando, quindi resta dov'era, con la cartella che lo contiene.");
+        p.links_skipped.lock().unwrap().push("album/more.jpg".into());
+        told("en", false, "2 links skipped\n- album/far.jpg\n- album/more.jpg\n\nThey lead out of the folder being copied, so they are not copied.");
+        told("en", true, "\n\nThey lead out of the folder being moved, so they stay where they were, with the folder that holds them.");
+        told("it", false, "2 collegamenti saltati\n- album/far.jpg\n- album/more.jpg\n\nPortano fuori dalla cartella che stai copiando, quindi non vengono copiati.");
+        told("it", true, "\n\nPortano fuori dalla cartella che stai spostando, quindi restano dov'erano, con la cartella che li contiene.");
+    }
+
     /// What the end of a copy says (`transfer_notice`). Nothing to say, or cancelled: no window,
     /// the copy box just goes. Links only when the copy worked (the log has them otherwise); the
     /// names left out and the files not read after an error too, under a title that says it
@@ -578,19 +761,19 @@ mod tests {
         assert_eq!(blocks.len(), 10, "{}", all.text);
         assert_eq!(blocks[0], "In /arrivo/");
         assert_eq!(blocks[1], "1 collegamento a una cartella saltato\n- c/self");
-        assert_eq!(blocks[3..5], ["1 file non copiato per il nome\n- c/a:b.jpg", "Il suo nome non si può usare: è rimasto dov'era."]);
+        assert_eq!(blocks[3..5], ["1 elemento non spostato per il nome\n- c/a:b.jpg", "Il suo nome non si può usare: è rimasto dov'era."]);
         assert_eq!(blocks[5..7], ["1 elemento non spostato\n- c/late.jpg", "È arrivato durante lo spostamento, o qui non si vede: è rimasto dov'era, con la sua cartella."]);
         assert_eq!(blocks[7..9], ["1 file non spostato\n- c/x.jpg", "L'originale è rimasto dov'era."]);
         assert_eq!(blocks[9], "Altro nella guida (F1).");
         // Every heading in bold, and the folder (Piero, 28/11); nothing else.
         assert_eq!(all.text.matches("**").count(), 10, "{}", all.text);
         let copy = all.copy.unwrap();
-        assert!(copy.starts_with("In /arrivo/\n\n1 collegamento") && copy.contains("\n\n1 file non copiato per il nome\n- c/a:b.jpg\n\nIl suo nome") && copy.ends_with("\n- c/x.jpg: timeout\n\nL'originale è rimasto dov'era.\n\nAltro nella guida (F1)."), "{copy}");
+        assert!(copy.starts_with("In /arrivo/\n\n1 collegamento") && copy.contains("\n\n1 elemento non spostato per il nome\n- c/a:b.jpg\n\nIl suo nome") && copy.ends_with("\n- c/x.jpg: timeout\n\nL'originale è rimasto dov'era.\n\nAltro nella guida (F1)."), "{copy}");
         // The copy stopped at an error (said in the error bar): the title says so, the links
         // are not said, the rest is.
         let after_error = end("it", false, "/arrivo/", stopped.clone(), everything, &failed).unwrap();
         assert_eq!((after_error.title.as_str(), after_error.help, after_error.warning), ("Copia interrotta", None, true));
-        assert!(!after_error.text.contains("collegament") && !after_error.text.contains("guida") && plain(&after_error.text).contains("\n\n1 file non copiato\n"), "{}", after_error.text);
+        assert!(!after_error.text.contains("collegament") && !after_error.text.contains("guida") && plain(&after_error.text).contains("\n\n1 elemento non copiato\n"), "{}", after_error.text);
         assert_eq!(end("en", true, "/in/", stopped, everything, &failed).unwrap().title, "Move stopped");
         assert_eq!(end("en", false, "/in/", Err(("error-detail", "x".into())), everything, &failed).unwrap().title, "Copy stopped");
         assert!(end("it", false, "/arrivo/", cancelled, everything, &failed).is_none());
@@ -940,30 +1123,44 @@ mod tests {
         let refused = |lang: &str, names: &[String]| end(lang, false, "/arrivo/", Ok(()), [&[], &names.iter().map(String::as_str).collect::<Vec<_>>(), &[]], &[]).unwrap();
         let one = refused("it", &["album/../victim.txt".to_string()]);
         assert_eq!(one.title, "Nessun file copiato");
-        assert_eq!(one.text, format!("In **{}**\n\n**1 file non copiato per il nome**\n- {}\n\nIl suo nome non si può usare: è rimasto dov'era.", md("/arrivo/"), md("album/../victim.txt")));
+        assert_eq!(one.text, format!("In **{}**\n\n**1 elemento non copiato per il nome**\n- {}\n\nIl suo nome non si può usare: è rimasto dov'era.", md("/arrivo/"), md("album/../victim.txt")));
         assert!(one.warning && one.save_as.is_none() && one.help.is_none());
         let ten = refused("it", &names(10));
-        assert!(plain(&ten.text).starts_with("In /arrivo/\n\n10 file non copiati per il nome\n- album/1:a.jpg\n- album/2:a.jpg\n"), "{}", ten.text);
+        assert!(plain(&ten.text).starts_with("In /arrivo/\n\n10 elementi non copiati per il nome\n- album/1:a.jpg\n- album/2:a.jpg\n"), "{}", ten.text);
         assert_eq!(ten.text.matches("\n- ").count(), 10);
         assert!(!ten.text.contains("altri") && ten.text.contains(&format!("{}\n\nI loro nomi non si possono usare", md("album/10:a.jpg"))));
         let many = refused("it", &names(15));
         assert!(many.text.contains(&format!("- {}\n- e altri 5\n\n", md("album/10:a.jpg"))) && many.text.matches("\n- ").count() == 11, "{}", many.text);
         // Copy takes all fifteen names, as they are.
         let copy = many.copy.unwrap();
-        assert!(copy.starts_with("In /arrivo/\n\n15 file non copiati per il nome\n- album/1:a.jpg\n"), "{copy}");
+        assert!(copy.starts_with("In /arrivo/\n\n15 elementi non copiati per il nome\n- album/1:a.jpg\n"), "{copy}");
         assert!(copy.ends_with("\n- album/14:a.jpg\n- album/15:a.jpg\n\nI loro nomi non si possono usare: sono rimasti dov'erano.") && copy.matches("\n- ").count() == 15 && !copy.contains("altri"), "{copy}");
         let en = refused("en", &names(12));
         assert_eq!(en.title, "No file copied");
-        assert!(plain(&en.text).starts_with("To /arrivo/\n\n12 files not copied because of their names\n- "), "{}", en.text);
+        assert!(plain(&en.text).starts_with("To /arrivo/\n\n12 items not copied because of their names\n- "), "{}", en.text);
         assert!(plain(&en.text).ends_with("\n- and 2 more\n\nTheir names cannot be used: they stayed where they were."));
-        assert!(plain(&refused("en", &names(1)).text).ends_with("\n1 file not copied because of its name\n- album/1:a.jpg\n\nIts name cannot be used: it stayed where it was."));
+        assert!(plain(&refused("en", &names(1)).text).ends_with("\n1 item not copied because of its name\n- album/1:a.jpg\n\nIts name cannot be used: it stayed where it was."));
         assert!(refused("it", &names(11)).text.contains("\n- e un altro\n\n"));
         let broken = refused("it", &["a\nb.jpg".to_string()]);
         assert!(broken.text.contains(&format!("- a\u{FFFD}b{}\n\n", md(".jpg"))), "{}", broken.text);
     }
 
-    /// What a move left in its folders (#194): counted and named as the names left out, in one
-    /// window with them when both happened.
+    /// SPONOM: in a move the names left out are not moved, one and many; in a copy, not copied.
+    #[test]
+    fn refused_names_are_not_moved_in_a_move() {
+        for (lang, cut, one, two) in [
+            ("en", true, "1 item not moved because of its name", "2 items not moved because of their names"),
+            ("en", false, "1 item not copied because of its name", "2 items not copied because of their names"),
+            ("it", true, "1 elemento non spostato per il nome", "2 elementi non spostati per il nome"),
+            ("it", false, "1 elemento non copiato per il nome", "2 elementi non copiati per il nome"),
+        ] {
+            for (names, heading) in [(&["a:b.jpg"][..], one), (&["a:b.jpg", "c:d.jpg"], two)] {
+                let text = plain(&end(lang, cut, "/in/", Ok(()), [&[], names, &[]], &[]).unwrap().text);
+                assert_eq!(text.lines().nth(2), Some(heading), "{text}");
+            }
+        }
+    }
+
     /// MNT (#424, Piero, 7/12): a move stopped by `error-move-not-told` stops before anything is
     /// moved, deleted or made (`transfer::checked`), so nothing is counted ("N of M"): where it
     /// went, then what stopped it, in two paragraphs; in Italian and English.
@@ -971,12 +1168,14 @@ mod tests {
     fn a_move_not_told_says_nothing_moved() {
         let p = crate::transfer::Progress::default();
         let not_told = ("error-move-not-told", "a.jpg".to_string());
-        let it = super::stopped_lines(&crate::i18n::I18n::new("it"), true, "/arrivo/", &not_told, &p);
+        let it = super::stopped_lines(&crate::i18n::I18n::new("it"), true, "/arrivo/", &not_told, &p, false);
         assert_eq!(plain(&it), "In /arrivo/\n\nSpostamento fermato prima di copiare a.jpg: è rimasto dov'era.\nEyeCanSee non è riuscito a capire se l'elemento da sostituire e l'originale erano la stessa cosa.");
-        let en = super::stopped_lines(&crate::i18n::I18n::new("en"), true, "/in/", &not_told, &p);
+        let en = super::stopped_lines(&crate::i18n::I18n::new("en"), true, "/in/", &not_told, &p, false);
         assert_eq!(plain(&en), "To /in/\n\nMove stopped before copying a.jpg: it stayed where it was.\nEyeCanSee could not tell whether the item to replace and the original were the same.");
     }
 
+    /// What a move left in its folders (#194): counted and named as the names left out, in one
+    /// window with them when both happened.
     #[test]
     fn left_by_a_move_told() {
         let one = end("it", true, "/arrivo/", Ok(()), [&[], &[], &["DCIM/Camera/late.jpg"]], &[]).unwrap();
@@ -984,7 +1183,7 @@ mod tests {
         assert_eq!(plain(&one.text), "In /arrivo/\n\n1 elemento non spostato\n- DCIM/Camera/late.jpg\n\nÈ arrivato durante lo spostamento, o qui non si vede: è rimasto dov'era, con la sua cartella.");
         let en = end("en", true, "/in/", Ok(()), [&[], &["album/a:b.jpg"], &["b.jpg", "a.jpg"]], &[]).unwrap();
         assert_eq!(en.title, "Partly moved");
-        assert_eq!(plain(&en.text), "To /in/\n\n1 file not copied because of its name\n- album/a:b.jpg\n\nIts name cannot be used: it stayed where it was.\n\n2 items not moved\n- a.jpg\n- b.jpg\n\nThey arrived during the move, or they are not shown here: they stayed where they were, with their folders.");
+        assert_eq!(plain(&en.text), "To /in/\n\n1 item not moved because of its name\n- album/a:b.jpg\n\nIts name cannot be used: it stayed where it was.\n\n2 items not moved\n- a.jpg\n- b.jpg\n\nThey arrived during the move, or they are not shown here: they stayed where they were, with their folders.");
         assert_eq!(en.copy.as_deref(), Some(plain(&en.text).as_str()));
     }
 
@@ -1069,12 +1268,12 @@ mod tests {
         *p.failed.lock().unwrap() = vec![("a/c.jpg".to_string(), ("error-detail", "timeout".to_string()))];
         let n = super::transfer_notice(&crate::i18n::I18n::new("en"), false, ["/in/"; 2], &Ok(()), &p).unwrap();
         assert!(plain(&n.text).starts_with("2 files copied to /in/.\n\n2.0\u{a0}MB in "), "{}", n.text);
-        assert!(plain(&n.text).contains("/s on average.\n\n1 file not copied\n"), "{}", n.text);
+        assert!(plain(&n.text).contains("/s on average.\n\n1 item not copied\n"), "{}", n.text);
         assert!(n.text.starts_with(&format!("2 files copied to **{}**", md("/in/"))), "{}", n.text);
         // Stopped at an error: the files done before it, and why (audit F.6 (b) of 27/11).
         let stopped = super::transfer_notice(&crate::i18n::I18n::new("en"), false, ["/in/"; 2], &Err(("error-detail", "x".into())), &p).unwrap();
         assert!(plain(&stopped.text).starts_with("2 of 3 files copied to /in/ before it stopped.\n\n"), "{}", stopped.text);
-        assert!(plain(&stopped.text).contains("\n\n1 file not copied\n"), "{}", stopped.text);
+        assert!(plain(&stopped.text).contains("\n\n1 item not copied\n"), "{}", stopped.text);
     }
 
     /// Audit F.6 (b) of 27/11: a copy stopped by an error that also left something out (here a file
@@ -1091,8 +1290,10 @@ mod tests {
             for cut in [false, true] {
                 let n = super::transfer_notice(&i18n, cut, ["/in/"; 2], &gone, &p).unwrap();
                 let alone = super::quiet_copy(&i18n, cut, ["/in/"; 2], &gone, &p);
-                assert!(n.text.starts_with(&format!("{}\n\n", alone.text)), "{lang}: why it stopped is not said: {}", n.text);
-                assert!(n.copy.as_deref().is_some_and(|c| c.starts_with(&format!("{}\n\n", alone.copy))), "{lang}: {:?}", n.copy);
+                // Its last line, how many did not arrive, is the heading of the list (D441).
+                let (top, count) = alone.text.rsplit_once("\n\n").unwrap();
+                assert!(n.text.starts_with(&format!("{top}\n\n**{}**\n- ", md(count))), "{lang}: why it stopped is not said: {}", n.text);
+                assert!(n.copy.as_deref().is_some_and(|c| c.starts_with(&format!("{}\n- ", alone.copy))), "{lang}: {:?}", n.copy);
             }
         }
     }
@@ -1126,10 +1327,10 @@ mod tests {
         assert!(tree.lock().unwrap().files.contains_key("/album/a.jpg"), "the original went");
         let en = plain(&super::transfer_notice(&crate::i18n::I18n::new("en"), true, ["/pc/"; 2], &r, &p).unwrap().text);
         assert!(!en.contains("moved to"), "said moved, its folder stayed whole: {en}");
-        assert!(en.starts_with("2 files copied to /pc/.\n\n2 files not moved\nThey were copied, but the originals stayed where they were.\n\n1 file not copied because of its name\n"), "{en}");
+        assert!(en.starts_with("2 files copied to /pc/.\n\n2 files not moved\nThey were copied, but the originals stayed where they were.\n\n1 item not moved because of its name\n"), "{en}");
         assert!(!en.contains("this computer"), "{en}");
         let it = plain(&super::transfer_notice(&crate::i18n::I18n::new("it"), true, ["/pc/"; 2], &r, &p).unwrap().text);
-        assert!(it.starts_with("2 file copiati in /pc/.\n\n2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano.\n\n1 file non copiato per il nome\n- album/x\\y.jpg\n\nIl suo nome non si può usare: è rimasto dov'era."), "{it}");
+        assert!(it.starts_with("2 file copiati in /pc/.\n\n2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano.\n\n1 elemento non spostato per il nome\n- album/x\\y.jpg\n\nIl suo nome non si può usare: è rimasto dov'era."), "{it}");
     }
 
     /// The part of a quiet copy, in English and Italian: finished, moved, cancelled, stopped.
@@ -1183,8 +1384,10 @@ mod tests {
         assert_eq!(said("en", true, ("error-move-same-item", "al*bum_1".into())), "To /in/\n\nMove stopped: the destination already has al*bum_1, and it is the same item, reached through another address or a link.\nIt stayed as it was.");
         assert_eq!(said("it", false, ("error-source", "PermissionDenied (permanent) at write, context: { service: fs, path: a/b_c.jpg } => permission denied, source: Permission denied (os error 13)".into())), "In /in/\n\nImpossibile aprire la cartella: Accesso negato a \"b_c.jpg\": il file o la cartella sono protetti e non hai il permesso di leggerli o cambiarli.");
         assert_eq!(said("en", false, ("error-source", "connection reset by peer".into())), "To /in/\n\nCannot open the folder\n(connection reset by peer)");
-        // The phone's own text in English goes to the log only (Fable, 7/12).
-        assert_eq!(said("it", true, ("error-phone-disconnected", "device disconnected".into())), "In /in/\n\nIl telefono è stato scollegato.");
+        // The phone's own text in English goes to the log only (Fable, 7/12); it comes first (P267).
+        assert_eq!(said("it", true, ("error-phone-disconnected", "device disconnected".into())), "Il telefono è stato scollegato.");
+        // Not a server: where the files were going is still said.
+        assert!(said("it", true, (crate::source::SILENT, "nas.example".into())).starts_with("In /in/\n\n"));
     }
 
     /// P7 of 26/11: a copy stopped by an unplugged phone says so, with the files done before; the
@@ -1202,7 +1405,12 @@ mod tests {
         let i18n = crate::i18n::I18n::new("it");
         let part = quiet_copy(&i18n, false, ["/to/"; 2], &gone, &p);
         assert_eq!(part.title, "Copia interrotta");
-        assert!(part.copy.starts_with("2 file su 5 copiati in /to/ prima dell'interruzione.\n\n"), "{:?}", part.copy);
+        assert_eq!(part.copy, "Il telefono è stato scollegato.\n\n2 file su 5 copiati in /to/ prima dell'interruzione.\n\n3 file non copiati: gli originali sono rimasti dov'erano.");
+        // One left out before, for a reason of its own: named under the one count of all (D441).
+        p.left_files.store(1, Ordering::Relaxed);
+        p.failed.lock().unwrap().push(("a.jpg".into(), ("error-detail", "made up".into())));
+        let listed = super::transfer_notice(&i18n, false, ["/to/"; 2], &gone, &p).unwrap().copy.unwrap();
+        assert!(listed.ends_with("\n\n3 file non copiati: gli originali sono rimasti dov'erano.\n- a.jpg: made up\n- e altri 2"), "{listed}");
     }
 
     /// FINOP (Piero's P188, 23/12): the window of a move of which one file moved and one was only
@@ -1218,13 +1426,16 @@ mod tests {
         let _ = p.kept_why.set((crate::ftp::stopped::NAME, "sposta\u{1} prova".into()));
         let _ = p.begun.set(std::time::Instant::now().checked_sub(std::time::Duration::from_secs(2)).unwrap());
         for (lang, title, first, kept) in [
-            ("it", "Spostato in parte", "1 file spostato in /to/.\n\n2,0 MB in 2 s, ", ".\n\n1 file non spostato\nÈ stato copiato, ma l'originale è rimasto dov'era.\nMotivo: in sposta c'è « prova», un nome che comincia con uno spazio.\nSu questo server si può confondere con un altro nome, quindi lì EyeCanSee non elimina niente."),
-            ("en", "Partly moved", "1 file moved to /to/.\n\n2.0 MB in 2 s, ", ".\n\n1 file not moved\nIt was copied, but the original stayed where it was.\nReason: sposta contains “ prova”, a name that begins with a space.\nOn this server it could be mistaken for another name, so EyeCanSee deletes nothing there."),
+            ("it", "Spostato in parte", "1 file spostato in /to/.\n\n2,0 MB in ", ".\n\n1 file non spostato\nÈ stato copiato, ma l'originale è rimasto dov'era.\nMotivo: in sposta c'è « prova», un nome che comincia con uno spazio.\nSu questo server si può confondere con un altro nome, quindi lì EyeCanSee non elimina niente."),
+            ("en", "Partly moved", "1 file moved to /to/.\n\n2.0 MB in ", ".\n\n1 file not moved\nIt was copied, but the original stayed where it was.\nReason: sposta contains “ prova”, a name that begins with a space.\nOn this server it could be mistaken for another name, so EyeCanSee deletes nothing there."),
         ] {
             let part = super::quiet_copy(&crate::i18n::I18n::new(lang), true, ["/to/"; 2], &Ok(()), &p);
             assert_eq!((part.title.as_str(), part.warning), (title, true));
             let copy = part.copy.replace(crate::human::NBSP, " ");
-            assert!(copy.starts_with(first) && copy.ends_with(kept), "{copy}");
+            assert!(copy.ends_with(kept), "{copy}");
+            // "2 s, …", or some more on a slow computer: the clock goes on while the test does.
+            let secs = copy.strip_prefix(first).and_then(|c| c.split_once(" s, ")).and_then(|(secs, _)| secs.parse::<u64>().ok());
+            assert!(secs.is_some_and(|s| s >= 2), "{copy}");
             assert_eq!(part.text.split("\n\n").count(), 3, "{}", part.text);
         }
         // No file moved at all: the first sentence says they were copied, the title is the same.
@@ -1232,6 +1443,218 @@ mod tests {
         let part = super::quiet_copy(&crate::i18n::I18n::new("it"), true, ["/to/"; 2], &Ok(()), &p);
         assert_eq!(part.title, "Spostato in parte");
         assert!(part.copy.starts_with("2 file copiati in /to/.\n\n") && part.copy.contains("\n\n2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano."), "{}", part.copy);
+    }
+
+    /// D350: a move on an FTP server stopped by an error, some files only copied: why their originals
+    /// stayed is said right under them, before the error, and once; also with a list of files not
+    /// copied below. A phone gone is said first, and last how many did not arrive (P267), over that list
+    /// (D441). Made-up folder and names.
+    #[test]
+    fn a_stopped_move_says_why_its_originals_stayed() {
+        for (lang, top, kept, why, left) in [
+            ("en", "1 of 5 files moved to /to/ before it stopped.", "2 files not moved\nThey were copied, but the originals stayed where they were.", "Reason: sposta contains “ prova”, a name that begins with a space.\nOn this server it could be mistaken for another name, so EyeCanSee deletes nothing there.", "2 more files were not moved: they stayed where they were."),
+            ("it", "1 file su 5 spostati in /to/ prima dell'interruzione.", "2 file non spostati\nSono stati copiati, ma gli originali sono rimasti dov'erano.", "Motivo: in sposta c'è « prova», un nome che comincia con uno spazio.\nSu questo server si può confondere con un altro nome, quindi lì EyeCanSee non elimina niente.", "Altri 2 file non spostati: sono rimasti dov'erano."),
+        ] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let p = crate::transfer::Progress::default();
+            p.files.store(3, Ordering::Relaxed);
+            p.files_total.store(5, Ordering::Relaxed);
+            p.kept.store(2, Ordering::Relaxed);
+            let _ = p.kept_why.set((crate::ftp::stopped::NAME, "sposta\u{1} prova".into()));
+            for id in [crate::source::SILENT, crate::mtp::DISCONNECTED] {
+                p.failed.lock().unwrap().clear();
+                let stopped: Result<(), Error> = Err((id, "nas.example".into()));
+                let error = plain(&crate::save_dialogs::headed(&i18n.error_md(id, "nas.example"))).replace(crate::human::NBSP, " ");
+                let wanted = match id {
+                    crate::mtp::DISCONNECTED => format!("{error}\n\n{top}\n\n{kept}\n{why}\n\n{left}"),
+                    _ => format!("{top}\n\n{kept}\n{why}\n\n{error}"),
+                };
+                let alone = super::quiet_copy(&i18n, true, ["/to/"; 2], &stopped, &p).copy.replace(crate::human::NBSP, " ");
+                assert_eq!(alone, wanted, "{lang}: alone");
+                p.failed.lock().unwrap().push(("sposta/a.jpg".into(), ("error-source", "made up".into())));
+                let listed = super::transfer_notice(&i18n, true, ["Made-up", "/to/"], &stopped, &p).unwrap().copy.unwrap().replace(crate::human::NBSP, " ");
+                let list = if id == crate::mtp::DISCONNECTED { "\n- " } else { "\n\n" };
+                assert!(listed.starts_with(&format!("{wanted}{list}")) && listed.contains("a.jpg"), "{lang}: {listed}");
+                assert_eq!(listed.matches(why).count(), 1, "{lang}: said again: {listed}");
+            }
+        }
+    }
+
+    /// A stick pulled out while a move wrote on it, said by Windows with 55 (Windows 11, 27/12: 12 files,
+    /// 5 moved, 1 only copied, 6 not reached): once told of its disk (`stick::told`), the work stops as
+    /// with 433, and the window has every line, the files not moved too. Made-up name.
+    #[test]
+    fn a_move_stopped_by_a_disk_gone_has_every_line() {
+        let raw = "Unexpected (temporary) at write, context: { service: fs, path: to/a.jpg, size: 1048576, written: 6291456 } => uncategorized error, source: made up (os error 55)";
+        let told = ("error-detail", format!("{raw}{}", crate::stick::GONE));
+        let stopped: Result<(), Error> = Err(crate::stick::stops(&[], &told, None).unwrap());
+        let p = crate::transfer::Progress::default();
+        p.files.store(6, Ordering::Relaxed);
+        p.files_total.store(12, Ordering::Relaxed);
+        p.kept.store(1, Ordering::Relaxed);
+        for (lang, title, lines) in [
+            ("en", "Move stopped", ["The disk was disconnected.", "5 of 12 files moved to /to/ before it stopped.", "1 file not moved\nIt was copied, but the original stayed where it was.", "6 more files were not moved: they stayed where they were."]),
+            ("it", "Spostamento interrotto", ["Il disco è stato scollegato.", "5 file su 12 spostati in /to/ prima dell'interruzione.", "1 file non spostato\nÈ stato copiato, ma l'originale è rimasto dov'era.", "Altri 6 file non spostati: sono rimasti dov'erano."]),
+        ] {
+            let part = super::quiet_copy(&crate::i18n::I18n::new(lang), true, ["/to/"; 2], &stopped, &p);
+            assert_eq!((part.title.as_str(), part.copy.replace(crate::human::NBSP, " ")), (title, lines.join("\n\n")), "{lang}");
+        }
+    }
+
+    /// P267: one file alone not moved, under one only copied, and with none copied.
+    #[test]
+    fn one_file_not_moved_by_a_phone_gone() {
+        let gone: Result<(), Error> = Err((crate::mtp::DISCONNECTED, "made up".into()));
+        for (lang, more, alone) in [
+            ("en", "1 more file was not moved: it stayed where it was.", "1 file was not moved: it stayed where it was."),
+            ("it", "Un altro file non spostato: è rimasto dov'era.", "1 file non spostato: è rimasto dov'era."),
+        ] {
+            let p = crate::transfer::Progress::default();
+            p.files.store(2, Ordering::Relaxed);
+            p.files_total.store(3, Ordering::Relaxed);
+            for (kept, wanted) in [(1, more), (0, alone)] {
+                p.kept.store(kept, Ordering::Relaxed);
+                let copy = super::quiet_copy(&crate::i18n::I18n::new(lang), true, ["/to/"; 2], &gone, &p).copy;
+                assert_eq!(copy.rsplit("\n\n").next(), Some(wanted), "{lang}, {kept} only copied: {copy}");
+            }
+        }
+    }
+
+    /// A paste that brought `files` of its `total` files and left out `failed`, as it writes them down.
+    fn left_out_of(files: usize, total: usize, failed: &[(&str, Error)]) -> crate::transfer::Progress {
+        let p = crate::transfer::Progress::default();
+        p.files.store(files, Ordering::Relaxed);
+        p.files_total.store(total, Ordering::Relaxed);
+        p.left_files.store(failed.len(), Ordering::Relaxed);
+        *p.failed.lock().unwrap() = failed.iter().map(|(path, e)| (path.to_string(), e.clone())).collect();
+        p
+    }
+
+    /// The error of a paste stopped by a disk unplugged (`stick::stops`).
+    fn disk_gone() -> Error {
+        ("error-detail", crate::stick::GONE.to_string())
+    }
+
+    fn unread() -> Error {
+        ("error-detail", "made up".to_string())
+    }
+
+    /// D441 (27/12, a stick unplugged halfway): the window said "46 files not copied" over "13 items not
+    /// copied", with the originals said twice. The files not copied are counted once: with those copied
+    /// they make the total, and the names shown with "and N more" make that count, in Copy too. Copies
+    /// and moves, a disk and a phone. Made-up names.
+    #[test]
+    fn d441_the_files_not_copied_are_counted_once() {
+        let names: Vec<String> = (1..=13).map(|i| format!("made-up-{i:02}.jpg")).collect();
+        let failed: Vec<(&str, Error)> = names.iter().map(|n| (n.as_str(), unread())).collect();
+        let p = left_out_of(21, 80, &failed);
+        for (lang, cut, not, items, stayed, title) in [
+            ("en", false, "not copied", "items not", "stayed where they were", "59 files were not copied: the originals stayed where they were."),
+            ("en", true, "not moved", "13 files not", "stayed where they were", "59 files were not moved: they stayed where they were."),
+            ("it", false, "non copiat", "elementi non", "rimasti dov'erano", "59 file non copiati: gli originali sono rimasti dov'erano."),
+            ("it", true, "non spostat", "13 file non", "rimasti dov'erano", "59 file non spostati: sono rimasti dov'erano."),
+        ] {
+            for error in [disk_gone(), (crate::mtp::DISCONNECTED, "made up".to_string())] {
+                let n = super::transfer_notice(&crate::i18n::I18n::new(lang), cut, ["/to/"; 2], &Err(error), &p).unwrap();
+                assert!(n.text.contains(&format!("\n\n**{}**\n- ", md(title))), "{}", n.text);
+                for (said, shown, why) in [(plain(&n.text), 10, ""), (n.copy.unwrap(), 13, ": made up")] {
+                    let told: Vec<&str> = said.lines().filter(|l| l.contains(not)).collect();
+                    assert_eq!(told, [title], "{said}");
+                    let first = |line: &str| line.split(' ').find_map(|w| w.parse::<usize>().ok()).unwrap();
+                    assert!(said.lines().any(|l| l.contains("80") && first(l) == 21) && 21 + first(told[0]) == 80, "{said}");
+                    assert!(!said.contains(items) && said.matches(stayed).count() == 1, "{said}");
+                    let list: Vec<&str> = said.lines().filter_map(|l| l.strip_prefix("- ")).collect();
+                    let (more, listed) = list.split_last().unwrap();
+                    let wanted: Vec<String> = names[..shown].iter().map(|name| format!("{name}{why}")).collect();
+                    assert_eq!(listed, wanted, "{said}");
+                    assert_eq!(listed.len() + first(more), 59, "{said}");
+                    assert!(said.ends_with(more), "{said}");
+                }
+            }
+        }
+    }
+
+    /// D441: with no file left but those listed the count is said once, with no "and N more"; one file
+    /// alone in the singular. Under the files a move only copied, "more" files. Made-up names.
+    #[test]
+    fn d441_only_the_files_listed() {
+        let it = crate::i18n::I18n::new("it");
+        let said = |cut, p: &crate::transfer::Progress| super::transfer_notice(&it, cut, ["/to/"; 2], &Err(disk_gone()), p).unwrap().copy.unwrap().replace(crate::human::NBSP, " ");
+        let three = left_out_of(2, 5, &[("c.jpg", unread()), ("a.jpg", unread()), ("b.jpg", unread())]);
+        assert_eq!(said(false, &three), "Il disco è stato scollegato.\n\n2 file su 5 copiati in /to/ prima dell'interruzione.\n\n3 file non copiati: gli originali sono rimasti dov'erano.\n- a.jpg: made up\n- b.jpg: made up\n- c.jpg: made up");
+        let one = left_out_of(2, 3, &[("a.jpg", unread())]);
+        assert!(said(false, &one).ends_with("\n\n1 file non copiato: l'originale è rimasto dov'era.\n- a.jpg: made up"), "{}", said(false, &one));
+        // The photo without its .xmp is told before the count, which has the list under it.
+        three.kept.store(1, Ordering::Relaxed);
+        three.without_xmp.store(1, Ordering::Relaxed);
+        assert_eq!(said(true, &three), "Il disco è stato scollegato.\n\n1 file su 5 spostati in /to/ prima dell'interruzione.\n\n1 file non spostato\nÈ stato copiato, ma l'originale è rimasto dov'era.\n\nDi 1 foto manca il file .xmp: è rimasto dov'era.\n\nAltri 3 file non spostati: sono rimasti dov'erano.\n- a.jpg: made up\n- b.jpg: made up\n- c.jpg: made up");
+    }
+
+    /// D441: under the one count each file keeps its reason, in a few words in the window and whole in Copy.
+    #[test]
+    fn d441_the_reasons_stay() {
+        let p = left_out_of(1, 6, &[("a/c.jpg", unread()), ("a/b.jpg", (crate::fault::SERVER_CUT, "b.jpg\u{1}made up".into()))]);
+        let n = super::transfer_notice(&crate::i18n::I18n::new("en"), false, ["/to/"; 2], &Err(disk_gone()), &p).unwrap();
+        let title = "\n\n5 files were not copied: the originals stayed where they were.\n";
+        assert!(plain(&n.text).ends_with(&format!("{title}- a/b.jpg: the server stopped sending it before the end\n- a/c.jpg\n- and 3 more")), "{}", n.text);
+        let copy = n.copy.unwrap();
+        assert!(copy.contains(&format!("{title}- a/b.jpg: The server stopped sending ")) && copy.ends_with("(made up)\n- a/c.jpg: made up\n- and 3 more"), "{copy}");
+    }
+
+    /// D441, a guard: where the files not copied are not all of one kind, or are not all counted, the
+    /// window is the one of before: inside one phone, with a file gone (it did not stay where it was),
+    /// stopped by a server, at the end of the copy, with names refused, files not replaced, files never
+    /// tried, or more names than files counted (a photo with its `.xmp`). Made-up names.
+    #[test]
+    fn d441_the_other_windows_as_before() {
+        type Set<'a> = &'a dyn Fn(&crate::transfer::Progress);
+        let it = crate::i18n::I18n::new("it");
+        let (done, disk) = ("2 file su 5 copiati in /to/ prima dell'interruzione.", "Il disco è stato scollegato.");
+        let (rest, one) = ("2 file non copiati: gli originali sono rimasti dov'erano.", "1 elemento non copiato\n- a.jpg\n\nL'originale è rimasto dov'era.");
+        let gone = || Err(disk_gone());
+        let cases: [(Result<(), Error>, Set, Vec<&str>); 8] = [
+            (gone(), &|p| p.inside_phone.store(true, Ordering::Relaxed), vec![disk, done, one]),
+            (gone(), &|p| p.failed.lock().unwrap()[0].1 = (crate::source::NOT_FOUND, "a.jpg".into()), vec![disk, done, rest, "1 elemento non copiato\n- a.jpg: non c'è più"]),
+            (Err((crate::source::SILENT, "nas.example".into())), &|_| {}, vec![done, "Il server nas.example non risponde: controlla che sia acceso e raggiungibile, poi riprova.", one]),
+            (Ok(()), &|_| {}, vec!["2 file copiati in /to/.", one]),
+            (gone(), &|p| p.refused.lock().unwrap().push("x:y.jpg".into()), vec![disk, done, rest, "1 elemento non copiato per il nome\n- x:y.jpg\n\nIl suo nome non si può usare: è rimasto dov'era.", one]),
+            (gone(), &|p| p.not_replaced.lock().unwrap().push(("z.jpg".into(), "to/z.jpg".into(), unread())), vec![disk, done, rest, one]),
+            (gone(), &|p| p.never_tried.store(2, Ordering::Relaxed), vec![disk, done, rest, one, "La copia si è fermata dopo tre file di fila non arrivati interi: altri 2 file non sono stati copiati."]),
+            (gone(), &|p| { p.files.store(4, Ordering::Relaxed); p.failed.lock().unwrap().push(("a.jpg.xmp".into(), unread())) }, vec![disk, "4 file su 5 copiati in /to/ prima dell'interruzione.", "2 elementi non copiati\n- a.jpg\n- a.jpg.xmp\n\nGli originali sono rimasti dov'erano."]),
+        ];
+        for (i, (r, set, blocks)) in cases.into_iter().enumerate() {
+            let p = left_out_of(2, 5, &[("a.jpg", unread())]);
+            set(&p);
+            let text = plain(&super::transfer_notice(&it, false, ["/to/"; 2], &r, &p).unwrap().text).replace(crate::human::NBSP, " ");
+            let wanted = blocks.join("\n\n").replace("dov'era.\n\nLa copia", "dov'era.\nLa copia");
+            // The files not replaced have their own part after this one.
+            if i == 5 { assert!(text.starts_with(&format!("{wanted}\n\n")), "{text}") } else { assert_eq!(text, wanted, "case {i}") }
+        }
+    }
+
+    /// XMPDET: the photos without their `.xmp`, or with the old one, come last, one and many, with the
+    /// phone unplugged or silent. Not inside one phone, which may still end the file.
+    #[test]
+    fn photos_without_their_xmp_told() {
+        for (lang, old, one, two) in [
+            ("en", false, "The .xmp file of 1 photo is missing: it stayed where it was.", "The .xmp file of 2 photos is missing: it stayed where it was."),
+            ("en", true, "Next to 1 photo there is still the old .xmp file: the new one did not arrive.", "Next to 2 photos there is still the old .xmp file: the new one did not arrive."),
+            ("it", false, "Di 1 foto manca il file .xmp: è rimasto dov'era.", "Di 2 foto manca il file .xmp: è rimasto dov'era."),
+            ("it", true, "Accanto a 1 foto c'è ancora il file .xmp di prima: quello nuovo non è arrivato.", "Accanto a 2 foto c'è ancora il file .xmp di prima: quello nuovo non è arrivato."),
+        ] {
+            let p = crate::transfer::Progress::default();
+            p.files.store(2, Ordering::Relaxed);
+            p.files_total.store(3, Ordering::Relaxed);
+            let gone = |id| super::quiet_copy(&crate::i18n::I18n::new(lang), false, ["/to/"; 2], &Err((id, "made up".into())), &p).copy;
+            let count = if old { &p.old_xmp } else { &p.without_xmp };
+            for (id, n, wanted) in [(crate::mtp::DISCONNECTED, 1, one), ("error-phone-timeout", 2, two)] {
+                count.store(n, Ordering::Relaxed);
+                let copy = gone(id);
+                assert_eq!((copy.split("\n\n").count(), copy.rsplit("\n\n").next()), (4, Some(wanted)), "{copy}");
+            }
+            p.inside_phone.store(true, Ordering::Relaxed);
+            assert!(!gone(crate::mtp::DISCONNECTED).contains(".xmp"), "{lang}: inside the phone");
+        }
     }
 
     /// FINOP: the triangle and "partly" only when something asked was not done: an item answered

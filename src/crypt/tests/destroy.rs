@@ -12,7 +12,7 @@ fn checked(items: &[PathBuf], wanted: &Path) -> Checked {
 }
 
 /// What an open file holds now, its name gone or not.
-fn held(file: &mut std::fs::File) -> Vec<u8> {
+pub(super) fn held(file: &mut std::fs::File) -> Vec<u8> {
     let mut data = Vec::new();
     file.rewind().unwrap();
     file.read_to_end(&mut data).unwrap();
@@ -96,6 +96,41 @@ fn nothing_goes_without_the_encrypted_file() {
     }
 }
 
+/// Reading again after the audit 0.80.0, R15.1: a program that keeps the folder in step marks the
+/// encrypted file, not a byte of it changed: read again whole, it is the same, and the originals go.
+/// With another byte, and its size and date as before, nothing goes. Not on FAT, which has no such mark.
+#[test]
+fn an_encrypted_file_only_marked_is_read_again() {
+    for other in [false, true] {
+        let d = Dir::new(&format!("marked-{other}"));
+        let src = folder(&d);
+        let sealed = d.at("Trip.zip.age");
+        let ok = checked(std::slice::from_ref(&src), &sealed);
+        let (_, before) = list::open(&sealed).unwrap();
+        if other {
+            let mut data = std::fs::read(&sealed).unwrap();
+            *data.last_mut().unwrap() ^= 1;
+            std::fs::write(&sealed, data).unwrap();
+            std::fs::File::options().write(true).open(&sealed).unwrap().set_modified(before.modified.unwrap()).unwrap();
+        }
+        // The clock of the disk goes on by steps: until the mark is seen.
+        crate::test_wait::Wait::new().until("another mark on the encrypted file", || {
+            let may = sealed.metadata().unwrap().permissions();
+            let mut only = may.clone();
+            only.set_readonly(true);
+            std::fs::set_permissions(&sealed, only).unwrap();
+            std::fs::set_permissions(&sealed, may).unwrap();
+            list::open(&sealed).unwrap().1 != before
+        });
+        let done = destroy_with(ok, &Progress::default(), |_| OVER);
+        if other {
+            assert!(done.gone.is_empty() && done.left.iter().filter(|(_, why)| *why == Left::NoCopy).count() == 4, "{done:?}");
+        } else {
+            assert_eq!((done.gone.len(), done.left), (4, Vec::new()));
+        }
+    }
+}
+
 #[test]
 fn cancel_before_a_file_keeps_it() {
     let d = Dir::new("stop");
@@ -156,19 +191,48 @@ fn a_file_with_two_names() {
     std::fs::hard_link(&away, &b).unwrap();
     let mut open = std::fs::File::open(&b).unwrap();
     let done = destroy_with(checked(&[away.clone(), b.clone()], &d.at("two.zip.age")), &Progress::default(), |_| OVER);
-    assert_eq!(done.gone, [(away, Promise::Unsure(Why::OtherName)), (b, Promise::Gone)]);
+    // Written over with the last of its names: nobody can read it under the first either (audit 30/12 X30.5).
+    assert_eq!(done.gone, [(away, Promise::Gone), (b.clone(), Promise::Gone)]);
     assert!(done.left.is_empty());
     assert_ne!(held(&mut open), data);
+
+    // Of three names two: the third keeps it.
+    let (one, two, third) = (d.put("in/c", &data), d.at("in/d"), d.at("third"));
+    std::fs::hard_link(&one, &two).unwrap();
+    std::fs::hard_link(&one, &third).unwrap();
+    let done = destroy_with(checked(&[one.clone(), two.clone()], &d.at("three.zip.age")), &Progress::default(), |_| OVER);
+    assert_eq!(done.gone, [(one, Promise::Unsure(Why::OtherName)), (two, Promise::Unsure(Why::OtherName))]);
+    assert_eq!(std::fs::read(&third).unwrap(), data);
 }
 
-/// Written again with the same bytes, and its date put back by hand: another file all the same.
-#[cfg(target_os = "linux")]
+/// Audit 30/12 X30.3: the encrypted file is there, and the system does not let it be read: said with its
+/// words, not as gone or changed; the original stays.
+#[cfg(unix)]
+#[test]
+fn an_encrypted_file_that_cannot_be_opened_is_not_said_gone() {
+    use std::os::unix::fs::PermissionsExt;
+    crate::test_skip::as_a_user();
+    let d = Dir::new("sealed-shut");
+    let (src, sealed) = (d.put("in/a", b"made up"), d.at("a.age"));
+    let ok = checked(std::slice::from_ref(&src), &sealed);
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let done = destroy_with(ok, &Progress::default(), |_| OVER);
+    let why = std::io::Error::from_raw_os_error(13);
+    assert_eq!((done.gone.len(), done.left), (0, vec![(src.clone(), Left::hidden(&sealed, &why.to_string()))]));
+    assert_eq!(std::fs::read(&src).unwrap(), b"made up");
+}
+
+/// Written again with the same bytes, and its date put back by hand: another file all the same. On Windows
+/// on NTFS (audit 30/12 X30b.d7).
+#[cfg(any(target_os = "linux", windows))]
 #[test]
 fn the_same_bytes_and_date_written_again_stay() {
     let d = Dir::new("same");
     let src = d.put("a", b"the same");
     let date = src.metadata().unwrap().modified().unwrap();
     let ok = checked(std::slice::from_ref(&src), &d.at("a.age"));
+    // The clock of the disk goes on by steps: past the one the file was made at.
+    crate::test_wait::Wait::new().until("a later date on the disk", || d.put("clock", b"made up").metadata().unwrap().modified().unwrap() > date);
     std::fs::write(&src, b"the same").unwrap();
     std::fs::File::options().write(true).open(&src).unwrap().set_modified(date).unwrap();
     let done = destroy_with(ok, &Progress::default(), |_| OVER);
@@ -176,8 +240,8 @@ fn the_same_bytes_and_date_written_again_stay() {
     assert_eq!(std::fs::read(&src).unwrap(), b"the same");
 }
 
-/// The system deletes by name: a file that took the name while the original was written over stays,
-/// with its name, and is not in the encrypted file.
+/// The system gives a name by name: a file that took the original's just before stays, with its name,
+/// and is not in the encrypted file.
 #[test]
 fn another_file_under_the_name_is_not_deleted() {
     let d = Dir::new("swapped");
@@ -188,7 +252,7 @@ fn another_file_under_the_name_is_not_deleted() {
         return; // Windows does not let a file open so be moved
     }
     std::fs::write(&src, b"never encrypted").unwrap();
-    let r = originals::delete(&src, &d.at("in/.0123456789abcdef"), &open);
+    let r = originals::hide(&src, &d.at("in/.0123456789abcdef"), &open);
     assert!(cfg!(windows) || r == Err(Left::Changed), "{r:?}");
     assert_eq!(std::fs::read(&src).unwrap(), b"never encrypted");
     assert_eq!(tree_names(&d.at("in")), ["a"]);
@@ -219,30 +283,36 @@ fn a_refused_file_stays() {
     mode(&d.at("in"), 0o700);
 }
 
-/// Written over, and then not deleted: what is there is ruined, and is not told as left as it was.
+/// Written over, and then not deleted nor given its own name back: what is there is ruined, not told
+/// as left as it was, and where it is now is said.
 #[cfg(unix)]
 #[test]
 fn a_ruined_file_is_told() {
     use std::os::unix::fs::PermissionsExt;
     crate::test_skip::as_a_user();
     let d = Dir::new("ruined");
-    let data = bytes(48 << 20);
+    // Two pieces of `write_over`: held between them.
+    let data = bytes(2 << 20);
     let src = d.put("in/a", &data);
     let ok = checked(std::slice::from_ref(&src), &d.at("a.age"));
     let (p, dir) = (Progress::default(), d.at("in"));
     let mode = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    let (reached, go) = p.part_way(Phase::Destroying);
+    let mode = &mode;
     let done = std::thread::scope(|s| {
-        s.spawn(|| {
-            crate::test_wait::Wait::new().until("a part written over", || *p.phase.lock().unwrap() == Phase::Destroying && p.done.load(Ordering::Relaxed) > 0);
+        s.spawn(move || {
+            reached.recv_timeout(crate::test_wait::limit(60)).expect("a part written over");
             mode(0o500);
+            drop(go);
         });
         destroy_with(ok, &p, |_| OVER)
     });
     mode(0o700);
-    assert!(src.exists(), "deleted before its folder was closed");
-    assert!(matches!(&done.left[..], [(path, Left::Ruined(_))] if *path == src), "{done:?}");
-    assert!(std::fs::read(&src).unwrap() != data);
-    assert_eq!(tree_names(&dir), ["a"]);
+    let there = tree_names(&dir);
+    assert!(matches!(&there[..], [name] if originals::is_hidden(name)), "{there:?}, {done:?}");
+    let hidden = dir.join(&there[0]);
+    assert!(matches!(&done.left[..], [(path, Left::Ruined(why))] if *path == src && why.starts_with(hidden.to_str().unwrap())), "{done:?}");
+    assert!(std::fs::read(&hidden).unwrap() != data);
 }
 
 /// A file with holes is written elsewhere, and writing it over would fill them: only deleted.
@@ -286,4 +356,125 @@ fn promised_for_all_the_items() {
         assert_eq!(least(all.into_iter()), unknown);
     }
     assert_eq!(least([Promise::Flash, Promise::Gone].into_iter()), Promise::Flash);
+}
+
+/// What was done on this thread to the originals in `dir`, in order, since the last time (`part::step`).
+pub(super) fn steps(dir: &Path) -> Vec<&'static str> {
+    let all = part::STEPS.take();
+    all.into_iter().filter(|(what, path)| *what != "folder on the disk" || path == dir).map(|(what, _)| what).collect()
+}
+
+/// The hidden name is on the disk before a byte is written over, in the job and at the next start: a
+/// power cut then never gives a ruined file its own name back. Where nothing is written over, nobody
+/// waits for that.
+#[test]
+fn the_name_is_on_the_disk_before_it_is_written_over() {
+    const EACH: [&str; 3] = ["named", "folder on the disk", "written over"];
+    let d = Dir::new("order");
+    disk::pretend::mount(&d.0, "ext4");
+    let dir = d.at("in");
+    let two = |name: &str| checked(&[d.put("in/a", b"made up a"), d.put("in/b", b"made up b")], &d.at(name));
+    let ok = two("over.zip.age");
+    steps(&dir);
+    assert!(destroy_with(ok, &Progress::default(), |_| OVER).left.is_empty());
+    // The last one: those deleted, before the note goes.
+    assert_eq!(steps(&dir), [&EACH[..], &EACH, &EACH[1..2]].concat());
+    let ok = two("only deleted.zip.age");
+    steps(&dir);
+    assert!(destroy_with(ok, &Progress::default(), |_| (false, Promise::Gone)).left.is_empty());
+    assert_eq!(steps(&dir), ["named", "named", "folder on the disk"]);
+    // Cut short as it had its name: whether that is on the disk is not known at the next start.
+    let (hidden, note) = super::unfinished::cut(&d, &[d.put("in/a", b"made up a")], "cut.age", true);
+    steps(&dir);
+    crate::crypt::unfinished::finish(&note, &mut Vec::new());
+    assert!(!hidden.exists() && !note.exists());
+    assert_eq!(steps(&dir)[..2], EACH[1..]);
+}
+
+/// A folder that fails as its names are written: the original stays whole, with its own name, and is
+/// told. One that cannot be asked, as those of some disks: written over all the same.
+#[test]
+fn a_folder_that_fails_costs_the_original_nothing() {
+    let d = Dir::new("order-fails");
+    let src = d.put("in/a", b"made up");
+    let ok = checked(std::slice::from_ref(&src), &d.at("fails.age"));
+    part::FAILS.set(Some(d.at("in")));
+    let done = destroy_with(ok, &Progress::default(), |_| OVER);
+    part::FAILS.set(None);
+    assert!(done.gone.is_empty() && matches!(&done.left[..], [(path, Left::Refused(_))] if *path == src), "{done:?}");
+    assert!(std::fs::read(&src).unwrap() == b"made up" && tree_names(&d.at("in")) == ["a"]);
+    let ok = checked(std::slice::from_ref(&src), &d.at("cannot.age"));
+    steps(&d.at("in"));
+    part::NOT_SURE.set(true);
+    let done = destroy_with(ok, &Progress::default(), |_| OVER);
+    part::NOT_SURE.set(false);
+    assert!(done.left.is_empty() && !src.exists() && steps(&d.at("in")).contains(&"written over"), "{done:?}");
+}
+
+/// Audit 30/12 X30.1 (D500): the note with the hidden name is on the disk, its folder too, before a file has
+/// that name, and only then it is written over. A note that cannot be written (a full disk): no original
+/// is touched, each has its own name, and is told.
+#[test]
+fn nothing_is_touched_that_is_not_written_down() {
+    let d = Dir::new("written-down");
+    let notes = crate::crypt::unfinished::folder().unwrap();
+    for (over, fails) in [(true, false), (true, true), (false, true)] {
+        let src = d.put("in/a", b"made up");
+        let ok = checked(std::slice::from_ref(&src), &d.at(&format!("{over} {fails}.age")));
+        part::STEPS.take();
+        part::FAILS.set(fails.then(|| notes.clone()));
+        let done = destroy_with(ok, &Progress::default(), |_| (over, Promise::Gone));
+        part::FAILS.set(None);
+        let all = part::STEPS.take();
+        let at = |what: &str, path: Option<&Path>| all.iter().position(|(w, p)| *w == what && path.is_none_or(|path| p == path));
+        let (noted, named, ruined) = (at("folder on the disk", Some(&notes)), at("named", None), at("written over", None));
+        if fails {
+            assert!(done.gone.is_empty() && matches!(&done.left[..], [(path, Left::Refused(why))] if *path == src && !why.is_empty()), "over {over}: {done:?}");
+            assert_eq!((named, ruined), (None, None), "over {over}: {all:?}");
+            assert!(std::fs::read(&src).unwrap() == b"made up" && tree_names(&d.at("in")) == ["a"], "over {over}");
+        } else {
+            assert!(done.left.is_empty() && !src.exists(), "{done:?}");
+            assert!(noted.is_some() && noted < named && named < ruined, "{all:?}");
+        }
+    }
+}
+
+/// An original whose path is not text has no place in the note: it stays, and is told, the others go.
+/// The encrypted file in such a folder: all of them stay.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_path_that_cannot_be_written_down_keeps_its_original() {
+    use std::os::unix::ffi::OsStrExt;
+    let d = Dir::new("not-text");
+    let odd = d.at("in").join(std::ffi::OsStr::from_bytes(b"made up \xff"));
+    std::fs::create_dir_all(&odd).unwrap();
+    let stays = odd.join("a");
+    std::fs::write(&stays, b"made up a").unwrap();
+    let goes = d.put("in/b", b"made up b");
+    let done = destroy_with(checked(&[stays.clone(), goes.clone()], &d.at("two.zip.age")), &Progress::default(), |_| OVER);
+    assert_eq!(done.gone, [(goes, Promise::Gone)]);
+    assert!(matches!(&done.left[..], [(path, Left::Refused(why))] if *path == stays && !why.is_empty()), "{done:?}");
+    assert!(std::fs::read(&stays).unwrap() == b"made up a" && tree_names(&odd) == ["a"]);
+    let src = d.put("in/c", b"made up c");
+    let done = destroy_with(checked(std::slice::from_ref(&src), &odd.join("c.age")), &Progress::default(), |_| OVER);
+    assert!(done.gone.is_empty() && matches!(&done.left[..], [(path, Left::Refused(_))] if *path == src), "{done:?}");
+    assert_eq!(std::fs::read(&src).unwrap(), b"made up c");
+}
+
+/// A disk, or a folder, that refuses the hidden name (Windows: `crypt_name_refused_live`): the original
+/// is not touched, and is told.
+#[test]
+fn without_a_hidden_name_the_original_stays() {
+    let d = Dir::new("no-name");
+    let src = d.put("in/a", b"made up");
+    for over in [true, false] {
+        let ok = checked(std::slice::from_ref(&src), &d.at(&format!("{over}.age")));
+        steps(&d.at("in"));
+        originals::NO_NAME.set(true);
+        let done = destroy_with(ok, &Progress::default(), |_| (over, Promise::Gone));
+        originals::NO_NAME.set(false);
+        assert!(done.gone.is_empty() && matches!(&done.left[..], [(path, Left::Refused(_))] if *path == src), "over {over}: {done:?}");
+        assert!(!steps(&d.at("in")).contains(&"written over") && tree_names(&d.at("in")) == ["a"]);
+        assert_eq!(std::fs::read(&src).unwrap(), b"made up");
+    }
 }

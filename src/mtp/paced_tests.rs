@@ -94,25 +94,47 @@ fn sevens(size: u64, asked: Arc<AtomicUsize>) -> impl Stream<Item = std::io::Res
 /// `phone.upload` of `size` bytes as `name`, stopped dead half way, as when the cable is
 /// unplugged or EyeCanSee closed by force: nothing more is said to the phone.
 fn cut_short(rt: &tokio::runtime::Runtime, phone: &Phone, name: &str, size: u64, date: Option<SystemTime>) {
-    let half = sevens(size, Arc::default()).take((size / MIB / 2) as usize).chain(stream::pending());
-    let r = rt.block_on(async { tokio::time::timeout(Duration::from_millis(1500), phone.upload(&format!("{DCIM}{name}"), size, date, Box::pin(half))).await });
-    assert!(r.is_err(), "{name}: not cut short: {r:?}");
+    // Asked for more than the half, it has given all of that to the phone.
+    let taken = tokio::sync::Notify::new();
+    let no_more = stream::poll_fn(|_| {
+        taken.notify_one();
+        std::task::Poll::Pending
+    });
+    let half = sevens(size, Arc::default()).take((size / MIB / 2) as usize).chain(no_more);
+    let path = format!("{DCIM}{name}");
+    let r = rt.block_on(async {
+        tokio::select! {
+            r = phone.upload(&path, size, date, Box::pin(half)) => Some(r),
+            () = taken.notified() => None,
+            () = tokio::time::sleep(crate::test_wait::limit(60)) => panic!("{name}: half of it never taken"),
+        }
+    });
+    assert!(r.is_none(), "{name}: not cut short: {r:?}");
+}
+
+/// Waits until a file of `v` under a hidden name has `least` bytes.
+async fn hidden_with(v: &Virtual, least: u64) {
+    let wait = crate::test_wait::Wait::within(60);
+    while !v.names().iter().any(|n| n.starts_with(".EyeCanSee-part-") && std::fs::metadata(v.on_phone(n)).is_ok_and(|m| m.len() >= least)) {
+        wait.check(|| format!("a file under its hidden name: {:?}", v.names()));
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
 }
 
 /// One step of `f`: what it came to, if it is over.
-async fn step<F: Future + Unpin>(f: &mut F) -> std::task::Poll<F::Output> {
+pub(super) async fn step<F: Future + Unpin>(f: &mut F) -> std::task::Poll<F::Output> {
     std::future::poll_fn(|cx| std::task::Poll::Ready(std::pin::Pin::new(&mut *f).poll(cx))).await
 }
 
 /// While it lives, a listing of `DCIM` answered on this thread is looked at only once `go` says
-/// so, as when its task runs late (`part::answered`); 20 s after the first one anyway, so that no
-/// test hangs.
+/// so, as when its task runs late (`part::answered`); a minute after the first one anyway, so that
+/// no test hangs.
 struct Late;
 
 impl Late {
     fn until(go: impl Fn() -> bool + 'static) -> Self {
         let began = std::cell::OnceCell::new();
-        let held = move |dir: &str| dir == DCIM && !go() && began.get_or_init(std::time::Instant::now).elapsed() < Duration::from_secs(20);
+        let held = move |dir: &str| dir == DCIM && !go() && began.get_or_init(std::time::Instant::now).elapsed() < crate::test_wait::limit(60);
         part::HELD.with(|h| *h.borrow_mut() = Some(Box::new(held)));
         Late
     }
@@ -149,7 +171,9 @@ fn mt62_listings_and_thumbnails_while_a_big_file_goes() {
     let (asked, base, big) = (Arc::<AtomicUsize>::default(), format!("mtp://{}/", v.serial), format!("{DCIM}big.mp4"));
     let (sent, seen) = rt.block_on(async {
         let meanwhile = async {
+            let wait = crate::test_wait::Wait::new();
             while asked.load(Ordering::Relaxed) < 2 {
+                wait.check(|| "two pieces of the file asked for".into());
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
             let picture = format!("{DCIM}a.jpg");
@@ -181,7 +205,9 @@ fn mt62_listings_and_thumbnails_while_a_big_file_goes() {
             }
         };
         let meanwhile = async {
+            let wait = crate::test_wait::Wait::new();
             while read.load(Ordering::Relaxed) < MIB as usize {
+                wait.check(|| "the first MiB read from the phone".into());
                 tokio::task::yield_now().await;
             }
             phone.list(DCIM).await.unwrap();
@@ -276,9 +302,7 @@ fn mt62_a_listing_looked_at_late_never_takes_a_whole_file_for_a_rest() {
     let (moved, unseen) = rt.block_on(async {
         let listing = async {
             // Asked once the phone has taken some of the file, under its hidden name.
-            while !v.names().iter().any(|n| n.starts_with(".EyeCanSee-part-") && std::fs::metadata(v.on_phone(n)).is_ok_and(|m| m.len() > 0)) {
-                tokio::time::sleep(Duration::from_millis(1)).await;
-            }
+            hidden_with(&v, 1).await;
             phone.list(DCIM).await.unwrap().unseen
         };
         let moving = async {
@@ -379,6 +403,170 @@ fn mt62_a_listing_looked_at_late_does_not_bring_old_names_back() {
     assert_eq!((std::fs::read(v.on_phone("a.jpg")).ok().as_deref(), v.names()), (Some(&b"second"[..]), vec!["a.jpg".to_string()]));
 }
 
+/// The walk of a folder (what a copy of it reads first) answered before this app deletes a file
+/// there, and looked at after, does not bring the file's name back among those remembered. Its
+/// names were put there as the answer was looked at, after the phone's turn was let go and, for
+/// those after a folder, after everything below it was walked: a file deleted or renamed
+/// meanwhile was "there" again for the next call about it.
+#[test]
+fn a_walk_looked_at_late_does_not_bring_old_names_back() {
+    let v = Virtual::new("walk-late", redmi());
+    std::fs::write(v.on_phone("a.jpg"), b"made up").unwrap();
+    let (phone, rt) = (v.open(), rt());
+    let path = format!("{DCIM}a.jpg");
+    let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let ended = over.clone();
+    let _late = Late::until(move || ended.load(Ordering::Relaxed));
+    let p = crate::transfer::Progress::default();
+    let (walked, deleted) = rt.block_on(async {
+        let deleting = async {
+            // Once the walk has the folder's answer (or has failed).
+            while p.found.load(Ordering::Relaxed) == 0 && !over.load(Ordering::Relaxed) {
+                tokio::task::yield_now().await;
+            }
+            let deleted = phone.delete(&path).await;
+            over.store(true, Ordering::Relaxed);
+            deleted
+        };
+        let walking = async {
+            let walked = phone.walk(DCIM, &p).await;
+            over.store(true, Ordering::Relaxed);
+            walked
+        };
+        tokio::join!(walking, deleting)
+    });
+    assert_eq!((walked.map(|found| found.len()), deleted), (Ok(1), Ok(())), "(walked, deleted meanwhile)");
+    assert!(!phone.known(&path), "the name of the file deleted is remembered again");
+    assert_eq!(v.names(), [""; 0]);
+}
+
+/// TELUPL: a file of someone else that takes the name right after a paste saw it free, told by the
+/// phone as it comes: it stays as it is, with an upload that ends well, and with one that fails; the
+/// paste says "already exists", or why it failed, and nothing of it is left. It was deleted as the
+/// file to replace.
+#[test]
+fn telupl_a_file_come_meanwhile_is_not_deleted() {
+    for fails in [false, true] {
+        let v = Virtual::new(&format!("telupl-{fails}"), redmi());
+        let (phone, rt) = (v.open(), rt());
+        let path = format!("{DCIM}a.mp4");
+        let (theirs, teller, at) = (v.on_phone("a.mp4"), phone.clone(), path.clone());
+        let came = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = came.clone();
+        part::HELD.with(|held| {
+            *held.borrow_mut() = Some(Box::new(move |asked| {
+                if asked == at {
+                    count.set(count.get() + 1);
+                    std::fs::write(&theirs, b"theirs").unwrap();
+                    // As its event does: no folder stays read whole.
+                    super::cache::added(&mut teller.complete.lock().unwrap());
+                }
+                false
+            }))
+        });
+        let (tx, rx) = tokio::sync::mpsc::channel(BIG as usize / MIB as usize);
+        for i in 0..BIG / MIB {
+            let cut = fails && i == 3;
+            tx.try_send(if cut { Err(std::io::Error::other("the reader stopped")) } else { Ok(Bytes::from(vec![7u8; MIB as usize])) }).unwrap();
+            if cut {
+                break;
+            }
+        }
+        drop(tx);
+        let sent = rt.block_on(Store::Mtp(phone).write_chunks_as(&path, BIG, rx, true, None));
+        part::HELD.with(|held| *held.borrow_mut() = None);
+        assert_eq!(came.get(), 1, "the file did not come in between");
+        assert_eq!(std::fs::read(v.on_phone("a.mp4")).ok().as_deref(), Some(&b"theirs"[..]), "fails {fails}: {sent:?}");
+        assert_eq!(v.names(), ["a.mp4"], "fails {fails}");
+        let e = sent.unwrap_err();
+        assert_eq!(e.0 == "error-exists", !fails, "{e:?}");
+    }
+}
+
+/// A copy the phone makes inside itself, under a name a paste saw free (TELCOP): a file that takes
+/// the name before the copy stays, and nothing else is left. In another folder with the same name
+/// and with another one, and in the same folder.
+#[test]
+fn telcop_a_file_come_before_the_copy_is_not_replaced() {
+    come_at(1, &["Pictures/a.jpg", "Pictures/b.jpg", "DCIM/b.jpg"]);
+}
+
+/// The same with a file that takes the name while the phone copies.
+#[test]
+fn telcop_a_file_come_while_the_phone_copies_is_not_replaced() {
+    come_at(2, &["Pictures/b.jpg", "DCIM/b.jpg"]);
+}
+
+/// `DCIM/a.jpg` copied as each of `dests`, taken by another file at the look `moment` of the copy.
+fn come_at(moment: usize, dests: &[&str]) {
+    for (n, dest) in dests.iter().enumerate() {
+        let what = format!("{dest}, come at look {moment}");
+        let v = Virtual::new(&format!("telcop-{moment}-{n}"), redmi());
+        std::fs::create_dir(v.root.join("phone/Pictures")).unwrap();
+        std::fs::write(v.on_phone("a.jpg"), b"ours").unwrap();
+        let (phone, rt) = (v.open(), rt());
+        let path = format!("Internal storage/{dest}");
+        let (theirs, teller, at) = (v.root.join("phone").join(dest), phone.clone(), path.clone());
+        let looks = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = looks.clone();
+        part::HELD.with(|held| {
+            *held.borrow_mut() = Some(Box::new(move |asked| {
+                if asked == at {
+                    count.set(count.get() + 1);
+                    if count.get() == moment {
+                        std::fs::write(&theirs, b"theirs").unwrap();
+                        // As its event does: no folder stays read whole.
+                        super::cache::added(&mut teller.complete.lock().unwrap());
+                    }
+                }
+                false
+            }))
+        });
+        let copied = rt.block_on(phone.copy_inside_new(&format!("{DCIM}a.jpg"), &path, &std::sync::atomic::AtomicBool::new(false)));
+        part::HELD.with(|held| *held.borrow_mut() = None);
+        assert!(looks.get() >= moment, "{what}: the file did not come");
+        assert_eq!(std::fs::read(v.root.join("phone").join(dest)).ok().as_deref(), Some(&b"theirs"[..]), "{what}: {copied:?}");
+        assert_eq!(copied, Err(("error-exists", crate::source::name(&path).to_string())), "{what}");
+        assert_eq!(std::fs::read(v.on_phone("a.jpg")).unwrap(), b"ours", "{what}: the original");
+        let mut all = v.names();
+        all.extend(std::fs::read_dir(v.root.join("phone/Pictures")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()));
+        assert_eq!(all, ["a.jpg", crate::source::name(&path)], "{what}: left");
+    }
+}
+
+/// CARFAN: a folder too far down for the phone's disk, its name a good one, is not asked for: a phone
+/// lists it for good, though it did not make it (`not_made` has each one asked for and refused). It
+/// is said not made, as before; one still within what the disk takes is made, and the empty file
+/// that asked is gone. The disk is that of this computer, whose paths end at 4096 bytes too.
+#[cfg(target_os = "linux")]
+#[test]
+fn carfan_a_folder_too_far_down_is_not_asked_for() {
+    let v = Virtual::new("carfan", redmi());
+    let (phone, rt) = (v.open(), rt());
+    let mut far = DCIM.to_string();
+    let on_disk = |path: &str| v.on_phone(path.strip_prefix(DCIM).unwrap());
+    // Room below it for a name of 20 bytes, not for one of 200.
+    while let left @ 1.. = (4096 - 100_usize).saturating_sub(on_disk(&far).as_os_str().len()) {
+        far += &format!("{}/", "d".repeat((left - 1).clamp(1, 200)));
+        rt.block_on(phone.create_dir(&far)).unwrap();
+    }
+    assert!(part::asked_first(&far), "{} bytes: a shorter folder for the tests is needed", far.len());
+    let (made, refused) = (format!("{far}{}/", "m".repeat(20)), format!("{far}{}/", "r".repeat(200)));
+    assert_eq!(rt.block_on(phone.create_dir(&made)), Ok(()));
+    assert_eq!(rt.block_on(phone.create_dir(&refused)), Err((super::UNEXPLAINED, "r".repeat(200))));
+    assert!(phone.not_made.lock().unwrap().is_empty(), "the phone was asked for a folder it cannot make");
+    // A file: refused before any of its bytes, and one that fits arrives whole.
+    let asked = Arc::<AtomicUsize>::default();
+    let sent = rt.block_on(phone.upload_new(&format!("{far}{}", "f".repeat(200)), BIG, None, sevens(BIG, asked.clone())));
+    assert_eq!((sent, asked.load(Ordering::Relaxed)), (Err((super::UNEXPLAINED, "f".repeat(200))), 0), "(outcome, chunks read)");
+    let fits = format!("{far}{}", "g".repeat(20));
+    assert_eq!(rt.block_on(phone.upload_new(&fits, 3 * MIB, None, sevens(3 * MIB, Arc::default()))), Ok(()));
+    assert_eq!(std::fs::metadata(on_disk(&fits)).unwrap().len(), 3 * MIB);
+    std::fs::remove_file(on_disk(&fits)).unwrap();
+    let there: Vec<_> = std::fs::read_dir(on_disk(&far)).unwrap().map(|e| e.unwrap()).map(|e| (e.file_name().into_string().unwrap(), e.path().is_dir())).collect();
+    assert_eq!(there, [("m".repeat(20), true)]);
+}
+
 /// A phone that does not rename gets the file in one piece, under its own name.
 #[test]
 fn mt62_a_phone_that_does_not_rename_gets_one_piece() {
@@ -400,7 +588,7 @@ fn hidden_while_sent(v: &Virtual, rt: &tokio::runtime::Runtime, phone: &Phone, n
 }
 
 /// Moved to a phone that refuses the last rename (here a folder takes the name on the phone's
-/// disk): the error names the file, the original stays, nothing hidden is left. Defect 3: the
+/// disk) and does not say why: the file is left out, named, the original stays, nothing hidden is left. Defect 3: the
 /// phone still renames, which is asked at once with another hidden name, so the next files go in
 /// windows as before, and only then their originals go; one name refused left every file after it
 /// in one piece.
@@ -411,26 +599,27 @@ fn mt62_a_move_not_renamed_keeps_the_original() {
     let (pc, from) = on_pc(&v, &["a.mp4", "b.mp4"]);
     let (phone, rt) = (v.open(), rt());
     let to = Store::Mtp(phone.clone());
-    let moved = |name: &str| {
+    let moved = async |name: &str| {
         let clip = Clip { op: from.clone(), base: "/".into(), paths: vec![name.to_string()], cut: true, text: String::new() };
-        rt.block_on(run(&clip, &to, &format!("mtp://{}/", v.serial), DCIM, &std::collections::HashMap::new(), &Progress::default())).1
+        let p = Progress::default();
+        let r = run(&clip, &to, &format!("mtp://{}/", v.serial), DCIM, &std::collections::HashMap::new(), &p).await.1;
+        r.map(|()| p.failed.into_inner().unwrap())
     };
-    let over = std::sync::atomic::AtomicBool::new(false);
-    let a = std::thread::scope(|s| {
-        s.spawn(|| {
-            while !over.load(Ordering::Relaxed) && !v.names().iter().any(|n| n.starts_with(".EyeCanSee-part-")) {
-                std::thread::yield_now();
-            }
+    // The folder takes the name while the file waits half way under its hidden name.
+    let a = rt.block_on(async {
+        let go = Arc::new(tokio::sync::Semaphore::new(0));
+        let taking = async {
+            hidden_with(&v, 0).await;
             std::fs::create_dir(v.on_phone("a.mp4")).unwrap();
             std::fs::write(v.on_phone("a.mp4/in-it"), b"").unwrap();
-        });
-        let a = moved("a.mp4");
-        over.store(true, Ordering::Relaxed);
-        a
+            go.close();
+        };
+        tokio::join!(crate::source::HALF_WAY.scope(go.clone(), moved("a.mp4")), taking).0
     });
-    assert!(a.as_ref().is_err_and(|e| e.1.contains("a.mp4")), "the error names the file: {a:?}");
+    let name = || "a.mp4".to_string();
+    assert_eq!(a, Ok(vec![(name(), (super::UNEXPLAINED, name()))]), "left out, named");
     assert_eq!((pc.join("a.mp4").exists(), v.names()), (true, vec!["a.mp4".to_string()]), "the original stays, nothing hidden");
-    assert_eq!(moved("b.mp4"), Ok(()));
+    assert_eq!(rt.block_on(moved("b.mp4")), Ok(Vec::new()));
     assert_eq!(std::fs::metadata(v.on_phone("b.mp4")).unwrap().len(), BIG);
     assert_eq!((pc.join("b.mp4").exists(), v.names()), (false, vec!["a.mp4".to_string(), "b.mp4".to_string()]));
     let (hidden, _, sent) = hidden_while_sent(&v, &rt, &phone, "c.mp4");
@@ -464,6 +653,28 @@ fn mt62_a_name_the_phone_may_refuse_is_not_sent_first() {
     assert_eq!((hidden, sent), (true, Ok(())), "(in windows under a hidden name, sent) an ordinary name after them");
 }
 
+/// A folder's name the phone may refuse is asked before the folder is (24/12): refused, it is said
+/// as a file's name, and nothing is there; taken, the folder is made, nothing left of the asking.
+/// The names of `mt62_a_name_the_phone_may_refuse_is_not_sent_first`, each refused by one system.
+/// One that ends with a dot is refused, whatever else is there (D322).
+#[test]
+fn a_folder_name_the_phone_may_refuse_is_asked_first() {
+    let v = Virtual::new("folder-names", redmi());
+    let (phone, rt) = (v.open(), rt());
+    let (long, what) = ("\u{e8}".repeat(200), "what?".to_string());
+    let (refused, taken) = if cfg!(windows) { (what, long) } else { (long, what) };
+    let made = |name: &str| rt.block_on(phone.create_dir(&format!("{DCIM}{name}/")));
+    assert_eq!(made(&refused), Err((super::NAME_REFUSED, refused.clone())));
+    assert_eq!(v.names(), [""; 0], "left by a name refused");
+    assert_eq!(made(&taken), Ok(()));
+    assert!(v.on_phone(&taken).is_dir());
+    assert_eq!(v.names(), std::slice::from_ref(&taken));
+    if cfg!(not(windows)) {
+        assert_eq!((made("album"), made("album.")), (Ok(()), Err((super::NAME_REFUSED, "album.".to_string()))));
+        assert_eq!(v.names(), ["album".to_string(), taken]);
+    }
+}
+
 /// A name taken on the phone while the file is written: "already exists", the file there as it
 /// was, nothing hidden left.
 #[test]
@@ -491,14 +702,19 @@ fn mt62_replace_and_save_never_lose_the_original() {
     let v = Virtual::new("replace", redmi());
     let path = format!("{DCIM}a.mp4");
     std::fs::write(v.on_phone("a.mp4"), b"original").unwrap();
+    let taken = Arc::new(tokio::sync::Notify::new());
     let receive = |size: u64, stops: bool| {
         let (tx, rx) = tokio::sync::mpsc::channel(4);
+        let taken = taken.clone();
         tokio::spawn(async move {
             let mut data = sevens(size, Arc::default()).take(if stops { (size / MIB / 2) as usize } else { usize::MAX });
             while let Some(c) = data.next().await {
                 let _ = tx.send(c).await;
             }
             if stops {
+                // The half given all taken by the write: it waits for more.
+                let _all = tx.reserve_many(tx.max_capacity()).await;
+                taken.notify_one();
                 std::future::pending::<()>().await;
             }
         });
@@ -507,7 +723,14 @@ fn mt62_replace_and_save_never_lose_the_original() {
     let (op, rt) = (Store::Mtp(v.open()), rt());
     let cut = rt.block_on(async {
         let write = crate::replace::write_replacing(&op, &path, BIG, receive(BIG, true), Some(true), None, Some(then()));
-        tokio::time::timeout(Duration::from_millis(1500), write).await.is_err()
+        let half = async {
+            taken.notified().await;
+            hidden_with(&v, 1).await;
+        };
+        tokio::select! {
+            _ = write => false,
+            () = half => true,
+        }
     });
     drop((op, rt));
     assert!(cut, "the write not cut short");

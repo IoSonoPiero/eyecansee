@@ -72,6 +72,7 @@ fn tab_stays_in_the_guide_over_the_detached_tools() {
     let mut h = guide_over_the_tools("keys-guide-tools", true);
     tab_and_arrows(&mut h, modal("help-window"), &|a: &App| a.help.open && a.editor.is_some(), 3, true);
     arrows_go_through_the_list(&mut h, "detached");
+    both_ways(&mut h, "guide", 20);
 }
 
 /// #423 (P20, steps 14-15): the guide (F1) open over the editor, its tools in their column on the

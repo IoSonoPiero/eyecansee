@@ -14,7 +14,7 @@ use crate::sidecar::Sidecar;
 use crate::source::{self, Store};
 
 /// A first read so small, and reads so cheap, that every plan walks in several rounds.
-const STRESS: Reading = Reading { fill: 0, head: 1024, cost: 0 };
+const STRESS: Reading = Reading { fill: 0, head: 1024, cost: 0, rounds: super::ROUNDS };
 
 /// The fills of the bytes not read.
 const FILLS: [u8; 2] = [0, 0xA5];
@@ -163,7 +163,7 @@ fn jxl_boxes_after_the_codestream() {
 #[cfg(feature = "magick")]
 #[test]
 fn psd_from_its_resources() {
-    let bytes = crate::psd::encode(&noise(500, 400), &jpeg(64, 64, true)).unwrap();
+    let bytes = crate::psd::encode(&noise(500, 400), &jpeg(64, 64, true), false).unwrap();
     same_from_pieces("a.psd", &bytes);
 }
 

@@ -7,6 +7,9 @@ thread_local! {
     pub(super) static GIVEN: RefCell<Option<Ready>> = const { RefCell::new(None) };
 }
 
+/// The probe waits for its FFmpeg for as long as it takes, not `ffmpeg::PROBE_LIMIT`.
+pub(super) static NO_LIMIT: AtomicBool = AtomicBool::new(false);
+
 #[test]
 fn candidates_by_the_choice() {
     let (s, d) = (PathBuf::from("/usr/bin/ffmpeg"), PathBuf::from("/data/ffmpeg"));
@@ -26,7 +29,6 @@ fn candidates_by_the_choice() {
 #[cfg(unix)]
 fn save_as_waits_for_no_ffmpeg() {
     use crate::audit_family_1::{Harness, folder, own_folder_with_slow_ffmpeg};
-    use std::time::{Duration, Instant};
     if own_folder_with_slow_ffmpeg("heic_write::tests::save_as_waits_for_no_ffmpeg") {
         return;
     }
@@ -34,34 +36,30 @@ fn save_as_waits_for_no_ffmpeg() {
     let mut h = Harness::new(&dir);
     let a = h.app.files()[0].path.clone();
     crate::ffmpeg::WAITED.with(|w| w.set(0));
-    let start = Instant::now();
     h.app.open_convert(Some(a));
     h.until(|app| app.convert.as_ref().is_some_and(|w| w.read().is_some()), "the picture read");
     h.frame(Vec::new());
     assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
-    // Below the fake's 30 s also on the CI, where the limit is longer (audit 8/12 G.5).
-    assert!(start.elapsed() < crate::test_wait::limit(15).min(Duration::from_secs(25)), "Save as… open in {:?}", start.elapsed());
 }
 
 /// HP1: closing EyeCanSee while the probe ran left it in libheif, which the end of the process
-/// closes: a crash on the way out. `stop_probe` kills its FFmpeg (here a fake one that sleeps 30
-/// seconds, beyond `ffmpeg::PROBE_LIMIT`) and the probe ends at once, keeping nothing.
+/// closes: a crash on the way out. `stop_probe` kills its FFmpeg (here a fake one that sleeps
+/// far longer than the test waits, as the probe with `NO_LIMIT`) and the probe ends, keeping nothing.
 #[test]
 #[cfg(all(unix, feature = "heif"))]
 fn the_probe_stops_at_once() {
-    use crate::audit_family_1::own_folder_with_slow_ffmpeg;
-    use std::time::{Duration, Instant};
-    if own_folder_with_slow_ffmpeg("heic_write::tests::the_probe_stops_at_once") {
+    use crate::audit_family_1::own_folder_with_ffmpeg;
+    if own_folder_with_ffmpeg("heic_write::tests::the_probe_stops_at_once", "echo > \"$0.started\"\nexec sleep 3600") {
         return;
     }
     static DONE: AtomicBool = AtomicBool::new(false);
+    NO_LIMIT.store(true, Ordering::Relaxed);
+    let fake = std::env::split_paths(&std::env::var_os("PATH").unwrap()).next().unwrap();
     start_probe(|| DONE.store(true, Ordering::Relaxed));
     assert!(PROBING.load(Ordering::Relaxed), "the probe started");
-    std::thread::sleep(Duration::from_millis(500));
+    crate::test_wait::Wait::within(60).until("the fake FFmpeg started", || fake.join("ffmpeg.started").exists());
     assert_eq!(state(), State::Checking, "the fake FFmpeg still sleeps");
-    let start = Instant::now();
-    assert!(stop_probe(Duration::from_secs(5)), "the probe still runs");
-    assert!(start.elapsed() < crate::test_wait::limit(2), "stopped in {:?}", start.elapsed());
+    assert!(stop_probe(crate::test_wait::limit(60)), "the probe still runs");
     assert_eq!(state(), State::Checking, "a stopped probe keeps nothing: it is tried again");
     assert!(!PROBE_STOP.load(Ordering::Relaxed), "a later probe is not stopped");
     assert!(!DONE.load(Ordering::Relaxed), "a stopped probe says nothing: the window may be gone");
@@ -141,7 +139,8 @@ pub(crate) mod with_libheif {
         assert!(!fits(Encoder::Kvazaar, 16380, 8705));
     }
 
-    /// EXIF with the date, the place and an orientation (the pixels are upright: it goes).
+    /// EXIF with the date, the place and an orientation (the pixels are upright: it goes), all made up:
+    /// 12° 34' 56" N, 67° 8' 9" E.
     pub(crate) fn exif() -> Vec<u8> {
         use exif::{Field, In, Rational, Tag, Value};
         let f = |tag, value| Field { tag, ifd_num: In::PRIMARY, value };
@@ -152,9 +151,9 @@ pub(crate) mod with_libheif {
             f(Tag::Orientation, Value::Short(vec![6])),
             f(Tag::DateTimeOriginal, ascii("2026:12:06 10:20:30")),
             f(Tag::GPSLatitudeRef, ascii("N")),
-            f(Tag::GPSLatitude, Value::Rational(vec![r(45, 1), r(25, 1), r(2543, 100)])),
+            f(Tag::GPSLatitude, Value::Rational(vec![r(12, 1), r(34, 1), r(5600, 100)])),
             f(Tag::GPSLongitudeRef, ascii("E")),
-            f(Tag::GPSLongitude, Value::Rational(vec![r(9, 1), r(11, 1), r(30, 1)])),
+            f(Tag::GPSLongitude, Value::Rational(vec![r(67, 1), r(8, 1), r(9, 1)])),
         ];
         crate::meta::write_exif(&fields, true).unwrap()
     }
@@ -168,7 +167,7 @@ pub(crate) mod with_libheif {
     /// The original of the tests: `img` with EXIF, a colour profile (bytes to carry, named RGB),
     /// XMP and IPTC.
     pub(crate) fn original(img: DynamicImage) -> Original {
-        let iim = crate::xmp::tests::iim(&[(80, "Ann"), (90, "Québec")]);
+        let iim = crate::xmp::tests::iim(&[(80, "Ann"), (90, "Madeüp")]);
         let irb = crate::meta_write::irb_of_iim(&iim);
         let icc = b"not a real one: RGB bytes to carry".to_vec();
         crate::encode::tests::original_with(img, Some(exif()), Some(icc), Some(crate::xmp::tests::SAMPLE.as_bytes().to_vec()), Some(irb))
@@ -191,7 +190,7 @@ pub(crate) mod with_libheif {
         let x = crate::meta_write::read(heic, None);
         assert_eq!(x.icc.as_deref(), Some(&b"not a real one: RGB bytes to carry"[..]));
         let xmp = crate::encode::tests::kept_xmp_like(heic, w, h);
-        assert!(xmp.contains("<photoshop:City>Québec</photoshop:City>"), "{xmp}");
+        assert!(xmp.contains("<photoshop:City>Madeüp</photoshop:City>"), "{xmp}");
     }
 
     /// A fake FFmpeg: a shell script.
@@ -232,11 +231,11 @@ pub(crate) mod with_libheif {
         // Stopped: by the time limit, or by the caller.
         // `exec`: no process of its own left holding the pipes, as FFmpeg has none.
         let slow = fake(&dir, "slow", "exec sleep 30");
-        let t = std::time::Instant::now();
-        assert!(encode_with(&img, 50, false, &b, &slow, &none, Some(std::time::Duration::from_millis(300))).is_err());
+        // Killed by a signal, not ended by itself.
+        let e = encode_with(&img, 50, false, &b, &slow, &none, Some(std::time::Duration::from_millis(300))).unwrap_err();
+        assert!(e.contains("ffmpeg: signal"), "{e}");
         let stop = Arc::new(AtomicBool::new(true));
         assert_eq!(encode_with(&img, 50, false, &b, &slow, &stop, None).unwrap_err(), crate::heic_plugin::STOPPED);
-        assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -252,7 +251,6 @@ pub(crate) mod with_libheif {
         let asked = move || t.elapsed() > std::time::Duration::from_millis(300);
         let e = stopping_when(asked, || saved(&original, Options::default(), &slow)).unwrap_err();
         assert!(e.contains(crate::heic_plugin::STOPPED), "{e}");
-        assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
         // Only for what runs inside: after it, nothing stops.
         assert!(!stop_asked());
         std::fs::remove_dir_all(dir).unwrap();

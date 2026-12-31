@@ -33,6 +33,18 @@ impl Stamp {
         let of_file = |s: &Self| (s.len, s.modified, s.node.map(|(disk, number, ..)| (disk, number)));
         of_file(self) == of_file(now)
     }
+
+    /// Whether `now` is the file expected as `self` says; one `undated` changes meanwhile.
+    pub(super) fn is(&self, now: &Self) -> bool {
+        self == now || (cfg!(windows) && matches!(self.node, Some((_, _, 0, 0))) && self.renamed(now))
+    }
+
+    /// Without when anything of it changed last: what is known, from one of its names being deleted, of a file
+    /// with another, which Windows changes only once that is over.
+    #[cfg(windows)]
+    pub(super) fn undated(self) -> Self {
+        Self { node: self.node.map(|(disk, number, ..)| (disk, number, 0, 0)), ..self }
+    }
 }
 
 /// A file or a folder to encrypt.
@@ -128,6 +140,29 @@ fn below(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 /// has it open to write, and none can while it is read.
 pub(super) fn open(path: &Path) -> std::io::Result<(File, Stamp)> {
     open_as(path, File::options().read(true))
+}
+
+/// How the file at `path` is, itself and not what a link leads to, opened without reading it: also one
+/// that cannot be opened for that, in use by another program (Windows) or by its permissions (Linux).
+pub(super) fn peek(path: &Path) -> std::io::Result<(File, Stamp)> {
+    let mut how = File::options();
+    how.read(true);
+    #[cfg(target_os = "linux")]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut how, libc::O_PATH | libc::O_NOFOLLOW);
+    #[cfg(all(unix, not(target_os = "linux")))]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut how, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES};
+        std::os::windows::fs::OpenOptionsExt::access_mode(&mut how, FILE_READ_ATTRIBUTES);
+        std::os::windows::fs::OpenOptionsExt::custom_flags(&mut how, FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = how.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let stamp = Stamp::of(&file)?;
+    Ok((file, stamp))
 }
 
 /// `open`, for what `how` says.

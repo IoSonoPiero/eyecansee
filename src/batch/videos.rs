@@ -21,17 +21,23 @@ pub(super) async fn video(op: &Store, path: &str, (out, dest, taken): (&Store, &
     let (Some(mut v), Some(probe)) = (job.video.clone(), probe) else { return Err((SKIP_VIDEO, name)) };
     // Asked before the download: after it only the extension may change (a copy into MKV).
     p.fits(&ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext))?;
-    let input = Input::fetch(op, path, (out, dest), p).await?;
+    let mut input = Input::fetch(op, path, (out, dest), p).await?;
     let (program, file) = (probe.program.clone(), input.file.clone());
     let tracks = tokio::task::spawn_blocking(move || crate::ffmpeg_tracks::Tracks::read(&program, &file)).await.unwrap_or_default();
     // Copied as it is: into a container that holds its streams (`video_copy`), MKV otherwise.
     if v.encoder == "copy" {
         v.container = crate::video_copy::for_file(v.container, &name, &tracks);
     }
-    let new_name = source::free_name(taken, &ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext));
-    let mut output = Output::free(out, dest, &new_name, &name).await?;
+    let new_name = out.free_name(taken, &ext(&name, crate::ffmpeg::CONTAINERS[v.container].ext));
     let tags = if v.meta { crate::video_read::track_tags(op, path).await } else { Vec::new() };
-    let r = run_ffmpeg(probe, &v, job, &input, &output, (&tags, &tracks), crate::audio_job::PUT).await;
+    let (mut output, r) = loop {
+        let output = Output::free(out, dest, &new_name, &name, input.aside).await?;
+        input.placed(std::slice::from_ref(&output));
+        let r = run_ffmpeg(probe, &v, job, &input, &output, (&tags, &tracks), crate::audio_job::PUT).await;
+        if !input.again_on_stick(&r) {
+            break (output, r);
+        }
+    };
     let left_out = if r.is_ok() { crate::ffmpeg_tracks::LeftOut::of(&v, &tracks) } else { Default::default() };
     let data = r.as_ref().map_or(DataTracks::Nothing, |k| k.1);
     let phases = input.phases.clone();
@@ -94,15 +100,21 @@ pub(super) async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::
     let preview = keeps_camera_preview(v, job.turn) && has(crate::mp4::has_camera_preview).await;
     let data = v.meta && has(crate::mp4_data::has_data_tracks).await;
     let holds = matches!(crate::ffmpeg::CONTAINERS[v.container].muxer, "mp4" | "mov");
+    // Frames encoded again: no picture among the tags goes with them, into any container (R21.1).
+    let mut written = tags.0.to_vec();
+    if v.meta && v.encoder != "copy" {
+        let (program, file) = (probe.program.clone(), input.file.clone());
+        written.extend(tokio::task::spawn_blocking(move || crate::mp4::tags::pictures_off(&program, &file)).await.unwrap_or_default());
+    }
     let args = |on_card, moov_last: bool| {
-        let a = crate::ffmpeg::args(v, job.size, job.enlarge, job.turn, on_card, (&input.file.to_string_lossy(), &output.file.to_string_lossy()), &probe.audio, tags);
+        let a = crate::ffmpeg::args(v, job.size, job.enlarge, job.turn, on_card, (&input.file.to_string_lossy(), &output.file.to_string_lossy()), &probe.audio, (&written, tags.1));
         if moov_last { crate::ffmpeg::without_faststart(a) } else { a }
     };
     let copy_data = data && holds;
     let mut on_card = probe.card.contains(&v.encoder);
     let mut r = input.ffmpeg(&probe.program, args(on_card, preview || copy_data)).await;
     // A video the card cannot read (a codec or a format it lacks): again as before, on the processor.
-    if on_card && r.is_err() && !input.cancelled() {
+    if on_card && r.as_ref().is_err_and(|e| !input.filled(e)) && !input.cancelled() {
         log!("ffmpeg on the card failed ({}), again on the processor", r.as_ref().unwrap_err());
         on_card = false;
         r = input.ffmpeg(&probe.program, args(false, preview || copy_data)).await;
@@ -112,6 +124,7 @@ pub(super) async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::
     if preview {
         kept.0 = match crate::audio_job::preview(&input.file, output, put.preview).await {
             Ok(true) => CameraPreview::Copied,
+            Err(e) if input.filled(&e) => return Err(e),
             not => {
                 log!("ffmpeg: the camera's preview not copied ({not:?}): the video made again without it");
                 input.ffmpeg(&probe.program, args(on_card, copy_data)).await?;
@@ -122,7 +135,7 @@ pub(super) async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::
     if copy_data {
         kept.1 = match crate::audio_job::data_tracks(input, output, put.data).await {
             Ok(copied) => copied,
-            Err(e) if input.cancelled() => return Err(e),
+            Err(e) if input.cancelled() || input.filled(&e) => return Err(e),
             // The new file may be cut off: made again as before, without the preview either.
             Err(e) => {
                 log!("ffmpeg: the camera's data tracks not copied ({e}): the video made again without them");
@@ -138,7 +151,7 @@ pub(super) async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::
         crate::audio_job::subtitles_off(crate::ffmpeg::CONTAINERS[v.container].muxer, tags.1, output).await;
     }
     if holds && v.meta {
-        crate::audio_job::tags(&probe.program, input, output, tags.0).await?;
+        crate::audio_job::tags(&probe.program, input, output, tags.0, v.encoder != "copy").await?;
     }
     Ok(kept)
 }

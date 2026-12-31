@@ -63,9 +63,13 @@ pub struct Info {
     /// Of a video or a sound, as the player writes it ("1:24").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<String>,
-    /// Of a CAD drawing, its number and revision ("A-101 rev. C", `cad_meta::summary`).
+    /// Of a CAD drawing, its number ("A-101", `cad_meta::summary`); kept by 0.79.0 and before with
+    /// the revision after it ("A-101 rev. C"), shown as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawing: Option<String>,
+    /// Of a CAD drawing, its revision ("C").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     /// Of a TIFF, how many pages it has (#439): one is `Some(1)`, `None` not counted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pages: Option<u32>,
@@ -93,8 +97,10 @@ impl Info {
         serde_json::to_string(self).unwrap_or_default()
     }
 
+    /// `None` also for a size of 0 pixels, kept for a video whose size was not found (0.79.0 and
+    /// before, `mpv::decoded_size`): never read, so it is read again.
     pub fn from_json(s: &str) -> Option<Info> {
-        serde_json::from_str(s).ok()
+        serde_json::from_str(s).ok().filter(|i: &Info| !i.pixels.is_some_and(|p| p.contains(&0)))
     }
 }
 
@@ -208,7 +214,7 @@ impl crate::App {
         let d = self.settings.thumb_details;
         let info = self.thumb_state.thumb_infos.get(&version(file));
         let pixels = info.and_then(|i| i.pixels).map(|p| pixels_text(&self.i18n, p));
-        let drawing = info.and_then(|i| i.drawing.clone());
+        let drawing = info.and_then(|i| drawing_text(&self.i18n, i));
         let measures = measures(&d, drawing, pixels, Some(self.human_size(file.size)));
         let date = info
             .and_then(|i| i.taken.as_deref())
@@ -224,9 +230,32 @@ impl crate::App {
 
 }
 
+/// Of a CAD drawing, its number and revision as shown: "A-101 rev. C".
+fn drawing_text(i18n: &crate::i18n::I18n, info: &Info) -> Option<String> {
+    let revision = info.revision.as_deref().map(|r| i18n.t_args("thumb-revision", &[("revision", r)]));
+    let parts: Vec<String> = [info.drawing.clone(), revision].into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// N55.9: "rev." comes from the language, no more kept with the thumbnail; what 0.79.0 kept
+    /// is shown as it was.
+    #[test]
+    fn n55_9_the_revision_in_the_language() {
+        let kept = |json: &str| Info::from_json(json).unwrap();
+        for lang in ["en", "it"] {
+            let i18n = crate::i18n::I18n::new(lang);
+            let text = |json: &str| drawing_text(&i18n, &kept(json));
+            assert_eq!(text(r#"{"drawing":"A-101","revision":"C"}"#).as_deref(), Some("A-101 rev. C"));
+            assert_eq!(text(r#"{"drawing":"A-101 rev. C"}"#).as_deref(), Some("A-101 rev. C"));
+            assert_eq!(text(r#"{"revision":"4"}"#).as_deref(), Some("rev. 4"));
+            assert_eq!(text(r#"{"drawing":"T3"}"#).as_deref(), Some("T3"));
+            assert_eq!(text("{}"), None);
+        }
+    }
 
     #[test]
     fn the_rows() {
@@ -300,6 +329,10 @@ mod tests {
         // A cache row of another version (fields more or fewer) still reads.
         assert_eq!(Info::from_json(r#"{"pixels":[3,2],"later":1}"#).unwrap().pixels, Some([3, 2]));
         assert_eq!(Info::from_json("{}"), Some(Info::default()));
+        // A video's size kept as 0 × 0 (0.79.0, Piero, 24/12): as never read, so it is read again;
+        // one with no size is kept.
+        assert_eq!(Info::from_json(r#"{"pixels":[0,0],"duration":"0:02"}"#), None);
+        assert_eq!(Info::from_json(r#"{"pixels":null,"duration":"0:02"}"#).map(|i| i.pixels), Some(None));
     }
 
     #[test]

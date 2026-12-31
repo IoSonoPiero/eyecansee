@@ -103,11 +103,26 @@ fn with_in_udta(moov: &[u8], extra: &[u8]) -> Option<Vec<u8>> {
     boxed(b"moov", &content)
 }
 
+/// The top-level boxes looked at in a file. One of a fragmented video has two or three for each
+/// fragment, a second or more long: days of it. A file of empty boxes, eight bytes each, was read
+/// one header at a time to its end, hours for a large one on a phone or a server (audit N07.d3).
+const MOST_BOXES: usize = 1_000_000;
+
 /// Offset and size of the top-level box `kind` of a file, reading only the headers.
 pub(crate) fn find_in_file(f: &mut (impl std::io::Read + std::io::Seek), len: u64, kind: &[u8; 4]) -> std::io::Result<Option<(u64, u64)>> {
+    find_within(f, len, kind, MOST_BOXES)
+}
+
+/// `find_in_file`, among the first `most` boxes.
+fn find_within(f: &mut (impl std::io::Read + std::io::Seek), len: u64, kind: &[u8; 4], most: usize) -> std::io::Result<Option<(u64, u64)>> {
     use std::io::SeekFrom;
-    let mut at = 0;
-    while at + 8 <= len {
+    let (mut at, mut seen) = (0u64, 0);
+    while at.checked_add(8).is_some_and(|end| end <= len) {
+        if seen == most {
+            log!("mp4: no {} box in the first {most}", String::from_utf8_lossy(kind));
+            return Ok(None);
+        }
+        seen += 1;
         let mut header = [0u8; 16];
         f.seek(SeekFrom::Start(at))?;
         let n = f.read(&mut header)?;
@@ -580,6 +595,14 @@ pub(crate) mod tests {
         assert_eq!(super::box_header(&[0, 0, 0, 3, b'x', b'x', b'x', b'x']), None);
     }
 
+    /// Audit N07.d3: a file of boxes with nothing in them, made up, is not read box by box to its end.
+    #[test]
+    fn a_box_is_looked_for_among_so_many() {
+        let file = [mp4_box(b"free", &[]).repeat(17), mp4_box(b"moov", &[0; 8])].concat();
+        let find = |most| super::find_within(&mut std::io::Cursor::new(&file), file.len() as u64, b"moov", most).unwrap();
+        assert_eq!((find(16), find(17), find(18)), (None, None, Some((17 * 8, 16))));
+    }
+
     /// A box whose size goes round past the end of the numbers is the end of the search, not a
     /// search that starts again from the top for ever.
     #[test]
@@ -593,6 +616,12 @@ pub(crate) mod tests {
         let len = f.metadata().unwrap().len();
         assert_eq!(super::find_in_file(&mut f, len, b"moov").unwrap(), None);
         assert_eq!(super::find_in_file(&mut f, len, b"free").unwrap(), Some((0, 16)));
+        // One that ends a few bytes before the largest number, where the next header would go past
+        // it (audit 0.80.0, N07.2).
+        let last = [&1u32.to_be_bytes()[..], b"skip", &(u64::MAX - 20).to_be_bytes()].concat();
+        std::fs::write(&path, [mp4_box(b"free", &[0; 8]), last, mp4_box(b"moov", &[0; 8])].concat()).unwrap();
+        let mut f = std::fs::File::open(&path).unwrap();
+        assert_eq!(super::find_in_file(&mut f, len, b"moov").unwrap(), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

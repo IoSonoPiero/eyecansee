@@ -75,6 +75,8 @@ Cosa succede quando salvi:
 - Se intanto un altro programma ha cambiato il PDF, non viene salvato niente, e un messaggio lo dice.
 - Nella griglia, **Ctrl + Z** subito dopo un **Salva** riporta l'originale e manda nel cestino la versione salvata. Solo sui dischi di questo computer, e solo se il file non è più stato cambiato.
 - Su un telefono o un server l'originale viene eliminato o va nella sua cartella cestino, come scelto nelle [Opzioni](options.md). Se l'invio non riesce, l'originale là è intatto e il PDF nuovo resta su questo computer: un messaggio dice dove, e permette di riprovare.
+- Con **La ✕ della finestra torna alla griglia** accesa, la ✕ mentre il PDF si sta scrivendo chiude la pagina appena il file è salvato. Per chiudere EyeCanSee, fai di nuovo clic sulla ✕.
+- Se chiudi EyeCanSee mentre il PDF si sta scrivendo, prima te lo chiede: **Chiudi EyeCanSee** chiude appena il file è salvato, **Continua il salvataggio** (evidenziato, anche **Esc**) lascia tutto com'è. Se il salvataggio riesce prima che tu risponda, EyeCanSee si chiude da solo. Se il salvataggio non finisce mai, fai di nuovo clic sulla ✕: **Continua ad aspettare** (evidenziato, anche **Esc**) lascia tutto com'è; **Chiudi lo stesso** chiude subito, e le modifiche non ancora salvate possono andare perse. Verso un telefono può volerci qualche secondo.
 
 **Cosa va via con una pagina lasciata fuori**: i suoi campi dei moduli e ciò che c'era scritto, i suoi commenti e collegamenti, e le descrizioni delle sue immagini per chi non può vederle. Di solito nel file nuovo non ci sono più. Un campo che sta anche su una pagina che tieni resta lì, col suo valore.
 
@@ -116,7 +118,7 @@ Un PDF con una firma digitale si può salvare solo come file nuovo, perché una 
 ## Da sapere
 
 - Le pagine si disegnano man mano che ci arrivi; una pagina ancora da disegnare mostra un foglio grigio con un cerchio che gira, e una che non si può disegnare dice perché.
-- Di un PDF si modificano solo le pagine (vedi **Modificare le pagine**, sopra): il testo e le immagini dentro non si modificano, e per ora un PDF non si salva in un altro formato.
+- Di un PDF si modificano solo le pagine (vedi **Modificare le pagine**, sopra): il testo e le immagini dentro non si modificano, e un PDF non si salva in un altro formato.
 - I collegamenti dentro un PDF non si possono cliccare. I moduli si vedono con ciò che contengono già, ma non si compilano.
 - Il carosello salta i documenti PDF.
 - EyeCanSee non diventa il programma che apre i tuoi documenti PDF se non lo scegli tu. Su Windows è nell'elenco **Apri con** di un PDF.

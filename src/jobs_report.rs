@@ -146,11 +146,16 @@ impl App {
         if self.join_report(part.clone(), None) {
             return;
         }
-        // Another job still under way: a Convert, a copy or an export (#312).
+        self.jobs_quiet.push(part);
+        self.quiet_dropped();
+    }
+
+    /// Those that ended with nothing to say are no more to be told, once no other job is under way: a
+    /// Convert, a copy, an export (#312) or an encryption. Also at the end of one that says nothing
+    /// itself, cancelled: they would come up in the report of another job later (audit 30/12 N23.1).
+    pub(crate) fn quiet_dropped(&mut self) {
         let running = self.batch.as_ref().is_some_and(crate::batch_page::Window::running) || self.transfer.is_some() || self.export_said.running() || self.crypt.job.is_some();
-        if running {
-            self.jobs_quiet.push(part);
-        } else {
+        if !running {
             self.jobs_quiet.clear();
         }
     }
@@ -282,10 +287,36 @@ pub(crate) mod tests {
         let mut h = Harness::new(&folder("rotation-over-message", &["a.png"]));
         h.app.notice = Some(message("First message"));
         h.app.grid_save.batch_saved = Some((crate::transform::Op::Cw, 0, 0));
-        h.app.tx.send(Msg::Replaced(format!("{}a.png", h.app.dir), Err((crate::loader::SKIPPED, "a.png".into())))).unwrap();
+        h.app.grid_save.batch = vec![(h.app.base.clone(), format!("{}a.png", h.app.dir))];
+        h.app.tx.send(Msg::Replaced(h.app.base.clone(), format!("{}a.png", h.app.dir), Err((crate::loader::SKIPPED, "a.png".into())))).unwrap();
         h.frame(Vec::new());
         h.frame(Vec::new());
         assert_eq!(h.app.notice.as_ref().map(|n| n.title.as_str()), Some("First message"), "the end of the rotation replaced the message open");
+    }
+
+    /// A file of the editor saved while a flip of the grid is being saved: the grid's window counts
+    /// the files of the grid only, and does not call its own one that failed meanwhile.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn another_save_is_not_of_the_batch() {
+        if own_folder("jobs_report::tests::another_save_is_not_of_the_batch") {
+            return;
+        }
+        let mut h = Harness::new(&folder("batch-and-another", &["a.png", "b.png"]));
+        let (base, dir) = (h.app.base.clone(), h.app.dir.clone());
+        for other in [Ok(()), Err(("error-detail", "made up".to_string()))] {
+            (h.app.notice, h.app.error) = (None, None);
+            h.app.saving.begin(&base, format!("{dir}a.png"));
+            h.app.saving.begin(&base, format!("{dir}b.png"));
+            h.app.grid_save.batch_saved = Some((crate::transform::Op::FlipH, 0, 0));
+            h.app.grid_save.batch = vec![(base.clone(), format!("{dir}a.png"))];
+            for (name, r) in [("b.png", other), ("a.png", Ok(()))] {
+                h.app.tx.send(Msg::Replaced(base.clone(), format!("{dir}{name}"), r)).unwrap();
+            }
+            h.until(|a| a.notice.is_some(), "the end of the flip");
+            let one = h.app.i18n.t_args("batch-done", &[("n", "1"), ("op", "tf-flip-h"), ("what", "images")]);
+            assert_eq!(h.app.notice.as_ref().map(|n| n.text.as_str()), Some(one.as_str()));
+        }
     }
 
     /// #329: the end of a model export does not take the place of a message open.
@@ -323,7 +354,35 @@ pub(crate) mod tests {
                 convert_ends(&mut h, &p);
             }
             let open = [h.app.notice.is_some(), h.app.batch_summary.is_some()];
-            assert!(open != [true, true], "convert first {convert_first}: two windows, the copy's and Convert's");
+            assert_eq!(open, [false, false], "convert first {convert_first}: a window of one of the two alone");
+            assert!(h.app.jobs_report.as_ref().is_some_and(|r| r.parts.len() == 2) && h.app.waiting.is_empty(), "convert first {convert_first}: not one window with both");
+        }
+    }
+
+    /// Audit 30/12 N23.1: a copy that ended with nothing to say while an encryption ran, which is then
+    /// cancelled: no report of the two comes, and the Convert after them has its own window alone. With the
+    /// Convert still running at Cancel, its report has the copy.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_copy_beside_a_cancelled_encryption_is_not_told_later() {
+        if own_folder("jobs_report::tests::a_copy_beside_a_cancelled_encryption_is_not_told_later") {
+            return;
+        }
+        for beside in [false, true] {
+            let mut h = Harness::new(&folder(&format!("jobs-crypt-cancelled-{beside}"), &["a.png"]));
+            let job = crate::crypt_app::tests::made_up(&h, crate::crypt::Phase::Encrypting);
+            job.cancel();
+            h.app.crypt.job = Some(job);
+            let running = beside.then(|| convert_runs(&mut h));
+            copy_ends(&mut h, false, Ok(()));
+            assert_eq!(h.app.jobs_quiet.len(), 1);
+            h.app.tx.send(Msg::Crypt(Box::new(crate::crypt_job::Ended::Encrypted(Err(crate::crypt::Error::Stopped))))).unwrap();
+            h.frame(Vec::new());
+            assert_eq!(h.app.jobs_quiet.len(), usize::from(beside), "Convert beside {beside}");
+            let p = running.unwrap_or_else(|| convert_runs(&mut h));
+            convert_ends(&mut h, &p);
+            let told = (h.app.batch_summary.is_some(), h.app.jobs_report.as_ref().map(|r| r.parts.len()), h.app.jobs_quiet.len());
+            assert_eq!(told, if beside { (false, Some(2), 0) } else { (true, None, 0) }, "Convert beside {beside}");
         }
     }
 
@@ -523,7 +582,7 @@ pub(crate) mod tests {
         }
         let mut h = Harness::new(&folder("jobs-tell", &["a.png"]));
         h.app.notice = Some(message("First message"));
-        h.app.tx.send(Msg::KeptSaved("/kept/a.jpg".into(), Ok("/copies/a.jpg".into()))).unwrap();
+        h.app.tx.send(Msg::KeptSaved("/kept/a.jpg".into(), "/copies/a.jpg".into(), Ok("/copies/a.jpg".into()))).unwrap();
         h.app.tx.send(Msg::Prepared(h.app.base.clone(), "a.tif".into(), Default::default(), Err((crate::loader::SKIPPED, "a.tif".into())))).unwrap();
         h.frame(Vec::new());
         let shown = |h: &Harness| h.app.notice.as_ref().map(|n| n.title.clone());

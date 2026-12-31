@@ -107,7 +107,7 @@ if ($Program -eq "eyecansee") {
 [void]$sb.AppendLine("Standard licence texts (from the SPDX License List)")
 [void]$sb.AppendLine("=" * 78)
 foreach ($id in $standard) {
-    $text = Get-Content -Raw "$PSScriptRoot\licenses\$id.txt"
+    $text = Get-Content -Raw -Encoding utf8 "$PSScriptRoot\licenses\$id.txt"
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("--- $id")
     [void]$sb.AppendLine($text)

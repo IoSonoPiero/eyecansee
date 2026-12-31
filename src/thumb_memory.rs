@@ -371,7 +371,7 @@ const SVG_PER_ELEMENT: u64 = 320;
 const SVG_MOST_ELEMENTS: u64 = 3_000_000;
 /// A file whose header says no size (formats read only by ImageMagick or the rare decoders, a wrong
 /// extension): 2.3-28 times its size measured (JPEG 2000 the highest), at least `UNKNOWN_FLOOR`.
-const UNKNOWN_PER_BYTE: u64 = 32;
+pub(crate) const UNKNOWN_PER_BYTE: u64 = 32;
 const UNKNOWN_FLOOR: u64 = 512 * MIB;
 
 /// The memory the thumbnail of `bytes` takes, file included, from its header. Never refused, never
@@ -408,9 +408,10 @@ impl Estimate {
         read as u64 >= size || self.basis != Basis::Unread || !header_may_follow(name)
     }
 
-    /// `need`, when it is over half of `ram` (`over_half`) and `sure`.
+    /// `need`, when it is over half of `ram` (`over_half`) and `sure`; or when the file alone is
+    /// over it, whatever its header says further on.
     pub fn over_half(&self, read: usize, size: u64, name: &str, ram: u64) -> Option<u64> {
-        (over_half(self.need, ram) && self.sure(read, size, name)).then_some(self.need)
+        (over_half(self.need, ram) && (over_half(size, ram) || self.sure(read, size, name))).then_some(self.need)
     }
 
     /// `need`, from a picture's header (a JPEG's, read by its own decoder).
@@ -486,8 +487,8 @@ fn decoded(h: &crate::decode::Header, bytes: &[u8]) -> u64 {
         None => (4, 2),
     };
     match h.format.as_str() {
-        "HEIC" | "HEIF" | "HIF" | "AVIF" => times(px * 4, HEIF),
-        "JPEG XL" => times(px * channels, JXL_CHANNEL),
+        "HEIC" | "HEIF" | "HIF" | "AVIF" => times(px.saturating_mul(4), HEIF),
+        "JPEG XL" => times(px.saturating_mul(channels), JXL_CHANNEL),
         "PSD" | "PSB" => {
             let layers = f64::from(crate::psd::layers(bytes).unwrap_or(0));
             if h.format == "PSD" && depth == 1 && h.color.is_some() {
@@ -496,7 +497,7 @@ fn decoded(h: &crate::decode::Header, bytes: &[u8]) -> u64 {
                 times(px, 8.0 * PSD_MAGICK + layers * PSD_MAGICK_LAYER)
             }
         }
-        _ => times(px * channels * depth, IMAGE),
+        _ => times(px.saturating_mul(channels * depth), IMAGE),
     }
 }
 
@@ -638,7 +639,7 @@ mod tests {
             let b = b.clone();
             async move { b.reserve(70 * MIB).await.places() }
         });
-        std::thread::sleep(Duration::from_millis(50));
+        crate::test_wait::Wait::new().until("the other thread waiting for memory", || b.waiting() == 1);
         drop(first);
         assert_eq!(rt.block_on(waiting).unwrap(), 70);
         assert_eq!(b.free(), 100);
@@ -672,7 +673,8 @@ mod tests {
     fn budget_from_ram() {
         assert_eq!(quarter(known(Some(16 * GIB))), 4 * GIB);
         assert_eq!(quarter(known(None)), 2 * GIB);
-        assert_eq!(meminfo_total("MemTotal:       32529440 kB\nMemFree: 1 kB\n"), Some(32529440 * 1024));
+        // Made up.
+        assert_eq!(meminfo_total("MemTotal:        1000000 kB\nMemFree: 1 kB\n"), Some(1000000 * 1024));
         assert_eq!(meminfo_total("MemFree: 1 kB\n"), None);
         assert_eq!(meminfo_total("MemTotal: x kB\n"), None);
         assert_eq!(Budget::new(0).total, 1);
@@ -728,6 +730,16 @@ mod tests {
         let p16 = png(image::DynamicImage::new_rgb16(1000, 500));
         assert_eq!(estimate(&p8, "a.png"), p8.len() as u64 + times(500_000 * 3, IMAGE) + FIXED);
         assert_eq!(estimate(&p16, "a.png"), p16.len() as u64 + times(500_000 * 6, IMAGE) + FIXED);
+    }
+
+    /// The largest size a header can declare: the most memory there is, not a sum gone round.
+    #[test]
+    fn huge_declared_size() {
+        for format in ["PNG", "HEIC", "JPEG XL", "PSD"] {
+            let color = Some(crate::decode::Color { rgb: true, alpha: true, bits: 16 });
+            let h = crate::decode::Header { format: format.into(), size: [u32::MAX; 2], color };
+            assert!(decoded(&h, &[]) >= u64::MAX / 2, "{format}: {}", decoded(&h, &[]));
+        }
     }
 
     /// A PSD of 100 × 50 with `layers` layers, 8 or 16 bits, its sections empty but for the count.
@@ -801,6 +813,9 @@ mod tests {
             assert!(!e.sure(head.len(), size, name), "{name}");
             assert_eq!(e.over_half(head.len(), size, name, 8 * GIB), None, "{name}");
             assert!(e.sure(1000, 1000, name), "{name}: the whole file");
+            // A file over half the memory by itself: no header can make it fit.
+            let e = estimate_sized(&head, 5 * GIB, name);
+            assert_eq!(e.over_half(head.len(), 5 * GIB, name, 8 * GIB), Some(e.need), "{name}");
         }
         let mut png = std::io::Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(1000, 500).write_to(&mut png, image::ImageFormat::Png).unwrap();

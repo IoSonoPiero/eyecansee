@@ -39,12 +39,17 @@ mod field_font;
 mod frame_work;
 mod keys;
 mod layers;
+#[cfg(test)]
+mod names_tests;
 mod not_ready;
 mod open;
 #[cfg(test)]
 mod options_open;
+mod own_source;
 mod page;
 mod pages;
+#[cfg(test)]
+mod phone_tests;
 mod patch;
 mod pick;
 mod previews;
@@ -64,6 +69,7 @@ const ZOOM_MOST: f32 = 64.0;
 const ZOOM_SALT: &str = "editor-zoom";
 pub(crate) use save::{Prepared, Written};
 pub(crate) use open::Animated;
+pub(crate) use own_source::OwnSource;
 pub(crate) use pages::page_too_large;
 #[cfg(test)]
 pub(crate) use tools::every_tool_keys;
@@ -175,7 +181,7 @@ pub struct Window {
     /// The work done aside (`work`).
     aside: work::Aside,
     /// The document shown, changed by the controls and the mouse.
-    doc: Doc,
+    pub(crate) doc: Doc,
     /// The operations done; `None` until the image is read.
     history: Option<History>,
     /// Flips and quarter turns of the viewer, the document's at the start.
@@ -529,7 +535,7 @@ impl Window {
     /// Esc, one thing at a time (Esc after placing a text closed the page): the
     /// eyedropper or a drag stops (`cancel_drag`), a text being typed or just placed is done (and goes if empty),
     /// the selection goes. `false` when there was nothing of it: Esc closes the page then.
-    fn escape(&mut self) -> bool {
+    pub(crate) fn escape(&mut self) -> bool {
         if std::mem::take(&mut self.picking) {
             return true;
         }
@@ -580,6 +586,7 @@ impl Window {
             self.selected = None;
         }
         self.hold = None;
+        (self.drag, self.line_end) = (None, None);
     }
 
     /// Rotate and crop's Apply (or Enter): back to the tool before, which shows the result.
@@ -694,7 +701,7 @@ impl App {
             open &= !self.edit_page_shown(ui, &mut w, tex);
         } else if let Some(e) = self.edit_unreadable(&w) {
             // As Close at once, the message in the bar (a whole page for one line, Piero 20/11).
-            self.error = Some(e);
+            self.say_failed(&[w.address()], e);
             open = false;
         } else {
             open &= self.edit_not_ready(ui, &w);

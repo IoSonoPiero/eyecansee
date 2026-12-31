@@ -26,9 +26,19 @@ pub(crate) fn skip(why: &str) {
     assert!(!no_skip(std::env::var_os("EYECANSEE_NO_SKIP").as_deref()), "{line}, and EYECANSEE_NO_SKIP is set");
 }
 
+/// What the variable `var` says, to a test run by hand (`#[ignore]`) that is nothing without it: a failure where it is not
+/// set, or the test would pass with nothing done.
+#[track_caller]
+pub(crate) fn needed(var: &str) -> std::ffi::OsString {
+    std::env::var_os(var).unwrap_or_else(|| panic!("{var} is not set, and this test needs it: tools/ignored-tests.md"))
+}
+
 /// From here on the permissions of files and folders hold for this thread and those it starts, also
 /// as root (the CI's container), who reads and writes everything: without it "the folder cannot be
 /// written" is not tried there. At the top of the test, before a runtime starts its threads.
+/// Not for a program the test starts: root gets its powers back at `execve`, so what a shell script
+/// or FFmpeg can write says nothing of this thread. `own_folder` runs the test again in such a
+/// program: called after it, in the child.
 #[cfg(unix)]
 pub(crate) fn as_a_user() {
     #[cfg(target_os = "linux")]
@@ -48,6 +58,19 @@ pub(crate) fn as_a_user() {
             (got, libc::syscall(libc::SYS_capset, head.as_ptr(), can.as_ptr()))
         };
         assert_eq!(r, (0, 0), "{}", std::io::Error::last_os_error());
+    }
+}
+
+/// The largest file this process may write.
+#[cfg(target_os = "linux")]
+pub(crate) fn limit(bytes: u64) {
+    let mut now = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: a valid struct, alive for both calls; the signal is only ignored.
+    unsafe {
+        libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+        assert_eq!(libc::getrlimit(libc::RLIMIT_FSIZE, &mut now), 0);
+        now.rlim_cur = bytes.min(now.rlim_max);
+        assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &now), 0);
     }
 }
 
@@ -72,6 +95,25 @@ pub(crate) fn ffmpeg_lacks(encoders: &[&str]) -> Option<String> {
 /// 6.1 (the CI's is the 4.4 of Ubuntu 22.04, where the program uses the downloaded one).
 pub(crate) fn ffmpeg_turns(name: &str) -> bool {
     crate::video_turn::writes_rotation(name, crate::ffmpeg::system_version())
+}
+
+/// For a test that turns an MKV, where the `ffmpeg` in `PATH` is too old for it (`ffmpeg_turns`): the test
+/// `name` runs again in a folder of its own with the one of the folder `EYECANSEE_RECENT_FFMPEG` first in
+/// `PATH`, the FFmpeg the program downloads (the Linux CI, `tools/build-appimage.sh --check`). `true` in
+/// the parent once it passed, and when it is skipped without that variable: the test returns (audit N11.2).
+#[track_caller]
+pub(crate) fn run_with_recent_ffmpeg(name: &str) -> bool {
+    if ffmpeg_turns("a.mkv") {
+        return false;
+    }
+    let Some(recent) = std::env::var_os("EYECANSEE_RECENT_FFMPEG") else {
+        skip("ffmpeg older than 6.1, and EYECANSEE_RECENT_FFMPEG is not set");
+        return true;
+    };
+    let old = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::iter::once(recent.into()).chain(std::env::split_paths(&old))).unwrap();
+    // `false` in the child, where that folder has no recent FFmpeg either: the test goes on and fails.
+    crate::audit_family_1::own_folder_with(name, &[("PATH", path.as_os_str())])
 }
 
 /// Whether the variable's value asks for no skip: set and not empty or "0".

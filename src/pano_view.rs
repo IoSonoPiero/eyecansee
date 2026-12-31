@@ -21,7 +21,7 @@ pub(crate) struct State {
     /// P or the button: the panoramas shown flat, until asked again (as long as EyeCanSee is open).
     flat: bool,
     /// The look at the open panorama, and its path.
-    view: Option<(String, View)>,
+    pub(crate) view: Option<(String, View)>,
 }
 
 impl App {
@@ -93,7 +93,7 @@ impl App {
         self.wheel_go(next);
         view = view.zoomed(1.3f32.powf(wheel) * pinch);
         let keys = !ui.ctx().egui_wants_keyboard_input();
-        let key = |k| keys && ui.input(|i| i.key_pressed(k) && !i.modifiers.command);
+        let key = |k| keys && ui.input(|i| crate::viewer::plain_press(i, k));
         let asked = self.zoom_bar.ask.take();
         if key(Key::Plus) || key(Key::Equals) || asked == Some(crate::zoom::Ask::In) {
             view = view.zoomed(1.5);
@@ -110,8 +110,8 @@ impl App {
         if let Some(crate::zoom::Ask::To(z)) = asked {
             view.fov = pano.fov_for(z.max(1e-3) * per, size, width);
         }
-        if response.dragged() {
-            let d = response.drag_delta() * ui.ctx().pixels_per_point();
+        if let Some(d) = crate::input_hook::drag_moved(ui, response) {
+            let d = d * ui.ctx().pixels_per_point();
             view = view.dragged([d.x, d.y], size);
         }
         view

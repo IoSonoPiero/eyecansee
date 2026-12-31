@@ -27,23 +27,40 @@ pub(crate) struct Beside {
 /// letters aside. In the order of their names.
 pub(crate) fn beside<'a>(video: &str, names: impl IntoIterator<Item = &'a str>) -> Vec<Beside> {
     let Some((stem, _)) = video.rsplit_once('.') else { return Vec::new() };
-    let stem = stem.to_lowercase();
-    let mut found: Vec<Beside> = names.into_iter().filter_map(|name| of(&stem, name)).collect();
+    let mut found: Vec<Beside> = names.into_iter().filter_map(|name| of(stem, name)).collect();
     found.sort_by(|a, b| a.name.cmp(&b.name));
     found
 }
 
-/// `name` as a subtitle file of the video whose name without its extension is `stem` (in small
-/// letters), if it is one.
+/// The small form of `c`, the final sigma as any other.
+fn small(c: char) -> impl Iterator<Item = char> {
+    c.to_lowercase().map(|c| if c == 'ς' { 'σ' } else { c })
+}
+
+/// What comes in `name` after `start`, the case of the letters aside. Letter by letter: the small form
+/// of some takes other bytes, and a length measured on it cut `name` inside a letter, a panic
+/// (audit 0.80.0, N30.1).
+fn after<'a>(name: &'a str, start: &str) -> Option<&'a str> {
+    let mut left = name.chars();
+    let mut start = start.chars().flat_map(small).peekable();
+    while start.peek().is_some() {
+        if !small(left.next()?).all(|c| start.next() == Some(c)) {
+            return None;
+        }
+    }
+    Some(left.as_str())
+}
+
+/// `name` as a subtitle file of the video whose name without its extension is `stem`, if it is one.
 fn of(stem: &str, name: &str) -> Option<Beside> {
     let (rest, ext) = name.rsplit_once('.')?;
     if !EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e)) {
         return None;
     }
-    let lower = rest.to_lowercase();
-    let words = if lower == stem { "" } else { lower.strip_prefix(stem)?.strip_prefix('.')? };
-    // The words in the original case, for the language ("pt-BR").
-    let words = &rest[rest.len() - words.len()..];
+    let words = match after(rest, stem)? {
+        "" => "",
+        words => words.strip_prefix('.')?,
+    };
     let parts: Vec<&str> = words.split('.').collect();
     let lang = parts.iter().find(|p| is_code(p)).map(|p| p.to_string());
     let forced = parts.iter().any(|p| p.eq_ignore_ascii_case("forced"));
@@ -135,6 +152,27 @@ mod tests {
         // A word that is no language code is no language.
         assert_eq!(get("film.English.vtt").lang, None);
         assert_eq!(get("film..srt").lang, None);
+    }
+
+    /// Audit 0.80.0, N30.1: a letter whose small form takes other bytes than itself (the capital ẞ,
+    /// the signs of kelvin and ohm, the Turkish İ), between the video's name and the extension or in
+    /// the name itself: opening the video cut the name inside a letter and closed the program.
+    #[test]
+    fn letters_whose_small_form_has_another_length() {
+        for (video, file) in [
+            ("film.mkv", "film.ẞ.srt"),
+            ("film.mkv", "film.\u{212A}.srt"),
+            ("film.mkv", "film.\u{2126}.srt"),
+            ("Düğün.mkv", "Düğün.İNGİLİZCE.srt"),
+            ("a.mkv", "a.İİİ.srt"),
+            ("STRAẞE.mkv", "straße.srt"),
+            ("ΔΡΟΜΟΣ.mkv", "δρομος.srt"),
+        ] {
+            assert_eq!(names(&beside(video, [file])), [file], "{video}");
+        }
+        assert_eq!(beside("İzmir.mkv", ["İzmir.it.forced.srt"]), [Beside { name: "İzmir.it.forced.srt".into(), lang: Some("it".into()), forced: true }]);
+        // The name of the video is not cut inside a letter either: "i" is not "İ" without its dot.
+        assert!(beside("i.mkv", ["İ.srt", "İ.it.srt"]).is_empty());
     }
 
     #[test]

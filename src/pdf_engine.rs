@@ -15,10 +15,9 @@
 //! engine is started in a box without network and without the user's files (`appcontainer`), or,
 //! where it cannot be, behind its own fence only (`container`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::fs::File;
 use std::process::Command;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock};
@@ -30,6 +29,7 @@ mod ahead;
 #[cfg(windows)]
 mod appcontainer;
 mod container;
+mod feed;
 mod given;
 mod said;
 mod start;
@@ -310,10 +310,13 @@ struct Running {
     /// What holds it in (`win_job`); it ends with this too.
     #[cfg(windows)]
     job: Option<crate::win_job::Job>,
-    input: File,
+    input: feed::Feed,
     said: Receiver<Said>,
     /// The files given, when it speaks protocol 2 (`given`); `None`: it reads the paths.
     given: Option<given::Given>,
+    /// The PDFs it was asked about: one that was asked about another makes no new PDF
+    /// (`ask_once`).
+    asked: HashSet<PathBuf>,
     last: Instant,
     /// Which start this is: the idle closer of an earlier one leaves it alone.
     start: u64,
@@ -358,6 +361,10 @@ impl Engine {
         self.passwords.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn running(&self) -> std::sync::MutexGuard<'_, Option<Running>> {
+        self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn has_password(&self, path: &Path) -> bool {
         self.passwords().contains_key(path)
     }
@@ -369,7 +376,7 @@ impl Engine {
             return Ok(Unlocked::Wrong);
         }
         let before = self.passwords().insert(path.to_path_buf(), password.clone());
-        let said = self.ask_once(program, &format!("unlock {}", password.0.len()), password.0.as_bytes(), path);
+        let said = self.ask_once(&mut self.running(), program, &format!("unlock {}", password.0.len()), password.0.as_bytes(), path);
         let unlocked = match said {
             Ok(Answer::Pages(_)) => Ok(Unlocked::Open),
             Ok(Answer::Unknown) => Ok(Unlocked::OldEngine),
@@ -457,29 +464,32 @@ impl Engine {
 
     /// `ask` with `before` sent ahead of the path, counted in the length (`find`'s query). A PDF
     /// opened with a password (`unlock`) that the engine does not know any more (one started
-    /// since) gets it again, and the request is asked again.
+    /// since) gets it again, and the request is asked again; no other PDF is asked about between.
     fn ask_with(&'static self, program: &Path, words: &str, before: &[u8], path: &Path) -> Result<Answer, (String, String)> {
-        let answer = self.ask_once(program, words, before, path);
+        let mut running = self.running();
+        let answer = self.ask_once(&mut running, program, words, before, path);
         if !matches!(&answer, Err((id, _)) if id == PASSWORD) {
             return answer;
         }
         let Some(password) = self.passwords().get(path).cloned() else { return answer };
-        match self.ask_once(program, &format!("unlock {}", password.0.len()), password.0.as_bytes(), path) {
-            Ok(Answer::Pages(_)) => self.ask_once(program, words, before, path),
+        match self.ask_once(&mut running, program, &format!("unlock {}", password.0.len()), password.0.as_bytes(), path) {
+            Ok(Answer::Pages(_)) => self.ask_once(&mut running, program, words, before, path),
             _ => answer,
         }
     }
 
-    /// `ask_with`, once.
-    fn ask_once(&'static self, program: &Path, words: &str, before: &[u8], path: &Path) -> Result<Answer, (String, String)> {
+    /// `ask_with`, once, to the engine `running`. A new PDF is made by one that was asked about no
+    /// other PDF: one made to take hold of the engine could write what it likes in this one, saved
+    /// over the user's (M30.2, audit 30/12).
+    fn ask_once(&'static self, running: &mut Option<Running>, program: &Path, words: &str, before: &[u8], path: &Path) -> Result<Answer, (String, String)> {
         let raw = [before, &path_bytes(path)?].concat();
         // Past it the engine would take the rest for requests: the path of a file given too (`file`).
         if raw.len() > MAX_PATH {
             return Err(("pdf-error-read".to_string(), "path too long".to_string()));
         }
-        let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let alone = words.starts_with("rebuild ");
         // Another program (the add-on was updated) or an engine that has ended: a new one.
-        if running.as_mut().is_some_and(|r| r.program != program || !matches!(r.child.try_wait(), Ok(None))) {
+        if running.as_mut().is_some_and(|r| r.program != program || !matches!(r.child.try_wait(), Ok(None)) || alone && r.asked.iter().any(|p| p != path)) {
             *running = None;
         }
         let mut said = None;
@@ -488,6 +498,7 @@ impl Engine {
                 *running = Some(self.start(program)?);
             }
             let r = running.as_mut().expect("started");
+            r.asked.insert(path.to_path_buf());
             match self.exchange(r, words, &raw, path) {
                 Ok(s) => {
                     said = Some(s);
@@ -506,7 +517,8 @@ impl Engine {
         let r = running.as_mut().expect("started");
         r.last = Instant::now();
         let result = match said {
-            Ok(Said::Answer(a)) => return Ok(a),
+            Ok(Said::Answer(a)) if said::as_asked(words, &a) => return Ok(a),
+            Ok(Said::Answer(_)) => Err(failed("not what was asked")),
             // An older engine: it read the whole request and goes on.
             Ok(Said::Error(code, detail)) if code == "request" && detail.starts_with(UNKNOWN_REQUEST) => return Ok(Answer::Unknown),
             Ok(Said::Error(code, detail)) if code == NO_PDFIUM => {
@@ -536,7 +548,8 @@ impl Engine {
             if let Some(files) = &mut r.given {
                 given::give(&mut r.input, &r.said, files, path, &raw_path, again, self.wait)?;
             }
-            send(&mut r.input, words, raw).map_err(|_| given::NotGiven::Gone)?;
+            r.input.allow(self.wait);
+            send(&mut r.input, words, raw).map_err(|e| given::NotGiven::sent(e, |_| given::NotGiven::Gone))?;
             let said = r.said.recv_timeout(self.wait_for(words));
             if again || r.given.is_none() || !matches!(&said, Ok(Said::Error(code, _)) if code == given::ABSENT) {
                 return Ok(said);
@@ -558,7 +571,7 @@ impl Engine {
     /// The engine's process, while it runs.
     #[cfg(test)]
     fn pid(&self) -> Option<u32> {
-        self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|r| r.child.id())
+        self.running().as_ref().map(|r| r.child.id())
     }
 }
 
@@ -601,7 +614,7 @@ fn path_bytes(path: &Path) -> Result<Vec<u8>, (String, String)> {
     path.to_str().map(|s| s.as_bytes().to_vec()).ok_or_else(|| ("pdf-error-read".to_string(), path.display().to_string()))
 }
 
-fn send(input: &mut File, words: &str, path: &[u8]) -> std::io::Result<()> {
+fn send(input: &mut feed::Feed, words: &str, path: &[u8]) -> std::io::Result<()> {
     let mut request = format!("{words} {}\n", path.len()).into_bytes();
     request.extend_from_slice(path);
     input.write_all(&request)?;

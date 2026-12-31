@@ -262,24 +262,26 @@ fn a_header_without_end_takes_no_memory() {
 /// Cancel in the middle, of each phase: the half file goes and the originals stay.
 #[test]
 fn cancel_leaves_nothing() {
-    const MIB64: u64 = 64 << 20;
+    const SIZE: u64 = 4 << 20;
     let d = Dir::new("cancel");
     let src = d.at("in/big.bin");
     std::fs::create_dir(d.at("in")).unwrap();
-    std::fs::File::create(&src).unwrap().set_len(MIB64).unwrap();
+    std::fs::File::create(&src).unwrap().set_len(SIZE).unwrap();
     let small = lock(&[folder(&d)], &d.at("in/Trip.zip.age")).unwrap().path;
     let before = tree_names(&d.at("in"));
     for phase in [Phase::Encrypting, Phase::Checking] {
         let p = Progress::default();
         let r = std::thread::scope(|s| {
-            s.spawn(|| {
-                crate::test_wait::Wait::within(120).until("half way of the phase", || *p.phase.lock().unwrap() == phase && p.done.load(Ordering::Relaxed) > 0);
-                p.cancel.store(true, Ordering::Relaxed);
-            });
-            encrypt_with(CHEAP, std::slice::from_ref(&src), &d.at("in/big.bin.age"), &good(), true, &p)
+            // Stopped after the first piece of the phase, then cancelled there.
+            let (reached, go) = p.part_way(phase);
+            let running = s.spawn(|| encrypt_with(CHEAP, std::slice::from_ref(&src), &d.at("in/big.bin.age"), &good(), true, &p));
+            reached.recv_timeout(crate::test_wait::limit(60)).expect("the phase not reached");
+            p.cancel.store(true, Ordering::Relaxed);
+            drop(go);
+            running.join().unwrap()
         });
         assert!(matches!(r, Err(Error::Stopped)), "{phase:?}: {r:?}");
-        assert!(p.done.load(Ordering::Relaxed) < MIB64);
+        assert!(p.done.load(Ordering::Relaxed) < SIZE);
         assert_eq!(tree_names(&d.at("in")), before, "{phase:?}");
     }
     let p = Progress::default();
@@ -308,6 +310,11 @@ fn never_over_another_file() {
     let dir = d.put("Trip/a", b"a").parent().unwrap().to_path_buf();
     let made = lock(&[dir], &d.at("Trip.zip.age")).unwrap();
     assert_eq!(unlock(&made.path, &d.0).unwrap(), d.at("Trip (2)"));
+    // As long as a name can be: shorter, to leave room for the number (NOM255).
+    let long = format!("{}.jpg.age", "n".repeat(247));
+    d.put(&long, b"another");
+    let made = lock(std::slice::from_ref(&src), &d.at(&long)).unwrap();
+    assert_eq!(made.path, d.at(&format!("{} (2).jpg.age", "n".repeat(243))));
 }
 
 /// An archive as `write` makes it, with the names given.
@@ -379,6 +386,7 @@ fn the_check_compares_with_the_originals() {
     let p = Progress::default();
     let data = bytes(150_000);
     let src = d.put("a.bin", &data);
+    crate::test_wait::an_hour_old(&src);
     let sealed = lock(std::slice::from_ref(&src), &d.at("a.bin.age")).unwrap().path;
     // Their stamps as the encryption takes them.
     let read = |items: &[PathBuf]| {
@@ -434,11 +442,10 @@ fn an_original_that_changes_meanwhile() {
     let p = Progress::default();
     for other in [&b"0123456789+"[..], b"012345678", b"9876543210"] {
         let src = d.put("a", b"0123456789");
+        crate::test_wait::an_hour_old(&src);
         let mut one = list::read(std::slice::from_ref(&src), &p).unwrap().items.remove(0);
         let (file, stamp) = list::open(&src).unwrap();
         one.stamp = stamp;
-        // The clock of the disks goes by steps of a few milliseconds.
-        std::thread::sleep(Duration::from_millis(20));
         let (written, mut sent) = (std::fs::write(&src, other), Vec::new());
         let r = list::send(&file, &one, &mut sent, &p);
         if cfg!(windows) {
@@ -532,7 +539,7 @@ fn memory_does_not_grow_with_the_file() {
 
 /// What the next start does with the notes of the folder `notes`, to its end: the originals to ask about.
 fn tidy_in(notes: &Path) -> Vec<Remaining> {
-    part::tidy_away(notes).map(|thread| thread.join().unwrap()).unwrap_or_default()
+    part::tidy_away(&[notes.to_path_buf()]).map(|thread| thread.join().unwrap()).unwrap_or_default()
 }
 
 /// What a job cut by force left is removed at the next start; nothing else that a note may say.
@@ -556,7 +563,7 @@ fn leftovers_removed_at_the_next_start() {
 }
 
 /// The notes of the hidden file `hidden`, moved from the cache into the folder "notes" of `d`, where
-/// `tidy_in` reads no other test's: what they say.
+/// `tidy_in` reads no other test's: what they say, but for the disk.
 fn notes_of(d: &Dir, hidden: &Path) -> Vec<String> {
     std::fs::create_dir_all(d.at("notes")).unwrap();
     let mut all = Vec::new();
@@ -566,7 +573,7 @@ fn notes_of(d: &Dir, hidden: &Path) -> Vec<String> {
         if text.split('\0').next() == hidden.to_str() {
             std::fs::copy(&note, d.at("notes").join(note.file_name().unwrap())).unwrap();
             std::fs::remove_file(note).unwrap();
-            all.push(text);
+            all.push(text.split('\0').filter(|said| !said.starts_with("disk ")).collect::<Vec<_>>().join("\0"));
         }
     }
     all
@@ -609,6 +616,47 @@ fn an_encrypted_file_under_its_hidden_name_is_kept() {
     assert!(tree_names(&d.at("notes")).is_empty());
 }
 
+/// E.48: on a disk that does not say when a name is written (Windows) the note of an encrypted file stays
+/// once it has its name. It is gone before another file is made under the same hidden name, or, cut short
+/// just then, the new one, empty, would be given the name of a whole one. One that cannot go has the
+/// next hidden name used; one of a file still there stays.
+#[test]
+fn no_note_of_a_whole_file_as_another_is_made() {
+    let d = Dir::new("made-again");
+    let (src, wanted) = (d.put("a.jpg", b"a made-up photo"), d.at("a.jpg.age"));
+    let hidden = [0, 1].map(|n| crate::trash::part_name(&wanted, n));
+    let whole = |path: &Path| {
+        let notes = std::fs::read_dir(part::notes().unwrap()).unwrap().flatten().filter_map(|n| std::fs::read_to_string(n.path()).ok());
+        notes.filter(|text| text.split('\0').next() == path.to_str() && text.split('\0').any(|said| Some(said) == wanted.to_str())).count()
+    };
+    // The name it is made under, and the notes of a whole file with that name just then.
+    let made = || {
+        let seen = std::cell::Cell::new(0);
+        let new = |path: &Path| {
+            let file = std::fs::File::create_new(path)?;
+            seen.set(whole(path));
+            Ok(file)
+        };
+        let (part, _) = part::Part::make(&wanted, new).unwrap();
+        (part.path.clone(), seen.get())
+    };
+    part::NOT_SURE.set(true);
+    lock(&[src], &wanted).unwrap();
+    part::NOT_SURE.set(false);
+    assert_eq!(whole(&hidden[0]), 1, "no note left on a disk that is not sure");
+
+    // Back under its hidden name after a power cut: whole, and the next start gives it its own.
+    std::fs::rename(&wanted, &hidden[0]).unwrap();
+    assert_eq!((made(), whole(&hidden[0])), ((hidden[1].clone(), 0), 1), "there");
+    std::fs::rename(&hidden[0], &wanted).unwrap();
+
+    part::HELD.set(true);
+    let held = made();
+    part::HELD.set(false);
+    assert_eq!([held, made()], [(hidden[1].clone(), 0), (hidden[0].clone(), 0)], "held, then not");
+    assert_eq!(whole(&hidden[0]), 0);
+}
+
 /// The encrypted file has its name, and its folder cannot be asked whether that is on the disk (a
 /// stick taken out then): encrypted all the same, its note kept for the next start (audit 24/12, F.3).
 #[test]
@@ -621,6 +669,22 @@ fn a_folder_that_fails_after_the_name_was_given() {
     part::FAILS.set(None);
     assert_eq!(made.expect("said as not encrypted").path, d.at("out/a.jpg.age"));
     assert_eq!(notes_of(&d, &crate::trash::part_name(&d.at("out/a.jpg.age"), 0)).len(), 1, "no note left on a disk that is not sure");
+}
+
+/// Audit 30/12 X30.4: the same of a folder decrypted, which has its name with all it holds: decrypted, not said
+/// failed with everything there.
+#[test]
+fn a_folder_decrypted_whose_own_folder_fails_after_the_name() {
+    let d = Dir::new("asked-folder");
+    let src = folder(&d);
+    let before = tree(&d.at("in"));
+    lock(&[src], &d.at("Trip.zip.age")).unwrap();
+    std::fs::create_dir(d.at("out")).unwrap();
+    part::FAILS.set(Some(d.at("out")));
+    let made = unlock(&d.at("Trip.zip.age"), &d.at("out"));
+    part::FAILS.set(None);
+    assert_eq!(made.expect("said as not decrypted"), d.at("out/Trip"));
+    assert_eq!(tree(&d.at("out")), before);
 }
 
 /// The encrypted file touched by another program just after it had its name: it stays there, so
@@ -689,8 +753,8 @@ fn the_start_does_not_wait_for_a_folder_that_does_not_answer() {
         let silent = Silent::new(d.at("share"));
         let (tx, rx) = std::sync::mpsc::channel();
         let there = notes.clone();
-        std::thread::spawn(move || tx.send(part::tidy_away(&there)));
-        let thread = rx.recv_timeout(Duration::from_secs(20)).expect("the start waited for the folder").unwrap();
+        std::thread::spawn(move || tx.send(part::tidy_away(&[there])));
+        let thread = rx.recv_timeout(crate::test_wait::limit(60)).expect("the start waited for the folder").unwrap();
         let new = begun.then(|| {
             let (new, mut file) = part::Part::file(&wanted).unwrap();
             file.write_all(b"new").unwrap();
@@ -717,16 +781,18 @@ fn the_start_does_not_wait_for_a_folder_that_does_not_answer() {
 fn a_decryption_cut_short_is_written_down() {
     let d = Dir::new("cut");
     std::fs::create_dir(d.at("out")).unwrap();
-    std::fs::File::create(d.at("big")).unwrap().set_len(64 << 20).unwrap();
+    std::fs::File::create(d.at("big")).unwrap().set_len(4 << 20).unwrap();
     let sealed = lock(&[d.at("big")], &d.at("big.age")).unwrap().path;
     let (p, hidden) = (Progress::default(), crate::trash::part_name(&d.at("out/big"), 0));
     let said = std::thread::scope(|s| {
+        // Stopped after its first piece, the file in clear begun.
+        let (reached, go) = p.part_way(Phase::Decrypting);
         let running = s.spawn(|| decrypt(&sealed, &d.at("out"), &good(), &p));
-        while !hidden.exists() && !running.is_finished() {
-            std::thread::yield_now();
-        }
+        reached.recv_timeout(crate::test_wait::limit(60)).expect("nothing decrypted");
+        assert!(hidden.exists(), "the file in clear not under its hidden name");
         let said = notes_of(&d, &hidden);
         p.cancel.store(true, Ordering::Relaxed);
+        drop(go);
         assert!(matches!(running.join().unwrap(), Err(Error::Stopped)));
         said
     });
@@ -801,6 +867,87 @@ fn a_part_that_stays_is_removed_at_another_start() {
     assert!(!hidden.exists() && tree_names(&notes).is_empty());
 }
 
+/// What is at `stick` put aside as `out`, and what is at `back`, or nothing, put there: the disk `id`.
+fn swapped(stick: &Path, out: &str, back: Option<&str>, id: &str) {
+    std::fs::rename(stick, stick.with_file_name(out)).unwrap();
+    match back {
+        Some(back) => std::fs::rename(stick.with_file_name(back), stick).unwrap(),
+        None => std::fs::create_dir(stick).unwrap(),
+    }
+    disk::pretend::connect(stick, Some(id));
+}
+
+/// Another disk at the path of what a job cut short left, half made or whole under its hidden name:
+/// nothing there is touched, a file of that very name either, and the note waits for its own disk,
+/// which it does not name. The identities are made up.
+#[test]
+fn what_is_left_waits_for_its_own_disk() {
+    for whole in [false, true] {
+        let d = Dir::new(&format!("part-disk-{whole}"));
+        let (stick, notes) = (d.at("stick"), d.at("notes"));
+        std::fs::create_dir(&stick).unwrap();
+        disk::pretend::connect(&stick, Some("made-up disk one"));
+        let wanted = stick.join("a.age");
+        let hidden = crate::trash::part_name(&wanted, 0);
+        if whole {
+            part::NOT_SURE.set(true);
+            lock(&[d.put("a", b"a made-up photo")], &wanted).unwrap();
+            part::NOT_SURE.set(false);
+            std::fs::rename(&wanted, &hidden).unwrap();
+        } else {
+            std::mem::forget(part::Part::file(&wanted).unwrap().0);
+        }
+        assert_eq!(notes_of(&d, &hidden).len(), 1);
+        let said = || tree(&notes).into_values().flatten().map(|text| String::from_utf8(text).unwrap()).collect::<Vec<_>>();
+        let before = said();
+        assert!(!before[0].contains("made-up disk"), "{before:?}");
+        swapped(&stick, "one", None, "made-up disk two");
+        for same_name in [false, true] {
+            if same_name {
+                std::fs::write(&hidden, b"of the other disk").unwrap();
+            }
+            tidy_in(&notes);
+            assert_eq!(said(), before, "whole {whole}, same name {same_name}: the note");
+            assert_eq!(std::fs::read(&hidden).ok(), same_name.then(|| b"of the other disk".to_vec()), "whole {whole}");
+        }
+        swapped(&stick, "two", Some("one"), "made-up disk one");
+        tidy_in(&notes);
+        assert!(!hidden.exists() && wanted.exists() == whole && said().is_empty(), "whole {whole}: {:?}", tree_names(&stick));
+    }
+}
+
+/// A note cut short as it was written, at any place: the file is a half one, and is never given a name.
+#[test]
+fn a_note_cut_short_keeps_no_half_file() {
+    let d = Dir::new("note-cut");
+    let hidden = crate::trash::part_name(&d.at("a"), 0);
+    let disk = format!("\0disk {}", "0".repeat(64));
+    disk::pretend::connect(&d.0, None);
+    for end in 0..=disk.len() {
+        std::fs::write(&hidden, b"half").unwrap();
+        d.put("notes/0", format!("{}{}", hidden.display(), &disk[..end]).as_bytes());
+        tidy_in(&d.at("notes"));
+        assert_eq!((tree_names(&d.0), tree_names(&d.at("notes")).len()), (vec!["notes".to_string()], 0), "{:?}", &disk[..end]);
+    }
+}
+
+/// The disk changed while a job was writing: its file is not gone with it, and the note stays; so it
+/// does when a job on the other disk takes the same hidden name.
+#[test]
+fn a_job_on_another_disk_forgets_no_note() {
+    let d = Dir::new("part-disk-job");
+    let stick = d.at("stick");
+    std::fs::create_dir(&stick).unwrap();
+    disk::pretend::connect(&stick, Some("made-up disk one"));
+    let hidden = crate::trash::part_name(&stick.join("a"), 0);
+    let (first, _) = part::Part::file(&stick.join("a")).unwrap();
+    swapped(&stick, "one", None, "made-up disk two");
+    drop(first);
+    let (second, _) = part::Part::file(&stick.join("a")).unwrap();
+    assert_eq!(notes_of(&d, &hidden).len(), 2, "the note of the first forgotten");
+    drop(second);
+}
+
 /// A file called "..age" or "...age": without the ending it would be the folder itself, or the one
 /// above. It is decrypted beside, with a name of its own (audit 24/12).
 #[test]
@@ -834,11 +981,35 @@ fn the_hidden_name_is_not_a_save_to_recover() {
 
 #[test]
 fn the_password_is_not_in_an_error() {
-    let secret = pw("made-up secret words");
+    let secret = pw("Pa55phrase of this test");
     let d = Dir::new("secret");
-    let sealed = lock(&[d.put("a", b"a")], &d.at("a.age")).unwrap().path;
-    let e = decrypt(&sealed, &d.0, &secret, &Progress::default()).unwrap_err();
-    assert!(!format!("{e:?} {secret:?}").contains("made-up"));
+    let (src, other) = (d.put("a", b"a"), lock(&[d.put("b", b"b")], &d.at("b.age")).unwrap().path);
+    let p = Progress::default();
+    let encrypt = |items: &[PathBuf], to: &Path| encrypt_with(CHEAP, items, to, &secret, true, &p).map(|made| made.path);
+    let sealed = encrypt(std::slice::from_ref(&src), &d.at("a.age")).unwrap();
+    let whole = std::fs::read(&sealed).unwrap();
+    let cut = d.put("cut.age", &whole[..whole.len() - 1]);
+    let decrypt = |file: &Path, dir: &Path| decrypt(file, dir, &secret, &p).map(|made| made.path);
+    // Each as the program can have it: those of the password, of the file, of the disk; the last after Cancel.
+    let mut errors = vec![
+        decrypt(&other, &d.0),
+        decrypt(&src, &d.0),
+        decrypt(&cut, &d.0),
+        decrypt(&d.at("missing.age"), &d.0),
+        decrypt(&sealed, &d.at("missing")),
+        encrypt(&[d.at("missing")], &d.at("c.age")),
+        encrypt(std::slice::from_ref(&src), &d.at("missing/c.age")),
+    ];
+    p.cancel.store(true, Ordering::Relaxed);
+    errors.push(encrypt(&[src], &d.at("c.age")));
+    let mut kinds = Vec::new();
+    for e in errors.into_iter().map(|r| r.unwrap_err()) {
+        let told = ["en", "it"].map(|lang| crate::crypt_said::error(&crate::i18n::I18n::new(lang), &e));
+        assert!(!format!("{e:?} {told:?} {secret:?}").contains("Pa55"), "{e:?}");
+        kinds.push(std::mem::discriminant(&e));
+    }
+    kinds.dedup();
+    assert!(kinds.len() >= 5, "all the same error: {kinds:?}");
 }
 
 mod destroy;

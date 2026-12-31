@@ -104,11 +104,13 @@ impl App {
                 files: l.files.iter().filter(|f| !gone.contains(f.path.as_str())).cloned().collect(),
                 trash,
                 leftovers: Vec::new(),
+                cut_short: Vec::new(),
                 trashed: l.trashed.iter().filter(|f| !gone.contains(f.path.as_str())).cloned().collect(),
                 unseen: l.unseen.clone(),
                 kinds: Default::default(),
                 missing: l.missing,
                 above: None,
+                made: l.made,
             };
             self.filter_removed(&dir, &gone);
             self.swap_listing(&dir, new);
@@ -148,11 +150,13 @@ impl App {
 
     /// `insert_listing` of a listing read fine, with none to follow its files from.
     fn insert_read(&mut self, dir: &str, new: Listing) {
-        if let Some(Err(_)) = self.listings.insert(dir.to_string(), Ok(new))
-            && dir == self.dir
-        {
-            self.drop_images();
-            self.meta = None;
+        let before = self.listings.insert(dir.to_string(), Ok(new));
+        if dir == self.dir {
+            if let Some(Err(_)) = before {
+                self.drop_images();
+                self.meta = None;
+            }
+            self.marks_shown();
         }
     }
 
@@ -223,6 +227,7 @@ impl App {
         let dir = source::parent(old);
         if dir == self.dir {
             self.select_after = Some(new.to_string());
+            self.grid_only = self.select_after.clone();
         }
         // The listing has the new name until it is read again: the viewer on the file renamed (F2)
         // follows it there with its zoom and turns not saved (`swap_listing`), as do the thumbnail
@@ -297,6 +302,7 @@ impl App {
             viewing: self.viewing,
             zoom_of: self.zoom_of,
             generated: std::mem::take(&mut self.thumb_state.generated),
+            grid_only: select.is_some() && select == self.grid_only.as_deref(),
         };
         let f = follow(&old, new, state, select);
         fn remap<T>(map: &mut HashMap<usize, T>, moved: &HashMap<usize, usize>) {
@@ -311,7 +317,7 @@ impl App {
         remap(&mut self.thumbs, &f.moved);
         remap(&mut self.full, &f.moved);
         if f.made {
-            self.select_after = None;
+            (self.select_after, self.grid_only) = (None, None);
         }
         self.scroll_to_selected |= f.made;
         if f.drop_turn {
@@ -337,8 +343,9 @@ impl App {
     pub(crate) fn select_saved(&mut self) {
         let Some(Ok(l)) = self.listings.get(&self.dir) else { return };
         let Some(i) = self.select_after.as_deref().and_then(|p| place(l, p)) else { return };
-        let file = i.checked_sub(l.dirs.len());
-        self.select_after = None;
+        let grid_only = self.select_after == self.grid_only;
+        let file = i.checked_sub(l.dirs.len()).filter(|_| !grid_only);
+        (self.select_after, self.grid_only) = (None, None);
         (self.selected, self.cursor, self.scroll_to_selected) = (i, true, true);
         if self.viewing.is_some() && file.is_some() && self.viewing != file {
             self.viewing = file;
@@ -359,6 +366,8 @@ pub(crate) struct Follow {
     pub(crate) zoom_of: Option<usize>,
     /// Files whose thumbnail is done.
     pub(crate) generated: HashSet<usize>,
+    /// The item to select is the grid's alone (`App::grid_only`): the viewer stays on its file.
+    pub(crate) grid_only: bool,
 }
 
 /// `Follow` once `old` is replaced by `new`, and what else changes with it.
@@ -388,8 +397,9 @@ pub(crate) fn follow(old: &Listing, new: &Listing, s: Follow, select: Option<&st
     let made = select.and_then(|p| place(new, p));
     let selected = made.or(followed).unwrap_or(s.selected).min((ndirs + n).saturating_sub(1));
     let cursor = (s.cursor || made.is_some()) && ndirs + n > 0;
-    // The viewer goes to that file: what was just saved is what is shown.
-    let copy = made.and_then(|m| m.checked_sub(ndirs));
+    // The viewer goes to that file: what was just saved is what is shown. Not to one pasted or
+    // renamed: it stays on its own, with its turns not saved (audit N51.1).
+    let copy = made.filter(|_| !s.grid_only).and_then(|m| m.checked_sub(ndirs));
     // A file saved (a copy, or the one shown written again) is shown as it is; the file shown,
     // renamed and otherwise unchanged (same size and date), keeps its turns.
     let unchanged = s.viewing.and_then(|v| moved.get(&v).copied());
@@ -402,7 +412,7 @@ pub(crate) fn follow(old: &Listing, new: &Listing, s: Follow, select: Option<&st
     // The anchor of Shift+click too: by position, after a file new before it the range marked
     // from it was shifted by one (audit 1.15).
     let anchor = item_at(s.anchor).unwrap_or(s.anchor).min((ndirs + n).saturating_sub(1));
-    let state = Follow { selected, anchor, cursor, viewing, zoom_of, generated };
+    let state = Follow { selected, anchor, cursor, viewing, zoom_of, generated, grid_only: false };
     Followed { state, moved, made: made.is_some(), drop_turn }
 }
 
@@ -433,7 +443,7 @@ pub(crate) fn arrival(kept: Option<&Result<Listing, String>>, new: &Listing, sel
 /// The same listing, item by item.
 fn same(a: &Listing, b: &Listing) -> bool {
     let files = |x: &[File], y: &[File]| x.len() == y.len() && x.iter().zip(y).all(|(f, g)| f.path == g.path && f.size == g.size && f.modified == g.modified);
-    a.dirs == b.dirs && a.dir_dates == b.dir_dates && files(&a.files, &b.files) && a.trash == b.trash && files(&a.leftovers, &b.leftovers) && files(&a.trashed, &b.trashed) && a.unseen == b.unseen
+    a.made == b.made && a.dirs == b.dirs && a.dir_dates == b.dir_dates && files(&a.files, &b.files) && a.trash == b.trash && files(&a.leftovers, &b.leftovers) && files(&a.trashed, &b.trashed) && a.unseen == b.unseen
 }
 
 /// Where the files of `old` are in `new` (positions among the images): every file still there,
@@ -543,7 +553,7 @@ mod tests {
         let listing = |files: Vec<File>| Listing { dirs: vec!["p/sub/".into()], files, ..Default::default() };
         let old = listing(vec![file("p/b.jpg"), file("p/c.jpg"), file("p/d.jpg")]);
         // The viewer on c.jpg (file 1, item 2), its zoom too, the three thumbnails done.
-        let on_c = Follow { selected: 2, anchor: 2, cursor: true, viewing: Some(1), zoom_of: Some(1), generated: HashSet::from([0, 1, 2]) };
+        let on_c = Follow { selected: 2, anchor: 2, cursor: true, viewing: Some(1), zoom_of: Some(1), generated: HashSet::from([0, 1, 2]), grid_only: false };
         let added = listing(vec![file("p/a.jpg"), file("p/b.jpg"), file("p/c.jpg"), file("p/d.jpg")]);
         let f = follow(&old, &added, on_c.clone(), None);
         assert_eq!((f.state.selected, f.state.viewing, f.state.zoom_of), (3, Some(2), Some(2)), "a.jpg new before c.jpg: all one on");
@@ -582,7 +592,7 @@ mod tests {
         let file = |p: &str, size| File { path: p.into(), size, modified: "2026-12-04".into() };
         let listing = |dirs: &[&str], files: Vec<File>| Listing { dirs: dirs.iter().map(|d| d.to_string()).collect(), files, ..Default::default() };
         let old = listing(&["p/sub/"], vec![file("p/b.jpg", 1), file("p/c.jpg", 1)]);
-        let on_c = Follow { selected: 2, anchor: 2, cursor: true, viewing: Some(1), zoom_of: Some(1), generated: HashSet::new() };
+        let on_c = Follow { selected: 2, anchor: 2, cursor: true, viewing: Some(1), zoom_of: Some(1), generated: HashSet::new(), grid_only: false };
         // A copy saved next to it: selected and shown, the turns of c.jpg go.
         let copy = listing(&["p/sub/"], vec![file("p/b.jpg", 1), file("p/b (edited).jpg", 2), file("p/c.jpg", 1)]);
         let f = follow(&old, &copy, on_c.clone(), Some("p/b (edited).jpg"));
@@ -602,6 +612,11 @@ mod tests {
         let f = follow(&old, &made, on_c.clone(), Some("p/later.jpg"));
         assert_eq!((f.state.selected, f.state.viewing), (3, Some(1)));
         assert!(!f.made && !f.drop_turn);
+        // Audit N51.1: a file pasted, or another one renamed, is selected in the grid; the viewer stays
+        // on c.jpg, with its turns.
+        let f = follow(&old, &copy, Follow { grid_only: true, ..on_c.clone() }, Some("p/b (edited).jpg"));
+        assert_eq!((f.state.selected, f.state.viewing, f.state.zoom_of), (2, Some(2), Some(2)), "the viewer left c.jpg");
+        assert!(f.made && !f.drop_turn);
         // With no viewer, nothing to drop.
         let f = follow(&old, &copy, Follow { viewing: None, ..on_c }, Some("p/b (edited).jpg"));
         assert_eq!(f.state.viewing, None);
@@ -661,11 +676,9 @@ mod tests {
         let here = h.app.dir.clone();
         h.app.listing_pending.insert(here.clone());
         h.app.tx.send(listed(&h, &["a.png"])).unwrap();
-        for _ in 0..5 {
-            h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        h.frame(Vec::new());
         assert_eq!(h.app.files().len(), 1, "nothing asked the folder again: the reading as it came");
+        assert!(h.app.listing_pending.is_empty() && !h.app.relist_again.contains(&here), "no reading more on its way");
         h.app.listing_pending.insert(here.clone());
         h.app.relist(here.clone());
         assert!(h.app.relist_again.contains(&here), "asked again while one is on its way");
@@ -913,6 +926,8 @@ mod tests {
         ];
         REBUILT.with(|n| n.set(0));
         h.app.deleting.left = 40;
+        // A picture for the viewer is kept only while it is open (`on_loaded`).
+        h.app.viewing = Some(50);
         let mut between = between.into_iter();
         for i in 0..40 {
             h.app.tx.send(Msg::Deleted(path(i), crate::source::Deletion::SystemTrash, Ok(()))).unwrap();

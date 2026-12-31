@@ -521,6 +521,8 @@ impl App {
             .collapsible(false);
         // Tab with nothing focused goes into it, and stays inside it, not to the grid (#311).
         let todo = crate::app_dialogs::in_ring(ctx, layer, || window.show(ctx, |ui| draw(ui, &mut self.help, &view))).and_then(|r| r.inner.flatten());
+        // The bar to drag it by is a stop of Tab egui gives no name: the window's.
+        ctx.accesskit_node_builder(id.with("__title_click"), |node| node.set_label(view.title));
         // Kept while nothing has the keyboard (the first Esc takes it away, the second must still
         // reach the guide); a click anywhere, or the keyboard elsewhere, ends it.
         match ctx.memory(|m| m.focused()) {
@@ -676,7 +678,7 @@ fn search_field(ui: &mut egui::Ui, g: &mut Guide, v: &View, todo: &mut Option<Do
         let typed = std::mem::take(&mut g.typed);
         let held = !typed.is_empty();
         ui.input_mut(|i| i.events.extend(typed));
-        let field = ui.add(egui::TextEdit::singleline(&mut g.query).hint_text(&v.hint).desired_width(f32::INFINITY));
+        let field = ui.add(egui::TextEdit::singleline(&mut g.query).hint_text(&v.hint).desired_width(f32::INFINITY)).accessible_name(&v.hint);
         if held {
             ui.input_mut(|i| i.events.retain(|e| !is_typed(e)));
         }
@@ -714,7 +716,7 @@ fn hit_text(ui: &egui::Ui, title: &str, hit: &Hit) -> LayoutJob {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Every id has its page in every language, and a point of F1 finds its page.
@@ -1259,12 +1261,10 @@ mod tests {
                     let title = h.app.i18n.t(id);
                     if !first {
                         h.app.open_help("phone");
-                        settle(&mut h);
+                        page_at_rest(&mut h);
                     }
                     h.app.open_help_at("phone", &title);
-                    for _ in 0..4 {
-                        settle(&mut h);
-                    }
+                    page_at_rest(&mut h);
                     assert_eq!((h.app.help.page, h.app.help.cache.active_match(&viewer_id())), ("phone", Some(0)), "{lang} {id}: the heading is not the match shown");
                     h.app.help.scrolled
                 };
@@ -1275,11 +1275,31 @@ mod tests {
         }
     }
 
-    /// Some frames for what a key started (a deletion in the background).
+    /// The page of the guide as it stays: its pictures are read (until then its height changes),
+    /// the clock still meanwhile, then a second and a half of egui's time (1/60 s a frame), more
+    /// than the page follows the match shown (`keep_match_in_view`).
+    pub(crate) fn page_at_rest(h: &mut Harness) {
+        h.frame(Vec::new());
+        h.clock = Some(h.ctx.input(|i| i.time));
+        let wait = crate::test_wait::Wait::within(60);
+        while h.ctx.has_pending_images() {
+            wait.check(|| "the pictures of the page read".into());
+            h.frame(Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        h.clock = None;
+        for _ in 0..90 {
+            h.frame(Vec::new());
+        }
+    }
+
+    /// Frames for what a key started: what it asks is seen in the first of them, a deletion or a
+    /// folder opened in the background is waited for.
     fn settle(h: &mut Harness) {
         for _ in 0..10 {
             h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(30));
         }
+        h.until(|a| a.deleting.left == 0 && a.listing_pending.is_empty(), "what the key started done");
+        h.frame(Vec::new());
     }
 }

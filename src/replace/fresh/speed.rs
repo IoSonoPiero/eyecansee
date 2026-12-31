@@ -1,14 +1,15 @@
 //! How long the new files of a paste take under a hidden name first (D16D), beside the time under
 //! their own names from the start: many small files on a disk (`TMPDIR`), and on the SFTP server of
-//! the tests behind a line with a delay. A measure, not a check:
-//! `cargo test d16d_speed -- --ignored --nocapture`
+//! the tests behind a line with a delay. A measure, not a check; `/tmp` is often kept in memory, and
+//! says nothing of a disk:
+//! `TMPDIR=<a folder on a disk> cargo test d16d_speed -- --ignored --nocapture`
 
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::*;
-use crate::replace::{whole, write_file, write_new, write_replacing};
+use crate::replace::{take_name, whole, write_file, write_replacing};
 
 /// How the files are written.
 #[derive(Clone, Copy, PartialEq)]
@@ -32,7 +33,8 @@ async fn pasted(op: &Store, dir: &str, tag: &str, (files, size): (usize, usize),
         if way != Way::Own {
             write_replacing(op, &path, size as u64, whole(data), Some(false), None, None).await.unwrap();
         } else if op.local_file(&path).is_some() {
-            write_new(op, &path, data).await.unwrap();
+            take_name(op, &path).await.unwrap();
+            write_file(op, &path, size as u64, whole(data), Some(false)).await.unwrap();
         } else {
             write_file(op, &path, size as u64, whole(data), Some(false)).await.unwrap();
         }
@@ -50,7 +52,13 @@ async fn pasted(op: &Store, dir: &str, tag: &str, (files, size): (usize, usize),
 #[test]
 #[ignore = "a measure"]
 fn d16d_speed_disk() {
-    let dir = std::env::temp_dir().join(format!("eyecansee-speed-{}", std::process::id()));
+    let temp = std::env::temp_dir();
+    #[cfg(target_os = "linux")]
+    {
+        let kind = std::process::Command::new("stat").args(["-f", "-c", "%T"]).arg(&temp).output().unwrap().stdout;
+        assert_ne!(kind.trim_ascii(), b"tmpfs", "{} is in memory: set TMPDIR to a folder on a disk", temp.display());
+    }
+    let dir = temp.join(format!("eyecansee-speed-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
@@ -64,6 +72,8 @@ fn d16d_speed_disk() {
                     let sub = format!("{size}-{round}-{i}/");
                     std::fs::create_dir(dir.join(&sub)).unwrap();
                     took[i] = pasted(&op, &sub, "f", (files, size), WAYS[i]).await;
+                    // One at a time on the disk: 3.6 GB all together.
+                    std::fs::remove_dir_all(dir.join(&sub)).unwrap();
                 }
                 println!("disk, {files} files of {size} bytes: own name {:.3?} each, hidden first {:.3?}, in a move {:.3?}", took[0], took[1], took[2]);
             }
@@ -121,16 +131,17 @@ fn d16d_speed_server_live() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (op, top, _) = crate::kept::tests::server("EYECANSEE_SFTP").await;
         let dir = format!("{top}eyecansee-speed-{}/", std::process::id());
-        op.create_dir(&dir).await.unwrap();
-        for (files, size) in [(30, 8 << 10), (10, 1 << 20), (1, 200 << 20)] {
-            for round in 0..5 {
-                let mut took = [Duration::ZERO; 2];
-                for i in [round % 2, 1 - round % 2] {
-                    took[i] = pasted(&op, &dir, &format!("{size}-{round}-{i}"), (files, size), WAYS[i]).await;
+        crate::test_live::in_a_folder(&op, &dir, async {
+            for (files, size) in [(30, 8 << 10), (10, 1 << 20), (1, 200 << 20)] {
+                for round in 0..5 {
+                    let mut took = [Duration::ZERO; 2];
+                    for i in [round % 2, 1 - round % 2] {
+                        took[i] = pasted(&op, &dir, &format!("{size}-{round}-{i}"), (files, size), WAYS[i]).await;
+                    }
+                    println!("server, {files} files of {size} bytes: own name {:.1?} each, hidden first {:.1?}", took[0], took[1]);
                 }
-                println!("server, {files} files of {size} bytes: own name {:.1?} each, hidden first {:.1?}", took[0], took[1]);
             }
-        }
-        op.delete(&dir, Deletion::Permanent).await.unwrap();
+        })
+        .await;
     });
 }

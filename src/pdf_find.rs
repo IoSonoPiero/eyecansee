@@ -9,6 +9,8 @@
 //! page back to it: the first result shown is the first from where the reader is. The results are
 //! kept in the order of the document, the count grows as the blocks come.
 
+use std::cell::Cell;
+
 use crate::pdf_text::{Hit, TextAnswer, TextAsk};
 
 /// Pages asked of the engine at a time: a block of text read for the first time takes about
@@ -102,11 +104,14 @@ struct Search {
     /// The result shown changed by Enter, the box's arrows or the first result found: its row
     /// brought into the list's sight (`take_follow`, PDF37).
     follow: bool,
+    /// The rows of the list found ready so far (`list_ready`), never fewer: a result comes only
+    /// after them.
+    ready: Cell<usize>,
 }
 
 impl Search {
     fn new(query: &str, start: u32) -> Self {
-        Search { query: query.to_string(), start, next: start, wrapped: false, done: false, text: false, failed: false, full: false, hits: Vec::new(), current: None, show: false, follow: false }
+        Search { query: query.to_string(), start, next: start, wrapped: false, done: false, text: false, failed: false, full: false, hits: Vec::new(), current: None, show: false, follow: false, ready: Cell::new(0) }
     }
 
     /// Where this round of pages ends: the last page, or back at `start`.
@@ -305,11 +310,12 @@ impl Find {
     }
 
     /// The pages to read for the pieces of sentence of the results `rows` (in sight in the list),
-    /// each once in a search (PDF37).
+    /// each once in a search (PDF37); those ready have theirs.
     pub(crate) fn list_wanted(&mut self, rows: std::ops::Range<usize>) -> Vec<u32> {
+        let from = rows.start.max(self.list_ready());
         let Find { search, list, .. } = self;
         let hits = search.as_ref().map_or(&[][..], |s| &s.hits[..]);
-        let rows = hits.get(rows.start.min(hits.len())..rows.end.min(hits.len())).unwrap_or_default();
+        let rows = hits.get(from.min(hits.len())..rows.end.min(hits.len())).unwrap_or_default();
         list.wanted(rows.iter().map(|(p, h)| (*p, h)))
     }
 
@@ -320,7 +326,11 @@ impl Find {
         let Some(s) = &self.search else { return 0 };
         let settled = if s.done { u32::MAX } else if s.start == 0 || s.wrapped { s.next } else { 0 };
         let has = |p: u32, h: &Hit| self.list.get(p, h.first).is_some() || self.list.is_failed(p);
-        s.hits.iter().take_while(|(p, h)| *p < settled && has(*p, h)).count()
+        // From those ready already: asked a few times in every frame, over all the results (N09.2).
+        let before = s.ready.get();
+        let more = s.hits[before..].iter().take_while(|(p, h)| *p < settled && has(*p, h)).count();
+        s.ready.set(before + more);
+        before + more
     }
 
     /// Rows still to come in the list: results without their sentence yet, or pages not looked

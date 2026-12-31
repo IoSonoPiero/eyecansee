@@ -14,6 +14,44 @@ fn other_session(open: &Store, new: &Store) -> bool {
     matches!((open, new), (Store::Mtp(a), Store::Mtp(b)) if !std::sync::Arc::ptr_eq(a, b))
 }
 
+impl Store {
+    /// Of a phone, the session in use now with its serial (`Phone::shared`, as the grid opens it): the
+    /// one held since a copy, a page or a print was begun is dead for ever once the phone was
+    /// unplugged, also with the phone back (TELRIA, 26/12). Any other place, itself. Nothing is asked
+    /// of the phone: one not back does not open at the first request.
+    pub(crate) fn in_use(&self) -> Store {
+        let Store::Mtp(held) = self else { return self.clone() };
+        let phone = crate::mtp::Phone::shared(held.serial());
+        if !std::sync::Arc::ptr_eq(held, &phone) {
+            log!("phone {}: the session in use now, not the one held from before", phone.serial());
+        }
+        Store::Mtp(phone)
+    }
+
+    /// The error `e` of a work done with the session `in_use`, as it is said: a phone not back does not
+    /// open, and is one unplugged (`mtp::stops`), as with the session of before; one that is there and
+    /// does not open is not said to be tried again by itself, which only the grid does.
+    pub(crate) async fn told(&self, e: source::Error) -> source::Error {
+        let (id, detail) = crate::mtp::stops(&[self], &e).await.unwrap_or(e);
+        (crate::fault::tried_once(id), detail)
+    }
+
+    /// The same of a save that keeps its image (`kept`), for its window too.
+    pub(crate) async fn told_kept<T>(&self, r: Result<T, NotSent>) -> Result<T, NotSent> {
+        match r {
+            Err((e, kept)) => {
+                let e = self.told(e).await;
+                let kept = kept.map(|k| Box::new(crate::kept::Kept { error: e.clone(), ..*k }));
+                Err((e, kept))
+            }
+            sent => sent,
+        }
+    }
+}
+
+/// Why a save was not sent, with the image kept on this computer.
+type NotSent = (source::Error, Option<Box<crate::kept::Kept>>);
+
 impl App {
     /// "Try again" sent a kept image through the phone opened anew (`kept::retried`): the folder
     /// open on that phone takes the new session and stays where it is (folder, viewer, selection);
@@ -95,6 +133,28 @@ mod tests {
     use crate::loader::{Loader, Msg};
     use crate::source::Store;
 
+    /// The session in use of a phone never unplugged is the one held; once it was forgotten
+    /// (`App::on_devices`), the one the grid gets. A place that is no phone is itself.
+    #[test]
+    fn the_session_in_use_is_the_one_of_the_grid() {
+        use crate::mtp::Phone;
+        use std::sync::Arc;
+        // A made-up serial: no phone is asked anything.
+        let serial = "TESTPHONE0048";
+        let is = |store: &Store, phone: &Arc<Phone>| matches!(store, Store::Mtp(p) if Arc::ptr_eq(p, phone));
+        let held = Phone::shared(serial);
+        let store = Store::Mtp(held.clone());
+        assert!(is(&store.in_use(), &held), "another session of a phone never unplugged");
+        Phone::forget(serial);
+        let now = store.in_use();
+        assert!(!is(&now, &held) && is(&now, &Phone::shared(serial)), "not the session of the grid");
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let here = Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
+        rt.block_on(crate::replace::write_whole(&here, "made-up.txt", b"made up".to_vec())).unwrap();
+        assert_eq!(rt.block_on(here.in_use().read("made-up.txt")).unwrap(), b"made up");
+    }
+
     /// #40, in the app (no screen): on Windows a phone whose connection broke stays in the list of
     /// devices, and the open folder kept the session that broke after a "Try again" that went well:
     /// it said the phone was disconnected until EyeCanSee was started again. The new session takes
@@ -168,7 +228,6 @@ mod tests {
         assert!(h.app.listing_pending.contains(&dir), "the folder not read again with the new session");
         for _ in 0..20 {
             h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(50));
             assert!(h.app.files().is_empty(), "the files of before shown while the phone does not answer");
         }
         // The reading again said the same: no other reading by itself, no other session.

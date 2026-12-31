@@ -54,15 +54,13 @@ async fn whole(op: &Store, path: &str, size: u64, data: &'static [u8]) -> Result
     r.await.unwrap()
 }
 
-/// Waits until `there` (10 s at most).
+/// Waits until `there` (`test_wait`).
 async fn until(what: &str, there: impl Fn() -> bool) {
-    for _ in 0..1000 {
-        if there() {
-            return;
-        }
+    let wait = crate::test_wait::Wait::new();
+    while !there() {
+        wait.check(|| what.into());
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    panic!("{what}: waited 10 s");
 }
 
 /// Killed halfway, a paste leaves nothing under the file's name, only the hidden file, which the
@@ -77,12 +75,7 @@ fn d16d_a_paste_killed_halfway_leaves_no_file_with_its_name() {
         }
         // Asked of the file itself: a folder of Windows tells the size of a file still open late.
         let sizes = || std::fs::read_dir(&dir).unwrap().flatten().map(|f| (f.file_name(), std::fs::metadata(f.path()).map_or(0, |m| m.len()))).collect::<Vec<_>>();
-        for _ in 0..1000 {
-            if sizes().iter().any(|(_, n)| *n > 0) {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        until("half a file", || sizes().iter().any(|(_, n)| *n > 0)).await;
         let seen = sizes();
         assert!(seen.len() == 1 && (1..WHOLE.len() as u64).contains(&seen[0].1), "not half a file: {seen:?}");
         assert!(!dir.join("new.jpg").exists(), "its name on half a file: {:?}", names(&dir));
@@ -94,7 +87,7 @@ fn d16d_a_paste_killed_halfway_leaves_no_file_with_its_name() {
         let listing = op.list("").await.unwrap();
         assert!(listing.files.is_empty() && listing.leftovers.is_empty(), "shown, or taken for the rest of a save");
         let file = source::File { path: left[0].clone(), size: PIECE as u64, modified: String::new() };
-        assert!(!op.recover("", &[file]).await, "touched by recover");
+        assert!(!op.recover("", &[file], &mut Vec::new()).await, "touched by recover");
 
         assert_eq!(whole(&op, "new.jpg", WHOLE.len() as u64, WHOLE).await, Ok(()));
         assert!(std::fs::read(dir.join("new.jpg")).unwrap() == WHOLE);
@@ -144,7 +137,7 @@ fn d16d_long_names_and_blanks() {
     rt().block_on(async {
         assert_eq!(whole(&op, &longest, 4, b"ours").await, Ok(()));
         let (tx, writing) = paste(&op, &longer, 8);
-        assert!(tokio::time::timeout(std::time::Duration::from_secs(10), writing).await.expect("the whole file waited for").unwrap().is_err());
+        assert!(tokio::time::timeout(crate::test_wait::limit(60), writing).await.expect("the whole file waited for").unwrap().is_err());
         drop(tx);
         std::fs::write(dir.join("foto.jpg"), b"another").unwrap();
         assert_eq!(whole(&op, "foto.jpg ", 4, b"ours").await, Err((source::BAD_NAME, "foto.jpg ".to_string())));
@@ -167,7 +160,17 @@ fn d16d_the_hidden_name() {
         let shown = source::saved_image(name);
         assert!(shown == own || (own == long && shown.len() > 200 && own.starts_with(shown)), "{shown}");
     }
-    for name in ["a.jpg", "a.eyecansee-paste-0123abcd", ".a.eyecansee-paste-", ".a.eyecansee-paste-0123abcx", ".a.eyecansee-new"] {
+    // For FFmpeg, with the extension of the file, however long its name (25/12).
+    for (own, ext) in [("v.MP4".to_string(), Some("MP4")), (format!("{}.mkv", "x".repeat(251)), Some("mkv")), (format!("{}.m2ts", "è".repeat(125)), Some("m2ts")), ("no ext".into(), None), ("odd.m:p".into(), None)] {
+        assert_eq!(crate::trash::plain_ext(&own), ext, "{own}");
+        let hidden = crate::trash::paste_name_ending(&format!("d/{own}"), ext);
+        let name = source::name(&hidden);
+        assert!(name.len() <= 255 && crate::trash::is_paste(name) && !source::leftover(name), "{name}");
+        assert!(ext.is_none_or(|e| name.ends_with(&format!(".{e}"))), "{name}");
+        let shown = source::saved_image(name);
+        assert!(shown == own || (own.len() > 200 && shown.len() > 200 && own.starts_with(shown)), "{shown}");
+    }
+    for name in ["a.jpg", ".a.eyecansee-paste-0123abcd.m:p", ".a.eyecansee-paste-0123abcd.", ".a.eyecansee-paste-.mp4", "a.eyecansee-paste-0123abcd", ".a.eyecansee-paste-", ".a.eyecansee-paste-0123abcx", ".a.eyecansee-new"] {
         assert!(!crate::trash::is_paste(name), "{name}");
     }
 }
@@ -224,6 +227,29 @@ fn d16d_sftp_a_name_taken_meanwhile_stays_as_it_is() {
             assert_eq!(writing.await.unwrap(), Err(taken(n)));
             assert_eq!(world.wrote(n).unwrap(), b"theirs", "{n}");
         }
+        assert!(!world.up().iter().any(|n| crate::trash::is_paste(n)), "{:?}", world.up());
+    });
+}
+
+/// On an SFTP server, a file that waits for its name (`stage`, `call`): hidden and whole until then; a
+/// name taken meanwhile stays as it is, also where the server renames over a file, and the hidden
+/// file waits for another one. A name taken before it is written: nothing hidden left.
+#[test]
+fn sftp_a_file_waits_for_its_name() {
+    use crate::replace::{call, stage};
+    rt().block_on(async {
+        let (server, world) = fake::start(&[]).await;
+        let op = Store::Sftp(server);
+        assert_eq!(stage(&op, "up/a.jpg", 4, crate::replace::whole(b"ours".to_vec())).await, Err(taken("a.jpg")));
+        assert!(!world.up().iter().any(|n| crate::trash::is_paste(n)), "{:?}", world.up());
+        *world.renames.lock().unwrap() = Renames::Over;
+        let hidden = stage(&op, "up/b.obj", 4, crate::replace::whole(b"ours".to_vec())).await.unwrap().unwrap();
+        assert_eq!((world.wrote(source::name(&hidden)).unwrap(), world.wrote("b.obj")), (b"ours".to_vec(), None));
+        op.write_chunks_as("up/b.obj", 6, crate::replace::whole(b"theirs".to_vec()), true, None).await.unwrap();
+        assert_eq!(call(&op, "up/b.obj", &hidden).await, Err(taken("b.obj")));
+        assert_eq!(world.wrote("b.obj").unwrap(), b"theirs");
+        call(&op, "up/c.obj", &hidden).await.unwrap();
+        assert_eq!(world.wrote("c.obj").unwrap(), b"ours");
         assert!(!world.up().iter().any(|n| crate::trash::is_paste(n)), "{:?}", world.up());
     });
 }
@@ -299,5 +325,72 @@ fn d16d_without_a_hidden_file_as_before() {
         assert_eq!(named_first(&op, "new.jpg", 4, rx).await, Ok(()));
     });
     assert_eq!((names(&dir), std::fs::read(dir.join("new.jpg")).unwrap()), (vec!["new.jpg".to_string()], b"ours".to_vec()));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Save as… and Convert (25/12), many at once under the same name: each file has a name of its own
+/// and is whole, and nothing hidden is left. A name as long as the disk takes is no trouble.
+#[test]
+fn new_files_at_once_never_share_a_name() {
+    let (dir, op) = folder("at-once");
+    let longest = format!("{}.jpg", "x".repeat(251));
+    let rt = rt();
+    let written: Vec<_> = (1..=4u8)
+        .map(|n| {
+            let op = op.clone();
+            rt.spawn(async move {
+                let data = vec![n; PIECE + n as usize];
+                let path = match n % 2 {
+                    0 => crate::replace::write_beside(&op, "a.jpg", data).await,
+                    _ => crate::save_stop::write_free(&op, "a.jpg", data, &Default::default()).await,
+                };
+                (n, path)
+            })
+        })
+        .collect();
+    let mut given = Vec::new();
+    for w in written {
+        let (n, path) = rt.block_on(w).unwrap();
+        let path = path.unwrap();
+        assert!(std::fs::read(dir.join(&path)).unwrap() == vec![n; PIECE + n as usize], "{path} is not the file of {n}");
+        given.push(path);
+    }
+    given.sort();
+    assert_eq!(given, ["a (2).jpg", "a (3).jpg", "a (4).jpg", "a.jpg"]);
+    assert_eq!(names(&dir), given);
+    assert_eq!(rt.block_on(crate::replace::write_beside(&op, &longest, b"ours".to_vec())), Ok(longest.clone()));
+    assert_eq!(names(&dir).len(), 5);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The file FFmpeg writes (`hold`, `give`): a name taken meanwhile stays as it is and the work
+/// waits for another name, renamed or copied; in a folder where hidden files cannot be renamed nor
+/// deleted there is none, and new files are written under their own names.
+#[test]
+fn a_file_of_ffmpeg_waits_for_a_free_name() {
+    let (dir, op) = folder("held");
+    let refused = || ("error-detail", "refused, made up".to_string());
+    rt().block_on(async {
+        let hidden = hold(&op, "v.mp4").await.unwrap().unwrap();
+        assert!(hidden.ends_with(".mp4") && names(&dir) == [hidden.as_str()], "{:?}", names(&dir));
+        std::fs::write(dir.join(&hidden), b"ours").unwrap();
+        std::fs::write(dir.join("v.mp4"), b"theirs").unwrap();
+        assert_eq!(hold(&op, "v.mp4").await, Err(taken("v.mp4")));
+        assert_eq!(give(&op, "v.mp4", &hidden).await, Err(taken("v.mp4")));
+        assert_eq!(copy(&op, "v.mp4", &hidden, refused()).await, Err(taken("v.mp4")));
+        assert_eq!(std::fs::read(dir.join(&hidden)).unwrap(), b"ours", "the work lost");
+        assert_eq!(give(&op, "v (2).mp4", &hidden).await, Ok(()));
+        assert_eq!(names(&dir), ["v (2).mp4", "v.mp4"]);
+        assert_eq!((std::fs::read(dir.join("v.mp4")).unwrap(), std::fs::read(dir.join("v (2).mp4")).unwrap()), (b"theirs".to_vec(), b"ours".to_vec()));
+        // Gone before its name is given (another program): an error that names the file alone.
+        let e = give(&op, "w.mp4", ".w.mp4.eyecansee-paste-0123abcd.mp4").await.unwrap_err();
+        assert!(e.0 == "error-detail" && !e.1.contains("eyecansee-paste"), "{e:?}");
+
+        takes_none(&op, "w.mp4");
+        assert_eq!(hold(&op, "w.mp4").await, Ok(None));
+        assert_eq!(crate::replace::write_new(&op, "w.mp4", b"ours".to_vec()).await, Ok(()));
+        assert_eq!(crate::replace::write_new(&op, "v.mp4", b"ours".to_vec()).await, Err(taken("v.mp4")));
+    });
+    assert_eq!(names(&dir), ["v (2).mp4", "v.mp4", "w.mp4"]);
     std::fs::remove_dir_all(&dir).unwrap();
 }

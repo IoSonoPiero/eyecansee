@@ -37,9 +37,19 @@ pub(crate) struct State {
 }
 
 impl State {
-    /// Only those of `paths` (the viewer's neighbours): the copies of the others go.
+    /// Only those of `paths` (the file shown, then the viewer's neighbours): the copies of the others go. The pages
+    /// drawn of the neighbours go too, whatever file is shown (audit 30/12 E.25): only the PDF on
+    /// screen keeps its pages, and its thumbnails (PDF36).
     pub(crate) fn keep_only(&mut self, paths: &[&String]) {
         self.docs.retain(|p, _| paths.contains(&p));
+        for (p, open) in self.docs.iter_mut().filter(|(p, _)| paths.first() != Some(p)) {
+            // One read ahead, not shown yet, has only what was asked for it.
+            if open.pages.values().any(|d| d.picture.is_some() || d.small.is_some()) {
+                log!("pdf: the pages of {p:?} let go");
+                open.pages.clear();
+            }
+            open.strip.let_go();
+        }
     }
 
     pub(crate) fn clear(&mut self) {
@@ -353,10 +363,10 @@ impl App {
     }
 
     /// The page of the PDF open, for the status bar (`pdf_page`): the page shown (from 1, choice 4)
-    /// and how many there are; none for a PDF of one page.
+    /// and how many there are, also of a PDF of one page (D325); none until it is read.
     pub(crate) fn pdf_status(&self, path: &str) -> Option<(&'static str, (usize, usize))> {
         let open = self.pdf.docs.get(path).filter(|_| self.pdf_open().as_deref() == Some(path))?;
-        (open.doc.pages > 1).then_some(("frames-page", (open.shown + 1, open.doc.pages as usize)))
+        Some(("frames-page", (open.shown + 1, open.doc.pages as usize)))
     }
 
     /// The size of the page shown (the one of the number) of the PDF at `path` open in the viewer,
@@ -423,6 +433,24 @@ mod tests {
             assert_eq!(h.app.pdf_status(b), Some(("frames-page", (page, 3))), "View > {mv:?}");
             assert_eq!(h.app.viewing, Some(1), "View > {mv:?} went to another file");
         }
+    }
+
+    /// On the PDF `b.pdf`: Ctrl with +, - and 0 changes the size of the interface alone, and leaves the
+    /// zoom of the pages as it was.
+    fn ctrl_plus_leaves_the_zoom(h: &mut Harness) {
+        // Zoomed in, or Ctrl + 0 would have nothing to undo.
+        h.key(Key::Plus);
+        h.frame(Vec::new());
+        let zoomed = at(&h.app, "b.pdf").unwrap().1.zoom;
+        assert!(zoomed.is_some_and(|z| z > 1.0), "+: {zoomed:?}");
+        for (key, size) in [(Key::Plus, 1.1), (Key::Plus, 1.2), (Key::Minus, 1.1), (Key::Num0, 1.0)] {
+            h.key_with(key, Modifiers::COMMAND);
+            (0..2).for_each(|_| h.frame(Vec::new()));
+            assert_eq!((h.ctx.zoom_factor(), at(&h.app, "b.pdf").unwrap().1.zoom), (size, zoomed), "Ctrl and {key:?}: the size of the interface alone");
+        }
+        h.key(Key::Num0);
+        h.frame(Vec::new());
+        assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "0 after them");
     }
 
     fn wheel(h: &mut Harness, y: f32, modifiers: Modifiers) {
@@ -494,6 +522,7 @@ mod tests {
         h.key(Key::Num0);
         h.frame(Vec::new());
         assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "0: the zoom it opens at");
+        ctrl_plus_leaves_the_zoom(&mut h);
 
         h.key(Key::PageDown);
         h.frame(Vec::new());
@@ -547,6 +576,29 @@ mod tests {
         h.frame(Vec::new());
         assert!(page(&h.app, 1).is_some_and(|(_, small, _)| small), "back on page 2: its small copy");
         h.until(|a| page(a, 1).is_some_and(|(drawn, _, _)| drawn), "page 2 drawn again");
+    }
+
+    /// Audit 30/12 E.25: from a PDF to the photo before it, the pages drawn go, as they do going to
+    /// another PDF: they stayed in memory for as long as the PDF was near. Back on it they are drawn again.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_pages_go_on_a_photo_too() {
+        if own_folder_with("pdf_view::tests::the_pages_go_on_a_photo_too", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        let dir = folder("pdf-to-photo", &["a.png"]);
+        std::fs::write(dir.join("b.pdf"), fake::file(3, None)).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.activate(1);
+        let b = h.app.files()[1].path.clone();
+        let drawn = |a: &App| a.pdf.docs.get(&b).map(|o| o.pages.values().filter(|d| d.picture.is_some() || d.small.is_some()).count());
+        h.until(|a| a.pdf.docs.get(&b).and_then(|o| o.pages.get(&1)).is_some_and(|d| d.picture.is_some()), "page 2 drawn");
+        h.key(Key::ArrowLeft);
+        h.until(|a| a.viewing == Some(0) && a.zoom_of == a.viewing, "the photo shown");
+        (0..2).for_each(|_| h.frame(Vec::new()));
+        assert_eq!(drawn(&h.app), Some(0), "pages of the PDF still in memory");
+        h.key(Key::ArrowRight);
+        h.until(|a| a.pdf.docs.get(&b).and_then(|o| o.pages.get(&1)).is_some_and(|d| d.picture.is_some()), "page 2 drawn again");
     }
 
     /// PDF-P5, step 6 (Piero, 7/12): zoomed in past the window's width, the scroll bar at the
@@ -686,14 +738,13 @@ mod tests {
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn an_engine_without_protection_says_why() {
         const NAME: &str = "pdf_view::tests::an_engine_without_protection_says_why";
-        let engine = std::env::temp_dir().join(format!("eyecansee-unsafe-engine-{}", std::process::id()));
         if std::env::var_os("AUDIT_ENV").is_none() {
+            let own = crate::test_folders::Scratch::new("ecs-unsafe-engine");
+            let engine = own.join("engine");
             std::fs::write(&engine, "#!/bin/sh\necho x >> \"$0.starts\"\nexit 20\n").unwrap();
             assert!(std::process::Command::new("chmod").arg("+x").arg(&engine).status().unwrap().success());
             own_folder_with(NAME, &[("EYECANSEE_PDF_ENGINE", engine.as_os_str())]);
-            let starts = std::path::PathBuf::from(format!("{}.starts", engine.display()));
-            assert_eq!(std::fs::read_to_string(&starts).unwrap().lines().count(), 1, "the engine started again and again");
-            let _ = (std::fs::remove_file(&starts), std::fs::remove_file(&engine));
+            assert_eq!(std::fs::read_to_string(own.join("engine.starts")).unwrap().lines().count(), 1, "the engine started again and again");
             return;
         }
         let dir = folder("pdf-unsafe", &["a.png"]);

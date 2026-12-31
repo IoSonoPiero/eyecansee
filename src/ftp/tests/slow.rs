@@ -1,48 +1,49 @@
-//! Audit 15/12 T.1: a server that goes on sending is answering (Piero, 15/12: «Un server che sta
-//! mandando dati sta rispondendo: finché i dati arrivano non si torna alla Home»), against the
+//! Audit 15/12 T.1: a server that goes on sending is answering (Piero, 15/12: as
+//! long as the data arrives the program does not go back to the Home folder), against the
 //! server of `fake.rs`: a whole read or a listing longer than `GIVE_UP` keeps its place while its
 //! bytes arrive; with nothing for `GIVE_UP`, the place is lost, as before.
 
-use std::time::Duration;
+use std::sync::atomic::Ordering;
 
 use super::fake;
 use crate::audit_family_1::{Harness, own_folder};
-use crate::place_watch::tests::{age, seen_under_way};
-use crate::place_watch::{GIVE_UP, State};
+use crate::place_watch::tests::{LOOKS, age, seen_under_way};
+use crate::place_watch::{GIVE_UP, State, last_answer};
 use crate::source::Store;
 
 fn rt() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
 }
 
-/// `/slow/a.png` comes 64 KiB every 2 s, 32 s in all: read whole, 5 s after its start, its place
-/// is not lost at `GIVE_UP` and a second from the start (the pieces since are answers), and would
-/// be with nothing more for `GIVE_UP` and a second.
+/// `/slow/a.png` comes 64 KiB at a time: read whole, `GIVE_UP` and a second from the start, its place
+/// is not lost once a piece came (the pieces since are answers), and would be with nothing more for
+/// `GIVE_UP` and a second.
 #[test]
 fn a_whole_read_that_goes_on_arriving_keeps_its_place() {
-    let (target, _) = fake::start();
+    let (target, seen) = fake::start();
     let op = Store::Ftp(crate::ftp::Server::shared(target));
     let place = op.place("slow/a.png").unwrap();
-    let (then, later) = rt().block_on(seen_under_way(&place, async move { op.read("slow/a.png").await }));
+    let (then, later) = rt().block_on(seen_under_way(&place, &seen.steps, async move { op.read("slow/a.png").await }));
     assert!(matches!(then, State::Fine(_)), "a read that goes on arriving lost its place: {then:?}");
     assert_eq!(later, State::Lost, "nothing for GIVE_UP and the place kept");
 }
 
-/// `/slow-list/` is listed a line every 2 s, 32 s in all: as a whole read.
+/// `/slow-list/` is listed a line at a time: as a whole read.
 #[test]
 fn a_listing_that_goes_on_arriving_keeps_its_place() {
-    let (target, _) = fake::start();
+    let (target, seen) = fake::start();
     let op = Store::Ftp(crate::ftp::Server::shared(target));
     let place = op.place("slow-list/").unwrap();
-    let (then, later) = rt().block_on(seen_under_way(&place, async move { op.list("slow-list/").await }));
+    let (then, later) = rt().block_on(seen_under_way(&place, &seen.steps, async move { op.list("slow-list/").await }));
     assert!(matches!(then, State::Fine(_)), "a listing that goes on arriving lost its place: {then:?}");
     assert_eq!(later, State::Lost, "nothing for GIVE_UP and the place kept");
 }
 
-/// The folder `dir` of a server entered from another of its folders (`/loop/`), seen 3 s later as if entered, and last
-/// answered, `GIVE_UP` before: whether it is still waited for on the server.
-fn entered(dir: &str) -> (bool, Harness) {
-    let (target, _) = fake::start();
+/// The folder `dir` of a server entered from another of its folders (`/loop/`), its listing under way,
+/// as if entered, and last answered, `GIVE_UP` before, seen once a line of it came (`comes`), or was
+/// looked for twice and did not: whether it is still waited for on the server.
+fn entered(dir: &str, comes: bool) -> (bool, Harness) {
+    let (target, seen) = fake::start();
     let mut h = Harness::open(&format!("ftp://tester:x@127.0.0.1:{}/loop/", target.port));
     assert!(h.app.base.starts_with("ftp://") && h.app.dir == "loop/", "on the server: {}{}", h.app.base, h.app.dir);
     // Its thumbnail made: no answer of the server after the ageing but the listing's.
@@ -50,16 +51,25 @@ fn entered(dir: &str) -> (bool, Harness) {
     h.app.set_dir(dir.into());
     h.frame(Vec::new());
     let place = h.app.place_of(dir).expect("a place");
+    let wait = crate::test_wait::Wait::new();
+    wait.until("the listing asked", || seen.steps.held());
     h.app.network_folders.waiting.as_mut().expect("not waited for").since -= GIVE_UP;
     age(&place, GIVE_UP);
-    std::thread::sleep(Duration::from_secs(3));
+    let (aged, looks) = (std::time::Instant::now(), LOOKS.load(Ordering::Relaxed));
+    if comes {
+        seen.steps.give();
+    }
+    wait.until("the listing looked at", || match comes {
+        true => last_answer(&place).is_some_and(|at| at > aged),
+        false => LOOKS.load(Ordering::Relaxed) >= looks + 2,
+    });
     h.frame(Vec::new());
     h.frame(Vec::new());
     let waited = h.app.base.starts_with("ftp://") && h.app.dir == dir && h.app.network_folders.waiting.is_some();
     (waited, h)
 }
 
-/// A folder of a server whose listing goes on arriving, a line every 2 s, is waited for past
+/// A folder of a server whose listing goes on arriving, a line at a time, is waited for past
 /// `GIVE_UP` from its entering: not given up for the home folder (`share_wait`, `place_watch`).
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -67,7 +77,7 @@ fn a_folder_whose_listing_goes_on_arriving_is_waited_for() {
     if own_folder("ftp::tests::slow::a_folder_whose_listing_goes_on_arriving_is_waited_for") {
         return;
     }
-    let (waited, h) = entered("slow-list/");
+    let (waited, h) = entered("slow-list/", true);
     assert!(waited, "given up while its listing arrived: {}{} {:?}", h.app.base, h.app.dir, h.app.error);
 }
 
@@ -79,7 +89,7 @@ fn a_folder_whose_listing_sends_nothing_is_given_up() {
     if own_folder("ftp::tests::slow::a_folder_whose_listing_sends_nothing_is_given_up") {
         return;
     }
-    let (waited, h) = entered("mute-list/");
+    let (waited, h) = entered("mute-list/", false);
     assert!(!waited && !h.app.base.starts_with("ftp://") && h.app.error.is_some(), "not given up: {}{} {:?}", h.app.base, h.app.dir, h.app.error);
 }
 

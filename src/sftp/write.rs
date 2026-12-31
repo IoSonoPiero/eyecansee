@@ -20,12 +20,16 @@ impl Server {
     /// asked then whether the name is there.
     pub async fn write_chunks(&self, path: &str, mut chunks: ChunksIn, new: bool) -> Result<(), Error> {
         let only = if new { OpenFlags::EXCLUDE } else { OpenFlags::TRUNCATE };
-        let f = match self.open_file(path, OpenFlags::WRITE | OpenFlags::CREATE | only).await {
+        let mut asked = 0;
+        let f = match self.open_counted(path, OpenFlags::WRITE | OpenFlags::CREATE | only, &mut asked).await {
             Ok(f) => f,
+            // Made, and the answer lost with the connection: asked again, its name was taken, by
+            // itself (as `hide`; audit 30/12 T30c.4). With no connection lost an empty file is not ours.
+            Err(_) if new && asked > 1 && self.size(path).await == Ok(0) => self.open_file(path, OpenFlags::WRITE).await?,
             Err(_) if new && self.exists(path).await => return Err(("error-exists", crate::source::name(path).to_string())),
             Err(e) => return Err(e),
         };
-        crate::save_stop::opened();
+        crate::save_stop::opened(path);
         self.fill(f, path, &mut chunks, None).await.map(drop)
     }
 
@@ -34,6 +38,21 @@ impl Server {
     /// asked with the opening and with the closing, so that it costs no time: SFTP v3 says that a
     /// rename does not replace, and OpenSSH does not, but some servers do.
     pub(crate) async fn write_hidden(&self, path: &str, hidden: &str, mut chunks: ChunksIn) -> Result<Made, Error> {
+        let Some(free) = self.hide(path, hidden, &mut chunks).await? else { return Ok(Made::Not(chunks)) };
+        match self.name_hidden(path, hidden, free).await {
+            Ok(None) => Ok(Made::Named),
+            Ok(Some(e)) => Ok(Made::Hidden(e)),
+            Err(e) => {
+                let gone = self.delete(hidden).await;
+                log!("new file {path:?}: not renamed ({e:?}), the hidden file deleted: {gone:?}");
+                Err(e)
+            }
+        }
+    }
+
+    /// The first half of `write_hidden`: `hidden` written whole for `path`, and whether that name was
+    /// still free at the end; `None` when it could not be made, nothing read of the chunks.
+    pub(crate) async fn hide(&self, path: &str, hidden: &str, chunks: &mut ChunksIn) -> Result<Option<bool>, Error> {
         let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE;
         let (there, mut opened) = tokio::join!(self.lstat(path), self.open_file(hidden, flags));
         // Made, and the answer lost with the connection: asked again, its name was taken, by itself.
@@ -41,6 +60,9 @@ impl Server {
         let ours = opened.is_ok() || self.size(hidden).await == Ok(0);
         if ours && opened.is_err() {
             opened = self.open_file(hidden, OpenFlags::WRITE).await;
+        }
+        if ours {
+            crate::save_stop::opened(hidden);
         }
         let f = match (there, opened) {
             (Err((NOT_FOUND, _)), Ok(f)) => f,
@@ -50,20 +72,25 @@ impl Server {
                     drop(opened);
                     let _ = self.delete(hidden).await;
                 }
-                return if there.is_ok() { Err(taken(path)) } else { Ok(Made::Not(chunks)) };
+                return if there.is_ok() { Err(taken(path)) } else { Ok(None) };
             }
         };
-        let free = self.fill(f, hidden, &mut chunks, Some(path)).await?;
-        let Err(e) = (if free { self.rename(hidden, path).await } else { Err(taken(path)) }) else { return Ok(Made::Named) };
+        self.fill(f, hidden, chunks, Some(path)).await.map(Some)
+    }
+
+    /// The other half: `hidden` renamed `path`, a name just seen `free`; or why it could not be, though
+    /// the name is free. At an error, "already exists" too, `hidden` is left as it is.
+    pub(crate) async fn name_hidden(&self, path: &str, hidden: &str, free: bool) -> Result<Option<Error>, Error> {
+        if free {
+            crate::save_stop::naming();
+        }
+        let Err(e) = (if free { self.rename(hidden, path).await } else { Err(taken(path)) }) else { return Ok(None) };
         match self.lstat(path).await {
             // The rename was done, its answer lost with the connection.
-            Ok(_) if self.absent(hidden).await => Ok(Made::Named),
-            Err((NOT_FOUND, _)) => Ok(Made::Hidden(e)),
-            there => {
-                let gone = self.delete(hidden).await;
-                log!("paste {path:?}: not renamed ({e:?}), the hidden file deleted: {gone:?}");
-                Err(if there.is_ok() { taken(path) } else { e })
-            }
+            Ok(_) if self.absent(hidden).await => Ok(None),
+            Err((NOT_FOUND, _)) => Ok(Some(e)),
+            Ok(_) => Err(taken(path)),
+            Err(_) => Err(e),
         }
     }
 
@@ -79,7 +106,8 @@ impl Server {
                     Ok(again) => f = again,
                     Err(e) => break Some(e),
                 },
-                Err(Ok(e)) => break Some(error(e, path)),
+                Err(Ok(e)) => break Some(error(e, path, &self.target.host)),
+                Err(Err(_)) if crate::paste_stop::asked() => break Some(crate::paste_stop::CANCELLED),
                 Err(Err(e)) => break Some(("error-detail", e.to_string())),
             }
         };
@@ -100,12 +128,29 @@ impl Server {
             }
         };
         if r.is_err() {
+            if r.as_ref() == Err(&crate::paste_stop::CANCELLED) && self.delete_ahead(&f, path).await {
+                return r;
+            }
             drop(f);
             if let Err(left) = self.delete(path).await {
                 log!("write {path:?} stopped, what was written is left: {left:?}");
             }
         }
         r
+    }
+
+    /// `path`, half written in `f` and cancelled, deleted on a new connection: on the one of `f` the
+    /// request waits behind the pieces on their way, 20 s and more on a slow line (ANNSRV). Whether
+    /// it is gone; if not (no second connection let in, a file that gets its name only once closed,
+    /// or that is not deleted while open), the old connection is in use again, as if not tried.
+    async fn delete_ahead(&self, f: &Opened, path: &str) -> bool {
+        let old = self.conn.lock().await.take_if(|now| std::sync::Arc::ptr_eq(now, &f.conn));
+        let gone = self.delete(path).await;
+        if let (Err(e), Some(old)) = (&gone, old) {
+            log!("sftp: {path:?} cancelled, not deleted on a new connection ({e:?})");
+            *self.conn.lock().await = Some(old);
+        }
+        gone.is_ok()
     }
 }
 
@@ -118,6 +163,8 @@ struct Pending {
     /// Where the next piece goes.
     at: u64,
     parts: BTreeMap<u64, Bytes>,
+    /// What is left to send of the chunk got last.
+    rest: Bytes,
     /// A new connection taken, and no piece confirmed since.
     tried: bool,
 }
@@ -143,9 +190,10 @@ impl Pending {
     }
 }
 
-/// Writes the chunks of a copy in pieces, the ones left by a dropped connection first, about
-/// `IN_FLIGHT` sent and not yet confirmed: the next chunk goes out while the server confirms the
-/// previous one. Errors: the server's, or the one that ended the chunks.
+/// Writes the chunks of a copy in pieces, the ones left by a dropped connection first, at most
+/// `IN_FLIGHT` sent and not yet confirmed, however long a chunk is: the next one goes out while the server confirms the
+/// previous one. Errors: the server's, or the one that ended the chunks. Cancel (`paste_stop`) ends
+/// it at once: no piece goes after it, not even one read before; once all are confirmed it is late.
 async fn write_all(f: &Opened, chunks: &mut tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, w: &mut Pending) -> Result<(), Result<SftpError, std::io::Error>> {
     use futures_util::StreamExt;
     let mut sent = futures_util::stream::FuturesUnordered::new();
@@ -153,23 +201,26 @@ async fn write_all(f: &Opened, chunks: &mut tokio::sync::mpsc::Receiver<std::io:
         sent.push(write_part(f, at, part.clone()));
     }
     let mut ended = false;
-    while !ended || !sent.is_empty() {
+    while !ended || !w.rest.is_empty() || !sent.is_empty() {
+        if crate::paste_stop::asked() {
+            return Err(Err(std::io::ErrorKind::Interrupted.into()));
+        }
+        while sent.len() < IN_FLIGHT && !w.rest.is_empty() {
+            let part = w.rest.split_to(f.conn.write_len.min(w.rest.len()));
+            sent.push(write_part(f, w.sent(part.clone()), part));
+        }
         tokio::select! {
             biased;
             Some((at, r)) = sent.next(), if !sent.is_empty() => {
                 r.map_err(Ok)?;
                 crate::place_watch::arrived(w.confirmed(at));
             }
-            chunk = chunks.recv(), if !ended && sent.len() < IN_FLIGHT => match chunk {
+            chunk = chunks.recv(), if !ended && w.rest.is_empty() && sent.len() < IN_FLIGHT => match chunk {
                 None => ended = true,
-                Some(chunk) => {
-                    let chunk = chunk.map_err(Err)?;
-                    for from in (0..chunk.len()).step_by(f.conn.write_len) {
-                        let part = chunk.slice(from..(from + f.conn.write_len).min(chunk.len()));
-                        sent.push(write_part(f, w.sent(part.clone()), part));
-                    }
-                }
+                Some(chunk) => w.rest = chunk.map_err(Err)?,
             },
+            // Seen above.
+            () = crate::paste_stop::wait() => {}
         }
     }
     Ok(())

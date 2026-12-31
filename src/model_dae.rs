@@ -162,20 +162,27 @@ impl<'d> Dae<'_, 'd> {
     fn bound_looks(&mut self, inst: Node) -> Result<HashMap<String, Look>, String> {
         self.b.work(inst.range().len())?;
         let materials: Vec<(String, Node)> = inst.descendants().filter(|n| n.has_tag_name_local("instance_material")).filter_map(|i| Some((i.attribute("symbol")?.to_string(), self.target(i, "target", "material")?))).collect();
-        Ok(materials.into_iter().filter_map(|(symbol, m)| Some((symbol, self.material_look(m)?))).collect())
-    }
-
-    fn material_look(&mut self, material: Node) -> Option<Look> {
-        if let Some(&look) = self.looks.get(&material.id()) {
-            return look;
+        let mut bound = HashMap::new();
+        for (symbol, m) in materials {
+            bound.extend(self.material_look(m)?.map(|look| (symbol, look)));
         }
-        let look = self.read_look(material);
-        self.looks.insert(material.id(), look);
-        look
+        Ok(bound)
     }
 
-    fn read_look(&mut self, material: Node) -> Option<Look> {
-        let effect = self.target(material.descendants().find(|n| n.has_tag_name_local("instance_effect"))?, "url", "effect")?;
+    fn material_look(&mut self, material: Node) -> Result<Option<Look>, String> {
+        if let Some(&look) = self.looks.get(&material.id()) {
+            return Ok(look);
+        }
+        self.b.work(material.range().len())?;
+        let effect = material.descendants().find(|n| n.has_tag_name_local("instance_effect")).and_then(|i| self.target(i, "url", "effect"));
+        // Gone over for each material that names it (audit 30/12, C30b.d2), four times for a picture.
+        self.b.work(effect.map_or(0, |e| e.range().len().saturating_mul(4)))?;
+        let look = effect.and_then(|e| self.read_look(e));
+        self.looks.insert(material.id(), look);
+        Ok(look)
+    }
+
+    fn read_look(&mut self, effect: Node) -> Option<Look> {
         let diffuse = effect.descendants().find(|n| n.has_tag_name_local("diffuse"))?;
         if let Some(file) = self.picture(effect, diffuse) {
             let tex = self.b.texture_file(&file, self.sibling);
@@ -236,7 +243,7 @@ impl<'d> Dae<'_, 'd> {
         for prim in mesh.children().filter(|n| matches!(n.tag_name().name(), "triangles" | "polylist" | "polygons" | "tristrips" | "trifans")) {
             let inputs: Vec<Node> = tagged(prim, "input").collect();
             let offset = |i: &Node| i.attribute("offset").and_then(|o| o.parse::<usize>().ok()).unwrap_or(0);
-            let step = inputs.iter().map(|i| offset(i) + 1).max().unwrap_or(1);
+            let step = inputs.iter().map(|i| offset(i).saturating_add(1)).max().unwrap_or(1);
             let Some(vin) = inputs.iter().find(|i| i.attribute("semantic") == Some("VERTEX")) else { continue };
             let color_in = inputs.iter().find(|i| i.attribute("semantic") == Some("COLOR"));
             let own_colors = color_in.map(|c| self.source(*c, g, &mut read)).transpose()?.flatten();
@@ -300,6 +307,47 @@ fn average(c: &[f32], stride: usize, t: [u32; 3]) -> Option<[u8; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Collada of one triangle whose primitives and materials are given.
+    fn dae(primitives: &str, libraries: &str, bound: &str) -> String {
+        format!(r##"<COLLADA>{libraries}<library_geometries><geometry id="g"><mesh>
+          <source id="p"><float_array count="9">0 0 0 1 0 0 0 1 0</float_array><technique_common><accessor stride="3"/></technique_common></source>
+          <vertices id="v"><input semantic="POSITION" source="#p"/></vertices>{primitives}</mesh></geometry></library_geometries>
+          <library_visual_scenes><visual_scene id="s"><node><instance_geometry url="#g">{bound}</instance_geometry></node></visual_scene></library_visual_scenes>
+          <scene><instance_visual_scene url="#s"/></scene></COLLADA>"##)
+    }
+
+    fn triangle(offset: u64) -> String {
+        format!(r##"<triangles count="1"><input semantic="VERTEX" source="#v" offset="{offset}"/><p>0 1 2</p></triangles>"##)
+    }
+
+    /// Audit 30/12, C30.3: an `offset` as large as a number can be, one more than which is 0, was a
+    /// division by zero: that primitive is left out, the others stay.
+    #[test]
+    fn an_offset_beyond_the_indices_is_left_out() {
+        let read = |offsets: &[u64]| crate::model::parse(dae(&offsets.iter().map(|&o| triangle(o)).collect::<String>(), "", "").as_bytes(), "a.dae").map(|m| m.tris.len());
+        assert_eq!(read(&[0]), Ok(1));
+        for far in [u64::MAX, u64::MAX - 1, 1000] {
+            assert_eq!(read(&[far]), Err(crate::occt_engine::no_surfaces()), "{far}");
+            assert_eq!(read(&[far, 0]), Ok(1), "{far}");
+        }
+    }
+
+    /// Audit 30/12, C30b.d2: the effect of each material was gone over without counting it: 100,000
+    /// materials of one large effect, 12 MB, took a minute, and ten times as many hours. Scaled: 200
+    /// materials of an effect of 2 KB under a cap of 100 triangles; within Collada's they open.
+    #[test]
+    fn the_effect_of_each_material_is_counted() {
+        let effect = format!(r#"<library_effects><effect id="e"><!--{}--><diffuse><color>1 0 0 1</color></diffuse></effect></library_effects>"#, "made up ".repeat(256));
+        let material = |i: usize| format!(r##"<material id="m{i}"><instance_effect url="#e"/></material>"##);
+        let bound = |i: usize| format!(r##"<instance_material symbol="s{i}" target="#m{i}"/>"##);
+        let all = |f: &dyn Fn(usize) -> String| (0..200).map(f).collect::<String>();
+        let text = dae(&triangle(0), &format!("{effect}<library_materials>{}</library_materials>", all(&material)), &all(&bound));
+        let read = |cap| super::read_up_to(text.as_bytes(), false, &|_| None, &Default::default(), cap).map(|m| m.tris.len());
+        let r = read(crate::model_limit::Limit { max: 100, format: "collada" });
+        assert!(r.as_ref().is_err_and(|e| e.starts_with(crate::model_limit::WORK)), "{r:?}");
+        assert_eq!(read(crate::model_limit::COLLADA), Ok(1));
+    }
 
     #[test]
     fn a_quad_moved_by_its_node_in_its_material() {

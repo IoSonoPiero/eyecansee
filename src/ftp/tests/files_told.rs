@@ -58,9 +58,8 @@ fn ftpfc_a_link_only_list_tells_is_no_copy() {
 #[test]
 #[ignore = "needs an FTP server of the test containers: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD"]
 fn ftpfc_live() {
-    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
-    let port = var("EYECANSEE_FTP_PORT").parse().unwrap();
-    let target = crate::ftp::Target { host: var("EYECANSEE_FTP_HOST"), port, user: var("EYECANSEE_FTP_USER"), password: var("EYECANSEE_FTP_PASSWORD"), secure: false };
+    let target = crate::test_live::ftp_target();
+    let port = target.port;
     let server = Server::shared(target);
     let seen: Vec<_> = ["solo/", "vera/", "misto/", "gemelle/"].into_iter().map(|d| found(server.clone(), d)).collect();
     println!("port {port}: solo {:?}, vera {:?}, misto {:?}, gemelle {:?}", seen[0], seen[1], seen[2], seen[3]);

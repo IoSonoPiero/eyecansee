@@ -16,6 +16,8 @@ impl Loader {
     /// other: from the cache, or read from the file once (`thumb_queue::file_info`).
     /// `read`: how much of a file whose details are not kept may be read for them.
     pub fn load_infos(&self, generation: u64, files: Vec<File>, read: crate::thumb_details::Read) {
+        #[cfg(test)]
+        super::INFOS_ASKED.set(super::INFOS_ASKED.get() + 1);
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
         let current = self.generation.clone();
         self.rt.spawn(async move {

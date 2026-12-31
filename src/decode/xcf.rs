@@ -12,10 +12,11 @@
 const LEAST: u64 = 512 * 512;
 
 /// The layers of `xcf`, refused when their pixels together go beyond the ceiling of `pixel_limit`;
-/// each layer counts at least `LEAST` pixels; the error says the size of the canvas. A header that
-/// cannot be read is left to ImageMagick.
+/// each layer counts at least `LEAST` pixels; the error says the size of the canvas. Refused too
+/// when its header cannot be read here: ImageMagick, which has just taken it as an XCF, may read it
+/// otherwise, with more layers (audit 0.80.0, N06.1).
 pub(super) fn check(xcf: &[u8]) -> Result<(), String> {
-    let Some((w, h, mut at, wide)) = header(xcf) else { return Ok(()) };
+    let Some((w, h, mut at, wide)) = header(xcf) else { return Err("XCF: a header not known".into()) };
     let mut all = 0u64;
     // The offsets of the layers, ended by 0; each layer starts with its width and height.
     while let Some(layer) = offset(xcf, at, wide).filter(|&o| o != 0) {
@@ -32,11 +33,13 @@ pub(super) fn check(xcf: &[u8]) -> Result<(), String> {
 
 /// The canvas of `xcf`, where its list of layers starts and whether its offsets take 8 bytes.
 fn header(xcf: &[u8]) -> Option<(u32, u32, usize, bool)> {
-    if !xcf.starts_with(b"gimp xcf") {
-        return None;
-    }
-    // "gimp xcf file\0" is version 0, "gimp xcf v011\0" version 11.
-    let version = xcf.get(10..14)?.iter().take_while(|b| b.is_ascii_digit()).fold(0u32, |v, b| v * 10 + u32::from(b - b'0'));
+    // "gimp xcf file\0" is version 0, "gimp xcf v011\0" version 11: written so by GIMP, and no other
+    // way taken. ImageMagick takes more: the letters in either case, a blank or a sign before the digits.
+    let version = match xcf.get(..14)?.strip_prefix(b"gimp xcf ")? {
+        b"file\0" => 0,
+        [b'v', digits @ .., 0] if digits.iter().all(u8::is_ascii_digit) => digits.iter().fold(0u32, |v, b| v * 10 + u32::from(b - b'0')),
+        _ => return None,
+    };
     let (w, h) = (word(xcf, 14)?, word(xcf, 18)?);
     // Then the colour model and, from version 4, the precision.
     let mut at = if version >= 4 { 30 } else { 26 };

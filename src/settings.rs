@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::set_aside::aside;
+
 /// Keys missing from the file take the default value: options can be added without breaking
 /// files already written.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -30,6 +32,8 @@ pub struct Settings {
     pub wheel_zoom: bool,
     /// A double click in the viewer goes to full screen and back (#349); otherwise back to the grid.
     pub double_click_full: bool,
+    /// The time of a double click, in milliseconds (`double_click`, #464), inside its limits.
+    pub double_click_ms: u32,
     /// A PDF's strip of page thumbnails at the left of its pages is shown (PDF36, F9). Also without
     /// the `pdf` feature, so that a copy without it keeps the choice when it saves the settings.
     pub pdf_strip: bool,
@@ -359,6 +363,7 @@ impl Default for Settings {
             thumb_details: Default::default(),
             wheel_zoom: true,
             double_click_full: false,
+            double_click_ms: crate::double_click::AT_FIRST,
             // Shown, as in GNOME's Document Viewer; F9 hides it.
             pdf_strip: true,
             pdf_print_rule: true,
@@ -462,20 +467,6 @@ pub(crate) fn config_path(name: &str) -> Option<PathBuf> {
     Some(base?.join(crate::test_copy::NAME).join(name))
 }
 
-/// The file of the settings put aside as `.bad`: moved, or with `copy` copied. The line for the
-/// log, with `what` is wrong with it, and whether it failed; not when the file is gone (set aside
-/// by another window starting now). Never called inside `log!`, which runs nothing with the log
-/// off.
-fn aside(path: &Path, what: &str, copy: bool) -> (String, bool) {
-    let bad = path.with_extension("json.bad");
-    let done = if copy { std::fs::copy(path, &bad).map(|_| ()) } else { std::fs::rename(path, &bad) };
-    let how = if copy { "copied" } else { "set" };
-    match done {
-        Ok(()) => (format!("settings: {path:?} {what}, {how} aside"), false),
-        Err(e) => (format!("settings: {path:?} {what}, not {how} aside: {e}"), e.kind() != std::io::ErrorKind::NotFound),
-    }
-}
-
 impl Settings {
     /// Missing file: default values. A file that is not UTF-8 (UTF-16 or ANSI as PowerShell and
     /// Notepad may save it) or is not JSON: set aside as `.bad`, so the save at exit does not
@@ -549,7 +540,7 @@ impl Settings {
     }
 
     /// Settings of an older EyeCanSee brought up to date: the highlighter remembered at 40%
-    /// (a plain fill then) multiplies in full.
+    /// (a plain fill then) multiplies in full. And the time of a double click inside its limits.
     fn upgraded(mut self) -> Self {
         if !self.edit_multiply {
             for (kind, style) in &mut self.edit_styles {
@@ -559,6 +550,12 @@ impl Settings {
             }
             self.edit_multiply = true;
         }
+        // Until 0.79.0 a password typed in a bookmark stayed as "***", and was then tried as one (audit
+        // 30/12 N50.2).
+        for b in &mut self.bookmarks {
+            b.address = crate::address::to_keep(&b.address);
+        }
+        self.double_click_ms = crate::double_click::within(self.double_click_ms);
         self
     }
 
@@ -759,12 +756,19 @@ impl Autosave {
 }
 
 impl crate::App {
+    /// The place for `last_location`: the folder open once it has been read, until then the one before.
+    /// An address that opens nothing may hold a password not read as one ("ftp://user:12/word@server/").
+    pub(crate) fn last_place(&self) -> Option<String> {
+        let read = self.loader.is_some() && matches!(self.listings.get(&self.dir), Some(Ok(_)));
+        if read { Some(self.display(&self.dir)) } else { self.settings.last_location.clone() }
+    }
+
     /// Every pass, also with the window hidden (`App::logic`): the folder, the size of the window
     /// and the volume saved when `Autosave` says so.
     pub(crate) fn save_when_moved(&mut self, ctx: &eframe::egui::Context) {
         static AUTOSAVE: std::sync::Mutex<Option<Autosave>> = std::sync::Mutex::new(None);
         let s = &self.settings;
-        let location = if self.loader.is_some() { Some(self.display(&self.dir)) } else { s.last_location.clone() };
+        let location = self.last_place();
         let now = Moving { location, size: s.window_size, maximized: s.window_maximized, volume: s.video_volume };
         let mut autosave = AUTOSAVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let autosave = autosave.get_or_insert_with(|| Autosave::new(Moving { location: s.last_location.clone(), ..now.clone() }));
@@ -813,7 +817,7 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "count_copy", "count_day", "diagnostic_log", "double_click_full", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_change_rule", "pdf_print_scaling", "view", "print_scaling", "print_position", "print_margin_mm", "print_paper", "network_recent", "network_removed"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "count_copy", "count_day", "diagnostic_log", "double_click_full", "double_click_ms", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_change_rule", "pdf_print_scaling", "view", "print_scaling", "print_position", "print_margin_mm", "print_paper", "network_recent", "network_removed"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");
@@ -932,33 +936,6 @@ mod tests {
         dir
     }
 
-    /// The log says that the file was not put aside, with why: "set aside" was written before
-    /// trying. A folder with the name of the copy is in the way, on any system.
-    #[test]
-    fn the_log_tells_a_file_not_set_aside() {
-        let dir = test_dir("aside");
-        let path = dir.join("settings.json");
-        let bad = path.with_extension("json.bad");
-        let said = |copy: bool| {
-            std::fs::write(&path, "{ not json").unwrap();
-            aside(&path, "is not JSON", copy)
-        };
-        let done = [said(true), said(false)];
-        // Set aside by another window meanwhile: nothing left to write over.
-        let gone = aside(&path, "is not JSON", false).1;
-        std::fs::remove_file(&bad).unwrap();
-        std::fs::create_dir(&bad).unwrap();
-        std::fs::write(&path, "{ not json").unwrap();
-        let why = [std::fs::copy(&path, &bad).unwrap_err(), std::fs::rename(&path, &bad).unwrap_err()];
-        let not_done = [said(true), said(false)];
-        let left = path.exists();
-        std::fs::remove_dir_all(&dir).unwrap();
-        let start = format!("settings: {path:?} is not JSON,");
-        assert_eq!(done, [(format!("{start} copied aside"), false), (format!("{start} set aside"), false)]);
-        assert_eq!(not_done, [(format!("{start} not copied aside: {}", why[0]), true), (format!("{start} not set aside: {}", why[1]), true)]);
-        assert!(left && !gone);
-    }
-
     /// A file that is not settings and cannot be set aside (a folder with the name of the copy in
     /// the way) is left alone, as one that cannot be opened: no save of this start writes over it.
     #[test]
@@ -1010,16 +987,12 @@ mod tests {
     #[test]
     fn file_not_read_for_a_moment_left_alone() {
         use std::os::unix::fs::PermissionsExt;
+        crate::test_skip::as_a_user();
         let dir = test_dir("no-read");
         let path = dir.join("settings.json");
         let text = r#"{"thumb_cache_mb": 50}"#;
         std::fs::write(&path, text).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o200)).unwrap();
-        if std::fs::read(&path).is_ok() {
-            // Root reads it all the same: the folder in its place (`unreadable_file_…`) covers it.
-            std::fs::remove_dir_all(&dir).unwrap();
-            return;
-        }
         let s = Settings::load_from(&path);
         s.save_to(&path);
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
@@ -1040,7 +1013,8 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let p = path.clone();
         std::thread::spawn(move || tx.send(s.save_soon_to(&p)));
-        let saving = rx.recv_timeout(std::time::Duration::from_secs(2));
+        // Let go of only after: the save came back while the other one was going.
+        let saving = rx.recv_timeout(crate::test_wait::limit(60));
         drop(busy);
         let saving = saving.expect("the save waited for the one going");
         saving.join().unwrap();

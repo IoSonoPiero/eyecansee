@@ -12,6 +12,8 @@ use crate::pdf_password::locked;
 /// A PDF being read for the page.
 pub(super) struct Opening {
     pub(super) path: String,
+    /// Its address: the place may be left for the home folder while it is read.
+    pub(super) at: String,
     /// The page shown in the viewer (from 0): chosen when the page opens.
     pub(super) shown: Option<usize>,
     pub(super) come: Receiver<Result<Page, String>>,
@@ -67,10 +69,11 @@ impl App {
         if crate::pdf_password::is_given(&(self.base.clone(), path.to_string())) {
             return false;
         }
-        let Some(i) = self.files().iter().position(|f| f.path == path) else { return false };
-        let full = self.viewing.and_then(|_| self.full.get(&i)).and_then(|r| r.as_ref().err());
-        let thumb = self.thumbs.get(&i).and_then(|r| r.as_ref().err());
-        [full, thumb].into_iter().flatten().any(|e| locked(e))
+        // From the few that ask one to `path`: asked in every frame, in folders of many files.
+        let files = self.files();
+        let here = |i: &usize, e: Option<&String>| e.is_some_and(|e| locked(e)) && files.get(*i).is_some_and(|f| f.path == path);
+        let full = || self.full.iter().any(|(i, r)| here(i, r.as_ref().err()));
+        (self.viewing.is_some() && full()) || self.thumbs.iter().any(|(i, r)| here(i, r.as_ref().err()))
     }
 
     /// "Edit pages…", from the menus and Ctrl + E.
@@ -78,7 +81,11 @@ impl App {
         if self.pdf_pages_off(path.clone()).is_some() || self.pdf_pages_shown() {
             return;
         }
-        let (Some(path), Some(loader)) = (self.files_chosen(path).pop(), &self.loader) else { return };
+        let Some(path) = self.files_chosen(path).pop() else { return };
+        if self.told_held(&self.base.clone(), &path) {
+            return;
+        }
+        let Some(loader) = &self.loader else { return };
         let open = self.pdf.docs.get(&path).filter(|_| self.viewing.is_some());
         let (doc, shown) = (open.map(|o| o.doc.clone()), open.map(|o| o.shown));
         log!("pdf pages: {path:?}, page shown {shown:?}, {}", if doc.is_some() { "the viewer's" } else { "to read" });
@@ -90,7 +97,7 @@ impl App {
                 let doc = match doc {
                     Some(doc) => doc,
                     None => {
-                        let file = crate::loader::pdf_on_disk(&rt, &store, &at, listed.as_ref())?;
+                        let file = crate::loader::pdf_on_disk(&rt, &store, &at, listed.as_ref(), |_| {})?;
                         crate::pdf_engine::for_viewer(|| {
                             crate::pdf_password::open(&file, &(base, at.clone()))?;
                             file.opened().map(|(_, doc)| Arc::new(doc))
@@ -102,7 +109,7 @@ impl App {
             let _ = tx.send(read());
             ctx.request_repaint();
         });
-        self.pdf_pages.opening = Some(Opening { path, shown, come });
+        self.pdf_pages.opening = Some(Opening { at: self.display(&path), path, shown, come });
     }
 
     /// The PDF read: the page opens on it, or its error is said over where it was asked from.
@@ -124,7 +131,7 @@ impl App {
             }
             Err(e) => {
                 log!("pdf pages: {:?}: ERROR {e}", opening.path);
-                self.error = Some(if locked(&e) { self.i18n.t("pdfpages-password") } else { self.i18n.load_error(&e) });
+                self.say_failed(&[opening.at], if locked(&e) { self.i18n.t("pdfpages-password") } else { self.i18n.load_error(&e) });
             }
         }
     }

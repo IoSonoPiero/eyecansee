@@ -77,6 +77,8 @@ impl App {
             text: self.i18n.t_args("decrypt-text", &[("name", &md(source::name(&w.file.0)))]),
             note: t("decrypt-note"),
             wrong: w.wrong.then(|| crypt_said::error(&self.i18n, &crypt::Error::WrongPassword)),
+            field: t("crypt-password"),
+            eye: t("crypt-show"),
             open: t("decrypt-go"),
             cancel: t("delete-no"),
         };

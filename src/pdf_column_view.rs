@@ -34,15 +34,6 @@ impl App {
         input.zooming.ask = self.zoom_bar.ask.take();
         // Over the text the pointer selects it (#425): dragging there does not move the pages.
         let selecting = self.pdf_select_pointer(ui, response, &path);
-        // The pages drawn of the PDFs next to it go: only the one on screen keeps its pages, and
-        // its thumbnails (PDF36).
-        for (p, open) in self.pdf.docs.iter_mut().filter(|(p, _)| **p != path) {
-            if !open.pages.is_empty() {
-                log!("pdf: the pages of {p:?} let go");
-                open.pages.clear();
-            }
-            open.strip.let_go();
-        }
         let max_zoom = self.settings.max_zoom;
         let Some(open) = self.pdf.docs.get_mut(&path) else { return false };
         let pages = open.column.pages();
@@ -59,16 +50,17 @@ impl App {
         if place.zoom_by(&f, input.zooming) {
             open.zoomed = now;
         }
-        if response.dragged() && !selecting {
-            let d = response.drag_delta();
+        if !selecting && let Some(d) = crate::input_hook::drag_moved(ui, response) {
             place.go(&f, Move::By([-d.x, -d.y]));
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if response.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
         }
         // The zoom of this pass may have made the pages wider than the window, or no longer.
         f.window = column::window(size, place.layout(&f).wide(f.window[0]));
         let window = f.window;
         let view = egui::Rect::from_min_size(rect.min, window.into());
-        if let Some(mv) = scroll_bars(ui, rect, &place.layout(&f), &place, window) {
+        if let Some(mv) = scroll_bars(ui, rect, &place.layout(&f), &place, window, &self.i18n) {
             place.go(&f, mv);
         }
         let b = f.bounds();
@@ -223,7 +215,7 @@ fn column_input(ui: &egui::Ui, response: &egui::Response, view: egui::Rect) -> I
     }
     if !ui.ctx().egui_wants_keyboard_input() {
         ui.input(|i| {
-            let key = |k| i.key_pressed(k) && !i.modifiers.command;
+            let key = |k| crate::viewer::plain_press(i, k);
             let z = &mut input.zooming;
             (z.zoom_in, z.zoom_out, z.start, z.actual) = (key(egui::Key::Plus) || key(egui::Key::Equals), key(egui::Key::Minus), key(egui::Key::Num0), key(egui::Key::Num1));
         });
@@ -234,24 +226,26 @@ fn column_input(ui: &egui::Ui, response: &egui::Response, view: egui::Rect) -> I
 /// The scroll bar at the right of `rect`, and the one at its bottom when the pages are wider than
 /// the window: drawn, and where they take the view when dragged or clicked (a click on the track
 /// moves by a window).
-fn scroll_bars(ui: &egui::Ui, rect: egui::Rect, l: &Layout, place: &Place, window: [f32; 2]) -> Option<Move> {
+fn scroll_bars(ui: &egui::Ui, rect: egui::Rect, l: &Layout, place: &Place, window: [f32; 2], i18n: &crate::i18n::I18n) -> Option<Move> {
     let [width, height] = window;
     let wide = l.wide(width);
     let right = egui::Rect::from_min_max(egui::pos2(rect.right() - BAR, rect.top()), egui::pos2(rect.right(), rect.bottom() - if wide { BAR } else { 0.0 }));
     let bottom = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - BAR), egui::pos2(rect.right() - BAR, rect.bottom()));
-    let down = bar(ui, right, 1, [height, l.total, place.top(l)]).map(Move::Top);
-    let across = if wide { bar(ui, bottom, 0, [width, l.width(width), place.left(l, width)]).map(Move::Left) } else { None };
+    let down = bar(ui, right, 1, [height, l.total, place.top(l)], &i18n.t("pdf-scroll-down")).map(Move::Top);
+    let across = if wide { bar(ui, bottom, 0, [width, l.width(width), place.left(l, width)], &i18n.t("pdf-scroll-across")).map(Move::Left) } else { None };
     down.or(across)
 }
 
 /// One scroll bar in `track` along `axis` (1 down, 0 across) for a window `view` long over a column
 /// `content` long at `offset`: the offset it asks for. Always drawn, in the colours of
-/// `theme::viewer_bar`, the thumb lighter under the pointer and while dragged.
-fn bar(ui: &egui::Ui, track: egui::Rect, axis: usize, [view, content, offset]: [f32; 3]) -> Option<f32> {
+/// `theme::viewer_bar`, the thumb lighter under the pointer and while dragged. `name`: for a screen
+/// reader.
+fn bar(ui: &egui::Ui, track: egui::Rect, axis: usize, [view, content, offset]: [f32; 3], name: &str) -> Option<f32> {
     let along = |r: egui::Rect| if axis == 1 { (r.top(), r.height()) } else { (r.left(), r.width()) };
     let (start, len) = along(track);
     let (at, thumb) = column::thumb(len, view, content, offset)?;
     let r = ui.interact(track, egui::Id::unique(("pdf-scroll-bar", axis)), egui::Sense::click_and_drag());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ScrollBar, true, name));
     let thumb_rect = if axis == 1 {
         egui::Rect::from_min_size(egui::pos2(track.left() + 2.0, start + at), egui::vec2(track.width() - 4.0, thumb))
     } else {
@@ -264,8 +258,8 @@ fn bar(ui: &egui::Ui, track: egui::Rect, axis: usize, [view, content, offset]: [
     let colour = if r.dragged() { held } else if r.hovered() { hover } else { idle };
     painter.rect_filled(thumb_rect, 4.0, colour);
     let pointer = r.interact_pointer_pos().map(|p| if axis == 1 { p.y } else { p.x });
-    if r.dragged() {
-        let d = r.drag_delta();
+    // A click whose pointer slipped off the bar is a drag for egui too: it stays a click.
+    if let Some(d) = crate::input_hook::drag_moved(ui, &r).filter(|_| !r.clicked()) {
         let moved = if axis == 1 { d.y } else { d.x };
         return (moved != 0.0).then(|| column::thumb_to(len, view, content, at + moved, thumb));
     }

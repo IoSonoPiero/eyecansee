@@ -3,6 +3,7 @@
 //! never the system's.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::audit_family_1::{Harness, folder};
@@ -11,12 +12,16 @@ use egui::Key;
 /// The counting waits for it: held by a test, the files are not read yet.
 pub(super) static HOLD: Mutex<()> = Mutex::new(());
 
-/// Frames for a counting let go, or an answer of one given up, to arrive.
-fn settle(h: &mut Harness) {
-    for _ in 0..15 {
-        h.frame(Vec::new());
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+/// The countings started (`count_pages`), and those whose answers the app has had, given up or not.
+pub(super) static COUNTS: AtomicUsize = AtomicUsize::new(0);
+pub(super) static COUNTED: AtomicUsize = AtomicUsize::new(0);
+
+/// Frames until every counting started has given its answer, also one given up; and two more for
+/// what comes of it.
+pub(super) fn settle(h: &mut Harness) {
+    h.until(|_| COUNTED.load(Ordering::SeqCst) == COUNTS.load(Ordering::SeqCst), "the countings ended");
+    h.frame(Vec::new());
+    h.frame(Vec::new());
 }
 
 /// A folder with 25 photos, a TIFF of 25 pages and, with `pdf`, a PDF of 25.
@@ -128,6 +133,43 @@ fn print_esc_gives_up_the_wait_for_a_pdf() {
     h.app.settings.close_to_grid = true;
     h.key(Key::Escape);
     assert_eq!(h.app.viewing, None, "the next Esc");
+}
+
+/// CTRLAL: Esc is Esc alone as it was at its press, not as Ctrl is when a slow frame ends.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn print_esc_in_a_slow_frame() {
+    if crate::audit_family_1::own_folder("print::app::stop_tests::print_esc_in_a_slow_frame") {
+        return;
+    }
+    use egui::{Event, Modifiers};
+    let mut h = files(false);
+    choose(&mut h, ".png");
+    let esc = |modifiers| [true, false].map(|pressed| Event::Key { key: Key::Escape, physical_key: None, pressed, repeat: false, modifiers });
+    let changed = |m| vec![Event::ModifiersChanged(m)];
+    let ctrl_first = [changed(Modifiers::COMMAND), esc(Modifiers::COMMAND).to_vec(), changed(Modifiers::NONE)].concat();
+    let ctrl_after = [esc(Modifiers::NONE).to_vec(), changed(Modifiers::COMMAND)].concat();
+    let ctx = h.ctx.clone();
+    let mut wrong = Vec::new();
+    for (what, events, runs) in [("Esc, then Ctrl down before the slow frame ends", ctrl_after, false), ("Ctrl + Esc, Ctrl up before the slow frame ends", ctrl_first, true)] {
+        let held = HOLD.lock().unwrap();
+        h.app.ask_print(&ctx);
+        h.frame(Vec::new());
+        assert!(h.app.print.running, "{what}: nothing counted");
+        h.frame(events);
+        if h.app.print.running != runs {
+            wrong.push(format!("{what}: counting {}, not {runs}", h.app.print.running));
+        }
+        h.frame(changed(Modifiers::NONE));
+        // Given up here where the key did not: the next one is asked from the start.
+        if h.app.print.running {
+            h.key(Key::Escape);
+        }
+        assert!(!h.app.print.running, "{what}: Esc alone did not stop it");
+        drop(held);
+        settle(&mut h);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Esc is the print's only while the sheets are counted: not with the system's print window open

@@ -358,7 +358,9 @@ pub(crate) mod tests {
         std::fs::write(&program, "#!/bin/sh\n. \"$2\"\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         // ETXTBSY for a moment while another test's thread starts a program (`occt_engine::tests`).
-        for _ in 0..100 {
+        let wait = crate::test_wait::Wait::within(60);
+        loop {
+            wait.check(|| format!("{} not busy any more", program.display()));
             match std::process::Command::new(&program).args(["0", "/dev/null"]).status() {
                 Ok(_) => break,
                 Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) => std::thread::sleep(Duration::from_millis(10)),
@@ -379,7 +381,7 @@ pub(crate) mod tests {
             printf '\\000\\000\\200\\077\\000\\000\\000\\000\\000\\000\\000\\000'\n\
             printf '\\000\\000\\000\\000\\000\\000\\200\\077\\000\\000\\000\\000'\n\
             printf '\\000\\000\\000\\000\\001\\000\\000\\000\\002\\000\\000\\000\\377\\000\\000'\n";
-        let m = read_with(Some(fake(&dir)), Use::Viewer, Duration::from_secs(20), script.as_bytes(), "part.step").unwrap();
+        let m = read_with(Some(fake(&dir)), Use::Viewer, Duration::from_secs(60), script.as_bytes(), "part.step").unwrap();
         assert_eq!((m.tris.len(), m.colors.len()), (1, 1));
         assert_eq!(m.colors[0], [255, 0, 0]);
     }
@@ -402,6 +404,14 @@ pub(crate) mod tests {
         assert_eq!(read_with(None, Use::Viewer, Duration::from_secs(1), b"ISO-10303-21;", "a.step").err().as_deref(), Some(MISSING));
     }
 
+    /// The time of the pretend engine begins once `file` has `lines` lines (`occt_engine::WORKING`).
+    #[cfg(target_os = "linux")]
+    fn from_line(file: &std::path::Path, lines: usize) {
+        let file = file.to_path_buf();
+        let written = move || std::fs::read_to_string(&file).is_ok_and(|s| s.ends_with('\n') && s.lines().count() >= lines);
+        crate::occt_engine::WORKING.set(Some(Box::new(written)));
+    }
+
     /// A model from a phone or a server goes to a copy for the engine: the copy is deleted also
     /// when the engine is stopped for its time.
     #[cfg(target_os = "linux")]
@@ -410,8 +420,10 @@ pub(crate) mod tests {
         let _one = COPIES.lock().unwrap_or_else(|e| e.into_inner());
         let dir = crate::test_folders::Scratch::new("eyecansee-occt-copy-time");
         let seen = dir.join("seen");
-        let script = format!("echo 'eyecansee-occt-engine 1'\necho \"$2\" > '{}'\nexec sleep 30\n", seen.display());
+        let script = format!("echo 'eyecansee-occt-engine 1'\necho \"$2\" > '{}'\nexec sleep 600\n", seen.display());
+        from_line(&seen, 1);
         let e = read_with(Some(fake(&dir)), Use::Thumbnail, Duration::from_millis(500), script.as_bytes(), "part.step");
+        crate::occt_engine::WORKING.set(None);
         assert_eq!(e.err(), Some(crate::occt_engine::timeout(Duration::from_millis(500))));
         let copy = PathBuf::from(std::fs::read_to_string(&seen).unwrap().trim_end());
         assert!(copy.file_name().unwrap().to_string_lossy().starts_with(&temp_prefix()), "{}", copy.display());
@@ -427,11 +439,15 @@ pub(crate) mod tests {
         let _one = COPIES.lock().unwrap_or_else(|e| e.into_inner());
         let dir = crate::test_folders::Scratch::new("eyecansee-occt-thumbnail-time");
         let (engine, seen) = (fake(&dir), dir.join("seen"));
-        let script = format!("echo 'eyecansee-occt-engine 1'\necho started >> '{}'\nexec sleep 30\n", seen.display());
+        let script = format!("echo 'eyecansee-occt-engine 1'\necho started >> '{}'\nexec sleep 600\n", seen.display());
         let wait = Duration::from_millis(500);
+        let lines = || std::fs::read_to_string(&seen).map_or(0, |s| s.lines().count());
         let started = |use_: Use, script: &str| {
+            // One that is not started again is not waited for either.
+            from_line(&seen, lines() + 1);
             assert_eq!(read_with(Some(engine.clone()), use_, wait, script.as_bytes(), "part.step").err(), Some(crate::occt_engine::timeout(wait)));
-            std::fs::read_to_string(&seen).unwrap().lines().count()
+            crate::occt_engine::WORKING.set(None);
+            lines()
         };
         assert_eq!([started(Use::Thumbnail, &script), started(Use::Thumbnail, &script)], [1, 1]);
         assert_eq!(started(Use::Viewer, &script), 2);

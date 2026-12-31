@@ -94,6 +94,26 @@ fn photos_turned_by_their_exif() {
     }
 }
 
+/// Reading again after the audit 0.80.0, R34.2: a WebP or a PNG whose EXIF begins as in a JPEG is
+/// turned by it too, and so its copy, whose EXIF says "upright", is upright.
+#[test]
+fn turned_by_an_exif_written_as_in_a_jpeg() {
+    use image::{ImageDecoder, ImageReader};
+    for format in [Format::Png, Format::Webp] {
+        let name = format!("a.{}", format.ext());
+        for (o, size) in [(1, [30, 20]), (3, [30, 20]), (6, [20, 30]), (8, [20, 30])] {
+            let bytes = with_exif(format, [&b"Exif\0\0"[..], &exif_block(o, None)].concat());
+            say(&bytes, &name, size, &format!("{name}, orientation {o}"));
+            let shown = crate::decode::decode_full(&bytes, &name).unwrap();
+            let plain = crate::decode::decode_full(&with_exif(format, exif_block(o, None)), &name).unwrap();
+            assert_eq!(shown.to_rgb8(), plain.to_rgb8(), "{name}, orientation {o}");
+            let copy = Original::with_meta_of(shown, &bytes, &name).encode(&Options { format, ..Options::default() }).unwrap();
+            let mut d = ImageReader::new(std::io::Cursor::new(&copy)).with_guessed_format().unwrap().into_decoder().unwrap();
+            assert_eq!((<[u32; 2]>::from(d.dimensions()), d.orientation().unwrap()), (size, image::metadata::Orientation::NoTransforms), "the copy of {name}, orientation {o}");
+        }
+    }
+}
+
 /// A HEIF file is turned by its container and never by its EXIF: not turned twice.
 #[cfg(feature = "heif")]
 #[test]

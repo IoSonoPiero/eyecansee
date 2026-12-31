@@ -27,7 +27,7 @@ pub(crate) fn taken_line(ui: &mut egui::Ui, i18n: &I18n, width: f32, typed: &str
         if let Some(got) = got {
             ui.add(egui::Label::new(line(got)).wrap());
         } else {
-            let other = crate::source::free_name_by(|n| n == typed, typed);
+            let other = crate::source::free_name_by(crate::trash::Count::HERE, |n| n == typed, typed);
             let room = egui::WidgetText::from(line(&other)).into_galley(ui, Some(egui::TextWrapMode::Wrap), width, egui::TextStyle::Body).size();
             ui.allocate_space(room);
         }

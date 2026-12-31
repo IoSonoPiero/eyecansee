@@ -23,7 +23,7 @@ When you change folder, the bar shows the new one. At its end ![Copy the address
 
 ![Address bar and Open address](../img/open-location.webp)
 
-1. Either type the whole address in the field at the top, or leave it empty and fill in the fields below it.
+1. Either type the whole address in the field at the top, or leave it empty and fill in the fields below it. The whole address is typed as in the address bar: `~/Pictures` works here too, and so do quotes around it.
 2. **Protocol**: FTP, FTPS or SFTP.
 3. **Server**: the name or the address of the server.
 4. **Port**: only if it is not the usual one (21 for FTP, 22 for SFTP).

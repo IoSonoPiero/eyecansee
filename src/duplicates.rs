@@ -4,6 +4,7 @@
 //! The page that shows them is `dup_page`.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -84,6 +85,11 @@ impl Group {
                 Keep::All => false,
             };
         }
+    }
+
+    /// The copies marked for deletion.
+    pub fn marked(&self) -> impl Iterator<Item = &File> {
+        self.files.iter().zip(&self.delete).filter(|(_, d)| **d).map(|(f, _)| f)
     }
 
     /// Can copy `i` change its mark? Not when it is the only one left: one copy always stays.
@@ -187,6 +193,27 @@ async fn identical(op: &Store, same: Vec<File>, p: &Progress) -> Result<Vec<Grou
     Ok(groups)
 }
 
+/// Which of `files`, given by a search, are not there any more as it found them (size and date), by their
+/// folders read again: another program changed them since (audit 30/12 N58.1). A folder gone is an answer,
+/// one that cannot be read an error.
+pub async fn changed(op: &Store, files: &[File]) -> Result<HashSet<String>, Error> {
+    let mut by_folder: HashMap<String, Vec<&File>> = HashMap::new();
+    for f in files {
+        by_folder.entry(crate::source::parent(&f.path)).or_default().push(f);
+    }
+    let mut changed = HashSet::new();
+    for (dir, files) in by_folder {
+        let now = match op.list(&dir).await {
+            Ok(l) => l.files,
+            Err(e) if e.0 == crate::source::NOT_FOUND => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        let now: HashMap<_, _> = now.iter().map(|f| (f.path.as_str(), (f.size, f.modified.as_str()))).collect();
+        changed.extend(files.iter().filter(|f| now.get(f.path.as_str()) != Some(&(f.size, f.modified.as_str()))).map(|f| f.path.clone()));
+    }
+    Ok(changed)
+}
+
 fn cancelled(p: &Progress) -> Result<(), Error> {
     if p.cancel.load(Ordering::Relaxed) { Err(("error-cancelled", String::new())) } else { Ok(()) }
 }
@@ -281,9 +308,12 @@ async fn collect(op: &Store, dir: &str, sub: bool, p: &Progress) -> Result<Vec<F
 
 /// The same file reached by two paths (a link to it, or to a folder of it) is one file, not two
 /// copies: deleting the "copy" would delete it. The path that goes through no link stays, or else
-/// the first found; the others count as examined. The paths of those not told go in `unknown`.
+/// the first found; the others count as examined. So two names of one file (hard links, audit 30/12
+/// N50.5): the first stays; and one file seen where its disk is mounted twice, or where a folder of it is shown again
+/// (`OnDisk`, R03.1). The paths of those not told go in `unknown`.
 async fn distinct(op: &Store, files: Vec<File>, unknown: &mut HashSet<String>, p: &Progress) -> Vec<File> {
-    let (mut seen, mut out) = (HashMap::new(), Vec::new());
+    let (mut seen, mut names, mut places, mut out) = (HashMap::new(), HashMap::new(), HashMap::new(), Vec::new());
+    let mounts = OnDisk::now();
     for f in files {
         let Some(real) = op.identity(&f.path).await else {
             unknown.insert(f.path.clone());
@@ -295,12 +325,62 @@ async fn distinct(op: &Store, files: Vec<File>, unknown: &mut HashSet<String>, p
             if f.path == real {
                 out[i] = f;
             }
+        } else if let Some(file) = more_names(op, &f.path).await
+            && *names.entry(file).or_insert(out.len()) != out.len()
+        {
+            p.examined.fetch_add(1, Ordering::Relaxed);
+        } else if let Some(place) = op.local_file(&real).and_then(|f| mounts.place(&f))
+            && *places.entry(place).or_insert(out.len()) != out.len()
+        {
+            p.examined.fetch_add(1, Ordering::Relaxed);
         } else {
             seen.insert(real, out.len());
             out.push(f);
         }
     }
     out
+}
+
+/// The mounts of this computer: the place of each, its disk and the folder of the disk it shows. None but on Linux.
+struct OnDisk(Vec<(PathBuf, String, PathBuf)>);
+
+impl OnDisk {
+    fn now() -> OnDisk {
+        // "36 35 8:17 /folder /media/made\040up rw,…": the disk, the folder of it, the place.
+        let mount = |line: &str| {
+            let mut fields = line.split(' ').skip(2);
+            let (disk, shown, place) = (fields.next()?, fields.next()?, fields.next()?);
+            Some((unescape(place), disk.to_string(), unescape(shown)))
+        };
+        OnDisk(crate::mounts::info().lines().filter_map(mount).collect())
+    }
+
+    /// The disk the real path `file` is on and its path there: the same wherever the disk is mounted. Not the number of the
+    /// file, which FAT and exFAT make up when they read it, and another time may be another. Of two mounts at one place the
+    /// last, which covers the other.
+    fn place(&self, file: &Path) -> Option<(&str, PathBuf)> {
+        let (at, disk, shown) = self.0.iter().filter(|(at, ..)| file.starts_with(at)).max_by_key(|(at, ..)| at.components().count())?;
+        Some((disk, shown.join(file.strip_prefix(at).ok()?)))
+    }
+}
+
+fn unescape(path: &str) -> PathBuf {
+    crate::devices::unescape_mount(path).into()
+}
+
+/// What tells the file `path` of this computer from any other, when it has more than one name.
+#[cfg(unix)]
+async fn more_names(op: &Store, path: &str) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let file = op.local_file(path)?;
+    let meta = tokio::task::spawn_blocking(move || file.metadata()).await.ok()?.ok()?;
+    (meta.nlink() > 1).then(|| (meta.dev(), meta.ino()))
+}
+
+// ponytail: on Windows the names of a file are not told (NTFS has them): GetFileInformationByHandle, if it matters
+#[cfg(not(unix))]
+async fn more_names(_: &Store, _: &str) -> Option<(u64, u64)> {
+    None
 }
 
 /// Tells the files of a group from links to files on FTP, where they have no identity (FTPFC,
@@ -482,11 +562,71 @@ mod tests {
             let below = |f: File| f.path.strip_prefix(&s.dir).unwrap_or(&f.path).to_string();
             let _ = tx.send(groups.into_iter().map(|g| g.files.into_iter().map(below).collect::<Vec<_>>()).collect::<Vec<_>>());
         });
-        let groups = rx.recv_timeout(std::time::Duration::from_secs(60));
+        let groups = rx.recv_timeout(crate::test_wait::limit(60));
         std::fs::remove_dir_all(&dir).unwrap();
         let groups = groups.expect("the search ends");
         // x.jpg reached as A/x.jpg, B/x.jpg, l.jpg, A/up/A/x.jpg… is one file, shown by the path
         // that goes through no link (deleting it frees the space); c.jpg is the only copy.
         assert_eq!(groups, [["c.jpg", "A/x.jpg"]]);
+    }
+
+    /// Audit 30/12 N50.5: two names of one file (hard links) are no copies: deleting one frees nothing. A
+    /// real copy beside them still is.
+    #[cfg(unix)]
+    #[test]
+    fn two_names_of_a_file_are_not_copies() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-dup-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.png"), b"made up").unwrap();
+        std::fs::hard_link(dir.join("a.png"), dir.join("b.png")).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        let groups = || {
+            let p = Progress::default();
+            let groups = rt.block_on(find(&op, "", true, &p)).unwrap();
+            assert_eq!(p.found.into_inner(), p.examined.into_inner(), "the bar does not come to its end");
+            groups.into_iter().map(|g| g.files.into_iter().map(|f| f.path).collect::<Vec<_>>()).collect::<Vec<_>>()
+        };
+        let one = groups();
+        std::fs::write(dir.join("c.png"), b"made up").unwrap();
+        let copy = groups();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((one, copy), (vec![], vec![vec!["a.png".to_string(), "c.png".to_string()]]));
+    }
+
+    /// R03.1: a disk mounted at two places, or a folder of it shown in another, gives each of its files twice: one file, not a
+    /// copy to delete. Told by the mounts, not by the numbers of the files, which FAT makes up anew. The mounts are made up: here
+    /// "a" and "b" are two folders with the same file in each, as the two places of one disk would show them.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_disk_mounted_twice_has_no_copies_of_itself() {
+        let dir = std::env::temp_dir().join(format!("eyecansee dup-mounts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for sub in ["a/in", "b/in"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            std::fs::write(dir.join(sub).join("x.png"), b"made up").unwrap();
+        }
+        let dir = dir.canonicalize().unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        let at = dir.to_str().unwrap().replace(' ', "\\040");
+        let groups = |mounts: [(&str, &str, &str); 2]| {
+            let lines = mounts.map(|(disk, shown, place)| format!("60 1 {disk} {shown} {at}/{place} rw,relatime shared:1 - vfat /dev/made-up rw\n"));
+            crate::mounts::INFO.set(Some(format!("1 0 0:1 / / rw - btrfs /dev/made-up rw\n{}", lines.concat())));
+            let p = Progress::default();
+            let groups = rt.block_on(find(&op, "", true, &p)).unwrap();
+            assert_eq!(p.found.into_inner(), p.examined.into_inner(), "the bar does not come to its end");
+            groups.into_iter().map(|g| g.files.into_iter().map(|f| f.path).collect::<Vec<_>>()).collect::<Vec<_>>()
+        };
+        let twice = groups([("8:17", "/", "a"), ("8:17", "/", "b")]);
+        let folder_of_it = groups([("8:17", "/", "a"), ("8:17", "/in", "b/in")]);
+        let other_disk = groups([("8:17", "/", "a"), ("8:33", "/", "b")]);
+        let other_folder = groups([("8:17", "/one", "a"), ("8:17", "/two", "b")]);
+        crate::mounts::INFO.set(None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((twice, folder_of_it), (Vec::<Vec<String>>::new(), Vec::new()));
+        let copies = vec![vec!["a/in/x.png".to_string(), "b/in/x.png".to_string()]];
+        assert_eq!((other_disk, other_folder), (copies.clone(), copies));
     }
 }

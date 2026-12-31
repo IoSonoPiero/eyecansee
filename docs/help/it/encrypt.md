@@ -1,6 +1,6 @@
 # Cifrare file e cartelle
 
-**Cifra con una password…**, nel menu del tasto destro, chiude file e cartelle in un file che si apre solo con la password. Funziona sui dischi di questo computer; il file cifrato si copia poi dove vuoi, anche su un telefono o un server. Se la voce è grigia, un altro lavoro sui file è in corso: aspetta che finisca.
+**Cifra con una password…**, nel menu del tasto destro e nel menu **Strumenti**, chiude file e cartelle in un file che si apre solo con la password. Funziona sui dischi di questo computer; il file cifrato si copia poi dove vuoi, anche su un telefono o un server. Se la voce è grigia, un altro lavoro sui file è in corso: aspetta che finisca.
 
 ![La finestra Cifra con una password](../img/encrypt.webp)
 
@@ -27,9 +27,9 @@ Un riquadro in basso a destra mostra l'avanzamento.
 
 - **Annulla** durante una cifratura o una decifratura la ferma: nessun file nuovo resta a metà. Gli originali, o il file cifrato che stavi aprendo, restano come sono.
 - **Annulla** durante la distruzione degli originali si ferma dopo il file in corso. Quelli già distrutti non tornano: sono nel file cifrato. Gli altri restano come sono.
-- Se la distruzione si interrompe e un originale resta sul disco, EyeCanSee te lo dice al prossimo avvio e ti chiede se eliminarlo.
+- Se la distruzione si interrompe, al prossimo avvio EyeCanSee finisce di distruggere il file a cui stava lavorando, senza chiedere, se il file cifrato c'è ed è integro. Se non può, ti dice che l'originale è rimasto e ti chiede se eliminarlo: quell'originale può essere già sovrascritto in parte, quindi fidati solo del file cifrato, se c'è. Chiede anche per gli originali a cui non era ancora arrivato.
 
-Se intanto chiudi EyeCanSee (la ✕ della finestra), prima te lo chiede. **Continua la cifratura** (**Continua la distruzione** mentre distrugge gli originali, **Continua la decifratura** durante una decifratura; evidenziato, anche con **Esc**) lascia andare avanti il lavoro. **Chiudi EyeCanSee** lo ferma come fa **Annulla**, ed EyeCanSee si chiude appena il lavoro si è fermato.
+Se intanto chiudi EyeCanSee (la ✕ della finestra), prima te lo chiede. **Continua la cifratura** (**Continua la distruzione** mentre distrugge gli originali, **Continua la decifratura** durante una decifratura; evidenziato, anche con **Esc**) lascia andare avanti il lavoro. **Chiudi EyeCanSee** lo ferma come fa **Annulla**, ed EyeCanSee si chiude appena il lavoro si è fermato. Se la distruzione di un originale non finisce mai, fai di nuovo clic sulla ✕: **Continua ad aspettare** (evidenziato, anche **Esc**) lascia tutto com'è; **Chiudi lo stesso** chiude subito, e quell'originale può restare sul disco sovrascritto a metà. Il file cifrato è già controllato.
 
 ## Gli originali si possono recuperare?
 

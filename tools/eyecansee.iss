@@ -9,8 +9,12 @@
 AppId={{26C8D984-C1DA-4C83-BE57-0DACFF7F2232}
 AppName=EyeCanSee
 AppVersion={#AppVersion}
+; In the properties of the installer's own file (without it, version 0.0.0.0). Numbers and dots only,
+; as VERSION is. The company, the description and the product version follow from the lines around.
+VersionInfoVersion={#AppVersion}
+VersionInfoProductName=EyeCanSee
 AppPublisher=Pierluigi Montinaro
-AppComments=A viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor
+AppComments=A multimedia manager for Linux and Windows. One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are.
 AppPublisherURL=https://github.com/IoSonoPiero/eyecansee
 AppSupportURL=https://github.com/IoSonoPiero/eyecansee/issues
 AppUpdatesURL=https://github.com/IoSonoPiero/eyecansee/releases
@@ -40,11 +44,18 @@ Name: "it"; MessagesFile: "compiler:Languages\Italian.isl"; InfoBeforeFile: "ins
 ; The name of the right-click entry and the description in Default apps, in the language of the installer.
 en.OpenWithEyeCanSee=Open with EyeCanSee
 it.OpenWithEyeCanSee=Apri con EyeCanSee
-en.AppDescription=Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor
-it.AppDescription=Visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini
+en.AppDescription=One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are.
+it.AppDescription=Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano.
+; PrepareToInstall: %1 the folder chosen.
+en.FolderIsALink=The folder %1 is a link to another folder. To install EyeCanSee for all users, run Setup again and choose a folder that is not a link.
+it.FolderIsALink=La cartella %1 è un collegamento a un'altra cartella. Per installare EyeCanSee per tutti gli utenti, riavvia l'installazione e scegli una cartella che non sia un collegamento.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[Dirs]
+; Before any file is copied: the rights of EyeCanSee's own folder (R19.1, SecureFolder).
+Name: "{app}"; Check: OwnToSecure; AfterInstall: SecureFolder
 
 [Files]
 Source: "{#Pkg}\eyecansee.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -83,7 +94,7 @@ Type: files; Name: "{app}\type.xml"; Check: OldMagick
 
 [Icons]
 Name: "{autoprograms}\EyeCanSee"; Filename: "{app}\eyecansee.exe"
-Name: "{autodesktop}\EyeCanSee"; Filename: "{app}\eyecansee.exe"; Tasks: desktopicon
+Name: "{autodesktop}\EyeCanSee"; Filename: "{app}\eyecansee.exe"; Tasks: desktopicon; Check: NewDesktopIcon
 
 [Registry]
 ; "Open with" for images: EyeCanSee is offered, the default program stays the user's choice.
@@ -852,7 +863,8 @@ Root: HKCU; Subkey: "Software\Classes\Local Settings\Software\Microsoft\Windows\
 
 [UninstallDelete]
 ; Components the app downloaded on request (the video engine): gone with the program. Settings
-; (%APPDATA%\EyeCanSee) and the thumbnail cache (%LOCALAPPDATA%\EyeCanSee\thumbs.db) stay.
+; (%APPDATA%\EyeCanSee) and the thumbnail cache (%LOCALAPPDATA%\EyeCanSee\thumbs.db) stay. Those of
+; the user who uninstalls: the profiles of the other users of the computer are not touched.
 Type: filesandordirs; Name: "{localappdata}\EyeCanSee\components"
 
 [Run]
@@ -875,7 +887,9 @@ const
   MagickNames = 'CORE_RL_*.dll|mfc140u.dll|msvcp140*.dll|vcomp140.dll|vcruntime140*.dll|sRGB.icc|colors.xml|configure.xml|delegates.xml|english.xml|locale.xml|log.xml|mime.xml|policy.xml|thresholds.xml|type-ghostscript.xml|type.xml|modules';
 
 var
-  OldMagickHere, Own, SetRights, WasEmpty: Boolean;
+  OldMagickHere, Own, SetRights, Cleared, HadDesktopIcon, BoxCleared, WasHere: Boolean;
+  // The types registered, with their dot: read by the uninstaller before their key goes.
+  Types: TArrayOfString;
 
 // Check of [InstallDelete].
 function OldMagick: Boolean;
@@ -963,13 +977,19 @@ begin
   Exe := Lowercase(ExpandConstant('{app}\eyecansee.exe'));
   if FindFirst(Dir + '\EyeCanSee*.lnk', Find) then
   try
-    Shell := CreateOleObject('WScript.Shell');
-    repeat
-      Link := Shell.CreateShortcut(Dir + '\' + Find.Name);
-      Target := Link.TargetPath;
-      if Lowercase(Target) = Exe then
-        DeleteFile(Dir + '\' + Find.Name);
-    until not FindNext(Find);
+    // Without Windows Script Host (some companies turn it off) the icon stays and the uninstallation
+    // goes on: no error message for an icon (audit 30/12 N57.d1).
+    try
+      Shell := CreateOleObject('WScript.Shell');
+      repeat
+        Link := Shell.CreateShortcut(Dir + '\' + Find.Name);
+        Target := Link.TargetPath;
+        if Lowercase(Target) = Exe then
+          DeleteFile(Dir + '\' + Find.Name);
+      until not FindNext(Find);
+    except
+      Log('RemoveOwnIcons: ' + GetExceptionMessage);
+    end;
   finally
     FindClose(Find);
   end;
@@ -1024,44 +1044,155 @@ begin
     Result := False;
 end;
 
+// icacls on Target alone, never /T: a folder that another user made may hold a link to a folder
+// elsewhere, and what is behind it is not EyeCanSee's. Whether it managed; if not, in the log.
+function Icacls(Target, Args: String): Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Target + '" ' + Args, '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  if not Result then
+    Log('icacls ' + Args + ' on ' + Target + ' failed: ' + IntToStr(Code));
+end;
+
+// Administrators (S-1-5-32-544) the owner of Target: the owner can always give the rights back to
+// everyone (Windows 11, 8/12).
+function AdminsOwn(Target: String): Boolean;
+begin
+  Result := Icacls(Target, '/setowner *S-1-5-32-544');
+end;
+
 // The rights of Program Files on Target: administrators (S-1-5-32-544) and SYSTEM (S-1-5-18) full
 // control, users (S-1-5-32-545) read and run, nothing from the folder above. Flags '(OI)(CI)' for
-// a folder: everything in it gets them too.
+// a folder: everything in it gets them too. The rights given by hand stay: see Cleared.
 procedure Restrict(Target, Flags: String);
-var
-  Code: Integer;
 begin
-  if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Target + '" /inheritance:r /grant:r *S-1-5-32-544:' + Flags + 'F *S-1-5-18:' + Flags + 'F *S-1-5-32-545:' + Flags + 'RX', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-    Log('icacls on ' + Target + ' failed: ' + IntToStr(Code));
+  Icacls(Target, '/inheritance:r /grant:r *S-1-5-32-544:' + Flags + 'F *S-1-5-18:' + Flags + 'F *S-1-5-32-545:' + Flags + 'RX');
 end;
 
-// Administrators (S-1-5-32-544) the owner of Target and of everything in it, and the rights its
-// maker gave by hand gone: as owner, a user could have given himself full control, which the
-// grants of Restrict would leave (Windows 11, 8/12). Restrict follows at once.
-procedure AdminsOwn(Target: String);
+// Whether an installation before this one took away the rights given by hand on App, EyeCanSee's own
+// folder (/reset). Done once: from /reset until Restrict the folder has the rights of the one above,
+// which may let everyone write in it.
+function WasCleared(App: String): Boolean;
 var
-  Code: Integer;
+  Value: String;
 begin
-  if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Target + '" /setowner *S-1-5-32-544 /T', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-    Log('icacls /setowner on ' + Target + ' failed: ' + IntToStr(Code));
-  if not Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Target + '" /reset /T', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-    Log('icacls /reset on ' + Target + ' failed: ' + IntToStr(Code));
+  Result := (InstalledVersionIn(HKLM, App) <> '') and
+    RegQueryStringValue(HKLM, ExpandConstant(UninstallKey), 'EyeCanSee: Cleared', Value) and (Value = '1');
 end;
 
-// In a folder of other programs: EyeCanSee's files only, the exe, the licences, the uninstaller
-// and its log (which the uninstaller, run as administrator, trusts). Each update writes them anew.
-procedure RestrictOurFiles(App: String);
+// Check of [Dirs].
+function OwnToSecure: Boolean;
+begin
+  Result := SetRights and Own;
+end;
+
+// The rights of EyeCanSee's own folder, as soon as it is there and before its files: given after them,
+// whoever could write in it changed eyecansee.exe meanwhile, or kept it open for writing (R19.1).
+procedure SecureFolder;
+var
+  App: String;
+  Owned: Boolean;
+begin
+  App := ExpandConstant('{app}');
+  // A folder made beforehand by a user is that user's, empty or with an EyeCanSee of 0.78.x or
+  // 0.79.0 in it, which did not change its owner (audit 0.80.0 N57.1): administrators own it first.
+  Owned := AdminsOwn(App);
+  if Owned and not Cleared then
+    Cleared := Icacls(App, '/reset');
+  Restrict(App, '(OI)(CI)');
+end;
+
+// Libraries next to eyecansee.exe, in EyeCanSee's own folder where it was installed for all users
+// already: EyeCanSee puts none there (ImageMagick's of 0.78.x are gone by now, [InstallDelete]), so another
+// user left them before the folder had its rights, and Windows would load them into EyeCanSee, whoever
+// opens it. Renamed, not deleted.
+procedure SetLibrariesAside(App: String);
+var
+  Find: TFindRec;
+  Aside: String;
+begin
+  if FindFirst(App + '\*.dll', Find) then
+  try
+    repeat
+      if (Find.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+      begin
+        Aside := App + '\' + Find.Name + '.old';
+        while FileExists(Aside) or DirExists(Aside) do
+          Aside := Aside + '.old';
+        if RenameFile(App + '\' + Find.Name, Aside) then
+          Log(Find.Name + ' is not of EyeCanSee: now ' + Aside)
+        else
+          Log(Find.Name + ' is not of EyeCanSee, and was not renamed');
+      end;
+    until not FindNext(Find);
+  finally
+    FindClose(Find);
+  end;
+end;
+
+// One of EyeCanSee's files. In its own folder it takes the folder's rights, already set, and only
+// those; in a folder of other programs it gets rights of its own.
+procedure SecureFile(Name: String; InOwnFolder: Boolean);
+begin
+  if not FileExists(Name) then
+    Exit;
+  AdminsOwn(Name);
+  if InOwnFolder then
+    Icacls(Name, '/reset')
+  else
+    Restrict(Name, '');
+end;
+
+// EyeCanSee's files: the exe, the licences, the uninstaller and its log (which the uninstaller, run
+// as administrator, trusts). Each update writes them anew.
+procedure SecureOurFiles(App: String; InOwnFolder: Boolean);
 var
   Uninst: String;
 begin
-  Restrict(App + '\eyecansee.exe', '');
-  Restrict(App + '\LICENSE.txt', '');
-  Restrict(App + '\THIRD-PARTY-LICENSES.txt', '');
+  SecureFile(App + '\eyecansee.exe', InOwnFolder);
+  SecureFile(App + '\LICENSE.txt', InOwnFolder);
+  SecureFile(App + '\THIRD-PARTY-LICENSES.txt', InOwnFolder);
   Uninst := ExpandConstant('{uninstallexe}');
-  Restrict(Uninst, '');
-  Restrict(ChangeFileExt(Uninst, '.dat'), '');
-  if FileExists(ChangeFileExt(Uninst, '.msg')) then
-    Restrict(ChangeFileExt(Uninst, '.msg'), '');
+  SecureFile(Uninst, InOwnFolder);
+  SecureFile(ChangeFileExt(Uninst, '.dat'), InOwnFolder);
+  SecureFile(ChangeFileExt(Uninst, '.msg'), InOwnFolder);
+end;
+
+// Check of the desktop icon: not made again by an update, or one deleted by the user came back every
+// time (audit 0.80.0 N57.2). Made the first time, or when its box is ticked for the first time now.
+function NewDesktopIcon: Boolean;
+begin
+  Result := BoxCleared or not HadDesktopIcon;
+end;
+
+// Whether the installation of EyeCanSee already in App, for the same users, chose the desktop icon:
+// the boxes ticked then, as Inno Setup keeps them in the uninstall key.
+function ChoseDesktopIcon(App: String): Boolean;
+var
+  Root: Integer;
+  Tasks: String;
+begin
+  Root := HKCU;
+  if IsAdminInstallMode then
+    Root := HKLM;
+  Result := (InstalledVersionIn(Root, App) <> '') and
+    RegQueryStringValue(Root, ExpandConstant(UninstallKey), 'Inno Setup: Selected Tasks', Tasks) and
+    (Pos('desktopicon', Tasks) > 0);
+end;
+
+// Installed again by hand, the icon chosen then and deleted since: its box comes up ticked, as Inno
+// Setup remembers it, and would do nothing. Without its tick, the first time the page is shown; ticked
+// again, the icon is made (NewDesktopIcon).
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpSelectTasks) and not WizardSilent and not BoxCleared and
+    ChoseDesktopIcon(ExpandConstant('{app}')) and
+    not FileExists(ExpandConstant('{autodesktop}\EyeCanSee.lnk')) then
+  begin
+    BoxCleared := True;
+    WizardSelectTasks('!desktopicon');
+  end;
 end;
 
 // Installed over an open EyeCanSee, nothing was installed: CloseApplications did not manage to close
@@ -1102,6 +1233,23 @@ begin
   end;
 end;
 
+function FileAttributes(Name: String): Cardinal;
+  external 'GetFileAttributesW@kernel32.dll stdcall setuponly';
+
+// Whether Dir is there and is a link (a junction, a symbolic link), whatever it leads to.
+function IsLink(Dir: String): Boolean;
+var
+  Attributes: Cardinal;
+begin
+  Attributes := FileAttributes(Dir);
+  // INVALID_FILE_ATTRIBUTES (not there); FILE_ATTRIBUTE_REPARSE_POINT.
+  Result := (Attributes <> $FFFFFFFF) and ((Attributes and $400) <> 0);
+end;
+
+// First, for all users outside Program Files: a folder that is a link is refused. It stays of the user who
+// made it, who can lead it elsewhere afterwards: icacls and the files go to where it leads, and the program
+// opened from it by everyone would be another. Silent, the reason is said here, once.
+//
 // Before anything is touched. Cancel, or the message suppressed (winget, Chocolatey, the updates of
 // 0.79.0 and before): not installed, exit code 7. Silent, it waits first: an update starts the
 // installer as EyeCanSee closes. Silent, the message also goes above every window ($40000,
@@ -1109,10 +1257,22 @@ end;
 // a button blinking in the taskbar (Windows 11, 22/12).
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Exe: String;
+  App, Exe: String;
   Tenths, Buttons: Integer;
 begin
   Result := '';
+  App := ExpandConstant('{app}');
+  if IsAdminInstallMode and not UnderProgramFiles(App) and IsLink(App) then
+  begin
+    Result := FmtMessage(CustomMessage('FolderIsALink'), [App]);
+    Log(Result);
+    if WizardSilent then
+    begin
+      SuppressibleMsgBox(Result, mbError, MB_OK or $40000, IDOK);
+      Result := SetupMessage(msgSetupAborted);
+    end;
+    Exit;
+  end;
   Exe := ExpandConstant('{app}\eyecansee.exe');
   Tenths := 0;
   Buttons := MB_OKCANCEL;
@@ -1137,23 +1297,21 @@ begin
   App := ExpandConstant('{app}');
   if CurStep = ssInstall then
   begin
+    WasHere := InstalledVersionIn(HKLM, App) <> '';
     OldMagickHere := CarriedMagick(InstalledVersionIn(HKLM, App)) or CarriedMagick(InstalledVersionIn(HKCU, App));
-    WasEmpty := DirExists(App) and (CountIn(App, '*') = 0);
+    HadDesktopIcon := ChoseDesktopIcon(App);
+    Cleared := WasCleared(App);
     Own := FolderIsOurs(App);
     SetRights := IsAdminInstallMode and not UnderProgramFiles(App);
   end
   else if (CurStep = ssPostInstall) and SetRights then
   begin
-    if Own then
-    begin
-      // A folder made beforehand by a user is that user's, who could give the rights back to
-      // everyone: administrators own it first.
-      if WasEmpty then
-        AdminsOwn(App);
-      Restrict(App, '(OI)(CI)');
-    end
-    else
-      RestrictOurFiles(App);
+    // Kept for the next update, in the uninstall key just written, gone with it.
+    if Own and Cleared then
+      RegWriteStringValue(HKLM, ExpandConstant(UninstallKey), 'EyeCanSee: Cleared', '1');
+    SecureOurFiles(App, Own);
+    if Own and WasHere then
+      SetLibrariesAside(App);
   end;
 end;
 
@@ -1195,6 +1353,26 @@ begin
   end;
 end;
 
+// The keys of the types registered that are left empty, those of each type in "Open with" and in the
+// right-click menu (audit 0.80.0 P30.4): [Registry] takes away EyeCanSee's values only. One with
+// anything in it, of Windows or of other programs, stays.
+procedure RemoveEmptyKeys;
+var
+  I: Integer;
+  Key: String;
+begin
+  for I := 0 to GetArrayLength(Types) - 1 do
+    if Copy(Types[I], 1, 1) = '.' then
+    begin
+      Key := 'Software\Classes\' + Types[I];
+      RegDeleteKeyIfEmpty(HKA, Key + '\OpenWithProgids');
+      RegDeleteKeyIfEmpty(HKA, Key);
+      Key := 'Software\Classes\SystemFileAssociations\' + Types[I];
+      RegDeleteKeyIfEmpty(HKA, Key + '\shell');
+      RegDeleteKeyIfEmpty(HKA, Key);
+    end;
+end;
+
 // Uninstalled with EyeCanSee open, eyecansee.exe and its folder stayed, with no word on why and exit
 // code 0. What AppMutex does in Inno Setup's own uninstaller, at the same point and with its own
 // message ("... is currently running. Please close all instances of it now..."; suppressed, it
@@ -1214,6 +1392,7 @@ begin
     CloseFirst
   else if CurUninstallStep = usUninstall then
   begin
+    RegGetValueNames(HKA, 'Software\EyeCanSee\Capabilities\FileAssociations', Types);
     RemoveOwnIcons(ExpandConstant('{userdesktop}'));
     // The public desktop only when installed for all users: it needs the rights it had.
     if IsAdminInstallMode then
@@ -1221,5 +1400,8 @@ begin
   end
   // After the files: EyeCanSee and its PDF engine are closed by then.
   else if CurUninstallStep = usPostUninstall then
+  begin
     RemovePdfBox;
+    RemoveEmptyKeys;
+  end;
 end;

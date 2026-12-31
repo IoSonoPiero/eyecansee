@@ -2,9 +2,7 @@
 //! document as read is written again, so its layers, blocks, layouts, styles and objects stay
 //! (as many of the original's attributes as possible).
 
-use std::io::Cursor;
-
-use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter};
+use acadrust::{CadDocument, DwgWriter, DxfWriter};
 
 /// The two formats a drawing can be saved in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -28,14 +26,6 @@ pub fn can_convert(name: &str) -> bool {
     lower.ends_with(".dwg") || lower.ends_with(".dxf")
 }
 
-fn document(bytes: &[u8], name: &str) -> Result<CadDocument, String> {
-    if name.to_lowercase().ends_with(".dwg") {
-        DwgReader::from_stream(Cursor::new(bytes)).read().map_err(|e| e.to_string())
-    } else {
-        DxfReader::from_reader(Cursor::new(bytes.to_vec())).and_then(|r| r.read()).map_err(|e| e.to_string())
-    }
-}
-
 /// Why `convert_checked` gave no file.
 #[derive(Debug, PartialEq)]
 pub enum Refused {
@@ -54,13 +44,16 @@ fn not_read_back(e: String) -> Refused {
     Refused::NotMade(format!("the new file read back: {}", e.replace('\u{1}', " ")))
 }
 
-/// As `convert`, read back and compared with the original: refused when it shows less than the
+/// The drawing `bytes` (named `name`) as `to` (`written`), read back and compared with the original: refused when it shows less than the
 /// original (`Refused::WouldLose`), since `acadrust` drops some things on the way (layouts of DXF
 /// files saved as DWG, some table cells; 84 of 102 real drawings came out the same, 2026-11-02).
 /// More is accepted: a DWG's tables showed more of themselves as DXF.
 pub fn convert_checked(bytes: &[u8], name: &str, to: Target) -> Result<Vec<u8>, Refused> {
-    let before = crate::cad::read(bytes, name).map_err(Refused::NotRead)?;
-    let out = convert(bytes, name, to).map_err(Refused::NotMade)?;
+    // Read once, for both.
+    let doc = crate::cad::document(bytes, name).map_err(Refused::NotRead)?;
+    let before = crate::cad::drawn(&doc, &crate::cad_image::none, true).map_err(Refused::NotRead)?;
+    let out = written(&doc, to).map_err(Refused::NotMade)?;
+    drop(doc);
     let after = crate::cad::read(&out, &format!("x.{}", to.ext())).map_err(not_read_back)?;
     match lost(&before, &after) {
         Some(what) => Err(Refused::WouldLose(what)),
@@ -133,14 +126,13 @@ fn used_layers(d: &crate::cad::Drawing) -> Vec<&str> {
     used.into_iter().filter_map(|l| d.layers.get(l as usize)).map(|l| l.name.as_str()).collect()
 }
 
-/// The drawing `bytes` (named `name`) as `to`, in the AutoCAD version it was saved with.
-pub fn convert(bytes: &[u8], name: &str, to: Target) -> Result<Vec<u8>, String> {
-    let doc = document(bytes, name)?;
+/// The drawing `doc` as a file of `to`, in the AutoCAD version it was saved with.
+fn written(doc: &CadDocument, to: Target) -> Result<Vec<u8>, String> {
     match to {
-        Target::Dwg => DwgWriter::write_to_vec(&doc).map_err(|e| e.to_string()),
+        Target::Dwg => DwgWriter::write_to_vec(doc).map_err(|e| e.to_string()),
         Target::Dxf => {
             let mut out = Vec::new();
-            DxfWriter::new(&doc).write_to_writer(&mut out).map_err(|e| e.to_string())?;
+            DxfWriter::new(doc).write_to_writer(&mut out).map_err(|e| e.to_string())?;
             Ok(out)
         }
     }
@@ -149,6 +141,10 @@ pub fn convert(bytes: &[u8], name: &str, to: Target) -> Result<Vec<u8>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn convert(bytes: &[u8], name: &str, to: Target) -> Result<Vec<u8>, String> {
+        written(&crate::cad::document(bytes, name)?, to)
+    }
 
     /// A new file that does not open is not said with the words of the user's file (ERR2D).
     #[test]
@@ -177,10 +173,10 @@ mod tests {
         use crate::cad::{Drawing, Item, Stroke};
         let line = || Item::Line { pts: vec![[0.0, 0.0], [1.0, 1.0]], color: [255; 3], fill: None, stroke: Stroke::default() };
         let layer = |name: &str| crate::cad_layers::Layer { name: name.into(), color: [255; 3], shown: true };
-        let sheet = |n: usize| ("Layout1".to_string(), std::sync::Arc::new(Drawing { items: (0..n).map(|_| line()).collect(), ..Default::default() }));
+        let sheet = |n: usize| ("Layout1".to_string(), std::sync::Arc::new(Drawing { items: std::sync::Arc::new((0..n).map(|_| line()).collect()), ..Default::default() }));
         // The model's elements on layer 1 ("walls"), as `cad_layers` numbers them.
         let drawing = |model: usize, on_sheet: usize, layers: &[&str]| Drawing {
-            items: (0..model).map(|_| line()).collect(),
+            items: std::sync::Arc::new((0..model).map(|_| line()).collect()),
             sheets: vec![sheet(on_sheet)],
             layers: layers.iter().map(|l| layer(l)).collect(),
             sets: vec![Vec::new(), vec![1]],
@@ -205,9 +201,9 @@ mod tests {
     fn lost_said_in_the_language() {
         use crate::cad::{Drawing, Item, Stroke};
         let line = || Item::Line { pts: vec![[0.0, 0.0], [1.0, 1.0]], color: [255; 3], fill: None, stroke: Stroke::default() };
-        let sheet = |n: usize| ("Layout1".to_string(), std::sync::Arc::new(Drawing { items: (0..n).map(|_| line()).collect(), ..Default::default() }));
-        let before = Drawing { items: vec![line(), line()], sheets: vec![sheet(2)], ..Default::default() };
-        let after = Drawing { items: vec![line()], ..Default::default() };
+        let sheet = |n: usize| ("Layout1".to_string(), std::sync::Arc::new(Drawing { items: std::sync::Arc::new((0..n).map(|_| line()).collect()), ..Default::default() }));
+        let before = Drawing { items: vec![line(), line()].into(), sheets: vec![sheet(2)], ..Default::default() };
+        let after = Drawing { items: vec![line()].into(), ..Default::default() };
         let detail = would_lose("a.dxf", &lost(&before, &after).unwrap());
         let it = crate::i18n::I18n::new("it").error(crate::batch::SKIP_WOULD_LOSE, &detail);
         assert!(it.starts_with("a.dxf (2 → 1 elementi, 1 → 0 layout, layout Layout1: 2 → 0 elementi)"), "{it}");
@@ -224,7 +220,7 @@ mod tests {
     #[test]
     #[ignore = "drawings of your own: EYECANSEE_CAD"]
     fn cad_convert_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_CAD") else { return };
+        let dir = std::env::var("EYECANSEE_CAD").expect("EYECANSEE_CAD");
         let out = std::env::var("EYECANSEE_CAD_OUT").ok();
         let mut stack = vec![std::path::PathBuf::from(dir)];
         let (mut same, mut total) = (0, 0);

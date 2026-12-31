@@ -84,7 +84,7 @@ impl App {
             ctx.input_mut(|i| i.events.retain(|e| !held(e)));
         }
         let Some(stop) = self.print_to_give_up(ctx) else { return };
-        if !ctx.input(|i| i.key_pressed(Key::Escape) && i.modifiers.is_none()) || !stop.give_up() {
+        if !ctx.input(|i| crate::viewer::presses(i, Key::Escape).any(|m| m.is_none())) || !stop.give_up() {
             return;
         }
         log!("print: given up with Esc");

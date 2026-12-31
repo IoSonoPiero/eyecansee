@@ -1,5 +1,7 @@
 //! Program windows: Options, update and About.
 
+use std::sync::{Arc, OnceLock};
+
 use eframe::egui::{self, TextureOptions};
 
 use crate::{App, OptTab, confirm, decode, mtp, theme, thumbcache, update, version};
@@ -11,10 +13,10 @@ use crate::settings::{AfterSave, Graphics, RemoteDelete, Settings, SmoothFilter,
 /// two sizes) and the space between the column of tabs and the page.
 const PAGE: f32 = 572.0;
 const GAP: f32 = 14.0;
-/// Its height, the column of the tabs' (taller than the longest tab, General, since Diagnostics
-/// came, #189), the same for every tab: changing tab does not resize the window. 357 points, a row
-/// more with the PDFs' tab.
-pub(crate) const OPTIONS_HEIGHT: f32 = 357.0 + if cfg!(feature = "pdf") { crate::options_tabs::ONE_MORE } else { 0.0 };
+/// Its height, that of the column with the PDFs' tab (also without the `pdf` feature: the longest
+/// tab, General, needs it since the time of a double click came, #464), the same for every tab:
+/// changing tab does not resize the window.
+pub(crate) const OPTIONS_HEIGHT: f32 = 357.0 + crate::options_tabs::ONE_MORE;
 
 /// What the window of Check for updates says; `warning`: the check failed (the triangle).
 pub(crate) struct UpdateNote {
@@ -310,7 +312,7 @@ const ABOUT_SIDE: f32 = 24.0;
 
 /// The width of About's page: the slogan on one line with some room at its sides, and never
 /// narrower than 460 points, so that every phrase of the warranty stays whole on its line, also
-/// the Italian «Puoi copiarlo, condividerlo e modificarlo…» (Piero, 20/12: «dare un po' di respiro»).
+/// the longer Italian ones (Piero, 20/12: some air around them).
 fn about_width(slogan: f32) -> f32 {
     (slogan + 2.0 * ABOUT_SIDE).ceil().max(460.0)
 }
@@ -407,6 +409,8 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, languages: &[(&
     ui.radio_value(&mut s.window_start, WindowStart::Remember, t("opt-window-remember"));
     ui.add_space(6.0);
     language_rows(ui, &mut s.language, i18n, languages);
+    ui.add_space(6.0);
+    crate::double_click::row(ui, &mut s.double_click_ms, i18n);
     if shown.updates || shown.count {
         ui.add_space(6.0);
     }
@@ -492,8 +496,8 @@ fn viewer_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     ui.add_space(6.0);
     let max_zoom_hint = t("opt-max-zoom-hint");
     ui.horizontal(|ui| {
-        ui.label(t("opt-max-zoom")).on_hover_text(&max_zoom_hint);
-        ui.add(typed(egui::DragValue::new(&mut s.max_zoom).range(100..=10_000).speed(10).suffix(t("unit-percent")))).on_hover_text(&max_zoom_hint);
+        let label = ui.label(t("opt-max-zoom")).on_hover_text(&max_zoom_hint);
+        ui.add(typed(egui::DragValue::new(&mut s.max_zoom).range(100..=10_000).speed(10).suffix(t("unit-percent")))).labelled_by(label.id).on_hover_text(&max_zoom_hint);
     });
 }
 
@@ -538,9 +542,11 @@ pub(crate) enum Emptying {
     Copies,
 }
 
-/// `confirm`: what Empty asks to be sure about, with its files and bytes. What to empty, once
-/// answered.
-fn thumbnails_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, confirm: &mut Option<(Emptying, (u64, u64))>) -> Option<Emptying> {
+/// What an Empty button asks to be sure about, with its files and bytes once counted (`count`).
+pub(crate) type Asked = (Emptying, Arc<OnceLock<(u64, u64)>>);
+
+/// `confirm`: what Empty asks. What to empty, once answered.
+fn thumbnails_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, confirm: &mut Option<Asked>) -> Option<Emptying> {
     let t = |id| i18n.t(id);
     // What goes under each thumbnail (#139).
     ui.label(t("opt-under-thumbs")).on_hover_text(t("opt-under-thumbs-hint"));
@@ -556,8 +562,8 @@ fn thumbnails_tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n, confirm: &mu
     ui.checkbox(&mut s.thumb_maintenance, t("opt-cache-maintenance")).on_hover_text(t("opt-cache-maintenance-hint"));
     ui.add_enabled_ui(s.thumb_maintenance, |ui| {
         ui.horizontal(|ui| {
-            ui.label(t("opt-cache-limit"));
-            ui.add(typed(egui::DragValue::new(&mut s.thumb_cache_mb).range(16..=1_000_000).suffix(format!(" {}", t("unit-mb")))));
+            let label = ui.label(t("opt-cache-limit"));
+            ui.add(typed(egui::DragValue::new(&mut s.thumb_cache_mb).range(16..=1_000_000).suffix(format!(" {}", t("unit-mb"))))).labelled_by(label.id);
         });
     });
     ui.add_space(6.0);
@@ -577,15 +583,17 @@ fn copies_space(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     let hint = i18n.t("opt-copies-hint");
     let unit = |u| i18n.t(if u == Gb { "opt-unit-gb" } else { "opt-unit-mb" });
     ui.horizontal(|ui| {
-        ui.label(i18n.t("opt-copies-space")).on_hover_text(&hint);
-        let most = if s.copies_unit == Gb { 1_000 } else { 1_000_000 };
-        ui.add(typed(egui::DragValue::new(&mut s.copies_space).range(0..=most))).on_hover_text(&hint);
+        let label = ui.label(i18n.t("opt-copies-space")).on_hover_text(&hint);
+        let most = if s.copies_unit == Gb { 1_000 } else { 1_000 * 1024 };
+        ui.add(typed(egui::DragValue::new(&mut s.copies_space).range(0..=most))).labelled_by(label.id).on_hover_text(&hint);
         let was = s.copies_unit;
         egui::ComboBox::from_id_salt("copies-unit").width(60.0).selected_text(unit(was)).show_list(ui, |ui| {
             for u in [Mb, Gb] {
-                ui.selectable_value(&mut s.copies_unit, u, unit(u));
+                crate::confirm::choice(ui, &mut s.copies_unit, u, unit(u));
             }
-        });
+        })
+        .response
+        .labelled_by(label.id);
         s.copies_space = match (was, s.copies_unit) {
             (Gb, Mb) => s.copies_space.saturating_mul(1024),
             (Mb, Gb) => s.copies_space.div_ceil(1024),
@@ -594,16 +602,32 @@ fn copies_space(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
     });
 }
 
-/// The button that empties `what`, or in its place the question with its files and bytes
-/// (`confirm`) while it asks. `what` once answered Empty.
-fn empty_button(ui: &mut egui::Ui, i18n: &I18n, confirm: &mut Option<(Emptying, (u64, u64))>, what: Emptying) -> Option<Emptying> {
+/// The files and bytes of `what`. The thumbnails are counted in a thread of their own: a full cache
+/// not in memory takes half a second also on a fast disk (audit 30/12 N43.d4).
+fn count(ctx: &egui::Context, what: Emptying) -> Arc<OnceLock<(u64, u64)>> {
+    if what == Emptying::Copies {
+        return Arc::new(crate::open_copy::stats().into());
+    }
+    let found = Arc::new(OnceLock::new());
+    let (to, ctx) = (found.clone(), ctx.clone());
+    std::thread::spawn(move || {
+        let _ = to.set(thumbcache::stats());
+        ctx.request_repaint();
+    });
+    found
+}
+
+/// The button that empties `what`, greyed while its files are counted, or in its place the question
+/// with them and their bytes (`confirm`) while it asks. `what` once answered Empty.
+fn empty_button(ui: &mut egui::Ui, i18n: &I18n, confirm: &mut Option<Asked>, what: Emptying) -> Option<Emptying> {
     let (button, question) = match what {
         Emptying::Thumbnails => ("opt-purge", "opt-purge-confirm"),
         Emptying::Copies => ("opt-copies-empty", "opt-copies-empty-confirm"),
     };
-    let Some((_, (n, bytes))) = confirm.filter(|(w, _)| *w == what) else {
-        if ui.button(i18n.t(button)).clicked() {
-            *confirm = Some((what, if what == Emptying::Thumbnails { thumbcache::stats() } else { crate::open_copy::stats() }));
+    let asked = confirm.as_ref().filter(|(w, _)| *w == what);
+    let Some(&(n, bytes)) = asked.and_then(|(_, found)| found.get()) else {
+        if ui.add_enabled(asked.is_none(), egui::Button::new(i18n.t(button))).clicked() {
+            *confirm = Some((what, count(ui.ctx(), what)));
         }
         return None;
     };
@@ -732,6 +756,8 @@ fn outside(ctx: &egui::Context, ring: egui::LayerId, id: egui::Id) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use eframe::egui::Key;
 
     use super::{General, OPTIONS_HEIGHT, PAGE, general_tab};
@@ -772,7 +798,7 @@ mod tests {
     }
 
     /// #357: the Thumbnails tab, with the copies of the files from phones and servers under the
-    /// thumbnail cache, and the PDF tab (PST) fit the window (357 points high, for every tab) in both languages, with
+    /// thumbnail cache, and the PDF tab (PST) fit the window (as high for every tab) in both languages, with
     /// either Empty asking: its controls are inside, and the window as large as with General.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -796,7 +822,7 @@ mod tests {
             let general = window(&h);
             h.app.options_tab = OptTab::Thumbnails;
             for asking in [None, Some(super::Emptying::Thumbnails), Some(super::Emptying::Copies)] {
-                h.app.purge_confirm = asking.map(|what| (what, (1234, 567 << 20)));
+                h.app.purge_confirm = asking.map(|what| (what, Arc::new((1234, 567 << 20).into())));
                 for _ in 0..3 {
                     h.frame(Vec::new());
                 }
@@ -982,6 +1008,7 @@ mod tests {
             h.app.options_tab = tab;
             h.blur();
             crate::audit_family_1::focus_stays_in_window(&mut h);
+            crate::window_keys::both_ways(&mut h, &format!("Options, {tab:?}"), 4);
             assert!(h.app.options && h.app.options_tab == tab, "Options closed, or left the page {tab:?}");
         }
     }
@@ -1063,7 +1090,8 @@ mod tests {
         h.app.options = true;
         h.frame(Vec::new());
         h.frame(Vec::new());
-        let first = h.ctx.viewport(|v| v.prev_pass.widgets.layers().filter(|(l, _)| l.order == eframe::egui::Order::Middle).find_map(|(_, w)| w.iter().find(|w| w.enabled && w.sense.is_focusable()).map(|w| w.id)));
+        let window = h.ctx.top_layer_id().expect("no window");
+        let first = h.ctx.viewport(|v| v.prev_pass.widgets.get_layer(window).find(|w| w.enabled && w.sense.is_focusable()).map(|w| w.id));
         for focus in [None, first] {
             crate::audit_family_1::keys_stay_over_viewer(&mut h, |a| a.options, focus);
         }
@@ -1095,9 +1123,19 @@ mod tests {
         };
         let ask = |h: &mut Harness| {
             h.focus_somewhere();
-            h.app.purge_confirm = Some((super::Emptying::Thumbnails, crate::thumbcache::stats()));
+            h.app.purge_confirm = Some((super::Emptying::Thumbnails, super::count(&h.ctx, super::Emptying::Thumbnails)));
+            h.until(|a| a.purge_confirm.as_ref().is_some_and(|(_, found)| found.get().is_some_and(|f| f.0 == 3)), "the thumbnails counted");
             h.frame(Vec::new());
         };
+        // Not counted yet: nothing is asked, Enter empties nothing and Esc only gives up (N43.d4).
+        h.app.purge_confirm = Some((super::Emptying::Thumbnails, Arc::default()));
+        h.frame(Vec::new());
+        h.blur();
+        h.key(Key::Enter);
+        assert!(h.app.purge_confirm.is_some(), "Enter answered before the question");
+        h.key(Key::Escape);
+        settled();
+        assert!(h.app.options && h.app.purge_confirm.is_none() && crate::thumbcache::stats().0 == 3, "Esc did not give up the count only");
         ask(&mut h);
         h.blur();
         h.key(Key::Escape);
@@ -1144,18 +1182,21 @@ mod tests {
         }
         h.app.options_tab = OptTab::Thumbnails;
         h.focus_somewhere();
-        h.app.purge_confirm = Some((super::Emptying::Thumbnails, crate::thumbcache::stats()));
+        h.app.purge_confirm = Some((super::Emptying::Thumbnails, Arc::new(crate::thumbcache::stats().into())));
         // The writer busy with ordinary work: thumbnails of another folder still being saved.
         for i in 0..busy {
             let f = crate::source::File { path: format!("other/{i}.jpg"), size: 1, modified: "0".into() };
             crate::thumbcache::save_data("test-busy://", &f, vec![7; 64 << 10]);
         }
         h.frame(Vec::new());
+        let before = h.app.generation;
         h.key(Key::Enter);
         assert!(h.app.purge_confirm.is_none(), "Enter did not empty the cache");
-        h.until(|a| (0..3).all(|i| matches!(a.thumbs.get(&i), Some(Ok(_)))), "the three thumbnails shown again");
+        h.until(|a| (0..3).all(|i| matches!(a.thumbs.get(&i), Some(Ok(_)))), "the three thumbnails still shown");
         let _ = release.send(());
         settled();
+        // Read again once the cache is empty (`Msg::Purged`), not before (audit 30/12 N25.3).
+        h.until(|a| a.generation != before && (0..3).all(|i| matches!(a.thumbs.get(&i), Some(Ok(_)))), "the three thumbnails made again");
         (0..3).map(|i| h.app.thumbs[&i].as_ref().unwrap().texture_at(1.0).resolution()).collect()
     }
 
@@ -1324,6 +1365,18 @@ mod tests {
             h.key(Key::Enter);
             h.frame(Vec::new());
             assert_eq!(number(&h.app.settings), typed, "{label}: after Enter");
+        }
+    }
+
+    /// Audit 30/12 A30.d3: the most in GB is taken in MB too: 1000 GB chosen in MB went down by themselves.
+    #[test]
+    fn the_most_space_of_the_copies_in_mb() {
+        use crate::settings::{Settings, SpaceUnit};
+        let i18n = crate::i18n::I18n::new("en");
+        for (unit, most) in [(SpaceUnit::Gb, 1000), (SpaceUnit::Mb, 1000 * 1024)] {
+            let mut s = Settings { copies_unit: unit, copies_space: most, ..Settings::default() };
+            crate::theme::tests::texts_pointed(egui::pos2(0.0, 0.0), |ui| super::copies_space(ui, &mut s, &i18n));
+            assert_eq!(s.copies_space, most, "{unit:?}");
         }
     }
 

@@ -113,6 +113,11 @@ fn remove_from_the_viewer() {
     let text = remove_text(&h.app.i18n, "scan.tif", &[0, 1], 3, Deletion::Permanent);
     let said: String = h.painted.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join("\n");
     assert!(window(&h.app).asking && text.contains("2") && said.contains(&h.app.i18n.t_args("pages-remove-yes", &[("n", "2")])), "{said}");
+    // The question itself on screen, wherever its lines wrap.
+    let bare = |s: &str| s.split_whitespace().collect::<String>();
+    for line in crate::save_dialogs::plain(&text).lines() {
+        assert!(bare(&said).contains(&bare(line)), "{line:?} not in {said}");
+    }
     h.key(Key::Escape);
     assert!(!window(&h.app).asking && greys("pages-remove", "scan.tif").len() == 5, "Esc on the question");
     h.frame(Vec::new());
@@ -198,7 +203,7 @@ fn an_extract_that_fails_calls_the_close_off() {
         let mut h = viewed(if failed { "pages-close-failed" } else { "pages-close-stopped" }, 3, 1);
         open(&mut h, Op::Extract);
         let (asked, stop) = ("made-up.tif".to_string(), Stop::default());
-        h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: asked.clone(), phone: false, stop: stop.clone() });
+        h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { base: h.app.base.clone(), path: asked.clone(), phone: false, stop: stop.clone() });
         h.app.page_choice.writing = Some(Writing { asked: asked.clone(), base: h.app.base.clone(), stop: stop.clone() });
         assert!(!h.close() && h.app.ending.quit_jobs.asking, "{id}: the ✕ during Extract did not ask");
         // The question on top of the window, then the button not highlighted: "Close EyeCanSee".
@@ -207,7 +212,11 @@ fn an_extract_that_fails_calls_the_close_off() {
         h.key(Key::Enter);
         h.frame(Vec::new());
         assert!(stop.raised() && !h.commands.contains(&CLOSE), "{id}: not stopped, or closed before the file ended");
-        h.app.tx.send(Msg::Saved(asked, Err((id, "made up".into())))).unwrap();
+        // The same path of another place is another file.
+        h.app.tx.send(Msg::Saved("sftp://elsewhere.invalid/".into(), asked.clone(), Ok(asked.clone()))).unwrap();
+        h.frame(Vec::new());
+        assert!(h.app.page_choice.writing.is_some() && h.app.ending.quit_jobs.saves.len() == 1, "{id}: ended by the file of another place");
+        h.app.tx.send(Msg::Saved(h.app.base.clone(), asked, Err((id, "made up".into())))).unwrap();
         let closed = (0..3).any(|_| {
             h.frame(Vec::new());
             h.commands.contains(&CLOSE)
@@ -237,11 +246,11 @@ fn a_turn_not_saved_first() {
     // While the file is being written the window waits: then it reads the new one.
     h.app.page_choice.close();
     let path = h.app.files()[0].path.clone();
-    h.app.saving.insert(path.clone());
+    h.app.saving.begin(&h.app.base, path.clone());
     h.app.run(&ctx, crate::actions::Act::Pages(Op::Extract, None));
     (0..5).for_each(|_| h.frame(Vec::new()));
     assert!(matches!(window(&h.app).file, File::Wait), "read while it is written");
-    h.app.saving.remove(&path);
+    h.app.saving.end(&h.app.base, &path);
     h.until(|a| window(a).pages().is_some(), "the file once saved");
     assert_eq!(chosen(&h), [1]);
 }
@@ -377,4 +386,108 @@ fn one_page_left() {
     let path = h.app.files()[0].path.clone();
     assert_eq!((h.app.page_on_screen(&path), h.app.held_now(0).is_some(), h.app.pages_off(Op::Remove, None)), (0, false, Some(h.app.i18n.t("pages-off-one"))));
     assert!(!h.large_pictures().is_empty());
+}
+
+/// CTRLAL: Shift + click on a page chooses up to there, and Shift + Space on its box too: by Shift as
+/// it was then, not as it is when a slow frame ends.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn shift_click_in_a_slow_frame() {
+    use eframe::egui::{Event, PointerButton};
+    if own_folder("pages_page::tests::shift_click_in_a_slow_frame") {
+        return;
+    }
+    let mut h = viewed("pages-slow", 5, 0);
+    open(&mut h, Op::Extract);
+    let fourth = h.app.i18n.t_args("pages-page", &[("n", "4")]);
+    let at = h.painted.iter().rev().find(|(t, _)| *t == fourth).expect("the fourth page not drawn").1.center();
+    let (none, shift) = (Modifiers::NONE, Modifiers::SHIFT);
+    let mut wrong = Vec::new();
+    let button = |pressed, modifiers| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers };
+    let space = |pressed, modifiers| Event::Key { key: Key::Space, physical_key: None, pressed, repeat: false, modifiers };
+    for (what, by_key) in [("click", false), ("Space", true)] {
+        for (m, after, wanted) in [(shift, none, vec![0, 1, 2, 3]), (none, shift, vec![0, 3])] {
+            for apart in [true, false] {
+                let choice = &mut h.app.page_choice.window.as_mut().unwrap().choice;
+                choice.all(false);
+                choice.click(0, false);
+                h.frame(vec![Event::PointerMoved(at)]);
+                let pressed = if by_key { [space(true, m), space(false, m)] } else { [button(true, m), button(false, m)] };
+                let events: Vec<Event> = [vec![Event::ModifiersChanged(m)], pressed.to_vec(), vec![Event::ModifiersChanged(after)]].concat();
+                match apart {
+                    true => events.into_iter().for_each(|e| h.frame(vec![e])),
+                    false => h.frame(events),
+                }
+                h.frame(vec![Event::ModifiersChanged(none)]);
+                let got = chosen(&h);
+                if got != wanted {
+                    wrong.push(format!("{what}, held {m:?}, after it {after:?}, a frame for each event {apart}: {got:?}, not {wanted:?}"));
+                }
+            }
+        }
+        // The click left the pointer on the box; the keyboard goes there for Space. In the layer of the
+        // window: the picture of the viewer is under it, and egui gives its layers in no order.
+        let layer = eframe::egui::LayerId::new(eframe::egui::Order::Foreground, eframe::egui::Id::unique(ID));
+        let id = h.ctx.viewport(|v| v.prev_pass.widgets.get_layer(layer).filter(|w| w.sense.is_focusable() && w.sense.senses_click() && w.rect.contains(at)).last().map(|w| w.id)).expect("no box under the pointer");
+        h.ctx.memory_mut(|m| m.request_focus(id));
+        h.frame(Vec::new());
+        assert!(h.ctx.memory(|m| m.has_focus(id)), "the box did not keep the keyboard");
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The file is being saved already when Remove is answered yes: nothing is written, it is told, and
+/// the window stays, to go on once that save ended.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn one_save_of_a_file_at_a_time() {
+    if own_folder("pages_page::tests::one_save_of_a_file_at_a_time") {
+        return;
+    }
+    let mut h = viewed("pages-held", 3, 1);
+    let (base, path) = (h.app.base.clone(), h.app.files()[0].path.clone());
+    let yes = h.app.i18n.t_args("pages-remove-yes", &[("n", "1")]);
+    let answer = |h: &mut Harness| {
+        h.key(Key::Enter);
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        assert!(window(&h.app).asking, "no question");
+        click(h, &yes);
+    };
+    open(&mut h, Op::Remove);
+    h.app.saving.begin(&base, path.clone());
+    answer(&mut h);
+    assert!(h.app.page_choice.open() && !window(&h.app).asking && h.app.notice.take().is_some(), "not told, or the window closed");
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert!(h.app.saving.len() == 1 && greys("pages-held", "scan.tif") == [10, 20, 30], "written under the other save");
+    h.app.saving.end(&base, &path);
+    answer(&mut h);
+    assert!(!h.app.page_choice.open(), "yes did not close the window");
+    h.until(|a| a.saving.is_empty(), "the page removed");
+    assert_eq!(greys("pages-held", "scan.tif"), [10, 30]);
+}
+
+/// "Close anyway" while a page is taken out: the document is there, whole, when opened again.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn closed_anyway_the_document_is_there() {
+    use crate::audit_family_1::{own_folder_phases, phase};
+    use crate::save_dialogs::closing_tests::{left_half_written, opened_again};
+    if own_folder_phases("pages_page::tests::closed_anyway_the_document_is_there", &[], &["close", "open"]) {
+        return;
+    }
+    let file = guard().join("pages-anyway").join("scan.tif");
+    if phase() == "open" {
+        assert!(opened_again(&file) == scan(3), "not the document of before");
+        return;
+    }
+    let mut h = viewed("pages-anyway", 3, 1);
+    h.app.settings.local_permanent = true;
+    let write = crate::replace::seen::meanwhile::held(&h.app.files()[0].path);
+    open(&mut h, Op::Remove);
+    h.key(Key::Enter);
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    let yes = h.app.i18n.t_args("pages-remove-yes", &[("n", "1")]);
+    click(&mut h, &yes);
+    h.until(|_| write.begun(), "the document being written");
+    left_half_written(h, write, &file);
 }

@@ -27,7 +27,7 @@ const STEP: Vec2 = vec2(CELL.x + GAP, CELL.y + GAP);
 /// How the page is looked at; nothing of it goes into the file.
 #[derive(Default)]
 pub(super) struct Look {
-    small: Arc<Small>,
+    pub(super) small: Arc<Small>,
     /// By page of the file, not by place: moving a page draws nothing again.
     pub(super) pictures: Pictures,
     /// The pixels per point `pictures` were made for.
@@ -232,9 +232,7 @@ fn pages(ui: &mut egui::Ui, page: &mut Page, i18n: &I18n, offs: &Offs, asked: &m
         let spare = (room + GAP - cols as f32 * STEP.x).max(0.0);
         let grid = Rows { origin: all.min + vec2((spare / 2.0).floor(), 0.0), cols, len };
         let clip = ui.clip_rect();
-        let first = ((clip.top() - all.top()) / STEP.y).max(0.0) as usize;
-        let last = (((clip.bottom() - all.top()) / STEP.y).ceil().max(0.0) as usize).min(total);
-        let on = (first * cols).min(len)..(last * cols).min(len);
+        let on = in_sight(clip.top() - all.top(), clip.bottom() - all.top(), cols, len);
         // The page with the keyboard also out of sight: egui takes the focus from what is not there.
         let cursor = Some(page.look.cursor).filter(|c| !on.contains(c) && *c < len);
         for at in on.clone().chain(cursor) {
@@ -244,6 +242,14 @@ fn pages(ui: &mut egui::Ui, page: &mut Page, i18n: &I18n, offs: &Offs, asked: &m
         on
     });
     want(ui, page, on);
+}
+
+/// The places of the pages, of `len` in rows of `cols`, seen from `top` to `bottom`, counted from
+/// the top of the first row; none with the bottom above the top.
+fn in_sight(top: f32, bottom: f32, cols: usize, len: usize) -> std::ops::Range<usize> {
+    let first = (top / STEP.y).max(0.0) as usize;
+    let last = ((bottom / STEP.y).ceil().max(0.0) as usize).max(first);
+    (first * cols).min(len)..(last * cols).min(len)
 }
 
 /// Where the pages are.
@@ -286,7 +292,7 @@ fn cell(ui: &mut egui::Ui, page: &mut Page, i18n: &I18n, offs: &Offs, at: usize,
         }
     }
     if r.clicked() {
-        asked.push(Do::Tick { at, shift: ui.input(|i| i.modifiers.shift) });
+        asked.push(Do::Tick { at, shift: ui.input(crate::input_hook::at_click).shift });
     }
     if r.drag_started_by(egui::PointerButton::Primary) && offs.barred.is_none() && !offs.busy {
         page.look.held = Some(at);
@@ -367,7 +373,9 @@ fn turned_picture(tex: egui::TextureId, rect: Rect, turn: u8) -> egui::Mesh {
 /// or outside the pages).
 fn dragged(ui: &mut egui::Ui, page: &mut Page, i18n: &I18n, grid: &Rows, asked: &mut Vec<Do>) {
     let Some(held) = page.look.held else { return };
-    let (at, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
+    // Let go: there, not where a slow frame brought the pointer after.
+    let let_go = ui.input(crate::input_hook::drag_let_go).map(|(at, _)| at);
+    let (at, down) = ui.input(|i| (let_go.or(i.pointer.latest_pos()), i.pointer.primary_down() && let_go.is_none()));
     let over = at.filter(|at| ui.clip_rect().contains(*at));
     if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) || !down {
         page.look.held = None;
@@ -407,4 +415,22 @@ fn want(ui: &egui::Ui, page: &mut Page, on: std::ops::Range<usize>) {
     let (doc, side) = (page.doc.clone(), side(BOX, ppp));
     let draw = move |n: usize| crate::pdf_engine::for_viewer(|| doc.file.page(n as u32, side)).map(crate::pdf::picture);
     look.small.want(ctx, &mut look.pictures, sheets[on].iter().map(from), |n| near.contains(&n), draw);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// N16.d2 (audit 30/12): in a window so low that the bars above the pages go past its bottom
+    /// no page is in sight, and the places are still a range that can be taken.
+    #[test]
+    fn no_page_in_sight_with_the_bottom_above_the_top() {
+        let row = STEP.y;
+        assert_eq!(in_sight(0.0, 2.5 * row, 4, 50), 0..12);
+        assert_eq!(in_sight(1.5 * row, 3.0 * row, 4, 10), 4..10);
+        for (top, bottom) in [(3.5 * row, 0.5 * row), (2.0 * row, -row)] {
+            let on = in_sight(top, bottom, 4, 50);
+            assert!(on.start == on.end && [0; 50].get(on.clone()).is_some(), "{on:?}");
+        }
+    }
 }

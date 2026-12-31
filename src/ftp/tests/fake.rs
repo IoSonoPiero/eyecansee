@@ -12,11 +12,13 @@
 //! - `/cut/`: `a.jpg`, `b.jpg`, which the server stops sending before its end, and `c.jpg`.
 //! - `/shared/`: `a.jpg` and `.a.jpg.eyecansee-new`, the new version of it another computer is
 //!   sending (audit 2.29 (h)), dated as LIST dates it: the server's clock, in its own time zone.
-//! - `/slow/a.png`, a file of 1 MiB that the server sends in 32 s (audit 27/11 V.7), read by RETR only;
-//! - `/slow-list/`, a folder whose LIST sends a line every 2 s, 16 in all, and `/mute-list/`,
-//!   whose LIST sends nothing for 20 s (audit 15/12 T.1);
+//! - `/slow/a.png`, a file of 1 MiB sent a piece each time the test says so (`Seen::steps`, audit
+//!   27/11 V.7), read by RETR only;
+//! - `/slow-list/`, a folder whose LIST sends its 16 lines so, one at a time, and `/mute-list/`,
+//!   whose LIST sends nothing until then (audit 15/12 T.1);
 //! - `/endless/`, as a hostile server could list it (audit 27/11 S.10): its LIST goes on, a line
 //!   that is no item after another, for `ENDLESS` bytes or until the client stops reading;
+//! - `/deep/`, `first.jpg` and folders one inside another (`deeper`), listed after it;
 //! - `/long/`, as a hostile server could send a file (audit 27/11 S.10): `declared.png`, whose
 //!   SIZE says 1 MiB, and any other name, with no SIZE; RETR sends 64 MiB of each;
 //! - `/disk/`: the files of a folder of this computer (`Seen::disk`), for the tests on real files;
@@ -47,6 +49,9 @@
 //!   `/dotless-dir/` holds the folder `album` left aside by a move (`.album.eyecansee-moving`,
 //!   with `b.jpg`), which its LIST does not show. So too `/py-dotless/` (`HIDDEN_LINK`), as
 //!   pyftpdlib lists it in MLSD: `a.jpg` and `.hidden`, a link to `/target/`, a folder in MLSD;
+//! - `/unsaid/` (`a.jpg`, `sub/b.jpg`): a DELE or an RMD there is done, and the connection closed
+//!   instead of the answer (24/12);
+//! - `/syn/`, as a Synology NAS (SYNFTP, 26/12): `fake/synology.rs`;
 //! - the greeting "220 test server", or the name of a server a test sets (`Seen::greeting`);
 //! - for the names a listing could mix up and for vsftpd's `LIST -a` (review of 19/12, third
 //!   round; `fake/odd.rs`): `/vs-trash/` (its `.EyeCanSee-trash/` with `a.jpg` and `sub/b.jpg`),
@@ -105,16 +110,27 @@
 //! - for a name that ends with a space (23/12, `transfer::end_space`): `/end-space/`, listed with
 //!   MLSD as pyftpdlib (`DIALECTS`), and `/end-space-list/`, with LIST only, each with `foto.jpg `;
 //!   `/end-space-two/`, with MLSD too, with `foto.jpg` and `foto.jpg `, another photo;
+//! - for a paste cancelled over a file there (ANNSRV): `/annsrv/slow-up.jpg`, taken slowly as below,
+//!   and `held-up.jpg`: a file sent with that in its name is there from its start, and its bytes
+//!   are taken when the test says so (`Seen::steps`); `answered-late`: there whole, and the answer
+//!   comes when the test says so;
 //! - for a name a hidden item has already, which no listing shows (#459; `DOTLESS`):
 //!   `/hname/` (`x.jpg` and `.x.jpg`, another file), `/hname-from/` (`.x.jpg`), `/hname-bin/`
 //!   (`.x.jpg` and `.x (2).jpg`, its trash with another `.x.jpg`), `/hname-dir/` (the folders `d`
 //!   and `.album`, each with a file) and `/hname-save/` (`a.jpg` and `.a.jpg.eyecansee-old`, the
-//!   original an earlier save left aside, with an empty trash), `/hname-kept/` (`.x.jpg` and its
+//!   original an earlier save left aside, with an empty trash; the same in `/old-left/`, whose
+//!   listings show the hidden names), `/hname-again/` (the same, left by a paste), `/hname-kept/` (`.x.jpg` and its
 //!   copy `.x (edited).jpg`); and for an original this process
 //!   leaves aside there: in `/hname-lost/` (`a.jpg`) the first rename to a save's hidden name is
 //!   made, the connection closed without an answer; in `/hname-gone/` (`a.jpg`) the first rename of
 //!   a save's new file, and in `/hname-aside/` (`x.jpg`) the first into it of an item of another
-//!   folder, are not made, the server gone as in `/down/`;
+//!   folder, are not made, the server gone as in `/down/`; `/hname-undo/` (`a.jpg`), with no fault,
+//!   for a save undone by hand;
+//! - for a Restore with Replace (D320), each with `x.jpg` (`ELSE`) and another in its trash: the
+//!   rename of an item out of the trash is always refused in `/bin-no/`; the first one is made and
+//!   the connection closed without an answer in `/bin-lost/`; it is not made, the server gone as in
+//!   `/down/`, in `/bin-gone/`, nor is that of a sidecar in `/bin-pair/` (`r.CR2`, `r.CR2.xmp`);
+//!   in `/bin-link/` (refused as in `/bin-no/`; `DOTLESS`) and `/bin-link-ok/` `x.jpg` is a link to a folder;
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg` and `two/`;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
@@ -127,7 +143,10 @@
 //! does. A link leads nowhere once what it leads to is gone or renamed. A file sent (STOR) is kept
 //! apart, by its path (`Seen::stored`), whatever the folder; DELE and a rename take that path.
 //! One named `slow-up…` is taken 16 KiB every 50 ms, there from its start; `mute-up…` the same up to
-//! 64 KiB, then the server never answers again (`Seen::mute`). It has no MLSD (as vsftpd) but in `GO` and in
+//! 64 KiB, then the server never answers again (`Seen::mute`). Of one named `cut-up…` half is kept, and the
+//! answer is still "226"; after the "226" of `open-up…` the data connection stays open on the server's side. STOR of a name with `refused-` and a
+//! code is refused with it, with `late-` and a code only once the bytes are taken, and with
+//! `unanswered` closes the connection (ALTFIL). It has no MLSD (as vsftpd) but in `GO` and in
 //! the folders of `DIALECTS`: the client falls back to LIST, whose Unix lines describe the links.
 //!
 //! The commands of a connection and the transfers they send: `fake/session.rs`.
@@ -139,6 +158,7 @@ mod odd;
 mod proftpd;
 mod session;
 mod spaces;
+pub mod synology;
 
 use std::collections::{HashMap, HashSet};
 use std::net::TcpListener;
@@ -151,7 +171,7 @@ use crate::ftp::Target;
 const LINKS: usize = 40;
 const PHOTO: &[u8] = b"not a jpeg";
 const HOSTILE: &[u8] = b"written by the server";
-pub(super) const UNO: &[u8] = b"the first photo, longer than the path of a link";
+pub const UNO: &[u8] = b"the first photo, longer than the path of a link";
 /// Another file with the name of one moved (MNT, #424).
 pub const ELSE: &[u8] = b"another file, already there";
 
@@ -206,7 +226,7 @@ const UNREAD: &str = "list-unread";
 
 /// The folders whose LIST leaves out the names that begin with a dot, as vsftpd lists a folder
 /// with `force_dot_files` off (D14 of 16/12).
-const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf", "hname", "hname-from", "hname-bin", "hname-bin/.EyeCanSee-trash", "hname-dir", "hname-save", "hname-lost", "hname-gone", "hname-aside", "hname-kept"];
+const DOTLESS: &[&str] = &["dotless", "dotless-stuck", "dotless-dir", HIDDEN_LINK, "vs-trash", "vs-trash-link", NO_A, "vs-hidden", "hsp", "lf", "hname", "hname-from", "hname-bin", "hname-bin/.EyeCanSee-trash", "hname-dir", "hname-save", "hname-lost", "hname-gone", "hname-aside", "hname-kept", "hname-again", "hname-undo", "bin-link"];
 
 /// A folder of `DOTLESS` whose `LIST -a` is refused.
 pub(super) const NO_A: &str = "vs-no-a";
@@ -358,6 +378,10 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("refuse", "taken.jpg", Kind::File(PHOTO)),
     ("", "refuse-to", Kind::Dir),
     ("refuse-to", "taken.jpg", Kind::File(ELSE)),
+    ("", "unsaid", Kind::Dir),
+    ("unsaid", "a.jpg", Kind::File(PHOTO)),
+    ("unsaid", "sub", Kind::Dir),
+    ("unsaid/sub", "b.jpg", Kind::File(PHOTO)),
     ("", "hush", Kind::Dir),
     ("hush", "a.jpg", Kind::File(PHOTO)),
     ("", "hush-back", Kind::Dir),
@@ -422,6 +446,13 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("pf", "locked", Kind::Dir),
     ("pf/locked", "a.jpg", Kind::File(PHOTO)),
     ("pf/locked", "link", Kind::Link("pf/keep")),
+    ("pf", "bits", Kind::Dir),
+    ("pf/bits", "a.jpg", Kind::File(PHOTO)),
+    ("pf/bits", "uid.jpg", Kind::File(PHOTO)),
+    ("pf/bits", "gid", Kind::Dir),
+    ("pf/bits/gid", "in.jpg", Kind::File(PHOTO)),
+    ("pf/bits", "sticky", Kind::Dir),
+    ("pf/bits/sticky", "in.jpg", Kind::File(PHOTO)),
     ("", "lf", Kind::Dir),
     ("lf", "a.jpg", Kind::File(PHOTO)),
     ("lf", "long.jpg", Kind::FileLink("lf-real", "long.jpg")),
@@ -463,6 +494,30 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("rb-off/.EyeCanSee-trash", "zz.jpg", Kind::File(PHOTO)),
     ("", "nosize", Kind::Dir),
     ("nosize", "b.jpg", Kind::File(PHOTO)),
+    ("", "syn", Kind::Dir),
+    ("syn", "keep", Kind::Dir),
+    ("syn/keep", "target", Kind::Dir),
+    ("syn/keep/target", "precious.jpg", Kind::File(PHOTO)),
+    ("syn", "top", Kind::Dir),
+    ("syn/top", "a.jpg", Kind::File(PHOTO)),
+    ("syn/top", "link", Kind::Link("syn/keep/target")),
+    ("syn/top", "relative-link", Kind::Link("syn/keep/target")),
+    ("syn/top", "self", Kind::Link("syn/top")),
+    ("syn/top", "real", Kind::Dir),
+    ("syn/top/real", "r.jpg", Kind::File(PHOTO)),
+    ("syn/top/real", "relative-up", Kind::Link("syn/top")),
+    ("syn", "pair", Kind::Dir),
+    ("syn/pair", "real", Kind::Dir),
+    ("syn/pair/real", "p.jpg", Kind::File(PHOTO)),
+    ("syn/pair", "twin", Kind::Link("syn/pair/real")),
+    ("syn", "plain", Kind::Dir),
+    ("syn/plain", "sub", Kind::Dir),
+    ("syn/plain/sub", "s.jpg", Kind::File(PHOTO)),
+    ("syn", ".EyeCanSee-trash", Kind::Dir),
+    ("syn/.EyeCanSee-trash", "gone", Kind::Dir),
+    ("syn/.EyeCanSee-trash/gone", "g.jpg", Kind::File(PHOTO)),
+    ("syn/.EyeCanSee-trash/gone", "link", Kind::Link("syn/keep/target")),
+    ("syn/.EyeCanSee-trash", "link", Kind::Link("syn/keep/target")),
     ("", "vs-trash", Kind::Dir),
     ("vs-trash", ".EyeCanSee-trash", Kind::Dir),
     ("vs-trash/.EyeCanSee-trash", "a.jpg", Kind::File(PHOTO)),
@@ -495,13 +550,48 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("hname-save", "a.jpg", Kind::File(PHOTO)),
     ("hname-save", ".a.jpg.eyecansee-old", Kind::File(ELSE)),
     ("hname-save", ".EyeCanSee-trash", Kind::Dir),
+    ("", "hname-again", Kind::Dir),
+    ("hname-again", "a.jpg", Kind::File(PHOTO)),
+    ("hname-again", ".a.jpg.eyecansee-aside", Kind::File(ELSE)),
+    ("", "old-left", Kind::Dir),
+    ("old-left", "a.jpg", Kind::File(PHOTO)),
+    ("old-left", ".a.jpg.eyecansee-old", Kind::File(ELSE)),
+    ("old-left", ".EyeCanSee-trash", Kind::Dir),
     ("", "hname-kept", Kind::Dir),
     ("hname-kept", ".x.jpg", Kind::File(ELSE)),
     ("hname-kept", ".x (edited).jpg", Kind::File(ELSE)),
     ("", "hname-lost", Kind::Dir),
     ("hname-lost", "a.jpg", Kind::File(PHOTO)),
+    ("", "hname-undo", Kind::Dir),
+    ("hname-undo", "a.jpg", Kind::File(PHOTO)),
     ("", "hname-gone", Kind::Dir),
     ("hname-gone", "a.jpg", Kind::File(PHOTO)),
+    ("", "bin-no", Kind::Dir),
+    ("bin-no", "x.jpg", Kind::File(ELSE)),
+    ("bin-no", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-no/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
+    ("", "bin-lost", Kind::Dir),
+    ("bin-lost", "x.jpg", Kind::File(ELSE)),
+    ("bin-lost", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-lost/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
+    ("", "bin-gone", Kind::Dir),
+    ("bin-gone", "x.jpg", Kind::File(ELSE)),
+    ("bin-gone", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-gone/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
+    ("", "bin-link", Kind::Dir),
+    ("bin-link", "x.jpg", Kind::Link("photos/album")),
+    ("bin-link", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-link/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
+    ("", "bin-link-ok", Kind::Dir),
+    ("bin-link-ok", "x.jpg", Kind::Link("photos/album")),
+    ("bin-link-ok", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-link-ok/.EyeCanSee-trash", "x.jpg", Kind::File(PHOTO)),
+    ("", "bin-pair", Kind::Dir),
+    ("bin-pair", "r.CR2", Kind::File(ELSE)),
+    ("bin-pair", "r.CR2.xmp", Kind::File(ELSE)),
+    ("bin-pair", ".EyeCanSee-trash", Kind::Dir),
+    ("bin-pair/.EyeCanSee-trash", "r.CR2", Kind::File(PHOTO)),
+    ("bin-pair/.EyeCanSee-trash", "r.CR2.xmp", Kind::File(PHOTO)),
     ("", "hname-aside", Kind::Dir),
     ("hname-aside", "x.jpg", Kind::File(ELSE)),
     ("", "sp", Kind::Dir),
@@ -568,7 +658,22 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("", "end-space-two", Kind::Dir),
     ("end-space-two", "foto.jpg", Kind::File(PHOTO)),
     ("end-space-two", "foto.jpg ", Kind::File(UNO)),
+    ("", "deep", Kind::Dir),
+    ("deep", "first.jpg", Kind::File(PHOTO)),
+    ("", "annsrv", Kind::Dir),
+    ("annsrv", "slow-up.jpg", Kind::File(UNO)),
+    ("annsrv", "held-up.jpg", Kind::File(UNO)),
 ];
+
+/// The folders one inside another in `/deep/`, each named "a", here and on the fake SFTP server
+/// (audit 30/12 T30c.2): a hostile server has no end of them, these end so that a client that goes
+/// down them all harms nothing.
+const DEEP: usize = 100;
+
+/// Whether the real folder `dir` is `/deep/` or one below it, with another "a" in it.
+pub(crate) fn deeper(dir: &str) -> bool {
+    dir.strip_prefix("deep").is_some_and(|below| below.len() < DEEP * 2 && below.split("/a").all(str::is_empty))
+}
 
 /// The folder where a move from elsewhere and a file sent are refused (TFD).
 pub const IN_REFUSED: &str = "in-refused";
@@ -608,6 +713,8 @@ pub struct Seen {
     pub stored: Mutex<HashMap<String, Vec<u8>>>,
     /// A folder of this computer whose files the server gives as `/disk/<name>` (SIZE, RETR).
     pub disk: Mutex<Option<std::path::PathBuf>>,
+    /// `/disk/` has MLSD and MLST, with the dates of its files.
+    pub disk_dated: std::sync::atomic::AtomicBool,
     /// Control connections the client opened.
     pub connections: AtomicUsize,
     /// The folders of MNT whose fault came once already (`fault`).
@@ -621,18 +728,29 @@ pub struct Seen {
     /// RETR of the files of `disk`, and their bytes sent.
     pub retrs: AtomicUsize,
     pub sent: std::sync::atomic::AtomicU64,
+    /// Not 0: of a file of `disk` no more than these bytes are sent until the client closes the data
+    /// connection, as one that wants no more of it does.
+    pub hold: std::sync::atomic::AtomicU64,
+    /// The transfers of `disk` the client cut before their end ("426").
+    pub cuts: AtomicUsize,
     /// Every SIZE and CWD, with its path, in order.
     pub asked: Mutex<Vec<String>>,
     /// The server stopped answering (a STOR of `mute-up`): neither the connections open nor new ones.
     pub mute: std::sync::atomic::AtomicBool,
     /// The path of every DELE, in order.
     pub deles: Mutex<Vec<String>>,
+    /// QUIT is never answered.
+    pub no_bye: std::sync::atomic::AtomicBool,
     /// Every folder listed as ProFTPD lists it, "." and ".." too (`fake/proftpd.rs`), as a server
     /// whose listings tell a link from a folder (B2C, 19/12).
     pub tells: std::sync::atomic::AtomicBool,
     /// What the server says after "220" on a new connection, its name ("test server" if none):
     /// one that names a server whose LIST writes every link as one (`tree::lists_links`).
     pub greeting: Mutex<Option<&'static str>>,
+    /// How `/syn/` answers (`fake/synology.rs`).
+    pub syn: Mutex<synology::Syn>,
+    /// The pieces of `/slow/a.png`, `/slow-list/` and `/mute-list/`, given by the test.
+    pub steps: crate::test_wait::Steps,
 }
 
 impl Seen {
@@ -661,6 +779,9 @@ impl Seen {
         if self.removed.lock().unwrap().contains(&original) {
             return None;
         }
+        if deeper(&original.0) && original.1 == "a" {
+            return Some((&Kind::Dir, original));
+        }
         let kind = ITEMS.iter().find(|(d, n, _)| *d == original.0 && *n == original.1).map(|(_, _, k)| k)?;
         Some((kind, original))
     }
@@ -685,11 +806,24 @@ impl Seen {
         self.found(dir, name).map(|(kind, _)| kind)
     }
 
+    /// The files of `/disk/`, with their sizes now, and of `/long/`, with the size it declares
+    /// (SPG, 24/12); `None` of any other folder.
+    fn live(&self, dir: &str) -> Option<Vec<(String, u64)>> {
+        match dir {
+            "disk" => {
+                let files = std::fs::read_dir(self.disk.lock().unwrap().as_ref()?).ok()?.flatten();
+                Some(files.filter_map(|f| Some((f.file_name().into_string().ok()?, f.metadata().ok().filter(|m| m.is_file())?.len()))).collect())
+            }
+            "long" => Some(vec![(session::LONG.rsplit('/').next()?.to_string(), session::DECLARED as u64)]),
+            _ => None,
+        }
+    }
+
     /// The names and kinds of what the real folder `dir` holds, renamed items too.
     fn children(&self, dir: &str) -> Vec<(String, &'static Kind)> {
         let moved: Vec<String> = self.moved.lock().unwrap().keys().filter(|k| k.0 == dir).map(|k| k.1.clone()).collect();
         let mut seen = HashSet::new();
-        let names = ITEMS.iter().filter(|(d, _, _)| *d == dir).map(|(_, n, _)| n.to_string()).chain(moved);
+        let names = ITEMS.iter().filter(|(d, _, _)| *d == dir).map(|(_, n, _)| n.to_string()).chain(deeper(dir).then(|| "a".to_string())).chain(moved);
         // A name of `ITEMS` that is there with other capitals (renamed) is listed as it is there.
         names.filter(|n| seen.insert(n.clone()) && self.as_there(dir, n) == *n).filter_map(|n| self.item(dir, &n).map(|k| (n, k))).collect()
     }
@@ -703,6 +837,9 @@ impl Seen {
     /// The real path of the folder `path`, links followed; `None`: not a folder, or through too
     /// many links.
     fn folder(&self, path: &str) -> Option<String> {
+        if self.live(path.trim_matches('/')).is_some() {
+            return Some(path.trim_matches('/').to_string());
+        }
         let (mut real, mut links) = (String::new(), 0);
         for part in path.split('/').filter(|p| !p.is_empty() && *p != ".") {
             real = match self.found(&real, part)? {
@@ -728,6 +865,12 @@ impl Seen {
     /// date in another form; in `OFF` a link to a folder as a folder.
     fn listing(&self, path: &str) -> Option<String> {
         let dir = self.folder(path)?;
+        if let Some(files) = self.live(&dir) {
+            return Some(files.iter().map(|(name, size)| format!("-rw-r--r--    1 me       users    {size:>10} Oct 30 09:10 {name}\r\n")).collect());
+        }
+        if synology::here(&dir) {
+            return Some(self.list_synology(&dir));
+        }
         let dotless = DOTLESS.contains(&dir.as_str());
         let lines = self.children(&dir).into_iter().filter(|(name, kind)| !(dotless && name.starts_with('.') || broken::off(&dir) && self.dangling(kind))).map(|(name, kind)| line(&dir, &name, kind));
         Some(lines.collect())
@@ -752,6 +895,13 @@ impl Seen {
     /// The lines of MLSD for a folder of `GO` or of `DIALECTS`; `None` elsewhere (no MLSD there).
     fn mlsd(&self, path: &str) -> Option<String> {
         let dir = self.folder(path)?;
+        if dir == "disk" && self.disk_dated.load(Ordering::SeqCst) {
+            let files: String = self.live(&dir)?.iter().filter_map(|(name, _)| self.disk_facts(&format!("/disk/{name}"), name)).collect();
+            return Some(self.mlsd_proftpd(&dir) + &files);
+        }
+        if synology::here(&dir) {
+            return Some(self.mlsd_synology(&dir));
+        }
         if proftpd::faithful(&dir) || self.tells.load(Ordering::SeqCst) {
             return Some(self.mlsd_proftpd(&dir));
         }
@@ -788,9 +938,15 @@ impl Seen {
     /// `unique` that of where it really is (a link followed, as ProFTPD gives it). `None`: no
     /// MLST there, or nothing at `path`.
     pub(super) fn mlst(&self, path: &str) -> Option<String> {
+        if let Some(answer) = self.mlst_synology(path) {
+            return Some(answer);
+        }
         let (dir, name) = self.split(path)?;
         if !self.has_mlst(path) {
             return None;
+        }
+        if let Some(facts) = self.disk_facts(path, path) {
+            return Some(format!("250-Start of list for {path}\r\n {facts}250 End of list"));
         }
         if followed::here(&dir) {
             let lines = self.mlsd_followed(&dir);
@@ -803,6 +959,13 @@ impl Seen {
         };
         let unique: String = unique.bytes().map(|b| format!("{b:02x}")).collect();
         Some(format!("250-Start of list for {path}\r\n modify=20261203100000;type=file;unique={unique}; {path}\r\n250 End of list"))
+    }
+
+    /// The facts of the file `path` of `disk`, under `name`.
+    fn disk_facts(&self, path: &str, name: &str) -> Option<String> {
+        let meta = self.disk_file(path)?.metadata().ok()?;
+        let date = jiff::Timestamp::try_from(meta.modified().ok()?).ok()?.strftime("%Y%m%d%H%M%S");
+        Some(format!("type=file;size={};modify={date}; {name}\r\n", meta.len()))
     }
 
     /// Whether `path`, or the folder holding it, has MLSD, and so MLST (`mlst`).
@@ -851,6 +1014,9 @@ impl Seen {
 
     /// DELE of a file or a link, RMD of an empty folder: whether it went.
     fn delete(&self, path: &str, folder: bool) -> bool {
+        if let Some(file) = self.disk_file(path) {
+            return !folder && std::fs::remove_file(file).is_ok();
+        }
         if !folder && self.stored.lock().unwrap().remove(path).is_some() {
             return true;
         }
@@ -893,6 +1059,7 @@ impl Seen {
         if matches!(folder(to).as_str(), "caps-stuck-back" | "caps-stuck-dir") && from.contains(".eyecansee-rename-") {
             return Some(Fault::Refused);
         }
+        let from_bin = from.contains("/.EyeCanSee-trash/");
         let (always, once) = match folder(to).as_str() {
             "refuse" if aside(to) => (true, Fault::Refused),
             "hush" if aside(to) => (false, Fault::HungUp),
@@ -904,9 +1071,13 @@ impl Seen {
             "hname-lost" if to.ends_with(".eyecansee-old") => (false, Fault::HungUp),
             "hname-gone" if from.ends_with(".eyecansee-new") => (false, Fault::Gone),
             "hname-aside" if folder(from) != "hname-aside" => (false, Fault::Gone),
+            "bin-no" | "bin-link" if from_bin => (true, Fault::Refused),
+            "bin-lost" if from_bin => (false, Fault::HungUp),
+            "bin-gone" if from_bin => (false, Fault::Gone),
+            "bin-pair" if from_bin && to.ends_with(".xmp") => (false, Fault::Gone),
             _ => return None,
         };
-        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck", "hname-lost", "hname-gone", "hname-aside"].into_iter().find(|f| *f == folder(to))?;
+        let key = ["refuse", "hush", "hush-back", "stuck", "down", "dotless", "dotless-stuck", "hname-lost", "hname-gone", "hname-aside", "bin-no", "bin-link", "bin-lost", "bin-gone", "bin-pair"].into_iter().find(|f| *f == folder(to))?;
         (always || self.faulted.lock().unwrap().insert(key)).then_some(once)
     }
 

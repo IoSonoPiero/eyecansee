@@ -51,7 +51,7 @@ Dove l'originale non si può sovrascrivere (un formato che EyeCanSee non riscriv
 ## Cosa conserva il file salvato
 
 - Un JPEG salvato come JPEG mantiene la qualità con cui era stato salvato, così non viene compresso di più. Un'immagine di un altro formato salvata come JPEG viene scritta con qualità 95.
-- I metadati (EXIF, XMP, IPTC, profilo colore, risoluzione) restano, con la misura nuova, senza le piccole anteprime dell'originale.
+- I metadati dicono la misura nuova e conservano ciò che la foto dice di sé: la fotocamera e l'obiettivo, la data, l'esposizione, il luogo, il titolo, la didascalia, le parole chiave, l'autore e il copyright, con il profilo colore e la risoluzione.
 - Una foto Ultra HDR del telefono resta HDR. Il video di una foto in movimento non viene conservato, a meno che tu l'abbia solo girata o riflessa. Non vengono conservati nemmeno una mappa di profondità né le altre immagini o gli altri dati che una foto del telefono può contenere dopo la foto: la finestra prima del salvataggio lo dice.
 - Ogni oggetto, filtro e ritaglio viene applicato a piena grandezza.
 

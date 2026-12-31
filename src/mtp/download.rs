@@ -19,6 +19,13 @@ pub struct Download<'a> {
     _turn: tokio::sync::MutexGuard<'a, ()>,
 }
 
+impl Download<'_> {
+    /// The size the phone gave as the download began.
+    pub fn size(&self) -> u64 {
+        self.file.size()
+    }
+}
+
 impl Phone {
     /// A file read in windows of about 0.5 s, sized by mtp-rs from the speed (0.38): the phone stays
     /// free for listings between one and the next. Fixed 4 MB windows (until 0.37) cost ~10% at
@@ -52,17 +59,24 @@ impl Phone {
     /// The next chunk (up to 64 KB) of a `download`.
     pub async fn next_chunk<'a>(&'a self, download: &mut Download<'a>) -> Option<Result<Bytes, Error>> {
         if download.window.is_none() {
-            let turn = self.turn.lock().await;
+            let turn = self.take_turn().await;
             // Deleted since the last window (`gone`): the next one, if any, is not asked.
             if download.file.bytes_received() < download.file.size() && self.dead(&download.path, download.handle) {
                 return Some(Err(error(self.not_asked("next_chunk", &download.path))));
             }
             download.window = Some(turn);
         }
-        let chunk = {
+        let mut chunk = {
             let _waiting = Waiting::start(&self.serial, "next_chunk", &download.path);
             download.file.next_chunk().await
         };
+        #[cfg(test)]
+        if let Some(e) = super::unplugged::refused(self, "next_chunk", &download.path).or_else(|| super::turn::pulled(&self.serial)) {
+            chunk = Some(Err(e));
+        }
+        if let Some(Err(e)) = &mut chunk {
+            self.heard("next_chunk", &download.path, e).await;
+        }
         if !download.file.holds_session() {
             download.window = None;
         }

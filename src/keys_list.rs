@@ -286,7 +286,7 @@ pub(crate) const DUP_LISTS: &[&str] = &["hint-dup-copies", "hint-dup-other"];
 
 /// The list `id` with Ctrl + P where printing is built in (#385, feature `print`): the image's and
 /// the 360° panorama's group of turning and editing, the grid's images, and a PDF's group of its
-/// pages (PST; Piero, 8/12: «Pagine»). Without it, the list as it is.
+/// pages (PST; Piero, 8/12). Without it, the list as it is.
 fn with_print(id: &str) -> &str {
     if !cfg!(feature = "print") {
         return id;

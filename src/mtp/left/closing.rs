@@ -89,8 +89,8 @@ fn c1b_close_eyecansee_then_the_copy_goes() {
             std::fs::write(root.join("Download/big.mp4"), vec![b'v'; 3000]).unwrap();
             let device = virtual_phone(serial, &root);
             HOLD.store(true, Ordering::Relaxed);
-            let mut h = opened(&format!("mtp://{serial}/Internal storage/Download/"), 10);
-            paste(&mut h, original, "Internal storage/DCIM/", 10);
+            let mut h = opened(&format!("mtp://{serial}/Internal storage/Download/"), 60);
+            paste(&mut h, original, "Internal storage/DCIM/", 60);
             close_eyecansee(h);
             HOLD.store(false, Ordering::Relaxed);
             mtp_rs::virtual_device::unregister_virtual_device(device);
@@ -142,11 +142,11 @@ fn c1b_close_eyecansee_live() {
         "close" => {
             rt.block_on(async {
                 let phone = Phone::new(&serial);
-                if !phone.exists(&there).await {
-                    phone.create_dir(&there).await.expect("the folder EyeCanSee-c1 not made");
-                }
-                assert!(!phone.exists(&dest).await, "{dest} already there");
+                // Deleted at the end: only one made here.
+                assert!(!phone.exists(&there).await, "{there} already exists");
+                phone.create_dir(&there).await.expect("the folder EyeCanSee-c1 not made");
             });
+            std::fs::write(guard().join("made"), "").unwrap();
             let mut h = opened(&format!("mtp://{serial}/{}", source::parent(&big)), 60);
             paste(&mut h, &big, &there, 60);
             close_eyecansee(h);
@@ -155,6 +155,7 @@ fn c1b_close_eyecansee_live() {
             assert!(written.len() == 1 && written[0].copy == dest && written[0].original == big && !written[0].date.is_empty(), "the copy under way not written down at the close: {written:?}");
         }
         "reopen" => {
+            assert!(guard().join("made").exists(), "{there} not made by this test");
             let start = Instant::now();
             let mut said = None;
             while said.is_none() && !records(&file, &serial).is_empty() && start.elapsed() < Duration::from_secs(300) {

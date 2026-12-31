@@ -17,6 +17,8 @@ use percent_encoding::percent_decode_str;
 use crate::loader::Msg;
 
 mod internal;
+#[cfg(target_os = "linux")]
+pub(crate) use internal::numbered_inside;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Device {
@@ -199,6 +201,13 @@ fn is_external(dev: &str) -> bool {
     external_in(Path::new("/sys/class/block"), dev)
 }
 
+/// Whether `path` is on an external disk, by the mount table and /sys alone.
+#[cfg(target_os = "linux")]
+pub(crate) fn on_external(path: &Path) -> bool {
+    let mounts = crate::mounts::text().unwrap_or_default();
+    disk_of(&mounts, &real_on_this_computer(path).to_string_lossy()).is_some_and(|disk| internal::external_below(Path::new("/dev"), Path::new("/sys/class/block"), disk))
+}
+
 /// `is_external` with `block` in place of /sys/class/block (a folder made by a test). A disk on
 /// USB, or a card in a slot: the memory card driver tells its kind in `device/type`, "SD" for a
 /// card, "MMC" for an eMMC, the memory soldered inside cheap laptops and mini PCs, which is no
@@ -238,11 +247,19 @@ pub fn unplugged_name(old: &[Device], new: &[Device], base: &str, current: &str)
     old.iter().find(went).map(|d| d.name.clone())
 }
 
+/// Tests: each of these folders, a real path, is the top of a disk for `mount_of`.
+#[cfg(test)]
+pub(crate) static TOPS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 /// Where the disk that holds the absolute `path` of this computer is mounted, the deepest above it
 /// as it is written (no link followed): only the mount table is read, never the disk. `None` on
 /// Windows, where a disk unplugged takes its root with it.
 pub fn mount_of(path: &str) -> Option<String> {
-    let mounts = if cfg!(windows) { return None } else { std::fs::read_to_string("/proc/self/mounts").ok()? };
+    #[cfg(test)]
+    if let Some(top) = TOPS.lock().unwrap().iter().find(|top| std::path::Path::new(path).starts_with(top)) {
+        return Some(top.clone());
+    }
+    let mounts = if cfg!(windows) { return None } else { crate::mounts::text()? };
     mount_in(&mounts, path).map(|(_, mount, _)| mount)
 }
 
@@ -291,7 +308,7 @@ pub fn on_network(path: &Path) -> bool {
     if gvfs_device(&path.to_string_lossy()) {
         return false;
     }
-    std::fs::read_to_string("/proc/self/mounts").is_ok_and(|m| network_through(&m, path, |p| std::fs::read_link(p).ok()))
+    crate::mounts::text().is_some_and(|m| network_through(&m, path, |p| std::fs::read_link(p).ok()))
 }
 
 /// `on_network` asked from the window: on Linux the same (it reads only the mount table and the
@@ -314,8 +331,19 @@ fn network_through(mounts: &str, path: &Path, read_link: impl Fn(&Path) -> Optio
 /// The folder `path` of this computer where it really is (`~/NAS/Films` → `/mnt/nas-prova/Films`),
 /// as `lead` finds it in the mount table of now. For a drag (#429): a link to a share is the share.
 pub fn real_on_this_computer(path: &Path) -> std::path::PathBuf {
-    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    let mounts = crate::mounts::text().unwrap_or_default();
     lead(&mounts, path, |p| std::fs::read_link(p).ok())
+}
+
+/// Whether `path` leads into an automount not mounted yet: looking at it mounts what is there, often a
+/// share whose server may not answer.
+pub(crate) fn not_mounted_yet(path: &Path) -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    let mounts = crate::mounts::text().unwrap_or_default();
+    let full = lead(&mounts, path, |p| std::fs::read_link(p).ok());
+    mount_kind(&mounts, &full.to_string_lossy()) == Some("autofs")
 }
 
 /// Where `path` leads: its items followed one at a time, a link read (`read_link`) only on a file
@@ -399,7 +427,7 @@ static NETWORK_ROOTS: std::sync::Mutex<std::collections::BTreeSet<String>> = std
 
 /// `GetDriveTypeW`: a root that is not there, a drive of the network.
 #[cfg_attr(not(windows), allow(dead_code))]
-const DRIVE_NO_ROOT_DIR: u32 = 1;
+pub(crate) const DRIVE_NO_ROOT_DIR: u32 = 1;
 #[cfg_attr(not(windows), allow(dead_code))]
 const DRIVE_REMOTE: u32 = 4;
 
@@ -408,12 +436,14 @@ const DRIVE_REMOTE: u32 = 4;
 /// off, or a network drive disconnected, gives DRIVE_NO_ROOT_DIR (Windows 11, 9/12): a root
 /// `\\server\share\` is of the network all the same, a letter if it was before, so that its
 /// folder keeps its timed reading and comes back by itself (`watch::NetworkReread`). A letter
-/// given to another disk is forgotten.
+/// given to another disk is forgotten, and one of a disk given to the network by `win_root`.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn remote_root(root: &str, kind: u32, known: &mut std::collections::BTreeSet<String>) -> bool {
     let key = root.to_ascii_lowercase();
     match kind {
         DRIVE_REMOTE => {
+            #[cfg(windows)]
+            crate::win_root::forget(root);
             known.insert(key);
             true
         }
@@ -538,6 +568,7 @@ fn drives() -> Vec<Device> {
         if ok == 0 {
             continue;
         }
+        crate::win_root::seen(&root);
         let len = label.iter().position(|&c| c == 0).unwrap_or(label.len());
         let label = String::from_utf16_lossy(&label[..len]);
         // Like File Explorer: "Backup (D:)", just "D:" without a label.
@@ -550,10 +581,10 @@ fn drives() -> Vec<Device> {
 }
 
 /// The bus of the disk under a Windows drive, as `IOCTL_STORAGE_QUERY_PROPERTY` tells it
-/// (`STORAGE_BUS_TYPE`); only the buses that decide whether the drive is external.
+/// (`STORAGE_BUS_TYPE`); only the buses that decide whether the drive is external, or a stick (`stick`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(not(windows), allow(dead_code))]
-enum Bus {
+pub(crate) enum Bus {
     Usb,
     Sd,
     Mmc,
@@ -564,9 +595,9 @@ enum Bus {
 /// (`STORAGE_DEVICE_DESCRIPTOR.RemovableMedia`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(not(windows), allow(dead_code))]
-struct DriveDisk {
-    bus: Bus,
-    removable_media: bool,
+pub(crate) struct DriveDisk {
+    pub(crate) bus: Bus,
+    pub(crate) removable_media: bool,
 }
 
 /// Is a Windows drive external? `removable` and `fixed` are its kind (`GetDriveTypeW`), `disk`
@@ -595,7 +626,7 @@ fn wide(s: &str) -> Vec<u16> {
 /// The disk holding the drive (bus and removable media); opened without access rights, enough
 /// for the query.
 #[cfg(windows)]
-fn drive_disk(letter: char) -> Option<DriveDisk> {
+pub(crate) fn drive_disk(letter: char) -> Option<DriveDisk> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{
         BusTypeMmc, BusTypeSd, BusTypeUsb, CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -737,9 +768,18 @@ pub fn scan() -> Vec<Device> {
     devices
 }
 
+/// Tests that make up devices and shares, in a process of their own: those of this computer are never sent, neither by
+/// `watch` nor by `network::watch`. The first list could come after the made-up one, and take its place.
+#[cfg(test)]
+pub(crate) static UNWATCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Checks every 2 s and notifies the UI only when the list changes. Separate thread: a hung gvfs
 /// mount (unreachable phone) can block the read without stopping the rest.
 pub fn watch(tx: Sender<Msg>, ctx: Context) {
+    #[cfg(test)]
+    if UNWATCHED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let _ = std::thread::Builder::new().name("devices".into()).spawn(move || {
         let mut last = None;
         loop {
@@ -777,6 +817,18 @@ mod tests {
         assert!(!remote(r"\\?\C:\", DRIVE_NO_ROOT_DIR) && !remote(r"\\.\X:\", DRIVE_NO_ROOT_DIR), "a disk, a device");
         assert!(!remote(r"C:\", 3) && !remote(r"Z:\", 3), "a disk of this computer, also on a letter once of the network");
         assert!(!remote(r"Z:\", DRIVE_NO_ROOT_DIR), "the letter given to a disk still taken for the network");
+    }
+
+    /// The letter of a stick given later to a drive of the network is no longer one the window may look
+    /// at. No drive is needed: what Windows says of the letter is made up.
+    #[cfg(windows)]
+    #[test]
+    fn a_letter_given_to_the_network_is_no_longer_a_disk_seen() {
+        let seen = || crate::win_root::seen_here(Path::new(r"V:\made-up"));
+        crate::win_root::seen(r"V:\");
+        assert!(seen());
+        assert!(remote_root(r"V:\", DRIVE_REMOTE, &mut std::collections::BTreeSet::new()));
+        assert!(!seen());
     }
 
     /// #303 (d): every mmcblk was an external disk, also the eMMC inside a laptop, so its system
@@ -854,18 +906,19 @@ mod tests {
     /// "1a2b3c4d"), and gvfs writes it as it is at the end of its mount name. The serial was
     /// recognised only in upper case: a file of such a phone handed over by the file manager
     /// stayed on gvfs, and the phone showed up twice (its gvfs mount and its direct connection).
+    /// The names and the serials are made up.
     #[test]
     fn gvfs_phone_with_a_lower_case_serial() {
         let phone = |serial: &str| Device { name: "Phone".into(), path: format!("mtp://{serial}/"), phone: true, serial: Some(serial.into()), block: None, internal: false };
-        let gvfs = "/run/user/1000/gvfs/mtp:host=Google_Pixel_7_1a2b3c4d5e6f/Internal shared storage/DCIM/a.jpg";
-        assert_eq!(direct_address(gvfs, &[phone("1a2b3c4d5e6f")]).as_deref(), Some("mtp://1a2b3c4d5e6f/Internal shared storage/DCIM/a.jpg"));
-        let mixed = "/run/user/1000/gvfs/mtp:host=OnePlus_Nord_ab12CD34/DCIM/";
-        assert_eq!(direct_address(mixed, &[phone("ab12CD34")]).as_deref(), Some("mtp://ab12CD34/DCIM/"));
+        let gvfs = "/run/user/1000/gvfs/mtp:host=Made_Up_Phone_fake0serial1/Internal shared storage/DCIM/a.jpg";
+        assert_eq!(direct_address(gvfs, &[phone("fake0serial1")]).as_deref(), Some("mtp://fake0serial1/Internal shared storage/DCIM/a.jpg"));
+        let mixed = "/run/user/1000/gvfs/mtp:host=Made_Up_Nord_fake00SERIAL/DCIM/";
+        assert_eq!(direct_address(mixed, &[phone("fake00SERIAL")]).as_deref(), Some("mtp://fake00SERIAL/DCIM/"));
         // The list of devices and the gvfs mount of a phone by its serial (`scan`, `gvfs_mount`).
-        let entry = "mtp:host=Google_Pixel_7_1a2b3c4d5e6f";
-        assert_eq!(gvfs_name(entry, &["1a2b3c4d5e6f"]), Some(("Google Pixel 7".into(), Some("1a2b3c4d5e6f".into()))));
+        let entry = "mtp:host=Made_Up_Phone_fake0serial1";
+        assert_eq!(gvfs_name(entry, &["fake0serial1"]), Some(("Made Up Phone".into(), Some("fake0serial1".into()))));
         // A phone the direct connection does not see: its name as gvfs writes it, no serial.
-        assert_eq!(gvfs_name(entry, &[]), Some(("Google Pixel 7 1a2b3c4d5e6f".into(), None)));
+        assert_eq!(gvfs_name(entry, &[]), Some(("Made Up Phone fake0serial1".into(), None)));
         assert_eq!(gvfs_name("mtp:host=Maker_tablet_notebook", &["other123"]), Some(("Maker tablet notebook".into(), None)));
     }
 
@@ -891,7 +944,7 @@ mod tests {
     #[test]
     fn mount_reply() {
         assert_eq!(gvariant_path("('/run/media/me/Backup Linux',)\n").as_deref(), Some("/run/media/me/Backup Linux"));
-        assert_eq!(gvariant_path("(\"/run/media/me/Pier's\",)").as_deref(), Some("/run/media/me/Pier's"));
+        assert_eq!(gvariant_path("(\"/run/media/me/Made-up's\",)").as_deref(), Some("/run/media/me/Made-up's"));
         assert_eq!(gvariant_path("()"), None);
         let e = "Error mounting /dev/sdb1: GDBus.Error:org.freedesktop.UDisks2.Error.AlreadyMounted: Device /dev/sdb1 is already mounted at `/run/media/me/SD CARD'.";
         assert_eq!(already_mounted(e).as_deref(), Some("/run/media/me/SD CARD"));
@@ -909,11 +962,12 @@ mod tests {
         assert_eq!(it.told_in("error-mount", &not_allowed(e.into())), "Impossibile aprire il disco.\n(il sistema non ha dato il permesso)");
     }
 
+    /// The names and the serials are made up.
     #[test]
     fn names() {
         let name = |e| gvfs_name(e, &[]).map(|(n, s)| (n, s.unwrap_or_default()));
         assert_eq!(name("gphoto2:host=Xiaomi_POCO_X7_Pro_ABCD1234EFGH5678"), Some(("Xiaomi POCO X7 Pro".into(), "ABCD1234EFGH5678".into())));
-        assert_eq!(name("mtp:host=SAMSUNG_Galaxy_S24_R5CX12345AB"), Some(("SAMSUNG Galaxy S24".into(), "R5CX12345AB".into())));
+        assert_eq!(name("mtp:host=MADEUP_Phone_FAKESERIAL01"), Some(("MADEUP Phone".into(), "FAKESERIAL01".into())));
         assert_eq!(name("mtp:host=Pixel"), Some(("Pixel".into(), String::new())));
         assert_eq!(gvfs_name("smb-share:server=nas,share=photos", &[]), None);
         assert_eq!(unescape_mount("/mnt/Sea\\040photos"), "/mnt/Sea photos");

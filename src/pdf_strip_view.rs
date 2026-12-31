@@ -148,7 +148,7 @@ impl App {
         if let Some(top) = open.strip.place.follow(&l, height, open.shown) {
             area = area.vertical_scroll_offset(top);
         }
-        let out = area.show_viewport(ui, |ui, viewport| rows(ui, open, &l, viewport));
+        let out = area.show_viewport(ui, |ui, viewport| rows(ui, open, &l, viewport, &self.i18n));
         open.strip.place.top = out.state.clamped_offset().y;
         out.inner
     }
@@ -178,7 +178,7 @@ impl App {
 
 /// The rows of the strip in `viewport` (in the strip's content), drawn; the thumbnails wanted and
 /// those let go past their memory; the page clicked.
-fn rows(ui: &mut egui::Ui, open: &mut Open, l: &Layout, viewport: egui::Rect) -> Option<usize> {
+fn rows(ui: &mut egui::Ui, open: &mut Open, l: &Layout, viewport: egui::Rect, i18n: &crate::i18n::I18n) -> Option<usize> {
     let origin = ui.max_rect().min;
     let width = ui.max_rect().width();
     ui.set_min_size(egui::vec2(width, l.total));
@@ -190,6 +190,7 @@ fn rows(ui: &mut egui::Ui, open: &mut Open, l: &Layout, viewport: egui::Rect) ->
         let [x, y] = l.thumb_at(page, width);
         let thumb = egui::Rect::from_min_size(origin + egui::vec2(x, y), l.sizes[page].into());
         let response = ui.interact(rect, egui::Id::unique(("pdf-strip-row", page)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n.t_args("pages-page", &[("n", &(page + 1).to_string())])));
         if response.clicked() {
             went = Some(page);
         }

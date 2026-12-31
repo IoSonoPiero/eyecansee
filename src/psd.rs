@@ -141,6 +141,18 @@ pub fn layers(bytes: &[u8]) -> Option<u32> {
     Some(0)
 }
 
+/// An image resource: its number and its data.
+fn resource(c: &mut Cur) -> Option<(u16, Vec<u8>)> {
+    c.take(4)?;
+    let id = c.u16()?;
+    let name = *c.take(1)?.first()? as usize;
+    c.take(name + (name + 1) % 2)?;
+    let size = c.u32()?;
+    let data = c.take(size)?.to_vec();
+    c.take(size % 2)?;
+    Some((id, data))
+}
+
 /// Header, image resources, layers and the blocks after them (Adobe's PSD specification).
 fn read(bytes: &[u8]) -> Option<Info> {
     let mut c = Cur { b: bytes, i: 0 };
@@ -151,14 +163,14 @@ fn read(bytes: &[u8]) -> Option<Info> {
     let n = c.u32()?;
     c.take(n)?;
     let end = c.u32()? + c.i;
+    let mut whole = true;
     while c.i < end {
-        c.take(4)?;
-        let id = c.u16()?;
-        let name = *c.take(1)?.first()? as usize;
-        c.take(name + (name + 1) % 2)?;
-        let size = c.u32()?;
-        let data = c.take(size)?.to_vec();
-        c.take(size % 2)?;
+        // One that cannot be read, or that goes past the section (but for its padding): those
+        // before it stay.
+        let Some((id, data)) = resource(&mut c).filter(|(_, data)| c.i - data.len() % 2 <= end) else {
+            whole = false;
+            break;
+        };
         match id {
             1039 => info.icc = Some(data),
             1058 => info.exif = Some(data),
@@ -170,7 +182,7 @@ fn read(bytes: &[u8]) -> Option<Info> {
     }
     // A PSB (version 2) has 8-byte lengths in the layers: not read, its resources are enough.
     // Layers that cannot be walked make the file not simple; the resources read stay (#219).
-    let layers_ok = version == 1 && layers_simple(&mut c).unwrap_or(false);
+    let layers_ok = whole && version == 1 && layers_simple(&mut c).unwrap_or(false);
     info.simple = &head[..4] == b"8BPS" && version == 1 && depth == 8 && mode == 3 && layers_ok;
     Some(info)
 }
@@ -240,11 +252,12 @@ fn layer_simple(c: &mut Cur) -> Option<bool> {
     Some(true)
 }
 
-/// `img` as a PSD, with the colour profile, EXIF (now upright, sizes of `img`, no thumbnail), XMP
+/// `img` as a PSD, with the resolution, colour profile (an RGB one), EXIF (now upright, sizes of `img`, no thumbnail), XMP
 /// (made to fit, `xmp::fit`) and IPTC of `original`. The result is checked to be a PSD
-/// (ImageMagick may write another format without saying so).
+/// (ImageMagick may write another format without saying so). `cut`: `img` is a part of the original,
+/// and no picture of the whole goes with it (`Original::edited`).
 #[cfg(feature = "magick")]
-pub fn encode(img: &DynamicImage, original: &[u8]) -> Result<Vec<u8>, String> {
+pub fn encode(img: &DynamicImage, original: &[u8], cut: bool) -> Result<Vec<u8>, String> {
     // The door to ImageMagick first: without it nothing to prepare.
     crate::decode::magick_init()?;
     let info = read(original).unwrap_or_default();
@@ -260,19 +273,33 @@ pub fn encode(img: &DynamicImage, original: &[u8]) -> Result<Vec<u8>, String> {
     img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
     let mut wand = magick_rust::MagickWand::new();
     wand.read_image_blob(&png).map_err(|e| e.to_string())?;
-    if let Some(icc) = &info.icc {
+    // Only with pixels of its colour space, as in the other formats (`encode::profile_fits`).
+    let icc = if cut { info.icc.and_then(crate::encode::whole_profile) } else { info.icc };
+    if let Some(icc) = icc.filter(|p| crate::encode::profile_fits(p, false)) {
         wand.profile_image("icc", icc.as_slice()).map_err(|e| e.to_string())?;
+    }
+    if let Some(d) = crate::encode::density::read(&[], None, Some(&info.resolution)) {
+        // ImageMagick writes the resolution of the picture it holds, not that of the block below.
+        // ponytail: a quarter turn is told by the sizes exchanged; turned and cut, only a resolution
+        // not the same across and down (rare) would ask for more.
+        let turned = header(original).is_some_and(|h| h.size[0] != h.size[1] && h.size == [img.height(), img.width()]);
+        let d = if turned { d.swapped() } else { d };
+        let per = |(n, d): crate::encode::density::Ratio| f64::from(n) / f64::from(d);
+        // The unit first: changing it converts the resolution there is.
+        wand.set_image_units(if d.unit == crate::encode::density::Unit::Cm { magick_rust::ResolutionType::PixelsPerCentimeter } else { magick_rust::ResolutionType::PixelsPerInch }).map_err(|e| e.to_string())?;
+        wand.set_image_resolution(per(d.x), per(d.y)).map_err(|e| e.to_string())?;
     }
     // In a PSD ImageMagick writes only the image resources it gets as one "8bim" block (tried:
     // "exif" and "xmp" profiles were dropped), so EXIF and XMP go back as resources 1058 and 1060.
     // The IPTC and the resources that go with it come first, as Photoshop writes them.
-    let mut resources = info.irb;
-    if let Some(mut exif) = info.exif {
+    let mut resources = if cut { crate::meta_write::irb_without_pictures(&info.irb).unwrap_or_default() } else { info.irb };
+    if let Some(mut exif) = if cut { info.exif.as_deref().and_then(crate::meta::exif_of_fields) } else { info.exif } {
         let _ = Orientation::remove_from_exif_chunk(&mut exif);
         crate::meta::fit_exif(&mut exif, img.width(), img.height());
         resources.extend(crate::meta_write::resource(1058, &exif));
     }
-    if let Some(xmp) = crate::xmp::fit(info.xmp.as_deref(), img.width(), img.height(), None) {
+    let (own, w, h) = (info.xmp.as_deref(), img.width(), img.height());
+    if let Some(xmp) = if cut { crate::xmp::fit_edited(own.map(crate::xmp::without_pano).as_deref(), w, h, (None, &[]), None, false) } else { crate::xmp::fit(own, w, h, None) } {
         resources.extend(crate::meta_write::resource(1060, &xmp));
     }
     if !resources.is_empty() {
@@ -288,7 +315,7 @@ pub fn encode(img: &DynamicImage, original: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(not(feature = "magick"))]
-pub fn encode(_: &DynamicImage, _: &[u8]) -> Result<Vec<u8>, String> {
+pub fn encode(_: &DynamicImage, _: &[u8], _: bool) -> Result<Vec<u8>, String> {
     Err("ImageMagick: not included in this build".into())
 }
 
@@ -317,6 +344,36 @@ mod tests {
         let m = metadata(&f).unwrap();
         assert_eq!(m.xmp.as_deref(), Some(&xmp[..]));
         assert!(!simple(&f));
+    }
+
+    /// A resource that goes past the end of its section or of the file: those before it are kept (a
+    /// file converted from it lost its colours, EXIF and XMP), and the file is not simple.
+    #[test]
+    fn resources_before_a_broken_one_are_kept() {
+        let resource = |id: u16, said: u32, data: &[u8]| [&b"8BIM"[..], &id.to_be_bytes(), &[0, 0], &said.to_be_bytes(), data].concat();
+        let xmp = b"<x:xmpmeta/>";
+        let good = resource(1060, xmp.len() as u32, xmp);
+        let file = |after: &[u8]| {
+            let mut f = b"8BPS".to_vec();
+            f.extend(1u16.to_be_bytes());
+            f.extend([0; 6]);
+            f.extend(3u16.to_be_bytes());
+            f.extend([0, 0, 0, 48, 0, 0, 0, 64, 0, 8, 0, 3]);
+            f.extend(0u32.to_be_bytes());
+            f.extend(((good.len() + after.len()) as u32).to_be_bytes());
+            f.extend(&good);
+            f.extend(after);
+            // No layers, then the pixels, long enough for the resource past its section.
+            f.extend([0; 400]);
+            f
+        };
+        assert!(simple(&file(&[])));
+        for (what, said) in [("past the file", 1 << 20), ("past the section", 100)] {
+            let f = file(&resource(1058, said, &[1, 2]));
+            let m = metadata(&f).expect(what);
+            assert_eq!((m.xmp.as_deref(), m.exif), (Some(&xmp[..]), None), "{what}");
+            assert!(!simple(&f), "{what}");
+        }
     }
 
     /// A PSD by hand: one layer with the extra blocks `keys`, or `layers` empty layers.
@@ -381,7 +438,7 @@ mod tests {
     #[test]
     fn written_back() {
         let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(30, 20, |x, _| image::Rgb([(x * 8) as u8, 100, 200])));
-        let out = encode(&img, &psd(1, &[], false)).unwrap();
+        let out = encode(&img, &psd(1, &[], false), false).unwrap();
         assert!(simple(&out));
         let back = crate::decode::decode_full(&out, "x.psd").unwrap().to_rgb8();
         assert_eq!(back.dimensions(), (30, 20));
@@ -405,12 +462,77 @@ mod tests {
         let mut file = psd(1, &[], false);
         file.splice(30..34, [&(resources.len() as u32).to_be_bytes()[..], &resources].concat());
         let img = DynamicImage::ImageRgb8(image::RgbImage::new(30, 20));
-        let out = encode(&img, &file).unwrap();
+        let out = encode(&img, &file, false).unwrap();
         let back = metadata(&out).unwrap();
         assert_eq!(back.irb.as_deref().and_then(crate::meta_write::iim), Some(iim.as_slice()));
         let e = exif::Reader::new().read_raw(back.exif.unwrap()).unwrap();
         assert_eq!(e.get_field(exif::Tag::Orientation, exif::In::PRIMARY).unwrap().value.get_uint(0), Some(1));
         assert_eq!(e.get_field(exif::Tag::PixelXDimension, exif::In::PRIMARY).unwrap().value.get_uint(0), Some(30));
+    }
+
+    /// `psd(1, …)` with these image resources.
+    #[cfg(feature = "magick")]
+    fn with_resources(resources: &[u8]) -> Vec<u8> {
+        let mut file = psd(1, &[], false);
+        file.splice(30..34, [&(resources.len() as u32).to_be_bytes()[..], resources].concat());
+        file
+    }
+
+    /// Audit E30b.3, E30.d2: a PSD saved over itself, or turned, or cut, keeps its resolution (it
+    /// became 72 dpi, and the picture another size on paper). One turned a quarter exchanges the
+    /// resolution across and down.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn written_back_with_its_resolution() {
+        use crate::encode::density::{Density, Unit};
+        // Dots per inch, as a number of 65536ths, its unit, that of the width.
+        let axis = |dpi: u32| [&(dpi << 16).to_be_bytes()[..], &[0, 1, 0, 1]].concat();
+        let density = |file: &[u8]| crate::encode::density::read(&[], None, metadata(file).unwrap().irb.as_deref());
+        let img = |w, h| DynamicImage::ImageRgb8(image::RgbImage::new(w, h));
+        let file = |x, y| with_resources(&crate::meta_write::resource(1005, &[axis(x), axis(y)].concat()));
+        for cut in [false, true] {
+            let out = encode(&img(30, 20), &file(300, 300), cut).unwrap();
+            assert_eq!(density(&out), Density::new(Unit::Inch, (300, 1), (300, 1)), "cut: {cut}");
+        }
+        // 4 × 4 in `psd`: made 4 × 6 here, to tell the quarter turn.
+        let mut tall = file(300, 200);
+        tall[14..18].copy_from_slice(&6u32.to_be_bytes());
+        assert_eq!(density(&encode(&img(4, 6), &tall, false).unwrap()), Density::new(Unit::Inch, (300, 1), (200, 1)));
+        assert_eq!(density(&encode(&img(6, 4), &tall, false).unwrap()), Density::new(Unit::Inch, (200, 1), (300, 1)));
+    }
+
+    /// Audit 30/12 N31.d3 (D562): a part of a panorama is not one, also with the proportions of the
+    /// whole: its Photo Sphere tags go, those of the whole made smaller stay.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn a_part_of_a_panorama_is_not_one() {
+        let xmp = format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:GPano="{}" GPano:ProjectionType="equirectangular" xmlns:made="http://made-up.invalid/" made:up="kept"/></rdf:RDF></x:xmpmeta>"#,
+            crate::pano::GPANO
+        );
+        let file = with_resources(&crate::meta_write::resource(1060, xmp.as_bytes()));
+        for cut in [false, true] {
+            let out = encode(&DynamicImage::ImageRgb8(image::RgbImage::new(40, 20)), &file, cut).unwrap();
+            let xmp = String::from_utf8(metadata(&out).unwrap().xmp.expect("no XMP")).unwrap();
+            assert!(xmp.contains("made:up=\"kept\""), "{xmp}");
+            assert_eq!(xmp.contains("ProjectionType"), !cut, "{xmp}");
+        }
+    }
+
+    /// Audit M30.6: the pixels are written in RGB, so a grey or CMYK profile does not go with them;
+    /// an RGB one does, and changes no pixel.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn only_an_rgb_profile_is_written_back() {
+        let rgb = include_bytes!("../assets/icc/AdobeCompat-v2.icc").to_vec();
+        let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(30, 20, |x, _| image::Rgb([(x * 8) as u8, 100, 200])));
+        for space in [b"GRAY", b"CMYK", b"RGB "] {
+            let mut icc = rgb.clone();
+            icc[16..20].copy_from_slice(space);
+            let out = encode(&img, &with_resources(&crate::meta_write::resource(1039, &icc)), false).unwrap();
+            assert_eq!(metadata(&out).unwrap().icc, (space == b"RGB ").then_some(icc), "{space:?}");
+            assert_eq!(crate::decode::decode_full(&out, "x.psd").unwrap().to_rgb8(), img.to_rgb8());
+        }
     }
 
     /// The resolution info (1005) goes with the Photoshop block of a file converted from the PSD:

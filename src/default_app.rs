@@ -58,6 +58,19 @@ fn before_11(build: Option<&str>) -> bool {
     build.and_then(|b| b.trim().parse::<u32>().ok()).is_some_and(|b| b < WINDOWS_11)
 }
 
+/// Whether uxtheme's function number 104 may be called on `build`: it is known from Windows 10 1809
+/// on, and what has that number before is not (audit 30/12 N30.d1). Not known: no.
+#[cfg(any(windows, test))]
+fn refreshes(build: Option<&str>) -> bool {
+    build.and_then(|b| b.trim().parse::<u32>().ok()).is_some_and(|b| b >= 17_763)
+}
+
+/// `refreshes` on this Windows (`system_theme::registry`).
+#[cfg(windows)]
+pub(crate) fn uxtheme_refreshes() -> bool {
+    refreshes(registry::build().as_deref())
+}
+
 /// Whether the button opens the general page here, asked of Windows once. In the debug page on
 /// Linux: `EYECANSEE_DEFAULT_PAGE=10`.
 pub(crate) fn general_page() -> bool {
@@ -243,6 +256,13 @@ mod tests {
         assert_eq!((hint(true), hint(false)), ("default-app-hint-w10", "default-app-hint"));
         #[cfg(windows)]
         assert!(registry::build().is_some_and(|b| b.parse::<u32>().is_ok()), "{:?}", registry::build());
+    }
+
+    /// Audit 30/12 N30.d1: before Windows 10 1809, or on a build that cannot be read, uxtheme is not asked.
+    #[test]
+    fn uxtheme_refreshed_from_1809() {
+        assert_eq!(["17134", "17763", "26200", "", "x"].map(|b| refreshes(Some(b))), [false, true, true, false, false]);
+        assert!(!refreshes(None));
     }
 
     /// W10P: the texts of Windows 10 name the link and the button of its page, in bold; those

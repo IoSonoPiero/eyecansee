@@ -56,6 +56,31 @@ fn tab_goes_through_the_windows_with_fields() {
     assert!(!resizing(&h.app) && h.app.editor.is_some(), "Esc did not close Resize only");
 }
 
+/// Audit 30/12 A30b.d1: a password typed is a password for a screen reader too: its field says that it is one, and
+/// what was typed is told by nothing in the window.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_password_typed_is_not_told_to_a_screen_reader() {
+    if own_folder("window_keys::dialogs::a_password_typed_is_not_told_to_a_screen_reader") {
+        return;
+    }
+    let mut h = on_grid("keys-password-reader");
+    h.ctx.enable_accesskit();
+    // Both made up.
+    crate::servers::set_password("Made-up-master-password-for-the-tests").unwrap();
+    let typed = "made-up-typed";
+    h.app.ask_master(crate::vault_page::Then::Manager(None));
+    let field = |h: &mut Harness| h.nodes().into_iter().find(|n| n.role() == egui::accesskit::Role::PasswordInput);
+    h.until(|a| a.unlock.is_some(), "the master password asked");
+    h.frame(Vec::new());
+    h.frame(vec![egui::Event::Text(typed.into())]);
+    let value = field(&mut h).expect("no field of a password").value().map(str::to_string).unwrap_or_default();
+    assert_eq!(value.chars().count(), typed.len(), "nothing typed in the field: {value:?}");
+    assert!(!value.chars().any(char::is_alphanumeric), "the password told: {value:?}");
+    let told = h.nodes().iter().any(|n| [n.value(), n.label(), n.description()].into_iter().flatten().any(|t| t.contains(typed)));
+    assert!(!told, "the password told by another control");
+}
+
 /// #311: the questions with a control besides their buttons: Tab and the arrows went round the
 /// buttons only, and the control could not be reached from the keyboard ("Also in subfolders" of
 /// Find duplicates, "Apply to all" of a name taken while pasting, the list of formats of Export
@@ -101,12 +126,12 @@ fn tab_reaches_the_choices_of_the_questions() {
     let mut h = on_grid("keys-paste");
     let d = h.app.dir.clone();
     let conflicts = Some(vec![(format!("{d}a.png"), "a.png".to_string()), (format!("{d}b.png"), "b.png".to_string())]);
-    h.app.paste_ask = Some(crate::PasteAsk { dir: d.clone(), conflicts: conflicts.clone(), choices: Default::default(), all: false, dropped: None });
+    h.app.paste_ask = Some(crate::PasteAsk { dir: d.clone(), conflicts: conflicts.clone(), choices: Default::default(), all: false, what: None, dropped: false });
     tab_goes_through(&mut h, modal("paste"), |a| a.paste_ask.is_some(), 5, true);
     // Keep both highlighted when it opens; "Apply to all" is above the buttons.
     h.app.paste_ask = None;
     h.frame(Vec::new());
-    h.app.paste_ask = Some(crate::PasteAsk { dir: d, conflicts, choices: Default::default(), all: false, dropped: None });
+    h.app.paste_ask = Some(crate::PasteAsk { dir: d, conflicts, choices: Default::default(), all: false, what: None, dropped: false });
     h.frame(Vec::new());
     h.frame(Vec::new());
     for _ in 0..3 {

@@ -7,13 +7,13 @@ Elimina file e cartelle, e li recupera dal cestino. Sul computer i file vanno ne
 1. Seleziona i file o le cartelle nella griglia, oppure apri l'immagine nel visore.
 2. Premi **Canc**, oppure fai clic su ![Elimina…](icon://trash) nella barra strumenti, oppure scegli **File > Elimina…**, oppure fai clic destro e scegli **Elimina…**. Per eliminare una cartella dell'albero a sinistra, fai clic destro su di essa.
 3. Una finestra chiede conferma, con il nome e il peso (con più elementi: quanti sono e il peso delle loro immagini). Il pulsante dice che cosa succede: **Sposta nel cestino**, oppure **Elimina** quando è definitivo.
-4. **Invio** conferma, **Esc** annulla.
+4. **Invio** conferma, **Esc** annulla. Quando l'eliminazione è definitiva è evidenziato **Annulla**, e anche **Invio** annulla: fai clic su **Elimina**, oppure raggiungilo con **Tab** e premi **Invio**.
 
 Nel visore compare subito l'immagine successiva.
 
 ## Eliminare una cartella
 
-Una cartella viene eliminata con tutto quello che contiene. Quando tra gli elementi c'è una cartella, EyeCanSee legge il suo primo livello mentre si apre la finestra, e il pulsante di conferma aspetta un momento. Se la cartella contiene file o cartelle che la griglia non mostra (documenti, file nascosti e simili), che verrebbero eliminati anche loro, la finestra lo dice con un esempio; se la cartella non si riesce a leggere, dice anche questo. Con una cartella, **Invio** annulla, come **Esc**: per eliminare fai clic sul pulsante.
+Una cartella viene eliminata con tutto quello che contiene. Quando tra gli elementi c'è una cartella, EyeCanSee legge il suo primo livello mentre si apre la finestra, e il pulsante di conferma aspetta un momento. Se la cartella contiene file o cartelle che la griglia non mostra (documenti, file nascosti e simili), che verrebbero eliminati anche loro, la finestra lo dice con un esempio; se la cartella non si riesce a leggere, dice anche questo. Con una cartella, **Invio** annulla, come **Esc**: per eliminare fai clic sul pulsante, oppure raggiungilo con **Tab** e premi **Invio**.
 
 ## Dove vanno i file eliminati
 
@@ -31,6 +31,8 @@ Una cartella viene eliminata con tutto quello che contiene. Quando tra gli eleme
 ## Più elementi
 
 Con più elementi selezionati, **Canc** li elimina tutti dopo una sola conferma. Se per uno l'eliminazione non riesce, i successivi non vengono eliminati. Mentre un'eliminazione è in corso, la barra di stato lo dice con un cerchio che gira, e non se ne può avviare un'altra: su un telefono una cartella con centinaia di file richiede diversi secondi.
+
+Su Linux, su una chiavetta USB o una scheda di memoria FAT32 o exFAT, il riquadro in basso a destra mostra l'avanzamento, con gli elementi fatti e quanti sono in tutto. **Annulla** ferma l'eliminazione: ciò che è già nel cestino ci resta, il resto resta dov'è.
 
 Se chiudi EyeCanSee (la ✕ della finestra) durante un'eliminazione, o mentre un cestino si svuota, prima chiede. **Continua l'eliminazione** (**Continua lo svuotamento** per un cestino; evidenziato, anche **Esc**) la lascia andare avanti. **Chiudi EyeCanSee** la interrompe e chiude subito: ciò che è già stato eliminato resta eliminato, il resto resta dov'è.
 

@@ -84,6 +84,8 @@ impl App {
             text: t("pdf-password-text"),
             note: t("password-note"),
             wrong: wrong.then(|| t("pdf-password-wrong")),
+            field: t("crypt-password"),
+            eye: t("crypt-show"),
             open: t("pdf-password-open"),
             cancel: t("delete-no"),
         }

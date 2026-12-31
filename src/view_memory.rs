@@ -12,7 +12,7 @@ use eframe::egui;
 use crate::App;
 use crate::decode::MAX_SIDE;
 use crate::source::{File, Store};
-use crate::thumb_memory::{self, Estimate, FIXED, JPEG_PROGRESSIVE, JPEG_WHOLE, times};
+use crate::thumb_memory::{self, Estimate, FIXED, JPEG_PROGRESSIVE, JPEG_WHOLE, UNKNOWN_PER_BYTE, times};
 
 /// Bytes per pixel shown, besides the decoding: the picture reduced to the texture limit, or made
 /// RGBA (4), and the egui copy made from it (4), at the same time; its halves (a third) come after
@@ -38,7 +38,10 @@ pub fn estimate(bytes: &[u8], size: u64, name: &str, what: Use) -> Estimate {
     {
         return Estimate::from_header(size.saturating_add(decoding).saturating_add(shown(Some(shown_px))).saturating_add(FIXED));
     }
-    thumb_memory::estimate_sized(bytes, size, name).plus(shown(shown_pixels(bytes, name)))
+    // Of a file whose header is not read, the pixels its decoding is counted for, at 4 bytes each: a
+    // whole texture was too much for a small one on a computer with 2 GB.
+    let unread = (!crate::decode::is_raw(name)).then(|| size.saturating_mul(UNKNOWN_PER_BYTE / 4));
+    thumb_memory::estimate_sized(bytes, size, name).plus(shown(shown_pixels(bytes, name).or(unread)))
 }
 
 /// The pixels of the picture shown, when its header tells them the same from the start of its
@@ -67,7 +70,7 @@ fn jpeg(bytes: &[u8], what: Use) -> Option<(u64, u64)> {
         return Some((times(px * 3, JPEG_WHOLE).saturating_add(coefficients), px));
     }
     if h.is_lossless || matches!(h.colorspace, Colorspace::CMYK | Colorspace::YCCK) {
-        return Some((times(px * 3, JPEG_WHOLE), px));
+        return Some((times(px * 3, JPEG_WHOLE).saturating_add(coefficients), px));
     }
     let factor = crate::decode::jpeg_factor(h.width.max(h.height), MAX_SIDE);
     let read = factor.scale(h.width) as u64 * factor.scale(h.height) as u64;
@@ -111,7 +114,12 @@ async fn read_within(op: &Store, path: &str, size: Option<u64>, once: u64, too_l
     // A range past the end is an error (OpenDAL's "RangeNotSatisfied"): the size first.
     let size = match size {
         Some(s) => s,
-        None => op.size(path).await.map_err(NotRead::Failed)?,
+        None => {
+            let size = op.size(path).await.map_err(NotRead::Failed)?;
+            #[cfg(test)]
+            let size = size * crate::test_folders::EACH_BYTE.get();
+            size
+        }
     };
     // A start that cannot be read (the file shorter now than listed): the whole file says.
     if size > once.max(HEAD)
@@ -149,6 +157,30 @@ pub async fn read(op: &Store, path: &str, listed: Option<&File>, what: Use, anyw
     read_for(op, path, listed.filter(|f| f.path == path), (what, anyway), (thumb_memory::ram(), ONCE)).await
 }
 
+/// `read` from the copy on this computer alone, of a file opened before and not changed since: nothing
+/// is asked of the phone or the server. `None` without one.
+#[cfg(feature = "print")]
+pub async fn read_kept(op: &Store, path: &str, listed: Option<&File>, what: Use) -> Option<Result<Vec<u8>, NotRead>> {
+    reused(op, path, listed.filter(|f| f.path == path), (what, false), thumb_memory::ram()).await
+}
+
+/// The copy on this computer (`open_copy`) of the file `listed`, the memory minded as for a file read
+/// from its phone or server.
+async fn reused(op: &Store, path: &str, listed: Option<&File>, (what, anyway): (Use, bool), ram: u64) -> Option<Result<Vec<u8>, NotRead>> {
+    let (op, f) = (op.clone(), listed?.clone());
+    // Over half the memory by itself: not read whole to say so, its start from the source is enough.
+    if !(anyway || own_limits(path)) && thumb_memory::over_half(f.size, ram) {
+        return None;
+    }
+    let bytes = off_the_runtime(move || crate::open_copy::reuse(&op, &f)).await.flatten()?;
+    let (whole, size) = (anyway || own_limits(path), bytes.len() as u64);
+    let need = if whole { None } else { estimate(&bytes, size, path, what).over_half(bytes.len(), size, path, ram) };
+    Some(match need {
+        Some(need) => Err(NotRead::TooLarge(need)),
+        None => Ok(bytes),
+    })
+}
+
 /// 3D models, drawings and videos: read as they are, with limits of their own.
 pub fn own_limits(path: &str) -> bool {
     crate::model::is_model(path) || crate::cad::is_cad(path) || crate::decode::is_played(path)
@@ -159,19 +191,9 @@ async fn read_for(op: &Store, path: &str, listed: Option<&File>, (what, anyway):
     let whole = anyway || own_limits(path);
     let too_large = |bytes: &[u8], size| estimate(bytes, size, path, what).over_half(bytes.len(), size, path, ram);
     // Opened before and not changed since: from its copy on this computer, without asking the
-    // phone or the server anything (#357); the memory minded as for a file read from there.
-    let reused = match listed {
-        Some(f) => {
-            let (op, f) = (op.clone(), f.clone());
-            off_the_runtime(move || crate::open_copy::reuse(&op, &f)).await.flatten()
-        }
-        None => None,
-    };
-    if let Some(bytes) = reused {
-        return match if whole { None } else { too_large(&bytes, bytes.len() as u64) } {
-            Some(need) => Err(NotRead::TooLarge(need)),
-            None => Ok(bytes),
-        };
+    // phone or the server anything (#357).
+    if let Some(read) = reused(op, path, listed, (what, anyway), ram).await {
+        return read;
     }
     let r = if whole { op.read(path).await.map_err(NotRead::Failed) } else { read_within(op, path, listed.map(|f| f.size), once, too_large).await };
     // Kept on this computer, for the saves and to be opened again (`open_copy`).
@@ -327,7 +349,7 @@ pub fn drawings() -> &'static std::sync::Arc<Drawings> {
 pub fn picture_bytes(d: &crate::cad::Drawing) -> usize {
     let mut seen = std::collections::HashSet::new();
     let mut add = |d: &crate::cad::Drawing| {
-        for i in &d.items {
+        for i in d.items.iter() {
             if let crate::cad::Item::Image { png, .. } = i {
                 seen.insert((png.as_ptr(), png.len()));
             }
@@ -493,13 +515,14 @@ impl App {
                 self.save_big = None;
                 if let Some(loader) = &self.loader {
                     loader.prepare(path.clone(), turn, self.page_on_screen(&path), self.pages_seen(&path), true);
-                    self.saving.insert(path.clone());
+                    self.saving.begin(&self.base, path.clone());
                     self.preparing = Some(path);
                 }
             }
             Some(false) => {
                 self.save_big = None;
                 self.after_save = None;
+                self.save_not_made();
             }
             None => {}
         }
@@ -537,6 +560,20 @@ mod tests {
         out.into_inner()
     }
 
+    /// A progressive CMYK JPEG, only its header here, is decoded whole for the viewer too, and as a
+    /// whole one keeps the coefficients meanwhile (audit N44.d2).
+    #[test]
+    fn progressive_cmyk_counted_whole() {
+        let parts = [1u8, 2, 3, 4];
+        let frame: Vec<u8> = parts.iter().flat_map(|c| [*c, 0x11, 0]).collect();
+        let scan: Vec<u8> = parts.iter().flat_map(|c| [*c, 0]).collect();
+        // 3000 × 2000, four components.
+        let bytes = [&[0xFF, 0xD8, 0xFF, 0xC2, 0, 20, 8, 0x07, 0xD0, 0x0B, 0xB8, 4][..], &frame, &[0xFF, 0xDA, 0, 14, 4], &scan, &[0, 0, 0, 0xFF, 0xD9]].concat();
+        let whole = jpeg(&bytes, Use::Whole).unwrap();
+        assert_eq!(whole.1, 6_000_000);
+        assert_eq!(jpeg(&bytes, Use::View), Some(whole));
+    }
+
     /// A JPEG larger than a texture is counted as read reduced (to 9000 × 6000 here, 6/8), one
     /// within it whole; and either, besides, what is shown. Decoded at full resolution (editor,
     /// Save as, Convert, Resize), always whole.
@@ -562,7 +599,22 @@ mod tests {
         assert_eq!(need(&png, "a.png", Use::View), thumb_memory::estimate(&png, "a.png") + times(500_000, SHOWN));
         assert_eq!(need(&png, "a.png", Use::Whole), need(&png, "a.png", Use::View));
         let unknown = vec![0u8; 1000];
-        assert_eq!(need(&unknown, "a.xcf", Use::View), thumb_memory::estimate(&unknown, "a.xcf") + times(8192 * 8192, SHOWN));
+        assert_eq!(need(&unknown, "a.xcf", Use::View), thumb_memory::estimate(&unknown, "a.xcf") + times(8000, SHOWN));
+        // A large one can hold a whole texture.
+        let large = estimate(&unknown, 40 << 20, "a.xcf", Use::View);
+        assert_eq!(large.need, thumb_memory::estimate_sized(&unknown, 40 << 20, "a.xcf").need + times(8192 * 8192, SHOWN));
+    }
+
+    /// On a computer with 2 GB a small file whose header is not read is opened as on the others: it
+    /// was always over half the memory, a file of 1 KB too.
+    #[test]
+    fn a_small_unknown_file_opens_with_2_gb() {
+        for name in ["a.xcf", "a.jp2", "damaged.png"] {
+            for what in [Use::View, Use::Whole] {
+                assert_eq!(too_large(&[0; 1000], name, 2 * GIB, what), None, "{name} {what:?}");
+            }
+        }
+        assert!(too_large(&vec![0; 16 << 20], "a.xcf", 2 * GIB, Use::View).is_some(), "a large one");
     }
 
     /// Over half the RAM it is not opened at once, and the error says how much it needs.
@@ -598,23 +650,23 @@ mod tests {
 
     /// Over `ONCE` (here made small), a picture too large is told from the first `HEAD` bytes
     /// when they hold its header, or when its estimate goes by the size alone (a RAW of 230 MB, of
-    /// bytes at random, as `huge.cr3`): the rest is not read, with or without the size from the
-    /// listing. A TIFF whose tags come after the pixels is read whole first; a picture not too
-    /// large is read whole, after its start.
+    /// bytes at random, as `huge.cr3`; a small file stands for it): the rest is not read, with or
+    /// without the size from the listing. A TIFF whose tags come after the pixels is read whole
+    /// first; a picture not too large is read whole, after its start.
     #[test]
     fn only_the_header_of_one_too_large() {
         let dir = std::env::temp_dir().join(format!("view-memory-head-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let raw = std::fs::File::create(dir.join("huge.cr3")).unwrap();
-        raw.set_len(230 << 20).unwrap();
-        drop(raw);
+        std::fs::write(dir.join("huge.cr3"), vec![0; 2 * HEAD as usize]).unwrap();
+        crate::test_folders::EACH_BYTE.set((230 << 20) / (2 * HEAD));
         let ram = 8 * GIB;
         for size in [Some(230 << 20), None] {
             let (read, r) = bytes_read(&dir, "huge.cr3", size, (ram, ONCE));
             assert_eq!(read, HEAD, "{size:?}");
             assert!(r.is_err_and(|need| need > (230 * 72) << 20), "{size:?}");
         }
+        crate::test_folders::EACH_BYTE.set(1);
         // A PNG of noise, larger than `HEAD` (its header in the first bytes), on a computer
         // with less than twice what it needs.
         let png = noise_png();
@@ -630,6 +682,9 @@ mod tests {
         let tiny = 2 * need(&tif, "a.tif", Use::View) - 2;
         let (read, r) = bytes_read(&dir, "a.tif", Some(tif.len() as u64), (tiny, 0));
         assert_eq!((read, r.is_err()), (HEAD + tif.len() as u64, true), "read whole, then refused");
+        // The same, listed at over half the memory by itself: refused whatever its header says.
+        let (read, r) = bytes_read(&dir, "a.tif", Some(5 * GIB), (8 * GIB, 0));
+        assert_eq!((read, r.is_err()), (HEAD, true), "read whole for nothing");
         // A small file is read once, whole.
         std::fs::write(dir.join("small.png"), png_bytes(10, 10)).unwrap();
         let (read, r) = bytes_read(&dir, "small.png", None, (2 * GIB, 0));

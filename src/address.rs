@@ -48,6 +48,12 @@ pub(crate) struct AddressForm {
     pub(crate) key_pick: Arc<Mutex<Option<PathBuf>>>,
     /// Server manager: setting, changing or removing the master password.
     pub(crate) master: crate::vault_page::Change,
+    /// Server manager: how strong the new master password typed is (`vault_page::strength`).
+    pub(crate) strength: Option<u8>,
+    /// Server manager: the new master password being set, on a thread of its own.
+    pub(crate) setting: Option<crate::vault_page::Answer<Result<(), String>>>,
+    /// Server manager: the saved servers just changed.
+    pub(crate) changed: bool,
     /// Server manager: a new master password just saved (audit 8/12 SVA).
     pub(crate) master_set: bool,
     /// Server manager: the plain file of the servers is there and cannot be read (SVL).
@@ -97,17 +103,18 @@ impl AddressForm {
             host: u.host_str()?.to_string(),
             port: u.port().map(|p| p.to_string()).unwrap_or_default(),
             user: decode(u.username()),
-            folder: decode(u.path()),
+            folder: crate::source::server_path(&u),
             password_focus: true,
             ..Default::default()
         })
     }
 
-    /// The address to open: the one typed whole, otherwise built from the parts (user and
-    /// password escaped). `None`: nothing to open yet, or a port that is not a number.
+    /// The address to open: the one typed whole, read as in the address bar (`typed_address`),
+    /// otherwise built from the parts (user and password escaped). `None`: nothing to open yet, or
+    /// a port that is not a number.
     pub(crate) fn address(&self) -> Option<String> {
         if !self.url.trim().is_empty() {
-            return Some(self.url.trim().to_string());
+            return Some(crate::navigation::typed_address(&self.url)).filter(|a| !a.is_empty());
         }
         let host = self.host.trim();
         if host.is_empty() {
@@ -165,14 +172,15 @@ impl AddressForm {
     }
 
     /// What "Save and open" writes: the fields, or the whole address typed when it is a server's
-    /// (its password as typed). `None` for a local folder or another kind of address.
+    /// (read as `address` does, its password as typed). `None` for a local folder or another kind
+    /// of address.
     pub(crate) fn to_keep(&self) -> Option<Saved> {
-        let url = self.url.trim();
-        if url.is_empty() {
+        if self.url.trim().is_empty() {
             return self.saved();
         }
-        let password = url::Url::parse(url).ok()?.password().map(|p| percent_decode_str(p).decode_utf8_lossy().into_owned()).unwrap_or_default();
-        Self { password, ..Self::for_password(url)? }.saved()
+        let url = crate::navigation::typed_address(&self.url);
+        let password = url::Url::parse(&url).ok()?.password().map(|p| percent_decode_str(p).decode_utf8_lossy().into_owned()).unwrap_or_default();
+        Self { password, ..Self::for_password(&url)? }.saved()
     }
 
     /// Save: the chosen server changed, or a new one added; then the file written and the fields
@@ -205,6 +213,7 @@ impl AddressForm {
         let was = self.chosen.and_then(|i| self.servers.get(i)).cloned();
         let (list, chosen) = servers::changed(servers::load_now()?, &self.servers, was.as_ref(), now);
         servers::save(&list)?;
+        self.changed |= list != self.servers;
         (self.servers, self.chosen, self.unreadable) = (list, chosen, false);
         Ok(())
     }
@@ -212,11 +221,11 @@ impl AddressForm {
 
 /// A row of the grid: label and one-line field.
 fn field(ui: &mut egui::Ui, label: String, text: &mut String, hint: String, password: bool) -> egui::Response {
-    ui.label(label);
+    let label = ui.label(label);
     let edit = egui::TextEdit::singleline(text).hint_text(hint).password(password).desired_width(300.0);
     let response = if password { crate::password_form::secret_field(ui, true, edit) } else { ui.add(edit) };
     ui.end_row();
-    response
+    response.labelled_by(label.id)
 }
 
 impl App {
@@ -240,7 +249,7 @@ impl App {
                 crate::error_bar::inline(ui, why);
                 ui.add_space(6.0);
             }
-            let url = ui.add(egui::TextEdit::singleline(&mut f.url).hint_text(t("tb-address-hint")).desired_width(f32::INFINITY));
+            let url = ui.add(egui::TextEdit::singleline(&mut f.url).hint_text(t("tb-address-hint")).desired_width(f32::INFINITY)).accessible_name(t("bm-address"));
             if f.first {
                 url.request_focus();
                 f.first = false;
@@ -330,12 +339,14 @@ impl App {
             let host_hint = f.host.clone();
             field(ui, t("addr-name"), &mut f.name, host_hint, false);
         }
-        ui.label(t("addr-protocol"));
+        let label = ui.label(t("addr-protocol"));
         egui::ComboBox::from_id_salt("addr-scheme").selected_text(SCHEMES[f.scheme].to_uppercase()).show_list(ui, |ui| {
             for (i, s) in SCHEMES.iter().enumerate() {
                 crate::confirm::choice(ui, &mut f.scheme, i, s.to_uppercase());
             }
-        });
+        })
+        .response
+        .labelled_by(label.id);
         ui.end_row();
         field(ui, t("addr-host"), &mut f.host, String::new(), false);
         let sftp = SCHEMES[f.scheme] == "sftp";
@@ -348,9 +359,9 @@ impl App {
         }
         field(ui, t("addr-folder"), &mut f.folder, "/".to_string(), false);
         if saved && sftp {
-            ui.label(t("addr-key"));
+            let label = ui.label(t("addr-key"));
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut f.key_file).hint_text(t("addr-key-hint")).desired_width(210.0));
+                ui.add(egui::TextEdit::singleline(&mut f.key_file).hint_text(t("addr-key-hint")).desired_width(210.0)).labelled_by(label.id);
                 if ui.button(t("batch-browse")).clicked() {
                     self.pick_key(ui.ctx(), f.key_pick.clone());
                 }
@@ -378,6 +389,99 @@ impl App {
             }
         });
     }
+}
+
+/// What may be a password in something typed as an address (`password_in`).
+struct MayBe {
+    /// From after its ":" to the "@" of the server, or to the end.
+    at: std::ops::Range<usize>,
+    /// It may be a port instead, followed by a folder with an "@" in its name.
+    port: bool,
+    /// Not in a folder, nor in the name of a file.
+    server: bool,
+}
+
+/// What may be a password in `typed`, after the user's ":". Not in a path of this computer, nor of one on
+/// the network, but for "//user:password@server"; a port alone, or a ":" in a folder, is not one.
+fn password_in(typed: &str) -> Option<MayBe> {
+    let slash = ['/', '\\'];
+    let drive = matches!(typed.as_bytes(), [d, b':', rest @ ..] if d.is_ascii_alphabetic() && (matches!(rest, [] | [b'/' | b'\\', ..]) || !typed.contains('@')));
+    let share = ["//", r"\\"].iter().find_map(|s| typed.strip_prefix(s)).is_some_and(|t| t.split(slash).next().is_some_and(|host| host.contains(':')));
+    if drive || typed.starts_with("file:") || (typed.starts_with(slash) && !share) {
+        return None;
+    }
+    // "://" inside the password is not the scheme's.
+    let whole = typed.find("://").filter(|at| !typed[..*at].contains([':', '/', '@'])).map(|at| at + 1);
+    let known = || typed.split_once(':').filter(|(t, _)| SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(t))).map(|(t, _)| t.len() + 1);
+    let scheme = whole.or_else(known);
+    let from = scheme.unwrap_or(0);
+    let from = from + typed[from..].len() - typed[from..].trim_start_matches(slash).len();
+    let start = from + user_colon(&typed[from..])? + 1;
+    let rest = &typed[start..];
+    let end = rest.rfind('@');
+    let server = !typed[from..start].contains(slash);
+    let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    let digits = &rest[..rest.len() - after.len()];
+    let port = (scheme.is_some() || share) && server && (after.is_empty() || after.starts_with('/')) && (digits.is_empty() || digits.parse::<u16>().is_ok());
+    if end.is_none() && (port || !server) {
+        return None;
+    }
+    // Without a scheme nor a server after it, it may be the name of a file.
+    let server = server && (scheme.is_some() || share || end.is_some());
+    Some(MayBe { at: start..end.map_or(typed.len(), |at| start + at), port, server })
+}
+
+/// The first ":" of `server`, but those of an IPv6 address in its brackets.
+fn user_colon(server: &str) -> Option<usize> {
+    let mut at = 0;
+    while let Some(next) = server[at..].find([':', '[']).map(|n| at + n) {
+        let ipv6 = server[next..].starts_with('[') && (next == 0 || server[..next].ends_with('@'));
+        at = match server[next..].find(']') {
+            Some(end) if ipv6 => next + end,
+            _ if server[next..].starts_with(':') => return Some(next),
+            _ => next + 1,
+        };
+    }
+    None
+}
+
+/// What was typed as an address and is none, for the screen and the log: what may be a password, after
+/// the user's ":", becomes "***" (audit 30/12 A30b.1). Not a path of this computer, nor one on the network.
+pub(crate) fn typed_covered(typed: &str) -> String {
+    password_in(typed).map_or_else(|| typed.to_string(), |p| format!("{}***{}", &typed[..p.at.start], &typed[p.at.end..]))
+}
+
+/// The address to keep: without its password, also in a form that is not read as an address.
+pub(crate) fn to_keep(address: &str) -> String {
+    match url::Url::parse(address.trim()) {
+        Ok(mut u) if u.password().is_some() => {
+            let _ = u.set_password(None);
+            u.to_string()
+        }
+        Ok(u) if u.scheme() == "mtp" => address.to_string(),
+        _ => match password_in(address) {
+            Some(p) if p.server && !p.port => without(address, &p),
+            _ => address.to_string(),
+        },
+    }
+}
+
+/// `to_keep` of an address just typed in place of `before`: "ftp://user:12/word@server/" is read as a
+/// port and a folder, and may hold a password. The port of `before`, or one after "user@server", is one.
+pub(crate) fn typed_to_keep(typed: &str, before: &str) -> String {
+    let kept = to_keep(typed);
+    match password_in(&kept) {
+        Some(p) if p.server && p.port && !kept[..p.at.start].contains('@') => {
+            let port = kept[p.at.clone()].find('/').map_or(p.at.end, |at| p.at.start + at + 1);
+            if before.starts_with(&kept[..port]) { kept } else { without(&kept, &p) }
+        }
+        _ => kept,
+    }
+}
+
+/// `address` without what may be a password in it, nor its ":".
+fn without(address: &str, p: &MayBe) -> String {
+    format!("{}{}", &address[..p.at.start - 1], &address[p.at.end..])
 }
 
 /// The address for the log: a password becomes "***".
@@ -458,14 +562,14 @@ mod tests {
             super::AddressForm { host: host.into(), port: port.into(), user: user.into(), password: password.into(), folder: folder.into(), ..Default::default() }.address()
         };
         assert_eq!(f("", "", "", "", ""), None);
-        assert_eq!(f("nas.lan", "", "", "", ""), Some("ftp://nas.lan/".into()));
+        assert_eq!(f("nas.example", "", "", "", ""), Some("ftp://nas.example/".into()));
         assert_eq!(f("127.0.0.1", "2121", "", "", "/Foto/2026/"), Some("ftp://127.0.0.1:2121/Foto/2026/".into()));
-        assert_eq!(f("nas.lan", "", "me@home", "p:w/d", "Foto"), Some("ftp://me%40home:p%3Aw%2Fd@nas.lan/Foto/".into()));
-        assert_eq!(f("nas.lan", "porta", "", "", ""), None);
+        assert_eq!(f("nas.example", "", "me@home", "p:w/d", "Foto"), Some("ftp://me%40home:p%3Aw%2Fd@nas.example/Foto/".into()));
+        assert_eq!(f("nas.example", "porta", "", "", ""), None);
         // Every character of a password comes back as it was typed, "%" too.
         for c in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ €àèé§°£".chars() {
             let typed = format!("ab{c}cd{c}");
-            let u = url::Url::parse(&f("nas.lan", "", &typed, &typed, "").unwrap()).unwrap();
+            let u = url::Url::parse(&f("nas.example", "", &typed, &typed, "").unwrap()).unwrap();
             let back = |s: &str| super::percent_decode_str(s).decode_utf8_lossy().into_owned();
             // The user without the spaces around it (`fields_trimmed`).
             assert_eq!((back(u.username()), u.password().map(back)), (typed.trim().to_string(), Some(typed)), "{c:?}");
@@ -474,32 +578,77 @@ mod tests {
         assert_eq!(whole.address(), Some("C:\\Foto".into()));
     }
 
+    /// The address typed whole is read as in the address bar: `~`, quotes around it, a drive alone.
+    #[test]
+    fn whole_address_as_in_the_bar() {
+        let form = |url: &str| super::AddressForm { url: url.into(), host: "ignored.invalid".into(), ..Default::default() };
+        let home = std::env::home_dir().unwrap();
+        let there = |sub: &str| Some(home.join(sub).to_string_lossy().into_owned());
+        assert_eq!(form(" ~/Pictures/a.jpg ").address(), there("Pictures/a.jpg"));
+        assert_eq!(form("~").address(), there(""));
+        assert_eq!(form(r#""~/a b""#).address(), there("a b"));
+        assert_eq!(form(r#" "C:\Photos\" "#).address(), Some(r"C:\Photos\".into()));
+        assert_eq!(form("d:").address(), Some(if cfg!(windows) { r"d:\" } else { "d:" }.into()));
+        // Folders of this computer: nothing for "Save and open".
+        for a in ["~", "~/Pictures", r#""~/a b""#, "d:", r#""C:\Photos\""#] {
+            assert_eq!(form(a).to_keep(), None, "{a}");
+        }
+        // A server and its password as typed, `~` and quotes in them too.
+        for a in ["sftp://me:~p%22w@nas.invalid/~/a/", "ftp://nas.invalid/~", "~other/a"] {
+            assert_eq!(form(a).address().as_deref(), Some(a));
+        }
+        // Quotes with nothing in them: nothing to open, nor the server of the fields greyed out.
+        assert_eq!(form(r#""""#).address(), None);
+    }
+
+    /// The window itself: `~/…` typed, Enter opens that folder of the home folder.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_folder_of_the_home_folder_opens() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        let home = std::env::temp_dir().join(format!("ecs-address-home-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("Made up")).unwrap();
+        if own_folder_with("address::tests::a_folder_of_the_home_folder_opens", &[("HOME", home.as_os_str())]) {
+            let _ = std::fs::remove_dir_all(&home);
+            return;
+        }
+        let a = folder("address-home", &["a.png"]);
+        std::fs::copy(a.join("a.png"), std::env::home_dir().unwrap().join("Made up/h.png")).unwrap();
+        let mut h = Harness::new(&a);
+        h.app.open_address = Some(super::AddressForm { url: "~/Made up".into(), ..super::AddressForm::new() });
+        h.frame(Vec::new());
+        h.key(eframe::egui::Key::Enter);
+        h.until(|app| app.error.is_some() || app.files().first().is_some_and(|f| f.path.ends_with("h.png")), "the folder opens");
+        assert_eq!(h.app.error, None);
+        assert!(h.app.open_address.is_none() && !crate::settings::config_path("servers.json").unwrap().exists());
+    }
+
     #[test]
     fn password_asked_at_start() {
-        let f = super::AddressForm::asking_password("ftp://me%40home@nas.lan:2121/Sea%20photos/").unwrap();
-        assert_eq!((f.scheme, f.host.as_str(), f.port.as_str(), f.user.as_str()), (0, "nas.lan", "2121", "me@home"));
+        let f = super::AddressForm::asking_password("ftp://me%40home@nas.example:2121/Sea%20photos/").unwrap();
+        assert_eq!((f.scheme, f.host.as_str(), f.port.as_str(), f.user.as_str()), (0, "nas.example", "2121", "me@home"));
         assert_eq!((f.folder.as_str(), f.password.as_str(), f.password_focus), ("/Sea photos/", "", true));
         let typed = super::AddressForm { password: "p:w".into(), ..f };
-        assert_eq!(typed.address(), Some("ftp://me%40home:p%3Aw@nas.lan:2121/Sea%20photos/".into()));
-        assert_eq!(super::AddressForm::asking_password("ftps://me@nas.lan/").map(|f| f.scheme), Some(1));
+        assert_eq!(typed.address(), Some("ftp://me%40home:p%3Aw@nas.example:2121/Sea%20photos/".into()));
+        assert_eq!(super::AddressForm::asking_password("ftps://me@nas.example/").map(|f| f.scheme), Some(1));
         // Anonymous FTP, a password already there, SFTP (keys), local folders: nothing to ask.
-        for a in ["ftp://nas.lan/Foto/", "ftp://me:secret@nas.lan/", "sftp://me@nas.lan/", "/home/me/Foto/", "mtp://X/"] {
+        for a in ["ftp://nas.example/Foto/", "ftp://me:secret@nas.example/", "sftp://me@nas.example/", "/home/me/Foto/", "mtp://X/"] {
             assert!(super::AddressForm::asking_password(a).is_none(), "{a}");
         }
     }
 
     #[test]
     fn saved_server_fields() {
-        let nas = crate::servers::Saved { name: "NAS".into(), scheme: "sftp".into(), host: "nas.lan".into(), port: Some(2222), user: "me".into(), password: "pw".into(), key_file: "~/.ssh/id".into(), ..Default::default() };
+        let nas = crate::servers::Saved { name: "NAS".into(), scheme: "sftp".into(), host: "nas.example".into(), port: Some(2222), user: "me".into(), password: "pw".into(), key_file: "~/.ssh/id".into(), ..Default::default() };
         let mut f = super::AddressForm { servers: vec![nas.clone()], url: "typed".into(), ..Default::default() };
         f.choose(Some(0));
         assert_eq!((f.scheme, f.port.as_str(), f.url.as_str(), f.chosen), (2, "2222", "", Some(0)));
         assert_eq!(f.saved(), Some(nas));
-        assert_eq!(f.address(), Some("sftp://me:pw@nas.lan:2222/".into()));
+        assert_eq!(f.address(), Some("sftp://me:pw@nas.example:2222/".into()));
         // No name: the server's; FTP keeps no key; a bad port or a whole address saves nothing.
         f.name.clear();
         f.scheme = 0;
-        assert_eq!(f.saved().map(|s| (s.name, s.key_file)), Some(("nas.lan".into(), String::new())));
+        assert_eq!(f.saved().map(|s| (s.name, s.key_file)), Some(("nas.example".into(), String::new())));
         let bad = super::AddressForm { port: "x".into(), ..f.clone() };
         assert_eq!(bad.saved(), None);
         let whole = super::AddressForm { url: "ftp://other/".into(), ..f.clone() };
@@ -514,7 +663,7 @@ mod tests {
         let f = super::AddressForm {
             scheme: 2,
             name: " NAS ".into(),
-            host: " nas.lan ".into(),
+            host: " nas.example ".into(),
             port: " 2222 ".into(),
             user: " me ".into(),
             password: " pw ".into(),
@@ -524,23 +673,27 @@ mod tests {
             ..Default::default()
         };
         let s = f.saved().unwrap();
-        assert_eq!((s.name.as_str(), s.host.as_str(), s.port, s.user.as_str(), s.folder.as_str()), ("NAS", "nas.lan", Some(2222), "me", "/Foto/"));
+        assert_eq!((s.name.as_str(), s.host.as_str(), s.port, s.user.as_str(), s.folder.as_str()), ("NAS", "nas.example", Some(2222), "me", "/Foto/"));
         assert_eq!((s.key_file.as_str(), s.password.as_str(), s.key_passphrase.as_str()), ("~/.ssh/id", " pw ", " phrase "));
-        assert_eq!(s.address(), Some("sftp://me@nas.lan:2222/Foto/".into()));
-        assert_eq!(f.address(), Some("sftp://me:%20pw%20@nas.lan:2222/Foto/".into()));
+        assert_eq!(s.address(), Some("sftp://me@nas.example:2222/Foto/".into()));
+        assert_eq!(f.address(), Some("sftp://me:%20pw%20@nas.example:2222/Foto/".into()));
     }
 
     #[test]
     fn save_and_open_server() {
         // Asked after a refused login: the fields, named after the server, the password as typed.
-        let asked = super::AddressForm::for_password("sftp://me@nas.lan:2222/srv/photos/").unwrap();
+        let asked = super::AddressForm::for_password("sftp://me@nas.example:2222/srv/photos/").unwrap();
         let s = super::AddressForm { password: " p w ".into(), ..asked }.to_keep().unwrap();
-        assert_eq!((s.name.as_str(), s.scheme.as_str(), s.host.as_str(), s.port, s.user.as_str()), ("nas.lan", "sftp", "nas.lan", Some(2222), "me"));
+        assert_eq!((s.name.as_str(), s.scheme.as_str(), s.host.as_str(), s.port, s.user.as_str()), ("nas.example", "sftp", "nas.example", Some(2222), "me"));
         assert_eq!((s.password.as_str(), s.folder.as_str(), s.key_file.as_str()), (" p w ", "/srv/photos/", ""));
         // A whole server address: its parts, the password decoded.
         let whole = |url: &str| super::AddressForm { url: url.into(), host: "ignored".into(), ..Default::default() }.to_keep();
-        let s = whole(" ftp://me%40home:p%3Aw@nas.lan/Foto/ ").unwrap();
-        assert_eq!((s.scheme.as_str(), s.host.as_str(), s.port, s.user.as_str(), s.password.as_str(), s.folder.as_str()), ("ftp", "nas.lan", None, "me@home", "p:w", "/Foto/"));
+        let s = whole(" ftp://me%40home:p%3Aw@nas.example/Foto/ ").unwrap();
+        assert_eq!((s.scheme.as_str(), s.host.as_str(), s.port, s.user.as_str(), s.password.as_str(), s.folder.as_str()), ("ftp", "nas.example", None, "me@home", "p:w", "/Foto/"));
+        // In quotes, as `address` opens it: the same server; quotes in its password stay.
+        assert_eq!(whole(r#" "ftp://me%40home:p%3Aw@nas.example/Foto/" "#), Some(s));
+        assert_eq!(whole(r#""ftp://me:%22pw%22@nas.example/""#).map(|s| s.password), Some(r#""pw""#.into()));
+        assert_eq!(whole(r#""""#), None);
         // A local folder, a phone, a picture: nothing to save.
         for a in ["/home/me/Foto/", "C:\\Foto", "mtp://X/", "~/beach.jpg"] {
             assert_eq!(whole(a), None, "{a}");
@@ -563,7 +716,8 @@ mod tests {
             f.store();
             f.error
         });
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        let wait = crate::test_wait::Wait::new();
+        wait.until("the save at the lock of the servers", || save.is_finished() || crate::proc_lock::waited_for("servers.lock".as_ref()));
         let early = save.is_finished();
         // What the other window writes before it lets go.
         crate::servers::save(std::slice::from_ref(&other)).unwrap();
@@ -601,7 +755,7 @@ mod tests {
         }
         let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder("addr-unreadable", &["a.jpg"]));
         let file = crate::settings::config_path("servers.json").unwrap();
-        let ansi = b"[{\"name\": \"Citt\xe0\", \"scheme\": \"ftp\", \"host\": \"nas.lan\"}]".to_vec();
+        let ansi = b"[{\"name\": \"Citt\xe0\", \"scheme\": \"ftp\", \"host\": \"nas.example\"}]".to_vec();
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, &ansi).unwrap();
         let mut f = super::AddressForm { host: "new.invalid".into(), ..Default::default() };
@@ -613,10 +767,37 @@ mod tests {
         h.frame(Vec::new());
     }
 
+    /// R01.1, R08.2: what may be a password is covered on the screen, and out of what is kept; a port,
+    /// a folder, a name and an IPv6 server are not one. Made-up users, passwords and servers.
+    #[test]
+    fn what_may_be_a_password() {
+        for (typed, covered, kept) in [
+            ("ftp://u5er:made/up@nas.invalid/a/", "ftp://u5er:***@nas.invalid/a/", "ftp://u5er@nas.invalid/a/"),
+            ("ftp://u5er:q7x#zk9w@nas.invalid/", "ftp://u5er:***@nas.invalid/", "ftp://u5er@nas.invalid/"),
+            ("ftp://u5er:12#zk9w@nas.invalid/", "ftp://u5er:***@nas.invalid/", "ftp://u5er@nas.invalid/"),
+            ("sftp:/u5er:q7x/zk9w@nas.invalid/", "sftp:/u5er:***@nas.invalid/", "sftp:/u5er@nas.invalid/"),
+            ("u5er:q7x@nas.invalid/a/", "u5er:***@nas.invalid/a/", "u5er@nas.invalid/a/"),
+            ("ftp://u5er@nas.invalid:q7x", "ftp://u5er@nas.invalid:***", "ftp://u5er@nas.invalid"),
+            ("sftp://u5er:q7x", "sftp://u5er:***", "sftp://u5er"),
+            ("sftp://u5er@[fe80::1]:q7x", "sftp://u5er@[fe80::1]:***", "sftp://u5er@[fe80::1]"),
+        ] {
+            assert_eq!(super::typed_covered(typed), covered);
+            assert_eq!(super::to_keep(typed), kept);
+        }
+        for whole in ["ftp://nas.invalid:2121/Foto/", "ftp://nas.invalid:2121", "ftp://nas.invalid/Foto 12:30/", "sftp://me@[fe80::1]/a/", "ftp://[::1]:2121/a/", "Foto/12:30.jpg", r"C:\a:b@c", "C:/a", "C:", "/a:b@c/", r"\\?\C:\a@b", "file:///a:b@c/", "mtp://MADEUP/a/"] {
+            assert_eq!(super::typed_covered(whole), whole);
+            assert_eq!(super::to_keep(whole), whole);
+        }
+        // Read as they are: folders with an "@" in their name.
+        for whole in ["ftp://nas.invalid:2121/photo/@made-up/", "ftp://nas.invalid/12:30 a@b/", "mtp://MADEUP/a:b@c/"] {
+            assert_eq!(super::to_keep(whole), whole);
+        }
+    }
+
     #[test]
     fn password_out_of_log() {
-        assert_eq!(super::without_password("ftp://me:secret@nas.lan/Foto/"), "ftp://me:***@nas.lan/Foto/");
-        assert_eq!(super::without_password("ftp://nas.lan/"), "ftp://nas.lan/");
+        assert_eq!(super::without_password("ftp://me:secret@nas.example/Foto/"), "ftp://me:***@nas.example/Foto/");
+        assert_eq!(super::without_password("ftp://nas.example/"), "ftp://nas.example/");
         assert_eq!(super::without_password("C:\\Foto"), "C:\\Foto");
     }
 }

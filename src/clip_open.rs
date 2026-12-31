@@ -4,7 +4,8 @@
 //! Ctrl+V in the grid stays for files; no key of its own for now (`Act::OpenClipboard` is ready
 //! for one). The clipboard is read with `arboard` itself, away from the window: egui's Ctrl+V
 //! hands an image only when the clipboard has no text (egui-winit 0.37), and on X11 the program
-//! that copied answers when it can.
+//! that copied answers when it can. Where arboard has no clipboard to read (GNOME on Wayland without
+//! X11), it is read from our own device (`drag_out::wayland_paste`).
 
 use eframe::egui;
 use image::RgbaImage;
@@ -25,9 +26,30 @@ pub fn image(width: usize, height: usize, bytes: Vec<u8>) -> Option<RgbaImage> {
 
 /// The clipboard's image, read now (it may wait for the program that copied it).
 fn read() -> Result<RgbaImage, String> {
-    let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    let system = arboard::Clipboard::new().map_err(|e| e.to_string());
+    system_first(system, from_arboard, ours)
+}
+
+fn from_arboard(mut clipboard: arboard::Clipboard) -> Result<RgbaImage, String> {
     let data = clipboard.get_image().map_err(|e| e.to_string())?;
     image(data.width, data.height, data.bytes.into_owned()).ok_or_else(|| "not an image".into())
+}
+
+/// The image of the `system`'s clipboard; `ours` only without one to read. With one, what it says
+/// is the answer, also when it has no image.
+fn system_first<C>(system: Result<C, String>, get: impl FnOnce(C) -> Result<RgbaImage, String>, ours: impl FnOnce() -> Option<RgbaImage>) -> Result<RgbaImage, String> {
+    match system {
+        Ok(clipboard) => get(clipboard),
+        Err(e) => ours().ok_or(e),
+    }
+}
+
+/// The image from our own Wayland device; elsewhere there is none.
+fn ours() -> Option<RgbaImage> {
+    #[cfg(target_os = "linux")]
+    return crate::drag_out::wayland_paste::image();
+    #[cfg(not(target_os = "linux"))]
+    None
 }
 
 impl App {
@@ -73,6 +95,18 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The system's clipboard first, and its answer kept, an image or not; ours only where there is
+    /// none to read, and without an image there the system's error stays.
+    #[test]
+    fn ours_only_without_the_systems() {
+        let small = || RgbaImage::new(2, 3);
+        assert_eq!(system_first(Ok(()), |()| Ok(small()), || unreachable!("ours read too")), Ok(small()));
+        assert_eq!(system_first(Ok(()), |()| Err("no image".into()), || unreachable!("ours read too")), Err("no image".into()));
+        let none = || Err::<(), String>("no clipboard".into());
+        assert_eq!(system_first(none(), |()| unreachable!("no clipboard to read"), || Some(small())), Ok(small()));
+        assert_eq!(system_first(none(), |()| unreachable!("no clipboard to read"), || None), Err("no clipboard".into()));
+    }
 
     /// The pixels arboard gives make the image only when they are as many as its size says.
     #[test]

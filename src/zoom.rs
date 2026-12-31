@@ -151,6 +151,8 @@ pub fn step(view: View, input: Input, turned: [f32; 2], per: f32, b: Bounds) -> 
             anchor = [0.0, 0.0];
             reach(asked * per, b)
         }
+        // Straight there too, from above fitted to below it (audit N31.2).
+        _ if input.actual => reach(target, b),
         _ => settle(scale, target, b),
     };
     let mut out = view;
@@ -365,6 +367,18 @@ mod tests {
         let per = file_per_texture(Some([24, 24]), [2048, 2048]);
         let b = below_fit(bounds(1080.0 / 2048.0, per, 2000), per, 2048.0);
         assert!(near(b.low * 2048.0, 16.0));
+    }
+
+    /// Audit N31.2: the 1 key goes to 100% from any zoom, also where fitted is above it (a 24 px icon
+    /// drawn at 2048 px): it stopped at fitted on the way, and a second press was needed.
+    #[test]
+    fn actual_size_at_once() {
+        let per = file_per_texture(Some([24, 24]), [2048, 2048]);
+        let b = below_fit(bounds(1080.0 / 2048.0, per, 2000), per, 2048.0);
+        for from in [Some(b.fit * 1.5), None, Some(b.low)] {
+            let view = View { zoom: from, pan: [1024.0; 2] };
+            assert_eq!(step(view, Input { actual: true, ..Default::default() }, [2048.0; 2], per, b).zoom, Some(b.actual), "from {from:?}");
+        }
     }
 
     #[test]

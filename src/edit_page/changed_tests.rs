@@ -40,14 +40,14 @@ fn editing(folder: &str, name: &str) -> (PathBuf, Harness) {
 }
 
 /// The main save asked: its question, or why not.
-fn ask(h: &mut Harness) {
+pub(super) fn ask(h: &mut Harness) {
     h.key_with(Key::S, Modifiers::COMMAND);
     h.until(|a| a.notice.is_some() || a.error.is_some() || a.editor.as_ref().is_some_and(|w| w.ready.is_some()), "the question, or why not");
     h.frame(Vec::new());
     h.frame(Vec::new());
 }
 
-fn confirm(h: &mut Harness) {
+pub(super) fn confirm(h: &mut Harness) {
     assert!(h.app.error.is_none() && h.app.notice.is_none(), "refused: {:?}", h.app.error);
     h.key(enter());
     h.until(|a| a.saving.is_empty() && a.editor.as_ref().is_some_and(|w| w.ready.is_none()), "saved");
@@ -184,7 +184,7 @@ fn a_file_turned_by_the_grid() {
     }
     let (file, mut h) = editing("by-the-grid", "a.png");
     let path = h.app.editor.as_ref().unwrap().path.clone();
-    h.app.saving.insert(path.clone());
+    h.app.saving.begin(&h.app.base, path.clone());
     h.app.loader.as_ref().unwrap().replace(vec![path], crate::transform::Turn::default().then(crate::transform::Op::Cw), crate::source::Deletion::Permanent);
     h.until(|a| a.saving.is_empty(), "the turn saved");
     let now = std::fs::read(&file).unwrap();

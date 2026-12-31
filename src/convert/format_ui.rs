@@ -5,7 +5,7 @@ use eframe::egui;
 
 use super::measures::Columns;
 use super::{Window, keeps_hdr};
-use crate::batch::with_ext;
+use crate::batch::renamed;
 use crate::confirm::FollowList;
 use crate::encode::pdf::Paper;
 use crate::encode::{Chroma, Format, Options, Original, PngFilter, TiffCompression};
@@ -68,7 +68,7 @@ pub(super) fn format_choice(ui: &mut egui::Ui, w: &mut Window, c: Columns, i18n:
         list.response.labelled_by(label.id);
     });
     if o.format != was {
-        w.name = with_ext(&w.name, o.format);
+        w.name = renamed(&w.name, o.format);
     }
 }
 
@@ -86,7 +86,8 @@ pub(crate) fn format_entries<T>(ui: &mut egui::Ui, (usual, others): (Vec<T>, Vec
 
 /// The entry of `f` in a list of formats (`value` its choice there). HEIC, written by FFmpeg
 /// (#388): "HEIC (needs FFmpeg)", greyed, when no FFmpeg here can and the downloaded one would
-/// (choosing it offers it, `App::heic_needs_ffmpeg`); off while FFmpeg is tried or when none can be.
+/// (choosing it offers it, `App::heic_needs_ffmpeg`); off while FFmpeg is tried (its plain name:
+/// it may be there) or when none can be.
 pub(crate) fn format_entry<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, value: V, f: Format, i18n: &I18n) -> egui::Response {
     use crate::heic_write::State;
     let state = (f == Format::Heic).then(|| {
@@ -94,15 +95,21 @@ pub(crate) fn format_entry<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, val
         crate::heic_write::start_probe(move || ctx.request_repaint());
         crate::heic_write::state()
     });
-    let text = match state {
-        Some(State::Ready) | None => egui::WidgetText::from(f.label()),
-        Some(_) => egui::RichText::new(i18n.t("convert-heic-needs-ffmpeg")).weak().into(),
-    };
+    let text = format_text(state, f, i18n);
     let on = state.is_none_or(|s| matches!(s, State::Ready | State::Download));
     let r = ui.add_enabled_ui(on, |ui| crate::confirm::choice(ui, current, value, text)).inner;
     match state.and_then(|s| crate::heic_write::why_off(s, crate::engine::choice())) {
         Some(id) => r.on_disabled_hover_text(i18n.t(id)),
         None => r,
+    }
+}
+
+/// What `format_entry` says of `f`, `state` that of HEIC.
+fn format_text(state: Option<crate::heic_write::State>, f: Format, i18n: &I18n) -> egui::WidgetText {
+    use crate::heic_write::State;
+    match state {
+        Some(State::Ready | State::Checking) | None => f.label().into(),
+        Some(_) => egui::RichText::new(i18n.t("convert-heic-needs-ffmpeg")).weak().into(),
     }
 }
 
@@ -313,11 +320,12 @@ pub(crate) fn meta_choice(ui: &mut egui::Ui, keep: &mut Keep, i18n: &I18n) -> eg
                     crate::confirm::choice(ui, keep, k, i18n.t(k.label()));
                 }
             });
+            let list = list.response.accessible_name(name.as_str());
             under = ui.available_width() < wide + ui.spacing().item_spacing.x;
             if !under {
                 ui.label(name.as_str()).on_hover_text(i18n.t("meta-keep-hint"));
             }
-            list.response
+            list
         })
         .inner;
     if under {
@@ -359,7 +367,8 @@ pub(super) fn meta_row(ui: &mut egui::Ui, o: &mut Options, original: &Original, 
     }
 }
 
-/// Whether the new file has the very pixels of the original, or how many colours a GIF has.
+/// Whether the new file has the very pixels of the original, or fewer bits for them (D498: said as
+/// the editor does; from 32 bits to 16, nothing), or how many colours a GIF has.
 pub(super) fn loss_note(o: &Options, original: &Original, i18n: &I18n) -> Option<String> {
     let lossless = match o.format {
         Format::Png | Format::Tiff | Format::Bmp | Format::Qoi | Format::Tga | Format::Pnm | Format::Exr | Format::Farbfeld => true,
@@ -370,7 +379,11 @@ pub(super) fn loss_note(o: &Options, original: &Original, i18n: &I18n) -> Option
         _ => false,
     };
     match o.format {
-        _ if lossless => Some(i18n.t("convert-lossless")),
+        _ if lossless => match crate::encode::fewer_bits(&original.image, o.format) {
+            None => Some(i18n.t("convert-lossless")),
+            Some(8) => Some(i18n.t_plain("edit-loss-8bit", &[])),
+            Some(_) => None,
+        },
         Format::Gif => Some(i18n.t("convert-gif")),
         _ => None,
     }
@@ -378,10 +391,18 @@ pub(super) fn loss_note(o: &Options, original: &Original, i18n: &I18n) -> Option
 
 /// What of the original's metadata the user may not expect: the place still in the new file of a
 /// picture with something covered (`covered`), an Ultra HDR photo that loses its HDR.
-pub(super) fn meta_alerts(o: &Options, original: &Original, covered: bool, i18n: &I18n) -> Vec<String> {
+pub(super) fn meta_alerts(o: &Options, original: &Original, w: &Window, i18n: &I18n) -> Vec<String> {
     let mut out = Vec::new();
+    let has_place = || match w.place_seen.get() {
+        Some((of, seen)) if of == o.format => seen,
+        _ => {
+            let seen = original.has_place(o.format);
+            w.place_seen.set(Some((o.format, seen)));
+            seen
+        }
+    };
     // A cover box of the editor hides pixels, not where the photo was taken (#359).
-    if original.meta_box(o.format).0 && o.format.holds_meta() && crate::meta_strip::warn_place(covered, o.meta, || original.has_place(o.format)) {
+    if original.meta_box(o.format).0 && o.format.holds_meta() && crate::meta_strip::warn_place(w.covered, o.meta, has_place) {
         out.push(i18n.t("edit-place-kept"));
     }
     if original.hdr.is_some() && !keeps_hdr(o) {
@@ -395,8 +416,39 @@ mod tests {
     use eframe::egui;
 
     use crate::audit_family_1::{Harness, folder, own_folder_with_ffmpeg};
-    use crate::encode::Format;
+    use crate::encode::{Format, Options, Original};
     use crate::heic_write::State;
+    use crate::i18n::I18n;
+
+    /// HEIC while the FFmpeg of this computer is tried is not said to need one: it may be there.
+    #[test]
+    fn heic_while_ffmpeg_is_tried() {
+        let i18n = I18n::new("en");
+        let said = |state| super::format_text(state, Format::Heic, &i18n).text().to_string();
+        assert_eq!([said(Some(State::Checking)), said(Some(State::Ready)), said(None)], ["HEIC"; 3]);
+        assert_eq!([said(Some(State::Download)), said(Some(State::Unavailable))], [i18n.t("convert-heic-needs-ffmpeg"), i18n.t("convert-heic-needs-ffmpeg")]);
+    }
+
+    /// The new file without loss of a picture with more than 8 bits per colour: "the same pixels"
+    /// only where they are; with 8 bits, the words of the editor (D498).
+    #[test]
+    fn fewer_bits_are_not_the_same_pixels() {
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            let said = |image: image::DynamicImage, format| super::loss_note(&Options { format, jpeg_lossless: true, webp_lossless: true, pdf_lossless: true, ..Options::default() }, &Original::with_meta(image, &[]), &i18n);
+            let (same, eight) = (Some(i18n.t("convert-lossless")), Some(i18n.t_plain("edit-loss-8bit", &[])));
+            assert!(eight.as_ref().is_some_and(|t| t.contains('8') && !t.contains('*')), "{eight:?}");
+            for format in [Format::Png, Format::Tiff, Format::Exr, Format::Pdf] {
+                assert_eq!(said(image::DynamicImage::new_rgb16(4, 3), format), same, "{format:?}");
+            }
+            for format in [Format::Bmp, Format::Qoi, Format::Webp, Format::Jpeg, Format::Tga] {
+                assert_eq!(said(image::DynamicImage::new_rgb16(4, 3), format), eight, "{format:?}");
+                assert_eq!(said(image::DynamicImage::new_rgb8(4, 3), format), same, "{format:?}");
+            }
+            // From 32 bits to 16: neither.
+            assert_eq!(said(image::DynamicImage::new_rgb32f(4, 3), Format::Farbfeld), None);
+        }
+    }
 
     /// The control that has the keyboard: its text, seen whole on screen. With a list open only
     /// the list's texts count (painted last, all with its clip), not those of the window behind it.

@@ -4,9 +4,9 @@
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use super::{Clip, Planned, Progress, keep_thumbnail, through_pc};
+use super::{Clip, Planned, Progress, across, keep_thumbnail, last_look, through_pc};
 use crate::replaced::Renamed;
-use crate::source::{Deletion, Error, Store, aside_name, name};
+use crate::source::{Deletion, Error, Store, aside_name, given_back, name};
 use crate::thumbcache;
 
 /// Whether a move makes the item `e` of the plan as a rename (`renames`): on the same device,
@@ -16,21 +16,22 @@ pub(super) fn renamed(clip: &Clip, same: bool, e: &Planned) -> bool {
 }
 
 /// The items of a paste on the same device that a move makes as renames (`renamed_on_device`),
-/// counted in the window as files and bytes (their sizes asked only on a phone, where between its
-/// storages each one is done by the phone and can take minutes, `mtp::across`); the folder they go
+/// counted in the window as files and bytes (their sizes asked only on a phone, whose files change
+/// storage through this computer, `across`, or by the phone itself, `mtp::across`); the folder they go
 /// to is read again after each, so what arrived shows (Piero, 25/11: it showed only at the end).
 /// What is left to copy. Every check that can stop the move was made before (`super::checked`).
 pub(super) async fn renames(clip: &Clip, (to, to_dir, same): (&Store, &str, bool), plan: Vec<Planned>, p: &Progress, gone: &mut Vec<String>) -> Result<Vec<Planned>, Error> {
     let mut copies = Vec::new();
     let renamed = |e: &Planned| renamed(clip, same, e);
     let phone = matches!(to, Store::Mtp(_));
-    // All the sizes first, so the total is right from the start (it grew file by file). A big
-    // file to the phone's other storage is copied through this computer and then deleted
-    // (`through_pc`), decided here, before anything is renamed or put aside.
+    // All the sizes first, so the total is right from the start (it grew file by file). A file to
+    // the phone's other storage is copied through this computer and then deleted (`across`, a big
+    // one `through_pc`), decided here, before anything is renamed or put aside.
     let mut sizes = Vec::new();
     for e in &plan {
-        let size = if phone && renamed(e) && !e.0.is_empty() && !e.0.ends_with('/') { clip.op.size(&e.0).await.unwrap_or(0) } else { 0 };
-        sizes.push((renamed(e) && !(phone && through_pc::by_computer(size, &e.0, &e.1, None))).then_some(size));
+        let size = if phone && renamed(e) && !e.0.is_empty() && !e.0.ends_with('/') { last_look::size(clip, &e.0, to, p).await.unwrap_or(0) } else { 0 };
+        let copied = phone && (through_pc::by_computer(size, &e.0, &e.1, None) || across::loses_its_date(&e.0, &e.1, p));
+        sizes.push((renamed(e) && !copied).then_some(size));
     }
     if sizes.iter().any(Option::is_some) {
         p.files_total.store(sizes.iter().flatten().count(), Ordering::Relaxed);
@@ -46,21 +47,23 @@ pub(super) async fn renames(clip: &Clip, (to, to_dir, same): (&Store, &str, bool
             }
             *p.current.lock().unwrap() = name(&src).to_string();
             let made = (!src.is_empty()).then(|| dest.clone());
-            let folder = src.ends_with('/');
-            match renamed_on_device(clip, (to, to_dir), (src, dest, exists, sides), (gone, p)).await? {
-                Some(entry) => {
-                    p.total.fetch_sub(size, Ordering::Relaxed);
-                    p.files_total.fetch_sub(1, Ordering::Relaxed);
-                    copies.push(entry);
-                }
-                None => {
-                    p.made.lock().unwrap().extend(made);
-                    p.files.fetch_add(1, Ordering::Relaxed);
-                    p.folders_moved.fetch_add(usize::from(folder), Ordering::Relaxed);
-                    p.done.fetch_add(size, Ordering::Relaxed);
-                    p.touched.lock().unwrap().push(to_dir.to_string());
-                }
+            let (item, folder) = (src.clone(), src.ends_with('/'));
+            let r = renamed_on_device(clip, (to, to_dir), (src, dest, exists, sides), (gone, p)).await;
+            if let Ok(Some(entry)) = r {
+                p.total.fetch_sub(size, Ordering::Relaxed);
+                p.files_total.fetch_sub(1, Ordering::Relaxed);
+                copies.push(entry);
+                continue;
             }
+            // Stopped between a photo and its sidecar (the cable, P267): the photo moved, and counts.
+            if r.is_ok() || gone.last() == Some(&item) {
+                p.made.lock().unwrap().extend(made);
+                p.files.fetch_add(1, Ordering::Relaxed);
+                p.folders_moved.fetch_add(usize::from(folder), Ordering::Relaxed);
+                p.done.fetch_add(size, Ordering::Relaxed);
+                p.touched.lock().unwrap().push(to_dir.to_string());
+            }
+            r?;
             continue;
         }
         copies.push((src, dest, exists, sides));
@@ -108,7 +111,9 @@ pub(super) async fn renamed_on_device(clip: &Clip, (to, to_dir): (&Store, &str),
 /// (`source::aside_name`) and is deleted only once `src` has its name; a rename that fails gives
 /// it its name back (TFD, Piero, 16/12: it was deleted first, and lost when the rename failed).
 /// With whether an item is at `dest` now, for the copy of what the rename did not move.
-async fn renamed_over(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str, &str), there: bool, p: &Progress) -> Result<(Renamed, bool), Error> {
+pub(super) async fn renamed_over(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str, &str), there: bool, p: &Progress) -> Result<(Renamed, bool), Error> {
+    // Not over a file being saved, in any window: as a copy over it (`replace::write_here`, audit 30/12 E.29).
+    let _alone = if there { crate::save_lock::alone(to, dest)? } else { None };
     if !there || (to.local_file(dest).is_some() && !to.gvfs(dest)) {
         return Ok((crate::replaced::renamed(&clip.op, src, (to, to_dir, dest), there, p).await?, there));
     }
@@ -120,6 +125,7 @@ async fn renamed_over(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str,
 /// `renamed_over` with the item at `dest` put aside first.
 async fn renamed_aside(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str, &str), p: &Progress) -> Result<(Renamed, bool), Error> {
     let old = aside_name(dest);
+    let mut sides = crate::aside_back::Sides::of(to, dest).await;
     match crate::replace::aside(to, dest, &old).await {
         Ok(true) => {}
         // Gone since it was seen: the name is free.
@@ -127,23 +133,34 @@ async fn renamed_aside(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str
         // It stays as it is, and `src` is copied over it as over any file there
         // (`replace::write_replacing`).
         Err(e) => {
+            if let Some(gone) = crate::mtp::stops(&[to], &e).await {
+                return Err(gone);
+            }
             log!("move {src:?}: {dest:?} not put aside ({e:?}), copied over it");
             return Ok((Renamed::Copy, true));
         }
     }
+    sides.aside(to).await;
     let r = crate::replaced::renamed(&clip.op, src, (to, to_dir, dest), false, p).await;
     if matches!(r, Ok(Renamed::Moved)) {
+        #[cfg(test)]
+        crate::aside_back::tests::in_place();
         if let Err(e) = to.delete(&old, Deletion::Permanent).await {
             log!("move {src:?}: the file replaced kept as {old:?}: {e:?}");
+            sides.back_or_with(to, &old).await;
+        } else {
+            sides.back(to).await;
         }
         return Ok((Renamed::Moved, false));
     }
     // Not moved: back under its name, never over an item (`Store::rename`). If that fails it stays
     // aside, and gets its name back at the next listing of its folder (`Store::recover`).
-    if let Err(e) = to.rename(&old, name(dest)).await {
+    if let Err(e) = given_back(to.rename(&old, name(dest))).await {
         log!("move {src:?}: {dest:?} left as {old:?}, its name not given back: {e:?}");
         to.left_aside(&old);
+        sides.back_or_with(to, &old).await;
         return Err(e);
     }
+    sides.back(to).await;
     r.map(|r| (r, true))
 }

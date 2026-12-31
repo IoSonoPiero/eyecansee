@@ -454,6 +454,17 @@ fn a_huge_page_keeps_the_column_usable() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// N08.3 (audit 30/12): pages as wide as the largest number, made up: the zoom the PDF opens at is
+/// still above 0, and the limits around it too.
+#[test]
+fn pages_of_a_huge_width_open_at_a_zoom_above_0() {
+    for wide in [f32::MAX, 3e38, 2.6e38, 1e30] {
+        let c = column(&[[wide, 842.0]; 3]);
+        let b = c.bounds(WINDOW, 2000);
+        assert!(b.fit > 0.0 && b.low > 0.0 && b.fit <= 1.0, "{wide:e}: {}, {}", b.fit, b.low);
+    }
+}
+
 /// 16/12 PNE: a page below the column's limit keeps its size on screen, at any zoom: a page of
 /// 5 km at the zoom a PDF opens at, of 14 400 points (the most of the PDF format) at 2000%.
 #[test]

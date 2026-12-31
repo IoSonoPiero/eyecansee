@@ -188,6 +188,26 @@ fn the_keys_are_the_windows() {
     let dir = folder("print-window-keys", &["a.png", "b.png", "c.png"]);
     let mut h = Harness::new(&dir);
     h.until(|a| a.files().len() == 3, "the files listed");
+    // F2 and Ctrl + E, for one file only: nothing under the window, their own once it is closed.
+    (h.app.cursor, h.app.selected, h.app.focus) = (true, 0, crate::Focus::Grid);
+    ctrl_p(&mut h);
+    let under = |a: &App| (a.rename.is_some(), a.editor.is_some());
+    for (key, modifiers) in [(Key::F2, Modifiers::NONE), (Key::E, Modifiers::COMMAND)] {
+        h.blur();
+        h.key_with(key, modifiers);
+        h.frame(Vec::new());
+        assert!(h.app.print.asking.is_some() && under(&h.app) == (false, false), "{key:?} reached what is under the window");
+    }
+    cancelled(&mut h, "one file");
+    h.key(Key::F2);
+    h.until(|a| under(a) == (true, false), "F2 in the grid");
+    h.app.rename = None;
+    h.frame(Vec::new());
+    h.key_with(Key::E, Modifiers::COMMAND);
+    h.until(|a| under(a) == (false, true), "Ctrl + E in the grid");
+    h.app.editor = None;
+    h.frame(Vec::new());
+
     h.app.select_all();
     ctrl_p(&mut h);
     (h.app.cursor, h.app.selected) = (true, 0);
@@ -215,6 +235,7 @@ fn the_keys_are_the_windows() {
     // The next sheet (no sheet before the first), a scaling, nine positions, the margin, All and
     // These, the field, two buttons.
     assert_eq!(seen.len(), 17);
+    crate::window_keys::both_ways(&mut h, "Print", 17);
 
     // The field: "Delete" and letters are its own; Enter with "2-" does not print, with "2-3" does.
     let field = to_field(&mut h);
@@ -266,6 +287,33 @@ fn to_field(h: &mut Harness) -> egui::Id {
     panic!("no field of the ranges");
 }
 
+/// N16.1 (audit 30/12): no sheet in the pages written in the system's print window ("9" of three):
+/// said, with what was left out; not when the sheets chosen could not be read, nor cancelled.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn no_sheet_in_the_range_is_said() {
+    if outer("no_sheet_in_the_range_is_said") {
+        return;
+    }
+    let mut h = Harness::new(&folder("print-no-sheet", &["a.png"]));
+    let ctx = h.ctx.clone();
+    for (lang, said) in [("en", "No sheets in that range."), ("it", "Nessun foglio in quell'intervallo.")] {
+        h.app.i18n = crate::i18n::I18n::new(lang);
+        h.app.on_printed(&ctx, Outcome::Printed { pages: 0, unreadable: 0 });
+        assert_eq!((h.app.status.status_note.take().as_deref(), h.app.error.take()), (Some(said), None));
+        assert!(h.app.status.note_until.is_some());
+        h.app.print.left_out = (1, 0, 0);
+        h.app.on_printed(&ctx, Outcome::Printed { pages: 0, unreadable: 0 });
+        let left_out = h.app.i18n.t_args(super::text::SKIPPED, &[("n", "1")]);
+        assert_eq!(h.app.status.status_note.take(), Some(format!("{said} {left_out}")));
+        h.app.on_printed(&ctx, Outcome::Cancelled);
+        assert_eq!(h.app.status.status_note.take(), None);
+        h.app.on_printed(&ctx, Outcome::Printed { pages: 0, unreadable: 2 });
+        assert_eq!(h.app.status.status_note.take(), None);
+        assert!(h.app.error.take().is_some(), "the sheets not read");
+    }
+}
+
 /// Another file or folder handed over by another program, or a disk unplugged, closes the window:
 /// nothing prints, now or when Enter is pressed after. The ✕ closes EyeCanSee without asking.
 #[test]
@@ -283,6 +331,13 @@ fn it_closes_when_another_place_opens_and_with_the_app() {
     h.app.tx.send(Msg::Open(format!("{}/", other.display()))).unwrap();
     h.until(|a| a.files().len() == 1, "the other folder");
     assert!(h.app.print.asking.is_none() && !h.app.print.running, "the window of the folder before");
+    h.key(Key::Enter);
+    h.frame(Vec::new());
+    assert!(h.app.print.asking.is_none() && !h.app.print.running, "Enter went to the window that is gone");
+    if h.app.viewing.is_some() {
+        h.app.close_viewer();
+        h.frame(Vec::new());
+    }
 
     h.app.select_all();
     ctrl_p(&mut h);

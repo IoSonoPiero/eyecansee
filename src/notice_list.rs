@@ -21,6 +21,13 @@ pub(crate) fn item(name: &str) -> String {
     md(&name.chars().map(|c| if c.is_control() { '\u{FFFD}' } else { c }).collect::<String>())
 }
 
+/// `said`, an error of the file `name`, to go after its name: without it when it starts with it
+/// ("a.mkv: the file is damaged…", or with the name in quotes), which showed it twice (Piero, 27/12).
+pub(crate) fn past_name<'a>(name: &str, said: &'a str) -> &'a str {
+    let after = |start: &str| said.strip_prefix(start).and_then(|rest| rest.strip_prefix(": "));
+    after(name).or_else(|| after(&format!("\"{name}\""))).unwrap_or(said)
+}
+
 /// `name` (a path shown) in the quotes of the names in the other windows when it starts or ends
 /// with a space, or its last item does: it was not seen, and it is why the file was left out.
 fn spaces_seen(name: &str) -> String {
@@ -32,11 +39,18 @@ fn spaces_seen(name: &str) -> String {
 /// item, in line with the names, said with the Fluent id `more_id` (`list-more`, or
 /// `list-more-images` where the names are pictures: "e altre 5" in Italian).
 pub(crate) fn shortened(i18n: &I18n, items: &[String], more_id: &str) -> String {
-    let mut lines: Vec<String> = items.iter().take(LISTED).map(|i| format!("- {i}")).collect();
-    if let Some(more) = items.len().checked_sub(LISTED).filter(|&more| more > 0) {
-        lines.push(format!("- {}", i18n.t_args(more_id, &[("n", &more.to_string())])));
-    }
-    lines.join("\n")
+    first_of(i18n, items, 0, more_id)
+}
+
+/// `shortened`, with `unnamed` more that have no name to show.
+fn first_of(i18n: &I18n, items: &[String], unnamed: usize, more_id: &str) -> String {
+    let more = and_more(i18n, more_id, items.len().saturating_sub(LISTED) + unnamed);
+    items.iter().take(LISTED).chain(&more).map(|i| format!("- {i}")).collect::<Vec<_>>().join("\n")
+}
+
+/// "and N more" (`more_id`), the last item of a list; `None` for none.
+fn and_more(i18n: &I18n, more_id: &str, n: usize) -> Option<String> {
+    (n > 0).then(|| i18n.t_args(more_id, &[("n", &n.to_string())]))
 }
 
 /// What Copy puts on the clipboard: `intro` (Markdown) as it reads, then each list under its
@@ -104,6 +118,9 @@ pub(crate) struct Part {
     entries: Vec<Entry>,
     /// The Fluent id of "and N more" (`shortened`).
     more: &'static str,
+    /// Files the heading counts beside `entries`, whose names are not known (`counting`): in "and N
+    /// more" too, also in Copy.
+    unnamed: usize,
 }
 
 impl Part {
@@ -113,7 +130,16 @@ impl Part {
         let n = entries.len().to_string();
         let say = |id: &str| if id.is_empty() { String::new() } else { i18n.t_args(id, &[("n", n.as_str())]) };
         entries.sort_by(|a, b| crate::source::natural(&a.name, &b.name));
-        Part { heading: say(heading), why: say(why), entries, more: "list-more" }
+        Part { heading: say(heading), why: say(why), entries, more: "list-more", unnamed: 0 }
+    }
+
+    /// `self` under `heading` (plain text), if any, which counts `files` in all: its names and others
+    /// not known (D441).
+    pub(crate) fn counting(self, heading: Option<String>, files: usize) -> Part {
+        match heading {
+            Some(heading) => Part { heading, unnamed: files.saturating_sub(self.entries.len()), ..self },
+            None => self,
+        }
     }
 
     /// `of`, about names alone.
@@ -132,13 +158,14 @@ impl Part {
     /// As the window shows it (Markdown).
     fn shown(&self, i18n: &I18n) -> String {
         let lines: Vec<String> = self.entries.iter().map(Entry::shown).collect();
-        self.with_why(format!("**{}**\n{}", md(&self.heading), shortened(i18n, &lines, self.more)), &self.why)
+        self.with_why(format!("**{}**\n{}", md(&self.heading), first_of(i18n, &lines, self.unnamed, self.more)), &self.why)
     }
 
     /// As Copy takes it: every name, the whole reasons.
-    fn copied(&self) -> String {
+    fn copied(&self, i18n: &I18n) -> String {
         // `copied` takes its lines as Markdown: that of a name is put back for it.
-        let lines: Vec<String> = self.entries.iter().map(|e| e.whole.as_deref().map_or_else(|| e.shown(), md)).collect();
+        let lines = self.entries.iter().map(|e| e.whole.as_deref().map_or_else(|| e.shown(), md));
+        let lines: Vec<String> = lines.chain(and_more(i18n, self.more, self.unnamed)).collect();
         self.with_why(copied("", &[(&self.heading, &lines)]), &plain(&self.why))
     }
 
@@ -155,7 +182,7 @@ pub(crate) fn told(i18n: &I18n, title: String, [intro, whole]: [&str; 2], parts:
     let parts: Vec<Part> = parts.into_iter().filter(|p| !p.entries.is_empty()).collect();
     let join = |intro: String, parts: Vec<String>| Some(intro).filter(|i| !i.is_empty()).into_iter().chain(parts).collect::<Vec<_>>().join("\n\n");
     let text = join(intro.to_string(), parts.iter().map(|p| p.shown(i18n)).collect());
-    let copy = (!parts.is_empty() || whole != intro).then(|| join(plain(whole), parts.iter().map(Part::copied).collect()));
+    let copy = (!parts.is_empty() || whole != intro).then(|| join(plain(whole), parts.iter().map(|p| p.copied(i18n)).collect()));
     Notice { copy, warning: !parts.is_empty(), ended: true, ..Notice::new(title, text) }
 }
 
@@ -171,7 +198,8 @@ pub(crate) fn with_guide(i18n: &I18n, told: Notice, page: &'static str) -> Notic
 /// with the pictures it left out: those that cannot be saved over themselves (`skipped`:
 /// animated…, or in a format not written, as `replace::rewritten` names
 /// them), those too large for the memory (`large`, #177), and those that could not be read or
-/// written (`failed`), each with its error.
+/// written (`failed`), each with its error; a phone gone said once, on top, with how many it left
+/// not done (P267), and in the title that it stopped.
 pub(crate) fn turned(i18n: &I18n, title: String, done: &str, skipped: &[String], large: &[String], failed: &[(String, crate::source::Error)]) -> Notice {
     // Pictures: "e altre 5" in Italian, not "e altri 5" (Piero, 21/11).
     let pictures = |heading, why, names| Part { more: "list-more-images", ..Part::named(i18n, heading, why, names) };
@@ -179,11 +207,23 @@ pub(crate) fn turned(i18n: &I18n, title: String, done: &str, skipped: &[String],
     let names = |files: Vec<(&str, &str)>| files.into_iter().map(|(name, _)| name.to_string()).collect::<Vec<_>>();
     let (inside, format) = (names(inside), names(format));
     let error = |(name, (id, detail)): &(String, crate::source::Error)| {
-        let said = i18n.error(id, detail).replace('\n', " ");
+        let said = past_name(name, &i18n.error(id, detail)).replace('\n', " ");
         Entry { name: name.clone(), why: i18n.brief(id, detail).unwrap_or_else(|| said.clone()), whole: Some(format!("{name}: {said}")) }
     };
-    let errors = Part::of(i18n, "summary-errors", "", failed.iter().map(error).collect());
-    told(i18n, title, [done, done], vec![pictures("batch-skipped-heading", "batch-skipped-why", &inside), pictures("batch-skipped-heading", "batch-skipped-format", &format), pictures("summary-too-large", "", large), errors])
+    let (gone, failed): (Vec<_>, Vec<_>) = failed.iter().partition(|(_, e)| crate::mtp::unanswering(e));
+    let errors = Part::of(i18n, "summary-errors", "", failed.into_iter().map(error).collect());
+    let top = gone.first().map(|(_, (id, detail))| stopped_by_phone(i18n, (id, detail), done, gone.len()));
+    let title = if top.is_some() { i18n.t("batch-done-stopped") } else { title };
+    let done = top.as_deref().unwrap_or(done);
+    let notice = told(i18n, title, [done, done], vec![pictures("batch-skipped-heading", "batch-skipped-why", &inside), pictures("batch-skipped-heading", "batch-skipped-format", &format), pictures("summary-too-large", "", large), errors]);
+    Notice { warning: notice.warning || top.is_some(), ..notice }
+}
+
+/// The top of the message of a work stopped by a phone gone (`error`): that, in bold, what was
+/// `done` (Markdown, may be empty) and how many files were not (`left`).
+pub(crate) fn stopped_by_phone(i18n: &I18n, (id, detail): (&str, &str), done: &str, left: usize) -> String {
+    let lines = [crate::save_dialogs::headed(&i18n.error_md(id, detail)), done.to_string(), i18n.t_args("summary-not-done", &[("n", &left.to_string())])];
+    lines.into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
 #[cfg(test)]
@@ -246,8 +286,8 @@ mod tests {
         let it = I18n::new("it");
         let entries = ["/home/demo/viaggio/Moth.jpg", "/altrove/b.jpg"].map(|path| Entry::below("/home/demo/", path)).into_iter().collect();
         let n = told(&it, String::new(), ["In B.", "In /A/B/."], vec![Part::of(&it, "copy-failed-heading", "copy-failed-why", entries)]);
-        assert_eq!(plain(&n.text), "In B.\n\n2 file non copiati\n- /altrove/b.jpg\n- viaggio/Moth.jpg\n\nGli originali sono rimasti dov'erano.");
-        assert_eq!(n.copy.unwrap(), "In /A/B/.\n\n2 file non copiati\n- /altrove/b.jpg\n- /home/demo/viaggio/Moth.jpg\n\nGli originali sono rimasti dov'erano.");
+        assert_eq!(plain(&n.text), "In B.\n\n2 elementi non copiati\n- /altrove/b.jpg\n- viaggio/Moth.jpg\n\nGli originali sono rimasti dov'erano.");
+        assert_eq!(n.copy.unwrap(), "In /A/B/.\n\n2 elementi non copiati\n- /altrove/b.jpg\n- /home/demo/viaggio/Moth.jpg\n\nGli originali sono rimasti dov'erano.");
         // Nothing left out: Copy still has the whole folder.
         assert_eq!(told(&it, String::new(), ["In B.", "In /A/**B**/."], Vec::new()).copy.as_deref(), Some("In /A/B/."));
     }
@@ -277,9 +317,30 @@ mod tests {
         for (why, sentence) in [("", ""), ("copy-failed-why", "The original stayed where it was.\n")] {
             let part = Part::named(&en, "copy-failed-heading", why, &["a.jpg".to_string()]).because(Some("Made up.".into()));
             let n = told(&en, String::new(), ["x", "x"], vec![part]);
-            let want = format!("x\n\n1 file not copied\n- a.jpg\n\n{sentence}Made up.");
+            let want = format!("x\n\n1 item not copied\n- a.jpg\n\n{sentence}Made up.");
             assert_eq!((plain(&n.text), n.copy.unwrap()), (want.clone(), want));
         }
+    }
+
+    /// D441: files a heading counts without their names are in "and N more", with the names not shown
+    /// in the window, alone in Copy; with none the list is as before. Made-up names.
+    #[test]
+    fn files_without_a_name_are_counted() {
+        let it = I18n::new("it");
+        let last = |n: usize, files: usize| {
+            let part = Part::named(&it, "copy-failed-heading", "", &names(n)).counting(Some("Made up".into()), files);
+            let n = told(&it, String::new(), [""; 2], vec![part]);
+            assert!(n.text.starts_with("**Made up**\n- "), "{}", n.text);
+            [plain(&n.text), n.copy.unwrap()].map(|said| (said.matches("\n- ").count(), said.lines().last().unwrap().to_string()))
+        };
+        assert_eq!(last(3, 49), [(4, "- e altri 46".to_string()), (4, "- e altri 46".to_string())]);
+        assert_eq!(last(13, 59), [(11, "- e altri 49".to_string()), (14, "- e altri 46".to_string())]);
+        assert_eq!(last(3, 4), [(4, "- e un altro".to_string()), (4, "- e un altro".to_string())]);
+        assert_eq!(last(3, 3), [(3, "- dir_3/a*3.jpg".to_string()), (3, "- dir_3/a*3.jpg".to_string())]);
+        assert_eq!(last(13, 13), [(11, "- e altri 3".to_string()), (13, "- dir_13/a*13.jpg".to_string())]);
+        // No heading of its own: the part as it was.
+        let n = told(&it, String::new(), [""; 2], vec![Part::named(&it, "copy-failed-heading", "", &names(2)).counting(None, 9)]);
+        assert!(n.text.starts_with("**2 elementi non copiati**\n- ") && !n.text.contains("altri"), "{}", n.text);
     }
 
     /// The pictures left out of a turn in the grid: a part under each heading with its count, an
@@ -310,6 +371,49 @@ mod tests {
         assert!(alone.ends_with(&format!("\n- e altre 5\n\n{why}")), "{alone}");
         let none = turned(&en, "Rotated".into(), "**3** done.", &[], &[], &[]);
         assert!(!none.warning && none.copy.is_none() && none.text == "**3** done.");
+    }
+
+    /// P267: the pictures a phone gone left not turned are counted under why, said once on top; none is
+    /// listed with it. One left out for a reason of its own is.
+    #[test]
+    fn a_phone_gone_is_said_once() {
+        let it = I18n::new("it");
+        let gone = |name: &str| (name.to_string(), (crate::mtp::DISCONNECTED, "device disconnected".to_string()));
+        let top = "Il telefono è stato scollegato.\n\n1 immagine ruotata.\n\n2 file non fatti: il lavoro è stato fermato.";
+        let n = turned(&it, "Immagini ruotate".into(), "**1 immagine** ruotata.", &[], &[], &[gone("b.png"), gone("c.png")]);
+        assert!(n.warning && n.text.starts_with("**Il telefono"), "{}", n.text);
+        assert_eq!((n.title.as_str(), plain(&n.text).as_str()), ("Salvataggio interrotto", top));
+        let n = turned(&it, "Immagini ruotate".into(), "**1 immagine** ruotata.", &[], &["huge.cr3".into()], &[gone("b.png"), gone("c.png")]);
+        assert_eq!(plain(&n.text), format!("{top}\n\n1 immagine troppo grande per la memoria di questo computer, esclusa\n- huge.cr3"));
+    }
+
+    /// Piero, 27/12: a video that failed in a turn from the grid is named once, in the window and in
+    /// Copy, whatever error it is: its own sentence with the name (`ffmpeg_files::failed`, a video that
+    /// holds no rotation, FFmpeg missing), or what the system said. Made-up name.
+    #[test]
+    fn a_failed_file_is_named_once() {
+        let (name, code) = ("video.mkv", if cfg!(windows) { 433 } else { 19 });
+        let unplugged = format!("write, context: {{ path: .{name}.eyecansee-new }} => made up (os error {code})");
+        let cases = [
+            (crate::ffmpeg_files::failed(name, crate::fault::JOB_UNREADABLE.to_string()), ["the file is damaged or cannot be read", "il file è rovinato o non si legge"]),
+            (crate::ffmpeg_files::failed(name, "made up".to_string()), ["unexpected error", "errore imprevisto"]),
+            (crate::ffmpeg_files::failed(name, unplugged.clone()), ["the disk was disconnected", "il disco è stato scollegato"]),
+            (("error-detail", unplugged), ["the disk was disconnected", "il disco è stato scollegato"]),
+            ((crate::batch::SKIP_VIDEO, name.to_string()), ["a video, and FFmpeg is missing.", "è un video e manca FFmpeg."]),
+            ((crate::video_turn::NO_ROTATION, name.to_string()), ["only MP4, MOV, MKV and WebM videos can be rotated this way. To rotate it, use Convert…", "così si ruotano solo i video MP4, MOV, MKV e WebM. Per ruotarlo usa Converti…"]),
+        ];
+        for (error, words) in cases {
+            for ((lang, heading), why) in [("en", "1 error"), ("it", "1 errore")].into_iter().zip(words) {
+                let n = turned(&I18n::new(lang), "Title".into(), "Done.", &[], &[], &[(name.to_string(), error.clone())]);
+                let said = format!("Done.\n\n{heading}\n- {name}: {why}");
+                // What the system said is a sentence in Copy.
+                let copy = if error.0 == "error-detail" { format!("{said}.") } else { said.clone() };
+                assert_eq!((plain(&n.text), n.copy), (said, Some(copy)), "{lang} {error:?}");
+            }
+        }
+        // Only its own name, at the start, in quotes or not.
+        assert_eq!((past_name("a.mkv", "a.mkv.old: x"), past_name("a.mkv", "of a.mkv: x")), ("a.mkv.old: x", "of a.mkv: x"));
+        assert_eq!((past_name("a.mkv", "\"a.mkv\": x"), past_name("a.mkv", "\"a.mkv\" is not there")), ("x", "\"a.mkv\" is not there"));
     }
 
     /// A message with parts (`told`), as the end of an export has it: the heading of each part in

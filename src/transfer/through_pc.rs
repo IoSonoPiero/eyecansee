@@ -14,8 +14,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use bytes::Bytes;
 use tokio::sync::mpsc::{Receiver, Sender};
 
-use super::{Fail, Progress};
-use crate::source::{Error, Store, name};
+use super::Progress;
+use super::across::Went;
+use super::item::{original_date, outcome};
+use super::left_out::Fail;
+use crate::source::arrived::NOT_WHOLE;
+use crate::source::{Deletion, Error, Store, name};
 
 /// From this size a file goes through the computer: smaller ones the phone copies in a few seconds,
 /// well within the 30 s mtp-rs waits for its answer.
@@ -61,6 +65,12 @@ fn enough(free: u64, size: u64, margin: u64) -> bool {
     free >= size.saturating_add(margin)
 }
 
+/// The bytes of `blocks` of `size` each: as many as fit in the number, when a disk says more.
+#[cfg(unix)]
+fn bytes(blocks: u64, size: u64) -> u64 {
+    blocks.saturating_mul(size)
+}
+
 /// The free bytes of the disk holding `dir`, for this user; `None` when not known.
 pub(crate) fn free_space(dir: &Path) -> Option<u64> {
     #[cfg(unix)]
@@ -70,7 +80,7 @@ pub(crate) fn free_space(dir: &Path) -> Option<u64> {
         // SAFETY: statvfs is plain data, for which all zeros is a valid value.
         let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
         // SAFETY: `c` is a valid C string, `st` a writable statvfs.
-        (unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0).then(|| st.f_bavail as u64 * st.f_frsize as u64)
+        (unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0).then(|| bytes(st.f_bavail as u64, st.f_frsize as u64))
     }
     #[cfg(windows)]
     {
@@ -83,7 +93,7 @@ pub(crate) fn free_space(dir: &Path) -> Option<u64> {
     }
 }
 
-/// The folder of the files read from a phone, in the app's cache folder (not the temporary one:
+/// The folder of the files read from a phone, or converted for a USB stick, in the app's cache folder (not the temporary one:
 /// on many systems it is in memory); only the user can open it.
 fn folder() -> Option<PathBuf> {
     let dir = crate::thumbcache::cache_dir()?.join("phone-copy");
@@ -95,6 +105,39 @@ fn folder() -> Option<PathBuf> {
     }
     Some(dir)
 }
+
+/// Whether the disk of `folder` has room for a video converted from one of `size` bytes on its way to
+/// the stick at `stick`. How large the new one is nobody knows before.
+// ponytail: four times the original, or all the stick has room for; a ProRes can be larger, and the disk
+// filled up half way it is made again on the stick (`Input::again_on_stick`)
+pub(crate) fn room_for(size: u64, stick: &Path) -> bool {
+    fits(size, free_space(stick), folder().and_then(|dir| free_space(&dir)))
+}
+
+/// `room_for` with the free bytes of the stick and of the disk, `None` when not known.
+fn fits(size: u64, stick: Option<u64>, disk: Option<u64>) -> bool {
+    let most = size.saturating_mul(4).min(stick.unwrap_or(u64::MAX));
+    disk.is_some_and(|free| enough(free, most, PC_MARGIN))
+}
+
+/// An empty file in `folder`, with the extension of `name`, which FFmpeg reads: for a video on its way
+/// to a USB stick (`ffmpeg_files`). Left by force, it goes as the others (`remove_left`). By its real path:
+/// FFmpeg, started by the Microsoft Store copy, does not see that copy's cache folder (`for_a_child`).
+pub(crate) fn new_file_for(name: &str) -> std::io::Result<PathBuf> {
+    let dir = folder().ok_or_else(|| std::io::Error::other("no cache folder"))?;
+    let ext = crate::trash::plain_ext(name).map_or_else(String::new, |e| format!(".{e}"));
+    let file = new_file(&dir, &ext).map(|(file, _)| file)?;
+    // In the tests: this computer's disk is full from the first byte.
+    #[cfg(all(test, target_os = "linux"))]
+    if name.starts_with("fills-up") {
+        std::fs::remove_file(&file)?;
+        std::os::unix::fs::symlink("/dev/full", &file)?;
+    }
+    Ok(crate::win_root::for_a_child(file))
+}
+
+/// What the names in `folder` of the files that stay there start with (`Held::keep`).
+const RECOVERED: &str = "recovered-";
 
 /// At start, from `temp_file::remove_old_copies`: the files a copy of the app closed during such a
 /// copy left (closed by force, the guard below never ran). At exit (`own`): this copy's, as the
@@ -108,7 +151,25 @@ pub(crate) fn remove_left(own: bool) {
 
 fn remove_left_in(dir: &Path, own: bool) -> Option<String> {
     let mine = format!("{}-", owner());
-    crate::temp_file::remove_in(dir, "phone copies left on this computer", |name| !own || name.starts_with(&mine))
+    let kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let stays = |name: &str| kept.contains(&dir.join(name)) || mark(&dir.join(name)).symlink_metadata().is_ok();
+    crate::temp_file::remove_in(dir, "copies left on this computer", |name| !name.starts_with(RECOVERED) && (!own || name.starts_with(&mine)) && !stays(name))
+}
+
+/// The empty file beside `path`, of `folder`, that says to every later run that it stays (`spared`).
+// ponytail: it is never removed, not even once the user has taken the file
+fn mark(path: &Path) -> PathBuf {
+    path.with_file_name(format!("{RECOVERED}keep-{}", path.file_name().unwrap_or_default().display()))
+}
+
+/// The files that stay in `folder` under the name they had (`spared`), for this run: the later ones go by
+/// their `mark`.
+static KEPT: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// The files of this run on this computer now.
+#[cfg(test)]
+pub(crate) fn staged_here() -> usize {
+    folder().and_then(|dir| std::fs::read_dir(dir).ok()).map_or(0, |d| d.count())
 }
 
 /// What the names of this window's files start with: its name among the others, not its process
@@ -131,24 +192,125 @@ impl Staged {
         if free.is_some_and(|free| !enough(free, size, PC_MARGIN)) {
             return Err(("error-pc-space", shown.to_string()));
         }
-        let (file, _) = new_file(dir).map_err(|e| ("error-detail", e.to_string()))?;
+        let (file, _) = new_file(dir, "").map_err(|e| ("error-detail", e.to_string()))?;
         let store = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).map_err(|e| ("error-detail", e.to_string()))?);
         let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         Ok(Staged { store, name, file })
     }
 }
 
-/// `{window}-{random}` in `dir`, a name nobody can work out beforehand, made empty and private.
-fn new_file(dir: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+/// `{window}-{random}{ending}` in `dir`, a name nobody can work out beforehand, made empty and private.
+fn new_file(dir: &Path, ending: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
     use std::hash::{BuildHasher, Hasher};
     let n = std::hash::RandomState::new().build_hasher().finish();
-    let file = dir.join(format!("{}-{n:016x}", owner()));
+    let file = dir.join(format!("{}-{n:016x}{ending}", owner()));
     crate::temp_file::new_private(&file).map(|f| (file, f))
 }
 
 impl Drop for Staged {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.file);
+    }
+}
+
+/// A file of `folder` that holds what is about to be written in place where nothing can wait next to
+/// it (`replace::in_place`), removed when dropped.
+pub(crate) struct Held {
+    pub file: std::fs::File,
+    pub path: PathBuf,
+}
+
+impl Held {
+    /// A new empty one, when the disk has room for `size` bytes: a full disk otherwise. A small file
+    /// asks for no more than its size again to be left free.
+    pub(crate) fn new(size: u64) -> std::io::Result<Self> {
+        let dir = folder().ok_or_else(|| std::io::Error::other("no cache folder"))?;
+        if free_space(&dir).is_some_and(|free| !enough(free, size, size.min(PC_MARGIN))) {
+            // ERROR_DISK_FULL, ENOSPC: with its code, as the system gives it (`fault::recognise`).
+            return Err(std::io::Error::from_raw_os_error(if cfg!(windows) { 112 } else { 28 }));
+        }
+        new_file(&dir, "").map(|(path, file)| Held { file, path })
+    }
+
+    /// The file kept for the user, the only whole copy of their `own`: named so in the `recovered`
+    /// folder of the app's data, next to the images kept (`kept::dir`), or, where it cannot go there,
+    /// in its own folder, spared by `remove_left` (`spared`). Where it is now.
+    pub(crate) fn keep(self, own: &str) -> PathBuf {
+        let _ = self.file.sync_all();
+        let data = crate::kept::dir().map(|d| d.with_file_name("recovered"));
+        let kept = data.ok_or_else(|| std::io::Error::other("no data folder")).and_then(|dir| {
+            std::fs::create_dir_all(&dir)?;
+            named_free(&dir, own, |to| moved(&self.path, to))
+        });
+        kept.unwrap_or_else(|e| {
+            log!("{own:?} not kept in the data folder: {e}");
+            let path = spared(&self.path, own, &[crate::source::rename_free, |from, to| std::fs::rename(from, to)]);
+            // Not removed by its drop.
+            std::mem::forget(self);
+            path
+        })
+    }
+}
+
+/// The file `path` of `folder`, to be kept there: given by the first of `renames` that can a name that
+/// `remove_left` spares, or spared under its own (audit 30/12 N49.2: it went at exit). Where it is now.
+fn spared(path: &Path, own: &str, renames: &[fn(&Path, &Path) -> std::io::Result<()>]) -> PathBuf {
+    // The name it has, for its own may be too long there.
+    let ending = crate::trash::plain_ext(own).map_or_else(String::new, |e| format!(".{e}"));
+    let to = path.with_file_name(format!("{RECOVERED}{}{ending}", path.file_name().unwrap_or_default().display()));
+    for rename in renames {
+        match rename(path, &to) {
+            Ok(()) => return to,
+            Err(e) => log!("{own:?} kept as it was named: {e}"),
+        }
+        // Renamed, and not said to be on the disk.
+        if path.symlink_metadata().is_err() && to.symlink_metadata().is_ok() {
+            return to;
+        }
+    }
+    KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(path.to_path_buf());
+    if let Err(e) = crate::temp_file::new_private(&mark(path)) {
+        log!("{own:?}: kept until the next start only, its mark not written: {e}");
+    }
+    path.to_path_buf()
+}
+
+/// `put` of a path in `dir`, `own` or the first "own (2)" that is free.
+fn named_free(dir: &Path, own: &str, put: impl Fn(&Path) -> std::io::Result<()>) -> std::io::Result<PathBuf> {
+    let mut taken = std::collections::HashSet::new();
+    loop {
+        let name = crate::trash::free_name_by(crate::trash::Count::HERE, |n| taken.contains(n), own);
+        let to = dir.join(&name);
+        match put(&to) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => taken.insert(name),
+            r => return r.map(|()| to),
+        };
+    }
+}
+
+/// `from` given the name `to`, never over an item there; copied from another disk, with its date.
+fn moved(from: &Path, to: &Path) -> std::io::Result<()> {
+    match crate::source::rename_free(from, to) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {}
+        r => return r,
+    }
+    let mut new = crate::temp_file::new_private(to)?;
+    let copied = (|| {
+        let mut old = std::fs::File::open(from)?;
+        std::io::copy(&mut old, &mut new)?;
+        new.set_modified(old.metadata()?.modified()?)?;
+        new.sync_all()
+    })();
+    if copied.is_err() {
+        drop(new);
+        let _ = std::fs::remove_file(to);
+    }
+    copied
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -190,16 +352,16 @@ async fn counted(mut from: Receiver<std::io::Result<Bytes>>, to: Sender<std::io:
 }
 
 /// `src` of the phone `from` to `dest` of the same phone `to` (`existed`: whether something is
-/// there, `replace::write_file`), `size` bytes, through this computer. Cancel stops the reading at
-/// once; the writing, at the end of the file (a phone must receive a file whole, `copy_file`).
+/// there, `replace::write_file`), `size` bytes, through this computer. `cancel` stops the reading at
+/// once; the writing, at the end of the file (a phone must receive a file whole, `copy_until`).
 /// The copy must be there with all its bytes, or it is an error, and a move keeps its original.
-pub(super) async fn copy(from: &Store, src: &str, to: (&Store, &str, Option<bool>), size: u64, p: &Progress) -> Result<(), Fail> {
-    let dir = folder().ok_or(Fail::Stop(("error-pc-space", name(src).to_string())))?;
-    copy_via(&dir, from, src, to, size, p).await
+pub(super) async fn copy(from: &Store, src: &str, to: (&Store, &str, Option<bool>), size: u64, cancel: &AtomicBool, p: &Progress) -> Result<Went, Fail> {
+    let dir = folder().ok_or(Fail::Stop(("error-detail", "no cache folder".into())))?;
+    copy_via(&dir, from, src, to, size, cancel, p).await
 }
 
 /// `copy`, through a file of `dir`.
-async fn copy_via(dir: &Path, from: &Store, src: &str, (to, dest, existed): (&Store, &str, Option<bool>), size: u64, p: &Progress) -> Result<(), Fail> {
+async fn copy_via(dir: &Path, from: &Store, src: &str, (to, dest, existed): (&Store, &str, Option<bool>), size: u64, cancel: &AtomicBool, p: &Progress) -> Result<Went, Fail> {
     let shown = name(src);
     let staged = Staged::new(dir, (size, free_space(dir)), shown).map_err(Fail::Stop)?;
     if let Store::Mtp(phone) = to
@@ -214,40 +376,45 @@ async fn copy_via(dir: &Path, from: &Store, src: &str, (to, dest, existed): (&St
     let unused = AtomicU64::new(0);
     let (tx, rx) = tokio::sync::mpsc::channel(4);
     let (relay, chunks) = tokio::sync::mpsc::channel(4);
-    let (read, first, write) = tokio::join!(from.send_chunks(src, size, tx, &unused, &p.cancel), counted(rx, relay, &p.done, false), staged.store.write_chunks(&staged.name, size, chunks));
+    let (read, first, write) = tokio::join!(from.send_whole(src, size, tx, &unused, cancel), counted(rx, relay, &p.done, false), staged.store.write_chunks(&staged.name, size, chunks));
     let undo = |n: u64| p.done.fetch_sub(n, Ordering::Relaxed);
-    if let Err(e) = super::outcome(read, write, &p.cancel) {
+    if let Err(e) = outcome(read, write, cancel) {
         undo(first);
         return Err(e);
     }
     log!("paste: {src:?} read in {:.1} s", t.elapsed().as_secs_f32());
     box_line.set(Staging::Writing(dest.split('/').next().unwrap_or_default().to_string()));
     let never = AtomicBool::new(false);
+    let dated = original_date(from, src, p).await;
     let (tx, rx) = tokio::sync::mpsc::channel(4);
     let (relay, chunks) = tokio::sync::mpsc::channel(4);
-    let (read, second, write) = tokio::join!(staged.store.send_chunks(&staged.name, size, tx, &unused, &never), counted(rx, relay, &p.done, true), crate::replace::write_file(to, dest, size, chunks, existed));
+    let (read, second, write) = tokio::join!(staged.store.send_chunks(&staged.name, size, tx, &unused, &never), counted(rx, relay, &p.done, true), crate::replace::write_dated(to, dest, size, chunks, existed, dated));
     drop(staged);
-    let whole = match super::outcome(read, write, &never) {
-        Ok(()) => to.size(dest).await.map_err(Fail::Stop).and_then(|s| if s == size { Ok(()) } else { Err(Fail::Stop(("error-copy-not-whole", shown.to_string()))) }),
+    #[cfg(test)]
+    crate::source::arrived::late(&to.local_file(dest).unwrap_or_else(|| dest.into()));
+    let whole = match outcome(read, write, &never) {
+        Ok(()) => to.size(dest).await.map_err(Fail::Stop).and_then(|s| if s == size { Ok(()) } else { Err(Fail::Stop((NOT_WHOLE, shown.to_string()))) }),
         Err(e) => Err(e),
     };
     if let Err(e) = whole {
         log!("paste: {src:?} not written whole: {:?}", match &e { Fail::Stop(e) | Fail::Source(e) => e });
         undo(first + second);
+        // A new file cut there never stays under its name; of one replaced nothing better is there.
+        if existed == Some(false) && matches!(&e, Fail::Stop(e) if e.0 == NOT_WHOLE) {
+            let gone = to.delete(dest, Deletion::Permanent).await;
+            log!("paste: {dest:?} deleted: {gone:?}");
+        }
         return Err(e);
     }
     log!("paste: {src:?} through this computer in {:.1} s", t.elapsed().as_secs_f32());
-    // Cancel pressed while it was written: the file is whole, and the copy stops after it.
-    if p.cancel.load(Ordering::Relaxed) {
-        p.files.fetch_add(1, Ordering::Relaxed);
-        return Err(Fail::Stop(("error-cancelled", String::new())));
-    }
-    Ok(())
+    Ok(Went::to_a_phone(p))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod phone_full;
 
     /// A big file goes through the computer between the two storages and in a copy inside one;
     /// a move inside one storage stays a change of folder on the phone; small files stay the phone's.
@@ -292,7 +459,14 @@ mod tests {
     fn free_space_needed() {
         assert!(enough(3 << 30, 2 << 30, PC_MARGIN));
         assert!(!enough((2 << 30) + 100, 2 << 30, PC_MARGIN), "the file, but not the margin");
-        assert!(free_space(&std::env::temp_dir()).is_some_and(|f| f > 0), "this computer's disk is read");
+        assert!(free_space(&std::env::temp_dir()).is_some(), "this computer's disk is read");
+        // A video on its way to a stick, with made-up disks: how much this one has free is not known here.
+        let (stick, disk) = (Some(8 << 30), Some(PC_MARGIN + (4 << 20)));
+        assert!(fits(1 << 20, stick, disk) && !fits((1 << 20) + 1, stick, disk), "four times the video");
+        assert!(fits(u64::MAX, Some(4 << 20), disk) && !fits(u64::MAX, None, disk), "all the stick has room for");
+        assert!(!fits(1, stick, None), "the disk does not say");
+        #[cfg(unix)]
+        assert_eq!((bytes(3, 4096), bytes(u64::MAX, 4096)), (12288, u64::MAX));
     }
 
     /// Both halves together count the file once, whatever the chunks.
@@ -333,6 +507,13 @@ mod tests {
         std::fs::read_dir(dir).unwrap().count()
     }
 
+    /// All that is in `dir`, hidden names too, sorted.
+    fn all_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
     /// The file on this computer goes when the copy ends, however it ends; one left by a copy of
     /// the app closed goes at the next start, and this copy's own at exit.
     #[test]
@@ -343,17 +524,50 @@ mod tests {
         assert!(file.exists() && file.starts_with(&dir));
         drop(staged);
         assert!(!file.exists(), "removed with its guard");
-        let (mine, _) = new_file(&dir).unwrap();
+        let (mine, _) = new_file(&dir, "").unwrap();
+        // A video on its way to a USB stick (`new_file_for`), of a window closed by force.
+        let (video, _) = new_file(&dir, ".mp4").unwrap();
+        let killed = dir.join("1-0123456789abcdea.mp4");
+        std::fs::rename(&video, &killed).unwrap();
         let other = dir.join("1-0123456789abcdef");
         std::fs::write(&other, b"").unwrap();
         remove_left_in(&dir, true);
         assert!(!mine.exists() && other.exists(), "at exit only this copy's");
         remove_left_in(&dir, false);
-        assert!(!other.exists(), "at start all of them");
+        assert!(!other.exists() && !killed.exists(), "at start all of them");
+        // The only whole copy of a file of the user (`Held::keep`).
+        let kept = dir.join(format!("{RECOVERED}1-0123456789abcdef.jpg"));
+        std::fs::write(&kept, b"").unwrap();
+        for own in [true, false] {
+            remove_left_in(&dir, own);
+        }
+        std::fs::remove_file(&kept).expect("not tidied away");
         // Not enough room: said before anything is read or made.
         assert_eq!(Staged::new(&dir, (2 << 30, Some((2 << 30) + 100)), "a.mp4").err(), Some(("error-pc-space", "a.mp4".to_string())));
         assert_eq!(files_in(&dir), 0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit 30/12 N49.2: the only whole copy of a file of the user, which could be given no name of those that
+    /// stay, is not tidied away at exit, nor at the next start, which knows nothing of this run (R11.1); one
+    /// renamed by the second way is told where it is.
+    #[test]
+    fn a_file_kept_under_its_own_name_stays() {
+        let dir = own_dir("kept-own-name");
+        let no = |_: &Path, _: &Path| Err(std::io::ErrorKind::PermissionDenied.into());
+        let (file, _) = new_file(&dir, "").unwrap();
+        std::fs::write(&file, b"made up").unwrap();
+        let kept = spared(&file, "a.jpg", &[no, no]);
+        remove_left_in(&dir, true);
+        KEPT.lock().unwrap().retain(|p| !p.starts_with(&dir));
+        for own in [true, false] {
+            remove_left_in(&dir, own);
+        }
+        let stays = std::fs::read(&kept).ok();
+        let second = spared(&new_file(&dir, "").unwrap().0, "b.jpg", &[no, |a, b| std::fs::rename(a, b)]);
+        let named = second.exists() && second.file_name().unwrap().to_string_lossy().starts_with(RECOVERED);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((kept, stays.as_deref(), named), (file, Some(&b"made up"[..]), true));
     }
 
     /// The log says how many went and how many did not, with why, as for the old temporary copies:
@@ -362,18 +576,18 @@ mod tests {
     fn the_log_tells_what_stayed() {
         let dir = own_dir("said");
         let nothing = remove_left_in(&dir, false);
-        drop(new_file(&dir).unwrap());
+        drop(new_file(&dir, "").unwrap());
         let stays = dir.join("1-0123456789abcdef");
         std::fs::create_dir(&stays).unwrap();
         let why = std::fs::remove_file(&stays).unwrap_err();
         let exit = remove_left_in(&dir, true);
-        drop(new_file(&dir).unwrap());
+        drop(new_file(&dir, "").unwrap());
         let start = remove_left_in(&dir, false);
         let left = files_in(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(nothing, None);
-        assert_eq!(exit.as_deref(), Some("phone copies left on this computer: 1 removed, 0 not removed"));
-        assert_eq!(start, Some(format!("phone copies left on this computer: 1 removed, 1 not removed; {why}: 1-0123456789abcdef")));
+        assert_eq!(exit.as_deref(), Some("copies left on this computer: 1 removed, 0 not removed"));
+        assert_eq!(start, Some(format!("copies left on this computer: 1 removed, 1 not removed; {why}: 1-0123456789abcdef")));
         assert_eq!(left, 1);
     }
 
@@ -383,7 +597,7 @@ mod tests {
     #[test]
     fn audit_8_12_a2_another_window_with_the_same_pid_keeps_its_file() {
         let dir = own_dir("same-pid");
-        let (mine, _) = new_file(&dir).unwrap();
+        let (mine, _) = new_file(&dir, "").unwrap();
         let other = dir.join(format!("{}-0123456789abcdef", std::process::id()));
         std::fs::write(&other, b"").unwrap();
         remove_left_in(&dir, true);
@@ -412,9 +626,9 @@ mod tests {
         let run = |src: &str, dest: &str, cancel: bool| {
             let p = Progress::default();
             p.cancel.store(cancel, Ordering::Relaxed);
-            let r = rt.block_on(copy_via(&stage, &from, src, (&to, dest, Some(false)), size, &p));
+            let r = rt.block_on(copy_via(&stage, &from, src, (&to, dest, Some(false)), size, &p.cancel, &p));
             let what = match r {
-                Ok(()) => "copied",
+                Ok(_) => "copied",
                 Err(Fail::Source(_)) => "source",
                 Err(Fail::Stop(e)) if e.0 == "error-cancelled" => "cancelled",
                 Err(Fail::Stop(_)) => "stopped",
@@ -426,9 +640,52 @@ mod tests {
         assert_eq!(run("a.mp4", "b.mp4", false), ("copied", size));
         assert_eq!(std::fs::read(to_dir.join("b.mp4")).unwrap(), data);
         assert_eq!(run("a.mp4", "c.mp4", true), ("cancelled", 0));
-        assert!(!to_dir.join("c.mp4").exists());
+        assert_eq!(all_in(&to_dir), ["b.mp4", "folder.mp4"], "after Cancel");
         assert_eq!(run("missing.mp4", "d.mp4", false), ("source", 0));
+        assert_eq!(all_in(&to_dir), ["b.mp4", "folder.mp4"], "a source missing");
         assert_eq!(run("a.mp4", "folder.mp4", false), ("stopped", 0));
+        assert_eq!(all_in(&to_dir), ["b.mp4", "folder.mp4"], "a destination that cannot be written");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// GVFSCO, 25/12: a copy that is not all there once written is deleted when its name was free,
+    /// and the paste goes on without the file; one that replaced a file stays, and stops the paste
+    /// as before. A file whose size is no longer the one read before is told as not read.
+    #[test]
+    fn gvc_a_copy_not_whole_and_a_file_that_changed() {
+        let dir = own_dir("not-whole");
+        let store = |d: &str| {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+            Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.join(d).to_string_lossy())).unwrap())
+        };
+        let (from, to) = (store("from"), store("to"));
+        std::fs::create_dir_all(dir.join("stage")).unwrap();
+        std::fs::write(dir.join("from/a.jpg"), b"photo").unwrap();
+        std::fs::write(dir.join("to/old.jpg"), b"the old one").unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        // Why, and whether the paste goes on without it.
+        let copy = |dest: &str, there: bool, size: u64| {
+            let p = Progress::default();
+            let r = rt.block_on(copy_via(&dir.join("stage"), &from, "a.jpg", (&to, dest, Some(there)), size, &p.cancel, &p));
+            assert_eq!((files_in(&dir.join("stage")), p.done.load(Ordering::Relaxed)), (0, 0), "{dest}");
+            let Err(fail) = r else { panic!("{dest}: copied") };
+            match fail {
+                Fail::Source(e) => (e.0, true),
+                Fail::Stop(e) => (e.0, rt.block_on(super::super::not_whole::left_out("a.jpg", (&to, dest), e, &p)).is_ok()),
+            }
+        };
+        for (dest, there, expected) in [("new.jpg", false, (NOT_WHOLE, true)), ("old.jpg", true, (NOT_WHOLE, false))] {
+            // As the store writes its path (on Windows with "\\?\" before it).
+            let file = to.local_file(dest).unwrap();
+            let cut = file.clone();
+            crate::source::arrived::LATE.lock().unwrap().push((file.clone(), Box::new(move || std::fs::OpenOptions::new().write(true).open(cut).unwrap().set_len(2).unwrap())));
+            assert_eq!(copy(dest, there, 5), expected, "{dest}");
+            assert_eq!(all_in(&dir.join("to")), ["old.jpg"], "{dest}");
+        }
+        for (size, why) in [(3, crate::fault::FILE_GREW), (9, crate::fault::FILE_SHRANK)] {
+            assert_eq!(copy("changed.jpg", false, size), (why, true));
+            assert_eq!(all_in(&dir.join("to")), ["old.jpg"], "{why}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -522,17 +779,28 @@ mod tests {
             let phone = Store::Mtp(crate::mtp::Phone::shared(&serial));
             let root = phone.list("").await.unwrap();
             let size = phone.size(&big).await.unwrap();
+            assert!(size >= BIG, "{big} has {size} bytes: read whole before Cancel is seen");
             let dest = format!("{}EyeCanSee-big-cancelled.mp4", root.dirs[1]);
+            assert!(!phone.exists(&dest).await, "{dest} already exists");
             let p = Progress::default();
+            // Once its first bytes arrived: the reading is under way, not the look at the room there is.
             let cancel = async {
-                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                let wait = crate::test_wait::Wait::new();
+                while p.done.load(Ordering::Relaxed) == 0 {
+                    wait.check(|| format!("the first bytes of {big}"));
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                }
                 p.cancel.store(true, Ordering::Relaxed);
             };
-            let (r, ()) = tokio::join!(copy(&phone, &big, (&phone, &dest, Some(false)), size, &p), cancel);
+            let (r, ()) = tokio::join!(copy(&phone, &big, (&phone, &dest, Some(false)), size, &p.cancel, &p), cancel);
+            let left = phone.exists(&dest).await;
+            if left {
+                println!("{dest} deleted: {:?}", phone.delete(&dest, Deletion::Permanent).await);
+            }
             assert!(matches!(r, Err(Fail::Stop((id, _))) if id == "error-cancelled"), "{:?}", r.err().map(|(Fail::Stop(e) | Fail::Source(e))| e));
             let listed = tokio::time::timeout(std::time::Duration::from_secs(20), phone.list(&crate::source::parent(&big))).await;
             assert!(matches!(listed, Ok(Ok(_))), "the phone did not answer after Cancel: {:?}", listed.map(|l| l.map(|l| l.files.len())));
-            assert!(!phone.exists(&dest).await, "nothing left at the destination");
+            assert!(!left, "nothing left at the destination");
         });
     }
 
@@ -548,7 +816,7 @@ mod tests {
     /// nothing left on this computer, the phone answering.
     async fn live_copy(phone: &Store, what: &str, src: &str, dest: &str, size: u64) -> Result<(), String> {
         let p = Progress::default();
-        let copied = async { copy(phone, src, (phone, dest, Some(false)), size, &p).await.map_err(|(Fail::Stop(e) | Fail::Source(e))| e) };
+        let copied = async { copy(phone, src, (phone, dest, Some(false)), size, &p.cancel, &p).await.map_err(|(Fail::Stop(e) | Fail::Source(e))| e) };
         step(what, copied).await?;
         let there = step(&format!("{what}: the size there"), phone.size(dest)).await?;
         let left = std::fs::read_dir(folder().unwrap()).unwrap().count();

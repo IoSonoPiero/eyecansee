@@ -11,6 +11,8 @@ use crate::rotate::Crop;
 use crate::transform::Op;
 
 mod beyond;
+mod embedded;
+mod gain;
 mod objects;
 mod preview;
 
@@ -115,9 +117,10 @@ pub(crate) fn motion_photo(img: &DynamicImage, thumb: &[u8]) -> Vec<u8> {
     let mut tiff = Cursor::new(Vec::new());
     w.write(&mut tiff, false).unwrap();
     let exif = [&b"Exif\0\0"[..], tiff.get_ref()].concat();
+    // The date is made up.
     let xmp = concat!(
         "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">",
-        "<rdf:Description xmlns:GCamera=\"http://ns.google.com/photos/1.0/camera/\" xmlns:Container=\"http://ns.google.com/photos/1.0/container/\" xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:xmpGImg=\"http://ns.adobe.com/xap/1.0/g/img/\" xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\" xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" photoshop:DateCreated=\"2023-02-11T17:16:17.074-04:00\" crs:HasCrop=\"True\" GCamera:MotionPhoto=\"1\" GCamera:MotionPhotoVersion=\"1\" GCamera:MicroVideoOffset=\"40\">",
+        "<rdf:Description xmlns:GCamera=\"http://ns.google.com/photos/1.0/camera/\" xmlns:Container=\"http://ns.google.com/photos/1.0/container/\" xmlns:Item=\"http://ns.google.com/photos/1.0/container/item/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:xmpGImg=\"http://ns.adobe.com/xap/1.0/g/img/\" xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\" xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" photoshop:DateCreated=\"2001-01-01T00:00:00Z\" crs:HasCrop=\"True\" GCamera:MotionPhoto=\"1\" GCamera:MotionPhotoVersion=\"1\" GCamera:MicroVideoOffset=\"40\">",
         "<dc:creator><rdf:Seq><rdf:li>Ann</rdf:li></rdf:Seq></dc:creator>",
         "<xmp:Thumbnails><rdf:Alt><rdf:li rdf:parseType=\"Resource\"><xmpGImg:image>/9j/4AAQ</xmpGImg:image></rdf:li></rdf:Alt></xmp:Thumbnails>",
         "<Container:Directory><rdf:Seq><rdf:li rdf:parseType=\"Resource\"><Container:Item Item:Semantic=\"Primary\" Item:Mime=\"image/jpeg\"/></rdf:li><rdf:li rdf:parseType=\"Resource\"><Container:Item Item:Semantic=\"MotionPhoto\" Item:Mime=\"video/mp4\" Item:Length=\"40\"/></rdf:li></rdf:Seq></Container:Directory>",
@@ -153,7 +156,7 @@ fn copy_is_the_picture_alone() {
     }
     assert!(text.contains("<rdf:li>Ann</rdf:li>"), "author kept");
     // The date the photo was taken stays; the Camera Raw settings too, marked as already applied.
-    assert!(text.contains("photoshop:DateCreated=\"2023-02-11T17:16:17.074-04:00\""), "XMP date");
+    assert!(text.contains("photoshop:DateCreated=\"2001-01-01T00:00:00Z\""), "XMP date");
     assert!(text.contains("crs:AlreadyApplied=\"True\"") && text.contains("crs:HasCrop=\"True\""), "Camera Raw");
     assert!(!d.windows(thumb.len()).any(|w| w == thumb) && !d.windows(24).any(|w| w == [0x5A; 24]), "a thumbnail is still there");
     let exif = exif::Reader::new().read_from_container(&mut Cursor::new(d)).unwrap();
@@ -394,6 +397,15 @@ fn phone_samples() {
     println!("gain map {}×{}, checked {}..{} × {}..{}", gain.width(), gain.height(), x0, x1, y0, y1);
 }
 
+/// The photos of `dir` named by a phone, with one of the `prefixes`, in order: a real name says when
+/// the photo was taken, so none is written here.
+fn phone_photos(dir: &std::path::Path, prefixes: &[&str]) -> Vec<String> {
+    let files = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e} (test-files/scarica.sh online-telefono)", dir.display()));
+    let mut names: Vec<_> = files.map(|f| f.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| prefixes.iter().any(|p| n.starts_with(p))).collect();
+    names.sort();
+    names
+}
+
 /// Motion Photos without a gain map from real phones (Google's MotionPhoto and MicroVideo, a
 /// Samsung with its own data around the video): only turned, the viewer's Save and the editor's
 /// copy keep the video, shown turned, after the photo turned without re-encoding, and the XMP
@@ -406,7 +418,10 @@ fn motion_photo_turned() {
     // The GCamera namespace, whatever its prefix (here "Camera:").
     let tagged = |d: &[u8]| [":MotionPhoto", ":MicroVideo"].iter().any(|t| String::from_utf8_lossy(d).contains(t));
     let cw = crate::transform::Turn::default().then(Op::Cw);
-    for name in ["motion_photo.jpeg", "microvideo.jpeg", "MVIMG_20230506_130332.jpg"] {
+    let marked = phone_photos(&dir, &["MVIMG_"]).into_iter().filter(|n| !crate::ultrahdr::is(&std::fs::read(dir.join(n)).unwrap()));
+    let names: Vec<String> = ["motion_photo.jpeg", "microvideo.jpeg"].map(String::from).into_iter().chain(marked).collect();
+    assert!(names.len() > 2, "no MVIMG_ photo without a gain map");
+    for name in names.iter().map(String::as_str) {
         let bytes = std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{name} in {}: {e} (test-files/scarica.sh online-telefono)", dir.display()));
         assert!(video(&bytes) && tagged(&bytes), "{name}");
         assert!(!crate::save_back::can_turn_in_place(&bytes, name) && !crate::ultrahdr::is(&bytes) && crate::ultrahdr::turns_whole(&bytes), "{name}");

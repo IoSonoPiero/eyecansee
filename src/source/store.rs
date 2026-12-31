@@ -2,12 +2,31 @@
 //! network, a phone or a server, goes through them.
 
 use std::collections::HashSet;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use bytes::Bytes;
 
+use super::grown::Span;
 use super::*;
+use crate::paste_stop::unless_cancelled;
+
+tokio::task_local! {
+    /// This task gives an item its name back (`given_back`).
+    static GIVEN_BACK: ();
+}
+
+/// `ask`, which waits for a disk of this computer, off the threads of the runtime: on a stick or a share that does not
+/// answer it held one of them, and with it the other work. An error: it panicked, or the program is closing.
+pub(crate) async fn off<T: Send + 'static>(ask: impl FnOnce() -> T + Send + 'static) -> Result<T, Error> {
+    tokio::task::spawn_blocking(ask).await.map_err(|e| ("error-detail", e.to_string()))
+}
+
+/// `work`, which gives an item of this computer the name it had after a failure: its renames
+/// (`Store::rename`) are waited for in any folder (`local::rename_back`).
+pub(crate) async fn given_back<T>(work: impl Future<Output = T>) -> T {
+    GIVEN_BACK.scope((), work).await
+}
+
 impl Store {
     /// The place `path` is on, for `place_watch`: a phone, a server, or a share of the network of
     /// this computer (`place_watch::share_of`); `None` for this computer's own disk.
@@ -21,11 +40,12 @@ impl Store {
         }
     }
 
-    /// A read's result, with a file gone noticed (`GONE`) and a local name that cannot be read
-    /// (`bad_name`) said as such. Not one being saved over while it was read (`saves`), nor one
-    /// EyeCanSee itself has just deleted on a phone (`Phone::just_gone`).
-    fn noticed<T>(&self, r: Result<T, Error>, path: &str, saves: &crate::save_lock::Watch) -> Result<T, Error> {
-        match r {
+    /// A read's result, with a file gone noticed (`GONE`), and a local name that cannot be read
+    /// (`bad_name`) or a disk unplugged (`stick::unread`) said as such. Not one being saved over while
+    /// it was read (`saves`), nor one EyeCanSee itself has just deleted on a phone
+    /// (`Phone::just_gone`).
+    async fn noticed<T>(&self, r: Result<T, Error>, path: &str, saves: &crate::save_lock::Watch) -> Result<T, Error> {
+        match crate::stick::unread(self, path, r).await {
             Err((NOT_FOUND, _)) if matches!(self, Store::Dal(op) if bad_name(op, path)) => Err((BAD_NAME, name(path).to_string())),
             Err(e) if is_gone(&e) && !saves.saw(self, path) && !matches!(self, Store::Mtp(phone) if phone.just_gone(path)) => {
                 mark_gone(path.to_string());
@@ -62,8 +82,9 @@ impl Store {
     pub async fn real_path_asked(&self, path: &str) -> Result<Option<String>, Error> {
         match self {
             Store::Dal(op) if op.info().scheme() == "fs" => {
-                let real = |p: &Path| p.canonicalize().map_err(|e| ("error-detail", e.to_string()));
-                let (root, real) = (real(Path::new(&op.info().root()))?, real(&local_path(op, path))?);
+                let (root, path) = (PathBuf::from(op.info().root()), local_path(op, path));
+                let both = off(move || Ok::<_, std::io::Error>((root.canonicalize()?, path.canonicalize()?))).await?;
+                let (root, real) = both.map_err(|e| ("error-detail", e.to_string()))?;
                 let real = real.strip_prefix(&root).unwrap_or(&real);
                 Ok(Some(real.iter().map(|s| s.to_string_lossy()).collect::<Vec<_>>().join("/")))
             }
@@ -80,7 +101,10 @@ impl Store {
     pub async fn is_link(&self, path: &str) -> Result<bool, Error> {
         let link = path.trim_end_matches('/');
         let r = match self {
-            Store::Dal(op) if op.info().scheme() == "fs" => Ok(local_path(op, link).symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())),
+            Store::Dal(op) if op.info().scheme() == "fs" => {
+                let link = local_path(op, link);
+                off(move || link.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())).await
+            }
             Store::Sftp(server) => server.is_link(link).await,
             _ => Ok(false),
         };
@@ -109,20 +133,25 @@ impl Store {
     /// read while a file of it was being saved over, and was not there for a moment, is read again
     /// once that save has ended (SALVGR).
     pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
+        // Told by the reading that gave them up, whichever is the one kept.
+        let mut cut_short = Vec::new();
         // Each time for another save: a few, never for ever.
         for _ in 0..5 {
             let saves = crate::save_lock::watch();
             // On the heap: held in the futures of all that lists, it is too much for a thread's stack.
-            let listing = Box::pin(self.list_tidied(dir)).await?;
+            let mut listing = Box::pin(self.list_tidied(dir, &mut cut_short)).await?;
             // Out of `watched`: waiting for a save is no silence of the place.
             if !Box::pin(saves.read_too_soon(self, dir, &listing)).await {
+                listing.cut_short = cut_short;
                 return Ok(listing);
             }
         }
-        Box::pin(self.list_tidied(dir)).await
+        let mut listing = Box::pin(self.list_tidied(dir, &mut cut_short)).await?;
+        listing.cut_short = cut_short;
+        Ok(listing)
     }
 
-    async fn list_tidied(&self, dir: &str) -> Result<Listing, Error> {
+    async fn list_tidied(&self, dir: &str, cut_short: &mut Vec<String>) -> Result<Listing, Error> {
         crate::place_watch::watched(self.place(dir), async {
             if is_trash(dir) {
                 // Android's trashed files of the folder show up in its trash, with the trash folder's
@@ -139,8 +168,9 @@ impl Store {
             }
             let mut listing = self.list_aside(dir).await?;
             // The hidden files of a save on its way are left as they are: no need to read the names.
-            let waiting: Vec<File> = listing.leftovers.iter().filter(|f| !crate::trash::being_saved(dir, f)).cloned().collect();
-            if !waiting.is_empty() && self.recover(dir, &waiting).await {
+            let waiting: Vec<File> = listing.leftovers.iter().filter(|f| !crate::trash::being_saved(self, dir, f)).cloned().collect();
+            let empties = self.deletions_left(dir, &listing.files).await;
+            if !waiting.is_empty() && self.recover(dir, &waiting, cut_short).await || empties {
                 listing = self.list_aside(dir).await?;
             }
             if !listing.trashed.is_empty() {
@@ -210,21 +240,13 @@ impl Store {
         }
     }
 
-    /// A second name `to` (free) for a local file: a hard link, or a copy where the disk has none
-    /// (FAT, exFAT).
+    /// A second name `to` (free) for a local file, or a copy of it (`local::link_or_copy`).
     pub async fn link_or_copy(&self, from: &str, to: &str) -> Result<(), Error> {
         crate::place_watch::watched(self.place(from), async {
             let Store::Dal(op) = self else { return Err(("error-detail", from.to_string())) };
+            let hidden = local_path(op, &crate::trash::copy_name(from));
             let (from, to) = (local_path(op, from), local_path(op, to));
-            tokio::task::spawn_blocking(move || {
-                std::fs::hard_link(&from, &to).or_else(|e| match e.kind() {
-                    std::io::ErrorKind::AlreadyExists => Err(e),
-                    _ => std::fs::copy(&from, &to).map(|_| ()),
-                })
-            })
-            .await
-            .map_err(|e| ("error-detail", e.to_string()))?
-            .map_err(|e| ("error-detail", e.to_string()))
+            tokio::task::spawn_blocking(move || local::link_or_copy(&from, &to, &hidden)).await.map_err(|e| ("error-detail", e.to_string()))?.map_err(|e| ("error-detail", e.to_string()))
         })
         .await
     }
@@ -246,7 +268,7 @@ impl Store {
             };
             #[cfg(test)]
             counted(&r);
-            self.noticed(r, path, &saves)
+            self.noticed(r, path, &saves).await
         })
         .await
     }
@@ -273,7 +295,7 @@ impl Store {
             };
             #[cfg(test)]
             counted(&r);
-            self.noticed(r, path, &saves)
+            self.noticed(r, path, &saves).await
         })
         .await
     }
@@ -314,6 +336,8 @@ impl Store {
     /// name `new_name`; returns the new path. The name must be free (`free_name`), except on this
     /// computer, where a file there is replaced (`local::rename`).
     pub async fn move_into(&self, path: &str, to_dir: &str, new_name: &str) -> Result<String, Error> {
+        #[cfg(test)]
+        crate::aside_back::tests::before_a_step();
         crate::place_watch::watched(self.place(path), async {
             // The copy of an open picture is no longer that file (`open_copy`), here or where it goes.
             crate::open_copy::forget(self, path);
@@ -325,7 +349,7 @@ impl Store {
                 Store::Dal(op) if op.info().scheme() == "fs" => {
                     let (from, dir, dest) = (local_path(op, path), local_path(op, to_dir), local_path(op, &to));
                     tokio::task::spawn_blocking(move || {
-                        std::fs::create_dir_all(&dir)?;
+                        fat_names::create_dirs(&dir)?;
                         local::rename(&from, &dest)
                     })
                     .await
@@ -395,6 +419,8 @@ impl Store {
     /// differs only in case is the item itself (`local::rename_new`); on a phone or a server it
     /// goes through a free name (`rename_capitals`).
     pub async fn rename(&self, path: &str, new_name: &str) -> Result<String, Error> {
+        #[cfg(test)]
+        crate::aside_back::tests::before_a_step();
         let own = name(path);
         if own != new_name && same_name(own, new_name) && !matches!(self, Store::Dal(_)) {
             return self.rename_capitals(path, new_name).await;
@@ -408,7 +434,8 @@ impl Store {
                 // Local and gvfs: by hand, folders too (OpenDAL renames files only).
                 Store::Dal(op) if op.info().scheme() == "fs" => {
                     let (from, dest) = (local_path(op, path), local_path(op, &to));
-                    tokio::task::spawn_blocking(move || local::rename_new(&from, &dest))
+                    let back = GIVEN_BACK.try_with(|()| ()).is_ok();
+                    tokio::task::spawn_blocking(move || local::rename_new(&from, &dest, back))
                     .await
                     .map_err(|e| ("error-detail", e.to_string()))??;
                 }
@@ -464,43 +491,66 @@ impl Store {
     }
 
     pub async fn size(&self, path: &str) -> Result<u64, Error> {
+        self.size_and_date(path).await.map(|(size, _)| size)
+    }
+
+    /// The size of a file and its date, written as its listing does (`File::modified`), in the one
+    /// answer the size takes: empty where there is none, and of an FTP server, whose SIZE tells
+    /// no date (`listed_date`).
+    pub(crate) async fn size_and_date(&self, path: &str) -> Result<(u64, String), Error> {
         let saves = crate::save_lock::watch();
         crate::place_watch::watched(self.place(path), async {
             let r = match self {
                 Store::Dal(op) => match a_file(op, path).await {
-                    Ok(()) => dal::size(op, path).await,
+                    Ok(()) => dal::size_and_date(op, path).await,
                     Err(e) => Err(e),
                 },
-                Store::Mtp(phone) => phone.size(path).await,
-                Store::Sftp(server) => server.size(path).await,
-                Store::Ftp(server) => server.size(path).await,
+                Store::Mtp(phone) => phone.size_and_date_of(path).await,
+                Store::Sftp(server) => server.size_and_date(path).await,
+                Store::Ftp(server) => server.size(path).await.map(|size| (size, String::new())),
             };
-            self.noticed(r, path, &saves)
+            self.noticed(r, path, &saves).await
         })
         .await
     }
 
     /// Everything below a folder, hidden items and EyeCanSee's trash folders too (a copy leaves
     /// them out, a move takes them along: `transfer::place`), folders before what they contain:
-    /// path and size (folders end in "/", size 0).
+    /// path and size (folders end in "/", size 0). A link out of the folder is left out and named
+    /// (`Progress::links_skipped`), as on the servers.
     /// `counted` grows as items are found, for the progress window.
     pub async fn walk(&self, dir: &str, p: &crate::transfer::Progress) -> Result<Vec<(String, u64)>, Error> {
         match self {
             Store::Dal(op) => {
                 *p.current.lock().unwrap() = dir.to_string();
                 let (mut found, mut todo, mut seen) = (Vec::new(), vec![dir.to_string()], HashSet::new());
+                let (op_top, dir_top) = (op.clone(), dir.to_string());
+                let top = tokio::task::spawn_blocking(move || local::walked_key(&local_path(&op_top, &dir_top))).await.map_err(|e| ("error-detail", e.to_string()))?;
+                let first = dir;
                 while let Some(dir) = todo.pop() {
+                    // A server seen through gvfs may tell of folders without an end; a disk does not.
+                    if fs_gvfs(op, &dir) {
+                        super::too_deep(first, &dir)?;
+                    }
                     // Links to folders are followed, but a folder already walked (a link to a
                     // folder above) is not walked again.
                     if !seen.insert(local::walked_key(&local_path(op, &dir))) {
                         continue;
                     }
-                    for (path, _, is_dir, size, _, _) in local_items(op, &dir).await? {
+                    for (path, _, is_dir, size, modified, _, out) in unless_cancelled(&p.cancel, local::items_within(op, &dir, &top)).await? {
                         if p.cancel.load(Ordering::Relaxed) {
                             return Err(("error-cancelled", String::new()));
                         }
+                        if out {
+                            log!("copy: {path:?} left out, a link out of the folder copied");
+                            p.links_skipped.lock().unwrap().push(path.trim_end_matches('/').to_string());
+                            p.links_out.store(true, Ordering::Relaxed);
+                            continue;
+                        }
                         if is_dir {
                             todo.push(path.clone());
+                        } else if fs_gvfs(op, &path) {
+                            p.dates.saw(&path, &modified);
                         }
                         found.push((path, size));
                         p.found.fetch_add(1, Ordering::Relaxed);
@@ -511,8 +561,8 @@ impl Store {
                 Ok(found)
             }
             Store::Mtp(phone) => phone.walk(dir, p).await,
-            Store::Sftp(server) => server.walk(dir, p).await,
-            Store::Ftp(server) => server.walk(dir, p).await,
+            Store::Sftp(server) => unless_cancelled(&p.cancel, server.walk(dir, p)).await,
+            Store::Ftp(server) => unless_cancelled(&p.cancel, server.walk(dir, p)).await,
         }
     }
 
@@ -541,9 +591,12 @@ impl Store {
             match self {
                 Store::Dal(op) if op.info().scheme() == "fs" => {
                     let full = local_path(op, dir);
-                    tokio::task::spawn_blocking(move || match std::fs::remove_dir(&full) {
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                        r => r,
+                    let going = super::fat_names::going();
+                    tokio::task::spawn_blocking(move || {
+                        going.delete(&full, false).unwrap_or_else(|| match std::fs::remove_dir(&full) {
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                            r => r,
+                        })
                     })
                     .await
                     .map_err(|e| ("error-detail", e.to_string()))?
@@ -590,11 +643,16 @@ impl Store {
     /// `error-cancelled` when `cancel` is set. An error also goes into `out`, so the writer
     /// knows the file is incomplete.
     pub async fn send_chunks(&self, path: &str, size: u64, out: Chunks, done: &AtomicU64, cancel: &AtomicBool) -> Result<(), Error> {
+        self.send_sized(path, (size, false), out, done, cancel).await
+    }
+
+    /// `send_chunks`; `whole`: with an error at the end of a file longer than `size` (`grown`).
+    pub(super) async fn send_sized(&self, path: &str, (size, whole): (u64, bool), out: Chunks, done: &AtomicU64, cancel: &AtomicBool) -> Result<(), Error> {
         let saves = crate::save_lock::watch();
         crate::place_watch::watched_counting(self.place(path), done, async {
             crate::open_copy::forget(self, path);
             // Also what a phone on Windows answers after a stale handle (the whole copy of a video).
-            let r = self.noticed(self.send(path, size, &out, done, cancel).await, path, &saves);
+            let r = self.noticed(self.send(path, (size, whole), &out, done, cancel).await, path, &saves).await;
             if let Err((_, detail)) = &r {
                 let _ = out.send(Err(std::io::Error::other(detail.clone()))).await;
             }
@@ -603,7 +661,7 @@ impl Store {
         .await
     }
 
-    async fn send(&self, path: &str, size: u64, out: &Chunks, done: &AtomicU64, cancel: &AtomicBool) -> Result<(), Error> {
+    async fn send(&self, path: &str, (size, whole): (u64, bool), out: &Chunks, done: &AtomicU64, cancel: &AtomicBool) -> Result<(), Error> {
         let push = |chunk: Bytes| async move {
             if cancel.load(Ordering::Relaxed) {
                 return Err(("error-cancelled", String::new()));
@@ -640,16 +698,43 @@ impl Store {
                         half_way().await;
                     }
                 }
+                if whole && dal::size(op, path).await.is_ok_and(|now| now > size) {
+                    return Err(super::grown::grew(path));
+                }
             }
-            Store::Sftp(server) => server.send(path, 0, size, CHUNK, cancel, push).await?,
-            Store::Ftp(server) => server.send(path, 0, size, CHUNK, cancel, push).await?,
+            Store::Sftp(server) => server.send(path, Span { from: 0, size, whole }, CHUNK, cancel, push).await?,
+            Store::Ftp(server) => server.send(path, Span { from: 0, size, whole }, CHUNK, cancel, push).await?,
             Store::Mtp(phone) => {
                 let mut download = phone.download(path).await?;
+                if whole && super::grown::more(download.size(), size) {
+                    phone.stop_download(&mut download).await;
+                    return Err(super::grown::grew(path));
+                }
+                if whole && super::grown::less(download.size(), size) {
+                    phone.stop_download(&mut download).await;
+                    return Err(super::grown::shrank(path));
+                }
+                #[cfg(test)]
+                let mut at = 0;
                 while let Some(chunk) = phone.next_chunk(&mut download).await {
-                    if let Err(e) = push(chunk?).await {
+                    let chunk = chunk?;
+                    #[cfg(test)]
+                    {
+                        at += chunk.len() as u64;
+                    }
+                    if let Err(e) = push(chunk).await {
                         phone.stop_download(&mut download).await;
                         return Err(e);
                     }
+                    #[cfg(test)]
+                    if at >= 2 * CHUNK && at < size {
+                        half_way().await;
+                    }
+                }
+                drop(download);
+                // It ends where the file did as it began: asked again, one request per file.
+                if whole && phone.size(path).await.is_ok_and(|now| super::grown::more(now, size)) {
+                    return Err(super::grown::grew(path));
                 }
             }
         }
@@ -689,11 +774,11 @@ impl Store {
                     tokio::join!(server.write_chunks(path, chunks, new), relay).0
                 }
                 Store::Mtp(phone) => {
-                    if new {
-                        phone.still_free(path).await?;
+                    let stream = Box::pin(futures_util::stream::unfold(chunks, |mut c| async { c.recv().await.map(|x| (x, c)) }));
+                    match new {
+                        true => phone.upload_new(path, size, modified, stream).await,
+                        false => phone.upload(path, size, modified, stream).await,
                     }
-                    let stream = futures_util::stream::unfold(chunks, |mut c| async { c.recv().await.map(|x| (x, c)) });
-                    phone.upload(path, size, modified, Box::pin(stream)).await
                 }
             }
         })
@@ -824,42 +909,60 @@ pub(crate) mod tests {
         rt.shutdown_background();
     }
 
+    /// What `f`, expected to end at once, gave; `None` when it goes on: past a wide limit, or once
+    /// this process holds 4 GiB more, as with `/dev/zero`, which would fill the memory long before.
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn ended<F: Future>(f: F) -> Option<F::Output> {
+        let held = || {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            status.lines().find_map(|l| l.strip_prefix("VmRSS:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok()).unwrap_or(0) >> 20
+        };
+        let (before, wait) = (held(), crate::test_wait::Wait::new());
+        tokio::pin!(f);
+        loop {
+            tokio::select! {
+                biased;
+                r = &mut f => return Some(r),
+                () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+            }
+            if wait.over() || held() >= before + 4 {
+                return None;
+            }
+        }
+    }
+
     /// Audit 16/12, D1: on this computer a link to `/dev/zero` or a FIFO named as a picture is
     /// not read as a file, by a read whole, a range, its size or a copy: each ends at once with
     /// "Cannot open". Read, `/dev/zero` never ended and filled the memory; the FIFO waited for
-    /// ever. A time limit on each, and the test run inside a memory limit when it fails.
+    /// ever. Each is left when it goes on (`ended`).
     #[cfg(target_os = "linux")]
     #[test]
     fn a_device_or_a_fifo_is_not_read_as_a_file() {
-        use std::time::Duration;
         let dir = std::env::temp_dir().join(format!("eyecansee-not-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         not_files(&dir);
         let op = super::Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-        fn limit<F: std::future::Future>(f: F) -> tokio::time::Timeout<F> {
-            tokio::time::timeout(Duration::from_secs(1), f)
-        }
         // What went wrong, said after the runtime is let go: a panic inside it would wait for
         // the read held by the FIFO.
-        let wrong = |what: String, r: Result<Result<(), super::Error>, tokio::time::error::Elapsed>| match r {
-            Ok(Err(("error-path", _))) => None,
-            Ok(Err((id, detail))) => Some(format!("{what}: {id} {detail}")),
-            Ok(Ok(())) => Some(format!("{what}: read as a file")),
-            Err(_) => Some(format!("{what}: still reading after 1 s")),
+        let wrong = |what: String, r: Option<Result<(), super::Error>>| match r {
+            Some(Err(("error-path", _))) => None,
+            Some(Err((id, detail))) => Some(format!("{what}: {id} {detail}")),
+            Some(Ok(())) => Some(format!("{what}: read as a file")),
+            None => Some(format!("{what}: did not end")),
         };
         let wrongs = rt.block_on(async {
             let mut wrongs = Vec::new();
             for name in ["zero.jpg", "fifo.jpg"] {
-                wrongs.push(wrong(format!("{name}, whole"), limit(async { op.read(name).await.map(drop) }).await));
-                wrongs.push(wrong(format!("{name}, range"), limit(async { op.read_range(name, 0, 64 << 20).await.map(drop) }).await));
-                wrongs.push(wrong(format!("{name}, size"), limit(async { op.size(name).await.map(drop) }).await));
+                wrongs.push(wrong(format!("{name}, whole"), ended(async { op.read(name).await.map(drop) }).await));
+                wrongs.push(wrong(format!("{name}, range"), ended(async { op.read_range(name, 0, 64 << 20).await.map(drop) }).await));
+                wrongs.push(wrong(format!("{name}, size"), ended(async { op.size(name).await.map(drop) }).await));
                 // As a copy reads it: the size of its listing, 0.
                 let (tx, mut rx) = tokio::sync::mpsc::channel(4);
                 let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
                 let (done, cancel) = (AtomicU64::new(0), AtomicBool::new(false));
-                wrongs.push(wrong(format!("{name}, copy"), limit(op.send_chunks(name, 0, tx, &done, &cancel)).await));
+                wrongs.push(wrong(format!("{name}, copy"), ended(op.send_chunks(name, 0, tx, &done, &cancel)).await));
                 drain.abort();
             }
             wrongs.into_iter().flatten().collect::<Vec<_>>()

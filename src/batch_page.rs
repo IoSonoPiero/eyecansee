@@ -22,6 +22,7 @@ use crate::save_dialogs::{md, notice_text};
 use crate::selection::{CONVERTED, Kind, META_COPIED, PLAYED, left_out_id, split};
 use crate::{App, source};
 
+mod dest;
 mod rows;
 mod window_log;
 
@@ -239,7 +240,7 @@ impl Form {
         let drawing = self.drawing.then_some(self.kept.unwrap_or(Drawn::Side(self.side)));
         let sound = (self.audios && self.sound.ready).then_some(Sound { format: self.sound.format, quality: self.sound.quality });
         let one_pdf = if self.joins() && self.one_pdf { file_name(&self.pdf_name) } else { None };
-        Job { format: self.format(), options: self.options, size, filter: self.filter, turn: self.turn(), enlarge: self.enlarge, video, audio: self.audio, sound, base: String::new(), drawing, layers: Default::default(), shown: None, tag: String::new(), tag_turned: String::new(), page: String::new(), one_pdf }
+        Job { format: self.format(), options: self.options, size, filter: self.filter, turn: self.turn(), enlarge: self.enlarge, video, audio: self.audio, sound, base: String::new(), drawing, layers: Default::default(), shown: None, anyway: false, tag: String::new(), tag_turned: String::new(), page: String::new(), one_pdf }
     }
 
     /// The job with what the names of the copies of Custom… say (`Job::named`): the size of the
@@ -277,6 +278,11 @@ impl Form {
         (0..self.quarter).fold(turn, |t, _| t.then(Op::Cw))
     }
 
+    /// The other folder, typed as in the address bar.
+    fn other_address(&self) -> String {
+        crate::navigation::typed_address(&self.other)
+    }
+
     /// Why Convert cannot start yet (Fluent id), if it cannot; `windows`: the folder open, where a
     /// subfolder goes, is a folder of Windows (`source::windows_folder`); `folds`: it takes a name
     /// with other capitals for the same item (`name_case::Folds`), for the name of the trash.
@@ -303,7 +309,7 @@ impl Form {
             // A name only Windows refuses, or the trash's (#435): the sentence above would say it
             // has a "/" or a "\".
             Some("rename-bad")
-        } else if self.place == Place::Other && self.other.trim().is_empty() {
+        } else if self.place == Place::Other && self.other_address().is_empty() {
             Some("batch-no-dest")
         } else {
             None
@@ -342,6 +348,8 @@ pub struct Window {
     started: Option<std::time::Instant>,
     /// The work puts all the pictures in one PDF (`Job::one_pdf`).
     one_pdf: bool,
+    /// Convert was pressed, and the other folder, on a share, has not answered yet (`batch_place`).
+    opening: Option<crate::convert::folder::Opening>,
 }
 
 /// The Fluent ids of the title of the window (and of the message at the end), of its button that
@@ -360,7 +368,7 @@ fn titles(audio: Option<AudioJob>, drawing: bool, part: Part) -> (&'static str, 
 }
 
 impl Form {
-    fn titles(&self) -> (&'static str, &'static str, &'static str) {
+    pub(crate) fn titles(&self) -> (&'static str, &'static str, &'static str) {
         titles(self.audio, self.drawing, self.part)
     }
 }
@@ -435,7 +443,7 @@ impl App {
         if form.other.is_empty() {
             form.other = crate::navigation::shown(&self.base, &self.dir);
         }
-        self.batch = Some(Window { paths, dir: self.dir.clone(), progress: None, dest: Default::default(), left_out, kinds, preset: false, before, started: None, one_pdf: false });
+        self.batch = Some(Window { paths, dir: self.dir.clone(), progress: None, dest: Default::default(), left_out, kinds, preset: false, before, started: None, one_pdf: false, opening: None });
         true
     }
 
@@ -503,7 +511,7 @@ impl App {
         }
         let dir = self.dir.clone();
         let to = Dest { op: loader.store(), dir: dir.clone(), create: false, home: false };
-        let mut w = Window { paths, dir: dir.clone(), progress: None, dest: (self.display(&dir), Some(dir)), left_out, kinds, preset: true, before: None, started: None, one_pdf: false };
+        let mut w = Window { paths, dir: dir.clone(), progress: None, dest: (self.display(&dir), Some(dir)), left_out, kinds, preset: true, before: None, started: None, one_pdf: false, opening: None };
         let job = Job { format: None, size, tag: size.tag(), ..Job::default() };
         self.start_batch(&mut w, job, to, ctx);
         self.batch = Some(w);
@@ -532,17 +540,20 @@ impl App {
     /// The choices; Convert starts the work. `false` once cancelled.
     fn batch_ask(&mut self, ctx: &egui::Context, w: &mut Window) -> bool {
         let Some(mut form) = self.batch_form.take() else { return false };
+        let repaint = ctx.clone();
+        crate::heic_write::start_probe(move || repaint.request_repaint());
         let before = form.format;
         let n = w.paths.len().to_string();
         let title = self.i18n.t(form.titles().0);
-        let mut intro = self.i18n.t_args("batch-images", &[("n", &n), ("folder", &md(&self.display(&w.dir)))]);
+        let mut intro = self.i18n.t_args("batch-images", &[("n", &n), ("folder", &md(&crate::navigation::as_text(&self.display(&w.dir))))]);
         if !w.left_out.is_empty() {
             intro = format!("{intro} {}", self.i18n.t_args("batch-left-out-kind", &[("n", &w.left_out.len().to_string())]));
         }
         let id = "batch-ask";
         let keys = crate::confirm::answer(ctx, &mut self.key_answer, id);
         let (places, rt) = (self.pick_places(), self.rt.handle().clone());
-        let windows = self.loader.as_ref().is_some_and(|l| source::windows_folder(cfg!(windows), &l.store()));
+        // A name a phone is never given is as one Windows refuses.
+        let windows = self.loader.as_ref().map(|l| l.store()).is_some_and(|s| source::windows_folder(cfg!(windows), &s) || crate::mtp::typed_badly(&s, &w.dir, form.sub_name.trim()));
         // The subfolder goes into the images' folder: whether it tells capitals apart (#435).
         self.ask_folds(ctx, &w.dir, false);
         let names = (windows, self.names.folds.of(&self.base, &w.dir));
@@ -557,7 +568,7 @@ impl App {
             crate::theme::title(ui, title);
             ui.add_space(6.0);
             notice_text(ui, &intro);
-            answer = form_ui(ui, &mut form, &mut self.downloads.ffmpeg, &self.i18n, names);
+            answer = form_ui(ui, &mut form, &mut self.downloads.ffmpeg, &self.i18n, names, w.opening.is_some());
         });
         if self.heic_needs_ffmpeg(before, form.format) {
             form.format = before;
@@ -573,56 +584,31 @@ impl App {
         }
         if std::mem::take(&mut form.browse) {
             // From the folder written, or the open one.
-            let start = if form.other.trim().is_empty() { self.display(&w.dir) } else { form.other.trim().to_string() };
+            let start = Some(form.other_address()).filter(|a| !a.is_empty()).unwrap_or_else(|| self.display(&w.dir));
             form.picker = Some(Picker::open(&start, &rt, ctx));
         }
         let ready = form.why_not(names).is_none();
         // With a control focused Esc reaches the window, not `keys` (#311).
         let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape)).then_some(false);
-        let answer = answer.or(keys).or(esc).filter(|&yes| !yes || ready);
-        let keep = match answer {
-            Some(true) => match self.batch_dest(&form, &w.dir) {
-                Ok((to, dest)) => {
-                    w.dest = dest;
-                    self.start_batch(w, form.job_named(&self.i18n), to, ctx);
-                    true
-                }
-                // The other folder cannot be opened: said in the error bar, the window stays open.
-                Err((id, detail)) => {
-                    self.error = Some(self.i18n.error(id, &detail));
-                    true
-                }
-            },
-            Some(false) => {
-                if let Some(before) = w.before.take() {
-                    form = form.cancelled(before);
-                }
-                false
-            }
-            None => true,
-        };
-        self.batch_form = Some(form);
-        keep
-    }
-
-    /// Where the files go: the store and folder, how it is shown, and the folder to read again at
-    /// the end when it is on the source open.
-    fn batch_dest(&self, f: &Form, dir: &str) -> Result<(Dest, (String, Option<String>)), source::Error> {
-        let Some(loader) = &self.loader else { return Err(("error-source", String::new())) };
-        let here = |dir: String, create: bool| (Dest { op: loader.store(), dir: dir.clone(), create, home: false }, (self.display(&dir), Some(dir)));
-        match f.place {
-            Place::Next => Ok(here(dir.to_string(), false)),
-            Place::Sub => Ok(here(format!("{dir}{}/", f.sub_name.trim()), true)),
-            Place::Other => {
-                let address = f.other.trim();
-                let s = source::open(address)?;
-                if s.start.is_some() {
-                    return Err(("batch-not-folder", address.to_string()));
-                }
-                let again = (s.base == self.base).then(|| s.dir.clone());
-                Ok((Dest { op: s.op, dir: s.dir.clone(), create: false, home: s.home }, (crate::navigation::shown(&s.base, &s.dir), again)))
-            }
+        let answer = answer.or(keys).or(esc).filter(|&yes| !yes || ready && w.opening.is_none());
+        if answer == Some(false) {
+            self.batch_form = Some(match w.before.take() {
+                Some(before) => form.cancelled(before),
+                None => form,
+            });
+            return false;
         }
+        match self.batch_place(ctx, w, &form, answer.is_some(), ready) {
+            Some(Ok((to, dest))) => {
+                w.dest = dest;
+                self.start_batch(w, form.job_named(&self.i18n), to, ctx);
+            }
+            // The other folder cannot be opened: said in the error bar, the window stays open.
+            Some(Err((id, detail))) => self.error = Some(self.i18n.error(id, &detail)),
+            None => {}
+        }
+        self.batch_form = Some(form);
+        true
     }
 
     fn start_batch(&self, w: &mut Window, mut job: Job, to: Dest, ctx: &egui::Context) {
@@ -747,7 +733,7 @@ impl App {
             return;
         }
         let called = self.folder_called(&w.dest.0);
-        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, no_audio_tracks: &no_audio_tracks, no_subtitles: &no_subtitles, no_subtitles_not_mkv: &no_subtitles_not_mkv, no_data_tracks: &no_data_tracks, data_not_written: &data_not_written, left_out_meta: &left_out_meta, frames_only: &frames_only, pages, pages_left_out: &pages_left_out, one_pdf: one_pdf.as_ref(), in_pdf, pdf_pages, preset: w.preset, folder: [&called, &w.dest.0], took, sizes: p.sizes() };
+        let outcome = Outcome { saved, done, total, failed: &failed, no_preview: &no_preview, no_audio_tracks: &no_audio_tracks, no_subtitles: &no_subtitles, no_subtitles_not_mkv: &no_subtitles_not_mkv, no_data_tracks: &no_data_tracks, data_not_written: &data_not_written, left_out_meta: &left_out_meta, frames_only: &frames_only, pages, pages_left_out: &pages_left_out, one_pdf: one_pdf.as_ref(), in_pdf, pdf_pages, preset: w.preset, folder: [&called, &crate::navigation::as_text(&w.dest.0)], took, sizes: p.sizes() };
         let mut s = summary(&self.i18n, self.batch_titles(w).0, &outcome, w.dest.0.clone());
         // Saved in the folder on screen: Open the folder would open it again.
         if w.dest.1.as_ref() == Some(&self.dir) {
@@ -771,7 +757,7 @@ impl App {
 pub(crate) fn running(dir: &str, paths: Vec<String>) -> (Window, Arc<Progress>) {
     let p = Arc::new(Progress::default());
     p.total.store(paths.len(), Ordering::Relaxed);
-    let w = Window { paths, dir: dir.to_string(), progress: Some(p.clone()), dest: Default::default(), left_out: Vec::new(), kinds: &[], preset: false, before: None, started: Some(std::time::Instant::now()), one_pdf: false };
+    let w = Window { paths, dir: dir.to_string(), progress: Some(p.clone()), dest: Default::default(), left_out: Vec::new(), kinds: &[], preset: false, before: None, started: Some(std::time::Instant::now()), one_pdf: false, opening: None };
     (w, p)
 }
 
@@ -944,6 +930,111 @@ mod tests {
         assert!(dir.join("Fiori.pdf").is_file());
         let s = h.app.batch_summary.as_ref().unwrap();
         assert!(s.copy.starts_with("2 ") && s.copy.contains("Fiori.pdf") && s.groups.is_empty(), "{}", s.copy);
+    }
+
+    /// The other folder is read as in the address bar, as its hint says: `~`, quotes around it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_other_folder_typed_as_in_the_bar() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        let home = std::env::temp_dir().join(format!("ecs-batch-home-{}", std::process::id()));
+        std::fs::create_dir_all(home.join("Made up")).unwrap();
+        if own_folder_with("batch_page::tests::the_other_folder_typed_as_in_the_bar", &[("HOME", home.as_os_str())]) {
+            let _ = std::fs::remove_dir_all(&home);
+            return;
+        }
+        let there = std::env::home_dir().unwrap().join("Made up");
+        let mut h = Harness::new(&folder("batch-home", &["a.png"]));
+        let a = h.app.files()[0].path.clone();
+        h.app.open_batch(Some(a));
+        for typed in ["~/Made up", r#" "~/Made up/" "#] {
+            let f = h.app.batch_form.as_mut().unwrap();
+            (f.place, f.other) = (Place::Other, typed.into());
+            let f = f.clone();
+            let (_, (shown, _)) = h.app.batch_dest(&f, &h.app.dir, found(&f)).unwrap_or_else(|e| panic!("{typed}: {e:?}"));
+            assert_eq!(std::path::Path::new(&shown), there, "{typed}");
+            // Browse… opens there.
+            h.app.batch_form.as_mut().unwrap().browse = true;
+            h.frame(Vec::new());
+            let picker = h.app.batch_form.as_mut().unwrap().picker.take().expect("the chooser");
+            assert_eq!(std::path::Path::new(&picker.address()), there, "{typed}");
+        }
+        let f = h.app.batch_form.as_mut().unwrap();
+        f.other = r#""""#.into();
+        assert_eq!(f.why_not((false, true)), Some("batch-no-dest"));
+    }
+
+    fn found(f: &Form) -> Option<crate::convert::folder::Found> {
+        let address = f.other_address();
+        let opened = crate::stick::opened(&address);
+        Some((address, opened))
+    }
+
+    /// The other folder on a stick pulled out before Convert: said of the disk, not as an address to
+    /// check; a folder that is not there, its disk there, as before.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_other_folder_on_a_stick_pulled_out() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("batch_page::tests::the_other_folder_on_a_stick_pulled_out") {
+            return;
+        }
+        let dir = folder("batch-stick-out", &["a.png"]);
+        std::fs::create_dir_all(dir.join("stick/out")).unwrap();
+        let mut h = Harness::new(&dir);
+        let a = h.app.files()[0].path.clone();
+        h.app.open_batch(Some(a));
+        let mut f = h.app.batch_form.clone().unwrap();
+        let mut said = |to: &str| {
+            (f.place, f.other) = (Place::Other, dir.join(to).to_string_lossy().into_owned());
+            h.app.batch_dest(&f, &h.app.dir, found(&f)).err()
+        };
+        assert_eq!(said("stick/out"), None);
+        crate::stick::pretend::pull(&dir.join("stick"));
+        assert_eq!(said("stick/out"), Some(("error-detail", crate::stick::GONE.to_string())));
+        assert_eq!(said("gone").map(|e| e.0), Some(source::ADDRESS_MISSING));
+    }
+
+    /// The other folder on a share that does not answer: the window goes on, Convert starts once the
+    /// folder has answered, and Cancel meanwhile starts nothing.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_other_folder_that_does_not_answer() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("batch_page::tests::the_other_folder_that_does_not_answer") {
+            return;
+        }
+        let there = folder("batch-share-there", &[]);
+        let mut h = Harness::new(&folder("batch-share", &["a.png"]));
+        let a = h.app.files()[0].path.clone();
+        let made = || std::fs::read_dir(&there).unwrap().count();
+        for cancel in [true, false] {
+            h.app.open_batch(Some(a.clone()));
+            let f = h.app.batch_form.as_mut().unwrap();
+            (f.format, f.place, f.other) = (Some(Format::Jpeg), Place::Other, there.to_string_lossy().into_owned());
+            h.frame(Vec::new());
+            let held = crate::opening::hold_openings();
+            h.blur();
+            h.key(egui::Key::Enter);
+            h.frame(Vec::new());
+            assert!(h.app.batch.as_ref().is_some_and(|w| w.progress.is_none()), "the window waited for the share");
+            assert_eq!(h.app.error, None);
+            if cancel {
+                h.key(egui::Key::Escape);
+                h.frame(Vec::new());
+                assert!(h.app.batch.is_none(), "not cancelled");
+            }
+            drop(held);
+            if cancel {
+                for _ in 0..3 {
+                    h.frame(Vec::new());
+                }
+                assert!(h.app.batch.is_none() && made() == 0, "Convert started after Cancel");
+            } else {
+                h.until(|_| made() == 1, "the picture converted there");
+                h.until(|app| app.batch.is_none(), "the work ended");
+            }
+        }
     }
 
     #[test]

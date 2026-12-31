@@ -107,7 +107,8 @@ pub(super) fn overlay(ui: &mut egui::Ui, w: &mut Window, i: usize, (centre, on_i
         .background_color(Color32::TRANSPARENT)
         .desired_width(rect.width())
         .desired_rows(1);
-    let response = ui.put(rect, field);
+    // For a screen reader, by the name of the field of the bar: they are the same text.
+    let response = ui.put(rect, field).labelled_by(egui::Id::unique(IN_BAR));
     // A paste does not go through the printable keys.
     if response.changed() {
         crate::edit::render::xml_text(text);

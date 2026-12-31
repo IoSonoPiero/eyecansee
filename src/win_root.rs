@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// `GetDriveTypeW`'s answers.
 #[cfg_attr(not(windows), allow(dead_code))]
-const DRIVE_REMOVABLE: u32 = 2;
+pub(crate) const DRIVE_REMOVABLE: u32 = 2;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) const DRIVE_FIXED: u32 = 3;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -37,7 +37,7 @@ pub(crate) fn real_root_here(path: &std::path::Path) -> Option<(String, bool, Op
         *asked.borrow_mut() = Some((root.to_string(), kind));
         let here = matches!(kind, DRIVE_REMOVABLE | DRIVE_FIXED | DRIVE_RAMDISK);
         if here {
-            LOCAL_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(root_key(root));
+            seen(root);
         }
         here
     };
@@ -57,8 +57,22 @@ fn link_here(at: &str) -> Option<String> {
     linked.then(|| std::fs::read_link(at).ok()).flatten().map(|t| t.to_string_lossy().into_owned())
 }
 
-/// The roots found on a disk of this computer in this run (`real_root_here`, by `root_key`):
-/// their links are read also from the window (`network_here_now`), where Windows is not asked.
+/// The root `root` is a disk of this computer (`LOCAL_ROOTS`).
+#[cfg(windows)]
+pub(crate) fn seen(root: &str) {
+    LOCAL_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(root_key(root));
+}
+
+/// The letter of `root` was given to a drive of the network: its links are not read from the window,
+/// which a share that does not answer would hold.
+#[cfg(windows)]
+pub(crate) fn forget(root: &str) {
+    LOCAL_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&root_key(root));
+}
+
+/// The roots found on a disk of this computer in this run (`real_root_here`, and the drives listed by
+/// `devices::scan`; by `root_key`): their links are read also from the window (`network_here_now`),
+/// where Windows is not asked.
 #[cfg(windows)]
 static LOCAL_ROOTS: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
 
@@ -75,6 +89,28 @@ pub(crate) fn root_key(root: &str) -> String {
 pub(crate) fn network_here_now(path: &std::path::Path, network: impl Fn(&str) -> bool) -> Option<bool> {
     let local = |root: &str| LOCAL_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&root_key(root));
     network_now(path.to_str()?, local, network, link_here)
+}
+
+/// Whether the window may look at `path` on the disk (`Path::exists`): on Windows only on a disk of
+/// this computer found before (`LOCAL_ROOTS`), through its links. Elsewhere the mount table has said
+/// already what is on the network (`devices::on_network_now`).
+#[cfg(windows)]
+pub(crate) fn seen_here(path: &std::path::Path) -> bool {
+    let local = |root: &str| LOCAL_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&root_key(root));
+    path.to_str().is_some_and(|path| on_a_disk_seen(path, local, link_here))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn seen_here(_: &std::path::Path) -> bool {
+    true
+}
+
+/// Whether the Windows path `path` leads, as `real_root` follows it, to a disk of this computer found
+/// before (`local`). A letter never asked may be a drive of the network whose share does not answer:
+/// looked at from the window, it would hold it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn on_a_disk_seen(path: &str, local: impl Fn(&str) -> bool, link: impl Fn(&str) -> Option<String>) -> bool {
+    real_root(path, &local, link).is_some_and(|(root, _)| !crate::devices::unc_root(&root) && local(&root))
 }
 
 /// Whether the Windows path `path` is on a share of the network, asked from the window, where
@@ -262,6 +298,20 @@ mod tests {
         let folder = |p: &Path| (p == Path::new("C:/made-up/eyecansee")).then(|| PathBuf::from(r"\\?\C:\made-up\package\eyecansee"));
         assert_eq!(real_path(shown(), &Known::default(), |_| None), shown());
         assert_eq!(real_path(shown(), &Known::default(), folder), Path::new(r"C:\made-up\package\eyecansee").join("servers.json"));
+    }
+
+    /// The window looks only at a disk of this computer found before: not at a letter never asked (a
+    /// drive of the network with its share off), nor through a link that leads to one or to a share.
+    #[test]
+    fn the_window_looks_only_at_a_disk_seen() {
+        let links = [(r"C:\NAS", r"\\nas-prova\foto"), (r"C:\ToZ", r"Z:\Film")];
+        let local = |root: &str| root_key(root) == r"c:\";
+        let link = |at: &str| links.iter().find(|(l, _)| l.eq_ignore_ascii_case(at)).map(|(_, t)| t.to_string());
+        let seen = |path: &str| on_a_disk_seen(path, local, link);
+        assert!(seen(r"C:\Foto\a.jpg") && seen("c:/foto") && seen(r"\\?\C:\Foto"));
+        for path in [r"Z:\Film", r"\\nas-prova\foto\2024", "//nas-prova/foto", r"C:\NAS\2024", r"C:\ToZ\a.jpg", "foto", "made-up:word"] {
+            assert!(!seen(path), "{path}");
+        }
     }
 
     /// Dischi 2 of 9/12: on Windows, where a path really is, through the links and junctions on

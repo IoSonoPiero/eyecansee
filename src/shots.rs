@@ -464,9 +464,10 @@ mod tests {
         assert!(network_line("open /home/demo").is_empty());
     }
 
+    /// The serial given is made up too.
     #[test]
     fn serial_made_up() {
-        assert_eq!(made_up("mtp://R5CT21ABC/Internal storage/DCIM/".into()), "mtp://ABCD1234EFGH/Internal storage/DCIM/");
+        assert_eq!(made_up("mtp://FAKE0000TEST/Internal storage/DCIM/".into()), "mtp://ABCD1234EFGH/Internal storage/DCIM/");
         assert_eq!(made_up("/home/demo/".into()), "/home/demo/");
     }
 }
