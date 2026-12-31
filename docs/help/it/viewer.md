@@ -69,7 +69,7 @@ Una foto si apre adattata alla finestra, e una foto piccola alla sua grandezza v
 
 ## Copiare l'immagine
 
-**Ctrl + C** (anche **Modifica > Copia l'immagine** e il menu del tasto destro) mette negli appunti l'immagine intera, nelle sue dimensioni reali e ruotata come la vedi, per incollarla in un altro programma; il file non viene segnato per la copia. Su un'animazione o un TIFF a pagine copia il fotogramma o la pagina mostrati, su un panorama a 360° la foto piatta, su un modello 3D o un disegno CAD l'immagine che farebbe **Salva come…**. Per copiare il file stesso, da incollare in una cartella, usa **Modifica > Copia il file**. Su X11 un'immagine oltre 16 MB non può andare negli appunti: salvala con **Salva come…**.
+**Ctrl + C** (anche **Modifica > Copia l'immagine** e il menu del tasto destro) mette negli appunti l'immagine intera, nelle sue dimensioni reali e ruotata come la vedi, per incollarla in un altro programma; il file non viene segnato per la copia. Su un'animazione o un TIFF a pagine copia il fotogramma o la pagina mostrati, su un panorama a 360° la foto piatta, su un modello 3D o un disegno CAD l'immagine che farebbe **Salva come…**. Aspetta **Immagine copiata** nella barra di stato prima di passare all'altro programma; su Linux incolla prima di chiudere EyeCanSee. Per copiare il file stesso, da incollare in una cartella, usa **Modifica > Copia il file**. Su X11 un'immagine oltre 16 MB non può andare negli appunti: salvala con **Salva come…**.
 
 ## La barra di stato del visore
 

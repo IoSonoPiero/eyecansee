@@ -59,7 +59,7 @@ In full: [docs/features.md](docs/features.md). The guide: [English](docs/help/en
 
 ### Windows
 
-From the [Microsoft Store](https://apps.microsoft.com/detail/9PK1598MXLBK), which keeps it up to date; also as an installer or a zip, from Uptodown, or with winget, Scoop and Chocolatey ([details](docs/download.md#windows)).
+From the [Microsoft Store](https://apps.microsoft.com/detail/9PK1598MXLBK), which keeps it up to date; also as an installer or a zip, from Uptodown or FossHub, or with winget, Scoop and Chocolatey ([details](docs/download.md#windows)).
 
 <a name="linux"></a>
 
@@ -127,9 +127,10 @@ EyeCanSee collects no personal data. It connects only to GitHub (optional compon
 
 ## Elsewhere
 
-<a href="https://alternativeto.net/software/eyecansee/about/?utm_source=badge&amp;utm_medium=referral"><img src="site/img/alternativeto-badge.svg" width="244" height="83" alt="EyeCanSee | AlternativeTo"></a>&nbsp;&nbsp;&nbsp;
-<a href="https://appimage.github.io/EyeCanSee/"><img src="site/img/appimage-badge.svg" width="244" height="83" alt="EyeCanSee | AppImage catalog"></a>&nbsp;&nbsp;&nbsp;
-<a href="https://portable-linux-apps.github.io/en/app/eyecansee.html"><img src="site/img/portable-linux-apps-badge.svg" width="244" height="83" alt="EyeCanSee | Portable Linux Apps"></a>
+<a href="https://alternativeto.net/software/eyecansee/about/?utm_source=badge&amp;utm_medium=referral"><img src="site/img/alternativeto-badge.svg" width="200" height="68" alt="EyeCanSee | AlternativeTo"></a>&nbsp;&nbsp;&nbsp;
+<a href="https://appimage.github.io/EyeCanSee/"><img src="site/img/appimage-badge.svg" width="200" height="68" alt="EyeCanSee | AppImage catalog"></a>&nbsp;&nbsp;&nbsp;
+<a href="https://portable-linux-apps.github.io/en/app/eyecansee.html"><img src="site/img/portable-linux-apps-badge.svg" width="200" height="68" alt="EyeCanSee | Portable Linux Apps"></a>
+<a href="https://www.fosshub.com/EyeCanSee.html"><img src="site/img/fosshub-badge.svg" width="200" height="68" alt="EyeCanSee | FossHub"></a>
 
 ## License
 

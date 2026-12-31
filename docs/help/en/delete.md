@@ -45,7 +45,7 @@ Every folder where you deleted something on a phone or a server (and on a USB st
 - Inside the trash you can look at the images, restore them (right-click, or **File** or **Edit** > **Restore**: they go back to the folder that holds the trash) or delete them for good. There, **Del** always deletes for good. Cut, Copy, Rename, the rotations, the editor, Save and Save as… are greyed out: restore the item first.
 - Right-click an empty spot inside the trash: **Restore all** and **Empty the trash…** (everything deleted forever, after a confirmation).
 - A trash left empty goes away together with its strip.
-- On some FTP servers a folder in the trash cannot be deleted for good: see [Known limits](limits.md).
+- On a server EyeCanSee deletes a folder for good only when it is sure that it is not a link to another folder, whose files would be lost. When an FTP server does not say, the deletion stops there and the message names the folder: open the server with SFTP, if it has it, and delete the folder from there.
 
 ![Deleting and the trash](../img/trash-strip.webp)
 
@@ -62,5 +62,5 @@ On Android phones, the trash of a folder also shows the photos and videos the ph
 - A photo's `.xmp` file (see [File information](metadata.md)) is deleted with it, into the same trash. In EyeCanSee's trash it takes the photo's name there ("IMG_0001 (2).CR2" with "IMG_0001 (2).CR2.xmp"), and **Restore** puts it back with the photo. In the system trash they are two items: restore both with your file manager.
 - The top folder of a disk, phone or server and the storage areas of a phone cannot be deleted.
 - A folder moved to another device, or merged into a folder with the same name, takes its trash along; a copy leaves it out.
-- On Linux, on an **NTFS** disk (for example an external disk also used with Windows), the Files app cannot restore from the trash. The files are still there: the confirmation reminds you, and [Known limits](limits.md) says how to restore them from a terminal.
+- On Linux, on an **NTFS** disk (for example an external disk also used with Windows), the Files app cannot restore from the trash. The files are still there, and you restore them from a terminal: `gio trash --list` shows what is in the trash, and `gio trash --restore "<trash:/// address from that line>"` puts a file back.
 - In a folder opened through the file manager's connection (on Linux), deleting follows the choice for phones and servers.

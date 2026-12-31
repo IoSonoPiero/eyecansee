@@ -30,7 +30,7 @@ pages![
     "model-3d", "model-export", "cad", "pdf", "editor", "editor-marquee", "editor-lines", "editor-draw", "editor-text", "editor-lens",
     "editor-stamps", "editor-cover", "editor-filters", "editor-crop", "editor-colors", "editor-save", "rotate", "save-as",
     "convert", "convert-video", "print", "copy-move", "rename", "delete", "new-image", "duplicates", "encrypt", "devices", "phone", "servers",
-    "server-manager", "passwords", "options", "updates", "components", "keyboard", "formats", "limits",
+    "server-manager", "passwords", "options", "updates", "components", "limits", "keyboard", "formats",
 ];
 
 /// The pictures of the pages: first those in English or without words, then for each language

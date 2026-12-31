@@ -75,6 +75,8 @@ Chiudi, la ✕ della finestra o Esc chiedono prima cosa fare:
 - **Non salvare**: chiude e dimentica le modifiche.
 - **Annulla**: torna alla pagina.
 
+Salva anche prima di uscire dalla sessione o di spegnere il computer: GNOME, e KDE con X11, chiudono EyeCanSee senza lasciargli il tempo di chiedere (vedi [Ruotare e riflettere](rotate.md)).
+
 ## Copiare negli appunti
 
 ![Copia](icon://copy) **Copia** (**Ctrl + C**) mette negli appunti tutto il risultato, a piena grandezza, da incollare in un altro programma. Sul disco non viene scritto niente. Con un oggetto selezionato **Ctrl + C** copia invece l'oggetto, per incollarlo nell'editor (vedi [Modificare un'immagine](editor.md)); il pulsante Copia copia sempre il risultato.

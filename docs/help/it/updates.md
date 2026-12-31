@@ -19,6 +19,8 @@ EyeCanSee può tenersi aggiornato da solo. Come, dipende da come l'hai installat
 
 Se chiudi EyeCanSee (la ✕ della finestra) mentre scarica da solo un aggiornamento all'avvio, **si chiude subito senza chiedere**: EyeCanSee non viene aggiornato, e l'aggiornamento si scarica di nuovo al prossimo avvio.
 
+Su Windows, se dopo un aggiornamento dalla 0.77 o dalla 0.78 trovi due EyeCanSee (succede con l'installer usato per tutti gli utenti, in una cartella scelta da te), avvia una volta l'installer della versione nuova e scegli **Installa per tutti gli utenti**. Poi togli la seconda copia, **EyeCanSee** in `%LOCALAPPDATA%\Programs\EyeCanSee`, da **Pannello di controllo > Programmi e funzionalità**.
+
 ## Controllare a mano
 
 **Aiuto > Controlla gli aggiornamenti** (![Controlla gli aggiornamenti](icon://download)) fa lo stesso controllo quando vuoi e dice com'è andata: che hai l'ultima versione, che una nuova è pronta (allora fai clic sul pulsante rosso), oppure perché questa copia non viene aggiornata da EyeCanSee (Flatpak, pacchetto Fedora, Scoop o una versione di sviluppo). Nella copia del Microsoft Store chiede allo Store. Se il controllo non riesce, dice perché.

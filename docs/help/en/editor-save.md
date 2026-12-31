@@ -75,6 +75,8 @@ Close, the window's ✕ or Esc first ask what to do:
 - **Don't save**: closes and forgets the changes.
 - **Cancel**: back to the page.
 
+Save also before you log out or shut down the computer: GNOME, and KDE with X11, close EyeCanSee without letting it ask (see [Rotating and flipping](rotate.md)).
+
 ## Copy to the clipboard
 
 ![Copy](icon://copy) **Copy** (**Ctrl + C**) puts the whole result, at full size, on the clipboard, to paste it into another program. Nothing is written to disk. With an object selected, **Ctrl + C** copies the object instead, to paste it in the editor (see [Editing an image](editor.md)); the Copy button always copies the result.

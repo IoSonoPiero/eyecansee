@@ -15,7 +15,7 @@ Se chiudi EyeCanSee (la ✕ della finestra) durante la ricerca, prima chiede. **
 
 Le cartelle del cestino e le cartelle nascoste restano fuori. Una cartella o un file raggiunti di nuovo tramite un collegamento contano una volta sola: sono lo stesso file, non una copia.
 
-Su alcuni server FTP un collegamento a una cartella si presenta uguale a una cartella (vedi [Limiti noti](limits.md)). Lì le sottocartelle che non si possono controllare restano fuori dalla ricerca, perché lo stesso file potrebbe comparire due volte: una riga sopra i risultati dice quante sono. Per cercare in una di loro, aprila e fai partire la ricerca da lì.
+Su alcuni server FTP un collegamento a una cartella si presenta uguale a una cartella. Lì le sottocartelle che non si possono controllare restano fuori dalla ricerca, perché lo stesso file potrebbe comparire due volte: una riga sopra i risultati dice quante sono. Per cercare in una di loro, aprila e fai partire la ricerca da lì.
 
 Su alcuni server FTP un collegamento a un file si presenta uguale al file, con lo stesso peso e la stessa data. Lì un file con lo stesso contenuto e la stessa data di un altro non è proposto come copia, perché potrebbe essere un collegamento a quello, ed eliminando l'altro si perderebbe l'unico file vero: una riga sopra i risultati dice quanti sono. Le copie con un'altra data sono proposte come sempre.
 

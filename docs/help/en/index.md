@@ -68,9 +68,9 @@
 - [Options](options.md)
 - [Updates](updates.md)
 - [Add-ons](components.md)
+- [Graphics card](limits.md)
 
 ## Reference
 
 - [Keyboard shortcuts](keyboard.md)
 - [Supported formats](formats.md)
-- [Known limits](limits.md)

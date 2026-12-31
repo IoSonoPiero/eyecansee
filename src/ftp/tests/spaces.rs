@@ -106,7 +106,7 @@ fn two_photos_copied_and_moved() {
 }
 
 /// SPC: the folder ` x` beside the link `x`: a copy brings the files of ` x`, not those where the
-/// link leads, which is left out and named; a move too, and it leaves ` x` on the server (`limits.md`).
+/// link leads, which is left out and named; a move too, and it leaves ` x` on the server.
 #[test]
 fn folder_beside_a_link_copied_and_moved() {
     for cut in [false, true] {

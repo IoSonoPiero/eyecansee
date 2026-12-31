@@ -1001,8 +1001,7 @@ pub(crate) mod tests {
         assert_eq!(size(decode_full(&jpeg(200, 150), "small.jpg").unwrap()), (200, 150));
     }
 
-    /// What the guide's known limits say: of an animation and of a TIFF with more pages the
-    /// viewer shows only the first frame or page.
+    /// Of an animation and of a TIFF with more pages only the first frame or page is decoded.
     #[test]
     fn first_frame_only() {
         use eframe::egui::Color32;

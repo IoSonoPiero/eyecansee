@@ -69,7 +69,7 @@ A photo opens fitted to the window, and a small photo at its real size, not enla
 
 ## Copying the image
 
-**Ctrl + C** (also **Edit > Copy image** and the right-click menu) puts the whole image on the clipboard, at its own size and turned as you see it, to paste it into another program; the file is not marked for a copy. On an animation or a TIFF with pages it copies the frame or page shown, on a 360° panorama the flat photo, on a 3D model or a CAD drawing the image **Save as…** would make. To copy the file itself, to paste it in a folder, use **Edit > Copy file**. On X11 an image larger than 16 MB cannot go on the clipboard: save it with **Save as…** instead.
+**Ctrl + C** (also **Edit > Copy image** and the right-click menu) puts the whole image on the clipboard, at its own size and turned as you see it, to paste it into another program; the file is not marked for a copy. On an animation or a TIFF with pages it copies the frame or page shown, on a 360° panorama the flat photo, on a 3D model or a CAD drawing the image **Save as…** would make. Wait for **Image copied** in the status bar before going to the other program; on Linux, paste before closing EyeCanSee. To copy the file itself, to paste it in a folder, use **Edit > Copy file**. On X11 an image larger than 16 MB cannot go on the clipboard: save it with **Save as…** instead.
 
 ## The status bar of the viewer
 

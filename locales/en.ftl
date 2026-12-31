@@ -970,7 +970,7 @@ graphics-broken-text = A start with Vulkan ended before showing the window, and 
 graphics-no-window = EyeCanSee could not open its window: the graphics card's driver does not work.
     Update it from the website of the computer's maker or of the graphics card's maker, then start EyeCanSee again.
 graphics-no-window-linux = EyeCanSee could not open its window with this graphics card.
-    What to try is in the guide, Known limits, Graphics card: https://github.com/IoSonoPiero/eyecansee/blob/main/docs/help/en/limits.md
+    What to try is in the guide, Graphics card: https://github.com/IoSonoPiero/eyecansee/blob/main/docs/help/en/limits.md
 
 devices = Devices
 servers = Servers
@@ -1260,7 +1260,7 @@ restore-replace = Replace
 restore-keep-both = Keep both
 restore-merge = Merge
 delete-ntfs = This is an **NTFS disk**: the Files app (Nautilus) cannot restore from its trash.
-    The file can still be restored: the guide (F1), in Known limits, says how.
+    The file can still be restored: the guide (F1), in Deleting and the trash, says how.
 
 opt-check-updates = Check for updates at startup
 opt-check-updates-hint = When EyeCanSee starts, it asks GitHub for the latest release. A newer version is downloaded in the background and checked; it is installed only when you click "Install … and restart". This applies to the Windows copies (installer and zip) and to the AppImage. The copy from the Microsoft Store asks the Store instead, and the button opens its page.

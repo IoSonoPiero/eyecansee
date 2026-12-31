@@ -68,9 +68,9 @@
 - [Opzioni](options.md)
 - [Aggiornamenti](updates.md)
 - [Componenti aggiuntivi](components.md)
+- [Scheda video](limits.md)
 
 ## Riferimento
 
 - [Scorciatoie da tastiera](keyboard.md)
 - [Formati supportati](formats.md)
-- [Limiti noti](limits.md)

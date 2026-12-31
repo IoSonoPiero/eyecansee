@@ -99,7 +99,7 @@ Ogni volta che la pagina si apre, la scelta riparte da **Tutti**.
 
 - JPEG, Radiance HDR e un PDF con perdita non hanno la trasparenza: le parti trasparenti diventano bianche. La pagina lo dice.
 - Un'icona (ICO) contiene al massimo 256 × 256 pixel: un'immagine più grande viene ridotta. La pagina lo dice.
-- Un'immagine animata (GIF, WebP, APNG, AVIF) viene salvata come un'immagine sola: dal visore il fotogramma che si sta guardando, a piena qualità; dalla griglia il primo. Se il visore mostra solo il primo (vedi [Limiti noti](limits.md)), viene salvato quello. La pagina lo dice.
+- Un'immagine animata (GIF, WebP, APNG, AVIF) viene salvata come un'immagine sola: dal visore il fotogramma che si sta guardando, a piena qualità; dalla griglia il primo. Se il visore mostra solo il primo, come per un AVIF, viene salvato quello. La pagina lo dice.
 - Un modello glTF che mette una sua parte più volte nella gerarchia, cosa che il formato non permette, mostra quella parte una volta sola: il file nuovo la contiene una volta sola, e la pagina lo dice.
 - Un'immagine più lunga di 65500 pixel su un lato va in un PDF solo con **Senza perdita**: altrimenti la pagina dice che è troppo grande.
 - Un PDF può arrivare a 1 GB. Se risulta più grande non viene creato, e la pagina lo dice: scegli una qualità più bassa, o salva meno pagine.
