@@ -25,5 +25,4 @@ Su Linux EyeCanSee comunica con il telefono direttamente via USB, senza quel dri
 
 - [mtp-rs #52](https://github.com/vdavid/mtp-rs/issues/52): il blocco dopo una cancellazione, segnalato da EyeCanSee alla libreria che usa per i telefoni.
 - [mtp-rs #43](https://github.com/vdavid/mtp-rs/issues/43): un'attesa di 135 s, con Esplora file che non rispondeva nello stesso momento.
-- [XDA: blocco MTP rinominando](https://xdaforums.com/t/q-mtp-mode-freeze-on-renaming-file-folder.2155438/): Esplora file fermo per 5 min 37 s dopo una rinomina (in inglese).
 - [Microsoft Q&A: rinominare un file via MTP è lento](https://learn.microsoft.com/en-us/answers/questions/2576612/it-takes-long-time-to-rename-a-file-under-mtp-in-w?forum=windows-all) (in inglese).

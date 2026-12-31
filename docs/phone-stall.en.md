@@ -25,5 +25,4 @@ On Linux EyeCanSee talks to the phone directly over USB, without that driver.
 
 - [mtp-rs #52](https://github.com/vdavid/mtp-rs/issues/52): the stall after a delete, reported by EyeCanSee to the library it uses for phones.
 - [mtp-rs #43](https://github.com/vdavid/mtp-rs/issues/43): a 135 s wait, with File Explorer not responding at the same time.
-- [XDA: MTP freeze on renaming](https://xdaforums.com/t/q-mtp-mode-freeze-on-renaming-file-folder.2155438/): File Explorer frozen for 5 min 37 s after a rename.
 - [Microsoft Q&A: renaming a file over MTP takes long](https://learn.microsoft.com/en-us/answers/questions/2576612/it-takes-long-time-to-rename-a-file-under-mtp-in-w?forum=windows-all)
