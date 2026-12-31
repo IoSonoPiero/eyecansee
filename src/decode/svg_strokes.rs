@@ -214,7 +214,9 @@ impl Strokes {
     /// The corners of `bounds` drawn with `transform`, and `width` pixels of stroke around them,
     /// within `REACH_MOST`; numbers that are not numbers are too far as well.
     fn reach(&mut self, bounds: tiny_skia::Rect, transform: Transform, width: f32) -> Result<(), TooMuch> {
-        let far = corners(bounds, transform).iter().map(|p| p.x.abs().max(p.y.abs())).fold(0.0, f32::max) + width;
+        // `f32::max` would pass over a corner that is not a number.
+        let farther = |far: f32, v: f32| if v.is_nan() || v > far { v } else { far };
+        let far = corners(bounds, transform).iter().flat_map(|p| [p.x.abs(), p.y.abs()]).fold(0.0, farther) + width;
         self.reach = self.reach.max(far);
         if far <= REACH_MOST { Ok(()) } else { Err(TooMuch::Reach) }
     }
@@ -333,6 +335,94 @@ mod tests {
         // A background far larger than the picture, a line that leaves it, a stroke that covers it.
         for body in [r#"<rect x="-1e5" y="-1e5" width="2e5" height="2e5"/>"#, r#"<path stroke="red" d="M0 0L1e6 3e6"/>"#, r#"<path stroke="red" stroke-width="1e4" d="M0 0L100 100"/>"#] {
             assert!(said(body).is_ok(), "{body}");
+        }
+    }
+
+    /// E.65: a corner that is not a number (`f32::max` passes over it) is too far as well.
+    #[test]
+    fn e65_a_corner_that_is_no_number_is_too_far() {
+        let square = tiny_skia::Rect::from_ltrb(0.0, 0.0, 1.0, 1.0).unwrap();
+        let reach = |t: Transform| Strokes::default().reach(square, t, 0.0);
+        assert_eq!(reach(Transform::identity()), Ok(()));
+        let (nan, inf) = (f32::NAN, f32::INFINITY);
+        // All the corners, one number of each, only some corners (infinite times 0).
+        for t in [[nan; 6], [1.0, 0.0, 0.0, 1.0, nan, 0.0], [1.0, 0.0, 0.0, 1.0, 0.0, nan], [1.0, 0.0, 0.0, inf, 0.0, 0.0], [inf, 0.0, 0.0, 1.0, 0.0, 0.0]] {
+            let [sx, ky, kx, sy, tx, ty] = t;
+            assert_eq!(reach(Transform::from_row(sx, ky, kx, sy, tx, ty)), Err(TooMuch::Reach), "{t:?}");
+        }
+        // As a file says it: scales whose product is infinite, and one more, 0 times it. It was
+        // said to reach nowhere.
+        let scales = r#"<g transform="scale(1e30)">"#.repeat(3) + r#"<rect width="1" height="1"/></g></g></g>"#;
+        assert_eq!(said(&scales).err(), Some(TooMuch::Reach));
+    }
+
+    /// What `far_drawing` can put on its layer FAR.
+    const FAR_KINDS: [&str; 9] = ["a solid", "a filled hatch", "a hatch of lines", "a dashed line", "a thick line", "a circle", "a small text", "a huge text", "a picture"];
+
+    /// A made-up drawing of 100 units, with on a layer off in the file one thing of each kind that
+    /// reaches `d` units, around the drawing or (`away`) on one side of it.
+    fn far_drawing(kind: &str, d: f64, away: bool) -> crate::cad::Drawing {
+        let (lo, hi) = if away { (d * 0.9, d) } else { (-d, d) };
+        let ring = format!("10\n{lo:e}\n20\n{lo:e}\n10\n{hi:e}\n20\n{lo:e}\n10\n{hi:e}\n20\n{hi:e}\n10\n{lo:e}\n20\n{hi:e}\n");
+        let hatch = |name: &str, solid: u8, lines: &str| format!("0\nHATCH\n8\nFAR\n10\n0\n20\n0\n30\n0\n2\n{name}\n70\n{solid}\n71\n0\n91\n1\n92\n2\n72\n0\n73\n1\n93\n4\n{ring}97\n0\n75\n0\n76\n1\n{lines}98\n0\n");
+        let line = |more: &str| format!("0\nLINE\n8\nFAR\n{more}10\n{lo:e}\n20\n{lo:e}\n30\n0\n11\n{hi:e}\n21\n{hi:e}\n31\n0\n");
+        let text = |h: f64| format!("0\nTEXT\n8\nFAR\n10\n{lo:e}\n20\n{hi:e}\n30\n0\n40\n{h:e}\n50\n30\n1\nFAR AWAY\n");
+        let entity = match kind {
+            "a solid" => format!("0\nSOLID\n8\nFAR\n10\n{lo:e}\n20\n{lo:e}\n30\n0\n11\n{hi:e}\n21\n{lo:e}\n31\n0\n12\n{lo:e}\n22\n{hi:e}\n32\n0\n13\n{hi:e}\n23\n{hi:e}\n33\n0\n"),
+            "a filled hatch" => hatch("SOLID", 1, ""),
+            "a hatch of lines" => hatch("MADEUP", 0, &format!("52\n0\n41\n1\n77\n0\n78\n1\n53\n45\n43\n0\n44\n0\n45\n0\n46\n{:e}\n79\n0\n", d / 10.0)),
+            "a dashed line" => line(&format!("6\nDASHED\n48\n{:e}\n", d / 1000.0)),
+            "a thick line" => line("370\n211\n"),
+            "a circle" => format!("0\nCIRCLE\n8\nFAR\n10\n{:e}\n20\n0\n30\n0\n40\n{:e}\n", (lo + hi) / 2.0, (hi - lo) / 2.0),
+            "a small text" => text(1.0),
+            "a huge text" => text(d / 10.0),
+            // The rest of its layer; the picture is put below.
+            _ => line(""),
+        };
+        let dxf = format!("0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n70\n1\n0\nLTYPE\n2\nDASHED\n70\n0\n3\nmade up\n72\n65\n73\n2\n40\n15\n49\n10\n74\n0\n49\n-5\n74\n0\n0\nENDTAB\n0\nTABLE\n2\nLAYER\n70\n2\n0\nLAYER\n2\nNEAR\n70\n0\n62\n1\n6\nCONTINUOUS\n0\nLAYER\n2\nFAR\n70\n0\n62\n-3\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nNEAR\n10\n0\n20\n0\n30\n0\n11\n100\n21\n50\n31\n0\n{entity}0\nENDSEC\n0\nEOF\n");
+        let mut drawing = crate::cad::read(dxf.as_bytes(), "far.dxf").unwrap();
+        if kind == "a picture" {
+            let mut png = Vec::new();
+            image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+            let png: std::sync::Arc<str> = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png).into();
+            let place = crate::cad::Item::Image { corners: [[lo, lo], [hi, lo], [hi, hi], [lo, hi]], png };
+            *std::sync::Arc::make_mut(&mut drawing.items).last_mut().unwrap() = place;
+        }
+        drawing
+    }
+
+    /// The views of `drawing` the program makes: as in the file, FAR turned on, off again, and
+    /// only FAR.
+    fn far_views(drawing: &crate::cad::Drawing) -> [crate::cad::Drawing; 4] {
+        let far = drawing.layers.iter().position(|l| l.name == "FAR").unwrap();
+        let with = |near: bool, on: bool| (0..drawing.layers.len()).map(|i| if i == far { on } else { near }).collect::<Vec<_>>();
+        let on = drawing.with_layers(&with(true, true));
+        assert!(on.shown_items().count() > drawing.shown_items().count(), "nothing turned on");
+        [drawing.clone(), on.clone(), on.with_layers(&with(true, false)), drawing.with_layers(&with(false, true))]
+    }
+
+    /// E.64: a CAD drawing is not looked at by `drawable`, as what it draws is inside its picture:
+    /// also what is on a layer off in the file, however far, when it is turned on. The box is made
+    /// larger (`Drawing::with_layers`), whole and zoomed as much as the viewer can (100 times, on a
+    /// screen of 4 pixels a point). Looked at only, never drawn: drawn by mistake it would close the
+    /// whole test run.
+    #[test]
+    fn e64_a_far_thing_on_a_layer_turned_on_stays_in_the_picture() {
+        const SIDE: f32 = crate::decode::CAD_SIDE as f32;
+        for kind in FAR_KINDS {
+            for (times, away) in [1e6, 1e9, 1e12, 1e30, 1e300].into_iter().flat_map(|t| [(t, false), (t, true)]) {
+                for (view, d) in far_views(&far_drawing(kind, 100.0 * times, away)).iter().enumerate() {
+                    for zoom in [1.0, 400.0_f32] {
+                        let part = (zoom > 1.0).then_some([f64::from(SIDE) / 2.0, f64::from(SIDE) / 2.0, 5.0, 5.0]);
+                        let svg = d.svg_part(crate::decode::CAD_SIDE, 1.0 / zoom, part).unwrap();
+                        let tree = usvg::Tree::from_data(svg.as_bytes(), &crate::cad_svg::options()).unwrap();
+                        let at = part.map_or(Transform::identity(), |[x, y, ..]| Transform::from_row(zoom, 0.0, 0.0, zoom, -x as f32 * zoom, -y as f32 * zoom));
+                        let mut all = Strokes::default();
+                        let within = all.nodes(tree.root(), Place { transform: at, picture: Some([SIDE; 2]), boxed: false, stroked: true });
+                        assert!(within.is_ok() && all.reach < 1.5 * SIDE * zoom, "{kind} {times:e} times as far, away {away}, view {view}, zoom {zoom}: {within:?}, {all:?}");
+                    }
+                }
+            }
         }
     }
 
