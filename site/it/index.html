@@ -74,91 +74,64 @@
   <h2>Scarica</h2>
   <div class="get">
     <div class="way" id="windows">
-      <div class="who"><h3>Windows</h3><p>Microsoft Store, Uptodown, FossHub, installer, zip, winget, Scoop o Chocolatey</p></div>
+      <div class="who"><h3>Windows</h3></div>
       <div class="how">
         <a class="store" href="https://apps.microsoft.com/detail/9PK1598MXLBK"><picture><source srcset="../img/store-badge-it-light.svg" media="(prefers-color-scheme: dark)"><img src="../img/store-badge-it.svg" width="176" height="48" alt="Scarica da Microsoft Store"></picture></a>
-        <a class="store" href="https://eyecansee.it.uptodown.com/windows"><img src="../img/uptodown-badge.png" width="135" height="48" alt="Scaricalo da Uptodown"></a>
         <a class="button" href="https://www.fosshub.com/EyeCanSee.html">FossHub</a>
-        <p>Lo Store è la strada consigliata: il pacchetto è firmato da Microsoft, e lo Store lo tiene aggiornato.</p>
-        <p>Su Uptodown trovi lo stesso installer della release. Su FossHub trovi i link ai file della release.</p>
-        <p>In alternativa, dall'<a href="https://github.com/IoSonoPiero/eyecansee/releases/latest">ultima release</a>, l'installer (<code>-setup.exe</code>, senza diritti di amministratore) o lo zip da estrarre dove vuoi; entrambi si aggiornano da soli.</p>
+        <a class="store" href="https://eyecansee.it.uptodown.com/windows"><img src="../img/uptodown-badge.png" width="135" height="48" alt="Scaricalo da Uptodown"></a>
+        <p>La strada consigliata è il Microsoft Store, che lo tiene aggiornato.</p>
+        <p>Installer o zip, dall'<a href="https://github.com/IoSonoPiero/eyecansee/releases/latest">ultima release</a>: si aggiornano da soli.</p>
         <p>Con <a href="https://learn.microsoft.com/windows/package-manager/winget/">winget</a>:</p>
 <pre><code>winget install --id IoSonoPiero.EyeCanSee -e</code></pre>
-        <p><code>winget upgrade --id IoSonoPiero.EyeCanSee -e</code> lo aggiorna.</p>
         <p>Con <a href="https://scoop.sh">Scoop</a>:</p>
 <pre><code>scoop bucket add iosonopiero https://github.com/IoSonoPiero/scoop-bucket
 scoop install iosonopiero/eyecansee</code></pre>
-        <p><code>scoop update eyecansee</code> lo aggiorna.</p>
-        <p>Con <a href="https://community.chocolatey.org/packages/eyecansee">Chocolatey</a>, da un terminale aperto come amministratore:</p>
+        <p>Con <a href="https://community.chocolatey.org/packages/eyecansee">Chocolatey</a>, come amministratore:</p>
 <pre><code>choco install eyecansee</code></pre>
-        <p><code>choco upgrade eyecansee</code> lo aggiorna.</p>
       </div>
     </div>
     <div class="way" id="flatpak">
-      <div class="who"><h3>Flatpak</h3><p>Tutte le distribuzioni Linux, Fedora Atomic compresa</p></div>
+      <div class="who"><h3>Flatpak</h3><p>Tutte le distribuzioni Linux</p></div>
       <div class="how">
         <a class="button" href="https://flatpak.eyecansee.app/eyecansee.flatpakref">Scarica per il centro software</a>
-        <p>Il browser scarica un piccolo file: aprilo e il centro software propone EyeCanSee, dal suo repository firmato dallo sviluppatore. Oppure da terminale:</p>
+        <p>Oppure da terminale:</p>
 <pre><code>flatpak install https://flatpak.eyecansee.app/eyecansee.flatpakref</code></pre>
-        <p>Flatpak non è configurato? Prima segui <a href="https://flathub.org/setup">la guida per la tua distribuzione</a>. Altro sulla <a href="https://flatpak.eyecansee.app/">pagina del Flatpak</a> (in inglese).</p>
       </div>
     </div>
     <div class="way" id="fedora">
       <div class="who"><h3>Fedora Workstation</h3><p>Fedora 43 e successive</p></div>
       <div class="how">
-        <p>Dal <a href="https://copr.fedorainfracloud.org/coprs/iosonopiero/eyecansee/">repository COPR</a>: gli aggiornamenti arrivano insieme a quelli del sistema.</p>
+        <p>Dal <a href="https://copr.fedorainfracloud.org/coprs/iosonopiero/eyecansee/">repository COPR</a>:</p>
 <pre><code>sudo dnf copr enable iosonopiero/eyecansee
 sudo dnf install eyecansee</code></pre>
-        <p>Per le foto HEIC serve anche <code>libheif-freeworld</code> di <a href="https://rpmfusion.org/">RPM Fusion</a>.</p>
       </div>
     </div>
     <div class="way" id="appimage">
-      <div class="who"><h3>AppImage</h3><p>Senza installazione, Linux dal 2022 in poi</p></div>
+      <div class="who"><h3>AppImage</h3><p>Linux dal 2022 in poi</p></div>
       <div class="how">
-        <p>Il file <code>.AppImage</code> dell'<a href="https://github.com/IoSonoPiero/eyecansee/releases/latest">ultima release</a>: rendilo eseguibile e avvialo, non c'è altro da installare. Si aggiorna da solo.</p>
-        <p>Per averlo nel menu delle applicazioni, aprilo con <a href="https://flathub.org/apps/it.mijorus.gearlever">Gear Lever</a>: si aggiorna da solo anche lì.</p>
-        <p>Oppure da <a href="https://portable-linux-apps.github.io/en/app/eyecansee.html">Portable Linux Apps</a>, con <a href="https://github.com/ivan-hc/AM">AppMan</a>: <code>appman -i eyecansee</code>.</p>
+        <p>Dall'<a href="https://github.com/IoSonoPiero/eyecansee/releases/latest">ultima release</a>: rendilo eseguibile e avvialo. Si aggiorna da solo.</p>
+        <p>Da <a href="https://portable-linux-apps.github.io/en/app/eyecansee.html">Portable Linux Apps</a>, con <a href="https://github.com/ivan-hc/AM">AppMan</a>: <code>appman -i eyecansee</code></p>
       </div>
     </div>
   </div>
+  <p><a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/download.md">Altro su installazione e aggiornamenti</a> (in inglese)</p>
 </section>
 
 <section id="features">
   <h2>Cosa fa</h2>
   <div class="cards">
-    <div class="card"><h3>Tutto si sfoglia allo stesso modo</h3><p>Cartelle, dischi esterni e chiavette, server SFTP, FTP e FTPS, telefoni Android e fotocamere via USB. Niente importazione e nessun database: apri una cartella e le foto sono lì. Con i segnalibri ci torni con un clic.</p></div>
-    <div class="card"><h3>Visore</h3><p>Zoom, immagini precaricate, GIF, WebP e PNG animate che si muovono, pagine dei TIFF da sfogliare, il breve video delle foto in movimento, dati dello scatto (fotocamera, esposizione, data, posizione sulla mappa), video con l'audio, e carosello a tutto schermo.</p></div>
-    <div class="card"><h3>Copia tra dispositivi</h3><p>Copia e sposta dal telefono a un disco o a un server e ritorno, rinomina, elimina con un cestino su ogni dispositivo. Cifra file e cartelle con una password, nel formato aperto age.</p></div>
-    <div class="card"><h3>Converti</h3><p>Immagini in JPEG, PNG, WebP, AVIF, TIFF e altri formati, una o tante alla volta, in qualunque cartella, anche su un telefono o un server; video con FFmpeg, sulla scheda video, conservando i metadati e la traccia GPS di dashcam e droni; file audio in MP3, AAC, Opus, FLAC, WAV od Ogg Vorbis, conservando i tag. Un video ruotato nel visore o nella griglia si salva in pochi secondi, senza ricodificarlo. Tante foto ridimensionate con un clic dal menù del clic destro, alle misure che scegli nelle Opzioni: le copie vanno accanto agli originali, nel loro formato e con i loro metadati.</p></div>
-    <div class="card"><h3>Duplicati</h3><p>Trova foto, video e file audio identici in una cartella e nelle sue sottocartelle, su qualsiasi dispositivo, e ne tiene sempre almeno una copia.</p></div>
-    <div class="card"><h3>Formati</h3><p>HEIC, AVIF, JPEG XL, PSD, RAW delle fotocamere di molte marche e i formati meno comuni con ImageMagick. Leggero da scaricare: motore video, FFmpeg, motore CAD, motore PDF e, su Windows, formati meno comuni sono componenti aggiuntivi, che scarichi solo se ti servono. In italiano e in inglese, tema chiaro e scuro.</p></div>
-    <div class="card full"><h3>Editor delle immagini</h3><p>Frecce, testo, forme, numeri di passaggio e timbri sulle immagini, riquadri pieni che coprono i dati sensibili senza lasciarne niente nell'immagine salvata, filtri, ritaglio e rotazione; anche su telefoni e server. <a href="#editor">Di più sull'editor</a>.</p></div>
-    <div class="card half"><h3>Modelli 3D, STEP e IGES</h3><p>STL, OBJ, PLY, glTF, FBX, 3MF e altri, gli edifici IFC, e STEP, IGES e BREP dei CAD meccanici, con un motore scaricato una volta sola. Si vedono con colori e texture, disegnati dalla scheda video, e si esportano in glTF, OBJ, PLY o STL.</p></div>
-    <div class="card half"><h3>Disegni CAD: DWG, DXF e HP-GL</h3><p>DWG e DXF di AutoCAD e degli altri CAD e file HP-GL per plotter, nitidi a ogni ingrandimento, con livelli, quote, testi e la misura reale del disegno; si esportano come immagine, SVG, o da DWG a DXF e viceversa.</p></div>
-    <div class="card full"><h3>Documenti PDF e stampa</h3><p>I documenti PDF nella griglia e nel visore, con un motore scaricato una volta sola: pagine una sotto l'altra, testo da selezionare, copiare e cercare, livelli, e la password chiesta quando serve. Immagini e PDF si stampano uno o tanti insieme, e EyeCanSee mostra prima ogni foglio.</p></div>
+    <div class="card"><h3>Sfoglia</h3><p>Cartelle, dischi esterni, server (SFTP, FTP e FTPS), telefoni Android e fotocamere. Niente importazione e nessun database.</p></div>
+    <div class="card"><h3>Guarda</h3><p>Foto, RAW delle fotocamere, immagini animate e video con l'audio, con zoom, dati dello scatto e carosello a tutto schermo.</p></div>
+    <div class="card"><h3>Ordina</h3><p>Copia e sposta tra i dispositivi, un cestino su ogni dispositivo, ricerca dei duplicati. Cifra file e cartelle con una password, nel formato aperto age.</p></div>
+    <div class="card"><h3>Converti</h3><p>Immagini, video e file audio, uno o tanti alla volta. I video sulla scheda video, con FFmpeg.</p></div>
+    <div class="card"><h3>Modelli 3D e CAD</h3><p>STL, OBJ, glTF, IFC, STEP, IGES, DWG, DXF e altri, da guardare, misurare ed esportare.</p></div>
+    <div class="card"><h3>PDF e stampa</h3><p>Testo da selezionare, copiare e cercare. Immagini e PDF si stampano uno o tanti insieme.</p></div>
+    <div class="card full" id="editor">
+      <div><h3>Editor delle immagini</h3><p>Frecce, testo, forme, numeri di passaggio, timbri, filtri, ritaglio e rotazione. I riquadri pieni coprono i dati sensibili senza lasciarne niente nell'immagine salvata.</p></div>
+      <a href="../img/editor.png"><img class="shot" src="../img/editor.png" width="800" height="533" loading="lazy" alt="L'editor delle immagini su una foto di montagna: un fumetto, un'ellisse rossa attorno a un escursionista, due numeri di passaggio uniti da una linea tratteggiata, un testo e un timbro con il segno di spunta, con gli strumenti in una colonna a sinistra"></a>
+    </div>
   </div>
-</section>
-
-<section id="editor">
-  <h2>Editor delle immagini</h2>
-  <img class="shot" src="../img/editor.png" width="800" height="533" loading="lazy" alt="L'editor delle immagini su una foto di montagna: un fumetto, un'ellisse rossa attorno a un escursionista, due numeri di passaggio uniti da una linea tratteggiata, un testo e un timbro con il segno di spunta, con gli strumenti in una colonna a sinistra">
-  <p>Ctrl+E apre un'immagine nell'editor, anche su un telefono o un server. Il salvataggio scrive una copia accanto all'originale con i suoi metadati, oppure sovrascrive l'originale dopo averlo messo in un cestino. Scegli tu quale dei due fa Ctrl+S, e se dopo il salvataggio l'editor resta aperto o ti riporta alle miniature o al visore. Ctrl+C lo copia per incollarlo in un'altra app.</p>
-  <div class="cards">
-    <div class="card"><h3>Annota</h3><p>Linee e frecce (anche curve), rettangoli, ellissi, mano libera, evidenziatore, riflettore, testo (anche lungo una curva), fumetti, numeri di passaggio, timbri e una lente.</p></div>
-    <div class="card"><h3>Copri i dati sensibili</h3><p>Riquadri pieni: nell'immagine salvata non resta niente di ciò che coprono. I dati della foto, come il luogo dello scatto, si scelgono a parte quando salvi.</p></div>
-    <div class="card"><h3>Modifica, poi salva</h3><p>Filtri su una parte o su tutta l'immagine, selezione per copiare, tagliare e incollare, ritaglio e rotazione di qualsiasi angolo, contagocce. Tutto si sposta e si annulla finché non salvi.</p></div>
-  </div>
-</section>
-
-<section id="guide">
-  <h2>Guida illustrata</h2>
-  <a href="../img/guide.png"><img class="shot" src="../img/guide.webp" width="800" height="533" loading="lazy" alt="La guida dentro EyeCanSee: il sommario a sinistra e, a destra, una pagina sull'editor delle immagini con la sua immagine"></a>
-  <p>Premi F1 in qualunque momento: la guida si apre dentro EyeCanSee sulla pagina di ciò che hai davanti, che sia la griglia, il visore, l'editor con lo strumento in uso, una finestra o la barra degli indirizzi. Premendo di nuovo F1 si chiude; Aiuto &gt; Guida apre il sommario.</p>
-  <div class="cards">
-    <div class="card"><h3>Ogni funzione, con le immagini</h3><p>48 pagine in italiano e in inglese, dai primi passi alle scorciatoie da tastiera e ai formati supportati, con le schermate del programma.</p></div>
-    <div class="card"><h3>Cerca in tutte le pagine</h3><p>Il campo di ricerca è pronto appena la guida si apre. Cerca in tutte le pagine senza badare a maiuscole e accenti, ed evidenzia le parole trovate.</p></div>
-    <div class="card"><h3>Come in un browser</h3><p>Indietro e avanti, collegamenti da una pagina all'altra, il sommario sempre a portata di mano. Le stesse pagine si leggono anche <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/help/it/index.md">su GitHub</a>.</p></div>
-  </div>
+  <p id="guide"><a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/help/it/index.md">Guida illustrata</a></p>
 </section>
 
 <section id="screenshots">
@@ -182,9 +155,8 @@ sudo dnf install eyecansee</code></pre>
 <section id="trust">
   <h2>Fiducia</h2>
   <ul class="trust">
-    <li>L'installer, lo zip e l'AppImage di ogni release sono firmati con <a href="https://jedisct1.github.io/minisign/">minisign</a>, il Flatpak nel suo repository, e il programma installa solo aggiornamenti con una firma valida.</li>
-    <li>Gratuito e open source, licenza <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/LICENSE">GPL-3.0-or-later</a>.</li>
-    <li>Niente pubblicità, nessun account, e l'app non raccoglie dati personali. Solo se dici sì, conta le copie in uso: al massimo una volta al giorno legge un piccolo file su GitHub, uno per ogni versione e tipo di copia. Il sito conta le visite senza cookie: vedi l'<a href="https://github.com/IoSonoPiero/eyecansee/blob/main/PRIVACY.md">informativa sulla privacy</a> (in inglese).</li>
+    <li>Gratuito e open source, licenza <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/LICENSE">GPL-3.0-or-later</a>. Ogni release è firmata.</li>
+    <li>Niente pubblicità, nessun account, e l'app non raccoglie dati personali: <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/PRIVACY.md">informativa sulla privacy</a> (in inglese).</li>
     <li>Lavoro nell'informatica da oltre 25 anni, dal software per le banche alle infrastrutture Linux e Docker in produzione. Decido io cosa fa EyeCanSee e come si comporta, e provo ogni versione su dispositivi veri. <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/README.md#use-of-ai">Come è fatto EyeCanSee</a> (in inglese).</li>
   </ul>
 </section>

@@ -53,13 +53,15 @@ Website: [eyecansee.app](https://eyecansee.app/)
 
 ![The illustrated guide inside the program: its contents and the page about the image editor](docs/screenshots/guide.webp)
 
-In full: [docs/features.md](docs/features.md). The guide: [English](docs/help/en/index.md), [Italiano](docs/help/it/index.md). Planned: [ROADMAP.md](ROADMAP.md).
+Formats: JPEG, PNG, HEIC, AVIF, JPEG XL, SVG, PSD, Camera RAW, STL, glTF, STEP, IFC, DWG, DXF, PDF and [others](docs/help/en/formats.md).
+
+In full: [docs/features.md](docs/features.md). Planned: [ROADMAP.md](ROADMAP.md). Tried with: [phones](docs/phones.md), [servers](docs/servers.md).
 
 ## Download
 
 ### Windows
 
-From the [Microsoft Store](https://apps.microsoft.com/detail/9PK1598MXLBK), which keeps it up to date; also as an installer or a zip, from Uptodown or FossHub, or with winget, Scoop and Chocolatey ([details](docs/download.md#windows)).
+From the [Microsoft Store](https://apps.microsoft.com/detail/9PK1598MXLBK), which keeps it up to date; also as an installer or a zip, from FossHub or Uptodown, or with winget, Scoop and Chocolatey ([details](docs/download.md#windows)).
 
 <a name="linux"></a>
 
@@ -81,31 +83,19 @@ The Windows installer, the zip and the AppImage update themselves and are signed
 
 Small to download: the video engine, FFmpeg, the CAD engine, the PDF engine and, on Windows, the less common formats are add-ons, downloaded only if you need them.
 
-## Formats
+## Help and bug reports
 
-- **Images**: JPEG, PNG, WebP, GIF, BMP, TIFF, HEIC, AVIF, JPEG XL, SVG, PSD, Camera RAW and others.
-- **3D models**: STL, 3MF, OBJ, PLY, glTF, FBX, IFC, STEP and others.
-- **CAD drawings**: DWG, DXF and HP-GL.
-- **PDF documents**, with an engine downloaded once.
-
-[All the formats](docs/help/en/formats.md).
+Press F1 in the program for the illustrated guide, or read it here: [English](docs/help/en/index.md), [Italiano](docs/help/it/index.md). Bug reports and suggestions go in the [issues](https://github.com/IoSonoPiero/eyecansee/issues). Please report security problems privately: see [SECURITY.md](SECURITY.md).
 
 ## About
 
-I have worked in IT for over 25 years. I wrote software for banks, where a wrong figure is a real problem, and I designed from scratch management programs used every day by people who are not technical. I design and run Linux and Docker infrastructure in production: automated releases, tested backups, security. I worked for companies in the space and defence sectors, in closed, offline environments, where every change must be traced and tested before it goes in.
+Over 25 years in IT: software for banks, management programs designed from scratch, Linux and Docker infrastructure in production.
 
-EyeCanSee is made with the same method. I decide what it does and how it behaves. Every version goes through thousands of automated tests on Linux and Windows and my trials on real devices; scheduled versions also go through a security audit of the code. Every release is signed, and nothing is released without my go-ahead.
-
-Bug reports and suggestions are welcome in the [issues](https://github.com/IoSonoPiero/eyecansee/issues).
+I decide what EyeCanSee does and how it behaves. Every release is signed, and nothing is released without my go-ahead.
 
 ### Use of AI
 
-EyeCanSee is developed with [Claude Code](https://claude.com/claude-code), Anthropic's coding agent. I decide what the program does and how it behaves, and nothing is released without my go-ahead. On my instructions the agent writes almost all of the code, the automated tests and the documentation, guide included, and almost every commit says so in its `Co-Authored-By` line. I check what the program does, and the code is checked by the tests and the audits described below.
-
-- **By hand**: I try every new feature on Fedora and on Windows, on my own computers, disks, servers and phones, before the release that brings it. The [phones](docs/phones.md) and [servers](docs/servers.md) it was tried with are listed in their pages.
-- **Automated tests**: more than 3,000 on Linux and more than 2,300 on Windows, run at every push to `main` together with Clippy (warnings are errors) and `cargo deny` (known vulnerabilities and licences), which also runs every Monday: see the [Actions](https://github.com/IoSonoPiero/eyecansee/actions). A defect that a test can reproduce gets its test first, which must fail before the fix.
-- **Code audits**: since version 0.77.0, before each scheduled release separate AI agents, in sessions of their own, read the code area by area (ten areas today, one of them security) and report what they find, without changing anything. Every finding is written down and followed until it is closed, and a defect is fixed together with its test. The rule today: a security defect found by an audit is corrected before the release goes out. Each version's release notes say what was fixed, under **Security**.
-- **Releases**: a stable version every second Monday; the code is frozen on the Thursday before, and from then on only corrections go in. Each one is built by GitHub Actions, which also installs and starts the Windows packages. The packages and the self-update are then tried in Linux and Windows virtual machines, and I sign every release with a key that is not on GitHub.
+EyeCanSee is developed with [Claude Code](https://claude.com/claude-code), Anthropic's coding agent: on my instructions it writes almost all of the code, the tests and the documentation. I try every new feature on my own computers, disks, servers and phones before the release that brings it. Thousands of automated tests run on Linux and Windows at every push to `main` ([Actions](https://github.com/IoSonoPiero/eyecansee/actions)), and the code is audited before each scheduled release ([SECURITY.md](SECURITY.md)).
 
 <a name="linux-fedora"></a><a name="windows-1"></a>
 
@@ -117,13 +107,13 @@ On Fedora and on Windows: [docs/build.md](docs/build.md).
 
 The phones are read with [mtp-rs](https://github.com/vdavid/mtp-rs), a pure Rust MTP library by vdavid.
 
-## Translations
+## Contributing
 
-The interface is available in English and Italian. To add a language, see [CONTRIBUTING.md](CONTRIBUTING.md).
+If you want to contribute, read [CONTRIBUTING.md](CONTRIBUTING.md). Everything in the repository (code, comments, commits, tests, documentation) is in English. The interface is available in English and Italian, and the same page says how to add a language.
 
 ## Privacy
 
-EyeCanSee collects no personal data. It connects only to GitHub (optional components, the update check in the copies installed from GitHub and, only if you say yes, the count of the copies in use: a small file, one for each version and kind of copy, read at most once a day), to the Microsoft Store (the update check of the Store version), to the servers you add and, when you ask, to OpenStreetMap: see [PRIVACY.md](PRIVACY.md).
+EyeCanSee collects no personal data: see [PRIVACY.md](PRIVACY.md).
 
 ## Elsewhere
 

@@ -1,5 +1,5 @@
 name: Problem with EyeCanSee
-description: Something in EyeCanSee does not work as it should. For a phone or camera, use the other form.
+description: Tell us what EyeCanSee did and what you expected. For a phone or camera, use the other form.
 labels: ["bug"]
 body:
   - type: markdown

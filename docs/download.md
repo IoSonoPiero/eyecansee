@@ -37,9 +37,9 @@ choco install eyecansee
 
 Update it with `choco upgrade eyecansee`.
 
-On [Uptodown](https://eyecansee.en.uptodown.com/windows) you get the same installer as the release, which then updates itself.
-
 On [FossHub](https://www.fosshub.com/EyeCanSee.html) you find the links to the release files.
+
+On [Uptodown](https://eyecansee.en.uptodown.com/windows) you get the same installer as the release, which then updates itself.
 
 However it is installed, EyeCanSee downloads its add-ons only when you ask for them: the video engine, FFmpeg, the CAD engine, the PDF engine (7.0 MB) and the less common image formats.
 

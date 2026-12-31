@@ -1,5 +1,5 @@
 name: Problem with a phone
-description: A phone or camera that does not open, opens slowly or misbehaves in EyeCanSee.
+description: A report about a phone or camera used with EyeCanSee.
 title: "[Phone] "
 labels: ["phone"]
 body:
@@ -60,21 +60,9 @@ body:
     attributes:
       label: Log
       description: |
-        EyeCanSee writes its log only when asked. The log contains the names of the folders and files you open, the addresses and user names of your servers, and the serial numbers of your phones: read it before attaching it to a public report. Remove what you prefer to keep private before pasting it.
+        EyeCanSee writes its log when asked. In **Tools > Options… > Diagnostics** turn on **Write a diagnostic log**, close EyeCanSee, start it again, repeat what you did and close it. **Open the logs folder**, in the same tab, shows the files: attach the newest one here, or paste it.
 
-        From version 0.78.0: in **Tools > Options… > Diagnostics** turn on **Write a diagnostic log**, close EyeCanSee, start it again, repeat the problem and close it. **Open the logs folder**, in the same tab, shows the files: attach the newest one here, or paste it.
-
-        Older versions write it to the standard error stream: close EyeCanSee, start it like this, repeat the problem, close it and paste the file here.
-
-        Linux, AppImage (use `eyecansee` instead of the AppImage for the RPM):
-        ```
-        EYECANSEE_LOG=1 ./EyeCanSee-0.78.0-x86_64.AppImage 2> ~/eyecansee.log
-        ```
-        Windows, in PowerShell (the installer puts the program in `%LOCALAPPDATA%\Programs\EyeCanSee`; for the zip, use the path of `eyecansee.exe`):
-        ```
-        $env:EYECANSEE_LOG = "1"
-        Start-Process "$env:LOCALAPPDATA\Programs\EyeCanSee\eyecansee.exe" -RedirectStandardError "$env:USERPROFILE\eyecansee.log"
-        ```
+        The log contains the names of the folders and files you open, the addresses and user names of your servers, and the serial numbers of your phones: read it before attaching it to a public report.
       render: text
     validations:
       required: false
