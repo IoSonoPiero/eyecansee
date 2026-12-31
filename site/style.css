@@ -73,7 +73,10 @@ h3 { margin-bottom: 4px; }
    on a narrow phone the button grows to two lines instead of letting the text out. */
 .store { display: inline-block; margin: 0 0 8px; }
 .store img { width: auto; height: 48px; }
-#elsewhere p { display: flex; flex-wrap: wrap; gap: 12px; }
+/* Four badges: one row on a wide page, two by two on a tablet, one column on a phone. */
+#elsewhere p { display: grid; grid-template-columns: repeat(4, minmax(0, 244px)); gap: 12px; }
+@media (max-width: 860px) { #elsewhere p { grid-template-columns: repeat(2, minmax(0, 244px)); } }
+@media (max-width: 480px) { #elsewhere p { grid-template-columns: minmax(0, 244px); } }
 .store picture { display: block; }
 .button {
   display: inline-flex; align-items: center; justify-content: center; margin: 0 0 8px;
