@@ -415,14 +415,14 @@ pub(crate) fn note(ui: &Ui, r: &Response, letter: Option<char>, sub: bool) {
     }
 }
 
-/// A greyed out entry says why under the mouse, and when the keys light it.
+/// A greyed out entry says why under the mouse, and when the keys light it; one that can be chosen says nothing.
 pub(crate) fn greyed(r: Response, why: String) -> Response {
     let deepest = with_drawn(&r.ctx, |d| {
         let lit = d.lit[1].or(d.lit[0]);
         let mut at = d.entries.iter().filter(|e| Some(e.0) == lit.map(|l| l.0));
         lit.is_some_and(|(_, i)| at.nth(i).is_some_and(|e| e.1 == r.id))
     });
-    if deepest {
+    if deepest && !r.enabled() {
         r.show_tooltip_text(why.clone());
     }
     r.on_disabled_hover_text(why)
@@ -656,6 +656,47 @@ mod tests {
             h.frame(Vec::new());
         }
         assert_eq!(h.app.dir, here, "the Enter also opened the bookmark");
+    }
+
+    /// Bookmarks opened with the keys: Add, lit and there to be chosen, does not say why it is greyed
+    /// out; it does when the folder is a bookmark already.
+    #[test]
+    fn only_an_entry_greyed_out_says_why() {
+        if own_folder("menu::keys_ui::tests::only_an_entry_greyed_out_says_why") {
+            return;
+        }
+        let mut h = Harness::new(&folder("menu-keys-greyed", &["a.png"]));
+        // The texts of a frame are kept only when asked: without this nothing is ever found.
+        h.keep_painted = true;
+        let says = |h: &Harness, id: &str| h.painted.iter().any(|(t, _)| *t == h.app.i18n.t(id));
+        let bookmarks = |h: &mut Harness| {
+            alt_alone(h);
+            for _ in 0..4 {
+                h.key(Key::ArrowRight);
+            }
+            h.key(Key::ArrowDown);
+            // The menu measured, drawn, and what it says measured and drawn.
+            for _ in 0..3 {
+                h.frame(Vec::new());
+            }
+        };
+        bookmarks(&mut h);
+        assert!(open(&h) && nav(&h.ctx).menu == 4, "Bookmarks open");
+        assert!(!says(&h, "tb-off-no-folder"), "a folder is open: nothing to say");
+        h.key(Key::Enter);
+        h.frame(Vec::new());
+        assert_eq!(h.app.settings.bookmarks.len(), 1, "Enter on Add kept the folder");
+        // The bookmark is the first entry now, Add the second one, greyed out.
+        bookmarks(&mut h);
+        assert!(!says(&h, "bm-already"), "on the bookmark: nothing to say");
+        h.key(Key::ArrowDown);
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        assert_eq!(nav(&h.ctx).lit, Some(1), "Add lit");
+        assert!(says(&h, "bm-already"), "greyed out: it says why");
+        h.key(Key::Enter);
+        h.frame(Vec::new());
+        assert!(open(&h) && h.app.settings.bookmarks.len() == 1, "Enter on it does nothing");
     }
 
     /// A1: New image chosen with its letter shows its window, and does not make the picture at once.
