@@ -24,8 +24,13 @@ const WAYS: [&str; 5] = ["seen", "with_file", "written", "pdf", "checked"];
 
 /// `path` saved over with `MADE`, by `way`.
 async fn saved(op: &Store, way: &str, path: &str, how: Deletion) {
+    save(op, way, path, how).await.unwrap_or_else(|e| panic!("{way}, {how:?}: {e:?}"));
+}
+
+/// `saved`, with what the save says.
+async fn save(op: &Store, way: &str, path: &str, how: Deletion) -> Result<(), (&'static str, String)> {
     let seen = Seen::of(op, path).await;
-    let r = match way {
+    match way {
         "seen" => Box::pin(replace_seen(op, path, MADE.to_vec(), how, false, Some(&seen))).await,
         "with_file" => {
             let file = std::env::temp_dir().join(format!("eyecansee-private-from-{path}-{}", std::process::id()));
@@ -37,8 +42,7 @@ async fn saved(op: &Store, way: &str, path: &str, how: Deletion) {
         "written" => Box::pin(replace_written(op, path, |to| async move { std::fs::write(to, MADE).map_err(|e| ("error-detail", e.to_string())) }, how, &seen)).await,
         "pdf" => Box::pin(replace_pdf(op, path, MADE.into(), how, std::sync::Arc::new(|_| Ok(())))).await.map(drop),
         _ => Box::pin(replace_checked(op, path, MADE.into(), how)).await,
-    };
-    r.unwrap_or_else(|e| panic!("{way}, {how:?}: {e:?}"));
+    }
 }
 
 /// The new version of `file`, under its hidden name.
@@ -277,25 +281,33 @@ fn a_file_saved_keeps_its_permissions() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// R05.1: a photo the user may read and not write, in a folder where they may do anything: saved, as it always was, and
-/// then with the permissions it had. Its new version, made with them, could not be opened to be written.
+/// A photo the user may read and not write, in a folder where they may do anything: refused before anything is written, as
+/// on Linux (`read_only_stays`). R05.1: a new version made for it all the same, as the settings and the copy of a kept
+/// version do, can be opened to be written, and then has its permissions.
 #[cfg(windows)]
 #[test]
-fn a_file_the_user_may_only_read_is_saved() {
+fn a_file_the_user_may_only_read_is_left_as_it_is() {
     let (dir, op, rt) = folder("only-read");
     let user = std::env::var("USERNAME").unwrap();
+    let file = dir.join("only-read.jpg");
+    std::fs::write(&file, BEFORE).unwrap();
+    let acl = std::process::Command::new("icacls").arg(&file).args(["/inheritance:r", "/grant:r", &format!("{user}:(R)")]).output().unwrap();
+    assert!(acl.status.success(), "icacls: {}", String::from_utf8_lossy(&acl.stdout));
+    let denied = |f: &Path| std::fs::OpenOptions::new().write(true).open(f).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+    assert!(denied(&file), "it can be written: this proves nothing");
     for way in WAYS {
         for how in [Deletion::TrashFolder, Deletion::Permanent] {
-            let name = format!("only-read-{way}-{how:?}.jpg");
-            let file = dir.join(&name);
-            std::fs::write(&file, BEFORE).unwrap();
-            let acl = std::process::Command::new("icacls").arg(&file).args(["/inheritance:r", "/grant:r", &format!("{user}:(R)")]).output().unwrap();
-            assert!(acl.status.success(), "icacls: {}", String::from_utf8_lossy(&acl.stdout));
-            assert!(std::fs::OpenOptions::new().write(true).open(&file).is_err(), "it can be written: this proves nothing");
-            rt.block_on(saved(&op, way, &name, how));
-            assert_eq!(std::fs::read(&file).unwrap(), MADE, "{name}");
-            assert!(std::fs::OpenOptions::new().write(true).open(&file).is_err(), "{name}: open to be written now");
+            let e = rt.block_on(save(&op, way, "only-read.jpg", how)).expect_err(way);
+            assert_eq!(crate::fault::recognise(&e.1), Some((crate::fault::Kind::Denied, Some("only-read.jpg".into()))), "{way}, {how:?}: {e:?}");
+            assert_eq!(std::fs::read(&file).unwrap(), BEFORE, "{way}, {how:?}");
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "{way}, {how:?}: something left beside it");
         }
     }
+    let new = hidden(&file);
+    drop(local::new_hidden(&new, Some(&file)).unwrap());
+    std::fs::write(&new, MADE).unwrap();
+    local::like_old(&new, &file).unwrap();
+    assert!(denied(&new), "open to be written now");
+    assert_eq!(std::fs::read(&new).unwrap(), MADE);
     std::fs::remove_dir_all(&dir).unwrap();
 }

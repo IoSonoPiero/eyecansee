@@ -897,7 +897,8 @@ pub(crate) mod tests {
 
     pub(crate) fn at_home(a: &crate::App) -> bool {
         let home = crate::navigation::home_or("/");
-        format!("{}{}", a.base, a.dir).trim_end_matches('/') == home.trim_end_matches('/') && !a.opening()
+        // As paths: on Windows `C:\` and `Users/…` are the home folder too.
+        std::path::Path::new(&format!("{}{}", a.base, a.dir)) == std::path::Path::new(&home) && !a.opening()
     }
 
     /// The bar says the place out of reach, and the home folder open (`go_home_lost`).

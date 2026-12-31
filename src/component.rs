@@ -130,41 +130,41 @@ pub const OCCT: Option<Component> = Some(Component {
 /// From engine 1.3 each engine has a name and a version of its own (Piero, 8/12/2026): a copy with
 /// an older engine offers the update and `remove_old` drops its folder once the new one is there.
 /// 8193-1 to 8193-4 were used and deleted from the release (Piero, 8/12), so never again. Today it
-/// is 8206-4: PDFium chromium/8206 as 8206-1 (which has the fix of CVE-2026-153142, pdfium
+/// is 8206-5: PDFium chromium/8206 as 8206-1 (which has the fix of CVE-2026-153142, pdfium
 /// 2a42d28da2, not in chromium/8193 of 8193-6), engine 1.6 with protocol 3: it takes the PDFs as
 /// bytes, shuts itself in before it reads one (`pdf-engine/src/fence_linux.rs`) and writes a PDF anew
 /// with some of its pages, moved and turned (`pdf-engine/src/rewrite.rs`, #453), saying what of the
-/// others may stay in it. Built on 24/12 from de205d9d, which its LICENSES-PDF.txt names. 8206-1
+/// others may stay in it. Built on 30/12 from 796f48aa, which its LICENSES-PDF.txt names. 8206-1
 /// stays in the release for 0.79.0, which showed it as 1.0; an update is told by the folder's name,
 /// not by this number.
 #[cfg(all(feature = "pdf", not(windows)))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8206-4",
+    version: "8206-5",
     file: "eyecansee-pdf-engine",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8206-4.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-linux-x64-8206-5.tar.gz",
     archive: true,
-    sha256: "a7947e5345917b8cf94ac8e5cb9778341ef1b8667ad0e4fb0eb96b5f2c488a0d",
-    size: 7_283_305,
+    sha256: "372c35e437c955f43449269f0a7c707a9df7b11a00ba5fe23e473be3d63935a0",
+    size: 7_285_707,
     shown: "1.1",
 });
 
 /// The engine on Windows, with pdfium.dll next to it, built on Windows 11 by
-/// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-4, PDFium chromium/8206 as 8206-1 (the fix
+/// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-5, PDFium chromium/8206 as 8206-1 (the fix
 /// of CVE-2026-153142), engine 1.6 with protocol 3, as Linux's: it takes the PDFs as bytes, so it works in its
 /// box (`pdf_engine/appcontainer.rs`), and still shuts itself in before it reads one
 /// (`pdf-engine/src/fence_windows.rs`); Japanese and Korean not in the PDF are drawn with the fonts
-/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built on 26/12 from 71a80891, which its
+/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built on 31/12 from bc2c15ee, which its
 /// LICENSES-PDF.txt names. Shown as 1.1, like Linux's.
 #[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8206-4",
+    version: "8206-5",
     file: "eyecansee-pdf-engine.exe",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8206-4.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8206-5.tar.gz",
     archive: true,
-    sha256: "8911c07c71cbfe9f481b94834c4d4e26764ee1aee777cff94a01df174e85dac4",
-    size: 7_391_969,
+    sha256: "6e6c9db351e78d5b44130681ebec47f6ea3958a2c27b58c2e8efc4a015c48465",
+    size: 7_392_104,
     shown: "1.1",
 });
 
