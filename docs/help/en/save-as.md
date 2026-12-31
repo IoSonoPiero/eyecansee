@@ -104,6 +104,5 @@ The choice starts again on **All** each time the page opens.
 - An image longer than 65500 pixels on a side goes in a PDF only with **Lossless**: otherwise the page says that it is too large.
 - A PDF can be 1 GB at most. If it would be larger it is not made, and the page says so: choose a lower quality, or save fewer pages.
 - An image that would need more than half of the computer's memory once read whole is not opened at once: a window says how much memory it needs and offers **Open anyway** (the computer may then become very slow, or the system may close EyeCanSee). The choice holds for that file until EyeCanSee is closed. **Cancel** is the default (also with **Enter** and **Esc**) and closes the page.
-- EyeCanSee cannot write JPEG XL, and writes HEIC only through FFmpeg: see [Supported formats](formats.md).
 - Only JPEG, PNG, WebP, AVIF, TIFF, BMP, GIF, QOI and PSD files (flattened) can also be written back over the original after a turn (see [Rotating and flipping](rotate.md)); the other formats only through this page.
 - The table of every format and its options is in [Supported formats](formats.md).

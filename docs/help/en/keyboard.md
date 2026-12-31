@@ -193,7 +193,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | L, **Shift + L** | Next, previous layout |
 | **Ctrl + L** | Layers panel |
 | M | Measure (then D distance, A area, G angle; Enter closes an area, Backspace removes the last point, Esc clears the points and then closes Measure, **Ctrl + C** copies the results, M again closes it) |
-| N, **Shift + N** | Next, previous change, when comparing two drawings |
+| N, **Shift + N** | Next, previous difference, when comparing two drawings |
 | **Ctrl + Shift + S** | Save the drawing as an image |
 | **Ctrl + C** | Copy the drawing as it is shown, as an image, to paste it into another program; while measuring, its results |
 | F2, Del, **Shift + Del** | Rename and delete, as in the grid |

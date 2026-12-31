@@ -1,6 +1,6 @@
 # Encrypting files and folders
 
-**Encrypt with a password…**, in the right-click menu and in the **Tools** menu, locks files and folders into a file that opens only with the password. It works on the disks of this computer; the encrypted file can then be copied anywhere, to a phone or a server too. If the entry is grey, another job on files is running: wait for it to finish.
+**Encrypt with a password…**, in the right-click menu and in the **Tools** menu, locks files and folders into a file that opens only with the password. It works on the disks of this computer; the encrypted file can then be copied anywhere, to a phone or a server too. If the entry is grey, point at it to see why.
 
 ![The Encrypt with a password window](../img/encrypt.webp)
 

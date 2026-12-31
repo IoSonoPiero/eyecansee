@@ -1,6 +1,6 @@
 # Cifrare file e cartelle
 
-**Cifra con una password…**, nel menu del tasto destro e nel menu **Strumenti**, chiude file e cartelle in un file che si apre solo con la password. Funziona sui dischi di questo computer; il file cifrato si copia poi dove vuoi, anche su un telefono o un server. Se la voce è grigia, un altro lavoro sui file è in corso: aspetta che finisca.
+**Cifra con una password…**, nel menu del tasto destro e nel menu **Strumenti**, chiude file e cartelle in un file che si apre solo con la password. Funziona sui dischi di questo computer; il file cifrato si copia poi dove vuoi, anche su un telefono o un server. Se la voce è grigia, passaci sopra col mouse per vedere perché.
 
 ![La finestra Cifra con una password](../img/encrypt.webp)
 

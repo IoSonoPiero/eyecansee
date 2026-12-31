@@ -41,7 +41,7 @@ Tornando a un PDF già guardato, si apre dove l'avevi lasciato, finché EyeCanSe
 
 ## Selezionare, copiare e cercare il testo
 
-Il testo si seleziona trascinando o con un doppio clic su una parola, si copia con **Ctrl + C** e si cerca con **Ctrl + F** (senza badare a maiuscole e accenti). Nei documenti fatti solo di scansioni, e in quelli che EyeCanSee apre col motore di scorta, non c'è testo da selezionare o cercare. Il testo arabo ed ebraico può uscire in ordine sbagliato. Se chi ha fatto il documento non permette la copia, EyeCanSee rispetta il divieto, a meno che tu non scelga altrimenti nelle [Opzioni](options.md), nella scheda **PDF**.
+Il testo si seleziona trascinando o con un doppio clic su una parola, si copia con **Ctrl + C** e si cerca con **Ctrl + F** (senza badare a maiuscole e accenti). Nei documenti fatti solo di scansioni non c'è testo da selezionare o cercare. Se chi ha fatto il documento non permette la copia, EyeCanSee rispetta il divieto, a meno che tu non scelga altrimenti nelle [Opzioni](options.md), nella scheda **PDF**.
 
 Con la ricerca aperta, a destra delle pagine c'è l'elenco di tutti i risultati: un pezzo della frase con la parola trovata in evidenza e il numero della pagina. Un clic su una riga porta a quel risultato. Il riquadro si allarga trascinandone il bordo e si chiude con la ricerca. Una ricerca si ferma dopo 1.000.000 di risultati e dice **Ricerca interrotta: troppi risultati**: i risultati trovati fin lì restano nell'elenco.
 
@@ -118,8 +118,6 @@ Un PDF con una firma digitale si può salvare solo come file nuovo, perché una 
 ## Da sapere
 
 - Le pagine si disegnano man mano che ci arrivi; una pagina ancora da disegnare mostra un foglio grigio con un cerchio che gira, e una che non si può disegnare dice perché.
-- Di un PDF si modificano solo le pagine (vedi **Modificare le pagine**, sopra): il testo e le immagini dentro non si modificano, e un PDF non si salva in un altro formato.
-- I collegamenti dentro un PDF non si possono cliccare. I moduli si vedono con ciò che contengono già, ma non si compilano.
 - Il carosello salta i documenti PDF.
 - EyeCanSee non diventa il programma che apre i tuoi documenti PDF se non lo scegli tu. Su Windows è nell'elenco **Apri con** di un PDF.
 - Su Windows, la prima volta che apri un PDF dopo l'installazione, Windows può chiederti con quale programma aprirlo: il programma predefinito cambia solo se lo scegli lì.

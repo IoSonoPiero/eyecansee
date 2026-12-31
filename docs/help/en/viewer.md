@@ -55,7 +55,7 @@ A 360° panorama (from a drone, a phone or a 360° camera) is a photo of everyth
 - Rotated or flipped and not saved yet (see [Rotating and flipping](rotate.md)), or while measuring, a panorama is shown flat. The thumbnails, the slideshow, saving, copying and the editor always use the flat photo.
 - Saved turned upside down or on its side, flipped top to bottom, or cropped, a panorama is no longer one: EyeCanSee removes its Photo Sphere tags, and the rest of its metadata stays. Made smaller or larger, or flipped left to right, it stays a panorama.
 
-A panorama larger than 8192 pixels is shown reduced to 8192 (see Very large images above): zooming in a lot shows no more detail.
+A panorama larger than 8192 pixels is shown reduced to 8192 (see Very large images above).
 
 ## Zooming
 
@@ -79,7 +79,7 @@ The **Keys** button on the right lists the keys of what you are looking at (a ph
 
 ## The toolbar in the viewer
 
-The toolbar keeps only what works on the photo shown: ![Rename…](icon://text-cursor-input) **Rename…**, ![Delete…](icon://trash) **Delete…**, ![Rotate 90° anticlockwise](icon://rotate-ccw-square) and ![Rotate 90° clockwise](icon://rotate-cw-square) to rotate it, ![Edit image…](icon://square-pen) **Edit image…**, ![Save](icon://save) **Save** and ![Save as…](icon://file-output) **Save as…**, then the bookmarks and the address bar. New folder, cut, copy, paste and the tools are for the grid; they stay in the menus. On a video or an audio file the buttons for images stay in their place, greyed out: hovering over one shows why.
+The toolbar keeps only what works on the photo shown: ![Rename…](icon://text-cursor-input) **Rename…**, ![Delete…](icon://trash) **Delete…**, ![Rotate 90° anticlockwise](icon://rotate-ccw-square) and ![Rotate 90° clockwise](icon://rotate-cw-square) to rotate it, ![Edit image…](icon://square-pen) **Edit image…**, ![Save](icon://save) **Save** and ![Save as…](icon://file-output) **Save as…**, then the bookmarks and the address bar. New folder, cut, copy, paste and the tools are for the grid; they stay in the menus. On a video the rotate buttons, **Save** and **Save frame as…** work (see [Rotating and flipping](rotate.md)); the other buttons for images, and all of them on an audio file, are greyed out: hovering over one shows why.
 
 ## Full screen
 

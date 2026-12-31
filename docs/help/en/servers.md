@@ -25,7 +25,7 @@ The last one is an alias from `~/.ssh/config`. Without a user, FTP logs in as `a
 
 ## Logging in with SFTP
 
-- EyeCanSee reads `~/.ssh/config` as ssh does (aliases, HostName, User, Port, IdentityFile; not ProxyJump), on Linux and on Windows.
+- EyeCanSee reads `~/.ssh/config` as ssh does (aliases, HostName, User, Port, IdentityFile), on Linux and on Windows.
 - It logs in with key files without a passphrase, or with the password. It never uses the system's SSH agent. For a key with a passphrase, save the server in the server manager.
 - A password typed in the address is tried first.
 - If the server refuses, **File > Open address…** opens with everything filled in, ready for the password; **Save and open** also keeps it among the saved servers. Why the server refused is written at the top of that window, and only there. With **Cancel** you stay on the server, which shows the start of the message in grey in the middle, and **F5** asks for the password again.

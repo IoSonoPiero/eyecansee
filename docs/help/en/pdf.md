@@ -41,7 +41,7 @@ Going back to a PDF you have already looked at, it opens where you left it, as l
 
 ## Selecting, copying and searching the text
 
-Text is selected by dragging or by double clicking a word, copied with **Ctrl + C** and searched with **Ctrl + F** (regardless of capitals and accents). Documents made only of scans, and those EyeCanSee opens with its backup engine, have no text to select or search. Arabic and Hebrew text may come out in the wrong order. If the author of the document does not allow copying, EyeCanSee respects it, unless you choose otherwise in the [Options](options.md), in the **PDF** tab.
+Text is selected by dragging or by double clicking a word, copied with **Ctrl + C** and searched with **Ctrl + F** (regardless of capitals and accents). Documents made only of scans have no text to select or search. If the author of the document does not allow copying, EyeCanSee respects it, unless you choose otherwise in the [Options](options.md), in the **PDF** tab.
 
 While the search is open, a panel on the right of the pages lists every result: a piece of the sentence with the match standing out, and the page number. A click on a row goes to that result. Drag the panel's edge to make it wider; it closes with the search. A search stops after 1,000,000 results and says **Search stopped: too many results**: the results found until then stay in the list.
 
@@ -118,8 +118,6 @@ A PDF with a digital signature can only be saved as a new file, because a change
 ## Things to know
 
 - Pages are drawn as you reach them; a page still being drawn shows a grey sheet with a spinner, and one that cannot be drawn says why.
-- Of a PDF you can change only the pages (see **Editing the pages**, above): the text and the pictures in them cannot be edited, and a PDF cannot be saved in another format.
-- The links in a PDF cannot be clicked. Forms are shown with what they already hold, but cannot be filled in.
 - The slideshow skips PDF documents.
 - EyeCanSee does not become the program that opens your PDF documents unless you choose it. On Windows it is in the **Open with** list of a PDF.
 - On Windows, the first time you open a PDF after installing EyeCanSee, Windows may ask which program to open it with: the default program changes only if you choose it there.

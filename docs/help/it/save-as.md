@@ -104,6 +104,5 @@ Ogni volta che la pagina si apre, la scelta riparte da **Tutti**.
 - Un'immagine più lunga di 65500 pixel su un lato va in un PDF solo con **Senza perdita**: altrimenti la pagina dice che è troppo grande.
 - Un PDF può arrivare a 1 GB. Se risulta più grande non viene creato, e la pagina lo dice: scegli una qualità più bassa, o salva meno pagine.
 - Un'immagine che, letta tutta, chiederebbe più di metà della memoria del computer non viene aperta subito: una finestra dice quanta memoria le serve e propone **Apri comunque** (il computer può allora rallentare molto, oppure il sistema può chiudere EyeCanSee). La scelta vale per quel file finché EyeCanSee resta aperto. **Annulla** è la scelta predefinita (anche con **Invio** ed **Esc**) e chiude la pagina.
-- EyeCanSee non sa scrivere JPEG XL, e scrive HEIC solo tramite FFmpeg: vedi [Formati supportati](formats.md).
 - Solo JPEG, PNG, WebP, AVIF, TIFF, BMP, GIF, QOI e i file PSD (appiattiti) si possono anche riscrivere sopra l'originale dopo una rotazione (vedi [Ruotare e riflettere](rotate.md)); gli altri formati solo da questa pagina.
 - La tabella di ogni formato con le sue opzioni è in [Formati supportati](formats.md).

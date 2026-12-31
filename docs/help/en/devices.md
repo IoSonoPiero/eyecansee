@@ -32,7 +32,7 @@ External disks, USB sticks and memory cards appear in the panel on the left as s
 - On Windows: the network drives mapped to a letter, with the name they have in File Explorer, for example `Media (\\nas) (Z:)`.
 - On Windows, a shared folder you open by its address, for example `\\nas\Media\Films` in the address bar, stays in the block as its share (`\\nas\Media`), the latest at the top, up to 10. To take one away, right-click it and choose **Remove from the list**.
 - Under a shared folder you have already been inside, the panel shows the last folder you opened there ![Folder](icon://color-folder), as under a disk: one click takes you back there, and you can drop files on it to copy them there.
-- Click a row to open it. EyeCanSee does not look for the computers of the network and does not ask for a user name and password: connect the share from the system first (File Explorer, the Files app), as before.
+- Click a row to open it. To add a share, connect it from the system first (File Explorer, the Files app).
 
 ## Things to know
 
