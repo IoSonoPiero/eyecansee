@@ -33,6 +33,8 @@ English is the reference and the fallback: a message missing from a translation 
 | `WGPU_POWER_PREF` | `low`: the integrated graphics card of a computer that has two, instead of the faster one. |
 | `EYECANSEE_MULTI` | Any value but empty or `0`: this process runs on its own, neither handing its path to an EyeCanSee already open nor taking those of later starts. For tests with several windows; give each one its own settings, cache and log (`src/single.rs`). |
 | `EYECANSEE_OCCT` | The path of a CAD engine program (`eyecansee-occt-engine`, `eyecansee-occt-engine.exe`) to use instead of the downloaded one, to try a build of it. |
+| `EYECANSEE_PDF_ENGINE` | The path of a PDF engine program (`eyecansee-pdf-engine`, `eyecansee-pdf-engine.exe`) to use instead of the downloaded one, to try a build of it. |
+| `EYECANSEE_MAGICK` | On Windows, the folder of an installed ImageMagick to use instead of the downloaded one, to try a build of it. |
 
 Only in debug builds (`cargo build`, `cargo run`), to check the interface from a script:
 

@@ -29,6 +29,7 @@ What EyeCanSee does not do yet, or does only in part.
 
 - EyeCanSee draws video frames with the processor: at 4K and 60 frames per second a slow computer may drop frames ([#17](https://github.com/IoSonoPiero/eyecansee/issues/17)).
 - **Copy without audio** and **Convert…** do not bring every track of the video into the new file: what is left out is written in [Converting videos](convert-video.md).
+- EyeCanSee does not carry the data track of Parrot drones into a converted video or a copy without audio.
 
 ## Browsing
 
@@ -40,6 +41,7 @@ What EyeCanSee does not do yet, or does only in part.
 ## Phones
 
 - On Windows, right after you take a photo or delete a file on the phone, Windows' own driver can stop talking to the phone for about six minutes. Unplugging the cable and plugging it in again frees it at once. More in [Windows stops talking to the phone](https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phone-stall.en.md).
+- On GNOME, if EyeCanSee is killed while it reads a phone, the phone can leave file transfer mode: choose **File transfer** again on the phone.
 - Sometimes a phone does not answer a request for a long time (seen on Windows, deleting files just created). The status bar says so, with the seconds and the file, and EyeCanSee carries on by itself as soon as the phone answers.
 - While a phone writes a large file, its folders and thumbnails wait until the write ends; the status bar says so while that phone is open (see [Android phones](phone.md)).
 - A phone opened through the file manager's connection is slower than the direct one: in folders with hundreds of files about one thumbnail per second.
@@ -54,6 +56,11 @@ What EyeCanSee does not do yet, or does only in part.
 - Copying from a phone or a server: an item whose name no file can have here (a name with `/`, `\`, `..`, a drive such as `C:` or control characters, which would lead out of the folder it is pasted into) is left out, and the copy ends with a message that names it (the first ten, then how many more; ![Copy the message](icon://copy) copies every name). A moved folder that holds such an item stays where it was: its files are copied, not moved, and the message says so. The same happens to a name that ends with a space, also when copying from a disk of the computer. On Windows the same happens to a name Windows cannot write, which a phone or a server allows: one with `:` or one of `< > " | ? *`, one ending in a dot or a space, or a name Windows keeps for its devices, such as `CON`, `NUL` or `COM1`, also with an extension (`NUL.jpg`).
 - FTPS: a server that wants the data connection to resume the TLS session of the control connection may never send the data.
 - SFTP: ProxyJump and ProxyCommand of `~/.ssh/config` are not supported.
+- A **Save as…**, a conversion or an export cut off by a forced close can leave, on FTP servers and in folders opened through the file manager (gvfs), a cut-short file under its real name.
+- On an FTP server that does not list hidden files, after **Close anyway** the original can stay hidden on the server: its name starts with a dot and ends with `.eyecansee-old`.
+- If EyeCanSee is forced to close, or a phone is unplugged, between a photo copied with **Keep both** and its `.xmp` file, doing the copy again does not bring the two together. No photo is lost.
+- If EyeCanSee is forced to close between a photo pasted with **Replace** and its `.xmp` file, the new photo has the old `.xmp` file next to it until you do the copy again.
+- On a few unusual disks (some FUSE file systems without hard links), if EyeCanSee is forced to close at the very moment a new file gets its name, an empty file can stay under that name. The whole file is next to it, hidden: its name starts with a dot and contains `.eyecansee-paste-`. Rename it to get it back.
 - Copying a folder from a server: on FTP a link to a folder is left out, as FTP does not say where it leads; on SFTP it is copied only when it leads outside the folders already copied, never to the folder itself, to a folder above or to one inside. In a move a link left out stays where it was, with the folders that hold it. At the end of the copy a message says how many links were left out, and names them (see [Copying and moving](copy-move.md)).
 - On an FTP server whose lists of files do not tell a link to a folder from a folder (lists without the lines "." and "..", from a server other than vsftpd, pyftpdlib, SFTPGo, which Hetzner Storage Boxes use, or the FTP server of Synology NAS devices; one of them is the FTP server of Windows, IIS): **Delete for good** of a folder and **Empty the trash…** stop at the first folder that cannot be checked, and a folder moved to another device is copied but stays on the server; the end of the move says how many files were copied but not moved, and names the empty folders that stayed. The message says the name of the folder. Deleting there could empty the folder a link leads to. **Find duplicates…** does not search the subfolders that cannot be checked, and says how many. On such a server a copy of a folder also brings the files of the folders its links lead to.
 - Some FTP servers (ProFTPD with `ShowSymlinks off`) leave a broken link, one that leads nowhere, out of their lists of files. **Empty the trash…** cannot delete it there: it deletes everything else, and the message says the name of the folder that stayed in the trash.
@@ -71,6 +78,13 @@ What EyeCanSee does not do yet, or does only in part.
 - PDF documents made only of scans have no text to select or search.
 - PDF files larger than 1 GB do not open.
 - The layers of a PDF with a password cannot be changed: it is shown with the layers that are on to begin with.
+- In a PDF protected by a password or by its author, or badly made, what was written in the form fields of a page left out can stay: EyeCanSee says so before saving.
+
+## Linux desktops
+
+- On GNOME, and on KDE with X11, logging out or shutting down closes EyeCanSee without asking: a rotation or an edit not saved yet is lost. The photo stays as it was.
+- On KDE Plasma, if you choose **Cancel** in EyeCanSee while the session is ending, Plasma still ends the session after two minutes unless you cancel it there too.
+- On KDE with X11, **Move here** in Dolphin or on the desktop moves the originals dragged out of EyeCanSee.
 
 ## Windows
 

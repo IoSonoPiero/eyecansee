@@ -89,6 +89,6 @@ body:
       description: |
         A screenshot, the file that shows the problem, or the log. Everything here is public: remove what you prefer to keep private.
 
-        For the log: in **Tools > Options… > Diagnostics** turn on **Write a diagnostic log**, close EyeCanSee, start it again and repeat the problem. **Open the logs folder**, in the same tab, shows the files: the log holds file names and folder names.
+        For the log: in **Tools > Options… > Diagnostics** turn on **Write a diagnostic log**, close EyeCanSee, start it again and repeat the problem. **Open the logs folder**, in the same tab, shows the files. The log contains the names of the folders and files you open, the addresses and user names of your servers, and the serial numbers of your phones: read it before attaching it to a public report.
     validations:
       required: false

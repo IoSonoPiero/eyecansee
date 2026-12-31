@@ -10,6 +10,8 @@ The recommended way: the [Microsoft Store](https://apps.microsoft.com/detail/9PK
 
 As an alternative, from the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest), either run the installer (`-setup.exe`: Start menu entry, optional desktop shortcut, EyeCanSee in Default apps and in "Open with" for images, videos, 3D models, CAD drawings and PDFs, without changing your default programs, removal from Settings, no administrator rights needed) or download the zip, extract the whole folder anywhere and run `eyecansee.exe` (it needs the files next to it). These files are not signed with a Windows certificate, so Windows may warn you the first time: click **More info**, then **Run anyway**. They update themselves (see [Updates](#updates)).
 
+To remove the zip copy, close EyeCanSee and delete its folder. The settings and saved servers are in `%APPDATA%\eyecansee`; the thumbnails, the add-ons, the edited images waiting to be sent to a phone or a server (`edits`) and the files recovered from an interrupted copy (`recovered`) are in `%LOCALAPPDATA%\eyecansee`. Delete these two folders too, unless you also use the installed copy, which shares them.
+
 With [winget](https://learn.microsoft.com/windows/package-manager/winget/), from a terminal; the package runs the release's installer for your user, checked with its SHA-256:
 
 ```pwsh
@@ -37,7 +39,7 @@ Update it with `choco upgrade eyecansee`.
 
 On [Uptodown](https://eyecansee.en.uptodown.com/windows) you get the same installer as the release, which then updates itself.
 
-However it is installed, EyeCanSee downloads its add-ons only when you ask for them: the video engine, FFmpeg, the CAD engine, the PDF engine (6.9 MB) and the less common image formats.
+However it is installed, EyeCanSee downloads its add-ons only when you ask for them: the video engine, FFmpeg, the CAD engine, the PDF engine (7.0 MB) and the less common image formats.
 
 ## Linux
 
@@ -69,9 +71,11 @@ HEIC photos also need `libheif-freeworld` from [RPM Fusion](https://rpmfusion.or
 
 For the other distributions.
 
-Download the `.AppImage` file from the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest), make it executable (`chmod +x EyeCanSee-*.AppImage`, or Properties → "Allow executing file as program" in the file manager) and run it. Nothing else to install: videos use the system's libmpv if there is one that plays H.264 and HEVC, otherwise EyeCanSee offers to download its video engine (11.5 MB) the first time a video is opened. PDF documents need a PDF engine (6.8 MB), downloaded once, when you ask for it. It needs a distribution from 2022 or later (glibc 2.35).
+Download the `.AppImage` file from the [latest release](https://github.com/IoSonoPiero/eyecansee/releases/latest), make it executable (`chmod +x EyeCanSee-*.AppImage`, or Properties → "Allow executing file as program" in the file manager) and run it. Nothing else to install: videos use the system's libmpv if there is one that plays H.264 and HEVC, otherwise EyeCanSee offers to download its video engine (11.5 MB) the first time a video is opened. PDF documents need a PDF engine (6.9 MB), downloaded once, when you ask for it. It needs a distribution from 2022 or later (glibc 2.35).
 
 To have it in the applications menu (and in "Open with" for images and videos), open the AppImage with [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever), available from the software centre of most distributions, and let it move the file into its folder and add it to the menu. For PDFs, tick **Open PDF documents with EyeCanSee** in **Options > PDF**. EyeCanSee keeps updating itself there.
+
+With [AppMan](https://github.com/ivan-hc/AM), the version of AM that works without root: `appman -i eyecansee` downloads the AppImage of the latest release and adds it to the applications menu. Update it with `appman -u eyecansee`, remove it with `appman -r eyecansee`.
 
 ### Desktops
 

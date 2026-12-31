@@ -29,6 +29,7 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte.
 
 - EyeCanSee disegna i fotogrammi dei video con il processore: in 4K a 60 fotogrammi al secondo un computer lento può perderne ([#17](https://github.com/IoSonoPiero/eyecansee/issues/17)).
 - **Copia senza audio** e **Converti…** non portano nel file nuovo tutte le tracce del video: che cosa resta fuori è scritto in [Convertire i video](convert-video.md).
+- EyeCanSee non porta la traccia dati dei droni Parrot in un video convertito né in una copia senza audio.
 
 ## Navigare
 
@@ -40,6 +41,7 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte.
 ## Telefoni
 
 - Su Windows, subito dopo che sul telefono si scatta una foto o si elimina un file, il driver di Windows può smettere di parlare con il telefono per circa sei minuti. Staccare il cavo e ricollegarlo lo sblocca subito. Di più in [Windows smette di parlare con il telefono](https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phone-stall.it.md).
+- Su GNOME, se EyeCanSee viene ucciso mentre legge un telefono, il telefono può uscire dalla modalità di trasferimento file: scegli di nuovo **Trasferimento file** sul telefono.
 - A volte un telefono non risponde a una richiesta per molto tempo (visto su Windows, eliminando file appena creati). La barra di stato lo dice, con i secondi e il file, ed EyeCanSee riprende da solo appena il telefono risponde.
 - Mentre un telefono scrive un file grande, le sue cartelle e miniature aspettano che la scrittura finisca; la barra di stato lo dice finché quel telefono è aperto (vedi [Telefoni Android](phone.md)).
 - Un telefono aperto tramite il collegamento del file manager è più lento di quello diretto: nelle cartelle con centinaia di file circa una miniatura al secondo.
@@ -54,6 +56,11 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte.
 - Copia da un telefono o da un server: un elemento con un nome che qui nessun file può avere (un nome con `/`, `\`, `..`, un'unità come `C:` o caratteri di controllo, che porterebbe fuori dalla cartella in cui si incolla) viene lasciato fuori, e la copia finisce con un messaggio che lo nomina (i primi dieci, poi quanti altri; ![Copia il messaggio](icon://copy) copia tutti i nomi). Una cartella spostata che contiene un elemento così resta dov'era: i suoi file vengono copiati, non spostati, e il messaggio lo dice. Succede lo stesso a un nome che finisce con uno spazio, anche copiando da un disco del computer. Su Windows succede lo stesso a un nome che Windows non può scrivere, e che un telefono o un server accettano: uno con `:` o con uno di `< > " | ? *`, uno che finisce con un punto o uno spazio, o un nome che Windows tiene per i suoi dispositivi, come `CON`, `NUL` o `COM1`, anche con un'estensione (`NUL.jpg`).
 - FTPS: un server che vuole che la connessione dei dati riprenda la sessione TLS di quella di controllo potrebbe non mandare mai i dati.
 - SFTP: ProxyJump e ProxyCommand di `~/.ssh/config` non sono supportati.
+- Un **Salva come…**, una conversione o un'esportazione interrotti da una chiusura forzata possono lasciare, sui server FTP e nelle cartelle aperte tramite il file manager (gvfs), un file tronco con il suo nome vero.
+- Su un server FTP che non elenca i file nascosti, dopo **Chiudi lo stesso** l'originale può restare nascosto sul server: il suo nome comincia con un punto e finisce con `.eyecansee-old`.
+- Se EyeCanSee viene chiuso a forza, o si stacca il telefono, tra una foto copiata con **Tieni entrambi** e il suo file `.xmp`, rifare la copia non rimette insieme i due. Nessuna foto va persa.
+- Se EyeCanSee viene chiuso a forza tra una foto incollata con **Sostituisci** e il suo file `.xmp`, la foto nuova ha accanto il file `.xmp` vecchio finché non rifai la copia.
+- Su pochi dischi insoliti (alcuni file system FUSE senza collegamenti fisici), se EyeCanSee viene chiuso a forza proprio mentre un file nuovo prende il suo nome, con quel nome può restare un file vuoto. Il file intero è accanto, nascosto: il suo nome comincia con un punto e contiene `.eyecansee-paste-`. Rinominalo per riaverlo.
 - Copia di una cartella da un server: su FTP un collegamento a una cartella resta fuori, perché FTP non dice dove porta; su SFTP si copia solo se porta fuori dalle cartelle già copiate, mai alla cartella stessa, a una cartella sopra o a una dentro. In uno spostamento un collegamento rimasto fuori resta dov'era, con le cartelle che lo contengono. A fine copia un messaggio dice quanti collegamenti sono rimasti fuori, e li nomina (vedi [Copiare e spostare](copy-move.md)).
 - Su un server FTP i cui elenchi dei file non distinguono un collegamento a una cartella da una cartella (elenchi senza le righe "." e "..", di un server diverso da vsftpd, pyftpdlib, SFTPGo (quello delle Storage Box di Hetzner) o dal server FTP dei NAS Synology; uno di questi è il server FTP di Windows, IIS): **Elimina definitivamente** su una cartella e **Svuota il cestino…** si fermano alla prima cartella che non si può controllare, e una cartella spostata verso un altro dispositivo viene copiata ma resta sul server; a fine spostamento il messaggio dice quanti file sono stati copiati ma non spostati, e nomina le cartelle vuote rimaste lì. Il messaggio dice il nome della cartella. Eliminare lì potrebbe svuotare la cartella a cui porta un collegamento. **Trova duplicati…** non cerca nelle sottocartelle che non si possono controllare, e dice quante sono. Su un server così la copia di una cartella porta anche i file delle cartelle a cui portano i suoi collegamenti.
 - Alcuni server FTP (ProFTPD con `ShowSymlinks off`) non mettono negli elenchi dei file un collegamento rotto, cioè uno che non porta da nessuna parte. Lì **Svuota il cestino…** non può eliminarlo: elimina tutto il resto, e il messaggio dice il nome della cartella rimasta nel cestino.
@@ -71,6 +78,13 @@ Che cosa EyeCanSee non fa ancora, o fa solo in parte.
 - Nei PDF fatti solo di scansioni non c'è testo da selezionare o cercare.
 - I file PDF più grandi di 1 GB non si aprono.
 - I livelli di un PDF con password non si possono cambiare: si vede con quelli accesi di partenza.
+- In un PDF protetto da una password o dall'autore, o fatto male, quello che era scritto nei campi dei moduli di una pagina lasciata fuori può restare: EyeCanSee lo dice prima di salvare.
+
+## Desktop Linux
+
+- Su GNOME, e su KDE con X11, uscire dalla sessione o spegnere chiude EyeCanSee senza chiedere: una rotazione o una modifica non ancora salvata si perde. La foto resta com'era.
+- Su KDE Plasma, se scegli **Annulla** in EyeCanSee mentre la sessione si sta chiudendo, Plasma la chiude comunque dopo due minuti, a meno che la annulli anche lì.
+- Su KDE con X11, **Sposta qui** in Dolphin o sul desktop sposta gli originali trascinati fuori da EyeCanSee.
 
 ## Windows
 
