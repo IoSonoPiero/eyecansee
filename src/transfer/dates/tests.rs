@@ -301,7 +301,8 @@ fn dattel_a_date_not_to_be_believed_is_not_kept() {
 /// A phone's clock is read in the zone of this computer, with the daylight saving time of that date.
 #[test]
 fn dattel_the_instant_of_a_date() {
-    let rome = jiff::tz::TimeZone::get("Europe/Rome").unwrap();
+    // Rome's rule written here: by its name it is read from the system's time zones, which a container may not have.
+    let rome = jiff::tz::TimeZone::posix("CET-1CEST,M3.5.0,M10.5.0/3").unwrap();
     for (modified, expected) in [
         ("2025-07-15T12:20:30", Some(DATES[0])),
         ("2025-01-15T11:20:30", Some(DATES[1])),
