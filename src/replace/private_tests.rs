@@ -281,6 +281,26 @@ fn a_file_saved_keeps_its_permissions() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `file` given to its user to read, and to nobody anything else, whatever permissions it was made with. `/inheritance:r`
+/// takes away only those that came from the folder and `/grant:r` only the user's own: a file made in a folder that hands
+/// none down has entries of its own, those of the token of who made it (for an administrator, the administrators and the
+/// system), which both leave there: an administrator could still write it. `/reset` takes those away first.
+#[cfg(windows)]
+fn only_read(file: &Path) {
+    let read = format!("{}:(R)", std::env::var("USERNAME").unwrap());
+    for args in [&["/reset"][..], &["/inheritance:r", "/grant:r", &read]] {
+        let acl = std::process::Command::new("icacls").arg(file).args(args).output().unwrap();
+        assert!(acl.status.success(), "icacls {args:?}: {}", String::from_utf8_lossy(&acl.stdout));
+    }
+}
+
+/// The permissions of `file` as `icacls` lists them, for what a test says when they are not those it set.
+#[cfg(windows)]
+fn permissions(file: &Path) -> String {
+    let listed = std::process::Command::new("icacls").arg(file).output();
+    listed.map_or_else(|e| e.to_string(), |o| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
 /// A photo the user may read and not write, in a folder where they may do anything: refused before anything is written, as
 /// on Linux (`read_only_stays`). R05.1: a new version made for it all the same, as the settings and the copy of a kept
 /// version do, can be opened to be written, and then has its permissions.
@@ -288,13 +308,12 @@ fn a_file_saved_keeps_its_permissions() {
 #[test]
 fn a_file_the_user_may_only_read_is_left_as_it_is() {
     let (dir, op, rt) = folder("only-read");
-    let user = std::env::var("USERNAME").unwrap();
     let file = dir.join("only-read.jpg");
     std::fs::write(&file, BEFORE).unwrap();
-    let acl = std::process::Command::new("icacls").arg(&file).args(["/inheritance:r", "/grant:r", &format!("{user}:(R)")]).output().unwrap();
-    assert!(acl.status.success(), "icacls: {}", String::from_utf8_lossy(&acl.stdout));
-    let denied = |f: &Path| std::fs::OpenOptions::new().write(true).open(f).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
-    assert!(denied(&file), "it can be written: this proves nothing");
+    only_read(&file);
+    let open = |f: &Path| std::fs::OpenOptions::new().write(true).open(f).map(drop);
+    let denied = |f: &Path| open(f).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+    assert!(denied(&file), "opened to be written, {:?}: this proves nothing. Its permissions:\n{}", open(&file), permissions(&file));
     for way in WAYS {
         for how in [Deletion::TrashFolder, Deletion::Permanent] {
             let e = rt.block_on(save(&op, way, "only-read.jpg", how)).expect_err(way);
@@ -307,7 +326,7 @@ fn a_file_the_user_may_only_read_is_left_as_it_is() {
     drop(local::new_hidden(&new, Some(&file)).unwrap());
     std::fs::write(&new, MADE).unwrap();
     local::like_old(&new, &file).unwrap();
-    assert!(denied(&new), "open to be written now");
+    assert!(denied(&new), "open to be written now, {:?}. Its permissions:\n{}", open(&new), permissions(&new));
     assert_eq!(std::fs::read(&new).unwrap(), MADE);
     std::fs::remove_dir_all(&dir).unwrap();
 }

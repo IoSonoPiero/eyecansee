@@ -637,6 +637,8 @@ fn tpan_esc_with_the_keyboard_in_the_panel() {
     if own_folder("clip_edit::tests::tpan_esc_with_the_keyboard_in_the_panel") {
         return;
     }
+    // A device made up below, in this process of the test's own: those of this computer are not looked for again.
+    crate::devices::UNWATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
     let mut h = five("clip-panel");
     let take_out = h.app.i18n.t("key-take-out-chosen");
     let listed = |h: &Harness| h.app.keys_rows(&h.app.grid_key_lists()).iter().any(|(k, _)| *k == take_out);
@@ -646,6 +648,8 @@ fn tpan_esc_with_the_keyboard_in_the_panel() {
     h.app.settings.bookmarks = vec![crate::bookmarks::Bookmark { name: "Made up".into(), address: format!("/{}", h.app.dir) }];
     // A row for the Network block: a recent share, made up.
     h.app.settings.network_recent = vec!["smb://nas-prova/foto".into()];
+    // And one for the Devices block, where a computer may have none (a container): with no row the keyboard leaves it.
+    h.app.devices = vec![crate::devices::Device { name: "Made-up stick".into(), path: "/media/made-up/STICK/".into(), phone: false, serial: None, block: None, internal: false }];
     h.frame(Vec::new());
     let title = h.app.i18n.t("bm-title").to_uppercase();
     let at = h.painted.iter().find(|p| p.0 == title && p.1.max.x < 260.0).expect("the title of the bookmarks").1.center();
