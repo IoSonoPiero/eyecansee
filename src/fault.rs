@@ -348,7 +348,7 @@ const BRIEF: [&str; 8] = [
 /// text the phone, the server, the trash or the system gave, in English, is not shown under it
 /// any more but goes to the log (`log_said`); under the sentence only why said in the user's
 /// language, when it can be (`I18n::said_plainly`).
-const ALONE: [&str; 19] = [
+const ALONE: [&str; 20] = [
     "error-phone-disconnected",
     "error-phone-timeout",
     "error-phone-name-taken",
@@ -370,6 +370,8 @@ const ALONE: [&str; 19] = [
     "pdf-error-read",
     // The OCR engine's, in English (`ocr_engine`).
     "ocr-engine-failed",
+    // How many bytes (`ocr_job`).
+    "ocr-no-memory",
 ];
 
 /// The id that says the error `id` where nothing tries again by itself (a paste, a save that failed,

@@ -56,8 +56,30 @@ fn time_by_the_pixels() {
     assert_eq!(wait(MAX_PIXELS).as_secs(), 1800);
 }
 
+/// The layer of a page as Tesseract 5.5.6 writes it, its `content` compressed, after a stream that is
+/// not its content.
+pub(crate) fn layer(content: &str) -> Vec<u8> {
+    let packed = |text: &[u8]| {
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(text).unwrap();
+        z.finish().unwrap()
+    };
+    let stream = |text: &[u8]| [&b"<< /Filter /FlateDecode >>\nstream\n"[..], &packed(text), b"endstream\n"].concat();
+    [&b"%PDF-1.5\n"[..], &stream(b"begincmap <0000> <FFFF> endcmap"), &stream(content.as_bytes()), b"%%EOF\n"].concat()
+}
+
+/// A page with words, one without, one with nothing but spaces; what is not read is not "without".
+#[test]
+fn a_layer_with_words() {
+    let words = "q 595.2 0 0 841.92 0 0 cm Q\nBT\n3 Tr 1 0 0 1 60 771 Tm /f-0-0 10 Tf 110.4 Tz [ <00740065006E0020> ] TJ ET\n";
+    assert!(has_words(&layer(words)));
+    assert!(!has_words(&layer("q 144 0 0 192 0 0 cm Q\n")));
+    assert!(!has_words(&layer(&words.replace("00740065006E0020", "00200020"))));
+    assert!(has_words(b"%PDF-1.5\nmade up\n%%EOF\n") && has_words(&layer("another content")));
+}
+
 /// The JPEG of `image` by our own encoder, with the EXIF orientation `turned`.
-fn jpeg(image: &DynamicImage, turned: Option<u16>) -> Vec<u8> {
+pub(crate) fn jpeg(image: &DynamicImage, turned: Option<u16>) -> Vec<u8> {
     use image::ImageEncoder;
     let mut file = Vec::new();
     let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut file);
@@ -135,20 +157,20 @@ fn no_engine() {
 
 /// With the pretend engine, on Linux, where it is held in with `pre_exec`.
 #[cfg(target_os = "linux")]
-mod fake {
+pub(crate) mod fake {
     use super::*;
     use crate::test_folders::Scratch;
     use crate::test_wait::Wait;
 
     /// A folder with the pretend engine, which runs `script`, and the languages `ita` and
     /// `script/Latin` (not real ones). In the script `$D` is that folder.
-    struct Fake {
-        dir: Scratch,
-        engine: Engine,
+    pub(crate) struct Fake {
+        pub(crate) dir: Scratch,
+        pub(crate) engine: Engine,
     }
 
     impl Fake {
-        fn new(name: &str, script: &str) -> Fake {
+        pub(crate) fn new(name: &str, script: &str) -> Fake {
             use std::os::unix::fs::PermissionsExt;
             let dir = Scratch::new(&format!("eyecansee-ocr-engine-{name}"));
             let program = dir.join("tesseract");

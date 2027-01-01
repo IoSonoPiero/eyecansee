@@ -1,0 +1,150 @@
+//! The work of the OCR with the real engines (`#[ignore]`): `EYECANSEE_PDF_ENGINE`, the PDF engine 1.7;
+//! `EYECANSEE_OCR_ENGINE`, the OCR engine; `EYECANSEE_OCR_PAGES`, the folder of `ocr_pages_read_live`,
+//! of which `fast/eng.traineddata` and `eng-page.png`, a page of made-up text at 300 dpi.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use image::DynamicImage;
+
+use super::*;
+use crate::encode::{Original, pdf::Document};
+use crate::pdf::OnDisk;
+use crate::pdf_pages::remade::{Opened, Place, write_new};
+use crate::pdf_text::{TextAnswer, TextAsk};
+use crate::source::{Deletion, Store};
+use crate::test_folders::Scratch;
+use crate::test_skip::needed;
+use crate::transform::{Op, Turn};
+
+/// Words of the page, one in each of four lines.
+const WORDS: [&str; 4] = ["window", "imaginary", "platform", "complains"];
+
+fn reader(folder: std::path::PathBuf) -> Reader {
+    Reader { engine: Engine::here().unwrap(), folder, names: vec!["eng".into()], turn: true, at_once: 3, free: crate::thumb_memory::free }
+}
+
+/// Where each of `WORDS` is on the page `n`, in points from the top left: all its places.
+fn places(pdf: &OnDisk, n: u32) -> Vec<Vec<[f32; 4]>> {
+    let find = |word: &str| match pdf.text(&TextAsk::Find { first: n, count: 1, query: word.into() }).unwrap() {
+        TextAnswer::Found(Some(found)) => found.pages[0].hits.iter().map(|h| h.boxes[0]).collect(),
+        _ => panic!("no answer"),
+    };
+    WORDS.map(find).to_vec()
+}
+
+fn near(a: &[Vec<[f32; 4]>], b: &[Vec<[f32; 4]>]) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.len() == b.len() && a.iter().flatten().zip(b.iter().flatten()).all(|(a, b)| (a - b).abs() < 3.0))
+}
+
+/// How far the page `n` is from `page`, as the eye sees them: the mean difference of their greys.
+fn apart(pdf: &OnDisk, n: u32, page: &DynamicImage) -> f64 {
+    let seen = DynamicImage::from(pdf.page(n, 800).unwrap()).to_luma8();
+    let page = page.resize_exact(seen.width(), seen.height(), image::imageops::FilterType::Triangle).to_luma8();
+    seen.pixels().zip(page.pixels()).map(|(a, b)| f64::from(a.0[0].abs_diff(b.0[0]))).sum::<f64>() / f64::from(seen.width() * seen.height())
+}
+
+/// How dark the page is, from 0 to 1, in the boxes `at` (points): under the words there is ink.
+fn ink(page: &DynamicImage, at: &[[f32; 4]]) -> f64 {
+    let (page, px) = (page.to_luma8(), |v: f32| (v * 300.0 / 72.0) as u32);
+    let (mut dark, mut all) = (0.0, 0.0);
+    for b in at {
+        for y in px(b[1])..px(b[3]).min(page.height()) {
+            for x in px(b[0])..px(b[2]).min(page.width()) {
+                dark += f64::from(255 - page.get_pixel(x, y).0[0]) / 255.0;
+                all += 1.0;
+            }
+        }
+    }
+    dark / all
+}
+
+/// The photo of the page in each of the eight orientations of the EXIF: in its PDF the JPEG is byte for
+/// byte, the page upright, its words where they are seen, and what its sidecar says.
+fn photos(page: &DynamicImage, reader: &Reader, dir: &Path) {
+    let all = (1..=8).map(|o| (o, Turn::from_orientation(image::metadata::Orientation::from_exif(o).unwrap())));
+    let mut upright = None;
+    for (orientation, turn) in all.clone() {
+        let (_, back) = all.clone().find(|(_, back)| turn.after(*back).is_none()).unwrap();
+        let stored = back.turned(page).unwrap_or_else(|| page.clone());
+        let mut photo = Picture::made_up(crate::ocr_engine::tests::jpeg(&stored, Some(orientation.into())), "made-up.jpg", Turn::default());
+        photo.sidecar = Some(br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title><rdf:Alt><rdf:li xml:lang="x-default">A made-up title</rdf:li></rdf:Alt></dc:title></rdf:Description></rdf:RDF></x:xmpmeta>"#.to_vec());
+        let p = Progress::default();
+        let made = photo.searchable(reader, &p).unwrap();
+        assert_eq!((made.read, made.turned, made.unread.len(), p.pages()), (1, 0, 0, (1, 1)), "orientation {orientation}");
+        assert!(crate::binary::find(&made.bytes, &photo.bytes).is_some(), "orientation {orientation}: not the JPEG as it is");
+        assert!(crate::binary::find(&made.bytes, b"A made-up title").is_some(), "orientation {orientation}: without its metadata");
+        let file = dir.join(format!("photo {orientation}.pdf"));
+        std::fs::write(&file, made.bytes).unwrap();
+        let pdf = OnDisk::local(file);
+        let (off, at) = (apart(&pdf, 0, page), places(&pdf, 0));
+        println!("orientation {orientation}: {off:.2} from the page, {:?} places", at.iter().map(Vec::len).collect::<Vec<_>>());
+        assert!(off < 6.0, "orientation {orientation}: {off} from the page as it is seen");
+        assert!(at.iter().all(|a| !a.is_empty()), "orientation {orientation}: {at:?}");
+        assert!(ink(page, &at.concat()) > 2.0 * ink(page, &[[0.0, 0.0, 595.0, 842.0]]), "orientation {orientation}: no words there");
+        let upright = upright.get_or_insert_with(|| at.clone());
+        assert!(near(&at, upright), "orientation {orientation}: {at:?}, not {upright:?}");
+    }
+}
+
+/// A scanned PDF of three pages, the first on its side and the second blank: put upright and given its
+/// text, beside and in its place; read again there is nothing to find in the blank one.
+fn scanned(page: &DynamicImage, reader: &Reader, dir: &Path) {
+    let mut doc = Document::new();
+    let blank = DynamicImage::new_luma8(2480, 3508);
+    let blank = { let mut b = blank; b.invert(); b };
+    for image in [page.rotate90(), blank, page.clone()] {
+        let original = Original::with_meta(image, &[]);
+        doc.add(original.scan_page(&original.image, None, Turn::default(), 300).unwrap()).unwrap();
+    }
+    let bytes = doc.finish().unwrap();
+    std::fs::write(dir.join("scan.pdf"), &bytes).unwrap();
+    let store = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+    let scan = |save| {
+        let doc = OnDisk::local(dir.join("scan.pdf")).opened().unwrap().1;
+        let place = Place { path: "scan.pdf".into(), base: dir.to_string_lossy().into_owned(), store: store.clone() };
+        Scan { from: Opened { place, seen: doc.file.seen(), doc: Arc::new(doc) }, skip: true, save, rule: true }
+    };
+    let check = |name: &str| {
+        let pdf = OnDisk::local(dir.join(name));
+        for n in [0, 2] {
+            let (off, at) = (apart(&pdf, n, page), places(&pdf, n));
+            assert!(off < 6.0 && at.iter().all(|a| !a.is_empty()), "{name}, page {}: {off}, {at:?}", n + 1);
+        }
+        assert!(near(&places(&pdf, 0), &places(&pdf, 2)), "{name}: the words of the page that was on its side");
+    };
+    let (beside_it, p) = (scan(Save::Beside), Progress::default());
+    let start = std::time::Instant::now();
+    let made = beside_it.make(reader, &p).unwrap();
+    println!("scan: {} pages read, {} turned, in {:.1?}", made.read, made.turned, start.elapsed());
+    assert_eq!((made.read, made.skipped, made.turned, made.unread.len()), (2, 0, 1, 0));
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let new = rt.block_on(write_new(beside(&beside_it.from.place, &crate::i18n::I18n::new("en")), made.bytes, &p.stop)).unwrap();
+    assert_eq!(new, "scan (with text).pdf");
+    check(&new);
+    assert!(std::fs::read(dir.join("scan.pdf")).unwrap() == bytes, "the original changed");
+    let over = scan(Save::Replace);
+    let made = over.make(reader, &Progress::default()).unwrap();
+    rt.block_on(over.from.replace(made.bytes.into(), Deletion::TrashFolder)).map_err(|e| e.0).unwrap();
+    check("scan.pdf");
+    assert_eq!(scan(Save::Beside).make(reader, &Progress::default()).unwrap_err().error.0, NO_TEXT);
+}
+
+#[test]
+#[ignore = "needs the PDF engine 1.7 and the OCR engine: EYECANSEE_PDF_ENGINE, EYECANSEE_OCR_ENGINE, EYECANSEE_OCR_PAGES"]
+fn ocr_job_live() {
+    needed("EYECANSEE_PDF_ENGINE");
+    needed("EYECANSEE_OCR_ENGINE");
+    let pages = std::path::PathBuf::from(needed("EYECANSEE_OCR_PAGES"));
+    let (page, reader, dir) = (image::open(pages.join("eng-page.png")).unwrap(), reader(pages.join("fast")), Scratch::new("eyecansee-ocr-job-live"));
+    // A part of it, as seen turned by the viewer: its first line.
+    let mut png = std::io::Cursor::new(Vec::new());
+    page.rotate270().write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let photo = Picture::made_up(png.into_inner(), "made-up.png", Turn::default().then(Op::Cw));
+    let whole = photo.text(None, None, &reader, &Progress::default()).unwrap();
+    assert!(WORDS.iter().all(|w| whole.contains(w)), "{whole}");
+    let part = photo.text(None, Some([0.0, 0.0, 1.0, 0.25]), &reader, &Progress::default()).unwrap();
+    assert!(part.contains("window") && part.len() < whole.len() / 2, "{part}");
+    scanned(&page, &reader, &dir);
+    photos(&page, &reader, &dir);
+}

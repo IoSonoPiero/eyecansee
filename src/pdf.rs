@@ -10,6 +10,7 @@ use std::sync::{Arc, Weak};
 
 use eframe::egui::ColorImage;
 
+use crate::pdf_engine::ocr::{LettersBlock, OcrPage};
 pub(crate) use crate::pdf_engine::{NewPdf, Writable};
 use crate::pdf_text::{TextAnswer, TextAsk};
 
@@ -155,6 +156,28 @@ impl OnDisk {
             return fake::rebuild(&self.path, pages, plan).map_err(said);
         }
         crate::pdf_engine::rebuild(&self.path, pages, plan).map_err(said)
+    }
+
+    /// How much text `count` pages from `first` have, fewer of them when the engine stopped; `None`
+    /// from an engine before 1.7.
+    pub(crate) fn letters(&self, first: u32, count: u32) -> Result<Option<LettersBlock>, String> {
+        ready()?;
+        #[cfg(test)]
+        if fake::on() {
+            return fake::letters(&self.path, first, count).map_err(said);
+        }
+        crate::pdf_engine::ocr::letters(&self.path, first, count).map_err(said)
+    }
+
+    /// A new PDF of this one, which has `pages`, with what the OCR `found` in some of them; `None`
+    /// from an engine before 1.7.
+    pub(crate) fn searchable(&self, pages: u32, found: &[OcrPage]) -> Result<Option<NewPdf>, String> {
+        ready()?;
+        #[cfg(test)]
+        if fake::on() {
+            return fake::searchable(&self.path, pages, found).map_err(said);
+        }
+        crate::pdf_engine::ocr::searchable(&self.path, pages, found).map_err(said)
     }
 
     /// A copy of a file of a phone or a server.
@@ -491,17 +514,8 @@ pub(crate) mod fake {
         if marked(path, "+slow") {
             *SLOW.lock().unwrap() += 1;
         }
-        if marked(path, "+dies") {
-            return Err(("pdf-engine-failed".to_string(), "made up: stopped".to_string()));
-        }
-        if marked(path, "+refused") {
-            return Err(("pdf-error-write".to_string(), "the new file cannot be read".to_string()));
-        }
-        if marked(path, "+late") {
-            return Err(("pdf-error-timeout".to_string(), "120".to_string()));
-        }
-        if marked(path, "+garbage") {
-            return Ok(Some(super::NewPdf { bytes: b"not a PDF".to_vec(), stuck: false, words: false }));
+        if let Some(wrong) = spoiled(path)? {
+            return Ok(Some(wrong));
         }
         if marked(path, "+hayro") {
             return Err(("pdf-error-write".to_string(), "no pdfium".to_string()));
@@ -522,6 +536,65 @@ pub(crate) mod fake {
         let bytes = with_mark(made, &format!("{PLAN}{}", plan.replace(' ', ",")));
         let stays = |mark| marked(path, mark) && sheets.len() < pages as usize;
         Ok(Some(super::NewPdf { bytes, stuck: stays("+stuck"), words: stays("+words") }))
+    }
+
+    /// What the engine does wrong making a new PDF of the one at `path`, by its marks (`with_mark`).
+    fn spoiled(path: &Path) -> Result<Option<super::NewPdf>, (String, String)> {
+        if marked(path, "+dies") {
+            return Err(("pdf-engine-failed".to_string(), "made up: stopped".to_string()));
+        }
+        if marked(path, "+refused") {
+            return Err(("pdf-error-write".to_string(), "the new file cannot be read".to_string()));
+        }
+        if marked(path, "+late") {
+            return Err(("pdf-error-timeout".to_string(), "120".to_string()));
+        }
+        Ok(marked(path, "+garbage").then(|| super::NewPdf { bytes: b"not a PDF".to_vec(), stuck: false, words: false }))
+    }
+
+    /// How much text the pages have, two at most for each request: those of the mark `+text:0,2` are
+    /// written, the others scans. `+before-1.7`: an engine that does not know the request.
+    pub(crate) fn letters(path: &Path, first: u32, count: u32) -> Result<Option<super::LettersBlock>, (String, String)> {
+        let total = read(path)?.pages;
+        if marked(path, "+before-1.7") {
+            return Ok(None);
+        }
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let written: Vec<u32> = text.split(' ').find_map(|w| w.strip_prefix("+text:")).map_or(Vec::new(), |l| l.split(',').filter_map(|n| n.parse().ok()).collect());
+        let page = |n| crate::pdf_engine::ocr::PageLetters { letters: if written.contains(&n) { 500 } else { 0 }, hidden: 0, images: 100 };
+        Ok(Some(super::LettersBlock { pages: (first..first.saturating_add(count.min(2)).min(total)).map(page).collect(), total }))
+    }
+
+    /// The same file with a mark of what it was given (`ocr_in`).
+    pub(crate) fn searchable(path: &Path, pages: u32, found: &[super::OcrPage]) -> Result<Option<super::NewPdf>, (String, String)> {
+        if marked(path, "+before-1.7") {
+            return Ok(None);
+        }
+        if let Some(wrong) = spoiled(path)? {
+            return Ok(Some(wrong));
+        }
+        if pages != read(path)?.pages || found.iter().any(|f| f.page >= pages) {
+            return Err(("pdf-error-page".to_string(), format!("not {pages} pages")));
+        }
+        let words = |f: &super::OcrPage| String::from_utf8_lossy(&f.text).lines().nth(1).unwrap_or_default().replace(' ', "_");
+        let given: Vec<String> = found.iter().map(|f| format!("{}r{}:{}", f.page, f.turn, words(f))).collect();
+        let bytes = std::fs::read(path).map_err(|e| ("error-detail".to_string(), e.to_string()))?;
+        Ok(Some(super::NewPdf { bytes: with_mark(bytes, &format!("{OCR}{}", given.join(","))), stuck: false, words: false }))
+    }
+
+    const OCR: &str = "+ocr:";
+
+    /// What the PDF `bytes` was given by `searchable`: "0r1:some_words" for each page, `r` and its
+    /// quarters, the second line of the PDF with its text.
+    pub(crate) fn ocr_in(bytes: &[u8]) -> Option<Vec<String>> {
+        let text = String::from_utf8_lossy(bytes);
+        text.rsplit(' ').find_map(|w| w.strip_prefix(OCR)).map(|g| g.split(',').map(str::to_string).collect())
+    }
+
+    /// The pages of a PDF made by `encode::pdf`, which the OCR has the engine open.
+    pub(crate) fn real_pages(bytes: &[u8]) -> Option<u32> {
+        let text = String::from_utf8_lossy(bytes);
+        text.starts_with("%PDF-1").then(|| text.matches("/Type/Page/").count() as u32)
     }
 
     /// The mark of a file made by `rebuild`: its plan, commas for the spaces, as marks have none.
@@ -627,6 +700,9 @@ pub(crate) mod fake {
     }
 
     fn read(path: &Path) -> Result<Fake, (String, String)> {
+        if let Some(pages) = std::fs::read(path).ok().and_then(|b| real_pages(&b)) {
+            return Ok(Fake { pages, broken: None, sizes: Some(vec![SIZE; pages as usize]) });
+        }
         let text = std::fs::read_to_string(path).map_err(|e| ("error-detail".to_string(), e.to_string()))?;
         if let (Some(h), _) = asks(path)
             && passwords().get(path).is_none_or(|p| hex(p) != h)

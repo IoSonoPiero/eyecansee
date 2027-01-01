@@ -68,19 +68,18 @@ pub fn orientation(width: u32, height: u32) -> Option<Orientation> {
 /// and `MAX_DPI`. Square pixels as on screen: with two densities the higher one, so that
 /// neither side is enlarged. A density with no unit, or none, gives `MIN_DPI`.
 pub fn natural_dpi(density: Option<&Density>) -> f64 {
+    density.and_then(dpi).map_or(MIN_DPI, |v| v.clamp(MIN_DPI, MAX_DPI))
+}
+
+/// The dots per inch `density` says, the higher of the two; `None` for one without a unit.
+pub fn dpi(density: &Density) -> Option<f64> {
     let per_inch = |(n, d): (u32, u32)| n as f64 / d as f64;
-    let dpi = density.and_then(|d| {
-        let k = match d.unit {
-            Unit::Inch => 1.0,
-            Unit::Cm => CM_PER_INCH,
-            Unit::Aspect => return None,
-        };
-        Some(per_inch(d.x).max(per_inch(d.y)) * k)
-    });
-    match dpi {
-        Some(v) if v.is_finite() => v.clamp(MIN_DPI, MAX_DPI),
-        _ => MIN_DPI,
-    }
+    let k = match density.unit {
+        Unit::Inch => 1.0,
+        Unit::Cm => CM_PER_INCH,
+        Unit::Aspect => return None,
+    };
+    Some(per_inch(density.x).max(per_inch(density.y)) * k).filter(|v| v.is_finite())
 }
 
 /// A rectangle in points.

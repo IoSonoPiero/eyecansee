@@ -1,12 +1,13 @@
 //! "Edit pages…" of a PDF: a page of the window of its own with all its pages, small, to turn, take
 //! out, move and copy into a new file. Nothing here touches the file: what changes is a list in the
 //! memory (`order`), drawn by `view`; Save, Save as and Extract (`save`) ask the PDF engine for the
-//! new file with a plan of it (`Order::plan`). `open`: on which file, and the PDF read; `keys`: the
-//! keyboard.
+//! new file with a plan of it (`Order::plan`); `remade` has it made and written. `open`: on which
+//! file, and the PDF read; `keys`: the keyboard.
 
 mod keys;
 mod open;
 mod order;
+pub(crate) mod remade;
 pub(crate) mod save;
 mod view;
 
@@ -98,14 +99,10 @@ impl Page {
     /// Why nothing can be changed, said at the top of the page with the tools off. `rule`: the
     /// owner's ban on changing it is respected (`App::pdf_change_rule`).
     fn barred(&self, i18n: &I18n, rule: bool) -> Option<String> {
-        let id = match &self.can {
-            Err(said) => return Some(said.clone()),
-            Ok(None) => "pdfpages-old-engine",
-            Ok(Some(can)) if !can.pdfium => "pdfpages-backup-engine",
-            Ok(Some(can)) if !can.change && rule => "pdfpages-denied",
-            Ok(Some(_)) => return None,
-        };
-        Some(i18n.t(id))
+        match &self.can {
+            Err(said) => Some(said.clone()),
+            Ok(can) => remade::barred(can, rule).map(|id| i18n.t(id)),
+        }
     }
 
     /// It has a digital signature, which a change breaks.

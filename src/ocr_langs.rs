@@ -42,7 +42,8 @@ const INCLUDED: &str = include_str!("ocr_langs/included.txt");
 const MAX_SIGNATURE: u64 = 4 << 10;
 
 /// Each language comes in two files.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Quality {
     Fast,
     Best,

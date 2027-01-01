@@ -19,6 +19,7 @@ use pdf_writer::{Content, Filter, Finish, Name, Pdf, Ref, types::Predictor};
 use super::{Blocks, Chroma, Format, Options, Original, pixels, profile_fits};
 use crate::print_layout::{self, Item, Sheet, mm};
 use crate::settings::PrintScaling;
+use crate::transform::Turn;
 
 /// Refused (Fluent id): the picture is more than a JPEG holds.
 pub(crate) const TOO_LARGE: &str = "pdf-save-too-large";
@@ -66,20 +67,42 @@ impl Paper {
     /// The page of `item`, turned as it, and the place of the picture there, from the top left
     /// corner; `None` for a picture without pixels.
     fn place(self, item: &Item) -> Option<print_layout::Page> {
-        if let Some(sheet) = self.sheet() {
-            return print_layout::page(0, item, &sheet, PrintScaling::Shrink);
+        match self.sheet() {
+            Some(sheet) => print_layout::page(0, item, &sheet, PrintScaling::Shrink),
+            None => as_large((item.width, item.height), print_layout::natural_dpi(item.density.as_ref())),
         }
-        if item.width == 0 || item.height == 0 {
-            return None;
-        }
-        // Past the longest side it is the page that gets smaller, not the picture's pixels.
-        let point = print_layout::POINTS_PER_INCH / print_layout::natural_dpi(item.density.as_ref());
-        let point = point.min(SIDES.1 / f64::from(item.width.max(item.height)));
-        let (width, height) = (f64::from(item.width) * point, f64::from(item.height) * point);
-        let sheet = Sheet::with_margins(width.max(SIDES.0), height.max(SIDES.0), 0.0, 0.0, 0.0, 0.0);
-        let image = print_layout::Rect { x: (sheet.width - width) / 2.0, y: (sheet.height - height) / 2.0, width, height };
-        Some(print_layout::Page { item: 0, sheet, image })
     }
+}
+
+/// The page as large as a picture of `w` × `h` pixels at `dpi`; `None` for one without pixels.
+fn as_large((w, h): (u32, u32), dpi: f64) -> Option<print_layout::Page> {
+    if w == 0 || h == 0 {
+        return None;
+    }
+    // Past the longest side it is the page that gets smaller, not the picture's pixels.
+    let point = (print_layout::POINTS_PER_INCH / dpi).min(SIDES.1 / f64::from(w.max(h)));
+    let (width, height) = (f64::from(w) * point, f64::from(h) * point);
+    let sheet = Sheet::with_margins(width.max(SIDES.0), height.max(SIDES.0), 0.0, 0.0, 0.0, 0.0);
+    let image = print_layout::Rect { x: (sheet.width - width) / 2.0, y: (sheet.height - height) / 2.0, width, height };
+    Some(print_layout::Page { item: 0, sheet, image })
+}
+
+/// The matrix that draws a picture, a square of side 1 in a PDF, turned by `turn` in the unit square.
+fn unit_matrix(turn: Turn) -> [f64; 6] {
+    let (flip, quarters) = turn.parts();
+    let first = if flip { [-1.0, 0.0, 0.0, 1.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] };
+    // A quarter clockwise takes the point (x, y), from the bottom left, to (y, 1 - x).
+    (0..quarters).fold(first, |[a, b, c, d, e, f], _| [b, -a, d, -c, f, 1.0 - e])
+}
+
+/// The size and whether it has one channel of a JPEG that every reader of PDF shows as it is:
+/// baseline or progressive, 8 bits, greys or three colours that are not said to be RGB. It may be
+/// turned by its EXIF, which a PDF does not read.
+pub(crate) fn plain_jpeg(jpeg: &[u8]) -> Option<([u32; 2], bool)> {
+    let (_, at, end) = crate::jpeg_segments::segments(jpeg).into_iter().find(|s| matches!(s.0, 0xC0..=0xC2))?;
+    let &[8, h1, h0, w1, w0, channels @ (1 | 3), ref rest @ ..] = &jpeg[at + 4..end] else { return None };
+    let named_rgb = channels == 3 && rest.iter().step_by(3).take(3).eq(b"RGB");
+    (!named_rgb).then_some(([u16::from_be_bytes([w1, w0]).into(), u16::from_be_bytes([h1, h0]).into()], channels == 1))
 }
 
 /// How the bytes of a picture are compressed.
@@ -107,6 +130,8 @@ pub(crate) struct Page {
     icc: Option<Vec<u8>>,
     xmp: Option<Vec<u8>>,
     layout: print_layout::Page,
+    /// How the picture is drawn turned on the page: a JPEG as it is, as its EXIF says.
+    turn: Turn,
 }
 
 impl Page {
@@ -198,7 +223,9 @@ impl Document {
         let (sheet, at) = (&page.layout.sheet, &page.layout.image);
         let mut content = Content::new();
         content.save_state();
-        content.transform([at.width, 0.0, 0.0, at.height, at.x, sheet.height - at.y - at.height].map(|v| v as f32));
+        let [a, b, c, d, e, f] = unit_matrix(page.turn);
+        let bottom = sheet.height - at.y - at.height;
+        content.transform([a * at.width, b * at.height, c * at.width, d * at.height, at.x + e * at.width, bottom + f * at.height].map(|v| v as f32));
         content.x_object(PICTURE);
         content.restore_state();
         let (drawing, id) = (self.next.bump(), self.next.bump());
@@ -279,20 +306,43 @@ impl Original {
         if bits.is_none() && !o.pdf_lossless {
             let (data, b, grey) = self.pdf_jpeg(image, o)?;
             let xmp = b.xmp.map(|x| crate::xmp::without_format(x, width, height));
-            return Ok(Page { size, coding: Coding::Jpeg, grey, bits: 8, data, mask: None, icc: b.icc, xmp, layout });
+            return Ok(Page { size, coding: Coding::Jpeg, grey, bits: 8, data, mask: None, icc: b.icc, xmp, layout, turn: Turn::default() });
         }
         let b = self.blocks_turned(Format::Pdf, width, height, o);
         let xmp = described(&b, width, height);
         if let Some(data) = bits {
             let icc = b.icc.filter(|p| profile_fits(p, true));
-            return Ok(Page { size, coding: Coding::Bits, grey: true, bits: 1, data, mask: None, icc, xmp, layout });
+            return Ok(Page { size, coding: Coding::Bits, grey: true, bits: 1, data, mask: None, icc, xmp, layout, turn: Turn::default() });
         }
         let image = pixels(image, Format::Png);
         let grey = !image.color().has_color();
         let bits = if image.color().bytes_per_pixel() / image.color().channel_count() == 2 { 16 } else { 8 };
         let (colour, mask) = apart(&image);
         let (data, mask) = (compressed(&colour)?, mask.map(|m| compressed(&m)).transpose()?);
-        Ok(Page { size, coding: Coding::Png, grey, bits, data, mask, icc: b.icc.filter(|p| profile_fits(p, grey)), xmp, layout })
+        Ok(Page { size, coding: Coding::Png, grey, bits, data, mask, icc: b.icc.filter(|p| profile_fits(p, grey)), xmp, layout, turn: Turn::default() })
+    }
+
+    /// The resolution of a page of its own for a scan or a photo (Piero, 1/1/2027): what its file
+    /// says, if it is one a scanner has, else 300 dpi.
+    pub(crate) fn scan_dpi(&self) -> u32 {
+        self.density.as_ref().and_then(print_layout::dpi).map(|d| d.round() as u32).filter(|d| (150..=1200).contains(d)).unwrap_or(300)
+    }
+
+    /// A page as large as this picture at `dpi`, with nothing lost and all its metadata. `image`: its
+    /// pixels already turned by `turn`, as they are seen. `file`: what it was read from, which goes
+    /// into the page byte for byte if it is a JPEG (`plain_jpeg`), turned there as its EXIF and then
+    /// `turn` say.
+    #[cfg(feature = "pdf")]
+    pub(crate) fn scan_page(&self, image: &DynamicImage, file: Option<&[u8]>, turn: Turn, dpi: u32) -> Result<Page, String> {
+        let layout = as_large((image.width(), image.height()), f64::from(dpi.max(1))).ok_or("a picture without pixels")?;
+        let options = Options { turn, pdf_lossless: true, pdf_paper: Paper::Image, ..Default::default() };
+        let Some((file, grey, turn)) = file.and_then(|file| as_it_is(file, image, turn)) else {
+            return Ok(Page { layout, ..self.pdf_page_of(image, &options)? });
+        };
+        let b = self.blocks_turned(Format::Jpeg, image.width(), image.height(), &options);
+        let size = plain_jpeg(file).map(|(size, _)| size.map(|v| v as i32)).ok_or("not a JPEG")?;
+        let xmp = b.xmp.map(|x| crate::xmp::without_format(x, image.width(), image.height()));
+        Ok(Page { size: size.into(), coding: Coding::Jpeg, grey, bits: 8, data: file.to_vec(), mask: None, icc: b.icc.filter(|p| profile_fits(p, grey)), xmp, layout, turn })
     }
 
     /// The JPEG of a page with a quality, what of the metadata is written with it, and whether it
@@ -311,6 +361,18 @@ impl Original {
         let file = crate::encoders::jpeg(&pixels(image, Format::Jpeg), &o, &b)?;
         Ok((file, b, grey))
     }
+}
+
+/// The JPEG `file` if it goes into a PDF as it is, whether it has one channel, and how it is turned
+/// there to be seen as `image`: as its EXIF says, then by `turn`. One that does not end, or of another
+/// size than `image`, does not.
+#[cfg(feature = "pdf")]
+fn as_it_is<'a>(file: &'a [u8], image: &DynamicImage, turn: Turn) -> Option<(&'a [u8], bool, Turn)> {
+    let ([w, h], grey) = plain_jpeg(file)?;
+    crate::save_back::jpeg_end(file)?;
+    let turn = turn.after(crate::transform::exif_turn(file));
+    let seen = if turn.sideways() { (h, w) } else { (w, h) };
+    (seen == (image.width(), image.height())).then_some((file, grey, turn))
 }
 
 /// The XMP of a picture without loss, whose pixels have no place for an EXIF or an IPTC: the

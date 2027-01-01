@@ -3727,6 +3727,12 @@ ocr-engine-failed = The OCR engine stopped working.
 ocr-language-failed = The file of a language chosen for the OCR is missing or damaged.
 ocr-too-large = The image is too large for the OCR.
 ocr-timeout = Reading the text of this page took too long.
+ocr-no-memory = There is not enough free memory for this: close some programs and try again.
+ocr-no-text = No text was found.
+ocr-all-have-text = All the pages already have their text.
+ocr-pdf-engine-old = The PDF engine you have cannot add the text: update it from Tools > Options… > Add-ons.
+# In the name of the new PDF: "scan (with text).pdf".
+ocr-name-word = with text
 pdf-find-hint = Search the document
 pdf-find-count = { $n } of { $total }
 pdf-find-searching = Searching… page { $page } of { $pages }

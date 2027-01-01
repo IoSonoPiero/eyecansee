@@ -286,28 +286,44 @@ pub const TOO_LARGE: &str = "thumbnail: picture too large for the memory";
 #[cfg(target_os = "linux")]
 fn read_ram() -> Option<u64> {
     let info = std::fs::read_to_string("/proc/meminfo").ok()?;
-    meminfo_total(&info)
+    meminfo(&info, "MemTotal:")
 }
 
-/// "MemTotal" of /proc/meminfo, in bytes.
+/// The line `what` of /proc/meminfo, in bytes.
 #[cfg(any(target_os = "linux", test))]
-fn meminfo_total(info: &str) -> Option<u64> {
-    let kib = info.lines().find_map(|l| l.strip_prefix("MemTotal:"))?.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()?;
+fn meminfo(info: &str, what: &str) -> Option<u64> {
+    let kib = info.lines().find_map(|l| l.strip_prefix(what))?.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()?;
     (kib > 0).then_some(kib * 1024)
 }
 
 #[cfg(windows)]
 fn read_ram() -> Option<u64> {
+    status().map(|s| s.ullTotalPhys).filter(|total| *total > 0)
+}
+
+#[cfg(windows)]
+fn status() -> Option<windows_sys::Win32::System::SystemInformation::MEMORYSTATUSEX> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut status = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
     // SAFETY: `status` is valid and writable for the whole call.
-    let ok = unsafe { GlobalMemoryStatusEx(&mut status) } != 0;
-    (ok && status.ullTotalPhys > 0).then_some(status.ullTotalPhys)
+    (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status)
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
 fn read_ram() -> Option<u64> {
     None
+}
+
+/// The memory free now, the system's cache too, which it gives back: for a job that takes much of it
+/// at once (`ocr_job`). Half of the RAM when it cannot be read.
+pub fn free() -> u64 {
+    #[cfg(target_os = "linux")]
+    let free = std::fs::read_to_string("/proc/meminfo").ok().and_then(|info| meminfo(&info, "MemAvailable:"));
+    #[cfg(windows)]
+    let free = status().map(|s| s.ullAvailPhys);
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let free = None;
+    free.unwrap_or_else(|| ram() / 2)
 }
 
 /// The memory of the thumbnail of `bytes`, waited for on a thread that may block (inside
@@ -674,9 +690,11 @@ mod tests {
         assert_eq!(quarter(known(Some(16 * GIB))), 4 * GIB);
         assert_eq!(quarter(known(None)), 2 * GIB);
         // Made up.
-        assert_eq!(meminfo_total("MemTotal:        1000000 kB\nMemFree: 1 kB\n"), Some(1000000 * 1024));
-        assert_eq!(meminfo_total("MemFree: 1 kB\n"), None);
-        assert_eq!(meminfo_total("MemTotal: x kB\n"), None);
+        assert_eq!(meminfo("MemTotal:        1000000 kB\nMemFree: 1 kB\n", "MemTotal:"), Some(1000000 * 1024));
+        assert_eq!(meminfo("MemTotal: 9 kB\nMemAvailable:   5 kB\n", "MemAvailable:"), Some(5 * 1024));
+        assert_eq!(meminfo("MemFree: 1 kB\n", "MemTotal:"), None);
+        assert_eq!(meminfo("MemTotal: x kB\n", "MemTotal:"), None);
+        assert!(free() > 0 && free() < ram());
         assert_eq!(Budget::new(0).total, 1);
         assert_eq!(budget().ram, ram());
         #[cfg(target_os = "linux")]
