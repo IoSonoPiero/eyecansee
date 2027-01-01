@@ -51,11 +51,13 @@ const MAX_SAID: u64 = 1 << 20;
 /// How often `cancel` is looked at.
 const TICK: Duration = Duration::from_millis(50);
 
-/// Under this confidence the page is left as it is (`turn`). Measured on 1/1/2027 on 1568 pages made
-/// for it, in fourteen writings, from one line to thirty-five, clean and with noise up to past what
-/// can be read: from 5 on, 2 would be turned wrong, from 3 on 20, from 2 on 60; of the clean ones with
-/// three lines or more, 238 of 280 are put right. Pages without text stay under 2.1.
+/// Under this confidence a page said to lie on its side is left as it is (`turn`), and one said to be upside
+/// down under `SURE_DOWN`. Measured on 1/1/2027 on the 1528 pages of the UNLV series, which are upright, and on
+/// 600 turned on purpose: the engine takes an upright page, of numbers or badly printed, for one upside down
+/// (twice from 5 on, up to 9.8), and never for one on its side. So no upright page is turned, and 540 of the
+/// 600 are put right. Pages without text stay under 2.1.
 const SURE: f32 = 5.0;
+const SURE_DOWN: f32 = 12.0;
 
 /// A picture to read, as it is seen: already turned as its EXIF says.
 #[derive(Clone, Copy)]
@@ -79,7 +81,7 @@ pub(crate) struct Languages<'a> {
 pub(crate) struct Turn {
     /// The degrees clockwise that put it upright: 0, 90, 180 or 270.
     pub(crate) clockwise: u16,
-    /// How sure the engine is: `SURE` or more.
+    /// How sure the engine is: `SURE` or more, or `SURE_DOWN`.
     pub(crate) confidence: f32,
 }
 
@@ -192,7 +194,7 @@ impl Engine {
         }
         let turn = turned(&String::from_utf8_lossy(&self.good(said)?)).ok_or_else(|| failed("not how a page is turned"))?;
         log!("ocr engine: {turn:?}");
-        Ok((turn.confidence >= SURE).then_some(turn))
+        Ok((turn.confidence >= if turn.clockwise == 180 { SURE_DOWN } else { SURE }).then_some(turn))
     }
 
     /// The answer of an engine that did all it was asked, by all it says.

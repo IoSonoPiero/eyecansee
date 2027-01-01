@@ -424,11 +424,15 @@ pub(crate) mod fake {
     /// the program.
     #[test]
     fn how_a_page_is_turned() {
-        let says = |name: &str, sure: &str| Fake::new(name, &format!("echo \"$@\" > \"$D/args\"\ncat > /dev/null\nprintf 'Rotate: 90\\nOrientation confidence: {sure}\\n'\n"));
-        let f = says("turned", "12.5");
+        let says = |name: &str, rotate: u16, sure: &str| Fake::new(name, &format!("echo \"$@\" > \"$D/args\"\ncat > /dev/null\nprintf 'Rotate: {rotate}\\nOrientation confidence: {sure}\\n'\n"));
+        let f = says("turned", 90, "12.5");
         assert_eq!(f.turn(), Ok(Some(Turn { clockwise: 90, confidence: 12.5 })));
         assert_eq!(f.said("args"), "- - --tessdata-dir . --dpi 300 --psm 0\n");
-        assert_eq!(says("unsure", "0.8").turn(), Ok(None));
+        for (name, rotate, sure, put_right) in
+            [("unsure", 90, "4.9", false), ("side", 270, "5.0", true), ("down-unsure", 180, "11.9", false), ("down", 180, "12.0", true)]
+        {
+            assert_eq!(says(name, rotate, sure).turn().unwrap().is_some(), put_right, "{name}");
+        }
         assert_eq!(Fake::new("few", "echo 'Too few characters. Skipping this page' >&2\nexit 1\n").turn(), Ok(None));
         assert_eq!(Fake::new("nonsense", "echo 'made up'\n").turn().unwrap_err().0, FAILED);
         assert_eq!(Fake::new("no-osd", "echo \"Failed loading language 'osd'\" >&2\nexit 1\n").turn().unwrap_err().0, FAILED);
