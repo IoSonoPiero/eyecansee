@@ -70,7 +70,7 @@ case "$*" in *--psm*)
     printf 'Rotate: %s\nOrientation confidence: %s\n' "$DEGREES" "$SURE"
     exit;;
 esac
-case "$*" in *"ita -c tessedit_create_tsv"*)
+case "$*" in *"khm -c tessedit_create_tsv"*)
     WIDE='30\t10'; [ -f "$D/tall.$R" ] && WIDE='10\t30'
     [ -f "$D/sure.$R" ] && printf "5\t1\t1\t1\t1\t1\t0\t0\t$WIDE\t95.5\t%s\n" $(cat "$D/sure.$R")
     exit 0;;
@@ -97,7 +97,8 @@ esac
         pub(super) fn new(name: &str) -> Ocr {
             let fake = Fake::new(&format!("job-{name}"), SCRIPT);
             std::fs::write(fake.dir.join("blank.pdf"), crate::ocr_engine::tests::layer("q 1 0 0 1 0 0 cm Q\n")).unwrap();
-            let reader = Reader { engine: fake.engine.clone(), folder: fake.dir.to_path_buf(), names: vec!["ita".into()], turn: true, at_once: 2, free: || 8 << 30 };
+            // In a writing of which a page is never read larger (`ocr_engine::small`).
+            let reader = Reader { engine: fake.engine.clone(), folder: fake.dir.to_path_buf(), names: vec!["khm".into()], turn: true, at_once: 2, free: || 8 << 30 };
             Ocr { fake, reader }
         }
 

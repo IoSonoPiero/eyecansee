@@ -125,6 +125,11 @@ struct Said {
 /// A picture with its longest side under this is a photo or a small scan: it is read better larger
 /// (`larger`). An A4 page at 300 dpi has 3508.
 const SMALL: u32 = 2500;
+/// The same for a page not in shadow, by the writing of its languages: the least of theirs (`small`). Measured
+/// on 1/1/2027 on clean pages in 23 languages: those whose longest side is 800 gain up to 15 letters in a
+/// hundred larger, and from 1700 on none does; but Arabic, Korean, Thai and Bengali lose from 1000 on.
+const SMALL_EVEN: u32 = 1700;
+const SMALL_EVEN_FEW: u32 = 900;
 /// The parts of the longest side of a picture that the window of the local threshold is one of
 /// (`local_threshold`): a tenth of an inch on an A4 page.
 const WINDOWS: f64 = 35.0;
@@ -177,7 +182,10 @@ impl Engine {
         checked(languages)?;
         let image = pixels(page, cancel)?;
         let page = Page { image: &image, ..page };
-        let Some((image, dpi, threshold)) = Engine::treated(&image, page.dpi) else { return self.with_faint(page, languages, settings, add, cancel) };
+        let Some((image, dpi, threshold)) = Engine::treated(&image, page.dpi) else {
+            let (image, dpi) = if image.width().max(image.height()) < small(languages.names) { larger(Cow::Borrowed(&image), page.dpi) } else { (Cow::Borrowed(&*image), page.dpi) };
+            return self.with_faint(Page { image: &image, dpi }, languages, settings, add, cancel);
+        };
         let plain = self.answer(page, languages, settings, &[], cancel)?;
         let treated = self.answer(Page { image: &image, dpi }, languages, settings, &threshold, cancel)?;
         Ok(if count(&treated) >= count(&plain) { treated } else { plain })
@@ -194,8 +202,7 @@ impl Engine {
     /// An `image` in shadow as it is read better, with its resolution and its threshold: a small picture larger,
     /// and its black and white made bit by bit, not with one threshold for the whole page. `None`: an even one.
     /// Measured on 1/1/2027: on pages in shadow in 23 languages it helps them all; on even ones the threshold
-    /// helps no writing, and both read Arabic worse, by one to four letters in a hundred; larger, a small Latin
-    /// page would gain as much.
+    /// helps no writing, and reads Arabic worse; for larger see `small`.
     fn treated<'a>(image: &'a DynamicImage, dpi: u32) -> Option<(Cow<'a, DynamicImage>, u32, Vec<String>)> {
         if !in_shadow(image) {
             return None;
@@ -446,6 +453,19 @@ fn in_shadow(image: &DynamicImage) -> bool {
     let light = u32::from(papers[papers.len() - 1 - papers.len() / 20]);
     papers.retain(|p| u32::from(*p) * 8 >= light);
     u32::from(papers[papers.len() / 20]) * 4 < light * 3
+}
+
+/// Under how many pixels of its longest side an even page in the languages `names` is read larger. Not in
+/// the writings that were not measured: with one of those, never.
+fn small(names: &[String]) -> u32 {
+    let of = |name: &String| match name.trim_start_matches("script/") {
+        "amh" | "tir" | "bod" | "dzo" | "chr" | "div" | "guj" | "iku" | "kan" | "khm" | "lao" | "mal" | "mya" | "ori" | "pan" | "sin" | "syr" | "tel" | "deu_latf" => 0,
+        "Canadian_Aboriginal" | "Cherokee" | "Ethiopic" | "Fraktur" | "Gujarati" | "Gurmukhi" | "Kannada" | "Khmer" | "Lao" | "Malayalam" | "Myanmar" | "Oriya" | "Sinhala" | "Syriac" | "Telugu" | "Thaana" | "Tibetan" => 0,
+        vertical if vertical.ends_with("_vert") => 0,
+        "ara" | "fas" | "urd" | "pus" | "snd" | "uig" | "kor" | "tha" | "ben" | "asm" | "Arabic" | "Hangul" | "Thai" | "Bengali" => SMALL_EVEN_FEW,
+        _ => SMALL_EVEN,
+    };
+    names.iter().map(of).min().unwrap_or(0)
 }
 
 /// A small `image` one and a half times as large, and its resolution with it: the page stays as large as

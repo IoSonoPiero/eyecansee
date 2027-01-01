@@ -157,12 +157,13 @@ exec cat "$D/$N.txt"
         page(true, &[(20, 190), (80, 60), (140, 190)])
     }
 
+    /// Read as large as it is (`small`).
     fn text(f: &Fake, image: &DynamicImage, cancel: &AtomicBool) -> Result<String, Error> {
-        f.engine.text(Page { image, dpi: 96 }, Languages { folder: &f.dir, names: &["ita".into()] }, cancel)
+        f.engine.text(Page { image, dpi: 96 }, Languages { folder: &f.dir, names: &["khm".into()] }, cancel)
     }
 
     fn whole_layer(f: &Fake) -> Vec<u8> {
-        f.engine.text_layer(Page { image: &faint_page(), dpi: 96 }, Languages { folder: &f.dir, names: &["ita".into()] }, &AtomicBool::new(false)).unwrap()
+        f.engine.text_layer(Page { image: &faint_page(), dpi: 96 }, Languages { folder: &f.dir, names: &["khm".into()] }, &AtomicBool::new(false)).unwrap()
     }
 
     static NEVER: AtomicBool = AtomicBool::new(false);

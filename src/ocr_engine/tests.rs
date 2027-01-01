@@ -77,6 +77,21 @@ fn lit_page(w: u32, h: u32, (ink, paper): (u8, u8), light: impl Fn(f32, f32) -> 
     }))
 }
 
+/// An even page is read larger by the writing of all its languages.
+#[test]
+fn small_by_language() {
+    let of = |names: &[&str]| small(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+    for name in ["ita", "ita_old", "grc", "rus", "heb", "jpn", "chi_tra", "hin", "script/Latin", "script/HanS"] {
+        assert_eq!(of(&[name]), SMALL_EVEN, "{name}");
+    }
+    for name in ["ara", "urd", "kor", "tha", "ben", "script/Arabic", "script/Hangul"] {
+        assert_eq!(of(&["ita", name]), SMALL_EVEN_FEW, "{name}");
+    }
+    for name in ["amh", "khm", "jpn_vert", "script/HanS_vert", "deu_latf", "script/Ethiopic"] {
+        assert_eq!(of(&["ita", name, "ara"]), 0, "{name}");
+    }
+}
+
 /// In shadow: a half, a corner, a side that fades, also in colour, in a small picture and in one line of
 /// text. Not: an even page, white, grey or dark with a light text, one a little darker at the bottom, a
 /// small stain, a few letters alone, the least picture.
@@ -239,7 +254,8 @@ pub(crate) mod fake {
             let program = dir.join("tesseract");
             put(&program, &dir, script);
             std::fs::create_dir(dir.join("script")).unwrap();
-            for language in ["ita", "script/Latin"] {
+            // The last in a writing of which a page is never read larger (`small`).
+            for language in ["ita", "script/Latin", "khm"] {
                 std::fs::write(dir.join(format!("{language}.traineddata")), b"not a real one").unwrap();
             }
             Fake { dir, engine: Engine { program, cap: MEMORY_CAP, wait, bmp: false } }
@@ -272,16 +288,17 @@ pub(crate) mod fake {
     /// folder; its text comes back without its last line end, and with one space for a wide gap.
     #[test]
     fn a_text_comes_back() {
-        let f = Fake::new("text", "echo \"$@\" > \"$D/args\"\n[ -s ita.traineddata ] && cat > \"$D/in\"\nprintf 'Una riga   finta\\n\\nè finta\\n'\n");
+        let f = Fake::new("text", "echo \"$@\" > \"$D/args\"\n[ -s khm.traineddata ] && cat > \"$D/in\"\nprintf 'Una riga   finta\\n\\nè finta\\n'\n");
         let image = grey(8, 8);
-        assert_eq!(f.text_in(&["ita", "script/Latin"], &image, &never()), Ok("Una riga finta\n\nè finta".into()));
-        assert_eq!(f.said("args"), "- - --tessdata-dir . --dpi 300 -l ita+script/Latin -c preserve_interword_spaces=1 -c tessedit_create_txt=1 -c tessedit_create_tsv=1\n");
+        assert_eq!(f.text_in(&["khm", "script/Latin"], &image, &never()), Ok("Una riga finta\n\nè finta".into()));
+        assert_eq!(f.said("args"), "- - --tessdata-dir . --dpi 300 -l khm+script/Latin -c preserve_interword_spaces=1 -c tessedit_create_txt=1 -c tessedit_create_tsv=1\n");
         assert_eq!(std::fs::read(f.dir.join("in")).unwrap(), sent(&image));
     }
 
     /// Of pages with a half in shadow: a small picture goes in one and a half times as
     /// large with its resolution, so that its page is as large as it was; a large one goes as it is; both with
-    /// a threshold in a window a 35th of their longest side. An even page goes as it is. How it is turned is
+    /// a threshold in a window a 35th of their longest side. An even page goes without, and larger only when
+    /// smaller yet (`small`). How it is turned is
     /// asked as before.
     #[test]
     fn photos_in_shadow() {
@@ -292,8 +309,10 @@ pub(crate) mod fake {
             (args, f.said("size").trim().to_string())
         };
         let args = |f: &Fake, (w, h), dpi| shown(f, &lit_page(w, h, (20, 250), |_, y| if y > 0.5 { 0.4 } else { 1.0 }), dpi);
-        let even = lit_page(700, 1000, (20, 250), |_, _| 1.0);
-        assert_eq!(shown(&f, &even, 300), ("300 -l ita -c tessedit_create_pdf=1 -c textonly_pdf=1 -c tessedit_create_tsv=1".into(), "700 1000".into()));
+        let even = |w, h| shown(&f, &lit_page(w, h, (20, 250), |_, _| 1.0), 300);
+        let plain = |dpi: u32| format!("{dpi} -l ita -c tessedit_create_pdf=1 -c textonly_pdf=1 -c tessedit_create_tsv=1");
+        assert_eq!(even(700, 1000), (plain(450), "1050 1500".into()));
+        assert_eq!(even(700, 1700), (plain(300), "700 1700".into()));
         let expected = |dpi: &str, window: &str| format!("{dpi} -l ita -c tessedit_create_pdf=1 -c textonly_pdf=1 -c thresholding_method=2 -c thresholding_kfactor=0.2 -c thresholding_window_size={window}");
         // 1500 pixels / 35 / 450 dpi; 262 / 175 of 700 pixels; 2500 pixels / 35 / 300 dpi.
         assert_eq!(args(&f, (700, 1000), 300), (expected("450", "0.0952"), "1050 1500".into()));
