@@ -1,9 +1,12 @@
-//! OCR in a PDF with the real engine and the real Tesseract (`#[ignore]`): the four things Piero asked
-//! for on 1/1/2027. The pages are made here, every word in them made up: written by PDFium, drawn, and
-//! put as a picture in another PDF, as a scanner does.
+//! OCR in a PDF with the real engines (`#[ignore]`): `EYECANSEE_PDF_ENGINE`, the PDF engine 1.7;
+//! `EYECANSEE_OCR_ENGINE`, the OCR engine; `EYECANSEE_OCR_PAGES`, a folder with
+//! `fast/eng.traineddata`. The four things Piero asked for on 1/1/2027. The pages are made here, every
+//! word in them made up: written by PDFium, drawn, and put as a picture in another PDF, as a scanner
+//! does.
 
 use super::super::ocr::OcrPage;
 use super::*;
+use crate::test_skip::needed;
 
 /// The page of the scan, 300 × 200 points, before it was "printed".
 const PRINTED: &str = "BT /F 14 Tf 30 150 Td (Quiet rivers carry small boats) Tj 0 -40 Td (Seven green lanterns glow) Tj ET";
@@ -24,35 +27,22 @@ fn page_of(rotate: u32, content: &str, scan: Option<&image::RgbaImage>) -> Vec<u
     ])
 }
 
-/// What Tesseract (`program`, its English in `data`) finds in `picture`, as a PDF of its text alone.
-fn read(program: &Path, data: &Path, picture: &image::RgbaImage) -> Vec<u8> {
-    let mut ppm = format!("P6\n{} {}\n255\n", picture.width(), picture.height()).into_bytes();
-    ppm.extend(picture.pixels().flat_map(|p| [p.0[0], p.0[1], p.0[2]]));
-    let mut child = Command::new(program)
-        .args(["-", "-", "-l", "eng", "--dpi", "300", "-c", "tessedit_create_pdf=1", "-c", "textonly_pdf=1", "--tessdata-dir"])
-        .arg(data)
-        .env_remove("TESSDATA_PREFIX")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(&ppm).unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert!(out.status.success() && out.stdout.starts_with(b"%PDF"), "{}", out.status);
-    out.stdout
+/// What the OCR engine (its English in `data`) finds in `picture`, as a PDF of its text alone.
+fn read(data: &Path, picture: &image::RgbaImage) -> Vec<u8> {
+    let page = crate::ocr_engine::Page { image: &picture.clone().into(), dpi: 300 };
+    let languages = crate::ocr_engine::Languages { folder: data, names: &["eng".to_string()] };
+    crate::ocr_engine::text_layer(page, languages, &Default::default()).unwrap()
 }
 
 /// A scan with its page number alone is read, straightened when it lies on a side or upside down: its
 /// words are found where they were printed, the number once, and the page looks as it did. Read again,
 /// nothing is added. A page that is written, or that an OCR has read, is left out.
 #[test]
-#[ignore = "needs the PDF engine 1.7 and Tesseract: EYECANSEE_PDF_ENGINE=<its program>, EYECANSEE_TESSERACT=<its program>, EYECANSEE_TESSDATA=<the folder of eng.traineddata>"]
+#[ignore = "needs the PDF engine 1.7 and the OCR engine: EYECANSEE_PDF_ENGINE, EYECANSEE_OCR_ENGINE, EYECANSEE_OCR_PAGES"]
 fn pdf_engine_ocr_live() {
-    let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
-    let (Some(program), Some(tesseract), Some(data)) = (var("EYECANSEE_PDF_ENGINE"), var("EYECANSEE_TESSERACT"), var("EYECANSEE_TESSDATA")) else {
-        return crate::test_skip::skip("no EYECANSEE_PDF_ENGINE, EYECANSEE_TESSERACT or EYECANSEE_TESSDATA");
-    };
+    let program = PathBuf::from(needed("EYECANSEE_PDF_ENGINE"));
+    needed("EYECANSEE_OCR_ENGINE");
+    let data = PathBuf::from(needed("EYECANSEE_OCR_PAGES")).join("fast");
     let dir = scratch("ocr-live");
     let e = real(WAIT, IDLE);
     let save = |name: &str, bytes: &[u8]| {
@@ -77,7 +67,7 @@ fn pdf_engine_ocr_live() {
         let plan = if turn == 0 { "0".to_string() } else { format!("0r{turn}") };
         let upright = save("upright.pdf", &e.rebuild(&program, &scan, 1, &plan).unwrap().unwrap().bytes);
         let picture = e.draw(&program, &upright, 0, SIDE).unwrap();
-        let text = read(&tesseract, &data, &picture);
+        let text = read(&data, &picture);
         let new = e.searchable(&program, &scan, 1, &[OcrPage { page: 0, turn, text: text.clone() }]).unwrap().expect("engine 1.7");
         let new = save("new.pdf", &new.bytes);
         assert!(e.draw(&program, &new, 0, SIDE).unwrap() == picture, "{rotate}: drawn otherwise");
@@ -89,13 +79,13 @@ fn pdf_engine_ocr_live() {
         }
         let read_once = look(&new);
         assert!(read_once.has_text(), "{rotate}: to be read again");
-        let text = read(&tesseract, &data, &e.draw(&program, &new, 0, SIDE).unwrap());
+        let text = read(&data, &e.draw(&program, &new, 0, SIDE).unwrap());
         let again = e.searchable(&program, &new, 1, &[OcrPage { page: 0, turn: 0, text }]).unwrap().unwrap();
         let again = save("again.pdf", &again.bytes);
         assert_eq!(look(&again), read_once, "{rotate}: something added");
         assert_eq!(["1234", "rivers"].map(|w| places(&again, w).len()), [1, 1], "{rotate}");
     }
-    if let Some(old) = var("EYECANSEE_PDF_ENGINE_OLD") {
+    if let Some(old) = std::env::var_os("EYECANSEE_PDF_ENGINE_OLD").map(PathBuf::from) {
         let text = OcrPage { page: 0, turn: 0, text: b"%PDF".to_vec() };
         assert_eq!((e.letters(&old, &printed, 0, 1), e.searchable(&old, &printed, 1, &[text])), (Ok(None), Ok(None)));
         assert_eq!(e.count(&old, &printed), Ok(1));
