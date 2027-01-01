@@ -386,6 +386,40 @@ pub(crate) mod tests {
         }
     }
 
+    /// Audit 30/12 R16.2: the same with a password that does not open the file to decrypt, asked again and
+    /// then given up.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_copy_beside_a_wrong_password_is_not_told_later() {
+        if own_folder("jobs_report::tests::a_copy_beside_a_wrong_password_is_not_told_later") {
+            return;
+        }
+        for beside in [false, true] {
+            let dir = folder(&format!("jobs-password-wrong-{beside}"), &["a.png"]);
+            // Never read: the job is made up.
+            std::fs::write(dir.join("b.png.age"), b"made up").unwrap();
+            let mut h = Harness::new(&dir);
+            h.until(|a| a.files().len() == 2, "the folder");
+            h.app.open_decrypt(Some(h.app.files()[1].path.clone()));
+            h.app.crypt.decrypt.as_mut().expect("the password not asked").trying = true;
+            h.app.crypt.job = Some(crate::crypt_app::tests::made_up(&h, crate::crypt::Phase::Decrypting));
+            let running = beside.then(|| convert_runs(&mut h));
+            copy_ends(&mut h, false, Ok(()));
+            assert_eq!(h.app.jobs_quiet.len(), 1);
+            h.app.tx.send(Msg::Crypt(Box::new(crate::crypt_job::Ended::Decrypted(Err(crate::crypt::Error::WrongPassword))))).unwrap();
+            h.frame(Vec::new());
+            assert!(h.app.crypt.decrypt.as_ref().is_some_and(|w| !w.trying), "not asked again");
+            assert_eq!(h.app.jobs_quiet.len(), usize::from(beside), "Convert beside {beside}");
+            h.key(egui::Key::Escape);
+            h.frame(Vec::new());
+            assert!(h.app.crypt.decrypt.is_none(), "the password still asked");
+            let p = running.unwrap_or_else(|| convert_runs(&mut h));
+            convert_ends(&mut h, &p);
+            let told = (h.app.batch_summary.is_some(), h.app.jobs_report.as_ref().map(|r| r.parts.len()), h.app.jobs_quiet.len());
+            assert_eq!(told, if beside { (false, Some(2), 0) } else { (true, None, 0) }, "Convert beside {beside}");
+        }
+    }
+
     /// #312: an export that ends while a Convert runs joins its report, as a copy does: with
     /// nothing to say, its line (remembered until the Convert ends); with a model not exported,
     /// its message as a part, whose title says whether another one was (#454).

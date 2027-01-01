@@ -164,6 +164,9 @@ impl App {
             Ended::Decrypted(Err(Error::WrongPassword)) if asking.is_some() => {
                 log!("decrypt: not the password");
                 self.crypt.decrypt = asking.map(crate::decrypt_page::Window::wrong);
+                // No report here either: what the others kept for it was told by nobody, or with a later job
+                // (audit 30/12 R16.2).
+                self.quiet_dropped();
                 return;
             }
             Ended::Decrypted(Err(e)) => {
