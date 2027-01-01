@@ -33,9 +33,9 @@ fn chars(path: &Path) -> usize {
     crate::source::shown_path(&path.to_string_lossy()).encode_utf16().count()
 }
 
-/// The items called `name` in the trash.
+/// The items called `name` in the trash, from the folder of this test.
 fn in_trash(name: &str) -> Vec<TrashItem> {
-    os_limited::list().unwrap().into_iter().filter(|i| i.name.to_string_lossy() == name).collect()
+    crate::test_live::trashed(&guard()).into_iter().filter(|i| i.name.to_string_lossy() == name).collect()
 }
 
 fn holds(file: &Path, content: &[u8]) -> bool {
@@ -61,7 +61,7 @@ fn verdict(whole: bool) -> String {
     if whole {
         return "nothing lost".into();
     }
-    let recent: Vec<PathBuf> = os_limited::list().unwrap().into_iter().filter(|i| i.time_deleted > crate::replaced::now() - 60).map(|i| i.original_path()).collect();
+    let recent: Vec<PathBuf> = crate::test_live::trashed(&guard()).into_iter().filter(|i| i.time_deleted > crate::replaced::now() - 60).map(|i| i.original_path()).collect();
     format!("LOST; in the trash since a minute: {recent:?}")
 }
 
