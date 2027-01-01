@@ -287,7 +287,7 @@ static INSTALLED: AtomicU64 = AtomicU64::new(0);
 
 /// `c` taken as downloaded, for the tests of the whole app: a file where its own goes (not a
 /// working one), and the disk looked at again, as after `install`. Used by the tests of the PDF pages and of Options > OCR.
-#[cfg(all(test, any(feature = "pdf", not(windows))))]
+#[cfg(test)]
 pub(crate) fn pretend_installed(c: &Component) {
     let p = path(c).unwrap();
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
