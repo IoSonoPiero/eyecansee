@@ -449,7 +449,7 @@ impl crate::App {
         let dir = w.dest_dir();
         let mut open = page_header(ui, &self.i18n.t("convert-title"));
         let shown = crate::navigation::shown(w.dest_base(&self.base), &dir);
-        let (subtitles, format, before) = (w.subtitles, w.options.format, Some(w.options).filter(|_| w.original.is_some() && w.large().is_none()));
+        let (subtitles, format, before) = (w.subtitles, w.options.format, (w.original.is_some() && w.large().is_none()).then_some(w.options));
         let press = self.convert_body(ui, &mut w, &shown);
         if self.heic_needs_ffmpeg(Some(format), Some(w.options.format)) {
             w.choose(format);
