@@ -15,10 +15,11 @@ use std::sync::{Arc, OnceLock};
 use bytes::Bytes;
 use eframe::egui;
 
+use super::remade::{Opened, Place, memory_off};
 use super::{Page, view};
 use crate::App;
 use crate::file_undo::Last;
-use crate::pdf::{Doc, NewPdf, OnDisk, Seen};
+use crate::pdf::NewPdf;
 use crate::save_back::pages::changed;
 use crate::save_dialogs::After;
 use crate::save_dialogs::saving::same_place;
@@ -67,15 +68,6 @@ pub(super) struct State {
     let_go: Vec<(String, String)>,
 }
 
-/// The place of a file. That of the page is taken when the page opens: a phone unplugged meanwhile
-/// takes the window elsewhere, and a save must not follow it there.
-#[derive(Clone)]
-struct Place {
-    path: String,
-    base: String,
-    store: Store,
-}
-
 /// Where a save has got to.
 #[derive(Default)]
 pub(super) enum Step {
@@ -116,9 +108,7 @@ pub(super) struct Made {
 #[derive(Clone)]
 pub(super) struct Job {
     pub(super) what: What,
-    place: Place,
-    doc: Arc<Doc>,
-    seen: Seen,
+    from: Opened,
     plan: String,
     /// The file to write.
     to: Place,
@@ -131,53 +121,19 @@ pub(super) struct Job {
 
 impl Job {
     pub(super) fn path(&self) -> &str {
-        &self.place.path
-    }
-
-    /// What is said when the file is no longer the one the page was opened on.
-    fn changed(&self) -> &'static str {
-        changed(self.doc.pages > 1)
+        self.from.path()
     }
 
     /// How the original goes.
     pub(super) fn how(&self, settings: &crate::settings::Settings) -> source::Deletion {
-        self.place.store.deletion(&self.place.path, settings.local_permanent, settings.remote_delete, crate::recycle_bin::Check::Keep)
+        self.from.how(settings)
     }
 }
 
-/// Whether the file is still `seen`, the one the page was opened on. `now`: its bytes just read, of
-/// a phone or a server, whose copy is what the engine has.
-fn still(file: &OnDisk, seen: &Seen, now: Option<&[u8]>) -> bool {
-    match now {
-        Some(bytes) => file.is_copy() && file.is(bytes),
-        None => !file.is_copy() && file.unchanged(seen),
-    }
-}
-
-/// The new file of `job`; an error as text (`I18n::told`). Not on the interface's thread: the engine
-/// may take two minutes.
+/// The new file of `job` (`Opened::make`).
 fn make(job: &Job) -> Result<Made, String> {
-    let file = &job.doc.file;
-    let same = || match file.is_copy() || file.unchanged(&job.seen) {
-        true => Ok(()),
-        false => Err(format!("{}\u{1}{}", job.changed(), source::name(job.path()))),
-    };
-    same()?;
-    let made = crate::pdf_engine::for_viewer(|| file.rebuild(job.doc.pages, &job.plan));
-    // First: a file changed while it was read is why the engine did not find its pages.
-    same()?;
-    let NewPdf { bytes, stuck, words } = made?.ok_or("pdf-error-write\u{1}")?;
-    if !bytes.starts_with(b"%PDF-") {
-        return Err("pdf-error-write\u{1}".into());
-    }
+    let NewPdf { bytes, stuck, words } = job.from.make(|file| file.rebuild(job.from.doc.pages, &job.plan))?;
     Ok(Made { stuck, words, bytes: bytes.into() })
-}
-
-/// Why a PDF of `len` bytes cannot be saved with `ram` bytes of memory (a Fluent id). In the memory
-/// at once: the new file, the same read again, and the original of a phone or a server read before
-/// it is replaced.
-fn memory_off(len: u64, ram: u64) -> Option<&'static str> {
-    crate::thumb_memory::over_half(len.saturating_mul(3), ram).then_some("pdfpages-too-large")
 }
 
 impl App {
@@ -366,7 +322,8 @@ impl App {
             What::Extract => (page.order.plan_of(&chosen), chosen.len()),
             _ => (page.order.plan(), page.order.sheets().len()),
         };
-        let job = Box::new(Job { what, doc: page.doc.clone(), seen: page.seen, plan, to, out: (page.doc.pages as usize).saturating_sub(left), left, then, place });
+        let from = Opened { place, doc: page.doc.clone(), seen: page.seen };
+        let job = Box::new(Job { what, plan, to, out: (page.doc.pages as usize).saturating_sub(left), left, then, from });
         log!("pdf pages: {what:?} of {:?}: {left} pages, {} left out, plan of {} bytes", job.path(), job.out, job.plan.len());
         let (tx, come) = std::sync::mpsc::channel();
         let (work, ctx2) = (job.clone(), ctx.clone());
@@ -406,11 +363,11 @@ impl App {
             Ok(made) => self.pdf_pages_write(ctx, job, made),
             Err(e) => {
                 log!("pdf pages: {:?} not made: ERROR {e}", job.to.path);
-                let at = [&job.place, &job.to].map(|p| crate::navigation::shown(&p.base, &p.path));
+                let at = [&job.from.place, &job.to].map(|p| crate::navigation::shown(&p.base, &p.path));
                 match e.split_once('\u{1}') {
-                    Some((id, name)) if id == job.changed() => {
-                        self.say_failed(&at, self.i18n.save_failed(&(job.changed(), name.to_string())));
-                        self.pdf_pages_stale(&job.place.base, job.path());
+                    Some((id, name)) if id == job.from.changed() => {
+                        self.say_failed(&at, self.i18n.save_failed(&(job.from.changed(), name.to_string())));
+                        self.pdf_pages_stale(&job.from.place.base, job.path());
                     }
                     _ => self.say_failed(&at, self.i18n.t_args("save-failed", &[("detail", &self.i18n.load_error(&e))])),
                 }
@@ -442,10 +399,8 @@ impl App {
     /// The new file written, in the background: its end comes as that of a Save (`Msg::Replaced`,
     /// `Msg::NotReplaced`), or of a Save as (`Msg::Saved`).
     pub(super) fn pdf_pages_write(&mut self, ctx: &egui::Context, job: Box<Job>, made: Made) {
-        let (tx, ctx, undo, work) = (self.tx.clone(), ctx.clone(), Arc::new(OnceLock::new()), job.clone());
+        let (tx, ctx, undo) = (self.tx.clone(), ctx.clone(), Arc::new(OnceLock::new()));
         let Place { path, base, store } = job.to.clone();
-        // A phone may have been unplugged and plugged in again since the page opened.
-        let store = store.in_use();
         // Begun since the question: the page stays with its changes.
         if job.what == What::Save && self.told_held(&base, &path) {
             return;
@@ -455,10 +410,9 @@ impl App {
             log!("pdf pages: save {path:?}, {how:?}");
             self.saving.begin(&base, path.clone());
             self.note_original(&base, &path);
+            let from = job.from.clone();
             self.rt.spawn(crate::save_end::under_way(async move {
-                let same: crate::replace::Still = Arc::new(move |now| still(&work.doc.file, &work.seen, now).then_some(()).ok_or(work.changed()));
-                let r = store.told_kept(crate::kept::replace_pdf(&store, &base, &path, made.bytes, how, same).await).await;
-                let r = r.map(|away| _ = slot.set(crate::file_undo::saved::last(&store, &base, &path, away)));
+                let r = from.replace(made.bytes, how).await.map(|last| _ = slot.set(last));
                 let _ = tx.send(crate::loader::replaced(base, path, r));
                 ctx.request_repaint();
             }));
@@ -466,11 +420,9 @@ impl App {
             let stop = Stop::default();
             log!("pdf pages: {:?} into {path:?}", job.what);
             self.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { base: base.clone(), path: path.clone(), phone: matches!(store, Store::Mtp(_)), stop: stop.clone() });
+            let to = job.to.clone();
             self.rt.spawn(async move {
-                let r = match crate::save_stop::write_free(&store, &path, made.bytes.into(), &stop).await {
-                    Err(e) => Err(store.told(e).await),
-                    saved => saved,
-                };
+                let r = super::remade::write_new(to, made.bytes.into(), &stop).await;
                 let _ = tx.send(crate::loader::Msg::Saved(base, path, r));
                 ctx.request_repaint();
             });
@@ -481,7 +433,7 @@ impl App {
     /// The end of the file `path` of the place `base` saved over itself (`on_replaced`), also by "Try
     /// again" of one kept.
     pub(crate) fn on_pdf_replaced(&mut self, ctx: &egui::Context, base: &str, path: &str, r: &Result<(), Error>) {
-        let ours = matches!(&self.pdf_pages.save.step, Step::Writing(job, _) if job.what == What::Save && job.path() == path && same_place(&job.place.base, base));
+        let ours = matches!(&self.pdf_pages.save.step, Step::Writing(job, _) if job.what == What::Save && job.path() == path && same_place(&job.from.place.base, base));
         if ours
             && let Step::Writing(job, undo) = std::mem::take(&mut self.pdf_pages.save.step)
             && r.is_ok()
@@ -517,7 +469,7 @@ impl App {
             Ok(path) => {
                 log!("pdf pages: saved {path:?}");
                 // In another folder than the original's: where, too.
-                let beside = job.to.base == job.place.base && source::parent(path) == source::parent(job.path());
+                let beside = job.to.base == job.from.place.base && source::parent(path) == source::parent(job.path());
                 let shown = if beside { source::name(path).to_string() } else { crate::navigation::as_text(&crate::address::without_password(&crate::navigation::shown(&job.to.base, path))).into_owned() };
                 self.pdf_pages_done(ctx, "pages-extracted", &shown);
                 let here = job.to.base == self.base && source::parent(path) == self.dir;
