@@ -150,10 +150,13 @@ fn ocr_job_live() {
     small(&page, reader, &dir);
 }
 
-/// The page half as large, which is read larger when photos are improved: in its PDF the picture as it was,
-/// and the words where they are without.
+/// The page half as large and its lower half in a light shadow, which is read larger when photos are improved:
+/// in its PDF the picture as it was, and the words where they are without.
 fn small(page: &DynamicImage, mut reader: Reader, dir: &Path) {
-    let page = page.resize_exact(page.width() / 2, page.height() / 2, image::imageops::FilterType::Triangle);
+    let mut page = page.resize_exact(page.width() / 2, page.height() / 2, image::imageops::FilterType::Triangle).to_luma8();
+    let middle = page.height() / 2;
+    page.enumerate_pixels_mut().filter(|(_, y, _)| *y > middle).for_each(|(.., p)| p.0[0] = (u16::from(p.0[0]) * 7 / 10) as u8);
+    let page = DynamicImage::from(page);
     let photo = Picture::made_up(crate::ocr_engine::tests::jpeg(&page, None), "made-up.jpg", Turn::default());
     let [plain, improved] = [false, true].map(|improve| {
         reader.engine.improve = improve;

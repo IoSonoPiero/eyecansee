@@ -312,11 +312,15 @@ fn a_photo() {
     assert!(given.len() == 1 && given[0].starts_with("0r0:red_"), "{given:?}");
     assert!(ocr.read()[0].ends_with(" 90x60"));
     assert_eq!(Picture::pdf_name("made.up.jpeg"), "made.up.pdf");
-    // Read larger, and the same in its PDF.
-    ocr.reader.engine.improve = true;
-    let improved = photo.searchable(&ocr.reader, &Progress::default()).unwrap();
-    assert!(improved.bytes == made.bytes, "another PDF with photos improved");
-    assert_eq!(ocr.read().iter().filter(|r| r.ends_with(" 135x90")).count(), 1, "{:?}", ocr.read());
+    // Half of it in shadow: read larger, and the same in its PDF.
+    let half = image::RgbImage::from_fn(900, 600, |x, _| if x < 450 { image::Rgb([200; 3]) } else { image::Rgb([60; 3]) });
+    let photo = picture("made-up.jpg", &half.into(), image::ImageFormat::Jpeg);
+    let [plain, improved] = [false, true].map(|improve| {
+        ocr.reader.engine.improve = improve;
+        photo.searchable(&ocr.reader, &Progress::default()).unwrap().bytes
+    });
+    assert!(improved == plain, "another PDF with photos improved");
+    assert_eq!(ocr.read().iter().filter(|r| r.ends_with(" 1350x900")).count(), 1, "{:?}", ocr.read());
 }
 
 /// All the pages of a TIFF in one PDF, in their order, turned as the viewer shows them: one that could

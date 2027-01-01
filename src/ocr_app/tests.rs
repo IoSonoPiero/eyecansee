@@ -2,7 +2,7 @@
 //! clipboard, then what it says of each end. The engines are made up (`ocr_job::tests::fake`,
 //! `pdf::fake`), the languages are files of a few bytes, the downloads are those the test holds, and every
 //! file is of these tests only: a picture of one colour and PDFs whose pages have a colour each, which the
-//! engine says it reads as "red 40 of 90x120": small ones are read half as large again.
+//! engine says it reads as "red 40 of 60x80".
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
@@ -279,12 +279,12 @@ fn the_text_of_a_picture_from_nothing() {
     language("fast", "eng");
     came(&english);
     h.until(|a| a.ocr.window.is_none(), "the window gone by itself");
-    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 12x9"));
+    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 8x6"));
     assert_eq!(h.app.status.status_note.as_deref(), Some("Text copied (English)"));
 
     act(&mut h, Act::CopyText(None, false));
     assert!(h.app.ocr.window.is_none(), "asked again");
-    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 12x9"));
+    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 8x6"));
 
     // Without any text: said, and the clipboard is left alone.
     std::fs::write(script("blank.0"), "").unwrap();
@@ -306,7 +306,7 @@ fn never_in_a_language_not_seen() {
     settled(&mut h);
     assert!(h.app.ocr.job.is_none() && !script("read").exists());
     press(&mut h, "Copy the text");
-    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 12x9"));
+    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 8x6"));
     // One that was removed since is asked about too.
     std::fs::remove_dir_all(component::dir().unwrap().join("tessdata")).unwrap();
     act(&mut h, Act::CopyText(None, false));
@@ -348,8 +348,7 @@ fn the_text_of_an_area() {
     // The picture is drawn on whole pixels of the screen: a pixel more or less.
     let text = ended(&mut h).expect("nothing copied");
     let size: Vec<i32> = text.strip_prefix("red 0 of ").unwrap_or_else(|| panic!("{text}")).split('x').map(|n| n.parse().unwrap()).collect();
-    // Half as large again, as a small picture is read.
-    assert!((size[0] - 300).abs() <= 2 && (size[1] - 225).abs() <= 2, "{text}");
+    assert!((size[0] - 200).abs() <= 1 && (size[1] - 150).abs() <= 1, "{text}");
 }
 
 /// An area still to be drawn goes when the text of the whole picture is asked for meanwhile: let go over that

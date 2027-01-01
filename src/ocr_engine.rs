@@ -125,7 +125,8 @@ const SMALL: u32 = 2500;
 /// (`local_threshold`): a tenth of an inch on an A4 page.
 const WINDOWS: f64 = 35.0;
 
-/// The pixels the engine is given for a picture of `w` × `h` when photos are improved (`Engine::improve`).
+/// The most pixels the engine is given for a picture of `w` × `h` when photos are improved
+/// (`Engine::improve`): those of one in shadow.
 pub(crate) fn improved(w: u64, h: u64) -> u64 {
     let pixels = w.saturating_mul(h);
     if w.max(h) < u64::from(SMALL) { pixels * 9 / 4 } else { pixels }
@@ -137,8 +138,11 @@ pub(crate) struct Engine {
     program: PathBuf,
     cap: u64,
     wait: fn(u64) -> Duration,
-    /// Photos and pages in shadow are read better: a small picture larger, and its black and white made
-    /// bit by bit, not with one threshold for the whole page. Not for `turn`.
+    /// Photos and pages in shadow are read better: of a page with a part in shadow (`in_shadow`) a small
+    /// picture is read larger, and its black and white is made bit by bit, not with one threshold for the
+    /// whole page. An even page is read as without: measured on 1/1/2027, there the threshold helps no
+    /// writing, and both read Arabic worse, by one to four letters in a hundred; larger, a small Latin page
+    /// would gain as much. Not for `turn`.
     pub(crate) improve: bool,
 }
 
@@ -168,7 +172,7 @@ impl Engine {
     fn read(&self, page: Page, languages: Languages, settings: &[&str], cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
         let names = checked(languages)?;
         let (mut image, mut dpi, mut threshold) = (pixels(page, cancel)?, page.dpi, Vec::new());
-        if self.improve {
+        if self.improve && in_shadow(&image) {
             (image, dpi) = larger(image, dpi);
             threshold = local_threshold(&image, dpi);
         }
@@ -364,6 +368,30 @@ fn pixels<'a>(page: Page<'a>, cancel: &AtomicBool) -> Result<Cow<'a, DynamicImag
     let image = crate::encode::pixels(page.image, crate::encode::Format::Jpeg);
     let grey = image.as_rgb8().is_some_and(|i| i.as_raw().as_chunks::<3>().0.iter().all(|[r, g, b]| r == g && g == b));
     Ok(if grey { Cow::Owned(DynamicImage::ImageLuma8(image.to_luma8())) } else { image })
+}
+
+/// Some of the page is in shadow: the paper of its darkest parts has less than three quarters of the light of
+/// the brightest. The paper of a part is the middle grey of a block, which has less ink than paper, whether
+/// the text is dark or light. The twentieth part of the blocks at either end is not looked at, as a stain or a
+/// small figure. Measured on 1/1/2027: with one threshold for the whole page the text starts to be lost under
+/// 0.7; good scans, of a book of 1860 too, have 0.92 or more.
+fn in_shadow(image: &DynamicImage) -> bool {
+    use image::{GenericImageView, Pixel};
+    let (w, h) = image.dimensions();
+    // A sixteenth of the longest side: some lines of text, and of a small picture not the inside of a letter.
+    let side = (w.max(h) / 16).max(64);
+    let (across, down) = ((w / side).max(1), (h / side).max(1));
+    let step = (side / 32).max(1) as usize;
+    let paper = |x: u32, y: u32| {
+        let rows = (h * y / down..h * (y + 1) / down).step_by(step);
+        let mut greys: Vec<u8> = rows.flat_map(|y| (w * x / across..w * (x + 1) / across).step_by(step).map(move |x| image.get_pixel(x, y).to_luma().0[0])).collect();
+        let middle = greys.len() / 2;
+        *greys.select_nth_unstable(middle).1
+    };
+    let mut papers: Vec<u8> = (0..down).flat_map(|y| (0..across).map(move |x| (x, y))).map(|(x, y)| paper(x, y)).collect();
+    papers.sort_unstable();
+    let (dark, light) = (papers[papers.len() / 20], papers[papers.len() - 1 - papers.len() / 20]);
+    u32::from(dark) * 4 < u32::from(light) * 3
 }
 
 /// A small `image` one and a half times as large, and its resolution with it: the page stays as large as
