@@ -100,15 +100,20 @@ pub(super) async fn run_ffmpeg(probe: &crate::ffmpeg::Probe, v: &crate::ffmpeg::
     let preview = keeps_camera_preview(v, job.turn) && has(crate::mp4::has_camera_preview).await;
     let data = v.meta && has(crate::mp4_data::has_data_tracks).await;
     let holds = matches!(crate::ffmpeg::CONTAINERS[v.container].muxer, "mp4" | "mov");
-    // Frames encoded again: no picture among the tags goes with them, into any container (R21.1).
-    let mut written = tags.0.to_vec();
-    if v.meta && v.encoder != "copy" {
-        let (program, file) = (probe.program.clone(), input.file.clone());
-        written.extend(tokio::task::spawn_blocking(move || crate::mp4::tags::pictures_off(&program, &file)).await.unwrap_or_default());
-    }
-    let args = |on_card, moov_last: bool| {
-        let a = crate::ffmpeg::args(v, job.size, job.enlarge, job.turn, on_card, (&input.file.to_string_lossy(), &output.file.to_string_lossy()), &probe.audio, (&written, tags.1));
+    let plain = |on_card, moov_last: bool| {
+        let a = crate::ffmpeg::args(v, job.size, job.enlarge, job.turn, on_card, (&input.file.to_string_lossy(), &output.file.to_string_lossy()), &probe.audio, (tags.0, tags.1));
         if moov_last { crate::ffmpeg::without_faststart(a) } else { a }
+    };
+    // Frames encoded again: no picture among the tags goes with them, into any container (R21.1).
+    let clean = if v.meta && v.encoder != "copy" {
+        let (program, file, a) = (probe.program.clone(), input.file.clone(), plain(false, false));
+        tokio::task::spawn_blocking(move || crate::ffmpeg_tags::Tags::of(&program, &file, &a)).await.ok().flatten()
+    } else {
+        None
+    };
+    let args = |on_card, moov_last| match (&clean, plain(on_card, moov_last)) {
+        (Some(clean), a) => clean.instead(a),
+        (None, a) => a,
     };
     let copy_data = data && holds;
     let mut on_card = probe.card.contains(&v.encoder);

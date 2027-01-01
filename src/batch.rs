@@ -1186,11 +1186,57 @@ mod tests {
         for (new, v, _) in &cases {
             let ran = converted(&dir, &op, &probe, ("phone.mp4", new), v, Turn::default());
             let (about, whole) = read_by_ffmpeg(&dir.join("out").join(new));
-            let told = ran.windows(2).any(|a| a == ["-metadata", "com.example.text="]);
+            let told = ran.windows(2).any(|a| a == ["-map_metadata", "1"]);
             got.push((*new, about.contains("QUJDQUJD"), !told, about.contains("Made-up title"), whole));
         }
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(got, cases.map(|(new, _, kept)| (new, kept, kept, true, true)));
+    }
+
+    /// ETIUGU: nor does one whose tag has a "=" in its name, or that is a tag of a track or of a chapter: into
+    /// no container. The other tags stay, each in its place, those with a "=", a line of their own or
+    /// other marks too; a video without such a picture is converted as before. All made up.
+    #[cfg(unix)]
+    #[test]
+    fn a_picture_in_any_tag_goes_into_no_converted_video() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("picture-any-tag") else { return };
+        clip(&dir, "plain.mkv", None);
+        let data = format!("MADEUP{}", "QUJD".repeat(400));
+        let tags = |data: &str| {
+            format!(
+                ";FFMETADATA1\ntitle=Made-up title\nodd\\=name={data}\nkept\\=name=short\\=one\\; \\#2\\\nsecond line\n\
+                 [STREAM]\ntitle=Made-up picture\nodd\\=video={data}\n[STREAM]\nlanguage=ita\ntitle=Made-up sound\nsound={data}\n\
+                 [CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=Made-up part\nodd\\=part={data}\n"
+            )
+        };
+        for (name, data) in [("tagged.mkv", data.as_str()), ("small.mkv", "short")] {
+            std::fs::write(dir.join("tags.txt"), tags(data)).unwrap();
+            let maps = ["-map", "0", "-map_metadata", "1", "-map_metadata:s:0", "1:s:0", "-map_metadata:s:1", "1:s:1", "-map_chapters", "1"];
+            let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-i", "plain.mkv", "-f", "ffmetadata", "-i", "tags.txt"]).args(maps).args(["-c", "copy", name]).status();
+            assert!(made.unwrap().success());
+        }
+        let about = |file: &str| read_by_ffmpeg(&dir.join(file));
+        // FFmpeg cuts a long line short.
+        assert_eq!(about("tagged.mkv").0.matches("MADEUPQUJD").count(), 4, "the picture is not in each place");
+        let video = |container, encoder| Video { container, encoder, quality: Quality::Medium, audio: true, meta: true };
+        let cases = [("tagged.mkv", "a.mkv", video(1, "mpeg4")), ("tagged.mkv", "b.avi", video(4, "mpeg4")), ("tagged.mkv", "c.mp4", video(0, "mpeg4")), ("tagged.mkv", "d.mkv", video(1, "copy")), ("small.mkv", "e.mkv", video(1, "mpeg4"))];
+        let mut got = Vec::new();
+        for (name, new, v) in &cases {
+            assert_eq!(crate::ffmpeg::CONTAINERS[v.container].ext, new.rsplit_once('.').unwrap().1);
+            let ran = converted(&dir, &op, &probe, (name, new), v, Turn::default());
+            let (about, whole) = about(&format!("out/{new}"));
+            let places = ["Made-up title", "short=one; #2", "second line", "Made-up picture", "(ita)", "Made-up sound", "Made-up part", "end 0.500000"];
+            let kept = places.iter().filter(|p| about.contains(*p)).count();
+            got.push((*new, about.contains("MADEUPQUJD"), kept, ran.iter().any(|a| a == "ffmetadata"), whole));
+        }
+        let left: Vec<_> = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).filter(|n| n.starts_with(&format!("{}-in-{}-", crate::test_copy::NAME, std::process::id())) && n.ends_with(".ffmeta")).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        // An AVI and an MP4 have no place for some of them.
+        let places = |new| got.iter().find(|g| g.0 == new).unwrap().2;
+        assert_eq!(got, [("a.mkv", false, 8, true, true), ("b.avi", false, places("b.avi"), true, true), ("c.mp4", false, places("c.mp4"), true, true), ("d.mkv", true, 8, false, true), ("e.mkv", false, 8, false, true)]);
+        assert!(places("b.avi") > 0 && places("c.mp4") > 2, "{got:?}");
+        assert!(left.is_empty(), "{left:?}");
     }
 
     /// #457 (Piero's rule: the original's metadata always go into the new file): when the classic tags
