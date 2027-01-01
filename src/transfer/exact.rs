@@ -1,5 +1,5 @@
-//! The items a paste leaves out because this computer would read or write them under another name
-//! (`Store::exact`: `foto.jpg ` as `foto.jpg`): never copied over the other file, nor deleted
+//! The items a paste leaves out because Windows, or a place under gvfs, would read or write them under
+//! another name (`Store::exact`: `foto.jpg ` as `foto.jpg`): never copied over the other file, nor deleted
 //! as moved. In `Progress::refused`, as the names a phone sends that cannot be written
 //! (`super::allowed`), so the end of the paste says them and a move keeps their folder.
 

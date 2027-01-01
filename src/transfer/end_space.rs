@@ -1,11 +1,11 @@
 //! A name that ends with a space (`foto.jpg `), and a folder with a space in front at the top of
 //! a place (review of 23/12). `opendal` takes the blanks off both ends of every path it is given
 //! (`source/dal.rs`), so this computer read, wrote and deleted `foto.jpg ` as `foto.jpg`, over the
-//! photo of that name and without a question. Such an item is now left out (`transfer/exact.rs`):
-//! nothing is written over, no original goes, no empty file is left, and the end of the paste
-//! names it (`Progress::refused`). What goes through `std::fs` (the listings, the renames, the
-//! trash) keeps the name as it is, and so do the servers and the phones. The grid never shows such
-//! a file (`jpg ` is no extension it knows): it travels inside a folder copied or moved.
+//! photo of that name and without a question. In 0.80.0 such an item was left out; now (SPZLOC) the
+//! disks of this computer are asked with `std::fs`, and it goes under its name as any other. Under gvfs
+//! and on Windows it is still left out (`transfer/exact.rs`): nothing is written over, no original
+//! goes, no empty file is left, and the end of the paste names it (`Progress::refused`). The grid never
+//! shows such a file (`jpg ` is no extension it knows): it travels inside a folder copied or moved.
 //!
 //! Made-up names and contents, in folders of these tests; the servers are the fake ones of the
 //! other tests, the phone mtp-rs's virtual one. Not on Windows, whose own paths drop a space at
@@ -103,7 +103,7 @@ pub(super) fn names(names: &[&str]) -> Vec<String> {
     names.iter().map(|n| n.to_string()).collect()
 }
 
-/// The error of `foto.jpg ` asked of this computer.
+/// The error of `foto.jpg ` asked of a folder under gvfs.
 fn bad<T>() -> Result<T, Error> {
     Err((crate::source::BAD_NAME, "foto.jpg ".to_string()))
 }
@@ -526,81 +526,97 @@ fn the_grid_does_not_show_it() {
     assert_eq!(listed, (vec!["d/foto.jpg".to_string()], vec!["foto.jpg ".to_string()]));
 }
 
-/// A folder copied from an FTP server: `foto.jpg ` stays there, and nothing takes its place. Its
-/// content arrived as `foto.jpg`, beside an empty `foto.jpg `.
+/// A folder copied from an FTP server: `foto.jpg ` arrives as itself. Its content arrived as `foto.jpg`,
+/// beside an empty `foto.jpg `, then (0.80.0) it was left out.
 #[test]
-fn a_folder_copied_from_ftp_leaves_it_out() {
-    let left_out = names(&["end-space/foto.jpg "]);
-    assert_eq!(from_ftp("end-space/", false, &[]), (0, Ok(()), files(&[("end-space/", "")]), names(&["foto.jpg "]), left_out));
+fn a_folder_copied_from_ftp_brings_it() {
+    assert_eq!(from_ftp("end-space/", false, &[]), (0, Ok(()), files(&[("end-space/foto.jpg ", FTP_SPACED)]), names(&["foto.jpg "]), Vec::new()));
 }
 
-/// The same from a server with LIST only, moved: the file and its folder stay on the server. It
-/// left the server and was `foto.jpg` here.
+/// The same from a server with LIST only, moved: it leaves the server.
 #[test]
-fn a_folder_moved_from_ftp_with_list_only_leaves_it_there() {
-    let left_out = names(&["end-space-list/foto.jpg "]);
-    assert_eq!(from_ftp("end-space-list/", true, &[]), (0, Ok(()), files(&[("end-space-list/", "")]), names(&["foto.jpg "]), left_out));
+fn a_folder_moved_from_ftp_with_list_only_brings_it() {
+    assert_eq!(from_ftp("end-space-list/", true, &[]), (0, Ok(()), files(&[("end-space-list/foto.jpg ", FTP_SPACED)]), Vec::new(), Vec::new()));
 }
 
 /// A folder from an FTP server merged into one of this computer that holds `foto.jpg`, copied and
-/// moved: that photo stays as it is. It was written over, not sent to the trash, and nothing
-/// said it.
+/// moved: that photo stays as it is, the other beside it. It was written over, not sent to the trash,
+/// and nothing said it.
 #[test]
 fn a_folder_merged_from_ftp_never_writes_over_the_other_name() {
     let there = [("to/end-space/foto.jpg", THEIRS)];
-    let after = (1, Ok(()), files(&[("end-space/foto.jpg", THEIRS)]), names(&["foto.jpg "]), names(&["end-space/foto.jpg "]));
-    assert_eq!([false, true].map(|cut| from_ftp("end-space/", cut, &there)), [after.clone(), after]);
+    let after = |left: &[&str]| (1, Ok(()), files(&[("end-space/foto.jpg", THEIRS), ("end-space/foto.jpg ", FTP_SPACED)]), names(left), Vec::new());
+    assert_eq!([false, true].map(|cut| from_ftp("end-space/", cut, &there)), [after(&["foto.jpg "]), after(&[])]);
 }
 
-/// A folder of an FTP server with `foto.jpg` and `foto.jpg `, two photos, moved to this computer:
-/// `foto.jpg` arrives as itself, and both stay on the server. One photo was left of the two.
+/// A folder of an FTP server with `foto.jpg` and `foto.jpg `, two photos, moved to this computer: both
+/// arrive, each as itself. One photo was left of the two.
 #[test]
 fn a_folder_moved_from_ftp_with_both_names_loses_none() {
-    let (asked, r, arrived, left, left_out) = from_ftp("end-space-two/", true, &[]);
-    assert_eq!((asked, r, arrived), (0, Ok(()), files(&[("end-space-two/foto.jpg", FTP_PLAIN)])));
-    assert_eq!((left, left_out), (names(&["foto.jpg", "foto.jpg "]), names(&["end-space-two/foto.jpg "])));
+    let both = files(&[("end-space-two/foto.jpg", FTP_PLAIN), ("end-space-two/foto.jpg ", FTP_SPACED)]);
+    assert_eq!(from_ftp("end-space-two/", true, &[]), (0, Ok(()), both, Vec::new(), Vec::new()));
 }
 
 /// `foto.jpg ` of an SFTP server, copied and moved to a folder of this computer that holds
-/// `foto.jpg`: that one stays as it is, the other on the server.
+/// `foto.jpg`: that one stays as it is, the other beside it.
 #[test]
 fn a_file_from_sftp_never_writes_over_the_other_name() {
-    let after = (0, Ok(()), files(&[("foto.jpg", THEIRS)]), names(&["foto.jpg "]), names(&["foto.jpg "]));
-    assert_eq!([false, true].map(from_sftp), [after.clone(), after]);
+    let after = |left: &[&str]| (0, Ok(()), files(&[("foto.jpg", THEIRS), ("foto.jpg ", SPACED)]), names(left), Vec::new());
+    assert_eq!([false, true].map(from_sftp), [after(&["foto.jpg "]), after(&[])]);
 }
 
-/// A folder of a phone with both names, copied and moved to this computer: `foto.jpg` arrives as
-/// itself, both stay on the phone. Moved, the photo `foto.jpg` was nowhere.
+/// A folder of a phone with both names, copied and moved to this computer: both arrive, each as
+/// itself. Moved, the photo `foto.jpg` was nowhere.
 #[test]
 fn a_folder_from_a_phone_with_both_names_loses_none() {
     let both = files(&[("album/foto.jpg", PLAIN), ("album/foto.jpg ", SPACED)]);
-    let after = (0, Ok(()), files(&[("album/foto.jpg", PLAIN)]), both, names(&["Internal storage/DCIM/album/foto.jpg "]));
-    assert_eq!([false, true].map(from_phone), [after.clone(), after]);
+    assert_eq!([false, true].map(from_phone), [(0, Ok(()), both.clone(), both.clone(), Vec::new()), (0, Ok(()), both, Vec::new(), Vec::new())]);
 }
 
-/// A folder of this computer with both names, copied and moved to another disk of it: `foto.jpg`
-/// arrives whole, both stay. `foto.jpg ` was read as `foto.jpg`: the shorter of the two, it cut
-/// the copy of `foto.jpg`; the longer, its failed copy removed it; and moved, its original went.
+/// A folder of this computer with both names, copied and moved to another disk of it: both arrive
+/// whole. `foto.jpg ` was read as `foto.jpg`: the shorter of the two, it cut the copy of `foto.jpg`; the
+/// longer, its failed copy removed it; and moved, its original went.
 #[test]
 fn a_folder_of_a_disk_with_both_names_loses_none() {
     // Made up, longer than `PLAIN`.
     const LONGER: &str = "the photo named with the space, the longer of the two by far";
     for spaced in [SPACED, LONGER] {
-        let after = (0, Ok(()), files(&[("album/foto.jpg", PLAIN)]), files(&[("foto.jpg", PLAIN), ("foto.jpg ", spaced)]), names(&["album/foto.jpg "]));
-        assert_eq!([false, true].map(|cut| from_disk(Some(PLAIN), spaced, cut, false)), [after.clone(), after]);
+        let arrived = files(&[("album/foto.jpg", PLAIN), ("album/foto.jpg ", spaced)]);
+        let here = files(&[("foto.jpg", PLAIN), ("foto.jpg ", spaced)]);
+        assert_eq!([false, true].map(|cut| from_disk(Some(PLAIN), spaced, cut, false)), [(0, Ok(()), arrived.clone(), here, Vec::new()), (0, Ok(()), arrived, Vec::new(), Vec::new())]);
     }
 }
 
-/// A folder of this computer with `foto.jpg ` alone, copied and moved to another disk: it stays,
-/// and no empty `foto.jpg ` is left where it would go.
+/// A folder of this computer with `foto.jpg ` alone, copied and moved to another disk; one of more than a
+/// piece of a read arrives whole too.
 #[test]
-fn a_folder_of_a_disk_with_the_spaced_one_alone_leaves_it_out() {
-    let after = (0, Ok(()), files(&[("album/", "")]), files(&[("foto.jpg ", SPACED)]), names(&["album/foto.jpg "]));
-    assert_eq!([false, true].map(|cut| from_disk(None, SPACED, cut, false)), [after.clone(), after]);
+fn a_folder_of_a_disk_with_the_spaced_one_alone_goes_whole() {
+    for spaced in [SPACED.to_string(), "made up ".repeat(1 << 20)] {
+        let (arrived, here) = (files(&[("album/foto.jpg ", &spaced)]), files(&[("foto.jpg ", &spaced)]));
+        let expected = [(0, Ok(()), arrived.clone(), here, Vec::new()), (0, Ok(()), arrived, Vec::new(), Vec::new())];
+        assert!([false, true].map(|cut| from_disk(None, &spaced, cut, false)) == expected, "{} bytes", spaced.len());
+    }
+}
+
+/// Under gvfs (here a folder of this computer under a made-up mount) what is asked is a phone or a server
+/// through the file manager: as before, `foto.jpg ` is left out, copied to it and from it, and `foto.jpg`
+/// stays as it is.
+#[test]
+fn under_gvfs_it_is_left_out() {
+    const MOUNT: &str = "gvfs/ftp:host=made-up/";
+    let spaced = format!("{MOUNT}album/foto.jpg ");
+    let under = Folder::new("gvfs", &[(&format!("{MOUNT}foto.jpg"), THEIRS), (&spaced, SPACED), ("pc/foto.jpg ", SPACED), ("to/", "")]);
+    let (op, before) = (under.store(), under.holds(""));
+    for (src, to) in [(spaced.as_str(), "to/"), ("pc/foto.jpg ", MOUNT)] {
+        let pasted = rt().block_on(paste((&op, PC), &[src], true, (&op, "test-end-space-other://"), to));
+        assert_eq!((pasted, under.holds("")), ((0, Ok(()), names(&[src])), before.clone()));
+    }
+    let asked = rt().block_on(async { (text(op.read(&spaced).await), op.delete(&spaced, Deletion::Permanent).await) });
+    assert_eq!((asked, under.holds("")), ((bad(), bad()), before));
 }
 
 /// The other blanks `opendal` drops at the end of a name (the space that does not break, the
-/// Japanese one, a tab), and what it does not touch: a blank at the end of a folder's name in the
+/// Japanese one, a tab) stay, and so does what it does not touch: a blank at the end of a folder's name in the
 /// middle of the path, and one in front of a name below it. Moved to another disk.
 #[test]
 fn the_other_blanks_and_those_in_the_middle() {
@@ -610,12 +626,12 @@ fn the_other_blanks_and_those_in_the_middle() {
         from.put(&[("album/foto.jpg", PLAIN), (&odd, SPACED), (&middle, PLAIN), (&front, SPACED)]);
         let trip = format!("trip{blank}/");
         let pasted = rt().block_on(paste((&from.store(), PC), &["album/", &trip], true, (&to.store(), "test-end-space-other://"), ""));
-        assert_eq!(pasted, (0, Ok(()), vec![odd.clone()]), "{blank:?}");
-        let mut arrived = files(&[("album/foto.jpg", PLAIN), (&middle, PLAIN), (&front, SPACED)]);
+        assert_eq!(pasted, (0, Ok(()), Vec::new()), "{blank:?}");
+        let mut arrived = files(&[("album/foto.jpg", PLAIN), (&odd, SPACED), (&middle, PLAIN), (&front, SPACED)]);
         arrived.sort();
         let mut there = to.holds("");
         there.sort();
-        assert_eq!((there, from.holds("")), (arrived, files(&[("album/foto.jpg", PLAIN), (&odd, SPACED)])), "{blank:?}");
+        assert_eq!((there, from.holds("")), (arrived, Vec::new()), "{blank:?}");
     }
 }
 
@@ -636,10 +652,10 @@ fn a_folder_that_ends_with_a_space_is_itself() {
 }
 
 /// Moved by a rename that cannot be made (`/dev/shm`, another disk of one place, `/`), so copied:
-/// the file and the folder that hold the name stay, and `foto.jpg` there is not written over.
+/// the file and the folder that hold the name go, and `foto.jpg` there is not written over.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_move_whose_rename_fails_leaves_it_there() {
+fn a_move_whose_rename_fails_brings_it() {
     use std::os::unix::fs::MetadataExt;
     let to = Folder::new("rename-to", &[("foto.jpg", THEIRS)]);
     let from = Folder(PathBuf::from(format!("/dev/shm/eyecansee-end-space-{}", std::process::id())));
@@ -652,12 +668,10 @@ fn a_move_whose_rename_fails_leaves_it_there() {
     from.put(&[("album/foto.jpg", PLAIN), ("album/foto.jpg ", SPACED), ("foto.jpg ", SPACED)]);
     let (op, rel) = (store_of(Path::new("/")), |p: &Path| p.to_str().unwrap().trim_start_matches('/').to_string());
     let [album, file] = ["album/", "foto.jpg "].map(|n| format!("{}/{n}", rel(&from.0)));
-    let before = from.holds("");
     let pasted = rt().block_on(paste((&op, PC), &[&album, &file], true, (&op, PC), &format!("{}/", rel(&to.0))));
-    let mut left_out = pasted.2;
-    left_out.sort();
-    assert_eq!((pasted.0, pasted.1, left_out), (0, Ok(()), vec![format!("{album}foto.jpg "), file]));
-    assert_eq!((from.holds(""), to.holds("")), (before, files(&[("album/foto.jpg", PLAIN), ("foto.jpg", THEIRS)])));
+    assert_eq!(pasted, (0, Ok(()), Vec::new()));
+    let arrived = files(&[("album/foto.jpg", PLAIN), ("album/foto.jpg ", SPACED), ("foto.jpg", THEIRS), ("foto.jpg ", SPACED)]);
+    assert_eq!((from.holds(""), to.holds("")), (Vec::new(), arrived));
 }
 
 /// On one disk a move is a rename by `std::fs`: both names arrive as they are.
@@ -667,57 +681,93 @@ fn a_folder_moved_on_one_disk_keeps_both_names() {
     assert_eq!(from_disk(Some(PLAIN), SPACED, true, true), (0, Ok(()), both, Vec::new(), Vec::new()));
 }
 
-/// `foto.jpg ` of this computer copied to an FTP server, alone and beside `foto.jpg`, then moved:
-/// left out, both stay here. The server received the content of `foto.jpg` in its place, and
-/// moved, `foto.jpg` was the one that went.
+/// `foto.jpg ` of this computer copied to an FTP server, alone and beside `foto.jpg`, then moved: it
+/// arrives as itself, and `foto.jpg` stays here. The server received the content of `foto.jpg` in its
+/// place, and moved, `foto.jpg` was the one that went.
 #[test]
 fn a_file_of_this_computer_is_not_sent_to_ftp_as_the_other() {
-    let after = |here: &[(&str, &str)]| (0, Ok(()), Vec::new(), files(here), names(&["album/foto.jpg "]));
+    let after = |here: &[(&str, &str)]| (0, Ok(()), files(&[("/loop/foto.jpg ", SPACED)]), files(here), Vec::new());
     let two = [("foto.jpg", PLAIN), ("foto.jpg ", SPACED)];
     let outcomes = [(false, false), (true, false), (true, true)].map(|(both, cut)| to_ftp(both, cut));
-    assert_eq!(outcomes, [after(&two[1..]), after(&two), after(&two)]);
+    assert_eq!(outcomes, [after(&two[1..]), after(&two), after(&two[..1])]);
 }
 
 fn text(r: Result<Vec<u8>, Error>) -> Result<String, Error> {
     r.map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
-/// Read whole, in part, in pieces and measured, `foto.jpg ` of this computer is an error, never
-/// `foto.jpg`; looked for, it is itself, there or not.
+/// Read whole, in part, in pieces and measured, `foto.jpg ` of this computer is itself, never `foto.jpg`;
+/// looked for too, there or not. Shorter than what is asked of it, it is said so.
 #[test]
 fn a_file_of_this_computer_is_never_read_as_the_other() {
     let (read, _) = asked_of_the_spaced("read", async |op| {
-        let (tx, _rx) = tokio::sync::mpsc::channel(4);
-        let sent = op.send_chunks("d/foto.jpg ", 3, tx, &Default::default(), &AtomicBool::new(false)).await;
-        (text(op.read("d/foto.jpg ").await), text(op.read_range("d/foto.jpg ", 0, 3).await), sent, op.size("d/foto.jpg ").await)
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let sent = op.send_chunks("d/foto.jpg ", SPACED.len() as u64, tx, &Default::default(), &AtomicBool::new(false)).await;
+        let mut got = Vec::new();
+        while let Some(piece) = rx.recv().await {
+            got.extend_from_slice(&piece.unwrap());
+        }
+        ([text(op.read("d/foto.jpg ").await), text(op.read_range("d/foto.jpg ", 4, 5).await), text(Ok(got))], sent, op.size("d/foto.jpg ").await)
     });
-    assert_eq!(read, (bad(), bad(), bad(), bad()));
+    assert_eq!(read, ([SPACED, "photo", SPACED].map(|t| Ok(t.to_string())), Ok(()), Ok(SPACED.len() as u64)));
+    let (shorter, _) = asked_of_the_spaced("read-shorter", async |op| {
+        let (tx, _rx) = tokio::sync::mpsc::channel(4);
+        op.send_chunks("d/foto.jpg ", 1 + SPACED.len() as u64, tx, &Default::default(), &AtomicBool::new(false)).await
+    });
+    assert_eq!(shorter, Err((crate::fault::FILE_SHRANK, "foto.jpg \u{1}".to_string())));
     let (there, _) = asked_of_the_spaced("there", async |op| {
         std::fs::write(op.local_file("d/altra.jpg").unwrap(), PLAIN).unwrap();
-        [op.exists("d/foto.jpg ").await, op.exists("d/altra.jpg ").await, op.exists("d/altra.jpg").await]
+        let gone = [op.size("d/altra.jpg ").await.unwrap_err().0, op.read("d/altra.jpg ").await.unwrap_err().0];
+        ([op.exists("d/foto.jpg ").await, op.exists("d/altra.jpg ").await, op.exists("d/altra.jpg").await], gone)
     });
-    assert_eq!(there, [true, false, true]);
+    assert_eq!(there, ([true, false, true], [crate::source::NOT_FOUND; 2]));
 }
 
-/// Deleted for good, `foto.jpg ` of this computer is an error, and both stay: `foto.jpg` went.
+/// Deleted for good, `foto.jpg ` of this computer goes, alone or from the trash, and `foto.jpg` stays: it
+/// was the one that went. A trash emptied with both in it goes whole.
 #[test]
 fn delete_for_good_never_takes_the_other() {
     let (r, left) = asked_of_the_spaced("delete-for-good", async |op| op.delete("d/foto.jpg ", Deletion::Permanent).await);
-    assert_eq!((r, left), (bad(), files(&[("foto.jpg", PLAIN), ("foto.jpg ", SPACED)])));
+    assert_eq!((r, left), (Ok(()), files(&[("foto.jpg", PLAIN)])));
+    let (plain, trashed) = (("foto.jpg", PLAIN), (".EyeCanSee-trash/foto.jpg", PLAIN));
+    for (what, left) in [(".EyeCanSee-trash/foto.jpg ", files(&[trashed, plain])), (".EyeCanSee-trash/", files(&[plain]))] {
+        let dir = Folder::new("delete-trash", &[("d/foto.jpg", PLAIN), ("d/.EyeCanSee-trash/foto.jpg", PLAIN), ("d/.EyeCanSee-trash/foto.jpg ", SPACED)]);
+        assert_eq!(rt().block_on(dir.store().delete(&format!("d/{what}"), Deletion::Permanent)), Ok(()), "{what}");
+        assert_eq!(dir.holds("d"), left, "{what}");
+    }
 }
 
-/// A new file written as `foto.jpg ` (Save as…, a copy under a new name), its name free: an
-/// error, `foto.jpg` stays as it is and no empty file is left. Also by a caller that did not take
-/// the name first.
+/// A new file written as `foto.jpg ` (Save as…, a copy under a new name) is itself, and `foto.jpg` stays
+/// as it is. Also by a caller that did not take the name first.
 #[test]
 fn a_new_file_is_never_written_as_the_other() {
     let dir = Folder::new("new-file", &[("d/foto.jpg", PLAIN)]);
     let op = dir.store();
     rt().block_on(async {
-        assert_eq!(crate::replace::write_new(&op, "d/foto.jpg ", b"new".to_vec()).await, bad());
-        assert_eq!(crate::replace::write_whole(&op, "d/foto.jpg ", b"new".to_vec()).await, bad());
+        assert_eq!(crate::replace::write_new(&op, "d/foto.jpg ", b"new".to_vec()).await, Ok(()));
+        assert_eq!(crate::replace::write_new(&op, "d/foto.jpg ", b"another".to_vec()).await.map_err(|e| e.0), Err("error-exists"));
+        assert_eq!(crate::replace::write_whole(&op, "d/altra.jpg ", b"whole".to_vec()).await, Ok(()));
     });
-    assert_eq!(dir.holds("d"), files(&[("foto.jpg", PLAIN)]));
+    assert_eq!(dir.holds("d"), files(&[("altra.jpg ", "whole"), ("foto.jpg", PLAIN), ("foto.jpg ", "new")]));
+}
+
+/// A write that fails halfway takes away what it wrote, under its own name, and only that: not `foto.jpg`,
+/// nor what has the name and could not be opened (a folder, here with nothing in it).
+#[test]
+fn a_write_that_fails_takes_away_only_what_it_made() {
+    let dir = Folder::new("write-fails", &[("d/foto.jpg", PLAIN), ("d/altra.jpg /", "")]);
+    let op = dir.store();
+    for name in ["foto.jpg ", "altra.jpg "] {
+        let wrote = rt().block_on(async {
+            let (tx, rx) = tokio::sync::mpsc::channel(2);
+            tx.send(Ok(bytes::Bytes::from_static(b"half"))).await.unwrap();
+            tx.send(Err(std::io::Error::other("made up"))).await.unwrap();
+            drop(tx);
+            op.write_chunks(&format!("d/{name}"), 8, rx).await
+        });
+        assert!(wrote.is_err_and(|e| e.0 != crate::source::BAD_NAME), "{name:?}");
+        assert_eq!(dir.holds("d"), files(&[("altra.jpg /", ""), ("foto.jpg", PLAIN)]), "{name:?}");
+    }
 }
 
 /// What goes through `std::fs` keeps the name: Rename from it, to it and onto the other one, the
@@ -744,34 +794,32 @@ fn renames_trash_and_saves_keep_the_name() {
     assert_eq!((r, left), (Ok(()), both("over")));
 }
 
-/// At the top of a place (the root of a disk of Windows or of a share; here the folder of the
-/// test) a folder with a space in front, ` album`, beside `album`: its files are not read,
-/// written or deleted, each an error; those of `album` were.
+/// At the top of a place (here the folder of the test) a folder with a space in front, ` album`, beside
+/// `album`: its files are read, written and deleted, never those of `album`.
 #[test]
 fn a_folder_with_a_space_in_front_at_the_top_is_never_the_other() {
-    let there = [(" album/a.jpg", SPACED), ("album/a.jpg", PLAIN)];
-    let top = Folder::new("top", &there);
+    let top = Folder::new("top", &[(" album/a.jpg", SPACED), ("album/a.jpg", PLAIN)]);
     let op = top.store();
     let asked = rt().block_on(async { (text(op.read(" album/a.jpg").await), crate::replace::write_new(&op, " album/b.jpg", b"new".to_vec()).await, op.delete(" album/a.jpg", Deletion::Permanent).await) });
-    let told = (crate::source::BAD_NAME, " album".to_string());
-    assert_eq!((asked, top.holds("")), ((Err(told.clone()), Err(told.clone()), Err(told)), files(&there)));
+    assert_eq!((asked, top.holds("")), ((Ok(SPACED.to_string()), Ok(()), Ok(())), files(&[(" album/b.jpg", "new"), ("album/a.jpg", PLAIN)])));
 }
 
-/// A folder ` album` copied and moved to and from the top of a place that holds `album`: left out
-/// whole, nothing made in its place. Moved on its own disk, a rename, it goes with its name.
+/// A folder ` album` copied and moved to and from the top of a place that holds `album`: it arrives under
+/// its name. Moved on its own disk, a rename, too.
 #[test]
-fn a_folder_with_a_space_in_front_is_left_out_at_the_top() {
-    let from = Folder::new("top-from", &[(" album/c.jpg", SPACED), ("sub/ album/c.jpg", SPACED)]);
-    let to = Folder::new("top-to", &[("album/c.jpg", THEIRS)]);
-    let before = from.holds("");
-    for (src, to_dir) in [(" album/", ""), (" album/", "album/"), ("sub/ album/", "")] {
+fn a_folder_with_a_space_in_front_goes_to_the_top() {
+    for (src, to_dir, arrived) in [(" album/", "", " album/c.jpg"), (" album/", "album/", "album/ album/c.jpg"), ("sub/ album/", "", " album/c.jpg")] {
         for cut in [false, true] {
+            let from = Folder::new("top-from", &[(&format!("{src}c.jpg"), SPACED)]);
+            let to = Folder::new("top-to", &[("album/c.jpg", THEIRS)]);
             let pasted = rt().block_on(paste((&from.store(), PC), &[src], cut, (&to.store(), "test-end-space-other://"), to_dir));
-            assert_eq!(pasted, (0, Ok(()), names(&[src])), "{src:?} into {to_dir:?}");
-            assert_eq!((from.holds(""), to.holds("")), (before.clone(), files(&[("album/c.jpg", THEIRS)])));
+            assert_eq!(pasted, (0, Ok(()), Vec::new()), "{src:?} into {to_dir:?}");
+            let mut there = files(&[(arrived, SPACED), ("album/c.jpg", THEIRS)]);
+            there.sort();
+            assert_eq!((from.0.join(src).exists(), to.holds("")), (!cut, there), "{src:?} into {to_dir:?}, cut {cut}");
         }
     }
-    from.put(&[("other/", "")]);
+    let from = Folder::new("top-from", &[(" album/c.jpg", SPACED), ("other/", "")]);
     let pasted = rt().block_on(paste((&from.store(), PC), &[" album/"], true, (&from.store(), PC), "other/"));
     assert_eq!((pasted, from.holds("other")), ((0, Ok(()), Vec::new()), files(&[(" album/c.jpg", SPACED)])));
 }

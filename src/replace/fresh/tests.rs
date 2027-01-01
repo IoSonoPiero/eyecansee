@@ -128,8 +128,8 @@ fn d16d_a_name_taken_meanwhile_stays_as_it_is() {
 }
 
 /// A name as long as the disk takes is pasted (the hidden one is cut to fit); a longer one fails at
-/// once, before anything is read, and leaves nothing. A name that `opendal` would change is an
-/// error, though the hidden one is not such a name.
+/// once, before anything is read, and leaves nothing. A name that `opendal` would change is kept
+/// (SPZLOC); on Windows, which would change it too, it is an error, though the hidden one is not.
 #[test]
 fn d16d_long_names_and_blanks() {
     let (dir, op) = folder("names");
@@ -140,9 +140,10 @@ fn d16d_long_names_and_blanks() {
         assert!(tokio::time::timeout(crate::test_wait::limit(60), writing).await.expect("the whole file waited for").unwrap().is_err());
         drop(tx);
         std::fs::write(dir.join("foto.jpg"), b"another").unwrap();
-        assert_eq!(whole(&op, "foto.jpg ", 4, b"ours").await, Err((source::BAD_NAME, "foto.jpg ".to_string())));
+        assert_eq!(whole(&op, "foto.jpg ", 4, b"ours").await, if cfg!(windows) { Err((source::BAD_NAME, "foto.jpg ".to_string())) } else { Ok(()) });
     });
-    assert_eq!(names(&dir), ["foto.jpg", &longest]);
+    let kept: &[&str] = if cfg!(windows) { &["foto.jpg", &longest] } else { &["foto.jpg", "foto.jpg ", &longest] };
+    assert_eq!(names(&dir), kept);
     assert_eq!(std::fs::read(dir.join("foto.jpg")).unwrap(), b"another");
     std::fs::remove_dir_all(&dir).unwrap();
 }

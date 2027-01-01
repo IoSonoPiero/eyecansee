@@ -275,7 +275,7 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
                 Err(e) => Err(("error-detail", e.to_string())),
             };
             if let Err(e) = written {
-                made = made || held && is_open(&mut writer).await;
+                made = made || held && writer.is_open().await;
                 return Err(e);
             }
         }
@@ -285,11 +285,11 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
         if op.info().scheme() == "fs"
             && let Err(e) = fat_names::table_before_close(local_path(op, path), wrote).await
         {
-            made = made || held && is_open(&mut writer).await;
+            made = made || held && writer.is_open().await;
             return Err(("error-detail", format!("write, context: {{ path: {path} }} => {e}")));
         }
         if let Err(e) = writer.close().await {
-            made = made || held && is_open(&mut writer).await;
+            made = made || held && writer.is_open().await;
             return Err(dal_error(e));
         }
         made = true;
@@ -311,14 +311,6 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
         }
     }
     r
-}
-
-/// Whether a write that failed has its file open, the write given up. On a disk OpenDAL gives up
-/// nothing, "unsupported", once the file is open; one that is not, it tries to open again, so that
-/// the empty file that held the name (`transfer::claim`) counts as made here, and goes. Not to be
-/// asked where nothing holds the name (gvfs): it would empty the file of someone else.
-async fn is_open(writer: &mut opendal::Writer) -> bool {
-    matches!(writer.abort().await, Err(e) if e.kind() == opendal::ErrorKind::Unsupported)
 }
 
 #[derive(Clone)]
