@@ -33,16 +33,20 @@ const PICTURES: &[(u16, u16)] = &[(0x0111, 0x0117), (0x0144, 0x0145), (0x0201, 0
 
 pub(crate) const TIFF: Dialect = Dialect { magic: &[(b"II*\0", true), (b"MM\0*", false)], pointers: POINTERS, pictures: PICTURES, to_the_end: &[], jpegs: &[], raw: false };
 
-/// Olympus ORF and Panasonic RW2 have another number in the header; RW2 says where its sensor
-/// data starts (0x0118) and keeps its preview, with the EXIF, in a tag of its own (0x002E).
+/// Olympus ORF has another number in the header.
 pub(crate) const RAW: Dialect = Dialect {
-    magic: &[(b"II*\0", true), (b"MM\0*", false), (b"IIRO", true), (b"MMOR", false), (b"IISR", true), (b"IIU\0", true)],
+    magic: &[(b"II*\0", true), (b"MM\0*", false), (b"IIRO", true), (b"MMOR", false), (b"IIRS", true)],
     pointers: POINTERS,
     pictures: PICTURES,
-    to_the_end: &[0x0118],
-    jpegs: &[0x002E],
+    to_the_end: &[],
+    jpegs: &[],
     raw: true,
 };
+
+/// Panasonic RW2 too; it says where its sensor data starts (0x0118) and keeps its preview, with the
+/// EXIF, in a tag of its own (0x002E). In other files these tags are something else: 0x0118 is a
+/// TIFF's lowest sample value, 0 in a Kodak DCR, of which nearly nothing was read.
+const RW2: Dialect = Dialect { magic: &[(b"IIU\0", true)], pointers: POINTERS, pictures: PICTURES, to_the_end: &[0x0118], jpegs: &[0x002E], raw: true };
 
 /// The TIFF in a Fujifilm RAF: its own directory (0xF000) with the sensor data (0xF007, 0xF008).
 pub(crate) const FUJI: Dialect = Dialect {
@@ -54,9 +58,12 @@ pub(crate) const FUJI: Dialect = Dialect {
     raw: true,
 };
 
-/// Directories read at most: a broken file could point at many. Also the most directories one
-/// entry may point at, and the most waiting to be read (real files: a few, audit E.1).
+/// Directories read at most, the pages apart: a broken file could point at many. Also the most
+/// directories one entry may point at, and the most waiting to be read (real files: a few, audit E.1).
 const MOST: usize = 256;
+
+/// Pages read at most: the main directories, each named by the one before it (audit N15.2).
+const PAGES: usize = 1 << 16;
 
 /// Strips or tiles noted at most, of all the pictures of a file: a large tiled TIFF has hundreds
 /// of thousands, a file made to point many directories at the same table many more (audit E.4).
@@ -70,7 +77,7 @@ pub(super) fn plan(s: &Sparse) -> Plan {
 }
 
 pub(super) fn plan_raw(s: &Sparse) -> Plan {
-    plan_as(s, &RAW)
+    plan_as(s, if s.take(0, 4) == Ok(b"IIU\0") { &RW2 } else { &RAW })
 }
 
 fn plan_as(s: &Sparse, d: &Dialect) -> Plan {
@@ -101,12 +108,13 @@ pub(crate) fn walk(s: &Sparse, base: usize, d: &Dialect, needs: &mut Vec<Range<u
     let little = d.magic.iter().find(|(m, _)| head == *m).ok_or(Stop::Whole)?.1;
     let mut found = Found { structure: vec![base..base + 8], ..Default::default() };
     let mut todo = vec![(base + s.u32(base + 4, little)? as usize, true)];
-    let mut seen = HashSet::new();
+    let (mut seen, mut pages) = (HashSet::new(), 0);
     while let Some((at, main)) = todo.pop() {
         if at == base || !seen.insert(at) {
             continue;
         }
-        if seen.len() > MOST {
+        pages += usize::from(main);
+        if pages > PAGES || seen.len() - pages > MOST {
             return Err(Stop::Whole);
         }
         if let Some((next, inner)) = noted(directory(s, (base, at, main), little, d, &mut found, needs), needs)? {

@@ -85,6 +85,9 @@ mod tests {
         tokio::runtime::Runtime::new().unwrap().block_on(wait)
     }
 
+    /// The longest wait of what ends before it, in ms: a safety net.
+    const LONG: u64 = 60_000;
+
     /// A wait that looks every 5 ms, for `most` ms.
     fn pace(most: u64) -> Pace<'static> {
         Pace { look: Duration::from_millis(5), most: Duration::from_millis(most), leave: &STAY }
@@ -115,17 +118,20 @@ mod tests {
     fn an_unplugged_phone_ends_the_wait_at_once() {
         let aborted = || mtp_rs::Error::Other { detail: "HRESULT 0x800703e3: Operazione di I/O terminata".into() };
         for (what, gone) in [("Disconnected", (|| mtp_rs::Error::Disconnected) as fn() -> mtp_rs::Error), ("0x802a0002", wpd_unplugged), ("0x800703e3", aborted)] {
-            let (end, looks) = ended(300, || Err(gone()));
+            let (end, looks) = ended(LONG, || Err(gone()));
             assert!(matches!(end, End::Gone(_)) && looks == 1, "{what}: {end:?} after {looks} looks");
         }
-        let (end, looks) = ended(300, || Err(mtp_rs::Error::Timeout));
-        assert!(matches!(end, End::Late) && looks > 1, "the phone still copying: {end:?} after {looks} looks");
+        // Until its end, however many looks a busy computer has the time for: the wait goes on after one.
+        let seen = AtomicUsize::new(0);
+        let (end, looks) = ended(LONG, || if seen.fetch_add(1, Ordering::Relaxed) < 5 { Err(mtp_rs::Error::Timeout) } else { Ok(Some(ObjectHandle(7))) });
+        assert!(matches!(end, End::Arrived(_)) && looks == 6, "the phone still copying: {end:?} after {looks} looks");
+        assert!(matches!(ended(30, || Err(mtp_rs::Error::Timeout)).0, End::Late));
     }
 
     #[test]
     fn the_wait_ends_when_the_item_is_there() {
         let seen = AtomicUsize::new(0);
-        let (end, looks) = ended(300, || Ok((seen.fetch_add(1, Ordering::Relaxed) == 2).then_some(ObjectHandle(7))));
+        let (end, looks) = ended(LONG, || Ok((seen.fetch_add(1, Ordering::Relaxed) == 2).then_some(ObjectHandle(7))));
         assert!(matches!(end, End::Arrived(ObjectHandle(7))) && looks == 3, "{end:?} after {looks} looks");
         assert!(matches!(ended(30, || Ok(None)).0, End::Late));
     }
@@ -138,15 +144,15 @@ mod tests {
     #[test]
     fn the_wait_can_be_left() {
         let (leave, looks) = (AtomicBool::new(false), AtomicUsize::new(0));
-        let pace = Pace { look: Duration::from_millis(5), most: Duration::from_millis(400), leave: &leave };
+        let pace = Pace { look: Duration::from_millis(5), most: Duration::from_millis(LONG), leave: &leave };
         let end: End<ObjectHandle> = run(until_arrived(pace, |_| {
             leave.store(looks.fetch_add(1, Ordering::Relaxed) == 2, Ordering::Relaxed);
             async { Ok(None) }
         }));
         assert!(matches!(end, End::Left) && looks.load(Ordering::Relaxed) == 3, "{end:?} after {} looks", looks.load(Ordering::Relaxed));
-        let pace = Pace { look: Duration::from_secs(60), most: Duration::from_secs(600), leave: &leave };
-        let start = Instant::now();
-        let end: End<ObjectHandle> = run(until_arrived(pace, |_| async { Ok(None) }));
-        assert!(matches!(end, End::Left) && start.elapsed() < Duration::from_secs(5), "asked before the wait: {end:?} after {:?}", start.elapsed());
+        // A look comes only an hour later: the wait ends long before it, or the test does not.
+        let pace = Pace { look: Duration::from_secs(3600), most: Duration::from_secs(36000), leave: &leave };
+        let end: Result<End<ObjectHandle>, _> = run(async { tokio::time::timeout(crate::test_wait::limit(60), until_arrived(pace, |_| async { Ok(None) })).await });
+        assert!(matches!(end, Ok(End::Left)), "asked before the wait: {end:?}");
     }
 }

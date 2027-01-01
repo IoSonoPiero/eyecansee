@@ -20,7 +20,7 @@ enum Engine {
     SystemOnly,
 }
 
-enum Click {
+pub(crate) enum Click {
     Download,
     Restart,
 }
@@ -105,26 +105,21 @@ impl App {
         }
     }
 
-    fn engine_click(&mut self, ctx: &egui::Context, c: crate::component::Component, click: Click) {
+    pub(crate) fn engine_click(&mut self, ctx: &egui::Context, c: crate::component::Component, click: Click) {
         match click {
             Click::Download => {
                 let ctx = ctx.clone();
                 self.downloads.video = Some(crate::component::start(c, move || ctx.request_repaint()));
             }
-            Click::Restart => self.engine_restarted(ctx, crate::update::restart()),
+            // From any page (`quit`: over the viewer the close went back to the grid, CQ2).
+            Click::Restart => self.close_then(ctx, crate::update::at_close::Then::Restart),
         }
     }
 
-    /// After Restart: `Ok`, a new EyeCanSee is started, so this one closes from any page (`quit`:
-    /// over the viewer the close went back to the grid, EyeCanSee open, CQ2).
-    pub(crate) fn engine_restarted(&mut self, ctx: &egui::Context, r: Result<(), String>) {
-        match r {
-            Ok(()) => self.quit(ctx),
-            Err(e) => {
-                log!("restart: ERROR {e}");
-                self.restart_error = Some(e);
-            }
-        }
+    /// After Restart: no new EyeCanSee could be started (`update::at_close`), and this one stays open.
+    pub(crate) fn restart_failed(&mut self, e: String) {
+        log!("restart: ERROR {e}");
+        self.restart_error = Some(e);
     }
 
     /// In the menu bar, as the update button: the engine to download when the open folder has
@@ -272,7 +267,8 @@ mod tests {
         }
         let mut h = crate::window_close::tests::viewer("quit-restart-viewer");
         let ctx = h.ctx.clone();
-        h.app.engine_restarted(&ctx, Ok(()));
+        h.app.ending.at_close.restart = || Ok(());
+        h.app.close_then(&ctx, crate::update::at_close::Then::Restart);
         assert!(h.close(), "the close of Restart held back over the viewer");
         assert!(h.app.viewing.is_some(), "Restart closed the viewer");
     }

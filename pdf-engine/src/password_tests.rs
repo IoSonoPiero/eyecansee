@@ -160,7 +160,7 @@ fn pdfium_opens_a_locked_file_with_its_password() {
 #[ignore = "needs PDFium and the collection: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES"]
 fn the_collection_s_locked_files_open_with_their_password() {
     let lib = std::env::var_os("EYECANSEE_PDFIUM_DIR").expect("EYECANSEE_PDFIUM_DIR");
-    let Some(files) = std::env::var_os("EYECANSEE_TEST_FILES").map(PathBuf::from) else { return };
+    let files = PathBuf::from(std::env::var_os("EYECANSEE_TEST_FILES").expect("EYECANSEE_TEST_FILES"));
     let mut pages = Pages::new(Some(Path::new(&lib)));
     for (name, password, copy) in [("enc-aes256-r6-user", "prova", false), ("enc-aes256-r5-user", "prova", false), ("enc-aes256-user", "prova", true), ("enc-rc4-40-user", "vecchio", true)] {
         let pdf = files.join(format!("pdf/{name}.pdf"));

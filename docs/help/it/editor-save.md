@@ -32,6 +32,8 @@ La freccia ![Altri modi di salvare](icon://chevron-down) accanto a Salva copia n
 - ![Salva come…](icon://file-output) **Salva come…** (**Ctrl + Maiusc + S**): apre [Salva come](save-as.md) con il risultato, per scegliere nome, formato e cartella. L'editor aspetta sotto: appena il file è salvato, si chiude. Se avevi aperto l'editor dal visore, il visore passa poi al file nuovo; se hai salvato in un'altra cartella, resta sull'originale, non più segnato come modificato, e un messaggio dice dov'è il file nuovo. Se chiudi Salva come senza salvare (Annulla, Esc o la ✕ della finestra), anche dopo un salvataggio non riuscito, torni all'editor con le modifiche, ancora da salvare.
 - ![Sovrascrivi l'originale…](icon://save) **Sovrascrivi l'originale…**: scrive l'immagine modificata sopra l'originale, dopo una domanda; la domanda dice cosa perde il file nuovo, come per la copia (per esempio il video di una foto in movimento). L'originale va nel cestino, anche quando nelle [Opzioni](options.md) è scelta l'eliminazione definitiva. Se non può andare in un cestino, non viene sovrascritto niente. La pagina resta aperta (a meno che nelle Opzioni **Dopo il salvataggio** dica di tornare indietro: allora si chiude, e le miniature lasciano selezionata l'immagine, o il visore la mostra, secondo la scelta); un secondo Sovrascrivi riparte dall'originale com'era all'apertura e sostituisce ciò che era stato scritto prima, così nel cestino c'è solo il vero originale. Vedi [Eliminare e cestino](delete.md).
 
+Prima di scrivere sopra l'originale, EyeCanSee riguarda il file. Se è cambiato da quando l'hai aperto nell'editor, o dal tuo ultimo Sovrascrivi (un altro programma, o una rotazione salvata dalla griglia), non viene scritto niente e una finestra lo dice: le modifiche restano nell'editor, e **Salva come…** in quella finestra, o **Salva copia**, le mette in un file nuovo. L'originale resta com'è adesso. Vale anche su telefoni e server. Un file con lo stesso contenuto e solo la data nuova si salva come sempre. Un TIFF con più pagine ha le sue regole, più sotto.
+
 Sovrascrivi è spento per un'immagine nuova, per un formato che EyeCanSee non riscrive (HEIC, RAW…), nei posti dove EyeCanSee non scrive mai sopra un file (una cartella aperta tramite il collegamento gvfs del file manager, una copia temporanea fatta da Windows) e finché l'originale stesso si sta ancora salvando (per esempio una rotazione salvata dal visore e ancora in invio a un telefono). Passandoci sopra dice perché.
 
 In fondo allo stesso menu, ![Opzioni…](icon://settings) **Opzioni…** apre le [Opzioni](options.md) senza uscire dall'editor, per esempio per cambiare il pulsante principale di salvataggio (sotto). Finché sono aperte, i tasti dell'editor aspettano.
@@ -49,7 +51,7 @@ Dove l'originale non si può sovrascrivere (un formato che EyeCanSee non riscriv
 ## Cosa conserva il file salvato
 
 - Un JPEG salvato come JPEG mantiene la qualità con cui era stato salvato, così non viene compresso di più. Un'immagine di un altro formato salvata come JPEG viene scritta con qualità 95.
-- I metadati (EXIF, XMP, IPTC, profilo colore, risoluzione) restano, con la misura nuova, senza le piccole anteprime dell'originale.
+- I metadati dicono la misura nuova e conservano ciò che la foto dice di sé: la fotocamera e l'obiettivo, la data, l'esposizione, il luogo, il titolo, la didascalia, le parole chiave, l'autore e il copyright, con il profilo colore e la risoluzione.
 - Una foto Ultra HDR del telefono resta HDR. Il video di una foto in movimento non viene conservato, a meno che tu l'abbia solo girata o riflessa. Non vengono conservati nemmeno una mappa di profondità né le altre immagini o gli altri dati che una foto del telefono può contenere dopo la foto: la finestra prima del salvataggio lo dice.
 - Ogni oggetto, filtro e ritaglio viene applicato a piena grandezza.
 
@@ -73,6 +75,8 @@ Chiudi, la ✕ della finestra o Esc chiedono prima cosa fare:
 - **Non salvare**: chiude e dimentica le modifiche.
 - **Annulla**: torna alla pagina.
 
+Salva anche prima di uscire dalla sessione o di spegnere il computer: GNOME, e KDE con X11, chiudono EyeCanSee senza lasciargli il tempo di chiedere (vedi [Ruotare e riflettere](rotate.md)).
+
 ## Copiare negli appunti
 
 ![Copia](icon://copy) **Copia** (**Ctrl + C**) mette negli appunti tutto il risultato, a piena grandezza, da incollare in un altro programma. Sul disco non viene scritto niente. Con un oggetto selezionato **Ctrl + C** copia invece l'oggetto, per incollarlo nell'editor (vedi [Modificare un'immagine](editor.md)); il pulsante Copia copia sempre il risultato.
@@ -84,5 +88,7 @@ Su X11 gli altri programmi non ricevono una copia oltre circa 16 MB, e nemmeno s
 ## Telefoni e server
 
 Un'immagine su un telefono o su un server si modifica in una copia su questo computer, e la barra di stato lo dice. Il file nuovo viene prima conservato sul computer, poi inviato. Se l'invio non riesce, resta sul computer e una finestra offre **Riprova**, **Salva come…** e **Apri la cartella**. Finché un file si sta ancora inviando, il salvataggio successivo lo aspetta: Salva è grigio, anche nella domanda alla chiusura, e passandoci sopra dice perché. Vedi [Telefoni Android](phone.md) e [Server (FTP e SFTP)](servers.md).
+
+Se chiudi EyeCanSee prima che il file sia arrivato, al prossimo avvio una finestra elenca le modifiche rimaste su questo computer. **Salva sul telefono** o **Salva sul server** manda il file al suo posto, e **Salva come…** lo salva dove vuoi; con più file i due pulsanti sono **Salva** e **Salva in una cartella…**. **Elimina…** le elimina per sempre, **Più tardi** le lascia per la volta dopo. Se nel frattempo l'originale è cambiato, puoi scegliere **Sostituisci** o **Salva accanto**.
 
 Una foto del telefono aperta da Esplora file su Windows è una copia temporanea fatta da Windows: lì Salva copia apre direttamente la pagina Salva come.

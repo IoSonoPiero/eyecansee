@@ -75,11 +75,14 @@ pub fn turned_by(path: &str, op: crate::transform::Op) -> bool {
 pub const NO_ROTATION: &str = "save-video-no-rotation";
 
 /// The rotation of the video stream as `ffmpeg -i` prints it ("displaymatrix: rotation of
-/// -90.00 degrees"), counter-clockwise in degrees; 0 without one.
+/// -90.00 degrees", "Display Matrix: …" with FFmpeg 9), counter-clockwise in degrees; 0 without
+/// one. Only on a line of its own: a title or the file's name may hold the same words (audit N43.3).
 pub fn rotation_of(text: &str) -> f64 {
-    text.lines()
-        .find_map(|l| l.split_once("rotation of ").and_then(|(_, r)| r.split_whitespace().next()?.parse::<f64>().ok()))
-        .unwrap_or(0.0)
+    let rotation = |l: &str| {
+        let (what, r) = l.trim_start().split_once(": rotation of ")?;
+        matches!(what, "displaymatrix" | "Display Matrix").then(|| r.split_whitespace().next()?.parse::<f64>().ok())?
+    };
+    text.lines().find_map(rotation).unwrap_or(0.0)
 }
 
 /// The rotation after `quarters` clockwise quarter turns, counter-clockwise in degrees as
@@ -87,6 +90,32 @@ pub fn rotation_of(text: &str) -> f64 {
 pub fn turned(rotation: f64, quarters: u8) -> i32 {
     let r = (rotation.round() as i32 - 90 * quarters as i32).rem_euclid(360);
     if r > 180 { r - 360 } else { r }
+}
+
+/// The DocType of a Matroska or a WebM, as far as `head` holds its EBML header: the element 0x4282, up to
+/// its first zero byte. Not the word anywhere in the first bytes: a title may hold it. `None` without one,
+/// or when `head` is cut before it: a Matroska then, which takes the tracks of a WebM too.
+fn doc_type(head: &[u8]) -> Option<&[u8]> {
+    // An EBML number at `at`, an id with its length mark or a size without, and where it ends.
+    let number = |at: usize, id: bool| {
+        let first = *head.get(at)?;
+        let len = first.leading_zeros() as usize + 1;
+        let rest = head.get(at + 1..at + len).filter(|_| len <= 8)?;
+        let start = if id { first as u64 } else { first as u64 & (0xFF >> len) };
+        Some((rest.iter().fold(start, |n, b| n << 8 | *b as u64), at + len))
+    };
+    let (size, mut at) = number(4, false)?;
+    let end = at.saturating_add(usize::try_from(size).unwrap_or(usize::MAX));
+    while at < end {
+        let (id, size_at) = number(at, true)?;
+        let (size, data) = number(size_at, false)?;
+        let next = data.checked_add(usize::try_from(size).ok()?)?;
+        if id == 0x4282 {
+            return head.get(data..next.min(end))?.split(|b| *b == 0).next();
+        }
+        at = next;
+    }
+    None
 }
 
 /// The extension of the container a video is in, by its first bytes and not by its name (#440):
@@ -97,7 +126,7 @@ fn container(head: &[u8]) -> Option<&'static str> {
     // The packets of an MPEG stream, each with its mark; those of an M2TS after four bytes.
     let packets = |at: usize| head.get(at) == Some(&0x47) && head.get(2 * at + 188) == Some(&0x47);
     match head {
-        [0x1A, 0x45, 0xDF, 0xA3, ..] if head.windows(4).any(|w| w == b"webm") => Some("webm"),
+        [0x1A, 0x45, 0xDF, 0xA3, ..] if doc_type(head) == Some(b"webm") => Some("webm"),
         [0x1A, 0x45, 0xDF, 0xA3, ..] => Some("mkv"),
         [b'R', b'I', b'F', b'F', _, _, _, _, b'A', b'V', b'I', b' ', ..] => None,
         [0x30, 0x26, 0xB2, 0x75, ..] | [b'F', b'L', b'V', ..] | [b'O', b'g', b'g', b'S', ..] | [0, 0, 1, 0xBA | 0xB3, ..] => None,
@@ -126,12 +155,17 @@ fn read_rotation(program: &Path, file: &Path) -> Result<f64, String> {
 }
 
 /// The local `input` written into `output` by FFmpeg turned by `quarters` clockwise quarter
-/// turns: its rotation read first, then copied with the new one, which the new file must have.
-pub fn write(program: &Path, input: &Path, output: &Path, quarters: u8, cancel: &std::sync::atomic::AtomicBool, progress: impl Fn(f32)) -> Result<(), String> {
+/// turns: its rotation read first, then copied with the new one, which the new file must have. In
+/// the container of the name `real`: that of `output` may say nothing of it (a hidden file).
+pub fn write(program: &Path, input: &Path, (output, real): (&Path, &str), quarters: u8, cancel: &std::sync::atomic::AtomicBool, progress: impl Fn(f32)) -> Result<(), String> {
+    crate::ffmpeg::playlist::refused(input)?;
     let rotation = turned(read_rotation(program, input)?, quarters);
-    let a = args(&input.to_string_lossy(), &output.to_string_lossy(), rotation);
+    let mut a = args(&input.to_string_lossy(), real, rotation);
+    let muxer = crate::audio_job::muxer_of(real);
+    a.pop();
+    a.extend(["-f", muxer, &output.to_string_lossy()].map(String::from));
     log!("ffmpeg {a:?}");
-    crate::ffmpeg::run(program, &a, &progress, cancel)?;
+    crate::ffmpeg::run_over(program, &a, &progress, cancel)?;
     let got = read_rotation(program, output)?;
     if turned(got, 0) == rotation { Ok(()) } else { Err(format!("rotation {got} written, {rotation} wanted")) }
 }
@@ -144,20 +178,30 @@ fn temp(what: &str, name: &str) -> std::io::Result<std::path::PathBuf> {
 
 /// The video `path` of `op` saved over itself turned by `quarters` clockwise quarter turns, the
 /// original going as `how` says (as a photo's Save). It stays in the container it is in, whatever
-/// its name says (`container`). The new one is written into a temporary file, then sent into
-/// place: at any error nothing has been written over the original.
+/// its name says (`container`). The new one is written beside the original, once: the folder of the
+/// temporary files may be in memory, or on a disk without room for it (audit N01.1). Of a phone, of
+/// a server and on a USB stick (`through_this_computer`, CONVSYN) into a temporary file, then sent
+/// into place. At any error nothing has been written over the original.
 pub(crate) async fn replace(op: &crate::source::Store, path: &str, quarters: u8, how: crate::source::Deletion) -> Result<(), crate::source::Error> {
     let name = crate::source::name(path);
     if !holds_rotation(name) {
         return Err((NO_ROTATION, name.to_string()));
     }
+    let seen = crate::replace::seen::Seen::of(op, path).await;
     let Some(real) = container(&crate::inside::head(op, path).await?) else { return Err((NO_ROTATION, name.to_string())) };
     // FFmpeg writes the container of this extension.
     let real = format!("video.{real}");
+    let write = |to: PathBuf| {
+        let real = &real;
+        async move { if needs_display_rotation(real) { by_ffmpeg(op, path, real, &to, quarters).await } else { turned_copy(op, path, &to, quarters).await } }
+    };
+    let dir = crate::source::parent(path);
+    if op.local_file(path).is_some() && !crate::ffmpeg_files::through_this_computer(op, path, (op, &dir)).await {
+        return crate::replace::replace_written(op, path, write, how, &seen).await;
+    }
     let output = temp("out", &real).map_err(|e| ("error-detail", e.to_string()))?;
-    let written = if needs_display_rotation(&real) { by_ffmpeg(op, path, &real, &output, quarters).await } else { turned_copy(op, path, &output, quarters).await };
-    let r = match written {
-        Ok(()) => crate::replace::replace_with_file(op, path, &output, how).await,
+    let r = match write(output.clone()).await {
+        Ok(()) => crate::replace::replace_with_file(op, path, &output, how, &seen).await,
         Err(e) => Err(e),
     };
     let _ = std::fs::remove_file(&output);
@@ -170,19 +214,32 @@ async fn turned_copy(op: &crate::source::Store, path: &str, output: &Path, quart
     if local.is_none() {
         crate::batch::download(op, path, output, || false, |_| {}).await.map_err(|e| ("error-detail", e.to_string()))?;
     }
-    let output = output.to_path_buf();
+    let (output, from) = (output.to_path_buf(), local.clone());
     let turn = move || {
         let mut copy = std::fs::File::options().read(true).write(true).open(&output)?;
         if let Some(file) = local {
-            std::io::copy(&mut std::fs::File::open(file)?, &mut copy)?;
+            let mut file = std::fs::File::open(file)?;
+            let size = file.metadata()?.len();
+            copy_all(&mut file, size, &mut copy)?;
         }
         crate::mp4::turn_file(&mut copy, quarters)
     };
     match tokio::task::spawn_blocking(turn).await.unwrap_or_else(|e| Err(std::io::Error::other(e))) {
         Ok(true) => Ok(()),
         Ok(false) => Err(crate::ffmpeg_files::failed(name, crate::fault::JOB_UNREADABLE.to_string())),
-        Err(e) => Err(crate::ffmpeg_files::failed(name, e.to_string())),
+        Err(e) => {
+            let e = match &from {
+                Some(from) => crate::stick::told_aside(from, e.to_string()).await,
+                None => e.to_string(),
+            };
+            Err(crate::ffmpeg_files::failed(name, e))
+        }
     }
+}
+
+/// The `size` bytes of `from` copied into `to`: fewer, without an error, is one (the disk gone).
+fn copy_all(from: &mut impl std::io::Read, size: u64, to: &mut impl std::io::Write) -> std::io::Result<()> {
+    if std::io::copy(from, to)? < size { Err(std::io::ErrorKind::UnexpectedEof.into()) } else { Ok(()) }
 }
 
 /// The Matroska or WebM `path`, whose right name is `real`, written into `output` by FFmpeg
@@ -202,9 +259,11 @@ async fn by_ffmpeg(op: &crate::source::Store, path: &str, real: &str, output: &P
             (file, true)
         }
     };
-    let (from, to) = (input.0.clone(), output.to_path_buf());
+    let (from, to, real) = (input.0.clone(), output.to_path_buf(), real.to_string());
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    let written = tokio::task::spawn_blocking(move || write(&program, &from, &to, quarters, &cancel, |_| {})).await.unwrap_or_else(|e| Err(e.to_string()));
+    // The disk of the original unplugged as FFmpeg read it, which it may take for a success (VIDTRO).
+    let work = move || write(&program, &from, (&to, &real), quarters, &cancel, |_| {}).map_err(|e| crate::stick::told(&from, e));
+    let written = tokio::task::spawn_blocking(work).await.unwrap_or_else(|e| Err(e.to_string()));
     if input.1 {
         let _ = std::fs::remove_file(&input.0);
     }
@@ -226,6 +285,15 @@ mod tests {
             let _ = std::fs::remove_file(&file);
             assert!(name.starts_with(&format!("{}-turn-{what}-", crate::test_copy::NAME)) && name.ends_with(".mov") && !name.contains("a:b?c"), "{name}");
         }
+    }
+
+    /// A video that ends before its size, its disk gone without an error, is not taken for whole: it
+    /// would go in place of the original (audit V30.d1).
+    #[test]
+    fn copy_cut_short() {
+        let mut to = Vec::new();
+        assert!(copy_all(&mut &b"made-up video"[..], 13, &mut to).is_ok() && to == b"made-up video");
+        assert_eq!(copy_all(&mut &b"made-up"[..], 13, &mut Vec::new()).map_err(|e| e.kind()), Err(std::io::ErrorKind::UnexpectedEof));
     }
 
     /// Audit 4.16 (a): the containers a video turns in (`holds_rotation`) and the one it is copied
@@ -274,6 +342,57 @@ mod tests {
         assert_eq!(turned(90.0, 1), 0);
         assert_eq!(turned(180.0, 2), 0);
         assert_eq!(turned(-90.0, 0), -90);
+    }
+
+    /// Audit N43.3: the words of a file's name or title are not its rotation; made-up output of
+    /// `ffmpeg -i`.
+    #[test]
+    fn rotation_not_read_from_a_title() {
+        let titled = "Input #0, matroska,webm, from 'rotation of 90 made up.mkv':\n  Metadata:\n    title           : rotation of 90, a made-up title\n  Stream #0:0: Video: h264\n";
+        assert_eq!(rotation_of(titled), 0.0);
+        // As FFmpeg 9 writes it, and as the older ones.
+        for named in ["Display Matrix", "displaymatrix"] {
+            assert_eq!(rotation_of(&format!("{titled}    Side data:\n      {named}: rotation of -90.00 degrees\n")), -90.0, "{named}");
+        }
+    }
+
+    /// Audit N01.1: a video of this computer saved turned is written once, beside itself: here the
+    /// folder of the temporary files, in memory on Fedora, takes none. An MP4 made up, and an MKV
+    /// with an FFmpeg made up, which gives back the file and says it turned.
+    #[cfg(unix)]
+    #[test]
+    fn a_video_of_this_computer_is_written_once() {
+        use crate::source::Deletion;
+        const FAKE: &str = r#"prev=
+for a; do [ "$prev" = -i ] && input=$a; prev=$a; last=$a; done
+case "$*" in
+-decoders) echo 'ffmpeg version 9.0 made-up' >&2; printf ' ------\n V..... h264 made-up\n V..... hevc made-up\n' ;;
+*-display_rotation*) cat "$input" > "$last" ;;
+*.eyecansee-new*) echo 'displaymatrix: rotation of -90.00 degrees' >&2; exit 1 ;;
+*) echo 'no rotation' >&2; exit 1 ;;
+esac"#;
+        if crate::audit_family_1::own_folder_with_ffmpeg("video_turn::tests::a_video_of_this_computer_is_written_once", FAKE) {
+            return;
+        }
+        let dir = crate::audit_family_1::folder("written-once", &[]);
+        let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        // Of this run alone (`guard`, asked by `folder`). A file in its place: the cache of the tests
+        // would make the folder again.
+        let temp = std::env::temp_dir();
+        std::fs::remove_dir_all(&temp).unwrap();
+        std::fs::write(&temp, b"no folder").unwrap();
+        assert!(super::temp("out", "a.mkv").is_err(), "a temporary file made all the same");
+        let mkv = [&b"\x1A\x45\xDF\xA3\x9F\x42\x82\x88matroska"[..], &[7; 4000]].concat();
+        for (name, was) in [("a.mp4", crate::mp4::tests::video(160, 90)), ("b.mkv", mkv)] {
+            std::fs::write(dir.join(name), &was).unwrap();
+            let saved = rt.block_on(replace(&op, name, 1, Deletion::TrashFolder));
+            assert_eq!(saved, Ok(()), "{name}");
+            assert!(std::fs::read(dir.join(crate::trash::TRASH_DIR).join(name)).unwrap() == was, "{name}: the original changed");
+            assert_eq!(std::fs::read(dir.join(name)).unwrap() == was, name == "b.mkv", "{name}: turned or not");
+            let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).filter(|n| n.to_string_lossy().contains(".eyecansee-")).collect();
+            assert!(left.is_empty(), "{name}: left {left:?}");
+        }
     }
 
     /// VR2: MP4 and MOV are turned whatever the FFmpeg; Matroska and WebM only by the
@@ -422,7 +541,7 @@ mod tests {
         let file = dir.join("a.mkv");
         let before = streams(&file);
         assert!(["Subtitle", "Attachment"].iter().all(|k| before.iter().any(|s| s.starts_with(k))), "{before:?}");
-        let written = write(Path::new("ffmpeg"), &file, &dir.join("b.mkv"), 1, &std::sync::atomic::AtomicBool::new(false), |_| {});
+        let written = write(Path::new("ffmpeg"), &file, (&dir.join("b.mkv"), "b.mkv"), 1, &std::sync::atomic::AtomicBool::new(false), |_| {});
         drop(op);
         if crate::test_skip::ffmpeg_turns("a.mkv") {
             assert_eq!((written, streams(&dir.join("b.mkv"))), (Ok(()), before));
@@ -440,7 +559,7 @@ mod tests {
     #[test]
     fn marks_kept_when_turned() {
         // One too old to turn an MKV writes nothing: `matroska_tracks_kept`.
-        if !crate::test_skip::ffmpeg_turns("a.mkv") {
+        if crate::test_skip::run_with_recent_ffmpeg("video_turn::tests::marks_kept_when_turned") {
             return;
         }
         if let Some(why) = crate::test_skip::ffmpeg_lacks(&["aac", "srt", "libvpx", "libopus", "webvtt"]) {
@@ -491,6 +610,65 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// VIDTRO: an MKV or a WebM saved turned while it can no longer be read half way, its folder still
+    /// there: FFmpeg ends with 0 and the new file, cut, has the rotation asked, and it took the place of
+    /// the original. Now the original stays where it was, whole, however it would have gone, and
+    /// nothing else is left. The control: the same FFmpeg that reads it all saves it. VIDMOT: also for a
+    /// reason that may be of a damaged file, the original being there to be read. D453: and for a damaged
+    /// one, whose new file, shorter, took its place.
+    #[cfg(unix)]
+    #[test]
+    fn an_original_not_read_to_its_end_stays() {
+        use crate::source::Deletion;
+        // Stands for FFmpeg: its version and decoders, the rotation of a file (that asked for a new one),
+        // and the copy, of half the file when its name says so.
+        const FAKE: &str = r#"prev=
+for a; do [ "$prev" = -i ] && input=$a; prev=$a; last=$a; done
+case "$*" in
+-decoders) echo 'ffmpeg version 9.0 made-up' >&2; printf ' ------\n V..... h264 made-up\n V..... hevc made-up\n' ;;
+*-display_rotation*)
+    case "$input" in
+    */cut.*) head -c 1000 "$input" > "$last"; echo '[in#0/matroska,webm @ 0x5] Error during demuxing: Input/output error' >&2 ;;
+    */damaged.*) head -c 1000 "$input" > "$last"; echo '[in#0/matroska,webm @ 0x5] Error during demuxing: Cannot allocate memory' >&2 ;;
+    */unsure.*) head -c 1000 "$input" > "$last"; echo '[in#0/matroska,webm @ 0x5] Error during demuxing: Invalid argument' >&2 ;;
+    *) cat "$input" > "$last" ;;
+    esac ;;
+*-turn-out-*|*.eyecansee-new*) echo 'displaymatrix: rotation of -90.00 degrees' >&2; exit 1 ;;
+*) echo 'no rotation' >&2; exit 1 ;;
+esac"#;
+        if crate::audit_family_1::own_folder_with_ffmpeg("video_turn::tests::an_original_not_read_to_its_end_stays", FAKE) {
+            return;
+        }
+        let dir = crate::audit_family_1::folder("not-read-to-its-end", &[]);
+        let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let names = |dir: &Path| std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let video = |mark: &[u8]| [&b"\x1A\x45\xDF\xA3\x9F\x42\x82"[..], mark, &[7; 4000]].concat();
+        let (mkv, webm) = (&b"\x88matroska"[..], &b"\x84webm"[..]);
+        for (name, mark) in [("cut.mkv", mkv), ("cut.webm", webm), ("unsure.mkv", mkv), ("damaged.mkv", mkv), ("damaged.webm", webm)] {
+            for how in [Deletion::TrashFolder, Deletion::Permanent] {
+                std::fs::write(dir.join(name), video(mark)).unwrap();
+                let saved = rt.block_on(replace(&op, name, 1, how));
+                assert_eq!(names(&dir), [name], "{name}: something else left, or the original gone");
+                assert!(std::fs::read(dir.join(name)).unwrap() == video(mark), "{name}: the original is no longer whole");
+                assert_eq!(saved, Err(("batch-failed", format!("{name}: batch-failed-unreadable\u{1}"))));
+                std::fs::remove_file(dir.join(name)).unwrap();
+            }
+        }
+        assert!(names(&std::env::temp_dir()).iter().all(|n| !n.contains("-turn-out-")), "the new file left");
+        std::fs::write(dir.join("whole.mkv"), video(mkv)).unwrap();
+        rt.block_on(replace(&op, "whole.mkv", 1, Deletion::TrashFolder)).unwrap();
+        assert!(dir.join(crate::trash::TRASH_DIR).join("whole.mkv").is_file(), "the made-up FFmpeg saves nothing: the rest proves nothing");
+        // Its disk pulled out, the folder still answering, as on Windows for a moment: said of the disk.
+        std::fs::write(dir.join("cut.mkv"), video(mkv)).unwrap();
+        crate::stick::pretend::pull(&dir);
+        std::fs::remove_file(&dir).unwrap();
+        std::fs::rename(dir.with_extension("away"), &dir).unwrap();
+        let saved = rt.block_on(replace(&op, "cut.mkv", 1, Deletion::TrashFolder));
+        assert_eq!(saved, Err(("batch-failed", "cut.mkv: fault-unplugged-brief\u{1}".to_string())));
+        assert!(std::fs::read(dir.join("cut.mkv")).unwrap() == video(mkv), "the original is no longer whole");
+    }
+
     /// Piero, 12/12 (#440): a video under the name of another format keeps its own container, its
     /// name and every track; FFmpeg wrote the container of the name. An AVI called ".mp4", which
     /// holds no rotation, is not written over.
@@ -537,12 +715,118 @@ mod tests {
         for head in without {
             assert_eq!(container(head), None, "{head:?}");
         }
-        assert_eq!(container(b"\x1A\x45\xDF\xA3\x9F\x42\x82\x84webm"), Some("webm"));
-        assert_eq!(container(b"\x1A\x45\xDF\xA3\x9F\x42\x82\x88matroska"), Some("mkv"));
         // One that starts with its media, its size beginning as the packets of a stream do.
         for head in [&b"\0\0\0\x18ftypmp42"[..], b"\x47\0\0\x10mdat", b"\0\0\0\x08wide", b""] {
             assert_eq!(container(head), Some("mp4"), "{head:?}");
         }
+    }
+
+    /// D456: a Matroska or a WebM by what its EBML header says it is, not by the word "webm" anywhere in the
+    /// first bytes: a title may hold it.
+    #[test]
+    fn matroska_told_by_its_header() {
+        let start = b"\x1A\x45\xDF\xA3";
+        let rest = b"\x42\x87\x81\x04\x42\x85\x81\x02\x18\x53\x80\x67\x01\0\0\0\0\0\0\x20webm webm";
+        let with = |size: &[u8], inside: &[u8]| [&start[..], size, inside, &rest[..]].concat();
+        let webm: [(&str, Vec<u8>); 9] = [
+            ("as the tests had it, cut after the word", b"\x1A\x45\xDF\xA3\x9F\x42\x82\x84webm".to_vec()),
+            ("as FFmpeg writes it", with(b"\x9F", b"\x42\x86\x81\x01\x42\xF7\x81\x01\x42\xF2\x81\x04\x42\xF3\x81\x08\x42\x82\x84webm")),
+            ("the size of the header in eight bytes", with(b"\x01\0\0\0\0\0\0\x1F", b"\x42\x86\x81\x01\x42\xF7\x81\x01\x42\xF2\x81\x04\x42\xF3\x81\x08\x42\x82\x84webm")),
+            ("the size of the header unknown", with(b"\xFF", b"\x42\x86\x81\x01\x42\x82\x84webm")),
+            ("zero bytes after the word", with(b"\xA3", b"\x42\x86\x81\x01\x42\xF7\x81\x01\x42\xF2\x81\x04\x42\xF3\x81\x08\x42\x82\x88webm\0\0\0\0")),
+            ("the size of the word in two bytes", with(b"\xA0", b"\x42\x86\x81\x01\x42\xF7\x81\x01\x42\xF2\x81\x04\x42\xF3\x81\x08\x42\x82\x40\x04webm")),
+            ("a long header: a Void of 150 bytes and a CRC before the word", with(b"\x40\xBE", &[&b"\xBF\x84\x01\x02\x03\x04\xEC\x40\x96"[..], &[0; 150], b"\x42\x86\x81\x01\x42\x82\x84webm"].concat())),
+            ("the word first", with(b"\x9F", b"\x42\x82\x84webm\x42\x86\x81\x01\x42\xF7\x81\x01\x42\xF2\x81\x04\x42\xF3\x81\x08")),
+            ("the header cut right after the word", b"\x1A\x45\xDF\xA3\xA3\x42\x86\x81\x01\x42\x82\x84webm".to_vec()),
+        ];
+        for (what, head) in &webm {
+            assert_eq!(container(head), Some("webm"), "{what}");
+        }
+        let mkv: [(&str, Vec<u8>); 12] = [
+            ("matroska, webm in what follows", with(b"\xA3", b"\x42\x86\x81\x01\x42\xF7\x81\x01\x42\xF2\x81\x04\x42\xF3\x81\x08\x42\x82\x88matroska")),
+            ("matroska cut", b"\x1A\x45\xDF\xA3\x9F\x42\x82\x88matroska".to_vec()),
+            ("no word in the header, webm after it", with(b"\x84", b"\x42\x86\x81\x01")),
+            ("webm in another element of the header", with(b"\x8B", b"\x42\x86\x81\x01\x42\x99\x84webm")),
+            ("the bytes of the id inside another element", with(b"\x8D", b"\x42\x99\x8Amatro\x42\x82\x84web")),
+            ("another word that starts the same", with(b"\x88", b"\x42\x82\x85webmx")),
+            ("capitals", with(b"\x87", b"\x42\x82\x84WEBM")),
+            ("only the mark", start.to_vec()),
+            ("not a video", b"\x1A\x45\xDF\xA3 made-up, not a video".to_vec()),
+            ("the word past the first bytes", with(b"\x41\x10", &[&b"\xEC\x41\x00"[..], &[0; 256], b"\x42\x82\x84webm"].concat())[..256].to_vec()),
+            ("a size past the file", with(b"\x9F", b"\x42\x86\x01\xFF\xFF\xFF\xFF\xFF\xFF\xFF\x42\x82\x84webm")),
+            ("the word cut half way", b"\x1A\x45\xDF\xA3\x9F\x42\x82\x84we".to_vec()),
+        ];
+        for (what, head) in &mkv {
+            assert_eq!(container(head), Some("mkv"), "{what}");
+        }
+        // Every start of each, and bytes that are no header: never a panic.
+        for (_, head) in webm.iter().chain(&mkv) {
+            for end in 0..head.len() {
+                let _ = container(&head[..end]);
+            }
+        }
+        for b in 0..=255u8 {
+            for n in 0..12 {
+                let _ = container(&[&start[..], &vec![b; n]].concat());
+            }
+        }
+    }
+
+    /// D456: an MKV of H.264 with "webm" at the start of its title was taken for a WebM, which FFmpeg does
+    /// not write with H.264: it was not saved turned. A WebM with "matroska" there stays a WebM.
+    #[test]
+    fn a_title_with_the_word_webm() {
+        if crate::test_skip::run_with_recent_ffmpeg("video_turn::tests::a_title_with_the_word_webm") {
+            return;
+        }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["libvpx"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        let Some((dir, op)) = clip("a.mkv", &["-metadata", "title=webm, a made-up title"]) else { return };
+        let web = ["-v", "error", "-y", "-i", "a.mkv", "-c:v", "libvpx", "-metadata", "title=matroska, a made-up title", "a.webm"];
+        assert!(std::process::Command::new("ffmpeg").current_dir(&dir).args(web).status().unwrap().success());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let first = |file: &Path| std::fs::read(file).unwrap()[..256].to_vec();
+        for (name, word, real) in [("a.mkv", &b"webm"[..], "mkv"), ("a.webm", b"matroska", "webm")] {
+            let file = dir.join(name);
+            assert!(first(&file).windows(word.len()).any(|w| w == word), "{name}: the word is not in its first bytes, this proves nothing");
+            let before = streams(&file);
+            rt.block_on(replace(&op, name, 1, crate::source::Deletion::Permanent)).unwrap();
+            assert_eq!((streams(&file), container(&first(&file))), (before, Some(real)), "{name}");
+            assert_eq!(turned(read_rotation(Path::new("ffmpeg"), &file).unwrap(), 0), -90, "{name}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A video only its owner can read, turned and saved: only its owner can read the new one, also under its
+    /// hidden name, whole or half written (audit 0.80.0, N01.1). An MP4, and an MKV through FFmpeg.
+    #[cfg(unix)]
+    #[test]
+    fn a_private_video_stays_private() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::test_skip::run_with_recent_ffmpeg("video_turn::tests::a_private_video_stays_private") {
+            return;
+        }
+        let Some((dir, op)) = clip("private-turned.mkv", &[]) else { return };
+        std::fs::write(dir.join("private-turned.mp4"), crate::mp4::tests::video(160, 90)).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mode = |file: &Path| format!("{:o}", std::fs::metadata(file).unwrap().permissions().mode() & 0o7777);
+        let mut modes = Vec::new();
+        for name in ["private-turned.mp4", "private-turned.mkv"] {
+            let file = dir.join(name);
+            assert_ne!(mode(&file), "600", "any new file is private here: this proves nothing");
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let was = std::fs::read(&file).unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let new = file.with_file_name(crate::source::save_names(name).0);
+            crate::replace::seen::meanwhile::once(name, move || tx.send(std::fs::metadata(new).unwrap().permissions().mode() & 0o7777).unwrap());
+            rt.block_on(replace(&op, name, 1, crate::source::Deletion::TrashFolder)).unwrap();
+            assert!(std::fs::read(&file).unwrap() != was, "{name}: not turned");
+            modes.push((name, format!("{:o}", rx.recv().unwrap()), mode(&file)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(modes, [("private-turned.mp4", "600".to_string(), "600".to_string()), ("private-turned.mkv", "600".to_string(), "600".to_string())]);
     }
 
     /// An MP4 that is not understood (cut, or no MP4 at all): an error that says so, nothing
@@ -598,7 +882,7 @@ mod tests {
                 let changed = turning.get_ref().iter().zip(&was).filter(|(a, b)| a != b).count();
                 std::fs::write(&ours, turning.get_ref()).unwrap();
                 let got = turned(read_rotation(program, &ours).unwrap(), 0);
-                let by_ffmpeg = write(program, file, &theirs, quarters, &std::sync::atomic::AtomicBool::new(false), |_| {}).and_then(|()| read_rotation(program, &theirs)).map(|r| turned(r, 0));
+                let by_ffmpeg = write(program, file, (&theirs, &theirs.to_string_lossy()), quarters, &std::sync::atomic::AtomicBool::new(false), |_| {}).and_then(|()| read_rotation(program, &theirs)).map(|r| turned(r, 0));
                 let good = done && got == turned(before, quarters) && by_ffmpeg.as_ref().map_or(true, |r| *r == got) && turning.get_ref().len() == was.len() && changed <= 64 && (quarters < 4 || changed == 0);
                 bad += usize::from(!good);
                 line += &format!("; {quarters}: {got}, FFmpeg {by_ffmpeg:?}, {changed} bytes{}", if good { "" } else { " BAD" });
@@ -720,7 +1004,7 @@ mod tests {
             crate::ffmpeg::run(&program, &a, |_| {}, &cancel).unwrap();
             for quarters in 1..=3u8 {
                 let output = dir.join(format!("turned-{name}"));
-                let r = write(&program, &input, &output, quarters, &cancel, |_| {});
+                let r = write(&program, &input, (&output, name), quarters, &cancel, |_| {});
                 let out = crate::ffmpeg::command(&program).args(["-hide_banner", "-i"]).arg(&output).output().unwrap();
                 let text = String::from_utf8_lossy(&out.stderr);
                 let got = turned(rotation_of(&text), 0);
@@ -763,6 +1047,53 @@ mod tests {
             // Once more: from the rotation it has now, upside down.
             rt.block_on(replace(&op, name, 1, crate::source::Deletion::Permanent)).unwrap();
             assert_eq!(turned(read_rotation(&program, &clip).unwrap(), 0), 180, "{name}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `cargo test damaged_matroska_turned_live -- --ignored --nocapture`: MKV and WebM made here as people
+    /// have them, saved turned: every sound one is, a damaged one is refused, the original as it was and no
+    /// file more in its folder (D454). With the `ffmpeg` of `PATH`, 6.1 or later.
+    #[test]
+    #[ignore = "needs FFmpeg"]
+    fn damaged_matroska_turned_live() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-matroska-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        println!("{:?}, {:?}", program("a.mkv").expect("an FFmpeg that writes the rotation"), crate::ffmpeg::system_version());
+        // The words of a damaged file, in a title: they do not count.
+        let title = "title=[in#0 @ 0x5] File ended prematurely";
+        let (x264, vp9) = ("-c:v libx264 -preset ultrafast -g 25", "-c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 25");
+        let made = [
+            ("plain.mkv", format!("{x264} -c:a aac")),
+            ("live.mkv", format!("{x264} -c:a libopus -live 1")),
+            ("index-first.mkv", format!("{x264} -c:a flac -cues_to_front 1")),
+            ("tracks.mkv", format!("-map 0 -map 1 -map 1 {x264} -c:a:0 aac -c:a:1 libopus")),
+            ("plain.webm", format!("{vp9} -c:a libopus")),
+            ("live.webm", format!("{vp9} -c:a libopus -live 1")),
+        ];
+        let save = |name: &str| rt.block_on(replace(&op, name, 1, crate::source::Deletion::Permanent));
+        let files = || std::fs::read_dir(&dir).unwrap().count();
+        for (name, how) in &made {
+            let file = dir.join(name);
+            let mut make = std::process::Command::new("ffmpeg");
+            make.args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=8", "-f", "lavfi", "-i", "sine=duration=8", "-pix_fmt", "yuv420p"]);
+            assert!(make.args(how.split(' ')).args(["-metadata", title]).arg(&file).status().unwrap().success(), "{name}");
+            let sound = std::fs::read(&file).unwrap();
+            assert_eq!(save(name), Ok(()), "{name}, sound");
+            let (size, hole) = (sound.len(), sound.len() / 8);
+            let zeros = [&sound[..size / 2], &vec![0; hole], &sound[size / 2 + hole..]].concat();
+            // Cut half way, and with a hole.
+            for damaged in [&sound[..size / 2], &zeros] {
+                std::fs::write(&file, damaged).unwrap();
+                let r = save(name);
+                assert!(r.as_ref().is_err_and(|e| format!("{e:?}").contains(crate::fault::JOB_UNREADABLE)), "{name}, {} bytes of {size}: {r:?}", damaged.len());
+                assert!(std::fs::read(&file).unwrap() == damaged, "{name}: the original changed");
+                assert_eq!(files(), 1, "{name}: a file more");
+            }
+            std::fs::remove_file(&file).unwrap();
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

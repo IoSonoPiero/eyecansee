@@ -38,6 +38,9 @@ static FELL_BACK: AtomicBool = AtomicBool::new(false);
 static BROKEN_NOW: AtomicBool = AtomicBool::new(false);
 /// An earlier start found it so: this one says nothing (audit A.2).
 static BROKEN_BEFORE: AtomicBool = AtomicBool::new(false);
+/// The window has drawn a frame: an error of eframe after it is not of a window that cannot be made
+/// (`no_window`).
+static DREW: AtomicBool = AtomicBool::new(false);
 /// The first pass of the window (`frame_drawn`), for the mark of a window hidden from the start:
 /// from there, not from before the window, so a slow start keeps its mark until it draws.
 static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -168,8 +171,12 @@ fn notice_for(broken: bool, broken_before: bool, fell_back: bool) -> Option<(&'s
 /// close the program without a word): on Windows a message of the system says to update the
 /// graphics card's driver, on Linux where the guide says what to try, with the error under it.
 /// `language`: the one in the Options.
+/// Not after a frame drawn: the window was there, and what went away is the screen (the desktop's
+/// session ended); then only the log says so.
 pub(crate) fn no_window(language: Option<&str>, error: &eframe::Error) {
-    log!("graphics: no window: {error}");
+    if had_window(&DREW, error) {
+        return;
+    }
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
@@ -189,6 +196,20 @@ pub(crate) fn no_window(language: Option<&str>, error: &eframe::Error) {
         eprintln!("EyeCanSee: {text}");
         let way = shown_by(&text, show);
         log!("graphics: no window told by {way:?}");
+    }
+}
+
+/// Whether the window had drawn (`drew`) before `error`, told in the log.
+fn had_window(drew: &AtomicBool, error: &eframe::Error) -> bool {
+    let had = drew.load(Ordering::Relaxed);
+    log!("graphics: {}: {error}", if had { "the window was open, closed by an error" } else { "no window" });
+    had
+}
+
+/// `drew` set once `ctx` has completed a frame.
+fn note_drawn(ctx: &egui::Context, drew: &AtomicBool) {
+    if ctx.cumulative_frame_nr() > 0 {
+        drew.store(true, Ordering::Relaxed);
     }
 }
 
@@ -266,6 +287,7 @@ fn no_window_id(windows: bool) -> &'static str {
 /// right after `App::ui`), or `HIDDEN` after the first pass with no frame (a window hidden from
 /// the start). Until then a repaint is asked, so it does not wait for the mouse.
 pub(crate) fn frame_drawn(ctx: &egui::Context) {
+    note_drawn(ctx, &DREW);
     if !MARKED.load(Ordering::Relaxed) {
         return;
     }
@@ -501,6 +523,20 @@ mod tests {
         assert_eq!(shown_by("x", |way, _| way == Way::Kdialog), Some(Way::Kdialog));
         assert_eq!(shown_by("x", |way, _| way == Way::Portal), Some(Way::Portal));
         assert_eq!(shown_by("x", |_, _| false), None);
+    }
+
+    /// The desktop's session ended with the window open: eframe gives an error then too, and the
+    /// message said that the window could not be opened with this graphics card (25/12). Said only
+    /// while no frame has been drawn.
+    #[test]
+    fn a_window_that_was_open_is_not_said_missing() {
+        let error = eframe::Error::AppCreation("made up".into());
+        let (ctx, drew) = (egui::Context::default(), AtomicBool::new(false));
+        note_drawn(&ctx, &drew);
+        assert!(!had_window(&drew, &error), "never drawn: said");
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        note_drawn(&ctx, &drew);
+        assert!(had_window(&drew, &error), "drawn: not said");
     }
 
     #[test]

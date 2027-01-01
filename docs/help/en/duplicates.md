@@ -15,7 +15,7 @@ If you close EyeCanSee (the window's ✕) during the search, it asks first. **Ke
 
 Trash folders and hidden folders are left out. A folder or a file reached again through a link counts once: it is the same file, not a copy.
 
-On some FTP servers a link to a folder looks the same as a folder (see [Known limits](limits.md)). There the subfolders that cannot be checked are not searched, because the same file could show twice: a line above the results says how many. To search one of them, open it and start the search from there.
+On some FTP servers a link to a folder looks the same as a folder. There the subfolders that cannot be checked are not searched, because the same file could show twice: a line above the results says how many. To search one of them, open it and start the search from there.
 
 On some FTP servers a link to a file looks the same as the file, with the same size and date. There a file with the same content and the same date as another is not listed as a copy, because it could be a link to it, and deleting the other would lose the only one: a line above the results says how many there are. Copies with another date are listed as usual.
 
@@ -42,7 +42,7 @@ At the start every group keeps its first copy and marks the others. **Order** de
 
 ## Deleting
 
-The line at the bottom says how many groups there are, how many copies will be deleted and how much space is freed. **Delete the marked copies…** asks for confirmation and deletes them as **Del** does: to the trash, to the folder's own trash, or for good, as set in the options (see [Deleting and the trash](delete.md)). **Close** or **Esc** closes the results; **Keys**, beside them, lists the keys of the page, in two groups (**Copies** and **Other**).
+The line at the bottom says how many groups there are, how many copies will be deleted and how much space is freed. **Delete the marked copies…** asks for confirmation and deletes them as **Del** does: to the trash, to the folder's own trash, or for good, as set in the options (see [Deleting and the trash](delete.md)). Before asking, and again before deleting, EyeCanSee looks at the files again: a group where a file was changed or removed after the search is left as it is, and a line above the results says how many. While it looks, the line at the bottom says **Checking that the files have not changed…**; if you close the results then, nothing is deleted. **Close** or **Esc** closes the results; **Keys**, beside them, lists the keys of the page, in two groups (**Copies** and **Other**).
 
 ## Keys
 

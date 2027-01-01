@@ -8,24 +8,120 @@ use crate::App;
 use crate::navigation::Go;
 use crate::tree::Focus;
 
+pub(crate) mod said;
+
+/// Before the controls Tab passes over (the menus of the bar) are drawn: one of them that got the
+/// keyboard from Shift+Tab gives it on to the control before the first of them, or to the last of
+/// the window. Not once they are drawn: egui goes back to the control it drew last, and gave the
+/// keyboard to the last of them again.
+pub(crate) fn pass_back(ctx: &egui::Context, of_them: impl Fn(egui::Id) -> bool) {
+    let back = |m: &egui::Memory| m.focused().filter(|_| m.focused_via() == Some(egui::FocusDirection::Previous));
+    if let Some(id) = ctx.memory(back).filter(|id| of_them(*id)) {
+        ctx.memory_mut(|m| {
+            m.surrender_focus(id);
+            m.move_focus(egui::FocusDirection::Previous);
+        });
+    }
+}
+
+/// A control Tab passes over, just drawn: the keyboard Tab gave it goes on to the next one drawn.
+pub(crate) fn pass_on(r: &egui::Response) {
+    if r.has_focus() && r.ctx.memory(|m| m.focused_via()) == Some(egui::FocusDirection::Next) {
+        r.ctx.memory_mut(|m| {
+            m.surrender_focus(r.id);
+            m.move_focus(egui::FocusDirection::Next);
+        });
+    }
+}
+
+/// The controls egui draws itself, by the English name it gives them in every language, and the
+/// text that names them.
+const EGUI_NAMES: [(&str, &str); 3] = [("Close window", "notice-close"), ("Color", "new-colour"), ("Resize panel", "panel-resize")];
+
+/// Once everything is drawn, the names a screen reader has of egui's own controls: in the language
+/// of the program (`EGUI_NAMES`), and the rows after the first of a link on more than one, stops of
+/// Tab of their own that egui leaves without a name, the link's.
+fn name_egui_controls(ctx: &egui::Context, i18n: &crate::i18n::I18n) {
+    use egui::accesskit::Role;
+    let layers: Vec<Vec<(egui::Id, bool)>> = ctx.viewport(|v| {
+        let asked = v.this_pass.accesskit_state.is_some();
+        let layers = v.this_pass.widgets.layers().filter(|_| asked);
+        layers.map(|(_, w)| w.iter().map(|w| (w.id, w.sense.is_focusable())).collect()).collect()
+    });
+    said::lists(ctx, &layers.iter().flatten().map(|w| w.0).collect::<Vec<_>>());
+    for layer in layers {
+        // The link just before, when nothing else is drawn between.
+        let mut link: Option<String> = None;
+        for (id, stop) in layer {
+            let before = link.take();
+            if !stop {
+                continue;
+            }
+            link = ctx.accesskit_node_builder(id, |node| {
+                if let Some((_, text)) = EGUI_NAMES.iter().find(|(name, _)| node.label() == Some(name)) {
+                    node.set_label(i18n.t(text));
+                }
+                if let Some(name) = before.filter(|_| node.role() == Role::Unknown && node.label().is_none()) {
+                    node.set_role(Role::Link);
+                    node.set_label(name);
+                }
+                node.label().filter(|_| node.role() == Role::Link).map(str::to_string)
+            }).flatten();
+        }
+    }
+}
+
+/// Where a screen reader hears only in words whether a row of the tree is open: AccessKit does not
+/// give the state on to it on Linux (accesskit_atspi_common 0.21); it does on Windows.
+const OPEN_IN_WORDS: bool = cfg!(target_os = "linux");
+
+/// A screen reader (or another program that reads the window) is there: egui makes its tree.
+pub(crate) fn reader_asked(ctx: &egui::Context) -> bool {
+    ctx.viewport(|v| v.this_pass.accesskit_state.is_some())
+}
+
 impl App {
-    /// The folders of the tree (of the computer, or of the open device), and where the open one
-    /// is among them.
-    fn tab_rows(&self) -> (Vec<String>, Option<usize>) {
-        let rows = if self.tree_split < self.tree_rows.len() { self.tree_split } else { 0 };
-        let rows: Vec<String> = self.tree_rows[rows..].iter().map(|(_, d)| d.clone()).collect();
-        let at = rows.iter().position(|d| *d == self.dir);
-        (rows, at)
+    /// The item drawn in `r` is the one the arrows and Tab are on: said to a screen reader, which
+    /// heard nothing in the grid and in the left panel, where no control of egui has the keyboard.
+    /// egui then gives it to the window, and the window says which of its items has it: egui's own
+    /// keyboard does not move. The first one said in a frame stays: a folder on two rows of the
+    /// tree has the keys on the first (`tree_keys`). Nothing under a window, the guide or a menu
+    /// (not by `top_modal_layer`, which still has a window closed the frame before), nor when no
+    /// screen reader asked.
+    pub(crate) fn reader_on(&self, r: &egui::Response) {
+        let ctx = &r.ctx;
+        if !reader_asked(ctx) || !self.keys_free() || self.first_start.is_some() || self.help.open || egui::Popup::is_any_open(ctx) {
+            return;
+        }
+        ctx.accesskit_node_builder(egui::accesskit_root_id(), |window| {
+            if window.active_descendant().is_none() {
+                window.set_active_descendant(r.id.accesskit_id());
+            }
+        });
     }
 
-    /// Tab into the tree: stay on the open folder if there is one; otherwise the first (or the
-    /// last going backwards).
-    fn tab_to_tree(&mut self, back: bool) {
-        let (rows, at) = self.tab_rows();
-        self.focus = Focus::Tree;
-        let end = if back { rows.last() } else { rows.first() };
-        if at.is_none() && let Some(d) = end {
-            self.set_dir(d.clone());
+    /// The folder `name` drawn in `r`: a screen reader says that it is one.
+    pub(crate) fn folder_said(&self, r: &egui::Response, name: &str) {
+        self.kind_said(r, name, "column-folder");
+    }
+
+    /// What `r` is (`kind`, a text), after its `name`, for a screen reader.
+    fn kind_said(&self, r: &egui::Response, name: &str, kind: &str) {
+        r.ctx.accesskit_node_builder(r.id, |node| node.set_label(format!("{name}, {}", self.i18n.t(kind))));
+    }
+
+    /// The name of a row of the tree, `selected` when its folder is the one in use, `open` when the
+    /// folders in it are shown (→ and ←): told as a state, and in words where the state does not
+    /// reach the reader (`OPEN_IN_WORDS`), of a disk too.
+    pub(crate) fn tree_row_said(&self, r: &egui::Response, name: &str, folder: bool, (selected, open): (bool, bool)) {
+        r.ctx.accesskit_node_builder(r.id, |node| node.set_expanded(open));
+        if OPEN_IN_WORDS {
+            self.kind_said(r, name, if open { "tree-row-open" } else { "tree-row-closed" });
+        } else if folder {
+            self.folder_said(r, name);
+        }
+        if selected && self.focus == Focus::Tree {
+            self.reader_on(r);
         }
     }
 
@@ -41,7 +137,7 @@ impl App {
     /// Tab from the last control of the boxes under way (`box_keys`) to the first item of the
     /// grid; Shift+Tab from the first one to the tree.
     pub(crate) fn tab_out_of_boxes(&mut self, back: bool) {
-        if back { self.tab_to_tree(true) } else { self.tab_to_grid(false) }
+        if back { self.focus = Focus::Tree } else { self.tab_to_grid(false) }
     }
 
     /// Tab: next image in the grid, then the bookmarks one by one (#351), then the devices, then
@@ -69,7 +165,8 @@ impl App {
                 self.scroll_to_device = true;
             }
             Step::Network(i) => self.focus_network(i),
-            Step::Tree => self.tab_to_tree(back),
+            // The keys alone: no folder opens, also with the open one not in the tree (D488).
+            Step::Tree => self.focus = Focus::Tree,
             Step::FirstBox => crate::box_keys::focus(ctx, boxes[0]),
             Step::LastBox => {
                 if let Some(last) = boxes.last() {
@@ -106,7 +203,7 @@ enum Step {
     Bookmark(usize),
     Device(usize),
     Network(usize),
-    /// Into the tree, on the folder open (`tab_to_tree`).
+    /// Into the tree, on the folder open.
     Tree,
     FirstBox,
     LastBox,
@@ -133,13 +230,17 @@ fn step(from: Focus, back: bool, p: &Parts) -> Step {
         (Focus::Tree, true) if nnet > 0 => Step::Network(nnet - 1),
         (Focus::Network(i), true) if i > 0 && nnet > 0 => Step::Network((i - 1).min(nnet - 1)),
         (Focus::Tree | Focus::Network(_), true) if ndev > 0 => Step::Device(ndev - 1),
-        (Focus::Devices(i), true) if i > 0 => Step::Device(i - 1),
+        (Focus::Devices(i), true) if i > 0 && ndev > 0 => Step::Device((i - 1).min(ndev - 1)),
         (Focus::Tree | Focus::Network(_) | Focus::Devices(_), true) if nbm > 0 => Step::Bookmark(nbm - 1),
         (Focus::Tree | Focus::Network(_) | Focus::Devices(_), true) => Step::Grid,
         (Focus::Bookmarks(i), true) if i > 0 && nbm > 0 => Step::Bookmark((i - 1).min(nbm - 1)),
         (Focus::Bookmarks(_), true) => Step::Grid,
     }
 }
+
+#[cfg(test)]
+#[path = "reader_tests.rs"]
+mod reader_tests;
 
 #[cfg(test)]
 mod tests {
@@ -285,6 +386,40 @@ mod tests {
         assert_eq!(step(Focus::Devices(1), true, &p), Step::Device(0));
         assert_eq!(step(Focus::Devices(0), true, &p), Step::Bookmark(1));
         assert_eq!(step(Focus::Devices(0), true, &Parts { bookmarks: 0, ..p }), Step::Grid);
+        // Audit 30/12 N30.4: on a device unplugged meanwhile, the last one left; with none, on.
+        assert_eq!(step(Focus::Devices(5), true, &p), Step::Device(1));
+        assert_eq!(step(Focus::Devices(5), true, &Parts { devices: 0, ..p }), Step::Bookmark(1));
+    }
+
+    /// Audit 30/12 N30.3 (D488): Tab and Shift+Tab into the tree with a folder open that is not one of its rows
+    /// (a share of the network) give it the keyboard and open nothing; an arrow then goes to its rows. N30.4: the keyboard on a
+    /// device that went away does not stay on nothing.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn tab_into_the_tree_opens_nothing() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui::{Key, Modifiers};
+        if own_folder("tab_order::tests::tab_into_the_tree_opens_nothing") {
+            return;
+        }
+        crate::devices::UNWATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
+        let root = folder("tab-share", &["a.png"]);
+        let mut h = Harness::new(&root);
+        let dir = h.app.dir.clone();
+        h.app.shares.network = vec![crate::network::Share { name: "Made-up share".into(), path: format!("{}/", root.display()), unc: None }];
+        h.until(|a| !a.tree_rows.is_empty() && !a.tree_rows.iter().any(|(_, d)| *d == a.dir), "the share not among the rows of the tree");
+        for (from, with) in [(Focus::Network(0), Modifiers::NONE), (Focus::Grid, Modifiers::SHIFT)] {
+            (h.app.focus, h.app.cursor, h.app.selected) = (from, true, 0);
+            h.key_with(Key::Tab, with);
+            assert_eq!((h.app.focus, h.app.dir.as_str()), (Focus::Tree, dir.as_str()), "from {from:?}");
+        }
+        h.key(Key::ArrowDown);
+        assert!(h.app.dir != dir && h.app.tree_rows.iter().any(|(_, d)| *d == h.app.dir), "{:?}", h.app.dir);
+        // Those of this computer, read at the start, away.
+        h.app.devices.clear();
+        h.app.focus = Focus::Devices(5);
+        h.frame(Vec::new());
+        assert_eq!(h.app.focus, Focus::Grid);
     }
 
     /// #429: the network folders one by one, after the devices, then the tree; backwards to the

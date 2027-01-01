@@ -35,7 +35,7 @@ Su una cartella che è già un segnalibro, il menu del clic destro offre ![Togli
 
 **Configura…**, in fondo alla tendina e al menu Segnalibri, e nel menu del clic destro di un segnalibro nel pannello a sinistra, apre l'elenco dei tuoi segnalibri, un riquadro per ciascuno, con il nome e sotto l'indirizzo:
 
-- ![Cambia nome e indirizzo](icon://pencil) cambia il nome e l'indirizzo. **Fatto** o **Invio** chiudono la modifica. Una password scritta nell'indirizzo non viene conservata.
+- ![Cambia nome e indirizzo](icon://pencil) cambia il nome e l'indirizzo. **Fatto** o **Invio** chiudono la modifica; senza indirizzo, o con l'indirizzo di un altro segnalibro, **Fatto** è spento. Una password scritta nell'indirizzo non viene conservata.
 - ![Sposta su](icon://chevron-up) e ![Sposta giù](icon://chevron-down) spostano il segnalibro più in alto o più in basso nell'elenco (e nel pannello a sinistra).
 - ![Togli dai segnalibri](icon://trash) lo toglie.
 

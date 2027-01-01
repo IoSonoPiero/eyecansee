@@ -36,6 +36,14 @@ pub fn through_x11() -> bool {
     false
 }
 
+/// Whether arboard has no clipboard at all: neither the data-control protocol nor X11 (GNOME on
+/// Wayland without X11, as in the Flatpak). Tried once.
+#[cfg(target_os = "linux")]
+pub fn no_arboard() -> bool {
+    static NONE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *NONE.get_or_init(|| arboard::Clipboard::new().is_err())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

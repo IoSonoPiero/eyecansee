@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The add-ons the program downloads (src/component.rs), for the CI's tests on Windows (CIMPV,
-Piero 9/12/2026): the same files from the `components` release, with the same SHA-256 the
-program has written in it, read from component.rs itself so they follow every update.
+Piero 9/12/2026) and on Linux (tools/build-appimage.sh --check): the same files from the
+`components` release, with the same SHA-256 the program has written in it, read from component.rs
+itself so they follow every update.
 
   ci-components.py key  <os> <NAME>...                 the cache key (the SHA-256s) in GITHUB_OUTPUT
   ci-components.py install <os> <cache> <dest> <NAME>...
@@ -103,6 +104,7 @@ def unpack(c, gz, into):
             shutil.copyfileobj(src, dst, 1 << 20)
     if not (into / c["file"]).is_file():
         sys.exit(f"::error::{c['file']} is missing from {gz.name}")
+    (into / c["file"]).chmod(0o755)  # as the program does on Linux; nothing changes on Windows
     print(f"{c['kind']}: {', '.join(sorted(p.name for p in into.iterdir()))} in {into}")
 
 

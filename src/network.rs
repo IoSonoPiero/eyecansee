@@ -336,6 +336,10 @@ pub fn network_letter(letter: char) -> bool {
 /// Checks every 2 s, as `devices::watch`, in a thread of its own (a share that does not answer
 /// holds only this one), and tells the UI only when the list changes.
 pub fn watch(tx: Sender<Msg>, ctx: Context) {
+    #[cfg(test)]
+    if crate::devices::UNWATCHED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let _ = std::thread::Builder::new().name("network".into()).spawn(move || {
         let mut last = None;
         loop {
@@ -354,6 +358,7 @@ pub fn watch(tx: Sender<Msg>, ctx: Context) {
 
 #[cfg(test)]
 mod tests {
+    // The servers, shares, disks and folders of these tests are made up.
     use super::*;
 
     /// #429: the shares mounted as folders, with their names; not gvfs' own folder, not the
@@ -418,7 +423,6 @@ mod tests {
         }
     }
 
-    /// #429: the share of a path, in each form Windows writes it.
     /// #429: the made-up shares of the guide's pictures, named as gvfs names a share of `nas`.
     #[test]
     fn made_up_shares_of_the_pictures() {
@@ -440,7 +444,7 @@ mod tests {
 
     /// R5 of 9/12: a share is remembered by its address, or by a drive that leads to the share
     /// itself; a drive mapped to a folder inside it adds no row of the whole share.
-    /// A share opened at its root has the base `\\nas-prova\foto\` (winvm, 9/12; before
+    /// A share opened at its root has the base `\\nas-prova\foto\` (Windows 11, 9/12; before
     /// `\\nas-prova\foto`). What was kept of it before, written with or without the "\" at the
     /// end, with "/" or in other capitals, is the same share: a recent one is not added twice, a
     /// removed one stays removed when the share comes back by its drive at the start, the folder

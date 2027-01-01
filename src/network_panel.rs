@@ -221,6 +221,7 @@ impl App {
             *open = Some(row.open.clone());
         }
         if self.focus == Focus::Network(i) {
+            self.reader_on(&r);
             let stroke = ui.visuals().selection.stroke;
             ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, stroke, egui::StrokeKind::Outside);
             // Only when arriving from the keyboard, as for the devices.
@@ -259,21 +260,21 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    // The servers, shares, disks and folders of these tests are made up.
     use super::*;
     use crate::audit_family_1::{Harness, folder, own_folder};
     use eframe::egui::{self, Key, Modifiers};
 
     /// The app on a folder with the made-up shares `media` and `photos` (its subfolders) in the
-    /// Network block, and no recent one. Those of this computer, sent once at the start by
-    /// `network::watch`, are taken in first.
+    /// Network block, and no recent one. Those of this computer are not looked for: their list would
+    /// take the place of this one.
     fn with_shares(name: &str) -> (Harness, String) {
+        crate::devices::UNWATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
         let dir = folder(name, &["a.png"]);
         for s in ["media", "photos"] {
             std::fs::create_dir_all(dir.join(s)).unwrap();
         }
         let mut h = Harness::new(&dir);
-        h.frame(Vec::new());
-        h.frame(Vec::new());
         let here = format!("{}/", dir.display());
         let share = |n: &str| Share { name: format!("{n} (nas)"), path: format!("{here}{n}/"), unc: None };
         h.app.shares.network = vec![share("media"), share("photos")];
@@ -386,7 +387,8 @@ mod tests {
     /// opened from its own address: the address bar, a row of the panel, a bookmark, from outside
     /// (command line, File Explorer). On Linux the
     /// share is not there: the open fails, and what it remembers is given by hand, as Windows
-    /// would give it (`remember_opened`).
+    /// would give it (`remember_opened`). Not to be run on Windows as it is: there the open would look
+    /// for that server on the network.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn a_removed_share_comes_back_only_from_its_address() {
@@ -482,7 +484,7 @@ mod tests {
             return;
         }
         let (mut h, photos) = with_shares("net-panel-drlmp");
-        // One share, as Piero's NAS: the block one row high.
+        // One share: the block one row high.
         let media = photos.replace("photos/", "media/");
         h.app.shares.network.retain(|s| s.path == media);
         h.until(|a| a.files().len() == 1, "the folder listed");

@@ -32,8 +32,9 @@ pub(crate) fn started(mut viewport: egui::ViewportBuilder, settings: &Settings) 
         WindowStart::Normal => {}
         WindowStart::Maximized => viewport = viewport.with_maximized(true),
         WindowStart::Remember => {
-            if let Some(size) = settings.window_size {
-                viewport = viewport.with_inner_size(size);
+            // Not one no window can have (settings.json changed by hand).
+            if let Some([wide, high]) = settings.window_size.filter(|size| size.iter().all(|s| s.is_finite() && *s > 0.0)) {
+                viewport = viewport.with_inner_size([wide.max(frame::LEAST_WINDOW[0]), high.max(frame::LEAST_WINDOW[1])]);
             }
             viewport = viewport.with_maximized(settings.window_maximized);
         }
@@ -144,6 +145,19 @@ mod tests {
 
     fn starts(window_start: WindowStart, window_maximized: bool) -> Settings {
         Settings { window_start, window_maximized, ..Settings::default() }
+    }
+
+    /// Audit 30/12 A30b.d3: a size no window can have, in a settings.json changed by hand, is left out: on Wayland a window of
+    /// 0 points closed EyeCanSee at every start.
+    #[test]
+    fn a_size_no_window_can_have_is_left_out() {
+        let size = |size: [f32; 2]| started(viewport("made-up".into()), &Settings { window_size: Some(size), ..starts(WindowStart::Remember, false) }).inner_size.map(|s| [s.x, s.y]);
+        let first = Some([1200.0, 800.0]);
+        for wrong in [[0.0, 0.0], [-5.0, 100.0], [900.0, 0.0], [f32::NAN, 600.0], [f32::INFINITY, 600.0]] {
+            assert_eq!(size(wrong), first, "{wrong:?}");
+        }
+        assert_eq!(size([900.0, 600.0]), Some([900.0, 600.0]));
+        assert_eq!(size([0.2, 0.2]), Some(frame::LEAST_WINDOW), "less than a pixel");
     }
 
     /// Asked again on X11 only, and only for a window that is to start maximized (#447).

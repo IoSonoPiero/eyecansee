@@ -114,13 +114,21 @@ fn name(file: &ufbx::Texture) -> &str {
 /// Roughness and metal, two grey pictures in FBX, as one picture the way glTF has them (green
 /// and blue): what the renderers read.
 fn rough_metal(b: &mut Builder, m: &ufbx::Material, sibling: Sibling) -> u16 {
-    let grey = |map: &ufbx::MaterialMap| {
+    let mut grey = |map: &ufbx::MaterialMap| {
         let f = file(map)?;
         let n = name(f);
         let bytes = if f.content.is_empty() { sibling(n).or_else(|| sibling(n.rsplit(['/', '\\']).next()?)) } else { Some(f.content.to_vec()) };
-        Some(image::load_from_memory(&bytes?).ok()?.to_luma8())
+        grey_of(b, &bytes?)
     };
-    combined(grey(&m.pbr.roughness).as_ref(), grey(&m.pbr.metalness).as_ref()).map_or(0, |img| b.texture(img))
+    let (rough, metal) = (grey(&m.pbr.roughness), grey(&m.pbr.metalness));
+    combined(rough.as_ref(), metal.as_ref()).map_or(0, |img| b.texture(img))
+}
+
+/// A picture in grey, from its bytes (`model::picture`).
+fn grey_of(b: &mut Builder, bytes: &[u8]) -> Option<image::GrayImage> {
+    let (img, cut) = crate::model::picture(bytes)?;
+    b.note_cut(cut);
+    (img.width() > 0).then(|| img.into_luma8())
 }
 
 /// Roughness in green, metal in blue, at the size of the larger; white where one is missing.
@@ -169,6 +177,16 @@ mod tests {
         assert_eq!((c.dimensions(), c.get_pixel(3, 3).0), ((4, 4), [0, 10, 200, 255]));
         assert_eq!(super::combined(None, Some(&metal)).unwrap().get_pixel(0, 0).0, [0, 255, 200, 255]);
         assert!(super::combined(None, None).is_none());
+    }
+
+    /// Audit 30/12, N56.1: a large picture of roughness or metal is made smaller before the two are
+    /// put together, four bytes a pixel at the size of the larger.
+    #[test]
+    fn a_large_grey_picture_is_made_smaller_first() {
+        let png = crate::model::tests::grey_png(4096, 4096);
+        let (img, peak) = crate::test_alloc::peak(|| super::combined(super::grey_of(&mut Default::default(), &png).as_ref(), None).unwrap());
+        assert_eq!(img.dimensions(), (2048, 2048));
+        assert!(peak < 48 << 20, "{peak} bytes held");
     }
 
     #[test]
@@ -262,7 +280,7 @@ mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_FBX_FILES"]
     fn fbx_memory_live() {
-        for path in std::env::var("EYECANSEE_FBX_FILES").unwrap_or_default().split(':').filter(|p| !p.is_empty()) {
+        for path in std::env::var("EYECANSEE_FBX_FILES").expect("EYECANSEE_FBX_FILES").split(':').filter(|p| !p.is_empty()) {
             let bytes = std::fs::read(path).unwrap();
             let opts = || ufbx::LoadOpts { target_axes: ufbx::CoordinateAxes::right_handed_y_up(), ignore_animation: true, ..Default::default() };
             let (scene, peak) = crate::test_alloc::peak(|| ufbx::load_memory(&bytes, opts()).ok());

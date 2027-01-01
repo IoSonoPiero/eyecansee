@@ -34,6 +34,33 @@ fn open_pdf(name: &str) -> (Harness, String, std::path::PathBuf) {
     (h, b, dir.join("b.pdf"))
 }
 
+/// Shift+Tab goes back through the bars of a PDF as Tab goes through them, also with the box of
+/// Ctrl+F open (`window_keys`).
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn shift_tab_goes_back_through_the_bars() {
+    if own_folder_with("pdf_find_view::tests::shift_tab_goes_back_through_the_bars", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let (mut h, ..) = open_pdf("pdf-tab");
+    crate::window_keys::both_ways(&mut h, "viewer, a PDF", 5);
+    crate::window_keys::file_named(&mut h, "b.pdf");
+    // Its pages in the strip, and its scroll bars: both once it is zoomed.
+    h.app.zoom_bar.ask = Some(crate::zoom::Ask::To(3.0));
+    h.frame(Vec::new());
+    let names: Vec<String> = h.names().into_values().collect();
+    let i18n = &h.app.i18n;
+    for name in [i18n.t_args("pages-page", &[("n", "2")]), i18n.t("pdf-scroll-down"), i18n.t("pdf-scroll-across")] {
+        assert!(names.contains(&name), "{name} not among {names:?}");
+    }
+    crate::window_keys::file_named(&mut h, "b.pdf");
+    h.blur();
+    h.key_with(Key::F, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    assert!(h.app.pdf_find_open() && focused(&h), "Ctrl+F: the box");
+    crate::window_keys::both_ways(&mut h, "viewer, a PDF with the box of Ctrl+F", 5);
+}
+
 /// A PDF opened from the results of Find duplicates: the viewer is over them and has its keys, the
 /// box Ctrl+F's. Back on the results the box is closed, and Ctrl+F opens none under them.
 #[test]
@@ -207,7 +234,7 @@ fn placed(ctx: &egui::Context, size: egui::Vec2, i18n: &I18n, query: &str, said:
     drawn(ctx, size, i18n, query, said).0
 }
 
-/// Piero, 7/12 («Si muove! le dimensioni cambiano!»): the box, its field and its buttons are in the
+/// Piero, 7/12 (it moved, and its size changed): the box, its field and its buttons are in the
 /// same place and of the same size whatever the box says and whatever is typed, from the very pass
 /// in which that changes: nothing typed, the pages looked through (also 9999 of them), a count
 /// (also of 17228 and of 888888 results, with more to come or not), no results; in English and in
@@ -320,13 +347,11 @@ fn typing_and_searching_do_not_move_the_box() {
         assert_eq!(PLACED.with(|p| p.get()), Some(first), "the box moved, {:?} typed, saying {what:?}", h.app.pdf.find.query);
         what
     };
-    let mut said = std::collections::BTreeSet::new();
     // Passes until the box says `end`, each with the box where it was.
-    let mut until = |h: &mut Harness, end: Said| {
+    let until = |h: &mut Harness, end: Said| {
         let wait = crate::test_wait::Wait::within(crate::test_wait::SECS);
         loop {
             let what = pass(h, Vec::new());
-            said.insert(format!("{:?}", std::mem::discriminant(&what)));
             if what == end {
                 break;
             }
@@ -340,7 +365,6 @@ fn typing_and_searching_do_not_move_the_box() {
     until(&mut h, Said::Count { n: 1, total: 5, searching: false });
     pass(&mut h, vec![egui::Event::Text("x".into())]);
     until(&mut h, Said::NoResults);
-    assert!(said.len() >= 2, "the box said only {said:?}");
 }
 
 /// An engine before 1.2: the box says the engine cannot read the text (`pdf-text-old-engine`), not

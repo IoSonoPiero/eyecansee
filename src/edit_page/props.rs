@@ -26,12 +26,15 @@ pub(super) fn slider(ui: &mut egui::Ui, salt: &str, label: String, slider: egui:
         ui.end_row();
     }
     let r = ui.horizontal(|ui| {
-        if !label.is_empty() {
-            ui.label(label);
-        }
+        let label = (!label.is_empty()).then(|| ui.label(label));
         // Clamped only when the user changes it: by default egui rounds and clamps the value
         // each time it is drawn, so a width or angle with a fraction changed by itself.
-        crate::ticked::add(ui, slider.clamping(egui::SliderClamping::Edits), marks)
+        let r = crate::ticked::add(ui, slider.clamping(egui::SliderClamping::Edits), marks);
+        // Its name for a screen reader too, on the rail and on the number.
+        match label {
+            Some(label) => r.labelled_by(label.id),
+            None => r,
+        }
     });
     let width = r.response.rect.width();
     ui.data_mut(|d| d.insert_temp(id, width));
@@ -142,10 +145,10 @@ pub(super) fn bubble(ui: &mut egui::Ui, style: &mut Style, long: f32, i18n: &I18
         }
     }
     ui.separator();
-    ui.label(i18n.t("edit-letters"));
+    let letters = ui.label(i18n.t("edit-letters"));
     colours(ui, &mut style.ink, i18n);
     let range = 4.0..=(long / 4.0).max(100.0);
-    slider(ui, "edit-letters", String::new(), egui::Slider::new(&mut style.letters, range.clone()).integer().suffix(crate::human::suffix(i18n, "unit-px")), &crate::ticked::Marks::whole(&range));
+    slider(ui, "edit-letters", String::new(), egui::Slider::new(&mut style.letters, range.clone()).integer().suffix(crate::human::suffix(i18n, "unit-px")), &crate::ticked::Marks::whole(&range)).labelled_by(letters.id);
 }
 
 #[cfg(test)]

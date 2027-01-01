@@ -6,6 +6,6 @@ width 640
 3 mark Sunset.jpg
 3 mark Wilderness.jpg
 3.5 rclick 525 380
-4.5 move 650 383 0.3
-6.5 shot resize 330 143 844 475
+4.5 move 650 371 0.3
+6.5 shot resize 320 133 864 486
 7 end

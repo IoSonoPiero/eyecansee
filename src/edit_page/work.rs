@@ -24,8 +24,9 @@ pub(super) enum Done {
     /// The photo at the size of `Scale` (`None`: the original's), its preview and the preview's
     /// halves (`mipmap`).
     Photo(Option<Scale>, Arc<Original>, ColorImage, Vec<ColorImage>),
-    /// The part chosen copied: where it was, its pixels, and as the clipboard takes them.
-    Part(Area, Pixels, ColorImage),
+    /// The part chosen copied: where it was, its pixels, and as the clipboard takes them; of a
+    /// cut not covered yet (`Aside::cut`), the part to cover.
+    Part(Area, Pixels, ColorImage, Option<Area>),
     /// The pixels of an image pasted from another program (`None`: it could not be read).
     Pasted(Option<Pixels>),
     /// The save planned again keeping the metadata as chosen (`edit_keep_changed`), from the
@@ -52,10 +53,16 @@ pub(super) struct Aside {
     jobs: Vec<(Job, Receiver<Done>)>,
     /// The size the photo is being resampled to.
     pub resampling: Option<Option<Scale>>,
+    /// The size it could not be resampled to (`follow_size`), and whether it was said.
+    pub failed: Option<(Option<Scale>, bool)>,
+    /// The widths of the next objects before they were rounded (`photo_arrived`).
+    pub exact: Vec<(crate::edit::geom::Kind, [super::resize::Exact; 2])>,
     /// A part is being copied (`copy_part`): a Paste meanwhile waits for it (`paste_after`), or it
     /// would paste what the clipboard held before.
     pub copying_part: bool,
     pub paste_after: bool,
+    /// The part being cut, covered only once the clipboard has it (`own_source`).
+    pub cut: Option<Area>,
     /// Yes pressed in the confirmation (`.0`) while its file was planned again with the metadata
     /// chosen (`edit_keep_changed`): the save goes once that plan comes (`.1`, then the
     /// confirmation of the plan), never on a plan that failed or was lost, nor after the choice
@@ -143,8 +150,8 @@ impl Window {
             return;
         }
         match kind {
-            Job::Resample(scale) if self.aside.resampling == Some(scale) => self.aside.resampling = None,
-            Job::Part => (self.aside.copying_part, self.aside.paste_after) = (false, false),
+            Job::Resample(scale) if self.aside.resampling == Some(scale) => (self.aside.resampling, self.aside.failed) = (None, Some((scale, false))),
+            Job::Part => (self.aside.copying_part, self.aside.paste_after, self.aside.cut) = (false, false, None),
             // The choice of the confirmation back to the one its file was planned with.
             Job::Plan => (self.keep, self.aside.yes) = (self.planned_keep().unwrap_or(self.keep), None),
             Job::Resample(_) | Job::Paste => {}
@@ -158,11 +165,15 @@ impl App {
     pub(super) fn edit_work(&mut self, ctx: &egui::Context, w: &mut Window) {
         for done in w.arrived(ctx) {
             match done {
-                Done::Part(area, pixels, shown) => self.part_copied(ctx, w, (area, pixels, shown)),
+                Done::Part(area, pixels, shown, cut) => self.part_copied(ctx, w, (area, pixels, shown), cut),
                 Done::Pasted(pixels) => pixels.into_iter().for_each(|p| w.pasted_in(p)),
                 Done::Planned(keep, from, r) => self.edit_planned(w, (keep, &from), r),
                 Done::Photo(..) => {}
             }
+        }
+        if let Some((_, said @ false)) = &mut w.aside.failed {
+            *said = true;
+            self.error = Some(super::result_failed(&self.i18n, ""));
         }
     }
 }
@@ -237,6 +248,40 @@ mod tests {
         drop(held);
         let objects = h.app.editor.as_ref().unwrap().doc.objects.len();
         assert_eq!(objects, 1, "nothing pasted");
+    }
+
+    /// A resampling that stopped without its result is said, and not started again in every frame:
+    /// it kept a core busy for ever, without a word.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_resampling_lost_is_said_once() {
+        use super::Job;
+        use crate::audit_family_1::{Harness, own_folder};
+        use crate::edit::resize::Scale;
+        if own_folder("edit_page::work::tests::a_resampling_lost_is_said_once") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("work-lost-resize"));
+        super::super::defects::editor(&mut h, "a.png", super::super::Tool::Select);
+        let scale = Some(Scale { w: 200, h: 150, filter: crate::batch::Filter::Nearest });
+        let w = h.app.editor.as_mut().unwrap();
+        (w.doc.scale, w.aside.resampling) = (scale, Some(scale));
+        let (tx, rx) = std::sync::mpsc::channel();
+        drop(tx);
+        w.aside.jobs.push((Job::Resample(scale), rx));
+        let said = h.app.i18n.t("edit-result-failed-alone");
+        h.frame(Vec::new());
+        assert_eq!(h.app.error.take(), Some(said));
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        let w = h.app.editor.as_ref().unwrap();
+        assert!(w.scaled.is_none() && w.jobs_under_way() == 0 && h.app.error.is_none(), "started or said again");
+        // Another size, then that one again: tried again.
+        h.app.editor.as_mut().unwrap().doc.scale = None;
+        h.frame(Vec::new());
+        h.app.editor.as_mut().unwrap().doc.scale = scale;
+        h.until(|a| a.editor.as_ref().is_some_and(|w| w.scaled == scale), "resampled");
     }
 
     /// The plan of the metadata chosen in the confirmation stopped without its result, Yes pressed

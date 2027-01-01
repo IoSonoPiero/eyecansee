@@ -54,8 +54,9 @@ struct Stored {
 /// sidecar of a RAW photo (#24), 4 = its caption from the EXIF and the IPTC too (`mwg`), 5 = the
 /// author, copyright, keywords and date taken too, the texts cameras write shown, 6 = pixels,
 /// altitude, speeds, bit rate and audio as numbers, their units added where they are shown
-/// (audit 4.16), 7 = the exposure's seconds without their unit too (US).
-const STORED: u32 = 7;
+/// (audit 4.16), 7 = the exposure's seconds without their unit too (US), 8 = width and height of
+/// the picture as it is shown (D238).
+const STORED: u32 = 8;
 
 /// The page of a TIFF and how many there are ("2/5", "1/1"), shown in the File box when more than one.
 const PAGES: &str = "meta-pages";
@@ -86,11 +87,16 @@ impl Meta {
     }
 
     /// `None` if it does not read back (saved by another version): it is read from the file again.
+    /// So is one kept with a width or a height of 0, a video whose size was not found before
+    /// `mpv::decoded_size` (0.79.0 and before).
     pub fn from_json(json: &str) -> Option<Meta> {
         let stored: Stored = serde_json::from_str(json).ok().filter(|s: &Stored| s.version == STORED)?;
         let mut fields = Vec::new();
         for (g, l, v) in stored.fields {
             let group = Group::ALL.into_iter().find(|x| x.key() == g)?;
+            if matches!(l.as_str(), "meta-width" | "meta-height") && v == "0" {
+                return None;
+            }
             fields.push((group, intern(&l), v));
         }
         Some(Meta { fields, gps: stored.gps })
@@ -278,6 +284,26 @@ pub fn keep_field(f: &exif::Field) -> bool {
         }
 }
 
+/// The EXIF `t` written again from its fields alone, for a picture the editor changed: no byte that
+/// no field lists (thumbnails, broken directories), no maker note, which may hold a preview, and of
+/// the EXIF and GPS directories only the tags of the standard. With the title, comment, author,
+/// keywords and subject typed in Windows (XPTitle to XPSubject). A text that holds data goes
+/// (`texts::holds_data`). `None` if nothing can be read.
+pub fn exif_of_fields(t: &[u8]) -> Option<Vec<u8>> {
+    use exif::Context;
+    let exif = lenient(|r| r.read_raw(t.to_vec()))?;
+    let known = |f: &exif::Field| match f.tag {
+        Tag(Context::Tiff, 0x9C9B..=0x9C9F) => f.ifd_num == In::PRIMARY,
+        Tag(context, _) => keep_field(f) && (context == Context::Tiff || f.tag.description().is_some()),
+    };
+    let data = |f: &exif::Field| match &f.value {
+        exif::Value::Ascii(v) => v.iter().any(|t| crate::encode::texts::holds_data(t)),
+        exif::Value::Undefined(v, _) | exif::Value::Byte(v) => crate::encode::texts::holds_data(v),
+        _ => false,
+    };
+    write_exif(&exif.fields().filter(|f| known(f) && !data(f)).cloned().collect::<Vec<_>>(), exif.little_endian())
+}
+
 /// `fields` as a TIFF block; `None` without fields. A field that cannot be written on its own is
 /// left out rather than losing them all.
 pub fn write_exif(fields: &[exif::Field], little: bool) -> Option<Vec<u8>> {
@@ -358,11 +384,14 @@ pub fn fit_exif(t: &mut [u8], w: u32, h: u32) {
             if u16_at(t, e + 2)? == 3 { u16_at(t, e + 8).map(usize::from) } else { u32_at(t, e + 8) }
         };
         for (start, len) in [(0x0201, 0x0202), (0x0111, 0x0117)] {
-            if let (Some(s), Some(l)) = (value(t, start), value(t, len))
-                && !dirs.iter().any(|&(start, end)| s < end && start < s.saturating_add(l))
-                && let Some(d) = t.get_mut(s..s.saturating_add(l))
-            {
-                d.fill(0);
+            if let (Some(s), Some(l)) = (value(t, start), value(t, len)) {
+                // One said longer than the block: up to its end (audit N15.d1).
+                let e = s.saturating_add(l).min(t.len());
+                if !dirs.iter().any(|&(start, end)| s < end && start < e)
+                    && let Some(d) = t.get_mut(s..e)
+                {
+                    d.fill(0);
+                }
             }
         }
         t[ifd1..end + 4].fill(0);
@@ -450,20 +479,18 @@ pub fn read_file(bytes: &[u8], name: &str) -> Option<Meta> {
     with_header(read(bytes), bytes, name)
 }
 
-/// `meta` (the EXIF's) with what the header of the file says.
+/// `meta` (the EXIF's) with what the header of the file says. Width and height are those of the
+/// picture as it is shown, as under its thumbnail and in the status bar (D238): the header's, and
+/// the EXIF's only without one (a program that changed the picture may have left the old ones).
 fn with_header(mut meta: Option<Meta>, bytes: &[u8], name: &str) -> Option<Meta> {
-    let header = crate::decode::header(bytes, name);
+    let header = crate::decode::header_shown(bytes, name);
     if meta.is_none() && header.is_none() {
         return None;
     }
     let meta_ref = meta.get_or_insert_default();
     if let Some(crate::decode::Header { format, size: [w, h], color }) = header {
-        let has = |label| meta_ref.fields.iter().any(|(_, l, _)| *l == label);
-        let mut add = vec![(Group::Image, "meta-format", format)];
-        if !has("meta-width") {
-            add.push((Group::Image, "meta-width", w.to_string()));
-            add.push((Group::Image, "meta-height", h.to_string()));
-        }
+        meta_ref.fields.retain(|(_, l, _)| !matches!(*l, "meta-width" | "meta-height"));
+        let mut add = vec![(Group::Image, "meta-format", format), (Group::Image, "meta-width", w.to_string()), (Group::Image, "meta-height", h.to_string())];
         if let Some(c) = color {
             add.push((Group::Image, "meta-color", color_kind(&c).to_string()));
             add.push((Group::Image, "meta-depth", format!("{} bit", c.bits)));
@@ -555,10 +582,17 @@ fn parse(bytes: &[u8]) -> Option<Exif> {
     }
 }
 
-/// The panel's fields of an EXIF.
+/// The panel's fields of an EXIF. Its width and height are those stored: swapped when its
+/// orientation turns the picture by a quarter.
 fn from_exif(exif: &Exif) -> Meta {
     let mut meta = Meta::default();
+    let turned = exif.get_field(Tag::Orientation, In::PRIMARY).and_then(|f| f.value.get_uint(0)).is_some_and(|o| (5..=8).contains(&o));
     for &(group, tag, label) in FIELDS {
+        let tag = match tag {
+            Tag::PixelXDimension if turned => Tag::PixelYDimension,
+            Tag::PixelYDimension if turned => Tag::PixelXDimension,
+            _ => tag,
+        };
         if let Some(f) = exif.get_field(tag, In::PRIMARY) {
             let value = value(exif, f);
             if !value.is_empty() {
@@ -612,13 +646,15 @@ fn value(exif: &Exif, f: &exif::Field) -> String {
     }
 }
 
-/// Degrees, minutes and seconds to decimal degrees; the reference (N/S, E/W) gives the sign.
+/// Degrees, minutes and seconds to decimal degrees; the reference (N/S, E/W) gives the sign. `None`
+/// for what is not a number (a fraction over zero) or not on the Earth (audit N15.d4).
 fn coord(exif: &Exif, tag: Tag, reference: Tag, negative: char) -> Option<f64> {
     let Value::Rational(ref v) = exif.get_field(tag, In::PRIMARY)?.value else { return None };
     let part = |i: usize, div: f64| v.get(i).map_or(0.0, |r| r.to_f64() / div);
     let degrees = v.first()?.to_f64() + part(1, 60.0) + part(2, 3600.0);
     let south_west = exif.get_field(reference, In::PRIMARY).is_some_and(|f| f.display_value().to_string().contains(negative));
-    Some(if south_west { -degrees } else { degrees })
+    let most = if tag == Tag::GPSLatitude { 90.0 } else { 180.0 };
+    (degrees <= most).then_some(if south_west { -degrees } else { degrees })
 }
 
 /// The panel's boxes for a video (`mpv::info`); `size` of the file gives the bit rate.
@@ -639,8 +675,10 @@ pub fn from_video(info: &crate::mpv::Info, size: u64) -> Meta {
     if let Some((codec, [w, h], rotation, fps)) = &info.video {
         let (w, h) = if rotation % 180 == 90 { (h, w) } else { (w, h) };
         add(Group::Shot, "meta-fps", fps.map(trimmed));
-        add(Group::Image, "meta-width", Some(w.to_string()));
-        add(Group::Image, "meta-height", Some(h.to_string()));
+        // Not known (`mpv::Info::video`): no size, never "0 × 0".
+        let known = *w > 0 && *h > 0;
+        add(Group::Image, "meta-width", known.then(|| w.to_string()));
+        add(Group::Image, "meta-height", known.then(|| h.to_string()));
         add(Group::Image, "meta-video-codec", Some(codec_name(codec)));
     }
     if let Some((codec, rate, channels)) = &info.audio {
@@ -715,7 +753,7 @@ pub fn first(t: &str) -> &str {
     t.split(';').next().unwrap_or(t).trim()
 }
 
-/// ISO 6709 as phones write it: "+45.4641+009.1919/", with the altitude "+45.4641+009.1919+123.5/".
+/// ISO 6709 as phones write it: "+12.3000+067.8000/", with the altitude "+12.3000+067.8000+123.5/".
 pub(crate) fn iso6709(s: &str) -> Option<(f64, f64, Option<f64>)> {
     let s = s.trim().trim_end_matches('/');
     let mut parts = Vec::new();
@@ -747,18 +785,20 @@ mod tests {
 
     #[test]
     fn camera_and_gps() {
+        // All made up: no such camera, time or place. An exposure and an altitude that are not whole,
+        // as phones write them, and a text with empty ones after it.
         let fields = [
-            field(Tag::Make, Value::Ascii(vec![b"Xiaomi".to_vec()])),
-            field(Tag::Model, Value::Ascii(vec![b"POCO X7 Pro".to_vec()])),
-            field(Tag::Software, Value::Ascii(vec![b"MediaTek Camera Application".to_vec(), vec![], vec![]])),
-            field(Tag::ExposureTime, Value::Rational(vec![(1_000_000, 33_314_506).into()])),
+            field(Tag::Make, Value::Ascii(vec![b"Made-up make".to_vec()])),
+            field(Tag::Model, Value::Ascii(vec![b"Made-up model".to_vec()])),
+            field(Tag::Software, Value::Ascii(vec![b"Made-up program".to_vec(), vec![], vec![]])),
+            field(Tag::ExposureTime, Value::Rational(vec![(1_000_000, 33_333_333).into()])),
             field(Tag::Flash, Value::Short(vec![16])),
-            field(Tag::DateTimeOriginal, Value::Ascii(vec![b"2026:10:09 17:48:35".to_vec()])),
-            field(Tag::GPSAltitude, Value::Rational(vec![(980999, 10000).into()])),
+            field(Tag::DateTimeOriginal, Value::Ascii(vec![b"2001:02:03 04:05:06".to_vec()])),
+            field(Tag::GPSAltitude, Value::Rational(vec![(979999, 10000).into()])),
             field(Tag::GPSLatitudeRef, Value::Ascii(vec![b"N".to_vec()])),
-            field(Tag::GPSLatitude, Value::Rational(vec![(45, 1).into(), (30, 1).into(), Rational::from((0, 1))])),
+            field(Tag::GPSLatitude, Value::Rational(vec![(10, 1).into(), (30, 1).into(), Rational::from((0, 1))])),
             field(Tag::GPSLongitudeRef, Value::Ascii(vec![b"W".to_vec()])),
-            field(Tag::GPSLongitude, Value::Rational(vec![(9, 1).into(), (15, 1).into(), Rational::from((36, 1))])),
+            field(Tag::GPSLongitude, Value::Rational(vec![(20, 1).into(), (15, 1).into(), Rational::from((36, 1))])),
         ];
         let mut writer = Writer::new();
         for f in &fields {
@@ -769,16 +809,16 @@ mod tests {
 
         let meta = super::read(tiff.get_ref()).unwrap();
         let get = |id| meta.fields.iter().find(|(_, l, _)| *l == id).map(|(_, _, v)| v.as_str());
-        assert_eq!(get("meta-make"), Some("Xiaomi"));
-        assert_eq!(get("meta-model"), Some("POCO X7 Pro"));
-        assert_eq!(get("meta-software"), Some("MediaTek Camera Application"));
+        assert_eq!(get("meta-make"), Some("Made-up make"));
+        assert_eq!(get("meta-model"), Some("Made-up model"));
+        assert_eq!(get("meta-software"), Some("Made-up program"));
         assert_eq!(get("meta-exposure"), Some("1/33"));
         assert_eq!(get("meta-flash"), Some("meta-flash-no"));
-        assert_eq!(get("meta-taken"), Some("2026-10-09 17:48:35"));
+        assert_eq!(get("meta-taken"), Some("2001-02-03 04:05:06"));
         assert_eq!(get("meta-altitude"), Some("98"));
         let (lat, lon) = meta.gps.unwrap();
-        assert!((lat - 45.5).abs() < 1e-9);
-        assert!((lon + 9.26).abs() < 1e-9);
+        assert!((lat - 10.5).abs() < 1e-9);
+        assert!((lon + 20.26).abs() < 1e-9);
         assert_eq!(super::read(b"not an image"), None);
     }
 
@@ -812,8 +852,9 @@ mod tests {
         assert!(exif::Reader::new().read_from_container(&mut std::io::Cursor::new(&bytes)).is_err(), "no longer an invalid EXIF");
         let meta = read_file(&bytes, "Quebec City.jpg").unwrap();
         let (lat, lon) = meta.gps.expect("GPS position");
-        // The file says East (exiftool too), although Quebec City is West.
-        assert!((lat - 46.812).abs() < 0.001 && (lon - 71.201).abs() < 0.001, "{lat}, {lon}");
+        // The file says East (exiftool too), although Quebec City is West. Where it was taken is not
+        // written here.
+        assert!((0.0..90.0).contains(&lat) && (0.0..180.0).contains(&lon) && lat.fract() != 0.0 && lon.fract() != 0.0, "not a position to the North and East");
         assert!(meta.fields.iter().any(|(_, l, _)| *l == "meta-make"), "{:?}", meta.fields);
         assert!(super::exif_fields(&bytes).is_some_and(|(f, _)| f.iter().any(|f| f.tag == Tag::GPSLatitude)));
     }
@@ -921,8 +962,9 @@ mod tests {
 
     #[test]
     fn video_fields() {
-        assert_eq!(iso6709("+45.4641+009.1919/"), Some((45.4641, 9.1919, None)));
-        assert_eq!(iso6709("-33.8688+151.2093+012.500/"), Some((-33.8688, 151.2093, Some(12.5))));
+        // Every place here is made up.
+        assert_eq!(iso6709("+12.3000+067.8000/"), Some((12.3, 67.8, None)));
+        assert_eq!(iso6709("-12.3000+167.8000+012.500/"), Some((-12.3, 167.8, Some(12.5))));
         assert_eq!(iso6709("nonsense"), None);
         assert_eq!(local_time("1904-01-01T00:00:00.000000Z"), None);
         // Written twice by FFmpeg 9 in a converted MP4.
@@ -930,7 +972,7 @@ mod tests {
         assert_eq!(trimmed(29.976), "29.98");
         assert_eq!(trimmed(48.0), "48");
         let info = crate::mpv::Info {
-            tags: vec![("creation_time", "2026-01-01T12:00:00.000000Z".into()), ("com.android.version", "15".into()), ("location", "+45.4641+009.1919/".into()), ("speed_average_kmh", "32".into()), ("speed_top_kmh", "51".into())],
+            tags: vec![("creation_time", "2026-01-01T12:00:00.000000Z".into()), ("com.android.version", "15".into()), ("location", "+12.3000+067.8000/".into()), ("speed_average_kmh", "32".into()), ("speed_top_kmh", "51".into())],
             duration: Some(180.0),
             video: Some(("hevc".into(), [1920, 1080], 90, Some(30.0))),
             audio: Some(("aac".into(), Some(48000), Some(2))),
@@ -948,13 +990,24 @@ mod tests {
         assert_eq!(get("meta-bitrate"), Some("2"));
         assert_eq!(get("meta-duration"), Some("3:00"));
         assert!(get("meta-taken").is_some());
-        assert_eq!(m.gps, Some((45.4641, 9.1919)));
+        assert_eq!(m.gps, Some((12.3, 67.8)));
         assert_eq!((get("meta-speed-avg"), get("meta-speed-max")), (Some("32"), Some("51")));
         // An MKV written by Convert and resize: the date only as `date_recorded`.
         let mkv = crate::mpv::Info { tags: vec![("date_recorded", "2026-10-19T15:11:29.000000Z".into())], duration: None, video: None, audio: None };
         let m = from_video(&mkv, 1);
         assert!(m.fields.iter().any(|(_, l, _)| *l == "meta-taken"));
         assert_eq!(super::video_start(&mkv), Some(1_792_422_689));
+        // A size the file does not say and no frame gave (`mpv::decoded_size`): none, never
+        // "0 × 0" (an MPEG-4 Part 2 video in an MP4, Piero, 24/12); the rest stays.
+        let unknown = crate::mpv::Info { video: Some(("mpeg4".into(), [0, 0], 90, None)), ..Default::default() };
+        let m = from_video(&unknown, 1);
+        assert_eq!(m.fields.iter().map(|f| f.1).collect::<Vec<_>>(), ["meta-video-codec"]);
+        assert!(super::Meta::from_json(&m.to_json()).is_some());
+        // Kept as 0 × 0 by a version before: as not kept, so the file is read again.
+        for side in ["meta-width", "meta-height"] {
+            let kept = super::Meta { fields: vec![(super::Group::Image, side, "0".into()), (super::Group::Image, "meta-video-codec", "mpeg4".into())], gps: None };
+            assert!(super::Meta::from_json(&kept.to_json()).is_none(), "{side}");
+        }
     }
 
     #[test]
@@ -1036,10 +1089,13 @@ mod tests {
 
     #[test]
     fn meta_roundtrip() {
-        let m = super::Meta { fields: vec![(super::Group::Shot, "meta-taken", "2026-01-01 12:00:00".into()), (super::Group::Gps, "meta-altitude", "12".into())], gps: Some((45.4641, 9.1919)) };
+        // The place is made up.
+        let m = super::Meta { fields: vec![(super::Group::Shot, "meta-taken", "2026-01-01 12:00:00".into()), (super::Group::Gps, "meta-altitude", "12".into())], gps: Some((12.3, 67.8)) };
         assert_eq!(super::Meta::from_json(&m.to_json()), Some(m));
-        // Saved with the units in the values (audit 4.16, MU): read from the file again.
+        // Saved with the units in the values (audit 4.16, MU), or with the sizes as stored (D238):
+        // read from the file again.
         assert_eq!(super::Meta::from_json(r#"{"version":5,"fields":[],"gps":null}"#), None);
+        assert_eq!(super::Meta::from_json(r#"{"version":7,"fields":[],"gps":null}"#), None);
         assert_eq!(super::Meta::from_json("{}"), None);
         assert_eq!(super::Meta::from_json(r#"{"fields":[],"gps":null}"#), None); // saved before versions
     }
@@ -1207,5 +1263,34 @@ mod tests {
         let exif = exif::Reader::new().read_raw(t).unwrap();
         assert_eq!(exif.get_field(Tag::Make, In::PRIMARY).map(|f| f.display_value().to_string()), Some("\"Camera Make\"".into()));
         assert!(exif.fields().all(|f| f.ifd_num != In::THUMBNAIL));
+    }
+
+    /// Audit N15.d1: a thumbnail said longer than the block is zeroed up to its end: it stayed in the
+    /// file, where nothing named it any more.
+    #[test]
+    fn a_thumbnail_said_too_long_is_blanked() {
+        // Big-endian TIFF: an empty first directory at 8, the thumbnail's at 14 (its JPEG at 44, said
+        // of 1000 bytes and having 20).
+        let entry = |tag: u16, value: u32| [&tag.to_be_bytes()[..], &4u16.to_be_bytes(), &1u32.to_be_bytes(), &value.to_be_bytes()].concat();
+        let mut t = [&b"MM\0*"[..], &8u32.to_be_bytes(), &0u16.to_be_bytes(), &14u32.to_be_bytes()].concat();
+        t.extend([&2u16.to_be_bytes()[..], &entry(0x0201, 44), &entry(0x0202, 1000), &0u32.to_be_bytes()].concat());
+        assert_eq!(t.len(), 44);
+        t.extend([7; 20]);
+        super::fit_exif(&mut t, 10, 10);
+        assert_eq!((t.len(), &t[44..]), (64, &[0; 20][..]));
+    }
+
+    /// Audit N15.d4: a position that is not a number, or not on the Earth, is none: its details could
+    /// not be read back from the cache, and were read from the file each time.
+    #[test]
+    fn a_position_that_is_not_one_is_none() {
+        let turned = |d: (u32, u32)| Value::Rational(vec![d.into(), (30, 1).into(), (0, 1).into()]);
+        // Made up.
+        for (lat, lon, there) in [((12, 1), (67, 1), true), ((1, 0), (67, 1), false), ((0, 0), (67, 1), false), ((12, 1), (1, 0), false), ((90, 1), (67, 1), false), ((12, 1), (180, 1), false)] {
+            let fields = [field(Tag::Make, Value::Ascii(vec![b"FakeMake".to_vec()])), field(Tag::GPSLatitude, turned(lat)), field(Tag::GPSLongitude, turned(lon))];
+            let meta = super::read(&super::write_exif(&fields, true).unwrap()).unwrap();
+            assert_eq!(meta.gps.is_some(), there, "{lat:?} {lon:?}: {:?}", meta.gps);
+            assert_eq!(super::Meta::from_json(&meta.to_json()).map(|m| m.gps), Some(meta.gps), "{lat:?} {lon:?}");
+        }
     }
 }

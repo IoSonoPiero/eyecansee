@@ -7,6 +7,9 @@ use eframe::egui;
 
 use crate::App;
 
+pub(crate) mod hidden;
+mod session;
+
 /// The ✕ and the closes held back by a copy, a phone, a conversion or the editor: part of `App`
 /// (moved out of `main.rs` on 2026-12-15, audit A.3).
 #[derive(Default)]
@@ -26,10 +29,24 @@ pub(crate) struct Ending {
     /// The window's ✕ over the editor with "goes back to the grid" off: EyeCanSee closes once the
     /// editor has (`window_close`); `Some(true)`: the editor asked about its changes.
     pub(crate) quit_after_editor: Option<bool>,
+    /// The ✕ while a new master password is being set: EyeCanSee closes once it is (`quit_after_master`).
+    pub(crate) quit_after_master: bool,
     /// EyeCanSee closes itself (`App::quit`), from this frame on: the close that egui gives back
     /// closes EyeCanSee from any page, as the ✕ with "goes back to the grid" off; dropped when
     /// the close is held back.
     pub(crate) quitting: Option<u64>,
+    /// The update to install, or EyeCanSee to open again, as it closes.
+    pub(crate) at_close: crate::update::at_close::AtClose,
+    /// A close asked while the window is not shown (`hidden`).
+    pub(crate) hidden: hidden::Hidden,
+    /// EyeCanSee runs in its window (`app_start::run`) and is not ending yet: the first that ends it
+    /// waits for the saves under way (`waits_for_saves`). Never in the tests, but where they set it.
+    pub(crate) running: bool,
+    /// The end has waited for saves under way, and they have ended (`waits_for_saves`): no frame has
+    /// come to take them out of `App::saving`, and their phones are free (`at_exit`).
+    pub(crate) saved_at_the_end: bool,
+    /// Whether a ✕ is the end of the desktop's session (`session`).
+    pub(crate) session: session::Session,
 }
 
 /// What is in front when the ✕ is clicked.
@@ -143,6 +160,19 @@ impl App {
         self.settings.close_to_grid && self.ending.quitting.is_none()
     }
 
+    /// The ✕ does not close EyeCanSee now, only the page in front: Save as… and the duplicates always,
+    /// the pages of a PDF, the editor and the viewer with "goes back to the grid" on. What is being
+    /// saved goes on. Not the second ✕ over a PDF being written, whose page waits for its end: it may
+    /// never come.
+    pub(crate) fn x_goes_back(&self) -> bool {
+        #[cfg(feature = "pdf")]
+        if self.pdf_pages_shown() {
+            return self.step_back() && !self.pdf_pages_close_after();
+        }
+        let page = self.show.is_none() && (self.convert.is_some() || self.dup_page_shown());
+        self.ending.quitting.is_none() && page || self.on_close(false).step != Step::Quit
+    }
+
     /// EyeCanSee closes itself: at the end of a copy after "Close EyeCanSee" (CQ), after the
     /// editor or a turned image it waited for. egui gives the close back as a ✕ in the next frame,
     /// and that ✕ went one step back: over the viewer to the grid, EyeCanSee open (CQ2, Piero's
@@ -160,17 +190,29 @@ impl App {
     /// the close waits for a question, a save or the editor. The pages over the window read it
     /// (`theme::page_title`).
     pub(crate) fn quit_held_back(&mut self, ctx: &egui::Context, asked: bool) {
-        let waiting = self.after_turn.is_some() || self.after_save.is_some() || self.save_ready.is_some() || self.ending.quit_after_editor.is_some() || self.pdf_pages_wait();
+        if asked {
+            self.close_of_the_session(ctx);
+        }
+        // Asked about a save being written: the question closes EyeCanSee by itself (`quit_jobs`).
+        let saving = self.after_save.is_some() && !self.ending.quit_jobs.waits();
+        let waiting = self.after_turn.is_some() || saving || self.save_ready.is_some() || self.ending.quit_after_editor.is_some() || self.ending.quit_after_master || self.pdf_pages_wait();
         let later = self.ending.quitting.is_some_and(|at| ctx.cumulative_frame_nr() > at);
         if later && !asked && !waiting {
-            log!("close: held back, EyeCanSee stays open");
-            self.ending.quitting = None;
-            if self.transfer.is_none() {
-                self.ending.quit_after_transfer = false;
-            }
-            self.files_undo.stay_open();
+            self.stays_open();
         }
+        self.at_close_held_back();
         crate::theme::set_quitting(ctx, self.ending.quitting.is_some());
+    }
+
+    /// The close of `quit` held back: its mark dropped, and with it what would close EyeCanSee at the
+    /// end of the next copy or of the next undo.
+    pub(crate) fn stays_open(&mut self) {
+        log!("close: held back, EyeCanSee stays open");
+        self.ending.quitting = None;
+        if self.transfer.is_none() {
+            self.ending.quit_after_transfer = false;
+        }
+        self.files_undo.stay_open();
     }
 
     /// The ✕ over the pages of a PDF, held there; never without the PDFs.
@@ -194,6 +236,12 @@ impl App {
     /// viewer's turned image (the editor started from it), so it is not asked again. Cancelled, or
     /// a save that failed, and the editor stays open: nothing more.
     pub(crate) fn quit_after_editor(&mut self, ctx: &egui::Context) {
+        // Save as… over the editor would let the close of EyeCanSee through over the drawing not saved:
+        // it goes, and the editor under it takes that close. Not one a job has held back already.
+        let held = ctx.viewport(|v| v.commands.contains(&egui::ViewportCommand::CancelClose));
+        if self.ending.quitting.is_some() && self.editor.is_some() && !held && ctx.input(|i| i.viewport().close_requested()) {
+            self.convert = None;
+        }
         let Some(asked) = self.ending.quit_after_editor else { return };
         match &self.editor {
             None => {
@@ -212,23 +260,69 @@ impl App {
         }
     }
 
-    /// EyeCanSee ends (`eframe::App::on_exit`): the settings saved, the phones let go, the player
-    /// closed, the probe of HEIC stopped, the video copies removed, the copies of files opened from a phone or a server fitted
-    /// to their space, and what a copy through this computer left removed.
-    pub(crate) fn at_exit(&mut self) {
+    /// A new master password is being set, on its thread.
+    fn setting_master(&self) -> bool {
+        self.server_manager.as_ref().is_some_and(|f| f.setting.is_some())
+    }
+
+    /// The ✕ that would close EyeCanSee while a new master password is being set: held back, and
+    /// EyeCanSee closes once it is (`quit_after_master`); whether it was. One not set would be known
+    /// to nobody. Not the next ✕: the end waits for it then, as for a save (`save_end`).
+    pub(crate) fn close_during_master(&mut self, ctx: &egui::Context) -> bool {
+        let held = ctx.viewport(|v| v.commands.contains(&egui::ViewportCommand::CancelClose));
+        if held || self.ending.quit_after_master || !self.setting_master() || self.editor.is_some() || self.x_goes_back() || !ctx.input(|i| i.viewport().close_requested()) {
+            return false;
+        }
+        log!("close while the master password is being set: once it is");
+        self.ending.quit_after_master = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        true
+    }
+
+    /// After the server manager's window is drawn: the master password waited for by the ✕ set,
+    /// EyeCanSee closes; not set, the window says why, and EyeCanSee stays.
+    pub(crate) fn quit_after_master(&mut self, ctx: &egui::Context) {
+        if !self.ending.quit_after_master || self.setting_master() {
+            return;
+        }
+        self.ending.quit_after_master = false;
+        if self.server_manager.as_ref().is_none_or(|f| f.error.is_none()) {
+            self.quit(ctx);
+        }
+    }
+
+    /// The first of the end, before any wait for a save, as the system may end the process meanwhile: the
+    /// settings of the close saved. No phone nor place a save is using is let go here.
+    pub(crate) fn first_at_exit(&mut self) {
         // First: a start from now on must not hand its address to a copy closing (#192).
         self.single = Default::default();
         // Always saved, so if "remember" is chosen later there is already a folder.
-        if self.loader.is_some() {
-            self.settings.last_location = Some(self.display(&self.dir));
-        }
+        self.settings.last_location = self.last_place();
+        self.end_configure();
         self.settings.save_at_exit();
+    }
+
+    /// EyeCanSee ends (`eframe::App::on_exit`), after `first_at_exit`: the phones let go, the player
+    /// closed, the probe of HEIC stopped, the video copies removed, the copies of files opened from a phone or a server fitted
+    /// to their space, and what a copy through this computer left removed.
+    pub(crate) fn at_exit(&mut self) {
         crate::mtp::Phone::let_go_all();
         // After "Close EyeCanSee": the copies the phone goes on with, to remove later (#354).
         crate::mtp::at_exit();
         // The player first, so that mpv lets its files go before the copies are removed.
         self.video = None;
         crate::mpv::wait_closed(std::time::Duration::from_secs(2));
+        // After the player, which may be reading from one. Not with a copy or a save still using its
+        // phone; a save left by "Close anyway" is stopped first. One that ended while the end waited
+        // for it is still in `saving`, and uses no phone any more.
+        #[cfg(not(windows))]
+        if self.transfer.is_none() {
+            if self.ending.quit_jobs.given_up() {
+                crate::mtp::Phone::stop_and_close_all(&self.rt);
+            } else if self.saving.is_empty() || self.ending.saved_at_the_end {
+                crate::mtp::Phone::close_all(&self.rt);
+            }
+        }
         // Out of libheif before the process closes it; its FFmpeg is killed within 0.1 s.
         crate::heic_write::stop_probe(std::time::Duration::from_secs(1));
         crate::video_read::forget_copies();
@@ -238,39 +332,37 @@ impl App {
 }
 
 impl crate::App {
-    /// The window is closed: `at_exit`, then the process ends in `end_limit` at most.
+    /// The window is closed, or its Wayland connection was cut as the session ended, with no ✕ before
+    /// it: the settings first, then the saves under way, what is still to start (`at_close`), `at_exit`,
+    /// and the process ends in `END_LIMIT` at most.
     pub(crate) fn closed(&mut self) {
+        log!("the window is closed");
+        self.first_at_exit();
+        self.waits_for_saves();
+        self.start_once_closed();
         self.at_exit();
-        if let Some(limit) = self.end_limit() {
-            crate::process_end::within(limit);
-        }
+        crate::process_end::within(END_LIMIT);
     }
 
-    /// How long what is dropped after `at_exit` may hold the process: mtp-rs waits there for the
-    /// call a phone is answering, which on Windows may take minutes (WPD's stall, #437). `None`
-    /// with a save under way, always waited for (`Drop for App`).
-    fn end_limit(&self) -> Option<std::time::Duration> {
-        self.saving.is_empty().then_some(std::time::Duration::from_secs(5))
+    /// Before EyeCanSee ends: the saves under way are waited for (`save_end`), once, when it runs in
+    /// its window and "Close anyway" has not given them up. After any other ✕ none is under way: it
+    /// has waited for them (`quit_jobs::Job::Write`).
+    pub(crate) fn waits_for_saves(&mut self) {
+        if std::mem::take(&mut self.ending.running) && !self.ending.quit_jobs.given_up() {
+            self.ending.saved_at_the_end = crate::save_end::any() && crate::save_end::wait();
+        }
     }
 }
+
+/// How long what is dropped after `at_exit` may hold the process: mtp-rs waits there for the call a
+/// phone is answering, which on Windows may take minutes (WPD's stall, #437). With a save too:
+/// `waits_for_saves` comes before, and one still under way is past its limit or given up.
+const END_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::audit_family_1::{Harness, folder, own_folder};
-
-    /// A save under way is waited for however long it takes; anything else is not.
-    #[test]
-    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-    fn only_a_save_holds_the_end() {
-        if own_folder("window_close::tests::only_a_save_holds_the_end") {
-            return;
-        }
-        let mut h = Harness::new(&folder("end-limit", &["a.png"]));
-        assert!(h.app.end_limit().is_some_and(|l| l.as_secs() <= 5));
-        h.app.saving.insert("a.png".into());
-        assert_eq!(h.app.end_limit(), None);
-    }
 
     /// The viewer open on a.png, "The window's ✕ goes back to the grid" on, as at first.
     pub(crate) fn viewer(name: &str) -> Harness {
@@ -279,6 +371,35 @@ pub(crate) mod tests {
         h.app.activate(0);
         h.until(|a| a.zoom_of == Some(0), "a.png shown");
         h
+    }
+
+    /// E.61: an address whose folder has not been read is not the last place, neither at the close nor
+    /// while EyeCanSee runs: a password read as a port and a folder was written in the settings. Made
+    /// up; nothing answers at port 1 of this computer.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_place_not_opened_is_not_the_last_one() {
+        if own_folder("window_close::tests::a_place_not_opened_is_not_the_last_one") {
+            return;
+        }
+        let mut h = Harness::new(&folder("last-place", &["a.png"]));
+        h.until(|a| a.files().len() == 1, "the folder read");
+        let ctx = h.ctx.clone();
+        h.app.save_when_moved(&ctx);
+        let (here, file) = (h.app.display(&h.app.dir), crate::settings::config_path("settings.json").unwrap());
+        assert_eq!(h.app.settings.last_location.as_ref(), Some(&here), "a folder read is the last place");
+        h.app.open_source(&ctx, "ftp://127.0.0.1:1/made-up-password@nas.invalid/");
+        h.until(|a| a.base.starts_with("ftp://"), "the server's place");
+        for read in [false, true] {
+            if read {
+                h.until(|a| matches!(a.listings.get(&a.dir), Some(Err(_))), "its folder not read");
+            }
+            h.app.save_when_moved(&ctx);
+            assert_eq!(h.app.settings.last_location.as_ref(), Some(&here), "while it runs, answered: {read}");
+            h.app.first_at_exit();
+            let saved = std::fs::read_to_string(&file).unwrap();
+            assert!(!saved.contains("made-up-password"), "at the close, answered: {read}: {saved}");
+        }
     }
 
     /// CQ2: File > Quit from the viewer went back to the grid, EyeCanSee open: the close it sends
@@ -297,8 +418,8 @@ pub(crate) mod tests {
         assert!(h.app.viewing.is_some(), "File > Quit closed the viewer");
     }
 
-    /// CQ2: the red button of the update over the viewer: the helper waits for EyeCanSee to exit
-    /// (`update::apply`), and the close went back to the grid, so the update waited. It closes.
+    /// CQ2: the red button of the update over the viewer: the update is installed once EyeCanSee has
+    /// closed (`update::at_close`), and the close went back to the grid, so it waited. It closes.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn cq2_the_update_closes_eyecansee_over_the_viewer() {

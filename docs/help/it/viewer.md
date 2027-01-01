@@ -20,7 +20,7 @@ Con più file selezionati, Invio apre il primo, e il visore si muove solo tra qu
 | ←, Backspace, Pag↑ | Foto precedente |
 | Inizio, Fine | Prima, ultima foto |
 
-Le stesse voci sono nel menu **Visualizza** (Successivo, Precedente, Primo, Ultimo). Dopo l'ultima foto il visore si ferma; nelle [Opzioni](options.md) puoi farlo ricominciare dalla prima. Le foto vicine a quella mostrata vengono lette in anticipo, così si passa dall'una all'altra in fretta anche su un telefono o su un server.
+Le stesse voci sono nel menu **Visualizza** (Successivo, Precedente, Primo, Ultimo). Dopo l'ultima foto il visore si ferma; nelle [Opzioni](options.md) puoi farlo ricominciare dalla prima. Le foto vicine a quella mostrata vengono lette in anticipo, così si passa dall'una all'altra in fretta anche su un telefono o su un server. I modelli STEP, IGES e BREP si leggono solo quando ci arrivi, così uno lento non fa aspettare le foto vicine.
 
 ## Immagini molto grandi
 
@@ -55,7 +55,7 @@ Un panorama a 360° (da un drone, da un telefono o da una fotocamera a 360°) è
 - Ruotato o riflesso e non ancora salvato (vedi [Ruotare e riflettere](rotate.md)), o mentre misuri, un panorama si vede piatto. Le miniature, il carosello, il salvataggio, la copia e l'editor usano sempre la foto piatta.
 - Salvato capovolto o girato di lato, riflesso dall'alto in basso, o ritagliato, un panorama non lo è più: EyeCanSee toglie i suoi tag Photo Sphere, e il resto dei metadati resta. Rimpicciolito o ingrandito, o ribaltato da sinistra a destra, resta un panorama.
 
-Un panorama più grande di 8192 pixel si vede ridotto a 8192 (vedi Immagini molto grandi qui sopra): ingrandendo molto non si vedono altri dettagli.
+Un panorama più grande di 8192 pixel si vede ridotto a 8192 (vedi Immagini molto grandi qui sopra).
 
 ## Ingrandire
 
@@ -69,17 +69,17 @@ Una foto si apre adattata alla finestra, e una foto piccola alla sua grandezza v
 
 ## Copiare l'immagine
 
-**Ctrl + C** (anche **Modifica > Copia l'immagine** e il menu del tasto destro) mette negli appunti l'immagine intera, nelle sue dimensioni reali e ruotata come la vedi, per incollarla in un altro programma; il file non viene segnato per la copia. Su un'animazione o un TIFF a pagine copia il fotogramma o la pagina mostrati, su un panorama a 360° la foto piatta, su un modello 3D o un disegno CAD l'immagine che farebbe **Salva come…**. Per copiare il file stesso, da incollare in una cartella, usa **Modifica > Copia il file**. Su X11 un'immagine oltre 16 MB non può andare negli appunti: salvala con **Salva come…**.
+**Ctrl + C** (anche **Modifica > Copia l'immagine** e il menu del tasto destro) mette negli appunti l'immagine intera, nelle sue dimensioni reali e ruotata come la vedi, per incollarla in un altro programma; il file non viene segnato per la copia. Su un'animazione o un TIFF a pagine copia il fotogramma o la pagina mostrati, su un panorama a 360° la foto piatta, su un modello 3D o un disegno CAD l'immagine che farebbe **Salva come…**. Aspetta **Immagine copiata** nella barra di stato prima di passare all'altro programma; su Linux incolla prima di chiudere EyeCanSee. Per copiare il file stesso, da incollare in una cartella, usa **Modifica > Copia il file**. Su X11 un'immagine oltre 16 MB non può andare negli appunti: salvala con **Salva come…**.
 
 ## La barra di stato del visore
 
-In fondo: il nome del file, la sua posizione nella cartella (per esempio 12 / 51), le dimensioni in pixel (le sue, come nel pannello dei metadati, anche quando è mostrata ridotta, e per un disegno SVG quelle che dichiara), il peso su disco e la sua data: quella dello scatto se i metadati sono già stati letti nella griglia, altrimenti quella di modifica del file. Dopo una rotazione non ancora salvata dice anche **Modificata, non salvata**. A destra, su una foto, lo zoom con i suoi pulsanti e il cursore (vedi Ingrandire, sopra).
+In fondo: il nome del file, la sua posizione tra i file mostrati (per esempio 12 / 51), le dimensioni in pixel (le sue, come nel pannello dei metadati, anche quando è mostrata ridotta, e per un disegno SVG quelle che dichiara), il peso su disco e la sua data: quella dello scatto se i metadati sono già stati letti nella griglia, altrimenti quella di modifica del file. Dopo una rotazione non ancora salvata dice anche **Modificata, non salvata**; mentre il file si salva, anche dalla griglia, **Salvataggio in corso…**. A destra, su una foto, lo zoom con i suoi pulsanti e il cursore (vedi Ingrandire, sopra).
 
 Il pulsante **Tasti** a destra elenca i tasti di ciò che stai guardando (una foto, un video, un modello 3D o un disegno CAD) e quelli per passare a un altro file e per uscire, divisi in gruppi con un titolo (**Zoom e spostare**, **Altri file**, **Vista e uscire**…); con una finestra aperta sopra (un lavoro in corso, la guida, le Opzioni), anche i tasti di quella finestra, in cima sotto **Adesso**, dove vanno anche i tasti della Misura quando è accesa. I tasti dei file (copia, rinomina, elimina…) funzionano anche nel visore e sono in [Scorciatoie da tastiera](keyboard.md). L'elenco resta finché il mouse sta sul pulsante, o finché non ci fai clic di nuovo.
 
 ## La barra strumenti nel visore
 
-La barra strumenti tiene solo ciò che lavora sulla foto mostrata: ![Rinomina…](icon://text-cursor-input) **Rinomina…**, ![Elimina…](icon://trash) **Elimina…**, ![Ruota di 90° in senso antiorario](icon://rotate-ccw-square) e ![Ruota di 90° in senso orario](icon://rotate-cw-square) per ruotarla, ![Modifica immagine…](icon://square-pen) **Modifica immagine…**, ![Salva](icon://save) **Salva** e ![Salva come…](icon://file-output) **Salva come…**, poi i segnalibri e la barra degli indirizzi. Nuova cartella, taglia, copia, incolla e gli strumenti sono per la griglia; restano nei menu. Su un video o un file audio i pulsanti per le immagini restano al loro posto, grigi: passando col mouse su uno compare il motivo.
+La barra strumenti tiene solo ciò che lavora sulla foto mostrata: ![Rinomina…](icon://text-cursor-input) **Rinomina…**, ![Elimina…](icon://trash) **Elimina…**, ![Ruota di 90° in senso antiorario](icon://rotate-ccw-square) e ![Ruota di 90° in senso orario](icon://rotate-cw-square) per ruotarla, ![Modifica immagine…](icon://square-pen) **Modifica immagine…**, ![Salva](icon://save) **Salva** e ![Salva come…](icon://file-output) **Salva come…**, poi i segnalibri e la barra degli indirizzi. Nuova cartella, taglia, copia, incolla e gli strumenti sono per la griglia; restano nei menu. Su un video funzionano i pulsanti di rotazione, **Salva** e **Salva il fotogramma come…** (vedi [Ruotare e riflettere](rotate.md)); gli altri pulsanti per le immagini, e tutti su un file audio, sono grigi: passando col mouse su uno compare il motivo.
 
 ## Schermo intero
 

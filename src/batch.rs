@@ -17,11 +17,22 @@ use crate::meta_strip::Keep;
 use crate::source::{self, Store};
 use crate::transform::Turn;
 
+mod grown;
 mod made_dir;
 pub(crate) mod pages;
 pub(crate) mod pdf;
+mod picture;
 mod videos;
+#[cfg(test)]
+mod damaged;
+#[cfg(test)]
+mod on_stick;
+#[cfg(all(test, target_os = "linux"))]
+mod stick_full;
+#[cfg(test)]
+mod unplugged;
 
+use picture::{away, decodes, meta_too_large, picture, read_picture, saved_picture, too_large};
 use videos::video;
 
 // Moved to `batch_files.rs` (audit P.8); the rest of the program still finds them here.
@@ -161,6 +172,8 @@ pub struct Job {
     /// (`cad_layers`). The others as their file has them.
     pub layers: Arc<std::collections::HashMap<String, Vec<bool>>>,
     pub shown: Option<Vec<bool>>,
+    /// The picture being done was opened anyway, too large as it is (`view_memory::anyway`).
+    pub anyway: bool,
     /// Added to the names of the pictures really resized, before the extension (Resize:
     /// `Size::tag`); a picture left at its size keeps its name (`Job::named`).
     pub tag: String,
@@ -184,7 +197,7 @@ pub enum Drawn {
 
 impl Default for Job {
     fn default() -> Self {
-        Job { format: Some(Format::Jpeg), options: Options::default(), size: Size::Same, filter: Filter::Lanczos3, turn: Turn::default(), enlarge: false, video: None, audio: None, sound: None, base: String::new(), drawing: None, layers: Default::default(), shown: None, tag: String::new(), tag_turned: String::new(), page: "page".into(), one_pdf: None }
+        Job { format: Some(Format::Jpeg), options: Options::default(), size: Size::Same, filter: Filter::Lanczos3, turn: Turn::default(), enlarge: false, video: None, audio: None, sound: None, base: String::new(), drawing: None, layers: Default::default(), shown: None, anyway: false, tag: String::new(), tag_turned: String::new(), page: "page".into(), one_pdf: None }
     }
 }
 
@@ -254,6 +267,9 @@ pub const SKIP_NOT_AUTOCAD: &str = "drawing-skip-not-autocad";
 pub const SKIP_WOULD_LOSE: &str = "drawing-skip-would-lose";
 /// Over half the RAM once decoded (`view_memory`): left out, not asked about (Piero, 20/11/2026).
 pub const SKIP_TOO_LARGE: &str = "batch-skip-too-large";
+/// The copy asked for would be past the largest picture there is (`pixel_limit`), whatever the
+/// original: "name\u{1}w × h", the size of the copy (R13.2).
+pub(crate) const COPY_TOO_LARGE: &str = "batch-skip-copy-too-large";
 /// Saved, but its EXIF, XMP or IPTC was too large for a JPEG (#217).
 pub const META_TOO_LARGE: &str = "batch-meta-too-large";
 
@@ -315,7 +331,12 @@ struct Prepared {
 /// left out. `page`: as in `picture_made`.
 fn prepared(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling, page: bool) -> Result<Prepared, (&'static str, String)> {
     let real = &*crate::inside::real_name(bytes, name);
-    let mut image = crate::decode::decode_full_with(bytes, name, sibling).map_err(|e| match e.split_once('\u{1}') {
+    let mut image = crate::decode::decode_full_with(bytes, name, sibling).map_err(|crate::decode::Failed { text: e, damaged }| match e.split_once('\u{1}') {
+        // As a video FFmpeg cannot read, the library's text only in the log (D436).
+        _ if damaged => {
+            log!("job: {name} is damaged: {e}");
+            crate::fault::job_failed(name, crate::fault::JOB_UNREADABLE)
+        }
         Some((_, size)) if crate::pixel_limit::is_too_large(&e) => (crate::pixel_limit::TOO_LARGE, format!("{name}, {size}")),
         Some((id, file)) if crate::model_gltf::is_error(id) => crate::model_gltf::convert_error(id, file, name),
         _ => crate::fault::not_opened(name, e),
@@ -345,6 +366,7 @@ fn prepared(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling,
         image = image.crop_imm(x, y, cw, ch);
     }
     if (w, h) != (image.width(), image.height()) {
+        grown::can_be_made(&image, (w, h), name, crate::thumb_memory::ram(), job.anyway)?;
         image = image.resize_exact(w, h, job.filter.kind());
     }
     Ok(Prepared { image, cut, resized })
@@ -366,20 +388,23 @@ fn encoded(bytes: &[u8], name: &str, job: &Job, image: image::DynamicImage, cut:
         };
         return Ok((out, crate::ultrahdr::resized(bytes, image, job.turn, cut, &options, sidecar).map_err(failed)?, LeftOut::default()));
     }
+    // Cut, no picture of the whole original goes with it (`Original::edited`).
+    let cut = cut.is_some();
     // Encoded again, the file is the picture alone: the XMP of a gain map or a motion photo
-    // video it no longer has goes (`Original::alone`); a JPEG keeps Samsung's small trailer.
+    // video it no longer has goes (`Original::alone`); a JPEG not cut keeps Samsung's small trailer.
     let (out, options) = match job.format {
         // As "Save" writes them, at the original's quality (which would refuse a phone JPEG: it
         // writes over the original).
         None if jpeg => (name.to_string(), crate::encode::jpeg_quality::like(bytes, Options::default())),
         // Its small copy, if it has one, is of the picture before: `encoded_beside` refuses it.
         None if real == Some(Format::Tiff) => (name.to_string(), Options { format: Format::Tiff, ..Options::default() }),
-        None => return crate::save_back::encoded_beside(bytes, name, image, sidecar, job.turn).map(|(data, _)| (name.to_string(), data, LeftOut::default())).map_err(|e| inside_or_missing(name, &e)),
+        None => return crate::save_back::encoded_beside(bytes, name, image, sidecar, job.turn, cut).map(|(data, _)| (name.to_string(), data, LeftOut::default())).map_err(|e| inside_or_missing(name, &e)),
         Some(format) => (with_ext(name, format), Options { format, turn: Turn::default(), ..job.options }),
     };
-    let original = encode::Original::with_meta_beside(image, bytes, name, sidecar).alone().turned(job.turn);
+    let original = encode::Original::with_meta_beside(image, bytes, name, sidecar).changed(cut).part(cut).alone().turned(job.turn);
     let data = original.encode(&options).map_err(|e| pdf::refused(&out, name, e))?;
-    Ok((out, crate::save_back::with_samsung_tail_as(data, bytes, &options), original.left_out(&options)))
+    let data = if cut { data } else { crate::save_back::with_samsung_tail_as(data, bytes, &options) };
+    Ok((out, data, original.left_out(&options)))
 }
 
 /// Why a picture turned in its own format was not written: what it holds would be lost, or, for a
@@ -433,14 +458,23 @@ pub fn with_ext(name: &str, format: Format) -> String {
     ext(name, format.ext())
 }
 
-/// The name typed in Save as…, with the extension of `format` added when it has none ("photo"
-/// → "photo.jpg"): a file without one is not known as a picture. One typed is kept.
+/// The name typed in Save as…, with the extension of `format` added ("photo", "Sea 12.30" →
+/// "Sea 12.30.jpg"), unless it ends in that of a picture already, of this format or not (D555): a
+/// file without one is not known as a picture.
 pub fn typed_name(name: &str, format: Format) -> String {
     let name = name.trim().trim_end_matches('.');
     match name.rsplit_once('.') {
-        Some((stem, _)) if !stem.is_empty() => name.to_string(),
+        Some((stem, ext)) if !stem.is_empty() && (crate::decode::is_image(name) || ext.eq_ignore_ascii_case(format.ext())) => name.to_string(),
         _ => format!("{name}.{}", format.ext()),
     }
+}
+
+/// The name typed in Save as…, once the format is `format` instead of another: its extension in
+/// place of that of a format, and after a dot that is only in the name.
+pub fn renamed(name: &str, format: Format) -> String {
+    let name = name.trim().trim_end_matches('.');
+    let (usual, others) = Format::listed();
+    if usual.into_iter().chain(others).any(|f| typed_name(name, f) == name) { with_ext(name, format) } else { typed_name(name, format) }
 }
 
 fn ext(name: &str, ext: &str) -> String {
@@ -448,14 +482,14 @@ fn ext(name: &str, ext: &str) -> String {
     format!("{stem}.{ext}")
 }
 
-/// How the job is going, read by the window; `cancel` stops it after the image under way, and
-/// a video or audio file between two pieces of its download or upload (#74).
+/// How the job is going, read by the window; `cancel` stops it between two files, and the one under
+/// way between two pieces of its download or upload (#74, CONFOT).
 #[derive(Default)]
 pub struct Progress {
     pub done: AtomicUsize,
     pub total: AtomicUsize,
     pub current: Mutex<String>,
-    /// How far the video under way is, in thousandths.
+    /// How far the file under way is, in thousandths.
     pub part: AtomicU32,
     pub cancel: AtomicBool,
     /// Paths of the new files.
@@ -524,6 +558,22 @@ impl Progress {
         source::new_name_fits(self.to_windows.load(Ordering::Relaxed), name).then_some(()).ok_or((crate::fault::NAME_NOT_HERE, name.to_string()))
     }
 
+    /// The file under way not made for `e`, an error of one of `places`: said in the summary. That
+    /// of a phone gone or answering nothing, or of a disk unplugged, stops the work (`phone_gone`); a
+    /// disk unplugged with one file to make is said of it, by name.
+    async fn not_made(&self, places: &[(&Store, &str)], e: source::Error) {
+        let stores: Vec<&Store> = places.iter().map(|(op, _)| *op).collect();
+        let alone = (self.total.load(Ordering::Relaxed) < 2).then(|| self.current.lock().unwrap().clone());
+        let why = crate::mtp::stops(&stores, &e).await.or_else(|| crate::stick::stops(places, &e, alone.as_deref()));
+        self.failed.lock().unwrap().push(why.unwrap_or(e));
+    }
+
+    /// A phone of the work is gone or answers nothing, or a disk of it is unplugged (`not_made`): the
+    /// files left are not tried, as after Cancel (P267: each was, and was listed with that same reason).
+    fn phone_gone(&self) -> bool {
+        self.failed.lock().unwrap().iter().any(crate::mtp::unanswering)
+    }
+
     /// The originals' bytes and the new files', for the summary; `None` when one was not read.
     pub fn sizes(&self) -> Option<(u64, u64)> {
         (!self.bytes_unknown.load(Ordering::Relaxed)).then(|| (self.bytes_before.load(Ordering::Relaxed), self.bytes_after.load(Ordering::Relaxed)))
@@ -560,7 +610,7 @@ pub async fn run(op: &Store, paths: Vec<String>, to: Dest, job: Job, p: Arc<Prog
     let done = match made_dir::made(&out, dir, create, home).await {
         Ok((dest, new)) => {
             // On the heap: with it inside this one, a test's thread ran out of stack.
-            let done = Box::pin(work(op, paths, (&out, &dest), job, &p)).await;
+            let done = Box::pin(crate::replace::together(work(op, paths, (&out, &dest), job, &p))).await;
             if new && p.saved.lock().unwrap().is_empty() {
                 made_dir::unused(&out, &dest).await;
             }
@@ -580,7 +630,7 @@ async fn work(op: &Store, paths: Vec<String>, (out, dest): (&Store, &str), job: 
     let job = std::sync::Arc::new(job);
     let mut one_pdf = pdf::One::of(&job, p);
     for path in paths {
-        if p.cancel.load(Ordering::Relaxed) {
+        if p.cancel.load(Ordering::Relaxed) || p.phone_gone() {
             break;
         }
         let name = source::name(&path).to_string();
@@ -593,7 +643,7 @@ async fn work(op: &Store, paths: Vec<String>, (out, dest): (&Store, &str), job: 
                     p.saved.lock().unwrap().extend(saved);
                 }
                 Err(_) if p.cancel.load(Ordering::Relaxed) => break,
-                Err(e) => p.failed.lock().unwrap().push(e),
+                Err(e) => p.not_made(&[(op, &path), (out, dest)], e).await,
             }
             p.done.fetch_add(1, Ordering::Relaxed);
             continue;
@@ -613,7 +663,7 @@ async fn work(op: &Store, paths: Vec<String>, (out, dest): (&Store, &str), job: 
                 }
                 // Cancelled: neither saved nor "left out", the summary says where it stopped.
                 Err(_) if p.cancel.load(Ordering::Relaxed) => break,
-                Err(e) => p.failed.lock().unwrap().push(e),
+                Err(e) => p.not_made(&[(op, &path), (out, dest)], e).await,
             }
             p.done.fetch_add(1, Ordering::Relaxed);
             continue;
@@ -625,124 +675,17 @@ async fn work(op: &Store, paths: Vec<String>, (out, dest): (&Store, &str), job: 
         match done {
             Ok(()) => {}
             Err(_) if p.cancel.load(Ordering::Relaxed) => break,
-            Err(e) => p.failed.lock().unwrap().push(e),
+            Err(e) => p.not_made(&[(op, &path), (out, dest)], e).await,
         }
         p.done.fetch_add(1, Ordering::Relaxed);
+    }
+    // The file the phone went away at is one of those not done.
+    if p.phone_gone() {
+        p.done.fetch_sub(1, Ordering::Relaxed);
     }
     if let Some(one) = one_pdf {
         one.write(p, out, dest).await;
     }
-    Ok(())
-}
-
-/// `left` of the picture `name`, saved without what a JPEG has no room for (#217), as the summary
-/// says it (`Progress::left_out_meta`).
-fn meta_too_large(name: &str, left: LeftOut) -> Option<(&'static str, String)> {
-    left.any().then(|| (META_TOO_LARGE, format!("{name} ({})", left.parts(crate::encoders::AND))))
-}
-
-/// The picture `name` made by the job (new name, content, size of the original, what a JPEG
-/// left out) written into `dest` of `out` under a name not `taken`, and counted in `p`; `false` when
-/// it could not be, said in `p` too.
-async fn saved_picture(p: &Progress, (out, dest, taken): (&Store, &str, &mut HashSet<String>), name: &str, (new_name, data, before, left): (String, Vec<u8>, u64, LeftOut)) -> bool {
-    let new_name = source::free_name(taken, &new_name);
-    if let Err(e) = p.fits(&new_name) {
-        p.failed.lock().unwrap().push(e);
-        return false;
-    }
-    let after = data.len() as u64;
-    // A name taken since the names were read, at the start (by another program or computer): not
-    // written over, the picture goes under the first name free then (D17).
-    match crate::replace::write_beside(out, &format!("{dest}{new_name}"), data).await {
-        Ok(to) => {
-            taken.insert(source::name(&to).to_string());
-            p.sized(Some(before), Some(after));
-            p.saved.lock().unwrap().push(to);
-            p.left_out_meta.lock().unwrap().extend(meta_too_large(name, left));
-            // A drawing with frames in place of some pictures (audit 15/12 M.3): the summary says it.
-            if left.pictures {
-                p.frames_only.lock().unwrap().push(name.to_string());
-            }
-            true
-        }
-        Err(e) => {
-            p.failed.lock().unwrap().push(e);
-            false
-        }
-    }
-}
-
-/// The job decodes its pictures at full resolution: not Copy with the metadata, nor Export
-/// drawing (drawings have limits of their own). A picture too large for the memory is then left
-/// out, told before it is decoded (`read_decoded`), unless opened anyway before.
-fn decodes(job: &Job) -> bool {
-    !job.does_nothing() && job.drawing.is_none()
-}
-
-/// The bytes of the picture `path` that `job` decodes, unless too large for the memory
-/// (`view_memory::read_unless_too_large`: over 32 MB from the start of its file when it can be,
-/// `too_large`); all of it when opened anyway before (`view_memory::anyway`).
-async fn read_decoded(op: &Store, path: &str, job: &Job) -> Result<Vec<u8>, crate::view_memory::NotRead> {
-    if crate::view_memory::own_limits(path) || crate::view_memory::anyway(&job.base, path, false) {
-        return op.read(path).await.map_err(crate::view_memory::NotRead::Failed);
-    }
-    let (name, ram) = (source::name(path), crate::thumb_memory::ram());
-    crate::view_memory::read_unless_too_large(op, path, None, |bytes, size| too_large(job, (bytes, size, name), ram)).await
-}
-
-/// The memory the picture `bytes` (the start of a file of `size` bytes, or all of it) needs for
-/// `job`, when it is over half of `ram`: only turned, as `convert_with` turns it, so a JPEG turned
-/// without re-encoding never (`save_back::turn_too_large`, Piero, 21/11/2026); else decoded whole.
-fn too_large(job: &Job, (bytes, size, name): (&[u8], u64, &str), ram: u64) -> Option<u64> {
-    if job.format.is_none() && job.size == Size::Same {
-        return crate::save_back::turn_too_large(bytes, size, name, job.turn, ram);
-    }
-    crate::view_memory::estimate(bytes, size, name, crate::view_memory::Use::Whole).over_half(bytes.len(), size, name, ram)
-}
-
-/// A picture read for a job: a TIFF worked on page by page (`pages`), or the bytes of any other and
-/// of its sidecar (#24).
-type Read = Result<pages::Paged, (Vec<u8>, Option<Vec<u8>>)>;
-
-/// The picture at `path` (named `name`) read for `job`, and the size of its file.
-async fn read_picture(op: &Store, path: &str, name: &str, job: &Arc<Job>) -> Result<(Read, u64), source::Error> {
-    let bytes = match decodes(job) {
-        true => read_decoded(op, path, job).await.map_err(|e| match e {
-            crate::view_memory::NotRead::TooLarge(_) => (SKIP_TOO_LARGE, name.to_string()),
-            crate::view_memory::NotRead::Failed(e) => e,
-        })?,
-        false => op.read(path).await?,
-    };
-    let before = bytes.len() as u64;
-    let sidecar = crate::sidecar::read(op, path).await.map(|s| s.xmp);
-    let (n, j, anyway) = (name.to_string(), job.clone(), crate::view_memory::anyway(&job.base, path, false));
-    let read = tokio::task::spawn_blocking(move || pages::Paged::of(bytes, &n, sidecar, &j, anyway)).await;
-    read.map(|r| (r, before)).map_err(|e| crate::ffmpeg_files::failed(name, e.to_string()))
-}
-
-/// `work` on the picture at `path`, away from the runtime's threads: given `job` with the layers
-/// shown of a drawing, and what reads the files beside it. Cancel (`p`) also stops a HEIC encoded
-/// (#416).
-async fn away<T: Send + 'static>(op: &Store, path: &str, job: &Job, p: &Arc<Progress>, work: impl FnOnce(&Job, crate::model::Sibling) -> Result<T, source::Error> + Send + 'static) -> Result<T, source::Error> {
-    let mut j = job.clone();
-    j.shown = j.layers.get(path).cloned();
-    let (sibling, local) = (crate::loader::siblings(op.clone(), path.to_string()), crate::occt::local(op, path));
-    let q = p.clone();
-    let done = tokio::task::spawn_blocking(move || crate::heic_write::stopping_when(move || q.cancel.load(Ordering::Relaxed), || crate::occt::from_file_as(local, crate::occt_engine::Use::Batch, || work(&j, &sibling)))).await;
-    done.unwrap_or_else(|e| Err(crate::ffmpeg_files::failed(source::name(path), e.to_string())))
-}
-
-/// The picture at `path` (named `name`) after `job`, written where `to` says and counted in `p`; a
-/// TIFF of several pages page by page (`pages`). `Err`: nothing made of it.
-async fn picture(op: &Store, path: &str, name: String, job: &Arc<Job>, p: &Arc<Progress>, to: (&Store, &str, &mut HashSet<String>)) -> Result<(), source::Error> {
-    let (read, before) = read_picture(op, path, &name, job).await?;
-    let (bytes, sidecar) = match read {
-        Ok(paged) => return pages::run(paged, job, p, to).await,
-        Err(whole) => whole,
-    };
-    let n = name.clone();
-    let (new_name, data, left) = away(op, path, job, p, move |j, sibling| convert_with(&bytes, &n, j, sibling, sidecar.as_deref())).await?;
-    saved_picture(p, to, &name, (new_name, data, before, left)).await;
     Ok(())
 }
 
@@ -762,9 +705,9 @@ mod tests {
         // The names read at the start: none. Then "a.png" made by another program.
         let mut taken = std::collections::HashSet::new();
         std::fs::write(dir.join("a.png"), b"made after the start").unwrap();
-        let p = super::Progress::default();
+        let p = super::Arc::new(Progress::default());
         let made = ("a.png".to_string(), b"converted".to_vec(), 9, Default::default());
-        tokio::runtime::Runtime::new().unwrap().block_on(super::saved_picture(&p, (&out, "", &mut taken), "a.jpg", made));
+        tokio::runtime::Runtime::new().unwrap().block_on(super::saved_picture(&p, 1000, (&out, "", &mut taken), "a.jpg", made)).unwrap();
         let read = |n: &str| std::fs::read(dir.join(n)).ok();
         let (there, beside) = (read("a.png"), read("a (2).png"));
         let (saved, failed) = (p.saved.lock().unwrap().clone(), p.failed.lock().unwrap().clone());
@@ -775,7 +718,7 @@ mod tests {
     }
 
     /// D17 (16/12): a video and an audio file converted by the real FFmpeg through `run`, on this
-    /// computer: each new file is first taken empty with `create_new` (`Output::free`, its handle
+    /// computer: each new file is first made empty and hidden with `create_new` (`Output::free`, its handle
     /// closed before FFmpeg starts, as Windows needs), and FFmpeg's `-y` writes it whole. Clips
     /// made here by FFmpeg (a test pattern and a tone).
     /// `cargo test --release convert_through_names_taken_first_live -- --ignored --nocapture`
@@ -785,10 +728,8 @@ mod tests {
         use std::sync::Arc;
         crate::ffmpeg::start_probe(|| {});
         crate::ffmpeg::start_copy_probe(|| {});
-        while crate::ffmpeg::probed().is_none() || crate::ffmpeg::copy_probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let program = crate::ffmpeg::probed().unwrap().program.clone();
+        crate::test_wait::probed(crate::ffmpeg::copy_probed);
+        let program = crate::test_wait::probed(crate::ffmpeg::probed).program.clone();
         let dir = std::env::temp_dir().join(format!("eyecansee-convert-live-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -834,7 +775,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("out")).unwrap();
         let script = dir.join("ffmpeg");
-        std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexec ffmpeg \"$@\"\n", dir.join("ran").display())).unwrap();
+        std::fs::write(&script, format!("#!/bin/sh\ncase \"$*\" in *-progress*) printf '%s\\n' \"$@\" > '{}';; esac\nexec ffmpeg \"$@\"\n", dir.join("ran").display())).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let op = super::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let probe = crate::ffmpeg::Probe { program: script, video: vec!["mpeg4"], card: Vec::new(), audio: vec!["aac".into()] };
@@ -861,11 +802,24 @@ mod tests {
         let p = Arc::new(Progress::default());
         let preview = tokio::runtime::Runtime::new().unwrap().block_on(async {
             let input = Input::fetch(op, name, (op, "out/"), &p).await.unwrap();
-            let output = Output::free(op, "out/", new, new).await.unwrap();
+            let mut output = Output::free(op, "out/", new, new, input.aside).await.unwrap();
+            let hidden = output.file.to_string_lossy().into_owned();
             let tracks = crate::ffmpeg_tracks::Tracks::read(std::path::Path::new("ffmpeg"), &input.file);
-            run_ffmpeg(probe, v, &job, &input, &output, (&[], &tracks), put).await.unwrap()
+            let kept = run_ffmpeg(probe, v, &job, &input, &output, (&[], &tracks), put).await.unwrap();
+            // Closed by `tags_not_written_lose_nothing`, only while the tags are written; whether it
+            // was is tried here, by the test's own thread (`as_a_user`), and left as the file `closed`.
+            match std::fs::File::create(dir.join("out/tried")) {
+                Ok(_) => std::fs::remove_file(dir.join("out/tried")).unwrap(),
+                Err(_) => std::fs::write(dir.join("closed"), "").unwrap(),
+            }
+            std::fs::set_permissions(dir.join("out"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            crate::ffmpeg_files::send(op, std::slice::from_mut(&mut output), &input.phases, Ok::<(), String>(()), |e| e).await.unwrap();
+            (kept, hidden, output.file.to_string_lossy().into_owned())
         });
-        (preview, std::fs::read_to_string(dir.join("ran")).unwrap().lines().map(String::from).collect())
+        // The hidden file FFmpeg wrote, told by the name it got once whole.
+        let (kept, hidden, file) = preview;
+        assert!(hidden.contains(".eyecansee-paste-") && hidden != file, "{hidden}");
+        (kept, std::fs::read_to_string(dir.join("ran")).unwrap().lines().map(|a| if a == hidden { file.clone() } else { a.to_string() }).collect())
     }
 
     /// `converted_with` the preview written as Convert writes it.
@@ -1124,7 +1078,7 @@ mod tests {
         let Some((dir, op, probe)) = ffmpeg_folder("data-full") else { return };
         gps_clip(&dir);
         /// Writes a few bytes over the new file, then stops: a made-up full disk.
-        fn cut_off(_: &std::path::Path, copy: &std::path::Path) -> std::io::Result<DataTracks> {
+        fn cut_off(_: &std::path::Path, copy: &std::path::Path, _: &AtomicBool) -> std::io::Result<DataTracks> {
             std::fs::write(copy, b"cut off")?;
             Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "no space left on device"))
         }
@@ -1137,6 +1091,30 @@ mod tests {
             assert!(whole && about.contains("Video: ") && !about.contains("Data: "), "{new}: {about}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Audit V.1 of the 0.80.0: Cancel while the data tracks are copied into the new file ends the
+    /// work there: FFmpeg does not make the file again without them, and no file is left.
+    #[cfg(unix)]
+    #[test]
+    fn cancel_while_the_data_tracks_are_copied() {
+        use crate::ffmpeg_files::{Input, Output, send};
+        let Some((dir, op, probe)) = ffmpeg_folder("data-cancel") else { return };
+        gps_clip(&dir);
+        let v = crate::ffmpeg::Video { container: 0, encoder: "mpeg4", quality: crate::ffmpeg::Quality::Medium, audio: true, meta: true };
+        let job = Job { video: Some(v.clone()), ..Default::default() };
+        let r = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let input = Input::fetch(&op, "gps.mp4", (&op, "out/"), &Arc::new(Progress::default())).await.unwrap();
+            let mut output = Output::free(&op, "out/", "a.mp4", "a.mp4", input.aside).await.unwrap();
+            let put = crate::audio_job::Put { data: crate::mp4_data::tests::cancelled, ..crate::audio_job::PUT };
+            let r = run_ffmpeg(&probe, &v, &job, &input, &output, (&[], &Default::default()), put).await;
+            send(&op, std::slice::from_mut(&mut output), &input.phases, r.map(|_| ()), |e| e).await
+        });
+        let left = std::fs::read_dir(dir.join("out")).unwrap().count() > 0;
+        std::fs::remove_dir_all(&dir).unwrap();
+        // The copy's own error: that of an FFmpeg run again and stopped would be "cancelled".
+        assert_eq!(r, Err(std::io::Error::from(std::io::ErrorKind::Interrupted).to_string()));
+        assert!(!left, "the new file left");
     }
 
     /// The reviewer, 19/12 (VTR): the `meta` tracks of a phone (the timed metadata of an iPhone
@@ -1162,6 +1140,97 @@ mod tests {
         let camera = crate::mp4_data::has_data_tracks(&dir.join("phone.mp4"));
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(!camera, "Copy without audio would take it for a camera's data");
+    }
+
+    /// #457: a phone's video converted, or copied with the metadata, had its title where Windows'
+    /// File Explorer does not look. Now the classic tags are there, with the phone's own keys and
+    /// the tags added on the way; with Keep the metadata off, neither. All made up.
+    #[cfg(unix)]
+    #[test]
+    fn classic_tags_and_the_phones() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("tags") else { return };
+        clip(&dir, "plain.mp4", None);
+        let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-i", "plain.mp4", "-c", "copy", "-metadata", "title=Made-up title", "-metadata", "com.android.version=99", "-movflags", "+use_metadata_tags", "phone.mp4"]).status();
+        assert!(made.unwrap().success());
+        let mp4 = Video { container: 0, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: true };
+        let cases = [("a.mp4", mp4.clone(), true), ("b.mov", Video { container: 3, encoder: "copy", ..mp4.clone() }, true), ("c.mp4", Video { meta: false, ..mp4 }, false)];
+        let mut got = Vec::new();
+        for (new, v, _) in &cases {
+            converted(&dir, &op, &probe, ("phone.mp4", new), v, Turn::default());
+            let (about, whole) = read_by_ffmpeg(&dir.join("out").join(new));
+            let bytes = std::fs::read(dir.join("out").join(new)).unwrap();
+            // The title in the box File Explorer reads: `©nam`, then its `data` box.
+            let classic = bytes.windows(8).enumerate().any(|(i, w)| w[..4] == *b"\xA9nam" && bytes[i + 8..].starts_with(b"data"));
+            got.push((*new, classic, about.contains("com.android.version: 99"), whole));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, cases.map(|(new, _, kept)| (new, kept, kept, true)));
+    }
+
+    /// R21.1 (D508): a picture written as a text among the tags of a video does not go into one whose
+    /// frames are encoded again, whatever its container, nor for a moment into an MP4 (FFmpeg is told
+    /// not to write it); the other tags do, and all of them where the streams are copied. All made up.
+    #[cfg(unix)]
+    #[test]
+    fn r21_1_a_picture_among_the_tags_goes_into_no_converted_video() {
+        use crate::ffmpeg::{Quality, Video};
+        let Some((dir, op, probe)) = ffmpeg_folder("picture-tag") else { return };
+        clip(&dir, "plain.mp4", None);
+        let picture = format!("com.example.text={}", "QUJD".repeat(400));
+        let made = std::process::Command::new("ffmpeg").current_dir(&dir).args(["-v", "error", "-i", "plain.mp4", "-c", "copy", "-metadata", "title=Made-up title", "-metadata", &picture, "-movflags", "+use_metadata_tags", "phone.mp4"]).status();
+        assert!(made.unwrap().success());
+        let video = |container, encoder| Video { container, encoder, quality: Quality::Medium, audio: true, meta: true };
+        let cases = [("a.mkv", video(1, "mpeg4"), false), ("b.mp4", video(0, "mpeg4"), false), ("c.mkv", video(1, "copy"), true)];
+        let mut got = Vec::new();
+        for (new, v, _) in &cases {
+            let ran = converted(&dir, &op, &probe, ("phone.mp4", new), v, Turn::default());
+            let (about, whole) = read_by_ffmpeg(&dir.join("out").join(new));
+            let told = ran.windows(2).any(|a| a == ["-metadata", "com.example.text="]);
+            got.push((*new, about.contains("QUJDQUJD"), !told, about.contains("Made-up title"), whole));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, cases.map(|(new, _, kept)| (new, kept, kept, true, true)));
+    }
+
+    /// #457 (Piero's rule: the original's metadata always go into the new file): when the classic tags
+    /// cannot be written, here because no file can be made in the folder any more, the video is saved
+    /// as FFmpeg made it, with the phone's keys, the place, the date, the title and the rotation, as
+    /// before them. The first way FFmpeg wrote the classic tags alone, and lost the keys. All made up.
+    #[cfg(unix)]
+    #[test]
+    fn tags_not_written_lose_nothing() {
+        crate::test_skip::as_a_user();
+        use crate::ffmpeg::{Quality, Video};
+        use std::os::unix::fs::PermissionsExt;
+        let Some((dir, op, mut probe)) = ffmpeg_folder("tags-closed") else { return };
+        clip(&dir, "plain.mp4", None);
+        let tags = ["title=Made-up title", "com.android.version=99", "com.apple.quicktime.make=FakeMake", "location=+01.2345+002.3456/", "creation_time=2001-02-03T04:05:06Z"];
+        let mut make = std::process::Command::new("ffmpeg");
+        make.current_dir(&dir).args(["-v", "error", "-i", "plain.mp4", "-c", "copy"]);
+        assert!(make.args(tags.iter().flat_map(|t| ["-metadata", t])).args(["-movflags", "+use_metadata_tags", "phone.mp4"]).status().unwrap().success());
+        // Turned by our own code: the FFmpeg of the CI, 4.4, has no `-display_rotation`.
+        let mut phone = std::fs::OpenOptions::new().read(true).write(true).open(dir.join("phone.mp4")).unwrap();
+        assert!(crate::mp4::turn_file(&mut phone, 1).unwrap());
+        // FFmpeg, then the folder closed to new files.
+        let closing = dir.join("closing");
+        std::fs::write(&closing, format!("#!/bin/sh\nffmpeg \"$@\"\nr=$?\nchmod 555 '{}'\nexit $r\n", dir.join("out").display())).unwrap();
+        std::fs::set_permissions(&closing, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("ran"), "").unwrap();
+        probe.program = closing;
+        let mut got = Vec::new();
+        for (new, container) in [("a.mp4", 0), ("b.mov", 3)] {
+            let v = Video { container, encoder: "copy", quality: Quality::Medium, audio: true, meta: true };
+            converted(&dir, &op, &probe, ("phone.mp4", new), &v, Turn::default());
+            let closed = std::fs::remove_file(dir.join("closed")).is_ok();
+            let file = dir.join("out").join(new);
+            let (about, whole) = read_by_ffmpeg(&file);
+            let classic = std::fs::read(&file).unwrap().windows(4).any(|w| w == b"\xA9nam");
+            let lost: Vec<&str> = ["Made-up title", "com.android.version: 99", "FakeMake", "+01.234", "2001-02-03T04:05:06", "rotation of -90"].into_iter().filter(|t| !about.contains(t)).collect();
+            got.push((new, closed, whole, classic, lost));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, [("a.mp4", true, true, false, Vec::new()), ("b.mov", true, true, false, Vec::new())]);
     }
 
     /// Every file of `EYECANSEE_META_IN` converted to JPEG, PNG, WebP, TIFF and AVIF into
@@ -1271,6 +1340,7 @@ mod tests {
     #[test]
     fn a_destination_that_cannot_be_listed_stops_the_work() {
         use std::os::unix::fs::PermissionsExt;
+        crate::test_skip::as_a_user();
         let dir = std::env::temp_dir().join(format!("eyecansee-unlisted-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("out")).unwrap();
@@ -1278,12 +1348,6 @@ mod tests {
         std::fs::write(dir.join("a.png"), file(&img, image::ImageFormat::Png)).unwrap();
         std::fs::write(dir.join("out/a.png"), b"the one that is there").unwrap();
         std::fs::set_permissions(dir.join("out"), std::fs::Permissions::from_mode(0o300)).unwrap();
-        // Who may read every folder whatever its permissions (root, as in a container) cannot
-        // make this one unreadable: nothing to try there.
-        if std::fs::read_dir(dir.join("out")).is_ok() {
-            std::fs::remove_dir_all(&dir).unwrap();
-            return;
-        }
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let p = Arc::new(Progress::default());
         let to = Dest { op: op.clone(), dir: "out/".into(), create: false, home: false };
@@ -1381,7 +1445,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let size = crate::thumb_memory::ram() / 64;
         assert!(size > crate::view_memory::ONCE, "read from its start");
-        std::fs::File::create(dir.join("huge.cr3")).unwrap().set_len(size).unwrap();
+        // A small file stands for it: on Windows one of that size takes its room on the disk.
+        let small = 2 * crate::view_memory::HEAD;
+        std::fs::write(dir.join("huge.cr3"), vec![0; small as usize]).unwrap();
+        crate::test_folders::EACH_BYTE.set(size.div_ceil(small));
         let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(40, 30, |x, y| image::Rgb([x as u8, y as u8, 9])));
         std::fs::write(dir.join("a.png"), file(&img, image::ImageFormat::Png)).unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
@@ -1398,6 +1465,35 @@ mod tests {
         let copy = Job { format: None, ..Default::default() };
         assert!(copy.does_nothing() && !decodes(&copy));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Copy with the metadata decodes nothing, but reads the file whole: one larger than half the
+    /// memory of this computer by itself is left out before it is read (a small file stands for it).
+    #[test]
+    fn a_copy_larger_than_the_memory_left_out() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-batch-large-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = 2 * crate::view_memory::HEAD;
+        std::fs::write(dir.join("huge.cr3"), vec![0; small as usize]).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let copied = |each: u64| {
+            crate::test_folders::EACH_BYTE.set(each);
+            crate::source::BYTES_READ.with(|n| n.set(0));
+            let p = Arc::new(Progress::default());
+            let to = Dest { op: op.clone(), dir: "out/".into(), create: true, home: false };
+            rt.block_on(run(&op, vec!["huge.cr3".to_string()], to, Job { format: None, ..Default::default() }, p.clone()));
+            let failed = p.failed.lock().unwrap().clone();
+            (failed, crate::source::BYTES_READ.with(std::cell::Cell::get))
+        };
+        let (failed, read) = copied(crate::thumb_memory::ram().div_ceil(small));
+        let (whole, _) = copied(1);
+        let same = std::fs::read(dir.join("out/huge.cr3")).map(|b| b.len() as u64).ok();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(failed, [(SKIP_TOO_LARGE, "huge.cr3".to_string())]);
+        assert!(read <= crate::view_memory::HEAD, "{read} bytes read");
+        assert_eq!((whole, same), (vec![], Some(small)));
     }
 
     /// Convert with only a turn (#177): a JPEG turned without re-encoding is never left out for
@@ -1420,6 +1516,11 @@ mod tests {
         assert_eq!(too_large(&turned, (&not, len(&not) + 1, "a.jpg"), 0), None, "its start only");
         assert!(too_large(&converted, (&fits, len(&fits), "a.jpg"), 0).is_some());
         assert_eq!(too_large(&converted, (&fits, len(&fits), "a.jpg"), 1 << 40), None);
+        // Made smaller, a phone photo that stays an Ultra HDR has its gain map decoded too.
+        let hdr = crate::ultrahdr::tests::sample(64, 48);
+        let smaller = |meta| Job { format: None, size: Size::Long(20), options: Options { meta, ..Default::default() }, ..Default::default() };
+        let need = |meta| too_large(&smaller(meta), (&hdr, len(&hdr), "a.jpg"), 0).unwrap();
+        assert!(need(Keep::All) > need(Keep::Nothing));
         let png = file(&DynamicImage::new_rgb8(8, 8), image::ImageFormat::Png);
         assert!(too_large(&turned, (&png, len(&png), "a.png"), 0).is_some());
     }
@@ -1609,7 +1710,7 @@ mod tests {
     // `notes/test-files` is the developer's private collection: the tests that read it are left out on
     // purpose (`#[ignore]`). The public zips of the `test-files` release hold other files.
     /// The real Ultra HDR photos halved as JPEG (#65): the Apple one of the test files
-    /// (`notes/test-files/online/telefono`) and the Pixel 7a Motion Photo of `EYECANSEE_SAMPLES`
+    /// (`notes/test-files/online/telefono`) and a Pixel's Motion Photo of `EYECANSEE_SAMPLES`
     /// (the same folder), written to `EYECANSEE_SAMPLES_OUT` to look at. Each stays Ultra HDR with
     /// its gain map halved, MPF lengths adding up to the file, and no video after it.
     #[test]
@@ -1619,7 +1720,13 @@ mod tests {
         let out_dir = std::env::var("EYECANSEE_SAMPLES_OUT").expect("EYECANSEE_SAMPLES_OUT");
         let samples = std::env::var("EYECANSEE_SAMPLES").expect("EYECANSEE_SAMPLES");
         let apple = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("notes/test-files/online/telefono/apple_gainmap_new.jpg");
-        for path in [apple, std::path::Path::new(&samples).join("PXL_20250327_052203484.MP.jpg")] {
+        // Found by what they are: a real name says when the photo was taken.
+        let with_video = |p: &std::path::PathBuf| {
+            p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("PXL_"))
+                && std::fs::read(p).is_ok_and(|b| crate::ultrahdr::is(&b) && b.windows(4).any(|w| w == b"ftyp"))
+        };
+        let pixel = std::fs::read_dir(&samples).unwrap().map(|f| f.unwrap().path()).find(with_video).expect("an Ultra HDR Motion Photo");
+        for path in [apple, pixel] {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
             let bytes = std::fs::read(&path).unwrap();
             let (w, h) = image::load_from_memory(&bytes).unwrap().dimensions();
@@ -1696,10 +1803,10 @@ mod tests {
         assert_eq!(convert(b"IN;PU0,0;PD100,100;", "p.plt", &job).unwrap_err().0, SKIP_NOT_AUTOCAD);
         // A drawing that does not open (a text file renamed, R13 of 2026-11-21) is said as by
         // the other exports, with why, in the summary as in Copy; the library's text is in the log.
-        let (id, detail) = convert(b"Questo non e un disegno DWG.\n", "rotto.dwg", &Job { drawing: Some(Drawn::Cad(crate::cad_convert::Target::Dxf)), ..Default::default() }).unwrap_err();
-        assert!(id == crate::fault::NOT_OPENED && detail.starts_with("rotto.dwg\u{1}"), "{id} {detail}");
+        let (id, detail) = convert(b"This is not a DWG drawing.\n", "broken.dwg", &Job { drawing: Some(Drawn::Cad(crate::cad_convert::Target::Dxf)), ..Default::default() }).unwrap_err();
+        assert!(id == crate::fault::NOT_OPENED && detail.starts_with("broken.dwg\u{1}"), "{id} {detail}");
         let (shown, copied) = crate::batch_summary::item(&crate::i18n::I18n::new("it"), id, &detail, false);
-        assert!(crate::save_dialogs::plain(&shown) == "Impossibile aprire rotto.dwg: il file è rovinato o non si legge" && copied == shown, "{shown} / {copied}");
+        assert!(crate::save_dialogs::plain(&shown) == "Impossibile aprire broken.dwg: il file è rovinato o non si legge" && copied == shown, "{shown} / {copied}");
     }
 
     /// Audit 15/12 M.3: Export drawing and Convert and resize saved a drawing with frames in place
@@ -1742,16 +1849,73 @@ mod tests {
         assert!(!svg.contains("#ff0000") && svg.contains("#00ff00"));
     }
 
-    /// A name typed without extension gets the format's; one typed is kept.
+    /// A name typed gets the extension of the format, unless it ends in that of a picture already
+    /// (D555): "Sea 12.30" was saved so, and not known as a picture afterwards.
     #[test]
     fn typed_name_gets_the_extension() {
         use super::{Format, typed_name};
-        assert_eq!(typed_name("salva-come", Format::Jpeg), "salva-come.jpg");
-        assert_eq!(typed_name(" salva-come. ", Format::Png), "salva-come.png");
+        assert_eq!(typed_name("save-as", Format::Jpeg), "save-as.jpg");
+        assert_eq!(typed_name(" save-as. ", Format::Png), "save-as.png");
         assert_eq!(typed_name(".hidden", Format::Png), ".hidden.png");
-        assert_eq!(typed_name("foto.JPEG", Format::Jpeg), "foto.JPEG");
-        assert_eq!(typed_name("v1.2", Format::Webp), "v1.2");
+        for kept in ["photo.JPEG", "photo.png", "photo.svg", "photo.cr2"] {
+            assert_eq!(typed_name(kept, Format::Jpeg), kept);
+        }
+        for (name, format, whole) in [("v1.2", Format::Webp, "v1.2.webp"), ("Sea 12.30", Format::Jpeg, "Sea 12.30.jpg"), ("clip.mp4", Format::Gif, "clip.mp4.gif"), ("a.pdf", Format::Pdf, "a.pdf")] {
+            assert_eq!(typed_name(name, format), whole);
+        }
+        // Whatever the parts it is built with, each format keeps its own.
+        let (usual, others) = Format::listed();
+        for f in usual.into_iter().chain(others) {
+            let name = format!("photo.{}", f.ext());
+            assert_eq!(typed_name(&name, f), name);
+        }
     }
+
+    /// The format changed after the name was typed: the extension of a format goes, what comes
+    /// after a dot in the name stays.
+    #[test]
+    fn the_name_typed_in_another_format() {
+        use super::{Format, renamed};
+        let cases = [("photo.jpg", Format::Png, "photo.png"), ("a.b.JPEG", Format::Pdf, "a.b.pdf"), ("photo.pdf", Format::Jpeg, "photo.jpg"), ("Sea 12.30", Format::Png, "Sea 12.30.png"), ("photo", Format::Webp, "photo.webp")];
+        for (name, format, whole) in cases {
+            assert_eq!(renamed(name, format), whole);
+        }
+    }
+
+    /// The names of the pictures a Convert puts in a folder of this computer are written to the disk
+    /// together, as a paste does; on a USB stick, which may be pulled out, after each picture.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_names_of_a_convert_go_to_the_disk_together() {
+        use super::*;
+        use crate::source::fat_names::steps;
+        let dir = std::env::temp_dir().join(format!("eyecansee-batch-together-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("stick")).unwrap();
+        std::fs::create_dir_all(dir.join("disk")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        crate::stick::pretend::plug(&dir.join("stick"));
+        steps::watch(&dir);
+        let paths: Vec<String> = (0..5).map(|n| format!("{n}.png")).collect();
+        for path in &paths {
+            DynamicImage::new_rgb8(8, 6).save(dir.join(path)).unwrap();
+        }
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let written = |to: &str| {
+            let p = Arc::new(Progress::default());
+            let dest = Dest { op: op.clone(), dir: format!("{to}/"), create: false, home: false };
+            rt.block_on(run(&op, paths.clone(), dest, Job { format: Some(Format::Jpeg), ..Job::default() }, p.clone()));
+            assert_eq!((p.failed.lock().unwrap().len(), p.saved.lock().unwrap().len()), (0, 5), "{to}");
+            let folder = format!("folder {to}");
+            steps::taken(&dir).iter().filter(|s| **s == folder).count()
+        };
+        let (disk, stick) = (written("disk"), written("stick"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(disk, 1, "the folder on a disk");
+        assert!(stick >= 5, "the folder on a stick, written {stick} times");
+    }
+
     /// A picture converted to JPEG whose EXIF has no room in it is saved, and said (#217); the
     /// same picture to PNG keeps it.
     #[test]

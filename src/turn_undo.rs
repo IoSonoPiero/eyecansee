@@ -37,7 +37,10 @@ impl Steps {
     pub fn undo(&mut self, path: &str, now: Turn) -> Option<Turn> {
         let step = self.back.last().copied().filter(|s| path == self.path && s.1 == now);
         let Some(step) = step else {
-            *self = Steps::default();
+            // One undo too many leaves what can be done again (D563).
+            if !(self.back.is_empty() && self.can_redo(path, now)) {
+                *self = Steps::default();
+            }
             return None;
         };
         self.back.pop();
@@ -45,10 +48,14 @@ impl Steps {
         Some(step.0)
     }
 
+    /// Ctrl+Y on `path`, now turned `now`, has a step to do again.
+    fn can_redo(&self, path: &str, now: Turn) -> bool {
+        path == self.path && self.ahead.last().is_some_and(|s| s.0 == now)
+    }
+
     /// The turn to show after Ctrl+Y on `path`, now turned `now`.
     pub fn redo(&mut self, path: &str, now: Turn) -> Option<Turn> {
-        let step = self.ahead.last().copied().filter(|s| path == self.path && s.0 == now)?;
-        self.ahead.pop();
+        let step = if self.can_redo(path, now) { self.ahead.pop()? } else { return None };
         self.back.push(step);
         Some(step.1)
     }
@@ -71,7 +78,7 @@ impl App {
         self.turn = Turn::default();
         self.save_ready = None;
         self.ffmpeg_not_for_save();
-        let after = (self.after_turn.take(), self.after_save.take().map(|l| l.after));
+        let after = (self.after_turn.take(), self.after_save.take().and_then(|l| l.after));
         if let Some(after) = after.0.or(after.1) {
             self.run_after(ctx, after);
         }
@@ -112,7 +119,8 @@ impl App {
             (redo, i.consume_key(Modifiers::COMMAND, Key::Z))
         });
         let Some(path) = self.files().get(current).map(|f| f.path.clone()) else { return };
-        if (redo || undo) && !self.turn.is_none() && self.told_being_saved(&path) {
+        let changes = if redo { self.turn_steps.can_redo(&path, self.turn) } else { undo && !self.turn.is_none() };
+        if changes && self.told_being_saved(&path) {
             return;
         }
         let turned = if redo {
@@ -143,10 +151,8 @@ mod tests {
         assert_eq!(s.undo("p", b), Some(a));
         assert_eq!(s.undo("p", a), Some(Turn::default()));
         assert_eq!(s.undo("p", Turn::default()), None, "nothing more");
-        assert_eq!(s.redo("p", Turn::default()), None, "forgotten with the undo that found nothing");
-        s.done("p", Turn::default(), a);
-        s.done("p", a, b);
-        assert_eq!(s.undo("p", b), Some(a));
+        // An undo too many forgets nothing (audit 30/12 N30.d2).
+        assert_eq!(s.redo("p", Turn::default()), Some(a), "still to be done again after the undo that found nothing");
         assert_eq!(s.redo("p", a), Some(b));
         // A new turn after an undo: what was ahead is gone.
         assert_eq!(s.undo("p", b), Some(a));

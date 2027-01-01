@@ -6,6 +6,8 @@ use eframe::egui::ColorImage;
 
 use crate::source::{self, File, Listing};
 
+// `Listed` is over twice the others: a few hundred bytes for each message on its way, soon taken.
+#[allow(clippy::large_enum_variant)]
 pub enum Msg {
     /// A folder read (`Loader::list`): source base, folder and its listing.
     Listed(String, String, Result<Listing, source::Error>),
@@ -64,9 +66,14 @@ pub enum Msg {
     /// The picture of a page (Save in another format, the editor), with the number it was asked
     /// with (`convert::ask`): the original decoded, its preview with its halved copies and file size.
     Original(u64, Result<(Arc<crate::encode::Original>, crate::mipmap::Halved, u64), String>),
-    /// The editor's result for the clipboard.
-    /// The result for Copy, or why it could not be made (audit 5.15).
-    EditCopy(Result<ColorImage, String>),
+    /// The file of the picture the editor asked for with that number, sent before it: its bytes, and
+    /// what it was as they were read. Not of a TIFF of several pages.
+    EditRead(u64, Arc<Vec<u8>>, crate::replace::seen::Seen),
+    /// The editor's result for the clipboard, for Copy, or why it could not be made (audit 5.15), with
+    /// the number of the page that asked for it.
+    EditCopy(u64, Result<ColorImage, String>),
+    /// The editor's copy of this number offered to the compositor, or why not (`edit_page::own_source`).
+    EditOffered(u64, Result<(), String>),
     /// The colour the editor's eyedropper took from the screen (`eyedropper::pick`).
     EditPicked(Result<[u8; 3], String>),
     /// The viewer's image put on the clipboard, offered to the compositor, or why not (#430).
@@ -108,11 +115,17 @@ pub enum Msg {
     /// The image encoded with the options of `generation`, and the encoded file decoded back with
     /// its halved copies (`None`: no decoder for that format in this build).
     Encoded(u64, Result<(Arc<Vec<u8>>, Option<crate::mipmap::Halved>), String>),
-    /// The converted image written: the path asked for, and the path written or an error.
-    Saved(String, Result<String, source::Error>),
+    /// A new file written (Save as…, Extract): its place, the path asked for, and the path written or an error.
+    Saved(String, String, Result<String, source::Error>),
     /// A 3D model saved in another 3D format: the new file's path, the model's, and what was
     /// read differently from the model (`Mesh::warnings`, #179); or the model's path and why not.
     Exported(Result<(String, String, Vec<&'static str>), (String, String)>),
+    /// An encryption or a decryption ended (`crypt_app`, #19), also in a place left meanwhile.
+    Crypt(Box<crate::crypt_job::Ended>),
+    /// The originals of a destruction cut short that the start could not delete (`crypt_left`).
+    OriginalsLeft(Vec<crate::crypt::Remaining>),
+    /// Those the user chose to delete that are still there, each with why.
+    OriginalsKept(Vec<(std::path::PathBuf, crate::crypt::Left)>),
     /// Two CAD drawings compared (`Loader::compare_drawings`); or the name of the one that did
     /// not open and why, `name\u{1}raw` (said by `I18n::compare_failed`).
     Compared(Result<crate::cad_compare::Compared, String>),
@@ -120,22 +133,24 @@ pub enum Msg {
     /// it is of (from 0), and the file to write, or an error (`SKIPPED`: not saveable over itself).
     Prepared(String, String, (crate::transform::Turn, usize), Result<super::Made, source::Error>),
     /// The editor's copy or overwrite made, for its confirmation (`edit_page::save`): the file,
-    /// its name and what it loses; `true` for an overwrite.
-    EditPrepared(String, Result<Arc<crate::edit_page::Prepared>, source::Error>),
-    /// A save of the editor made (once confirmed): the image edited, what was written and whether
-    /// over the original.
-    EditWritten(String, crate::edit_page::Written, bool),
-    /// The picture of a file the editor saved, for the viewer until the file is read (`held.rs`).
-    Held(String, crate::mipmap::Halved),
-    /// An image saved over itself after a turn ("Save"): its path and the outcome.
-    Replaced(String, Result<(), source::Error>),
+    /// its name and what it loses; to the page `asked` (`Window::asked`).
+    EditPrepared(u64, Result<Arc<crate::edit_page::Prepared>, source::Error>),
+    /// A save of the editor made (once confirmed): its page (`Window::asked`), what was written and
+    /// whether over the original.
+    EditWritten(u64, crate::edit_page::Written, bool),
+    /// The picture of a file the editor saved, for the viewer until the file is read (`held.rs`):
+    /// its place and its path.
+    Held(String, String, crate::mipmap::Halved),
+    /// An image saved over itself after a turn ("Save"): its place, its path and the outcome.
+    Replaced(String, String, Result<(), source::Error>),
     /// An image that could not be saved on a phone or server, kept on the computer (`kept.rs`).
     NotReplaced(Box<crate::kept::Kept>),
     /// "Try again" of a kept image sent it through the phone opened anew (`kept::retried`): the
     /// place's address and the new session, for the open folder of that phone (#40).
     Renewed(String, source::Store),
-    /// A kept image saved elsewhere ("Save as…" of its window): where, or an error.
-    KeptSaved(Result<String, source::Error>),
+    /// A kept image (its file) saved elsewhere ("Save as…" of its window), as the second: where, or an
+    /// error.
+    KeptSaved(std::path::PathBuf, std::path::PathBuf, Result<String, source::Error>),
     /// Thumbnails gone from the disk cache (`thumbcache::forget`): their paths.
     Forgotten(Vec<String>),
     /// File > New window did not start one (#130).
@@ -147,13 +162,16 @@ pub enum Msg {
     /// The details of a file for the line under its thumbnail (#139); `None`: not known yet (its
     /// thumbnail is still to be made, and with it they are saved).
     Info { generation: u64, file: File, info: Option<crate::thumb_details::Info> },
+    /// Of the files of a folder being sorted by resolution (#449), asked by `of`: how many pixels
+    /// each has, `None` for one that does not say; `sort`: time to put them in order.
+    Pixels { of: std::sync::Weak<()>, found: Vec<(crate::thumb_details::Version, Option<u64>)>, sort: bool },
 }
 
-/// The message at the end of a save over the original: `NotReplaced` when it failed with the new
+/// The message at the end of a save over the original `path` of the place `base`: `NotReplaced` when it failed with the new
 /// image kept on the computer.
-pub(crate) fn replaced(path: String, r: Result<(), (source::Error, Option<Box<crate::kept::Kept>>)>) -> Msg {
+pub(crate) fn replaced(base: String, path: String, r: Result<(), (source::Error, Option<Box<crate::kept::Kept>>)>) -> Msg {
     match r {
         Err((_, Some(kept))) => Msg::NotReplaced(kept),
-        r => Msg::Replaced(path, r.map_err(|(e, _)| e)),
+        r => Msg::Replaced(base, path, r.map_err(|(e, _)| e)),
     }
 }

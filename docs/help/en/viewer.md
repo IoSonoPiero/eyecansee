@@ -20,7 +20,7 @@ With several files selected, Enter opens the first of them, and the viewer moves
 | ←, Backspace, Page Up | Previous photo |
 | Home, End | First, last photo |
 
-The same items are in the **View** menu (Next, Previous, First, Last). After the last photo the viewer stops; in [Options](options.md) you can make it start again from the first. The photos around the one shown are read in advance, so moving between them is quick even on a phone or a server.
+The same items are in the **View** menu (Next, Previous, First, Last). After the last photo the viewer stops; in [Options](options.md) you can make it start again from the first. The photos around the one shown are read in advance, so moving between them is quick even on a phone or a server. STEP, IGES and BREP models are read only when you get to them, so that a slow one does not hold up the photos near it.
 
 ## Very large images
 
@@ -55,7 +55,7 @@ A 360° panorama (from a drone, a phone or a 360° camera) is a photo of everyth
 - Rotated or flipped and not saved yet (see [Rotating and flipping](rotate.md)), or while measuring, a panorama is shown flat. The thumbnails, the slideshow, saving, copying and the editor always use the flat photo.
 - Saved turned upside down or on its side, flipped top to bottom, or cropped, a panorama is no longer one: EyeCanSee removes its Photo Sphere tags, and the rest of its metadata stays. Made smaller or larger, or flipped left to right, it stays a panorama.
 
-A panorama larger than 8192 pixels is shown reduced to 8192 (see Very large images above): zooming in a lot shows no more detail.
+A panorama larger than 8192 pixels is shown reduced to 8192 (see Very large images above).
 
 ## Zooming
 
@@ -69,17 +69,17 @@ A photo opens fitted to the window, and a small photo at its real size, not enla
 
 ## Copying the image
 
-**Ctrl + C** (also **Edit > Copy image** and the right-click menu) puts the whole image on the clipboard, at its own size and turned as you see it, to paste it into another program; the file is not marked for a copy. On an animation or a TIFF with pages it copies the frame or page shown, on a 360° panorama the flat photo, on a 3D model or a CAD drawing the image **Save as…** would make. To copy the file itself, to paste it in a folder, use **Edit > Copy file**. On X11 an image larger than 16 MB cannot go on the clipboard: save it with **Save as…** instead.
+**Ctrl + C** (also **Edit > Copy image** and the right-click menu) puts the whole image on the clipboard, at its own size and turned as you see it, to paste it into another program; the file is not marked for a copy. On an animation or a TIFF with pages it copies the frame or page shown, on a 360° panorama the flat photo, on a 3D model or a CAD drawing the image **Save as…** would make. Wait for **Image copied** in the status bar before going to the other program; on Linux, paste before closing EyeCanSee. To copy the file itself, to paste it in a folder, use **Edit > Copy file**. On X11 an image larger than 16 MB cannot go on the clipboard: save it with **Save as…** instead.
 
 ## The status bar of the viewer
 
-At the bottom: the file name, its position in the folder (for example 12 / 51), its size in pixels (its own, as in the metadata panel, even when it is shown reduced, and for an SVG drawing the size it declares), its size on disk, and its date: the date taken when its metadata were already read in the grid, otherwise the date the file was modified. After a rotation not yet saved it also says **Changed, not saved**. On the right, on a photo, the zoom with its buttons and slider (see Zooming, above).
+At the bottom: the file name, its position among the files shown (for example 12 / 51), its size in pixels (its own, as in the metadata panel, even when it is shown reduced, and for an SVG drawing the size it declares), its size on disk, and its date: the date taken when its metadata were already read in the grid, otherwise the date the file was modified. After a rotation not yet saved it also says **Changed, not saved**; while the file is being saved, also from the grid, **Saving…**. On the right, on a photo, the zoom with its buttons and slider (see Zooming, above).
 
 The **Keys** button on the right lists the keys of what you are looking at (a photo, a video, a 3D model or a CAD drawing), and those to move to another file and to leave, in groups with a title (**Zoom and move**, **Other files**, **View and exit**…); with a window open over it (a job under way, the guide, the Options), that window's keys too, at the top under **Now**, where Measure's keys also go while it is on. The keys for files (copy, rename, delete…) work in the viewer as well and are in [Keyboard shortcuts](keyboard.md). The list shows while the mouse is on the button, or until you click it again.
 
 ## The toolbar in the viewer
 
-The toolbar keeps only what works on the photo shown: ![Rename…](icon://text-cursor-input) **Rename…**, ![Delete…](icon://trash) **Delete…**, ![Rotate 90° anticlockwise](icon://rotate-ccw-square) and ![Rotate 90° clockwise](icon://rotate-cw-square) to rotate it, ![Edit image…](icon://square-pen) **Edit image…**, ![Save](icon://save) **Save** and ![Save as…](icon://file-output) **Save as…**, then the bookmarks and the address bar. New folder, cut, copy, paste and the tools are for the grid; they stay in the menus. On a video or an audio file the buttons for images stay in their place, greyed out: hovering over one shows why.
+The toolbar keeps only what works on the photo shown: ![Rename…](icon://text-cursor-input) **Rename…**, ![Delete…](icon://trash) **Delete…**, ![Rotate 90° anticlockwise](icon://rotate-ccw-square) and ![Rotate 90° clockwise](icon://rotate-cw-square) to rotate it, ![Edit image…](icon://square-pen) **Edit image…**, ![Save](icon://save) **Save** and ![Save as…](icon://file-output) **Save as…**, then the bookmarks and the address bar. New folder, cut, copy, paste and the tools are for the grid; they stay in the menus. On a video the rotate buttons, **Save** and **Save frame as…** work (see [Rotating and flipping](rotate.md)); the other buttons for images, and all of them on an audio file, are greyed out: hovering over one shows why.
 
 ## Full screen
 

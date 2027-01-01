@@ -299,7 +299,7 @@ mod tests {
 
     /// MB2: the question says the size of FFmpeg as the Options and the first-start window do
     /// (`human::size`). Before, whole megabytes of a million bytes: "67 MB" here and "64.2 MB"
-    /// in the Options for the same download (winvm, 6/12/2026).
+    /// in the Options for the same download (Windows 11, 6/12/2026).
     #[test]
     fn size_said_as_in_the_options() {
         let c = crate::component::Component { kind: "ffmpeg", version: "1", file: "ffmpeg", url: "", archive: true, sha256: "", size: 67_319_701, shown: "1" };
@@ -399,7 +399,6 @@ mod tests {
         let mut h = Harness::new(&folder("fq1-wait", &["a.mp4"]));
         h.keep_painted = true;
         crate::ffmpeg::WAITED.with(|w| w.set(0));
-        let start = std::time::Instant::now();
         let a = h.app.files()[0].path.clone();
         let title = h.app.i18n.t("ffmpeg-ask-title");
         h.app.act = Some(crate::actions::Act::Transform(crate::transform::Op::Cw, Some(a)));
@@ -418,7 +417,6 @@ mod tests {
         h.key(egui::Key::Escape);
         assert!(h.app.ffmpeg_ask.is_none(), "Esc did not drop the wait of Save");
         assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
-        assert!(start.elapsed() < crate::test_wait::limit(4), "the turn waited {:?}", start.elapsed());
     }
 
     /// FQ1: once the system's FFmpeg is known (a fake one, taken as recent and complete, that

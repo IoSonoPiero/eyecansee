@@ -56,7 +56,7 @@ Things match when they are of the same kind in the same place (lines in either d
 
 ## Drawing number and title block
 
-In the grid, a DWG or DXF drawing shows its number and revision under its thumbnail, before its size ("A-101 rev. C · 350 KB"): from its title block, or else from its title and revision number. When it is selected, its **Drawing** box in the metadata panel lists the drawing properties and the title block's attributes. See [Image information](metadata.md) and, to leave the number out, [Options](options.md).
+In the grid, a DWG or DXF drawing shows its number and revision under its thumbnail, before its size ("A-101 rev. C · 350 KB"): from its title block, or else from its title and revision number. When it is selected, its **Drawing** box in the metadata panel lists the drawing properties and the title block's attributes. See [File information](metadata.md) and, to leave the number out, [Options](options.md).
 
 ## The status bar
 
@@ -72,5 +72,3 @@ Texts are written with the drawing's SHX fonts when the font files are next to t
 - **File > Export drawing…** (also in the right-click menu, in the grid and in the viewer) saves the drawings selected in the grid, or the one in the viewer, all at once. Choose the **format**: an image format, **SVG** (sharp at any zoom, without layers and blocks), or **DWG** / **DXF** (the whole drawing in the other AutoCAD format, with its layers, blocks, layouts and styles). In the list these three are under the line, in alphabetical order with the less used image formats. For images choose the **Long side** in pixels: the drawing is drawn again at that size, so it stays sharp even when large. Then choose where the files go, as in [Converting and resizing images](convert.md), and press **Export**.
 
 Images and SVG show the model space, not the layouts. In a drawing with too many images, those beyond the limit are shown only as a frame in the saved file, and the summary at the end says so. A drawing saved as DWG or DXF is read back and compared with the original (the model, each layout and the layers with something on them): if anything would be lost, it is not saved, and the summary at the end says so.
-
-Rotating and flipping from the Image menu do not apply to drawings.

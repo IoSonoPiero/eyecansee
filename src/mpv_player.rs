@@ -3,6 +3,7 @@
 //! played. Split from `mpv.rs` on 2026-11-22.
 
 use std::ffi::c_int;
+use std::mem::ManuallyDrop;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -77,7 +78,7 @@ struct Shared {
     #[cfg(test)]
     hold: Option<Hold>,
     /// A test's player with no sound output (`ao=null`, as the tests that open mpv themselves):
-    /// on a computer without one (winvm) a file with sound was dropped (`Player::open_silent`).
+    /// on a computer without one (a virtual machine) a file with sound was dropped (`Player::open_silent`).
     #[cfg(test)]
     silent: bool,
 }
@@ -181,7 +182,8 @@ const PICTURELESS: f64 = 3.0;
 /// A video playing (with sound), its frames drawn by a thread of its own at the size the
 /// window asks (`set_size`).
 pub struct Player {
-    pub(crate) mpv: Arc<Mpv>,
+    /// Taken out by `Drop`: the thread that closes the player has the last one (audit N08.d1).
+    pub(crate) mpv: ManuallyDrop<Arc<Mpv>>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
@@ -269,7 +271,7 @@ impl Player {
         let mpv = Arc::new(mpv);
         let (m, s) = (mpv.clone(), shared.clone());
         let thread = crate::logging::spawn_named("mpv-draw", move || draw_loop(&m, &s, seek, &choice, repaint));
-        Ok(Player { mpv, shared, thread: Some(thread) })
+        Ok(Player { mpv: ManuallyDrop::new(mpv), shared, thread: Some(thread) })
     }
 
     /// Where the video is: its time, paused or not, at its end or not (#211).
@@ -406,7 +408,7 @@ impl Player {
 
     /// The file plays on and no picture comes (audit 27/11 V.2a): a video track, not a cover, whose
     /// frames all fail to decode, mpv plays the sound on under the spinner to the end of the file.
-    /// Without sound (none in the file, or no sound output: NOAO, winvm 9/12) its time stays at the
+    /// Without sound (none in the file, or no sound output: NOAO, Windows 11 9/12) its time stays at the
     /// start while mpv runs through those frames as fast as it reads them: to the end, all of the
     /// file read, before anything was said. Said once PICTURELESS seconds of the file have played
     /// so (without sound, read for the decoder: `reader_pts`), pauses and, with sound, jumps left
@@ -516,7 +518,7 @@ impl Player {
         // Hidden from this thread, waited for; shown again from the player's without waiting: a
         // command that waits there could wait on the drawing itself.
         let _ = self.mpv.command(&["set", "sub-visibility", "no"]);
-        let mpv = self.mpv.clone();
+        let mpv = Arc::clone(&self.mpv);
         self.grab(move |image| {
             let _ = mpv.command_async(&["set", "sub-visibility", "yes"]);
             done(image);
@@ -586,17 +588,25 @@ impl Drop for Player {
         }
         self.shared.change(|st| st.quit = true);
         self.mpv.wake();
-        let (mpv, shared, thread) = (self.mpv.clone(), self.shared.clone(), self.thread.take());
+        // SAFETY: taken once, here, and not used after. Kept until the end of `Drop`, it could be the
+        // last one, and mpv was destroyed on the window's thread (audit N08.d1).
+        let mpv = unsafe { ManuallyDrop::take(&mut self.mpv) };
+        let (shared, thread) = (self.shared.clone(), self.thread.take());
         let closing = crate::logging::spawn_named("mpv-close", move || {
             if let Some(t) = thread {
                 let _ = t.join();
             }
+            // A frame asked and never given holds mpv too (`grab_without_subtitles`).
+            let asked = shared.state.lock().unwrap().grab.take();
+            drop(asked);
             Player::log_stats(&mpv, &shared);
             drop(mpv);
             for copy in std::mem::take(&mut shared.state.lock().unwrap().copies) {
                 let _ = std::fs::remove_file(copy);
             }
         });
+        #[cfg(test)]
+        tests::let_go(&closing);
         let mut all = CLOSING.lock().unwrap();
         all.retain(|t| !t.is_finished());
         all.push(closing);
@@ -799,7 +809,7 @@ pub(crate) mod tests {
             self.size
         }
         fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, String> {
-            self.reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let r = self.cv.wait_timeout_while(self.released.lock().unwrap(), self.limit, |r| !*r).unwrap();
             drop(r);
             *self.returned.lock().unwrap() = Some(Instant::now());
@@ -973,7 +983,7 @@ pub(crate) mod tests {
             seen.push((name, held, p.video_size().is_some(), p.ended()));
             drop(p);
         }
-        assert!(wait_closed(Duration::from_secs(20)), "a player still closing");
+        assert!(wait_closed(crate::test_wait::limit(60)), "a player still closing");
         println!("(source, (mpv at its end, ended, place at end) held, then playing, ended): {seen:?}");
         for (name, (mpv_end, ended, place_end), playing, ended_after) in seen {
             assert!(mpv_end, "{name}: mpv never at its end while held, the test shows nothing");
@@ -993,6 +1003,55 @@ pub(crate) mod tests {
         assert_eq!(start_options(at(62.345678, true, false)), (paused("yes"), seek("62.346", "absolute+exact")));
         assert_eq!(start_options(at(4.5, false, false)), (paused("no"), seek("4.500", "absolute+exact")));
         assert_eq!(start_options(at(9.958, true, true)), (paused("no"), seek("100", "absolute-percent+exact")));
+    }
+
+    /// The test program ends as EyeCanSee does, with no player still being destroyed: one whose
+    /// last test had just let a player go crashed in mpv, its libraries closed under it.
+    pub(super) fn closed_at_exit() {
+        unsafe extern "C" {
+            fn atexit(at_exit: extern "C" fn()) -> std::ffi::c_int;
+        }
+        extern "C" fn closed() {
+            wait_closed(crate::test_wait::limit(60));
+        }
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        // SAFETY: C's own function, given one that takes nothing and does not unwind.
+        ONCE.call_once(|| assert_eq!(unsafe { atexit(closed) }, 0));
+    }
+
+    thread_local! {
+        /// A player closed on this thread is still there, whole, until the thread that closes it is done.
+        static CLOSING_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// A player is closing, its thread `closing` just started (`Drop for Player`).
+    pub(super) fn let_go(closing: &JoinHandle<()>) {
+        closed_at_exit();
+        let wait = Wait::new();
+        while CLOSING_FIRST.get() && !closing.is_finished() && !wait.over() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Audit N08.d1: mpv is destroyed by the thread that closes the player, never by the one that
+    /// lets it go (the window's), also when that one is the slower of the two, and with a frame
+    /// asked for (Save frame) and not given yet.
+    #[test]
+    fn the_window_never_destroys_mpv() {
+        if !crate::mpv::available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        CLOSING_FIRST.set(true);
+        for ask in [false, true] {
+            let before = crate::mpv::tests::DESTROYED.get();
+            let player = Player::open_silent(Input::File(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4").into())).unwrap();
+            if ask {
+                player.grab_without_subtitles(|_| {});
+            }
+            drop(player);
+            assert_eq!(crate::mpv::tests::DESTROYED.get(), before, "mpv destroyed here, a frame asked: {ask}");
+        }
     }
 
     /// #211 with the real player: opened at a time, it is there, paused when asked, playing when
@@ -1020,7 +1079,11 @@ pub(crate) mod tests {
         };
         let open = |at: Place| Player::open_at(file(), 0, true, Some(at), || {}).unwrap();
         let paused = reach(&open(Place { time: 4.5, paused: true, at_end: false }), "paused", &|p| p.paused && (p.time - 4.5).abs() < 0.05);
+        let opened = Instant::now();
         let playing = reach(&open(Place { time: 4.5, paused: false, at_end: false }), "playing", &|p| !p.paused && p.time > 4.5);
+        // It cannot have played for longer than since it was asked: later in the file, it was not
+        // opened at 4.5 s. However late a busy computer looks.
+        let latest = 4.5 + opened.elapsed().as_secs_f64() + 0.5;
         let end_player = open(Place { time: 9.958, paused: true, at_end: true });
         let end = reach(&end_player, "end", &|p| p.at_end && p.time > 9.9);
         println!("paused {paused:?}, playing {playing:?}, end {end:?}, end error {:?}", end_player.error());
@@ -1041,7 +1104,7 @@ pub(crate) mod tests {
         }
         println!("frames at {times:?}");
         assert!(!times.is_empty() && times.iter().all(|t| (t - 4.5).abs() < 0.05), "frames at {times:?}");
-        assert!(!playing.paused && playing.time > 4.5 && playing.time < 5.5, "{playing:?}");
+        assert!(!playing.paused && playing.time > 4.5 && playing.time < latest, "{playing:?}, at {latest:.1} s at the latest");
         assert!(end.at_end && end.time > 9.9, "{end:?}");
         assert_eq!(end_player.error(), None, "at the end with its last frame: not a damaged video");
     }
@@ -1120,6 +1183,28 @@ pub(crate) mod tests {
         if std::env::var("EYECANSEE_CHAPTERS").is_err() {
             let _ = std::fs::remove_dir_all(file.parent().unwrap());
         }
+    }
+
+    /// Audit N08.2: of a file with more chapters than any book, the first ones are read; made up.
+    #[test]
+    fn so_many_chapters_are_read() {
+        if !crate::mpv::available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&[]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        let most = crate::mpv_start::MOST_CHAPTERS as usize;
+        let file = chaptered(most + 1);
+        let p = Player::open_silent(Input::File(file.clone())).unwrap();
+        Wait::new().until("its tracks chosen", || p.tracks_ready());
+        let chapters = p.chapters();
+        drop(p);
+        assert!(wait_closed(crate::test_wait::limit(crate::test_wait::SECS)), "the player still closing");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+        assert_eq!((chapters.len(), chapters[most - 1].title.as_deref()), (most, Some("Part 1000")));
     }
 
     /// Audit 6/12 V.1: an MKV whose Duration (a float) says infinite is a video whose length is not
@@ -1228,14 +1313,12 @@ pub(crate) mod tests {
         wrong
     }
 
-    /// The video, audio and subtitle tracks playing (`current-tracks/*/id`), once loaded.
+    /// The video, audio and subtitle tracks playing (`current-tracks/*/id`), once there is a video
+    /// one: mpv chooses the others in the same step. None there within the limit fails the test.
     fn tracks_chosen(mpv: &Mpv) -> [Option<i64>; 3] {
-        let wait = Wait::within(5);
-        while mpv.property::<i64>("current-tracks/video/id", FORMAT_INT64).is_none() && !wait.over() {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        std::thread::sleep(Duration::from_millis(300));
-        ["video", "audio", "sub"].map(|k| mpv.property::<i64>(&format!("current-tracks/{k}/id"), FORMAT_INT64))
+        let playing = |k: &str| mpv.property::<i64>(&format!("current-tracks/{k}/id"), FORMAT_INT64);
+        Wait::new().until("a video track chosen", || playing("video").is_some());
+        ["video", "audio", "sub"].map(playing)
     }
 
     /// #173 (Piero, 22/11): opening every video with no track and turning them on after the
@@ -1287,6 +1370,7 @@ pub(crate) mod tests {
             before.load(Input::File(file.clone())).unwrap();
             let before = tracks_chosen(&before);
             let player = Player::open(Input::File(file.clone()), 0, true, || {}).unwrap();
+            Wait::new().until("the player's tracks set", || player.tracks_ready());
             let now = tracks_chosen(&player.mpv);
             println!("{name}: video, audio, subtitles before {before:?}, now {now:?}");
             if before != now {
@@ -1297,32 +1381,29 @@ pub(crate) mod tests {
         assert!(differ.is_empty(), "other tracks chosen: {differ:?}");
     }
 
-    /// #276: a video closed while its stream waits 30 s on a slow phone or server: the window's
-    /// thread is back at once, and the read is let go at once too; the bounds are wide (audit P.3,
-    /// a busy machine), the wait far past them. Skipped without libmpv (the Windows CI).
+    /// #276: a video closed while its stream waits on a phone or server that does not answer (for
+    /// an hour, longer than any wait of the tests): the window's thread is back, and the read is
+    /// let go too; either would come only after that hour if it waited for the other end. Skipped
+    /// without libmpv (the Windows CI).
     #[test]
     fn closed_while_a_read_waits() {
         if !crate::mpv::available() {
             crate::test_skip::skip("no libmpv");
             return;
         }
-        let stuck = Stuck::new(10_000_000, Duration::from_secs(30));
+        let stuck = Stuck::new(10_000_000, Duration::from_secs(3600));
         let player = Player::open(Input::Stream(stuck.clone()), 0, true, || {}).unwrap();
-        let wait = Wait::within(5);
-        while stuck.reads.load(std::sync::atomic::Ordering::Relaxed) == 0 && !wait.over() {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        std::thread::sleep(Duration::from_millis(200));
-        let (t, wait) = (Instant::now(), Wait::new());
-        drop(player);
-        let closed = t.elapsed();
-        while stuck.returned.lock().unwrap().is_none() && !wait.over() {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let read = stuck.returned.lock().unwrap().map(|r| r.duration_since(t));
-        println!("closed in {closed:?}, the read returned {read:?} after the close");
-        assert!(closed < Duration::from_secs(3), "the window waited {closed:?}");
-        assert!(read.is_some_and(|r| r < Duration::from_secs(5)), "the read was let go after {read:?}");
+        Wait::within(60).until("a read waiting", || stuck.reads.load(std::sync::atomic::Ordering::SeqCst) > 0);
+        assert!(stuck.returned.lock().unwrap().is_none(), "the read came back before the close");
+        let t = Instant::now();
+        let (closed_tx, closed) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(player);
+            closed_tx.send(()).unwrap();
+        });
+        closed.recv_timeout(crate::test_wait::limit(60)).expect("the window still waits for the close");
+        Wait::within(60).until("the read let go", || stuck.returned.lock().unwrap().is_some());
+        println!("closed, and the read back, in {:?}", t.elapsed());
         let t = Instant::now();
         assert!(wait_closed(crate::test_wait::limit(crate::test_wait::SECS)), "mpv not destroyed after {:?}", t.elapsed());
     }

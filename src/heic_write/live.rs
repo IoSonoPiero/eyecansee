@@ -183,7 +183,7 @@ pub(crate) fn heic_matrix(program: &Path, runs: &mut usize, failed: &mut Vec<Str
 #[test]
 #[ignore = "needs FFmpeg and files: EYECANSEE_HEIC_FILES"]
 fn heic_files_live() {
-    let Ok(files) = std::env::var("EYECANSEE_HEIC_FILES") else { return };
+    let files = crate::test_skip::needed("EYECANSEE_HEIC_FILES").into_string().unwrap();
     let ready = found();
     let paths: Vec<PathBuf> = match std::fs::read_dir(&files) {
         Ok(dir) => {

@@ -132,6 +132,7 @@ fn f6_goes_to_cancel_of_the_jobs() {
     let copy = std::sync::Arc::new(crate::transfer::Progress::default());
     h.app.transfer = Some((copy.clone(), false, h.app.base.clone(), h.app.dir.clone()));
     boxes_up(&mut h, 1);
+    let of_the_copy = crate::box_keys::controls(&h.ctx)[0];
     let (w, convert) = crate::batch_page::running(&h.app.dir.clone(), vec![format!("{}a.png", h.app.dir)]);
     h.app.batch = Some(w);
     boxes_up(&mut h, 2);
@@ -155,7 +156,9 @@ fn f6_goes_to_cancel_of_the_jobs() {
     // The Tab of the grid is unchanged; Enter stops the job focused.
     h.key(Key::Enter);
     h.frame(Vec::new());
-    assert!(copy.cancel.load(std::sync::atomic::Ordering::Relaxed) || convert.cancel.load(std::sync::atomic::Ordering::Relaxed), "Enter on Cancel stopped nothing");
+    let stopped = [&copy.cancel, &convert.cancel].map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(boxes.contains(&of_the_copy), "the box of the copy is another one");
+    assert_eq!(stopped, [first == of_the_copy, first != of_the_copy], "Enter on Cancel stopped nothing, or the other job");
 }
 
 /// #324: in the viewer F6 reaches Cancel of a copy, and Space presses it without changing picture.

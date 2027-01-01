@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>EyeCanSee: visualizzatore di foto, video, 3D, CAD e PDF per Linux e Windows</title>
-<meta name="description" content="Un visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini, per Linux e Windows. Apre DWG, DXF e STEP.">
+<title>EyeCanSee: gestore multimediale per Linux e Windows</title>
+<meta name="description" content="Un gestore multimediale per Linux e Windows. Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano: li guardi, li modifichi, li converti e li ordini, su computer, dischi, server e telefoni. Gratuito e open source.">
 <link rel="canonical" href="https://eyecansee.app/it/">
 <link rel="alternate" hreflang="en" href="https://eyecansee.app/">
 <link rel="alternate" hreflang="it" href="https://eyecansee.app/it/">
 <link rel="alternate" hreflang="x-default" href="https://eyecansee.app/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="EyeCanSee">
-<meta property="og:title" content="EyeCanSee: visualizzatore di foto, video, 3D, CAD e PDF per Linux e Windows">
-<meta property="og:description" content="Un visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini, per Linux e Windows. Apre DWG, DXF e STEP.">
+<meta property="og:title" content="EyeCanSee: gestore multimediale per Linux e Windows">
+<meta property="og:description" content="Un gestore multimediale per Linux e Windows. Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano: li guardi, li modifichi, li converti e li ordini, su computer, dischi, server e telefoni. Gratuito e open source.">
 <meta property="og:url" content="https://eyecansee.app/it/">
 <meta property="og:image" content="https://eyecansee.app/img/og-editor-2-it.png">
 <meta property="og:image:width" content="1200">
@@ -21,8 +21,8 @@
 <meta property="og:locale" content="it_IT">
 <meta property="og:locale:alternate" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="EyeCanSee: visualizzatore di foto, video, 3D, CAD e PDF per Linux e Windows">
-<meta name="twitter:description" content="Un visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini, per Linux e Windows. Apre DWG, DXF e STEP.">
+<meta name="twitter:title" content="EyeCanSee: gestore multimediale per Linux e Windows">
+<meta name="twitter:description" content="Un gestore multimediale per Linux e Windows. Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano: li guardi, li modifichi, li converti e li ordini, su computer, dischi, server e telefoni. Gratuito e open source.">
 <meta name="twitter:image" content="https://eyecansee.app/img/og-editor-2-it.png">
 <meta name="twitter:image:alt" content="Icona e nome di EyeCanSee con lo slogan Foto, video, 3D, CAD e PDF: un programma solo, accanto a tre finestre di EyeCanSee: una foto di fiori di melo, un PDF con una parola cercata e trovata nella pagina, e un modello 3D di un avocado">
 <!-- Structured data for search engines: JSON read by them, not a script the browser runs. -->
@@ -31,7 +31,7 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "EyeCanSee",
-  "description": "Un visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini, per Linux e Windows.",
+  "description": "Un gestore multimediale per Linux e Windows. Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano: li guardi, li modifichi, li converti e li ordini, su computer, dischi, server e telefoni. Gratuito e open source.",
   "url": "https://eyecansee.app/it/",
   "inLanguage": "it",
   "applicationCategory": "MultimediaApplication",
@@ -64,8 +64,8 @@
     <img class="icon" src="../img/eyecansee.svg" width="96" height="96" alt="">
     <h1>EyeCanSee</h1>
     <p class="slogan">Foto, video, 3D, CAD e PDF: un programma solo.</p>
-    <p>Un visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini, per Linux e Windows: sfoglia, converte, trova i doppioni, annota le immagini e copre i dati sensibili, e apre allo stesso modo cartelle, dischi, server e telefoni Android.</p>
-    <video class="shot" src="../img/browse.mp4" poster="../img/browse-poster.jpg" width="800" height="534" controls autoplay muted loop playsinline preload="metadata" aria-label="EyeCanSee in uso: una cartella di foto nella griglia, una foto aperta e ingrandita, l'editor con una freccia, un testo e un riquadro che copre una parte, tre foto convertite e un modello 3D girato col mouse"></video>
+    <p>Un gestore multimediale per Linux e Windows. Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano: li guardi, li modifichi, li converti e li ordini, su computer, dischi, server e telefoni. Gratuito e open source.</p>
+    <video class="shot" src="../img/browse.mp4" poster="../img/browse-poster.jpg" width="800" height="534" controls autoplay muted loop playsinline preload="metadata" aria-label="EyeCanSee in uso: una cartella di foto nella griglia, l'editor che aggiunge una freccia, un testo e un riquadro che copre una parte, una foto in Salva come con l'originale e la copia a confronto, tre foto convertite, una parola cercata in un documento PDF e un modello 3D girato col mouse"></video>
   </div>
 </header>
 
@@ -74,86 +74,64 @@
   <h2>Scarica</h2>
   <div class="get">
     <div class="way" id="windows">
-      <div class="who"><h3>Windows</h3><p>Microsoft Store, Uptodown, installer, zip, Scoop o Chocolatey</p></div>
+      <div class="who"><h3>Windows</h3></div>
       <div class="how">
         <a class="store" href="https://apps.microsoft.com/detail/9PK1598MXLBK"><picture><source srcset="../img/store-badge-it-light.svg" media="(prefers-color-scheme: dark)"><img src="../img/store-badge-it.svg" width="176" height="48" alt="Scarica da Microsoft Store"></picture></a>
-        <a class="store" href="https://eyecansee.it.uptodown.com/windows"><img src="../img/uptodown-badge.png" width="135" height="48" alt="Get it on Uptodown"></a>
-        <p>Lo Store è la strada consigliata: il pacchetto è firmato da Microsoft, quindi Windows non mostra l'avviso di SmartScreen, e lo Store lo tiene aggiornato.</p>
-        <p>Su Uptodown trovi lo stesso installer della release.</p>
-        <p>In alternativa, dall'<a href="https://github.com/IoSonoPiero/eyecansee/releases/latest">ultima release</a>, l'installer (<code>-setup.exe</code>, senza diritti di amministratore) o lo zip da estrarre dove vuoi; entrambi si aggiornano da soli. La prima volta Windows può avvisarti: fai clic su <b>Ulteriori informazioni</b>, poi su <b>Esegui comunque</b>.</p>
+        <a class="button" href="https://www.fosshub.com/EyeCanSee.html">FossHub</a>
+        <a class="store" href="https://eyecansee.it.uptodown.com/windows"><img src="../img/uptodown-badge.png" width="135" height="48" alt="Scaricalo da Uptodown"></a>
+        <p>La strada consigliata è il Microsoft Store, che lo tiene aggiornato.</p>
+        <p>Installer o zip, dall'<a href="https://github.com/IoSonoPiero/eyecansee/releases/latest">ultima release</a>: si aggiornano da soli.</p>
+        <p>Con <a href="https://learn.microsoft.com/windows/package-manager/winget/">winget</a>:</p>
+<pre><code>winget install --id IoSonoPiero.EyeCanSee -e</code></pre>
         <p>Con <a href="https://scoop.sh">Scoop</a>:</p>
 <pre><code>scoop bucket add iosonopiero https://github.com/IoSonoPiero/scoop-bucket
 scoop install iosonopiero/eyecansee</code></pre>
-        <p><code>scoop update eyecansee</code> lo aggiorna.</p>
-        <p>Con <a href="https://community.chocolatey.org/packages/eyecansee">Chocolatey</a>, da un terminale aperto come amministratore:</p>
+        <p>Con <a href="https://community.chocolatey.org/packages/eyecansee">Chocolatey</a>, come amministratore:</p>
 <pre><code>choco install eyecansee</code></pre>
-        <p><code>choco upgrade eyecansee</code> lo aggiorna.</p>
       </div>
     </div>
     <div class="way" id="flatpak">
-      <div class="who"><h3>Flatpak</h3><p>Tutte le distribuzioni Linux, Fedora Atomic compresa</p></div>
+      <div class="who"><h3>Flatpak</h3><p>Tutte le distribuzioni Linux</p></div>
       <div class="how">
         <a class="button" href="https://flatpak.eyecansee.app/eyecansee.flatpakref">Scarica per il centro software</a>
-        <p>Il browser scarica un piccolo file: aprilo e il centro software propone EyeCanSee, dal suo repository firmato dallo sviluppatore. Oppure da terminale:</p>
+        <p>Oppure da terminale:</p>
 <pre><code>flatpak install https://flatpak.eyecansee.app/eyecansee.flatpakref</code></pre>
-        <p>Flatpak non è ancora configurato? Prima segui <a href="https://flathub.org/setup">la guida per la tua distribuzione</a>. Altro sulla <a href="https://flatpak.eyecansee.app/">pagina del Flatpak</a> (in inglese).</p>
       </div>
     </div>
     <div class="way" id="fedora">
       <div class="who"><h3>Fedora Workstation</h3><p>Fedora 43 e successive</p></div>
       <div class="how">
-        <p>Dal <a href="https://copr.fedorainfracloud.org/coprs/iosonopiero/eyecansee/">repository COPR</a>: gli aggiornamenti arrivano insieme a quelli del sistema.</p>
+        <p>Dal <a href="https://copr.fedorainfracloud.org/coprs/iosonopiero/eyecansee/">repository COPR</a>:</p>
 <pre><code>sudo dnf copr enable iosonopiero/eyecansee
 sudo dnf install eyecansee</code></pre>
-        <p>Per le foto HEIC serve anche <code>libheif-freeworld</code> di <a href="https://rpmfusion.org/">RPM Fusion</a>.</p>
       </div>
     </div>
     <div class="way" id="appimage">
-      <div class="who"><h3>AppImage</h3><p>Senza installazione, Linux dal 2022 in poi</p></div>
+      <div class="who"><h3>AppImage</h3><p>Linux dal 2022 in poi</p></div>
       <div class="how">
-        <p>Il file <code>.AppImage</code> dell'<a href="https://github.com/IoSonoPiero/eyecansee/releases/latest">ultima release</a>: rendilo eseguibile e avvialo, non c'è altro da installare. Si aggiorna da solo.</p>
-        <p>Per averlo nel menu delle applicazioni, aprilo con <a href="https://flathub.org/apps/it.mijorus.gearlever">Gear Lever</a>: si aggiorna da solo anche lì.</p>
+        <p>Dall'<a href="https://github.com/IoSonoPiero/eyecansee/releases/latest">ultima release</a>: rendilo eseguibile e avvialo. Si aggiorna da solo.</p>
+        <p>Da <a href="https://portable-linux-apps.github.io/en/app/eyecansee.html">Portable Linux Apps</a>, con <a href="https://github.com/ivan-hc/AM">AppMan</a>: <code>appman -i eyecansee</code></p>
       </div>
     </div>
   </div>
+  <p><a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/download.md">Altro su installazione e aggiornamenti</a> (in inglese)</p>
 </section>
 
 <section id="features">
   <h2>Cosa fa</h2>
   <div class="cards">
-    <div class="card"><h3>Tutto si sfoglia allo stesso modo</h3><p>Cartelle, dischi esterni e chiavette, server SFTP, FTP e FTPS, telefoni Android e fotocamere via USB. Niente importazione e nessun database: apri una cartella e le foto sono lì. Con i segnalibri ci torni con un clic. Con cosa è stato provato è su GitHub (in inglese): <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/servers.md">server</a> e <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/phones.md">telefoni</a>, coi tempi misurati.</p></div>
-    <div class="card"><h3>Visore</h3><p>Zoom, immagini precaricate, così la successiva di solito è già pronta, GIF, WebP e PNG animate che si muovono, pagine dei TIFF da sfogliare, il breve video delle foto in movimento, dati dello scatto (fotocamera, esposizione, data, posizione sulla mappa), video con l'audio, fluidi anche da un server quando la connessione è abbastanza veloce, e carosello a tutto schermo.</p></div>
-    <div class="card"><h3>Copia tra dispositivi</h3><p>Copia e sposta dal telefono a un disco o a un server e ritorno, rinomina, elimina con un cestino su ogni dispositivo. Da un server SFTP lontano scarica a una velocità vicina a quella di FileZilla sullo stesso computer: circa 15 MB/s da una Storage Box Hetzner.</p></div>
-    <div class="card"><h3>Converti</h3><p>Immagini in JPEG, PNG, WebP, AVIF, TIFF e altri formati, una o tante alla volta, in qualunque cartella, anche su un telefono o un server; video con FFmpeg, sulla scheda video quando può, conservando i metadati e la traccia GPS di dashcam e droni; file audio in MP3, AAC, Opus, FLAC, WAV od Ogg Vorbis, conservando i tag. Un video ruotato nel visore o nella griglia si salva in pochi secondi, senza ricodificarlo. Tante foto ridimensionate con un clic dal menù del clic destro, alle misure che scegli nelle Opzioni: le copie vanno accanto agli originali, nel loro formato e con i loro metadati.</p></div>
-    <div class="card"><h3>Doppioni</h3><p>Trova foto, video e file audio identici in una cartella e nelle sue sottocartelle, su qualsiasi dispositivo, e ne tiene sempre almeno una copia.</p></div>
-    <div class="card"><h3>Formati</h3><p>HEIC, AVIF, JPEG XL, PSD, RAW delle fotocamere di molte marche e i formati meno comuni con ImageMagick. In italiano e in inglese, tema chiaro e scuro.</p></div>
-    <div class="card full"><h3>Editor delle immagini</h3><p>Frecce, testo, forme, numeri di passaggio e timbri sulle immagini, riquadri pieni che coprono i dati sensibili senza lasciarne niente nell'immagine salvata, filtri, ritaglio e rotazione; anche su telefoni e server. <a href="#editor">Di più sull'editor</a>.</p></div>
-    <div class="card half"><h3>Modelli 3D, STEP e IGES</h3><p>STL, OBJ, PLY, glTF, FBX, 3MF e altri, gli edifici IFC, e STEP, IGES e BREP dei CAD meccanici, con un motore scaricato una volta sola. Si vedono con colori e texture, disegnati dalla scheda video, e si esportano in glTF, OBJ, PLY o STL.</p></div>
-    <div class="card half"><h3>Disegni CAD: DWG, DXF e HP-GL</h3><p>DWG e DXF di AutoCAD e degli altri CAD e file HP-GL per plotter, nitidi a ogni ingrandimento, con livelli, quote, testi e la misura reale del disegno; si esportano come immagine, SVG, o da DWG a DXF e viceversa.</p></div>
-    <div class="card full"><h3>Documenti PDF e stampa</h3><p>I documenti PDF nella griglia e nel visore, con un motore scaricato una volta sola: pagine una sotto l'altra, testo da selezionare, copiare e cercare, livelli, e la password chiesta quando serve. Immagini e PDF si stampano con la finestra di stampa del sistema, uno o tanti insieme.</p></div>
+    <div class="card"><h3>Sfoglia</h3><p>Cartelle, dischi esterni, server (SFTP, FTP e FTPS), telefoni Android e fotocamere. Niente importazione e nessun database.</p></div>
+    <div class="card"><h3>Guarda</h3><p>Foto, RAW delle fotocamere, immagini animate e video con l'audio, con zoom, dati dello scatto e carosello a tutto schermo.</p></div>
+    <div class="card"><h3>Ordina</h3><p>Copia e sposta tra i dispositivi, un cestino su ogni dispositivo, ricerca dei duplicati. Cifra file e cartelle con una password, nel formato aperto age.</p></div>
+    <div class="card"><h3>Converti</h3><p>Immagini, video e file audio, uno o tanti alla volta. I video sulla scheda video, con FFmpeg.</p></div>
+    <div class="card"><h3>Modelli 3D e CAD</h3><p>STL, OBJ, glTF, IFC, STEP, IGES, DWG, DXF e altri, da guardare, misurare ed esportare.</p></div>
+    <div class="card"><h3>PDF e stampa</h3><p>Testo da selezionare, copiare e cercare. Immagini e PDF si stampano uno o tanti insieme.</p></div>
+    <div class="card full" id="editor">
+      <div><h3>Editor delle immagini</h3><p>Frecce, testo, forme, numeri di passaggio, timbri, filtri, ritaglio e rotazione. I riquadri pieni coprono i dati sensibili senza lasciarne niente nell'immagine salvata.</p></div>
+      <a href="../img/editor.png"><img class="shot" src="../img/editor.png" width="800" height="533" loading="lazy" alt="L'editor delle immagini su una foto di montagna: un fumetto, un'ellisse rossa attorno a un escursionista, due numeri di passaggio uniti da una linea tratteggiata, un testo e un timbro con il segno di spunta, con gli strumenti in una colonna a sinistra"></a>
+    </div>
   </div>
-</section>
-
-<section id="editor">
-  <h2>Editor delle immagini</h2>
-  <img class="shot" src="../img/editor.png" width="800" height="533" loading="lazy" alt="L'editor delle immagini su una foto di montagna: un fumetto, un'ellisse rossa attorno a un escursionista, due numeri di passaggio uniti da una linea tratteggiata, un testo e un timbro con il segno di spunta, con gli strumenti in una colonna a sinistra">
-  <p>Ctrl+E apre un'immagine nell'editor, anche su un telefono o un server. Il salvataggio scrive una copia accanto all'originale con i suoi metadati, oppure sovrascrive l'originale dopo averlo messo in un cestino; su un telefono o un server, se l'invio non riesce, il risultato resta sul computer. Scegli tu quale dei due fa Ctrl+S, e se dopo il salvataggio l'editor resta aperto o ti riporta alle miniature o al visore. Ctrl+C lo copia per incollarlo in un'altra app.</p>
-  <div class="cards">
-    <div class="card"><h3>Annota</h3><p>Linee e frecce (anche curve), rettangoli, ellissi, mano libera, evidenziatore, riflettore, testo (anche lungo una curva), fumetti, numeri di passaggio, timbri e una lente.</p></div>
-    <div class="card"><h3>Copri i dati sensibili</h3><p>Riquadri pieni: nell'immagine salvata non resta niente di ciò che coprono. I dati della foto, come il luogo dello scatto, si scelgono a parte quando salvi. Anche sfocatura e pixel grossi, con l'avviso che non bastano a nascondere un testo.</p></div>
-    <div class="card"><h3>Modifica, poi salva</h3><p>Filtri su una parte o su tutta l'immagine, selezione per copiare, tagliare e incollare, ritaglio e rotazione di qualsiasi angolo, contagocce. Tutto si sposta e si annulla finché non salvi.</p></div>
-  </div>
-</section>
-
-<section id="guide">
-  <h2>Guida illustrata</h2>
-  <a href="../img/guide.png"><img class="shot" src="../img/guide.webp" width="800" height="533" loading="lazy" alt="La guida dentro EyeCanSee: il sommario a sinistra e, a destra, una pagina sull'editor delle immagini con la sua immagine"></a>
-  <p>Premi F1 in qualunque momento: la guida si apre dentro EyeCanSee sulla pagina di ciò che hai davanti, che sia la griglia, il visore, l'editor con lo strumento in uso, una finestra o la barra degli indirizzi. Premendo di nuovo F1 si chiude; Aiuto &gt; Guida apre il sommario.</p>
-  <div class="cards">
-    <div class="card"><h3>Ogni funzione, con le immagini</h3><p>47 pagine in italiano e in inglese, dai primi passi alle scorciatoie da tastiera, ai formati supportati e ai limiti noti, con le schermate del programma.</p></div>
-    <div class="card"><h3>Cerca in tutte le pagine</h3><p>Il campo di ricerca è pronto appena la guida si apre. Cerca in tutte le pagine senza badare a maiuscole e accenti, ed evidenzia le parole trovate.</p></div>
-    <div class="card"><h3>Come in un browser</h3><p>Indietro e avanti, collegamenti da una pagina all'altra, il sommario sempre a portata di mano. Le stesse pagine si leggono anche <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/help/it/index.md">su GitHub</a>.</p></div>
-  </div>
+  <p id="guide"><a href="https://github.com/IoSonoPiero/eyecansee/blob/main/docs/help/it/index.md">Guida illustrata</a></p>
 </section>
 
 <section id="screenshots">
@@ -165,32 +143,27 @@ sudo dnf install eyecansee</code></pre>
     <figure><a href="../img/cad-drawing.png"><img class="shot" src="../img/cad-drawing.webp" width="800" height="533" loading="lazy" alt="La pianta di un appartamento in DWG, con i nomi delle stanze, gli arredi e le quote"></a><figcaption>Un disegno DWG con livelli e quote</figcaption></figure>
     <figure><a href="../img/devices.png"><img class="shot" src="../img/devices.webp" width="800" height="533" loading="lazy" alt="Il pannello di sinistra con un telefono, due server e la cartella home, e una cartella di un server FTP aperta nella griglia"></a><figcaption>Cartelle, due server e un telefono affiancati</figcaption></figure>
     <figure><a href="../img/bookmarks.png"><img class="shot" src="../img/bookmarks.webp" width="800" height="533" loading="lazy" alt="Il menù Segnalibri aperto, con i posti salvati per nome, pronti da aprire con un clic"></a><figcaption>I segnalibri</figcaption></figure>
-    <figure><a href="../img/convert.png"><img class="shot" src="../img/convert.webp" width="800" height="533" loading="lazy" alt="Salva come: il JPEG originale e la copia convertita in WebP affiancati, con formato, qualità, metadati, cartella e nome del file"></a><figcaption>Salvare in un altro formato</figcaption></figure>
+    <figure><a href="../img/convert.png"><img class="shot" src="../img/convert.webp" width="800" height="533" loading="lazy" alt="Salva come: il JPEG originale e la copia convertita in WebP ai due lati di una linea che si trascina, con formato, qualità, metadati, cartella e nome del file"></a><figcaption>Salvare in un altro formato</figcaption></figure>
     <figure><a href="../img/video-convert.png"><img class="shot" src="../img/video-convert.webp" width="1066" height="533" loading="lazy" alt="La finestra Converti per tre video: formato del file, codifica, codificatore della scheda video, qualità, rotazione e dimensioni"></a><figcaption>Convertire i video</figcaption></figure>
     <figure><a href="../img/rotate.png"><img class="shot" src="../img/rotate.webp" width="800" height="533" loading="lazy" alt="Ruota e ritaglia nell'editor delle immagini: una foto di montagna ruotata di 3 gradi, con il riquadro del ritaglio e le sue maniglie"></a><figcaption>Ruotare e ritagliare</figcaption></figure>
     <figure><a href="../img/open-location.png"><img class="shot" src="../img/open-location.webp" width="800" height="533" loading="lazy" alt="Apri indirizzo: protocollo, server, porta, utente, password e cartella di un server, con i pulsanti Apri e Salva e apri"></a><figcaption>Aprire un server e salvarlo</figcaption></figure>
     <figure><a href="../img/servers.png"><img class="shot" src="../img/servers.webp" width="800" height="533" loading="lazy" alt="La gestione dei server: un server FTP salvato e la password principale che cifra i server salvati"></a><figcaption>La gestione dei server</figcaption></figure>
     <figure><a href="../img/guide-search.png"><img class="shot" src="../img/guide-search.webp" width="800" height="533" loading="lazy" alt="Una ricerca nella guida: le pagine trovate elencate a sinistra e le parole trovate evidenziate nella pagina"></a><figcaption>Cercare nella guida</figcaption></figure>
   </div>
-  <p class="caption">Le schermate mostrano l'interfaccia in inglese; il programma è anche in italiano.</p>
 </section>
 
 <section id="trust">
   <h2>Fiducia</h2>
   <ul class="trust">
-    <li>L'installer, lo zip e l'AppImage di ogni release sono firmati con <a href="https://jedisct1.github.io/minisign/">minisign</a>, il Flatpak nel suo repository, e il programma installa solo aggiornamenti con una firma valida.</li>
-    <li>In modo predefinito, ciò che elimini va in un cestino, sul computer, sui telefoni e sui server, e da lì si ripristina.</li>
-    <li>Un salvataggio o una copia che non riesce, per esempio col disco pieno, è fatto per non lasciare file scritti a metà: il file che si sta sostituendo resta com'era finché quello nuovo non è completo.</li>
-    <li>Gratuito e open source, licenza <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/LICENSE">GPL-3.0-or-later</a>, senza garanzia: tieni una copia delle tue foto.</li>
-    <li>Niente pubblicità, nessun account, e l'app non raccoglie dati personali. Solo se dici sì, conta le copie in uso: al massimo una volta al giorno legge un piccolo file su GitHub, uno per ogni versione e tipo di copia. Il sito conta le visite senza cookie: vedi l'<a href="https://github.com/IoSonoPiero/eyecansee/blob/main/PRIVACY.md">informativa sulla privacy</a> (in inglese).</li>
-    <li>Prima di ogni versione in calendario agenti AI controllano il codice area per area, sicurezza compresa, e più di 3.000 test automatici su Linux e più di 2.300 su Windows girano a ogni modifica: <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/SECURITY.md">come viene controllato il codice</a> (in inglese).</li>
-    <li>Non scrivo codice da anni: ho scritto EyeCanSee con l'aiuto di <a href="https://claude.com/claude-code">Claude Code</a>, e provo ogni funzione sui miei computer e dispositivi prima di inserirla.</li>
+    <li>Gratuito e open source, licenza <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/LICENSE">GPL-3.0-or-later</a>. Ogni release è firmata.</li>
+    <li>Niente pubblicità, nessun account, e l'app non raccoglie dati personali: <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/PRIVACY.md">informativa sulla privacy</a> (in inglese).</li>
+    <li>Lavoro nell'informatica da oltre 25 anni, dal software per le banche alle infrastrutture Linux e Docker in produzione. Decido io cosa fa EyeCanSee e come si comporta, e provo ogni versione su dispositivi veri. <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/README.md#use-of-ai">Come è fatto EyeCanSee</a> (in inglese).</li>
   </ul>
 </section>
 
 <section id="elsewhere">
   <h2>Altrove</h2>
-  <p><a href="https://alternativeto.net/software/eyecansee/about/?utm_source=badge&amp;utm_medium=referral"><img src="../img/alternativeto-badge.svg" width="244" height="83" alt="EyeCanSee | AlternativeTo"></a> <a href="https://appimage.github.io/EyeCanSee/"><img src="../img/appimage-badge.svg" width="244" height="83" alt="EyeCanSee | AppImage catalog"></a> <a href="https://portable-linux-apps.github.io/en/app/eyecansee.html"><img src="../img/portable-linux-apps-badge.svg" width="244" height="83" alt="EyeCanSee | Portable Linux Apps"></a></p>
+  <p><a href="https://alternativeto.net/software/eyecansee/about/?utm_source=badge&amp;utm_medium=referral"><img src="../img/alternativeto-badge.svg" width="244" height="83" alt="EyeCanSee | AlternativeTo"></a> <a href="https://appimage.github.io/EyeCanSee/"><img src="../img/appimage-badge.svg" width="244" height="83" alt="EyeCanSee | AppImage catalog"></a> <a href="https://portable-linux-apps.github.io/en/app/eyecansee.html"><img src="../img/portable-linux-apps-badge.svg" width="244" height="83" alt="EyeCanSee | Portable Linux Apps"></a> <a href="https://www.fosshub.com/EyeCanSee.html"><img src="../img/fosshub-badge.svg" width="244" height="83" alt="EyeCanSee | FossHub"></a></p>
 </section>
 </main>
 
@@ -202,7 +175,6 @@ sudo dnf install eyecansee</code></pre>
     <a href="https://notes.montinaro.info/eyecansee/">La storia (in inglese)</a>
     <a href="https://github.com/IoSonoPiero/eyecansee/blob/main/PRIVACY.md">Privacy</a>
   </nav>
-  <p>Tutti i nomi di prodotti e aziende citati qui (Windows, Microsoft Store, Android, AutoCAD, DWG, FileZilla e gli altri) sono marchi dei rispettivi titolari. EyeCanSee è un progetto indipendente, non collegato a loro, né sponsorizzato o approvato da loro.</p>
 </footer>
 </body>
 </html>

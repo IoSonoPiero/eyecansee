@@ -347,25 +347,22 @@ impl Scan {
     }
 
     /// Faces (a fan of triangles each, with its colour when the faces have one) or strips.
-    fn faces(&mut self, d: &mut Data, e: &Element, strips: bool) -> Result<(), String> {
+    fn faces(&mut self, d: &mut Data, e: &Element, strips: bool, limit: Limit) -> Result<(), String> {
         let list = corners(e, strips);
         let colour = if strips { None } else { rgb_of(&e.props) };
         // A face with a triangle takes at least its count and three indices.
         if let Some(p) = list.map(|i| &e.props[i]).filter(|_| !strips) {
             let least = row_size(e) + 3 * p.ty.size();
-            self.tris.reserve_exact(e.count.min(d.left() / least).min(PLY_BINARY.max + 1));
+            self.tris.reserve_exact(e.count.min(d.left() / least).min(limit.max + 1));
         }
-        let (mut v, mut corners) = (vec![0.0; e.props.len()], Vec::new());
+        let mut v = vec![0.0; e.props.len()];
         for _ in 0..e.count {
-            corners.clear();
+            let before = self.tris.len();
             for (k, p) in e.props.iter().enumerate() {
                 match p.list {
                     Some(c) if Some(k) == list => {
                         let n = d.count(c)?;
-                        corners.reserve(n.min(d.left() / p.ty.size()));
-                        for _ in 0..n {
-                            corners.push(d.index(p.ty)?);
-                        }
+                        self.triangles(d, p.ty, n, strips, limit)?;
                     }
                     Some(c) => {
                         let n = d.count(c)?;
@@ -374,20 +371,38 @@ impl Scan {
                     None => v[k] = d.value(p.ty)?,
                 }
             }
-            PLY_BINARY.check(self.tris.len() + self.strips.len())?;
-            if strips {
-                for strip in corners.split(|&v| v == u32::MAX) {
-                    self.strips.extend(strip.windows(3).enumerate().map(|(i, w)| if i % 2 == 0 { [w[0], w[1], w[2]] } else { [w[1], w[0], w[2]] }));
-                }
-                continue;
-            }
-            let fan = (1..corners.len().saturating_sub(1)).map(|i| [corners[0], corners[i], corners[i + 1]]);
-            let before = self.tris.len();
-            self.tris.extend(fan);
             if let Some(([r, g, b], scale)) = colour {
                 let c = [r, g, b].map(|i| (v[i] * scale) as f32);
                 self.face_rgb.extend(std::iter::repeat_n(c, self.tris.len() - before));
             }
+        }
+        Ok(())
+    }
+
+    /// The triangles of the `n` corners that follow: a fan, or strips (apart by -1, every other
+    /// triangle turned the other way). Within `limit` at each one, no corner kept: a single face of as
+    /// many corners as the file has bytes took 16 times the file (audit 30/12, N56.2).
+    fn triangles(&mut self, d: &mut Data, ty: Ty, n: usize, strips: bool, limit: Limit) -> Result<(), String> {
+        let others = if strips { self.tris.len() } else { self.strips.len() };
+        let made = if strips { &mut self.strips } else { &mut self.tris };
+        // The first corner of the next triangle and the one before the last, `k` read since the start.
+        let (mut a, mut b, mut k) = (0, 0, 0usize);
+        for _ in 0..n {
+            let v = d.index(ty)?;
+            if strips && v == u32::MAX {
+                k = 0;
+                continue;
+            }
+            if k >= 2 {
+                made.push(if strips && k % 2 == 1 { [b, a, v] } else { [a, b, v] });
+                limit.check(made.len() + others)?;
+            }
+            // A strip goes on from its last two corners, a fan always from its first.
+            match k {
+                0 => a = v,
+                _ => (a, b) = (if strips && k >= 2 { b } else { a }, v),
+            }
+            k += 1;
         }
         Ok(())
     }
@@ -434,8 +449,8 @@ fn binary(bytes: &[u8], z_up: bool) -> Option<Result<Mesh, String>> {
         }
         let read = match e.name.as_str() {
             "vertex" => s.vertices(&mut d, e),
-            "face" => s.faces(&mut d, e, false),
-            "tristrips" => s.faces(&mut d, e, true),
+            "face" => s.faces(&mut d, e, false, PLY_BINARY),
+            "tristrips" => s.faces(&mut d, e, true, PLY_BINARY),
             _ => Scan::skip(&mut d, e),
         };
         if let Err(e) = read {
@@ -627,6 +642,36 @@ mod tests {
         out
     }
 
+    /// Audit 30/12, N56.2: the cap of the triangles was looked at between a face and the next: one
+    /// face, or one strip, of as many corners as the file has bytes took 16 times the file in memory
+    /// first. A made-up row of 100,000 corners of a byte each, under a cap of 1000 triangles.
+    #[test]
+    fn one_long_face_is_stopped_at_the_cap() {
+        let mut row = 100_000u32.to_le_bytes().to_vec();
+        row.resize(4 + 100_000, 0);
+        let list = Element { name: "face".into(), count: 1, props: vec![Prop { name: "vertex_indices".into(), list: Some(Ty::U32), ty: Ty::U8 }] };
+        let limit = Limit { max: 1000, ..PLY_BINARY };
+        for strips in [false, true] {
+            let mut scan = Scan::default();
+            let (read, peak) = crate::test_alloc::peak(|| scan.faces(&mut Data { bytes: &row, at: 0, big: false }, &list, strips, limit));
+            assert_eq!(read, Err(limit.error()), "strips: {strips}");
+            assert!(peak < 100_000, "strips: {strips}, {peak} bytes held");
+        }
+    }
+
+    /// The triangles of strips one after the other in a list, apart by an index below 0, and of a
+    /// face of five corners: as the library's parser makes them.
+    #[test]
+    fn strips_and_fans_as_the_parser() {
+        let head = |face: &str| format!("ply\nformat binary_little_endian 1.0\nelement vertex 5\nproperty float x\nproperty float y\nproperty float z\nelement {face} 2\nproperty list int int vertex_indices\nend_header\n").into_bytes();
+        let points: Vec<u8> = [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [2.0, 1.0, 0.0]].iter().flatten().flat_map(|c| c.to_le_bytes()).collect();
+        let list = |v: &[i32]| [v.len() as i32].iter().chain(v).flat_map(|i| i.to_le_bytes()).collect::<Vec<u8>>();
+        let strips = [head("tristrips"), points.clone(), list(&[0, 1, 2, 3, 4, -1, 1, 0, -1, 2, 1, 3, 0]), list(&[-1, -1, 0, 1, 4])].concat();
+        assert_eq!(crate::model::parse(&strips, "a.ply").unwrap().tris, [[0, 1, 2], [2, 1, 3], [2, 3, 4], [2, 1, 3], [3, 1, 0], [0, 1, 4]]);
+        let faces = [head("face"), points, list(&[0, 1, 2, 3, 4]), list(&[4, 3])].concat();
+        assert_eq!(crate::model::parse(&faces, "a.ply").unwrap().tris, [[0, 1, 2], [0, 2, 3], [0, 3, 4]]);
+    }
+
     /// Two meshes alike, bit for bit (NaN points too).
     fn alike(a: &Mesh, b: &Mesh) -> Result<(), String> {
         let bits = |m: &Mesh| m.pos.iter().map(|p| p.map(f32::to_bits)).collect::<Vec<_>>();
@@ -773,7 +818,7 @@ mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_PLY"]
     fn binary_as_before_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_PLY") else { return };
+        let dir = std::env::var("EYECANSEE_PLY").expect("EYECANSEE_PLY");
         let max: u64 = std::env::var("EYECANSEE_PLY_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(25) << 20;
         let mut stack = vec![std::path::PathBuf::from(dir)];
         let (mut read_by_us, mut failed) = (0, Vec::new());
@@ -806,7 +851,7 @@ mod tests {
     #[test]
     #[ignore = "models of your own: EYECANSEE_PLY"]
     fn audit_s4_headers_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_PLY") else { return };
+        let dir = std::env::var("EYECANSEE_PLY").expect("EYECANSEE_PLY");
         let mut stack = vec![std::path::PathBuf::from(dir)];
         while let Some(d) = stack.pop() {
             for f in std::fs::read_dir(&d).unwrap().flatten() {
@@ -852,7 +897,7 @@ mod tests {
     #[ignore = "a measure: one model a process, EYECANSEE_PROBE, in --release"]
     #[cfg(target_os = "linux")]
     fn peak_live_191() {
-        let Ok(path) = std::env::var("EYECANSEE_PROBE") else { return };
+        let path = std::env::var("EYECANSEE_PROBE").expect("EYECANSEE_PROBE");
         let bytes = std::fs::read(&path).unwrap();
         let name = std::path::Path::new(&path).file_name().unwrap().to_string_lossy().to_string();
         let file = bytes.len() >> 20;
@@ -887,7 +932,7 @@ mod tests {
     #[ignore = "writes the files for peak_live_191: EYECANSEE_PROBE, EYECANSEE_PROBE_OUT"]
     fn formats_for_191() {
         use std::io::Write;
-        let (Ok(path), Ok(out)) = (std::env::var("EYECANSEE_PROBE"), std::env::var("EYECANSEE_PROBE_OUT")) else { return };
+        let (path, out) = (std::env::var("EYECANSEE_PROBE").expect("EYECANSEE_PROBE"), std::env::var("EYECANSEE_PROBE_OUT").expect("EYECANSEE_PROBE_OUT"));
         let m = crate::model::parse(&std::fs::read(&path).unwrap(), "probe.ply").unwrap();
         let out = std::path::Path::new(&out);
         for kind in [crate::model_export::Kind::Stl, crate::model_export::Kind::Obj, crate::model_export::Kind::Glb] {

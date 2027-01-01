@@ -29,9 +29,15 @@ fn to_srgb(image: &mut DynamicImage, icc: &[u8]) {
     };
     let srgb = ColorProfile::new_srgb();
     let Ok(transform) = ColorProfile::new_from_slice(icc).and_then(|p| p.create_transform_8bit(layout, &srgb, layout, TransformOptions::default())) else { return };
-    let stored = pixels.to_vec();
-    if transform.transform(&stored, pixels).is_err() {
-        pixels.copy_from_slice(&stored);
+    // A piece at a time: a copy of the whole picture took as much memory as the picture.
+    let mut stored = Vec::new();
+    for piece in pixels.chunks_mut(layout.channels() << 16) {
+        stored.clear();
+        stored.extend_from_slice(piece);
+        if transform.transform(&stored, piece).is_err() {
+            piece.copy_from_slice(&stored);
+            return;
+        }
     }
 }
 

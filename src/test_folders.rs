@@ -6,6 +6,13 @@
 
 use std::path::PathBuf;
 
+thread_local! {
+    /// How many bytes each one of a file stands for, on the thread of the test, where a size counts
+    /// (`transfer::fat`, `file_undo::back_with`, `view_memory::read_within`): on Windows a file made as
+    /// long as those, even empty, takes all its room on the disk.
+    pub(crate) static EACH_BYTE: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+}
+
 /// Set on a copy of the test program whose `XDG_CONFIG_HOME`/`XDG_DATA_HOME` (Windows `APPDATA`/
 /// `LOCALAPPDATA`) are folders of its test: those are used, as with `AUDIT_ENV` (`own_folder`).
 pub(crate) const FROM_ENV: &str = "EYECANSEE_TEST_FOLDERS_FROM_ENV";
@@ -29,12 +36,12 @@ pub(crate) fn own(kind: &str) -> Option<PathBuf> {
 }
 
 /// The folders of a test process in the temporary folder, `<prefix><process>`: its cache
-/// (`thumbcache::cache_dir`), its configuration and its data (`own`).
-const LEFT: [&str; 3] = ["eyecansee-test-cache-", "eyecansee-test-config-", "eyecansee-test-data-"];
+/// (`thumbcache::cache_dir`), its configuration and its data (`own`), its `~/.ssh` (`test_live::ssh_dir`).
+const LEFT: [&str; 4] = ["eyecansee-test-cache-", "eyecansee-test-config-", "eyecansee-test-data-", "eyecansee-test-ssh-"];
 
 /// TD24B: once in a test process, at the first folder of its own asked, the folders of `LEFT`
 /// of the test processes that are over are taken out of the temporary folder. They stayed at
-/// every run, and after a run stopped by force (in winvm on 7/12 there were eight caches). Those
+/// every run, and after a run stopped by force (on Windows 11 on 7/12 there were eight caches). Those
 /// of a process still running (other test runs at the same time) stay, and so does any process
 /// not known to be over.
 pub(crate) fn tidy() {
@@ -124,6 +131,28 @@ impl std::ops::Deref for Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The folder with the rights `mode` until dropped, then 0755 again, also when the test fails
+/// meanwhile: without them its folder could not be removed (audit 30/12 N28.d6, N29.3).
+#[cfg(unix)]
+pub(crate) struct Shut(PathBuf);
+
+#[cfg(unix)]
+impl Shut {
+    pub(crate) fn new(dir: &std::path::Path, mode: u32) -> Shut {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        Shut(dir.to_path_buf())
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Shut {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
     }
 }
 

@@ -2,7 +2,7 @@
 //! (#432). On Windows only fixed disks have one; and with it switched off for the disk (its
 //! properties, "Don't move files to the Recycle Bin": `NukeOnDelete` of the volume) or for every
 //! disk by the policy "Do not move deleted files to the Recycle Bin" (`NoRecycleFiles`), Windows
-//! deletes for good what is sent to the Recycle Bin, without a word (winvm, 11/12): Delete asks
+//! deletes for good what is sent to the Recycle Bin, without a word (Windows 11, 11/12): Delete asks
 //! then as for deleting for good. The decisions without Windows, tested on Linux too, on the
 //! model of `win_root`; the registry read under `cfg(windows)`, kept for each volume (`forget`
 //! reads it again).

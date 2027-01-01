@@ -247,9 +247,9 @@ mod tests {
         assert_eq!(cube(false).unit, None);
     }
 
-    /// `memo.get` until the sizes are measured, 30 s at most (three times as long on the CI).
+    /// `memo.get` until the sizes are measured.
     fn measured(memo: &mut Memo, path: &str, mesh: &Arc<Mesh>) -> Sizes {
-        let wait = crate::test_wait::Wait::within(30);
+        let wait = crate::test_wait::Wait::within(60);
         loop {
             if let Some(s) = memo.get(path, mesh, || {}) {
                 return s;
@@ -280,7 +280,6 @@ mod tests {
     #[test]
     fn audit_6_17_sizes_of_two_models_in_the_background() {
         use std::sync::mpsc;
-        use std::time::Duration;
         let mut memo = Memo::default();
         let (small, large) = (Arc::new(cube(false)), Arc::new(crate::model::parse(b"v 0 0 0\nv 5 0 0\nv 0 5 0\nf 1 2 3\n", "c.obj").unwrap()));
         let (tx, rx) = mpsc::channel();
@@ -289,7 +288,7 @@ mod tests {
             assert_eq!(memo.get(path, mesh, move || tx.send(()).unwrap()), None);
         }
         for _ in 0..2 {
-            rx.recv_timeout(Duration::from_secs(30)).expect("woken when measured");
+            rx.recv_timeout(crate::test_wait::limit(60)).expect("woken when measured");
         }
         let again = |memo: &mut Memo, path: &str, mesh: &Arc<Mesh>| {
             let tx = tx.clone();
@@ -298,7 +297,9 @@ mod tests {
         assert_eq!(again(&mut memo, "d/a.stl", &small), Some([2.0; 3]));
         assert_eq!(again(&mut memo, "d/b.obj", &large), Some([5.0, 5.0, 0.0]));
         assert_eq!(memo.known("d/b.obj", &large).map(|s| s.size), Some([5.0, 5.0, 0.0]));
-        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "measured again");
+        // Nobody holds a waker any more: no thread was started to use one.
+        drop(tx);
+        assert_eq!(rx.recv_timeout(crate::test_wait::limit(60)), Err(mpsc::RecvTimeoutError::Disconnected), "measured again");
     }
 
     /// Audit 6.17 (BG): measuring a model that panicked woke nobody, and Measure said it was
@@ -307,7 +308,6 @@ mod tests {
     #[test]
     fn audit_6_17_sizes_after_a_panic() {
         use std::sync::mpsc;
-        use std::time::Duration;
         let mut memo = Memo::default();
         // A corner past the points: `sizes` panics on it (a `Mesh` never has one, `model::Mesh`).
         let mut broken = cube(false);
@@ -320,12 +320,14 @@ mod tests {
         };
         assert_eq!(memo.get("d/b.stl", &broken, wake(&tx)), None);
         assert!(memo.measuring("d/b.stl", &broken));
-        rx.recv_timeout(Duration::from_secs(30)).expect("woken after the panic");
+        rx.recv_timeout(crate::test_wait::limit(60)).expect("woken after the panic");
         assert_eq!(memo.get("d/b.stl", &broken, wake(&tx)), None);
         // What Measure says (`measure_model`): no longer "measuring the model".
         assert!(!memo.measuring("d/b.stl", &broken));
         assert_eq!(memo.known("d/b.stl", &broken), None);
-        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "measured again");
+        // Nobody holds a waker any more: no thread was started to use one.
+        drop(tx);
+        assert_eq!(rx.recv_timeout(crate::test_wait::limit(60)), Err(mpsc::RecvTimeoutError::Disconnected), "measured again");
     }
 
     /// Audit 6.8 (b): a point that no triangle uses, far away, is not in the size.

@@ -27,10 +27,11 @@ const BUTTON: f32 = 52.0;
 /// Side of the box to tick, as on the add-ons' cards.
 const TICK: f32 = 20.0;
 
-/// The line under the button.
-fn look(d: &State) -> Line<'_> {
+/// The line under the button; `general`: Windows opens the general page (`default_app::general_page`).
+fn look(d: &State, general: bool) -> Line<'_> {
     match d {
         State::Ask => Line::Weak("default-app-later"),
+        State::Opened if general => Line::Plain("default-app-opened-w10"),
         State::Opened => Line::Plain("default-app-opened"),
         State::Failed(why) => Line::Failed("default-app-failed", why),
     }
@@ -39,7 +40,7 @@ fn look(d: &State) -> Line<'_> {
 /// The page of Windows. `logo`: the app's icon, 96 pixels; `pdfs`: the PDF engine is ticked or
 /// here, so the page says to choose .pdf too.
 pub(crate) fn page(ui: &mut egui::Ui, logo: egui::TextureId, d: &mut State, pdfs: bool, i18n: &I18n) {
-    page_with(ui, logo, d, pdfs, i18n, open_here);
+    page_with(ui, logo, d, (pdfs, crate::default_app::general_page()), i18n, open_here);
 }
 
 /// The page of Linux: the box that makes EyeCanSee the app of the PDF documents, and where to
@@ -86,7 +87,7 @@ fn head(ui: &mut egui::Ui, logo: egui::TextureId, text: String, i18n: &I18n) {
         ui.add_space(24.0);
         ui.label(crate::first_start_ui::title(i18n.t("default-app-title")));
         ui.add_space(6.0);
-        ui.add(egui::Label::new(text).wrap());
+        ui.add(egui::Label::new(crate::save_dialogs::rich(ui, &text)).wrap());
         ui.add_space(24.0);
         ui.image((logo, egui::vec2(LOGO, LOGO)));
         ui.add_space(24.0);
@@ -102,8 +103,8 @@ fn open_here() -> Result<(), String> {
 }
 
 /// `page`, with what the button does given: the tests open nothing.
-fn page_with(ui: &mut egui::Ui, logo: egui::TextureId, d: &mut State, pdfs: bool, i18n: &I18n, open: impl FnOnce() -> Result<(), String>) {
-    head(ui, logo, i18n.t("default-app-text"), i18n);
+fn page_with(ui: &mut egui::Ui, logo: egui::TextureId, d: &mut State, (pdfs, general): (bool, bool), i18n: &I18n, open: impl FnOnce() -> Result<(), String>) {
+    head(ui, logo, i18n.t(if general { "default-app-text-w10" } else { "default-app-text" }), i18n);
     let text = egui::RichText::new(i18n.t("default-app-button")).font(egui::FontId::new(16.0, egui::FontFamily::Name(crate::BOLD.into())));
     let pressed = ui.add_sized([ui.available_width(), BUTTON], egui::Button::new(text)).clicked();
     if pdfs {
@@ -111,7 +112,7 @@ fn page_with(ui: &mut egui::Ui, logo: egui::TextureId, d: &mut State, pdfs: bool
         let text = egui::RichText::new(i18n.t("default-app-pdf-too")).family(egui::FontFamily::Name(crate::BOLD.into()));
         ui.vertical_centered(|ui| ui.add(egui::Label::new(text).wrap()));
     }
-    line(ui, look(d), i18n);
+    line(ui, look(d, general), i18n);
     if pressed {
         *d = match open() {
             Ok(()) => State::Opened,
@@ -139,12 +140,16 @@ mod tests {
     /// The line says what the button did: nothing yet, Settings opened, or why it failed.
     #[test]
     fn the_line_follows_the_button() {
-        assert_eq!(look(&State::Ask), Line::Weak("default-app-later"));
-        assert_eq!(look(&State::Opened), Line::Plain("default-app-opened"));
-        assert_eq!(look(&State::Failed("no".into())), Line::Failed("default-app-failed", "no"));
+        for general in [false, true] {
+            assert_eq!(look(&State::Ask, general), Line::Weak("default-app-later"));
+            assert_eq!(look(&State::Failed("no".into()), general), Line::Failed("default-app-failed", "no"));
+        }
+        assert_eq!(look(&State::Opened, false), Line::Plain("default-app-opened"));
+        assert_eq!(look(&State::Opened, true), Line::Plain("default-app-opened-w10"));
     }
 
-    /// The page drawn whole, in every state and both languages, fits the body of the window: the
+    /// The page drawn whole, in every state and both languages, with the texts of Windows 11 and
+    /// the longer ones of Windows 10 (W10P), fits the body of the window: the
     /// buttons under it do not move. A click on the button opens Settings; after a failure it
     /// tries again.
     #[test]
@@ -154,14 +159,14 @@ mod tests {
         let body = egui::vec2(512.0, crate::first_start_ui::BODY);
         for lang in ["en", "it"] {
             let i18n = I18n::new(lang);
-            for state in [State::Ask, State::Opened, State::Failed("x".into())] {
+            for (state, general) in [State::Ask, State::Opened, State::Failed("x".into())].into_iter().flat_map(|s| [(s.clone(), false), (s, true)]) {
                 let mut used = egui::Rect::NOTHING;
                 for _ in 0..2 {
                     crate::addons_ui::tests::frame(&ctx, Vec::new(), |ui| {
-                        used = ui.allocate_ui(body, |ui| page_with(ui, logo, &mut state.clone(), true, &i18n, || unreachable!())).response.rect;
+                        used = ui.allocate_ui(body, |ui| page_with(ui, logo, &mut state.clone(), (true, general), &i18n, || unreachable!())).response.rect;
                     });
                 }
-                assert!(used.height() <= body.y && used.width() <= body.x, "{lang} {state:?}: {:?}", used.size());
+                assert!(used.height() <= body.y && used.width() <= body.x, "{lang} {state:?} {general}: {:?}", used.size());
             }
         }
         let i18n = I18n::new("en");
@@ -169,7 +174,7 @@ mod tests {
             let before = d.clone();
             for y in (0..body.y as usize).step_by(10) {
                 let mut result = Some(result.clone());
-                click(&ctx, area.min + egui::vec2(body.x / 2.0, y as f32), |ui| drop(ui.allocate_ui(body, |ui| page_with(ui, logo, d, false, &i18n, || result.take().unwrap()))));
+                click(&ctx, area.min + egui::vec2(body.x / 2.0, y as f32), |ui| drop(ui.allocate_ui(body, |ui| page_with(ui, logo, d, (false, false), &i18n, || result.take().unwrap()))));
                 if *d != before {
                     break;
                 }

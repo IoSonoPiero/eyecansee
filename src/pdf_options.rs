@@ -7,10 +7,7 @@ use eframe::egui;
 
 use crate::i18n::I18n;
 use crate::settings::Settings;
-use crate::theme::titled_card;
-
-/// The space between two cards, as between the add-ons.
-const BETWEEN: f32 = 8.0;
+use crate::theme::{card_gap, titled_card};
 
 /// The tab, a card for each subject. `Some` when its first box was clicked: whether PDFs open with
 /// EyeCanSee from now on (`App::pdf_default_set`). The box is as the system has it now, not
@@ -25,7 +22,7 @@ pub(crate) fn tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) -> Option<bo
                 chosen = Some(on);
             }
         });
-        ui.add_space(BETWEEN - ui.spacing().item_spacing.y);
+        card_gap(ui);
     }
     titled_card(ui, width, &t("opt-pdf-rules-title"), |ui| {
         ui.checkbox(&mut s.pdf_print_rule, t("opt-pdf-print-rule"));
@@ -33,7 +30,7 @@ pub(crate) fn tab(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) -> Option<bo
         ui.checkbox(&mut s.pdf_change_rule, t("opt-pdf-change-rule"));
         ui.indent("pdf-rules-about", |ui| ui.weak(t("opt-pdf-rules-about")));
     });
-    ui.add_space(BETWEEN - ui.spacing().item_spacing.y);
+    card_gap(ui);
     // The wheel always scrolls a PDF's pages (PDF35, choice 9): nothing to choose, so it is last.
     titled_card(ui, width, &t("opt-pdf-wheel-title"), |ui| ui.label(t("opt-wheel-pdf")));
     chosen

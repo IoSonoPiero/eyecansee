@@ -15,6 +15,9 @@ use crate::{App, Focus};
 pub(crate) struct Names {
     pub(crate) jump: Option<Jump>,
     pub(crate) filter: Option<Filter>,
+    /// The picture opened by its address or from the duplicates: shown in the folder open also when
+    /// View > Show leaves it out (audit 30/12 N28.1), until another folder opens or Show is chosen.
+    pub(crate) asked: Option<String>,
     /// Whether each folder tells capitals apart, for the names typed in it (#434).
     pub(crate) folds: crate::name_case::Folds,
 }
@@ -98,10 +101,18 @@ impl App {
         let new = name_match::filtered(full, &f.text);
         // Never the text typed, only how many characters (the guide, Options > Diagnostics).
         log!("filter {} characters: {} folders, {} files of {}", f.text.chars().count(), new.dirs.len(), new.files.len(), full.dirs.len() + full.files.len());
-        let shown: HashSet<&str> = new.dirs.iter().map(String::as_str).chain(new.files.iter().map(|f| f.path.as_str())).collect();
-        self.marked.retain(|p| shown.contains(p.as_str()));
         let dir = self.dir.clone();
         self.swap_listing(&dir, new);
+        self.marks_shown();
+    }
+
+    /// Only the marks of what the open folder shows are left.
+    pub(crate) fn marks_shown(&mut self) {
+        let Some(Ok(l)) = self.listings.get(&self.dir) else { return };
+        if !self.marked.is_empty() {
+            let shown: HashSet<&str> = l.dirs.iter().map(String::as_str).chain(l.files.iter().map(|f| f.path.as_str())).collect();
+            self.marked.retain(|p| shown.contains(p.as_str()));
+        }
     }
 
     /// Esc, the ✕ or another folder: the filter closes, and its folder shows everything again.
@@ -176,12 +187,19 @@ impl App {
         }
     }
 
+    /// The open folder with the files the filter hides, if it is read.
+    pub(crate) fn whole_listing(&self) -> Option<&Listing> {
+        let whole = self.names.filter.as_ref().filter(|f| f.dir == self.dir && f.base == self.base).and_then(|f| f.full.as_ref());
+        whole.or_else(|| self.listings.get(&self.dir)?.as_ref().ok())
+    }
+
     /// Another order (`set_sort`): the listing whole too.
     pub(crate) fn filter_sorted(&mut self) {
-        let (by, desc) = (self.settings.sort_by, self.settings.sort_desc);
-        if let Some(full) = self.names.filter.as_mut().and_then(|f| f.full.as_mut()) {
-            full.sort_items(by, desc);
+        let Some(mut f) = self.names.filter.take() else { return };
+        if let Some(full) = &mut f.full {
+            self.put_in_order(&f.dir, full);
         }
+        self.names.filter = Some(f);
     }
 
     /// Ctrl+I on the grid: the filter, or back to its field. Not in the viewer or under a window.
@@ -204,9 +222,9 @@ impl App {
         ui.horizontal(|ui| {
             // Off the grid's border, as the cells are (Piero, P2 of 30/11).
             ui.add_space(6.0);
-            ui.label(i18n.t("filter-label"));
+            let label = ui.label(i18n.t("filter-label"));
             let field = egui::TextEdit::singleline(&mut f.text).id(field_id()).hint_text(i18n.t("filter-hint")).desired_width(260.0);
-            let r = ui.add(field);
+            let r = ui.add(field).labelled_by(label.id);
             if std::mem::take(&mut f.focus) {
                 r.request_focus();
             }
@@ -322,7 +340,8 @@ impl App {
             }
             return;
         }
-        let plain = |i: &mut egui::InputState, key| i.modifiers.is_none() && i.consume_key(Modifiers::NONE, key);
+        // With Shift, Ctrl or Alt at the press they are the grid's.
+        let plain = |i: &mut egui::InputState, key| crate::viewer::presses(i, key).any(|m| m.is_none()) && i.consume_key(Modifiers::NONE, key);
         let (down, up, back, esc, enter) =
             ctx.input_mut(|i| (plain(i, Key::ArrowDown), plain(i, Key::ArrowUp), plain(i, Key::Backspace), plain(i, Key::Escape), i.key_pressed(Key::Enter)));
         if down || up {

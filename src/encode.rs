@@ -310,6 +310,10 @@ pub struct Original {
     pub samsung_tail: Option<Vec<u8>>,
     /// Which page of a TIFF it is (#439): what saves over that file finds it there by this.
     pub mark: Option<crate::tiff_file::mark::Mark>,
+    /// The editor changed the picture (more than flips and quarter turns), or Convert cut it: no picture of the
+    /// original goes with the metadata, in none of their blocks (`blocks`), nor what may hold one
+    /// and cannot be told: what a cover box hides, or a crop leaves out, could be seen there.
+    pub edited: bool,
 }
 
 /// The metadata of a file being written, made to fit its pixels (`Original::blocks`).
@@ -369,7 +373,8 @@ impl Original {
             let m = crate::decode::magick_meta(bytes);
             x = crate::meta_write::Extra { xmp: x.xmp.or(m.xmp), irb: x.irb.or(m.irb), icc: x.icc.or(m.icc), exif: x.exif.or(m.exif) };
         }
-        let exif = exif.or(x.exif).or_else(|| crate::meta::exif_chunk(bytes));
+        // Some programs write the EXIF of a WebP or a PNG with the start of a JPEG's segment before it.
+        let exif = exif.or(x.exif).map(|e| e.strip_prefix(b"Exif\0\0").map(<[u8]>::to_vec).unwrap_or(e)).or_else(|| crate::meta::exif_chunk(bytes));
         // The sidecar's position in the EXIF too, as for a RAW photo: one place in the copy.
         let exif = match (exif, place) {
             (Some(e), Some(p)) => Some(crate::exif_place::placed(&e, p).unwrap_or(e)),
@@ -396,7 +401,7 @@ impl Original {
         if let Some(chunk) = &mut exif {
             let _ = Orientation::remove_from_exif_chunk(chunk);
         }
-        Original { image, exif, icc, xmp, irb, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None }
+        Original { image, exif, icc, xmp, irb, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false }
     }
 
     /// For a picture written without what followed it in the file (Motion Photo video, Ultra HDR
@@ -411,7 +416,13 @@ impl Original {
     pub fn with_image(&self, image: DynamicImage) -> Original {
         let (exif, icc, xmp, irb, xmp_ext) = (self.exif.clone(), self.icc.clone(), self.xmp.clone(), self.irb.clone(), self.xmp_ext.clone());
         let texts = self.texts.clone();
-        Original { image, exif, icc, xmp, irb, xmp_ext, jpeg: self.jpeg, density: self.density, hdr: self.hdr.clone(), sidecar: self.sidecar.clone(), notes: self.notes.clone(), texts, samsung_tail: self.samsung_tail.clone(), mark: self.mark }
+        Original { image, exif, icc, xmp, irb, xmp_ext, jpeg: self.jpeg, density: self.density, hdr: self.hdr.clone(), sidecar: self.sidecar.clone(), notes: self.notes.clone(), texts, samsung_tail: self.samsung_tail.clone(), mark: self.mark, edited: self.edited }
+    }
+
+    /// Changed by the editor, or cut by Convert, or not (`edited`).
+    pub fn changed(mut self, edited: bool) -> Original {
+        self.edited = edited;
+        self
     }
 
     /// The pixel density of the file (`density::read`): the size of an image on paper (#385).
@@ -431,8 +442,14 @@ impl Original {
 
     /// The pixels were turned by `turn`: upside down, the Photo Sphere tags of a panorama go
     /// (#188, `xmp::without_pano`); turned on its side, its size says it (`xmp_pano`).
-    pub fn upside(mut self, turn: Turn) -> Original {
-        if turn.upside_down() {
+    pub fn upside(self, turn: Turn) -> Original {
+        self.part(turn.upside_down())
+    }
+
+    /// With `part`, no longer the whole picture (cropped, turned by an angle): the Photo Sphere tags
+    /// go, as a part has at times the shape of the whole (D562).
+    pub fn part(mut self, part: bool) -> Original {
+        if part {
             self.xmp = self.xmp.map(|x| crate::xmp::without_pano(&x));
         }
         self
@@ -445,15 +462,18 @@ impl Original {
     }
 
     /// Records the place where the photo was taken, in a `format` file: a position in the EXIF, or
-    /// a place that "All but the place" would take out of the XMP or the IPTC. An XMP that cannot
-    /// be read counts, as that choice leaves it out whole.
+    /// a place that "All but the place" would take out of the XMP or the Photoshop block. An EXIF or
+    /// an XMP that cannot be read counts, as that choice leaves it out whole.
     pub fn has_place(&self, format: Format) -> bool {
+        #[cfg(test)]
+        PLACES_ASKED.with(|n| n.set(n.get() + 1));
         if self.exif.as_deref().is_some_and(crate::meta_strip::exif_has_position) {
             return true;
         }
         let (w, h) = (self.image.width(), self.image.height());
         let (all, other) = (self.blocks(format, w, h, false, Keep::All), self.blocks(format, w, h, false, Keep::NoPlace));
-        (all.xmp, all.irb) != (other.xmp, other.irb)
+        // Not whether the block changes: its copies of the EXIF and of the XMP go also without a place.
+        (all.exif.is_some(), all.xmp) != (other.exif.is_some(), other.xmp) || all.irb.as_deref().is_some_and(crate::meta_write::irb_has_place)
     }
 
     /// "Keep the metadata" for a `format` file: whether it can be changed (something of this
@@ -477,18 +497,22 @@ impl Original {
     /// place in the XMP and the IPTC go (an XMP that cannot be read goes whole); with nothing, only
     /// the colour profile stays, which the picture needs to look right (and the colour chunks of
     /// a PNG, #218). The texts of a PNG and the comments of a JPEG stay in a file of the same
-    /// format, and go into the XMP of the others (`texts::Texts::for_xmp`).
+    /// format, and go into the XMP of the others (`texts::Texts::for_xmp`). Of an `edited` picture
+    /// the EXIF is written again from its standard fields, without the maker note, and of the
+    /// Photoshop block only what is known to hold no picture stays.
     fn blocks(&self, format: Format, w: u32, h: u32, sideways: bool, keep: Keep) -> Blocks {
         let png_color = self.texts.png_color.clone();
+        let icc = if self.edited { self.icc.clone().and_then(whole_profile) } else { self.icc.clone() };
         if keep == Keep::Nothing {
-            return Blocks { icc: self.icc.clone(), png_color, ..Blocks::default() };
+            return Blocks { icc, png_color, ..Blocks::default() };
         }
         let no_place = keep == Keep::NoPlace;
-        let mut exif = self.exif.clone();
+        let mut exif = if self.edited { self.exif.as_deref().and_then(crate::meta::exif_of_fields) } else { self.exif.clone() };
         if let Some(e) = &mut exif {
             crate::meta::fit_exif(e, w, h);
-            if no_place {
-                crate::meta_strip::exif_without_gps(e);
+            // One that cannot be walked may still have the place: it goes whole, as such an XMP.
+            if no_place && !crate::meta_strip::exif_without_gps(e) {
+                exif = None;
             }
         }
         let density = self.density.map(|d| if sideways { d.swapped() } else { d });
@@ -501,17 +525,23 @@ impl Original {
                 with => with,
             };
         }
-        let irb = self.irb.as_deref().and_then(crate::meta_write::fit_irb);
+        let irb = self.irb.as_deref().and_then(if self.edited { crate::meta_write::irb_without_pictures } else { crate::meta_write::fit_irb });
         let irb = if no_place { irb.and_then(|i| crate::meta_write::irb_without_place(&i)) } else { irb };
         // WebP, AVIF and HEIC have no place for IPTC: its fields go into the XMP.
         let iim = if format.iptc_in_xmp() { irb.as_deref().and_then(crate::meta_write::iim) } else { None };
         // The extended XMP of a JPEG joins the main packet, fitted and without the place as it; a
         // JPEG written splits it again when it is too large for one segment (`xmp_ext::split`).
         let ext = crate::meta_write::xmp_ext_packet(&self.xmp_ext);
-        let fields = self.texts.for_xmp(format);
-        let xmp = if no_place { crate::xmp::fit_without_place(self.xmp.as_deref(), w, h, iim, ext.as_deref(), fields) } else { crate::xmp::fit_with(self.xmp.as_deref(), w, h, iim, ext.as_deref(), fields) };
-        let (png_text, jpeg_comments) = (self.texts.png_text.clone(), self.texts.jpeg_comments.clone());
-        Blocks { exif, icc: self.icc.clone(), xmp, irb, density, png_text, png_color, jpeg_comments }
+        let texts = if self.edited { self.texts.without_data() } else { self.texts.clone() };
+        let fields = texts.for_xmp(format);
+        let (own, ext) = (self.xmp.as_deref(), ext.as_deref());
+        let xmp = match (self.edited, no_place) {
+            (true, _) => crate::xmp::fit_edited(own, w, h, (iim, fields), ext, no_place),
+            (false, true) => crate::xmp::fit_without_place(own, w, h, iim, ext, fields),
+            (false, false) => crate::xmp::fit_with(own, w, h, iim, ext, fields),
+        };
+        let (png_text, jpeg_comments) = (texts.png_text, texts.jpeg_comments);
+        Blocks { exif, icc, xmp, irb, density, png_text, png_color, jpeg_comments }
     }
 
     /// `blocks` for the pixels turned by `o.turn`: upside down, without the Photo Sphere tags (#188).
@@ -527,7 +557,7 @@ impl Original {
     /// JPEG's segments (#217); nothing for the other formats. Known before encoding: the
     /// metadata do not need the pixels.
     pub fn left_out(&self, o: &Options) -> encoders::LeftOut {
-        // The pictures of a PDF with a quality are JPEG files; their XMP is whole beside them.
+        // The pictures of a PDF with a quality are JPEG files; their XMP and profile are whole beside them.
         let pdf = o.format == Format::Pdf && !o.pdf_lossless;
         if !(o.format == Format::Jpeg || pdf) || o.meta == Keep::Nothing {
             return encoders::LeftOut::default();
@@ -535,7 +565,7 @@ impl Original {
         let (w, h) = (self.image.width(), self.image.height());
         let (w, h) = if o.turn.sideways() { (h, w) } else { (w, h) };
         let left = encoders::jpeg_left_out(&self.blocks_turned(Format::Jpeg, w, h, o));
-        encoders::LeftOut { xmp: left.xmp && !pdf, ..left }
+        encoders::LeftOut { xmp: left.xmp && !pdf, icc: left.icc && !pdf, ..left }
     }
 
     /// The file as it would be saved.
@@ -610,8 +640,39 @@ pub(crate) fn profile_fits(icc: &[u8], grey: bool) -> bool {
     icc.get(16..20) == Some(if grey { b"GRAY" } else { b"RGB " })
 }
 
+/// The colour profile `icc` up to the end its header says, for a picture the editor changed: what
+/// follows it is not colour, and can be a picture (audit N46.3). `None` for one cut short.
+pub(crate) fn whole_profile(mut icc: Vec<u8>) -> Option<Vec<u8>> {
+    let len = u32::from_be_bytes(icc.get(..4)?.try_into().ok()?) as usize;
+    (128..=icc.len()).contains(&len).then(|| {
+        icc.truncate(len);
+        icc
+    })
+}
+
 /// The largest side an ICO holds.
 pub const ICO_SIDE: u32 = 256;
+
+#[cfg(test)]
+thread_local! {
+    /// How many times `Original::has_place` was asked on this thread.
+    pub(crate) static PLACES_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The bits per colour of a file of `format` without loss, when they are fewer than those of `image`:
+/// what `pixels` leaves, told without making them (asked at every frame).
+pub(crate) fn fewer_bits(image: &DynamicImage, format: Format) -> Option<u16> {
+    let color = image.color();
+    let has = 8 * u16::from(color.bytes_per_pixel()) / u16::from(color.channel_count());
+    let left = match format {
+        Format::Exr => 32,
+        Format::Farbfeld => 16,
+        Format::Png | Format::Pdf if has == 16 => 16,
+        Format::Tiff | Format::Pnm if has == 16 && !matches!(image, DynamicImage::ImageLumaA16(_)) => 16,
+        _ => 8,
+    };
+    (left < has).then_some(left)
+}
 
 /// Pixels the format can store: JPEG has no transparency (laid on white, not on black), and
 /// only PNG and TIFF take 16 bits (and HEIC, for its 10); floating point (EXR, HDR) becomes 8 bits.
@@ -791,7 +852,7 @@ pub(crate) mod tests {
         {
             // The PNG handed to ImageMagick is made by `image`, and counted.
             let own = crate::test_alloc::peak(|| rgb.write_to(&mut Cursor::new(Vec::new()), image::ImageFormat::Png).unwrap()).1;
-            let (r, most) = crate::test_alloc::peak(|| crate::psd::encode(&rgb, &[]).map(|f| f.len()));
+            let (r, most) = crate::test_alloc::peak(|| crate::psd::encode(&rgb, &[], false).map(|f| f.len()));
             r.unwrap();
             let one = rgb.as_bytes().len();
             println!("PSD: {most} bytes at most, {:.2} copies of the picture beside the PNG's own {own}", most.saturating_sub(own) as f64 / one as f64);
@@ -840,11 +901,11 @@ pub(crate) mod tests {
         // Only bytes to carry, with "RGB " where a profile names its colour space (#214).
         let icc = b"not a real one: RGB bytes to carry".to_vec();
         // XMP with sizes, orientation and Camera Raw settings; a Photoshop block with a thumbnail
-        // and IPTC.
+        // and IPTC, with a made-up author and town (whole LONGs, as a TIFF keeps them: no padding).
         let xmp = crate::xmp::tests::SAMPLE.as_bytes().to_vec();
-        let iim = crate::xmp::tests::iim(&[(80, "Ann"), (90, "Québec")]);
+        let iim = crate::xmp::tests::iim(&[(80, "Ann"), (90, "Madeüp")]);
         let irb = [crate::meta_write::resource(1036, &[1; 9]), crate::meta_write::irb_of_iim(&iim)].concat();
-        let original = Original { image: DynamicImage::ImageRgba8(img), exif: Some(exif.clone()), icc: Some(icc.clone()), xmp: Some(xmp), irb: Some(irb), xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None };
+        let original = Original { image: DynamicImage::ImageRgba8(img), exif: Some(exif.clone()), icc: Some(icc.clone()), xmp: Some(xmp), irb: Some(irb), xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false };
         let d = Options::default();
         let variants = [
             Options { format: Format::Jpeg, ..d },
@@ -920,6 +981,41 @@ pub(crate) mod tests {
         }
     }
 
+    /// `fewer_bits` against what is written, for pictures of 8, 16 and 32 bits per colour: none said
+    /// when the pixels come back as they were, some when they do not (D498).
+    #[test]
+    fn the_bits_a_format_without_loss_keeps() {
+        use DynamicImage::*;
+        // Every value apart from the ones 8 bits hold; opaque or not.
+        let deep = |x: u32, y: u32| (x * 997 + y * 4001 + 13) as u16;
+        let float = |x: u32, y: u32| (x * 7 + y * 11 + 1) as f32 / 97.3;
+        let pictures = [
+            ImageRgb8(image::RgbImage::from_fn(9, 7, |x, y| image::Rgb([x as u8, y as u8, 77]))),
+            ImageRgb16(image::ImageBuffer::from_fn(9, 7, |x, y| image::Rgb([deep(x, y), 5, 60_001]))),
+            ImageRgba16(image::ImageBuffer::from_fn(9, 7, |x, y| image::Rgba([deep(x, y), 5, 60_001, 40_003]))),
+            ImageLuma16(image::ImageBuffer::from_fn(9, 7, |x, y| image::Luma([deep(x, y)]))),
+            ImageLumaA16(image::ImageBuffer::from_fn(9, 7, |x, y| image::LumaA([deep(x, y), 40_003]))),
+            ImageRgb32F(image::ImageBuffer::from_fn(9, 7, |x, y| image::Rgb([float(x, y), 0.123_456_7, 0.5]))),
+        ];
+        use image::ImageFormat as F;
+        let formats = [(Format::Png, F::Png), (Format::Tiff, F::Tiff), (Format::Bmp, F::Bmp), (Format::Qoi, F::Qoi), (Format::Tga, F::Tga), (Format::Pnm, F::Pnm), (Format::Exr, F::OpenExr), (Format::Farbfeld, F::Farbfeld), (Format::Ico, F::Ico), (Format::Webp, F::WebP)];
+        for image in pictures {
+            let before = image.to_rgba32f();
+            for (format, reads) in formats {
+                let file = Original::with_meta(image.clone(), &[]).encode(&Options { format, webp_lossless: true, ..Options::default() }).unwrap();
+                let back = image::load_from_memory_with_format(&file, reads).unwrap().to_rgba32f();
+                let same = before.as_raw().iter().zip(back.as_raw()).all(|(a, b)| (a - b).abs() < 1e-6);
+                assert_eq!(fewer_bits(&image, format).is_none(), same, "{:?} in {format:?}", image.color());
+            }
+            // Without loss by their own options; a page of a PDF says its bits.
+            let page = Original::with_meta(image.clone(), &[]).pdf_page(&Options { format: Format::Pdf, pdf_lossless: true, ..Options::default() }).unwrap();
+            let color = image.color();
+            let had = 8 * u16::from(color.bytes_per_pixel()) / u16::from(color.channel_count());
+            assert_eq!(fewer_bits(&image, Format::Pdf).unwrap_or(had), u16::from(page.bits), "{color:?} in a PDF");
+            assert_eq!(fewer_bits(&image, Format::Jpeg).unwrap_or(had), 8, "{color:?} in a JPEG");
+        }
+    }
+
     /// Without the place (#55), in a format with metadata: the city of the IPTC gone from the IPTC
     /// and the XMP, the author kept.
     fn place_left_out(original: &Original, o: Options) {
@@ -929,7 +1025,7 @@ pub(crate) mod tests {
         let shared = original.encode(&Options { meta: Keep::NoPlace, ..o }).unwrap();
         let back = Original::with_meta(original.image.clone(), &shared);
         let text = format!("{:?} {:?}", back.xmp.as_deref().map(String::from_utf8_lossy), back.irb.as_deref().map(String::from_utf8_lossy));
-        assert!(!text.contains("bec") && !text.contains("City"), "{o:?}: {text}");
+        assert!(!text.contains("Made") && !text.contains("City"), "{o:?}: {text}");
         assert!(text.contains("Ann"), "{o:?}: {text}");
         // The Camera Raw settings of a photo stay, marked as applied (they go only with None).
         assert!(text.contains("crs:AlreadyApplied"), "{o:?}: {text}");
@@ -985,7 +1081,7 @@ pub(crate) mod tests {
         let back = Original::with_meta(DynamicImage::new_rgb8(1, 1), bytes);
         let xmp = kept_xmp_like(bytes, 40, 30);
         if matches!(format, Format::Webp | Format::Avif) {
-            assert!(xmp.contains("<photoshop:City>Québec</photoshop:City>"), "{format:?}: {xmp}");
+            assert!(xmp.contains("<photoshop:City>Madeüp</photoshop:City>"), "{format:?}: {xmp}");
             assert!(back.irb.is_none(), "{format:?}");
         } else {
             assert_eq!(back.irb.as_deref(), Some(crate::meta_write::irb_of_iim(iim).as_slice()), "{format:?}");
@@ -1050,7 +1146,7 @@ pub(crate) mod tests {
         for little in [false, true] {
             let mut exif = Cursor::new(Vec::new());
             w.write(&mut exif, little).unwrap();
-            let original = Original { image: DynamicImage::new_rgb8(8, 6), exif: Some(exif.into_inner()), icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None };
+            let original = Original { image: DynamicImage::new_rgb8(8, 6), exif: Some(exif.into_inner()), icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false };
             let bytes = original.encode(&Options { format: Format::Tiff, ..Default::default() }).unwrap();
             let back = exif::Reader::new().read_from_container(&mut Cursor::new(&bytes)).unwrap();
             for f in &fields {
@@ -1065,7 +1161,7 @@ pub(crate) mod tests {
     /// formats only "Save as…" writes are not saved back over an original.
     #[test]
     fn ico_and_save_back() {
-        let original = Original { image: DynamicImage::ImageRgb8(image::RgbImage::new(600, 300)), exif: None, icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None };
+        let original = Original { image: DynamicImage::ImageRgb8(image::RgbImage::new(600, 300)), exif: None, icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false };
         let bytes = original.encode(&Options { format: Format::Ico, ..Default::default() }).unwrap();
         let back = crate::decode::decode_full(&bytes, "x.ico").unwrap();
         assert_eq!((back.width(), back.height()), (256, 128));
@@ -1218,7 +1314,7 @@ pub(crate) mod tests {
         crate::meta_write::chunk(&mut extra, b"gAMA", &45455u32.to_be_bytes());
         crate::meta_write::chunk(&mut extra, b"tEXt", b"Title\0Sea \xe0 l'aube");
         crate::meta_write::chunk(&mut extra, b"zTXt", &[&b"Description\0\0"[..], &z.finish().unwrap()].concat());
-        crate::meta_write::chunk(&mut extra, b"iTXt", "Author\0\0\0it\0Autore\0Zoë Rossi".as_bytes());
+        crate::meta_write::chunk(&mut extra, b"iTXt", "Author\0\0\0it\0Autore\0Mädeup Author".as_bytes());
         crate::meta_write::chunk(&mut extra, b"tEXt", b"Copyright\0CC BY 4.0");
         crate::meta_write::chunk(&mut extra, b"tEXt", b"parameters\0a lighthouse, steps 30");
         crate::meta_write::chunk(&mut extra, b"tEXt", b"Comment\0made at dawn");
@@ -1243,7 +1339,7 @@ pub(crate) mod tests {
         for format in [Format::Jpeg, Format::Webp, Format::Tiff, Format::Avif] {
             let file = original.encode(&Options { format, ..Default::default() }).unwrap();
             let xmp = Original::with_meta(DynamicImage::new_rgb8(1, 1), &file).xmp.map(|x| String::from_utf8(x).unwrap()).unwrap_or_default();
-            for text in ["<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Sea à l&apos;aube</rdf:li>", "<dc:creator><rdf:Seq><rdf:li>Zoë Rossi</rdf:li>", ">A walk by the sea</rdf:li>", ">CC BY 4.0</rdf:li>", "<exif:UserComment><rdf:Alt><rdf:li xml:lang=\"x-default\">made at dawn</rdf:li>"] {
+            for text in ["<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Sea à l&apos;aube</rdf:li>", "<dc:creator><rdf:Seq><rdf:li>Mädeup Author</rdf:li>", ">A walk by the sea</rdf:li>", ">CC BY 4.0</rdf:li>", "<exif:UserComment><rdf:Alt><rdf:li xml:lang=\"x-default\">made at dawn</rdf:li>"] {
                 assert!(xmp.contains(text), "{format:?}: {text} not in {xmp}");
             }
         }
@@ -1358,7 +1454,7 @@ pub(crate) mod tests {
     pub(crate) fn caption_exif(len: usize) -> Vec<u8> {
         use exif::{Field, In, Tag, Value};
         let mut w = exif::experimental::Writer::new();
-        let caption = Field { tag: Tag::ImageDescription, ifd_num: In::PRIMARY, value: Value::Ascii(vec![vec![b'a'; len]]) };
+        let caption = Field { tag: Tag::ImageDescription, ifd_num: In::PRIMARY, value: Value::Ascii(vec![b"caption ".iter().copied().cycle().take(len).collect()]) };
         w.push_field(&caption);
         let mut exif = Cursor::new(Vec::new());
         w.write(&mut exif, false).unwrap();
@@ -1374,7 +1470,7 @@ pub(crate) mod tests {
         let irb = crate::meta_write::irb_of_iim(&vec![0x1C; 70_000]);
         let original = Original::upright(DynamicImage::new_rgb8(8, 6), Some(caption_exif(70_000)), None, Some(vec![b'<'; 70_000]), Some(irb));
         let jpeg = Options::default();
-        assert_eq!(original.left_out(&jpeg), LeftOut { exif: true, xmp: true, iptc: true, pictures: false });
+        assert_eq!(original.left_out(&jpeg), LeftOut { exif: true, xmp: true, iptc: true, icc: false, pictures: false });
         assert_eq!(original.left_out(&jpeg).parts("and"), "EXIF, XMP and IPTC");
         assert_eq!(original.left_out(&Options { meta: Keep::Nothing, ..jpeg }), LeftOut::default());
         assert_eq!(original.left_out(&Options { format: Format::Png, ..jpeg }), LeftOut::default());

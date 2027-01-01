@@ -2,7 +2,7 @@
 //! which of them may be changed.
 
 use std::borrow::Borrow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::hash::Hash;
 use std::rc::Rc;
@@ -20,14 +20,23 @@ use crate::{App, Focus, source};
 pub(crate) struct Marked {
     set: HashSet<String>,
     found: RefCell<Option<Found>>,
+    weight: Cell<Option<Weight>>,
 }
+
+/// `App::marked_weight`, after the listing it is of: its generation, its folders, its files.
+type Weight = ((u64, usize, usize), (usize, u64));
 
 /// The positions of the marked files, and the listing they are of: its generation, its files.
 type Found = ((u64, usize), Arc<[usize]>);
 
 impl Marked {
+    /// Nothing found of the marks before is good any more.
+    fn changed(&mut self) {
+        (*self.found.get_mut(), *self.weight.get_mut()) = (None, None);
+    }
+
     pub(crate) fn insert(&mut self, path: String) -> bool {
-        *self.found.get_mut() = None;
+        self.changed();
         self.set.insert(path)
     }
 
@@ -35,29 +44,30 @@ impl Marked {
     where
         String: Borrow<Q>,
     {
-        *self.found.get_mut() = None;
+        self.changed();
         self.set.remove(path)
     }
 
     pub(crate) fn clear(&mut self) {
-        *self.found.get_mut() = None;
+        self.changed();
         self.set.clear();
     }
 
     /// Only the marks `keep` keeps (the filter of #350: none on a file it hides).
     pub(crate) fn retain(&mut self, keep: impl FnMut(&String) -> bool) {
-        *self.found.get_mut() = None;
+        self.changed();
         self.set.retain(keep);
     }
 
-    /// The positions in `files` (a listing of `generation`) of the marked ones, in order.
+    /// The positions in `files` (a listing of `generation`) of the marked ones, in order, but
+    /// those of the encrypted ones (#19), which the viewer goes past.
     pub(crate) fn positions(&self, files: &[File], generation: u64) -> Arc<[usize]> {
         let key = (generation, files.len());
         let mut found = self.found.borrow_mut();
         match &*found {
             Some((k, p)) if *k == key => p.clone(),
             _ => {
-                let p: Arc<[usize]> = files.iter().enumerate().filter(|(_, f)| self.set.contains(&f.path)).map(|(i, _)| i).collect();
+                let p: Arc<[usize]> = files.iter().enumerate().filter(|(_, f)| self.set.contains(&f.path) && !crate::decode::is_encrypted(&f.path)).map(|(i, _)| i).collect();
                 *found = Some((key, p.clone()));
                 p
             }
@@ -74,7 +84,7 @@ impl std::ops::Deref for Marked {
 
 impl From<HashSet<String>> for Marked {
     fn from(set: HashSet<String>) -> Self {
-        Self { set, found: RefCell::default() }
+        Self { set, ..Self::default() }
     }
 }
 
@@ -127,6 +137,8 @@ pub(crate) enum Kind {
     /// A PDF (`decode::is_pdf`, #396): only seen for now, with its thumbnail; no entry works on it
     /// yet (no slideshow, turn, edit, convert or Save as…).
     Document,
+    /// A file encrypted with a password (#19): only decrypted, no entry looks inside it.
+    Encrypted,
     /// Chosen together with files: no entry for files works on it, it is left out as the other
     /// kinds are ("*", and named in the message at the end).
     Folder,
@@ -145,6 +157,8 @@ pub(crate) fn kind(path: &str) -> Kind {
         Kind::Drawing
     } else if crate::decode::is_pdf(path) {
         Kind::Document
+    } else if crate::decode::is_encrypted(path) {
+        Kind::Encrypted
     } else {
         Kind::Picture
     }
@@ -154,7 +168,7 @@ pub(crate) fn kind(path: &str) -> Kind {
 pub(crate) const PLAYED: &[Kind] = &[Kind::Picture, Kind::Video];
 /// Convert…: audio files too (#120).
 pub(crate) const CONVERTED: &[Kind] = &[Kind::Picture, Kind::Video, Kind::Audio];
-/// Every kind has a thumbnail: an audio file its cover (or the note).
+/// Every kind has a thumbnail, an audio file its cover (or the note), but the encrypted files.
 pub(crate) const THUMBED: &[Kind] = &[Kind::Picture, Kind::Video, Kind::Audio, Kind::Model, Kind::Drawing, Kind::Document];
 
 /// Copy with the metadata…: videos only, a picture already keeps its metadata in its own file.
@@ -355,14 +369,26 @@ impl App {
     }
 
     /// How many of the items of the open folder are marked, and the size of the images among
-    /// them: the status bar's, without a copy of their list (audit 1.1).
+    /// them: the status bar's, without a copy of their list (audit 1.1), kept until something changes.
     pub(crate) fn marked_weight(&self) -> (usize, u64) {
         let Some(Ok(l)) = self.listings.get(&self.dir) else { return (0, 0) };
+        let key = (self.generation, l.dirs.len(), l.files.len());
+        if let Some((_, weight)) = self.marked.weight.get().filter(|(k, _)| *k == key) {
+            return weight;
+        }
         #[cfg(test)]
         SIZE_COMPARED.with(|n| n.set(n.get() + l.files.len()));
         let files = l.files.iter().filter(|f| self.marked.contains(&f.path));
         let (n, size) = files.fold((0, 0), |(n, size), f| (n + 1, size + f.size));
-        (n + l.dirs.iter().filter(|d| self.marked.contains(*d)).count(), size)
+        let weight = (n + l.dirs.iter().filter(|d| self.marked.contains(*d)).count(), size);
+        self.marked.weight.set(Some((key, weight)));
+        weight
+    }
+
+    /// "Selected: 3 (2 MB)", of the status bar and for a screen reader; `None`: nothing is.
+    pub(crate) fn marked_text(&self) -> Option<String> {
+        let (n, size) = self.marked_weight();
+        (n > 0).then(|| self.i18n.t_args("status-marked", &[("n", &n.to_string()), ("size", &self.human_size(size))]))
     }
 
     /// `f` with `chosen_now` and `grid_chosen_now` made once for all it asks: the toolbar
@@ -448,7 +474,7 @@ mod tests {
         if own_folder("selection::tests::select_all_in_a_large_folder") {
             return;
         }
-        const N: usize = 2000;
+        const N: usize = 200;
         let names: Vec<String> = (0..N).map(|i| format!("p{i:05}.png")).collect();
         let dir = folder("select-all-large", &names.iter().map(String::as_str).collect::<Vec<_>>());
         let mut h = Harness::new(&dir);

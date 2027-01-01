@@ -15,7 +15,7 @@ use crate::render_gpu::Gpu;
 pub(crate) mod background;
 
 /// Radians a second while an arrow is held, radians a dragged point.
-const TURN_SPEED: f32 = 1.6;
+pub(crate) const TURN_SPEED: f32 = 1.6;
 const DRAG_TURN: f32 = 0.008;
 /// Long side of the screenshot at least this, whatever the window.
 const SHOT_SIDE: f32 = 1920.0;
@@ -125,13 +125,16 @@ impl App {
             self.section_keys(ctx, mesh.z_up);
         }
         let (dx, dy, zoom, reset) = ctx.input(|i| {
-            let held = |k| if i.key_down(k) && !i.modifiers.command { 1.0 } else { 0.0 };
+            // Pressed without Ctrl and let go, or Ctrl down after it, within a slow frame: that press
+            // still turns the model, as in the frames of a tap.
+            let tapped = |k: Key| i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } if *key == k && !modifiers.command));
+            let held = |k| if (i.key_down(k) && !i.modifiers.command) || tapped(k) { 1.0 } else { 0.0 };
             // The real time since the last frame: a frame the system skips makes a longer step, not a slower turn.
             // Not at the press: the frame before may be long ago (nothing to draw), and the model jumped.
             let arrows = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown];
             let pressed = i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, repeat: false, .. } if arrows.contains(key)));
             let dt = if pressed { i.predicted_dt } else { i.unstable_dt.min(0.1) } * TURN_SPEED;
-            let key = |k| i.key_pressed(k) && !i.modifiers.command;
+            let key = |k| crate::viewer::plain_press(i, k);
             let zoom = if key(Key::Plus) || key(Key::Equals) { 1.25 } else if key(Key::Minus) { 0.8 } else { 1.0 };
             ((held(Key::ArrowRight) - held(Key::ArrowLeft)) * dt, (held(Key::ArrowUp) - held(Key::ArrowDown)) * dt, zoom, key(Key::Num0))
         });
@@ -185,18 +188,18 @@ impl App {
             }
         }
         let view = self.model.view;
-        // Without a graphics card, drawn on the processor (`model_cpu`).
-        let id = match self.model.gpu.as_mut() {
-            // `None` while it is on its way to the card (`render_gpu::Step`): a spinner meanwhile.
-            Some(gpu) => gpu.draw(&mesh, &view, size),
-            None => self.model_cpu_picture(ui.ctx(), &path, &mesh, view, size),
-        };
+        // `None` while it is on its way to the card (`render_gpu::Step`): a spinner meanwhile.
+        let mut id = self.model.gpu.as_mut().and_then(|gpu| gpu.draw(&mesh, &view, size));
+        let on_card = on_card(self.model.gpu.as_ref().map(Gpu::failed));
+        if !on_card {
+            id = self.model_cpu_picture(ui.ctx(), &path, &mesh, view, size);
+        }
         let painter = ui.painter_at(rect);
         paint_sky(&painter, rect);
         match id {
             Some(id) => crate::paint::paint_frame(&painter, id, rect, Default::default()),
             // The spinner and words of the file being read (`loading_view`), on to the card.
-            None if self.model.gpu.is_some() => {
+            None if on_card => {
                 let text = self.i18n.t("loading-file");
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::theme::loading(ui, text, Some(egui::Color32::from_gray(220))));
             }
@@ -233,30 +236,31 @@ impl App {
         if crate::shots::active() {
             return None;
         }
-        let f = &self.model.frames;
-        (f.len() > 2).then_some(f.len())
+        frame_rate(&self.model.frames)
     }
 
     /// Dragging turns the model (with Shift or the middle button it moves it), the wheel zooms.
     fn model_mouse(&mut self, ui: &egui::Ui, response: &egui::Response) {
         let short = response.rect.width().min(response.rect.height()).max(1.0);
-        let d = response.drag_delta();
-        let shift = ui.input(|i| i.modifiers.shift);
-        if response.dragged_by(egui::PointerButton::Middle) || (shift && response.dragged_by(egui::PointerButton::Primary)) {
-            self.model.view.pan[0] += d.x / short;
-            self.model.view.pan[1] += d.y / short;
-        } else if response.dragged_by(egui::PointerButton::Primary) {
-            self.model.view.turn(d.x * DRAG_TURN, d.y * DRAG_TURN);
+        if let Some(d) = crate::input_hook::drag_moved(ui, response) {
+            let shift = crate::input_hook::at_move(ui.ctx()).shift;
+            let by = |button| response.dragged_by(button) || response.drag_stopped_by(button);
+            if by(egui::PointerButton::Middle) || (shift && by(egui::PointerButton::Primary)) {
+                self.model.view.move_by(d.x / short, d.y / short);
+            } else if by(egui::PointerButton::Primary) {
+                self.model.view.turn(d.x * DRAG_TURN, d.y * DRAG_TURN);
+            }
         }
         if response.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
-        // Alt and the wheel move a section's plane instead.
-        if !self.section_wheel(ui, response.hovered()) && response.hovered() {
+        if response.hovered() {
+            // Alt and the wheel move a section's plane instead.
+            let cut = self.section_wheel(ui);
             let f = ui.input(|i| {
                 i.events.iter().fold(1.0, |f, e| match e {
-                    egui::Event::MouseWheel { unit, delta, .. } => f * 1.15f32.powf(crate::viewer::notches(*unit, *delta)),
-                    egui::Event::Zoom(z) => f * z,
+                    egui::Event::MouseWheel { unit, delta, modifiers, .. } if !(cut && modifiers.alt) => f * 1.15f32.powf(crate::viewer::notches(*unit, *delta)),
+                    egui::Event::Zoom(z) if !(cut && i.modifiers.alt) => f * z,
                     _ => f,
                 })
             });
@@ -370,6 +374,13 @@ pub(crate) struct ExportSaid {
     total: usize,
 }
 
+/// The frames a second of the `frames` drawn at those times: those between the first and the last,
+/// not how many there are, which takes a second to be right (D490).
+fn frame_rate(frames: &std::collections::VecDeque<f64>) -> Option<usize> {
+    let span = frames.back()? - frames.front()?;
+    (frames.len() > 2 && span > 0.0).then(|| ((frames.len() - 1) as f64 / span).round() as usize)
+}
+
 /// What the end of an export says: the models not exported, each with its error as the loader
 /// gave it, the names of those whose glTF placed a part more than once in its hierarchy (#179),
 /// and those exported into a file EyeCanSee will not open, with the cap of its format
@@ -420,6 +431,8 @@ impl ExportSaid {
     /// The export ended: the models exported, those left out by Cancel, and all; counted anew.
     pub(crate) fn end(&mut self) -> (usize, usize, usize) {
         self.progress = None;
+        // One whose export was cancelled or failed was not said (audit 30/12, N56.5).
+        self.told.clear();
         let counts = (self.exported, self.cancelled, self.total);
         (self.exported, self.cancelled, self.total) = (0, 0, 0);
         counts
@@ -463,10 +476,13 @@ impl ExportSaid {
 /// only in Copy: `batch_summary::item`), and the glTF models that placed a part more than once
 /// (#179); both in one window, each under its heading.
 /// `exported`: how many models were. `stopped`: the line of an export stopped by Cancel, above
-/// the rest, and in the title.
+/// the rest, and in the title. A phone gone is said once, on top, with how many it left not
+/// exported, and in the title that it stopped (P267).
 pub(crate) fn export_notice(i18n: &crate::i18n::I18n, said: &Said, exported: usize, stopped: Option<&str>) -> Option<crate::save_dialogs::Notice> {
     use crate::notice_list::{Entry, Part};
-    let failed = said.failed.iter().map(|(name, e)| {
+    let phone = |e: &str| crate::mtp::in_words(e).filter(|id| crate::mtp::unanswering(&(id, String::new())));
+    let gone: Vec<&str> = said.failed.iter().filter_map(|(_, e)| phone(e)).collect();
+    let failed = said.failed.iter().filter(|(_, e)| phone(e).is_none()).map(|(name, e)| {
         let whole = crate::batch_summary::item(i18n, crate::fault::NOT_OPENED, &format!("{name}\u{1}{e}"), false).1;
         Entry { name: name.clone(), why: i18n.brief_load(e).unwrap_or_default(), whole: Some(crate::save_dialogs::plain(&whole)) }
     });
@@ -484,11 +500,18 @@ pub(crate) fn export_notice(i18n: &crate::i18n::I18n, said: &Said, exported: usi
     // "Finished" only when every model was exported (FINOP).
     let title = i18n.t(match stopped {
         Some(_) => "model-export-cancelled",
+        None if !gone.is_empty() => "model-export-stopped",
         None if !said.failed.is_empty() && exported == 0 => "model-export-none-title",
         None if !said.failed.is_empty() => "model-export-partly-title",
         None => "model-export-done-title",
     });
-    (*said != Said::default()).then(|| crate::notice_list::told(i18n, title, [stopped.unwrap_or_default(); 2], parts))
+    let done = stopped.map(str::to_string).or_else(|| (exported > 0).then(|| i18n.t_args("model-export-files", &[("n", &exported.to_string())])));
+    let top = match gone.first() {
+        Some(id) => crate::notice_list::stopped_by_phone(i18n, (id, ""), &done.unwrap_or_default(), gone.len()),
+        None => stopped.unwrap_or_default().to_string(),
+    };
+    let told = |parts| crate::notice_list::told(i18n, title, [&top, &top], parts);
+    (*said != Said::default()).then(|| told(parts)).map(|n| crate::save_dialogs::Notice { warning: n.warning || !gone.is_empty(), ..n })
 }
 
 /// The axes of the file in the top right corner, as CAD programs show them: X red, Y green, Z
@@ -524,6 +547,13 @@ impl App {
     }
 }
 
+/// Whether the model is drawn by the graphics card (`card`: whether it failed, `None` without one), or
+/// on the processor (`model_cpu`): a card the model never came onto left the spinner there for ever
+/// (audit 30/12 N29.d3).
+fn on_card(card: Option<bool>) -> bool {
+    card == Some(false)
+}
+
 /// The background of the 3D view (`render3d::BACKGROUND`), from top to bottom, over `rect`.
 pub(crate) fn paint_sky(painter: &egui::Painter, rect: egui::Rect) {
     let [top, bottom] = render3d::BACKGROUND.map(|[r, g, b]| egui::Color32::from_rgb(r, g, b));
@@ -541,6 +571,12 @@ pub(crate) fn paint_sky(painter: &egui::Painter, rect: egui::Rect) {
 mod tests {
     use super::*;
     use crate::i18n::I18n;
+
+    /// Audit 30/12 N29.d3: a model that never came onto the card is drawn on the processor, as without a card.
+    #[test]
+    fn a_card_that_failed_leaves_the_model_to_the_processor() {
+        assert_eq!([Some(false), Some(true), None].map(on_card), [true, false, false]);
+    }
 
     /// Audit 4.7: the card lets go of the model and of its picture (colour, depth and the
     /// picture shown: about 130 MB at 2560 × 1440) as soon as the viewer shows no model: another
@@ -595,7 +631,7 @@ mod tests {
         let exported = |name: &str| crate::loader::Msg::Exported(Ok((format!("{dir}{name}.obj"), format!("{dir}{name}.ply"), Vec::new())));
         h.app.tx.send(exported("a")).unwrap();
         h.frame(Vec::new());
-        assert!(boxes(&mut h, 1), "the box went before the last model");
+        assert!(boxes(&mut h, 1) && h.app.export_said.running(), "the box went before the last model");
         // Enter on its Cancel, reached with F6, stops the export.
         let f6 = |pressed| egui::Event::Key { key: egui::Key::F6, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
         h.frame(vec![f6(true)]);
@@ -742,6 +778,52 @@ mod tests {
         assert_eq!(plain(&n.text), "2 models exported to files that EyeCanSee will not be able to open\n- big.ply: more than 10 million triangles\n- huge.ply: more than 20 million triangles\n\nThey have more triangles than EyeCanSee can open in that format.");
         let one = Said { beyond: vec![("big.ply".into(), crate::model_limit::OBJ.error())], ..Default::default() };
         assert_eq!(plain(&export_notice(&it, &one, 1, None).unwrap().text), "1 modello esportato in un file che EyeCanSee non potrà aprire\n- big.ply: più di 10 milioni di triangoli\n\nHa più triangoli di quanti EyeCanSee ne possa aprire in quel formato.");
+    }
+
+    /// Audit 30/12, N56.5: a model told in the window, whose export was cancelled or failed, was
+    /// taken for told ever after: exported again from the grid, nobody said that EyeCanSee will not open
+    /// the new file.
+    #[test]
+    fn beyond_told_again_after_a_cancel() {
+        let mut s = ExportSaid::default();
+        s.told.insert("d/big.ply".into());
+        s.start(1);
+        s.cancelled += 1;
+        assert_eq!(s.done(None, None), None);
+        s.end();
+        s.start(1);
+        s.beyond("d/big.ply", "d/big.obj");
+        assert_eq!(s.done(None, None).map(|said| said.beyond.len()), Some(1));
+    }
+
+    /// Audit 30/12, N38.3: in the first second the number was the frames drawn so far, going up
+    /// from 7 to 60 on a model that moved at 60 all along (Piero, D490: the right one at once).
+    #[test]
+    fn the_frame_rate_is_right_from_the_first_frames() {
+        let at = |rate: f64, n: usize| (0..n).map(|i| 100.0 + i as f64 / rate).collect::<std::collections::VecDeque<f64>>();
+        for rate in [24.0, 60.0, 144.0] {
+            for n in [3, 10, rate as usize + 1] {
+                assert_eq!(frame_rate(&at(rate, n)), Some(rate as usize), "{n} frames at {rate}");
+            }
+        }
+        assert_eq!(frame_rate(&at(60.0, 2)), None);
+        // Three frames at the same time give no number.
+        assert_eq!(frame_rate(&[5.0; 3].into()), None);
+    }
+
+    /// P267: the models a phone gone left not exported are counted under why, said once on top.
+    #[test]
+    fn a_phone_gone_is_said_once() {
+        let gone = |name: &str| (name.to_string(), mtp_rs::Error::Disconnected.to_string());
+        let said = Said { failed: vec![gone("b.stl"), gone("c.stl")], ..Default::default() };
+        let text = |exported| {
+            let n = export_notice(&I18n::new("it"), &said, exported, None).unwrap();
+            assert!(n.warning && n.text.starts_with("**Il telefono"), "{}", n.text);
+            (n.title, crate::save_dialogs::plain(&n.text))
+        };
+        let (top, left) = ("Il telefono è stato scollegato.\n\n", "2 file non fatti: il lavoro è stato fermato.");
+        assert_eq!(text(1), ("Esportazione interrotta".into(), format!("{top}1 modello esportato.\n\n{left}")));
+        assert_eq!(text(0), ("Esportazione interrotta".into(), format!("{top}{left}")));
     }
 
     /// The models not exported, as Piero had them (21/11): a glTF without its data file, one with

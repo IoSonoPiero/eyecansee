@@ -92,7 +92,10 @@ impl App {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
         if sel.dragging {
-            match response.interact_pointer_pos().filter(|_| response.dragged_by(primary)) {
+            // Let go: the last move may have come in this same pass, up to there.
+            let end = response.drag_stopped().then(|| ui.input(crate::input_hook::drag_let_go)).flatten();
+            sel.dragging = response.dragged_by(primary);
+            match response.interact_pointer_pos().filter(|_| sel.dragging) {
                 Some(p) => {
                     if let Some(spot) = select::drag_spot(&on_screen, pages, p.into()) {
                         sel.drag_to(spot);
@@ -104,7 +107,11 @@ impl App {
                         ui.ctx().request_repaint();
                     }
                 }
-                None => sel.dragging = false,
+                None => {
+                    if let Some(spot) = end.and_then(|(p, _)| select::drag_spot(&on_screen, pages, p.into())) {
+                        sel.drag_to(spot);
+                    }
+                }
             }
             ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
             return true;

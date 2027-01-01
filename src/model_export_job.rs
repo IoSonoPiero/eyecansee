@@ -40,6 +40,9 @@ pub(crate) struct Progress {
     /// Called after each piece written: the tests stop an export there.
     #[cfg(test)]
     pub(crate) on_chunk: Mutex<Option<OnChunk>>,
+    /// Called before each file of a model gets its name.
+    #[cfg(test)]
+    pub(crate) on_name: Mutex<Option<OnChunk>>,
 }
 
 #[cfg(test)]
@@ -66,10 +69,17 @@ impl Progress {
 static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The models `jobs` (original, new file) exported as `kind`, one after the other, each told to
-/// `send` once done, also those Cancel left out (`CANCELLED`).
+/// `send` once done, also those Cancel left out (`CANCELLED`). With the phone gone or answering
+/// nothing (`mtp::stops`) those left are not tried: each ends with that error (P267).
 pub(crate) async fn run(op: Store, jobs: Vec<(String, String)>, kind: Kind, p: Arc<Progress>, send: impl Fn(Exported)) {
     let _turn = ONE_AT_A_TIME.lock().await;
+    let mut gone: Option<String> = None;
     for (path, to) in jobs {
+        if let Some(e) = &gone {
+            p.done.fetch_add(1, Ordering::Relaxed);
+            send(Err((path, e.clone())));
+            continue;
+        }
         // Asked of the folder too: the grid may not have read it yet, and a file of that name
         // (the original itself, exported into its own format) is never written over.
         let to = free_in_folder(&op, to).await;
@@ -78,6 +88,14 @@ pub(crate) async fn run(op: Store, jobs: Vec<(String, String)>, kind: Kind, p: A
             p.part.store(0, Ordering::Relaxed);
         }
         let r = if p.stopped() { Err(CANCELLED.to_string()) } else { one(&op, &path, &to, kind, &p).await };
+        let r = match r {
+            // Cancelled: nothing more is asked, not even whether the phone is there.
+            Err(e) if !p.stopped() => {
+                gone = crate::mtp::stops(&[&op], &("error-detail", e.clone())).await.map(|(_, why)| why);
+                Err(gone.clone().unwrap_or(e))
+            }
+            r => r,
+        };
         p.done.fetch_add(1, Ordering::Relaxed);
         p.part.store(0, Ordering::Relaxed);
         send(r.map(|(to, notes)| (to, path.clone(), notes)).map_err(|e| (path, e)));
@@ -102,44 +120,105 @@ async fn one(op: &Store, path: &str, to: &str, kind: Kind, p: &Arc<Progress>) ->
         crate::occt::from_file(local, || crate::model_export::export_file(&bytes, &name, &sibling, kind, &tick, &beside))
     });
     let (made, notes) = made.await.unwrap_or_else(|e| Err(e.to_string()))?;
-    let dir = crate::source::parent(to);
     let total = (made.beside.iter().map(|(_, d)| d.len()).sum::<usize>() + made.main.len()).max(1) as f32;
-    let (mut at, mut written) = (0, Vec::<String>::new());
     let span = |at: usize, len: usize| (BUILT + (1.0 - BUILT) * at as f32 / total, BUILT + (1.0 - BUILT) * (at + len) as f32 / total);
+    let (mut at, mut pieces) = (0, Pieces { op, dir: crate::source::parent(to), all: Vec::new() });
     // The names beside are written inside the model (`mtllib`, `map_Kd`): one taken meanwhile
-    // stops the export, nothing written over.
+    // stops the export, nothing written over. The model, the last, may get another one.
     for (name, data) in made.beside {
-        let path = format!("{dir}{name}");
-        let len = data.len();
-        if let Err(e) = write(op, &path, data.into(), p, span(at, len)).await {
-            return Err(undo(op, written, e).await);
+        let (path, len) = (format!("{}{name}", pieces.dir), data.len());
+        if let Err(e) = pieces.write(path, data.into(), p, span(at, len)).await {
+            return Err(pieces.undo(e).await);
         }
         at += len;
-        written.push(path);
     }
-    let (main, mut to) = (bytes::Bytes::from(made.main), to.to_string());
-    for tries in 1.. {
-        match write(op, &to, main.clone(), p, span(at, main.len())).await {
-            Err(e) if e.starts_with(TAKEN) && tries < crate::replace::BESIDE_TRIES => {
-                let taken = op.names(&dir).await.map_err(|(_, detail)| detail)?;
-                let wanted = to.strip_prefix(&dir).unwrap_or(&to).to_string();
-                to = format!("{dir}{}", crate::source::free_name(&taken, &wanted));
-                log!("export: {wanted:?} taken meanwhile, written as {to:?}");
-            }
-            Err(e) => return Err(undo(op, written, e).await),
-            Ok(()) => break,
-        }
+    let main = bytes::Bytes::from(made.main);
+    let ended = async {
+        pieces.write_free(to.to_string(), main.clone(), p, span(at, main.len())).await?;
+        pieces.name(p).await
+    };
+    match ended.await {
+        Ok(to) => Ok((to, notes)),
+        Err(e) => Err(pieces.undo(e).await),
     }
-    Ok((to, notes))
 }
 
-/// `e`, with the files next to the model written so far removed: nothing of a model half there.
-async fn undo(op: &Store, written: Vec<String>, e: String) -> String {
-    for path in written {
-        let gone = op.delete(&path, crate::source::Deletion::Permanent).await;
-        log!("export: {path:?} removed after {e:?}: {gone:?}");
+/// The files of one model: the model, last, and those next to it, which are nothing without it. All
+/// are written whole under hidden names first (`replace::stage`); then they get their names one
+/// right after the other. EyeCanSee killed while they are written leaves none of them.
+struct Pieces<'a> {
+    op: &'a Store,
+    dir: String,
+    /// Each with its hidden path, until it has its name.
+    all: Vec<(String, Option<String>)>,
+}
+
+impl Pieces<'_> {
+    async fn write(&mut self, path: String, data: bytes::Bytes, p: &Arc<Progress>, span: (f32, f32)) -> Result<(), String> {
+        let hidden = write(self.op, &path, data, p, span).await?;
+        self.all.push((path, hidden));
+        Ok(())
     }
-    e
+
+    /// `write`, under the next free name when `path` is taken.
+    async fn write_free(&mut self, mut path: String, data: bytes::Bytes, p: &Arc<Progress>, span: (f32, f32)) -> Result<(), String> {
+        for _ in 1..crate::replace::BESIDE_TRIES {
+            match self.write(path.clone(), data.clone(), p, span).await {
+                Err(e) if e.starts_with(TAKEN) => path = self.next(&path).await?,
+                r => return r,
+            }
+        }
+        self.write(path, data, p, span).await
+    }
+
+    /// The name of the model when `path` was taken meanwhile: the first one free now.
+    async fn next(&self, path: &str) -> Result<String, String> {
+        let taken = self.op.names(&self.dir).await.map_err(|(_, detail)| detail)?;
+        let to = format!("{}{}", self.dir, self.op.free_name(&taken, path.strip_prefix(&self.dir).unwrap_or(path)));
+        log!("export: {path:?} taken meanwhile, written as {to:?}");
+        Ok(to)
+    }
+
+    /// Each file given its name, the model last: its path. Cancel is seen before each.
+    async fn name(&mut self, p: &Arc<Progress>) -> Result<String, String> {
+        let last = self.all.len() - 1;
+        for i in 0..=last {
+            #[cfg(test)]
+            if let Some(f) = &*p.on_name.lock().unwrap() {
+                f(p);
+            }
+            if p.stopped() {
+                return Err(CANCELLED.to_string());
+            }
+            let mut tries = 1;
+            while let (path, Some(hidden)) = self.all[i].clone() {
+                match crate::replace::call(self.op, &path, &hidden).await {
+                    Ok(()) => self.all[i].1 = None,
+                    Err(("error-exists", _)) if i == last && tries < crate::replace::BESIDE_TRIES => self.all[i].0 = self.next(&path).await?,
+                    Err(e) => return Err(said(e)),
+                }
+                tries += 1;
+            }
+        }
+        let to = self.all[last].0.clone();
+        crate::replace::on_disk(self.op, &to).await;
+        Ok(to)
+    }
+
+    /// `e`, with the files written so far removed, those that have their names too: nothing of a
+    /// model half there.
+    async fn undo(self, e: String) -> String {
+        for (path, hidden) in self.all {
+            let gone = self.op.delete(hidden.as_ref().unwrap_or(&path), crate::source::Deletion::Permanent).await;
+            log!("export: {path:?} removed after {e:?}: {gone:?}");
+        }
+        e
+    }
+}
+
+/// An error of a new file as `one` gives it: a name taken as `TAKEN` and the name.
+fn said((id, detail): crate::source::Error) -> String {
+    if id == "error-exists" { format!("{id}\u{1}{detail}") } else { detail }
 }
 
 /// `to`, or the next free name in its folder when a file has that name.
@@ -149,7 +228,7 @@ async fn free_in_folder(op: &Store, to: String) -> String {
     let mut name = crate::source::name(&to).to_string();
     while op.exists(&format!("{dir}{name}")).await {
         given.insert(name.clone());
-        name = crate::source::free_name(&given, crate::source::name(&to));
+        name = op.free_name(&given, crate::source::name(&to));
     }
     format!("{dir}{name}")
 }
@@ -179,10 +258,9 @@ const TAKEN: &str = "error-exists\u{1}";
 /// `data` written as the new file `to` in pieces, telling how far along `span` of the model's
 /// part; at Cancel the file is removed, as a write that fails (`replace::write_file`), and the
 /// error is `CANCELLED`. A file that took `to` since its name was found free is never written
-/// over (D17): the name is taken on the spot (`replace::take_name`), then a write that fails on
-/// a file there; the error starts with `TAKEN`.
-async fn write(op: &Store, to: &str, data: bytes::Bytes, p: &Arc<Progress>, span: (f32, f32)) -> Result<(), String> {
-    crate::replace::take_name(op, to).await.map_err(|(id, detail)| format!("{id}\u{1}{detail}"))?;
+/// over (D17): the error starts with `TAKEN`. Its hidden path, until it gets its name; `None` where
+/// it has it already (`replace::stage`).
+async fn write(op: &Store, to: &str, data: bytes::Bytes, p: &Arc<Progress>, span: (f32, f32)) -> Result<Option<String>, String> {
     let size = data.len() as u64;
     let (tx, rx) = tokio::sync::mpsc::channel(1);
     let feed = async move {
@@ -205,12 +283,10 @@ async fn write(op: &Store, to: &str, data: bytes::Bytes, p: &Arc<Progress>, span
         }
         false
     };
-    let (written, cancelled) = tokio::join!(crate::replace::write_file(op, to, size, rx, Some(false)), feed);
+    let (written, cancelled) = tokio::join!(Box::pin(crate::replace::stage(op, to, size, rx)), feed);
     match written {
         Err(_) if cancelled => Err(CANCELLED.to_string()),
-        Err((id @ "error-exists", detail)) => Err(format!("{id}\u{1}{detail}")),
-        Err((_, detail)) => Err(detail),
-        Ok(()) => Ok(()),
+        r => r.map_err(said),
     }
 }
 
@@ -283,9 +359,25 @@ mod tests {
 
     /// As `export`, from the folder with `files` in it, the models `jobs` (original, new file).
     fn export_in(folder: &str, files: Vec<(String, Vec<u8>)>, jobs: Vec<(String, String)>, on_chunk: impl Fn(&Progress) + Send + 'static) -> (Vec<Exported>, Vec<String>, Arc<Progress>) {
-        let dir = std::env::temp_dir().join(format!("eyecansee-export-job-{}-{folder}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let (got, files, p) = export_named(folder, files, jobs, on_chunk, |_| {});
+        (got, files.into_keys().collect(), p)
+    }
+
+    /// The folder of a test's export.
+    fn folder_of(folder: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("eyecansee-export-job-{folder}-{}", std::process::id()))
+    }
+
+    /// As `export_in`, with `on_name` called before each file gets its name, and the files left with
+    /// what is in them.
+    fn export_named(
+        folder: &str,
+        files: Vec<(String, Vec<u8>)>,
+        jobs: Vec<(String, String)>,
+        on_chunk: impl Fn(&Progress) + Send + 'static,
+        on_name: impl Fn(&Progress) + Send + 'static,
+    ) -> (Vec<Exported>, std::collections::BTreeMap<String, Vec<u8>>, Arc<Progress>) {
+        let dir = crate::test_folders::Scratch::new(&format!("eyecansee-export-job-{folder}"));
         for (name, data) in files {
             std::fs::write(dir.join(name), data).unwrap();
         }
@@ -293,11 +385,10 @@ mod tests {
         let p = Arc::new(Progress::default());
         p.total.store(jobs.len(), Ordering::Relaxed);
         *p.on_chunk.lock().unwrap() = Some(Box::new(on_chunk));
+        *p.on_name.lock().unwrap() = Some(Box::new(on_name));
         let got = Mutex::new(Vec::new());
         tokio::runtime::Runtime::new().unwrap().block_on(run(op, jobs, Kind::Obj, p.clone(), |r| got.lock().unwrap().push(r)));
-        let mut files: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.file_name().to_string_lossy().to_string()).collect();
-        files.sort();
-        std::fs::remove_dir_all(&dir).unwrap();
+        let files = std::fs::read_dir(&*dir).unwrap().flatten().map(|f| (f.file_name().to_string_lossy().to_string(), std::fs::read(f.path()).unwrap())).collect();
         (got.into_inner().unwrap(), files, p)
     }
 
@@ -307,7 +398,13 @@ mod tests {
     fn progress_from_the_first_to_the_last() {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
-        let (got, files, p) = export("progress", &["a", "b", "c"], move |p| log.lock().unwrap().push((p.current.lock().unwrap().clone(), p.fraction())));
+        let dir = folder_of("progress");
+        let (got, files, p) = export("progress", &["a", "b", "c"], move |p| {
+            let model = p.current.lock().unwrap().clone();
+            // Nor has it its name before it is whole (25/12).
+            assert!(!dir.join(model.replace(".stl", ".obj")).exists(), "{model}: half written under its name");
+            log.lock().unwrap().push((model, p.fraction()));
+        });
         assert!(got.iter().all(Result::is_ok), "{got:?}");
         assert_eq!(files, ["a.obj", "a.stl", "b.obj", "b.stl", "c.obj", "c.stl"]);
         let seen = seen.lock().unwrap();
@@ -335,6 +432,45 @@ mod tests {
         assert_eq!(p.done.load(Ordering::Relaxed), 3);
     }
 
+    /// P267: the phone unplugged as the second of three models is read. The third is not asked for, both
+    /// end with that error, and nothing of them is made.
+    #[test]
+    fn a_phone_gone_stops_the_export() {
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let phone = crate::mtp::unplugged::Plugged::new("export", &["DCIM/a.stl", "DCIM/b.stl", "DCIM/c.stl"].map(|f| (f, stl(300))));
+        phone.goes_when(|_, path| path.ends_with("b.stl"));
+        let jobs = ["a", "b", "c"].map(|n| (phone.path(&format!("DCIM/{n}.stl")), phone.path(&format!("DCIM/{n}.obj")))).to_vec();
+        let (p, got) = (Arc::new(Progress::default()), Mutex::new(Vec::new()));
+        p.total.store(jobs.len(), Ordering::Relaxed);
+        tokio::runtime::Runtime::new().unwrap().block_on(run(phone.store.clone(), jobs, Kind::Obj, p.clone(), |r| got.lock().unwrap().push(r)));
+        let got = got.into_inner().unwrap();
+        assert!(got[0].is_ok(), "{got:?}");
+        let failed: Vec<_> = got[1..].iter().map(|r| r.as_ref().map(drop).map_err(|(from, e)| (from.clone(), crate::mtp::in_words(e)))).collect();
+        assert_eq!(failed, ["DCIM/b.stl", "DCIM/c.stl"].map(|f| Err((phone.path(f), Some(crate::mtp::DISCONNECTED)))));
+        assert!(!phone.asked().is_empty() && phone.asked().iter().all(|a| a.ends_with("b.stl")), "{:?}", phone.asked());
+        let mut files: Vec<_> = std::fs::read_dir(phone.file("DCIM")).unwrap().flatten().map(|f| f.file_name().into_string().unwrap()).collect();
+        files.sort();
+        assert_eq!((files, p.done.load(Ordering::Relaxed)), (["a.obj", "a.stl", "b.stl", "c.stl"].map(String::from).to_vec(), 3));
+    }
+
+    /// CONVSYN (25/12): a big model for a USB stick reaches it in pieces, as a copy, and Cancel at the
+    /// first of them leaves nothing there.
+    #[test]
+    fn on_a_stick_in_pieces_and_cancel_stops_it() {
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(folder_of("stick").file_name().unwrap());
+        crate::stick::pretend::plug(&dir);
+        let waited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let w = waited.clone();
+        crate::stick::pretend::at_waits(&dir, move || w.store(true, Ordering::Relaxed));
+        let w = waited.clone();
+        let (got, files, _) = export_in("stick", vec![("a.stl".into(), stl(200_000))], vec![("a.stl".into(), "a.obj".into())], move |p| {
+            p.cancel.store(w.load(Ordering::Relaxed), Ordering::Relaxed);
+        });
+        assert!(waited.load(Ordering::Relaxed), "written in one go: {files:?}");
+        assert_eq!(files, ["a.stl"]);
+        assert_eq!(got.iter().map(|r| r.as_ref().map_err(|(_, e)| e.as_str()).map(|_| ())).collect::<Vec<_>>(), [Err(CANCELLED)]);
+    }
+
     /// Audit 6.16: a model with a picture exported as OBJ in a folder that has a picture named
     /// as the model already: the user's picture stays as it was, the model's goes next to it with
     /// a free name, with the `.mtl`. Cancel while the OBJ is written removes it and the files
@@ -347,17 +483,60 @@ mod tests {
         // (Piero, 24/11, #340).
         let files = || vec![("my a.glb".to_string(), glb.clone()), ("my_a.png".to_string(), mine.clone())];
         let jobs = || vec![("my a.glb".to_string(), "my a.obj".to_string())];
-        let (got, names, _) = export_in("beside", files(), jobs(), |_| {});
+        let (got, left, _) = export_named("beside", files(), jobs(), |_| {}, |_| {});
         assert!(got[0].is_ok(), "{got:?}");
-        assert_eq!(names, ["my a.glb", "my a.obj", "my_a.mtl", "my_a.png", "my_a_2.png"]);
+        assert!(left.keys().eq(["my a.glb", "my a.obj", "my_a.mtl", "my_a.png", "my_a_2.png"]), "{:?}", left.keys());
+        assert_eq!(left["my_a.png"], mine, "the user's picture written over");
         // Stopped after the picture and the `.mtl` (a piece each), before the OBJ.
         let pieces = AtomicUsize::new(0);
-        let (got, names, _) = export_in("beside-cancel", files(), jobs(), move |p| {
+        let cancel = move |p: &Progress| {
             if pieces.fetch_add(1, Ordering::Relaxed) + 1 == 2 {
                 p.cancel.store(true, Ordering::Relaxed);
             }
+        };
+        let (got, left, _) = export_named("beside-cancel", files(), jobs(), cancel, |_| {});
+        assert!(left.keys().eq(["my a.glb", "my_a.png"]), "{:?}, {got:?}", left.keys());
+        assert_eq!(left["my_a.png"], mine, "the user's picture written over");
+    }
+
+    /// The files of an OBJ get their names one after the other, once all are whole. Cancel then, or
+    /// the name of its `.mtl` taken by another program: none of them stays, those that had their
+    /// names already too, and the file of the other program is as it was. The name of the model
+    /// itself taken: the model gets the next free one.
+    #[test]
+    fn stopped_while_the_files_get_their_names() {
+        let glb = crate::model_export::export(&crate::model_export::tests::pictured(), Kind::Glb);
+        let run = |what: &'static str, at: usize, then: fn(&Progress, &std::path::Path)| {
+            let dir = folder_of(what);
+            let (named, seen) = (AtomicUsize::new(0), Arc::new(Mutex::new(Vec::new())));
+            let log = seen.clone();
+            let on_name = move |p: &Progress| {
+                if named.fetch_add(1, Ordering::Relaxed) == at {
+                    *log.lock().unwrap() = ["a.png", "a.mtl", "a.obj"].map(|n| dir.join(n).exists()).to_vec();
+                    then(p, &dir);
+                }
+            };
+            let (got, left, _) = export_named(what, vec![("a.glb".to_string(), glb.clone())], vec![("a.glb".to_string(), "a.obj".to_string())], |_| {}, on_name);
+            let there = seen.lock().unwrap().iter().filter(|t| **t).count();
+            assert_eq!(there, at, "{what}: the names given before");
+            (got.into_iter().next().unwrap(), left)
+        };
+        for at in 0..3 {
+            let (got, left) = run("names-cancel", at, |p, _| p.cancel.store(true, Ordering::Relaxed));
+            assert_eq!((got.unwrap_err().1.as_str(), left.into_keys().collect()), (CANCELLED, vec!["a.glb".to_string()]), "{at}");
+        }
+        let (got, mut left) = run("names-taken", 1, |_, dir| {
+            for n in ["a.mtl", "a.png"].iter().filter(|n| !dir.join(n).exists()) {
+                std::fs::write(dir.join(n), b"theirs").unwrap();
+            }
         });
-        assert_eq!(names, ["my a.glb", "my_a.png"], "{got:?}");
+        assert!(got.unwrap_err().1.starts_with(TAKEN));
+        assert!(left.remove("a.glb").is_some_and(|b| b == glb));
+        assert!(left.len() == 1 && left.values().all(|b| b == b"theirs"), "only the model and the other program's file, as it was: {:?}", left.keys());
+        let (got, left) = run("names-model", 2, |_, dir| std::fs::write(dir.join("a.obj"), b"theirs").unwrap());
+        assert_eq!(got.unwrap().0, "a (2).obj");
+        assert!(left.keys().eq(["a (2).obj", "a.glb", "a.mtl", "a.obj", "a.png"]), "{:?}", left.keys());
+        assert_eq!(left["a.obj"], b"theirs", "the other program's file written over");
     }
 
     /// D17 (16/12): the new file's name is asked of the folder before the model is converted,
@@ -367,20 +546,16 @@ mod tests {
     #[test]
     fn a_name_taken_during_the_export_is_never_written_over() {
         let glb = crate::model_export::export(&crate::model_export::tests::pictured(), Kind::Glb);
-        let dir = std::env::temp_dir().join(format!("eyecansee-export-job-{}-meanwhile", std::process::id()));
-        let obj = dir.join("my a.obj");
+        let obj = folder_of("meanwhile").join("my a.obj");
         let pieces = AtomicUsize::new(0);
-        let (got, _, _) = export_in("meanwhile", vec![("my a.glb".to_string(), glb)], vec![("my a.glb".to_string(), "my a.obj".to_string())], move |_| {
+        let taken = move |_: &Progress| {
             if pieces.fetch_add(1, Ordering::Relaxed) + 1 == 2 {
                 std::fs::write(&obj, b"made meanwhile").unwrap();
             }
-        });
-        // `export_in` removed the folder: what "my a.obj" held is in the outcome's path.
-        let kept = match &got[0] {
-            Ok((to, _, _)) => to != "my a.obj",
-            Err(_) => true,
         };
-        assert!(kept, "the file made meanwhile written over: {got:?}");
+        let (got, left, _) = export_named("meanwhile", vec![("my a.glb".to_string(), glb)], vec![("my a.glb".to_string(), "my a.obj".to_string())], taken, |_| {});
+        assert_eq!(left["my a.obj"], b"made meanwhile", "the file made meanwhile written over: {got:?}");
+        assert!(matches!(&got[0], Ok((to, _, _)) if to == "my a (2).obj" && left.contains_key(to)), "{got:?}");
     }
 
     /// #312: a new name already taken in the folder (the grid had not read it yet: the PLY
@@ -389,8 +564,9 @@ mod tests {
     #[test]
     fn a_name_taken_is_never_written_over() {
         let files = vec![("a.stl".to_string(), stl(10)), ("a.obj".to_string(), b"mine".to_vec())];
-        let (got, names, _) = export_in("taken", files, vec![("a.stl".to_string(), "a.obj".to_string())], |_| {});
-        assert_eq!(names, ["a (2).obj", "a.obj", "a.stl"], "{got:?}");
+        let (got, left, _) = export_named("taken", files, vec![("a.stl".to_string(), "a.obj".to_string())], |_| {}, |_| {});
+        assert!(left.keys().eq(["a (2).obj", "a.obj", "a.stl"]), "{:?}, {got:?}", left.keys());
+        assert_eq!(left["a.obj"], b"mine", "the user's file written over");
         assert!(matches!(&got[0], Ok((to, _, _)) if to == "a (2).obj"), "{got:?}");
     }
 }

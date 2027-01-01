@@ -15,6 +15,7 @@ use std::time::Duration;
 use crate::download_fault as dl;
 use crate::fault::said;
 
+pub(crate) mod at_close;
 #[cfg(windows)]
 pub(crate) mod running;
 
@@ -354,7 +355,7 @@ pub fn check(kind: Kind, current: &str, downloading: &AtomicUsize) -> Result<Opt
 /// `check`, the latest release asked at `latest` (the tests' own server).
 fn check_at(latest: &str, kind: Kind, current: &str, downloading: &AtomicUsize) -> Result<Option<Ready>, String> {
     let agent = agent();
-    let text = agent.get(latest).call().and_then(|mut r| r.body_mut().read_to_string()).map_err(|e| dl::request("update", &e))?;
+    let text = agent.get(latest).call().and_then(|mut r| r.body_mut().read_to_string()).map_err(|e| dl::request("update", latest, &e))?;
     let release: serde_json::Value = serde_json::from_str(&text).map_err(|e| dl::other("update: the release", e))?;
     let tag = release["tag_name"].as_str().unwrap_or_default();
     let version = tag.trim_start_matches('v');
@@ -377,11 +378,12 @@ fn check_at(latest: &str, kind: Kind, current: &str, downloading: &AtomicUsize) 
     // It only catches a broken download: whoever can upload the file sets the digest too. The
     // signature is what proves the file comes from the developer.
     let sha = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).ok_or_else(|| said("update-no-sha", name))?;
+    let signature = signature_url(assets, name, tag)?;
     let minisig = agent
-        .get(signature_url(assets, name, tag)?)
+        .get(signature)
         .call()
         .and_then(|mut r| r.body_mut().read_to_string())
-        .map_err(|e| dl::request("update: the signature", &e))?;
+        .map_err(|e| dl::request("update: the signature", signature, &e))?;
     let signed = |path: &Path| {
         let mut f = std::fs::File::open(path).map_err(|e| dl::local("update", &e))?;
         verify_signature(&mut f, &minisig, name, version, PUBLIC_KEYS)
@@ -445,12 +447,31 @@ pub fn open_store() -> Result<(), String> {
 /// must have no `&`, `^` or `"` for cmd (a `%` alone stays as it is: cmd expands only `%name%`).
 #[cfg(windows)]
 pub fn open_uri(uri: &str) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     if uri.contains(['&', '^', '"', '|', '<', '>']) {
         return Err(said("default-app-bad-address", uri));
     }
-    std::process::Command::new("cmd").args(["/C", "start", "", uri]).creation_flags(CREATE_NO_WINDOW).spawn().map(drop).map_err(|e| e.to_string())
+    uri_command(&crate::desktop_icon::system_root()?, uri).spawn().map(drop).map_err(|e| e.to_string())
+}
+
+/// `cmd` opening `uri` (`open_uri`): Windows' own, by its whole path (`desktop_icon::powershell_in`).
+#[cfg(any(windows, test))]
+fn uri_command(system_root: &Path, uri: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new(system_root.join("System32").join("cmd.exe"));
+    cmd.args(["/C", "start", "", uri]);
+    no_console(&mut cmd);
+    cmd
+}
+
+/// A program started without a console window.
+fn no_console(cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
 }
 
 /// Off Windows there is no such address.
@@ -537,6 +558,10 @@ static FETCHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// need to fetch it again, but it is checked like a new download. A second check while one is
 /// downloading waits for it, then finds its file there; in another window too (`fetch_here`).
 fn fetch(agent: &ureq::Agent, url: &str, file: &Path, sha: &str, max: u64, signed: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
+    #[cfg(test)]
+    if FETCHING.try_lock().is_err() {
+        tests::WAITED.lock().unwrap().push(file.to_path_buf());
+    }
     let _one = FETCHING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let lock = crate::thumbcache::cache_dir().filter(|d| std::fs::create_dir_all(d).is_ok()).map(|d| d.join("update.lock"));
     fetch_here(agent, url, file, sha, max, signed, lock.as_deref(), || log!("update: another window is downloading it: waiting"))
@@ -577,7 +602,7 @@ fn download(
 ) -> Result<(), String> {
     let part = file.with_extension("part");
     let r = (|| {
-        let mut body = agent.get(url).call().map_err(|e| dl::request("update", &e))?.into_body().into_reader();
+        let mut body = agent.get(url).call().map_err(|e| dl::request("update", url, &e))?.into_body().into_reader();
         let mut out = std::fs::File::create(&part).map_err(|e| dl::local("update", &e))?;
         let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
         let mut buf = vec![0; 1 << 16];
@@ -600,7 +625,7 @@ fn download(
         }
         drop(out);
         signed(&part)?;
-        std::fs::rename(&part, file).map_err(|e| dl::local("update", &e))
+        crate::source::rename_patient(&part, file).map_err(|e| dl::local("update", &e))
     })();
     if r.is_err() {
         let _ = std::fs::remove_file(&part);
@@ -626,10 +651,15 @@ fn before_install(ready: &Ready, keys: &[&str]) -> Result<(), String> {
     checked
 }
 
-/// Starts a helper that waits for EyeCanSee to exit, installs the new version and starts it.
-/// The caller then closes the window.
-pub fn apply(ready: &Ready) -> Result<(), String> {
-    before_install(ready, PUBLIC_KEYS)?;
+/// `before_install` at the click on the red button: a file refused is said at once, before any
+/// question of the close.
+pub fn check_file(ready: &Ready) -> Result<(), String> {
+    before_install(ready, PUBLIC_KEYS)
+}
+
+/// Starts a helper that waits for EyeCanSee to exit, installs the new version and starts it. Only
+/// with the window closing and the file just checked (`at_close::install`).
+fn apply(ready: &Ready) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| dl::local("update", &e))?;
     let pid = std::process::id();
     match &ready.kind {
@@ -677,16 +707,20 @@ fn hash_is(file: &Path, sha: &str) -> String {
 
 /// The PowerShell script that runs the installer `setup` once the process `pid` has exited, then
 /// removes it and starts `exe`. The installer runs only if its SHA-256 is still `sha` (audit 6/12
-/// S.8b): otherwise it is only removed, and the version already installed starts again. Its messages
+/// S.8b): otherwise it is only removed, and the version already installed starts again. The file is
+/// held open meanwhile, shared for reading only: installed for all users, Windows asks for an
+/// administrator's rights for it, and a program of the same user could have put another one in its
+/// place after the check (audit 0.80.0 P30b.1). Not opened, `$f` is empty: it does not run. Its messages
 /// are not suppressed: with another EyeCanSee opened meanwhile (`App::install_update` stops before
 /// if one is open already) it asks to close it, and an error is told.
 fn installer_script(pid: u32, setup: &Path, sha: &str, all_users: bool, exe: &Path) -> String {
     let mode = if all_users { "/ALLUSERS" } else { "/CURRENTUSER" };
     format!(
         "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-         if {same} {{ Start-Process -Wait -FilePath {setup} -ArgumentList '/SILENT','/NORESTART','{mode}' }}; \
+         $f = [IO.File]::Open({setup}, 'Open', 'Read', 'Read'); \
+         if ($f -and (Get-FileHash -InputStream $f -Algorithm SHA256).Hash -eq '{sha}') {{ Start-Process -Wait -FilePath {setup} -ArgumentList '/SILENT','/NORESTART','{mode}' }}; \
+         if ($f) {{ $f.Close() }}; \
          Remove-Item -LiteralPath {setup}; Start-Process -FilePath {exe}",
-        same = hash_is(setup, sha),
         setup = quote(setup),
         exe = quote(exe),
     )
@@ -728,7 +762,7 @@ pub(crate) fn restarted() -> std::io::Result<PathBuf> {
     appimage().map_or_else(crate::new_window::this_program, Ok)
 }
 
-/// EyeCanSee started again once this process has exited (the caller closes the window): after the
+/// EyeCanSee started again once this process has exited (the window closing, `at_close`): after the
 /// video engine is downloaded, which loaded only after a restart on Windows (2026-10-27). It opens
 /// on the last folder, saved at closing.
 pub fn restart() -> Result<(), String> {
@@ -779,17 +813,20 @@ fn quote(path: &Path) -> String {
 }
 
 fn powershell(script: &str) -> std::io::Result<()> {
-    let mut cmd = std::process::Command::new("powershell");
-    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    cmd.spawn().map(drop)
+    let root = crate::desktop_icon::system_root().map_err(std::io::Error::other)?;
+    powershell_command(&root, script).spawn().map(drop)
 }
 
+/// PowerShell on `script`, without a console window: Windows' own (`powershell_in`).
+fn powershell_command(system_root: &Path, script: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new(crate::desktop_icon::powershell_in(system_root));
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+    no_console(&mut cmd);
+    cmd
+}
+
+#[cfg(test)]
+mod killed;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -833,9 +870,10 @@ pub(crate) mod tests {
         let downloading: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
         let kind = Kind::AppImage(appimage);
         let checked = std::thread::spawn(move || check_at(&latest, kind, "0.1.0", downloading));
-        let started = std::time::Instant::now();
+        let wait = crate::test_wait::Wait::new();
         while !std::fs::metadata(&part).is_ok_and(|m| m.len() > 0) {
-            assert!(started.elapsed() < Duration::from_secs(20) && !checked.is_finished(), "the download did not start");
+            wait.check(|| "the download started".into());
+            assert!(!checked.is_finished(), "the download did not start");
             std::thread::sleep(Duration::from_millis(5));
         }
         let while_it_runs = downloading.load(Ordering::Relaxed);
@@ -974,7 +1012,7 @@ pub(crate) mod tests {
     }
 
     /// Audit 2.22 (#338) with PowerShell itself: a script made as the update's (`quote`, `-Command`)
-    /// copies a file in a folder with ’ and ‘ in its name. Run in winvm: `--ignored
+    /// copies a file in a folder with ’ and ‘ in its name. Run on Windows 11: `--ignored
     /// quoted_paths_run_in_powershell_live`.
     #[cfg(windows)]
     #[test]
@@ -1017,14 +1055,41 @@ pub(crate) mod tests {
     fn s8b_scripts_check_the_file_again() {
         let (setup, exe) = (Path::new(r"C:\Temp\EyeCanSee-9.9.9-setup.exe"), Path::new(r"C:\Apps\EyeCanSee\eyecansee.exe"));
         let s = installer_script(7, setup, "ab12", true, exe);
-        let same = format!("if ((Get-FileHash -LiteralPath {} -Algorithm SHA256).Hash -eq 'ab12') {{ Start-Process -Wait -FilePath {} ", quote(setup), quote(setup));
-        let at = |what: &str| s.find(what).unwrap_or_else(|| panic!("not in the script: {what}\n{s}"));
-        assert!(at("Wait-Process") < at(&same) && at(&same) < at(&format!("}}; Remove-Item -LiteralPath {}", quote(setup))), "{s}");
+        // Audit 0.80.0 P30b.1: the file held open from before its SHA-256 is read until the installer
+        // has ended, shared for reading only, so that nothing can change, rename or delete it between
+        // the two; not opened (another program writes in it), it does not run.
+        let mut rest = &s[..];
+        for part in [
+            "Wait-Process".to_string(),
+            format!("$f = [IO.File]::Open({}, 'Open', 'Read', 'Read');", quote(setup)),
+            format!("if ($f -and (Get-FileHash -InputStream $f -Algorithm SHA256).Hash -eq 'ab12') {{ Start-Process -Wait -FilePath {} ", quote(setup)),
+            "if ($f) { $f.Close() };".to_string(),
+            format!("Remove-Item -LiteralPath {}", quote(setup)),
+        ] {
+            let at = rest.find(&part).unwrap_or_else(|| panic!("not where it belongs: {part}\n{s}"));
+            rest = &rest[at + part.len()..];
+        }
         assert!(s.ends_with(&format!("Start-Process -FilePath {}", quote(exe))) && s.contains("'/ALLUSERS' }"), "{s}");
         let zip = Path::new(r"C:\Temp\EyeCanSee.zip");
         let z = zip_script(7, zip, "ab12", &zip.with_extension("unpacked"), Path::new(r"C:\Apps\EyeCanSee"), exe);
         let check = z.find(&format!("try {{ if (-not ((Get-FileHash -LiteralPath {} -Algorithm SHA256).Hash -eq 'ab12')) {{ throw", quote(zip)));
         assert!(check.is_some_and(|c| c < z.find("Expand-Archive").unwrap()), "{z}");
+    }
+
+    /// Audit 0.80.0 P30.d5: the helper of an update is Windows' own PowerShell, by its whole path,
+    /// not the first `powershell` found.
+    #[test]
+    fn p30_d5_the_helper_is_the_powershell_of_windows() {
+        let root = Path::new("C:/Windows");
+        let cmd = powershell_command(root, "made up");
+        let program = Path::new(cmd.get_program());
+        assert!(program.starts_with(root.join("System32")) && program.ends_with("powershell.exe"), "{program:?}");
+        assert_eq!(cmd.get_args().last(), Some("made up".as_ref()));
+        // Audit 30/12 E.27: cmd, for an address of a Windows app, and Explorer, for a folder, too.
+        let cmd = uri_command(root, "ms-settings:made-up");
+        assert_eq!(Path::new(cmd.get_program()), root.join("System32").join("cmd.exe"));
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["/C", "start", "", "ms-settings:made-up"]);
+        assert_eq!(crate::desktop_icon::explorer_in(root), root.join("explorer.exe"));
     }
 
     /// An EyeCanSee opened after the click on the red button (a photo opened from Explorer while
@@ -1070,7 +1135,7 @@ pub(crate) mod tests {
     }
 
     /// Audit C.1 with PowerShell itself, in folders with `[` and `]`: an update with the exe
-    /// replaces it, one without leaves the old exe in place. Run in winvm: `--ignored
+    /// replaces it, one without leaves the old exe in place. Run on Windows 11: `--ignored
     /// zip_script_runs_in_powershell_live`.
     #[cfg(windows)]
     #[test]
@@ -1092,7 +1157,7 @@ pub(crate) mod tests {
             std::fs::write(&exe, "old").unwrap();
             let zip = temp.join("EyeCanSee.zip");
             // The zip made by .NET: Compress-Archive of PowerShell 5.1 cannot take a folder named
-            // with "[x]" even with -LiteralPath, so the script itself was never reached (winvm, 28/11).
+            // with "[x]" even with -LiteralPath, so the script itself was never reached (Windows 11, 28/11).
             let pack = format!("$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory({}, {})", quote(&new), quote(&zip));
             let out = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &pack]).output().unwrap();
             assert!(out.status.success(), "{pack}\n{}", String::from_utf8_lossy(&out.stderr));
@@ -1202,6 +1267,31 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         assert!(changed.is_err() && !left, "{changed:?}, file left: {left}");
     }
 
+    /// Audit 0.80.0 P30b.4: a download with the SHA-256 GitHub gives but signed for another file is
+    /// refused before it takes its name: neither the file nor its `.part` is left. The same with its
+    /// own signature is there. A made-up file and the throwaway key A, served on 127.0.0.1.
+    #[test]
+    fn a_right_sha_with_a_wrong_signature_leaves_nothing() {
+        let dir = scratch("wrong-signature");
+        let file = dir.join("EyeCanSee.AppImage.new");
+        let get = |body: &[u8]| {
+            let (url, sha) = (serve_once(body.to_vec(), body.len(), Duration::ZERO), sha256_of(&mut &body[..]).unwrap());
+            let signed = |p: &Path| {
+                assert!(!file.exists(), "in its place before its signature was checked");
+                verify(&std::fs::read(p).unwrap(), SIGNED_A, &[KEY_A])
+            };
+            fetch_here(&agent_with(crate::test_wait::limit(60)), &url, &file, &sha, MAX_UPDATE, signed, None, || {})
+        };
+        let other = get(b"another program");
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let own = get(FILE);
+        let there = std::fs::read(&file).ok();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(other, Err(said("update-bad-signature", NAME)));
+        assert!(left.is_empty(), "left behind: {left:?}");
+        assert_eq!((own, there.as_deref()), (Ok(()), Some(FILE)));
+    }
+
     #[test]
     fn signatures() {
         assert_eq!(verify(FILE, SIGNED_A, &[KEY_A]), Ok(()));
@@ -1296,11 +1386,14 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         url
     }
 
+    /// The files whose download waited for another one of this window (`FETCHING`).
+    pub(super) static WAITED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
     /// Audit 2.9 (a): two checks for updates at once (the one at start, Help > Check for updates)
     /// download the same file: the second one waits for the first, then finds its file there and
     /// checked. Before, it emptied the `.part` the first one was writing, and the first one failed.
-    /// The first download is held half way by its server until the second one has ended, or for
-    /// 3 s if it waits.
+    /// The first download is held half way by its server until the second one waits for it, or has
+    /// ended.
     #[test]
     fn audit_2_9_two_downloads_of_one_update() {
         let body: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
@@ -1312,21 +1405,18 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         let fetching = |url: String| {
             let (file, sha, body) = (file.clone(), sha.clone(), body.clone());
             let whole = move |p: &Path| (std::fs::read(p).ok().as_deref() == Some(&body[..])).then_some(()).ok_or_else(|| "not the file".to_string());
-            std::thread::spawn(move || fetch(&agent_with(Duration::from_secs(20)), &url, &file, &sha, MAX_UPDATE, whole))
+            std::thread::spawn(move || fetch(&agent_with(crate::test_wait::limit(60)), &url, &file, &sha, MAX_UPDATE, whole))
         };
         let [first_url, second_url] = urls;
         let first = fetching(first_url);
         let part = file.with_extension("part");
-        let started = std::time::Instant::now();
-        while !std::fs::metadata(&part).is_ok_and(|m| m.len() > 0) {
-            assert!(started.elapsed() < Duration::from_secs(20), "the first download did not start");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let wait = crate::test_wait::Wait::new();
+        wait.until("the first download started", || std::fs::metadata(&part).is_ok_and(|m| m.len() > 0));
+        // The first one may have waited too, for the download of another test.
+        let waited = || WAITED.lock().unwrap().iter().filter(|f| **f == file).count();
+        let before = waited();
         let second = fetching(second_url);
-        let waited = std::time::Instant::now();
-        while !second.is_finished() && waited.elapsed() < Duration::from_secs(3) {
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait.until("the second download waiting", || second.is_finished() || waited() > before);
         open.send(()).unwrap();
         let (first, second) = (first.join().unwrap(), second.join().unwrap());
         let got = std::fs::read(&file).ok();
@@ -1364,13 +1454,13 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
             let whole = move |p: &Path| (std::fs::read(p).ok().as_deref() == Some(&body[..])).then_some(()).ok_or_else(|| "not the file".to_string());
             std::thread::spawn(move || {
                 let told = move || told.into_iter().for_each(|t| t.send(()).unwrap());
-                fetch_here(&agent_with(Duration::from_secs(20)), &url, &file, &sha, MAX_UPDATE, whole, Some(&lock), told)
+                fetch_here(&agent_with(crate::test_wait::limit(60)), &url, &file, &sha, MAX_UPDATE, whole, Some(&lock), told)
             })
         };
         let first = window(first_url, None);
-        half.recv_timeout(Duration::from_secs(20)).expect("the first download did not start");
+        half.recv_timeout(crate::test_wait::limit(60)).expect("the first download did not start");
         let second = window(second_url, Some(waits));
-        let waited = waiting.recv_timeout(Duration::from_secs(20));
+        let waited = waiting.recv_timeout(crate::test_wait::limit(60));
         open.send(()).unwrap();
         let (first, second) = (first.join().unwrap(), second.join().unwrap());
         let got = std::fs::read(&file).ok();
@@ -1402,21 +1492,33 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
     /// Audit 2.15 (a): a download whose body stops arriving, with the connection left open (a
     /// network that drops without closing it), ends with an error once no byte has come for the
     /// stall time (`STALL`, here 1 s). The server sends the headers of a file of 1 MB, 1000
-    /// bytes of it, then nothing more.
+    /// bytes of it, then nothing more. Another download, begun before from a server as silent, with
+    /// a stall time of an hour, is still waiting then: what ended the first is its stall time, not
+    /// another limit, which would have ended that one before.
     #[test]
     fn audit_2_15_stalled_body() {
-        let url = serve_once(vec![7; 1_000_000], 1000, Duration::from_secs(3600));
         let dir = scratch("stalled");
-        let file = dir.join("file.bin");
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (to, started) = (file.clone(), std::time::Instant::now());
-        std::thread::spawn(move || tx.send(download(&agent_with(Duration::from_secs(1)), &url, &to, "00", MAX_UPDATE, |_| Ok(()))));
-        let r = rx.recv_timeout(Duration::from_secs(10));
-        let elapsed = started.elapsed();
+        // The server is silent until the first of the three is dropped.
+        let get = |name: &str, stall| {
+            let (open, gate) = std::sync::mpsc::channel::<()>();
+            let (file, url) = (dir.join(name), serve_gated(vec![7; 1_000_000], 1000, gate));
+            let to = file.clone();
+            (open, file, std::thread::spawn(move || download(&agent_with(stall), &url, &to, "00", MAX_UPDATE, |_| Ok(()))))
+        };
+        let (open, patient, waiting) = get("patient.bin", Duration::from_secs(3600));
+        let wait = crate::test_wait::Wait::new();
+        wait.until("the patient download begun", || std::fs::metadata(patient.with_extension("part")).is_ok_and(|m| m.len() > 0));
+        let (_open, file, stalled) = get("file.bin", Duration::from_secs(1));
+        let wait = crate::test_wait::Wait::new();
+        wait.until("the stalled download ended", || stalled.is_finished());
+        let still = !waiting.is_finished();
+        let r = stalled.join().unwrap();
         let left = file.with_extension("part").exists() || file.exists();
+        drop(open);
+        let _ = waiting.join();
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(r, Ok(Err(crate::update::STALLED.into())), "after {elapsed:.1?}");
-        assert!(elapsed < Duration::from_secs(5), "{elapsed:.1?}");
+        assert_eq!(r, Err(crate::update::STALLED.into()));
+        assert!(still, "ended by another limit than its stall time");
         assert!(!left, "a stalled download left a file");
     }
 
@@ -1428,10 +1530,10 @@ ZNx9ootxLvzxqaW3Js8GQuuaRfw38173uezh9m7748ttQQ1wAqg5dxcDI9Q+3YopKvqk/hWD2HljErLO
         let dir = scratch("ceiling");
         let file = dir.join("file.bin");
         let url = serve_once(body.clone(), body.len(), Duration::ZERO);
-        let r = download(&agent_with(Duration::from_secs(5)), &url, &file, &sha, 1000, |_| Ok(()));
+        let r = download(&agent_with(crate::test_wait::limit(60)), &url, &file, &sha, 1000, |_| Ok(()));
         let left = file.with_extension("part").exists() || file.exists();
         let url = serve_once(body.clone(), body.len(), Duration::ZERO);
-        let ok = download(&agent_with(Duration::from_secs(5)), &url, &file, &sha, 3000, |_| Ok(()));
+        let ok = download(&agent_with(crate::test_wait::limit(60)), &url, &file, &sha, 3000, |_| Ok(()));
         let got = std::fs::read(&file).ok();
         let part = file.with_extension("part").exists();
         let _ = std::fs::remove_dir_all(&dir);

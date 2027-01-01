@@ -204,6 +204,158 @@ fn another_programs_copy_still_ends_the_files() {
     }
 }
 
+/// a.png copied, or cut, in the grid of a folder of its own; then b.png open in the viewer. The
+/// two folders, that one and an empty one beside it (`ctrl_v_beside`).
+fn files_then_viewer(name: &str, cut: bool) -> (Harness, std::path::PathBuf, std::path::PathBuf) {
+    let dir = folder(name, &["a.png", "b.png"]);
+    let to = folder(&format!("{name}-to"), &[]);
+    let mut h = Harness::new(&dir);
+    h.until(|a| a.files().len() == 2, "the files listed");
+    (h.app.cursor, h.app.selected, h.app.focus) = (true, index(&h, "a.png"), crate::Focus::Grid);
+    h.frame(vec![if cut { Event::Cut } else { Event::Copy }]);
+    assert_eq!(copied(&h).len(), 1, "nothing copied or cut");
+    view(&mut h, "b.png");
+    (h, dir, to)
+}
+
+/// The clipboard of `h` gives `what`; how many times it was read.
+fn clipboard(h: &mut Harness, what: Option<Event>) -> std::rc::Rc<std::cell::Cell<usize>> {
+    let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = reads.clone();
+    h.app.copy_image.clipboard = Box::new(move |_| {
+        seen.set(seen.get() + 1);
+        what.clone()
+    });
+    reads
+}
+
+/// Back to the grid, into the empty folder beside, and Ctrl + V there.
+fn ctrl_v_beside(h: &mut Harness) {
+    back_to_grid(h);
+    let to = format!("{}-to/", h.app.dir.trim_end_matches('/'));
+    h.app.set_dir(to.clone());
+    h.until(|a| a.dir == to && matches!(a.listings.get(&to), Some(Ok(l)) if l.files.is_empty()), "the empty folder open");
+    h.frame(vec![Event::Key { key: Key::V, physical_key: Some(Key::V), pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND }]);
+}
+
+/// D242: files copied or cut, then something copied in another program (text, or an image), then
+/// the viewer's image: the files are over at once, and Ctrl + V, which finds our image and does not
+/// read it, neither pastes nor moves them.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn files_end_when_the_image_takes_the_place_of_another_programs_copy() {
+    if own_folder("copy_image_app::tests::files_end_when_the_image_takes_the_place_of_another_programs_copy") {
+        return;
+    }
+    let red = Event::PasteImage(Arc::new(ColorImage::filled([8, 6], egui::Color32::RED)));
+    let mut kept = Vec::new();
+    for cut in [false, true] {
+        for (what, other) in [("text", Event::Paste("text from another program".into())), ("image", red.clone())] {
+            let (mut h, dir, to) = files_then_viewer(&format!("copy-image-ends-{what}-{cut}"), cut);
+            clipboard(&mut h, Some(other));
+            copy_image(&mut h);
+            let marked = h.app.clip.is_some();
+            h.app.copy_image.still = || true;
+            ctrl_v_beside(&mut h);
+            let started = h.app.paste_ask.is_some() || h.app.transfer.is_some();
+            h.until(|a| a.paste_ask.is_none() && a.transfer.is_none(), "the paste, if any, over");
+            let (there, here) = (to.join("a.png").exists(), dir.join("a.png").exists());
+            if marked || started || there || !here {
+                kept.push(format!("{what}, cut {cut}: marked {marked}, paste started {started}, in the other folder {there}, in its own {here}"));
+            }
+        }
+    }
+    assert!(kept.is_empty(), "the old files still there to paste:\n{}", kept.join("\n"));
+}
+
+/// D242 leaves #430 as it is: with the text of our own copy on the clipboard, nothing on it, or an
+/// image of ours (known without reading it, or by its fingerprint through X11), the files copied or
+/// cut survive the viewer's image, and Ctrl + V pastes or moves them.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn files_stay_when_the_clipboard_is_ours_or_empty() {
+    if own_folder("copy_image_app::tests::files_stay_when_the_clipboard_is_ours_or_empty") {
+        return;
+    }
+    for cut in [false, true] {
+        for case in ["our-text", "empty", "held", "x11"] {
+            let (mut h, dir, to) = files_then_viewer(&format!("copy-image-stays-{case}-{cut}"), cut);
+            let ours = matches!(case, "held" | "x11");
+            if ours {
+                // An image copied before this one.
+                copy_image(&mut h);
+            }
+            let what = match case {
+                "our-text" => Some(Event::Paste(h.app.clip.as_ref().map(|c| c.text.clone()).expect("the text of the copy"))),
+                "empty" => None,
+                _ => Some(black()),
+            };
+            if case == "held" {
+                h.app.copy_image.still = || true;
+            }
+            let reads = clipboard(&mut h, what);
+            copy_image(&mut h);
+            assert_eq!(reads.get(), usize::from(case != "held"), "{case}, cut {cut}: times read");
+            assert_eq!(copied(&h).len(), 1, "{case}, cut {cut}: the files forgotten");
+            // Now our image is there: known without reading it, or read back (X11).
+            if case != "x11" {
+                h.app.copy_image.still = || true;
+            }
+            ctrl_v_beside(&mut h);
+            h.until(|a| a.paste_ask.is_none() && a.transfer.is_none() && to.join("a.png").exists(), "a.png in the other folder");
+            h.until(|_| dir.join("a.png").exists() != cut, "a.png moved after a cut, left after a copy");
+        }
+    }
+}
+
+/// D237, D242: Ctrl + C again while an image is still going on the clipboard (Windows) does not
+/// read it, and the files copied stay.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn clipboard_not_read_while_an_image_goes_on_it() {
+    if own_folder("copy_image_app::tests::clipboard_not_read_while_an_image_goes_on_it") {
+        return;
+    }
+    let (mut h, ..) = files_then_viewer("copy-image-busy", false);
+    let reads = clipboard(&mut h, Some(Event::Paste("text from another program".into())));
+    h.app.copy_image.alone = true;
+    h.app.copy_image.set_busy(true);
+    h.frame(vec![Event::Copy]);
+    h.app.forget_clip_before_image();
+    assert_eq!((reads.get(), copied(&h).len()), (0, 1), "times read, files copied");
+}
+
+/// D237: the image did not go on the clipboard, left empty: the files copied before it, still
+/// promised by the status bar, are pasted by Ctrl + V. Once another program copies something, that
+/// is read and the files are over, as always.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn files_paste_after_an_image_not_copied() {
+    use crate::copy_image::{Copied, Failure};
+    if own_folder("copy_image_app::tests::files_paste_after_an_image_not_copied") {
+        return;
+    }
+    let mut h = grid("copy-image-failed", &["a.png", "b.png"]);
+    let ctrl_v = || vec![Event::Key { key: Key::V, physical_key: Some(Key::V), pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND }];
+    let failed = |h: &mut Harness| {
+        h.frame(vec![Event::Copy]);
+        assert_eq!(copied(h).len(), 1);
+        h.app.copy_image.set_busy(true);
+        let ctx = h.ctx.clone();
+        h.app.on_image_copied(&ctx, Copied::Not(Failure::Failed("made up".into())));
+        assert!(h.app.error.is_some() && h.app.copy_image.own.is_none(), "said, and no image of ours");
+    };
+    failed(&mut h);
+    h.app.copy_image.still = || true;
+    h.frame(ctrl_v());
+    h.until(|a| a.paste_ask.is_none() && a.transfer.is_none() && a.files().len() == 3, "a.png pasted beside itself");
+    failed(&mut h);
+    h.app.copy_image.still = || false;
+    h.app.copy_image.clipboard = Box::new(|_| Some(Event::Paste("text from another program".into())));
+    h.frame(ctrl_v());
+    assert!(h.app.clip.is_none() && h.app.paste_ask.is_none() && h.app.transfer.is_none(), "the old files pasted, or promised still");
+}
+
 /// On a sound Ctrl + C does nothing and the entry is greyed out, with why (Piero, 9/12, question 2).
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]

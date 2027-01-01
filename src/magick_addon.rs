@@ -42,7 +42,8 @@ pub(crate) fn needs(name: &str) -> bool {
 
 /// A picture with a reader of its own that could not open it (`e`), without the additional
 /// formats: its true error stays, and the viewer offers them under it as a last try (Piero,
-/// 6/12/2026); not for a picture too large, nor for models, drawings, videos.
+/// 6/12/2026); not for a picture too large, nor for models, drawings, videos, nor for a Canon CR3,
+/// which they never read (`App::magick_may_help` for one under another name).
 pub(crate) fn may_help(name: &str, e: &str) -> bool {
     reader_failed(name, e) && offered().is_some() && !crate::decode::magick_present()
 }
@@ -57,6 +58,7 @@ fn reader_failed(name: &str, e: &str) -> bool {
         && !crate::pixel_limit::is_too_large(e)
         && crate::view_memory::need_of(e).is_none()
         && crate::decode::is_image(name)
+        && !crate::decode::is_cr3_name(name)
         && !crate::model::is_model(name)
         && !crate::cad::is_cad(name)
 }
@@ -68,6 +70,12 @@ fn wanted(folder_needs: bool, viewer_error: Option<&str>, save_said: bool) -> bo
 }
 
 impl App {
+    /// `may_help` for the file at `path`, once read: a Canon CR3 under another name is not
+    /// offered the additional formats either.
+    pub(crate) fn magick_may_help(&self, path: &str, e: &str) -> bool {
+        may_help(path, e) && !crate::decode::is_cr3_name(self.real_name(path))
+    }
+
     fn magick_state(&mut self, ctx: &egui::Context) -> State {
         let (state, ended) = crate::cad_engine::download_state(&mut self.downloads.magick, ctx);
         if ended {
@@ -240,6 +248,37 @@ mod tests {
         h.frame(Vec::new());
         assert!(!matches!(h.app.full.get(&0), Some(Err(e)) if e == broken), "tried again");
         assert!(!matches!(h.app.thumbs.get(&0), Some(Err(e)) if e == broken), "its thumbnail too");
+    }
+
+    /// A Canon CR3 its reader could not open, under its own name or another, without the additional
+    /// formats: its error alone, not their download, which would not open it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_cr3_is_not_offered_the_download() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("magick_addon::tests::a_cr3_is_not_offered_the_download") {
+            return;
+        }
+        let dir = folder("magick-cr3", &["a.cr3", "b.jpg"]);
+        for name in ["a.cr3", "b.jpg"] {
+            std::fs::write(dir.join(name), crate::decode::cr3_start()).unwrap();
+        }
+        let mut h = Harness::new(&dir);
+        h.app.i18n = crate::i18n::I18n::new("en");
+        let _missing = crate::decode::pretend_magick_missing();
+        h.keep_painted = true;
+        for (i, name) in ["a.cr3", "b.jpg"].into_iter().enumerate() {
+            h.app.activate(i);
+            h.until(|app| app.full.contains_key(&i), "read");
+            // Said by its reader on this thread's terms: the loader's threads have ImageMagick here.
+            let e = crate::decode::decode(&crate::decode::cr3_start(), name).unwrap_err();
+            h.app.full.insert(i, Err(e));
+            h.frame(Vec::new());
+            let texts: Vec<&str> = h.painted.iter().map(|(t, _)| t.as_str()).collect();
+            assert!(!texts.iter().any(|t| t.contains("additional formats")), "{name}: {texts:?}");
+            let said = h.app.viewer_error().unwrap_or_default();
+            assert!(said.starts_with(&format!("Cannot open {name}")), "{said}");
+        }
     }
 
     #[test]

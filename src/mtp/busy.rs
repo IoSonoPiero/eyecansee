@@ -103,22 +103,23 @@ mod tests {
     fn waiting_call() {
         let _one = super::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let old = std::mem::take(&mut *WAITING.lock().unwrap());
-        assert_eq!(waiting(3), None);
-        let since = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        assert_eq!(waiting(50), None);
+        // Ages and limits far from each other: what the test itself takes changes nothing.
+        let since = std::time::Instant::now() - std::time::Duration::from_secs(60);
         let call = |serial: &str, what: &str, path: &str| (serial.to_string(), what.to_string(), path.to_string(), since);
         *WAITING.lock().unwrap() = vec![call("s", "delete", "DCIM/.trashed-1-a.jpg")];
-        assert_eq!(waiting(3).map(|(n, s, what)| (n, s >= 5, what)), Some(("a.jpg".to_string(), true, "delete".to_string())));
+        assert_eq!(waiting(50).map(|(n, s, what)| (n, s >= 60, what)), Some(("a.jpg".to_string(), true, "delete".to_string())));
         assert_eq!(working(), None, "a delete is not a copy");
-        assert_eq!(waiting(30), None);
+        assert_eq!(waiting(3000), None);
         *WAITING.lock().unwrap() = vec![call("s", "upload", "DCIM/b.jpg"), call("t", "upload", "DCIM/c.jpg")];
-        assert_eq!(waiting(3).map(|(_, _, what)| what).as_deref(), Some("upload"));
+        assert_eq!(waiting(50).map(|(_, _, what)| what).as_deref(), Some("upload"));
         Waiting::moved("s");
-        assert_eq!(waiting(3).map(|(n, ..)| n).as_deref(), Some("c.jpg"), "the data of one phone's write says nothing of the other's");
+        assert_eq!(waiting(50).map(|(n, ..)| n).as_deref(), Some("c.jpg"), "the data of one phone's write says nothing of the other's");
         Waiting::moved("t");
-        assert_eq!(waiting(3), None, "a write whose data moves is not stalled");
+        assert_eq!(waiting(50), None, "a write whose data moves is not stalled");
         *WAITING.lock().unwrap() = vec![call("s", "move", "SD/DCIM/v.mp4")];
-        assert_eq!(working().map(|(w, n, s)| (w, n, s >= 5)), Some(("move".to_string(), "v.mp4".to_string(), true)));
-        let older = std::time::Instant::now() - std::time::Duration::from_secs(9);
+        assert_eq!(working().map(|(w, n, s)| (w, n, s >= 60)), Some(("move".to_string(), "v.mp4".to_string(), true)));
+        let older = std::time::Instant::now() - std::time::Duration::from_secs(100);
         *WAITING.lock().unwrap() = vec![("t".to_string(), "delete".to_string(), "DCIM/d.jpg".to_string(), older), call("s", "copy", "SD/DCIM/v.mp4")];
         assert_eq!(working().map(|(w, n, _)| (w, n)), Some(("copy".to_string(), "v.mp4".to_string())), "a phone copying, while another waits longer");
         *WAITING.lock().unwrap() = old;

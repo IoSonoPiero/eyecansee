@@ -97,7 +97,7 @@ impl OnDisk {
         Ok(copy)
     }
 
-    /// How many pages it has (at least one).
+    /// How many pages it has: none too (`/Kids []`), which a print says (`print::pdf_pages::sheets`).
     pub(crate) fn pages(&self) -> Result<u32, String> {
         ready()?;
         #[cfg(test)]
@@ -269,6 +269,10 @@ impl OnDisk {
     /// cannot say (an older engine, an error) do not stop the PDF: they are guessed (`page_sizes`).
     pub(crate) fn opened(self) -> Result<(ColorImage, Doc), String> {
         let pages = self.pages()?;
+        if pages == 0 {
+            // What shows a PDF counts on one, whatever is drawn of it (M30.4, audit 30/12).
+            return Err(said(("pdf-error-page".into(), "no pages".into())));
+        }
         let sizes = self.sizes().unwrap_or_else(|e| {
             log!("pdf: no page sizes: {e}");
             None
@@ -402,6 +406,9 @@ pub(crate) mod fake {
     /// the loader's threads: the stand-in for all of them, there only.
     pub(crate) const VAR: &str = "EYECANSEE_FAKE_PDF";
 
+    /// How many `+slow` files the engine has gone on with: each waits here while a test holds it.
+    pub(crate) static SLOW: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
     /// A page's size when the file does not say it, in PDF points.
     pub(crate) const SIZE: [f32; 2] = [300.0, 400.0];
 
@@ -455,9 +462,9 @@ pub(crate) mod fake {
 
     /// `bytes` of `file` with one more mark for `writable`: `+signed` (a digital signature),
     /// `+nochange` (its owner forbids changing it), `+hayro` (PDFium does not open it), `+old` (an
-    /// engine before 1.5). For `rebuild`: `+dies` (the engine stops), `+garbage` (what comes is no
-    /// PDF), `+slow` (it takes 0.9 s), `+stuck` (it has a form, whose fields the engine cannot take
-    /// out).
+    /// engine before 1.5). For `rebuild`: `+dies` (the engine stops), `+refused` (it made a file that
+    /// cannot be read), `+late` (it gave up at its limit), `+garbage` (what comes is no PDF), `+slow` (it waits for `SLOW`), `+stuck` (it
+    /// has a form, whose fields the engine cannot take out), `+words` (nor the words of its tags).
     pub(crate) fn with_mark(mut bytes: Vec<u8>, mark: &str) -> Vec<u8> {
         bytes.extend_from_slice(format!(" {mark}").as_bytes());
         bytes
@@ -482,13 +489,19 @@ pub(crate) mod fake {
         let f = read(path)?;
         let Some(sizes) = f.sizes.as_ref().filter(|_| !before_1_5(path, &f)) else { return Ok(None) };
         if marked(path, "+slow") {
-            std::thread::sleep(std::time::Duration::from_millis(900));
+            *SLOW.lock().unwrap() += 1;
         }
         if marked(path, "+dies") {
             return Err(("pdf-engine-failed".to_string(), "made up: stopped".to_string()));
         }
+        if marked(path, "+refused") {
+            return Err(("pdf-error-write".to_string(), "the new file cannot be read".to_string()));
+        }
+        if marked(path, "+late") {
+            return Err(("pdf-error-timeout".to_string(), "120".to_string()));
+        }
         if marked(path, "+garbage") {
-            return Ok(Some(super::NewPdf { bytes: b"not a PDF".to_vec(), stuck: false }));
+            return Ok(Some(super::NewPdf { bytes: b"not a PDF".to_vec(), stuck: false, words: false }));
         }
         if marked(path, "+hayro") {
             return Err(("pdf-error-write".to_string(), "no pdfium".to_string()));
@@ -507,7 +520,8 @@ pub(crate) mod fake {
         let marks = text.split(' ').filter(|w| w.starts_with('+') && !w.starts_with(PLAN));
         let made = marks.fold(made, with_mark);
         let bytes = with_mark(made, &format!("{PLAN}{}", plan.replace(' ', ",")));
-        Ok(Some(super::NewPdf { bytes, stuck: marked(path, "+stuck") && sheets.len() < pages as usize }))
+        let stays = |mark| marked(path, mark) && sheets.len() < pages as usize;
+        Ok(Some(super::NewPdf { bytes, stuck: stays("+stuck"), words: stays("+words") }))
     }
 
     /// The mark of a file made by `rebuild`: its plan, commas for the spaces, as marks have none.
@@ -770,9 +784,10 @@ pub(crate) mod fake {
 mod tests {
     use super::*;
 
-    /// A new folder of the test's own in the temporary folder.
+    /// A new folder of the test's own in the temporary folder, not named as EyeCanSee's own temporary
+    /// files (`temp_file::old`): one started meanwhile would take it away.
     fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("eyecansee-pdf-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ecs-pdf-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -891,6 +906,10 @@ mod tests {
         let _engine = pretend_engine();
         assert_eq!(file.pages(), Ok(2));
         assert_eq!(file.page(1, 100).unwrap_err(), "pdf-fake-page\u{1}1");
+        // M30.4 (audit 30/12): no pages is an error to show it, whatever is drawn of it then.
+        let none = OnDisk::copy(&fake::file(0, None)).unwrap();
+        assert_eq!(none.pages(), Ok(0), "a print says it in its own words");
+        assert_eq!(none.opened().map(|(_, doc)| doc.pages).unwrap_err(), "pdf-error-page\u{1}no pages");
         let missing = format!("{}\u{1}", crate::pdf_engine::MISSING);
         assert_eq!(crate::i18n::I18n::new("en").load_error(&missing), "The PDF engine is missing.");
         assert_eq!(crate::i18n::I18n::new("it").load_error(&missing), "Manca il motore PDF.");

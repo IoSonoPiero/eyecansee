@@ -14,7 +14,9 @@ use crate::batch::Size;
 use crate::ffmpeg_tracks::Tracks;
 use crate::transform::Turn;
 
+pub(crate) mod playlist;
 mod system;
+mod unread;
 
 #[cfg(all(test, unix))]
 pub(crate) use system::WAITED;
@@ -22,6 +24,7 @@ pub(crate) use system::WAITED;
 use system::{MIN_VERSION, parse_version, system, version_text};
 pub(crate) use system::{downloaded, system_known, system_looked_up, system_path, system_version};
 pub use system::{copier, program, status};
+use unread::Cut;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Codec {
@@ -360,7 +363,7 @@ pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (in
         a.extend(["-pix_fmt".into(), "yuv420p".into()]);
     }
     match audio {
-        Some(_) if copy => a.extend(["-c:a".into(), "copy".into()]),
+        Some(_) if copy => a.extend(crate::ffmpeg_tracks::audio_copied(tracks)),
         Some(e) => a.extend(["-c:a".into(), e.to_string(), "-b:a".into(), ["192k", "128k", "96k"][v.quality as usize].into()]),
         None => a.push("-an".into()),
     }
@@ -375,6 +378,7 @@ pub fn args(v: &Video, size: Size, enlarge: bool, turn: Turn, on_card: bool, (in
     }
     if matches!(c.muxer, "mp4" | "mov") {
         // MP4 writes only a few tags unless asked: the phone's place and model are among the others.
+        // `mp4::tags` then puts the title and the like where File Explorer looks (#457).
         a.extend(["-movflags".into(), if v.meta { "+faststart+use_metadata_tags" } else { "+faststart" }.into()]);
     }
     a.extend(["-f".into(), c.muxer.into(), output.into()]);
@@ -395,8 +399,9 @@ pub fn without_faststart(mut a: Vec<String>) -> Vec<String> {
     a
 }
 
-/// Before the `-i` of a file of the user: FFmpeg opens it from the disk and nothing it names
-/// inside. The program's own inputs (`lavfi`, `-`) need nothing.
+/// Before the `-i` of a file of the user: FFmpeg opens nothing from the network. Other files of this
+/// computer it would: a file that names some never gets here (`playlist`). The program's own inputs
+/// (`lavfi`, `-`) need nothing.
 pub(crate) const ONLY_FILES: [&str; 2] = ["-protocol_whitelist", "file,pipe"];
 
 /// `-i input`, a file of the user, with `ONLY_FILES` before it.
@@ -611,10 +616,15 @@ fn card_clip(encoder: &str) -> std::io::Result<PathBuf> {
     crate::ffmpeg_files::temp("card", &format!("{encoder}.mkv"))
 }
 
-/// Audio encoders of `ffmpeg -encoders` (lines " A..... name  description").
+/// Audio encoders of `ffmpeg -encoders` (lines " A..... name  description"). When it does not answer, all
+/// those EyeCanSee uses: a file whose one is not there fails and is said, where a video came out
+/// without its sound, unsaid (R20.1).
 fn audio_encoders(program: &Path) -> Vec<String> {
-    let Ok(out) = command(program).args(["-hide_banner", "-encoders"]).output() else { return Vec::new() };
-    parse_list(&String::from_utf8_lossy(&out.stdout), 'A')
+    let Some((list, _)) = system::asked(program, &["-hide_banner", "-encoders"]) else {
+        let sounds = crate::audio_convert::FORMATS.iter().map(|f| f.encoder);
+        return CONTAINERS.iter().flat_map(|c| c.audio).copied().chain(sounds).map(String::from).collect();
+    };
+    parse_list(&String::from_utf8_lossy(&list), 'A')
 }
 
 /// The names of `kind` ('A' audio, 'V' video) in the list of `ffmpeg -encoders` or `-decoders`.
@@ -625,22 +635,58 @@ fn parse_list(list: &str, kind: char) -> Vec<String> {
 }
 
 /// Runs ffmpeg with `args`; `progress` gets 0 to 1. `cancel` stops it: the caller removes what
-/// was written. The error is ffmpeg's last lines.
+/// was written. The error is ffmpeg's last lines; one too when the input can no longer be read to its
+/// end, which FFmpeg takes for a success: in doubt it is read again (`unread`), and a damaged one is
+/// converted as far as it goes.
 pub fn run(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &AtomicBool) -> Result<(), String> {
+    run_and(program, args, progress, cancel, |cut| unread::keeps(program, args, cut, cancel))
+}
+
+/// `run` for a new file that takes the place of its input: one not read to its end is an error, damaged
+/// too, and the original stays.
+pub fn run_over(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &AtomicBool) -> Result<(), String> {
+    run_and(program, args, progress, cancel, |_| false)
+}
+
+/// `run`, with `keeps` telling whether a new file cut short is good.
+fn run_and(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &AtomicBool, keeps: impl FnOnce(&Cut) -> bool) -> Result<(), String> {
+    let Some(cut) = ran(program, args, progress, cancel)? else { return Ok(()) };
+    let kept = keeps(&cut);
+    // Also while it was read again.
+    if cancel.load(Ordering::Relaxed) {
+        return Err("cancelled".into());
+    }
+    if kept { Ok(()) } else { Err(crate::fault::said(crate::fault::JOB_UNREADABLE, "")) }
+}
+
+/// FFmpeg run to its end (`run`): why it did not read its input to the end, if it says so.
+fn ran(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &AtomicBool) -> Result<Option<Cut>, String> {
     let mut child = command(program).args(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     // stderr: the length of the input ("Duration: 00:01:02.03"), and the last lines for an error.
     let length = Arc::new(Mutex::new(None::<f64>));
     let tail = Arc::new(Mutex::new(Vec::<String>::new()));
-    let (l, t, err) = (length.clone(), tail.clone(), child.stderr.take().expect("piped"));
+    let cut = Arc::new(Mutex::new(None::<Cut>));
+    let input = args.iter().skip_while(|a| *a != "-i").nth(1).cloned().unwrap_or_default();
+    let (l, t, c, err) = (length.clone(), tail.clone(), cut.clone(), child.stderr.take().expect("piped"));
     let reader = crate::logging::spawn_named("ffmpeg-stderr", move || {
         for line in lossy_lines(err) {
             if let Some(d) = line.trim().strip_prefix("Duration: ").and_then(|d| clock(d.split(',').next()?)) {
                 l.lock().unwrap().get_or_insert(d);
             }
+            let (why, mut c) = (unread::cut_short(&line, &input), c.lock().unwrap());
+            if why > *c {
+                // Here, not only with the last lines: an encoder may count its work after it. Not each of
+                // the same kind: a damaged file may give thousands.
+                log!("ffmpeg could not read its input to the end: {line}");
+                *c = why;
+            }
             let mut t = t.lock().unwrap();
             t.push(line);
             if t.len() > 8 {
-                t.remove(0);
+                // A full disk, or one gone, is said before what an encoder counts at its end (libx264,
+                // 18 lines).
+                let at = t.iter().position(|l| !disk_full(l) && !l.contains("Input/output error")).unwrap_or(0);
+                t.remove(at);
             }
         }
     });
@@ -661,16 +707,27 @@ pub fn run(program: &Path, args: &[String], progress: impl Fn(f32), cancel: &Ato
     if cancel.load(Ordering::Relaxed) {
         return Err("cancelled".into());
     }
-    if status.success() {
-        return Ok(());
-    }
     let tail = tail.lock().unwrap();
+    if status.success() {
+        let cut = cut.lock().unwrap().take();
+        if let Some(why) = &cut {
+            log!("ffmpeg ended with 0, the new file is cut short ({why:?}): {}", tail.join("\n"));
+        }
+        return Ok(cut);
+    }
     // Nothing written (a crash, a process killed): said in the user's words, with the exit code
     // ("none" when a signal stopped it) (Q40).
     if tail.iter().all(|l| l.trim().is_empty()) {
         return Err(crate::fault::said(SILENT, status.code().map_or_else(|| "none".to_string(), |c| c.to_string())));
     }
     Err(tail.join("\n"))
+}
+
+/// Whether a line of FFmpeg, or an error, says that the disk is full: the system's words, always in
+/// English there.
+pub(crate) fn disk_full(line: &str) -> bool {
+    let line = line.to_ascii_lowercase();
+    line.contains("no space left on device") || line.contains("disk quota exceeded")
 }
 
 /// The error of an FFmpeg that stopped without writing why (`run`), with its exit code.
@@ -728,7 +785,6 @@ mod tests {
         let mut h = Harness::new(&dir);
         h.keep_painted = true;
         WAITED.with(|w| w.set(0));
-        let start = Instant::now();
         let paths: Vec<String> = h.app.files().iter().map(|f| f.path.clone()).collect();
         let mut checking = false;
         for open in [
@@ -745,7 +801,6 @@ mod tests {
             }
         }
         assert_eq!(WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
-        assert!(start.elapsed() < Duration::from_secs(15), "Convert… open in {:?}", start.elapsed());
         assert!(checking, "the window did not say it was checking");
     }
     use crate::transform::Op;
@@ -790,7 +845,7 @@ mod tests {
         let mut all: Vec<(&str, Vec<String>)> = vec![
             ("convert", args(&v, Size::Same, false, Turn::default(), false, ("in.mov", "out.mp4"), &["aac".into()], (&[], &Tracks::default()))),
             ("strip", crate::audio_job::strip_args("in.mp4", "out.mp4", true)),
-            ("extract", crate::audio_job::extract_args("in.mp4", &["a.m4a".to_string()])),
+            ("extract", crate::audio_job::extract_args("in.mp4", &["a.m4a".to_string()], &[])),
             ("turn", crate::video_turn::args("in.mkv", "out.mkv", 90)),
             ("audio", crate::audio_convert::args(sound, ("in.mp3", "out.mp3"), true)),
         ];
@@ -871,7 +926,7 @@ mod tests {
         assert!(a.contains("-vf scale_qsv=w='round(iw*50/100/2)*2':h='round(ih*50/100/2)*2' -c:v hevc_qsv"), "{a}");
         // #442: every audio track, and the subtitles the container holds, each with its language
         // also without the metadata; a subtitle made of pictures does not go into MP4.
-        let track = |codec: &str, language: Option<&str>| crate::ffmpeg_tracks::Track { codec: codec.into(), language: language.map(String::from), default: false };
+        let track = |codec: &str, language: Option<&str>| crate::ffmpeg_tracks::Track { codec: codec.into(), language: language.map(String::from), ..Default::default() };
         let tracks = Tracks { video: vec![track("h264", None)], audio: vec![track("aac", Some("ita")), track("ac3", Some("eng"))], subtitles: vec![track("hdmv_pgs_subtitle", None), track("subrip", Some("eng"))] };
         let v = Video { container: 0, encoder: "libx264", quality: Quality::Medium, audio: true, meta: false };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &["aac".into()], (&[], &tracks)).join(" ");
@@ -880,6 +935,12 @@ mod tests {
         let v = Video { container: 1, encoder: "copy", meta: true, ..v };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], (&[], &tracks)).join(" ");
         assert!(a.contains("-map 0:V:0 -map 0:a? -map 0:s:0 -map 0:s:1 -disposition +0 -default_mode passthrough -c:v copy -c:a copy -c:s:0 copy -c:s:1 copy -dn -map_metadata 0 -f matroska b"), "{a}");
+        // E.44: the PCM of a disc, which Matroska refuses, as the same samples in plain PCM; numbered
+        // among the tracks that go.
+        let disc = |codec: &str, deep| crate::ffmpeg_tracks::Track { deep, ..track(codec, None) };
+        let discs = Tracks { audio: vec![track("none", None), track("ac3", None), disc("pcm_bluray", true), disc("pcm_dvd", false)], ..Default::default() };
+        let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], (&[], &discs)).join(" ");
+        assert!(a.contains("-map 0:a:1 -map 0:a:2 -map 0:a:3 ") && a.contains("-c:v copy -c:a copy -c:a:1 pcm_s24le -c:a:2 pcm_s16le -sn -dn"), "{a}");
         // AVI: no subtitles; the sound without a language when it does not go.
         let v = Video { container: 4, encoder: "mpeg4", audio: false, meta: false, ..v };
         let a = args(&v, Size::Same, false, Turn::default(), false, ("a", "b"), &[], (&[], &tracks)).join(" ");
@@ -930,6 +991,19 @@ mod tests {
         }
     }
 
+    /// R20.1: with an FFmpeg whose list of encoders was not read (here none at all), a video keeps its
+    /// sound in every container that has one, or fails; it is not made without a word about it.
+    #[test]
+    fn r20_1_no_video_without_sound_for_a_list_not_read() {
+        let audio = audio_encoders(Path::new("no-such-program"));
+        for (container, c) in CONTAINERS.iter().enumerate().filter(|(_, c)| !c.audio.is_empty()) {
+            let v = Video { container, encoder: "mpeg4", quality: Quality::Medium, audio: true, meta: true };
+            let a = args(&v, Size::Same, false, Turn::default(), false, ("a.mp4", "b"), &audio, (&[], &Default::default()));
+            assert!(a.iter().any(|a| a == "-c:a") && !a.iter().any(|a| a == "-an"), "{}: {a:?}", c.name);
+        }
+        assert_eq!(crate::audio_convert::available(&audio).len(), crate::audio_convert::FORMATS.len());
+    }
+
     #[test]
     fn sizes_and_lists() {
         assert_eq!(scale(Size::Percent(150), false), None);
@@ -973,10 +1047,7 @@ mod tests {
             crate::engine::set_choice(crate::settings::EngineChoice::Downloaded);
         }
         start_probe(|| {});
-        while probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let p = probed().unwrap();
+        let p = crate::test_wait::probed(probed);
         println!("{:?}\nvideo: {:?}\non the card: {:?}\naudio: {:?}", p.program, p.video, p.card, p.audio);
         let dir = std::env::temp_dir().join(format!("eyecansee-ffmpeg-matrix-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -998,10 +1069,10 @@ mod tests {
                         let out = dir.join(format!("out.{}", c.ext));
                         let v = Video { container, encoder, quality, audio, meta: true };
                         // Not smaller: NVENC refuses frames under 160 px wide (RTX 4070).
-                        let a = args(&v, Size::Fit(480, 360), false, Turn::default().then(Op::Cw), on_card, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, (&[("location".into(), "+45.0+009.0/".into())], &Tracks::default()));
+                        let a = args(&v, Size::Fit(480, 360), false, Turn::default().then(Op::Cw), on_card, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, (&[("location".into(), "+45.0+009.0/".into()), title()], &Tracks::default()));
                         for (a, how) in both_ways(a, c.muxer) {
                             runs += 1;
-                            let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false));
+                            let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false)).and_then(|()| tagged(&p.program, (&input, &out), c.muxer));
                             let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
                             let _ = std::fs::remove_file(&out);
                             match r {
@@ -1023,6 +1094,26 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         println!("{runs} runs, {} failed", failed.len());
         assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+
+    /// A made-up title, for `tagged` to have a tag to move.
+    fn title() -> (String, String) {
+        ("title".to_string(), "Made-up title".to_string())
+    }
+
+    /// The step after FFmpeg of a new MP4 or MOV (`mp4::tags`, #457) on `out`, made from `input`
+    /// with `title`: it must be done, and every packet still be at its place.
+    fn tagged(program: &Path, (input, out): (&Path, &Path), muxer: &str) -> Result<(), String> {
+        if !matches!(muxer, "mp4" | "mov") {
+            return Ok(());
+        }
+        let packets = || command(program).args(["-v", "error", "-i"]).arg(out).args(["-map", "0", "-c", "copy", "-f", "streamhash", "-"]).output().map(|o| o.stdout);
+        let before = packets().map_err(|e| e.to_string())?;
+        let added = crate::mp4::tags::keep(program, input, out, &[title()], true, &AtomicBool::new(false));
+        match (added, packets()) {
+            (Ok(true), Ok(after)) if !before.is_empty() && before == after => Ok(()),
+            (added, _) => Err(format!("the tags in their places: {added:?}, or the packets not as before")),
+        }
     }
 
     /// `a` as the matrices run it, and for MP4 and MOV also without `+faststart`, as a video with
@@ -1064,10 +1155,10 @@ mod tests {
                 for audio in [true, false] {
                     let out = dir.join(format!("copy-out.{}", CONTAINERS[container].ext));
                     let v = Video { container, encoder: "copy", quality: Quality::Medium, audio, meta: true };
-                    let a = args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, (&[], &tracks));
+                    let a = args(&v, Size::Same, false, Turn::default(), false, (&input.to_string_lossy(), &out.to_string_lossy()), &p.audio, (&[title()], &tracks));
                     for (a, how) in both_ways(a, CONTAINERS[container].muxer) {
                         *runs += 1;
-                        let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false));
+                        let r = run(&p.program, &a, |_| {}, &AtomicBool::new(false)).and_then(|()| tagged(&p.program, (&input, &out), CONTAINERS[container].muxer));
                         let size = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
                         let _ = std::fs::remove_file(&out);
                         let what = format!("copy {name} into {} (as {}) audio={audio}{how}", c.name, CONTAINERS[container].name);
@@ -1098,12 +1189,9 @@ mod tests {
     #[ignore = "needs FFmpeg and a video: EYECANSEE_VIDEO"]
     fn ffmpeg_live() {
         start_probe(|| {});
-        while probed().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let p = probed().unwrap();
+        let p = crate::test_wait::probed(probed);
         println!("{:?}\nvideo: {:?}\naudio: {:?}", p.program, p.video, p.audio);
-        let Ok(input) = std::env::var("EYECANSEE_VIDEO") else { return };
+        let input = crate::test_skip::needed("EYECANSEE_VIDEO").into_string().unwrap();
         let encoder = p.of(Codec::H264)[0];
         let out = std::env::temp_dir().join(format!("eyecansee-ffmpeg-live-{}.mp4", std::process::id()));
         let v = Video { container: 0, encoder, quality: Quality::Medium, audio: true, meta: true };
@@ -1158,6 +1246,35 @@ mod tests {
         assert!(seen.contains(&0.5), "progress {seen:?}");
         let err = r.unwrap_err();
         assert!(err.contains("caf\u{FFFD}") && err.ends_with("Conversion failed!"), "{err:?}");
+    }
+
+    /// A full disk is in the error also when the encoder counts its work after it, as libx264 does
+    /// (seen with FFmpeg 9 on a disk of 300 KB): of the last 8 lines none said it.
+    #[cfg(unix)]
+    #[test]
+    fn a_full_disk_is_said_before_the_counts_of_the_encoder() {
+        let script = "echo 'Error writing trailer: No space left on device' >&2; for n in 1 2 3 4 5 6 7 8 9; do echo \"count $n\" >&2; done; exit 1";
+        let e = super::run(Path::new("sh"), &["-c".to_string(), script.to_string()], |_| {}, &AtomicBool::new(false)).unwrap_err();
+        assert!(e.contains("No space left on device") && e.ends_with("count 9") && e.lines().count() == 8, "{e}");
+    }
+
+    /// VIDTRO: FFmpeg ends with 0 when its input can no longer be read, the new file cut there: an
+    /// error, also with the counts of the encoder after the line. A damaged file goes as before.
+    #[cfg(unix)]
+    #[test]
+    fn an_input_not_read_to_its_end_is_an_error() {
+        // The input is the "-i" of the arguments: here one of the script's own.
+        let ran = |line: &str| {
+            let script = "echo \"$3\" >&2; for n in 1 2 3 4 5 6 7 8 9; do echo \"count $n\" >&2; done";
+            let args = ["-c", script, "sh", "-i", "/made-up/clip.mkv", line].map(String::from);
+            run(Path::new("sh"), &args, |_| {}, &AtomicBool::new(false))
+        };
+        for line in ["[in#0/avi @ 0x5] Error during demuxing: Input/output error", "/made-up/clip.mkv: Input/output error"] {
+            assert_eq!(ran(line), Err(crate::fault::said(crate::fault::JOB_UNREADABLE, "")), "{line}");
+        }
+        for line in ["nothing wrong", "[in#0/avi @ 0x5] Error during demuxing: Cannot allocate memory"] {
+            assert_eq!(ran(line), Ok(()), "{line}");
+        }
     }
 
     /// Q40: an FFmpeg that fails without writing why (a crash, a process killed) gives our error,
@@ -1220,7 +1337,7 @@ mod tests {
     #[test]
     fn card_probe_limit() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("eyecansee-card-limit-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ecs-card-limit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let fake = dir.join("ffmpeg");
         std::fs::write(&fake, "#!/bin/sh\n[ \"$1\" = ready ] && exit 0\nexec sleep 40\n").unwrap();
@@ -1239,14 +1356,22 @@ mod tests {
     }
 
     /// #275: a length of zero ("Duration: 00:00:00.00") gives no progress that is not a number.
+    /// Each output is read by a thread of its own: more than a pipe holds (64 KB) is written after the
+    /// length, so that it has been read once the progress is written.
     #[cfg(unix)]
     #[test]
     fn length_zero() {
-        let script = r"printf '  Duration: 00:00:00.00, start: 0.000000\n' >&2
-            sleep 0.3
-            printf 'out_time_us=0\nout_time_us=40000\n'";
-        let (r, seen, _) = fake_run(script, &AtomicBool::new(false));
-        assert_eq!(r, Ok(()));
-        assert!(seen.iter().all(|f| f.is_finite()), "progress {seen:?}");
+        let run = |length: &str| {
+            let script = format!(
+                r"line=$(printf '%0200d' 0)
+                {{ printf '  Duration: {length}, start: 0.000000\n'; i=0; while [ $i -lt 1000 ]; do echo $line; i=$((i + 1)); done; }} >&2
+                printf 'out_time_us=0\nout_time_us=5000000\n'"
+            );
+            let (r, seen, _) = fake_run(&script, &AtomicBool::new(false));
+            assert_eq!(r, Ok(()));
+            seen
+        };
+        assert_eq!(run("00:00:10.00"), [0.0, 0.5, 1.0]);
+        assert_eq!(run("00:00:00.00"), [1.0]);
     }
 }

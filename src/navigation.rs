@@ -1,9 +1,12 @@
 //! Moving between sources and folders: opening an address, the current folder and its listing,
 //! next and previous, the sort order and the window title.
 
+use std::borrow::Cow;
+
 use eframe::egui;
 
 use crate::address::without_password;
+use crate::address_log::for_log;
 use crate::loader::Loader;
 use crate::source::{self, File};
 use crate::{App, devices, settings};
@@ -17,8 +20,8 @@ fn last_folder_in(last: &std::collections::HashMap<String, String>, from: &str, 
     if base == from || !base.contains("://") {
         return None;
     }
-    let folder = last.get(row)?.strip_prefix(base)?;
-    (folder.starts_with(dir) && folder != dir).then(|| folder.to_string())
+    let folder = crate::source::decode(last.get(row)?.strip_prefix(base)?);
+    (folder.starts_with(dir) && folder != dir).then_some(folder)
 }
 
 /// #314: the folder last visited inside the device or saved server of the panel's row `row` (its
@@ -28,7 +31,7 @@ fn last_folder_in(last: &std::collections::HashMap<String, String>, from: &str, 
 /// remembered there.
 pub(crate) fn folder_under(last: &std::collections::HashMap<String, String>, row: &str) -> Option<(String, String)> {
     let remote = row.contains("://");
-    last.iter().filter(|(k, _)| if remote { *k == row } else { !k.contains("://") }).find_map(|(_, full)| Some((full.clone(), rest_under(full, row)?)))
+    last.iter().filter(|(k, _)| if remote { *k == row } else { !k.contains("://") }).find_map(|(_, full)| Some((full.clone(), rest_under(full, row)?))).map(|(full, rest)| (full, if remote { crate::source::decode(&rest) } else { rest }))
 }
 
 /// #314: "Close connection" on a server forgets where you were on it, so that its row no longer
@@ -84,6 +87,7 @@ impl App {
     }
 
     fn open_place(&mut self, ctx: &egui::Context, address: &str, back: bool) {
+        crate::address_log::opening(address);
         if self.viewing.is_some() && self.hold_for_turn(crate::save_dialogs::After::Open(address.to_string())) {
             return;
         }
@@ -93,7 +97,7 @@ impl App {
             self.ask_master(crate::vault_page::Then::Open(address.to_string()));
             return;
         }
-        log!("open source {:?}", without_password(address));
+        log!(told: "open source {}", for_log(address));
         self.open_now_or_later(ctx, address, back);
     }
 
@@ -121,7 +125,7 @@ impl App {
                 }
                 if !self.base.is_empty() {
                     let key = if self.base == "/" { self.local_key(&self.dir) } else { self.place_key.clone().unwrap_or_else(|| self.base.clone()) };
-                    self.last_dirs.insert(key, format!("{}{}", self.base, self.dir));
+                    self.last_dirs.insert(key, format!("{}{}", self.base, in_address(&self.base, &self.dir)));
                 }
                 if other || row.is_some() {
                     self.place_key = row;
@@ -138,23 +142,31 @@ impl App {
                     self.listings.insert(self.dir.clone(), l);
                 }
                 // A file to select belongs to the place before.
-                self.select_after = None;
+                (self.select_after, self.grid_only) = (None, None);
                 self.listing_pending.clear();
                 self.relist_again.clear();
                 self.deleting.read_before.clear();
                 self.network_folders.loud.clear();
                 self.network_folders.waiting = None;
                 self.error = None;
-                self.status.status_note = None;
+                if !self.dup_closed_note(ctx) {
+                    self.status.status_note = None;
+                }
                 self.set_dir(s.dir);
+                // An encrypted one only asks its password (`start_found`).
+                self.names.asked = s.start.clone().filter(|f| !crate::decode::is_encrypted(f));
                 self.start = s.start;
                 if s.home && let Some(loader) = &self.loader {
                     loader.home();
                 }
                 self.maintain();
             }
+            // The last folder of a disk of the Devices block, gone (another stick of the same label, or removed elsewhere;
+            // audit 27/11 F.12).
+            Err((source::ADDRESS_MISSING, _)) if back && let Some(root) = self.root_instead(address) => self.open_source(ctx, &root),
             Err((id, detail)) => {
-                log!("open failed: {id} {detail}");
+                log!(told: "open failed: {id}, {:?}: {}", crate::fault::recognise(&detail).map(|k| k.0), for_log(address));
+                crate::address_log::log_cause(&detail);
                 self.error = Some(self.i18n.error(id, &detail));
                 self.address = self.display(&self.dir);
             }
@@ -169,6 +181,7 @@ impl App {
     pub(crate) fn leave_source(&mut self) {
         log!("another place: closing the windows of {:?}", without_password(&self.base));
         self.stop_delete_check();
+        self.leave_pixel_order();
         self.delete_restore.delete_confirm = None;
         self.delete_restore.restore_conflict = None;
         self.delete_restore.restore_queue.clear();
@@ -188,8 +201,11 @@ impl App {
         // Save chosen on leaving an image of the place left: it goes on there.
         self.leave_the_save();
         (self.save_ready, self.after_save, self.after_turn, self.ffmpeg_ask) = (None, None, None, None);
+        // Before the counts of the place left go.
+        let pages = self.convert.as_ref().and_then(|w| self.convert_page_count(w));
+        self.forget_by_path();
         if let Some(w) = self.duplicates.take() {
-            w.stop();
+            self.dup_closed(w);
         }
         if self.batch.as_ref().is_some_and(crate::batch_page::Window::asking) {
             self.batch = None;
@@ -198,7 +214,21 @@ impl App {
             && w.place.is_none()
         {
             w.place = Some(crate::edit_page::Place { store: loader.store(), base: self.base.clone() });
+            // The box of all the pages stays as it was (D430).
+            w.pages = pages;
         }
+    }
+
+    /// What is known of the files of the place left by their path alone: the other place may have the
+    /// same paths, for other files.
+    fn forget_by_path(&mut self) {
+        (self.held, self.turn_saved_as, self.preparing, self.video_place) = (None, None, None, None);
+        (self.turn_steps, self.animated) = Default::default();
+        self.real_names.clear();
+        self.own_sizes.clear();
+        self.motion.read.clear();
+        (self.pano.view, self.pano.read) = Default::default();
+        self.frames.place_left();
     }
 
     pub(crate) fn maintain(&mut self) {
@@ -214,6 +244,7 @@ impl App {
     /// Windows is said so in the status bar (issue #47). Turns not saved in the viewer are asked
     /// about first, as by `open_source`.
     pub(crate) fn open_outside(&mut self, ctx: &egui::Context, address: &str) {
+        crate::address_log::opening(address);
         // Chosen by the user (a file opened from File Explorer, say): its share comes back to the
         // Network block if removed (R4 of 9/12).
         self.choose_share(address);
@@ -240,7 +271,7 @@ impl App {
     /// The address from outside held while the editor or Save as was open (`hold`), once closed.
     pub(crate) fn open_held(&mut self, ctx: &egui::Context) {
         if let Some(address) = release(self.holds_outside(), &mut self.held_open) {
-            log!("editor or Save as closed: opening {:?}", without_password(&address));
+            log!(told: "editor or Save as closed: opening {}", for_log(&address));
             self.open_outside(ctx, &address);
         }
     }
@@ -292,6 +323,9 @@ impl App {
         // An opening still on its way is dropped: the user went elsewhere meanwhile.
         self.opening = None;
         self.leave_names(&dir);
+        if dir != self.dir {
+            self.leave_pixel_order();
+        }
         self.reveal = true;
         // On this computer, the last folder of each part (the computer, each external disk) for
         // the left panel, where the parts not in use show it under their name (#314).
@@ -301,7 +335,9 @@ impl App {
         self.address = self.display(&dir);
         // A file to select belongs to the folder before (the same one sorted again keeps it).
         if dir != self.dir {
-            self.select_after = None;
+            (self.select_after, self.grid_only) = (None, None);
+            self.names.asked = None;
+            self.compare_let_go();
         }
         self.dir = dir;
         self.before_error = None;
@@ -331,7 +367,7 @@ impl App {
         // A folder read before is read again: its changes made meanwhile were seen only after F5,
         // as only the open folder is watched (audit 1.7). On this computer it is shown at once
         // meanwhile; on another place (a share, a phone, a server) the grid turns until the place
-        // answers (Piero, 10/12 evening: «né l'elenco di prima», `share_wait`).
+        // answers (Piero, 10/12 evening: not even the list of before, `share_wait`).
         if self.listings.contains_key(&dir) {
             self.relist(dir.clone());
         }
@@ -360,9 +396,11 @@ impl App {
     }
 
     /// Reads the folders again. The viewer keeps the same image open, if it still exists: until
-    /// the new listing arrives the old one is used, so the grid does not flash for a moment.
+    /// the new listing arrives the old one is used, so the grid does not flash for a moment. What is
+    /// marked stays (audit 30/12 N51.5), but for what the new listing no longer has (`marks_shown`).
     pub(crate) fn refresh(&mut self) {
         log!("refresh");
+        self.pixels_to_read_again();
         let viewing = self.viewing;
         let path = viewing.and_then(|i| self.files().get(i)).map(|f| f.path.clone());
         let view = (self.zoom_of, self.turn, self.zoom);
@@ -372,8 +410,9 @@ impl App {
         // Only the folder open (Piero, 26/11): every listing was emptied, and the left panel read
         // again each folder it shows open, on a phone one call after the other.
         let old = self.listings.remove(&self.dir);
-        let dir = self.dir.clone();
-        self.set_dir(dir);
+        let marked = std::mem::take(&mut self.marked);
+        self.set_dir(self.dir.clone());
+        self.marked = marked;
         if matches!(old, Some(Ok(_))) {
             self.reread_shown();
         }
@@ -446,13 +485,11 @@ impl App {
     pub(crate) fn update_title(&mut self, ctx: &egui::Context) {
         let editing = self.editor.as_ref().map(|w| source::shown(&w.path));
         let viewing = self.viewing.filter(|_| editing.is_none()).map(|i| {
-            // Among the images it moves through: "2 of 3" with three marked.
-            let set = self.viewer_set();
-            let at = set.find(i).unwrap_or(0);
-            let counter = self.i18n.t_args("counter", &[("n", &(at + 1).to_string()), ("total", &set.len().to_string())]);
+            let (at, total) = self.viewer_place(i);
+            let counter = self.i18n.t_args("counter", &[("n", &at.to_string()), ("total", &total.to_string())]);
             (self.files().get(i).map_or("", |f| source::shown(&f.path)), counter)
         });
-        let title = window_title(editing, viewing, &self.display(&self.dir));
+        let title = window_title(editing, viewing, &as_text(&self.display(&self.dir)));
         if title != self.title {
             log!("title {title:?}");
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
@@ -461,11 +498,12 @@ impl App {
     }
 
     /// Changes the sort order: re-sorts the listings already read and restarts from the current
-    /// folder (thumbnails and selection are by position), keeping the same item selected (a
+    /// folder (thumbnails and selection are by position), keeping the same items marked and selected (a
     /// folder too: sorted by date the folders move as well, Piero 7/12). From
     /// the viewer, the viewer stays on its image, with its zoom and turns not saved: they went to
     /// the image sorted into its place, and Save wrote that one turned (audit 1.5, #198).
     pub(crate) fn set_sort(&mut self, by: settings::SortBy, desc: bool) {
+        self.grid_shown.by_pixels = None;
         self.settings.sort_by = by;
         self.settings.sort_desc = desc;
         self.settings.save();
@@ -476,7 +514,9 @@ impl App {
             l.sort_items(by, desc);
         }
         self.filter_sorted();
+        let marked = std::mem::take(&mut self.marked);
         self.set_dir(self.dir.clone());
+        self.marked = marked;
         if let Some(path) = path
             && let Some(Ok(l)) = self.listings.get(&self.dir)
             && let Some(i) = crate::listing::place(l, &path)
@@ -498,6 +538,7 @@ impl App {
     pub(crate) fn set_show(&mut self, show: settings::Show) {
         self.settings.show = show;
         self.settings.save();
+        self.names.asked = None;
         self.refresh();
     }
 
@@ -531,7 +572,9 @@ pub(crate) fn step(at: usize, n: usize, to: Go, wrap: bool) -> usize {
     }
 }
 
-/// An address typed or pasted in the bar: spaces around it go, and so do quotes around all of it,
+/// An address typed or pasted in the bar, or in another field that takes one (Open address, the
+/// other folder of Convert…, a bookmark, a server's key file).
+/// Spaces around it go, and so do quotes around all of it,
 /// as Windows' "Copy as path" puts them (`"C:\Photos\"`). On Windows a drive alone (`C:`) is its
 /// root, as in Explorer, not the drive's current folder (the app's working folder, often System32).
 /// `~` at the start is the home folder, as in a terminal and in the file managers' address bars.
@@ -564,12 +607,41 @@ pub(crate) fn window_title(editing: Option<&str>, viewing: Option<(&str, String)
     }
 }
 
+/// The folder `dir` of the source `base` as its address has it: in a server's or a phone's a "%" with two
+/// hexadecimal digits after it is written "%25", or read back it would be another name ("50%20" is
+/// "50 "; audit 30/12 N49.1). Everything else as it is.
+fn in_address<'a>(base: &str, dir: &'a str) -> Cow<'a, str> {
+    let read_back = |at: usize| dir.as_bytes().get(at + 1..at + 3).is_some_and(|d| d.iter().all(u8::is_ascii_hexdigit));
+    if !base.contains("://") || !dir.match_indices('%').any(|(at, _)| read_back(at)) {
+        return Cow::Borrowed(dir);
+    }
+    Cow::Owned(dir.char_indices().map(|(at, c)| if c == '%' && read_back(at) { "%25".to_string() } else { c.to_string() }).collect())
+}
+
+/// The address `address` (`shown`) as text to read, each name as it is: "%20" again where `in_address`
+/// wrote "%2520". Never to open it.
+pub(crate) fn as_text(address: &str) -> Cow<'_, str> {
+    let written = |rest: &str| rest.as_bytes().get(2..4).is_some_and(|d| d.iter().all(u8::is_ascii_hexdigit));
+    if !address.contains("://") || !address.contains("%25") {
+        return Cow::Borrowed(address);
+    }
+    let mut parts = address.split("%25");
+    let mut text = parts.next().unwrap_or_default().to_string();
+    let mut at = text.len() + 3;
+    for part in parts {
+        text += if written(&address[at - 2..]) { "%" } else { "%25" };
+        text += part;
+        at += part.len() + 3;
+    }
+    Cow::Owned(text)
+}
+
 /// A folder of a source as the address bar shows it: `base` plus the folder, with `\` on Windows,
 /// one separator between them also after a base without one at its end.
 pub(crate) fn shown(base: &str, dir: &str) -> String {
     let sep = if base.contains("://") || !base.contains('\\') { "/" } else { "\\" };
     let between = if base.is_empty() || dir.is_empty() || base.ends_with(['/', '\\']) { "" } else { sep };
-    format!("{base}{between}{}", dir.replace('/', sep))
+    format!("{base}{between}{}", in_address(base, dir).replace('/', sep))
 }
 
 /// An address from outside (`""`: just come forward): `Some` to open now; kept in `held` while
@@ -671,6 +743,101 @@ mod tests {
         assert!(h.app.listings.contains_key(&sub), "F5 forgot a folder that is not the one open");
         assert!(!h.app.listings.contains_key(&h.app.dir), "F5 kept the folder open as it was");
         h.until(|a| a.listings.contains_key(&a.dir), "the folder listed again");
+    }
+
+    /// Audit 30/12 N28.1 (D487) and E.1: a picture opened from outside, or from the page of the duplicates, is
+    /// shown also with View > Show on the videos or a filter that hides it: the filter closes, Show stays as it is.
+    /// Nothing happened, and nothing said why.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_picture_asked_for_is_shown_whatever_hides_it() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::settings::Show;
+        if own_folder("navigation::tests::a_picture_asked_for_is_shown_whatever_hides_it") {
+            return;
+        }
+        let dir = folder("asked", &["a.png", "b.png", "c.png"]);
+        let other = folder("asked-other", &["d.png"]);
+        std::fs::write(dir.join("made up.mp4"), "made up").unwrap();
+        std::fs::write(other.join("made up.mp4"), "made up").unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 4, "the folder listed");
+        let shown = |a: &crate::App, name: &str| a.viewing.and_then(|i| a.files().get(i)).is_some_and(|f| f.path.ends_with(name));
+        let b = format!("{}b.png", h.app.dir);
+        let ctx = h.ctx.clone();
+        // From outside, then from the page of the duplicates.
+        let ask = |h: &mut Harness, outside: bool| if outside { h.app.open_outside(&ctx, &dir.join("b.png").to_string_lossy()) } else { h.app.dup_view(b.clone()) };
+        for outside in [true, false] {
+            h.app.close_viewer();
+            h.app.open_filter();
+            h.frame(Vec::new());
+            h.frame(vec![eframe::egui::Event::Text("a".into())]);
+            h.until(|a| a.files().iter().all(|f| !f.path.ends_with("b.png")), "b.png hidden by the filter");
+            ask(&mut h, outside);
+            h.until(|a| shown(a, "/b.png"), "the picture hidden by the filter, in the viewer");
+            assert!(h.app.names.filter.is_none(), "the filter still open");
+            h.app.close_viewer();
+            h.app.set_show(Show::Videos);
+            h.until(|a| a.files().len() == 1, "the videos alone");
+            ask(&mut h, outside);
+            h.until(|a| shown(a, "/b.png"), "the picture Show leaves out, in the viewer");
+            assert_eq!((h.app.settings.show, h.app.files().len()), (Show::Videos, 2), "the other pictures shown too");
+            // The folder read again by itself: it stays.
+            h.app.relist(h.app.dir.clone());
+            h.until(|a| a.listing_pending.is_empty(), "the folder read again");
+            assert!(shown(&h.app, "/b.png"), "the viewer left it");
+            h.app.close_viewer();
+            h.app.set_show(Show::Videos);
+            h.until(|a| a.files().len() == 1, "Show chosen again: the videos alone");
+            h.app.set_show(Show::All);
+            h.until(|a| a.files().len() == 4, "everything");
+        }
+        // In another folder it goes with the folder.
+        h.app.set_show(Show::Videos);
+        h.app.open_outside(&ctx, &other.join("d.png").to_string_lossy());
+        h.until(|a| shown(a, "/d.png"), "the picture of another folder");
+        let there = h.app.dir.clone();
+        h.app.set_dir(format!("{}/", dir.display()).trim_start_matches('/').to_string());
+        h.until(|a| a.files().len() == 1, "the folder before");
+        h.app.set_dir(there);
+        h.until(|a| a.listing_pending.is_empty() && a.files().len() == 1, "Show as it is, back in the other folder");
+        assert!(h.app.files()[0].path.ends_with(".mp4"));
+    }
+
+    /// Audit 30/12 N51.5 (D496): another order, F5 and View > Show keep the items marked; those no longer in the
+    /// folder, or left out by Show, go.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_marks_stay_when_the_folder_is_shown_again() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::settings::{Show, SortBy};
+        if own_folder("navigation::tests::the_marks_stay_when_the_folder_is_shown_again") {
+            return;
+        }
+        let dir = folder("marks", &["a.png", "b.png", "c.png", "d.png"]);
+        std::fs::write(dir.join("made up.mp4"), "made up").unwrap();
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 5, "the folder listed");
+        for name in ["b.png", "c.png", "made up.mp4"] {
+            let path = format!("{}{name}", h.app.dir);
+            h.app.marked.insert(path);
+        }
+        let marked = |h: &Harness| h.app.marked_paths().iter().map(|p| crate::source::name(p).to_string()).collect::<Vec<_>>();
+        h.app.set_sort(SortBy::Name, true);
+        h.until(|a| a.listing_pending.is_empty(), "the folder read again");
+        assert_eq!(marked(&h), ["made up.mp4", "c.png", "b.png"], "after another order");
+        std::fs::remove_file(dir.join("c.png")).unwrap();
+        h.app.refresh();
+        h.until(|a| a.files().len() == 4 && a.listing_pending.is_empty(), "read again with F5");
+        assert_eq!(marked(&h), ["made up.mp4", "b.png"], "after F5");
+        h.app.set_show(Show::Images);
+        h.until(|a| a.files().len() == 3 && a.listing_pending.is_empty(), "the pictures alone");
+        assert_eq!(marked(&h), ["b.png"], "after Show");
+        // Not only out of sight: with nothing marked left, the item under the cursor is the selection again.
+        std::fs::remove_file(dir.join("b.png")).unwrap();
+        h.app.refresh();
+        h.until(|a| a.files().len() == 2 && a.listing_pending.is_empty(), "read again without it");
+        assert!(h.app.marked.is_empty());
     }
 
     /// Sorted by date the folders move too (Piero, 7/12): a folder selected stays selected in its
@@ -819,12 +986,47 @@ mod tests {
         std::fs::remove_dir(dir.join("disk/DCIM")).unwrap();
         let ctx = h.ctx.clone();
         h.app.open_device(&ctx, &stick);
-        assert_eq!(h.app.dir, format!("{root}disk/"), "opened at a folder no longer on the disk");
+        // R07.1: the disk is not asked by the click, which held the window while it did not answer.
+        assert_eq!(h.app.dir, format!("{root}disk/DCIM/"), "looked for by the click");
+        let at_root = format!("{root}disk/");
+        h.until(|a| a.dir == at_root, "the root of the disk, its last folder no longer there");
+        // So from a phone, or from another disk of Windows.
+        h.app.last_dirs.insert(disk.clone(), format!("{disk}DCIM/"));
+        h.app.base = "mtp://MADEUP/".into();
+        h.app.open_device(&ctx, &stick);
+        assert_eq!((h.app.base.as_str(), &h.app.dir, &h.app.error), ("/", &at_root, &None), "from another place");
         // Unplugged: what was remembered of it goes with it.
         h.app.set_dir(format!("{root}home/"));
         h.app.tx.send(crate::loader::Msg::Devices(Vec::new())).unwrap();
         h.frame(Vec::new());
         assert_eq!(h.app.last_dirs.get(&disk), None, "the last folder of a disk unplugged kept");
+    }
+
+    /// Audit 30/12 N04.d7: the last folder of a disk on the network was looked for by the click, which held the
+    /// window while the share did not answer. Not looked for: opened as it is (its error says it).
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_last_folder_of_a_disk_of_the_network_is_not_looked_for() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("navigation::tests::the_last_folder_of_a_disk_of_the_network_is_not_looked_for") {
+            return;
+        }
+        let dir = folder("disk-network", &["a.png"]);
+        std::fs::create_dir_all(dir.join("disk/DCIM")).unwrap();
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        let mut h = Harness::new(&dir);
+        let root = h.app.dir.clone();
+        let disk = devices::Device { name: "Disk".into(), path: format!("/{root}disk/"), phone: false, serial: None, block: None, internal: false };
+        h.app.devices = vec![disk.clone()];
+        h.app.set_dir(format!("{root}disk/DCIM/"));
+        h.app.set_dir(format!("{root}home/"));
+        // Gone, so that a look at it shows: it would open the root.
+        std::fs::remove_dir(dir.join("disk/DCIM")).unwrap();
+        crate::watch::AS_NETWORK.set(true);
+        let ctx = h.ctx.clone();
+        h.app.open_device(&ctx, &disk);
+        crate::watch::AS_NETWORK.set(false);
+        assert_eq!(h.app.dir, format!("{root}disk/DCIM/"));
     }
 
     /// An address from outside while the editor is open is kept (the last one) and opened once it
@@ -887,7 +1089,7 @@ mod tests {
 
     /// A folder of a source as the bar shows it: one separator between the base and the folder,
     /// also after a base without one at its end (a network share opened at its root,
-    /// `\\nas-prova\foto`, showed its folder as `\\nas-prova\fotoFilm\`, winvm, 9/12); the base
+    /// `\\nas-prova\foto`, showed its folder as `\\nas-prova\fotoFilm\`, Windows 11, 9/12); the base
     /// alone at the root. Linux and the servers as before.
     #[test]
     fn a_folder_shown_under_its_base() {
@@ -914,5 +1116,43 @@ mod tests {
         assert_eq!(window_title(Some("b.jpg"), None, "/home/a/Pictures"), "b.jpg - EyeCanSee");
         assert_eq!(window_title(Some("b.jpg"), Some(("c.jpg", "3 of 5".into())), "/home/a/Pictures"), "b.jpg - EyeCanSee");
         assert_eq!(window_title(Some("New image.png"), None, "/home/a/Pictures"), "New image.png - EyeCanSee");
+    }
+
+    /// `as_text` gives back each name as `in_address` found it.
+    #[test]
+    fn an_address_as_text() {
+        for dir in ["Made%20up/", "100%/", "a%25b%2520/", "%25%25ff/%2", "50% off/", "%é5/"] {
+            let address = shown("sftp://nas.invalid/", dir);
+            assert_eq!(as_text(&address), format!("sftp://nas.invalid/{dir}"), "{address}");
+        }
+        assert_eq!(as_text("/made up/a%2520b"), "/made up/a%2520b", "a folder of this computer");
+    }
+
+    /// R05.3: a name with "%20" in it, on a server, is said as it is; only the address that opens it
+    /// again (the bar, a bookmark) has "%2520". Made-up server and names.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_name_with_a_percent_is_said_as_it_is() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("navigation::tests::a_name_with_a_percent_is_said_as_it_is") {
+            return;
+        }
+        let mut h = Harness::new(&folder("percent-said", &["a.png"]));
+        let op = h.app.loader.as_ref().unwrap().store();
+        (h.app.base, h.app.dir) = ("sftp://me@nas.invalid/".into(), "Made%20up/".into());
+        let address = h.app.display("Made%20up/");
+        assert_eq!(address, "sftp://me@nas.invalid/Made%2520up/", "the address to open again");
+        assert_eq!(h.app.here(), address, "the bookmark's");
+        let ctx = h.ctx.clone();
+        h.app.update_title(&ctx);
+        assert_eq!(h.app.title, "sftp://me@nas.invalid/Made%20up/ - EyeCanSee");
+        assert_eq!(h.app.folder_called(&address), "Made%20up");
+        h.app.clip = Some(crate::transfer::Clip { op, base: h.app.base.clone(), paths: vec!["Made%20up/My%20photo.jpg".into()], cut: false, text: String::new() });
+        let from = h.app.clip_from().unwrap();
+        assert!(from.contains("/Made%20up") && !from.contains("%25"), "{from}");
+        h.app.tell_saved_as("convert-saved-elsewhere-title", "convert-saved-elsewhere", &h.app.display("Made%20up/My%20photo.jpg"));
+        let n = h.app.notice.take().unwrap();
+        let text = crate::save_dialogs::plain(&n.text);
+        assert!(text.contains("My%20photo.jpg") && !text.contains("%25"), "{text}");
     }
 }

@@ -15,10 +15,13 @@
 
 #include "ecs_occt.cpp"
 
+#include <atomic>
+#include <cerrno>
+#include <chrono>
 #include <cstdio>
+#include <thread>
 #include <fcntl.h>
 #ifdef _WIN32
-#include <atomic>
 #include <io.h>
 #include <new.h>
 #include <windows.h>
@@ -116,16 +119,49 @@ static void held() {
 #endif
 }
 
-#ifdef _WIN32
 // An allocation that fails ends the engine there, saying so. Open CASCADE often goes on after one:
-// it crashed, or answered "no surfaces in the file" for a model it had not finished reading (seen
-// under a low cap, #175); it might as well have given half of one.
+// it crashed, or answered "no surfaces in the file" for a model it had not finished reading, or
+// gave a model without some of its surfaces (all seen under a low cap, #175).
 static int no_memory(size_t) {
     static std::atomic_flag said = ATOMIC_FLAG_INIT;
     // Another thread is already saying it.
-    if (said.test_and_set()) Sleep(INFINITE);
+    while (said.test_and_set()) std::this_thread::sleep_for(std::chrono::seconds(1));
     say_error(OUT_OF_MEMORY);
     std::_Exit(1);
+}
+
+#ifdef __linux__
+// What the engine's own code calls instead of the C library's functions (--wrap, in
+// build-occt-linux.sh): Open CASCADE's, and those of C++, whose library is inside the engine.
+extern "C" {
+void* __real_malloc(size_t bytes);
+void* __real_calloc(size_t items, size_t bytes);
+void* __real_realloc(void* old, size_t bytes);
+int __real_posix_memalign(void** to, size_t align, size_t bytes);
+
+void* __wrap_malloc(size_t bytes) {
+    void* p = __real_malloc(bytes);
+    if (!p && bytes) no_memory(bytes);
+    return p;
+}
+
+void* __wrap_calloc(size_t items, size_t bytes) {
+    void* p = __real_calloc(items, bytes);
+    if (!p && items && bytes) no_memory(bytes);
+    return p;
+}
+
+void* __wrap_realloc(void* old, size_t bytes) {
+    void* p = __real_realloc(old, bytes);
+    if (!p && bytes) no_memory(bytes);
+    return p;
+}
+
+int __wrap_posix_memalign(void** to, size_t align, size_t bytes) {
+    const int why = __real_posix_memalign(to, align, bytes);
+    if (why == ENOMEM && bytes) no_memory(bytes);
+    return why;
+}
 }
 #endif
 

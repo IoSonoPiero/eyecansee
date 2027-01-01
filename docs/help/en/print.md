@@ -23,7 +23,7 @@ If you close EyeCanSee (the window's ✕) while the sheets are going to the prin
 
 At the left there is the sheet, with the image or the page where it will be printed; the dashed line is the edge the printer reaches. Under it you read the size on paper, and in brackets how large that is compared with the true size. With more than one sheet, the arrows show the others.
 
-At the right you choose how everything goes on the sheets. The scaling, the position and the margin stay for the next print.
+At the right, in the first box, you choose how everything goes on the sheets. The scaling, the position and the margin stay for the next print.
 
 - **Image scaling** and **PDF scaling** (each only when there are images, or PDFs, to print):
   - **None**: the true size, made smaller only if it is larger than the paper. This is how PDFs start: an A4 form comes out the same size. If the printer does not reach the edge of the paper, a few millimetres at the edges of the page may not come out.
@@ -35,7 +35,7 @@ At the right you choose how everything goes on the sheets. The scaling, the posi
 
 The sheet always turns like the image or the page.
 
-With more than one sheet, **Sheets to print** says which ones:
+With more than one sheet, the box **Sheets to print** under it says which ones:
 
 - **All**.
 - **Only the page open in the viewer**, when you print a file with several pages from there.
@@ -50,7 +50,7 @@ With more than 200 sheets the window says that getting them ready can be slow an
 - Of an animated image, the viewer prints the frame shown, the grid the first one.
 - Of a TIFF with several pages, the grid prints every page, one per sheet; from the viewer only the page shown is chosen at first, and in the Print window you can choose the others. Each page keeps its own size and orientation.
 - Thumbnails inside a TIFF do not count as pages. A RAW or DNG file prints as a single sheet.
-- If a page cannot be read, the others are still printed and a message says how many are missing.
+- If a page cannot be read, the others are still printed and a message says how many are missing. If the phone with the files is unplugged or stops answering, the sheets already read are printed, and the message says why and how many images or pages were not printed. The same happens if the phone comes back locked.
 - Videos, audio files, 3D models and CAD drawings are not printed: when they are among the files selected, they are left out and the status bar says how many. To print a model or a drawing, save it as an image first with **Save as…** (see [Save as](save-as.md)).
 - An image open in the editor is printed after saving it and closing the editor.
 - PDFs protected by a password are not printed from the grid, and EyeCanSee says so: open them in the viewer, type the password and print them from there.

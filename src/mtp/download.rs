@@ -2,7 +2,7 @@
 //! between one window and the next.
 
 use bytes::Bytes;
-use mtp_rs::mtp::{DownloadPacing, FileDownload};
+use mtp_rs::mtp::{DownloadPacing, FileDownload, ObjectHandle};
 
 use super::{Phone, Waiting, error};
 use crate::source::{Error, NOT_FOUND};
@@ -11,11 +11,19 @@ use crate::source::{Error, NOT_FOUND};
 pub struct Download<'a> {
     file: FileDownload,
     path: String,
+    handle: ObjectHandle,
     /// The phone's `turn`, kept while a window is in flight (`holds_session`): mtp-rs holds the
     /// phone until the window is read, so a call taking the turn then waited for the phone while
     /// the window waited for the turn (copy and listing both stuck, mtp-rs 0.38, Windows 2026-11-07).
     window: Option<tokio::sync::MutexGuard<'a, ()>>,
     _turn: tokio::sync::MutexGuard<'a, ()>,
+}
+
+impl Download<'_> {
+    /// The size the phone gave as the download began.
+    pub fn size(&self) -> u64 {
+        self.file.size()
+    }
 }
 
 impl Phone {
@@ -27,8 +35,8 @@ impl Phone {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
         let _turn = self.downloads.lock().await;
-        let file = self.queued("download", path, storage.download_with_pacing(handle, mtp_rs::mtp::ByteRange::Full, DownloadPacing::MaxCancelDelay(std::time::Duration::from_millis(500)))).await.map_err(error)?;
-        Ok(Download { file, path: path.to_string(), window: None, _turn })
+        let file = self.queued_on("download", path, handle, storage.download_with_pacing(handle, mtp_rs::mtp::ByteRange::Full, DownloadPacing::MaxCancelDelay(std::time::Duration::from_millis(500)))).await.map_err(error)?;
+        Ok(Download { file, path: path.to_string(), handle, window: None, _turn })
     }
 
     /// A `download` given up before its end (Cancel, or the chunks no longer wanted): mtp-rs reads
@@ -51,12 +59,24 @@ impl Phone {
     /// The next chunk (up to 64 KB) of a `download`.
     pub async fn next_chunk<'a>(&'a self, download: &mut Download<'a>) -> Option<Result<Bytes, Error>> {
         if download.window.is_none() {
-            download.window = Some(self.turn.lock().await);
+            let turn = self.take_turn().await;
+            // Deleted since the last window (`gone`): the next one, if any, is not asked.
+            if download.file.bytes_received() < download.file.size() && self.dead(&download.path, download.handle) {
+                return Some(Err(error(self.not_asked("next_chunk", &download.path))));
+            }
+            download.window = Some(turn);
         }
-        let chunk = {
+        let mut chunk = {
             let _waiting = Waiting::start(&self.serial, "next_chunk", &download.path);
             download.file.next_chunk().await
         };
+        #[cfg(test)]
+        if let Some(e) = super::unplugged::refused(self, "next_chunk", &download.path).or_else(|| super::turn::pulled(&self.serial)) {
+            chunk = Some(Err(e));
+        }
+        if let Some(Err(e)) = &mut chunk {
+            self.heard("next_chunk", &download.path, e).await;
+        }
         if !download.file.holds_session() {
             download.window = None;
         }

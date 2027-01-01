@@ -10,7 +10,7 @@ EyeCanSee shows the photos, videos, 3D models, CAD drawings and PDF documents of
 - **Toolbar** under it: the buttons for the most common operations, the bookmarks and the address bar. Pointing at a button shows its name and its key; on a greyed-out button it also says why it cannot be used now.
 - **Side panel** on the left: your disks, phones and saved servers, and the folders of this computer. See [Folders and the side panel](folders.md).
 - **Grid** in the middle: the subfolders and the files of the open folder, as thumbnails. See [The thumbnail grid](grid.md).
-- **Metadata panel** under the grid: the information about the selected file. See [Image information](metadata.md).
+- **Metadata panel** under the grid: the information about the selected file. See [File information](metadata.md).
 - **Status bar** at the bottom: how many folders and files there are, and the name, size and date of the selected file (for a folder, only its name).
 
 ## Opening a folder
@@ -50,7 +50,7 @@ Double-click a thumbnail, or select it and press **Enter**: the photo fills the 
 
 ## Help
 
-Press **F1** at any time: this guide opens on the page about what you are doing. Press **F1** again to close it, or press **Esc** twice quickly with the pointer on the guide. When the guide is over another window, such as a message, pressing **Esc** twice closes the guide wherever the pointer is, and the other window stays open. **Help > Guide** opens the list of all the pages.
+Press **F1** at any time: this guide opens on the page about what you are doing. Press **F1** again to close it, or press **Esc** twice quickly with the pointer or the keyboard in the guide. When the guide is over another window, such as a message, pressing **Esc** twice closes the guide wherever the pointer is, and the other window stays open. **Help > Guide** opens the list of all the pages.
 
 The field at the top left searches every page, and you can type in it as soon as the guide opens. Each result opens its page, with the words found highlighted. The highlighting follows what is in the field, and ![Clear the search](icon://x) empties it.
 

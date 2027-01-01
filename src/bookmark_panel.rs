@@ -55,9 +55,13 @@ impl App {
         let area = ScrollArea::both().id_salt("bookmarks").max_height(max).auto_shrink([false, true]);
         crate::theme::solid_bars(ui, area, |ui| {
             for (i, b) in list.iter().enumerate() {
-                let r = leaf_row(ui, icon(&b.address, &self.devices), b.label(), same(&b.address, &here)).on_hover_text(&b.address);
+                let icon = icon(&b.address, &self.devices);
+                let r = leaf_row(ui, icon, b.label(), same(&b.address, &here)).on_hover_text(&b.address);
+                if icon == Icon::Folder {
+                    self.folder_said(&r, b.label());
+                }
                 if r.clicked() {
-                    log!("panel: bookmark {:?}", b.address);
+                    log!(told: "panel: bookmark {}", crate::address_log::for_log(&b.address));
                     self.focus = Focus::Bookmarks(i);
                     chosen = Some(Act::Bookmark(i));
                 }
@@ -67,6 +71,7 @@ impl App {
                     }
                 });
                 if self.focus == Focus::Bookmarks(i) {
+                    self.reader_on(&r);
                     let stroke = ui.visuals().selection.stroke;
                     ui.painter().rect_stroke(r.rect.expand(1.0), 2.0, stroke, egui::StrokeKind::Outside);
                     // Only when arriving from the keyboard, as for the devices.
@@ -133,6 +138,7 @@ mod tests {
         Device { name: name.into(), path: path.into(), phone, serial: None, block: None, internal }
     }
 
+    /// The devices, servers and folders are made up.
     #[test]
     fn icons_by_where_the_bookmark_is() {
         let devices = [

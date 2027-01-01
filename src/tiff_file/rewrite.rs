@@ -121,6 +121,46 @@ pub(crate) fn numbers(bytes: &[u8], page: usize, tag: u16) -> Vec<u64> {
     read().unwrap_or_default()
 }
 
+/// Whether the picture the header of the TIFF `bytes` points at has rows that are not in the file:
+/// strips with no address, or whose data go on past the end of the file. No reader shows any of
+/// such a picture, but only after asking for the memory of all of it: a file of a few MB can say
+/// hundreds of megapixels. Only what is certain, `false` for the rest: without compression the
+/// bytes the rows take (never the lengths said, which readers make up for when they are missing or
+/// wrong), with it only that a strip starts in the file; the first plane, when each colour has its
+/// own; not tiles, of which ImageMagick shows those that are there, nor an old JPEG, with addresses
+/// of its own.
+pub(crate) fn rows_outside(bytes: &[u8]) -> bool {
+    const PLAIN: u64 = 1;
+    const OLD_JPEG: u64 = 6;
+    const YCBCR: u64 = 6;
+    let read = || {
+        let kind = Kind::of(bytes)?;
+        let first = kind.number(bytes.get(kind.first())?);
+        let source = Source { file: bytes, kind, pages: Pages { list: Vec::new(), cut: false, first } };
+        let (entries, ..) = source.directory(first).ok()?;
+        let number = |tag, or| source.of(&entries, tag).first().copied().unwrap_or(or);
+        let (w, h) = (number(WIDTH, 0), number(HEIGHT, 0));
+        let rows = number(ROWS_PER_STRIP, h).min(h);
+        let (at, compression) = (source.of(&entries, STRIP_OFFSETS), number(COMPRESSION, PLAIN));
+        let tiled = [TILE_WIDTH, TILE_HEIGHT, TILE_OFFSETS, TILE_COUNTS].iter().any(|tag| find(&entries, *tag).is_some());
+        if w == 0 || rows == 0 || at.is_empty() || tiled || compression == OLD_JPEG {
+            return None;
+        }
+        let strips = h.div_ceil(rows);
+        // The colours of a YCbCr have fewer pixels: only that its strips start in the file, too.
+        let row = if compression == PLAIN && number(PHOTOMETRIC, 0) != YCBCR {
+            let bits = source.of(&entries, BITS_PER_SAMPLE).into_iter().min().unwrap_or(1);
+            let samples = if number(PLANAR, 1) == 2 { 1 } else { number(SAMPLES, 1) };
+            w.saturating_mul(bits).saturating_mul(samples).div_ceil(8)
+        } else {
+            0
+        };
+        let past = |(n, at): (u64, &u64)| at.saturating_add(row.saturating_mul(rows.min(h - n * rows)).max(1)) > bytes.len() as u64;
+        Some((at.len() as u64) < strips || (0..strips).zip(&at).any(past))
+    };
+    read().unwrap_or(false)
+}
+
 /// A file the pages come from.
 struct Source<'a> {
     file: &'a [u8],
@@ -140,11 +180,14 @@ fn write_like(pieces: &[Piece], like: &[u8]) -> Result<Vec<u8>, Error> {
         }
     }
     let size = sources.values().map(|s| s.file.len()).sum::<usize>();
+    // Never more than the files, whatever the tags say, but for the directories, a little longer.
+    let room = pieces.iter().fold(0, |room, p| sources[&id(p.file)].room(p.page, room, size as u64)) as usize;
     // Offsets of 4 bytes reach 4 GB: files that together are near it need the longer ones.
     let big = size > CLASSIC || sources.values().any(|s| s.kind.big);
     // The other order for pages whose data hold the one of their file.
     for little in [like.little, !like.little] {
         let mut writer = Writer::new(Kind { little, big }, size);
+        writer.out.reserve_exact(room + 4096);
         match writer.pieces(pieces, |file| &sources[&id(file)]) {
             Err(Error::ByteOrder) => continue,
             r => r?,
@@ -281,6 +324,22 @@ impl<'a> Source<'a> {
         entries.sort_by_key(|e| e.tag);
         entries.dedup_by_key(|e| e.tag);
         Ok((entries, next, table.len()))
+    }
+
+    /// `room` and about the bytes the page `page` takes in a new file, with its small copies and masks:
+    /// the directories, their data, the strips or tiles. Nothing more is read once they are `most`: in
+    /// a made-up file thousands of directories have the same long lists.
+    fn room(&self, page: usize, mut room: u64, most: u64) -> u64 {
+        let Some(page) = self.pages.list.get(page) else { return room };
+        for at in std::iter::once(page.at).chain(page.beside.iter().copied()) {
+            if room >= most {
+                break;
+            }
+            let Ok((entries, _, read)) = self.directory(at) else { continue };
+            let pixels = [STRIP_COUNTS, TILE_COUNTS, JPEG_LENGTH].into_iter().flat_map(|tag| self.of(&entries, tag));
+            room = entries.iter().map(|e| e.data.len() as u64).chain(pixels).fold(room.saturating_add(read as u64), u64::saturating_add);
+        }
+        room.min(most)
     }
 
     /// The whole numbers of `e`.
@@ -467,6 +526,10 @@ impl Writer {
             self.out.push(0);
         }
         let at = self.out.len() as u64;
+        // Past the room reserved (`Source::room`), a little at a time: doubled, a file of 2 GB asks for 4.
+        if self.out.capacity() - self.out.len() < data.len() {
+            self.out.reserve_exact(data.len().max(self.out.len() / 16));
+        }
         self.out.extend_from_slice(data);
         Ok(at)
     }

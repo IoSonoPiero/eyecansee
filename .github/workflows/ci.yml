@@ -2,8 +2,9 @@
 # request on main, at every push on a release branch (release-<version>, made at the Thursday
 # freeze), on a branch of a wave of fixes (ondata-<n>, checked before it goes to main) and on the
 # work branch of the next version (lavoro-<version>, kept off main until the freeze), with the same C libraries as the AppImage (tools/build-appimage.sh --check)
-# and Ubuntu's libmpv and FFmpeg for the video tests, which there fail instead of skipping, plus a
-# warning for files over 800 lines; the same on Windows, with the libraries of the Windows release
+# and Ubuntu's libmpv and FFmpeg for the video tests, which there fail instead of skipping (the
+# program's own FFmpeg for those that Ubuntu's is too old for), plus a warning for files over 800
+# lines; the same on Windows, with the libraries of the Windows release
 # (the code under #[cfg(windows)] is compiled only there) and, for the video tests, the video engine
 # and FFmpeg the program downloads (release `components`, checked against the SHA-256 written in
 # src/component.rs). On both with the PDF pages and printing (features `pdf` and `print`), as the
@@ -80,8 +81,16 @@ jobs:
           # Saved again only when the crates change (Cargo.lock): EyeCanSee itself is quick to build.
           # The C libraries in the key too: libheif-sys keeps in target the folder of libde265 and
           # dav1d it was built with, gone once their versions change (dav1d 1.5.5, #172).
-          key: appimage-check-${{ steps.deps.outputs.key }}-${{ hashFiles('Cargo.lock', 'pdf-engine/Cargo.lock') }}
+          key: appimage-check-${{ steps.deps.outputs.key }}-${{ hashFiles('Cargo.lock', 'pdf-engine/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: appimage-check-${{ steps.deps.outputs.key }}-
+      # The FFmpeg for Linux the program downloads, for the tests Ubuntu's is too old for; its SHA-256
+      # is checked by tools/build-appimage.sh also when it comes from the cache.
+      - id: components-key
+        run: python3 tools/ci-components.py key linux FFMPEG
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/appimage-cache/components-download
+          key: ${{ steps.components-key.outputs.key }}
       - name: Clippy and tests
         env:
           APPIMAGE_CACHE: ${{ runner.temp }}/appimage-cache

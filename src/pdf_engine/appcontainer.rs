@@ -6,7 +6,7 @@
 //! (`win_job`) stay behind, as second and third wall. Where the box cannot be made, the engine starts
 //! as in 0.79.0 (`container.rs`).
 //!
-//! The box needs its profile (without one `CreateProcessW` fails, seen in winvm): made at the first
+//! The box needs its profile (without one `CreateProcessW` fails, seen on Windows 11): made at the first
 //! start, it leaves the folder `%LOCALAPPDATA%\Packages\eyecansee.pdfengine` and the key `HKCU\Software\
 //! Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings\<its SID>`,
 //! both taken away by `DeleteAppContainerProfile("EyeCanSee.PdfEngine")`; and the permission on the

@@ -69,6 +69,23 @@ fn kernel_name(devs: &Path, mounted: &str) -> Option<String> {
     }
 }
 
+/// `inside` of the device of number `dev` (`st_dev`), with `sys` in place of /sys. One not known there is not.
+#[cfg(target_os = "linux")]
+pub(crate) fn numbered_inside(sys: &Path, dev: u64) -> bool {
+    let at = sys.join(format!("dev/block/{}:{}", libc::major(dev), libc::minor(dev))).canonicalize();
+    at.is_ok_and(|at| at.file_name().is_some_and(|name| inside(&sys.join("class/block"), &name.to_string_lossy())))
+}
+
+/// Whether what is mounted as `disk` is on an external disk (`external_in`), or made of one: an encrypted stick.
+#[cfg(target_os = "linux")]
+pub(super) fn external_below(devs: &Path, block: &Path, disk: &str) -> bool {
+    fn made_of(block: &Path, dev: &str) -> bool {
+        let under = std::fs::read_dir(block.join(dev).join("slaves")).into_iter().flatten().flatten();
+        external_in(block, dev) || under.into_iter().any(|e| made_of(block, &e.file_name().to_string_lossy()))
+    }
+    kernel_name(devs, disk).is_some_and(|dev| made_of(block, &dev))
+}
+
 /// Is the device `dev` on disks of this computer only? What it is made of is looked at (`slaves`
 /// in /sys): the partition under an encrypted one, the disks of a RAID or of a volume. Not an
 /// external disk, a CD, nor a file mounted as a disk (`loop`: snaps, disk images).
@@ -226,5 +243,16 @@ mod tests {
         for at in ["/", "", "/boot", "/boot/efi", "/efi", "/recovery", "/var", "/var/lib/libvirt/images", "/var/home", "/opt/made-up", "/run/timeshift/1/backup", "/run/host/root/data", "/.snapshots", "/home/me/.cache/made-up", "/nix/store"] {
             assert!(!for_files(at), "{at}");
         }
+    }
+
+    /// K30.6: what is mounted of an encrypted stick is made of a disk on USB.
+    #[test]
+    fn an_encrypted_stick_is_external() {
+        let root = made_up("external-disks");
+        let external = |disk: &str| external_below(&root.join("dev"), &root.join("class"), disk);
+        for (disk, is) in [("/dev/sdc1", true), ("/dev/mapper/luks-dm-2", true), ("/dev/mmcblk1p1", true), ("/dev/sdb1", false), ("/dev/mmcblk0p1", false), ("/dev/mapper/luks-dm-0", false), ("/dev/mapper/luks-dm-3", false), ("/dev/md126p1", false), ("tmpfs", false)] {
+            assert_eq!(external(disk), is, "{disk}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

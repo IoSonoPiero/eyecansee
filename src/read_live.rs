@@ -52,53 +52,52 @@ async fn pictures(op: &Store, dir: &str) -> Vec<(String, u64)> {
     found
 }
 
+/// The table of the pictures under `dir`.
+async fn table(op: &Store, dir: &str) {
+    println!("file\tMB\tviewer ms\tviewer MB\tviewer reads\tpanel ms\tpanel MB\tpanel reads");
+    for (path, size) in pictures(op, dir).await {
+        let (o, p) = (op.clone(), path.clone());
+        let v = timed(move || {
+            let (op, path) = (o.clone(), p.clone());
+            async move {
+                let _ = crate::view_memory::read(&op, &path, Some(&crate::source::File { path: path.clone(), size, modified: String::new() }), crate::view_memory::Use::View, false).await;
+            }
+        })
+        .await;
+        let (o, p) = (op.clone(), path.clone());
+        let m = timed(move || {
+            let (op, path) = (o.clone(), p.clone());
+            async move {
+                panel(&op, &path, size).await;
+            }
+        })
+        .await;
+        let row = |r: Option<(Duration, u64, u64)>| r.map_or("panic\t\t".into(), |(t, b, n)| format!("{}\t{:.2}\t{n}", t.as_millis(), b as f64 / 1e6));
+        println!("{}\t{:.2}\t{}\t{}", path.rsplit('/').next().unwrap(), size as f64 / 1e6, row(v), row(m));
+    }
+}
+
 #[test]
 #[ignore = "a measure on the phone (EYECANSEE_MTP) or a real server (EYECANSEE_SFTP)"]
 fn reading_times_live() {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-        let (op, dir, sent) = match std::env::var("EYECANSEE_MTP") {
-            Ok(serial) => {
-                let op = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
-                let first = op.list("").await.unwrap().dirs[0].clone();
-                (op, format!("{first}{}", std::env::var("EYECANSEE_DIR").unwrap()), false)
-            }
-            Err(_) => {
-                let (op, dir, _) = crate::kept::tests::server_dir(secs).await;
-                op.create_dir(&dir).await.unwrap();
-                let local = std::env::var("EYECANSEE_FILES").expect("EYECANSEE_FILES");
-                for e in std::fs::read_dir(local).unwrap().flatten() {
-                    let name = e.file_name().to_string_lossy().to_string();
-                    if is_picture(&name) {
-                        crate::replace::write_whole(&op, &format!("{dir}{name}"), std::fs::read(e.path()).unwrap()).await.unwrap();
-                    }
-                }
-                (op, dir, true)
-            }
-        };
-        println!("file\tMB\tviewer ms\tviewer MB\tviewer reads\tpanel ms\tpanel MB\tpanel reads");
-        for (path, size) in pictures(&op, &dir).await {
-            let (o, p) = (op.clone(), path.clone());
-            let v = timed(move || {
-                let (op, path) = (o.clone(), p.clone());
-                async move {
-                    let _ = crate::view_memory::read(&op, &path, Some(&crate::source::File { path: path.clone(), size, modified: String::new() }), crate::view_memory::Use::View, false).await;
-                }
-            })
-            .await;
-            let (o, p) = (op.clone(), path.clone());
-            let m = timed(move || {
-                let (op, path) = (o.clone(), p.clone());
-                async move {
-                    panel(&op, &path, size).await;
-                }
-            })
-            .await;
-            let row = |r: Option<(Duration, u64, u64)>| r.map_or("panic\t\t".into(), |(t, b, n)| format!("{}\t{:.2}\t{n}", t.as_millis(), b as f64 / 1e6));
-            println!("{}\t{:.2}\t{}\t{}", path.rsplit('/').next().unwrap(), size as f64 / 1e6, row(v), row(m));
+        if let Ok(serial) = std::env::var("EYECANSEE_MTP") {
+            let op = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+            let first = op.list("").await.unwrap().dirs[0].clone();
+            return table(&op, &format!("{first}{}", std::env::var("EYECANSEE_DIR").unwrap())).await;
         }
-        if sent {
-            op.delete(&dir, source::Deletion::Permanent).await.unwrap();
-        }
+        let (op, dir, _) = crate::kept::tests::server_dir(secs).await;
+        let local = std::env::var("EYECANSEE_FILES").expect("EYECANSEE_FILES");
+        crate::test_live::in_a_folder(&op, &dir, async {
+            for e in std::fs::read_dir(local).unwrap().flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if is_picture(&name) {
+                    crate::replace::write_whole(&op, &format!("{dir}{name}"), std::fs::read(e.path()).unwrap()).await.unwrap();
+                }
+            }
+            table(&op, &dir).await;
+        })
+        .await;
     });
 }

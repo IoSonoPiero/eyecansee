@@ -9,11 +9,11 @@ use super::*;
 use crate::protocol::{self, Request};
 use crate::tests::{one_page, pdf_of, three_pages};
 
-/// The engine with PDFium, the files given to it (protocol 2): nothing here is on the disk.
+/// The engine with PDFium, the files given to it (protocol 3): nothing here is on the disk.
 pub(crate) fn engine() -> Pages {
     let lib = std::env::var_os("EYECANSEE_PDFIUM_DIR").expect("EYECANSEE_PDFIUM_DIR");
     let mut pages = Pages::new(Some(Path::new(&lib)));
-    assert_eq!(pages.speak(2), Answer::Protocol(2, true));
+    assert_eq!(pages.speak(3), Answer::Protocol(3, true));
     pages
 }
 
@@ -27,7 +27,7 @@ pub(crate) fn rebuild(pages: &mut Pages, name: &str, n: u32, plan: &str) -> Answ
 
 /// The new file, its pages as many as the answer says, given to the engine as `new.pdf`.
 pub(crate) fn made(pages: &mut Pages, name: &str, n: u32, plan: &str) -> Vec<u8> {
-    let Answer::Pdf { pages: count, bytes, stuck: false } = rebuild(pages, name, n, plan) else { panic!("{plan}: {:?}", rebuild(pages, name, n, plan)) };
+    let Answer::Pdf { pages: count, bytes, stuck: false, words: false } = rebuild(pages, name, n, plan) else { panic!("{plan}: {:?}", rebuild(pages, name, n, plan)) };
     give(pages, "new.pdf", &bytes);
     assert_eq!(pages.count(Path::new("new.pdf")), Answer::Pages(count));
     bytes
@@ -338,6 +338,51 @@ fn groups_are_followed() {
     assert!(own(b"not a PDF".to_vec()).is_err());
 }
 
+/// `grouped` with the key `/Rotate` of its first page, and of the group of the first two, written so.
+fn turned_by(page: &str, group: &str) -> Vec<u8> {
+    let text = String::from_utf8(grouped()).unwrap();
+    let (kids, contents) = ("/Kids [5 0 R 6 0 R] /Count 2 /Rotate 90", "/Contents 9 0 R ");
+    assert!(text.contains(kids) && text.contains(contents));
+    let text = text.replace(kids, &format!("/Kids [5 0 R 6 0 R] /Count 2 {group}")).replace(contents, &format!("{contents}{page}"));
+    // Its table made again: the objects have moved.
+    let objects: Vec<String> = text.split(" 0 obj\n").skip(1).map(|o| o.split("\nendobj\n").next().unwrap().to_string()).collect();
+    pdf_of(&objects)
+}
+
+/// P30b.2 (audit 30/12): a page's own turn written `/Rot#61te` is its turn, not another one beside
+/// the group's; a page or a group that has it twice is not moved.
+#[test]
+fn a_turn_written_in_another_way_is_kept() {
+    let own = |pdf: Vec<u8>| inherit::own(&std::sync::Arc::new(pdf), None);
+    let sizes = |pdf: Vec<u8>| Pdf::new(pdf).unwrap().pages().iter().map(|p| p.render_dimensions()).collect::<Vec<_>>();
+    let was = turned_by("/Rot#61te 0", "/Rotate 90");
+    assert_eq!(sizes(was.clone())[..2], [(300.0, 200.0), (200.0, 300.0)]);
+    let new = own(was.clone()).unwrap().unwrap();
+    assert_eq!(sizes(new.clone()), sizes(was.clone()));
+    let page = String::from_utf8_lossy(&new[was.len()..]).split(" 0 obj\n").find(|o| o.contains("/Contents 9 0 R")).unwrap().to_string();
+    assert!(page.matches("/Rot").count() == 1 && page.contains("/Rotate 0"), "{page}");
+    let group = own(turned_by("", "/Rot#61te 90")).unwrap().unwrap();
+    assert_eq!(sizes(group), sizes(grouped()));
+    for twice in [turned_by("/Rot#61te 0 /Rotate 180", "/Rotate 90"), turned_by("", "/Rot#61te 0 /Rotate 90")] {
+        assert!(own(twice).is_err());
+    }
+}
+
+/// The same with PDFium: the pages moved, each as it was turned.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn pdfium_moves_a_turn_written_in_another_way() {
+    let mut pages = engine();
+    give(&mut pages, "a.pdf", &turned_by("/Rot#61te 0", "/Rot#61te 90"));
+    let size = [(300.0, 200.0), (200.0, 300.0), (300.0, 200.0), (250.0, 400.0)];
+    assert_eq!(sizes(&mut pages, "a.pdf"), size);
+    made(&mut pages, "a.pdf", 4, "1 0 2-3");
+    assert_eq!(sizes(&mut pages, "new.pdf"), [size[1], size[0], size[2], size[3]]);
+    assert_eq!(texts(&mut pages, "new.pdf"), ["BRAVO", "ALPHA", "CHARLIE", "DELTA"]);
+    give(&mut pages, "b.pdf", &turned_by("/Rot#61te 0 /Rotate 180", "/Rotate 90"));
+    assert!(matches!(rebuild(&mut pages, "b.pdf", 4, "1 0 2-3"), Answer::Error(Code::Write, _)));
+}
+
 /// A plan is read as it is written, and nothing near it.
 #[test]
 fn plans_are_read() {
@@ -379,12 +424,14 @@ fn requests_and_answers_of_the_new_file() {
     let mut out = Vec::new();
     for a in [
         Answer::Writable { pdfium: true, change: false, signatures: 2, pages: 7 },
-        Answer::Pdf { pages: 3, bytes: b"%PDF\n".to_vec(), stuck: true },
+        Answer::Pdf { pages: 3, bytes: b"%PDF\n".to_vec(), stuck: true, words: false },
+        Answer::Pdf { pages: 1, bytes: b"x\n".to_vec(), stuck: false, words: true },
+        Answer::Pdf { pages: 1, bytes: b"x\n".to_vec(), stuck: true, words: true },
         Answer::Error(Code::Write, "why".into()),
     ] {
         protocol::write_answer(&mut out, &a).unwrap();
     }
-    assert_eq!(String::from_utf8(out).unwrap(), "writable 1 0 2 7\npdf 3 5 1\n%PDF\nerror write why\n");
+    assert_eq!(String::from_utf8(out).unwrap(), "writable 1 0 2 7\npdf 3 5 1\n%PDF\npdf 1 2 2\nx\npdf 1 2 3\nx\nerror write why\n");
 }
 
 /// Longer for a file written anew alone: its limit is not the other requests'.
@@ -398,9 +445,9 @@ fn a_new_file_has_more_time() {
 /// A new file whose form is not the one meant is not taken.
 #[test]
 fn a_form_that_is_not_as_meant_is_seen() {
-    assert_eq!(as_meant(three_pages(), &[]), Some(three_pages()));
-    assert_eq!(as_meant(three_pages(), &[(b"Field".to_vec(), b"Value".to_vec())]), None);
-    assert_eq!(as_meant(b"not a PDF".to_vec(), &[]), None);
+    assert_eq!(as_meant(three_pages(), None, &[]), Some(three_pages()));
+    assert_eq!(as_meant(three_pages(), None, &[(b"Field".to_vec(), b"Value".to_vec())]), None);
+    assert_eq!(as_meant(b"not a PDF".to_vec(), None, &[]), None);
 }
 
 /// The new file stops at its limit, and PDFium is told to.
@@ -451,7 +498,7 @@ fn a_locked_file_stays_locked() {
     for by in ["pässwörd€", "owner"] {
         give(&mut pages, "a.pdf", LOCKED);
         assert_eq!(pages.unlock(Path::new("a.pdf"), &pw(by)), Answer::Pages(2));
-        let Answer::Pdf { pages: 2, bytes, stuck: false } = rebuild(&mut pages, "a.pdf", 2, "1 0r1") else { panic!("{by}: not written") };
+        let Answer::Pdf { pages: 2, bytes, stuck: false, words: false } = rebuild(&mut pages, "a.pdf", 2, "1 0r1") else { panic!("{by}: not written") };
         // A name of its own each time: the engine keeps a password with the path.
         let name = format!("new {by}.pdf");
         give(&mut pages, &name, &bytes);
@@ -467,6 +514,37 @@ fn a_locked_file_stays_locked() {
             assert_eq!(pages.permissions(Path::new(&name)), Answer::Permissions { print: false, copy: false }, "what the owner forbids stays");
         }
     }
+}
+
+/// A new file of which one page came out wrong is refused, whichever page it is: blank, with half of
+/// what is drawn on it, or not a page. What is blank in the original too is no reason.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn a_new_file_with_one_page_wrong_is_refused() {
+    use crate::locked_tests::{Encrypt, locked, three_and_one_more};
+    let lib = engine().pdfium.unwrap();
+    let file = |changes: &[(usize, &str)]| {
+        let mut objects = three_and_one_more();
+        changes.iter().for_each(|(n, to)| objects[n - 1] = to.to_string());
+        locked(&objects, false, Encrypt::Apart)
+    };
+    let blank = stream("", "");
+    let was = |pdf: &[u8]| Raw::open(lib, pdf, None).unwrap().locked(0..3);
+    let good = file(&[]);
+    assert_eq!(was(&good), Some((2, vec![1; 3])));
+    assert!(checked(lib, &good, None, 3, &was(&good)).is_ok());
+    let refused = |new: &[u8], was: &Locked| matches!(checked(lib, new, None, 3, was), Err(Answer::Error(Code::Write, why)) if why == "the new file cannot be read");
+    // The contents of the pages are the objects 6 to 8; the pages, 3 to 5.
+    for page in 0..3 {
+        assert!(refused(&file(&[(6 + page, &blank)]), &was(&good)), "page {page} blank");
+        // The first page blank in the original: the others are looked at all the same.
+        let first = file(&[(6, &blank)]);
+        assert!(checked(lib, &first, None, 3, &was(&first)).is_ok());
+        assert_eq!(refused(&file(&[(6, &blank), (6 + page, &blank)]), &was(&first)), page > 0, "page {page} blank after a blank one");
+    }
+    let two = stream("", "BT /F 12 Tf 20 100 Td (ALPHA) Tj ET 0 0 9 9 re f");
+    assert!(refused(&good, &was(&file(&[(7, &two)]))), "half of what was drawn");
+    assert!(refused(&file(&[(4, "null")]), &was(&good)), "not a page");
 }
 
 /// What a file says of itself before it is written: signatures made, not fields to sign; what its

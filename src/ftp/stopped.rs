@@ -35,7 +35,8 @@ fn place(dir: &str) -> &str {
 /// twice. `None` where no name is so: a listing that cannot be read for sure for another reason (DOS).
 pub(super) fn odd_name<'a>(items: impl Iterator<Item = &'a Item>) -> Option<String> {
     let named: Vec<&str> = items.filter(|f| !f.sure).map(|f| f.written.as_deref().unwrap_or(&f.name)).collect();
-    let twice = || named.iter().enumerate().find(|(i, n)| named[..*i].contains(n)).map(|(_, n)| n);
+    let mut seen = std::collections::HashSet::new();
+    let twice = || named.iter().find(|n| !seen.insert(**n));
     let found = named.iter().find(|n| spaced(n)).or_else(|| named.iter().find(|n| n.contains(" -> "))).or_else(twice);
     found.map(|n| n.to_string())
 }
@@ -71,4 +72,20 @@ fn text(i18n: &I18n, ids: [&str; 2], (id, detail): (&str, &str), bold: bool) -> 
     let bare = odd.trim_start();
     let shown = format!("{}{bare}", crate::human::NBSP.to_string().repeat(odd.chars().count() - bare.chars().count()));
     Some(say(ids[0], &[("folder", &keep(folder)), ("name", &keep(&shown)), ("space", if spaced(odd) { "yes" } else { "no" })]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Audit 30/12 N03.d4: of names listed twice, the first whose name was there already, as before
+    /// the names seen were kept in a set. Made-up names; those read for sure are left out.
+    #[test]
+    fn the_first_name_listed_twice() {
+        let item = |name: &str, sure| Item { name: name.into(), dir: false, link: false, size: 1, modified: std::time::UNIX_EPOCH, unique: None, sized: false, listed: false, sure, written: None, front: None };
+        let odd = |names: &[&str]| odd_name(names.iter().map(|n| item(n.trim_start_matches('='), n.starts_with('='))).collect::<Vec<_>>().iter());
+        assert_eq!(odd(&["a", "b", "c", "b", "a"]).as_deref(), Some("b"));
+        assert_eq!(odd(&["=a", "=a", "b"]), None);
+        assert_eq!(odd(&["a", "a", "b -> c"]).as_deref(), Some("b -> c"));
+    }
 }

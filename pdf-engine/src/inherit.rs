@@ -58,6 +58,8 @@ impl<'a> Tree<'a> {
             self.pages.push((at, dict, above.clone()));
             return Some(());
         };
+        // A group that cannot be read (a key twice) would be taken for one that gives nothing.
+        lex::entries(dict.data())?;
         let own = KEYS.map(|k| lex::get(dict.data(), k).map(Rc::from));
         self.groups_give |= depth > 0 && own.iter().any(Option::is_some);
         let mut given = above.clone();

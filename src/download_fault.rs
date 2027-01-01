@@ -11,18 +11,19 @@ use crate::update::STALLED;
 
 /// No network, no name server, no way to the server.
 pub(crate) const NO_CONNECTION: &str = "download-no-connection";
-/// The server did not answer in time, or answered with an error (a status code).
+/// The server did not answer in time, or answered with an error of its own (a 5xx code).
 pub(crate) const NO_ANSWER: &str = "download-no-answer";
 /// The file arrived, but not as it should be: another SHA-256, larger than expected, an archive
 /// that does not unpack, the program missing from it (componenti 14: four ways of saying it).
 pub(crate) const DAMAGED: &str = "download-damaged";
-/// Anything else.
+/// Anything else, a request the server refused (a 4xx code) too: it did answer (D359, D360).
 pub(crate) const TRY_LATER: &str = "download-try-later";
 
 /// The words for a request that failed, by the kind of the error.
 pub(crate) fn request_id(e: &ureq::Error) -> &'static str {
     match e {
         ureq::Error::Io(_) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => NO_CONNECTION,
+        ureq::Error::StatusCode(400..=499) => TRY_LATER,
         ureq::Error::Timeout(_) | ureq::Error::StatusCode(_) => NO_ANSWER,
         _ => TRY_LATER,
     }
@@ -53,9 +54,10 @@ pub(crate) fn unpacked_id(e: &std::io::Error) -> &'static str {
     }
 }
 
-/// A request of `what` (the add-on, the update) that failed: the raw text in the log.
-pub(crate) fn request(what: &str, e: &ureq::Error) -> String {
-    log!("{what}: the download failed: {e}");
+/// A request of `what` (the add-on, the update) to the address `url` that failed: the raw text, with
+/// the status code if the server gave one, and the address in the log.
+pub(crate) fn request(what: &str, url: &str, e: &ureq::Error) -> String {
+    log!("{what}: the download failed: {e}, asked {url}");
     said(request_id(e), "")
 }
 
@@ -98,6 +100,31 @@ mod tests {
     use super::*;
     use crate::i18n::I18n;
 
+    /// A made-up address.
+    const ASKED: &str = "https://downloads.invalid/made-up.gz";
+
+    /// D359, D360: a file that is not on the server (404), or any other request it refuses (403, too
+    /// many of them), said "the server is not answering", though it had answered. Now "try again
+    /// later", and the log has the code and the address asked.
+    #[test]
+    fn a_request_refused_is_not_a_server_that_does_not_answer() {
+        use crate::audit_family_1::own_folder_with;
+        let log = std::env::temp_dir().join(format!("eyecansee-download-404-{}.log", std::process::id()));
+        if own_folder_with("download_fault::tests::a_request_refused_is_not_a_server_that_does_not_answer", &[("EYECANSEE_LOG", log.as_os_str())]) {
+            let _ = std::fs::remove_file(&log);
+            return;
+        }
+        for code in [404, 403, 400, 429, 499] {
+            let e = ureq::Error::StatusCode(code);
+            assert_eq!((request_id(&e), read_id(&e.into_io())), (TRY_LATER, TRY_LATER), "{code}");
+            let said = request("component cad", ASKED, &ureq::Error::StatusCode(code));
+            let shown = |lang: &str| crate::update::error_detail(&I18n::new(lang), &said);
+            assert_eq!((shown("it").as_str(), shown("en").as_str()), ("riprova più tardi.", "try again later."), "{code}");
+            let log = std::fs::read_to_string(std::env::var_os("EYECANSEE_LOG").unwrap()).unwrap();
+            assert!(log.lines().any(|l| l.contains(&code.to_string()) && l.contains(ASKED)), "{code}: {log}");
+        }
+    }
+
     /// CAE: the words chosen by the kind of the error, never by its text.
     #[test]
     fn cae_words_by_kind_of_error() {
@@ -106,8 +133,9 @@ mod tests {
         assert_eq!(request_id(&ureq::Error::HostNotFound), NO_CONNECTION);
         assert_eq!(request_id(&ureq::Error::ConnectionFailed), NO_CONNECTION);
         assert_eq!(request_id(&ureq::Error::Timeout(ureq::Timeout::Connect)), NO_ANSWER);
-        assert_eq!(request_id(&ureq::Error::StatusCode(404)), NO_ANSWER);
-        assert_eq!(request_id(&ureq::Error::StatusCode(503)), NO_ANSWER);
+        for code in [500, 502, 503, 504] {
+            assert_eq!(request_id(&ureq::Error::StatusCode(code)), NO_ANSWER, "{code}");
+        }
         assert_eq!(request_id(&ureq::Error::TooManyRedirects), TRY_LATER);
         assert_eq!(request_id(&ureq::Error::Tls("bad certificate")), TRY_LATER);
         // The body: a stall keeps its own words; ureq's errors inside an io error as a request.
@@ -134,12 +162,12 @@ mod tests {
         let dns = ureq::Error::Io(std::io::Error::other("failed to lookup address information: Temporary failure in name resolution"));
         let it = I18n::new("it");
         let shown = |e: &str| it.t_args("video-component-error", &[("error", &crate::update::error_detail(&it, e))]);
-        assert_eq!(shown(&request("component cad", &dns)), "Scaricamento non riuscito: controlla la connessione a internet.");
-        assert_eq!(shown(&request("component cad", &ureq::Error::StatusCode(502))), "Scaricamento non riuscito: il server non risponde.");
+        assert_eq!(shown(&request("component cad", ASKED, &dns)), "Scaricamento non riuscito: controlla la connessione a internet.");
+        assert_eq!(shown(&request("component cad", ASKED, &ureq::Error::StatusCode(502))), "Scaricamento non riuscito: il server non risponde.");
         assert_eq!(shown(&damaged("component cad", "SHA-256 00, expected 11")), "Scaricamento non riuscito: il file è arrivato rovinato.");
         assert_eq!(shown(&other("update", "expected value at line 1 column 1")), "Scaricamento non riuscito: riprova più tardi.");
         let en = I18n::new("en");
-        assert_eq!(crate::update::error_detail(&en, &request("update", &dns)), "check your internet connection.");
+        assert_eq!(crate::update::error_detail(&en, &request("update", ASKED, &dns)), "check your internet connection.");
         assert_eq!(crate::update::error_detail(&en, &said(DAMAGED, "")), "the file arrived damaged.");
         // A text that is not ours (no download gives one any more) is not shown as it is.
         assert_eq!(crate::update::error_detail(&it, "io: failed to lookup address information"), "riprova più tardi.");

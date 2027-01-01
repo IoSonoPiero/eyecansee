@@ -35,6 +35,9 @@ pub(crate) struct NewPdf {
     /// Fields of its form that were only on pages left out are still in it, with what is written in
     /// them: the engine takes them out, but not from every PDF (an encrypted one, some XFA forms).
     pub(crate) stuck: bool,
+    /// The words its tags have for the pictures of the pages left out, and the notes they name, may
+    /// still be in it: a PDF whose pages or tags the engine cannot follow. Said from protocol 3.
+    pub(crate) words: bool,
 }
 
 /// What can be done to the pages of the PDF at `path`. `Ok(None)`: an engine before 1.5.
@@ -108,8 +111,8 @@ pub(super) fn answer(kind: &str, rest: &str, output: &mut impl BufRead) -> Resul
         ("writable", &[pdfium @ 0..=1, change @ 0..=1, signatures, pages @ 0..=MAX_PAGES]) => {
             Ok(Answer::Writable(Writable { pdfium: pdfium == 1, change: change == 1, signatures, pages }))
         }
-        ("pdf", &[pages @ 1..=MAX_PAGES, len @ 1..=u32::MAX, stuck @ 0..=1]) if u64::from(len) <= MAX_FILE => {
-            Ok(Answer::Pdf { pages, new: NewPdf { bytes: read(output, len as usize)?, stuck: stuck == 1 } })
+        ("pdf", &[pages @ 1..=MAX_PAGES, len @ 1..=u32::MAX, left @ 0..=3]) if u64::from(len) <= MAX_FILE => {
+            Ok(Answer::Pdf { pages, new: NewPdf { bytes: read(output, len as usize)?, stuck: left & 1 != 0, words: left & 2 != 0 } })
         }
         _ => Err(bad()),
     }

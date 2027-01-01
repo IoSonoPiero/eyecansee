@@ -94,13 +94,13 @@ fn every_picture_in_the_order_given() {
     let files = [("a.png", picture(40, 40)), ("b.tif", tiff(&[(60, 60), (80, 80)])), ("c.png", picture(100, 100))];
     let (dir, op) = place("order", &files);
     let p = Arc::new(Progress::default());
-    work(&op, &["c.png", "b.tif", "a.png"], one("Fiori.pdf"), &p, None);
-    let pdf = std::fs::read(dir.join("Fiori.pdf")).unwrap();
-    assert_eq!(names(&dir), ["Fiori.pdf", "a.png", "b.tif", "c.png"], "one new file");
+    work(&op, &["c.png", "b.tif", "a.png"], one("Flowers.pdf"), &p, None);
+    let pdf = std::fs::read(dir.join("Flowers.pdf")).unwrap();
+    assert_eq!(names(&dir), ["Flowers.pdf", "a.png", "b.tif", "c.png"], "one new file");
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(pages(&pdf), [of(100, 100), of(60, 60), of(80, 80), of(40, 40)]);
-    assert_eq!(p.one_pdf.lock().unwrap().clone(), Some(Ok("Fiori.pdf".into())));
-    assert_eq!((count(&p.in_pdf), count(&p.pdf_pages), count(&p.done), p.saved.lock().unwrap().clone()), (3, 4, 3, vec!["Fiori.pdf".to_string()]));
+    assert_eq!(p.one_pdf.lock().unwrap().clone(), Some(Ok("Flowers.pdf".into())));
+    assert_eq!((count(&p.in_pdf), count(&p.pdf_pages), count(&p.done), p.saved.lock().unwrap().clone()), (3, 4, 3, vec!["Flowers.pdf".to_string()]));
     assert!(p.failed.lock().unwrap().is_empty());
     let before: usize = files.iter().map(|f| f.1.len()).sum();
     assert_eq!(p.sizes(), Some((before as u64, pdf.len() as u64)));
@@ -124,8 +124,8 @@ fn what_does_not_go_in_is_said() {
     ];
     let (dir, op) = place("said", &files);
     let p = Arc::new(Progress::default());
-    work(&op, &files.each_ref().map(|f| f.0), one("Fiori.pdf"), &p, None);
-    let pdf = std::fs::read(dir.join("Fiori.pdf")).unwrap();
+    work(&op, &files.each_ref().map(|f| f.0), one("Flowers.pdf"), &p, None);
+    let pdf = std::fs::read(dir.join("Flowers.pdf")).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(pages(&pdf), [of(40, 40), of(100, 100)]);
     let failed: Vec<_> = p.failed.lock().unwrap().iter().map(|(id, d)| (*id, d.split('\u{1}').next().unwrap().to_string())).collect();
@@ -139,10 +139,10 @@ fn what_does_not_go_in_is_said() {
 fn no_picture_no_pdf() {
     let (dir, op) = place("none", &[("a.png", b"no picture".to_vec()), ("b.png", b"nor this".to_vec())]);
     let p = Arc::new(Progress::default());
-    work(&op, &["a.png", "b.png"], one("Fiori.pdf"), &p, None);
+    work(&op, &["a.png", "b.png"], one("Flowers.pdf"), &p, None);
     assert_eq!(names(&dir), ["a.png", "b.png"]);
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(p.one_pdf.lock().unwrap().clone(), Some(Err((NOTHING, "Fiori.pdf".into()))));
+    assert_eq!(p.one_pdf.lock().unwrap().clone(), Some(Err((NOTHING, "Flowers.pdf".into()))));
     assert_eq!((p.failed.lock().unwrap().len(), p.saved.lock().unwrap().len()), (2, 0));
 }
 
@@ -155,12 +155,12 @@ fn cancelled_nothing_is_written() {
     let (dir, op) = place("cancelled", &files);
     for after in [0, 1, 5] {
         let p = Arc::new(Progress::default());
-        work(&op, &paths, one("Fiori.pdf"), &p, Some(after));
+        work(&op, &paths, one("Flowers.pdf"), &p, Some(after));
         assert_eq!(names(&dir).len(), files.len(), "after {after}: a file left");
         assert_eq!((count(&p.done), count(&p.in_pdf), p.saved.lock().unwrap().len()), (0, 0, 0), "after {after}");
         assert!(p.one_pdf.lock().unwrap().is_none() && p.failed.lock().unwrap().is_empty());
     }
-    let (p, job) = (Arc::new(Progress::default()), Arc::new(one("Fiori.pdf")));
+    let (p, job) = (Arc::new(Progress::default()), Arc::new(one("Flowers.pdf")));
     let mut pdf = One::of(&job, &p).unwrap();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         for path in &paths {
@@ -192,14 +192,14 @@ fn cancel_stops_the_writing() {
 /// A file with that name is never written over: " (2)", and that name is the one said.
 #[test]
 fn a_name_taken_stays() {
-    let (dir, op) = place("taken", &[("a.png", picture(40, 40)), ("b.png", picture(60, 60)), ("Fiori.pdf", b"another file".to_vec())]);
+    let (dir, op) = place("taken", &[("a.png", picture(40, 40)), ("b.png", picture(60, 60)), ("Flowers.pdf", b"another file".to_vec())]);
     let p = Arc::new(Progress::default());
-    work(&op, &["a.png", "b.png"], one("Fiori.pdf"), &p, None);
-    let there = std::fs::read(dir.join("Fiori.pdf")).unwrap();
-    let new = std::fs::read(dir.join("Fiori (2).pdf")).unwrap();
+    work(&op, &["a.png", "b.png"], one("Flowers.pdf"), &p, None);
+    let there = std::fs::read(dir.join("Flowers.pdf")).unwrap();
+    let new = std::fs::read(dir.join("Flowers (2).pdf")).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!((there.as_slice(), pages(&new).len()), (&b"another file"[..], 2));
-    assert_eq!(p.one_pdf.lock().unwrap().clone(), Some(Ok("Fiori (2).pdf".into())));
+    assert_eq!(p.one_pdf.lock().unwrap().clone(), Some(Ok("Flowers (2).pdf".into())));
 }
 
 /// Past the limit: not made, said with its name, and what is left is not even read. A page alone,
@@ -207,7 +207,7 @@ fn a_name_taken_stays() {
 #[test]
 fn past_the_limit_no_pdf() {
     let (dir, op) = place("limit", &[("a.png", picture(40, 40)), ("b.tif", tiff(&[(60, 60), (80, 80), (90, 90)]))]);
-    let job = Arc::new(one("Fiori.pdf"));
+    let job = Arc::new(one("Flowers.pdf"));
     let rt = tokio::runtime::Runtime::new().unwrap();
     let weight = {
         let p = Arc::new(Progress::default());
@@ -227,7 +227,7 @@ fn past_the_limit_no_pdf() {
         }
         assert_eq!(pdf.images, images, "limit {limit}");
         rt.block_on(pdf.write(&p, &op, ""));
-        assert_eq!(p.one_pdf.lock().unwrap().clone(), Some(Err((TOO_LARGE, "Fiori.pdf".into()))));
+        assert_eq!(p.one_pdf.lock().unwrap().clone(), Some(Err((TOO_LARGE, "Flowers.pdf".into()))));
         assert_eq!((names(&dir).len(), p.saved.lock().unwrap().len(), count(&p.in_pdf)), (2, 0, 0), "limit {limit}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
@@ -255,16 +255,12 @@ fn the_limit_is_what_the_engine_opens() {
 #[cfg(unix)]
 fn a_folder_read_only() {
     use std::os::unix::fs::PermissionsExt;
-    // Not as root, who writes anyway (the CI's container).
-    // SAFETY: geteuid has no failure and no side effects.
-    if unsafe { libc::geteuid() } == 0 {
-        return;
-    }
+    crate::test_skip::as_a_user();
     let (dir, op) = place("closed", &[("a.png", picture(40, 40)), ("b.png", picture(60, 60))]);
     let allow = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
     allow(0o555);
     let p = Arc::new(Progress::default());
-    work(&op, &["a.png", "b.png"], one("Fiori.pdf"), &p, None);
+    work(&op, &["a.png", "b.png"], one("Flowers.pdf"), &p, None);
     let there = names(&dir);
     allow(0o755);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -282,6 +278,7 @@ fn a_folder_read_only() {
 #[ignore = "mounts a made-up disk: run inside unshare"]
 fn a_disk_full_leaves_nothing_live() {
     let (dir, op) = place("full", &[]);
+    crate::test_live::own_mounts();
     let mounted = std::process::Command::new("mount").args(["-t", "tmpfs", "-o", "size=64k", "made-up"]).arg(&dir).status().unwrap();
     assert!(mounted.success(), "inside unshare?");
     // Noise, that no JPEG makes small: a page of it is larger than the room left.
@@ -294,7 +291,7 @@ fn a_disk_full_leaves_nothing_live() {
     noise.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
     std::fs::write(dir.join("a.png"), bytes.into_inner()).unwrap();
     let p = Arc::new(Progress::default());
-    work(&op, &["a.png"; 8], one("Fiori.pdf"), &p, None);
+    work(&op, &["a.png"; 8], one("Flowers.pdf"), &p, None);
     assert_eq!(names(&dir), ["a.png"], "something of the PDF left");
     let Some(Err((id, detail))) = p.one_pdf.lock().unwrap().clone() else { panic!("made") };
     let said = crate::i18n::I18n::new("en").error(id, &detail);
@@ -310,17 +307,17 @@ fn a_name_not_for_windows() {
     let (dir, op) = place("windows", &[("a.png", picture(40, 40))]);
     let p = Arc::new(Progress::default());
     p.to_windows.store(true, Ordering::Relaxed);
-    work(&op, &["a.png", "missing.png"], one("Mare 12:30.pdf"), &p, None);
+    work(&op, &["a.png", "missing.png"], one("Sea 12:30.pdf"), &p, None);
     assert_eq!(names(&dir), ["a.png"]);
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(p.one_pdf.lock().unwrap().clone(), Some(Err((crate::fault::NAME_NOT_HERE, "Mare 12:30.pdf".into()))));
+    assert_eq!(p.one_pdf.lock().unwrap().clone(), Some(Err((crate::fault::NAME_NOT_HERE, "Sea 12:30.pdf".into()))));
     assert!(p.failed.lock().unwrap().is_empty(), "read all the same");
 }
 
 /// The name typed, with or without its extension.
 #[test]
 fn the_name_typed() {
-    let cases = [("Fiori", "Fiori.pdf"), (" Fiori.PDF ", "Fiori.pdf"), ("Beach 12.30", "Beach 12.30.pdf"), ("è.pdf", "è.pdf"), ("aèpdf", "aèpdf.pdf"), ("pdf", "pdf.pdf")];
+    let cases = [("Flowers", "Flowers.pdf"), (" Flowers.PDF ", "Flowers.pdf"), ("Beach 12.30", "Beach 12.30.pdf"), ("è.pdf", "è.pdf"), ("aèpdf", "aèpdf.pdf"), ("pdf", "pdf.pdf")];
     for (typed, name) in cases {
         assert_eq!(file_name(typed).as_deref(), Some(name), "{typed:?}");
     }
@@ -354,19 +351,19 @@ fn one_pdf_read_by_poppler_live() {
     let files = [("a.png", picture(400, 40)), ("b.tif", tiff(&[(600, 90), (800, 140)])), ("c.png", picture(1000, 200)), ("d.png", b"no picture".to_vec())];
     let (dir, op) = place("poppler", &files);
     let p = Arc::new(Progress::default());
-    work(&op, &["c.png", "d.png", "b.tif", "a.png"], one("Fiori.pdf"), &p, None);
+    work(&op, &["c.png", "d.png", "b.tif", "a.png"], one("Flowers.pdf"), &p, None);
     let poppler = |tool: &str, args: &[&str]| {
         let out = std::process::Command::new(tool).args(args).current_dir(&dir).output().unwrap_or_else(|e| panic!("{tool}: {e}"));
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(out.status.success() && said.is_empty(), "{tool} {args:?}: {said}");
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
-    let info = poppler("pdfinfo", &["Fiori.pdf"]);
+    let info = poppler("pdfinfo", &["Flowers.pdf"]);
     assert!(info.lines().any(|l| l.starts_with("Pages:") && l.ends_with(" 4")), "{info}");
-    let list = poppler("pdfimages", &["-list", "Fiori.pdf"]);
+    let list = poppler("pdfimages", &["-list", "Flowers.pdf"]);
     let pictures: Vec<Vec<&str>> = list.lines().skip(2).map(|l| l.split_whitespace().collect()).collect();
     assert_eq!(pictures.iter().map(|c| (c[0], c[3])).collect::<Vec<_>>(), [("1", "1000"), ("2", "600"), ("3", "800"), ("4", "400")], "{list}");
-    poppler("pdftoppm", &["-r", "50", "-png", "Fiori.pdf", "page"]);
+    poppler("pdftoppm", &["-r", "50", "-png", "Flowers.pdf", "page"]);
     for (n, grey) in [200u8, 90, 140, 40].into_iter().enumerate() {
         let drawn = image::open(dir.join(format!("page-{}.png", n + 1))).unwrap().to_luma8();
         let middle = drawn.get_pixel(drawn.width() / 2, drawn.height() / 2)[0];

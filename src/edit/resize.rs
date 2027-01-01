@@ -119,13 +119,27 @@ pub struct Form {
     pub chosen: Option<Filter>,
     /// Pixels of the photo per pixel of the result, along the width and the height of the result.
     per_pixel: (f32, f32),
+    /// The most pixels the result and the photo may have (`crop_most`).
+    most: f64,
 }
 
 impl Form {
     /// On a result of `from` pixels; the photo, after the flips and turns, `photo` pixels; `angle`
     /// the free angle.
     pub fn new(from: (u32, u32), crop: &Crop, photo: (f32, f32), angle: f32) -> Form {
-        Form { from, size: from, locked: true, unlockable: angle == 0.0, percent: false, chosen: None, per_pixel: (photo.0 / crop.w, photo.1 / crop.h) }
+        Form { from, size: from, locked: true, unlockable: angle == 0.0, percent: false, chosen: None, per_pixel: (photo.0 / crop.w, photo.1 / crop.h), most: crop_most(photo.0, photo.1).pixels.into() }
+    }
+
+    /// The same, of a photo whose original has `own` pixels: larger than the limit and made smaller, it
+    /// goes back to its size.
+    pub fn of_original(self, own: (u32, u32)) -> Form {
+        // An odd side halved and doubled is a pixel longer.
+        Form { most: self.most.max((f64::from(own.0) + 1.0) * (f64::from(own.1) + 1.0)), ..self }
+    }
+
+    /// The most megapixels in all, as the window says them.
+    pub fn most_megapixels(&self) -> u64 {
+        (self.most / 1e6) as u64
     }
 
     pub fn set_width(&mut self, w: u32) {
@@ -175,10 +189,12 @@ impl Form {
 
     /// Why Resize is off, a Fluent id: the size it has, or too large (the result or the photo).
     pub fn why_not(&self) -> Option<&'static str> {
-        let photo = (self.size.0 as f32 * self.per_pixel.0, self.size.1 as f32 * self.per_pixel.1);
+        let result = (self.size.0 as f32, self.size.1 as f32);
+        let photo = ((result.0 * self.per_pixel.0).round(), (result.1 * self.per_pixel.1).round());
+        let too_big = |(w, h): (f32, f32)| w.max(h) > MAX_SIDE as f32 || f64::from(w) * f64::from(h) > self.most;
         match () {
             _ if self.size == self.from => Some("resize-same"),
-            _ if self.size.0.max(self.size.1) > MAX_SIDE || photo.0.max(photo.1).round() > MAX_SIDE as f32 => Some("resize-too-big"),
+            _ if too_big(result) || too_big(photo) => Some("resize-too-big"),
             _ => None,
         }
     }
@@ -215,6 +231,8 @@ fn scale_obj(o: &mut Obj, kx: f32, ky: f32, long: f32) {
     let k = (kx * ky).sqrt();
     // A lens may have no border (0 stays 0).
     let whole = |v: f32, least: f32| if v > 0.0 { (v * k).round().max(least) } else { v };
+    // Steps and stamps are squares, their side the size in the bar.
+    let square = if let Shape::Step { area, .. } | Shape::Stamp(area) = &o.shape { Some(area.w) } else { None };
     for p in o.shape.points_mut() {
         *p = Pt::new(p.x * kx, p.y * ky);
     }
@@ -235,10 +253,13 @@ fn scale_obj(o: &mut Obj, kx: f32, ky: f32, long: f32) {
         Shape::Lens { preview, .. } | Shape::Highlight { preview, .. } => *preview = Preview::default(),
         _ => {}
     }
-    // Texts, steps and stamps: their size, at least 4 pixels as in the bar.
-    let sized = matches!(o.shape, Shape::Text { .. } | Shape::Step { .. } | Shape::Stamp(_));
-    o.style.width = whole(o.style.width, if sized { 4.0 } else { 1.0 });
+    // Texts, as steps and stamps: their size, at least 4 pixels as in the bar.
+    o.style.width = whole(o.style.width, if matches!(o.shape, Shape::Text { .. }) { 4.0 } else { 1.0 });
     o.style.letters = whole(o.style.letters, 4.0);
+    if let (Some(side), Some(a)) = (square, o.shape.area_mut()) {
+        o.style.width = whole(side, 4.0);
+        (a.w, a.h) = (o.style.width, o.style.width);
+    }
 }
 
 /// The box over the same part: its sides along its own angle scaled, as the image under it.
@@ -328,6 +349,55 @@ mod tests {
         let mut f = Form::new((400, 300), &crop, (400.0, 300.0), 2.5);
         f.lock(false);
         assert!(f.locked && !f.unlockable);
+    }
+
+    /// The result, and the photo under it, no more than 200 megapixels, as the crop, Paste and New
+    /// image: 20 000 × 20 000 was taken. A photo larger than that may be any size up to its own.
+    #[test]
+    fn no_more_pixels_than_a_new_image() {
+        let form = |from: (u32, u32), photo: (f32, f32)| Form::new(from, &Crop::centred(from.0 as f32, from.1 as f32), photo, 0.0);
+        let mut f = form((2000, 2000), (2000.0, 2000.0));
+        f.set_percent(true, MAX_PERCENT);
+        assert_eq!((f.size, f.why_not()), ((20_000, 20_000), Some("resize-too-big")));
+        f.set_width(14_142);
+        assert_eq!(f.why_not(), None);
+        // The result small, the photo under it not.
+        let mut f = form((200, 200), (2000.0, 2000.0));
+        f.set_width(2000);
+        assert_eq!((f.size, f.why_not()), ((2000, 2000), Some("resize-too-big")));
+        let mut f = form((19_000, 15_000), (19_000.0, 15_000.0));
+        f.set_percent(true, 99);
+        assert_eq!(f.why_not(), None, "a large photo made smaller");
+        f.set_percent(true, 102);
+        assert_eq!(f.why_not(), Some("resize-too-big"));
+    }
+
+    /// Reading again after the audit 0.80.0, R32.1: a photo of more than 200 megapixels made smaller goes
+    /// back to its size, also with odd sides (halved and doubled they are a pixel more), and no further;
+    /// the megapixels said are those it may have.
+    #[test]
+    fn a_large_photo_goes_back_to_its_size() {
+        for (own, half, back) in [((19_000, 15_000), (9500, 7500), (19_000, 15_000)), ((19_001, 15_001), (9501, 7501), (19_002, 15_002))] {
+            let mut f = Form::new(half, &Crop::centred(half.0 as f32, half.1 as f32), (half.0 as f32, half.1 as f32), 0.0).of_original(own);
+            f.set_percent(true, 200);
+            assert_eq!((f.size, f.why_not(), f.most_megapixels()), (back, None, 285), "{own:?}");
+            f.set_percent(true, 201);
+            assert_eq!(f.why_not(), Some("resize-too-big"), "{own:?}");
+        }
+        let small = Form::new((400, 300), &Crop::centred(400.0, 300.0), (400.0, 300.0), 0.0).of_original((800, 600));
+        assert_eq!(small.most_megapixels(), 200);
+    }
+
+    /// Steps and stamps stay square, and as large as the bar says, with the proportions not kept.
+    #[test]
+    fn steps_and_stamps_stay_square() {
+        let area = Area { centre: Pt::new(10.0, 10.0), w: 40.0, h: 40.0, rot: 0.0 };
+        let mut doc = Doc::new(400, 300, None);
+        doc.objects = [Shape::Step { area, n: 1 }, Shape::Stamp(area)].map(|shape| Obj { shape, style: Style { width: 40.0, ..Style::default() } }).into();
+        for o in resized(&doc, (400, 300), (400, 300), (200, 300), Filter::Lanczos3).objects {
+            let a = *o.shape.area().unwrap();
+            assert_eq!((a.w, a.h, o.style.width), (28.0, 28.0, 28.0), "{:?}", o.shape);
+        }
     }
 
     /// Lanczos to make smaller, Catmull-Rom to make larger, unless one is chosen.

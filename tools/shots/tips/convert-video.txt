@@ -1,8 +1,10 @@
 # Tip "Convert videos": Convert for the three videos of Videos, its Videos part (the encoders
-# offered, in green those of the graphics card, depend on the computer).
+# offered, in green those of the graphics card, depend on the computer); the crop stays inside the
+# window. Set to the system's FFmpeg, it never offers the download of a better one.
+set video_engine "system"
 open /home/demo/Videos
 width 640
 3 act select-all
 4 act batch
-25 shot convert-video 248 22 704 396
+25 shot convert-video 254 74 692 389
 25.5 end

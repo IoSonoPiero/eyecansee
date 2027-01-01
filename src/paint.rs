@@ -10,14 +10,18 @@ use crate::transform::Turn;
 /// `turn`: flipped and turned as in the viewer (sizes and `pan` are those of the turned image).
 /// Returns where the image went and which part of it (0 to 1).
 pub fn paint_zoomed(painter: &egui::Painter, rect: egui::Rect, tex: &Picture, scale: f32, pan: &mut egui::Vec2, turn: Turn) -> (egui::Rect, egui::Rect) {
-    let ppp = painter.ctx().pixels_per_point();
-    let t = turned_size(tex, turn);
+    let (dest, uv) = zoomed_place(painter.ctx().pixels_per_point(), rect, turned_size(tex, turn), scale, pan);
+    paint_turned(painter, tex, dest, uv, turn);
+    (dest, uv)
+}
+
+/// Where `paint_zoomed` draws an image of the size `t`, and which part of it, without drawing it.
+pub fn zoomed_place(ppp: f32, rect: egui::Rect, t: egui::Vec2, scale: f32, pan: &mut egui::Vec2) -> (egui::Rect, egui::Rect) {
     let (kept, min, max) = crate::zoom::shown((rect.size() * ppp).into(), t.into(), scale, (*pan).into());
     let (min, max): (egui::Vec2, egui::Vec2) = (min.into(), max.into());
     *pan = kept.into();
     let dest = egui::Rect::from_center_size(rect.center() + ((min + max) / 2.0 - *pan) * scale / ppp, (max - min) * scale / ppp);
     let uv = egui::Rect::from_min_max((min / t).to_pos2(), (max / t).to_pos2());
-    paint_turned(painter, tex, dest, uv, turn);
     (dest, uv)
 }
 
@@ -47,7 +51,7 @@ pub fn paint_tinted(painter: &egui::Painter, tex: &Picture, dest: egui::Rect, uv
         return;
     }
     // The picture's pixels on whole pixels of the screen: half a pixel off, each screen pixel takes
-    // the mean of two of the picture, and lines one pixel wide at 100% came out grey (P68, IronManL,
+    // the mean of two of the picture, and lines one pixel wide at 100% came out grey (P68, Linux,
     // 17/11; at 167% too, where the view's edge falls inside a pixel).
     let shift = onto_pixels(dest.min, uv.min.to_vec2() * turned_size(tex, turn), scale, ppp);
     quad(painter, tex.id_at(scale), corners.map(|(pos, uv)| (pos + shift, uv)), tint);

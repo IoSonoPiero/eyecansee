@@ -37,13 +37,22 @@ pub(crate) struct State {
     /// Whether that image is on the clipboard still, asked without reading it
     /// (`copy_image::still_ours`; the tests put their own answer).
     pub(crate) still: fn() -> bool,
-    /// The clipboard read for Ctrl + V (`clip_keys`; the tests put their own).
+    /// The clipboard is not to be read while an image goes on it (`App::clipboard_taken`): on
+    /// Windows (the tests say so themselves).
+    pub(crate) alone: bool,
+    /// The clipboard read for Ctrl + V (`clip_keys`) and before a copy of the image
+    /// (`App::forget_clip_before_image`); the tests put their own.
     pub(crate) clipboard: crate::clip_keys::Read,
+    /// Whether a paste from a menu is read by `clipboard` too, eframe having nothing to read it
+    /// with (`clip_keys::eframe_blind`; the tests put their own answer).
+    pub(crate) blind: fn() -> bool,
+    /// The editor's image on its way to the clipboard where eframe has none.
+    pub(crate) own_source: crate::edit_page::OwnSource,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { asked: None, busy: false, frame: false, offered: None, own: None, editor: None, still: copy_image::still_ours, clipboard: crate::clip_keys::no_clipboard() }
+        Self { asked: None, busy: false, frame: false, offered: None, own: None, editor: None, still: copy_image::still_ours, alone: cfg!(windows), clipboard: crate::clip_keys::no_clipboard(), blind: crate::clip_keys::eframe_blind, own_source: Default::default() }
     }
 }
 
@@ -52,6 +61,11 @@ impl State {
     /// As while a copy is being prepared.
     pub(crate) fn set_busy(&mut self, busy: bool) {
         self.busy = busy;
+    }
+
+    /// As while the picture `asked` is read from its source.
+    pub(crate) fn set_asked(&mut self, asked: Option<u64>) {
+        self.asked = asked;
     }
 }
 
@@ -119,6 +133,9 @@ impl App {
         let Some((path, facts)) = self.copy_image_facts() else { return };
         let plan = copy_image::plan(&facts);
         log!("copy image of {path:?}: {plan:?}");
+        if !matches!(plan, Plan::Off(_)) {
+            self.forget_clip_before_image();
+        }
         let asked = crate::convert::ask();
         let started = match plan {
             Plan::Off(_) => false,
@@ -179,7 +196,7 @@ impl App {
 
     /// `image` turned by `turn` and put on the clipboard on a thread of its own, unless it would
     /// need more than half the memory (`copy_image::need`).
-    fn copy_in_background(&self, ctx: &egui::Context, image: DynamicImage, turn: Turn) {
+    pub(crate) fn copy_in_background(&self, ctx: &egui::Context, image: DynamicImage, turn: Turn) {
         let way = copy_image::way(wayland_ready(), crate::edit::clip_limit::through_x11());
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         crate::logging::spawn_named("copy-image", move || {
@@ -187,9 +204,14 @@ impl App {
             let copied = if crate::thumb_memory::over_half(need, crate::thumb_memory::ram()) {
                 Copied::Not(Failure::Memory(need))
             } else {
-                let image = copy_image::prepared(image, turn);
-                log!("copy image: {}×{} by {way:?}", image.width(), image.height());
-                copy_image::put(&image, way)
+                // A fault is said: a copy under way for ever would keep the clipboard from being
+                // read (`clipboard_taken`).
+                let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let image = copy_image::prepared(image, turn);
+                    log!("copy image: {}×{} by {way:?}", image.width(), image.height());
+                    copy_image::put(&image, way)
+                }));
+                made.unwrap_or_else(|p| Copied::Not(Failure::Failed(crate::edit_page::fault_text(p.as_ref()))))
             };
             if tx.send(crate::loader::Msg::ImageCopied(copied)).is_ok() {
                 ctx.request_repaint();
@@ -211,20 +233,42 @@ impl App {
         }
     }
 
-    /// Every frame: the image offered on Wayland is on the clipboard now.
+    /// Every frame: the image offered on Wayland is on the clipboard now, or never will be (the
+    /// editor's took its place); then the editor's.
     pub(crate) fn copy_image_back(&mut self, ctx: &egui::Context) {
-        if self.copy_image.offered.is_some() && wayland_set() {
+        if self.copy_image.offered.is_some()
+            && let Some(set) = wayland_set(true)
+        {
             let print = self.copy_image.offered.take().unwrap_or_default();
-            self.image_on_clipboard(ctx, print);
+            if set {
+                self.image_on_clipboard(ctx, print);
+            } else {
+                self.copy_image.busy = false;
+                self.status.status_note = None;
+            }
         }
+        self.edit_copy_back(ctx);
     }
 
-    /// The clipboard holds the image copied in the viewer still, known without reading it (#430,
-    /// C1-C3): it holds no copy of files as text then, and a paste of the files copied, or taking
-    /// them out of the copy, need not read it (eframe would read and decode the whole image on the
-    /// window's thread). Not known (X11): `false`, and the clipboard is read as before.
+    /// The clipboard holds the image copied in the viewer still, or is getting it now
+    /// (`clipboard_taken`), known without reading it (#430, C1-C3): it holds no copy of files as
+    /// text then, and a paste of the files copied, or taking them out of the copy, need not read it
+    /// (eframe would read and decode the whole image on the window's thread). Also a clipboard left
+    /// empty by a copy of the image that failed, until another program copies something
+    /// (`copy_image::still_ours`, D237). Not known (X11): `false`, and the clipboard is read as before.
     pub(crate) fn own_image_held(&self) -> bool {
-        self.copy_image.own.is_some() && (self.copy_image.still)()
+        self.clipboard_taken() || (self.copy_image.still)()
+    }
+
+    /// The image is going on the clipboard now, on its thread, and nothing else here may read it
+    /// (D237). On Windows arboard opens and empties the clipboard, and only then makes the PNG,
+    /// seconds for a large photo; a read on the window's thread meanwhile is let in, as of the same
+    /// program, and closes the clipboard when it is done, under that thread: the image was not
+    /// copied, and the clipboard stayed empty. While the picture is still being read from its
+    /// source (`asked`) the clipboard is as it was, and is read.
+    pub(crate) fn clipboard_taken(&self) -> bool {
+        let state = &self.copy_image;
+        state.alone && state.busy && state.asked.is_none()
     }
 
     /// `print`, the fingerprint of an image pasted, is of one EyeCanSee put on the clipboard (the
@@ -254,12 +298,16 @@ fn wayland_ready() -> bool {
     false
 }
 
-/// The compositor took the image offered, since the last frame.
-fn wayland_set() -> bool {
+/// The compositor took the image offered, the `viewers` or the editor's, since the last frame;
+/// `Some(false)`: it never will.
+pub(crate) fn wayland_set(viewers: bool) -> Option<bool> {
     #[cfg(target_os = "linux")]
-    return crate::drag_out::wayland_clip::take();
+    return crate::drag_out::wayland_clip::take(viewers);
     #[cfg(not(target_os = "linux"))]
-    false
+    {
+        let _ = viewers;
+        None
+    }
 }
 
 #[cfg(test)]

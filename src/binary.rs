@@ -39,6 +39,17 @@ pub(crate) fn short(v: u16, little: bool) -> [u8; 2] {
     if little { v.to_le_bytes() } else { v.to_be_bytes() }
 }
 
+/// Bytes of one value of a TIFF type; `None` for a type unknown.
+pub(crate) fn type_size(ty: u16) -> Option<usize> {
+    match ty {
+        1 | 2 | 6 | 7 => Some(1),
+        3 | 8 => Some(2),
+        4 | 9 | 11 | 13 => Some(4),
+        5 | 10 | 12 => Some(8),
+        _ => None,
+    }
+}
+
 /// A 32-bit number as written in the byte order.
 pub(crate) fn long(v: u32, little: bool) -> [u8; 4] {
     if little { v.to_le_bytes() } else { v.to_be_bytes() }

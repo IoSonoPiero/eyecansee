@@ -23,7 +23,7 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre i fogli vanno alla stampante,
 
 A sinistra c'è il foglio, con l'immagine o la pagina dove verrà stampata; la linea tratteggiata è il bordo a cui arriva la stampante. Sotto leggi la misura sulla carta, e tra parentesi quanto è grande rispetto alla misura vera. Con più di un foglio, le frecce mostrano gli altri.
 
-A destra scegli come va tutto sui fogli. La scala, la posizione e il margine restano per la stampa successiva.
+A destra, nel primo riquadro, scegli come va tutto sui fogli. La scala, la posizione e il margine restano per la stampa successiva.
 
 - **Scala immagini** e **Scala PDF** (ognuna solo quando ci sono immagini, o PDF, da stampare):
   - **Nessuna**: la misura vera, rimpicciolita solo se è più grande della carta. I PDF partono così: un modulo A4 esce della stessa misura. Se la stampante non arriva fino al bordo del foglio, qualche millimetro ai bordi della pagina può non uscire.
@@ -35,7 +35,7 @@ A destra scegli come va tutto sui fogli. La scala, la posizione e il margine res
 
 Il foglio si gira sempre come l'immagine o la pagina.
 
-Con più di un foglio, **Fogli da stampare** dice quali:
+Con più di un foglio, il riquadro **Fogli da stampare** lì sotto dice quali:
 
 - **Tutti**.
 - **Solo la pagina aperta nel visore**, quando stampi da lì un file con più pagine.
@@ -50,7 +50,7 @@ Con più di 200 fogli la finestra dice che prepararli può essere lento e usare 
 - Di un'immagine animata il visore stampa il fotogramma mostrato, la griglia il primo.
 - Di un TIFF con più pagine, la griglia stampa tutte le pagine, una per foglio; dal visore all'inizio è scelta solo la pagina mostrata, e nella finestra Stampa puoi scegliere le altre. Ogni pagina esce con la sua misura e il suo verso.
 - Le miniature dentro un TIFF non contano come pagine. Di un file RAW o DNG si stampa un foglio solo.
-- Se una pagina non si può leggere, le altre si stampano lo stesso e un messaggio dice quante mancano.
+- Se una pagina non si può leggere, le altre si stampano lo stesso e un messaggio dice quante mancano. Se il telefono con i file viene scollegato o smette di rispondere, i fogli già letti si stampano, e il messaggio dice perché e quante immagini o pagine non sono state stampate. Lo stesso succede se il telefono torna bloccato.
 - I video, i file audio, i modelli 3D e i disegni CAD non si stampano: quando sono tra i file selezionati restano fuori, e la barra di stato dice quanti sono. Per stampare un modello o un disegno, salvalo prima come immagine con **Salva come…** (vedi [Salva come](save-as.md)).
 - Un'immagine aperta nell'editor si stampa dopo averla salvata e aver chiuso l'editor.
 - I PDF protetti da una password non si stampano dalla griglia, ed EyeCanSee lo dice: aprili nel visore, scrivi la password e stampali da lì.

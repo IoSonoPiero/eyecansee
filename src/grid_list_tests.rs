@@ -10,7 +10,7 @@ use crate::audit_family_1::{Harness, folder, own_folder};
 use crate::settings::{Settings, SortBy};
 
 /// The app in the details view on `dir`, in Italian, with what is drawn kept.
-fn details(dir: &Path) -> Harness {
+pub(crate) fn details(dir: &Path) -> Harness {
     let mut h = Harness::start_with(&format!("{}/", dir.display()), |s| s.view = View::Details);
     h.until(|a| a.items() > 0 && a.listing_pending.is_empty(), "the folder listed");
     h.app.i18n = crate::i18n::I18n::new("it");
@@ -34,12 +34,12 @@ fn mixed(name: &str) -> std::path::PathBuf {
 }
 
 /// The middle of the row at position `p` (".." is 0), `x` points from the left of the grid.
-fn row(h: &Harness, p: usize, x: f32) -> Pos2 {
+pub(crate) fn row(h: &Harness, p: usize, x: f32) -> Pos2 {
     h.app.grid_rect.unwrap().min + vec2(x, (p as f32 + 0.5) * ROW)
 }
 
 /// The titles drawn, from the left, each with where it is.
-fn titles(h: &Harness) -> Vec<(String, Rect)> {
+pub(crate) fn titles(h: &Harness) -> Vec<(String, Rect)> {
     let top = h.app.grid_rect.unwrap().top();
     let strip = Rect::from_x_y_ranges(h.app.grid_rect.unwrap().x_range(), top - TITLES..=top);
     let mut found: Vec<_> = h.painted.iter().filter(|(_, r)| strip.contains_rect(*r)).cloned().collect();
@@ -47,14 +47,14 @@ fn titles(h: &Harness) -> Vec<(String, Rect)> {
     found
 }
 
-fn click_title(h: &mut Harness, title: &str) {
+pub(crate) fn click_title(h: &mut Harness, title: &str) {
     let at = titles(h).into_iter().find(|(t, _)| t == title).unwrap_or_else(|| panic!("no title {title}")).1.center();
     h.click(at);
     h.until(|a| !a.files().is_empty(), "the folder sorted");
     h.frame(Vec::new());
 }
 
-fn names(app: &App) -> Vec<&str> {
+pub(crate) fn names(app: &App) -> Vec<&str> {
     (0..app.items()).filter_map(|i| app.item_path(i)).map(|p| p.trim_end_matches('/').rsplit('/').next().unwrap().to_string()).map(|n| &*n.leak()).collect()
 }
 
@@ -78,7 +78,7 @@ fn release(h: &mut Harness, at: Pos2) {
 }
 
 /// A click on a title sorts by it, ascending; a second one the other way; the item selected stays
-/// the same file; the folders first and, but by date, A-Z. The resolution is shown and does nothing.
+/// the same file; the folders first and, but by date, A-Z. The resolution: `pixel_order`.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn titles_sort() {
@@ -101,8 +101,6 @@ fn titles_sort() {
             assert_eq!(names(&h.app), wanted, "{title}, descending {desc}");
             assert_eq!(h.app.item_path(h.app.selected), kept, "{title}: another item selected");
         }
-        click_title(&mut h, "Risoluzione");
-        assert_eq!((h.app.settings.sort_by, h.app.settings.sort_desc), (by, false), "the resolution sorted");
     }
     // Another column after a descending one starts ascending; the date is the file's.
     click_title(&mut h, "Nome");
@@ -483,5 +481,161 @@ fn rows_for_a_screen_reader() {
     named("Lake, Cartella, ");
     named("Cartella superiore");
     let button = |label: &str| nodes.iter().any(|n| n.role() == accesskit::Role::Button && n.label() == Some(label));
-    assert!(button("Nome, Ordine crescente") && button("Dimensione") && !button("Risoluzione"));
+    assert!(button("Nome, Ordine crescente") && button("Dimensione") && button("Risoluzione"));
+}
+
+/// The rows (or the cells) move while the mouse is busy with one: a file that comes first, read by
+/// itself. What was begun stays with its file, never with the one that took its place: Delete of
+/// the right-click menu open, a press released after, the second click of a double one.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_mouse_stays_with_its_file() {
+    if own_folder("grid_list::tests::the_mouse_stays_with_its_file") {
+        return;
+    }
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    for view in [View::Details, View::Grid] {
+        let dir = folder(&format!("mouse-{view:?}"), &["m.png", "n.png", "o.png", "p.png"]);
+        let mut h = details(&dir);
+        h.app.set_view(view);
+        settle(&mut h);
+        let grid = h.app.grid_rect.unwrap();
+        let at = |h: &Harness, text: &str| h.painted.iter().find(|(t, r)| t == text && grid.contains_rect(*r)).unwrap_or_else(|| panic!("{view:?}: no {text}")).1.center();
+        let comes = |h: &mut Harness, name: &str| {
+            let n = h.app.files().len();
+            std::fs::copy(dir.join("p.png"), dir.join(name)).unwrap();
+            h.app.relist(h.app.dir.clone());
+            h.until(|a| a.files().len() == n + 1 && a.listing_pending.is_empty(), "the file that comes first");
+            h.frame(Vec::new());
+        };
+        let name = |p: Option<String>| p.map(|p| p.rsplit('/').next().unwrap().to_string());
+
+        // The menu.
+        let n = at(&h, "n.png");
+        h.click_with(n, PointerButton::Secondary);
+        comes(&mut h, "c.png");
+        assert_ne!(at(&h, "n.png"), n, "{view:?}: nothing moved");
+        let delete = h.painted.iter().find(|(t, _)| t == "Elimina…").expect("the menu closed").1.center();
+        h.click(delete);
+        let asked = h.app.delete_restore.delete_confirm.take().expect("no deletion asked");
+        assert_eq!(asked.paths.iter().map(|p| name(Some(p.clone())).unwrap()).collect::<Vec<_>>(), ["n.png"], "{view:?}: another file to delete");
+        settle(&mut h);
+
+        // A press, released once the rows moved: n.png is clicked.
+        h.click(at(&h, "p.png"));
+        settle(&mut h);
+        let n = at(&h, "n.png");
+        h.frame(vec![Event::PointerMoved(n)]);
+        h.frame(vec![button(n, true)]);
+        comes(&mut h, "b.png");
+        h.frame(vec![button(n, false)]);
+        h.frame(Vec::new());
+        assert_eq!(name(h.app.item_path(h.app.selected)).as_deref(), Some("n.png"), "{view:?}: another file clicked");
+        settle(&mut h);
+
+        // The second click falls on another file: a click on it, it does not open.
+        let n = at(&h, "n.png");
+        h.clock = Some(h.ctx.input(|i| i.time));
+        h.frame(vec![button(n, true), button(n, false)]);
+        comes(&mut h, "a.png");
+        h.frame(vec![button(n, true), button(n, false)]);
+        h.frame(Vec::new());
+        assert_eq!(h.app.viewing, None, "{view:?}: the file that came under the mouse opened");
+        assert_eq!(name(h.app.item_path(h.app.selected)).as_deref(), Some("m.png"), "{view:?}");
+        // Two on the same one open it.
+        h.clock = Some(h.ctx.input(|i| i.time) + 2.0);
+        let n = at(&h, "n.png");
+        h.frame(vec![Event::PointerMoved(n)]);
+        h.frame(vec![button(n, true), button(n, false)]);
+        h.frame(vec![button(n, true), button(n, false)]);
+        h.frame(Vec::new());
+        assert_eq!(name(h.app.viewing.map(|i| h.app.files()[i].path.clone())).as_deref(), Some("n.png"), "{view:?}: a double click");
+    }
+}
+
+/// CLIUNO: a frame so slow that both clicks of a double click are in it. On an item never clicked
+/// before they open it, in both views; not when one is on another item: two rows side by side, or
+/// a press begun on a file that has moved away since.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn two_clicks_in_one_frame_open() {
+    if own_folder("grid_list::tests::two_clicks_in_one_frame_open") {
+        return;
+    }
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    let viewing = |h: &Harness| h.app.viewing.map(|i| h.app.files()[i].path.rsplit('/').next().unwrap().to_string());
+    for view in [View::Details, View::Grid] {
+        let dir = folder(&format!("one-frame-{view:?}"), &["m.png", "n.png", "o.png", "p.png"]);
+        let mut h = details(&dir);
+        h.app.set_view(view);
+        settle(&mut h);
+        let grid = h.app.grid_rect.unwrap();
+        let at = |h: &Harness, text: &str| h.painted.iter().find(|(t, r)| t == text && grid.contains_rect(*r)).unwrap_or_else(|| panic!("{view:?}: no {text}")).1.center();
+
+        if view == View::Details {
+            // The end of a row and the start of the next, 4 points away: a double click for egui.
+            let edge = row(&h, 1, 100.0) + vec2(0.0, ROW / 2.0);
+            let (above, below) = (edge - vec2(0.0, 2.0), edge + vec2(0.0, 2.0));
+            h.frame(vec![Event::PointerMoved(below)]);
+            h.frame(vec![button(above, true), button(above, false), button(below, true), button(below, false)]);
+            h.frame(Vec::new());
+            assert_eq!(viewing(&h), None, "two rows clicked, one opened");
+            settle(&mut h);
+        }
+
+        // Pressed on n.png; let go, and clicked again, once m.png's place is taken and all moved.
+        let n = at(&h, "n.png");
+        h.frame(vec![Event::PointerMoved(n)]);
+        h.clock = Some(h.ctx.input(|i| i.time));
+        h.frame(vec![button(n, true)]);
+        std::fs::copy(dir.join("p.png"), dir.join("a.png")).unwrap();
+        h.app.relist(h.app.dir.clone());
+        h.until(|a| a.files().len() == 5 && a.listing_pending.is_empty(), "the file that comes first");
+        h.frame(Vec::new());
+        assert_ne!(at(&h, "n.png"), n, "{view:?}: nothing moved");
+        h.frame(vec![button(n, false), button(n, true), button(n, false)]);
+        h.frame(Vec::new());
+        assert_eq!(viewing(&h), None, "{view:?}: the file that came under the mouse opened");
+
+        h.clock = Some(h.ctx.input(|i| i.time) + 2.0);
+        let o = at(&h, "o.png");
+        h.frame(vec![Event::PointerMoved(o)]);
+        h.frame(vec![button(o, true), button(o, false), button(o, true), button(o, false)]);
+        h.frame(Vec::new());
+        assert_eq!(viewing(&h).as_deref(), Some("o.png"), "{view:?}: a double click in one frame");
+    }
+}
+
+/// The time of a frame with 5000 files, in both views, with no screen reader and with one: the
+/// arrow held down from the middle of the folder. Twice, which also prints what the child says.
+#[test]
+#[ignore = "a measure: by name, in --release"]
+fn grid_frames_measure() {
+    if crate::audit_family_1::own_folder_phases("grid_list::tests::grid_frames_measure", &[], &["first", "second"]) {
+        return;
+    }
+    const N: usize = 5000;
+    let names: Vec<String> = (0..N).map(|i| format!("n{i:04}.png")).collect();
+    let dir = folder("frames-measure", &names.iter().map(String::as_str).collect::<Vec<_>>());
+    for view in [View::Grid, View::Details] {
+        let mut h = Harness::start_with(&format!("{}/", dir.display()), |s| s.view = view);
+        // The threads that make the thumbnails would be measured too.
+        h.until_within(300, |a| a.items() == N && a.thumb_state.generated.len() == N, "the thumbnails made");
+        for reader in [false, true] {
+            if reader {
+                h.ctx.enable_accesskit();
+            }
+            (h.app.cursor, h.app.selected, h.app.scroll_to_selected) = (true, N / 2, true);
+            settle(&mut h);
+            let mut took: Vec<_> = (0..1000)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    h.key(Key::ArrowRight);
+                    start.elapsed()
+                })
+                .collect();
+            took.sort();
+            println!("{view:?}, screen reader {reader}: median {:?}, 95% under {:?}", took[500], took[950]);
+        }
+    }
 }

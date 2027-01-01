@@ -25,7 +25,7 @@ The last one is an alias from `~/.ssh/config`. Without a user, FTP logs in as `a
 
 ## Logging in with SFTP
 
-- EyeCanSee reads `~/.ssh/config` as ssh does (aliases, HostName, User, Port, IdentityFile; not ProxyJump), on Linux and on Windows.
+- EyeCanSee reads `~/.ssh/config` as ssh does (aliases, HostName, User, Port, IdentityFile), on Linux and on Windows.
 - It logs in with key files without a passphrase, or with the password. It never uses the system's SSH agent. For a key with a passphrase, save the server in the server manager.
 - A password typed in the address is tried first.
 - If the server refuses, **File > Open address…** opens with everything filled in, ready for the password; **Save and open** also keeps it among the saved servers. Why the server refused is written at the top of that window, and only there. With **Cancel** you stay on the server, which shows the start of the message in grey in the middle, and **F5** asks for the password again.
@@ -35,7 +35,7 @@ The last one is an alias from `~/.ssh/config`. Without a user, FTP logs in as `a
 
 - Browse, view, copy, move, rename, delete and convert as on the computer. Renames and moves, folders included, are done by the server itself, so they are quick.
 - Deleting moves the file into a hidden `.EyeCanSee-trash` folder next to it, unless you chose otherwise in the options (see [Deleting and the trash](delete.md)).
-- A changed image is first kept on this computer and then sent: if sending fails, the original on the server stays as it was, and a window offers **Try again**, **Save as…** and **Open the folder**.
+- A changed image is first kept on this computer and then sent: if sending fails, the original on the server stays as it was, and a window offers **Try again**, **Save as…** and **Open the folder**. If you do not save it, EyeCanSee asks again at the next start (see [Saving an edited image](editor-save.md)).
 - An image, a 3D model or a drawing opened again is read from its copy on this computer while it has not changed on the server: it is not downloaded again (see [Disks and USB sticks](devices.md)).
 - Videos play while they are read, a piece at a time, without being copied whole.
 - Changes made on the server by other programs do not show up by themselves: press **F5**.
@@ -45,5 +45,8 @@ The last one is an alias from `~/.ssh/config`. Without a user, FTP logs in as `a
 - Plain FTP is not encrypted: the password and the files travel in clear. Use FTPS or SFTP when the server offers them, above all outside your home network.
 - A server folder that no longer exists (moved, deleted, or reopened at startup) gives way to the saved server's folder, or to the folder where the server starts.
 - If an SFTP server stops answering, EyeCanSee drops that connection, usually after about 20 seconds of silence, and repeats the request on a new one.
+- If a copy to an SFTP server stops (**Cancel**, an error, EyeCanSee closed with the window's ✕), EyeCanSee removes at once what it had written of the file in progress. Only if EyeCanSee is closed by force or the server can no longer be reached, that piece can stay in the server's folder as a hidden file whose name contains `.eyecansee-paste-`. It also stays if the server does not allow deleting it. It is not a whole file, and EyeCanSee neither shows it nor removes it: you can delete it with a program that shows hidden files. On an FTP server half a file can stay under its own name.
+- If an FTPS server accepts the password but its folders do not open, open it with SFTP, if it has it.
+- If you closed EyeCanSee with **Close anyway** during a save and the original is missing, open its folder again: EyeCanSee gives it its name back. On an FTP server that does not list hidden files, look for it with the server's own file manager: its name starts with a dot and ends with `.eyecansee-old`. Rename it to get it back.
 - EyeCanSee keeps one connection per SFTP server, and up to four per FTP server.
 - To close the connection to a saved server, right-click it in the panel and choose **Close connection**.

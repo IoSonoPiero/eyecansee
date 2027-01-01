@@ -32,8 +32,10 @@
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
 #include <XCAFPrs_DocumentExplorer.hxx>
+#include <OSD_Parallel.hxx>
 #include <OSD_ThreadPool.hxx>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -45,6 +47,8 @@
 #ifdef __linux__
 #include <dirent.h>
 #endif
+
+#include "ecs_step_pieces.hpp"
 
 // What ecs_occt_read gives: 3 floats per vertex, 3 indices per triangle into them, 3 sRGB
 // bytes per triangle (meant only when `coloured`).
@@ -65,6 +69,10 @@ static Handle(TDocStd_Document) load(const char* path, int kind, std::string& er
     Handle(TDocStd_Document) doc;
     XCAFApp_Application::GetApplication()->NewDocument("BinXCAF", doc);
     if (kind == STEP) {
+        if (!EcsStepController::use(path)) {
+            error = "CAD engine: the STEP reader did not start";
+            return nullptr;
+        }
         STEPCAFControl_Reader reader;
         reader.SetColorMode(true);
         reader.SetNameMode(false);
@@ -185,7 +193,9 @@ class EcsThreads : public OSD_ThreadPool {
 
     class Start : public Launcher {
     public:
-        Start() : Launcher(*OSD_ThreadPool::DefaultPool(), -1) {}
+        // The pool is made here, of at most 32 threads: one for each processor, on a computer with
+        // hundreds their stacks took all the memory of the cap (audit 30/12, C30.d8).
+        Start() : Launcher(*OSD_ThreadPool::DefaultPool(std::min(32, OSD_Parallel::NbLogicalProcessors())), -1) {}
 
         // Every thread of the pool woken with a job that does nothing. False when one of them
         // does not exist: then it must never be waited for.

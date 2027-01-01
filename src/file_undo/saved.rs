@@ -14,7 +14,7 @@ use crate::source::{Deletion, Store};
 pub(crate) fn last(op: &Store, base: &str, path: &str, away: Option<Away>) -> Last {
     let Some(to) = on_disk(op, path) else { return Last::Saved("off-undo-save-remote") };
     let (Some(away), Some(stamp)) = (away, stamp(&to)) else { return Last::Saved("off-undo-save-gone") };
-    let entry = Entry { from: to.clone(), to, to_path: path.to_string(), from_path: path.to_string(), stamp: Some(stamp), replaced: Some(away) };
+    let entry = Entry { from: to.clone(), to, to_path: path.to_string(), from_path: path.to_string(), stamp: Some(stamp), replaced: Some(away), original: None };
     Last::Local(Record { cut: false, saved: true, to: op.clone(), to_base: base.to_string(), from_base: base.to_string(), entries: vec![entry] })
 }
 
@@ -40,9 +40,16 @@ fn swap_back(e: &Entry, trash: &Trash, how: Deletion) -> Result<(), Why> {
     }
     // The detail of `put_away` is "name\u{1}error".
     let saved = put_away(&e.to, how).map_err(|(id, detail)| trash_failed((id, detail.split_once('\u{1}').map_or(detail.clone(), |d| d.1.to_string()))))?;
-    bring_back(original, trash).inspect_err(|why| {
-        log!("undo of a save: {:?}: the original does not come back ({why:?}), the version saved does", e.to);
-        back_now(&saved);
+    bring_back(original, trash).map_err(|why| {
+        let back = back_now(&saved);
+        log!("undo of a save: {:?}: the original does not come back ({why:?}); the version saved: {back:?}", e.to);
+        let Err(saved) = back else { return why };
+        // The trash read again: `trash` is from before.
+        match (there(original, &Trash::read(std::iter::once(original))), saved == Why::InTrash) {
+            (true, true) => Why::BothInTrash,
+            (false, false) => why,
+            _ => Why::OneInTrash,
+        }
     })
 }
 
@@ -131,11 +138,39 @@ mod tests {
         }
         let r = swap_back(&e, &Trash::default(), Deletion::TrashFolder);
         let now = files(&dir);
+        // For good, never: refused with both still there.
+        let for_good = swap_back(&e, &Trash::default(), Deletion::Permanent);
+        let after = files(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(matches!(r, Err(Why::Failed(_))), "{r:?}");
         assert!(now.contains(&("a.pdf".into(), b"%PDF- saved".to_vec())) && now.iter().any(|f| f.1 == b"%PDF- the original"), "{now:?}");
-        // For good, never.
-        assert!(matches!(swap_back(&e, &Trash::default(), Deletion::Permanent), Err(Why::Changed | Why::Gone | Why::Failed(_))));
+        assert!(matches!(for_good, Err(Why::Failed(_))), "{for_good:?}");
+        assert_eq!(now, after);
+    }
+
+    /// RIMSOS: a folder takes the place once the version saved has gone, and neither comes back: said
+    /// with both in the trash, and with only the original or only the version saved there.
+    #[test]
+    fn a_save_whose_versions_stay_in_the_trash_says_so() {
+        let (original, version) = (b"%PDF- the original".to_vec(), b"%PDF- saved".to_vec());
+        for (what, why, stay) in [("both", Why::BothInTrash, vec![&original, &version]), ("original", Why::OneInTrash, vec![&original]), ("version", Why::OneInTrash, vec![&version])] {
+            let (dir, rec) = saved(what);
+            let e = rec.entries[0].clone();
+            let (taken, Some(Away::Folder { held, .. })) = (e.to.clone(), e.replaced.clone()) else { panic!("not in the trash folder") };
+            crate::source::arrived::LATE.lock().unwrap().push((e.to.join("away"), Box::new(move || {
+                std::fs::create_dir(taken).unwrap();
+                for f in std::fs::read_dir(held.parent().unwrap()).unwrap().map(|f| f.unwrap().path()) {
+                    if what != "both" && (f == held) == (what == "version") {
+                        std::fs::remove_file(f).unwrap();
+                    }
+                }
+            })));
+            let r = swap_back(&e, &Trash::default(), Deletion::TrashFolder);
+            let now = files(&dir);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(r, Err(why), "{what}");
+            assert!(now.len() == stay.len() && stay.iter().all(|v| now.iter().any(|f| f.1 == **v)), "{what}: {now:?}");
+        }
     }
 
     /// A phone, a server, an original deleted for good: Undo is off, and says why, instead of

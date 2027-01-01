@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::batch::Progress;
-use crate::source::Store;
+use crate::source::{ChunksIn, Store, same_form};
 
 /// Local files ffmpeg is writing right now: the folder watcher ignores their changes and the
 /// listing leaves them out, so no thumbnail is tried on a file half written (it was tried every
@@ -20,16 +20,6 @@ static WRITING: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::defau
 pub fn writing(path: &std::path::Path) -> bool {
     let writing = WRITING.lock().unwrap();
     !writing.is_empty() && writing.contains(&same_form(path))
-}
-
-/// The same path whoever wrote it: OpenDAL canonicalizes its root (on Windows `\\?\C:\…` with
-/// long names), the folder watcher and the temp folder do not (`C:\Users\RUNNER~1\…`). The
-/// folder canonicalized, the name kept: the file may not exist yet.
-fn same_form(path: &std::path::Path) -> PathBuf {
-    match (path.parent().and_then(|p| p.canonicalize().ok()), path.file_name()) {
-        (Some(dir), Some(name)) => dir.join(name),
-        _ => path.to_path_buf(),
-    }
 }
 
 /// The thumbnail of the video written into `file`, kept for `to` until the loader asks for it
@@ -121,7 +111,9 @@ pub(crate) async fn upload(out: &Store, to: &str, file: &std::path::Path, cancel
 }
 
 /// `upload`; `new`: under a name seen free, so an item that took it since is never replaced
-/// (`Store::write_chunks_as`): an error of the kind `AlreadyExists` (D17).
+/// (`replace::write_replacing`, which gives the file its name only once whole where it can): an error
+/// of the kind `AlreadyExists` (D17). A name the phone refuses keeps its id in the text of the error
+/// (`fault::refused_name`); any other error is its detail alone.
 pub(crate) async fn upload_as(out: &Store, to: &str, file: &std::path::Path, new: bool, cancelled: impl Fn() -> bool + Send + 'static, progress: impl Fn(f32) + Send + 'static) -> std::io::Result<()> {
     use std::io::Read;
     let size = std::fs::metadata(file)?.len();
@@ -151,12 +143,38 @@ pub(crate) async fn upload_as(out: &Store, to: &str, file: &std::path::Path, new
             progress(sent as f32 / size.max(1) as f32);
         }
     });
-    let r = out.write_chunks_as(to, size, rx, new, None).await.map_err(|(id, d)| match id {
+    let written = match new {
+        true => Box::pin(crate::replace::write_replacing(out, to, size, rx, Some(false), None, None)).await.map(drop),
+        false => out.write_chunks_as(to, size, rx, false, None).await,
+    };
+    let r = written.map_err(|(id, d)| match id {
         "error-exists" => std::io::Error::new(std::io::ErrorKind::AlreadyExists, d),
+        _ if crate::fault::REFUSED_NAME.contains(&id) => std::io::Error::other(format!("{id}\u{1}{d}")),
         _ => std::io::Error::other(d),
     });
     let _ = reader.await;
     r
+}
+
+/// `data`, a picture made in memory, 1 MB at a time, as `upload` sends a file: Cancel (`p`) is an
+/// error between two, and the bar goes `from` `to` (thousandths) as they are taken.
+pub(crate) fn pieces(data: bytes::Bytes, p: &Arc<Progress>, (from, to): (u32, u32)) -> ChunksIn {
+    const PIECE: usize = 1 << 20;
+    let ((tx, rx), p) = (tokio::sync::mpsc::channel(1), p.clone());
+    tokio::spawn(async move {
+        for at in (0..data.len()).step_by(PIECE) {
+            if p.cancel.load(Ordering::Relaxed) {
+                let _ = tx.send(Err(stopped())).await;
+                return;
+            }
+            // Before it is handed over: after the last one the bar may be the next picture's.
+            p.part.store(from + (u64::from(to - from) * at as u64 / data.len() as u64) as u32, Ordering::Relaxed);
+            if tx.send(Ok(data.slice(at..(at + PIECE).min(data.len())))).await.is_err() {
+                return;
+            }
+        }
+    });
+    rx
 }
 
 #[cfg(test)]

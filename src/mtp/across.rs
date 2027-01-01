@@ -115,9 +115,45 @@ fn left_at_work(e: &Error) -> bool {
 }
 
 /// Whether `e` is of a phone that answers nothing now: left at work, or gone. Nothing more is
-/// asked of it to tidy up (each call would wait for it again, 30 s or more).
-pub(super) fn unanswering(e: &Error) -> bool {
-    left_at_work(e) || e.0 == "error-phone-disconnected"
+/// asked of it to tidy up (each call would wait for it again, 30 s or more). Or the disk unplugged that
+/// stopped a work on many files (`stick::stops`), said in the same places.
+pub(crate) fn unanswering(e: &Error) -> bool {
+    left_at_work(e) || e.0 == "error-phone-disconnected" || e.1 == crate::stick::GONE
+}
+
+/// Why a work on many files stops at the error `e` of one of them, read or written in `places`: a
+/// phone among these is gone or answers nothing (`unanswering`), and each file left would be tried
+/// for nothing and listed with that same reason (P267, 26/12). An error that travelled as text has
+/// its id again (`turn::in_words`, `fault::job_failed`). One not known, as Windows may give, is a
+/// phone unplugged when that phone is no longer among the devices: it is asked nothing. `None`:
+/// `e` is of that file alone; always so without a phone.
+pub(crate) async fn stops(places: &[&source::Store], e: &Error) -> Option<Error> {
+    let phones: Vec<&Arc<Phone>> = places.iter().filter_map(|p| if let source::Store::Mtp(phone) = p { Some(phone) } else { None }).collect();
+    let (id, detail) = e;
+    let told = match *id {
+        "error-detail" => turn::in_words(detail).map(|id| (id, detail.clone())),
+        "batch-failed" => ["error-phone-disconnected", "error-phone-timeout"].into_iter().find(|id| detail.ends_with(&format!(": {id}\u{1}"))).map(|id| (id, String::new())),
+        _ => Some(e.clone()),
+    };
+    if let Some(told) = told.filter(|told| !phones.is_empty() && unanswering(told)) {
+        return Some(told);
+    }
+    for phone in phones {
+        let gone = if may_be_leaving(e) { phone.unplugged().await } else { matches!(*id, "error-detail" | "batch-failed") && !phone.listed() };
+        if gone {
+            log!("phone {}: {id} {detail:?}, and it is no longer among the devices: unplugged", phone.serial);
+            return Some(error(mtp_rs::Error::Disconnected));
+        }
+    }
+    None
+}
+
+/// Whether `e` may be of a phone leaving the list of devices just now, which is worth a wait
+/// (`Phone::unplugged`): no device, or a code of Windows mtp-rs has no name for ("HRESULT …"). Its
+/// other words after "device error: " are a response code ("GeneralError"): the phone answered, so it
+/// is there, and each file it refuses would wait for nothing.
+fn may_be_leaving((id, detail): &Error) -> bool {
+    *id == "error-no-device" || (*id == "error-detail" && detail.starts_with("device error: HRESULT "))
 }
 
 /// The error `e` of a wait for the phone, with the phone's events (`quiet`) left off when the
@@ -217,11 +253,23 @@ impl Phone {
 
     /// The free bytes of the storage of `path`, asked to the phone now (the ones read when it was
     /// opened are old): a big file through the computer checks there is room before it is read.
+    /// Windows (WPD, mtp-rs `read_storage_info`) gives a reading that failed as 0 bytes free of a
+    /// capacity of 0, and a phone unplugged during a copy was said full (Redmi Note 9 Pro, 26/12):
+    /// from a storage that had a capacity it is a call the phone did not answer (`heard`).
     pub async fn free_space(&self, path: &str) -> Result<u64, Error> {
         let (storage, _) = storages::find(self.storages().await?, path).ok_or((NOT_FOUND, path.to_string()))?;
         let (device, _) = self.open.get().ok_or((NOT_FOUND, path.to_string()))?;
-        let fresh = self.queued("storage_info", path, device.storage(storage.id())).await.map_err(error)?;
-        Ok(fresh.info().free_space)
+        let asked = async {
+            let now = device.storage(storage.id()).await?;
+            let (free, capacity) = (now.info().free_space, now.info().total_capacity);
+            #[cfg(test)]
+            let (free, capacity) = if turn::pulled(&self.serial).is_some() { (0, 0) } else { (free, capacity) };
+            if capacity == 0 && storage.info().total_capacity > 0 {
+                return Err(mtp_rs::Error::Io { message: "the storage was not read".into() });
+            }
+            Ok(free)
+        };
+        self.queued("storage_info", path, asked).await.map_err(error)
     }
 
     /// The size of `handle` (on `from`), asked to the phone.
@@ -248,8 +296,9 @@ impl Phone {
             let t = std::time::Instant::now();
             let found = match to.list_objects(parent).await {
                 Ok(objects) => objects.into_iter().map(|o| (o.filename, o.size, o.handle)).collect::<Vec<_>>(),
-                // The phone is still copying: this reading was given up too.
-                Err(e) => {
+                // The phone is still copying: this reading was given up too. Or it was unplugged.
+                Err(mut e) => {
+                    self.heard(what, path, &mut e).await;
                     log!("phone {}: {what} {path}: destination not read ({e}) in {:.1} s, at {:.0} s", self.serial, t.elapsed().as_secs_f32(), at.as_secs_f32());
                     return Err(e);
                 }
@@ -323,7 +372,11 @@ impl Phone {
                 (r, _) => r.map_err(|e| copy_error(e, path)),
             }
         };
-        let h = self.landed(made.await, flight, cancel.load(Ordering::Relaxed))?;
+        let h = match self.landed(made.await, flight, cancel.load(Ordering::Relaxed)) {
+            Ok(h) => h,
+            // Asked for its reason once its turn is let go (`queued_kept`).
+            Err(e) => return Err(self.unexplained(dir, e).await),
+        };
         log!("phone {}: copy {path} into {dir}: handle {} -> {}", self.serial, handle.0, h.0);
         if h == handle {
             return Err((NOT_MADE, path.to_string()));
@@ -388,6 +441,17 @@ mod tests {
         assert!(!unanswering(&e(unseen::UNSEEN)), "the phone is done: the hidden folder of the copy is removed");
         assert!(!unanswering(&e(NOT_MADE)) && !unanswering(&e("error-cancelled")));
         assert_eq!(kept_quiet(e(NOT_MADE), None), e(NOT_MADE));
+    }
+
+    /// P267: only an error that may be a cable just pulled waits for the phone to leave the list; a
+    /// file the phone refuses with a code of its own does not (made-up text of the code of Windows).
+    #[test]
+    fn a_file_refused_by_the_phone_is_not_waited_for() {
+        let said = |detail: &str| error(mtp_rs::Error::Other { detail: detail.into() });
+        assert!(may_be_leaving(&said("HRESULT 0x80004005: made up")) && may_be_leaving(&error(mtp_rs::Error::NoDevice)));
+        for code in ["GeneralError", "IncompleteTransfer", "Unknown(41217)"] {
+            assert!(!may_be_leaving(&said(code)), "{code}");
+        }
     }
 
     /// Audit T.2 (27/11, Windows): once Windows stopped waiting for a copy inside the phone (at

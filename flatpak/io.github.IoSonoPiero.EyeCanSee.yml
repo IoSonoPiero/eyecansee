@@ -28,6 +28,7 @@ finish-args:
   - --filesystem=xdg-run/gvfs       # phones mounted by gvfs (fallback when the direct connection fails)
   - --talk-name=org.gtk.vfs.*       # gvfs lets the phone go (mtp::gvfs_unmount)
   - --talk-name=org.kde.kiod6       # KDE keeps a phone opened in Dolphin: EyeCanSee asks kiod6 to quit, after the user's yes (mtp::kiod_quit)
+  - --talk-name=org.kde.ksmserver   # Plasma is asked whether the session is ending: its close then closes EyeCanSee from any page (window_close/session.rs)
   - --talk-name=org.a11y.Bus         # screen readers (AccessKit asks this name whether accessibility is on)
   - --filesystem=/run/udev:ro       # partitions not mounted yet (devices::external_disks)
   - --system-talk-name=org.freedesktop.UDisks2  # mount partitions with a click (devices::mount_dbus)
@@ -58,8 +59,8 @@ modules:
     license-files: [LICENSE, NOTICE]
     sources:
       - type: archive
-        url: https://github.com/ImageMagick/ImageMagick/archive/refs/tags/7.1.2-37.tar.gz
-        sha256: 197726f9d5834a74efcf31846edcada92ff9a939045916c1a2b267d5830fadb0
+        url: https://github.com/ImageMagick/ImageMagick/archive/refs/tags/7.1.2-38.tar.gz
+        sha256: 87b7fa4c3190143d77acf1ecf0006f2ac8b492bccbab018f7189ed0cc82e1605
 
   - name: eyecansee
     buildsystem: simple

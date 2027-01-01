@@ -1,0 +1,185 @@
+//! Why a picture was not decoded, for the works on many files (Convert…, Resize…, one PDF): a file
+//! damaged for certain is said in the user's language (`fault::JOB_UNREADABLE`), as a video FFmpeg
+//! cannot read, not with the library's text ("Format error decoding Jpeg: I/O errors Not enough
+//! bytes…"). Judged once, on the error of whichever reader gave it, not reader by reader.
+
+use std::error::Error;
+
+use image::error::ImageFormatHint;
+use image::{ImageError, ImageFormat};
+
+/// Why a picture was not decoded.
+#[derive(Debug)]
+pub struct Failed {
+    /// The reader's own text, or ours (`magick::MISSING`, `pixel_limit`…).
+    pub text: String,
+    /// The file is damaged for certain: neither a format not read nor a part of EyeCanSee missing.
+    pub damaged: bool,
+}
+
+impl From<String> for Failed {
+    fn from(text: String) -> Self {
+        Failed { text, damaged: false }
+    }
+}
+
+impl From<Failed> for String {
+    fn from(e: Failed) -> Self {
+        e.text
+    }
+}
+
+/// What a reader says, for certain, of data that ends too early or is not what it should be: the
+/// readers of JPEG and TIFF of `image`, then the one of WebP. The rest of their `ImageError::Decoding`
+/// is left as it is: it may be something they do not support, such as a JPEG with 12 bits per colour.
+const BROKEN_DATA: [&str; 6] = ["Not enough bytes", "Exhausted data", "Error decoding huffman values", "Error in decoding MCU", "compressed data is corrupt", "Corrupt bitstream"];
+
+impl Failed {
+    /// The error `e` of the file `bytes`. When in doubt it is not said damaged.
+    pub(super) fn of(e: &(dyn Error + Send + Sync + 'static), bytes: &[u8]) -> Self {
+        // Not known by its first bytes: it may be a format nobody here reads, under another name.
+        let known = image::guess_format(bytes).is_ok() || super::sniff(bytes).is_some();
+        Failed { text: e.to_string(), damaged: super::refused_raw(e) || known && (e.downcast_ref().is_some_and(certain) || heif_cut(e)) }
+    }
+}
+
+/// Whether `e` can only come from a damaged file.
+fn certain(e: &ImageError) -> bool {
+    match e {
+        // The file is all in memory: it ends before its picture does.
+        ImageError::IoError(e) => e.kind() == std::io::ErrorKind::UnexpectedEof,
+        // PNG and GIF have nothing they do not support among these; the others may.
+        ImageError::Decoding(e) if matches!(e.format_hint(), ImageFormatHint::Exact(ImageFormat::Png | ImageFormat::Gif)) => true,
+        ImageError::Decoding(e) => e.source().map(ToString::to_string).is_some_and(|why| BROKEN_DATA.iter().any(|w| why.contains(w))),
+        _ => false,
+    }
+}
+
+/// A HEIC or an AVIF that ends before its picture does, as libheif says it.
+#[cfg(feature = "heif")]
+fn heif_cut(e: &(dyn Error + Send + Sync + 'static)) -> bool {
+    use libheif_rs::{HeifError, HeifErrorCode, HeifErrorSubCode};
+    e.downcast_ref::<HeifError>().is_some_and(|e| matches!((e.code, e.sub_code), (HeifErrorCode::InvalidInput, HeifErrorSubCode::EndOfData)))
+}
+
+#[cfg(not(feature = "heif"))]
+fn heif_cut(_: &(dyn Error + Send + Sync + 'static)) -> bool {
+    false
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::decode::decode_full_with;
+
+    /// A made-up picture of 160 × 120 pixels, as a file of the format `f`.
+    pub(crate) fn made_up(f: ImageFormat) -> Vec<u8> {
+        let picture = image::RgbImage::from_fn(160, 120, |x, y| image::Rgb([(x * 7 + y * 13) as u8, (x * y) as u8, (x ^ y) as u8]));
+        let mut file = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut file, f).unwrap();
+        file.into_inner()
+    }
+
+    /// The JPEG `file` cut inside its header: there is nothing of the picture to show.
+    pub(crate) fn cut_header(file: &[u8]) -> Vec<u8> {
+        let tables = file.windows(2).position(|w| w == [0xFF, 0xC4]).unwrap();
+        file[..tables + 10].to_vec()
+    }
+
+    /// The made-up JPEG as if it had 12 bits per colour, which `image` does not read.
+    pub(crate) fn twelve_bits() -> Vec<u8> {
+        let mut file = made_up(ImageFormat::Jpeg);
+        let frame = file.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
+        file[frame + 4] = 12;
+        file
+    }
+
+    /// The made-up TIFF as if compressed in a way (65000) nobody knows.
+    pub(crate) fn unknown_compression() -> Vec<u8> {
+        let mut file = made_up(ImageFormat::Tiff);
+        let tag = file.windows(8).position(|w| w == [3, 1, 3, 0, 1, 0, 0, 0]).expect("the tag Compression");
+        file[tag + 8..tag + 10].copy_from_slice(&65000u16.to_le_bytes());
+        file
+    }
+
+    fn failed(bytes: &[u8], name: &str) -> Failed {
+        decode_full_with(bytes, name, &|_| None).map(|i| i.width()).expect_err(name)
+    }
+
+    /// The common formats cut in half (a JPEG inside its header), and a PNG broken in the middle:
+    /// damaged, whatever the reader's words.
+    #[test]
+    fn files_cut_are_damaged() {
+        let jpeg = made_up(ImageFormat::Jpeg);
+        assert!(failed(&cut_header(&jpeg), "a.jpg").damaged);
+        for (f, name) in [(ImageFormat::Png, "a.png"), (ImageFormat::Tiff, "a.tif"), (ImageFormat::Gif, "a.gif"), (ImageFormat::Bmp, "a.bmp"), (ImageFormat::WebP, "a.webp")] {
+            let file = made_up(f);
+            let e = failed(&file[..file.len() / 2], name);
+            assert!(e.damaged, "{name}: {}", e.text);
+        }
+        let mut png = made_up(ImageFormat::Png);
+        let half = png.len() / 2;
+        png[half..half + 40].fill(0xFF);
+        assert!(failed(&png, "a.png").damaged);
+        // Known by its content: under another name too.
+        assert!(failed(&png[..half], "a.jpg").damaged);
+    }
+
+    /// A TIFF that says many more rows than the file has: the error of its own reader, and the file
+    /// never goes to ImageMagick, which asks for the memory of the whole picture first. A TIFF that
+    /// the first reader does not know still goes there.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn a_tiff_with_rows_outside_the_file_goes_to_no_other_reader() {
+        const ROWS: u16 = 257;
+        const ROWS_PER_STRIP: u16 = 278;
+        let set = |file: &mut [u8], tag: u16, v: u32| {
+            let head = [&tag.to_le_bytes()[..], &[4, 0, 1, 0, 0, 0]].concat();
+            let at = file.windows(8).position(|w| w == head).expect("the tag");
+            file[at + 8..at + 12].copy_from_slice(&v.to_le_bytes());
+        };
+        let let_in = || crate::decode::magick::LET_IN.get();
+        let good = made_up(ImageFormat::Tiff);
+        let before = let_in();
+        for (tags, says, damaged) in [(&[ROWS][..], "nconsistent", false), (&[ROWS, ROWS_PER_STRIP], "failed to fill whole buffer", true)] {
+            let mut file = good.clone();
+            tags.iter().for_each(|tag| set(&mut file, *tag, 20_000));
+            for name in ["a.tif", "a.jpg"] {
+                let e = failed(&file, name);
+                assert!(e.text.contains(says) && e.damaged == damaged, "{name}: {}, {}", e.text, e.damaged);
+            }
+        }
+        assert_eq!(let_in(), before, "given to ImageMagick");
+        failed(&unknown_compression(), "a.tif");
+        assert!(let_in() > before);
+    }
+
+    #[cfg(feature = "heif")]
+    #[test]
+    fn an_avif_cut_is_damaged() {
+        let picture = image::load_from_memory(&made_up(ImageFormat::Png)).unwrap();
+        let o = crate::encode::Options { format: crate::encode::Format::Avif, ..Default::default() };
+        let file = crate::encode::Original::with_meta(picture, &[]).encode(&o).unwrap();
+        let e = failed(&file[..file.len() / 2], "a.avif");
+        assert!(e.damaged, "{}", e.text);
+    }
+
+    /// What is not damaged, or may not be: with ImageMagick missing, so that nothing else reads it.
+    #[test]
+    fn the_others_are_not_damaged() {
+        let _missing = crate::decode::pretend_magick_missing();
+        let large = crate::decode::tests::audit_png(60000, 60000);
+        for (what, bytes, name) in [
+            ("12 bits per colour", twelve_bits(), "a.jpg"),
+            ("a compression nobody knows", unknown_compression(), "a.tif"),
+            ("a text called .jpg", b"made up".to_vec(), "a.jpg"),
+            ("a text called .png", b"made up".to_vec(), "a.png"),
+            ("too large", large, "a.png"),
+            ("a RAW photo of zeros", vec![0; 4096], "a.cr3"),
+            ("a format only ImageMagick reads", b"id=ImageMagick made up".to_vec(), "a.miff"),
+        ] {
+            let e = failed(&bytes, name);
+            assert!(!e.damaged, "{what}: {}", e.text);
+        }
+    }
+}

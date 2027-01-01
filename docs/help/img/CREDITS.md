@@ -2,14 +2,14 @@
 
 The pictures of the guide (`docs/help/img/*.webp`, and those of each language in `docs/help/img/<language>/`) and of the tips at startup (`docs/tips/`) are screenshots of EyeCanSee, taken by the program itself (`tools/shots.sh`, the scenes in `tools/shots/`) in a home folder made for them. Every photo, video, 3D model and drawing they show, thumbnails in the grids included, is listed here with its author, licence and source. None of these licences asks for attribution; the authors are named as a courtesy.
 
-Licences, checked on 2026-11-10 on the pages linked below:
+Licences, checked on 2026-11-10 (those of the two panoramas on 2026-11-22) on the pages linked below:
 
 - **PD**: public domain.
 - **CC0**: [Creative Commons Zero 1.0](https://creativecommons.org/publicdomain/zero/1.0/), public domain dedication.
 
 ## Photos
 
-In `Pictures/Holiday`, on a phone in `DCIM/EyeCanSee-guida` (the `phone` pictures) and, eight of them and Moth in its trash, in `Pictures` on the external disk (the pictures of the trash strip). Some are copied with other names: in `Pictures/Phone backup`, `IMG_0001.jpg`, `IMG_0002.jpg`, `IMG_0003.jpg` are Moth, Iceberg and Sunset; on the USB stick, `IMG_0101.jpg` to `IMG_0108.jpg` are Lake Sherburne, North Cascades, Grand Canyon, Wilder Kaiser, Apple blossoms, Quebec City, Iceberg and Moth. `Brochure.pdf` in `Documents` (the `pdf` pictures) has Quebec City, Denali, Orchid and Iceberg, one on each page. From Wikimedia Commons, resized to 1920 pixels wide, except `Lake Garda.dng`.
+In `Pictures/Holiday`, on a made-up phone (the `phone` pictures: the folder `DCIM/Camera`, ten of the photos with a phone's names) and, eight of them and Moth in its trash, in `Pictures` on the external disk (the pictures of the trash strip). Some are copied with other names: in `Pictures/Phone backup`, `IMG_0001.jpg`, `IMG_0002.jpg`, `IMG_0003.jpg` are Moth, Iceberg and Sunset; on the USB stick, `IMG_0101.jpg` to `IMG_0108.jpg` are Lake Sherburne, North Cascades, Grand Canyon, Wilder Kaiser, Apple blossoms, Quebec City, Iceberg and Moth. `Brochure.pdf` in `Documents` (the `pdf` pictures) has Quebec City, Denali, Orchid and Iceberg, one on each page. From Wikimedia Commons, resized to 1920 pixels wide (`Orchid.jpg` is 1749), except `Lake Garda.dng`.
 
 | Name in the pictures | Author | Licence | Source |
 |---|---|---|---|
@@ -39,7 +39,7 @@ In `Pictures/Panoramas`, for the 360° view of the viewer. With their Photo Sphe
 
 ## Videos
 
-In `Videos` and `Pictures/Holiday`, from Wikimedia Commons.
+In `Videos` and `Pictures/Holiday`, from Wikimedia Commons; in `Documents/Lesson` and `Documents/Film`, `Bees, in chapters.mkv` and `Bees, with subtitles.mkv` are Bees on flowers.
 
 | Name in the pictures | Author | Licence | Source |
 |---|---|---|---|
@@ -67,4 +67,4 @@ In `Documents/3D models`, from the [Khronos glTF Sample Assets](https://github.c
 
 The home folder (`/home/demo`) and its folder names, the servers "Photo archive" and "Home NAS" (`example.com`, user `demo`), the USB stick "USB STICK" and the external disk "BACKUP" (folders in memory that the program takes for disks), the bookmarks and the dates of the files.
 
-The icons of the interface are part of EyeCanSee: [Lucide](https://lucide.dev), ISC licence (`assets/icons/lucide/LICENSE-lucide.txt`).
+The icons of the interface are part of EyeCanSee: [Lucide](https://lucide.dev), ISC and MIT licences (`assets/icons/lucide/LICENSE-lucide.txt`).

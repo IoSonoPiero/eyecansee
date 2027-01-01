@@ -18,6 +18,12 @@ pub(crate) struct Status {
     /// The video that said `status_note` and what it said (subtitles chosen, frames kept): the
     /// note goes once the viewer leaves that video (`video_subs::video_note_left`).
     pub(crate) video_note: Option<(String, String)>,
+    /// The error of a work that failed, as the error bar was given it, and the addresses it is of
+    /// (`App::say_failed`).
+    pub(crate) failed_said: Option<(String, Vec<String>)>,
+    /// What the error bar said last of the home folder opened in place of one out of reach, and the
+    /// address of that place (`App::go_home_saying`, `place_root`).
+    pub(crate) home_said: Option<(String, String)>,
 }
 
 impl App {
@@ -136,13 +142,14 @@ impl App {
     }
 
     /// The top edge of the open panel, dragged up or down: its height, kept as a part of the window.
+    /// For the mouse only: Tab does not stop on it.
     fn meta_resize(&mut self, ui: &Ui) {
         let top = ui.max_rect().top() - ui.spacing().item_spacing.y;
         let edge = Rect::from_x_y_ranges(ui.max_rect().x_range(), top - 4.0..=top + 4.0);
-        let drag = ui.interact(edge, egui::Id::unique("meta-resize"), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeVertical);
-        if drag.dragged() {
+        let drag = ui.interact(edge, egui::Id::unique("meta-resize"), Sense::DRAG).on_hover_cursor(egui::CursorIcon::ResizeVertical);
+        if let Some(d) = crate::input_hook::drag_moved(ui, &drag) {
             let window = ui.ctx().content_rect().height();
-            let size = self.meta_size(ui.ctx()) - drag.drag_delta().y;
+            let size = self.meta_size(ui.ctx()) - d.y;
             self.settings.meta_size = size.clamp(META_MIN.min(window / 2.0), window / 2.0) / window;
         }
         if drag.drag_stopped() {
@@ -265,6 +272,9 @@ impl App {
                 rows.insert(at, (self.i18n.t(label), self.meta_value("meta-taken", taken)));
             }
         }
+        if crate::decode::is_encrypted(&f.path) {
+            ui.label(self.i18n.t("crypt-tip"));
+        }
         let font = egui::FontId::new(egui::TextStyle::Body.resolve(ui.style()).size, egui::FontFamily::Name(crate::fonts::BOLD.into()));
         let color = ui.visuals().text_color();
         // The labels' column as wide as the longest label, each one right-aligned in it.
@@ -287,9 +297,13 @@ impl App {
 
     /// The frame or page shown of the open file, in the status bar: of a PDF with the arrows and
     /// the number to type over (`pdf_page`, #396); an animation's or a TIFF's as a text.
-    fn place_status(&self, ui: &mut Ui, path: &str) {
+    /// Nothing until the file is `there`, but the place of a PDF's.
+    fn place_status(&self, ui: &mut Ui, path: &str, there: bool) {
         #[cfg(feature = "pdf")]
         if self.pdf_page_status(ui, path) {
+            return;
+        }
+        if !there {
             return;
         }
         if let Some((id, place)) = self.frames_status(path) {
@@ -307,7 +321,34 @@ impl App {
         }
         #[cfg(not(feature = "pdf"))]
         let _ = path;
+        self.pixels_text([w, h])
+    }
+
+    fn pixels_text(&self, [w, h]: [u32; 2]) -> String {
         self.i18n.t_args("convert-pixels", &[("w", &w.to_string()), ("h", &h.to_string())])
+    }
+
+    /// The size of a picture or a video in the status bar, its place kept before it is known.
+    fn pixels_status(&self, ui: &mut Ui, size: Option<String>) {
+        crate::bar_rows::kept(ui, size.as_deref(), &self.pixels_text([10000; 2]));
+    }
+
+    /// A 3D model in the status bar of the viewer: its triangles, what its reader did differently,
+    /// the frames a second while it moves, the zoom and the section.
+    fn model_status(&self, ui: &mut Ui) {
+        let mesh = self.viewed_mesh().map(|(_, mesh)| mesh);
+        let triangles = |n: usize| self.i18n.t_args("model-triangles", &[("n", &n.to_string())]);
+        crate::bar_rows::kept(ui, mesh.as_ref().map(|m| triangles(m.tris.len())).as_deref(), &triangles(1_000_000));
+        if let Some(mesh) = &mesh {
+            self.model_warnings(ui, mesh);
+        }
+        // Its place also while the model is still: it comes with the first frames drawn.
+        let fps = mesh.as_ref().and_then(|_| self.model_fps()).map(|n| fps_text(&self.i18n, &n.to_string()));
+        crate::bar_rows::kept(ui, fps.as_deref(), &fps_text(&self.i18n, "000"));
+        crate::bar_rows::kept(ui, mesh.as_ref().map(|_| format!("{:.0}%", self.zoom_shown * 100.0)).as_deref(), "0000%");
+        if mesh.is_some() {
+            self.section_bar(ui);
+        }
     }
 
     /// Status bar of the viewer, like the grid's: name, position, pixels, size on disk, date
@@ -318,7 +359,6 @@ impl App {
     pub(crate) fn viewer_status(&self, ui: &mut Ui, current: usize) -> ([Option<egui::Response>; 3], Option<crate::zoom::Ask>) {
         let files = self.files();
         let Some(f) = files.get(current) else { return ([None, None, None], None) };
-        let mut zoom_on = false;
         ui.visuals_mut().override_text_color = Some(Color32::WHITE);
         let top_copy = self.measure_row(ui);
         // On more rows in a narrow window (`bar_rows`): the date went under Keys at 520 px.
@@ -331,55 +371,41 @@ impl App {
             }
             ui.label(source::shown(&f.path));
             ui.separator();
-            ui.label(format!("{} / {}", current + 1, files.len()));
-            if let Some((_, mesh)) = self.viewed_mesh() {
-                ui.separator();
-                ui.label(self.i18n.t_args("model-triangles", &[("n", &mesh.tris.len().to_string())]));
-                self.model_warnings(ui, &mesh);
-                if let Some(fps) = self.model_fps() {
-                    ui.separator();
-                    crate::bar_rows::steady(ui, &fps_text(&self.i18n, &fps.to_string()), &fps_text(&self.i18n, "000"));
-                }
-                ui.separator();
-                crate::bar_rows::steady(ui, &format!("{:.0}%", self.zoom_shown * 100.0), "0000%");
-                self.section_bar(ui);
+            // As in the title: it was "5 / 8" with "4 of 6" there, in a folder with encrypted files.
+            let (at, total) = self.viewer_place(current);
+            crate::bar_rows::steady(ui, &format!("{at} / {total}"), &format!("{total} / {total}"));
+            // The picture (or the page) shown; `None` for what has no zoom beside Keys. What comes
+            // with the file has its place, blank, before it is read (`bar_rows::kept`, D316).
+            let mut picture = None;
+            if crate::model::is_model(&f.path) {
+                self.model_status(ui);
             } else if crate::cad::is_cad(&f.path) {
                 self.cad_status(ui, current);
-            } else if let Some(Ok(tex)) = self.full.get(&current) {
+            } else if crate::decode::is_video(&f.path) {
+                self.pixels_status(ui, self.video_size().map(|size| self.pixels_text(size)));
+            } else if !crate::decode::is_played(&f.path) {
+                let shown = self.full.get(&current).and_then(|r| r.as_ref().ok());
                 // Its own size, as the metadata panel: not the reduced one beyond 8192 px, nor the
                 // 2048 px an SVG is drawn at.
-                let [w, h] = self.own_sizes.get(&f.path).copied().unwrap_or_else(|| tex.resolution().map(|n| n as u32));
-                let size = if self.turn.sideways() { [h, w] } else { [w, h] };
-                ui.separator();
-                ui.label(self.size_text(&f.path, size));
-                zoom_on = true;
-                self.place_status(ui, &f.path);
+                let size = shown.map(|tex| {
+                    let [w, h] = self.own_sizes.get(&f.path).copied().unwrap_or_else(|| tex.resolution().map(|n| n as u32));
+                    self.size_text(&f.path, if self.turn.sideways() { [h, w] } else { [w, h] })
+                });
+                self.pixels_status(ui, size);
+                self.place_status(ui, &f.path, shown.is_some());
+                picture = Some(shown.is_some());
             }
-            if let Some([w, h]) = self.video_size() {
-                ui.separator();
-                ui.label(self.i18n.t_args("convert-pixels", &[("w", &w.to_string()), ("h", &h.to_string())]));
-            }
-            if self.turn_changed() {
-                ui.separator();
-                ui.label(crate::theme::alert(self.i18n.t(if self.preparing.as_ref() == Some(&f.path) {
-                    "status-preparing"
-                } else if self.saving.contains(&f.path) {
-                    "status-saving"
-                } else {
-                    "status-modified"
-                })));
-            }
+            self.save_status(ui, &f.path);
             ui.separator();
             ui.label(self.human_size(f.size));
             let taken = match &self.meta {
                 Some((i, Ok(Some(m)))) if *i == current && m.page().is_none_or(|(at, _)| at == self.page_last_shown(&f.path)) => m.fields.iter().find(|(_, l, _)| *l == "meta-taken").map(|(_, l, v)| self.meta_value(l, v)),
                 _ => None,
             };
-            if let Some(date) = taken.or_else(|| self.file_date(&f.modified)) {
-                ui.separator();
-                ui.label(date);
-            }
-            self.status_buttons(ui, current, zoom_on)
+            // The date taken, read after the picture, in the place of the file's.
+            let widest = shown_value(&self.i18n, "meta-taken", "2000-10-20 00:00:00");
+            crate::bar_rows::kept(ui, taken.or_else(|| self.file_date(&f.modified)).as_deref(), &widest);
+            self.status_buttons(ui, current, picture)
         });
         if top_copy.is_some() {
             buttons[2] = top_copy;
@@ -391,7 +417,10 @@ impl App {
     /// and the zoom.
     fn cad_status(&self, ui: &mut Ui, current: usize) {
         // A drawing has no pixels: its own size, in its unit.
-        for text in [self.cad_size_text(current), self.cad_sheet_name(current), self.compare_text(current)].into_iter().flatten() {
+        // Never more digits than here (`cad::readable`), nor a longer unit.
+        let widest = crate::cad::size_text(9999.0, 9999.0, &self.i18n.t("cad-units"), "");
+        crate::bar_rows::kept(ui, self.cad_size_text(current).as_deref(), &widest);
+        for text in [self.cad_sheet_name(current), self.compare_text(current)].into_iter().flatten() {
             ui.separator();
             ui.label(text);
         }
@@ -399,8 +428,7 @@ impl App {
             ui.separator();
             ui.label(crate::theme::alert(warning));
         }
-        ui.separator();
-        ui.label(format!("{:.0}%", self.zoom_shown * 100.0));
+        crate::bar_rows::kept(ui, Some(&format!("{:.0}%", self.zoom_shown * 100.0)), "0000%");
     }
 
     /// What the model's reader did differently from the file (a glTF node with two parents,
@@ -432,10 +460,11 @@ impl App {
         copy.inner
     }
 
-    /// The right of the viewer's status bar: Keys, on a picture (`zoom_on`) the zoom group beside
-    /// it (#152), Layers on a drawing with layers, and while measuring the results (or how to go
-    /// on) with Copy. Together they go on a row of their own when they do not fit (`bar_rows`).
-    fn status_buttons(&self, ui: &mut Ui, current: usize, zoom_on: bool) -> ([Option<egui::Response>; 3], Option<crate::zoom::Ask>) {
+    /// The right of the viewer's status bar: Keys, on a `picture` the zoom group beside it
+    /// (#152; its place alone until the picture is there, `Some(false)`), Layers on a drawing with
+    /// layers (its place on the others), and while measuring the results (or how to go on) with
+    /// Copy. Together they go on a row of their own when they do not fit (`bar_rows`).
+    fn status_buttons(&self, ui: &mut Ui, current: usize, picture: Option<bool>) -> ([Option<egui::Response>; 3], Option<crate::zoom::Ask>) {
         // On the right, out of the way: the keys, listed when asked. Blue on white (`bar_text`).
         let button = |id: &str| crate::icons::bar_text(ui, self.i18n.t(id));
         let (layers, copy) = (button("cad-layers-title"), button("measure-copy"));
@@ -443,14 +472,16 @@ impl App {
         // A PDF with layers too (PDF38).
         #[cfg(feature = "pdf")]
         let layers_on = layers_on || self.pdf_layers().is_some();
+        // What may have them, known only once read: the button's place, blank (D316).
+        let may_layers = self.files().get(current).is_some_and(|f| crate::cad::is_cad(&f.path) || crate::decode::is_pdf(&f.path));
         let measure = self.measure_parts();
         crate::bar_rows::right_end(ui, "viewer-status", |ui| {
             let keys = self.keys_hint(current).map(|_| self.keys_button(ui));
-            let zoom = zoom_on.then(|| {
-                ui.separator();
-                self.zoom_group(ui)
+            let zoom = picture.and_then(|there| {
+                ui.add_visible(there, egui::Separator::default());
+                self.zoom_group(ui, there)
             });
-            let layers = layers_on.then(|| ui.add(layers).on_hover_text(self.i18n.t("key-layers")));
+            let layers = may_layers.then(|| ui.add_visible(layers_on, layers).on_hover_text(self.i18n.t("key-layers"))).filter(|_| layers_on);
             // While measuring: the results (or how to go on) take the room left, Copy beside.
             // The results on a row of their own (`measure_row`) when they did not fit here last time.
             let fits = ui.data(|d| d.get_temp::<bool>(measure_fits_id())).unwrap_or(true);
@@ -469,10 +500,10 @@ impl App {
                 }
                 if fits {
                     ui.separator();
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(job).truncate()).on_hover_text(crate::measure_view::joined(&parts)));
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| crate::theme::one_line(ui, job, crate::measure_view::joined(&parts)));
                 }
             }
-            (([keys, layers, copy], zoom.flatten()), need)
+            (([keys, layers, copy], zoom), need)
         })
     }
 
@@ -540,7 +571,10 @@ fn file_rows(i18n: &I18n, f: &source::File, meta: Option<&meta::Meta>) -> Vec<(&
     let t = |id: &str| i18n.t(id);
     let field = |label: &str| meta.and_then(|m| m.fields.iter().find(|(_, l, _)| *l == label).map(|(_, _, v)| v.clone()));
     let pixels = field("meta-width").zip(field("meta-height")).map(|(w, h)| format!("{w} × {h} {}", t("unit-px")));
-    let size = format!("{} ({} {})", human::size(i18n, f.size), grouped(f.size, &t("thousands-separator")), t("meta-bytes"));
+    let mut size = human::size(i18n, f.size);
+    if f.size >= 1024 {
+        size += &format!(" ({} {})", grouped(f.size, &t("thousands-separator")), human::bytes_word(i18n, f.size));
+    }
     let pages = meta.and_then(|m| m.page()).filter(|(_, total)| *total > 1);
     let pages = pages.map(|(at, total)| i18n.t_args("meta-pages-of", &[("total", &total.to_string()), ("n", &(at + 1).to_string())]));
     let rows = [
@@ -612,7 +646,40 @@ fn grouped(n: u64, sep: &str) -> String {
 }
 
 #[cfg(test)]
+mod bar_rows_tests;
+
+#[cfg(test)]
+mod bar_tests;
+
+#[cfg(test)]
 mod tests {
+    /// The panel dragged by its top edge is as high as where the button is let go, also when the last
+    /// move comes in one frame with it and the pointer goes on: that move was lost.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn height_let_go_in_a_slow_frame() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui::{Event, Id, Modifiers, PointerButton, vec2};
+        if own_folder("meta_panel::tests::height_let_go_in_a_slow_frame") {
+            return;
+        }
+        let mut h = Harness::new(&folder("meta-slow", &["a.png"]));
+        h.app.show_meta(crate::meta::Group::File, true);
+        (h.app.settings.meta_collapsed, h.app.settings.meta_size) = (false, 0.25);
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        let start = h.app.meta_size(&h.ctx);
+        let at = h.ctx.read_response(Id::unique("meta-resize")).expect("no edge of the panel").rect.center();
+        let up = |by: f32| at - vec2(0.0, by);
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        for e in [Event::PointerMoved(at), button(at, true), Event::PointerMoved(up(20.0))] {
+            h.frame(vec![e]);
+        }
+        h.frame(vec![Event::PointerMoved(up(50.0)), button(up(50.0), false), Event::PointerMoved(up(90.0))]);
+        h.frame(Vec::new());
+        let now = h.app.meta_size(&h.ctx);
+        assert!((now - start - 50.0).abs() < 0.5, "from {start} to {now}, not 50 more");
+    }
+
     /// Audit 4.16: the units of the frames a second come from the language files, the text as
     /// before; a value saved with its unit by an earlier version is shown the same.
     #[test]
@@ -663,6 +730,9 @@ mod tests {
         let en = I18n::new("en");
         let row = |label: &str, value: &str| (label.to_string(), value.to_string());
         assert_eq!(super::file_hint(&en, &f, None), [row("Name", "a rather long holiday name.jpg"), row("Size", "3.9\u{a0}MB (4,089,123 bytes)")]);
+        let bytes = |i18n: &I18n, size| super::file_hint(i18n, &crate::source::File { size, ..f.clone() }, None).remove(1).1;
+        assert_eq!([0, 1, 2].map(|n| bytes(&en, n)), ["0\u{a0}bytes", "1\u{a0}byte", "2\u{a0}bytes"], "once, under 1 KB");
+        assert_eq!(bytes(&I18n::new("it"), 1), "1\u{a0}byte");
         let meta = Meta { fields: vec![(Group::Image, "meta-width", "4000".into()), (Group::Image, "meta-height", "3000".into())], gps: None };
         let it = I18n::new("it");
         let dated = crate::source::File { modified: "1776333600".into(), ..f };

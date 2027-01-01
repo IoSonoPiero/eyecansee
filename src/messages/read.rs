@@ -62,6 +62,12 @@ impl App {
                 Some(size) => self.own_sizes.insert(name.clone(), size),
                 None => self.own_sizes.remove(&name),
             };
+            // Come after the viewer was closed (24/12): kept, it stayed in memory until the viewer
+            // opened again, which reads it again (`prefetch_full`). A slideshow shows it, but models.
+            if self.viewing.is_none() && (self.show.is_none() || crate::model::is_model(&name)) {
+                log!("image {index} {name:?}: come after the viewer was closed, let go");
+                return;
+            }
             let tex = image.map(|img| Picture::new(ctx, &name, img, halves));
             self.full.insert(index, tex);
             self.frames.first_drawn(&name);
@@ -112,7 +118,7 @@ impl App {
         self.meta = Some((index, meta));
     }
 
-    /// An error reading the details of the file `index`, as the panel says it (defect 5 of winvm,
+    /// An error reading the details of the file `index`, as the panel says it (defect 5 seen on Windows 11,
     /// 9/12: OpenDAL's text was shown): one of the source, sent with its Fluent id
     /// (`id\u{1}detail`), in the user's words, the share out of reach with its folder
     /// (`fault::unreached`); ours of `TOLD`, and any other text, as they came (`I18n::told`).
@@ -132,13 +138,40 @@ impl App {
     pub(super) fn on_info(&mut self, file: File, info: Option<crate::thumb_details::Info>) {
         let v = crate::thumb_details::version(&file);
         let Some(info) = info else {
-            let made = self.files().iter().position(|f| crate::thumb_details::version(f) == v).is_some_and(|i| self.thumb_state.generated.contains(&i));
+            let made = self.files().iter().position(|f| (&f.path, f.size, &f.modified) == (&file.path, file.size, &file.modified)).is_some_and(|i| self.thumb_state.generated.contains(&i));
             if made && self.thumb_state.info_retried.insert(v.clone()) {
                 self.thumb_state.info_asked.remove(&v);
             }
             return;
         };
         self.thumb_state.thumb_infos.insert(v, info);
+    }
+
+    /// What the viewer is to hold: the pictures around the one shown, or nothing once it is closed.
+    pub(crate) fn hold_for_viewer(&mut self) {
+        match self.viewing {
+            Some(_) if self.closing_itself() => {}
+            Some(current) => self.prefetch_full(current),
+            None => self.beside_pictures_go(),
+        }
+    }
+
+    /// With the viewer closed, what comes with a file's picture for the viewer alone (its model or
+    /// drawing, its frames or pages, the video of a motion photo, its panorama) goes once that
+    /// picture came (24/12): kept, it stayed in memory until the viewer opened again. Not before:
+    /// opened again meanwhile, the file is not read again, and would be without it. A slideshow
+    /// shows none of it.
+    pub(crate) fn beside_pictures_go(&mut self) {
+        let empty = self.model.meshes.is_empty() && self.model.cad.drawings.is_empty() && self.frames.read.is_empty() && self.motion.read.is_empty() && self.pano.read.is_empty();
+        if self.viewing.is_some() || empty {
+            return;
+        }
+        let coming: std::collections::HashSet<String> = self.pending.iter().filter_map(|&i| Some(self.files().get(i)?.path.clone())).collect();
+        self.model.meshes.retain(|p, _| coming.contains(p));
+        self.model.cad.drawings.retain(|p, _| coming.contains(p));
+        self.frames.read.retain(|p, _| coming.contains(p));
+        self.motion.read.retain(|p, _| coming.contains(p));
+        self.pano.read.retain(|p, _| coming.contains(p));
     }
 
     pub(super) fn on_mesh(&mut self, index: usize, mesh: Arc<crate::model::Mesh>) {
@@ -217,15 +250,8 @@ mod tests {
 #[cfg(test)]
 mod info_tests {
     use crate::audit_family_1::{Harness, folder, own_folder};
+    use crate::loader::INFOS_ASKED;
     use crate::thumb_details::version;
-
-    /// Some frames, for the answers on their way.
-    fn frames(h: &mut Harness) {
-        for _ in 0..10 {
-            h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(30));
-        }
-    }
 
     /// Question 5 of 16/12 (MIN): a thumbnail just made comes to the grid before the cache's
     /// writer has written it and its details; the grid asked its details again at once, found
@@ -243,7 +269,8 @@ mod info_tests {
         let v = version(&h.app.files()[0]);
         h.until(|app| app.thumb_state.generated.contains(&0), "the thumbnail of a.png made");
         h.until(|app| app.thumb_state.info_asked.contains(&v), "its details asked again");
-        frames(&mut h);
+        // Waiting for the writer; asked without waiting, the answer without details would come first.
+        h.until(|_| crate::thumbcache::WRITTEN_ASKED.load(std::sync::atomic::Ordering::SeqCst) > 0, "the details waiting for the cache's writer");
         drop(held);
         h.until(|app| app.thumb_state.thumb_infos.get(&v).and_then(|i| i.pixels) == Some([8, 6]), "the pixels of a.png under its thumbnail");
     }
@@ -270,7 +297,6 @@ mod info_tests {
         changed.files.push(b);
         let open = h.app.dir.clone();
         h.app.swap_listing(&open, changed);
-        frames(&mut h);
         h.until(|app| app.thumb_state.thumb_infos.get(&v).and_then(|i| i.pixels) == Some([8, 6]), "the pixels of a.png after the folder changed");
     }
 
@@ -291,11 +317,16 @@ mod info_tests {
             h.app.thumb_state.thumb_infos.clear();
             h.app.thumb_state.info_asked.insert(v.clone());
             h.app.tx.send(crate::loader::Msg::Info { generation: h.app.generation, file: file.clone(), info: None }).unwrap();
-            frames(h);
+            // In the window at the first of them; the grid asks what it asks at the next one.
+            let asked = INFOS_ASKED.get();
+            for _ in 0..5 {
+                h.frame(Vec::new());
+            }
+            INFOS_ASKED.get() - asked
         };
-        none(&mut h);
+        assert_eq!(none(&mut h), 1, "not asked again");
         h.until(|app| app.thumb_state.thumb_infos.get(&v).and_then(|i| i.pixels) == Some([8, 6]), "the pixels of a.png asked again");
-        none(&mut h);
+        assert_eq!(none(&mut h), 0, "asked again a second time");
         assert!(h.app.thumb_state.info_asked.contains(&v) && !h.app.thumb_state.thumb_infos.contains_key(&v), "asked again a second time");
     }
 }
@@ -340,8 +371,8 @@ mod phone_info_tests {
         h.until(|app| app.files().len() == 10, "the folder of the phone listed");
         h.until_within(120, |app| (0..10).all(|i| app.thumb_state.generated.contains(&i)), "the thumbnails made");
         let with_pixels = |app: &crate::App| app.files().iter().filter(|f| app.thumb_state.thumb_infos.get(&version(f)).and_then(|i| i.pixels).is_some()).count();
-        let start = std::time::Instant::now();
-        while with_pixels(&h.app) < 10 && start.elapsed() < std::time::Duration::from_secs(10) {
+        let wait = crate::test_wait::Wait::new();
+        while with_pixels(&h.app) < 10 && !wait.over() {
             h.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
@@ -349,7 +380,7 @@ mod phone_info_tests {
         drop(h);
         drop(busy);
         unregister_virtual_device(device.location_id);
-        assert!(got == 10, "{} of 10 without pixels, 10 s after the last thumbnail", 10 - got);
+        assert!(got == 10, "{} of 10 without pixels, long after the last thumbnail", 10 - got);
     }
 }
 
@@ -357,7 +388,7 @@ mod phone_info_tests {
 mod meta_tests {
     use crate::audit_family_1::{Harness, folder, own_folder};
 
-    /// Defect 5 of winvm (9/12): with the NAS switched off the boxes of the metadata showed
+    /// Defect 5 seen on Windows 11 (9/12): with the NAS switched off the boxes of the metadata showed
     /// OpenDAL's text, "NotFound (permanent) at read, context: { service: fs … } (os error 53)".
     /// The share out of reach is said with its folder (only of a share: a server's error is its own).
     #[test]

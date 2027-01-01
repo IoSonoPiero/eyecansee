@@ -8,13 +8,17 @@ use std::sync::atomic::Ordering;
 use eframe::egui;
 
 use crate::address::{AddressForm, without_password};
-use crate::{App, RETRY_SECS, devices, source, update, version};
+use crate::address_log::for_log;
+use crate::{App, devices, source, update, version};
 use crate::loader::Msg;
 use crate::source::Listing;
 use crate::listing::Arrival;
 
 mod read;
 mod save;
+
+/// Seconds between attempts on a phone that shows no storage (like the device check).
+const RETRY_SECS: f64 = 2.0;
 
 /// Items whose deletion is under way, for the status bar (`left`), and the folders to read again
 /// once they are all told (`relist`, `App::relist_deleted`). On a share of the network, the
@@ -24,6 +28,8 @@ pub(crate) struct Deleting {
     pub(crate) left: usize,
     pub(crate) relist: std::collections::BTreeSet<String>,
     pub(crate) emptying: crate::emptying::Emptying,
+    /// The box with the items done and Cancel, of a deletion that copies them.
+    pub(crate) shown: Option<crate::deletion_box::DeletionBox>,
     pub(crate) wait: Option<crate::share_wait::DeletionWait>,
     pub(crate) late: crate::share_wait::Late,
     /// Items deleted while a reading of their folder was on its way (`App::deleted_while_read`).
@@ -53,7 +59,7 @@ fn held_back(deleted: &mut Vec<(String, source::Deletion)>, msg: Msg) -> Option<
 /// for 40 local files deleted, and `many_removed_in_one_go` failing by chance).
 fn keeps_deletions(app: &App, msg: &Msg) -> bool {
     match msg {
-        Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } | Msg::Changed | Msg::Network(_) => true,
+        Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Pixels { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } | Msg::Changed | Msg::Network(_) => true,
         Msg::Devices(d) => !app.open_device_gone(d),
         _ => false,
     }
@@ -78,13 +84,13 @@ impl App {
                 Msg::Loaded { generation, index, thumb, image, halves } if generation == self.generation => self.on_loaded(ctx, index, thumb, image, halves),
                 Msg::Meta { generation, index, meta } if generation == self.generation => self.on_meta(index, meta),
                 Msg::Info { generation, file, info } if generation == self.generation => self.on_info(file, info),
+                Msg::Pixels { of, found, sort } => self.on_pixels(&of, found, sort),
                 Msg::Mesh { generation, index, mesh } if generation == self.generation => self.on_mesh(index, mesh),
                 Msg::Drawing { generation, index, drawing } if generation == self.generation => self.on_drawing(index, drawing),
                 Msg::Loaded { .. } | Msg::Meta { .. } | Msg::Info { .. } | Msg::Mesh { .. } | Msg::Drawing { .. } => {} // folder has changed in the meantime
                 // Counted from the first event, not the last: a copy into a subfolder sends one for
                 // every file, and the folder was read again only when the copy ended.
-                Msg::Changed if self.changed_at.is_none() => self.changed_at = Some(ctx.input(|i| i.time) + 0.3),
-                Msg::Changed => {}
+                Msg::Changed => _ = self.changed_at.get_or_insert_with(|| ctx.input(|i| i.time) + 0.3),
                 Msg::Deleted(path, how, r) => self.on_deleted(path, how, r),
                 Msg::Deleting(n) => self.deleting.left += n,
                 Msg::Emptied(trash) => self.on_trash_emptied(&trash),
@@ -101,7 +107,9 @@ impl App {
                 // Shown in a window only when asked from the Help menu (the window is open).
                 // To the page that asked for it, the editor or Save as… (#200).
                 Msg::Original(asked, r) => self.on_original(ctx, asked, r),
-                Msg::EditCopy(r) => self.on_edit_copy(ctx, r),
+                Msg::EditRead(asked, bytes, seen) => self.on_edit_read(asked, bytes, seen),
+                Msg::EditCopy(asked, r) => self.on_edit_copy(ctx, asked, r),
+                Msg::EditOffered(n, r) => self.on_edit_offered(n, r),
                 Msg::EditPicked(r) => self.on_edit_picked(ctx, r),
                 Msg::ClipImage(r) => self.on_clip_image(ctx, r),
                 Msg::ImageCopied(copied) => self.on_image_copied(ctx, copied),
@@ -119,29 +127,27 @@ impl App {
                 #[cfg(feature = "print")]
                 Msg::Printed(outcome) => self.on_printed(ctx, outcome),
                 Msg::Subtitles(path, copies) => self.on_subtitles(path, copies),
-                Msg::Motion(path, video) => {
-                    self.motion.read.insert(path, video);
-                }
+                Msg::Motion(path, video) => _ = self.motion.read.insert(path, video),
                 Msg::Pano(path, pano) => self.on_pano(path, pano),
-                Msg::EditPrepared(path, r) => self.on_edit_prepared(path, r),
-                Msg::EditWritten(path, mark, over) => self.on_edit_written(path, mark, over),
-                Msg::Held(path, halved) => self.on_held(ctx, path, halved),
+                Msg::EditPrepared(asked, r) => self.on_edit_prepared(asked, r),
+                Msg::EditWritten(asked, mark, over) => self.on_edit_written(asked, mark, over),
+                Msg::Held(base, path, halved) => self.on_held(ctx, &base, path, halved),
                 Msg::Encoded(generation, r) => self.convert_encoded(ctx, generation, r),
-                Msg::Saved(asked, r) if self.on_extracted(ctx, &asked, &r) => {}
-                Msg::Saved(asked, r) => self.convert_saved(&asked, r),
+                Msg::Saved(base, asked, r) if self.on_extracted(ctx, &base, &asked, &r) => {}
+                Msg::Saved(base, asked, r) => self.convert_saved(&base, &asked, r),
                 Msg::Exported(r) => self.on_exported(ctx, r),
+                Msg::Crypt(ended) => self.on_crypt(*ended),
+                Msg::OriginalsLeft(left) => self.crypt.left.found(left),
+                Msg::OriginalsKept(kept) => self.on_originals_kept(&kept),
                 Msg::Compared(r) => self.on_compared(r),
                 Msg::Prepared(base, path, of, r) => self.on_prepared(&base, path, of, r),
-                Msg::Replaced(path, r) => self.on_replaced(ctx, path, r),
+                Msg::Replaced(base, path, r) => self.on_replaced(ctx, &base, path, r),
                 Msg::NotReplaced(kept) => self.on_not_replaced(ctx, kept),
                 Msg::Renewed(base, store) => self.on_renewed(base, store),
-                Msg::KeptSaved(r) => self.on_kept_saved(r),
+                Msg::KeptSaved(file, to, r) => self.on_kept_saved(&file, &to, r),
                 Msg::Forgotten(paths) => self.on_forgotten(paths),
                 Msg::NoNewWindow => self.error = Some(self.i18n.t("new-window-failed")),
-                Msg::Purged(purged) => {
-                    log!("{purged}");
-                    self.refresh();
-                }
+                Msg::Purged(purged) => self.on_purged(&purged),
                 Msg::PhoneLeft(said) => self.on_phone_left(ctx, &said),
                 Msg::Update(r) => self.on_update(r),
                 Msg::Devices(d) => self.on_devices(ctx, d),
@@ -151,18 +157,50 @@ impl App {
         self.on_deleted_ok(deleted);
     }
 
+    /// The thumbnail cache emptied: the folder open is read again.
+    fn on_purged(&mut self, purged: &str) {
+        log!("{purged}");
+        self.refresh();
+    }
+
     /// `msg`, out of its `Msg::At`; `None` when it is about paths of a source left meanwhile,
     /// where they are other items (audit 27/11 F.9).
     fn of_this_source(&mut self, msg: Msg) -> Option<Msg> {
         match msg {
             Msg::At(base, m) if base != self.base => {
                 self.answer_of_place_left(&base, &m);
-                log!("dropped, of a source left: {}", without_password(&base));
+                if !self.failed_on_place_left(&base, &m) {
+                    log!("dropped, of a source left: {}", without_password(&base));
+                }
                 None
             }
             Msg::At(_, m) => Some(*m),
             m => Some(m),
         }
+    }
+
+    /// The error `m` of a deletion, a Restore, a Rename or a New folder on a phone or a server (on
+    /// Windows a disk too), come after the home folder opened in its place: said over the sentence of
+    /// that folder, while the bar shows it (`say_failed`; Piero, 27/12). Of any other place left it
+    /// stays unsaid (`false`), and so does a deletion on a share out of reach, which has its own words
+    /// (`share_wait`).
+    fn failed_on_place_left(&mut self, base: &str, m: &Msg) -> bool {
+        let share = !base.contains("://");
+        let (path, (id, detail)) = match m {
+            Msg::Deleted(path, _, Err(e)) if !crate::fault::cancelled(&e.1) && !(share && crate::fault::unreached(cfg!(windows), &e.1)) => (path, e),
+            Msg::Restored(path, Err(e)) if e.0 != "error-exists" => (path, e),
+            Msg::Renamed(path, Err(e)) | Msg::MadeFolder(path, Err(e)) => (path, e),
+            _ => return false,
+        };
+        let at = [crate::navigation::shown(base, path)];
+        if self.home_said_of(&at).is_none() {
+            return false;
+        }
+        log!("{path:?} of the place left: ERROR {id} {detail}");
+        let gone = matches!(m, Msg::Deleted(..)) && crate::fault::gone(detail);
+        let failed = if gone { self.i18n.fault(crate::fault::Kind::NotFound, Some(source::shown(path))) } else { self.i18n.deletion_failed(path, id, detail) };
+        self.say_failed(&at, failed);
+        true
     }
 
     /// What an error of the listing of `dir` asks for: a confirmation, a password, another
@@ -186,16 +224,16 @@ impl App {
             }
             // A server that refused the login: File > Open location asks for the password.
             Err((id @ ("error-login" | "error-login-ssh"), detail)) if dir == self.dir && self.open_address.is_none() => {
-                self.open_address = AddressForm::for_password(&format!("{}{}", self.base, self.dir));
+                self.open_address = AddressForm::for_password(&crate::navigation::shown(&self.base, &self.dir));
                 if let Some(f) = &mut self.open_address {
                     f.refused = Some(self.i18n.error(id, detail));
-                    f.enter_saves = crate::servers::find(&format!("{}{}", self.base, self.dir)).is_some();
+                    f.enter_saves = crate::servers::find(&crate::navigation::shown(&self.base, &self.dir)).is_some();
                 }
             }
             // A server's folder that is gone (moved, deleted, reopened at startup): the saved
             // server's folder instead, or the server's starting folder.
             Err((crate::source::NOT_FOUND, _)) if dir == self.dir && !dir.is_empty() && self.base.contains("://") => {
-                let saved = crate::servers::find(&format!("{}{}", self.base, self.dir)).map(|s| s.folder.trim().trim_matches('/').to_string());
+                let saved = crate::servers::find(&crate::navigation::shown(&self.base, &self.dir)).map(|s| s.folder.trim().trim_matches('/').to_string());
                 let back = saved.filter(|f| !f.is_empty()).map(|f| format!("{f}/")).filter(|f| *f != dir);
                 log!("folder {dir:?} gone: {back:?}");
                 match back {
@@ -213,7 +251,7 @@ impl App {
             // the message inside it, over the fields of that server. Not in the bar too, as a
             // login refused (Piero, 21/11, the rule of 20/11): closed there while it lasts.
             Err((id, detail)) if *id == "error-key-failed" && dir == self.dir && self.server_manager.is_none() => {
-                let address = format!("{}{}", self.base, self.dir);
+                let address = crate::navigation::shown(&self.base, &self.dir);
                 let problem = self.i18n.error("error-key-failed-open", detail);
                 let opened = self.open_server_manager(None, |f| {
                     f.choose(f.servers.iter().position(|s| crate::servers::find(&address).is_some_and(|found| found == *s)));
@@ -237,12 +275,22 @@ impl App {
             log!("listing {dir:?} of {:?}, a source left: dropped", without_password(base));
             return;
         }
+        if r.is_ok() {
+            crate::address_log::opened(base, &dir);
+        }
         let base = without_password(base);
         match &r {
             Ok(l) => log!("listing {dir:?} of {base:?}: {} folders, {} images", l.dirs.len(), l.files.len()),
-            Err(e) => log!("listing {dir:?} of {base:?}: ERROR {e:?}"),
+            Err(e) => {
+                log!("listing {dir:?} of {base:?}: ERROR {e:?}");
+                // The reason also when the line above cannot name the place (`address_log`).
+                log!(told: "listing not read: {}, {:?}", e.0, crate::fault::recognise(&e.1).map(|k| k.0));
+                crate::address_log::log_cause(&e.1);
+            }
         }
         self.listing_pending.remove(&dir);
+        #[cfg(test)]
+        crate::folder_gone::tests::LISTED.set(crate::folder_gone::tests::LISTED.get() + 1);
         let r = self.without_deleted(&dir, r);
         // The mark of this reading goes before another starts, which keeps its own: it went
         // after, and the next listing came in without the files followed (audit 1.3).
@@ -262,13 +310,14 @@ impl App {
             return;
         }
         let mut r = r;
+        let cut_short = r.as_mut().map(|l| std::mem::take(&mut l.cut_short)).unwrap_or_default();
         if let Ok(l) = &mut r {
             // What View > Show leaves out is taken all the same: Save frame… of a video wrote
             // over the photo with its name beside it (audit 6/12 F.1, `convert_free`).
-            let show = self.settings.show;
-            l.unseen.extend(l.files.iter().filter(|f| !show.allows(&f.path)).map(|f| source::name(&f.path).to_string()));
-            l.files.retain(|f| show.allows(&f.path));
-            l.sort_items(self.settings.sort_by, self.settings.sort_desc);
+            let shown = |f: &source::File| self.settings.show.allows(&f.path) || self.names.asked.as_ref() == Some(&f.path);
+            l.unseen.extend(l.files.iter().filter(|f| !shown(f)).map(|f| source::name(&f.path).to_string()));
+            l.files.retain(shown);
+            self.put_in_order(&dir, l);
             self.filter_arrived(&dir, l);
             #[cfg(feature = "shots")]
             if self.base.starts_with("mtp://") && !dir.is_empty() {
@@ -307,14 +356,24 @@ impl App {
         // After the files followed: the viewer and the selection already on their file by then.
         if dir == self.dir {
             self.start_found();
+            self.pixels_again();
         }
+        self.save_cut_said(&dir, &cut_short);
     }
 
     /// The file asked to be shown at the start (`start`: an image opened, or the one in the viewer
-    /// at F5) in the listing of the open folder: the viewer opens on it, and it is selected.
-    fn start_found(&mut self) {
+    /// at F5) in the listing of the open folder: the viewer opens on it, and it is selected. Hidden by
+    /// the filter, the filter closes.
+    pub(crate) fn start_found(&mut self) {
         let Some(start) = self.start.take() else { return };
-        let found = self.listings.get(&self.dir).and_then(|r| r.as_ref().ok()).and_then(|l| l.files.iter().position(|f| f.path == start).map(|i| (l.dirs.len(), i)));
+        let place = |l: &Listing| l.files.iter().position(|f| f.path == start).map(|i| (l.dirs.len(), i));
+        let here = |app: &Self| app.listings.get(&app.dir).and_then(|r| r.as_ref().ok()).and_then(place);
+        let mut found = here(self);
+        if found.is_none() && self.whole_listing().and_then(place).is_some() {
+            self.close_filter();
+            found = here(self);
+        }
+        self.marks_shown();
         // After Refresh the image may have changed position or be gone:
         // images already loaded by position are no longer valid.
         if self.viewing.is_some() && self.viewing != found.map(|(_, i)| i) {
@@ -325,6 +384,12 @@ impl App {
             self.selected = ndirs + i;
             self.cursor = true;
             self.scroll_to_selected = true;
+        }
+        // An encrypted file asks its password, over the grid (#19), also when Show leaves it out.
+        let there = || matches!(self.listings.get(&self.dir), Some(Ok(l)) if l.unseen.iter().any(|n| n == source::name(&start)));
+        if crate::decode::is_encrypted(&start) && (found.is_some() || there()) {
+            self.viewing = None;
+            self.open_decrypt(Some(start));
         }
     }
 
@@ -409,14 +474,14 @@ impl App {
                     let why = gone.unwrap_or_else(|| self.i18n.error(id, &detail));
                     return self.say_emptying_stopped(trash, &why);
                 }
-                if gone.is_some() {
+                if let Some(gone) = gone {
                     // Not marked any more: Delete again would ask for it first, and stop there.
                     self.marked.remove(&path);
-                    self.error = gone;
+                    self.say_failed(&[self.display(&path)], gone);
                     self.relist(source::listed_in(&path));
                     return;
                 }
-                self.error = Some(self.i18n.error(id, &detail));
+                self.say_failed(&[self.display(&path)], self.i18n.deletion_failed(&path, id, &detail));
             }
         }
     }
@@ -444,9 +509,11 @@ impl App {
             }
             (path, Err((id, detail))) => {
                 log!("restore {path:?}: ERROR {id} {detail}");
+                // What it was to replace may be there under another name (`restore_over::show`).
+                self.relist(source::restore_place(&path).0);
                 self.delete_restore.restore_busy = false;
                 self.delete_restore.restore_queue.clear();
-                self.error = Some(self.i18n.error(id, &detail));
+                self.say_failed(&[self.display(&path)], self.i18n.error(id, &detail));
             }
         }
     }
@@ -459,7 +526,7 @@ impl App {
             }
             (old, Err((id, detail))) => {
                 log!("rename {old:?}: ERROR {id} {detail}");
-                self.error = Some(self.i18n.error(id, &detail));
+                self.say_failed(&[self.display(&old)], self.i18n.error(id, &detail));
             }
         }
     }
@@ -479,8 +546,9 @@ impl App {
             }
             Err((id, detail)) => {
                 log!("paste: ERROR {id} {detail}");
-                self.paste_ask = None;
-                self.error = Some(self.i18n.error(id, &detail));
+                let ask = self.paste_ask.take();
+                let at = ask.map(|ask| ask.what.map_or_else(|| self.display(&ask.dir), |(_, to)| crate::navigation::shown(&to.base, &to.dir)));
+                self.say_failed(at.as_slice(), self.i18n.error(crate::fault::tried_once(id), &detail));
             }
         }
     }
@@ -511,8 +579,9 @@ impl App {
             // that got something new while it moved (#194), or that holds a file not read (L17 of
             // 2026-11-21): the folders that hold them are read again, not shown as cached.
             let failed = p.failed.lock().unwrap().iter().map(|(f, _)| f.clone()).collect::<Vec<_>>();
-            let links = if cut { [p.links_skipped.lock().unwrap().clone(), p.left.lock().unwrap().clone(), failed].concat() } else { Vec::new() };
-            self.listings.retain(|k, _| *k == open || !links.iter().any(|l| l.starts_with(k.as_str())));
+            // The files a phone moved one by one left a folder that may have stayed.
+            let links = if cut { [p.links_skipped.lock().unwrap().clone(), p.left.lock().unwrap().clone(), p.in_place.lock().unwrap().iter().cloned().collect(), failed].concat() } else { Vec::new() };
+            self.reread_left(ctx, p.tops.get().map_or("", |[from, _]| from), &dir, &links);
             // (The destination, and a folder inside it, are read again just below.)
             if !open.starts_with(&dir) && links.iter().any(|l| l.starts_with(open.as_str())) {
                 self.relist(open.clone());
@@ -525,6 +594,7 @@ impl App {
                 && let Some(last) = p.made.lock().unwrap().last()
             {
                 self.select_after = Some(last.clone());
+                self.grid_only = self.select_after.clone();
             }
             self.relist(dir);
         }
@@ -534,7 +604,9 @@ impl App {
             && id != "error-cancelled"
             && !told
         {
-            self.error = Some(self.i18n.error(id, &detail));
+            // The disk that went may be the one copied from.
+            let at: Vec<String> = [Some(&to), p.from.get()].into_iter().flatten().cloned().collect();
+            self.say_failed(&at, self.i18n.error(id, &detail));
         }
     }
 
@@ -568,7 +640,7 @@ impl App {
     }
 
     fn on_open(&mut self, ctx: &egui::Context, address: String) {
-        log!("handed over: {:?}", without_password(&address));
+        log!(told: "handed over: {}", for_log(&address));
         if let Some(address) = crate::navigation::hold(self.holds_outside(), &mut self.held_open, address)
             && !address.is_empty()
         {
@@ -629,6 +701,8 @@ impl App {
     }
 
     fn on_devices(&mut self, ctx: &egui::Context, d: Vec<devices::Device>) {
+        #[cfg(test)]
+        crate::folder_gone::tests::DEVICES.set(crate::folder_gone::tests::DEVICES.get() + 1);
         log!("devices: {:?}", d.iter().map(|d| &d.path).collect::<Vec<_>>());
         // Open phone unplugged: it disappears altogether, back to home as at startup
         // (otherwise it stayed in the tree with the folders read before).
@@ -646,8 +720,9 @@ impl App {
         // that of a share of the Network block, which is no device.
         let share = |k: &String| self.shares.network.iter().any(|s| s.path == *k);
         self.last_dirs.retain(|k, _| !k.starts_with('/') || k == "/" || d.iter().any(|e| e.path == *k) || share(k));
-        // A phone unplugged: its session is broken; whoever still holds it (the clip of a copy,
-        // the viewer) keeps it, the next opening gets a new one (audit 27/11 T.3, #40).
+        // A phone unplugged: its session is broken; whoever still holds it (the clip of a copy, a page,
+        // a print) takes the new one when it goes on (`Store::in_use`), as the next opening does
+        // (audit 27/11 T.3, #40).
         for s in self.devices.iter().filter_map(|e| e.serial.as_deref()).filter(|s| !has(&d, s)) {
             log!("phone {s}: unplugged, its session forgotten");
             crate::mtp::Phone::forget(s);
@@ -656,7 +731,7 @@ impl App {
         if gone {
             log!("device with the open folder unplugged");
             // Gone with the device: its turns not saved cannot be saved any more (`go_home_lost`).
-            // Said as any place out of reach (Piero, 10/12 evening: «la frase unica»).
+            // Said as any place out of reach (Piero, 10/12 evening: one phrase for all).
             let name = name.unwrap_or_else(|| self.place_name());
             self.go_home_lost(ctx, &name);
         }
@@ -739,6 +814,38 @@ mod tests {
         h.until(|a| a.selected == b, "the last item made selected");
     }
 
+    /// Audit N51.1: a paste that ends, or another file renamed, with the viewer open on a picture turned
+    /// and not saved: the grid selects that file, the viewer stays where it is with the turn.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_paste_leaves_the_viewer_where_it_is() {
+        if own_folder("messages::tests::a_paste_leaves_the_viewer_where_it_is") {
+            return;
+        }
+        let (dir, mut h) = crate::audit_family_1::turned_in_viewer("paste-viewer");
+        let at = |a: &crate::App, name: &str| a.files().iter().position(|f| f.path.ends_with(name));
+        std::fs::copy(dir.join("b.png"), dir.join("0 pasted.png")).unwrap();
+        let p = std::sync::Arc::new(crate::transfer::Progress::default());
+        p.made.lock().unwrap().push(format!("{}0 pasted.png", h.app.dir));
+        h.app.transfer = Some((p, false, h.app.base.clone(), h.app.dir.clone()));
+        h.frame(Vec::new());
+        h.app.tx.send(Msg::Pasted(Vec::new(), Ok(()))).unwrap();
+        h.until(|a| at(a, "/0 pasted.png").is_some_and(|i| a.selected == i), "the file pasted selected");
+        assert_eq!(h.app.viewing, at(&h.app, "/a.png"), "the viewer went to the file pasted");
+        assert!(h.app.turn_unsaved(), "the turn lost");
+        let (old, new) = (format!("{}b.png", h.app.dir), format!("{}z.png", h.app.dir));
+        std::fs::rename(dir.join("b.png"), dir.join("z.png")).unwrap();
+        h.app.renamed(&old, &new);
+        h.until(|a| at(a, "/z.png").is_some_and(|i| a.selected == i), "the file renamed selected");
+        assert!(h.app.viewing == at(&h.app, "/a.png") && h.app.turn_unsaved(), "the viewer went to the file renamed");
+        // The one shown renamed: the viewer follows it, still turned.
+        let (old, new) = (format!("{}a.png", h.app.dir), format!("{}zz.png", h.app.dir));
+        std::fs::rename(dir.join("a.png"), dir.join("zz.png")).unwrap();
+        h.app.renamed(&old, &new);
+        h.until(|a| a.listing_pending.is_empty() && at(a, "/zz.png").is_some_and(|i| a.selected == i), "the file shown renamed");
+        assert!(h.app.viewing == at(&h.app, "/zz.png") && h.app.turn_unsaved(), "the viewer left the file renamed");
+    }
+
     /// Audit 1.17: what the loader read about a file besides its picture is kept for that file
     /// (details, model, drawing, animation, frames, motion, panorama); details, models and
     /// drawings of a generation before the present one are dropped.
@@ -763,6 +870,8 @@ mod tests {
         ] {
             h.app.tx.send(msg).unwrap();
         }
+        // What the viewer alone shows is kept while it is open (`beside_pictures_go`).
+        h.app.viewing = Some(0);
         h.app.receive(&h.ctx.clone());
         assert!(!h.app.thumb_state.thumb_infos.contains_key(&crate::thumb_details::version(&stale)), "details of another generation kept");
         assert!(!h.app.model.meshes.contains_key(&path), "model of another generation kept");
@@ -816,11 +925,11 @@ mod tests {
         let dir = folder("key-failed", &["a.jpg"]);
         let mut h = Harness::new(&dir);
         let (ctx, base, here) = (h.ctx.clone(), h.app.base.clone(), h.app.dir.clone());
-        h.app.on_listed(&ctx, &base, here, Err(("error-key-failed", "nas.local".into())));
+        h.app.on_listed(&ctx, &base, here, Err(("error-key-failed", "nas.invalid".into())));
         h.frame(Vec::new());
         assert!(h.app.server_manager.is_some(), "the server manager opened");
         let error = h.app.folder_error();
-        assert!(error.as_deref().is_some_and(|e| e.contains("nas.local")), "the folder's error: {error:?}");
+        assert!(error.as_deref().is_some_and(|e| e.contains("nas.invalid")), "the folder's error: {error:?}");
         assert_eq!(h.app.lasting_closed, error, "the bar is silent on it");
     }
 
@@ -885,6 +994,39 @@ mod tests {
         h.frame(Vec::new());
         assert_eq!(h.app.error, None, "the raw error of a deletion cancelled in Windows' own question");
         assert!(h.app.files().iter().any(|f| f.path == a), "the file left in the grid");
+    }
+
+    /// D458: an error of the trash that nothing says in words, in the bar in both languages, also come
+    /// after the home folder opened in place of the folder: never the text of the `trash` crate, but for
+    /// what Windows says.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_trash_error_without_words_in_the_bar() {
+        if own_folder("messages::tests::a_trash_error_without_words_in_the_bar") {
+            return;
+        }
+        let mut h = Harness::new(&folder("trash-unsaid", &["a.png"]));
+        h.until(|app| app.files().len() == 1, "the folder listed");
+        let a = format!("{}a.png", h.app.dir);
+        for (lang, said) in [("en", "a.png: unexpected error"), ("it", "a.png: errore imprevisto")] {
+            h.app.i18n = crate::i18n::I18n::new(lang);
+            let unsaid = crate::fault::tests::trash_unsaid_texts().map(|raw| (raw, said.to_string()));
+            // What Windows says of an HRESULT that is not known: shown as it came.
+            let windows = crate::fault::tests::trash_hresult_texts().map(|raw| (raw.clone(), raw));
+            for (raw, said) in unsaid.into_iter().chain(windows) {
+                let failed = || Msg::Deleted(a.clone(), crate::source::Deletion::SystemTrash, Err(("error-detail", raw.clone())));
+                h.app.error = None;
+                h.app.tx.send(failed()).unwrap();
+                h.frame(Vec::new());
+                assert_eq!(h.app.error.as_ref(), Some(&said), "{raw}");
+                h.app.error = Some("made-up home".into());
+                h.app.status.home_said = Some(("made-up home".into(), "mtp://FAKE-SERIAL/".into()));
+                h.app.tx.send(Msg::At("mtp://FAKE-SERIAL/".into(), Box::new(failed()))).unwrap();
+                h.frame(Vec::new());
+                assert_eq!(h.app.error, Some(format!("{said}\nmade-up home")), "{raw}");
+                h.app.status.home_said = None;
+            }
+        }
     }
 
     /// #432 (b), Piero 11/12: with more items, No to Windows' question on one leaves the others
@@ -975,14 +1117,10 @@ mod tests {
             h.frame(Vec::new());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        for _ in 0..20 {
-            h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        // Its end dropped, the deletion does not stay under way: Delete would wait for it.
+        h.until(|app| app.deleting.left == 0, "the deletion of the source left no longer counted as under way");
         assert!(local.join("a.png").is_file(), "the computer's a.png deleted");
         assert!(h.app.files().iter().any(|f| f.path == a), "the computer's a.png taken out of its grid by the server's deletion");
-        // Its end dropped, the deletion does not stay under way: Delete would wait for it.
-        assert_eq!(h.app.deleting.left, 0, "a deletion of the source left still counted as under way");
     }
 
     /// Audit 27/11 T.3 (#40): photos of a phone copied (Ctrl+C: the clip holds its session), the

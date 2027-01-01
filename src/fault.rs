@@ -10,6 +10,13 @@ use crate::i18n::I18n;
 use crate::save_dialogs::md;
 use crate::source::{self, NOT_FOUND};
 
+mod codes;
+mod told;
+pub(crate) use codes::{cancelled, os_code};
+use codes::{of_hresult, trash_unsaid};
+use told::{OWN_LINE, failed_told};
+pub(crate) use told::{JOB_FAILED_OTHER, JOB_UNREADABLE, REFUSED_NAME, TOLD, job_failed, refused_name, said};
+
 /// The error of a file that could not be decoded (Convert…, Resize…): with `name\u{1}raw`
 /// (`not_opened`), said as the viewer says it (`I18n::not_opened`).
 pub(crate) const NOT_OPENED: &str = "batch-not-opened";
@@ -33,6 +40,19 @@ pub(crate) const REPLACED_TRASH: &str = "error-replaced-trash";
 /// the system's own refusal of a name (`Kind::BadName`).
 pub(crate) const NAME_NOT_HERE: &str = "fault-bad-name";
 
+/// A file not copied because the disk of arrival (FAT) holds none so large, with the name: told
+/// before the copy (`transfer::fat`), as the system's own refusal after 4 GB (`Kind::TooLarge`).
+pub(crate) const TOO_LARGE_HERE: &str = "fault-too-large";
+
+/// The refusals told before the system gives them, sent with the name alone.
+fn foreseen(id: &str) -> Option<Kind> {
+    match id {
+        NAME_NOT_HERE => Some(Kind::BadName),
+        TOO_LARGE_HERE => Some(Kind::TooLarge),
+        _ => None,
+    }
+}
+
 /// A transfer whose connection was lost once its data had started moving (`ftp::once`): not
 /// tried again, the chunks sent are gone. Sent as "name\u{1}", said with the name, as `SERVER_CUT`.
 pub(crate) const TRANSFER_LOST: &str = "error-transfer-lost";
@@ -40,6 +60,12 @@ pub(crate) const TRANSFER_LOST: &str = "error-transfer-lost";
 /// A file of this computer that ended before its size while it was read (`Store::send`), changed
 /// by another program meanwhile: "name\u{1}", as `SERVER_CUT`.
 pub(crate) const FILE_SHRANK: &str = "error-file-shrank";
+
+/// A file longer than the size read before its copy (`source::grown`), still being written by
+/// another program: "name\u{1}", as `SERVER_CUT`.
+pub(crate) const FILE_GREW: &str = "error-file-grew";
+/// A file of a server written in after its copy, as long as before (`transfer::last_look`). The same.
+pub(crate) const FILE_CHANGED: &str = "error-file-changed";
 
 /// A link to a folder that is no longer one when a move removes it (`Store::remove_link`): it is
 /// left where it is. "name\u{1}", as `SERVER_CUT`.
@@ -60,16 +86,25 @@ pub(crate) const RENAME_LEFT: &str = "error-rename-left";
 /// `RENAME_LEFT` for a folder (audit 15/12 F.1: the sentence said "the file is intact").
 pub(crate) const RENAME_LEFT_FOLDER: &str = "error-rename-left-folder";
 
+/// A file written over in place (`replace::over`) whose disk took neither the new bytes nor those of
+/// before again: "name\u{1}path", the path of the whole copy of it kept on this computer.
+pub(crate) const REPLACE_LOST: &str = "error-replace-lost";
+
+/// A file already in the trash whose new one could not take its place, and which did not come back
+/// (`replaced::not_back`): "name\u{1}detail", as `REPLACED_TRASH`.
+pub(crate) const REPLACED_NOT_BACK: &str = "error-replaced-not-back";
+
 /// Errors sent as "name\u{1}detail": the name goes in the sentence, the detail under it.
 fn with_name(id: &str) -> bool {
-    [SERVER_CUT, REPLACED_TRASH, TRANSFER_LOST, FILE_SHRANK, NOT_A_LINK, RENAME_LEFT, RENAME_LEFT_FOLDER, crate::edit::save::ANIMATED].contains(&id)
+    [SERVER_CUT, REPLACED_TRASH, REPLACED_NOT_BACK, TRANSFER_LOST, FILE_SHRANK, FILE_GREW, FILE_CHANGED, NOT_A_LINK, RENAME_LEFT, RENAME_LEFT_FOLDER, crate::edit::save::ANIMATED, crate::save_lock::BUSY].contains(&id)
 }
 
 /// The errors sent as "name\u{1}bytes" (`LONGER_THAN_SAID`): their sentence with the name and the
-/// size, said as the program says sizes; `None` for the others. `bold`: for a message window
-/// (`error_md`), the name in bold and kept as it is; otherwise plain (`I18n::t_plain`).
+/// size, said as the program says sizes, or as it is when it is one in pixels (`COPY_TOO_LARGE`);
+/// `None` for the others. `bold`: for a message window (`error_md`), the name in bold and kept as it
+/// is; otherwise plain (`I18n::t_plain`).
 fn with_size(i18n: &I18n, id: &str, detail: &str, bold: bool) -> Option<String> {
-    let (name, bytes) = detail.split_once('\u{1}').filter(|_| id == LONGER_THAN_SAID || id == OVER_HALF_MEMORY)?;
+    let (name, bytes) = detail.split_once('\u{1}').filter(|_| [LONGER_THAN_SAID, OVER_HALF_MEMORY, crate::batch::COPY_TOO_LARGE].contains(&id))?;
     let size = bytes.parse().map_or_else(|_| bytes.to_string(), |n| crate::human::size(i18n, n));
     Some(match bold {
         true => i18n.t_args(id, &[("name", &md(name)), ("size", &size)]),
@@ -77,123 +112,14 @@ fn with_size(i18n: &I18n, id: &str, detail: &str, bold: bool) -> Option<String> 
     })
 }
 
-/// A file of a job that failed with one of our errors that travel as text (`said`), sent as
-/// "name: id\u{1}value" (`ffmpeg_files::failed`): the name, then the error in the user's language;
-/// `None` for the others.
-fn failed_told(i18n: &I18n, id: &str, detail: &str) -> Option<String> {
-    let (before, value) = detail.rsplit_once('\u{1}').filter(|_| id == "batch-failed")?;
-    let (name, inner) = before.rsplit_once(": ")?;
-    TOLD.iter().any(|(k, _)| *k == inner).then(|| format!("{name}: {}", i18n.told(&format!("{inner}\u{1}{value}"))))
-}
-
-/// Errors that travel as text (`Result<_, String>`: the downloads of updates and add-ons, the
-/// saved servers, the default app), with the system's own text, which is shown as it is. Ours go
-/// as their Fluent id, with the one value their words take after a `\u{1}` (`said`), and are put
-/// in the user's language where they are shown (`I18n::told`), as a stalled download was: they
-/// reached the user in English (audit 2.30, Q30). Each id with the name of its value: "" none,
-/// "size" a number of bytes.
-pub(crate) const TOLD: [(&str, &str); 51] = [
-    (crate::encode::pdf::TOO_LARGE, ""),
-    (crate::update::STALLED, ""),
-    ("download-no-data-folder", ""),
-    ("download-stopped", ""),
-    // Why a download failed, by the kind of the error (`download_fault`, CAE).
-    (crate::download_fault::NO_CONNECTION, ""),
-    (crate::download_fault::NO_ANSWER, ""),
-    (crate::download_fault::DAMAGED, ""),
-    (crate::download_fault::TRY_LATER, ""),
-    ("fault-denied-brief", ""),
-    ("fault-read-only-brief", ""),
-    ("fault-no-space-brief", ""),
-    // A file of a job that failed, said after its name (`job_failed`): the others in brief, and
-    // what is not recognised.
-    ("fault-no-space-replace-brief", ""),
-    ("fault-too-large-brief", ""),
-    ("fault-not-found-brief", ""),
-    ("fault-exists-brief", ""),
-    ("fault-in-use-brief", ""),
-    ("fault-bad-name-brief", ""),
-    (JOB_FAILED_OTHER, ""),
-    (JOB_UNREADABLE, ""),
-    ("update-no-file", "tag"),
-    ("update-incomplete-file", "tag"),
-    ("update-no-sha", "name"),
-    ("update-no-signature", "tag"),
-    ("update-bad-signature", "name"),
-    ("update-not-our-key", "name"),
-    ("update-signature-other", "name"),
-    ("update-no-folder", ""),
-    ("update-store-own", ""),
-    ("srv-locked", ""),
-    ("srv-read-back", ""),
-    ("srv-unreadable", ""),
-    ("vault-no-random", ""),
-    ("vault-encrypt-failed", ""),
-    ("vault-damaged-header", ""),
-    ("vault-not-vault", ""),
-    ("default-app-bad-address", "uri"),
-    ("default-app-unknown-copy", ""),
-    (crate::mpv::CANNOT_PLAY, ""),
-    (crate::mpv::STILL_TIMEOUT, ""),
-    (crate::mpv::NO_PICTURE, ""),
-    (crate::mpv::INFO_TIMEOUT, ""),
-    (crate::mpv::CANNOT_OPEN, ""),
-    (crate::mpv::NOT_STARTED, ""),
-    (crate::mpv::NOT_LOADED, ""),
-    (crate::ffmpeg::SILENT, "code"),
-    (crate::heic_write::TOO_LARGE, ""),
-    (crate::heic_write::NO_FFMPEG, ""),
-    // The system's eyedropper and udisks: said in the user's language, not as our English (7/12).
-    ("edit-pick-no-answer", ""),
-    ("edit-pick-no-colour", ""),
-    ("edit-pick-not-here", ""),
-    ("mount-not-allowed", ""),
-];
-
-/// Ours that are sentences of their own, said on the line under the sentence they explain
-/// (`told_under`).
-const OWN_LINE: &[&str] = &["srv-locked", "srv-read-back", "srv-unreadable"];
-
-/// The error `id` of `TOLD`, with its value, as it travels.
-pub(crate) fn said(id: &str, value: impl std::fmt::Display) -> String {
-    debug_assert!(TOLD.iter().any(|(k, _)| *k == id), "{id} not in TOLD");
-    format!("{id}\u{1}{value}")
-}
-
-/// What a file of a job that failed says when its error is not recognised (`job_failed`).
-pub(crate) const JOB_FAILED_OTHER: &str = "batch-failed-other";
-
-/// What a file of a job says when FFmpeg could not read it (`ffmpeg_said`).
-pub(crate) const JOB_UNREADABLE: &str = "batch-failed-unreadable";
-
-/// The error of a file `name` of a job (Convert…, Resize…, a video turned) that failed with the
-/// text `e`, as "name: id\u{1}value" (`failed_told` says it): ours as they are; a refusal of the
-/// system (`recognise`, or as FFmpeg says it, `ffmpeg_said`) in brief, the name kept; anything
-/// else, a library's or FFmpeg's English, `JOB_FAILED_OTHER` (Piero, 7/12: "il dettaglio grezzo
-/// va nel registro"). The raw text to the log.
-pub(crate) fn job_failed(name: &str, e: &str) -> source::Error {
-    let (id, value) = e.split_once('\u{1}').unwrap_or((e, ""));
-    if TOLD.iter().any(|(k, _)| *k == id) {
-        return ("batch-failed", format!("{name}: {id}\u{1}{value}"));
-    }
-    log!("job: {name} failed: {e}");
-    let id = recognise(e).map(|(kind, _)| kind.brief_id()).or_else(|| ffmpeg_said(e)).unwrap_or(JOB_FAILED_OTHER);
-    ("batch-failed", format!("{name}: {id}\u{1}"))
-}
-
-/// The common errors of FFmpeg's last lines (`ffmpeg::run`), which give the system's words without
-/// its code ("Error opening output files: Permission denied"): always in English, whatever the
-/// language of the system. Tried by FFmpeg 7 on 7/12: a file that is not a video, a folder that
-/// cannot be written, a folder that is not there.
-fn ffmpeg_said(e: &str) -> Option<&'static str> {
-    const SAID: [(&str, &str); 5] = [
-        ("Invalid data found when processing input", JOB_UNREADABLE),
-        ("No space left on device", "fault-no-space-brief"),
-        ("Permission denied", "fault-denied-brief"),
-        ("Read-only file system", "fault-read-only-brief"),
-        ("No such file or directory", "fault-not-found-brief"),
-    ];
-    SAID.iter().find(|(words, _)| e.contains(words)).map(|(_, id)| *id)
+/// The sentence of `REPLACE_LOST`, with the name and the path; `None` for the others. `bold`: as in
+/// `with_size`.
+fn with_path(i18n: &I18n, id: &str, detail: &str, bold: bool) -> Option<String> {
+    let (name, path) = detail.split_once('\u{1}').filter(|_| id == REPLACE_LOST)?;
+    Some(match bold {
+        true => i18n.t_args(id, &[("name", &md(name)), ("path", &md(path))]),
+        false => i18n.t_plain(id, &[("name", name), ("path", path)]),
+    })
 }
 
 /// The words in brief of a refusal of the system the user can act on (no permission, a disk
@@ -216,6 +142,13 @@ pub(crate) enum Kind {
     Exists,
     InUse,
     BadName,
+    /// The disk or the stick gone (`disk_gone`), not a phone nor the disk of a server.
+    Unplugged,
+    /// The trash of a disk that is a link, which nothing goes to (`trash::system::BIN_IS_LINK`).
+    TrashLink,
+    /// A phone gone or answering no more, with the id that says it, whole also where a few words
+    /// go (`mtp::in_words`).
+    Phone(&'static str),
 }
 
 impl Kind {
@@ -231,6 +164,9 @@ impl Kind {
             Kind::Exists => "fault-exists",
             Kind::InUse => "fault-in-use",
             Kind::BadName => "fault-bad-name",
+            Kind::Unplugged => "fault-unplugged",
+            Kind::TrashLink => "fault-trash-link",
+            Kind::Phone(id) => id,
         }
     }
 
@@ -246,6 +182,9 @@ impl Kind {
             Kind::Exists => "fault-exists-brief",
             Kind::InUse => "fault-in-use-brief",
             Kind::BadName => "fault-bad-name-brief",
+            Kind::Unplugged => "fault-unplugged-brief",
+            Kind::TrashLink => "fault-trash-link-brief",
+            Kind::Phone(id) => id,
         }
     }
 
@@ -284,13 +223,28 @@ impl Kind {
 /// A full disk while writing the hidden files of a replace (`source::save_names`) says why a
 /// file that fits on the disk did not (#90).
 pub(crate) fn recognise(text: &str) -> Option<(Kind, Option<String>)> {
-    let mut kind = os_code(text).and_then(of_code).or_else(|| of_hresult(text)).or_else(|| Kind::of_dal(text))?;
+    if let Some(id) = crate::mtp::in_words(text) {
+        return Some((Kind::Phone(id), None));
+    }
+    let gone = text.contains(crate::stick::GONE).then_some(Kind::Unplugged);
+    let link = || text.contains(crate::trash::system::BIN_IS_LINK).then_some(Kind::TrashLink);
+    let mut kind = gone.or_else(link).or_else(|| os_code(text).and_then(of_code)).or_else(|| of_hresult(text)).or_else(|| Kind::of_dal(text))?;
+    // OpenDAL names its service: the disk of a server is not one of this computer.
+    if kind == Kind::Unplugged && text.split_once("service: ").is_some_and(|(_, service)| service.split([',', ' ']).next() != Some("fs")) {
+        return None;
+    }
     let path = context_path(text);
     let own = path.as_deref().map(source::name).unwrap_or_default();
     if kind == Kind::NoSpace && source::leftover(own) {
         kind = Kind::NoSpaceToReplace;
     }
     Some((kind, Some(source::saved_image(own).to_string()).filter(|n| !n.is_empty())))
+}
+
+/// Whether the text `e` of an error, FFmpeg's last lines too, says that a disk is full.
+pub(crate) fn no_space(e: &str) -> bool {
+    let full = recognise(e).is_some_and(|(kind, _)| matches!(kind, Kind::NoSpace | Kind::NoSpaceToReplace));
+    full || e.lines().any(crate::ffmpeg::disk_full)
 }
 
 /// The kind of a system's error code. Windows says that a file is held by another program with
@@ -300,27 +254,23 @@ fn of_code(code: i32) -> Option<Kind> {
     if cfg!(windows) && matches!(code, 32 | 33 | 1175) {
         return Some(Kind::InUse);
     }
+    if disk_gone(cfg!(windows), code) {
+        return Some(Kind::Unplugged);
+    }
     Kind::of_io(std::io::Error::from_raw_os_error(code).kind())
 }
 
-/// The kind of a Windows error as the `trash` crate gives it: "Os { code: -2147024894,
-/// description: "windows error: Impossibile trovare il file specificato. (0x80070002)" }". The
-/// description is in the language of Windows: the code is read, the HRESULT of "file not found"
-/// (0x80070002) or "path not found" (0x80070003) of an item gone meanwhile (#207). On any system:
-/// the text is Windows' whoever reads it.
-fn of_hresult(text: &str) -> Option<Kind> {
-    match hresult(text)? {
-        0x8007_0002 | 0x8007_0003 => Some(Kind::NotFound),
-        _ => None,
-    }
-}
-
-/// The HRESULT of a Windows error as the `trash` crate gives it: its `code`, or the last
-/// "(0x…)" of its description.
-fn hresult(text: &str) -> Option<u32> {
-    let code = text.split_once("Os { code: ").and_then(|(_, after)| after.split(|c: char| c != '-' && !c.is_ascii_digit()).next()?.parse::<i32>().ok());
-    let hex = text.rsplit_once("(0x").and_then(|(_, after)| u32::from_str_radix(after.get(..8)?, 16).ok());
-    code.map(|c| c as u32).or(hex)
+/// Whether the system's error code `code` (`windows`: Windows', whose codes are other) says that the
+/// disk is no longer there (Piero, 27/12): on Windows, by winerror.h, ERROR_NO_SUCH_DEVICE (433, a
+/// stick pulled out while a video was written on it, Windows 11, 27/12), ERROR_DEVICE_NOT_CONNECTED
+/// (1167) and ERROR_DEVICE_REMOVED (1617); on Linux ENODEV (19), which the kernel gives for a disk
+/// that is offline (BLK_STS_OFFLINE). Not the codes that may be something else, left as they were:
+/// a disk failing (EIO, looked into where the file is written, `stick::told`; ERROR_GEN_FAILURE, 31;
+/// ERROR_IO_DEVICE, 1117), a named pipe or a socket (ENXIO), a drive without its disk (ENOMEDIUM;
+/// ERROR_NOT_READY, 21; ERROR_NO_MEDIA_IN_DRIVE, 1112), a disk written by others
+/// (ERROR_FILE_INVALID, 1006), a share (55): on Windows `stick::root_gone` looks into them.
+pub(crate) fn disk_gone(windows: bool, code: i32) -> bool {
+    if windows { matches!(code, 433 | 1167 | 1617) } else { code == 19 }
 }
 
 /// Whether an error of a deletion says that the item is not there any more (deleted or moved by
@@ -329,16 +279,9 @@ pub(crate) fn gone(detail: &str) -> bool {
     matches!(recognise(detail), Some((Kind::NotFound, _)))
 }
 
-/// Whether an error of a deletion to the Recycle Bin says that it was cancelled: No to Windows'
-/// own question, whether to delete for good a file too big for the Recycle Bin (#432; winvm,
-/// 11/12): COPYENGINE_E_USER_CANCELLED (0x80270000) and COPYENGINE_E_CANCELLED (0x80270001).
-pub(crate) fn cancelled(detail: &str) -> bool {
-    matches!(hresult(detail), Some(0x8027_0000 | 0x8027_0001))
-}
-
 /// Whether an error of a file of a share of the network says the share is out of reach, by the
 /// code of the system (`windows`: Windows', whose codes are other): on Windows ERROR_BAD_NETPATH
-/// (53), which io calls "not found", from a NAS switched off (winvm, 9/12); on Linux the network
+/// (53), which io calls "not found", from a NAS switched off (Windows 11, 9/12); on Linux the network
 /// down or no route to the computer (ENETDOWN, ENETUNREACH, EHOSTDOWN, EHOSTUNREACH), and EIO,
 /// which gvfs gives for a file of a NAS switched off (P93, 10/12); the callers ask it only of a
 /// share of the network, where EIO is not a disk failing.
@@ -352,29 +295,21 @@ pub(crate) fn unreached(windows: bool, detail: &str) -> bool {
     os_code(detail).is_some_and(|c| codes.contains(&c)) || (windows && WINDOWS.iter().any(|c| detail.contains(&format!("(0x{:08X})", 0x8007_0000u32 | *c as u32))))
 }
 
-/// N in "(os error N)".
-fn os_code(text: &str) -> Option<i32> {
-    let (_, after) = text.rsplit_once("(os error ")?;
-    after.split_once(')')?.0.trim().parse().ok()
-}
+/// The keys that can follow the path in the context of an OpenDAL error (0.59.5: `error_context.rs`,
+/// `Error::with_operation`, and the service's own when it named the path first).
+const AFTER_PATH: [&str; 16] =
+    ["accepted", "called", "copied", "deleted", "from", "listed", "processed", "range", "read", "service", "service_operation", "size", "source", "to", "version", "written"];
 
 /// The path of an OpenDAL error's context: "context: { service: fs, path: a/b, c.jpg, size: 1 }".
-/// It ends at the next ", key: " or at " }": a name with a comma stays whole.
+/// It ends at the next key OpenDAL writes after a path (`AFTER_PATH`), or where the context does
+/// (" } => "): a name with ", word: " or " }" in it stays whole (audit 0.80.0 N57.4).
 fn context_path(text: &str) -> Option<String> {
     let (_, after) = text.split_once("context: { ")?;
     let start = if after.starts_with("path: ") { 6 } else { after.find(", path: ")? + 8 };
     let after = &after[start..];
-    let mut end = after.find(" }").unwrap_or(after.len());
-    let mut from = 0;
-    while let Some(i) = after[from..end].find(", ").map(|i| i + from) {
-        let key = after[i + 2..end].split_once(": ").map(|(k, _)| k);
-        if key.is_some_and(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_lowercase() || c == '_')) {
-            end = i;
-            break;
-        }
-        from = i + 2;
-    }
-    let path = after[..end].trim();
+    let context = &after[..after.find(" } => ").or_else(|| after.find(" }")).unwrap_or(after.len())];
+    let end = context.match_indices(", ").find(|(i, _)| context[i + 2..].split_once(": ").is_some_and(|(key, _)| AFTER_PATH.contains(&key)));
+    let path = context[..end.map_or(context.len(), |(i, _)| i)].trim();
     (!path.is_empty()).then(|| path.to_string())
 }
 
@@ -398,7 +333,7 @@ const NAMED: [&str; 11] = [
 ];
 
 /// Ids with a sentence of a few words (`<id>-brief`), for the lists of the messages (`I18n::brief`).
-const BRIEF: [&str; 7] = [
+const BRIEF: [&str; 8] = [
     crate::model_gltf::MISSING_BIN,
     crate::model_gltf::OUTSIDE_BIN,
     crate::model_gltf::DAMAGED_INSIDE,
@@ -406,22 +341,28 @@ const BRIEF: [&str; 7] = [
     crate::model_gltf::CUT,
     crate::model_gltf::CUT_SIZES,
     SERVER_CUT,
+    crate::mtp::UNEXPLAINED,
 ];
 
 /// Ids whose sentence says all the user can act on (Fable's reading of the texts, 7/12): the
 /// text the phone, the server, the trash or the system gave, in English, is not shown under it
-/// any more but goes to the log (`log_alone`); under the sentence only why said in the user's
+/// any more but goes to the log (`log_said`); under the sentence only why said in the user's
 /// language, when it can be (`I18n::said_plainly`).
-const ALONE: [&str; 13] = [
+const ALONE: [&str; 18] = [
     "error-phone-disconnected",
     "error-phone-timeout",
     "error-phone-name-taken",
     "error-no-device",
     "error-not-ready",
     "error-no-storage",
+    "error-no-device-once",
+    "error-not-ready-once",
+    "error-no-storage-once",
     "error-device-kde",
     "error-device-kde-back",
     "error-use-mount",
+    "error-device-busy-once",
+    "error-use-mount-once",
     "error-no-sftp",
     "error-trash-failed",
     // The PDF engine's own words and ours about it (INGMOT, #396).
@@ -429,16 +370,49 @@ const ALONE: [&str; 13] = [
     "pdf-error-read",
 ];
 
-/// The raw detail of an error said without it (`ALONE`), in the log: once while it is the same,
-/// as a window draws its error at every frame.
-fn log_alone(id: &str, detail: &str) {
-    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-    let line = format!("error {id}, said without its detail: {detail}");
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if *last != line {
-        log!("{line}");
-        *last = line;
+/// The id that says the error `id` where nothing tries again by itself (a paste, a save that failed,
+/// `kept.rs`): a phone not there without "EyeCanSee retries by itself every 2 seconds", which only the
+/// folder open does; one held by another program, or not opened directly, without F5 or the button
+/// that releases it, which only the grid has (D433).
+pub(crate) fn tried_once(id: &str) -> &str {
+    match id {
+        "error-no-device" => "error-no-device-once",
+        "error-not-ready" => "error-not-ready-once",
+        "error-no-storage" => "error-no-storage-once",
+        "error-device-busy" | "error-device-kde" | "error-device-kde-back" => "error-device-busy-once",
+        "error-use-mount" => "error-use-mount-once",
+        id => id,
     }
+}
+
+/// Whether `I18n::error` says the error as a file or a folder that is not there.
+pub(crate) fn said_not_there((id, detail): &source::Error) -> bool {
+    match recognise(detail) {
+        Some((kind, _)) => kind == Kind::NotFound && WRAPPERS.contains(id),
+        None => *id == NOT_FOUND,
+    }
+}
+
+/// The raw detail of an error (`how` it is said), in the log: once while it is among the last ones, as
+/// a window draws its errors at every frame (audit 30/12 N01.2).
+fn log_said(id: &str, how: impl std::fmt::Display, detail: &str) {
+    static LAST: std::sync::Mutex<std::collections::VecDeque<String>> = std::sync::Mutex::new(std::collections::VecDeque::new());
+    if crate::logging::log_enabled() {
+        let line = format!("error {id}, said {how}: {detail}");
+        if new_line(&mut LAST.lock().unwrap_or_else(|e| e.into_inner()), &line) {
+            log!("{line}");
+        }
+    }
+}
+
+/// Whether `line` is none of the `last` eight, which it joins.
+fn new_line(last: &mut std::collections::VecDeque<String>, line: &str) -> bool {
+    if last.iter().any(|l| l == line) {
+        return false;
+    }
+    last.truncate(7);
+    last.push_front(line.to_string());
+    true
 }
 
 /// `said`, the text of an error as it is shown, and `raw`, its detail: when nothing better than
@@ -466,10 +440,10 @@ fn under((sentence, apart): (String, Option<String>)) -> String {
 
 impl I18n {
     /// An error that travelled as text, as the user reads it: ours (`said`) in their language,
-    /// any other text as it is.
+    /// a phone's too (`mtp::in_words`), any other text as it is.
     pub(crate) fn told(&self, e: &str) -> String {
         let (id, value) = e.split_once('\u{1}').unwrap_or((e, ""));
-        let Some(&(_, key)) = TOLD.iter().find(|(k, _)| *k == id) else { return e.to_string() };
+        let Some(&(_, key)) = TOLD.iter().find(|(k, _)| *k == id) else { return crate::mtp::in_words(e).map_or_else(|| e.to_string(), |id| self.t(id)) };
         match key {
             "" => self.t(id),
             "size" => self.t_args(id, &[(key, &value.parse().map_or_else(|_| value.to_string(), |n| crate::human::size(self, n)))]),
@@ -536,8 +510,8 @@ impl I18n {
         if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| id == NOT_OPENED) {
             return self.not_opened(name, raw).0;
         }
-        if id == NAME_NOT_HERE {
-            return self.fault(Kind::BadName, Some(detail));
+        if let Some(kind) = foreseen(id) {
+            return self.fault(kind, Some(detail));
         }
         // What stopped a deletion on FTP, with its name (NOMSP).
         if let Some(text) = crate::ftp::stopped::said(self, id, detail, false) {
@@ -552,7 +526,7 @@ impl I18n {
         if id == crate::batch::SKIP_WOULD_LOSE {
             return self.t_args(id, &[("detail", &crate::cad_convert::said(self, detail))]);
         }
-        if let Some(text) = with_size(self, id, detail, false) {
+        if let Some(text) = with_size(self, id, detail, false).or_else(|| with_path(self, id, detail, false)) {
             return text;
         }
         if let Some(text) = failed_told(self, id, detail) {
@@ -560,6 +534,7 @@ impl I18n {
         }
         if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| with_name(id)) {
             let text = self.t_plain(id, &[("name", name)]);
+            let raw = self.why_under(id, raw);
             return if raw.is_empty() { text } else { format!("{text}\n({raw})") };
         }
         // A detail sent with its own id (`id\u{1}detail`): a picture too large (`pixel_limit`).
@@ -573,9 +548,39 @@ impl I18n {
             let text = self.t_plain(id, &[("detail", detail)]);
             return if NAMED.contains(&id) { text } else { crate::error_bar::with_detail(&text, detail) };
         };
-        log!("error {id}, said as {kind:?}: {detail}");
+        log_said(id, format_args!("as {kind:?}"), detail);
         let plain = self.fault(kind, name.as_deref());
         if WRAPPERS.contains(&id) { plain } else { self.t_plain(id, &[("detail", &plain)]) }
+    }
+
+    /// The error of the deletion of `path`: `error`, but an error of the trash that nothing says is, after
+    /// the name, "unexpected error" as for a file of a job (D458, `trash_unsaid`). Not `error-trash-failed`, which calls
+    /// the file the original: it may be a copy, or a sidecar whose photo went. The caller logs the text.
+    pub(crate) fn deletion_failed(&self, path: &str, id: &str, detail: &str) -> String {
+        let why = match recognise(detail) {
+            Some((kind @ Kind::TrashLink, _)) => kind.brief_id(),
+            _ if trash_unsaid(detail) => JOB_FAILED_OTHER,
+            _ => return self.error(id, detail),
+        };
+        format!("{}: {}", source::shown(path), self.t(why))
+    }
+
+    /// Why an item was not undone, after its name: in words when it can be said, as Windows says it of its
+    /// Recycle Bin (`trash_unsaid`), otherwise "unexpected error" (D459). The text is in the log.
+    pub(crate) fn undo_failed(&self, e: &str) -> String {
+        let bin = e.starts_with("Error during a `trash` operation: ") && !trash_unsaid(e);
+        self.told_known(e).unwrap_or_else(|| if bin { e.to_string() } else { self.t(JOB_FAILED_OTHER) })
+    }
+
+    /// The text `raw` under the sentence of `with_name`: why the trash refused a file (`REPLACED_TRASH`)
+    /// in the user's language when it can be said (D458), as the others came.
+    /// Nothing for an error of the trash that nothing says: the sentence is enough, the text is in the log.
+    pub(crate) fn why_under(&self, id: &str, raw: &str) -> String {
+        if id == REPLACED_TRASH && trash_unsaid(raw) {
+            return String::new();
+        }
+        let said = if id == REPLACED_TRASH { self.told_known(raw) } else { None };
+        said.unwrap_or_else(|| raw.to_string())
     }
 
     /// A failed load as shown. The fixed sentences the grid recognises (`occt::MISSING`) stay
@@ -585,6 +590,7 @@ impl I18n {
     /// compares it).
     pub(crate) fn load_error(&self, e: &str) -> String {
         match e.split_once('\u{1}') {
+            _ if e.contains(crate::stick::GONE) => self.fault(Kind::Unplugged, None),
             _ if e == crate::occt::MISSING => self.t("cad-engine-missing"),
             _ if e == crate::decode::MAGICK_MISSING => self.t("magick-missing"),
             Some((id, detail)) => self.error(id, detail),
@@ -600,8 +606,8 @@ impl I18n {
 
     /// Why two drawings were not compared (`e`: the name of the one that did not open and the
     /// text of its library, `name\u{1}raw`, or what else went wrong), for the error bar: the
-    /// drawing said as the viewer says a file that does not open ("…: rotto.dwg: Unsupported CAD
-    /// version: "Questo"", R13 of 2026-11-21). Without the library's text, which the log has
+    /// drawing said as the viewer says a file that does not open ("…: broken.dwg: Unsupported CAD
+    /// version: "This"", R13 of 2026-11-21). Without the library's text, which the log has
     /// (`on_compared`): never English under the sentence (Piero, 7/12, 17:42); anything else is
     /// the sentence alone.
     pub(crate) fn compare_failed(&self, e: &str) -> String {
@@ -617,6 +623,11 @@ impl I18n {
             return (self.t_args("cannot-load", &[("file", file), ("error", &said)]), None);
         }
         let sentence = self.t_args("cannot-load", &[("file", file), ("error", "")]).trim_end().to_string();
+        // A library that fell on the file: tokio's words ("task 7 panicked with message …") are for the log (D534).
+        if e.starts_with("task ") && e.contains(" panicked") {
+            log_said(NOT_OPENED, "without its detail", e);
+            return (sentence, None);
+        }
         (sentence, Some(e.trim().to_string()).filter(|raw| !raw.is_empty()))
     }
 
@@ -626,7 +637,7 @@ impl I18n {
     /// A reason the system gave (no permission, a full disk) is said plainly, as everywhere.
     pub(crate) fn not_opened(&self, name: &str, raw: &str) -> (String, Option<String>) {
         if let Some((kind, file)) = recognise(raw) {
-            log!("error {NOT_OPENED}, said as {kind:?}: {raw}");
+            log_said(NOT_OPENED, format_args!("as {kind:?}"), raw);
             return (self.fault(kind, Some(file.as_deref().unwrap_or(name))), None);
         }
         self.cannot_load_apart(name, raw)
@@ -642,13 +653,13 @@ impl I18n {
         if detail == crate::decode::MAGICK_MISSING {
             return Some(self.t("magick-missing-brief"));
         }
-        if id == NAME_NOT_HERE {
-            return Some(self.t("fault-bad-name-brief"));
+        if let Some(kind) = foreseen(id) {
+            return Some(self.t(kind.brief_id()));
         }
         if let Some(text) = crate::model_limit::said(self, id, detail, true).or_else(|| crate::occt_engine::said(self, id, detail, true)) {
             return Some(text);
         }
-        recognise(detail).map(|(kind, _)| self.t(&format!("{}-brief", kind.id())))
+        recognise(detail).map(|(kind, _)| self.t(kind.brief_id()))
     }
 
     /// `brief`, of a failed load as the loader gives it (`load_error`).
@@ -668,18 +679,19 @@ impl I18n {
         if ALONE.contains(&id) {
             return self.alone(id, detail, true);
         }
-        if id == NAME_NOT_HERE {
+        if foreseen(id).is_some() {
             return self.t_args(id, &[("known", "yes"), ("name", &md(detail))]);
         }
         if let Some(text) = crate::ftp::stopped::said(self, id, detail, true) {
             return text;
         }
-        if let Some(text) = with_size(self, id, detail, true) {
+        if let Some(text) = with_size(self, id, detail, true).or_else(|| with_path(self, id, detail, true)) {
             return text;
         }
         if let Some((name, raw)) = detail.split_once('\u{1}').filter(|_| with_name(id)) {
             let text = self.t_args(id, &[("name", &md(name))]);
-            return if raw.is_empty() { text } else { format!("{text}\n({})", md(raw)) };
+            let raw = self.why_under(id, raw);
+            return if raw.is_empty() { text } else { format!("{text}\n({})", md(&raw)) };
         }
         let special = detail.contains('\u{1}') || detail == crate::decode::MAGICK_MISSING || id == crate::model_gltf::CUT_SIZES || crate::model_limit::is_said(id) || crate::occt_engine::is_said(id) || id == crate::batch::SKIP_WOULD_LOSE || crate::model_gltf::cut_text(self, id, detail).is_some();
         if special {
@@ -689,7 +701,7 @@ impl I18n {
             let text = self.t_args(id, &[("detail", &md(detail))]);
             return if NAMED.contains(&id) { text } else { detail_under_md(text, detail) };
         };
-        log!("error {id}, said as {kind:?}: {detail}");
+        log_said(id, format_args!("as {kind:?}"), detail);
         let known = if name.is_some() { "yes" } else { "no" };
         let said = self.t_args(kind.id(), &[("known", known), ("name", &md(name.as_deref().unwrap_or_default()))]);
         if WRAPPERS.contains(&id) { said } else { self.t_args(id, &[("detail", &said)]) }
@@ -718,7 +730,7 @@ impl I18n {
     fn told_brief(&self, e: &str) -> String {
         let said = self.told(e);
         match recognise(e) {
-            Some((kind, _)) if said == e => self.t(&format!("{}-brief", kind.id())),
+            Some((kind, _)) if said == e => self.t(kind.brief_id()),
             _ => said,
         }
     }
@@ -751,9 +763,10 @@ impl I18n {
     /// An error of `ALONE`: its sentence, and under it in brackets why, when it can be said
     /// plainly; the raw detail to the log.
     fn alone(&self, id: &str, detail: &str, bold: bool) -> String {
-        log_alone(id, detail);
+        log_said(id, "without its detail", detail);
         let text = if bold { self.t(id) } else { self.t_plain(id, &[]) };
-        match self.said_plainly(detail, bold) {
+        // Not the phone's own words again: the sentence says them, or they add nothing to it.
+        match self.said_plainly(detail, bold).filter(|_| crate::mtp::in_words(detail).is_none()) {
             Some(why) => format!("{text}\n({why})"),
             None => text,
         }
@@ -780,18 +793,18 @@ fn detail_under_md(text: String, raw: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// The save into a folder without write permission, as the user saw it (2026-11-10).
-    const DENIED: &str = "PermissionDenied (permanent) at write, context: { service_operation: OpenForWrite, service: fs, path: prove/sola-lettura/Orchid (modificata).jpg, size: 2392621, written: 0 } => permission denied, source: Permission denied (os error 13)";
+    const DENIED: &str = "PermissionDenied (permanent) at write, context: { service_operation: OpenForWrite, service: fs, path: tests/read-only/Orchid (modificata).jpg, size: 2392621, written: 0 } => permission denied, source: Permission denied (os error 13)";
 
     /// A full disk as the system says it, with its own code: Linux's ENOSPC (28); Windows'
     /// ERROR_DISK_FULL (112, `ErrorKind::StorageFull`), where 28 is ERROR_OUT_OF_PAPER.
     #[cfg(not(windows))]
-    const FULL: &str = "No space left on device (os error 28)";
+    pub(in crate::fault) const FULL: &str = "No space left on device (os error 28)";
     #[cfg(windows)]
-    const FULL: &str = "There is not enough space on the disk. (os error 112)";
+    pub(in crate::fault) const FULL: &str = "There is not enough space on the disk. (os error 112)";
 
     #[test]
     fn opendal_permission() {
@@ -828,6 +841,62 @@ mod tests {
         }
     }
 
+    /// Piero, 27/12: a disk or a stick pulled out while it is written, by the code of the system: its
+    /// sentence, in every place that shows an error, and never the code. The words around the code are
+    /// in the language of the system. Made-up path.
+    #[test]
+    fn a_disk_unplugged_is_said_in_words() {
+        let code = if cfg!(windows) { 433 } else { 19 };
+        let dal = format!("Unexpected (temporary) at write, context: {{ service: fs, path: made-up/.video.mkv.eyecansee-new, size: 1048576, written: 3145728 }} => uncategorized error, source: made up (os error {code})");
+        // As the replace of a file of this computer words it (`replace::local::at`).
+        let local = format!("write, context: {{ path: .video.mkv.eyecansee-new }} => made up (os error {code})");
+        // A stick pulled out on Linux: EIO, looked into where the file is written.
+        let marked = format!("write, context: {{ path: .video.mkv.eyecansee-new }} => made up (os error 5){}", crate::stick::GONE);
+        for (lang, said, brief, alone, cannot) in [
+            ("en", "\"video.mkv\": the disk was disconnected.", "the disk was disconnected", "The disk was disconnected.", "Cannot save."),
+            ("it", "\"video.mkv\": il disco è stato scollegato.", "il disco è stato scollegato", "Il disco è stato scollegato.", "Impossibile salvare."),
+        ] {
+            let i18n = I18n::new(lang);
+            for raw in [&dal, &local, &marked] {
+                assert_eq!(recognise(raw), Some((Kind::Unplugged, Some("video.mkv".into()))));
+                assert_eq!(i18n.error("error-detail", raw), said, "{lang}");
+                assert_eq!(crate::save_dialogs::plain(&i18n.error_md("error-detail", raw)), said, "{lang}");
+                assert_eq!(i18n.save_failed(&("error-detail", raw.clone())), format!("{cannot}\n{said}"), "{lang}");
+                assert_eq!(i18n.brief("error-detail", raw).as_deref(), Some(brief), "{lang}");
+                // A file of a job, and a video turned: its name and a few words, as any other reason.
+                let ((id, detail), said) = (job_failed("video.mkv", raw), format!("video.mkv: {brief}"));
+                assert_eq!((i18n.error(id, &detail), i18n.error_md(id, &detail)), (said.clone(), md(&said)), "{lang}");
+            }
+            assert_eq!(i18n.error("error-detail", &format!("made up (os error {code})")), alone, "{lang}");
+        }
+        // The disk still there: as before.
+        #[cfg(unix)]
+        assert_eq!(recognise(marked.strip_suffix(crate::stick::GONE).unwrap()), None);
+        // A server's own disk, and a phone: as before.
+        for service in ["sftp", "ftp", "webdav"] {
+            assert_eq!(recognise(&dal.replace("service: fs", &format!("service: {service}"))), None, "{service}");
+        }
+        assert_eq!(recognise("device disconnected"), Some((Kind::Phone(crate::mtp::DISCONNECTED), None)));
+    }
+
+    /// Only the codes that say the disk is gone, each system its own; none of a share out of reach
+    /// (`unreached`).
+    #[test]
+    fn codes_of_a_disk_unplugged() {
+        let said = |windows| (0..=20_000).filter(|c| disk_gone(windows, *c)).collect::<Vec<_>>();
+        assert_eq!((said(true), said(false)), (vec![433, 1167, 1617], vec![19]));
+        for windows in [true, false] {
+            assert!(said(windows).iter().all(|c| !super::unreached(windows, &format!("(os error {c})"))));
+        }
+        #[cfg(unix)]
+        assert_eq!(libc::ENODEV, 19);
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::{ERROR_DEVICE_NOT_CONNECTED, ERROR_DEVICE_REMOVED, ERROR_NO_SUCH_DEVICE};
+            assert_eq!([ERROR_NO_SUCH_DEVICE, ERROR_DEVICE_NOT_CONNECTED, ERROR_DEVICE_REMOVED], [433, 1167, 1617]);
+        }
+    }
+
     /// A full disk as Windows says it: ERROR_DISK_FULL (112) and ERROR_HANDLE_DISK_FULL (39), the
     /// two codes Rust calls `StorageFull`; 28 is ERROR_OUT_OF_PAPER there, not a full disk.
     #[cfg(windows)]
@@ -848,10 +917,10 @@ mod tests {
     #[test]
     fn drawings_not_compared() {
         let none: crate::model::Sibling = &|_| None;
-        let Err(raw) = crate::cad::read_with(b"Questo non e un disegno DWG.\nFile di testo rinominato per la prova.\n", "rotto.dwg", none) else { panic!("a text file read as a drawing") };
-        for (lang, lead, open) in [("it", "Non è stato possibile confrontare i disegni", ["Impossibile aprire rotto.dwg", "il file è rovinato o non si legge"]), ("en", "The drawings could not be compared", ["Cannot open rotto.dwg", "the file is damaged or cannot be read"])] {
+        let Err(raw) = crate::cad::read_with(b"This is not a DWG drawing.\nA text file renamed for the test.\n", "broken.dwg", none) else { panic!("a text file read as a drawing") };
+        for (lang, lead, open) in [("it", "Non è stato possibile confrontare i disegni", ["Impossibile aprire broken.dwg", "il file è rovinato o non si legge"]), ("en", "The drawings could not be compared", ["Cannot open broken.dwg", "the file is damaged or cannot be read"])] {
             let i18n = I18n::new(lang);
-            let text = i18n.compare_failed(&format!("rotto.dwg\u{1}{raw}"));
+            let text = i18n.compare_failed(&format!("broken.dwg\u{1}{raw}"));
             assert_eq!(text, format!("{lead}\n{}", open.join("\n")));
             let p = crate::error_bar::bar_parts(&text);
             assert_eq!((p.lead, p.rest, p.lines, p.detail), (lead, "", open.to_vec(), Vec::<&str>::new()));
@@ -868,6 +937,18 @@ mod tests {
         assert_eq!(recognise(t), Some((Kind::NotFound, Some("1, 2.jpg".into()))));
         let t = "AlreadyExists (permanent) at rename, context: { path: x/a, b.jpg, to: y.jpg } => exists";
         assert_eq!(recognise(t), Some((Kind::Exists, Some("a, b.jpg".into()))));
+    }
+
+    /// Audit 0.80.0 N57.4: a name with ", word: " or " }" in it is said whole, not cut there: only
+    /// what OpenDAL writes after the path ends it. Made-up names.
+    #[test]
+    fn names_that_look_like_the_context() {
+        for name in ["foto, mare: 1.jpg", "a }b.jpg", "a } b, c: d.jpg"] {
+            for rest in ["", ", size: 84, written: 0", ", range: 0-9, read: 0", ", to: y.jpg"] {
+                let t = format!("NotFound (permanent) at stat, context: {{ service: fs, path: a/{name}{rest} }} => entry not found, source: x {{ y }} => z");
+                assert_eq!(recognise(&t), Some((Kind::NotFound, Some(name.into()))), "{t}");
+            }
+        }
     }
 
     #[test]
@@ -894,6 +975,20 @@ mod tests {
         }
     }
 
+    /// A file too large for a FAT disk, told before the copy, is said as the system's own refusal
+    /// after 4 GB (EFBIG; the codes of Windows are others).
+    #[cfg(unix)]
+    #[test]
+    fn too_large_told_before_said_as_the_systems_refusal() {
+        let refused = "Unexpected (permanent) at write, context: { service: fs, path: out/made up.mp4 } => File too large (os error 27)";
+        for lang in ["en", "it"] {
+            let i18n = I18n::new(lang);
+            assert_eq!(i18n.error(TOO_LARGE_HERE, "made up.mp4"), i18n.error("error-detail", refused), "{lang}");
+            assert_eq!(i18n.error_md(TOO_LARGE_HERE, "made up.mp4"), i18n.error_md("error-detail", refused), "{lang}");
+            assert_eq!(i18n.brief(TOO_LARGE_HERE, "made up.mp4"), i18n.brief("error-detail", refused), "{lang}");
+        }
+    }
+
     #[test]
     fn sentences() {
         let i18n = I18n::new("en");
@@ -906,7 +1001,7 @@ mod tests {
         assert!(trash.contains("trash") && trash.contains("Orchid") && !trash.contains("PermissionDenied"), "{trash}");
         // Not recognised: as before.
         assert_eq!(i18n.error("error-detail", "timeout"), "timeout");
-        for kind in [Kind::Denied, Kind::ReadOnly, Kind::NoSpace, Kind::NoSpaceToReplace, Kind::TooLarge, Kind::NotFound, Kind::Exists, Kind::InUse, Kind::BadName] {
+        for kind in [Kind::Denied, Kind::ReadOnly, Kind::NoSpace, Kind::NoSpaceToReplace, Kind::TooLarge, Kind::NotFound, Kind::Exists, Kind::InUse, Kind::BadName, Kind::Unplugged] {
             for lang in ["en", "it"] {
                 let i18n = I18n::new(lang);
                 let (named, unnamed) = (i18n.fault(kind, Some("x.jpg")), i18n.fault(kind, None));
@@ -942,67 +1037,6 @@ mod tests {
             let md = I18n::new(lang).error_md(REPLACED_TRASH, detail);
             assert!(md.starts_with(&format!("**\"{}\"**", md_text("x.jpg"))) && !md.contains('\u{1}'), "{md}");
         }
-    }
-
-    /// Q40: an FFmpeg stopped without a word, as a file of a job has it (`ffmpeg_files::failed`):
-    /// the name, then the sentence in the user's language, in the error bar and in a message
-    /// window; never the id or its separator.
-    #[test]
-    fn ffmpeg_stopped_silent_said() {
-        let cases = [
-            ("en", "1", "clip: 1.mp4: FFmpeg stopped without saying why (exit code 1)."),
-            ("en", "-1073741819", "clip: 1.mp4: FFmpeg stopped without saying why (exit code -1073741819)."),
-            ("en", "none", "clip: 1.mp4: FFmpeg stopped without saying why."),
-            ("it", "1", "clip: 1.mp4: FFmpeg si è fermato senza dire perché (codice 1)."),
-            ("it", "-1073741819", "clip: 1.mp4: FFmpeg si è fermato senza dire perché (codice -1073741819)."),
-            ("it", "none", "clip: 1.mp4: FFmpeg si è fermato senza dire perché."),
-        ];
-        for (lang, code, want) in cases {
-            let i18n = I18n::new(lang);
-            let (id, detail) = crate::ffmpeg_files::failed("clip: 1.mp4", said(crate::ffmpeg::SILENT, code));
-            assert_eq!(i18n.error(id, &detail), want, "{lang} {code}");
-            assert_eq!(i18n.error_md(id, &detail), md(want), "{lang} {code}");
-        }
-        // Only ours, and only after a file's name in a job.
-        let en = I18n::new("en");
-        assert_eq!(failed_told(&en, "batch-failed", "a.mp4: x\u{1}y"), None);
-        assert_eq!(failed_told(&en, "error-detail", &said(crate::ffmpeg::SILENT, 1)), None);
-    }
-
-    /// Blocco 4, voce 10: a file of a job that failed (`job_failed`) keeps its name in the
-    /// summary; a refusal of the system is said in brief after it, ours as they are, and a
-    /// library's or FFmpeg's English never: "unexpected error", the raw text in the log. Before,
-    /// a full disk lost the name ("Sul disco non c'è più spazio: …" for which file?).
-    #[test]
-    fn job_errors_said_with_the_name() {
-        let it = I18n::new("it");
-        let shown = |name: &str, e: &str| {
-            let (id, detail) = job_failed(name, e);
-            (it.error(id, &detail), it.error_md(id, &detail))
-        };
-        let cases = [
-            ("a.png", FULL, "a.png: sul disco non c'è più spazio"),
-            ("clip: 1.mp4", "Permission denied (os error 13)", "clip: 1.mp4: accesso negato"),
-            ("b.jpg", "PermissionDenied (permanent) at write, context: { service: fs, path: x/b.jpg } => permission denied", "b.jpg: accesso negato"),
-            ("c.mp4", "Error opening output file /tmp/x.mkv.", "c.mp4: errore imprevisto"),
-            ("d.webp", "VP8_ENC_ERROR_OUT_OF_MEMORY", "d.webp: errore imprevisto"),
-            // FFmpeg's last lines, as FFmpeg 7 wrote them (`ffmpeg::run`).
-            ("g.mp4", "[in#0 @ 0x5] Error opening input: Invalid data found when processing input\nError opening input file /tmp/g.mp4.\nError opening input files: Invalid data found when processing input", "g.mp4: il file è rovinato o non si legge"),
-            ("h.mp4", "[out#0/matroska @ 0x5] Error opening output /tmp/x/out.mkv: Permission denied\nError opening output file /tmp/x/out.mkv.\nError opening output files: Permission denied", "h.mp4: accesso negato"),
-            ("i.mp4", "av_interleaved_write_frame(): No space left on device", "i.mp4: sul disco non c'è più spazio"),
-            ("e.heic", &said(crate::heic_write::NO_FFMPEG, ""), "e.heic: Nessun FFmpeg su questo computer sa salvare in HEIC."),
-            ("f.mp4", crate::mpv::CANNOT_PLAY, "f.mp4: Il motore video non riesce a riprodurre questo file."),
-        ];
-        for (name, e, want) in cases {
-            assert_eq!(shown(name, e), (want.to_string(), md(want)), "{name} {e}");
-        }
-        let en = I18n::new("en");
-        let (id, detail) = job_failed("a.png", FULL);
-        assert_eq!(en.error(id, &detail), "a.png: no space left on the disk");
-        let (id, detail) = job_failed("c.mp4", "Conversion failed!");
-        assert_eq!(en.error(id, &detail), "c.mp4: unexpected error");
-        // As it was sent before: the kind recognised, the name lost.
-        assert!(!it.error("batch-failed", &format!("a.png: {FULL}")).contains("a.png"));
     }
 
     /// Convert…'s preview that could not be made (Piero, 7/12, 17:42): ours and a refusal of the
@@ -1080,6 +1114,53 @@ mod tests {
         }
     }
 
+    /// Audit 30/12 N26.3: a code in the name of the file, or in a server's answer, is not the error's: a
+    /// deletion refused passed for one cancelled in Windows' question, and nothing was said; or for a file gone. Made-up names.
+    #[test]
+    fn a_code_in_a_name_is_not_the_error() {
+        let dal = |name: &str, why: &str| format!("PermissionDenied (permanent) at delete, context: {{ service: sftp, path: {name} }} => {why}");
+        for name in ["a (0x80270000).jpg", "a (0x80270001) } => b.jpg"] {
+            for t in [dal(name, "made up"), format!("{name}: made up"), format!("made up: {name}"), name.to_string()] {
+                assert!(!cancelled(&t), "{t}");
+            }
+        }
+        for name in ["a (os error 2).jpg", "a (0x80070002).jpg", "a (os error 28) } => b.jpg"] {
+            let t = dal(name, "made up");
+            assert_eq!((os_code(&t), recognise(&t).map(|k| k.0)), (None, Some(Kind::Denied)), "{t}");
+        }
+        // The error's own code, after the name.
+        let t = dal("a (os error 2).jpg", "made up (os error 13)");
+        assert_eq!((os_code(&t), recognise(&t).map(|k| k.0)), (Some(13), Some(Kind::Denied)));
+    }
+
+    /// Audit 30/12 N01.2: a window draws its errors at every frame, and the log had a line for each frame; also
+    /// with two on screen, one after the other.
+    #[test]
+    fn an_error_on_screen_is_logged_once() {
+        let mut last = Default::default();
+        let new: Vec<bool> = ["a", "b", "a", "b", "a"].map(|l| super::new_line(&mut last, l)).into();
+        assert_eq!(new, [true, true, false, false, false]);
+        // Eight others since: said again.
+        assert!((0..8).all(|i| super::new_line(&mut last, &i.to_string())));
+        assert!(super::new_line(&mut last, "a") && last.len() == 8);
+    }
+
+    /// Audit 30/12 C30b.d9 (D534): a library that falls on a damaged file is said with the sentence alone; what the
+    /// runtime wrote of it, in English, is for the log.
+    #[test]
+    fn a_library_that_fell_is_said_without_its_words() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let fell = rt.block_on(rt.spawn_blocking::<_, ()>(|| panic!("made up"))).unwrap_err().to_string();
+        assert!(fell.contains("panicked"), "{fell}");
+        for (lang, said) in [("en", "Cannot open a.stl"), ("it", "Impossibile aprire a.stl")] {
+            let i18n = I18n::new(lang);
+            assert_eq!(i18n.cannot_load("a.stl", &fell), said);
+            assert_eq!(i18n.not_opened("a.stl", &fell), (said.to_string(), None));
+        }
+        // Any other text stays as the detail.
+        assert_eq!(I18n::new("en").cannot_load("a.stl", "made up"), "Cannot open a.stl\n(made up)");
+    }
+
     /// #207: the `trash` crate on Windows, a folder deleted by another program: the error the
     /// user saw (Italian Windows), the same in English, and "path not found". Known by its code,
     /// which Windows does not translate; on any system, as the text says Windows' code.
@@ -1098,6 +1179,96 @@ mod tests {
         // Another error of Windows: as before.
         let other = r#"Error during a `trash` operation: Os { code: -2147467259, description: "windows error: Errore non specificato (0x80004005)" }"#;
         assert_eq!(recognise(other), None);
+    }
+
+    /// D458: the errors of the system as the `trash` crate gives them on Linux: the code is read on any
+    /// system, and on Linux, whose codes they are, said with the sentences there were; so for a file that a
+    /// paste would replace. The path is made up.
+    #[test]
+    fn linux_trash_said_in_words() {
+        let cases = [(2, "NotFound", "No such file or directory", Kind::NotFound), (13, "PermissionDenied", "Permission denied", Kind::Denied), (28, "StorageFull", "No space left on device", Kind::NoSpace), (30, "ReadOnlyFilesystem", "Read-only file system", Kind::ReadOnly)];
+        for (code, name, message, kind) in cases {
+            let t = format!(r#"Error during a `trash` operation: FileSystem {{ path: "/made-up/a.jpg", source: Os {{ code: {code}, kind: {name}, message: "{message}" }} }}"#);
+            assert_eq!((os_code(&t), cancelled(&t)), (Some(code), false), "{t}");
+            #[cfg(target_os = "linux")]
+            assert_eq!(::trash::Error::FileSystem { path: "/made-up/a.jpg".into(), source: std::io::Error::from_raw_os_error(code) }.to_string(), t);
+            if cfg!(target_os = "linux") {
+                assert_eq!(recognise(&t), Some((kind, None)), "{t}");
+                for lang in ["en", "it"] {
+                    let i18n = I18n::new(lang);
+                    assert_eq!(i18n.error("error-detail", &t), i18n.fault(kind, None), "{lang}: {t}");
+                    let replaced = i18n.error(REPLACED_TRASH, &format!("a.jpg\u{1}{t}"));
+                    assert!(replaced.ends_with(&format!("\n({})", i18n.t(kind.brief_id()))), "{lang}: {replaced}");
+                }
+            }
+        }
+        // An HRESULT is not a code of the system.
+        assert_eq!(os_code(r#"Os { code: -2147024894, description: "windows error: made up (0x80070002)" }"#), None);
+    }
+
+    /// The errors of the `trash` crate that have no sentence: without a code of the system, and with one
+    /// that is not known. Made-up paths.
+    pub(crate) fn trash_unsaid_texts() -> [String; 4] {
+        let unknown = ::trash::Error::Unknown { description: "No mount points were found in \"/made-up\".".into() };
+        let path = ::trash::Error::CanonicalizePath { original: "/made-up/a.jpg".into() };
+        let unusable = r#"Error during a `trash` operation: FileSystem { path: "/made-up/a.jpg", source: Custom { kind: InvalidInput, error: "source must be below its mount point" } }"#;
+        let code = r#"Error during a `trash` operation: FileSystem { path: "/made-up/a.jpg", source: Os { code: 20, kind: NotADirectory, message: "Not a directory" } }"#;
+        [unknown.to_string(), path.to_string(), unusable.into(), code.into()]
+    }
+
+    /// The errors of the Recycle Bin whose HRESULT is not known, the words of Windows made up.
+    pub(crate) fn trash_hresult_texts() -> [String; 2] {
+        [(-2147024891, "0x80070005"), (-2147467259, "0x80004005")].map(|(code, hex)| format!(r#"Error during a `trash` operation: Os {{ code: {code}, description: "windows error: parole inventate ({hex})" }}"#))
+    }
+
+    /// D458 is of Linux: what Windows says of an HRESULT that is not known, in the user's language, is
+    /// shown as before, after a deletion and under the sentence of a file that a paste would replace.
+    #[test]
+    fn an_unknown_hresult_is_shown_as_windows_says_it() {
+        for raw in trash_hresult_texts() {
+            for (lang, sentence) in [("en", "\"a.jpg\" was already there and could not be moved to the trash: it was not replaced and is unchanged."), ("it", "\"a.jpg\" c'era già e non si è potuto spostare nel cestino: non è stato sostituito ed è intatto.")] {
+                let (i18n, detail) = (I18n::new(lang), format!("a.jpg\u{1}{raw}"));
+                assert_eq!(i18n.deletion_failed("made-up/a.jpg", "error-detail", &raw), raw);
+                assert_eq!(i18n.error(REPLACED_TRASH, &detail), format!("{sentence}\n({raw})"));
+                assert_eq!(crate::save_dialogs::plain(&i18n.error_md(REPLACED_TRASH, &detail)), format!("{sentence}\n({raw})"));
+            }
+        }
+    }
+
+    /// D458: such an error is never shown as it came: after a deletion the name and
+    /// "unexpected error"; of a file that a paste would replace its sentence alone. Any other as before.
+    #[test]
+    fn a_trash_error_without_words_is_not_shown_raw() {
+        for raw in trash_unsaid_texts() {
+            for (lang, deleted, replaced) in [
+                ("en", "a.jpg: unexpected error", "\"a.jpg\" was already there and could not be moved to the trash: it was not replaced and is unchanged."),
+                ("it", "a.jpg: errore imprevisto", "\"a.jpg\" c'era già e non si è potuto spostare nel cestino: non è stato sostituito ed è intatto."),
+            ] {
+                let i18n = I18n::new(lang);
+                assert_eq!(i18n.deletion_failed("made-up/a.jpg", "error-detail", &raw), deleted, "{raw}");
+                let detail = format!("a.jpg\u{1}{raw}");
+                assert_eq!(i18n.error(REPLACED_TRASH, &detail), replaced, "{raw}");
+                assert_eq!(crate::save_dialogs::plain(&i18n.error_md(REPLACED_TRASH, &detail)), replaced, "{raw}");
+            }
+        }
+        let i18n = I18n::new("en");
+        for other in [DENIED, "timeout", crate::stick::GONE] {
+            assert_eq!(i18n.deletion_failed("made-up/a.jpg", "error-detail", other), i18n.error("error-detail", other));
+        }
+    }
+
+    /// The `trash` crate on Windows, a photo saved while another program holds it (Windows 11, 27/12):
+    /// said in words, not as the code came. The path is made up.
+    #[test]
+    fn windows_trash_in_use() {
+        let bin = r#"Error during a `trash` operation: Os { code: -2144927705, description: "windows error: C:\\a.jpg: the source is in use by another process (0x80270027)" }"#;
+        let system = r#"Error during a `trash` operation: Os { code: -2147024864, description: "windows error: made up (0x80070020)" }"#;
+        for t in [bin, system] {
+            assert_eq!(recognise(t), Some((Kind::InUse, None)), "{t}");
+            assert!(!gone(t) && !cancelled(t), "{t}");
+            let i18n = I18n::new("it");
+            assert_eq!(i18n.error("error-detail", t), i18n.fault(Kind::InUse, None));
+        }
     }
 
     /// The ids of the errors and of what the system said (`error-…`, `fault-…`), from the English
@@ -1156,6 +1327,7 @@ mod tests {
                 bold(id, "v*d_1.mp4", "v*d_1.mp4");
             }
             quoted(source::BAD_NAME, "x_y*.jpg", "x_y*.jpg");
+            quoted(crate::mtp::NAME_REFUSED, "x_y*.jpg", "x_y*.jpg");
             quoted(SERVER_CUT, "c*d.jpg\u{1}550 read error", "c*d.jpg");
             // What the system said, with the file's name: inside another error's sentence too.
             quoted("error-detail", denied, "b_c*.jpg");
@@ -1190,7 +1362,7 @@ mod tests {
     fn q30_errors_with_a_name_said() {
         for lang in ["en", "it"] {
             let i18n = I18n::new(lang);
-            for id in ["error-transfer-lost", "error-file-shrank", "error-not-a-link"] {
+            for id in ["error-transfer-lost", "error-file-shrank", "error-file-grew", "error-file-changed", "error-not-a-link"] {
                 let text = i18n.error(id, "a b.jpg\u{1}");
                 assert!(text.contains("\"a b.jpg\"") && !text.contains(id) && !text.contains(['\u{1}', '(']), "{lang} {id}: {text}");
                 assert!(i18n.error_md(id, "a*b.jpg\u{1}").contains(&format!("**\"{}\"**", md("a*b.jpg"))), "{lang} {id}");
@@ -1204,78 +1376,40 @@ mod tests {
         }
     }
 
-    /// Audit 2.30 (Q30): every error of `TOLD` has its words in each language, with its value
-    /// where it takes one; any other text (the system's) stays as it is, under the sentence as
-    /// its detail in `told_in`, while ours goes in the sentence.
+    /// P267 (Piero, 24/12): an error of a phone that travelled as text (a thumbnail, a file of a job,
+    /// a model exported, a video turned) lost its id, and mtp-rs's words were shown as they are,
+    /// "device disconnected". Wherever such a text is shown it is said as the phone unplugged, or as
+    /// one that answers no more, in both languages.
     #[test]
-    fn q30_told_in_every_language() {
-        for lang in ["en", "it"] {
-            let i18n = I18n::new(lang);
-            for (id, key) in TOLD {
-                let text = i18n.told(&said(id, "12345"));
-                assert!(!text.is_empty() && !text.contains(id) && !text.contains(['\u{1}', '{', '}', '$']), "{lang} {id}: {text}");
-                assert_eq!(text.contains("12345"), !key.is_empty() && key != "size", "{lang} {id}: {text}");
-            }
-            let raw = "Permission denied (os error 13)";
-            assert_eq!(i18n.told(raw), raw);
-            assert_eq!(i18n.told_in("srv-save-failed", raw), crate::error_bar::with_detail(&i18n.t_args("srv-save-failed", &[("detail", raw)]), raw));
-            let ours = said("srv-locked", "");
-            assert_eq!(i18n.told_in("srv-save-failed", &ours), i18n.t_args("srv-save-failed", &[("detail", &i18n.t("srv-locked"))]));
-        }
-    }
-
-    /// Audit 4.16 (Q30): the errors of a video's still (`mpv::still`) said in the user's language
-    /// where the viewer says a file that does not open (`cannot_load`), not in English. They
-    /// travel as they are, `CANNOT_PLAY` compared by the slideshow (`known_unreadable`).
-    #[test]
-    fn still_errors_in_every_language() {
-        for lang in ["en", "it"] {
-            let i18n = I18n::new(lang);
-            for e in [crate::mpv::CANNOT_PLAY, crate::mpv::STILL_TIMEOUT, crate::mpv::NO_PICTURE] {
-                assert!(TOLD.iter().any(|(k, key)| *k == e && key.is_empty()), "{e} not in TOLD");
-                let shown = i18n.cannot_load("clip.mp4", e);
-                assert!(shown.contains(&i18n.told(e)) && !shown.contains(e), "{lang} {e}: {shown}");
-            }
-        }
-        let it = I18n::new("it");
-        assert_eq!(it.cannot_load("clip.mp4", crate::mpv::CANNOT_PLAY), "Impossibile aprire clip.mp4\nIl motore video non riesce a riprodurre questo file.");
-    }
-
-    /// Audit 4.16 (MI, Q30): the errors of a video's details (`mpv::info`), the note of the
-    /// metadata panel (`meta_panel`, `told`), said in the user's language, not in English.
-    #[test]
-    fn info_errors_in_every_language() {
-        for lang in ["en", "it"] {
-            let i18n = I18n::new(lang);
-            for e in [crate::mpv::INFO_TIMEOUT, crate::mpv::CANNOT_OPEN] {
-                assert!(TOLD.iter().any(|(k, key)| *k == e && key.is_empty()), "{e} not in TOLD");
-                let shown = i18n.told(e);
-                assert!(!shown.is_empty() && shown != e && !shown.contains(e), "{lang} {e}: {shown}");
-            }
-        }
-        let it = I18n::new("it");
-        assert_eq!(it.told(crate::mpv::INFO_TIMEOUT), "I dati del video non sono arrivati entro 20 secondi.");
-        assert_eq!(it.told(crate::mpv::CANNOT_OPEN), "Il motore video non riesce ad aprire questo file.");
-    }
-
-    /// Audit 4.16 (ME, Q30): the errors of the video engine that does not start or does not take
-    /// the file (`Mpv::new`, `Mpv::load`) said in the user's language, not in English: in the
-    /// metadata panel (`told`) and in the viewer, the player and the thumbnails (`cannot_load`).
-    #[test]
-    fn engine_errors_in_every_language() {
-        let raw = ["mpv_create", "mpv_initialize", "mpv_render_context_create"].map(crate::mpv::not_started).into_iter();
-        let raw = raw.chain(["mpv_stream_cb_add_ro: error -1", "mpv loadfile: error -13"].map(|d| crate::mpv::not_loaded(d.into())));
-        for e in raw {
-            assert!(TOLD.iter().any(|(k, key)| *k == e && key.is_empty()), "{e} not in TOLD");
-            for lang in ["en", "it"] {
+    fn p267_a_phone_gone_is_never_said_in_the_words_of_its_library() {
+        use mtp_rs::Error as E;
+        let aborted = || E::Other { detail: "HRESULT 0x800703e3: made up".into() };
+        let all = [(E::Disconnected, true), (aborted(), true), (E::Timeout, false), (E::NoAnswer, false), (E::NoAnswerAfterData, false)];
+        for (e, unplugged) in all {
+            let raw = e.to_string();
+            let words = match unplugged {
+                true => ["The phone was disconnected.", "Il telefono è stato scollegato."],
+                false => ["The phone stopped answering: it may have been disconnected or locked.", "Il telefono ha smesso di rispondere: forse è stato scollegato o bloccato."],
+            };
+            for (lang, words) in ["en", "it"].into_iter().zip(words) {
                 let i18n = I18n::new(lang);
-                let (told, shown) = (i18n.told(&e), i18n.cannot_load("clip.mp4", &e));
-                assert!(!told.is_empty() && !told.contains(&e) && !shown.contains(&e) && shown.contains(&told), "{lang} {e}: {told} / {shown}");
-                assert!(!told.contains("mpv") && !told.contains("error"), "{lang} {e}: {told}");
+                assert_eq!(i18n.error("error-detail", &raw), words);
+                assert_eq!(crate::save_dialogs::plain(&i18n.error_md("error-detail", &raw)), words);
+                assert_eq!(i18n.told(&raw), words);
+                assert_eq!(i18n.load_error(&format!("{}{raw}", crate::thumb_queue::NOT_TRIED)), words);
+                assert_eq!(i18n.brief("error-detail", &raw).as_deref(), Some(words));
+                let (id, detail) = job_failed("a.mp4", &raw);
+                assert_eq!(i18n.error(id, &detail), i18n.t_args(id, &[("detail", &format!("a.mp4: {words}"))]));
+                for text in [i18n.cannot_load("a.jpg", &raw), under(i18n.not_opened("a.jpg", &raw)), i18n.told_in("error-mount", &raw), i18n.told_plainly("convert-error", &raw, "convert-error-other")] {
+                    assert!(text.contains(words) && !text.contains(&raw), "{lang}: {text}");
+                }
             }
         }
+        // Another error of the phone, and one that only names those words, stay as they are.
+        for other in ["device error: GeneralError", "a.jpg: operation timed out", "device disconnected.jpg"] {
+            assert_eq!(recognise(other), None);
+        }
     }
-
 
     /// Fable's reading of the texts (7/12, block 1, 13): the errors whose sentence says it all
     /// show no raw text of the phone, the server or the trash under it, in either language and in
@@ -1364,7 +1498,7 @@ mod tests {
         assert_eq!((parts.lead, parts.lines, parts.detail), ("Impossibile salvare i server.", Vec::new(), vec!["(cifratura non riuscita)"]));
     }
 
-    /// Defects 4 and 5 of winvm (9/12): a NAS switched off answers on Windows "not found" with
+    /// Defects 4 and 5 seen on Windows 11 (9/12): a NAS switched off answers on Windows "not found" with
     /// ERROR_BAD_NETPATH (53): the share out of reach, not the file gone. On Linux 53 is another
     /// error; there the network down or no route to the computer.
     #[test]

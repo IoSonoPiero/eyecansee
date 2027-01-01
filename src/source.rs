@@ -11,16 +11,30 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use opendal::Operator;
 
+pub(crate) mod arrived;
+mod dal;
+pub(crate) mod fat_names;
+pub(crate) mod grown;
 mod listing;
 mod local;
 mod paths;
 mod share_server;
+pub(crate) mod stamp;
 mod store;
 #[cfg(test)]
 pub(crate) use store::tests as store_tests;
+pub(crate) use dal::{delete as dal_delete, is_folder as dal_is_folder};
 pub use listing::{File, Listing, natural};
-pub(crate) use local::{gone, local_path, set_modified};
+#[cfg(target_os = "linux")]
+pub(crate) use local::{flag_refused, rename_flagged, rename_unflagged};
+pub(crate) use local::{folder_on_disk, gone, listed_date, local_path, rename_back_free, rename_free, rename_patient, set_modified};
+#[cfg(windows)]
+pub(crate) use local::{patiently, rename_back};
+pub(crate) use store::{given_back, off};
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use local::NO_LINKS;
 use local::{bad_name, fs_gvfs, gvfs_permit, list, local_items};
+pub(crate) use paths::{bare_host, decode, same_form, server_base, server_folder, server_path, split};
 pub use paths::{in_gvfs, name, new_name_fits, open, parent, safe_name, shown_path, typed_name_fits, windows_folder, windows_name, windows_temp_copy};
 
 /// Translatable error: Fluent message id and technical detail.
@@ -57,7 +71,7 @@ pub type Chunks = tokio::sync::mpsc::Sender<std::io::Result<Bytes>>;
 /// Size of the chunks read from disks and servers.
 const CHUNK: u64 = 1 << 20;
 
-pub use crate::trash::{android_trashed, aside_name, free_name, free_name_by, in_trash, is_taken, is_trash, leftover, listed_in, of_trash, restore_place, same_name, save_names, saved_image, shown, taken_as, trash_of, Conflict, Deletion, SAVING, TRASH_DIR};
+pub use crate::trash::{android_trashed, aside_name, free_name, free_name_by, in_trash, is_taken, is_trash, leftover, listed_in, of_trash, restore_place, same_name, save_names, saved_image, shown, taken_as, trash_of, Conflict, Deletion, TRASH_DIR};
 
 #[cfg(test)]
 thread_local! {
@@ -83,11 +97,43 @@ thread_local! {
     pub static LARGEST_READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// Moves into a trash of a phone that found its lock taken (`Phone::trash_turn`), and wait for it.
+#[cfg(test)]
+pub(crate) static TRASH_WAITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// What a test set in `REMOVING`, run now.
 #[cfg(test)]
 pub fn removing() {
     if let Some(arrive) = REMOVING.with(|h| h.borrow_mut().take()) {
         arrive();
+    }
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    /// The copies of this task wait after the second chunk of a file of this computer or of a
+    /// phone, with others to come, until the test closes it: what it does meanwhile comes half way,
+    /// on any disk. Not after the first: OpenDAL's writer keeps it until another comes.
+    pub(crate) static HALF_WAY: Arc<tokio::sync::Semaphore>;
+}
+
+/// Between two chunks of a file read, for `HALF_WAY`.
+#[cfg(test)]
+pub(crate) async fn half_way() {
+    if let Ok(go) = HALF_WAY.try_with(Arc::clone) {
+        let _ = go.acquire().await;
+    }
+}
+
+/// `work`, about to go to a task of its own, held half way as what starts it is (`HALF_WAY`).
+#[cfg(test)]
+pub(crate) fn held_half_way(work: impl Future<Output = ()>) -> impl Future<Output = ()> {
+    let (go, work) = (HALF_WAY.try_with(Arc::clone).ok(), Box::pin(work));
+    async move {
+        match go {
+            Some(go) => HALF_WAY.scope(go, work).await,
+            None => work.await,
+        }
     }
 }
 
@@ -120,6 +166,10 @@ pub enum Store {
 /// object after a change made on the phone itself), or removed by a phone's event while the
 /// viewer showed them (`mark_gone`). The app reads the folder again (`App::notice_gone`).
 static GONE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The tests that take what `GONE` holds, one at a time: one would take what another waits for.
+#[cfg(test)]
+pub(crate) static GONE_TESTS: Mutex<()> = Mutex::new(());
 
 pub fn mark_gone(path: String) {
     GONE.lock().unwrap().push(path);
@@ -184,25 +234,39 @@ pub(crate) fn sized(name: &str, size: u64, mut chunks: ChunksIn) -> (ChunksIn, i
 /// has 32 bits for it, mtp-rs asks the true size apart, and a phone that does not answer leaves
 /// the largest (audit 27/11 F.11). It says nothing of the file. A file of exactly this size
 /// is not checked either.
-const NO_TRUE_SIZE: u64 = u32::MAX as u64;
+pub(crate) const NO_TRUE_SIZE: u64 = u32::MAX as u64;
 
 /// What a writer receives: the chunks of `Store::send_chunks`.
 pub(crate) type ChunksIn = tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>;
 
 /// `Store::write_chunks` on this computer. The writer is closed before the file is deleted
 /// (Windows does not delete an open file). The error of a full disk often comes only when the file
-/// is closed: tokio writes in the background, the closing flushes (#90).
+/// is closed: tokio writes in the background, the closing flushes (#90). Under gvfs not even then:
+/// what was written is asked for (`arrived::whole`).
+/// Only what this write made is deleted: where the name could not be opened, what is there (a
+/// folder) is someone else's. OpenDAL opens it at the first bytes or at the closing, not before:
+/// a save stopped is told of the file only then (`save_stop::opened`), as under gvfs nothing holds
+/// the name meanwhile (ALTFIL).
 async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>) -> Result<(), Error> {
     let _permit = gvfs_permit(op, path).await;
+    let (mut made, held) = (false, !fs_gvfs(op, path));
     let r = async {
-        let mut writer = op.writer(path).await.map_err(dal_error)?;
-        crate::save_stop::opened();
+        #[cfg(test)]
+        arrived::late(&local_path(op, path).join("opening"));
+        let mut writer = dal::writer(op, path).await?;
+        let mut wrote = 0;
         let mut steps = crate::stick::Steps::new(local_path(op, path));
         while let Some(chunk) = chunks.recv().await {
             let written = match chunk {
+                _ if crate::paste_stop::asked() => Err(crate::paste_stop::CANCELLED),
                 Ok(c) => {
                     let n = c.len();
-                    match writer.write(c).await {
+                    wrote += n as u64;
+                    let sent = writer.write(c).await;
+                    if sent.is_ok() && n > 0 && !std::mem::replace(&mut made, true) {
+                        crate::save_stop::opened(path);
+                    }
+                    match sent {
                         // Worded as OpenDAL's own errors (`fault::recognise`).
                         Ok(()) => steps.wrote_by_path(n).await.map_err(|e| ("error-detail", format!("write, context: {{ path: {path} }} => {e}"))),
                         Err(e) => Err(dal_error(e)),
@@ -211,18 +275,50 @@ async fn write_dal(op: &Operator, path: &str, mut chunks: tokio::sync::mpsc::Rec
                 Err(e) => Err(("error-detail", e.to_string())),
             };
             if let Err(e) = written {
-                let _ = writer.abort().await;
+                made = made || held && is_open(&mut writer).await;
                 return Err(e);
             }
         }
-        writer.close().await.map(|_| ()).map_err(dal_error)
+        // In the tests: Cancel once the last piece is written.
+        #[cfg(test)]
+        crate::paste_stop::asked();
+        if op.info().scheme() == "fs"
+            && let Err(e) = fat_names::table_before_close(local_path(op, path), wrote).await
+        {
+            made = made || held && is_open(&mut writer).await;
+            return Err(("error-detail", format!("write, context: {{ path: {path} }} => {e}")));
+        }
+        if let Err(e) = writer.close().await {
+            made = made || held && is_open(&mut writer).await;
+            return Err(dal_error(e));
+        }
+        made = true;
+        arrived::whole(op, path, wrote).await
     }
     .await;
+    // Before what was written is deleted, which could make the folder again.
+    let r = match r {
+        Err((id, e)) => Err((id, crate::stick::told_aside(&local_path(op, path), e).await)),
+        r => r,
+    };
     if let Err(e) = &r {
-        let gone = op.delete(path).await;
-        log!("write {path:?} failed ({e:?}), what was written deleted: {gone:?}");
+        // Never a folder that took the name meanwhile: `delete` removes an empty one.
+        if made && !matches!(dal::is_folder(op, path).await, Ok(true)) {
+            let gone = dal::delete(op, path).await;
+            log!("write {path:?} failed ({e:?}), what was written deleted: {gone:?}");
+        } else {
+            log!("write {path:?} failed ({e:?}), nothing of it was made");
+        }
     }
     r
+}
+
+/// Whether a write that failed has its file open, the write given up. On a disk OpenDAL gives up
+/// nothing, "unsupported", once the file is open; one that is not, it tries to open again, so that
+/// the empty file that held the name (`transfer::claim`) counts as made here, and goes. Not to be
+/// asked where nothing holds the name (gvfs): it would empty the file of someone else.
+async fn is_open(writer: &mut opendal::Writer) -> bool {
+    matches!(writer.abort().await, Err(e) if e.kind() == opendal::ErrorKind::Unsupported)
 }
 
 #[derive(Clone)]
@@ -256,8 +352,8 @@ mod tests {
 
     /// Audit 2.24: a hidden file of a save in a folder makes a listing read it once more to tidy
     /// up (`recover`), and again only when that changed something. The new file of a save on
-    /// its way (in `SAVING`) is not even looked at; an original that stays hidden (its image is
-    /// there) costs the read of the names, not a second listing.
+    /// its way (`save_lock::saving`) is not even looked at; an original that stays hidden (its image is
+    /// there, and here nobody has said where it goes: `save_left`) costs the read of the names, not a second listing.
     #[test]
     fn audit_2_24_hidden_file_of_a_save_read_once() {
         let root = std::env::temp_dir().join(format!("eyecansee-2-24-{}", std::process::id()));
@@ -278,9 +374,9 @@ mod tests {
             let l = rt.block_on(op.list(dir)).unwrap();
             (l.files.len(), LISTINGS.with(|n| n.get()) + FOLDERS_READ.with(|n| n.get()))
         };
-        SAVING.lock().unwrap().insert("saving-2-24/a.jpg".into());
+        let save = crate::save_lock::saving(&op, vec!["saving-2-24/a.jpg".into()]);
         let saving = reads("saving-2-24/");
-        SAVING.lock().unwrap().remove("saving-2-24/a.jpg");
+        drop(save);
         let aside = reads("aside-2-24/");
         let cut = reads("cut-2-24/");
         // (files, folder reads): a save on its way, one listing; an original left hidden, a
@@ -312,9 +408,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The tests that take what `GONE` holds, one at a time.
-    static GONE_TESTS: Mutex<()> = Mutex::new(());
-
     /// A read of a file that is not there any more is noticed, so the folder gets read again.
     #[test]
     fn gone_noticed() {
@@ -336,7 +429,7 @@ mod tests {
         assert!(rt.block_on(op.read_range(gone, 0, 1)).is_err());
         assert!(rt.block_on(op.size(gone)).is_err());
         // Only this test's names: other tests running at the same time (the editor's saves) put
-        // theirs in the same list, and on Windows one came between (2026-11-14, winvm).
+        // theirs in the same list, and on Windows one came between (2026-11-14, Windows 11).
         let mine = || take_gone().into_iter().filter(|p| p == gone).count();
         assert_eq!(mine(), 3);
         assert_eq!(mine(), 0, "taken once");
@@ -516,6 +609,113 @@ mod tests {
         assert_eq!((exact, exact_left.as_deref()), (Ok(()), Some(&b"12345"[..])));
         assert!(over.is_err(), "saved over with fewer bytes: {over:?}");
         assert_eq!(old.as_deref(), Some(&b"the original"[..]));
+    }
+
+    /// After an error only what the write made is deleted: an empty folder under that name stays
+    /// (a deletion by name takes it), whether the write fails at the bytes, at the closing of an
+    /// empty file or before any byte came. The empty file that held the name
+    /// (`transfer::claim`) goes, also when nothing was ever written in it.
+    #[test]
+    fn a_failed_write_deletes_only_what_it_made() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-made-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder.jpg")).unwrap();
+        let op = Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let broken = || {
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            tx.try_send(Err(std::io::Error::other("the reader stopped"))).unwrap();
+            rx
+        };
+        let folder = [("bytes", 5, chunks_of(b"12345")), ("closing", 0, chunks_of(b"")), ("no bytes", 5, broken())].map(|(what, size, chunks)| {
+            let r = rt.block_on(op.write_chunks("folder.jpg", size, chunks));
+            (what, r.is_err(), dir.join("folder.jpg").is_dir())
+        });
+        rt.block_on(crate::transfer::claim(&op, "held.jpg")).unwrap();
+        let held = rt.block_on(op.write_chunks("held.jpg", 5, broken()));
+        let left = dir.join("held.jpg").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(folder, [("bytes", true, true), ("closing", true, true), ("no bytes", true, true)], "(failed, the folder still there)");
+        assert!(held.is_err() && !left, "{held:?}, the file that held the name left: {left}");
+    }
+
+    /// Piero, 27/12: a stick pulled out while a new file is written on it (a save, a picture converted, a
+    /// paste), its folder gone with it: said so, and no longer with the code Linux gives. The folder is
+    /// removed once the file is open; the error is the one the kernel gives then.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_write_on_a_stick_pulled_out_says_so() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-pulled-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let op = Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let write = |pulled: bool| {
+            std::fs::create_dir_all(dir.join("stick")).unwrap();
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let stick = dir.join("stick");
+            let feed = async move {
+                tx.send(Ok(Bytes::from_static(b"12345"))).await.unwrap();
+                while !stick.join("new.jpg").exists() {
+                    tokio::task::yield_now().await;
+                }
+                if pulled {
+                    std::fs::remove_dir_all(&stick).unwrap();
+                }
+                tx.send(Err(std::io::Error::from_raw_os_error(libc::EIO))).await.unwrap();
+            };
+            let write = async { tokio::join!(op.write_chunks("stick/new.jpg", 10, rx), feed).0 };
+            let r = tokio::runtime::Runtime::new().unwrap().block_on(async { tokio::time::timeout(std::time::Duration::from_secs(60), write).await });
+            r.expect("the file never made").unwrap_err()
+        };
+        let (pulled, failing) = (write(true), write(false));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(pulled.1.contains("(os error 5)"), "the raw error stays for the log: {pulled:?}");
+        for (lang, said) in [("en", "The disk was disconnected."), ("it", "Il disco è stato scollegato.")] {
+            assert_eq!(crate::i18n::I18n::new(lang).error(pulled.0, &pulled.1), said);
+        }
+        assert!(failing.1.ends_with("(os error 5)"), "a disk that fails, as before: {failing:?}");
+    }
+
+    /// D440 (Kubuntu, 27/12): a save on a stick pulled out failed about 0.3 s before the system let the
+    /// disk go, and was said as of a disk that fails, in the words of the library. Its end waits for
+    /// that, and holds no thread of the runtime meanwhile: here there is one only, and the disk goes
+    /// by a task on it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_write_that_fails_before_its_stick_goes_says_so() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-goes-after-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("stick")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let op = Store::Dal(Operator::new(services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let (looked, mut waits) = tokio::sync::mpsc::unbounded_channel();
+        let (went, gone) = std::sync::mpsc::channel();
+        let gone = Mutex::new(gone);
+        let sys = crate::stick::pretend::on_disk(&dir.join("stick"), move |_| {
+            looked.send(()).unwrap();
+            gone.lock().unwrap().recv_timeout(crate::test_wait::limit(60)).expect("the runtime was held");
+        });
+        let (tx, rx) = tokio::sync::mpsc::channel(2);
+        tx.try_send(Ok(Bytes::from_static(b"12345"))).unwrap();
+        tx.try_send(Err(std::io::Error::from_raw_os_error(libc::EIO))).unwrap();
+        let pull = async {
+            waits.recv().await;
+            crate::stick::pretend::gone_from(&sys);
+            went.send(()).unwrap();
+            std::future::pending::<()>().await;
+        };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let r = rt.block_on(async {
+            tokio::select! {
+                r = op.write_chunks("stick/new.jpg", 10, rx) => r,
+                () = pull => unreachable!(),
+            }
+        });
+        let left = dir.join("stick/new.jpg").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        let (id, detail) = r.unwrap_err();
+        assert!(detail.contains("(os error 5)"), "the raw error stays for the log: {detail}");
+        assert_eq!(crate::i18n::I18n::new("en").error(id, &detail), "The disk was disconnected.");
+        assert!(!left, "what was written of it stays");
     }
 
     /// Audit F.11 (27/11): a phone gives a file's size in 32 bits, and one that does not tell the

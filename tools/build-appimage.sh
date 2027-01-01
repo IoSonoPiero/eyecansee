@@ -72,11 +72,11 @@ if [[ ! -d $DEPS ]]; then
     cp "$B/dav1d-$DAV1D/COPYING" $DEPS/COPYING.dav1d
     rm -rf "$B"; B=
 fi
-IM=7.1.2-37
+IM=7.1.2-38
 # The tag's archive, as in the Flatpak manifest (no published hash; same files as the release's
-# ImageMagick-7.1.2-37.tar.xz, whose SHA-256 GitHub shows, plus the repository's own extras).
+# ImageMagick-7.1.2-38.tar.xz, whose SHA-256 GitHub shows, plus the repository's own extras).
 IM_URL=https://github.com/ImageMagick/ImageMagick/archive/refs/tags/$IM.tar.gz
-IM_SHA256=197726f9d5834a74efcf31846edcada92ff9a939045916c1a2b267d5830fadb0
+IM_SHA256=87b7fa4c3190143d77acf1ecf0006f2ac8b492bccbab018f7189ed0cc82e1605
 IMDIR=/cache/imagemagick-$IM
 [[ -f $IMDIR/COPYING.ImageMagick ]] || rm -rf "$IMDIR"
 if [[ ! -d $IMDIR ]]; then
@@ -92,15 +92,16 @@ fi
 export PKG_CONFIG_PATH=$DEPS/lib/pkgconfig:$IMDIR/lib/pkgconfig LD_LIBRARY_PATH=$DEPS/lib:$IMDIR/lib
 export CMAKE_PREFIX_PATH=$DEPS
 # rustup-init of a named rustup release, with the SHA-256 that static.rust-lang.org publishes next to
-# it (rustup-init.sha256); it installs the current stable Rust, as the CI does.
+# it (rustup-init.sha256). Rust itself is the version of rust-toolchain.toml.
 RUSTUP=1.29.3 RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 if [[ ! -x /cache/cargo/bin/cargo ]]; then
     fetch https://static.rust-lang.org/rustup/archive/$RUSTUP/x86_64-unknown-linux-gnu/rustup-init \
         $RUSTUP_SHA256 /cache/rustup-init
     chmod +x /cache/rustup-init
-    /cache/rustup-init -y --profile minimal
+    /cache/rustup-init -y --default-toolchain none
     rm /cache/rustup-init
 fi
+rustup toolchain install --no-self-update
 
 # `count`: only the packages have the count of the copies in use (src/copy_count.rs, #443); the
 # tests of --check are built with it too, but a test build never has its address.
@@ -109,10 +110,6 @@ if [[ "${2:-}" == "--check" ]]; then
     # Own target folder: the dev build must not touch the one of the AppImage. The #[ignore] tests
     # (real trash, phone, USB stick, tools) do not run.
     export CARGO_TARGET_DIR=/src/target/appimage-check
-    # Today's stable Rust, as the Windows check has: the one in the cache would stay that of the
-    # day the cache was made (audit 7.8). Cargo.toml's rust-version says the oldest that builds.
-    rustup update stable
-    rustup component add clippy
     cargo clippy --locked --all-targets "${FEATURES[@]}" -- -D warnings
     # The code behind the features of the guide's pictures (shots) and of the Fedora package (rpm),
     # which no other build of the CI compiles before COPR does at the tag (audit 7.5).
@@ -138,6 +135,12 @@ if [[ "${2:-}" == "--check" ]]; then
     pulseaudio -D -n --exit-idle-time=-1 -L module-null-sink \
         -L "module-native-protocol-unix auth-anonymous=1 socket=/tmp/eyecansee-pulse"
     export PULSE_SERVER=unix:/tmp/eyecansee-pulse
+    # The FFmpeg the program downloads, checked against its SHA-256 in src/component.rs, only for the
+    # tests that turn an MKV, which Ubuntu's 4.4 cannot (src/test_skip.rs, run_with_recent_ffmpeg):
+    # not in PATH, the other tests keep Ubuntu's.
+    EYECANSEE_RECENT_FFMPEG=$(python3 tools/ci-components.py install linux \
+        /cache/components-download /cache/components FFMPEG | sed -n 's/^ffmpeg=//p')
+    export EYECANSEE_RECENT_FFMPEG
     export EYECANSEE_NO_SKIP=1
     # Each test that skips itself is also written to this file, printed at the end: without
     # --nocapture its "skipped" would be hidden (audit P.2).

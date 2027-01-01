@@ -41,7 +41,7 @@ Tornando a un PDF già guardato, si apre dove l'avevi lasciato, finché EyeCanSe
 
 ## Selezionare, copiare e cercare il testo
 
-Il testo si seleziona trascinando o con un doppio clic su una parola, si copia con **Ctrl + C** e si cerca con **Ctrl + F** (senza badare a maiuscole e accenti). Nei documenti fatti solo di scansioni, e in quelli che EyeCanSee apre col motore di scorta, non c'è testo da selezionare o cercare. Il testo arabo ed ebraico può uscire in ordine sbagliato. Se chi ha fatto il documento non permette la copia, EyeCanSee rispetta il divieto, a meno che tu non scelga altrimenti nelle [Opzioni](options.md), nella scheda **PDF**.
+Il testo si seleziona trascinando o con un doppio clic su una parola, si copia con **Ctrl + C** e si cerca con **Ctrl + F** (senza badare a maiuscole e accenti). Nei documenti fatti solo di scansioni non c'è testo da selezionare o cercare. Se chi ha fatto il documento non permette la copia, EyeCanSee rispetta il divieto, a meno che tu non scelga altrimenti nelle [Opzioni](options.md), nella scheda **PDF**.
 
 Con la ricerca aperta, a destra delle pagine c'è l'elenco di tutti i risultati: un pezzo della frase con la parola trovata in evidenza e il numero della pagina. Un clic su una riga porta a quel risultato. Il riquadro si allarga trascinandone il bordo e si chiude con la ricerca. Una ricerca si ferma dopo 1.000.000 di risultati e dice **Ricerca interrotta: troppi risultati**: i risultati trovati fin lì restano nell'elenco.
 
@@ -75,6 +75,8 @@ Cosa succede quando salvi:
 - Se intanto un altro programma ha cambiato il PDF, non viene salvato niente, e un messaggio lo dice.
 - Nella griglia, **Ctrl + Z** subito dopo un **Salva** riporta l'originale e manda nel cestino la versione salvata. Solo sui dischi di questo computer, e solo se il file non è più stato cambiato.
 - Su un telefono o un server l'originale viene eliminato o va nella sua cartella cestino, come scelto nelle [Opzioni](options.md). Se l'invio non riesce, l'originale là è intatto e il PDF nuovo resta su questo computer: un messaggio dice dove, e permette di riprovare.
+- Con **La ✕ della finestra torna alla griglia** accesa, la ✕ mentre il PDF si sta scrivendo chiude la pagina appena il file è salvato. Per chiudere EyeCanSee, fai di nuovo clic sulla ✕.
+- Se chiudi EyeCanSee mentre il PDF si sta scrivendo, prima te lo chiede: **Chiudi EyeCanSee** chiude appena il file è salvato, **Continua il salvataggio** (evidenziato, anche **Esc**) lascia tutto com'è. Se il salvataggio riesce prima che tu risponda, EyeCanSee si chiude da solo. Se il salvataggio non finisce mai, fai di nuovo clic sulla ✕: **Continua ad aspettare** (evidenziato, anche **Esc**) lascia tutto com'è; **Chiudi lo stesso** chiude subito, e le modifiche non ancora salvate possono andare perse. Verso un telefono può volerci qualche secondo.
 
 **Cosa va via con una pagina lasciata fuori**: i suoi campi dei moduli e ciò che c'era scritto, i suoi commenti e collegamenti, e le descrizioni delle sue immagini per chi non può vederle. Di solito nel file nuovo non ci sono più. Un campo che sta anche su una pagina che tieni resta lì, col suo valore.
 
@@ -83,7 +85,7 @@ Cosa succede quando salvi:
 - I titoli dei segnalibri, anche quelli delle pagine lasciate fuori: non portano più da nessuna parte.
 - Ciò che appartiene a tutto il documento: allegati, nomi dei livelli, titolo e autore, e gli script, che possono nominare un campo che non c'è più.
 - In un PDF protetto da una password o dal suo autore, in uno fatto male, e in alcuni moduli fatti col sistema XFA di Adobe, ciò che era scritto nei campi. EyeCanSee lo dice prima di salvare.
-- In un PDF protetto, le descrizioni delle immagini e i collegamenti che nominano; in uno fatto male possono restare anche loro. Di questi EyeCanSee non avvisa.
+- In alcuni PDF fatti male, le descrizioni delle immagini e i commenti. EyeCanSee lo dice prima di salvare.
 
 Per dare le pagine a qualcuno senza niente di tutto questo, stampale invece in un PDF nuovo.
 
@@ -116,8 +118,6 @@ Un PDF con una firma digitale si può salvare solo come file nuovo, perché una 
 ## Da sapere
 
 - Le pagine si disegnano man mano che ci arrivi; una pagina ancora da disegnare mostra un foglio grigio con un cerchio che gira, e una che non si può disegnare dice perché.
-- Di un PDF si modificano solo le pagine (vedi **Modificare le pagine**, sopra): il testo e le immagini dentro non si modificano, e per ora un PDF non si salva in un altro formato.
-- I collegamenti dentro un PDF non si possono cliccare. I moduli si vedono con ciò che contengono già, ma non si compilano.
 - Il carosello salta i documenti PDF.
 - EyeCanSee non diventa il programma che apre i tuoi documenti PDF se non lo scegli tu. Su Windows è nell'elenco **Apri con** di un PDF.
 - Su Windows, la prima volta che apri un PDF dopo l'installazione, Windows può chiederti con quale programma aprirlo: il programma predefinito cambia solo se lo scegli lì.

@@ -20,10 +20,19 @@ use std::sync::{Mutex, OnceLock};
 /// after an engine is downloaded (which inherits the variable) writes on in the same log; without
 /// the variable, Options > Diagnostics writes a file for each start (`logging`, #189).
 /// The first of the modules in `main.rs`, so that the others can use it.
+///
+/// A line that names a part of an address not opened yet (`address_log`) is written as it is here in
+/// the source, its `{}` not filled in. `log!(told: …)`: a line that names nothing of it.
 macro_rules! log {
-    ($($arg:tt)*) => {
+    (told: $($arg:tt)*) => {
         if $crate::logging::log_enabled() {
             $crate::logging::log_line(&format!($($arg)*));
+        }
+    };
+    ($plain:literal $($arg:tt)*) => {
+        if $crate::logging::log_enabled() {
+            let filled = format!($plain $($arg)*);
+            $crate::logging::log_line(if $crate::address_log::hides(&filled) { $plain } else { &filled });
         }
     };
 }
@@ -148,7 +157,7 @@ pub(crate) fn log_line(text: &str) {
 }
 
 fn line(seconds: f64, process: u32, text: &str) -> String {
-    format!("[{seconds:8.3} {process}] {text}\n")
+    format!("[{seconds:8.3} {process}] {}\n", crate::address_log::covered(text))
 }
 
 pub(crate) fn log_enabled() -> bool {
@@ -306,6 +315,7 @@ where
 /// The hook runs only with the log on, so the cost of the capture is paid only then.
 fn panic_text(info: &std::panic::PanicHookInfo) -> String {
     let message = info.payload_as_str().unwrap_or("(no message)");
+    let message = if crate::address_log::hides(message) { "(its message names an address not opened)" } else { message };
     let thread = std::thread::current();
     let name = thread.name().unwrap_or("<unnamed>");
     let place = info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column())).unwrap_or_default();
@@ -395,6 +405,8 @@ mod tests {
     #[test]
     fn each_line_says_its_process() {
         assert_eq!(super::line(1.5, 4321, "started"), "[   1.500 4321] started\n");
+        // The password of an address, made up here, in no line whoever writes it.
+        assert_eq!(super::line(1.5, 4321, "ERROR ftp://mario:not-a-real/password@nas.example/: gone"), "[   1.500 4321] ERROR ftp://mario:***@nas.example/: gone\n");
     }
 
     #[test]

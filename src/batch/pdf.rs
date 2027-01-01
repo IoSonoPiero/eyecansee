@@ -36,7 +36,7 @@ pub(super) struct Made {
 pub(super) fn page_of(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling, (sidecar, page): (Option<&[u8]>, bool)) -> Result<Made, Error> {
     let ready = prepared(bytes, name, job, sibling, page)?;
     let options = Options { format: Format::Pdf, turn: Turn::default(), ..job.options };
-    let original = Original::with_meta_beside(ready.image, bytes, name, sidecar).alone().turned(job.turn);
+    let original = Original::with_meta_beside(ready.image, bytes, name, sidecar).changed(ready.cut.is_some()).part(ready.cut.is_some()).alone().turned(job.turn);
     let page = original.pdf_page(&options).map_err(|e| failed(name, e))?;
     Ok(Made { page, left: original.left_out(&options), resized: ready.resized })
 }
@@ -88,7 +88,7 @@ impl One {
         let made = match read {
             Ok(paged) => away(op, path, job, p, move |j, _| {
                 let (mut pages, mut weight) = (Vec::new(), 0);
-                let (left, _) = paged.for_pdf(j, paged.step(&q), |page| {
+                let (left, _) = paged.for_pdf(j, paged.step(&q, 1000), |page| {
                     weight += page.len();
                     pages.push(page);
                     if weight > room { Err((TOO_LARGE, n.clone())) } else { Ok(()) }
@@ -121,14 +121,14 @@ impl One {
         Ok(())
     }
 
-    /// Every picture seen: the PDF written into `dest` of `out`, under a name free there. Cancelled,
-    /// nothing is written and its pictures are not done.
+    /// Every picture seen: the PDF written into `dest` of `out`, under a name free there. Cancelled, or
+    /// with the phone of the pictures gone, nothing is written and its pictures are not done.
     pub(super) async fn write(self, p: &Progress, out: &Store, dest: &str) {
         if p.one_pdf.lock().unwrap().is_some() {
             return;
         }
         let One { name, doc, images, before, left_out_meta } = self;
-        if p.cancel.load(Ordering::Relaxed) {
+        if p.cancel.load(Ordering::Relaxed) || p.phone_gone() {
             p.done.fetch_sub(images, Ordering::Relaxed);
             return;
         }

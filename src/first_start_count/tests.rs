@@ -47,6 +47,8 @@ fn start(text: Option<&str>, dir: &std::path::Path, address: Option<&str>) -> Ha
         std::fs::create_dir_all(file().parent().unwrap()).unwrap();
         std::fs::write(file(), text).unwrap();
     }
+    // Known already, so the window comes with the grid: after a photo it waits for it (N03.1).
+    let _ = crate::ffmpeg::system_version();
     let here = format!("{}/", dir.display());
     let mut h = Harness::start_with(address.unwrap_or(&here), |s| *s = Settings::load_from(&file()));
     h.app.i18n = I18n::new("en");
@@ -77,7 +79,7 @@ fn ticked(h: &Harness) -> Option<bool> {
 /// Next (or Download left alone) until the page of the question.
 fn to_the_question(h: &mut Harness) {
     for _ in 0..5 {
-        if h.visible("One thing I ask") {
+        if h.visible("Will you tell me that you use it?") {
             return;
         }
         h.app.first_start_next();
@@ -157,7 +159,7 @@ fn alone_for_who_updates() {
     let dir = folder("count-alone", &["a.png"]);
     let mut h = start(Some(&nothing_new(FROM_0_78)), &dir, None);
     assert_eq!(pages(&h), [Page::Count]);
-    assert!(h.visible("One thing I ask") && h.visible("Done") && !h.visible("Skip") && !h.visible("Back") && !h.visible("1 of 1"));
+    assert!(h.visible("Will you tell me that you use it?") && h.visible("Done") && !h.visible("Skip") && !h.visible("Back") && !h.visible("1 of 1"));
     h.key(egui::Key::Escape);
     settle(&mut h);
     assert!(h.app.first_start.is_none() && h.app.tip.is_none());
@@ -202,8 +204,8 @@ fn yes_only_with_the_box_and_done() {
     }
 }
 
-/// The keyboard: Done has it when the page opens; Tab goes round to the link, then to the box,
-/// which Space and Enter tick without pressing Done; Tab once more is Done.
+/// The keyboard: Done has it when the page opens; Tab goes round to the box, which Space and Enter
+/// tick without pressing Done, then to the link; Tab once more is Done.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn the_page_by_the_keys() {
@@ -219,19 +221,19 @@ fn the_page_by_the_keys() {
     assert!(on(&h, "Done"));
     h.key(egui::Key::Tab);
     settle(&mut h);
-    assert!(on(&h, "Privacy policy"));
-    h.key(egui::Key::Enter);
-    settle(&mut h);
-    assert!(on(&h, "Privacy policy"), "Enter on the link opens it and leaves the window");
-    assert_eq!(ticked(&h), Some(false), "the link ticks nothing");
-    h.key(egui::Key::Tab);
-    settle(&mut h);
     assert!(on(&h, "Yes, count this copy"));
     for (key, now) in [(egui::Key::Space, true), (egui::Key::Enter, false), (egui::Key::Enter, true)] {
         h.key(key);
         settle(&mut h);
         assert_eq!(ticked(&h), Some(now), "{key:?} on the box");
     }
+    h.key(egui::Key::Tab);
+    settle(&mut h);
+    assert!(on(&h, "Privacy policy"));
+    h.key(egui::Key::Enter);
+    settle(&mut h);
+    assert!(on(&h, "Privacy policy"), "Enter on the link opens it and leaves the window");
+    assert_eq!(ticked(&h), Some(true), "the link changes nothing");
     h.key(egui::Key::Tab);
     settle(&mut h);
     assert!(on(&h, "Done"));
@@ -390,6 +392,26 @@ fn installed_new_and_started_with_a_photo() {
     assert!(h.app.viewing.is_none() && h.app.first_start.is_none(), "seen in another window");
 }
 
+/// Audit 30/12 N03.1: started with a photo, at the grid the window looked for the system's FFmpeg and
+/// stood still until it answered. It comes once that is known (a fake `ffmpeg` that sleeps).
+#[test]
+#[cfg(unix)]
+fn after_a_photo_the_window_waits_for_no_ffmpeg() {
+    if crate::audit_family_1::own_folder_with_slow_ffmpeg("first_start_count::tests::after_a_photo_the_window_waits_for_no_ffmpeg") {
+        return;
+    }
+    let photo = folder("photo-slow-ffmpeg", &["a.png"]).join("a.png").display().to_string();
+    let mut h = Harness::start_with(&photo, |s| *s = read(r#"{"check_updates": false, "tips": false}"#));
+    h.until(|a| a.viewing.is_some(), "the photo");
+    h.app.first_start_opens(true);
+    crate::ffmpeg::WAITED.with(|w| w.set(0));
+    h.key(egui::Key::Escape);
+    settle(&mut h);
+    assert!(h.app.viewing.is_none());
+    assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
+    assert!(h.app.first_start.is_none() && h.app.first_start_after.grid != crate::first_start::Later::No, "still to come");
+}
+
 /// Two windows on their first pages, the question answered in the other: this one does not ask it
 /// again and leaves the answer as it is, with Next (which finds nothing more and closes as Done)
 /// and with Skip.
@@ -410,7 +432,7 @@ fn asked_meanwhile_in_another_window() {
             elsewhere(answer);
             if next { h.app.first_start_next() } else { h.app.first_start_leave(How::Other) }
             settle(&mut h);
-            assert!(h.app.first_start.is_none() && !h.visible("One thing I ask"), "{answer} {next}");
+            assert!(h.app.first_start.is_none() && !h.visible("Will you tell me that you use it?"), "{answer} {next}");
             assert_eq!(on_disk()["count_copy"], answer, "Next {next}");
         }
     }
@@ -439,7 +461,7 @@ fn the_choice_of_the_pdfs_with_the_question_after_it() {
         settle(&mut h);
         click(&mut h, "Open PDF documents with EyeCanSee");
         click(&mut h, "Next");
-        assert!(h.visible("One thing I ask") && !default(), "Next alone applies nothing");
+        assert!(h.visible("Will you tell me that you use it?") && !default(), "Next alone applies nothing");
         if count {
             click(&mut h, "Yes, count this copy");
         }
@@ -466,6 +488,30 @@ fn the_page_fits() {
         }
         assert!(used.height() <= body.y && used.width() <= body.x, "{lang}: {:?}", used.size());
         assert!(used.height() > 250.0, "{lang}: the page is empty, {:?}", used.size());
+    }
+}
+
+/// From the top, in both languages, all seen without scrolling: the title, the request, the box,
+/// how it works, the link.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_box_right_under_the_request() {
+    if own_folder("first_start_count::tests::the_box_right_under_the_request") {
+        return;
+    }
+    let dir = folder("count-order", &["a.png"]);
+    let mut h = start(Some(&nothing_new(FROM_0_78)), &dir, None);
+    for (lang, _) in crate::i18n::languages() {
+        h.app.i18n = I18n::new(lang);
+        settle(&mut h);
+        let mut above = 0.0;
+        for id in ["count-copy-title", "count-copy-text", "count-copy-yes", "count-copy-how", "count-copy-privacy"] {
+            let text = h.app.i18n.t(id);
+            assert!(h.visible(&text), "{lang}: {id} not whole on screen");
+            let at = h.painted.iter().find(|p| p.0 == text).unwrap().1;
+            assert!(at.top() >= above, "{lang}: {id} at {at:?}, over what comes before it");
+            above = at.bottom();
+        }
     }
 }
 

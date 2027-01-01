@@ -19,9 +19,16 @@ const FIELD: f32 = 52.0;
 
 impl App {
     /// The viewer's zoom group, at the right of its status bar beside Keys: the zoom asked, of
-    /// the file's pixels.
-    pub(crate) fn zoom_group(&self, ui: &mut egui::Ui) -> Option<Ask> {
-        group(ui, &self.i18n, "viewer-zoom", self.zoom_shown, self.zoom_bar.range)
+    /// the file's pixels. Its place alone, blank, until the picture is `there`: the bar is as tall
+    /// before it, on as many rows (D316).
+    pub(crate) fn zoom_group(&self, ui: &mut egui::Ui, there: bool) -> Option<Ask> {
+        ui.scope(|ui| {
+            if !there {
+                ui.set_invisible();
+            }
+            group(ui, &self.i18n, "viewer-zoom", self.zoom_shown, self.zoom_bar.range)
+        })
+        .inner
     }
 }
 
@@ -92,17 +99,23 @@ pub(crate) fn slider_focused(ctx: &egui::Context) -> bool {
     id.is_some() && ctx.memory(|m| m.focused()) == id
 }
 
+/// How tall the group is, by its slider: room for the marks under the rail (in a row of the bar
+/// as tall as the text they were cut).
+fn height(ui: &egui::Ui) -> f32 {
+    ui.text_style_height(&egui::TextStyle::Body).max(ui.spacing().interact_size.y) + 6.0
+}
+
 /// The slider from the smallest zoom to the largest, at `zoom`.
 fn slider(ui: &mut egui::Ui, i18n: &I18n, zoom: f32, range: [f32; 2]) -> Option<f32> {
     if range[1] <= range[0] {
+        // Before the first pass of the viewer the limits are not known: its place all the same.
+        ui.allocate_exact_size(egui::vec2(SLIDER, height(ui)), egui::Sense::hover());
         return None;
     }
     let mut at = zoom::to_slider(zoom, range);
     ui.spacing_mut().slider_width = SLIDER;
-    // Room for the marks under the rail: in a row of the bar as tall as the text they were cut.
-    let thick = ui.text_style_height(&egui::TextStyle::Body).max(ui.spacing().interact_size.y);
     let slider = egui::Slider::new(&mut at, 0.0..=1.0).show_value(false);
-    let r = crate::ticked::styled(ui, |ui| ui.add_sized([SLIDER, thick + 6.0], slider)).on_hover_text(i18n.t("zoom-slider-hint"));
+    let r = crate::ticked::styled(ui, |ui| ui.add_sized([SLIDER, height(ui)], slider)).on_hover_text(i18n.t("zoom-slider-hint"));
     ui.data_mut(|d| d.insert_temp(egui::Id::unique(SLIDER_ID), r.id));
     let marks: Vec<f64> = zoom::slider_marks(range).into_iter().map(|z| f64::from(zoom::to_slider(z, range))).collect();
     crate::ticked::paint(ui, &r, 0.0..=1.0, &marks);

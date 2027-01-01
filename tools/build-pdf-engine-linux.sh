@@ -40,15 +40,16 @@ apt-get update -qq
 apt-get install -y -qq build-essential curl ca-certificates jq >/dev/null
 source tools/fetch.sh
 # Rust from the AppImage's cache; installed as build-appimage.sh does when the cache is new (the same
-# rustup release and SHA-256: change both together). No `rustup update` here: the cache is shared.
+# rustup release and SHA-256: change both together), in the version of rust-toolchain.toml.
 RUSTUP=1.29.3 RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 if [[ ! -x /cache/cargo/bin/cargo ]]; then
     fetch https://static.rust-lang.org/rustup/archive/$RUSTUP/x86_64-unknown-linux-gnu/rustup-init \
         $RUSTUP_SHA256 /cache/rustup-init
     chmod +x /cache/rustup-init
-    /cache/rustup-init -y --profile minimal
+    /cache/rustup-init -y --default-toolchain none
     rm /cache/rustup-init
 fi
+rustup toolchain install --no-self-update
 
 B=$(mktemp -d -p /cache)
 # The build folder goes also when the script stops halfway.
@@ -80,6 +81,8 @@ pdfium_licences=("$B"/pdfium/licenses/*)
 PROGRAM=$ENGINE tools/third-party-licenses.sh "$B/crates.txt" --manifest-path pdf-engine/Cargo.toml --locked
 interpret=$(jq -r '.packages[] | select(.name == "hayro-interpret") | .manifest_path | sub("/Cargo.toml$"; "")' \
     <(cargo metadata --format-version 1 --locked --manifest-path pdf-engine/Cargo.toml 2>/dev/null) | head -1)
+# Without its folder the licence of the ICC profiles would be missing from the archive.
+[[ -n $interpret ]] || { echo "hayro-interpret is not among the engine's crates" >&2; exit 1; }
 bar=$(printf '=%.0s' {1..78})
 {
     echo "EyeCanSee PDF engine ($ENGINE), with PDFium chromium/$PDFIUM"
@@ -101,11 +104,10 @@ bar=$(printf '=%.0s' {1..78})
     echo "$bar"
     echo "ICC profiles inside hayro-interpret (CC0-1.0)"
     echo "$bar"
-    [[ -n $interpret ]] && for f in README.md CGATS_LICENSE.txt; do echo; echo "--- assets/$f"; cat "$interpret/assets/$f"; echo; done
+    for f in README.md CGATS_LICENSE.txt; do echo; echo "--- assets/$f"; cat "$interpret/assets/$f"; echo; done
     echo
     cat "$B/crates.txt"
 } > "$OUT/LICENSES-PDF.txt"
-[[ -n $interpret ]] || echo "warning: hayro-interpret not among the engine's crates" >&2
 
 tar -C "$OUT" --owner=0 --group=0 --sort=name --mtime=@0 -cf - . | gzip -n -9 > "/target/pdf-engine-linux/$NAME"
 # What component.rs reads back: every entry a plain file at the top, names under 100 bytes.

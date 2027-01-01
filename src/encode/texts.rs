@@ -48,6 +48,25 @@ impl Texts {
         *self == Texts::default()
     }
 
+    /// Those that can hold no picture (`holds_data`), for a picture the editor changed. A chunk of a
+    /// PNG that cannot be read whole goes, since what it holds cannot be told.
+    pub fn without_data(&self) -> Texts {
+        let mut left = INFLATED_ALL;
+        let mut readable = |kind: &[u8; 4], data: &[u8]| {
+            let Some((_, value)) = png_text(kind, data, &mut left) else { return false };
+            let whole = left > 0 && (kind == b"tEXt" || (value.len() as u64) < INFLATED_MAX);
+            // A text in Latin-1 back to its bytes.
+            let bytes = if kind == b"iTXt" { value.into_bytes() } else { value.chars().map(|c| c as u8).collect() };
+            whole && !holds_data(&bytes)
+        };
+        Texts {
+            png_text: self.png_text.iter().filter(|(kind, data)| readable(kind, data)).cloned().collect(),
+            png_color: self.png_color.clone(),
+            jpeg_comments: self.jpeg_comments.iter().filter(|c| !holds_data(c)).cloned().collect(),
+            fields: self.fields.iter().filter(|(_, t)| !holds_data(t.as_bytes())).cloned().collect(),
+        }
+    }
+
     /// The fields for the XMP of a `format` file: none when it keeps them in their own place (a
     /// PNG's texts in a PNG, a JPEG's comments in a JPEG).
     pub fn for_xmp(&self, format: Format) -> &[(Field, String)] {
@@ -58,6 +77,33 @@ impl Texts {
         };
         if own { &[] } else { &self.fields }
     }
+}
+
+/// Does the text `b` hold data and not words: more than 1000 ASCII characters in a row without a
+/// space (base64, hexadecimal), or a picture as it is (JPEG, PNG, TIFF, WebP, GIF, HEIC). The ends of
+/// the lines with the spaces that indent the next one, and the zeros of UTF-16, do not break the
+/// row; the letters of other alphabets do, as some write without spaces.
+pub fn holds_data(b: &[u8]) -> bool {
+    let (mut row, mut indent) = (0, false);
+    let long = b.iter().any(|&c| {
+        row = match c {
+            b' ' | b'\t' if indent => row,
+            b' ' | b'\t' | 0x7F.. => 0,
+            0x21..=0x7E => row + 1,
+            _ => row,
+        };
+        indent = matches!(c, b'\r' | b'\n') || (indent && matches!(c, b' ' | b'\t' | 0));
+        row > 1000
+    });
+    // Those whose mark is of letters only with a byte more that no text has: the length of a HEIC's
+    // first box, the zero that ends a GIF's header.
+    let webp = |b: &[u8]| b.starts_with(b"RIFF") && b.ends_with(b"WEBP");
+    let gif = |b: &[u8]| b.starts_with(b"GIF8") && b.ends_with(&[0]);
+    let heic = |b: &[u8]| b.starts_with(&[0, 0, 0]) && b.ends_with(b"ftyp");
+    long || [&b"\xFF\xD8\xFF"[..], b"\x89PNG\r\n", b"II*\0", b"MM\0*"].iter().any(|s| crate::binary::find(b, s).is_some())
+        || b.windows(12).any(webp)
+        || b.windows(13).any(gif)
+        || b.windows(8).any(heic)
 }
 
 /// The texts of a PNG, a JPEG or a GIF; none for the other files.
@@ -86,7 +132,10 @@ fn png(bytes: &[u8]) -> Texts {
     let mut left = INFLATED_ALL;
     for (kind, data) in chunks(bytes) {
         match &kind {
-            b"gAMA" | b"cHRM" | b"sRGB" | b"cICP" => t.png_color.push((kind, data.to_vec())),
+            // Only as long as the standard says: a longer one can hold anything (audit N46.3).
+            b"gAMA" | b"cICP" if data.len() == 4 => t.png_color.push((kind, data.to_vec())),
+            b"cHRM" if data.len() == 32 => t.png_color.push((kind, data.to_vec())),
+            b"sRGB" if data.len() == 1 => t.png_color.push((kind, data.to_vec())),
             b"tEXt" | b"zTXt" | b"iTXt" => {
                 let Some((key, value)) = png_text(&kind, data, &mut left) else { continue };
                 if key == "XML:com.adobe.xmp" || key.starts_with("Raw profile type") {
@@ -200,6 +249,41 @@ pub fn set_png(png: Vec<u8>, text: &[([u8; 4], Vec<u8>)], color: &[([u8; 4], Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Words are told from data: long texts stay, in any alphabet; base64 does not, also in lines
+    /// or in UTF-16, nor a picture as it is.
+    #[test]
+    fn data_told_from_words() {
+        let row = "x".repeat(1001);
+        let utf16: Vec<u8> = row.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        for data in [row.as_bytes(), &utf16, "abcdefgh\r\n".repeat(126).as_bytes(), "abcdefgh&#xA;".repeat(126).as_bytes(), b"a \xFF\xD8\xFF\xE0", b"\x89PNG\r\n\x1a\n"] {
+            assert!(holds_data(data), "{:?}", &data[..data.len().min(20)]);
+        }
+        for words in ["x".repeat(1000), "a made-up caption ".repeat(500), "\u{5199}\u{771f}".repeat(2000), String::new()] {
+            assert!(!holds_data(words.as_bytes()), "{:?}", words.chars().take(20).collect::<String>());
+        }
+    }
+
+    /// Base64 in short lines, indented, is data too, words with spaces are not; and so is any of
+    /// the pictures known by how it begins, but not its name in a text (audit S30.3). All made up.
+    #[test]
+    fn indented_data_and_other_pictures() {
+        let line = "QUJD".repeat(19);
+        for indent in ["    ", "\t"] {
+            for end in ["\n", "\r\n"] {
+                let text = format!("{indent}{line}{end}").repeat(30);
+                assert!(holds_data(text.as_bytes()), "{text:?}");
+                let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                assert!(holds_data(&utf16), "{text:?} in UTF-16");
+            }
+        }
+        for words in ["madeupwords ".repeat(250), "    a made-up line\n".repeat(200), "Saved as GIF89a, then RIFF and WEBP, then ftyp and II*".into()] {
+            assert!(!holds_data(words.as_bytes()), "{words:?}");
+        }
+        for start in [&b"RIFF\x10\0\0\0WEBPVP8 "[..], b"GIF89a\x01\0\x01\0\0\0\0", b"II*\0\x08\0\0\0", b"MM\0*\0\0\0\x08", b"\0\0\0\x18ftypheic"] {
+            assert!(holds_data(start) && holds_data(&[b"ASCII\0\0\0", start].concat()), "{start:?}");
+        }
+    }
 
     /// The XMP and the raw profiles (exiftool's EXIF, ImageMagick's IPTC) are not copied as
     /// texts: they are written from the blocks made to fit the copy.

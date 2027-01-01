@@ -7,13 +7,13 @@ Elimina file e cartelle, e li recupera dal cestino. Sul computer i file vanno ne
 1. Seleziona i file o le cartelle nella griglia, oppure apri l'immagine nel visore.
 2. Premi **Canc**, oppure fai clic su ![Elimina…](icon://trash) nella barra strumenti, oppure scegli **File > Elimina…**, oppure fai clic destro e scegli **Elimina…**. Per eliminare una cartella dell'albero a sinistra, fai clic destro su di essa.
 3. Una finestra chiede conferma, con il nome e il peso (con più elementi: quanti sono e il peso delle loro immagini). Il pulsante dice che cosa succede: **Sposta nel cestino**, oppure **Elimina** quando è definitivo.
-4. **Invio** conferma, **Esc** annulla.
+4. **Invio** conferma, **Esc** annulla. Quando l'eliminazione è definitiva è evidenziato **Annulla**, e anche **Invio** annulla: fai clic su **Elimina**, oppure raggiungilo con **Tab** e premi **Invio**.
 
 Nel visore compare subito l'immagine successiva.
 
 ## Eliminare una cartella
 
-Una cartella viene eliminata con tutto quello che contiene. Quando tra gli elementi c'è una cartella, EyeCanSee legge il suo primo livello mentre si apre la finestra, e il pulsante di conferma aspetta un momento. Se la cartella contiene file o cartelle che la griglia non mostra (documenti, file nascosti e simili), che verrebbero eliminati anche loro, la finestra lo dice con un esempio; se la cartella non si riesce a leggere, dice anche questo. Con una cartella, **Invio** annulla, come **Esc**: per eliminare fai clic sul pulsante.
+Una cartella viene eliminata con tutto quello che contiene. Quando tra gli elementi c'è una cartella, EyeCanSee legge il suo primo livello mentre si apre la finestra, e il pulsante di conferma aspetta un momento. Se la cartella contiene file o cartelle che la griglia non mostra (documenti, file nascosti e simili), che verrebbero eliminati anche loro, la finestra lo dice con un esempio; se la cartella non si riesce a leggere, dice anche questo. Con una cartella, **Invio** annulla, come **Esc**: per eliminare fai clic sul pulsante, oppure raggiungilo con **Tab** e premi **Invio**.
 
 ## Dove vanno i file eliminati
 
@@ -32,6 +32,8 @@ Una cartella viene eliminata con tutto quello che contiene. Quando tra gli eleme
 
 Con più elementi selezionati, **Canc** li elimina tutti dopo una sola conferma. Se per uno l'eliminazione non riesce, i successivi non vengono eliminati. Mentre un'eliminazione è in corso, la barra di stato lo dice con un cerchio che gira, e non se ne può avviare un'altra: su un telefono una cartella con centinaia di file richiede diversi secondi.
 
+Su Linux, su una chiavetta USB o una scheda di memoria FAT32 o exFAT, il riquadro in basso a destra mostra l'avanzamento, con gli elementi fatti e quanti sono in tutto. **Annulla** ferma l'eliminazione: ciò che è già nel cestino ci resta, il resto resta dov'è.
+
 Se chiudi EyeCanSee (la ✕ della finestra) durante un'eliminazione, o mentre un cestino si svuota, prima chiede. **Continua l'eliminazione** (**Continua lo svuotamento** per un cestino; evidenziato, anche **Esc**) la lascia andare avanti. **Chiudi EyeCanSee** la interrompe e chiude subito: ciò che è già stato eliminato resta eliminato, il resto resta dov'è.
 
 ## Il cestino di telefoni e server
@@ -43,7 +45,7 @@ Ogni cartella in cui hai eliminato qualcosa su un telefono o su un server (e su 
 - Nel cestino puoi guardare le immagini, ripristinarle (clic destro, **File** o **Modifica** > **Ripristina**: tornano nella cartella che contiene il cestino) o eliminarle per sempre. Lì **Canc** elimina sempre in modo definitivo. Taglia, Copia, Rinomina, le rotazioni, l'editor, Salva e Salva come… sono grigi: prima ripristina l'elemento.
 - Clic destro su uno spazio vuoto del cestino: **Ripristina tutto** e **Svuota il cestino…** (tutto eliminato per sempre, dopo una conferma).
 - Un cestino rimasto vuoto sparisce insieme alla sua striscia.
-- Su alcuni server FTP una cartella nel cestino non si può eliminare definitivamente: vedi [Limiti noti](limits.md).
+- Su un server EyeCanSee elimina definitivamente una cartella solo quando è sicuro che non sia un collegamento a un'altra, i cui file andrebbero persi. Quando un server FTP non lo dice, l'eliminazione si ferma lì e il messaggio nomina la cartella: apri il server con SFTP, se lo offre, ed eliminala da lì.
 
 ![Eliminare e cestino](../img/trash-strip.webp)
 
@@ -60,5 +62,5 @@ Sui telefoni Android, il cestino di una cartella mostra anche le foto e i video 
 - Il file `.xmp` di una foto (vedi [Informazioni sul file](metadata.md)) si elimina con la foto, nello stesso cestino. Nel cestino di EyeCanSee prende il nome che la foto ha lì ("IMG_0001 (2).CR2" con "IMG_0001 (2).CR2.xmp"), e **Ripristina** lo rimette al suo posto con la foto. Nel cestino di sistema sono due elementi: ripristinali tutti e due con il file manager.
 - Non si possono eliminare la cartella principale di un disco, di un telefono o di un server e le memorie di un telefono.
 - Una cartella spostata su un altro dispositivo, o unita a una cartella con lo stesso nome, si porta dietro il suo cestino; una copia lo lascia fuori.
-- Su Linux, su un disco **NTFS** (per esempio un disco esterno usato anche con Windows), l'app File non riesce a ripristinare i file dal cestino. I file però ci sono: la conferma te lo ricorda, e [Limiti noti](limits.md) spiega come ripristinarli dal terminale.
+- Su Linux, su un disco **NTFS** (per esempio un disco esterno usato anche con Windows), l'app File non riesce a ripristinare i file dal cestino. I file però ci sono, e si ripristinano dal terminale: `gio trash --list` mostra che cosa c'è nel cestino, e `gio trash --restore "<indirizzo trash:/// di quella riga>"` rimette a posto un file.
 - In una cartella aperta tramite il collegamento del file manager (su Linux), l'eliminazione segue la scelta per telefoni e server.

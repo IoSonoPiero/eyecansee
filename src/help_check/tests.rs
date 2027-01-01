@@ -37,8 +37,9 @@ fn set(docs: &mut Docs, lang: &str, id: &str, md: &str) {
     docs.pages.get_mut(lang).unwrap().insert(id.to_string(), md.to_string());
 }
 
-/// Replaces `from` with `to` in one page.
+/// Replaces `from`, which must be there, with `to` in one page.
 fn edit(docs: &mut Docs, lang: &str, id: &str, from: &str, to: &str) {
+    assert!(docs.pages[lang][id].contains(from), "{lang}/{id}: no {from:?}");
     let md = docs.pages[lang][id].replacen(from, to, 1);
     set(docs, lang, id, &md);
 }
@@ -162,7 +163,7 @@ fn images_of_a_language() {
     // Two languages with their own images have the same ones.
     let mut docs = fake();
     docs.images.insert("menu".to_string());
-    edit(&mut docs, "en", "three", "In the net", "![Menu](../img/menu.webp) In the net");
+    edit(&mut docs, "en", "three", "Online", "![Menu](../img/menu.webp) Online");
     edit(&mut docs, "it", "three", "In rete", "![Menu](../img/menu.webp) In rete");
     docs.own.insert("it".to_string(), own(&["grid", "menu"]));
     docs.own.insert("de".to_string(), own(&["grid"]));
@@ -258,6 +259,9 @@ fn issue_links_kept() {
     let it = "# A\n\nPersa.\nVedi [x](https://github.com/o/r/blob/main/x.it.md).\n";
     assert_eq!(check_same_issues("it/a.md", en, it), ["it/a.md:3: links to the issues [], the English page to [\"388\"]"]);
     assert!(check_same_issues("it/a.md", en, en).is_empty());
+    // Audit 30/12 N27.d3: past the last line of the shorter page.
+    assert_eq!(check_same_issues("it/a.md", en, "# A\n"), ["it/a.md:3: links to the issues [], the English page to [\"388\"]"]);
+    assert_eq!(check_same_issues("it/a.md", "# A\n", en), ["it/a.md:3: links to the issues [\"388\"], the English page to []"]);
 }
 
 /// CU6 (6/12): the English guide calls them add-ons, as the program does (Options > Add-ons,
@@ -272,5 +276,59 @@ fn english_guide_says_add_ons() {
         let kept = ["components.md", "`components`", "`components-store`", "/components`", "\\components`", "3MF (components"];
         let rest = kept.iter().fold(text.to_string(), |t, k| t.replace(k, ""));
         assert!(!rest.to_lowercase().contains("component"), "{id}.md still says component");
+    }
+}
+
+fn guide_page(lang: &str, id: &str) -> &'static str {
+    crate::help::PAGES.iter().find(|p| p.0 == lang && p.1 == id).unwrap().2
+}
+
+/// Buttons a page explains, by the names they have in the program: those of the question of the ✕
+/// during an encryption, whose F1 opens that page, and those of the window of the changes still on
+/// this computer, for one file and for several.
+#[test]
+fn pages_name_the_buttons_as_the_windows_do() {
+    let named: [(&str, &[&str]); 2] = [
+        ("encrypt", &["quit-encrypt-no", "quit-destroy-no", "quit-decrypt-no", "quit-copy-yes", "delete-no"]),
+        ("editor-save", &["kept-start-save-phone", "kept-start-save-server", "menu-save-copy", "save-yes", "kept-start-folder", "menu-delete", "kept-start-later"]),
+    ];
+    for &(lang, _) in LANGS {
+        let i18n = crate::i18n::I18n::new(lang);
+        for (id, buttons) in named {
+            for button in buttons {
+                let name = format!("**{}**", i18n.t(button));
+                assert!(guide_page(lang, id).contains(&name), "{lang}/{id}.md does not name {name}");
+            }
+        }
+    }
+}
+
+/// What the page about encryption says of the originals destroyed is no more than the window
+/// promises (`crypt-will-*`): recovery programs "should not" find them, and nothing is sure on a
+/// disk EyeCanSee does not know.
+#[test]
+fn the_encrypt_page_promises_no_more_than_its_window() {
+    for (lang, hedged, sure, unknown) in [
+        ("en", "should not find", "do not find", "EyeCanSee does not know"),
+        ("it", "non dovrebbero ritrovar", "non ritrovano", "EyeCanSee non conosce"),
+    ] {
+        let i18n = crate::i18n::I18n::new(lang);
+        for id in ["crypt-will-platters", "crypt-will-flash"] {
+            assert!(i18n.t(id).contains(hedged), "{lang}: {id} has other words, look at the page again");
+        }
+        assert!(i18n.t("crypt-will-unknown").contains(unknown), "{lang}: crypt-will-unknown");
+        let page = guide_page(lang, "encrypt");
+        assert!(page.contains(hedged) && !page.contains(sure), "{lang}: the page promises more than the window");
+        assert!(page.contains(unknown), "{lang}: the page leaves out the disk not known");
+    }
+}
+
+/// The Italian guide calls the keys by their Italian names, as the Keys button does.
+#[test]
+fn italian_guide_names_the_keys_in_italian() {
+    for &(_, id, text) in crate::help::PAGES.iter().filter(|p| p.0 == "it") {
+        for key in ["**Home**", "**End**", "**Enter**", "**Space**", "**Del**", "**Shift**", "Shift +"] {
+            assert!(!text.contains(key), "it/{id}.md says {key}");
+        }
     }
 }

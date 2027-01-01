@@ -12,6 +12,11 @@ use crate::window_front;
 #[cfg(windows)]
 use crate::window_place;
 
+/// Version number: it lives only in the `VERSION` file (and, identical, in `Cargo.toml`; a test checks it).
+pub(crate) fn version() -> &'static str {
+    include_str!("../VERSION").trim()
+}
+
 pub(crate) fn run() -> eframe::Result {
     new_window::from_env();
     // Before the first line of the log: where it goes (Options > Diagnostics, #189).
@@ -22,7 +27,7 @@ pub(crate) fn run() -> eframe::Result {
     // (only the zip copy on Windows: elsewhere nothing).
     old_magick::at_start();
     // Each start marked, also in a log file shared with an earlier instance.
-    log!("EyeCanSee {} started, process {}", crate::version(), std::process::id());
+    log!("EyeCanSee {} started, process {}", version(), std::process::id());
     // For the uninstaller, which asks to close the program first.
     #[cfg(windows)]
     crate::update::running::hold();
@@ -45,15 +50,13 @@ pub(crate) fn run() -> eframe::Result {
     if matches!(start, single::Start::Listening(_) | single::Start::Alone) && other_windows::alone() {
         temp_file::remove_old_copies();
     }
-    // The log of Options gets its file only now: a start that hands its address over makes none.
-    if !matches!(start, single::Start::HandedOver) {
-        logging::keep();
-    }
     let inbox = match start {
         single::Start::HandedOver => return Ok(()),
         single::Start::Listening(inbox) => Some(inbox),
         single::Start::Alone | single::Start::NextTo => None,
     };
+    // The log of Options gets its file only now: a start that hands its address over makes none.
+    logging::keep();
     // Read while the window is made, so the first frame already has the desktop's colours.
     #[cfg(any(target_os = "linux", windows))]
     system_theme::start();
@@ -73,6 +76,8 @@ pub(crate) fn run() -> eframe::Result {
     };
     window_options::gpu(&mut options, settings.graphics, backends);
     let language = settings.language.clone();
+    #[cfg(target_os = "linux")]
+    crate::save_end::code::keep();
     let result = eframe::run_native(
         "EyeCanSee",
         options,
@@ -93,8 +98,9 @@ pub(crate) fn run() -> eframe::Result {
             if fit_window {
                 window_place::place(cc);
             }
-            let mut app = App::new(&cc.egui_ctx, settings, arg).with_gpu(cc).with_clipboard(cc).with_single(&cc.egui_ctx, inbox);
+            let mut app = App::new(&cc.egui_ctx, settings, arg).with_gpu(cc).with_clipboard(cc).with_single(&cc.egui_ctx, inbox).with_term();
             app.maximize_at_start();
+            app.ending.running = true;
             Ok(Box::new(app))
         }),
     );
@@ -108,4 +114,21 @@ pub(crate) fn run() -> eframe::Result {
         crate::process_end::now(0);
     }
     result
+}
+
+impl App {
+    /// On Linux, SIGTERM (the desktop's session ends) lets the phones go before it ends the process.
+    fn with_term(self) -> Self {
+        #[cfg(target_os = "linux")]
+        crate::mtp::Phone::close_all_at_term(&self.rt);
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn version_matches_cargo() {
+        assert_eq!(super::version(), env!("CARGO_PKG_VERSION"), "VERSION and Cargo.toml must match");
+    }
 }

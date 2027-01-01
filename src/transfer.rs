@@ -4,19 +4,32 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use crate::source::{Deletion, Error, Store, name, parent};
+use crate::source::{Error, Store, name, parent};
 use crate::thumbcache;
 
+mod across;
 mod by_phone;
 #[cfg(test)]
+mod cancel_server;
+#[cfg(test)]
 mod dated_phone;
+mod dates;
+#[cfg(all(test, unix))]
+mod end_space;
+mod exact;
+mod fat;
 #[cfg(test)]
 mod free_taken;
 #[cfg(test)]
+mod grown;
+mod item;
+#[cfg(test)]
 mod kept_inside;
+mod last_look;
+mod left_out;
 #[cfg(test)]
 mod move_told;
 #[cfg(test)]
@@ -25,6 +38,9 @@ mod merge94_live;
 mod mt42_live;
 mod names;
 pub(crate) use names::folds;
+#[cfg(all(test, unix))]
+mod not_made_live;
+mod not_whole;
 #[cfg(test)]
 mod on_stick;
 mod originals;
@@ -32,20 +48,33 @@ mod progress;
 mod renames;
 #[cfg(test)]
 mod replaced_moved;
+#[cfg(all(test, target_os = "linux"))]
+mod rights;
+#[cfg(test)]
+mod stopped;
+mod synced;
 mod through_pc;
 mod trashes;
+#[cfg(test)]
+mod unplugged;
+mod vanished;
 #[cfg(test)]
 pub use by_phone::LONG_SECS;
 pub use by_phone::{Bar, Data, Leave, Note, Seen, view};
 pub use progress::{Phase, Progress};
 pub use through_pc::Staging;
-pub(crate) use through_pc::remove_left;
+pub(crate) use through_pc::{Held, free_space, new_file_for, remove_left, room_for};
+#[cfg(test)]
+pub(crate) use through_pc::staged_here;
 
+use item::{Present, copy_item};
+use left_out::{failed, make_folder};
 use names::Names;
 use renames::renames;
 use trashes::{place, trash_left};
+use vanished::Vanished;
 #[cfg(test)]
-use renames::renamed_on_device;
+use {item::{copy_file, writing_guard}, left_out::Fail, renames::renamed_on_device, std::sync::atomic::AtomicBool};
 
 /// What Ctrl+C or Ctrl+X took: the source it came from, which can be different from the one
 /// open when pasting.
@@ -118,8 +147,8 @@ pub fn can_replace(to: &Store, to_dir: &str) -> bool {
 /// sidecar follows the answer for the photo. Each with the name of the item in the way, for the
 /// question (`Names::in_the_way`).
 pub async fn conflicts(clip: &Clip, to: &Store, to_base: &str, to_dir: &str) -> Result<Vec<(String, String)>, Error> {
-    let taken = Names::read(to, to_dir).await?;
-    let sides = sidecars(clip).await;
+    let taken = Names::read_there(to, to_dir).await?;
+    let (sides, _) = sidecars(clip).await;
     let dest = dest_place(clip, to, to_base, to_dir).await;
     for p in clip.paths.iter().filter(|p| p.ends_with('/')) {
         if inside(clip, to_base, to_dir, dest.as_ref(), p).await {
@@ -143,7 +172,10 @@ pub async fn conflicts(clip: &Clip, to: &Store, to_base: &str, to_dir: &str) -> 
 async fn real_place(op: &Store, path: &str) -> Option<PathBuf> {
     match op {
         Store::Sftp(_) => op.real_path(path).await.map(|p| PathBuf::from(format!("/{p}"))),
-        _ => op.local_file(path)?.canonicalize().ok(),
+        _ => {
+            let file = op.local_file(path)?;
+            crate::source::off(move || file.canonicalize().ok()).await.ok()?
+        }
     }
 }
 
@@ -203,19 +235,30 @@ async fn in_own_folder(clip: &Clip, to_base: &str, to_dir: &str, dest: Option<&P
 
 /// The sidecars of the photos of the clip (`sidecar_follow::following`), by photo; each folder
 /// read once. One shared by two photos (`sidecar::shared`) is in the list of each, in a move only
-/// when all of them move (TD13, Piero 19/12); `planned` gives it once.
-async fn sidecars(clip: &Clip) -> HashMap<String, Vec<String>> {
+/// when all of them move (TD13, Piero 19/12); `planned` gives it once. Then the links left out, as
+/// they lead out of their folder (`sidecar::leads_out`), each once.
+async fn sidecars(clip: &Clip) -> (HashMap<String, Vec<String>>, Vec<String>) {
     let mut folders = crate::sidecar_follow::Folders::new();
-    let mut out = HashMap::new();
+    let (mut out, mut outside) = (HashMap::new(), Vec::new());
     for src in clip.paths.iter().filter(|p| !crate::sidecar::names(p).is_empty()) {
         let dir = parent(src);
         if !folders.contains_key(&dir) {
             folders.insert(dir.clone(), clip.op.names(&dir).await.unwrap_or_default());
         }
+        // Gone since the copy (D436.1): its sidecar stays, one it shared is of the other photo alone.
+        if vanished::went(&clip.op, src, &folders[&dir]).await {
+            continue;
+        }
         let mut found = Vec::new();
         for (side, shared) in crate::sidecar_follow::its_sidecars(&clip.op, src, &folders[&dir]).await {
             // TD13: one shared with another photo goes in a move only with all of them.
             if shared && clip.cut && !crate::sidecar::photos_named(src, &folders[&dir]).all(|n| clip.paths.contains(&format!("{dir}{n}"))) {
+                continue;
+            }
+            if crate::sidecar::leads_out(&clip.op, &side).await {
+                if !outside.contains(&side) {
+                    outside.push(side);
+                }
                 continue;
             }
             found.push(side);
@@ -224,7 +267,7 @@ async fn sidecars(clip: &Clip) -> HashMap<String, Vec<String>> {
             out.insert(src.clone(), found);
         }
     }
-    out
+    (out, outside)
 }
 
 /// What goes where: source, destination, whether there is already an item with that name, and
@@ -254,9 +297,27 @@ pub fn links_to_say(r: &Result<(), Error>, p: &Progress) -> Option<Vec<String>> 
 pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &HashMap<String, Choice>, p: &Progress) -> (Vec<String>, Result<(), Error>) {
     let mut gone = Vec::new();
     let mut clip = clip.clone();
-    let _ = p.tops.set([crate::notice_list::common_folder(clip.paths.iter().map(String::as_str)).to_string(), to_dir.to_string()]);
-    clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p));
-    let r = paste(&clip, to, to_base, to_dir, choices, p, &mut gone).await;
+    let top = crate::notice_list::common_folder(clip.paths.iter().map(String::as_str));
+    let _ = p.from.set(crate::navigation::shown(&clip.base, top));
+    let _ = p.tops.set([top.to_string(), to_dir.to_string()]);
+    clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p) && exact::for_a_phone(to, to_dir, src, name(src), p));
+    // Apart, for the stack: held here, it took its room twice (`folders_once`).
+    let r = crate::aside_back::folders_once(Box::pin(paste(&clip, to, to_base, to_dir, choices, p, &mut gone))).await;
+    // Also of a paste stopped: the files already there stay.
+    let written = p.on_disk(to).await;
+    p.folders_done().await;
+    let r = match r {
+        // A phone unplugged said as that, also with an error of its own not known (`mtp::stops`), and so
+        // a disk; one that does not open without "retries by itself": no paste does.
+        Err(e) => {
+            let first = clip.paths.first().map_or("", String::as_str);
+            let alone = (clip.paths.len() < 2 && p.files_total.load(Ordering::Relaxed) < 2).then(|| name(first));
+            let why = crate::mtp::stops(&[&clip.op, to], &e).await.or_else(|| crate::stick::stops(&[(&clip.op, first), (to, to_dir)], &e, alone));
+            let (id, detail) = why.unwrap_or(e);
+            Err((crate::fault::tried_once(id), detail))
+        }
+        Ok(()) => written,
+    };
     (gone, r)
 }
 
@@ -282,18 +343,30 @@ fn to_windows(to: &Store) -> bool {
     crate::source::windows_folder(cfg!(windows), to)
 }
 
-/// Whether something below the folder `src` was left out (`allowed`): its original stays.
+/// Whether `e` is a phone refusing the name of a file or a folder, before any of it is sent (asked
+/// first, `mtp::NAME_REFUSED`, or longer than MTP holds): it is left out as the names of `allowed`
+/// are (`left_out::left_to_say`), a folder with all it holds, its original stays, and the paste goes on
+/// with the others.
+fn name_refused(e: &Error) -> bool {
+    matches!(e.0, crate::mtp::NAME_REFUSED | "error-name-too-long")
+}
+
+/// Whether something below the folder `src` was left out (`allowed`), or a folder there, or itself,
+/// that the phone did not make: its original stays. Not for a file that failed: it stays alone.
 fn left_below(src: &str, p: &Progress) -> bool {
-    src.ends_with('/') && p.refused.lock().unwrap().iter().any(|r| r.starts_with(src))
+    let failed = |p: &Progress| p.failed.lock().unwrap().iter().any(|(f, _)| f.ends_with('/') && f.starts_with(src));
+    src.ends_with('/') && (p.refused.lock().unwrap().iter().any(|r| r.starts_with(src)) || failed(p))
 }
 
 /// Whether the paste of `clip` into `to_dir` of `to` is one the phone copies by itself inside
 /// one storage (`by_phone`), told to `p` as soon as the paste is asked, before `run` starts: its
 /// window is the one in the middle from its first frame (the copy box in the corner showed for a
 /// second while the files were counted; Piero, 26/11). Nothing is asked of the phone for it.
-/// The same session as `copy_file` tells it: a phone plugged in again between copy and paste is another.
+/// The same phone is the same session, as `copy_file` tells it: one plugged in again between copy and
+/// paste has its new one on both sides (`Store::in_use`, in `App::paste`).
 pub fn announce(clip: &Clip, to: &Store, to_dir: &str, p: &Progress) {
     let same_phone = matches!((&clip.op, to), (Store::Mtp(a), Store::Mtp(b)) if std::sync::Arc::ptr_eq(a, b));
+    p.inside_phone.store(same_phone, Ordering::Relaxed);
     p.by_phone.decide(by_phone::by_phone(clip.cut, same_phone, &clip.paths, to_dir), by_phone::many(&clip.paths));
 }
 
@@ -303,38 +376,58 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     crate::mtp::stay();
     let same = clip.base == to_base;
     announce(clip, to, to_dir, p);
-    let present = Names::read(to, to_dir).await?;
+    let present = Names::read_there(to, to_dir).await?;
+    crate::aside_back::folder_read(to_dir, present.all());
     let here = in_own_folder(clip, to_base, to_dir, dest_place(clip, to, to_base, to_dir).await.as_ref()).await;
-    let plan = planned(clip, to, to_dir, &here, choices, &present, &sidecars(clip).await);
+    let (sides_of, outside) = sidecars(clip).await;
+    if !outside.is_empty() {
+        p.links_out.store(true, Ordering::Relaxed);
+        p.links_skipped.lock().unwrap().extend(outside);
+    }
+    let mut plan = planned(clip, to, to_dir, &here, choices, &present, &sides_of);
+    // Before anything is made; a rename (`std::fs`) keeps any name, asked below if it cannot be made.
+    plan.retain(|e| renames::renamed(clip, same, e) || exact::item(clip, to, e, p));
     p.skipped.store(skips(clip, &here, choices), Ordering::Relaxed);
 
     // Everything to copy, with sizes for the progress bar; a photo's sidecars after it. What is
     // copied for sure first, then every check, before anything is renamed, deleted or made.
     let start = Instant::now();
-    let (sure, stops) = checked(clip, (to, to_base, same), &plan, p).await?;
+    let mut vanished = Vanished::default();
+    let (sure, stops) = checked(clip, (to, to_base, same), &mut plan, (p, &mut vanished)).await?;
     let looked = start.elapsed();
 
     // On the same device a move is a rename, unless a folder has to merge into an existing one;
     // if the rename fails (another disk: different file system) the files are copied. On this
     // computer the rename itself replaces a file: one that is there stays until then, and still
     // there if the copy fails (#90). Phones, servers and gvfs rename only onto a free name.
-    let copies = renames(clip, (to, to_dir, same), plan, p, gone).await?;
+    let mut copies = renames(clip, (to, to_dir, same), plan, p, gone).await?;
+    copies.retain(|e| exact::item(clip, to, e, p));
 
     let start = Instant::now();
-    let lists = lists_after(clip, (to, to_base), &copies, sure, !stops, p).await?;
-    // Counted as the files chosen: a photo with its sidecars is one.
-    let files = || lists.iter().zip(&copies).flat_map(|(l, c)| &l[..l.len() - c.3.len()]).filter(|(s, _, _)| !s.ends_with('/'));
-    // Added to the renames counted above, if any.
-    p.files_total.fetch_add(files().count(), Ordering::Relaxed);
-    p.total.fetch_add(lists.iter().flatten().filter(|(s, _, _)| !s.ends_with('/')).map(|(_, _, size)| size).sum(), Ordering::Relaxed);
+    let (copies, lists) = lists_after(clip, (to, to_base), copies, sure, !stops, (p, &mut vanished)).await?;
+    vanished.tell(copies.is_empty() && gone.is_empty(), p)?;
+    last_look::dates_agree(clip, &lists, p).await;
+    count(&copies, &lists, p);
     *p.looked.lock().unwrap() = (looked + start.elapsed()).as_secs_f64();
     let _ = p.started.set(Instant::now());
 
     // The names in each destination folder of a merge, read once (`Present`).
     let mut there = Present::new(to_dir, present);
+    let mut leaving = synced::Leaving::new(originals::Sides::new(&sides_of, &copies));
     for (item, list) in copies.iter().zip(lists) {
-        let copied = copy_item(clip, to, item, list, &mut there, p).await?;
-        let (src, dest, _, sides) = item;
+        let size = list.iter().map(|(_, _, size)| size).sum();
+        let before = p.copied();
+        let copied = match copy_item(clip, to, item, list, &mut there, p).await {
+            Ok(copied) => copied,
+            Err(e) => {
+                p.only_copied(clip.cut, before);
+                // Stopped or failed: the originals of the files before it go all the same.
+                let left = leaving.leave(clip, to, p, gone).await;
+                log!("paste stopped at {:?}, the originals before it: {left:?}", item.0);
+                return Err(e);
+            }
+        };
+        let (src, dest, ..) = item;
         if !src.is_empty() && copied.contains(src) {
             p.made.lock().unwrap().push(dest.clone());
             // A folder merged into one there: its files and folders made were told one by one.
@@ -343,24 +436,32 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
             }
         }
         // Moved between devices: the original goes only once all of it has been copied, its
-        // sidecars before it (stopped between the two, the photo stays with no sidecar of its
-        // own left behind); of a folder only what was copied (`originals`). A folder with an item
-        // left out because of its name stays whole.
+        // sidecars after it (`originals::Sides`: a photo that stays keeps them); of a folder only
+        // what was copied (`originals`). A folder with an item left out because of its name stays
+        // whole.
         // A photo not copied (`failed`) stays, with its sidecars.
         let photo_failed = !src.is_empty() && !src.ends_with('/') && !copied.contains(src);
         if clip.cut && left_below(src, p) {
-            p.kept.fetch_add(copied.iter().filter(|c| !c.ends_with('/')).count(), Ordering::Relaxed);
+            p.stayed(src);
+            p.only_copied(true, before);
         }
         if clip.cut && !left_below(src, p) && !photo_failed {
-            for (s, _, _) in sides.iter().filter(|(s, _, _)| !failed(s, p)) {
-                clip.op.delete(s, Deletion::Permanent).await?;
-            }
-            if !src.is_empty() && originals::delete(&clip.op, src, &copied, p).await? {
-                gone.push(src.clone());
+            leaving.add(item, copied, size);
+            if leaving.due(to) {
+                leaving.leave(clip, to, p, gone).await?;
             }
         }
     }
-    Ok(())
+    leaving.leave(clip, to, p, gone).await
+}
+
+/// What is to be copied (`lists`, of the items `copies`), added to the renames counted before it, if
+/// any. Counted as the files chosen: a photo with its sidecars is one.
+fn count(copies: &[Planned], lists: &[List], p: &Progress) {
+    let files = lists.iter().zip(copies).flat_map(|(l, c)| &l[..l.len() - c.3.len()]).filter(|(s, _, _)| !s.ends_with('/')).count();
+    p.files_total.fetch_add(files, Ordering::Relaxed);
+    p.to_come.store(files, Ordering::Relaxed);
+    p.total.fetch_add(lists.iter().flatten().filter(|(s, _, _)| !s.ends_with('/')).map(|(_, _, size)| size).sum(), Ordering::Relaxed);
 }
 
 /// Everything to copy of one item of the plan: (source, destination, size), as `lists_of` reads it.
@@ -374,121 +475,74 @@ type List = Vec<(String, String, u64)>;
 /// after the copy, the file was written over itself). A check made after a rename or a folder
 /// made left them there when it stopped the move. Returns those lists by source, and whether a
 /// check could stop the move: then no folder is made before it is copied, here and after the
-/// renames (`lists_after`); otherwise one shows up at once, as it is listed.
-async fn checked(clip: &Clip, (to, to_base, same): (&Store, &str, bool), plan: &[Planned], p: &Progress) -> Result<(HashMap<String, List>, bool), Error> {
+/// renames (`lists_after`); otherwise one shows up at once, as it is listed. The items found gone
+/// (`Vanished`) are taken off `plan`.
+async fn checked(clip: &Clip, (to, to_base, same): (&Store, &str, bool), plan: &mut Vec<Planned>, (p, vanished): (&Progress, &mut Vanished)) -> Result<(HashMap<String, List>, bool), Error> {
     let stops = clip.cut && plan.iter().any(|e| e.2 && !e.0.is_empty());
     let sure: Vec<Planned> = plan.iter().filter(|e| !renames::renamed(clip, same, e)).cloned().collect();
-    let lists = lists_of(clip, to, &sure, p, !stops).await?;
-    let sure: HashMap<String, List> = sure.into_iter().map(|e| e.0).zip(lists).collect();
+    let lists = lists_of(clip, to, &sure, (p, vanished), !stops).await?;
+    let sure: HashMap<String, List> = sure.into_iter().zip(lists).filter_map(|(e, list)| Some((e.0, list?))).collect();
+    plan.retain(|e| renames::renamed(clip, same, e) || sure.contains_key(&e.0));
     originals::not_onto_itself(clip, (to, to_base, same), plan, &sure, p).await?;
     Ok((sure, stops))
 }
 
-/// The lists of `copies`, what is left to copy after the renames (`paste`), in their order: those
+/// What is left to copy after the renames (`paste`), `copies` without the items found gone
+/// (`Vanished`), and the list of each, in their order: those
 /// read before the checks (`sure`, by source), and for what a rename could not move (another
 /// disk), read now (`make`: its folder made at once) and checked by the real places
 /// (`originals::within`), known only once the rename was tried. Never `not_the_same`: the items
 /// told apart that way are never renamed (`originals::not_onto_itself`).
-async fn lists_after(clip: &Clip, (to, to_base): (&Store, &str), copies: &[Planned], mut sure: HashMap<String, List>, make: bool, p: &Progress) -> Result<Vec<List>, Error> {
-    let mut lists = Vec::new();
+async fn lists_after(clip: &Clip, (to, to_base): (&Store, &str), copies: Vec<Planned>, mut sure: HashMap<String, List>, make: bool, (p, vanished): (&Progress, &mut Vanished)) -> Result<(Vec<Planned>, Vec<List>), Error> {
+    let (mut there, mut lists) = (Vec::new(), Vec::new());
     for c in copies {
-        if let Some(list) = sure.remove(&c.0) {
-            lists.push(list);
-            continue;
-        }
-        let list = lists_of(clip, to, std::slice::from_ref(c), p, make).await?.remove(0);
-        if clip.cut && c.2 && !c.0.is_empty() && !left_below(&c.0, p) {
-            originals::within(clip, (to, to_base), &c.0, &list).await?;
-        }
+        let list = match sure.remove(&c.0) {
+            Some(list) => list,
+            None => {
+                let Some(list) = lists_of(clip, to, std::slice::from_ref(&c), (p, vanished), make).await?.remove(0) else { continue };
+                if clip.cut && c.2 && !c.0.is_empty() && !left_below(&c.0, p) {
+                    originals::within(clip, (to, to_base), &c.0, &list).await?;
+                }
+                list
+            }
+        };
+        there.push(c);
         lists.push(list);
     }
-    Ok(lists)
+    Ok((there, lists))
 }
 
 /// Everything to copy of each item of `copies` (`paste`), with sizes for the progress bar: a
 /// folder's items (`folder_items`; `make`: the folder made at once), a photo's sidecars after it.
-async fn lists_of(clip: &Clip, to: &Store, copies: &[Planned], p: &Progress, make: bool) -> Result<Vec<List>, Error> {
+/// `None` for an item gone (`Vanished`), a photo with its sidecars.
+async fn lists_of(clip: &Clip, to: &Store, copies: &[Planned], (p, vanished): (&Progress, &mut Vanished), make: bool) -> Result<Vec<Option<List>>, Error> {
     let mut lists = Vec::new();
     for (src, dest, _, sides) in copies {
         // No photo: sidecars whose photo moved already (`renamed_on_device`).
-        let mut list = if src.is_empty() {
-            Vec::new()
+        let found = if src.is_empty() {
+            Some(Vec::new())
         } else if src.ends_with('/') {
-            folder_items(clip, to, (src, dest, make), p).await?
+            // Asked first: OpenDAL gives a folder that is not there as an empty one. Any other error is
+            // for the walk to say.
+            let there = clip.op.check_dir(src).await.or_else(|e| if crate::source::is_gone(&e) { Err(e) } else { Ok(()) });
+            match vanished.look(&clip.op, src, there).await? {
+                Some(()) => Some(folder_items(clip, to, (src, dest, make), p).await?),
+                None => None,
+            }
         } else {
-            vec![(src.clone(), dest.clone(), clip.op.size(src).await?)]
+            let size = last_look::size(clip, src, to, p).await;
+            vanished.look(&clip.op, src, size).await?.map(|size| vec![(src.clone(), dest.clone(), size)])
+        };
+        let Some(mut list) = found else {
+            lists.push(None);
+            continue;
         };
         for (s, d, _) in sides {
-            list.push((s.clone(), d.clone(), clip.op.size(s).await?));
+            list.push((s.clone(), d.clone(), last_look::size(clip, s, to, p).await?));
         }
-        lists.push(list);
+        lists.push(Some(list));
     }
     Ok(lists)
-}
-
-/// Copies one item of the plan, `list`: everything of it (`paste`), the photo's sidecars last.
-/// Returns what of it was copied, its sidecars apart: the item, and below a folder each folder and
-/// file found, as `originals::delete` wants them.
-async fn copy_item(clip: &Clip, to: &Store, (src, _, exists, sides): &Planned, list: Vec<(String, String, u64)>, there: &mut Present, p: &Progress) -> Result<Vec<String>, Error> {
-    let merging = src.ends_with('/') && *exists;
-    let photos = list.len() - sides.len();
-    let mut copied = Vec::new();
-    for (i, (from, dest, size)) in list.into_iter().enumerate() {
-        if from.ends_with('/') {
-            if merging {
-                if i > 0 && there.has(to, &dest).await == Some(false) {
-                    p.made_dir(&from, &dest);
-                }
-                there.made(to, &dest).await;
-            }
-            to.create_dir(&dest).await?;
-        } else {
-            if p.cancel.load(Ordering::Relaxed) {
-                return Err(("error-cancelled", String::new()));
-            }
-            *p.current.lock().unwrap() = name(&from).to_string();
-            // Whether a file is already where it goes: a file pasted over one, or one of a
-            // folder that merges into another; in a new folder nothing is there.
-            let existed = match i.checked_sub(photos) {
-                Some(side) => Some(sides[side].2),
-                None if merging => there.has(to, &dest).await,
-                None => Some(*exists),
-            };
-            match copy_file(&clip.op, &from, (to, &dest, existed), size, p).await {
-                Ok(()) => {}
-                // The trash refused the file it would replace (#377): left out, said at the end.
-                Err(Fail::Stop(e)) if e.0 == crate::fault::REPLACED_TRASH => {
-                    p.not_replaced.lock().unwrap().push((from.clone(), dest.clone(), e));
-                    if i < photos && !sides.is_empty() {
-                        break;
-                    }
-                    continue;
-                }
-                Err(Fail::Stop(e)) => return Err(e),
-                Err(Fail::Source(e)) => {
-                    left_out(&clip.op, &from, e, p).await?;
-                    // A photo not copied: its sidecars stay with it, not copied either.
-                    if i < photos && !sides.is_empty() {
-                        break;
-                    }
-                    continue;
-                }
-            }
-            keep_thumbnail(thumbcache::stored(&clip.base, &from), &dest, Some(size));
-            // Undo (#377): the files of a merge one by one, the sidecars of a photo after it.
-            if merging || i >= photos {
-                p.arrived(&from, &dest);
-            }
-            if i < photos {
-                p.files.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        p.touched.lock().unwrap().push(parent(&dest));
-        if i < photos {
-            copied.push(from);
-        }
-    }
-    Ok(copied)
 }
 
 /// What goes where (`Planned`), as the answers to the conflicts (`choices`) say; `here`: the items
@@ -516,11 +570,11 @@ fn planned(clip: &Clip, to: &Store, to_dir: &str, here: &HashSet<String>, choice
         }
         let sides: Vec<String> = sidecars.get(src).into_iter().flatten().filter(|s| !held.contains(s) && given.insert(*s)).map(|s| name(s).to_string()).collect();
         // Under gvfs nothing is replaced, not even an item that came after the question: both stay.
-        let busy = crate::sidecar::free_pair(|n| taken.taken(n), own, &sides) != own;
+        let busy = crate::sidecar::free_pair(to.count(), |n| taken.taken(n), own, &sides) != own;
         let choice = if choice == Choice::Replace && busy && !can_replace(to, to_dir) { Choice::KeepBoth } else { choice };
         let dest_name = match choice {
             Choice::Skip => continue,
-            Choice::KeepBoth => crate::sidecar::free_pair(|n| taken.taken(n), own, &sides),
+            Choice::KeepBoth => crate::sidecar::free_pair(to.count(), |n| taken.taken(n), own, &sides),
             Choice::Replace => present.get(own).unwrap_or(own).to_string(),
         };
         let side_plan: Vec<(String, String, bool)> = sides
@@ -542,201 +596,53 @@ fn skips(clip: &Clip, here: &HashSet<String>, choices: &HashMap<String, Choice>)
     clip.paths.iter().filter(|s| !here.contains(*s) && choices.get(*s) == Some(&Choice::Skip)).count()
 }
 
-/// The names already in the destination folders of a merge, each folder read once, when its first
-/// file is copied: asking for every file whether it is there cost a request each (#90 follow-up).
-/// A folder the merge makes is empty.
-struct Present(HashMap<String, Names>);
-
-impl Present {
-    /// Starting with the names of `dir`, read already.
-    fn new(dir: &str, names: Names) -> Self {
-        Present(HashMap::from([(dir.to_string(), names)]))
-    }
-
-    /// Is there an item at `path`, as the destination tells names (`Names`)? `None` if its folder
-    /// cannot be read (`write_file` asks then).
-    async fn has(&mut self, to: &Store, path: &str) -> Option<bool> {
-        let dir = parent(path);
-        if !self.0.contains_key(&dir) {
-            self.0.insert(dir.clone(), Names::read(to, &dir).await.ok()?);
-        }
-        Some(self.0[&dir].contains(name(path)))
-    }
-
-    /// The folder `dir` is about to be made, if it is not there: it starts empty.
-    async fn made(&mut self, to: &Store, dir: &str) {
-        if self.has(to, dir).await == Some(false) {
-            let empty = self.0[&parent(dir)].empty();
-            self.0.insert(dir.to_string(), empty);
-        }
-    }
-}
-
 /// A folder and everything to copy from below it: (source, destination, size). `make`: the folder
 /// made at once, unless a check can still stop the move (`checked`); `copy_item` makes it anyway.
+/// Nothing of a folder the phone does not make (`left_out::left_to_say`).
 async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, bool), p: &Progress) -> Result<List, Error> {
     // Made before looking inside, which can take seconds on a phone: the folder shows up at once.
     if make {
-        to.create_dir(dest).await?;
+        if !make_folder((&clip.op, to), (src, dest), None, p).await? {
+            return Ok(Vec::new());
+        }
         p.touched.lock().unwrap().push(parent(dest));
     }
     let below = clip.op.walk(src, p).await?;
     let mut list = vec![(src.to_string(), dest.to_string(), 0)];
     let mut trashes = HashMap::new();
     for (path, size) in below {
-        if !allowed(&clip.op, to_windows(to), &path, &path[src.len()..], p) {
+        if !allowed(&clip.op, to_windows(to), &path, &path[src.len()..], p) || !exact::for_a_phone(to, dest, &path, &path[src.len()..], p) {
             continue;
         }
-        match place(to, (&clip.op, src), dest, &path[src.len()..], clip.cut, &mut trashes).await {
-            Some(rel) => list.push((path, format!("{dest}{rel}"), size)),
-            None => trash_left(&path, src.len(), p),
+        let Some(rel) = place(to, (&clip.op, src), dest, &path[src.len()..], clip.cut, &mut trashes).await else {
+            trash_left(&path, src.len(), p);
+            continue;
+        };
+        let dest = format!("{dest}{rel}");
+        if exact::copied(&clip.op, &path, to, &dest, p) {
+            list.push((path, dest, size));
         }
     }
     Ok(list)
 }
 
-/// A file of this computer being written: kept out of the listing and of the folder watcher
-/// until it is whole, as for conversions (`batch::Writing`); half written, its thumbnail was tried
-/// every 0.3 s and showed the error mark (Windows, phone to computer, 2026-10-31). The folder is
-/// read again once a second during the copy (`Progress::touched`), so it shows up then.
-fn writing_guard(to: &Store, dest: &str) -> Option<crate::batch::Writing> {
-    to.local_file(dest).map(crate::batch::Writing::start)
-}
-
 /// A new file of this computer takes its name only while it is free, as the disk tells names
 /// (`create_new`): a file there that the folder's names did not show, as one with other capitals
-/// where they do not count, is never written over (#204). Not under gvfs.
-pub(crate) fn claim(to: &Store, dest: &str) -> Result<(), Error> {
+/// where they do not count, is never written over (#204). Not under gvfs. Never one that would then
+/// be written under another (`Store::exact`): the empty file made here would stay.
+pub(crate) async fn claim(to: &Store, dest: &str) -> Result<(), Error> {
+    to.exact(dest)?;
     let Some(file) = to.local_file(dest).filter(|_| !to.gvfs(dest)) else { return Ok(()) };
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(&file) {
-        Ok(_) => Ok(()),
+    let like = crate::replace::rights::here();
+    match crate::source::off(move || crate::replace::rights::file(&file, like.as_deref()).map(drop)).await? {
+        Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(("error-exists", name(dest).to_string())),
         Err(e) => Err(("error-detail", e.to_string())),
     }
 }
 
-/// Why a file was not copied (`copy_file`).
-enum Fail {
-    /// Its source could not be read: the copy goes on without it (`left_out`).
-    Source(Error),
-    /// Anything else (the destination, Cancel): the copy stops.
-    Stop(Error),
-}
-
-/// Whether the file `path` of the source was left out of the copy: not read (`Progress::failed`),
-/// or the file it would replace kept by a trash that refused it (`Progress::not_replaced`).
-fn failed(path: &str, p: &Progress) -> bool {
-    p.failed.lock().unwrap().iter().any(|(f, _)| f == path) || p.not_replaced.lock().unwrap().iter().any(|(f, _, _)| f == path)
-}
-
-/// The file `src` that could not be read, `e`: left out, and the copy goes on, unless its folder
-/// cannot be reached either (a server gone, a phone unplugged): then the copy stops with `e`, as
-/// waiting for every file left would take long and copy nothing.
-async fn left_out(from: &Store, src: &str, e: Error, p: &Progress) -> Result<(), Error> {
-    if let Err(gone) = from.check_dir(&parent(src)).await {
-        log!("paste: {src:?} not read ({e:?}), and its folder cannot be reached ({gone:?}): stopping");
-        return Err(e);
-    }
-    log!("paste: {src:?} left out, not read: {e:?}");
-    p.failed.lock().unwrap().push((src.to_string(), e));
-    Ok(())
-}
-
-/// A file of `size` bytes from `src` of `from` to `dest` of `to`; `existed`: whether something is
-/// already there (`replace::write_file`): a copy that fails leaves nothing, and a file it was
-/// replacing as it was (#90).
-async fn copy_file(from: &Store, src: &str, (to, dest, existed): (&Store, &str, Option<bool>), size: u64, p: &Progress) -> Result<(), Fail> {
-    // Inside the same phone: copied by the phone itself. Through the computer the upload would
-    // hold the phone while waiting for the download of the same file from it.
-    if let (Store::Mtp(a), Store::Mtp(b)) = (from, to)
-        && std::sync::Arc::ptr_eq(a, b)
-    {
-        // A big one through the computer, with a bar and Cancel (`through_pc`).
-        if through_pc::by_computer(size, src, dest, a.alone_limit(dest)) {
-            return through_pc::copy(from, src, (to, dest, existed), size, p).await;
-        }
-        p.by_phone.begin(name(src), size);
-        // Cancel while the phone copies inside one storage: the phone ends the file, then the copy
-        // it made goes and the paste stops there (`by_phone::undone`, #354).
-        let never = AtomicBool::new(false);
-        let cancel = if p.by_phone.undone(src, dest) { &p.cancel } else { &never };
-        if existed == Some(false) {
-            a.still_free(dest).await.map_err(Fail::Stop)?;
-        }
-        let r = a.copy_inside(src, dest, cancel).await;
-        // The file there may be another one now: the copy kept of a picture opened is no longer
-        // it (#357; audit 6/12 T.4, as `replace::write_replacing`). Also after an error: the copy
-        // over may have stopped once the file had taken the place.
-        crate::open_copy::forget(to, dest);
-        r.map_err(Fail::Stop)?;
-        p.by_phone.end(size);
-        p.done.fetch_add(size, Ordering::Relaxed);
-        return Ok(());
-    }
-    // A phone must receive a file whole: an upload broken off halfway left it answering nothing
-    // ("operation timed out" for every listing, POCO X7 Pro, 2026-10-22). There Cancel waits for
-    // the end of the file being copied, which stays.
-    let to_phone = matches!(to, Store::Mtp(_));
-    let never = AtomicBool::new(false);
-    let cancel = if to_phone { &never } else { &p.cancel };
-    let (tx, rx) = tokio::sync::mpsc::channel(4);
-    let writing = writing_guard(to, dest);
-    // Under gvfs, where nothing takes a name for us, the name is only asked first (question 24).
-    if existed == Some(false) {
-        crate::replace::take_name(to, dest).await.map_err(Fail::Stop)?;
-    }
-    // A file replaced on this computer goes to the trash (#377, `crate::replaced`).
-    let away = p.replaced.how(to, dest).filter(|_| existed != Some(false));
-    // A phone takes the date only with the file, never after it (`keep_date`).
-    let dated = if to_phone { local_date(from, src).await } else { None };
-    let (read, write) = futures_util::future::join(from.send_chunks(src, size, tx, &p.done, cancel), crate::replace::write_replacing(to, dest, size, rx, existed, away, dated)).await;
-    let write = write.map(|gone| gone.into_iter().for_each(|a| p.went(dest, a)));
-    if read.is_ok() && write.is_ok() {
-        keep_date(from, src, to, dest).await;
-    }
-    drop(writing);
-    if to_phone && read.is_ok() && write.is_ok() && p.cancel.load(Ordering::Relaxed) {
-        p.files.fetch_add(1, Ordering::Relaxed);
-        return Err(Fail::Stop(("error-cancelled", String::new())));
-    }
-    outcome(read, write, &p.cancel)
-}
-
-/// The copy `dest` of `to` gets the modification date of `src` of `from`, both on this computer's
-/// disks, as File Explorer and GNOME Files do; set while the copy is still hidden from the listing
-/// (`writing_guard`), which so reads its own date (notes/bozze/issue-data-di-modifica.md). A copy
-/// whose date cannot be set stays whole: the log says it.
-async fn keep_date(from: &Store, src: &str, to: &Store, dest: &str) {
-    let local = |op: &Store, path: &str| op.local_file(path).filter(|_| !op.gvfs(path));
-    let (Some(a), Some(b)) = (local(from, src), local(to, dest)) else { return };
-    let set = tokio::task::spawn_blocking(move || a.metadata().and_then(|m| m.modified()).and_then(|t| crate::source::set_modified(&b, t))).await;
-    if let Ok(Err(e)) = set {
-        log!("paste: {dest:?} keeps the date of its copy: {e}");
-    }
-}
-
-/// The modification date of `src` of `from` when it is on this computer's disks (`keep_date`),
-/// for its copy on a phone (DT).
-async fn local_date(from: &Store, src: &str) -> Option<std::time::SystemTime> {
-    let a = from.local_file(src).filter(|_| !from.gvfs(src))?;
-    tokio::task::spawn_blocking(move || a.metadata().and_then(|m| m.modified())).await.ok()?.ok()
-}
-
-/// What a copy of chunks came to, from its reading end and its writing end.
-fn outcome(read: Result<(), Error>, write: Result<(), Error>, cancel: &AtomicBool) -> Result<(), Fail> {
-    match (read, write) {
-        (Err(e), _) if cancel.load(Ordering::Relaxed) => Err(Fail::Stop(e)),
-        // When the writer stops, the reader sees a closed channel ("error-cancelled"): the
-        // writer's error is the real one. Otherwise the reader stopped first, and the writer
-        // only says so: the source could not be read.
-        (Err(e), _) if e.0 != "error-cancelled" => Err(Fail::Source(e)),
-        (_, Err(e)) | (Err(e), Ok(())) => Err(Fail::Stop(e)),
-        (Ok(()), Ok(())) => Ok(()),
-    }
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::source::TRASH_DIR;
 
@@ -754,6 +660,19 @@ mod tests {
         assert_eq!(links_to_say(&Ok(()), &p), Some(["a/l1", "a/l2", "a/b/l3"].map(String::from).to_vec()));
         assert_eq!(links_to_say(&Err(("error-cancelled", String::new())), &p), None);
         assert_eq!(links_to_say(&Err(("error-too-deep", "a/".into())), &p), None);
+    }
+
+    /// A whole paste stays small on the stack of its thread (15 KB in a debug build, 24/12; 17 on
+    /// Windows), where each future that holds it has room for it again: a large one overflowed the
+    /// 2 MB of a test. `run`, which others hold, has it apart.
+    #[test]
+    fn a_paste_is_small_on_the_stack() {
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
+        let clip = Clip { op: op.clone(), base: "a".into(), paths: Vec::new(), cut: false, text: String::new() };
+        let (choices, p, mut gone) = (HashMap::new(), Progress::default(), Vec::new());
+        let whole = size_of_val(&run(&clip, &op, "b", "", &choices, &p));
+        let inner = size_of_val(&paste(&clip, &op, "b", "", &choices, &p, &mut gone));
+        assert!(whole < 4 << 10 && inner < 32 << 10, "{whole} bytes, {inner} of `paste`");
     }
 
     /// The paste of the files only with the text of their copy still on the clipboard.
@@ -856,15 +775,10 @@ mod tests {
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
         let base = format!("test-transfer-{}://", std::process::id());
         let clip = |paths: &[&str], cut| Clip { op: op.clone(), base: base.clone(), paths: paths.iter().map(|s| s.to_string()).collect(), cut, text: String::new() };
-        // The thumbnail of x.jpg, saved (asynchronously) before the copies.
+        // The thumbnail of x.jpg, saved before the copies by the cache's writer, waited for.
         let x = crate::source::File { path: "a/x.jpg".into(), size: 3 << 20, modified: "then".into() };
         thumbcache::save(&base, &x, &image::DynamicImage::new_rgb8(4, 3));
-        for _ in 0..100 {
-            if thumbcache::stored(&base, "a/x.jpg").is_some() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        assert!(thumbcache::written(crate::test_wait::limit(60)), "the cache's writer still busy");
         let thumb = thumbcache::stored(&base, "a/x.jpg").expect("thumbnail saved").1;
         rt.block_on(async {
             // Copy into another folder: x.jpg is a conflict, kept both.
@@ -917,7 +831,7 @@ mod tests {
 
     /// A copy, a copy over a file there and a move to another disk (copied, then removed) keep the
     /// original's modification date, as File Explorer and GNOME Files: the copy gave it the date of
-    /// now (seen in winvm, 30/11; the same on Linux). Two sources on two folders are two disks to
+    /// now (seen on Windows 11, 30/11; the same on Linux). Two sources on two folders are two disks to
     /// the paste: it copies, it does not rename.
     #[test]
     fn copies_keep_the_date() {
@@ -952,6 +866,46 @@ mod tests {
             assert_eq!(date("two/x.jpg"), then, "a move to another disk");
         });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Audit L30.2: a link beside a photo, named as its sidecar and leading out of its folder, does
+    /// not go with it, copied or moved: the file it leads to, a private one, was copied under that
+    /// name. A link to a file of the same folder goes, as before.
+    #[cfg(unix)]
+    #[test]
+    fn a_sidecar_that_leads_out_of_the_folder_stays() {
+        use std::os::unix::fs::symlink;
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = std::env::temp_dir().join(format!("eyecansee-transfer-xmp-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["a", "b", "c"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let w = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
+        w("private.txt", "made-up private text");
+        w("a/p.jpg", "jpg");
+        w("a/q.jpg", "jpg");
+        w("a/shared.xmp", "dt");
+        symlink(dir.join("private.txt"), dir.join("a/p.jpg.xmp")).unwrap();
+        symlink("shared.xmp", dir.join("a/q.jpg.xmp")).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+        let base = format!("test-xmp-link-{}://", std::process::id());
+        let clip = |cut| Clip { op: op.clone(), base: base.clone(), paths: vec!["a/p.jpg".into(), "a/q.jpg".into()], cut, text: String::new() };
+        let names = |d: &str| {
+            let mut v: Vec<String> = std::fs::read_dir(dir.join(d)).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            v.sort();
+            v
+        };
+        for (cut, to) in [(false, "b"), (true, "c")] {
+            assert_eq!(rt.block_on(sidecars(&clip(cut))).1, ["a/p.jpg.xmp"], "told to who copies");
+            let p = Progress::default();
+            rt.block_on(run(&clip(cut), &op, &base, &format!("{to}/"), &HashMap::new(), &p)).1.unwrap();
+            assert_eq!(names(to), ["p.jpg", "q.jpg", "q.jpg.xmp"], "moved: {cut}");
+            assert_eq!(*p.links_skipped.lock().unwrap(), ["a/p.jpg.xmp"], "told at the end");
+            assert!(p.links_out.load(Ordering::Relaxed));
+        }
+        assert_eq!(names("a"), ["p.jpg.xmp", "shared.xmp"], "the link stays where it was");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A photo's sidecars (#24) follow it: a conflict of a sidecar's name is one of the photo, Keep
@@ -1070,6 +1024,7 @@ mod tests {
             put(&format!("{v}/{trash}/Moth.jpg"), b"moth");
         }
         put(&format!("two/C/Holiday/{trash}/Album/p.jpg"), b"p");
+        std::fs::create_dir_all(dir.join("two/E")).unwrap();
         put("two/B/Holiday/Sunset.jpg", b"sunset");
         put(&format!("two/D/Holiday/{trash}/Moth.jpg"), b"old moth");
         put(&format!("two/D/Holiday/{trash}/Album/q.jpg"), b"q");
@@ -1216,10 +1171,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A paste that does not fit (`/dev/full` behind the name written, as a full disk answers)
+    /// A paste that does not fit (`/dev/full` behind the name written, or the new file refused, as a full disk answers)
     /// leaves nothing (#90): a new file is gone; a file it was replacing stays as it was, also in
-    /// a move, whose original stays too. (The new file written by `write_file` itself: a paste
-    /// first claims its name, `claim`, and a link there is a name taken.)
+    /// a move, whose original stays too. (The new file written by `write_file` itself, as a save: a
+    /// paste gives the name at the end, `replace::fresh`, and a link there is a name taken.)
     #[cfg(target_os = "linux")]
     #[test]
     fn failed_paste_leaves_nothing() {
@@ -1245,15 +1200,14 @@ mod tests {
             crate::replace::write_file(&op, "b/new.jpg", 3 << 20, rx, Some(false)).await.unwrap_err();
             assert_eq!(names("b"), ["x.jpg"]);
             // Replacing x.jpg, in a copy and in a move (another device: copied, then deleted).
-            std::os::unix::fs::symlink("/dev/full", dir.join("b/.x.jpg.eyecansee-new")).unwrap();
+            crate::source::fat_names::steps::never(&dir.join("b"), "new", libc::ENOSPC);
             let clip = |cut| Clip { op: op.clone(), base: "test-full-a://".into(), paths: vec!["a/x.jpg".into()], cut, text: String::new() };
             for cut in [false, true] {
                 let (gone, r) = run(&clip(cut), &op, "test-full-b://", "b/", &HashMap::new(), &Progress::default()).await;
                 assert!(r.is_err() && gone.is_empty(), "{r:?} {gone:?}");
                 assert_eq!(std::fs::read(dir.join("b/x.jpg")).unwrap(), b"old");
-                assert_eq!(names("b"), ["x.jpg"], "the hidden new version gone (the link to /dev/full)");
+                assert_eq!(names("b"), ["x.jpg"], "the hidden new version gone");
                 assert_eq!(std::fs::read(dir.join("a/x.jpg")).unwrap().len(), 3 << 20);
-                std::os::unix::fs::symlink("/dev/full", dir.join("b/.x.jpg.eyecansee-new")).unwrap();
             }
         });
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1261,7 +1215,7 @@ mod tests {
 
     /// Issue #91: in a folder opened through gvfs a paste never replaces. A file answered
     /// "Replace", or one whose name came after the question, is kept both; a folder is not merged
-    /// but kept both; a move on the same device too. Elsewhere Replace stays.
+    /// but kept both; a move on the same device too. Elsewhere Replace stays. The phone's name is made up.
     // gvfs mounts are Linux's; the mount's name has a ':' no Windows path may hold.
     #[cfg(unix)]
     #[test]
@@ -1269,7 +1223,7 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let dir = std::env::temp_dir().join(format!("eyecansee-paste-gvfs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let dcim = "gvfs/mtp:host=Phone_ABCD1234EFGH/DCIM/";
+        let dcim = "gvfs/mtp:host=Made_up_phone_ABCD1234EFGH/DCIM/";
         for d in ["src/f", &format!("{dcim}f")] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
         }
@@ -1357,6 +1311,18 @@ mod tests {
         found
     }
 
+    /// Beside a move whose first file waits half way for `go` (`source::HALF_WAY`): the photo `late`
+    /// taken in its folder, once that was looked through (`started`, set before the first file).
+    pub(crate) async fn arrived_meanwhile(p: &Progress, late: &std::path::Path, go: &tokio::sync::Semaphore) {
+        let wait = crate::test_wait::Wait::within(60);
+        while p.started.get().is_none() {
+            wait.check(|| "the folder looked through".into());
+            tokio::task::yield_now().await;
+        }
+        std::fs::write(late, b"taken while moving").expect("the folder there, its first file half way");
+        go.close();
+    }
+
     /// Audit 2.1 (#194): a folder moved to another device (here: another `base`, as from a phone
     /// to the computer). A file that arrives in the folder after it was looked through (a photo
     /// taken while `DCIM/Camera/` moves) is not in the list, so it is not copied; it is not deleted
@@ -1369,25 +1335,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("phone/DCIM/Camera")).unwrap();
         std::fs::create_dir_all(dir.join("pc")).unwrap();
-        // Large enough that the copy is still running when the late photo arrives.
-        std::fs::write(dir.join("phone/DCIM/Camera/a.jpg"), vec![1u8; 32 << 20]).unwrap();
+        // Three chunks: its copy waits after the second until the late photo is there (`HALF_WAY`).
+        std::fs::write(dir.join("phone/DCIM/Camera/a.jpg"), vec![1u8; 3 << 20]).unwrap();
         std::fs::write(dir.join("phone/DCIM/Camera/b.jpg"), b"b").unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
         let clip = Clip { op: op.clone(), base: "test-phone://".into(), paths: vec!["phone/DCIM/Camera/".into()], cut: true, text: String::new() };
         let p = Progress::default();
         let late = dir.join("phone/DCIM/Camera/late.jpg");
-        let (written, r) = std::thread::scope(|s| {
-            // `started` is set once the folder has been looked through, before the first file.
-            let writer = s.spawn(|| {
-                while p.started.get().is_none() {
-                    std::thread::yield_now();
-                }
-                std::fs::write(&late, b"taken while moving").is_ok()
-            });
-            let (_, r) = rt.block_on(run(&clip, &op, "test-pc://", "pc/", &HashMap::new(), &p));
-            (writer.join().unwrap(), r)
+        let r = rt.block_on(async {
+            let go = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+            let arriving = arrived_meanwhile(&p, &late, &go);
+            let choices = HashMap::new();
+            let ((_, r), ()) = tokio::join!(crate::source::HALF_WAY.scope(go.clone(), run(&clip, &op, "test-pc://", "pc/", &choices, &p)), arriving);
+            r
         });
-        assert!(written, "the late photo was written before the folder went (race lost: run again)");
         r.unwrap();
         assert!(dir.join("pc/Camera/a.jpg").exists() && dir.join("pc/Camera/b.jpg").exists(), "the files listed were copied");
         let left = audit_find(&dir, "late.jpg");
@@ -1481,9 +1442,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// #194: a folder moved to another device that holds a link to a folder outside it (followed by
-    /// the walk on this computer): what the link leads to is copied, the link goes, the folder it
-    /// leads to stays whole. Before, the folder was deleted whole at the end.
+    /// #194: a folder moved to another device that holds links out of it: they are left out and
+    /// stay, with the folder that holds them and the sidecar of a photo (audit 30/12 L30.4), and what they
+    /// lead to stays whole. Before, the folder was deleted whole at the end.
     #[cfg(unix)]
     #[test]
     fn move_removes_a_link_not_what_it_leads_to() {
@@ -1496,16 +1457,25 @@ mod tests {
         std::fs::write(dir.join("album/a.jpg"), b"a").unwrap();
         std::fs::write(dir.join("album/sub/b.jpg"), b"b").unwrap();
         std::fs::write(dir.join("elsewhere/c.jpg"), b"c").unwrap();
-        std::os::unix::fs::symlink(dir.join("elsewhere"), dir.join("album/link")).unwrap();
+        std::fs::write(dir.join("album/far.jpg.xmp"), b"its xmp").unwrap();
+        for (to, at) in [("../elsewhere", "album/out"), ("../elsewhere/c.jpg", "album/far.jpg")] {
+            std::os::unix::fs::symlink(to, dir.join(at)).unwrap();
+        }
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
         let clip = Clip { op: op.clone(), base: "test-a://".into(), paths: vec!["album/".into()], cut: true, text: String::new() };
         let p = Progress::default();
         let (gone, r) = rt.block_on(run(&clip, &op, "test-b://", "pc/", &HashMap::new(), &p));
         r.unwrap();
-        assert_eq!(gone, ["album/"]);
-        assert!(!dir.join("album").exists());
+        assert!(gone.is_empty(), "{gone:?}");
+        let mut stay: Vec<String> = std::fs::read_dir(dir.join("album")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        stay.sort();
+        assert_eq!(stay, ["far.jpg", "far.jpg.xmp", "out"]);
+        let mut named = p.links_skipped.lock().unwrap().clone();
+        named.sort();
+        assert_eq!(named, ["album/far.jpg", "album/out"]);
+        assert!(!dir.join("pc/album/out").exists() && !dir.join("pc/album/far.jpg").exists(), "what is out of the folder copied");
         assert_eq!(std::fs::read(dir.join("elsewhere/c.jpg")).unwrap(), b"c", "what the link leads to stays");
-        for f in ["a.jpg", "sub/b.jpg", "link/c.jpg"] {
+        for f in ["a.jpg", "sub/b.jpg", "far.jpg.xmp"] {
             assert!(dir.join("pc/album").join(f).exists(), "{f}");
         }
         assert!(p.left.lock().unwrap().is_empty());
@@ -1611,8 +1581,11 @@ mod tests {
             let id = 0;
             (id, m.modified().unwrap())
         };
+        // Written an hour ago: written again, their time is another one.
+        for f in ["Photos/a.jpg", "Photos/sub/b.jpg"] {
+            crate::test_wait::an_hour_old(&dir.join(f));
+        }
         let before = [stamp("Photos/a.jpg"), stamp("Photos/sub/b.jpg")];
-        std::thread::sleep(std::time::Duration::from_millis(20));
         COMPARE_PLACES.with(|c| c.set(false));
         rt.block_on(async {
             for item in ["Photos/a.jpg", "Photos/sub/"] {
@@ -1806,7 +1779,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("eyecansee-f1-file-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&shm);
         if std::fs::create_dir_all(&shm).is_err() {
-            // No /dev/shm here: no second disk to try.
+            crate::test_skip::skip("no second disk (/dev/shm)");
             return;
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -1816,6 +1789,7 @@ mod tests {
             // One disk: the rename itself replaces the link, nothing to try.
             let _ = std::fs::remove_dir_all(&shm);
             let _ = std::fs::remove_dir_all(&dir);
+            crate::test_skip::skip("no second disk (/dev/shm is the one of the temporary folder)");
             return;
         }
         std::fs::write(shm.join("x.jpg"), b"the only copy").unwrap();

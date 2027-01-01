@@ -10,7 +10,8 @@ La griglia mostra cosa c'è nella cartella aperta: prima la cella ![..](icon://c
 - I **file audio**, con la loro copertina e il simbolo ![Audio](icon://color-audio), oppure con una nota musicale se non hanno copertina.
 - I **modelli 3D** e i **disegni CAD**, con un'immagine del modello o del disegno. Vedi [Modelli 3D](model-3d.md) e [Disegni CAD](cad.md).
 - I **documenti PDF**, con la loro prima pagina, o un lucchetto quando chiedono una password. Vedi [Documenti PDF](pdf.md).
-- I **TIFF con più pagine**, con la prima pagina e il numero di pagine in un quadratino in basso a destra. Per i file su un telefono o su un server EyeCanSee non scarica un file intero solo per contare: una miniatura fatta da una versione precedente può restare senza numero finché non apri il file.
+- I **file cifrati** (`.age`), con un lucchetto: un doppio clic chiede la password e li decifra. Vedi [Cifrare file e cartelle](encrypt.md).
+- I **TIFF con più pagine**, con la prima pagina e il numero di pagine in un quadratino in basso a destra. Per i file su un telefono o su un server EyeCanSee non scarica un file intero solo per contare.
 
 Tieni il mouse fermo su un file per vederne i dettagli, in due colonne: il nome intero con l'estensione (quello sotto la miniatura può essere tagliato), il peso, la data del file e, quando i suoi metadati sono già stati letti, le dimensioni in pixel. Su una cartella compare il suo nome.
 
@@ -37,7 +38,8 @@ Le cartelle vengono sempre prima. Sono in ordine di nome, oppure di data quando 
 
 ![Vista a dettagli](icon://list) accanto al pulsante dell'ordine, **Visualizza > Dettagli** o **Ctrl + 2** mostrano una riga per ogni cartella e file, con una miniatura piccola e cinque colonne: **Nome**, **Tipo**, **Dimensione**, **Risoluzione** (le dimensioni in pixel di foto e video) e **Data di modifica**. ![Vista a griglia](icon://layout-grid), **Visualizza > Griglia** o **Ctrl + 1** tornano alle miniature. La scelta vale per tutte le cartelle, anche al prossimo avvio.
 
-- Un clic sul titolo di una colonna mette i file in quell'ordine, crescente; un altro clic lo inverte. La freccia accanto al titolo dice quale ordine c'è: è lo stesso della tendina, e vale anche per il visore. Per **Risoluzione** non si può ordinare.
+- Un clic sul titolo di una colonna mette i file in quell'ordine, crescente; un altro clic lo inverte. La freccia accanto al titolo dice quale ordine c'è: è lo stesso della tendina, e vale anche per il visore.
+- **Risoluzione** ordina i file per numero di pixel, con quelli senza risoluzione in fondo nei due versi e le cartelle per nome. Quest'ordine non è nella tendina: vale per la cartella aperta, finché non ne scegli un altro o non cambi cartella. In una cartella grande i file non ancora letti restano in fondo: le righe non si spostano da sole, fai un altro clic o premi **F5** per metterli al loro posto.
 - La risoluzione compare man mano che i file vengono letti. Resta vuota quando un file non ne ha una, e quando per saperla bisognerebbe leggere il file intero.
 - In una finestra stretta il nome tiene il suo posto e le colonne spariscono una alla volta: prima **Tipo**, poi **Risoluzione**, **Data di modifica** e **Dimensione**.
 - Selezione, trascinamento, menu del clic destro, filtro e tasti sono gli stessi della griglia. Per trascinare dei file, parti dalla miniatura o dal nome; dal resto della riga si disegna il rettangolo che seleziona.
@@ -47,10 +49,10 @@ Le cartelle vengono sempre prima. Sono in ordine di nome, oppure di data quando 
 **Visualizza > Mostra** (anche nel menu del clic destro su uno spazio vuoto della griglia) sceglie cosa mostra la griglia:
 
 - **Immagini, video e audio** (predefinito): tutto.
-- **Solo immagini**: foto, modelli 3D, disegni CAD e documenti PDF, senza video e audio.
+- **Solo immagini**: foto, modelli 3D, disegni CAD e documenti PDF, senza video, audio e file cifrati.
 - **Solo video** o **Solo audio**.
 
-La scelta vale per tutte le cartelle finché non la cambi. La barra di stato conta a parte immagini (anche i modelli 3D e i disegni CAD), documenti PDF, file audio e video.
+La scelta vale per tutte le cartelle finché non la cambi. La barra di stato conta a parte immagini (anche i modelli 3D e i disegni CAD), documenti PDF, file cifrati, file audio e video.
 
 ## Trovare un file dal nome
 
@@ -62,7 +64,7 @@ La scelta vale per tutte le cartelle finché non la cambi. La barra di stato con
 
 **Ctrl + I**, o **Visualizza > Filtra…**, mostra solo le cartelle e i file il cui nome **contiene** ciò che scrivi nel campo sopra la griglia (`mare`), o che **corrispondono** quando c'è un **\*** (`*.jpg`: i nomi che finiscono con `.jpg`; `IMG_*`: quelli che cominciano con `IMG_`). La griglia segue mentre scrivi. **Invio** o **↓** tornano alla griglia col filtro acceso, e **Ctrl + I** di nuovo al campo. La barra di stato dice che il filtro è acceso e quanti elementi mostra (**Filtro "mare": 3 su 40**).
 
-Col filtro acceso il visore, il carosello e **Ctrl + A** vedono solo i file mostrati, e un file che il filtro nasconde non è più selezionato. **Esc**, o il pulsante ![Chiudi](icon://x) in fondo al campo, lo chiude e mostra di nuovo tutto; lo stesso aprendo un'altra cartella. Per il filtro la cartella non viene riletta, quindi è veloce anche su telefoni e server; **F5** lo mantiene.
+Col filtro acceso il visore, il carosello e **Ctrl + A** vedono solo i file mostrati, e un file che il filtro nasconde non è più selezionato. **Esc**, o il pulsante ![Chiudi](icon://x) in fondo al campo, lo chiude e mostra di nuovo tutto; lo stesso aprendo un'altra cartella, o un'immagine che il filtro nasconde (dalla barra dell'indirizzo, o dalla pagina dei duplicati). Per il filtro la cartella non viene riletta, quindi è veloce anche su telefoni e server; **F5** lo mantiene.
 
 ## Grandezza delle miniature
 
@@ -82,8 +84,8 @@ Se una miniatura sembra sbagliata, fai clic destro sul file (o su più file sele
 
 ## Il menu del clic destro
 
-- Su un **file**: le azioni che funzionano su quel file, come Apri, Carosello, Modifica immagine…, Converti…, Ridimensiona, Taglia, Copia, Rinomina… ed Elimina…. Con più file selezionati, il menu agisce su tutti (vedi [Selezionare i file](selection.md)).
-- Su una **cartella**: Apri, Nuova cartella qui dentro…, Taglia, Copia, Incolla in questa cartella, Aggiungi questa cartella ai segnalibri (vedi [Segnalibri](bookmarks.md)), Trova duplicati…, Rinomina…, Elimina…, Elimina definitivamente….
+- Su un **file**: le azioni che funzionano su quel file, come Apri, Carosello, Modifica immagine…, Converti…, Ridimensiona, Cifra con una password… (vedi [Cifrare file e cartelle](encrypt.md)), Taglia, Copia, Rinomina… ed Elimina…. Con più file selezionati, il menu agisce su tutti (vedi [Selezionare i file](selection.md)).
+- Su una **cartella**: Apri, Nuova cartella qui dentro…, Taglia, Copia, Incolla in questa cartella, Aggiungi questa cartella ai segnalibri (vedi [Segnalibri](bookmarks.md)), Trova duplicati…, Cifra con una password…, Rinomina…, Elimina…, Elimina definitivamente….
 - Su uno **spazio vuoto**: Incolla (quando hai copiato qualcosa), Seleziona tutto, Nuova cartella…, Cartella superiore, Aggiorna, Mostra e Trova duplicati….
 
 Una voce segnata con **\*** funziona solo su una parte dei file selezionati (per esempio Converti… sulle foto e sui video tra quelli scelti, Ridimensiona sulle foto; anche le cartelle selezionate insieme ai file restano fuori); una riga in fondo al menu lo dice. Una voce che non funziona su nessuno resta al suo posto, grigia: tieni il mouse sopra per leggere il perché (per esempio "Nessuna immagine tra i file selezionati").

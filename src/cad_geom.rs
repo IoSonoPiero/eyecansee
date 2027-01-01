@@ -137,6 +137,21 @@ pub fn ellipse(c: P, major: P, ratio: f64, t0: f64, t1: f64) -> Vec<P> {
         .collect()
 }
 
+/// Points a spline of `n` control points is sampled at.
+fn samples(n: usize) -> usize {
+    (n * 8).clamp(16, 4096)
+}
+
+/// Steps `spline` takes beyond the points it gives, which count by themselves: each costs the square
+/// of the degree (none more for the usual 2 and 3), and one of weight zero gives no point.
+pub fn spline_steps(degree: usize, n: usize, weights: &[f64]) -> usize {
+    if degree > MAX_DEGREE {
+        return n / 16;
+    }
+    let lost = usize::from(weights.contains(&0.0));
+    samples(n) * (degree * degree / 16 + lost) + n / 16
+}
+
 /// A B-spline (NURBS when `weights` are given) of `degree`, sampled along its knots. `None` when
 /// the knots do not match the control points, or the degree is over `MAX_DEGREE`.
 pub fn spline(degree: usize, knots: &[f64], control: &[P], weights: &[f64]) -> Option<Vec<P>> {
@@ -148,12 +163,14 @@ pub fn spline(degree: usize, knots: &[f64], control: &[P], weights: &[f64]) -> O
     if degree == 0 || n <= degree || knots.len() != n + degree + 1 || knots.windows(2).any(|w| w[1].is_nan() || w[1] < w[0]) {
         return None;
     }
-    let w = |i: usize| if weights.len() == n { weights[i] } else { 1.0 };
+    // Weights all zero give no point at all: a spline without weights.
+    let weighted = weights.len() == n && weights.iter().any(|&w| w != 0.0);
+    let w = |i: usize| if weighted { weights[i] } else { 1.0 };
     let (t0, t1) = (knots[degree], knots[n]);
     if t1.is_nan() || t1 <= t0 {
         return None;
     }
-    let samples = (n * 8).clamp(16, 4096);
+    let samples = samples(n);
     let mut out = Vec::with_capacity(samples + 1);
     for s in 0..=samples {
         let t = t0 + (t1 - t0) * s as f64 / samples as f64;
@@ -377,6 +394,16 @@ mod tests {
         }
     }
 
+    /// N55.6: the weights of a spline all zero: every point was worked out and thrown away, so the
+    /// work was not counted, and the spline not drawn. Drawn as one without weights.
+    #[test]
+    fn n55_6_weights_of_zero() {
+        let c = [[0.0, 0.0], [1.0, 2.0], [2.0, 0.0]];
+        let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        assert_eq!(spline(2, &knots, &c, &[0.0; 3]), spline(2, &knots, &c, &[]));
+        assert_ne!(spline(2, &knots, &c, &[1.0, 5.0, 1.0]), spline(2, &knots, &c, &[]));
+    }
+
     #[test]
     fn hatch_lines_cut_by_the_boundary_and_its_island() {
         let square = |s: f64| vec![[-s, -s], [s, -s], [s, s], [-s, s], [-s, -s]];
@@ -415,43 +442,33 @@ mod tests {
     }
 
     /// Audit 6.18 (a): a hatch pattern made only of gaps never adds a piece, so the budget never
-    /// stops it, and every pattern line is walked one period at a time. Here a square of 1000
-    /// with 1001 lines and one gap of 0.000001: a million million turns for a DXF of 300 bytes.
-    /// The drawing must open (the hatch filled lightly, as the ones too dense to draw).
-    /// `AUDIT_N` = fewer turns per line, to measure how the time grows.
+    /// stops it: its turns are counted before they are walked (`hatch_work`). Here two lines of
+    /// over a thousand million turns: the hatch is filled lightly, as the ones too dense to draw.
     #[test]
     fn audit_6_18_hatch_gaps() {
-        let turns: f64 = std::env::var("AUDIT_N").ok().and_then(|v| v.parse().ok()).unwrap_or(1e9);
-        let gap = -1000.0 / turns;
+        let gap = -1000.0 / 1.1e9;
         let dxf = format!(
-            "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n30\n0\n11\n1000\n21\n1000\n31\n0\n0\nHATCH\n8\n0\n2\nGAPS\n70\n0\n91\n1\n92\n2\n72\n0\n73\n1\n93\n4\n10\n0\n20\n0\n10\n1000\n20\n0\n10\n1000\n20\n1000\n10\n0\n20\n1000\n75\n0\n76\n1\n52\n0\n41\n1\n77\n0\n78\n1\n53\n0\n43\n0\n44\n0\n45\n0\n46\n1\n79\n1\n49\n{gap}\n0\nENDSEC\n0\nEOF\n"
+            "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n30\n0\n11\n1000\n21\n1000\n31\n0\n0\nHATCH\n8\n0\n2\nGAPS\n70\n0\n91\n1\n92\n2\n72\n0\n73\n1\n93\n4\n10\n0\n20\n0\n10\n1000\n20\n0\n10\n1000\n20\n1000\n10\n0\n20\n1000\n75\n0\n76\n1\n52\n0\n41\n1\n77\n0\n78\n1\n53\n0\n43\n0\n44\n0\n45\n0\n46\n600\n79\n1\n49\n{gap}\n0\nENDSEC\n0\nEOF\n"
         );
-        println!("DXF of {} bytes, 1001 lines of {turns} turns", dxf.len());
-        let t = std::time::Instant::now();
-        let r = crate::cad::read(dxf.as_bytes(), "a.dxf");
-        println!("ended in {:.2?}: {:?}", t.elapsed(), r.as_ref().map(|d| (d.items.len(), d.points)));
-        assert!(r.is_ok());
+        let d = crate::cad::read(dxf.as_bytes(), "a.dxf").unwrap();
+        let fills: Vec<Option<f32>> = d.items.iter().filter_map(|i| if let crate::cad::Item::Line { fill, .. } = i { Some(*fill) } else { None }).collect();
+        assert_eq!(fills, [None, Some(0.25)]);
     }
 
     /// Audit 6.18 (b): the degree of a spline is limited only by the number of its control
-    /// points. Degree 10 000 with 10 001 points (a DXF of 300 KB; a DXF can say up to 32 767) is
-    /// 50 million steps for each of the 4097 samples. The drawing must open, with or without the
-    /// spline. `AUDIT_N` = a lower degree, to measure how the time grows.
+    /// points (a DXF can say up to 32 767), and each of the 4097 samples costs its square: over
+    /// `MAX_DEGREE` the spline is not drawn by its curve (this one has no points to draw instead).
     #[test]
     fn audit_6_18_spline_degree() {
-        let degree: usize = std::env::var("AUDIT_N").ok().and_then(|v| v.parse().ok()).unwrap_or(10_000);
-        let n = degree + 1;
-        let mut dxf = format!("0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n30\n0\n11\n1000\n21\n1000\n31\n0\n0\nSPLINE\n8\n0\n70\n8\n71\n{degree}\n72\n{}\n73\n{n}\n", 2 * n);
+        let n = 101;
+        let mut dxf = format!("0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n30\n0\n11\n1000\n21\n1000\n31\n0\n0\nSPLINE\n8\n0\n70\n8\n71\n{}\n72\n{}\n73\n{n}\n", n - 1, 2 * n);
         dxf += &"40\n0\n".repeat(n);
         dxf += &"40\n1\n".repeat(n);
         for k in 0..n {
             dxf += &format!("10\n{k}\n20\n{}\n30\n0\n", k % 7);
         }
         dxf += "0\nENDSEC\n0\nEOF\n";
-        println!("DXF of {} bytes, a spline of degree {degree}", dxf.len());
-        let t = std::time::Instant::now();
-        let r = crate::cad::read(dxf.as_bytes(), "a.dxf");
-        println!("ended in {:.2?}: {:?}", t.elapsed(), r.as_ref().map(|d| (d.items.len(), d.points)));
-        assert!(r.is_ok());
+        let d = crate::cad::read(dxf.as_bytes(), "a.dxf").unwrap();
+        assert_eq!((d.items.len(), d.points), (1, 2), "the line only");
     }
 }

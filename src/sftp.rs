@@ -6,7 +6,7 @@
 //!
 //! Paths as for the other sources, relative to the server's "/" (folders end in "/").
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -16,10 +16,15 @@ use russh_sftp::client::RawSftpSession;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, Packet, SftpHandle, StatusCode};
 
-use crate::source::{Error, Listing, NOT_FOUND, SILENT};
+use crate::source::grown::{Span, grew};
+use crate::source::{Error, NOT_FOUND, SILENT};
 
 mod connect;
+mod links;
+mod lost;
+mod stamp;
 mod watch;
+mod write;
 pub use connect::{Target, Unknown, forget, pending, rsa_login, trust, unknown};
 use watch::{SILENCE, Watch, lost};
 
@@ -36,8 +41,7 @@ pub struct Server {
 struct Conn {
     handle: Handle<connect::Client>,
     raw: RawSftpSession,
-    /// Largest read and write the server accepts (`limits@openssh.com`, else the 32 KiB every
-    /// server must accept).
+    /// The pieces of a read and of a write (`pieces`).
     read_len: u32,
     write_len: usize,
     /// The server renames a file over another in one request (`posix-rename@openssh.com`).
@@ -75,19 +79,25 @@ fn abs(path: &str) -> String {
     format!("/{}", path.trim_end_matches('/'))
 }
 
-fn error(e: SftpError, path: &str) -> Error {
+/// `label`: the server, for one that did not answer.
+fn error(e: SftpError, path: &str, label: &str) -> Error {
     match &e {
+        SftpError::Timeout => (SILENT, label.to_string()),
         SftpError::Status(s) if s.status_code == StatusCode::NoSuchFile => (NOT_FOUND, path.to_string()),
         SftpError::Status(s) if s.status_code == StatusCode::PermissionDenied => ("error-permission", path.to_string()),
         _ => ("error-detail", format!("{path}: {e}")),
     }
 }
 
+fn is_gone(e: &SftpError) -> bool {
+    matches!(e, SftpError::Status(s) if s.status_code == StatusCode::NoSuchFile)
+}
+
 fn is_eof(e: &SftpError) -> bool {
     matches!(e, SftpError::Status(s) if s.status_code == StatusCode::Eof)
 }
 
-/// An open file, closed when dropped (the server limits how many stay open).
+/// An open file, or folder being listed, closed when dropped (the server limits how many stay open).
 pub struct Opened {
     conn: Arc<Conn>,
     handle: SftpHandle,
@@ -132,10 +142,18 @@ macro_rules! retry {
             match r {
                 // A connection that dropped is forgotten even when no try is left.
                 Err(e) if $server.dropped(&conn, &e).await && left > 0 => continue,
-                r => break r.map_err(|e| error(e, $path)),
+                r => break r.map_err(|e| error(e, $path, &$server.target.host)),
             }
         }
     }};
+}
+
+/// A folder being looked through for a deletion (`Server::delete_but`): what is left of its listing,
+/// and whether all that was looked at goes.
+struct Level {
+    path: String,
+    left: std::vec::IntoIter<(String, FileAttributes)>,
+    emptied: bool,
 }
 
 impl Server {
@@ -146,7 +164,15 @@ impl Server {
         if let Some(s) = servers.iter().filter_map(Weak::upgrade).find(|s| s.target == target) {
             return s;
         }
-        let s = Arc::new(Server { target, ssh: None, conn: tokio::sync::Mutex::const_new(None) });
+        let s = Arc::new(Server {
+            target,
+            #[cfg(not(test))]
+            ssh: None,
+            // Never the user's.
+            #[cfg(test)]
+            ssh: Some(crate::test_live::ssh_dir()),
+            conn: tokio::sync::Mutex::const_new(None),
+        });
         servers.push(Arc::downgrade(&s));
         s
     }
@@ -177,7 +203,9 @@ impl Server {
         }
         let t = std::time::Instant::now();
         let c = Arc::new(open(&self.target, self.ssh.as_deref()).await?);
-        log!("sftp {}: connected in {:.2} s", self.target.host, t.elapsed().as_secs_f32());
+        // The time on a line of its own: the first connection comes before the names may be written (`address_log`).
+        log!("sftp {}: connected", self.target.host);
+        log!(told: "sftp: connected in {:.2} s", t.elapsed().as_secs_f32());
         *conn = Some(c.clone());
         Ok(c)
     }
@@ -203,7 +231,7 @@ impl Server {
         if let Err(e) = &r {
             self.dropped(c, e).await;
         }
-        r.map_err(|e| error(e, path))
+        r.map_err(|e| error(e, path, &self.target.host))
     }
 
     /// The folder the server starts in (usually the user's home), as a source path.
@@ -220,7 +248,16 @@ impl Server {
     }
 
     async fn stat(&self, path: &str) -> Result<FileAttributes, Error> {
-        retry!(self, path, READ_TRIES, |c| c.ask(c.raw.stat(abs(path))).await.map(|a| a.attrs))
+        self.answer(path).await?
+    }
+
+    /// `stat` as the server answers it, a no too; the error outside: no answer came, on a new connection
+    /// neither, or none could be made (audit 0.80.0 E.55).
+    async fn answer(&self, path: &str) -> Result<Result<FileAttributes, Error>, Error> {
+        retry!(self, path, READ_TRIES, |c| match c.ask(c.raw.stat(abs(path))).await {
+            Err(e) if !lost(c.handle.is_closed(), &e) => Ok(Err(error(e, path, &self.target.host))),
+            r => r.map(|a| Ok(a.attrs)),
+        })
     }
 
     /// Everything in a folder but "." and "..", with its attributes.
@@ -228,38 +265,8 @@ impl Server {
         retry!(self, dir, READ_TRIES, |c| read_dir(c, dir).await)?
     }
 
-    /// Is this entry a folder? A symlink is followed.
-    async fn entry_is_dir(&self, path: &str, a: &FileAttributes) -> bool {
-        match a.file_type() {
-            t if t.is_symlink() => self.stat(path).await.is_ok_and(|a| a.file_type().is_dir()),
-            t => t.is_dir(),
-        }
-    }
-
-    pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
-        let mut listing = Listing::default();
-        for (name, a) in self.entries(dir).await? {
-            let is_dir = self.entry_is_dir(&format!("{dir}{name}"), &a).await;
-            let path = format!("{dir}{name}{}", if is_dir { "/" } else { "" });
-            let modified = a.mtime.map(|t| t.to_string()).unwrap_or_default();
-            listing.add(path, &name, is_dir, a.size.unwrap_or(0), modified, true);
-        }
-        listing.sort();
-        Ok(listing)
-    }
-
     pub async fn names(&self, dir: &str) -> Result<HashSet<String>, Error> {
         Ok(self.entries(dir).await?.into_iter().map(|(n, _)| n).collect())
-    }
-
-    /// `names`, each with whether it is a folder (`Store::entries`); a link is followed.
-    pub async fn kinds(&self, dir: &str) -> Result<Vec<(String, bool)>, Error> {
-        let mut kinds = Vec::new();
-        for (n, a) in self.entries(dir).await? {
-            let folder = self.entry_is_dir(&format!("{dir}{n}"), &a).await;
-            kinds.push((n, folder));
-        }
-        Ok(kinds)
     }
 
     pub async fn size(&self, path: &str) -> Result<u64, Error> {
@@ -278,7 +285,15 @@ impl Server {
     }
 
     async fn open_file(&self, path: &str, flags: OpenFlags) -> Result<Opened, Error> {
-        retry!(self, path, READ_TRIES, |c| open_file(c, path, flags).await)
+        self.open_counted(path, flags, &mut 0).await
+    }
+
+    /// `open_file`; `asked`: how many times, more than once when a connection dropped.
+    async fn open_counted(&self, path: &str, flags: OpenFlags, asked: &mut u32) -> Result<Opened, Error> {
+        retry!(self, path, READ_TRIES, |c| {
+            *asked += 1;
+            open_file(c, path, flags).await
+        })
     }
 
     /// A whole file. The reads below go again on a new connection when one dropped
@@ -295,49 +310,6 @@ impl Server {
 
     pub async fn read_range(&self, path: &str, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
         retry!(self, path, READ_TRIES, |c| read_from(c, path, offset, len).await)
-    }
-
-    /// Writes a file from the chunks of a copy, replacing one with the same name; removed if the
-    /// chunks end with an error or a write fails. A connection that drops is replaced once per
-    /// piece of progress: the pieces it had not confirmed go again on the new one (`Pending`).
-    /// `new`: a name the caller saw free, created only if still free (`EXCLUDE`); an item there
-    /// stays and the answer is "already exists" (Q42). Servers say only "failure" (SFTP v3):
-    /// asked then whether the name is there.
-    pub async fn write_chunks(&self, path: &str, mut chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool) -> Result<(), Error> {
-        let only = if new { OpenFlags::EXCLUDE } else { OpenFlags::TRUNCATE };
-        let mut f = match self.open_file(path, OpenFlags::WRITE | OpenFlags::CREATE | only).await {
-            Ok(f) => f,
-            Err(_) if new && self.exists(path).await => return Err(("error-exists", crate::source::name(path).to_string())),
-            Err(e) => return Err(e),
-        };
-        crate::save_stop::opened();
-        let mut w = Pending::default();
-        let failed = loop {
-            match write_all(&f, &mut chunks, &mut w).await {
-                Ok(()) => break None,
-                // Opened again without truncating it: what got through stays.
-                Err(Ok(e)) if self.dropped(&f.conn, &e).await && w.again() => match self.open_file(path, OpenFlags::WRITE).await {
-                    Ok(again) => f = again,
-                    Err(e) => break Some(e),
-                },
-                Err(Ok(e)) => break Some(error(e, path)),
-                Err(Err(e)) => break Some(("error-detail", e.to_string())),
-            }
-        };
-        let r = match failed {
-            // The handle is closed in the background: on a connection that stopped, waiting for
-            // the answer would only add the silence again.
-            Some(e) => Err(e),
-            None => {
-                let closed = f.conn.ask(f.conn.raw.close(std::mem::take(&mut f.handle))).await;
-                self.checked(&f.conn, closed, path).await.map(|_| ())
-            }
-        };
-        if r.is_err() {
-            drop(f);
-            let _ = self.delete(path).await;
-        }
-        r
     }
 
     /// Creates a folder whose parent exists; nothing if it is already there.
@@ -363,7 +335,7 @@ impl Server {
 
     /// Renames or moves a file or folder on the server itself; `to` must be free.
     pub async fn rename(&self, from: &str, to: &str) -> Result<(), Error> {
-        retry!(self, from, |c| c.ask(c.raw.rename(abs(from), abs(to))).await).map(|_| ())
+        self.renamed(from, to, false).await
     }
 
     /// Renames the file `from` over the file `to` in one request, as `rename(2)` does, where the
@@ -377,7 +349,7 @@ impl Server {
     }
 
     async fn posix_rename(&self, from: &str, to: &str) -> Result<(), Error> {
-        retry!(self, from, |c| posix_rename(c, from, to).await)
+        self.renamed(from, to, true).await
     }
 
     pub async fn exists(&self, path: &str) -> bool {
@@ -404,7 +376,7 @@ impl Server {
         // A link to a folder, shown as a folder: the link goes, never what is in the folder it
         // leads to (16/12, FTL).
         if !path.ends_with('/') || self.is_link(path).await? {
-            return retry!(self, path, |c| c.ask(c.raw.remove(abs(path))).await).map(|_| ());
+            return self.remove(path, false).await;
         }
         self.delete_but(path, &[]).await.map(|_| ())
     }
@@ -412,96 +384,75 @@ impl Server {
     /// Deletes a folder with everything inside it but the items `kept` (paths as `walk` gives
     /// them: the links to folders a move left out, #183) and the folders that hold one; whether
     /// the folder went.
+    /// The folders open from `path` down are kept in a list, not in calls one inside another, which
+    /// ended the stack of the thread before `MAX_DEPTH` (audit 30/12 T30c.2). Everything is listed before
+    /// anything goes: what stops the listing leaves the folder whole, as on FTP (R09.1).
     pub async fn delete_but(&self, path: &str, kept: &[String]) -> Result<bool, Error> {
-        let mut emptied = true;
-        for (name, a) in self.entries(path).await? {
-            let child = format!("{path}{name}");
+        let mut open = vec![self.level(path, path.to_string()).await?];
+        // What goes, in order, each with whether it is a folder: one after what it holds.
+        let mut steps = Vec::new();
+        let mut whole = true;
+        while let Some(at) = open.last_mut() {
+            let Some((name, a)) = at.left.next() else {
+                whole = at.emptied;
+                if whole {
+                    steps.push((std::mem::take(&mut at.path), true));
+                }
+                open.pop();
+                if let Some(holding) = open.last_mut() {
+                    holding.emptied &= whole;
+                }
+                continue;
+            };
+            let child = format!("{}{name}", at.path);
             if kept.contains(&child) {
-                emptied = false;
-            } else if a.file_type().is_dir() {
-                // A symlink is removed, never followed.
-                emptied &= Box::pin(self.delete_but(&format!("{child}/"), kept)).await?;
+                at.emptied = false;
+            } else if a.file_type().is_dir() && !self.is_link(&child).await? {
+                // A symlink is removed, never followed: asked for each, as a listing that showed what
+                // links lead to would have the folder behind one emptied (audit 30/12 N48.d1).
+                let below = self.level(path, format!("{child}/")).await?;
+                open.push(below);
             } else {
-                retry!(self, &child, |c| c.ask(c.raw.remove(abs(&child))).await)?;
+                steps.push((child, false));
             }
         }
-        if emptied {
-            self.remove_dir(path).await?;
+        for (path, folder) in steps {
+            self.remove(&path, folder).await?;
         }
-        Ok(emptied)
+        Ok(whole)
+    }
+
+    /// The folder `path` of a deletion (`delete_but`), `top` or one below it, listed: no deeper than a
+    /// copy goes (`source::too_deep`), as a hostile server could tell of folders without an end.
+    async fn level(&self, top: &str, path: String) -> Result<Level, Error> {
+        crate::source::too_deep(top, &path)?;
+        let left = self.entries(&path).await?.into_iter();
+        Ok(Level { path, left, emptied: true })
     }
 
     /// Removes an empty folder; the server refuses one that is not.
     pub async fn remove_dir(&self, path: &str) -> Result<(), Error> {
-        retry!(self, path, |c| c.ask(c.raw.rmdir(abs(path))).await).map(|_| ())
+        self.remove(path, true).await
     }
 
-    /// Everything below a folder, hidden items and EyeCanSee's trash folders too
-    /// (`transfer::place`), folders before what they contain: path and size (folders end in "/",
-    /// size 0).
-    /// A link to a folder is followed only when it leads out of every folder walked so far: one to
-    /// the folder itself, to a folder above or to a folder inside is left out, so the same files
-    /// do not come again and again (#183).
-    pub async fn walk(&self, dir: &str, p: &crate::transfer::Progress) -> Result<Vec<(String, u64)>, Error> {
-        let mut found = Vec::new();
-        let mut todo = vec![dir.to_string()];
-        // The real paths of the folders walked from the top: the first one and each link followed.
-        let mut roots = vec![self.real_path(dir).await?];
-        while let Some(d) = todo.pop() {
-            if p.cancel.load(Ordering::Relaxed) {
-                return Err(("error-cancelled", String::new()));
-            }
-            crate::source::too_deep(dir, &d)?;
-            *p.current.lock().unwrap() = d.clone();
-            for (name, a) in self.entries(&d).await? {
-                let path = format!("{d}{name}");
-                if self.entry_is_dir(&path, &a).await {
-                    if a.file_type().is_symlink() && !self.new_root(&path, &mut roots).await {
-                        log!("sftp: {path:?} left out of the walk: a link to a folder walked anyway");
-                        p.links_skipped.lock().unwrap().push(path.clone());
-                        continue;
-                    }
-                    found.push((format!("{path}/"), 0));
-                    todo.push(format!("{path}/"));
-                } else {
-                    found.push((path, a.size.unwrap_or(0)));
-                }
-                p.found.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        found.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(found)
-    }
-
-    /// Whether the link `path` leads out of every folder in `roots` and around none of them; if
-    /// so, its real path joins them. A link that cannot be resolved is not followed.
-    async fn new_root(&self, path: &str, roots: &mut Vec<String>) -> bool {
-        let Ok(real) = self.real_path(path).await else { return false };
-        if roots.iter().any(|r| within(&real, r) || within(r, &real)) {
-            return false;
-        }
-        roots.push(real);
-        true
-    }
-
-    /// Reads a file of `size` bytes from `from` in chunks of `chunk` bytes, handing each to `push`.
-    pub async fn send<F, Fut>(&self, path: &str, from: u64, size: u64, chunk: u64, cancel: &AtomicBool, push: F) -> Result<(), Error>
+    /// Reads `span` of a file in chunks of `chunk` bytes, handing each to `push`.
+    pub async fn send<F, Fut>(&self, path: &str, span: Span, chunk: u64, cancel: &AtomicBool, push: F) -> Result<(), Error>
     where
         F: Fn(Bytes) -> Fut,
         Fut: std::future::Future<Output = Result<(), Error>>,
     {
         let mut f = self.open_file(path, OpenFlags::READ).await?;
-        let (mut at, mut buf, mut left) = (from, Vec::new(), READ_TRIES);
+        let (mut at, mut buf, mut left) = (span.from, Vec::new(), READ_TRIES);
         loop {
             let from = at;
-            match read_ahead(&f, path, size, chunk, cancel, (&mut at, &mut buf), &push).await {
+            match read_ahead(&f, path, span, chunk, cancel, (&mut at, &mut buf), &push).await {
                 Ok(()) => return Ok(()),
                 Err(Err(e)) => return Err(e),
                 // What a dropped connection lost is read again, the file opened on a new one (#75).
                 Err(Ok(e)) => {
                     left = if at > from { READ_TRIES } else { left } - 1;
                     if !(self.dropped(&f.conn, &e).await && left > 0) {
-                        return Err(error(e, path));
+                        return Err(error(e, path, &self.target.host));
                     }
                     f = self.open_file(path, OpenFlags::READ).await?;
                 }
@@ -513,8 +464,9 @@ impl Server {
 /// Reads `f` from `at` to `size` with about 4 MiB always asked ahead, whatever the size of the
 /// pieces (asking a chunk at a time and waiting for it slowed downloads), handing `push` `chunk`
 /// bytes at a time. `at` follows the bytes received, `buf` holds those not yet pushed. Errors: the
-/// server's, or ours (cancelled, file shorter, `push`).
-async fn read_ahead<F, Fut>(f: &Opened, path: &str, size: u64, chunk: u64, cancel: &AtomicBool, (at, buf): (&mut u64, &mut Vec<u8>), push: &F) -> Result<(), Result<SftpError, Error>>
+/// server's, or ours (cancelled, file shorter, `push`; longer too, for a `whole` one: the byte
+/// past its end is asked with the last pieces, and only one that comes says so).
+async fn read_ahead<F, Fut>(f: &Opened, path: &str, Span { size, whole, .. }: Span, chunk: u64, cancel: &AtomicBool, (at, buf): (&mut u64, &mut Vec<u8>), push: &F) -> Result<(), Result<SftpError, Error>>
 where
     F: Fn(Bytes) -> Fut,
     Fut: std::future::Future<Output = Result<(), Error>>,
@@ -529,6 +481,9 @@ where
             let n = piece.min(size - next);
             reads.push_back(read_piece(&f.conn, &f.handle, next, n as u32));
             next += n;
+            if whole && next == size {
+                reads.push_back(read_piece(&f.conn, &f.handle, size, 1));
+            }
         }
         let Some(part) = reads.next().await else { break };
         let part = part.map_err(Ok)?;
@@ -543,6 +498,13 @@ where
         if buf.len() as u64 >= chunk || *at == size {
             push(Bytes::from(std::mem::take(buf))).await.map_err(Err)?;
         }
+    }
+    let past = match reads.next().await {
+        None if whole && size == 0 => Some(read_piece(&f.conn, &f.handle, 0, 1).await),
+        past => past,
+    };
+    if past.is_some_and(|p| p.is_ok_and(|p| !p.is_empty())) {
+        return Err(Err(grew(path)));
     }
     Ok(())
 }
@@ -563,19 +525,51 @@ async fn start(handle: Handle<connect::Client>, t: &Target) -> Result<Conn, Erro
     let channel = handle.channel_open_session().await.map_err(|e| detail(&e))?;
     // A server with SSH but no SFTP (a NAS with SFTP off) refuses here.
     channel.request_subsystem(true, "sftp").await.map_err(|e| ("error-no-sftp", format!("{}: {e}", t.host)))?;
-    let mut raw = RawSftpSession::new(channel.into_stream());
+    let config = russh_sftp::client::Config { max_packet_len: PACKET_IN, ..Default::default() };
+    let mut raw = RawSftpSession::new_with_config(channel.into_stream(), config);
     let version = raw.init().await.map_err(|e| ("error-no-sftp", format!("{}: {e}", t.host)))?;
     let posix_rename = version.extensions.get(POSIX_RENAME).is_some_and(|v| v == "1");
     log!("sftp {}: extensions {:?}", t.host, version.extensions);
-    let (mut read_len, mut write_len) = (32 << 10, 32 << 10);
+    let (mut read_len, mut write_len) = (PIECE_MIN as u32, PIECE_MIN as usize);
     if let Ok(limits) = raw.limits().await {
-        read_len = limits.max_read_len.clamp(32 << 10, 256 << 10);
-        write_len = limits.max_write_len.clamp(32 << 10, 256 << 10);
+        (read_len, write_len) = pieces(&limits);
         raw.set_limits(limits.into());
     }
     // Only a last resort: a connection that stopped is found by `Conn::ask` after `SILENCE`.
     raw.set_timeout(60);
-    Ok(Conn { handle, raw, read_len: read_len as u32, write_len: write_len as usize, posix_rename, watch: Watch::default() })
+    Ok(Conn { handle, raw, read_len, write_len, posix_rename, watch: Watch::default() })
+}
+
+/// The longest SFTP packet taken from a server, as russh-sftp is told (256 KiB when not told). A
+/// longer one ends the SFTP channel there, and every request waiting on it fails ("sender
+/// dropped"); the connection is then made again, for nothing. Four times the packet our own
+/// requests are made for (`PACKET`), for an answer whose length is the server's choice: the
+/// names of a folder, which no limit of `limits@openssh.com` binds (OpenSSH sends 100 at a time,
+/// some 55 KB). It is also the most memory a server can make a packet cost, one packet at a time,
+/// and it changes nothing of what is sent.
+const PACKET_IN: u32 = 1 << 20;
+/// The packet a piece read or written must fit in with its header: the longest OpenSSH takes and
+/// sends, and so does its own client.
+const PACKET: u32 = 256 << 10;
+/// The room left in a packet for what goes with the bytes of a read or of a write (kind, id,
+/// handle, place, length: 9 bytes in the answer to a read, some 30 in a write), as OpenSSH leaves
+/// in its own limits.
+const HEADER: u64 = 1024;
+/// The piece every server must take, asked of one that tells no limits.
+const PIECE_MIN: u64 = 32 << 10;
+
+/// The pieces of a read and of a write on a server that tells these limits
+/// (`limits@openssh.com`): as large as it allows, and never so large that a piece with its header
+/// is over `PACKET`, whatever the server says. A server that allowed 256 KiB and more answered a
+/// read with a packet 9 bytes over it, and no file over 262135 bytes could be read from it
+/// (24/12; OpenSSH allows 255 KiB). A write also fits the packets the server says it takes.
+fn pieces(limits: &russh_sftp::extensions::LimitsExtension) -> (u32, usize) {
+    let most = u64::from(PACKET) - HEADER;
+    // 0: the server does not say.
+    let theirs = if limits.max_packet_len == 0 { most } else { limits.max_packet_len.saturating_sub(HEADER) };
+    let read = limits.max_read_len.min(most).max(PIECE_MIN);
+    let write = limits.max_write_len.min(most).min(theirs).max(PIECE_MIN);
+    (read as u32, write as usize)
 }
 
 /// The extension that renames over a file; its request carries the two paths as SFTP strings.
@@ -600,11 +594,15 @@ const ITEM_BYTES: usize = 70;
 /// Everything in a folder but "." and "..", with its attributes. A hostile server could list a
 /// folder without an end (audit 6/12 T.3): past `ftp::LISTING_MAX` (its names, and `ITEM_BYTES`
 /// for each item) the reading stops, with the error of FTP.
-async fn read_dir(c: &Conn, dir: &str) -> Result<Result<Vec<(String, FileAttributes)>, Error>, SftpError> {
-    let handle = c.ask(c.raw.opendir(abs(dir))).await?.handle;
+/// Left half way (Cancel, `paste_stop::unless_cancelled`), the folder is closed all the same (R05.4).
+async fn read_dir(c: &Arc<Conn>, dir: &str) -> Result<Result<Vec<(String, FileAttributes)>, Error>, SftpError> {
+    let mut open = Opened { conn: c.clone(), handle: c.ask(c.raw.opendir(abs(dir))).await?.handle };
     let (mut all, mut bytes) = (Vec::new(), 0usize);
     let r = loop {
-        match c.ask(c.raw.readdir(&handle)).await {
+        match c.ask(c.raw.readdir(&open.handle)).await {
+            // No names: the end too, as for OpenSSH's client. A hostile server could go on so for
+            // ever, under the limit (audit 30/12 T30c.1).
+            Ok(name) if name.files.is_empty() => break Ok(Ok(all)),
             Ok(name) => {
                 crate::place_watch::arrived(name.files.len() as u64);
                 bytes = name.files.iter().fold(bytes, |n, f| n.saturating_add(f.filename.len() + ITEM_BYTES));
@@ -619,6 +617,7 @@ async fn read_dir(c: &Conn, dir: &str) -> Result<Result<Vec<(String, FileAttribu
         }
     };
     // Not on a connection that stopped: that would wait for the silence once more.
+    let handle = std::mem::take(&mut open.handle);
     if r.as_ref().err().is_none_or(|e| !lost(false, e)) {
         let _ = c.ask(c.raw.close(handle)).await;
     }
@@ -712,118 +711,23 @@ async fn read_piece(c: &Conn, handle: &SftpHandle, at: u64, n: u32) -> Result<Ve
     Ok(data)
 }
 
-/// The pieces of a write sent and not yet confirmed, by their place in the file. When the
-/// connection drops they go again on a new one, at the same places, in the file opened without
-/// truncating it: a piece written twice holds the same bytes, so the file cannot come out wrong,
-/// whatever the old connection still delivers (#75).
-#[derive(Default)]
-struct Pending {
-    /// Where the next piece goes.
-    at: u64,
-    parts: BTreeMap<u64, Bytes>,
-    /// A new connection taken, and no piece confirmed since.
-    tried: bool,
-}
-
-impl Pending {
-    /// `part` goes next in the file: its place.
-    fn sent(&mut self, part: Bytes) -> u64 {
-        let at = self.at;
-        self.at += part.len() as u64;
-        self.parts.insert(at, part);
-        at
-    }
-
-    /// The piece at `at` written: its length.
-    fn confirmed(&mut self, at: u64) -> u64 {
-        self.tried = false;
-        self.parts.remove(&at).map_or(0, |p| p.len() as u64)
-    }
-
-    /// Once more on a new connection? Not twice in a row without a piece getting through.
-    fn again(&mut self) -> bool {
-        !std::mem::replace(&mut self.tried, true)
-    }
-}
-
-/// Writes the chunks of a copy in pieces, the ones left by a dropped connection first, about
-/// `IN_FLIGHT` sent and not yet confirmed: the next chunk goes out while the server confirms the
-/// previous one. Errors: the server's, or the one that ended the chunks.
-async fn write_all(f: &Opened, chunks: &mut tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, w: &mut Pending) -> Result<(), Result<SftpError, std::io::Error>> {
-    use futures_util::StreamExt;
-    let mut sent = futures_util::stream::FuturesUnordered::new();
-    for (&at, part) in &w.parts {
-        sent.push(write_part(f, at, part.clone()));
-    }
-    let mut ended = false;
-    while !ended || !sent.is_empty() {
-        tokio::select! {
-            biased;
-            Some((at, r)) = sent.next(), if !sent.is_empty() => {
-                r.map_err(Ok)?;
-                crate::place_watch::arrived(w.confirmed(at));
-            }
-            chunk = chunks.recv(), if !ended && sent.len() < IN_FLIGHT => match chunk {
-                None => ended = true,
-                Some(chunk) => {
-                    let chunk = chunk.map_err(Err)?;
-                    for from in (0..chunk.len()).step_by(f.conn.write_len) {
-                        let part = chunk.slice(from..(from + f.conn.write_len).min(chunk.len()));
-                        sent.push(write_part(f, w.sent(part.clone()), part));
-                    }
-                }
-            },
-        }
-    }
-    Ok(())
-}
-
-/// Whether the absolute path `path` is `folder` or lies below it.
-fn within(path: &str, folder: &str) -> bool {
-    let (path, folder) = (path.trim_end_matches('/'), folder.trim_end_matches('/'));
-    path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
-}
-
-/// One piece at its place, and the place back with the answer.
-async fn write_part(f: &Opened, at: u64, part: Bytes) -> (u64, Result<(), SftpError>) {
-    (at, f.conn.ask(f.conn.raw.write(&f.handle, at, part.to_vec())).await.map(|_| ()))
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::source::grown::Span;
     use crate::source::{self, Deletion, Store};
     use bytes::Bytes;
 
     mod failed;
     pub(crate) mod fake;
+    mod file_links;
+    mod hostile;
     mod key_live;
+    mod limits;
+    mod limits_live;
+    mod lost_answers;
+    mod reached;
     mod reads;
     mod writes;
-
-    /// The pieces a dropped connection did not confirm, sent again at their places over what got
-    /// through, give the whole file; a new connection only after some progress.
-    #[test]
-    fn pending_pieces_sent_again() {
-        let data: Vec<u8> = (0..100u8).collect();
-        let mut w = super::Pending::default();
-        let places: Vec<u64> = data.chunks(30).map(|p| w.sent(Bytes::copy_from_slice(p))).collect();
-        assert_eq!(places, [0, 30, 60, 90]);
-        // The server wrote the pieces at 0 and 60 and confirmed the first; then nothing more.
-        let mut file = vec![0u8; 100];
-        file[..30].copy_from_slice(&data[..30]);
-        file[60..90].copy_from_slice(&data[60..90]);
-        w.confirmed(0);
-        assert!(w.again());
-        assert_eq!(w.parts.keys().copied().collect::<Vec<_>>(), [30, 60, 90]);
-        for (&at, part) in &w.parts {
-            file[at as usize..at as usize + part.len()].copy_from_slice(part);
-        }
-        assert_eq!(file, data);
-        // The new connection drops too before any piece got through: no third one.
-        assert!(!w.again());
-        w.confirmed(30);
-        assert!(w.again());
-    }
 
     #[test]
     fn absolute_paths() {
@@ -866,7 +770,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "needs a real SFTP server: EYECANSEE_SFTP"]
     fn sftp_cut_live() {
-        let url = std::env::var("EYECANSEE_SFTP").expect("EYECANSEE_SFTP not set");
+        let url = crate::test_live::address("EYECANSEE_SFTP");
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let s = source::open(&url).unwrap();
             let Store::Sftp(server) = &s.op else { panic!("not SFTP") };
@@ -874,38 +778,63 @@ pub(crate) mod tests {
             let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
             let dir = format!("{}eyecansee-test-{secs}/", if s.home { &home } else { &s.dir });
             let (op, file) = (&s.op, format!("{dir}cut.bin"));
-            op.create_dir(&dir).await.unwrap();
-            let data: Vec<u8> = (0..256u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 11) as u8).collect();
-            let conn = || async { server.conn.lock().await.clone().expect("a connection") };
-            // The connection in use cut 200 ms after the start, as a stalled one is left; the
-            // operation must have gone on, on a new one.
-            let cut = |what: &'static str| async move {
-                let before = conn().await;
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                println!("{what}: cut: {:?}", before.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await);
-                before
-            };
-            let t = std::time::Instant::now();
-            let ((), before) = tokio::join!(write(op, &file, &data), cut("write"));
-            println!("write 256 MB with a cut: {:?}", t.elapsed());
-            assert!(!std::sync::Arc::ptr_eq(&before, &conn().await), "the write ended before the cut");
-            assert_eq!(op.size(&file).await.unwrap(), data.len() as u64);
-            let t = std::time::Instant::now();
-            let (part, before) = tokio::join!(op.read_range(&file, 1 << 20, 200 << 20), cut("range"));
-            println!("range of 200 MB with a cut: {:?}", t.elapsed());
-            assert!(!std::sync::Arc::ptr_eq(&before, &conn().await), "the read ended before the cut");
-            assert!(part.unwrap() == data[1 << 20..201 << 20], "range differs");
-            let t = std::time::Instant::now();
-            let (whole, before) = tokio::join!(op.read(&file), cut("read"));
-            println!("read 256 MB with a cut: {:?}", t.elapsed());
-            assert!(!std::sync::Arc::ptr_eq(&before, &conn().await), "the read ended before the cut");
-            assert!(whole.unwrap() == data, "read back differs");
-            op.delete(&dir, Deletion::Permanent).await.unwrap();
+            crate::test_live::in_a_folder(op, &dir, async {
+                let data: Vec<u8> = (0..256u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 11) as u8).collect();
+                let conn = || async { server.conn.lock().await.clone().expect("a connection") };
+                // The connection in use closed, as a stalled one is left, once the operation is under
+                // way on it; it must have gone on, on a new one.
+                let cut = async |what: &str, before: std::sync::Arc<super::Conn>| {
+                    println!("{what}: cut: {:?}", before.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await);
+                    before
+                };
+                let reading = async |what: &str| {
+                    let (before, wait) = (conn().await, crate::test_wait::Wait::new());
+                    let (mut answers, mut last) = (0, before.watch.heard.load(std::sync::atomic::Ordering::Relaxed));
+                    // The first answers may be of what comes before the bytes (the size of the file).
+                    while answers < 10 {
+                        wait.check(|| format!("{what}: ten answers of the server"));
+                        let heard = before.watch.heard.load(std::sync::atomic::Ordering::Relaxed);
+                        answers += usize::from(heard != std::mem::replace(&mut last, heard));
+                        tokio::task::yield_now().await;
+                    }
+                    cut(what, before).await
+                };
+                let t = std::time::Instant::now();
+                // Cut with 8 pieces taken of a channel that holds 4, and 248 still to give.
+                let (tx, rx) = tokio::sync::mpsc::channel(4);
+                let feed = async {
+                    let mut before = None;
+                    for (i, c) in data.chunks(1 << 20).enumerate() {
+                        if i == 8 {
+                            before = Some(cut("write", conn().await).await);
+                        }
+                        tx.send(Ok(Bytes::copy_from_slice(c))).await.unwrap();
+                    }
+                    drop(tx);
+                    before.unwrap()
+                };
+                let (written, before) = tokio::join!(op.write_chunks(&file, data.len() as u64, rx), feed);
+                written.unwrap();
+                println!("write 256 MB with a cut: {:?}", t.elapsed());
+                assert!(!std::sync::Arc::ptr_eq(&before, &conn().await), "the write ended before the cut");
+                assert_eq!(op.size(&file).await.unwrap(), data.len() as u64);
+                let t = std::time::Instant::now();
+                let (part, before) = tokio::join!(op.read_range(&file, 1 << 20, 200 << 20), reading("range"));
+                println!("range of 200 MB with a cut: {:?}", t.elapsed());
+                assert!(!std::sync::Arc::ptr_eq(&before, &conn().await), "the read ended before the cut");
+                assert!(part.unwrap() == data[1 << 20..201 << 20], "range differs");
+                let t = std::time::Instant::now();
+                let (whole, before) = tokio::join!(op.read(&file), reading("read"));
+                println!("read 256 MB with a cut: {:?}", t.elapsed());
+                assert!(!std::sync::Arc::ptr_eq(&before, &conn().await), "the read ended before the cut");
+                assert!(whole.unwrap() == data, "read back differs");
+            })
+            .await;
         });
     }
 
     fn server_live(var: &str) {
-        let url = std::env::var(var).unwrap_or_else(|_| panic!("{var} not set"));
+        let url = crate::test_live::address(var);
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let s = source::open(&url).unwrap();
             let t = std::time::Instant::now();
@@ -925,38 +854,39 @@ pub(crate) mod tests {
             // As the app: an address without a folder opens in the server's starting folder.
             let dir = format!("{}eyecansee-test-{secs}/", if s.home { &home } else { &s.dir });
             let op = &s.op;
-            op.create_dir(&dir).await.unwrap();
-            let data: Vec<u8> = (0..10u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
-            let t = std::time::Instant::now();
-            write(op, &format!("{dir}a.bin"), &data).await;
-            println!("write 10 MB: {:?}", t.elapsed());
-            assert_eq!(op.size(&format!("{dir}a.bin")).await.unwrap(), data.len() as u64);
-            let t = std::time::Instant::now();
-            assert!(op.read(&format!("{dir}a.bin")).await.unwrap() == data, "read back differs");
-            println!("read 10 MB: {:?}", t.elapsed());
-            let part = op.read_range(&format!("{dir}a.bin"), 5_000_000, 300_000).await.unwrap();
-            assert!(part == data[5_000_000..5_300_000], "range differs");
-            write(op, &format!("{dir}x.jpg"), b"not really a jpeg").await;
-            let l = op.list(&dir).await.unwrap();
-            assert_eq!(l.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), [format!("{dir}x.jpg")]);
-            // Renames: a file, never over another item, a folder; moves into new folders.
-            op.rename(&format!("{dir}x.jpg"), "y.jpg").await.unwrap();
-            assert_eq!(op.rename(&format!("{dir}y.jpg"), "a.bin").await.unwrap_err().0, "error-exists");
-            op.create_dir(&format!("{dir}sub/")).await.unwrap();
-            op.create_dir(&format!("{dir}sub/")).await.unwrap(); // already there: fine
-            op.move_into(&format!("{dir}y.jpg"), &format!("{dir}sub/inner/"), "z.jpg").await.unwrap();
-            op.rename(&format!("{dir}sub/"), "sub2").await.unwrap();
-            assert!(op.is_dir(&format!("{dir}sub2/inner/")).await);
-            // The trash folder: a file, then a whole folder.
-            op.delete(&format!("{dir}sub2/inner/z.jpg"), Deletion::TrashFolder).await.unwrap();
-            assert_eq!(op.size(&format!("{dir}sub2/inner/{}/z.jpg", source::TRASH_DIR)).await.unwrap(), 17);
-            op.delete(&format!("{dir}sub2/"), Deletion::TrashFolder).await.unwrap();
-            assert!(op.is_dir(&format!("{dir}{}/sub2/inner/", source::TRASH_DIR)).await);
-            let walked = op.walk(&dir, &crate::transfer::Progress::default()).await.unwrap();
-            println!("walk: {walked:?}");
-            assert!(walked.iter().any(|(p, _)| p.ends_with(&format!("{}/sub2/inner/{}/z.jpg", source::TRASH_DIR, source::TRASH_DIR))), "the trash is walked too");
-            assert_eq!(op.read(&format!("{dir}nothing.jpg")).await.unwrap_err().0, source::NOT_FOUND);
-            op.delete(&dir, Deletion::Permanent).await.unwrap();
+            crate::test_live::in_a_folder(op, &dir, async {
+                let data: Vec<u8> = (0..10u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+                let t = std::time::Instant::now();
+                write(op, &format!("{dir}a.bin"), &data).await;
+                println!("write 10 MB: {:?}", t.elapsed());
+                assert_eq!(op.size(&format!("{dir}a.bin")).await.unwrap(), data.len() as u64);
+                let t = std::time::Instant::now();
+                assert!(op.read(&format!("{dir}a.bin")).await.unwrap() == data, "read back differs");
+                println!("read 10 MB: {:?}", t.elapsed());
+                let part = op.read_range(&format!("{dir}a.bin"), 5_000_000, 300_000).await.unwrap();
+                assert!(part == data[5_000_000..5_300_000], "range differs");
+                write(op, &format!("{dir}x.jpg"), b"not really a jpeg").await;
+                let l = op.list(&dir).await.unwrap();
+                assert_eq!(l.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), [format!("{dir}x.jpg")]);
+                // Renames: a file, never over another item, a folder; moves into new folders.
+                op.rename(&format!("{dir}x.jpg"), "y.jpg").await.unwrap();
+                assert_eq!(op.rename(&format!("{dir}y.jpg"), "a.bin").await.unwrap_err().0, "error-exists");
+                op.create_dir(&format!("{dir}sub/")).await.unwrap();
+                op.create_dir(&format!("{dir}sub/")).await.unwrap(); // already there: fine
+                op.move_into(&format!("{dir}y.jpg"), &format!("{dir}sub/inner/"), "z.jpg").await.unwrap();
+                op.rename(&format!("{dir}sub/"), "sub2").await.unwrap();
+                assert!(op.is_dir(&format!("{dir}sub2/inner/")).await);
+                // The trash folder: a file, then a whole folder.
+                op.delete(&format!("{dir}sub2/inner/z.jpg"), Deletion::TrashFolder).await.unwrap();
+                assert_eq!(op.size(&format!("{dir}sub2/inner/{}/z.jpg", source::TRASH_DIR)).await.unwrap(), 17);
+                op.delete(&format!("{dir}sub2/"), Deletion::TrashFolder).await.unwrap();
+                assert!(op.is_dir(&format!("{dir}{}/sub2/inner/", source::TRASH_DIR)).await);
+                let walked = op.walk(&dir, &crate::transfer::Progress::default()).await.unwrap();
+                println!("walk: {walked:?}");
+                assert!(walked.iter().any(|(p, _)| p.ends_with(&format!("{}/sub2/inner/{}/z.jpg", source::TRASH_DIR, source::TRASH_DIR))), "the trash is walked too");
+                assert_eq!(op.read(&format!("{dir}nothing.jpg")).await.unwrap_err().0, source::NOT_FOUND);
+            })
+            .await;
             assert_eq!(op.check_dir(&dir).await.unwrap_err().0, source::NOT_FOUND);
         });
     }
@@ -1018,7 +948,7 @@ pub(crate) mod tests {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let (server, _world) = fake::start(&[("short.bin", 100, b"0123456789")]).await;
             let cancel = std::sync::atomic::AtomicBool::new(false);
-            let r = server.send("short.bin", 0, 100, 1 << 20, &cancel, |_| async { Ok(()) }).await;
+            let r = server.send("short.bin", Span { from: 0, size: 100, whole: false }, 1 << 20, &cancel, |_| async { Ok(()) }).await;
             assert_eq!(r, Err((crate::fault::SERVER_CUT, "short.bin\u{1}".to_string())));
         });
     }
@@ -1026,12 +956,13 @@ pub(crate) mod tests {
     /// A path is within a folder when it is the folder or lies below it, the root holding all.
     #[test]
     fn path_within_folder() {
-        assert!(super::within("/a/b", "/a"));
-        assert!(super::within("/a/", "/a"));
-        assert!(super::within("/a", "/"));
-        assert!(super::within("/", "/"));
-        assert!(!super::within("/ab", "/a"));
-        assert!(!super::within("/a", "/a/b"));
+        use super::links::within;
+        assert!(within("/a/b", "/a"));
+        assert!(within("/a/", "/a"));
+        assert!(within("/a", "/"));
+        assert!(within("/", "/"));
+        assert!(!within("/ab", "/a"));
+        assert!(!within("/a", "/a/b"));
     }
 
     /// Audit 2.16 (SFTP): a folder with a link to itself (`loop/again` → `loop/`) must be walked

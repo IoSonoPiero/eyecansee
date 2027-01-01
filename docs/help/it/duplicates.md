@@ -15,7 +15,7 @@ Se chiudi EyeCanSee (la ✕ della finestra) durante la ricerca, prima chiede. **
 
 Le cartelle del cestino e le cartelle nascoste restano fuori. Una cartella o un file raggiunti di nuovo tramite un collegamento contano una volta sola: sono lo stesso file, non una copia.
 
-Su alcuni server FTP un collegamento a una cartella si presenta uguale a una cartella (vedi [Limiti noti](limits.md)). Lì le sottocartelle che non si possono controllare restano fuori dalla ricerca, perché lo stesso file potrebbe comparire due volte: una riga sopra i risultati dice quante sono. Per cercare in una di loro, aprila e fai partire la ricerca da lì.
+Su alcuni server FTP un collegamento a una cartella si presenta uguale a una cartella. Lì le sottocartelle che non si possono controllare restano fuori dalla ricerca, perché lo stesso file potrebbe comparire due volte: una riga sopra i risultati dice quante sono. Per cercare in una di loro, aprila e fai partire la ricerca da lì.
 
 Su alcuni server FTP un collegamento a un file si presenta uguale al file, con lo stesso peso e la stessa data. Lì un file con lo stesso contenuto e la stessa data di un altro non è proposto come copia, perché potrebbe essere un collegamento a quello, ed eliminando l'altro si perderebbe l'unico file vero: una riga sopra i risultati dice quanti sono. Le copie con un'altra data sono proposte come sempre.
 
@@ -42,7 +42,7 @@ All'inizio ogni gruppo tiene la prima copia e segna le altre. **Ordine** decide 
 
 ## Eliminare
 
-La riga in fondo dice quanti gruppi ci sono, quante copie verranno eliminate e quanto spazio si libera. **Elimina le copie segnate…** chiede conferma e le elimina come fa **Canc**: nel cestino, nel cestino della cartella o per sempre, come scelto nelle opzioni (vedi [Eliminare e cestino](delete.md)). **Chiudi** o **Esc** chiudono i risultati; **Tasti**, lì accanto, elenca i tasti della pagina, in due gruppi (**Copie** e **Altro**).
+La riga in fondo dice quanti gruppi ci sono, quante copie verranno eliminate e quanto spazio si libera. **Elimina le copie segnate…** chiede conferma e le elimina come fa **Canc**: nel cestino, nel cestino della cartella o per sempre, come scelto nelle opzioni (vedi [Eliminare e cestino](delete.md)). Prima di chiedere, e di nuovo prima di eliminare, EyeCanSee guarda di nuovo i file: un gruppo in cui un file è cambiato o non c'è più dopo la ricerca resta com'è, e una riga sopra i risultati dice quanti sono. Mentre li guarda, la riga in fondo dice **Controllo che i file non siano cambiati…**; se in quel momento chiudi i risultati, non viene eliminato niente. **Chiudi** o **Esc** chiudono i risultati; **Tasti**, lì accanto, elenca i tasti della pagina, in due gruppi (**Copie** e **Altro**).
 
 ## Tasti
 

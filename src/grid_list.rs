@@ -61,6 +61,12 @@ pub(crate) struct Shown {
     pub(crate) seen: std::ops::Range<usize>,
     /// The view was changed: the item to put at the top.
     pub(crate) top: Option<usize>,
+    /// The item clicked last: a double click is two on the same one (`App::cell_clicks`).
+    pub(crate) clicked: Option<String>,
+    /// The open folder is in order of resolution (#449), not of the order chosen.
+    pub(crate) by_pixels: Option<crate::pixel_order::ByPixels>,
+    /// The paths of `App::clip`, for the marks of the cells (`App::clip_badge`); let go when they change.
+    pub(crate) copied: std::cell::RefCell<Option<std::collections::HashSet<String>>>,
 }
 
 impl App {
@@ -93,7 +99,8 @@ impl App {
         if self.viewing.is_some() || ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.top_modal_layer()).is_some() {
             return;
         }
-        let pressed = |key| ctx.input_mut(|i| !i.modifiers.alt && !i.modifiers.shift && i.consume_key(egui::Modifiers::COMMAND, key));
+        let exact = |i: &egui::InputState, key| crate::viewer::presses(i, key).any(|m| m.command && !m.alt && !m.shift);
+        let pressed = |key| ctx.input_mut(|i| exact(i, key) && i.consume_key(egui::Modifiers::COMMAND, key));
         for (key, view) in [(egui::Key::Num1, View::Grid), (egui::Key::Num2, View::Details)] {
             if pressed(key) {
                 self.act = Some(Act::View(view));
@@ -104,8 +111,16 @@ impl App {
     /// A click on the title of a column: that order, ascending; on the one sorted by, the other
     /// direction.
     pub(crate) fn sort_column(&mut self, by: SortBy) {
-        let desc = self.settings.sort_by == by && !self.settings.sort_desc;
+        let desc = self.sorted_column() == (Some(by), false);
         self.set_sort(by, desc);
+    }
+
+    /// The order there is (none of `SortBy` by resolution, `pixel_order`), and whether descending.
+    fn sorted_column(&self) -> (Option<SortBy>, bool) {
+        match &self.grid_shown.by_pixels {
+            Some(order) => (None, order.desc),
+            None => (Some(self.settings.sort_by), self.settings.sort_desc),
+        }
     }
 
     /// The titles of the columns, above the rows and always in sight; `bar`: the width of the
@@ -130,23 +145,19 @@ impl App {
     fn list_title(&mut self, ui: &Ui, rect: Rect, column: Column) {
         let label = self.i18n.t(column.label());
         let id = ui.scope_id().with(("title", column.label()));
-        let sorted = column.sort() == Some(self.settings.sort_by);
-        let desc = self.settings.sort_desc;
+        let (by, desc) = self.sorted_column();
+        let sorted = column.sort() == by;
         let mut color = ui.visuals().text_color();
-        if let Some(by) = column.sort() {
-            let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-            let order = if desc { "sort-desc" } else { "sort-asc" };
-            let said = if sorted { format!("{label}, {}", self.i18n.t(order)) } else { label.clone() };
-            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &said));
-            if response.hovered() {
-                ui.painter().rect_filled(rect.shrink2(vec2(1.0, 2.0)), 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
-                color = ui.visuals().strong_text_color();
-            }
-            if response.clicked() {
-                self.act = Some(Act::SortColumn(by));
-            }
-        } else {
-            ui.interact(rect, id, Sense::hover()).widget_info(|| WidgetInfo::labeled(Role::Label, true, &label));
+        let response = ui.interact(rect, id, Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        let order = if desc { "sort-desc" } else { "sort-asc" };
+        let said = if sorted { format!("{label}, {}", self.i18n.t(order)) } else { label.clone() };
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &said));
+        if response.hovered() {
+            ui.painter().rect_filled(rect.shrink2(vec2(1.0, 2.0)), 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+            color = ui.visuals().strong_text_color();
+        }
+        if response.clicked() {
+            self.act = Some(column.sort().map_or(Act::SortPixels, Act::SortColumn));
         }
         // The arrow after the title; before it where the texts end at the right, so that it does
         // not move the title.
@@ -169,10 +180,11 @@ impl App {
         let parent = source::parent(&self.dir);
         let label = if parent.is_empty() { self.display(&parent) } else { self.item_name(&parent) };
         self.drop_zone(ui, rect, crate::drag::To::Here(parent), &label);
-        let mut response = ui.interact(rect, ui.scope_id().with("row-up"), Sense::click());
+        let mut response = ui.interact(rect, crate::tab_order::said::cell(ui, "row-up"), Sense::click());
         let name = self.i18n.t("menu-parent");
         let selected = self.up_selected && !self.cursor;
         said(&response, &name, selected);
+        self.reader_on_up(&response);
         if self.cell_tip(&response) {
             response = response.on_hover_text_at_pointer(name);
         }
@@ -185,29 +197,32 @@ impl App {
         response.double_clicked()
     }
 
+    /// The path of item `i`, and what the columns say of it.
+    pub(crate) fn item_texts(&self, i: usize, ndirs: usize) -> Option<(String, Texts)> {
+        let Some(Ok(listing)) = self.listings.get(&self.dir) else { return None };
+        if let Some(f) = i.checked_sub(ndirs) {
+            let f = listing.files.get(f)?;
+            let info = self.thumb_state.thumb_infos.get(&crate::thumb_details::version(f));
+            return Some((f.path.clone(), Texts::of_file(&self.i18n, f, info)));
+        }
+        let dir = listing.dirs.get(i)?;
+        Some((dir.clone(), Texts::of_folder(&self.i18n, listing.dir_dates.get(dir).map_or("", String::as_str))))
+    }
+
     /// The row of item `i` with the columns `shown`; returns `true` if it was double-clicked.
     pub(crate) fn list_row(&mut self, ui: &mut Ui, rect: Rect, i: usize, ndirs: usize, shown: &[Place]) -> bool {
-        let Some(Ok(listing)) = self.listings.get(&self.dir) else { return false };
+        let Some((path, texts)) = self.item_texts(i, ndirs) else { return false };
         let file = i.checked_sub(ndirs);
-        let (path, texts) = match file {
-            Some(f) => {
-                let f = &listing.files[f];
-                let info = self.thumb_state.thumb_infos.get(&crate::thumb_details::version(f));
-                (f.path.clone(), Texts::of_file(&self.i18n, f, info))
-            }
-            None => {
-                let dir = &listing.dirs[i];
-                (dir.clone(), Texts::of_folder(&self.i18n, listing.dir_dates.get(dir).map_or("", String::as_str)))
-            }
-        };
         let name = self.item_name(&path);
         // Dragged, from the picture or the name, it carries the selection, as a cell (#362).
-        let mut response = ui.interact(rect, ui.scope_id().with(("row", i)), Sense::click_and_drag());
+        // Known by its path, as a cell (`cell_clicks`).
+        let mut response = ui.interact(rect, crate::tab_order::said::cell(ui, ("row", &path)), Sense::click_and_drag());
         if file.is_none() {
             self.drop_zone(ui, rect, crate::drag::To::Here(path.clone()), &name);
         }
         let selected = self.is_selected(i, &path);
         said(&response, &texts.said(&name, shown), selected);
+        self.reader_on_item(&response, i);
         if self.cell_tip(&response) {
             // At the pointer: a row is as wide as the grid.
             response = match file {
@@ -224,10 +239,10 @@ impl App {
         }
         self.clip_badge(&painter, ui.visuals(), thumb, &path);
         let named = row_texts(ui, &painter, rect, (&name, &texts), shown, selected);
-        self.cell_clicks(ui, &response, i, &path);
+        let opened = self.cell_clicks(ui, &response, i, &path);
         let grip = Rect::from_x_y_ranges(rect.left()..=named.right(), rect.y_range());
         self.cell_drag(ui, &response, grip, i, &path);
-        response.double_clicked()
+        opened
     }
 
     /// What a file's row says under the pointer: its details, as over its cell, and why it has no
@@ -289,12 +304,13 @@ fn one_line(painter: &egui::Painter, text: &str, room: Rect, color: Color32, at_
     at
 }
 
-/// A row for the screen reader: an entry of a list, with what it says and whether it is selected.
-fn said(response: &egui::Response, text: &str, selected: bool) {
+/// A row, or a cell, for the screen reader: an entry of a list, with what it says and whether it is
+/// selected.
+pub(crate) fn said(response: &egui::Response, text: &str, selected: bool) {
     response.widget_info(|| WidgetInfo::labeled(Role::ListBoxOption, true, text));
     response.ctx.accesskit_node_builder(response.id, |node| node.set_selected(selected));
 }
 
 #[cfg(test)]
 #[path = "grid_list_tests.rs"]
-mod tests;
+pub(crate) mod tests;

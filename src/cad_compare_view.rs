@@ -17,6 +17,8 @@ use crate::cad_compare::Compared;
 pub(crate) struct Comparison {
     paths: [String; 2],
     first: Arc<Drawing>,
+    /// The layers chosen for the first drawing before the comparison, back with it at the end.
+    layers: Option<Vec<bool>>,
     units: [Option<&'static str>; 2],
     changes: Vec<[f64; 4]>,
     at: Option<usize>,
@@ -32,7 +34,7 @@ impl App {
     }
 
     /// Compare drawings: the two drawings chosen read and compared in the background.
-    pub(crate) fn start_compare(&mut self, ctx: &egui::Context) {
+    pub(crate) fn start_compare(&mut self) {
         let files = self.files_chosen(None);
         if self.compare_off(&files).is_some() {
             return;
@@ -42,7 +44,16 @@ impl App {
         let names = [self.i18n.t("compare-both"), self.i18n.t_args("compare-only", &[("name", &name(&files[0]))]), self.i18n.t_args("compare-only", &[("name", &name(&files[1]))])];
         loader.compare_drawings([files[0].clone(), files[1].clone()], names);
         self.status.status_note = Some(self.i18n.t("compare-reading"));
-        self.status.note_until = Some(ctx.input(|i| i.time) + 30.0);
+        // Until the comparison ends or another folder is opened, however long it takes (D535).
+        self.status.note_until = None;
+    }
+
+    /// Another folder is opened: the comparison still being made is no more waited for, and what
+    /// said so goes.
+    pub(crate) fn compare_let_go(&mut self) {
+        if self.status.status_note.as_ref() == Some(&self.i18n.t("compare-reading")) {
+            self.status.status_note = None;
+        }
     }
 
     /// The comparison read: shown in the viewer in place of the first drawing, with the layers
@@ -62,6 +73,16 @@ impl App {
             }
         };
         self.status.status_note = None;
+        // Another picture in the viewer with changes not saved: asked about first (D493).
+        let other = self.viewing.and_then(|i| self.files().get(i)).is_some_and(|f| f.path != c.paths[0]);
+        if other && self.hold_for_turn(crate::save_dialogs::After::Compared(Box::new(c.clone()))) {
+            return;
+        }
+        self.show_compared(c);
+    }
+
+    /// The comparison in the viewer, in place of the first drawing.
+    pub(crate) fn show_compared(&mut self, c: Compared) {
         self.end_compare();
         let Some(index) = self.files().iter().position(|f| f.path == c.paths[0]) else { return };
         let path = c.paths[0].clone();
@@ -69,10 +90,11 @@ impl App {
         let s = &mut self.model.cad;
         s.drawings.insert(path.clone(), c.drawing.clone());
         // A choice of layers of its own (its three), which also has the viewer draw it again.
-        s.layers.insert(path.clone(), (1, c.drawing.layers_shown()));
+        let layers = s.layers.get(&path).map(|(_, on)| on.clone());
+        s.choose_layers(path.clone(), c.drawing.layers_shown());
         s.sheet = (path, 0);
         s.panel = true;
-        s.compare = Some(Comparison { units: [c.first.unit.map(|u| u.symbol), c.second.unit.map(|u| u.symbol)], paths: c.paths, first: c.first, changes: c.changes, at: None, jump: false });
+        s.compare = Some(Comparison { layers, units: [c.first.unit.map(|u| u.symbol), c.second.unit.map(|u| u.symbol)], paths: c.paths, first: c.first, changes: c.changes, at: None, jump: false });
         self.viewing = Some(index);
         self.zoom = None;
     }
@@ -84,7 +106,10 @@ impl App {
         self.forget_pictures(&path);
         let s = &mut self.model.cad;
         s.layers.remove(&path);
-        s.drawings.insert(path, c.first);
+        s.drawings.insert(path.clone(), c.first);
+        if let Some(on) = c.layers {
+            s.choose_layers(path, on);
+        }
     }
 
     /// `path` shows a comparison.
@@ -196,8 +221,111 @@ mod keys {
         }
         let mut h = Harness::new(&folder("keys-341", &["a.png"]));
         let changes = vec![[0.0; 4]; 3];
-        h.app.model.cad.compare = Some(super::Comparison { paths: ["a.dxf".into(), "b.dxf".into()], first: Arc::new(crate::cad::Drawing::default()), units: [None, None], changes, at: Some(1), jump: false });
+        h.app.model.cad.compare = Some(super::Comparison { paths: ["a.dxf".into(), "b.dxf".into()], first: Arc::new(crate::cad::Drawing::default()), layers: None, units: [None, None], changes, at: Some(1), jump: false });
         assert_eq!(press(&mut h, Modifiers::SHIFT), Some(0), "Shift+N did not go to the change before");
         assert_eq!(press(&mut h, Modifiers::NONE), Some(1), "N did not go to the change after");
+    }
+}
+
+#[cfg(test)]
+mod arriving {
+    use std::sync::Arc;
+
+    use super::Compared;
+    use crate::audit_family_1::{Harness, folder, own_folder};
+    use crate::cad::Drawing;
+    use crate::cad_layers::Layer;
+
+    /// The app on a.dxf, b.dxf and c.png, made up and empty, with the comparison of the two.
+    fn two_drawings(name: &str) -> (Harness, Compared) {
+        let h = Harness::new(&folder(name, &["a.dxf", "b.dxf", "c.png"]));
+        let layer = |name: &str| Layer { name: name.into(), color: [255; 3], shown: true };
+        let drawing = || Arc::new(Drawing { layers: vec![layer("ONE"), layer("TWO")], ..Default::default() });
+        let paths = [h.app.files()[0].path.clone(), h.app.files()[1].path.clone()];
+        (h, Compared { paths, first: drawing(), second: drawing(), drawing: drawing(), changes: Vec::new() })
+    }
+
+    /// N55.1 (D493): the comparison ready while another picture is turned and not saved took its
+    /// place, and the turn was lost. The question about it comes first, then the comparison.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn n55_1_a_turn_not_saved_is_asked_about_first() {
+        if own_folder("cad_compare_view::arriving::n55_1_a_turn_not_saved_is_asked_about_first") {
+            return;
+        }
+        let (mut h, compared) = two_drawings("compared-turned");
+        let path = compared.paths[0].clone();
+        h.app.activate(2);
+        h.until(|a| a.zoom_of == Some(2), "c.png shown");
+        h.app.act = Some(crate::actions::Act::Transform(crate::transform::Op::Cw, None));
+        h.frame(Vec::new());
+        assert!(h.app.turn_unsaved(), "c.png turned, not saved");
+        h.app.on_compared(Ok(compared));
+        h.frame(Vec::new());
+        assert!(h.app.viewing == Some(2) && h.app.turn_unsaved(), "c.png left with its turn");
+        let then = h.app.after_turn.take().expect("the question about the turn");
+        // Its answer "Don't save".
+        let ctx = h.ctx.clone();
+        h.app.run_after(&ctx, then);
+        assert!(h.app.viewing == Some(0) && h.app.comparing(&path), "the comparison after the answer");
+    }
+
+    /// Without a turn to save the comparison is shown at once, from the grid and over a picture.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn n55_1_shown_at_once_with_nothing_to_save() {
+        if own_folder("cad_compare_view::arriving::n55_1_shown_at_once_with_nothing_to_save") {
+            return;
+        }
+        let (mut h, compared) = two_drawings("compared-plain");
+        let path = compared.paths[0].clone();
+        h.app.activate(2);
+        h.until(|a| a.zoom_of == Some(2), "c.png shown");
+        h.app.on_compared(Ok(compared));
+        assert!(h.app.viewing == Some(0) && h.app.comparing(&path) && h.app.after_turn.is_none());
+    }
+
+    /// N55.d3 (D535): "Comparing the drawings…" went away after 30 seconds, with the comparison
+    /// still going on: it stays until that ends, or another folder is opened.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn n55_d3_said_until_the_end_or_another_folder() {
+        if own_folder("cad_compare_view::arriving::n55_d3_said_until_the_end_or_another_folder") {
+            return;
+        }
+        let (mut h, compared) = two_drawings("compared-said");
+        let paths = compared.paths.clone();
+        let start = |h: &mut Harness| {
+            paths.iter().for_each(|p| _ = h.app.marked.insert(p.clone()));
+            h.app.start_compare();
+            assert_eq!(h.app.status.status_note, Some(h.app.i18n.t("compare-reading")));
+            assert_eq!(h.app.status.note_until, None, "it goes away by itself");
+        };
+        start(&mut h);
+        h.app.on_compared(Ok(compared));
+        assert_eq!(h.app.status.status_note, None, "after the end");
+        h.app.close_viewer();
+        start(&mut h);
+        h.app.go_up();
+        assert_eq!(h.app.status.status_note, None, "in another folder");
+    }
+
+    /// N55.3: the layers chosen for a drawing were lost after a comparison, and the count of the
+    /// changes went back to one already used, which a picture still being drawn could take.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn n55_3_the_layers_chosen_come_back() {
+        if own_folder("cad_compare_view::arriving::n55_3_the_layers_chosen_come_back") {
+            return;
+        }
+        let (mut h, compared) = two_drawings("compared-layers");
+        let path = compared.paths[0].clone();
+        h.app.model.cad.drawings.insert(path.clone(), compared.first.clone());
+        h.app.model.cad.layers.insert(path.clone(), (1, vec![false, true]));
+        h.app.on_compared(Ok(compared));
+        let during = h.app.cad_change(&path);
+        h.app.end_compare();
+        assert_eq!(h.app.cad_layer_choices().get(&path), Some(&vec![false, true]));
+        assert!(during > 0 && h.app.cad_change(&path) > during, "{during}, then {}", h.app.cad_change(&path));
     }
 }

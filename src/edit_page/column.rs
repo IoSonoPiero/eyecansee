@@ -207,7 +207,9 @@ impl App {
     /// attaches, and the place is saved.
     fn follow_grip(&mut self, ctx: &egui::Context, w: &mut Window, area: Rect, size: Vec2) {
         let Some(grab) = w.column.grab else { return };
-        let (down, pointer) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.latest_pos()));
+        // Let go: there, not where a slow frame brought the pointer after.
+        let let_go = ctx.input(crate::input_hook::drag_let_go).map(|(at, _)| at);
+        let (down, pointer) = ctx.input(|i| (i.pointer.primary_down() && let_go.is_none(), let_go.or(i.pointer.latest_pos())));
         let at = pointer.map(|p| inside(p - grab - area.min, size, area.size()));
         if let Some(at) = at {
             self.settings.edit_tools = ToolsPlace::Detached([at.x, at.y]);

@@ -43,7 +43,7 @@ fn rest(h: &mut Harness, case: &Case) {
         a.close_viewer();
     }
     (a.rename, a.new_folder, a.new_image, a.editor, a.duplicates, a.batch, a.batch_turn) = (None, None, None, None, None, None, None);
-    (a.delete_restore.delete_confirm, a.notice, a.help.open) = (None, None, false);
+    (a.delete_restore.delete_confirm, a.notice, a.help.open, a.convert) = (None, None, false, None);
     a.close_filter();
     a.names.jump = None;
     if a.dir != case.root {
@@ -187,6 +187,7 @@ fn does(h: &mut Harness, case: &Case, name: &str) -> bool {
         "Ctrl + N" => did(h, key(), |h| h.app.new_image.is_some()),
         "Ctrl + R" | "Ctrl + Shift + R" => did(h, key(), |h| h.app.batch_turn.is_some()),
         "Ctrl + E" => did(h, key(), |h| h.app.editor.is_some()),
+        "Ctrl + Shift + S" => did(h, key(), |h| h.app.convert.is_some()),
         "Ctrl + B" => did(h, key(), |h| h.app.batch.is_some()),
         "Ctrl + D" => did(h, key(), |h| h.app.duplicates.is_some()),
         // Never pressed: it asks the desktop for its print window. Whether it would.
@@ -201,13 +202,16 @@ fn does(h: &mut Harness, case: &Case, name: &str) -> bool {
     }
 }
 
-/// The thumbnails were taken out of the cache (`redo_thumbs`): its message comes, and goes on.
+/// The thumbnails were taken out of the cache (`redo_thumbs`): its message comes, and goes on with
+/// those read before it, put back once the wait is over (each at once came round for ever).
 fn forgotten(h: &mut Harness) -> bool {
-    let mut seen = false;
-    while !seen && let Ok(msg) = h.app.rx.recv_timeout(std::time::Duration::from_secs(crate::test_wait::SECS)) {
-        seen = matches!(msg, Msg::Forgotten(_));
-        h.app.tx.send(msg).unwrap();
+    let (wait, mut read) = (crate::test_wait::Wait::new(), Vec::new());
+    let last = |read: &[Msg]| matches!(read.last(), Some(Msg::Forgotten(_)));
+    while !last(&read) && !wait.over() && let Ok(msg) = h.app.rx.recv_timeout(crate::test_wait::limit(crate::test_wait::SECS)) {
+        read.push(msg);
     }
+    let seen = last(&read);
+    read.into_iter().for_each(|msg| h.app.tx.send(msg).unwrap());
     seen
 }
 
@@ -216,13 +220,12 @@ fn panel(dir: &Path) -> (Harness, String) {
     for d in ["one/in", "two", "zed"] {
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
+    // The devices and shares of this computer are not looked for: their list would come into the panel at any time.
+    crate::devices::UNWATCHED.store(true, std::sync::atomic::Ordering::Relaxed);
     let mut h = Harness::new(dir);
     h.app.i18n = crate::i18n::I18n::new("en");
     let root = h.app.dir.clone();
     h.until(|a| a.listing_dirs() == 3 && a.files().len() == 3 && a.tree_rows.iter().any(|(_, d)| d.ends_with("/two/")), "the folder listed, also in the panel");
-    // The devices and shares of this computer, sent at the start, taken in first.
-    h.frame(Vec::new());
-    h.frame(Vec::new());
     let on = |d: &str| format!("/{root}{d}/");
     h.app.settings.bookmarks = ["one", "two", "zed"].map(|d| crate::bookmarks::Bookmark { name: format!("Made up {d}"), address: on(d) }).to_vec();
     h.app.settings.network_recent.clear();

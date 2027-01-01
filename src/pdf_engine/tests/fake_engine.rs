@@ -46,8 +46,9 @@ extern "C" fn before_main() {
     if std::env::args_os().nth(1).is_some() {
         std::process::exit(PROBED);
     }
-    let _ = std::fs::OpenOptions::new().create(true).append(true).open(me.with_file_name("starts")).and_then(|mut f| f.write_all(b"x\n"));
-    engine(&plan);
+    let starts = me.with_file_name("starts");
+    let _ = std::fs::OpenOptions::new().create(true).append(true).open(&starts).and_then(|mut f| f.write_all(b"x\n"));
+    engine(&plan, std::fs::read_to_string(&starts).map_or(0, |s| s.lines().count()));
     std::process::exit(0)
 }
 
@@ -58,9 +59,10 @@ const SIZES: &str = "sizes 3\n595 842\n842 595\n0.5 0\n";
 /// The password of the PDF of `locked`, made up for the tests.
 const PASSWORD: &str = "pässwörd €";
 
-/// Says `plan`'s hello (in a mode `late <n> <mode>` after n ms) and answers as its mode says, until
+/// Says `plan`'s hello (in a mode `late <n> <mode>` after n ms; `late-once`, after n ms at its first
+/// start and never at the others) and answers as its mode says, until
 /// its input ends.
-fn engine(plan: &str) {
+fn engine(plan: &str, starts: usize) {
     let (hello, mode) = plan.split_once('\n').expect("two lines");
     let mode = mode.trim_end_matches(['\r', '\n']);
     // Ends before its hello: with this number, or by this signal.
@@ -72,6 +74,11 @@ fn engine(plan: &str) {
         // SAFETY: raising a signal on this process; its default action ends it.
         unsafe { libc::raise(signal.parse().expect("a number")) };
     }
+    let mode = match mode.strip_prefix("late-once ") {
+        Some(_) if starts > 1 => never(),
+        Some(late) => &format!("late {late}"),
+        None => mode,
+    };
     let mode = match mode.strip_prefix("late ").and_then(|m| m.split_once(' ')) {
         Some((ms, mode)) => {
             std::thread::sleep(Duration::from_millis(ms.parse().expect("a number")));
@@ -119,6 +126,7 @@ struct Files(std::collections::HashMap<Vec<u8>, Vec<u8>>);
 /// - `given-forgets`: the same, but it lets go of a file after each `pages` about it;
 /// - `given-never`: never has the file;
 /// - `given-ends`: ends when it is given a file, without reading its bytes;
+/// - `given-deaf`: as `given` for a file of 3 bytes; the bytes of any other it never reads, and it does not end;
 /// - `given-nopdfium`: as `given`, but says its PDFium is not loaded.
 fn given(mode: &str, asked: &Asked, input: &mut impl Read, files: &mut Files) -> Option<Vec<u8>> {
     let line = |s: String| Some(format!("{s}\n").into_bytes());
@@ -128,6 +136,7 @@ fn given(mode: &str, asked: &Asked, input: &mut impl Read, files: &mut Files) ->
         "protocol" if v2 => line("protocol 2".into()),
         "protocol" => line(format!("error request unknown request \"protocol {} 0\\n\"", asked.first)),
         "file" if mode == "given-ends" => std::process::exit(0),
+        "file" if mode == "given-deaf" && asked.first != "3" => never(),
         "file" if v2 => {
             let mut bytes = vec![0; asked.first.parse().ok()?];
             input.read_exact(&mut bytes).ok()?;
@@ -171,14 +180,26 @@ fn answer(mode: &str, asked: &Asked, open: &mut bool) -> Vec<u8> {
             let _ = out.write_all(&answer("good", asked, open)).and_then(|()| out.flush());
             std::process::exit(0)
         }
+        // Answers, then says ten pictures nobody asked (1 MB each, more than a pipe holds): a line in
+        // `flooded`, beside it, for each one taken from it.
+        ("flood", _) => {
+            let mut out = std::io::stdout().lock();
+            let mut picture = b"image 512 512 x\n".to_vec();
+            picture.resize(picture.len() + 512 * 512 * 4, 0);
+            let mut taken = std::fs::File::create(std::env::current_exe().expect("its path").with_file_name("flooded")).expect("written");
+            let _ = out.write_all(b"pages 3\n").and_then(|()| out.flush());
+            for _ in 0..10 {
+                if out.write_all(&picture).and_then(|()| out.flush()).and_then(|()| taken.write_all(b"x\n")).is_err() {
+                    std::process::exit(0)
+                }
+            }
+            Vec::new()
+        }
         ("good" | "old" | "crash" | "hang" | "nonsense", "pages") => line("pages 3"),
         ("good" | "old", "render") => IMAGE.to_vec(),
         ("good", "sizes") => SIZES.as_bytes().to_vec(),
         ("crash", "render") => std::process::exit(1),
-        ("hang", "render") => {
-            std::thread::sleep(Duration::from_secs(60));
-            std::process::exit(0)
-        }
+        ("hang", "render") => never(),
         ("nonsense", "render") => line("image 99999 1 fake"),
         // Tries to start a program (itself, which ends at once): what the job of Windows forbids.
         ("spawn", _) => line(if started_a_program() { "error read started" } else { "error read refused" }),
@@ -198,24 +219,32 @@ fn answer(mode: &str, asked: &Asked, open: &mut bool) -> Vec<u8> {
         ("locked", "pages") => line(if *open { "pages 2" } else { "error password " }),
         ("locked", "rebuild") if !*open => line("error password "),
         ("locked", "rebuild") if asked.payload.starts_with(b"0r3 ") => {
-            std::thread::sleep(Duration::from_secs(60));
-            std::process::exit(0)
+            never()
         }
         ("locked", "rebuild") => new_pdf("1", asked),
         ("old" | "locked", _) => unknown(),
         ("good" | "crash" | "hang" | "nonsense", _) => Vec::new(),
-        // Engine 1.5: a new PDF of n pages, `write <n>`; `write-late <ms> <n>`: any answer after ms.
-        (write, _) if write.starts_with("write-late ") => {
+        // Engine 1.5: a new PDF of n pages, `write <n>`; `write-late <ms> <n>`: it after ms, and no
+        // answer to anything else.
+        (write, "rebuild") if write.starts_with("write-late ") => {
             let (ms, n) = write["write-late ".len()..].split_once(' ').expect("two numbers");
             std::thread::sleep(Duration::from_millis(ms.parse().expect("a number")));
             answer(&format!("write {n}"), asked, open)
         }
+        (write, _) if write.starts_with("write-late ") => never(),
         (write, "writable") if write.starts_with("write ") => line("writable 1 1 0 201"),
         (write, "rebuild") if write.starts_with("write ") => new_pdf(&write["write ".len()..], asked),
         // Says these words to any request, a "\n" in them a new line.
         (said, _) if said.starts_with("say ") => said["say ".len()..].replace("\\n", "\n").into_bytes(),
         (other, _) => panic!("no such mode: {other}"),
     }
+}
+
+/// No answer: ten minutes, longer than any test waits, so that the engine is seen to be given up
+/// however late the test looks.
+fn never() -> ! {
+    std::thread::sleep(Duration::from_secs(600));
+    std::process::exit(0)
 }
 
 /// The answer to `rebuild`: a "PDF" said to have `pages` pages, whose bytes are what was asked, with

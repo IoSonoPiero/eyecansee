@@ -110,7 +110,8 @@ impl Column {
     /// 2, as Firefox: on a wide screen margins stay at the sides).
     pub(crate) fn start(&self, window: [f32; 2]) -> f32 {
         let room = (window[0] - 2.0 * GAP).max(1.0);
-        (room / (self.usual * REAL)).min(1.0)
+        // Not over `usual * REAL`, infinite for a width near the largest number: a zoom of 0.
+        (room / self.usual / REAL).min(1.0)
     }
 
     /// The zoom's limits, as zooms of the real size (1 = 100%): `fit` is the zoom a PDF opens at

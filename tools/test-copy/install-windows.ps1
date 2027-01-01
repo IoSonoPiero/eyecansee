@@ -50,7 +50,7 @@ function Register([string]$Exe) {
     $open = if ($italian) { "Apri con $name" } else { "Open with $name" }
     # The exe itself, not avvia.ps1 as the desktop icon: Windows names and draws the app of a type
     # from the program of its command (through PowerShell it was "Windows PowerShell" with its
-    # icon, seen in winvm on 30/11). A file opened this way writes the log of Options > Diagnostics
+    # icon, seen on Windows 11 on 30/11). A file opened this way writes the log of Options > Diagnostics
     # only, not the standard error of avvia.ps1.
     $command = "`"$Exe`" `"%1`""
     foreach ($p in $progs.Values) {
@@ -83,9 +83,20 @@ if ($Remove) {
     exit 0
 }
 if (-not $Zip) { throw "-Zip <zip> or -Remove" }
+# The copy installed goes only once the new one is unpacked next to it: with a wrong path or a
+# broken zip it stays as it was.
+if (-not (Test-Path -LiteralPath $Zip -PathType Leaf)) { throw "zip not found: $Zip" }
+$new = "$dest.new"
+if (Test-Path $new) { Remove-Item $new -Recurse -Force }
+try {
+    Expand-Archive -LiteralPath $Zip -DestinationPath $new -Force
+    if (-not (Test-Path (Join-Path $new "eyecansee.exe"))) { throw "no eyecansee.exe in $Zip" }
+} catch {
+    if (Test-Path $new) { Remove-Item $new -Recurse -Force -ErrorAction SilentlyContinue }
+    throw
+}
 if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
-New-Item -ItemType Directory $dest -Force | Out-Null
-Expand-Archive -Path $Zip -DestinationPath $dest -Force
+Move-Item -LiteralPath $new -Destination $dest
 $exe = Join-Path $dest "eyecansee.exe"
 $run = @'
 $logs = Join-Path $env:LOCALAPPDATA "eyecansee-prova\registri"

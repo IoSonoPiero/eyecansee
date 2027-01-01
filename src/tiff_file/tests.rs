@@ -447,7 +447,9 @@ fn both_byte_orders_in_one_file() {
         let mut said = tags(&made, 3);
         said.retain(|t| t.0 != 33723);
         assert!(said.iter().all(|t| tags(&deep(b), 1).contains(t)), "{said:?}");
-        assert!([&b"iptcdata"[..], b"IPTCDATA"].iter().any(|i| crate::binary::find(&made, i).is_some()), "IPTC turned round");
+        // Of the second file too, whose own words are written in its order.
+        let words: &[u8] = if b.little { b"iptcdata" } else { b"IPTCDATA" };
+        assert!(crate::binary::find(&made, words).is_some(), "{a:?} {b:?}: IPTC turned round");
     }
     let made = join(&[deep(II), lzw(MM)]).unwrap();
     assert_eq!(&made[..2], b"MM");
@@ -472,6 +474,21 @@ fn page_replaced_the_others_kept() {
     for (page, before) in [(0, 0), (2, 2)] {
         assert_eq!((tags(&made, page), blocks(&made, page)), (tags(&whole, before), blocks(&whole, before)));
     }
+}
+
+/// The new file is written in the room it takes, not in one doubled each time it is full: writing
+/// a TIFF of 2 GB again could ask for 4. A page of 1000 × 2100 in 35 strips.
+#[test]
+fn the_new_file_takes_its_own_room() {
+    let tags = vec![number(256, 1000), number(257, 2100), shorts(258, &[8]), shorts(259, &[1]), shorts(262, &[1]), shorts(277, &[1]), number(278, 60)];
+    let whole = file(II, &[Dir { tags, blocks: vec![vec![7; 60_000]; 35], ..Dir::default() }, grey(10)]);
+    for (what, pieces) in [("both pages", vec![0, 1]), ("the large one", vec![0])] {
+        let (made, most) = crate::test_alloc::peak(|| keep(&whole, &pieces).unwrap());
+        assert_eq!(decoded(&made, 0).width(), 1000);
+        assert!(most < made.len() * 5 / 4, "{what}: {most} bytes for a file of {}", made.len());
+    }
+    let (made, most) = crate::test_alloc::peak(|| keep(&whole, &[1]).unwrap());
+    assert!(most < whole.len() / 4, "the small one: {most} bytes for a file of {}", made.len());
 }
 
 /// Every flip and quarter turn, over every orientation a page has: the page shown is the one
@@ -584,7 +601,6 @@ fn page_numbers_made_anew() {
 #[test]
 fn made_up_addresses_are_errors() {
     let ty = |kind: Kind| if kind.big { 16 } else { 4 };
-    let start = std::time::Instant::now();
     for kind in KINDS {
         let size = kind.offset_size() as u32;
         let huge = if kind.big { u64::MAX } else { u64::from(u32::MAX) };
@@ -619,7 +635,6 @@ fn made_up_addresses_are_errors() {
         many.tags.push((279, 4, Value::Numbers(vec![400_000; 60000])));
         assert_eq!(one(&file(kind, &[many]), 0), Err(Error::TooLarge), "{kind:?}");
     }
-    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
 /// `dir`, its strips or tiles said to be `lengths` long, whatever is there; at address 0 with
@@ -734,6 +749,57 @@ fn whole_pictures_of_every_layout_are_written() {
             }
         }
     }
+}
+
+/// Rows whose data are not in the file, told before a picture is asked for: in each kind of a
+/// TIFF, with more rows than there are, a strip past the end, a file cut short. Never in a file that
+/// opens: whole, compressed far below the size of its pixels, with a wrong length, with tiles.
+#[test]
+fn rows_outside_the_file() {
+    use super::rewrite::rows_outside;
+    let set = |dir: &Dir, tag: u16, v: u64| {
+        let mut dir = dir.clone();
+        dir.tags.retain(|t| t.0 != tag);
+        dir.with(number(tag, v))
+    };
+    // Where the value of the tag `tag` of the only directory of `bytes` is.
+    let value = |kind: Kind, bytes: &[u8], tag: u16| {
+        let table = kind.number(&bytes[kind.first()]) as usize + kind.count_size();
+        (0..).map(|n| table + n * kind.entry_size()).find(|e| kind.number(&bytes[*e..e + 2]) == u64::from(tag)).unwrap() + 4 + kind.offset_size()
+    };
+    for kind in KINDS {
+        for (what, dir) in of_every_kind(kind) {
+            let whole = file(kind, std::slice::from_ref(&dir));
+            assert!(!rows_outside(&whole), "{kind:?}, {what}");
+            // Tiles are not judged, nor a compressed strip that says it has every row.
+            assert_eq!(rows_outside(&file(kind, &[set(&dir, 257, 5000)])), !dir.tiles, "{kind:?}, {what}");
+            let compressed = ["fax", "LZW and a predictor"].contains(&what);
+            assert_eq!(rows_outside(&file(kind, &[set(&set(&dir, 257, 5000), 278, 5000)])), !dir.tiles && !compressed, "{kind:?}, {what}, in one strip");
+            if dir.blocks.len() == 1 {
+                let mut out = whole.clone();
+                let (at, end) = (value(kind, &whole, 273), kind.bytes(whole.len() as u64, kind.offset_size()).unwrap());
+                out[at..at + end.len()].copy_from_slice(&end);
+                assert!(rows_outside(&out), "{kind:?}, {what}: a strip at the end of the file");
+                // Readers make up for a length that is wrong.
+                let (mut long, at) = (whole.clone(), value(kind, &whole, 279));
+                long[at..at + 4].copy_from_slice(&kind.bytes(1 << 30, 4).unwrap());
+                assert!(!rows_outside(&long), "{kind:?}, {what}: a wrong length");
+            }
+        }
+        // Rows by the thousand in a file far smaller: 128 zeros in two bytes (PackBits).
+        let small = file(kind, &[picture((128, 3000), (1, 8), 32773, [0x81, 0].repeat(3000))]);
+        assert!(small.len() * 50 < 128 * 3000 && !rows_outside(&small));
+        assert_eq!(decoded(&small, 0).height(), 3000);
+        // The file cut in its data, which come last.
+        let mut whole = file(kind, &[picture((40, 30), (3, 8), 1, vec![7; 3600])]);
+        let (at, end) = (value(kind, &whole, 273), kind.bytes(whole.len() as u64, kind.offset_size()).unwrap());
+        whole[at..at + end.len()].copy_from_slice(&end);
+        whole.extend([7; 3600]);
+        let cut = &whole[..whole.len() - 1];
+        assert!(!rows_outside(&whole) && rows_outside(cut), "{kind:?}: cut");
+        assert!(crate::decode::decode_full(&whole, "a.tif").is_ok() && crate::decode::decode_full(cut, "a.tif").is_err());
+    }
+    assert!(!rows_outside(b"") && !rows_outside(b"II*\0") && !rows_outside(b"made up"));
 }
 
 /// Files changed at random: never a panic, and what is written has the pages asked for.

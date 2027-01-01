@@ -19,7 +19,7 @@ const MAIN: [&str; 2] = ["CORE_RL_MagickCore_.dll", "CORE_RL_MagickWand_.dll"];
 
 /// Where ImageMagick is: `EYECANSEE_MAGICK` (the folder of an installed ImageMagick, to try a
 /// build), otherwise the downloaded component; in the tests, without either, the ImageMagick the
-/// build was linked to (`IMAGE_MAGICK_DIR`, set in winvm and on GitHub Actions). Only a folder
+/// build was linked to (`IMAGE_MAGICK_DIR`, set on the build computer and on GitHub Actions). Only a folder
 /// with MagickWand in it.
 fn folder() -> Option<PathBuf> {
     let has = |d: &PathBuf| d.join(MAIN[1]).is_file();

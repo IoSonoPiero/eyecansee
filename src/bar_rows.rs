@@ -40,6 +40,25 @@ pub(crate) fn right_end<R>(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut 
     inner
 }
 
+/// Controls kept together in `rows`, laid out left to right by `add`: they go on the next row whole
+/// when they do not fit on this one. A plain `horizontal` went on past the edge, and the right end
+/// of the bar with it (Keys, beside a PDF's page, D316). Their width is that of the last pass.
+#[cfg(feature = "pdf")]
+pub(crate) fn whole<R>(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let id = ui.scope_id().with(("bar-whole", salt));
+    let last = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    if own_row(ui.available_size_before_wrap().x, last) {
+        ui.end_row();
+    }
+    let group = ui.horizontal(add);
+    let need = group.response.rect.width();
+    if (need - last).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(id, need));
+        ui.ctx().request_discard("a group of a bar measured");
+    }
+    group.inner
+}
+
 /// A text that changes as it goes (a number moving) kept as wide as `widest` with any digits, so
 /// what comes after it on the bar stays still instead of shaking.
 pub(crate) fn steady(ui: &mut egui::Ui, text: &str, widest: &str) {
@@ -51,6 +70,13 @@ pub(crate) fn steady(ui: &mut egui::Ui, text: &str, widest: &str) {
         ui.set_min_width(wide);
         ui.label(text);
     });
+}
+
+/// A separator and `text` in a place as wide as `widest` (`steady`), blank while the text is not
+/// known (`None`): when it comes, the bar does not take one row more (D316).
+pub(crate) fn kept(ui: &mut egui::Ui, text: Option<&str>, widest: &str) {
+    ui.add_visible(text.is_some(), egui::Separator::default());
+    steady(ui, text.unwrap_or_default(), widest);
 }
 
 #[cfg(test)]

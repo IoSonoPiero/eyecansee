@@ -1,0 +1,8 @@
+# The Rust that builds and checks EyeCanSee: the same on GitHub, in the containers and on a
+# developer's computer, so that a new clippy does not turn `main` red by itself. Raised on purpose,
+# after a release, with the libraries. The Flatpak and Fedora packages use the Rust of their own
+# system; the oldest that builds is `rust-version` in Cargo.toml.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

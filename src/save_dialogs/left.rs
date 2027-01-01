@@ -1,14 +1,15 @@
-//! The picture left while the Save chosen on leaving it (`Leaving`) is not done yet: a phone or a
+//! The picture left while its Save, chosen on leaving it or with Ctrl+S (`Leaving`), is not done yet: a phone or a
 //! server may take long to give the file, and Esc, the arrows and the ✕ did nothing meanwhile. It is
 //! left at once, and the save goes on by itself, over its own file, also with another place open.
 //! What still has to be asked (the new file loses quality, the original would be deleted for good,
 //! too large for the memory) is asked where the user is by then; the ✕ of EyeCanSee asks first
-//! (`quit_jobs::Job::Save`).
+//! (`quit_jobs::Job::Save`), and waits for one being written (`Job::Write`).
 
 use std::sync::Arc;
 
 use eframe::egui;
 
+use super::saving::same_place;
 use super::{After, Leaving, Notice, md};
 use crate::loader::{Loader, Made};
 use crate::{App, frames, recycle_bin, replace, source, transform};
@@ -62,7 +63,7 @@ enum State {
 
 impl Left {
     fn at(&self, base: &str, path: &str) -> bool {
-        self.base == base && self.path == path
+        self.path == path && same_place(&self.base, base)
     }
 
     /// Nothing of it is written yet, and something will be.
@@ -72,10 +73,15 @@ impl Left {
 }
 
 impl App {
-    /// Save chosen on leaving the image `path`, then `after`.
-    pub(super) fn leaving(&self, after: After, path: String, told: source::Deletion) -> Leaving {
+    /// The turns shown are those of the save under way.
+    pub(crate) fn turn_in_the_save(&self) -> bool {
+        self.after_save.as_ref().is_some_and(|l| l.of.turned(self.turn))
+    }
+
+    /// Save chosen on leaving the image `path`, then `after`; `None`: Ctrl+S.
+    pub(super) fn leaving(&self, after: impl Into<Option<After>>, path: String, told: source::Deletion) -> Leaving {
         let of = Of { turn: self.turn, page: self.page_on_screen(&path), seen: self.pages_seen(&path), note: self.only_this_page(&path) };
-        Leaving { after, path, told, of, writing: false }
+        Leaving { after: after.into(), path, told, of, writing: false }
     }
 
     /// The image of `after_save` is left before it is saved: the save goes on by itself.
@@ -90,13 +96,20 @@ impl App {
 
     fn let_go_of_save(&mut self, state: Option<State>) {
         let (Some(l), Some(loader)) = (self.after_save.take(), &self.loader) else { return };
-        // Neither prepared nor written: it waits for FFmpeg, or for an answer.
-        if !self.saving.contains(&l.path) {
-            return;
-        }
-        let state = state.unwrap_or(if l.writing { State::Writing } else { State::Preparing });
+        // Its question open: it goes on where the user is by then. Dropped, nothing more comes of it.
+        let ready = self.save_ready.take_if(|r| r.0 == l.path).map(|r| State::Ready(r.2));
+        let state = match ready.or_else(|| self.save_big.take_if(|b| b.0 == l.path).map(|b| State::TooLarge(b.2))) {
+            Some(_) if state.is_some() => return,
+            Some(asked) => {
+                self.saving.begin(&self.base, l.path.clone());
+                asked
+            }
+            // Neither prepared nor written: it waits for FFmpeg.
+            None if !self.saving.has(&self.base, &l.path) => return,
+            None => state.unwrap_or(if l.writing { State::Writing } else { State::Preparing }),
+        };
         if matches!(state, State::Dropped) {
-            self.saving.remove(&l.path);
+            self.saving.end(&self.base, &l.path);
         }
         log!("left while it is saved: {:?}, then no more {:?}", l.path, l.after);
         self.left_saves.push(Left { loader: loader.for_saves(), base: self.base.clone(), path: l.path, told: l.told, of: l.of, state, asking: false });
@@ -123,7 +136,7 @@ impl App {
             Err((replace::TOO_LARGE, need)) if let Ok(need) = need.parse() => self.left_saves[at].state = State::TooLarge(need),
             Err(e) => {
                 self.drop_left(at);
-                self.tell_save_failed(e, None);
+                self.tell_save_failed(crate::navigation::shown(base, path), e, None);
             }
         }
         None
@@ -141,7 +154,9 @@ impl App {
         let State::Ready(made) = std::mem::replace(&mut l.state, State::Writing) else { return };
         log!("save {:?} {:?} {how:?}, its picture left", l.path, l.of.turn);
         let (path, turn, video) = (l.path.clone(), l.of.turn, made.data.is_empty());
-        let here = l.base == self.base;
+        let (here, base) = (l.base == self.base, l.base.clone());
+        self.note_original(&base, &path);
+        let l = &self.left_saves[at];
         l.loader.write_prepared(path.clone(), turn, made, how);
         // Asked to go where there was nothing (the last picture): still shown, as `save_window` does.
         if here && !video && self.turn == turn && self.viewed(&path) {
@@ -149,21 +164,20 @@ impl App {
         }
     }
 
-    /// The write over `path` ended, or failed: `Some` if it was of a picture left, and whether of
-    /// the place open now.
-    pub(crate) fn left_written(&mut self, path: &str) -> Option<bool> {
-        let at = self.left_saves.iter().position(|l| matches!(l.state, State::Writing) && l.path == path)?;
-        Some(self.left_saves.remove(at).base == self.base)
+    /// The write over `path` of the place `base` ended, or failed: whether it was of a picture left.
+    pub(crate) fn left_written(&mut self, base: &str, path: &str) -> bool {
+        let at = self.left_saves.iter().position(|l| matches!(l.state, State::Writing) && l.at(base, path));
+        at.map(|at| self.left_saves.remove(at)).is_some()
     }
 
     fn drop_left(&mut self, at: usize) {
         let l = self.left_saves.remove(at);
-        self.saving.remove(&l.path);
+        self.saving.end(&l.base, &l.path);
     }
 
-    /// `path` is in `App::saving` for a picture left, of any place.
-    pub(crate) fn left_saving(&self, path: &str) -> bool {
-        self.left_saves.iter().any(|l| l.path == path && !matches!(l.state, State::Dropped))
+    /// The file `path` of the place `base` is in `App::saving` for a picture left.
+    pub(crate) fn left_saving(&self, base: &str, path: &str) -> bool {
+        self.left_saves.iter().any(|l| l.at(base, path) && !matches!(l.state, State::Dropped))
     }
 
     /// The save of `path`, left, has nothing written yet.
@@ -171,16 +185,28 @@ impl App {
         self.left_saves.iter().any(|l| l.at(&self.base, path) && l.unwritten())
     }
 
-    /// `path`, left, is still being saved: told, as from the grid, and `true`. A turn made
-    /// meanwhile would go when the file is written. The same path of another place too: `App::saving`
-    /// does not tell the two apart, and that turn would go without a question.
+    /// `path` is still being saved, left or shown, from the viewer or the grid: told, as from the
+    /// grid, and `true`. A turn made meanwhile would go when the file is written. Not while the
+    /// picture shown is only prepared (`turn_leaving`): turned again, it is not saved. The same path
+    /// of another place is another file, unless its address may lead to this one (`Saving::holds`).
     pub(crate) fn told_being_saved(&mut self, path: &str) -> bool {
-        let busy = self.left_saving(path);
-        if busy {
-            let text = self.i18n.t_args("batch-busy", &[("n", "1"), ("name", &md(source::name(path)))]);
-            self.tell_notice(Notice::new(self.i18n.t("save-title"), text));
+        !(self.turn_leaving() && self.viewed(path)) && self.told_held(&self.base.clone(), path)
+    }
+
+    /// The file `path` of the place `base` is being saved already (`Saving::holds`): told, and `true`.
+    /// Asked before anything else is written over it: both would write the same hidden file.
+    pub(crate) fn told_held(&mut self, base: &str, path: &str) -> bool {
+        let held = self.saving.holds(base, path);
+        if held {
+            self.tell_being_saved(path);
         }
-        busy
+        held
+    }
+
+    /// "A save of … is still in progress."
+    pub(super) fn tell_being_saved(&mut self, path: &str) {
+        let text = self.i18n.t_args("batch-busy", &[("n", "1"), ("name", &md(source::name(path)))]);
+        self.tell_notice(Notice::new(self.i18n.t("save-title"), text));
     }
 
     /// The question about a picture left is open.
@@ -220,29 +246,52 @@ impl App {
                 (l.state, l.asking) = (State::Preparing, false);
                 l.loader.prepare(l.path.clone(), l.of.turn, l.of.page, l.of.seen.clone(), true);
             }
-            Some(false) => self.drop_left(at),
+            Some(false) => {
+                self.drop_left(at);
+                self.save_not_made();
+            }
             None => {}
         }
     }
 
-    /// A Save chosen on leaving a picture has nothing written yet (`quit_jobs`).
+    /// A Save from the viewer has nothing written yet, its picture shown or left (`quit_jobs`).
     pub(crate) fn save_being_prepared(&self) -> bool {
         self.turn_leaving() || self.left_saves.iter().any(Left::unwritten)
     }
 
-    /// "Close EyeCanSee" during it: nothing is written, and the picture still shown is not asked
+    /// How many files are being saved over themselves, from whatever page and in whatever place: those
+    /// of `App::saving` but the ones a Save from the viewer only prepares (`quit_jobs`).
+    pub(crate) fn saves_being_written(&self) -> usize {
+        self.being_written().count()
+    }
+
+    fn being_written(&self) -> impl Iterator<Item = (&str, &str)> {
+        let shown = |base: &str, path: &str| self.turn_leaving() && self.place_open(base) && self.viewed(path);
+        self.saving.iter().filter(move |(base, path)| !shown(base, path) && !self.left_saves.iter().any(|l| l.unwritten() && l.at(base, path)))
+    }
+
+    /// One of them goes over a file, which has an original: not the editor's copy under a new name.
+    pub(crate) fn save_over_a_file(&self) -> bool {
+        self.being_written().any(|(base, path)| !self.saving.is_new(base, path))
+    }
+
+    /// "Close EyeCanSee" while one is prepared: nothing of it is written, and the picture still
+    /// shown is not asked
     /// about again.
     pub(crate) fn drop_saves_prepared(&mut self) {
         if self.turn_leaving() {
             self.ending.quit_dropped_turn = self.after_save.as_ref().is_some_and(|l| l.of.turned(self.turn));
             self.drop_the_save();
         }
+        // Left with nowhere to go (the last picture): still shown.
+        self.ending.quit_dropped_turn |= self.left_saves.iter().any(|l| l.unwritten() && l.at(&self.base, &l.path) && self.viewed(&l.path) && l.of.turned(self.turn));
         // What comes of those still prepared is thrown away; of the others nothing more comes.
         for at in (0..self.left_saves.len()).rev() {
             match self.left_saves[at].state {
                 State::Preparing => {
-                    self.saving.remove(&self.left_saves[at].path);
-                    self.left_saves[at].state = State::Dropped;
+                    let l = &mut self.left_saves[at];
+                    self.saving.end(&l.base, &l.path);
+                    l.state = State::Dropped;
                 }
                 State::Ready(_) | State::TooLarge(_) => self.drop_left(at),
                 State::Writing | State::Dropped => {}

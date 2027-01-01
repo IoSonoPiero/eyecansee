@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use bytes::Bytes;
-use mtp_rs::mtp::{MtpDevice, NewObjectInfo, ObjectHandle, Storage};
+use mtp_rs::mtp::{MtpDevice, ObjectHandle, Storage};
 use tokio::sync::OnceCell;
 
 use crate::source::{self, Error, Listing, NOT_FOUND};
@@ -28,10 +28,21 @@ mod across;
 mod aside;
 mod busy;
 mod cache;
+mod dates;
 mod download;
 mod events;
+mod gone;
 mod left;
+#[cfg(not(windows))]
+mod leftover;
+#[cfg(not(windows))]
+mod let_go;
 mod paced;
+#[cfg(test)]
+mod paced_tests;
+mod part;
+#[cfg(test)]
+mod part_live;
 #[cfg(test)]
 mod probe;
 mod refused;
@@ -40,19 +51,35 @@ mod remove;
 mod sd_live;
 mod storages;
 pub(crate) mod turn;
+#[cfg(test)]
+mod two_phones;
 mod undo;
+#[cfg(test)]
+pub(crate) use undo::NOT_MOVED;
+mod unexplained;
+#[cfg(test)]
+pub(crate) mod unplugged;
 mod unseen;
 mod wait;
 mod whole;
 #[cfg(test)]
 pub(crate) use across::alone_limit;
+#[cfg(test)]
+pub(crate) use cache::{READ, REFUSED};
+#[cfg(all(test, not(windows)))]
+pub(crate) use unexplained::LISTED_ONLY;
+pub(crate) use {across::{stops, unanswering}, refused::{NAME_REFUSED, ends_badly, on_a_phone, typed_badly}, unexplained::UNEXPLAINED};
 pub use across::{leave, leaving, stay, windows_gave_up};
 use busy::Waiting;
+use dates::{phone_modified, wire_date};
 #[cfg(test)]
 pub(crate) use busy::{TESTS, copying_for_tests};
 pub use busy::{STALL_SECS, waiting, working, working_long};
 pub use events::{Change, on_change, take_changes};
+#[cfg(test)]
+pub(crate) use events::push as pretend_change;
 pub use left::{Tidied, at_exit};
+pub(crate) use turn::in_words;
 
 /// Device storages with the name shown as a folder.
 type Storages = Vec<(String, Arc<Storage>)>;
@@ -65,6 +92,8 @@ pub struct Phone {
     handles: Arc<Mutex<HashMap<String, ObjectHandle>>>,
     /// Objects this app added or removed: their events are not news (`events::Own`).
     own: Arc<events::Own>,
+    /// What it deleted a short while ago, not asked for (`gone.rs`).
+    gone: gone::Gone,
     /// Dropped with the phone: the events task stops.
     _events: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     /// Folders whose every child is in `handles` (read with `names` or `walk`, or created here):
@@ -80,6 +109,8 @@ pub struct Phone {
     /// waited until the copy ended (4 s for 77 files). Taken around single mtp-rs calls only,
     /// never across our own methods, which call one another.
     turn: tokio::sync::Mutex<()>,
+    /// EyeCanSee is closing: no call takes the turn any more (`take_turn`, `let_go.rs`).
+    closing: AtomicBool,
     /// One windowed download at a time. On Windows WPD keeps one open stream per phone and
     /// cannot seek: two downloads taking turns reopened the file at every window and re-read it
     /// from the start, each window slower than the last (POCO X7 Pro, 2026-10-28: 1.2 s to 3.7 s
@@ -95,50 +126,29 @@ pub struct Phone {
     /// When its copies left after Cancel are looked at next (`left`): at its first listing, and
     /// again while one is kept; `None`, not in this session.
     tidy_at: Mutex<Option<std::time::Instant>>,
+    /// How the files written to it go, in windows or in one piece (`paced`).
+    ways: paced::Ways,
+    /// Folders it did not make in this session, which it may list all the same (`unexplained`).
+    not_made: Mutex<HashSet<String>>,
 }
 
 /// A read from this far into a file that takes longer than `RANGE_SLOW` means no partial reads.
 const RANGE_FAR: u64 = 64 << 20;
 const RANGE_SLOW: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// A phone date as `File::modified`, part of the key of its thumbnails. Usually the phone does
-/// not write the time zone (mtp-rs: `to_unix_seconds` = `None`): its clock time as it is,
-/// "2026-11-24T10:30:05", read in the computer's time zone only to be shown and sorted
-/// (`human::parse_modified`). Converted here, the key changed with the computer's zone, and every
-/// thumbnail of the phone was made again (audit 2.13). With its zone: Unix seconds.
-fn phone_modified(m: mtp_rs::DateTime) -> String {
-    if let Some(seconds) = m.to_unix_seconds() {
-        return seconds.to_string();
-    }
-    let civil = jiff::civil::DateTime::new(m.year as i16, m.month as i8, m.day as i8, m.hour as i8, m.minute as i8, m.second as i8, 0);
-    civil.map(|c| c.to_string()).unwrap_or_default()
-}
-
-/// `t` as the date of a file sent to a phone: in UTC ("Z"), which Android reads as such whatever
-/// its zone (Redmi Note 9 Pro, internal storage and SD card, 6/12/2026), and which mtp-rs (0.39)
-/// gives Windows (WPD) as that instant in the computer's zone. `None`, so the file goes without a
-/// date (today's), for one that would fail the whole upload: before `FIRST_WIRE_DATE`, which WPD
-/// refuses, or after 9999, which MTP cannot write.
-fn wire_date(t: std::time::SystemTime) -> Option<mtp_rs::DateTime> {
-    let secs = jiff::Timestamp::try_from(t).ok()?.as_second();
-    if secs < FIRST_WIRE_DATE {
-        return None;
-    }
-    mtp_rs::DateTime::from_unix_seconds(secs, mtp_rs::UtcOffset::UTC)
-}
-
-/// 2/1/1900 0:00 UTC: WPD takes a date as an OLE date, which begins after 30/12/1899 in the
-/// computer's zone (mtp-rs `datetime_to_ole_date`), and refuses one before.
-const FIRST_WIRE_DATE: i64 = -2_208_902_400;
-
 /// Whether `e` says the phone is gone: the cable pulled, the phone locked or switched off "File
 /// transfer". Windows (WPD) says it with ERROR_OPERATION_ABORTED when the phone goes away during
 /// a transfer, then with 0x802a0002 (shut down already) at every call on that session; mtp-rs
 /// 0.37.3 leaves both as `Other` (POCO X7 Pro, upload cut off, 2026-11-04; Redmi Note 9 Pro
-/// unplugged while its copy was waited for, #354, 27/11).
+/// unplugged while its copy was waited for, #354, 27/11). The others are the codes of winerror.h
+/// that mean a device no longer there, as mtp-rs's own two (1617, 4319): ERROR_DEV_NOT_EXIST (55),
+/// ERROR_NO_SUCH_DEVICE (433; the same phone taken away from Windows during a copy, 26/12) and
+/// ERROR_DEVICE_NOT_CONNECTED (1167). Not those of a device that does not work or is not ready
+/// (ERROR_GEN_FAILURE, ERROR_NOT_READY, ERROR_BAD_COMMAND): it may be there still.
 fn gone(e: &mtp_rs::Error) -> bool {
+    const CODES: [&str; 5] = ["0x800703e3", "0x802a0002", "0x80070037", "0x800701b1", "0x8007048f"];
     match e {
-        mtp_rs::Error::Other { detail } => detail.starts_with("HRESULT 0x800703e3") || detail.starts_with("HRESULT 0x802a0002"),
+        mtp_rs::Error::Other { detail } => detail.strip_prefix("HRESULT ").is_some_and(|code| CODES.iter().any(|c| code.starts_with(c))),
         e => e.is_disconnected(),
     }
 }
@@ -157,8 +167,9 @@ fn error(e: mtp_rs::Error) -> Error {
         // hold 254 UTF-16 units, an emoji counts as two.
         mtp_rs::Error::NameTooLong { units } => return ("error-name-too-long", units.to_string()),
         // mtp-rs 0.40: an upload the phone took whole but never answered, which 0.38 gave as
-        // `Timeout`: said as before.
-        mtp_rs::Error::Timeout | mtp_rs::Error::NoAnswerAfterData => "error-phone-timeout",
+        // `Timeout`: said as before. `NoAnswer`: also a fault of the link with the phone still
+        // listed (`Phone::heard`).
+        mtp_rs::Error::Timeout | mtp_rs::Error::NoAnswerAfterData | mtp_rs::Error::NoAnswer => "error-phone-timeout",
         // The phone answered DeviceBusy: Windows Photos importing from it (POCO X7 Pro, 2026-11-08).
         mtp_rs::Error::Busy => "error-phone-busy",
         // The storage is full, or the file is too big for it: the phone says the same for both
@@ -211,24 +222,19 @@ impl Phone {
             open: OnceCell::new(),
             handles: Arc::default(),
             own: Arc::default(),
+            gone: Default::default(),
             _events: Mutex::new(None),
             complete: Arc::default(),
             read_at: Mutex::default(),
             added: Arc::default(),
             turn: tokio::sync::Mutex::const_new(()),
+            closing: Default::default(),
             downloads: tokio::sync::Mutex::const_new(()),
             trash_turn: tokio::sync::Mutex::const_new(()),
             ranges_slow: Default::default(),
             tidy_at: Mutex::new(Some(std::time::Instant::now())),
-        }
-    }
-
-    /// The phones EyeCanSee has open, at exit: their Phone may never be dropped.
-    pub fn let_go_all() {
-        for (serial, p) in PHONES.lock().unwrap().iter() {
-            if p.upgrade().is_some_and(|p| p.open.initialized()) {
-                drop_stale_kiod(serial);
-            }
+            ways: Default::default(),
+            not_made: Default::default(),
         }
     }
 
@@ -271,6 +277,10 @@ impl Phone {
         let (_, storages) = self
             .open
             .get_or_try_init(|| async {
+                #[cfg(test)]
+                if let Some(e) = unplugged::shut(&self.serial) {
+                    return Err(e);
+                }
                 let t = std::time::Instant::now();
                 // Opening stalls too while WPD does; no file to name yet.
                 let _waiting = Waiting::start(&self.serial, "open", "");
@@ -303,6 +313,7 @@ impl Phone {
         let cached = |p: &str| self.handles.lock().unwrap().get(p).copied();
         let handle = match cached(path) {
             Some(h) => h,
+            None if self.just_gone(path) => return Err((NOT_FOUND, path.to_string())),
             None => {
                 // Never seen: list the parent, which records it.
                 Box::pin(self.list(&source::parent(trimmed))).await?;
@@ -322,28 +333,35 @@ impl Phone {
         let (storage, handle) = self.locate(dir).await?;
         let located = began.elapsed().as_secs_f32();
         cache::read(dir);
-        let objects = self.queued("list", dir, storage.list_objects(handle)).await;
+        // Before the folder is asked: what was over by now (`part::left_behind`).
+        let ended = part::ended();
+        // Hidden items too are remembered: `locate` finds them (the files of an interrupted "Save").
+        let objects = self.queued_on("list", dir, handle.unwrap_or(ObjectHandle::ROOT), self.children(dir, &storage, handle)).await;
         // Every listing, not only the slow calls of `queued`: DCIM once took 40 s and the log
         // told nothing of it (TD6). The answer has the wait for the phone's turn in it.
         let took = began.elapsed().as_secs_f32();
         let what = objects.as_ref().map_or_else(|e| format!("ERROR {e}"), |o| format!("{} items", o.len()));
         log!("phone {}: list {dir}: {what} in {took:.2} s (folder found in {located:.2} s, answer in {:.2} s)", self.serial, took - located);
         let objects = objects.map_err(error)?;
-        let mut found = Vec::new();
+        #[cfg(test)]
+        part::answered(dir).await;
+        let (mut found, mut parts) = (Vec::new(), Vec::new());
         for o in objects {
             let path = cache::child(dir, &o.filename, o.is_folder());
-            // Hidden items too: `locate` finds them here (the files of an interrupted "Save").
             found.push((path.clone(), o.handle));
             let modified = o.modified.map(phone_modified).unwrap_or_default();
+            if !o.is_folder() && part::is_part(&o.filename) {
+                parts.push((source::File { path: path.clone(), size: o.size, modified: modified.clone() }, o.handle));
+            }
             listing.add(path, &o.filename, o.is_folder(), o.size, modified, true);
         }
         let stale = aside::left_behind(dir, found.iter().map(|(p, _)| source::name(p.trim_end_matches('/'))));
         let set_aside = remove::left_aside(&found);
-        cache::listed(&mut self.handles.lock().unwrap(), dir, found);
         if let Some(tmp) = stale {
             let r = self.delete(&tmp).await;
             log!("phone {}: {tmp:?} left by a copy broken off, deleted: {r:?}", self.serial);
         }
+        self.tidy_parts(&storage, parts, ended).await;
         if self.put_right(dir, &set_aside).await {
             return Box::pin(self.list(dir)).await;
         }
@@ -386,14 +404,16 @@ impl Phone {
     {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
-        match self.queued(what, path, read(storage, handle)).await {
+        match self.queued_on(what, path, handle, read(storage, handle)).await {
             // Android can renumber handles during the session: list again and retry once.
             Err(e) if e.is_stale_handle() => {
-                self.handles.lock().unwrap().clear();
-                self.complete.lock().unwrap().clear();
+                // Not for a file deleted while this read waited: replaced, it is read anew.
+                if !self.dead(path, handle) {
+                    self.forget_all();
+                }
                 let (storage, handle) = self.locate(path).await?;
                 let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
-                self.queued(what, path, read(storage, handle)).await.map_err(error)
+                self.queued_on(what, path, handle, read(storage, handle)).await.map_err(error)
             }
             r => r.map_err(error),
         }
@@ -404,9 +424,9 @@ impl Phone {
     pub async fn delete(&self, path: &str) -> Result<(), Error> {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
-        self.own.mark(handle);
-        self.queued("delete", path, storage.delete(handle)).await.map_err(error)?;
-        cache::forget(&mut self.handles.lock().unwrap(), path);
+        #[cfg(test)]
+        cache::delete_refused(path)?;
+        self.delete_object(&storage, path, handle).await?;
         cache::unread(&mut self.complete.lock().unwrap(), path);
         Ok(())
     }
@@ -444,18 +464,10 @@ impl Phone {
         let (storage, handle) = self.locate(dir).await?;
         cache::read(dir);
         let t = std::time::Instant::now();
-        let objects = self.queued("names", dir, storage.list_objects(handle)).await.map_err(error)?;
-        let mut handles = self.handles.lock().unwrap();
-        cache::forget_children(&mut handles, dir);
+        let objects = self.queued("names", dir, self.children(dir, &storage, handle)).await.map_err(error)?;
         self.read_whole(dir, t.elapsed());
-        Ok(objects
-            .into_iter()
-            .map(|o| {
-                handles.insert(cache::child(dir, &o.filename, o.is_folder()), o.handle);
-                let folder = o.is_folder();
-                (o.filename, folder)
-            })
-            .collect())
+        let named = |o: mtp_rs::mtp::ObjectInfo| (o.is_folder(), o.filename);
+        Ok(objects.into_iter().map(named).map(|(folder, name)| (name, folder)).collect())
     }
 
     /// `move_into`, with the item and its storage kept in `renamed` once renamed in place.
@@ -487,7 +499,7 @@ impl Phone {
         across::stay();
         self.own.mark(handle);
         if new_name != source::name(path) {
-            self.queued("rename", path, storage.rename(handle, new_name)).await.map_err(error)?;
+            self.give_name((&storage, handle), path, new_name).await?;
             *renamed.lock().unwrap() = Some((storage.clone(), handle));
         }
         let began = std::time::Instant::now();
@@ -498,7 +510,7 @@ impl Phone {
             }
             ((r, _), _) => r.map_err(error)?,
         }
-        cache::forget(&mut self.handles.lock().unwrap(), path);
+        self.went(path, None);
         let mut complete = self.complete.lock().unwrap();
         cache::unread(&mut complete, path);
         complete.remove(to_dir);
@@ -508,7 +520,7 @@ impl Phone {
 
     /// Never onto a name already in the folder (MTP has no replace: Android refuses it, other
     /// devices [Unverified]): `error-exists`. The folder is listed for it only the first time
-    /// (`taken`).
+    /// (`taken`). Not to a name that ends with a dot or a blank (`named`).
     pub async fn rename(&self, path: &str, new_name: &str) -> Result<(), Error> {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
@@ -516,11 +528,13 @@ impl Phone {
         if self.taken(&to).await? || self.taken(&format!("{to}/")).await? {
             return Err(("error-exists", to));
         }
+        self.named(&to, Some(path)).await?;
         // Only once the name is free: a rename refused keeps the record of a copy left there
         // (audit 6/12 T.5).
         left::taken(&self.serial, &to);
+        self.back(&to);
         self.own.mark(handle);
-        self.queued("rename", path, storage.rename(handle, new_name)).await.map_err(error)?;
+        self.give_name((&storage, handle), path, new_name).await?;
         // The folder's paths below it are stale too: the cache fills again at the next listing.
         // A file leaves its folder's cache complete, nothing else changed there: a paste over
         // many files renames each one (#90).
@@ -538,14 +552,20 @@ impl Phone {
     }
 
     pub async fn size(&self, path: &str) -> Result<u64, Error> {
-        let (storage, handle) = self.locate(path).await?;
-        let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
-        Ok(self.queued("size", path, storage.get_object_info(handle)).await.map_err(error)?.size)
+        self.size_and_date_of(path).await.map(|(size, _)| size)
     }
 
     /// Everything below a folder, hidden items and EyeCanSee's trash folders too (`transfer::place`),
-    /// folders before what they contain: path and size (folders end in "/").
+    /// folders before what they contain: path and size (folders end in "/"). The names of each
+    /// folder are remembered inside the phone's turn (`children`), as a listing's.
     pub async fn walk(&self, dir: &str, p: &crate::transfer::Progress) -> Result<Vec<(String, u64)>, Error> {
+        self.walk_below(dir, dir, p).await
+    }
+
+    /// `walk` of `dir`, `top` or a folder below it: no deeper than on a server (`source::too_deep`,
+    /// audit 30/12 T30c.2), as each folder more is a call inside another.
+    async fn walk_below(&self, top: &str, dir: &str, p: &crate::transfer::Progress) -> Result<Vec<(String, u64)>, Error> {
+        source::too_deep(top, dir)?;
         if p.cancel.load(Ordering::Relaxed) {
             return Err(("error-cancelled", String::new()));
         }
@@ -554,21 +574,29 @@ impl Phone {
         let (storage, handle) = self.locate(dir).await?;
         cache::read(dir);
         let t = std::time::Instant::now();
-        let objects = self.queued("walk", dir, storage.list_objects(handle)).await.map_err(error)?;
+        let objects = self.queued("walk", dir, self.children(dir, &storage, handle)).await.map_err(error)?;
         p.found.fetch_add(objects.len(), Ordering::Relaxed);
         self.read_whole(dir, t.elapsed());
+        #[cfg(test)]
+        part::answered(dir).await;
         let mut found = Vec::new();
         for o in objects {
             let path = cache::child(dir, &o.filename, o.is_folder());
-            self.handles.lock().unwrap().insert(path.clone(), o.handle);
             if o.is_folder() {
                 found.push((path.clone(), 0));
-                found.extend(Box::pin(self.walk(&path, p)).await?);
+                found.extend(Box::pin(self.walk_below(top, &path, p)).await?);
             } else {
+                p.dates.saw(&path, &o.modified.map(phone_modified).unwrap_or_default());
                 found.push((path, o.size));
             }
         }
         Ok(found)
+    }
+
+    /// Whether `path` was there when its folder was last read, and is not gone since: the phone is
+    /// not asked. Any call about a path not known lists its whole folder (`locate`).
+    pub fn known(&self, path: &str) -> bool {
+        self.handles.lock().unwrap().contains_key(path)
     }
 
     /// Is there an item named `path`? An answer that does not come counts as no.
@@ -602,13 +630,27 @@ impl Phone {
         events::settle(&self.own, &self.complete, &self.added);
     }
 
-    /// Creates a folder whose parent exists; nothing if it is already there.
+    /// Creates a folder whose parent exists; nothing if it is already there. Not one whose name ends
+    /// with a dot or a blank (`named`).
     pub async fn create_dir(&self, dir: &str) -> Result<(), Error> {
         if self.taken(dir).await? {
             return Ok(());
         }
+        self.named(dir, None).await?;
         let (storage, parent) = self.locate(&source::parent(dir)).await?;
-        let h = self.queued("create_folder", dir, self.marked(storage.create_folder(parent, source::name(dir)))).await.map_err(error)?;
+        // Refused, a folder stays in the phone's listings, so its name is asked first, as a file's,
+        // and so is a place too far down (CARFAN).
+        if part::asked_first(dir) {
+            self.takes_name((&storage, parent), dir).await?;
+        }
+        let made = self.queued("create_folder", dir, self.marked(storage.create_folder(parent, source::name(dir)))).await;
+        #[cfg(test)]
+        let made = unexplained::answer(dir, made);
+        let h = match made {
+            Ok(h) => h,
+            Err(e) => return self.folder_not_made(dir, error(e)).await,
+        };
+        self.not_made.lock().unwrap().remove(dir);
         self.handles.lock().unwrap().insert(dir.to_string(), h);
         self.read_whole(dir, std::time::Duration::ZERO);
         Ok(())
@@ -636,12 +678,27 @@ impl Phone {
             let _saving = crate::save_lock::saving_on_phone(self, dest);
             return self.copy_over(path, dest, cancel).await;
         }
+        self.copy_free(path, dest, cancel).await
+    }
+
+    /// `path` copied as `dest`, a name just seen free: looked at again before the copy takes it.
+    async fn copy_free(&self, path: &str, dest: &str, cancel: &AtomicBool) -> Result<(), Error> {
+        self.named(dest, Some(path)).await?;
         let dir = source::parent(dest);
         if !self.clash(path, &dir).await? {
             let h = self.copy_object(path, &dir, cancel).await?;
             let place = async {
                 if source::name(dest) != source::name(path) {
-                    self.queued("rename", dest, self.storage_of(path).await?.rename(h, source::name(dest))).await.map_err(error)?;
+                    let named = async {
+                        self.not_come(dest).await?;
+                        self.give_name((&*self.storage_of(path).await?, h), dest, source::name(dest)).await
+                    };
+                    if let Err(e) = named.await {
+                        if !across::unanswering(&e) {
+                            self.remove_copy(&dir, source::name(path), h).await?;
+                        }
+                        return Err(e);
+                    }
                 }
                 self.handles.lock().unwrap().insert(dest.to_string(), h);
                 Ok(())
@@ -682,6 +739,7 @@ impl Phone {
             }
             let made = format!("{tmp}{name}");
             let moved = async {
+                self.not_come(dest).await?;
                 // Asked after the last `settle`: an object of someone else told meanwhile still
                 // leaves the folder unread at the next one.
                 let whole = self.complete.lock().unwrap().contains(&dir);
@@ -714,37 +772,8 @@ impl Phone {
         r
     }
 
-    /// Writes a file of `size` bytes from a stream, replacing one with the same name, deleted
-    /// first (MTP has no replace: Android refuses the name, other devices [Unverified]). A partial
-    /// file left by an error is deleted. `modified`: the date the phone gives the file (a copy
-    /// keeps its original's, DT), which MTP takes only with it, on Windows too (mtp-rs 0.39,
-    /// MT41); `None`: today.
-    pub async fn upload<S>(&self, path: &str, size: u64, modified: Option<std::time::SystemTime>, data: S) -> Result<(), Error>
-    where
-        S: futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Unpin + Send,
-    {
-        let there = self.taken(path).await?;
-        left::taken(&self.serial, path);
-        if there {
-            self.delete(path).await?;
-        }
-        let (storage, parent) = self.locate(&source::parent(path)).await?;
-        // mtp-rs takes each chunk as the phone takes the one before (back pressure).
-        let data = futures_util::StreamExt::inspect(data, |_| Waiting::moved(&self.serial));
-        let mut info = NewObjectInfo::file(source::name(path), size);
-        info.modified = modified.and_then(wire_date);
-        // The date first, in windows when that keeps it; the phone's turn held only while a
-        // transfer is in flight (`paced`).
-        match self.send_paced(&storage, parent, info, path, data, paced::PACING).await {
-            Ok(h) => {
-                self.handles.lock().unwrap().insert(path.to_string(), h);
-                Ok(())
-            }
-            Err((cause, partial)) => Err(self.not_uploaded(&storage, path, cause, partial).await),
-        }
-    }
-
-    /// Does the folder exist? (for cache maintenance).
+    /// Does the folder exist? (for cache maintenance). Answered from memory once the folder was
+    /// read (`locate`): it does not say whether the phone is still there (`stops`, P267).
     pub async fn check_dir(&self, dir: &str) -> Result<(), Error> {
         if dir.is_empty() { Ok(()) } else { self.locate(dir).await.map(|_| ()) }
     }
@@ -786,7 +815,13 @@ mod tests {
         let other = |d: &str| super::error(mtp_rs::Error::Other { detail: d.into() }).0;
         assert_eq!(other("HRESULT 0x800703e3: Operazione di I/O terminata"), "error-phone-disconnected");
         assert_eq!(other("HRESULT 0x802a0002: shut down"), "error-phone-disconnected");
-        assert_eq!(other("HRESULT 0x80070057: parameter"), "error-detail");
+        for (code, what) in [(55, "ERROR_DEV_NOT_EXIST"), (433, "ERROR_NO_SUCH_DEVICE"), (1167, "ERROR_DEVICE_NOT_CONNECTED")] {
+            assert_eq!(other(&format!("HRESULT {:#010x}: made up", 0x8007_0000u32 | code)), "error-phone-disconnected", "{what}");
+        }
+        for (code, what) in [(21, "ERROR_NOT_READY"), (22, "ERROR_BAD_COMMAND"), (31, "ERROR_GEN_FAILURE"), (87, "ERROR_INVALID_PARAMETER")] {
+            assert_eq!(other(&format!("HRESULT {:#010x}: made up", 0x8007_0000u32 | code)), "error-detail", "{what}");
+        }
+        assert_eq!(other("HRESULT 0x80004005: made up"), "error-detail", "E_FAIL");
     }
 
     /// Prova W5 on Windows (27/11): a 4 GiB file from the computer to the phone's FAT32 card ended
@@ -1250,6 +1285,30 @@ mod tests {
         assert_eq!(content.as_deref(), Some("photo"));
     }
 
+    /// Audit 30/12 T30c.2: folders one inside another past `MAX_DEPTH`, on a phone too: said, not gone
+    /// down for ever, on a device that could tell of folders without an end. On mtp-rs's virtual phone.
+    #[test]
+    fn folders_too_deep_are_not_gone_down() {
+        let _one = super::busy::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        let root = std::env::temp_dir().join(format!("eyecansee-deep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("X").join("a/".repeat(crate::source::MAX_DEPTH + 2))).unwrap();
+        // A made-up serial.
+        let serial = format!("eyecansee-test-deep-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.clone(), read_only: false };
+        let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() });
+        let phone = super::Phone::new(&serial);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let p = crate::transfer::Progress::default();
+        let walked = |dir: String| rt.block_on(phone.walk(&dir, &p)).map(|f| f.len()).map_err(|e| e.0);
+        let (whole, below) = (walked("Internal storage/X/".into()), walked("Internal storage/X/a/a/".into()));
+        drop((phone, rt));
+        unregister_virtual_device(device.location_id);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!((whole, below), (Err("error-too-deep"), Ok(crate::source::MAX_DEPTH)));
+    }
+
     /// DC4 (audit 27/11): a phone deletes a folder whole (`DeleteObject` is recursive), so a
     /// folder emptied by a move goes only once a listing just before finds it empty. On mtp-rs's
     /// virtual phone, made of folders of this computer: `X/` moved to this computer, with a photo
@@ -1267,8 +1326,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let (phone_dir, pc_dir) = (root.join("phone"), root.join("pc"));
         std::fs::create_dir_all(&pc_dir).unwrap();
-        // Large enough that the copy is still running when the late photo arrives.
-        for (file, len) in [("X/a.jpg", 8 << 20), ("X/b.jpg", 1), ("Y/c.jpg", 1), ("Y/hidden.jpg", 1)] {
+        // The first of three chunks: its copy waits half way until the late photo is there (`HALF_WAY`).
+        for (file, len) in [("X/a.jpg", 3 << 20), ("X/b.jpg", 1), ("Y/c.jpg", 1), ("Y/hidden.jpg", 1)] {
             std::fs::create_dir_all(phone_dir.join(file).parent().unwrap()).unwrap();
             std::fs::write(phone_dir.join(file), vec![7u8; len]).unwrap();
         }
@@ -1286,24 +1345,18 @@ mod tests {
         let phone = Store::Mtp(std::sync::Arc::new(super::Phone::new(&serial)));
         let pc = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(pc_dir.to_str().unwrap())).unwrap());
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let moved = |folder: &str, p: &Progress| {
+        let moved = async |folder: &str, p: &Progress| {
             let clip = Clip { op: phone.clone(), base: format!("mtp://{serial}/"), paths: vec![format!("Internal storage/{folder}/")], cut: true, text: String::new() };
-            rt.block_on(run(&clip, &pc, "/", "", &std::collections::HashMap::new(), p)).1
+            run(&clip, &pc, "/", "", &std::collections::HashMap::new(), p).await.1
         };
         let late = phone_dir.join("X/late.jpg");
         let p = Progress::default();
-        let (written, x) = std::thread::scope(|s| {
-            // `started` is set once the folder has been looked through, before the first file.
-            let writer = s.spawn(|| {
-                while p.started.get().is_none() {
-                    std::thread::yield_now();
-                }
-                std::fs::write(&late, b"taken while moving").is_ok()
-            });
-            let x = moved("X", &p);
-            (writer.join().unwrap(), x)
+        let x = rt.block_on(async {
+            let go = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+            let arriving = crate::transfer::tests::arrived_meanwhile(&p, &late, &go);
+            tokio::join!(crate::source::HALF_WAY.scope(go.clone(), moved("X", &p)), arriving).0
         });
-        let y = moved("Y", &Progress::default());
+        let y = rt.block_on(moved("Y", &Progress::default()));
         drop(phone);
         drop(rt);
         unregister_virtual_device(device.location_id);
@@ -1312,7 +1365,6 @@ mod tests {
         let left = p.left.lock().unwrap().clone();
         std::fs::remove_dir_all(&root).unwrap();
         println!("X: {x:?}, left {left:?}; Y: {y:?}");
-        assert!(written, "the late photo was written before the folder went (race lost: run again)");
         assert_eq!(found, [true, false, false, true, true, true], "late.jpg and hidden.jpg on the phone, a.jpg and b.jpg moved, a.jpg and c.jpg copied");
         assert_eq!(left, ["Internal storage/X/late.jpg"], "named at the end");
     }
@@ -1387,21 +1439,23 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let trash = format!("Internal storage/X/{TRASH_DIR}/");
         assert!(rt.block_on(op.names(&trash)).unwrap().is_empty(), "the phone open, its trash empty");
-        // Between the check and the deletion, b.jpg deleted from another thread, given the time
-        // to end: without the lock it ends in the trash about to go.
+        // Between the check and the deletion, b.jpg deleted from another thread, until it waits for
+        // the lock or, without it, ends in the trash about to go.
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let other = op.clone();
         crate::source::REMOVING.with(|h| {
             *h.borrow_mut() = Some(Box::new(move || {
-                std::thread::spawn(move || {
+                let waiting = || crate::source::TRASH_WAITS.load(std::sync::atomic::Ordering::SeqCst);
+                let before = waiting();
+                let deleting = std::thread::spawn(move || {
                     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
                     let _ = done_tx.send(rt.block_on(other.delete("Internal storage/X/b.jpg", Deletion::TrashFolder)));
                 });
-                std::thread::sleep(std::time::Duration::from_secs(2));
+                crate::test_wait::Wait::within(60).until("b.jpg waiting for the lock", || waiting() > before || deleting.is_finished());
             }))
         });
         let removed = rt.block_on(op.remove_empty_dir(&trash));
-        let deleted = done_rx.recv_timeout(std::time::Duration::from_secs(30));
+        let deleted = done_rx.recv_timeout(crate::test_wait::limit(60));
         drop(op);
         drop(rt);
         unregister_virtual_device(device.location_id);
@@ -1414,7 +1468,7 @@ mod tests {
 
     /// A phone made of the folders under `root` (mtp-rs's virtual phone), its serial and the
     /// `Store` that opens it; `unregister_virtual_device` with the first once done.
-    fn virtual_phone(root: &std::path::Path, what: &str) -> (u64, crate::source::Store) {
+    pub(super) fn virtual_phone(root: &std::path::Path, what: &str) -> (u64, crate::source::Store) {
         use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device};
         let serial = format!("eyecansee-test-{what}-{}", std::process::id());
         let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.to_path_buf(), read_only: false };

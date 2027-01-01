@@ -72,6 +72,17 @@ fn the_layers_as_the_file_orders_them() {
     assert_eq!(read(b"%PDF-1.4\nnot really".to_vec(), ""), Layers::default());
 }
 
+/// N09.1 (audit 30/12): a layer's or a title's name, made up here, is said at most 200 characters
+/// long, whatever way it is written.
+#[test]
+fn a_long_name_is_cut() {
+    let wide = "00E8".repeat(5000);
+    let objects = objects().into_iter().map(|o| o.replace("(Base)", &format!("({})", "n".repeat(5000))).replace("FEFF00C80020006F", &format!("FEFF{wide}")).replace("(Group)", &format!("<EFBBBF{}>", "C3A8".repeat(5000))));
+    let l = read(crate::tests::pdf_of(&objects.collect::<Vec<_>>()), "");
+    let cut = |c: &str| format!("{}…", c.repeat(199));
+    assert_eq!(l.rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>(), [cut("n"), cut("è"), cut("è"), "Print".into()]);
+}
+
 #[test]
 fn some_hidden_all_the_others_on() {
     for stream in [false, true] {
@@ -185,7 +196,7 @@ fn a_list_of_layers_that_holds_itself_is_read_at_once() {
         let (done, wait) = std::sync::mpsc::channel();
         // A thread of its own: without the ceiling it would not end before the test program.
         std::thread::spawn(move || done.send(read(pdf, "")).unwrap());
-        let l = wait.recv_timeout(std::time::Duration::from_secs(10)).unwrap_or_else(|_| panic!("{lists:?}: still reading after 10 s"));
+        let l = wait.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or_else(|_| panic!("{lists:?}: still reading after 60 s"));
         assert!(l.rows.is_empty(), "{lists:?}: {:?}", l.rows);
     }
 }

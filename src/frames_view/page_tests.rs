@@ -242,7 +242,7 @@ fn the_page_saved_stays_drawn_until_read() {
     let made = crate::tiff_file::rewrite::turn(&bytes, turned, Some(1)).unwrap();
     std::fs::write(folder("page-held", &[]).join("a.tif"), made).unwrap();
     h.app.held = crate::held::shown(&h.app.full, h.app.viewing, &path, turned);
-    h.app.on_replaced(&ctx, path.clone(), Ok(()));
+    h.app.on_replaced(&ctx, &h.app.base.clone(), path.clone(), Ok(()));
     let wait = crate::test_wait::Wait::new();
     while h.app.frame_shown(&path).is_none() || h.app.held.is_some() {
         h.frame(Vec::new());

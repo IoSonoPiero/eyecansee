@@ -32,6 +32,8 @@ The arrow ![More ways to save](icon://chevron-down) next to Save copy has two mo
 - ![Save as…](icon://file-output) **Save as…** (**Ctrl + Shift + S**): opens [Save as](save-as.md) with the result, to choose the name, the format and the folder. The editor waits under it: once the file is saved, it closes. If you opened the editor from the viewer, the viewer then goes to the new file; if you saved into another folder, it stays on the original, no longer marked as modified, and a message says where the new file is. If you close Save as without saving (Cancel, Esc or the window's ✕), even after a save that failed, you are back in the editor with your changes, still to save.
 - ![Overwrite the original…](icon://save) **Overwrite the original…**: writes the edited image over the original, after asking; the question says what the new file loses, as for the copy (the video of a motion photo, for example). The original goes to the trash, even when deleting for good is chosen in the [Options](options.md). If it cannot go to a trash, nothing is overwritten. The page stays open (unless **After saving** in the Options says to go back: then it closes, and the thumbnails keep the image selected, or the viewer shows it, as chosen there); a second Overwrite starts again from the original as it was opened and replaces what was written before, so only the true original is in the trash. See [Deleting and the trash](delete.md).
 
+Before writing over the original, EyeCanSee looks at the file again. If it has changed since you opened it in the editor, or since your last Overwrite (another program, or a rotation saved from the grid), nothing is written and a window says so: your changes stay in the editor, and **Save as…** in that window, or **Save copy**, puts them in a new file. The original stays as it is now. This is also so on phones and servers. A file whose content is the same, with only a new date, is saved as usual. A TIFF with several pages has its own rules, below.
+
 Overwrite is off for a new image, for a format EyeCanSee does not write back (HEIC, RAW…), in places where EyeCanSee never writes over a file (a folder opened through the file manager's gvfs link, a temporary copy made by Windows), and while the original itself is still being saved (for example a rotation saved from the viewer and still being sent to a phone). Pointing at it says why.
 
 At the bottom of the same menu, ![Options…](icon://settings) **Options…** opens the [Options](options.md) without leaving the editor, for example to change the main save button (below). While they are open, the editor's keys wait.
@@ -49,7 +51,7 @@ Where the original cannot be overwritten (a format EyeCanSee does not write back
 ## What the saved file keeps
 
 - A JPEG saved as JPEG keeps the quality it was saved with, so it is not compressed harder. An image of another format saved as JPEG is written at quality 95.
-- The metadata (EXIF, XMP, IPTC, colour profile, resolution) stay, with the new size, without the small previews of the original.
+- The metadata say the new size, and keep what the photo says of itself: the camera and the lens, the date, the exposure, the place, the title, the caption, the keywords, the author and the copyright, with the colour profile and the resolution.
 - An Ultra HDR photo from a phone stays HDR. The video of a motion photo is not kept, unless you only turned or flipped the photo. Neither is a depth map, nor the other images or data a phone photo may carry after the photo: the window before saving says so.
 - Every object, filter and crop is applied at full size.
 
@@ -73,6 +75,8 @@ Close, the window's ✕ or Esc first ask what to do:
 - **Don't save**: closes and forgets the changes.
 - **Cancel**: back to the page.
 
+Save also before you log out or shut down the computer: GNOME, and KDE with X11, close EyeCanSee without letting it ask (see [Rotating and flipping](rotate.md)).
+
 ## Copy to the clipboard
 
 ![Copy](icon://copy) **Copy** (**Ctrl + C**) puts the whole result, at full size, on the clipboard, to paste it into another program. Nothing is written to disk. With an object selected, **Ctrl + C** copies the object instead, to paste it in the editor (see [Editing an image](editor.md)); the Copy button always copies the result.
@@ -84,5 +88,7 @@ Other programs do not get a copy larger than about 16 MB on X11, nor on GNOME, w
 ## Phones and servers
 
 An image on a phone or a server is edited in a copy on this computer, and the status bar says so. The new file is kept on the computer first, then sent. If sending fails, it stays on the computer, and a window offers **Try again**, **Save as…** and **Open the folder**. While a file is still being sent, the next save waits for it: Save is greyed out, also in the question on closing, and pointing at it says why. See [Android phones](phone.md) and [Servers (FTP and SFTP)](servers.md).
+
+If you close EyeCanSee before the file has arrived, at the next start a window lists the changes still on this computer. **Save to the phone** or **Save to the server** sends the file where it belongs, and **Save as…** saves it wherever you like; with several files the two buttons are **Save** and **Save to a folder…**. **Delete…** deletes them for good, **Later** keeps them for next time. If the original has changed meanwhile, you choose **Replace** or **Save next to it**.
 
 A phone photo opened from File Explorer on Windows is a temporary copy made by Windows: Save copy goes straight to Save as… there.

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use eframe::egui::{ColorImage, Context};
 use tokio::sync::Notify;
 
-use crate::loader::{Msg, THUMB_SIDE, siblings};
+use crate::loader::{Msg, THUMB_SIDE, siblings_told};
 use crate::source::{self, File, Store};
 use crate::thumb_details::Read;
 use crate::thumb_memory::{self, Budget, Reservation};
@@ -67,9 +67,21 @@ pub(crate) struct ThumbQueue {
     /// for by the viewer meanwhile is not put behind every worker of the folder. Kept by the
     /// queues after it: it belongs to the worker, not to a queue.
     slow_waiter: bool,
+    /// Tests: the workers of this queue, and those with nothing to do (`idle`).
+    #[cfg(test)]
+    pub(crate) workers: usize,
+    #[cfg(test)]
+    idle: usize,
 }
 
 impl ThumbQueue {
+    /// Tests: nothing in the queue and every worker waiting: what was asked was made and sent, or
+    /// waits for a SLOW place (`slow`), the worker that asks for one in its line.
+    #[cfg(test)]
+    pub(crate) fn at_rest(&self) -> bool {
+        self.items.is_empty() && self.workers > 0 && self.idle == self.workers
+    }
+
     /// `Loader::set_thumb_queue`: `order` in place of the queue, with the files of this
     /// generation kept, or copied by `files` for a new one.
     pub(crate) fn replace(&mut self, generation: u64, order: Vec<usize>, files: impl FnOnce() -> Vec<File>) {
@@ -85,7 +97,13 @@ impl ThumbQueue {
         let making = if same { std::mem::take(&mut self.making) } else { HashSet::new() };
         let slow_waiter = self.slow_waiter;
         let taken = if same { self.taken } else { 0 };
-        *self = ThumbQueue { generation, items: order.into(), files, taken, slow: BTreeMap::new(), closed: false, asked, previewing, making, slow_waiter };
+        *self = ThumbQueue {
+            generation, items: order.into(), files, taken, slow: BTreeMap::new(), closed: false, asked, previewing, making, slow_waiter,
+            #[cfg(test)]
+            workers: self.workers,
+            #[cfg(test)]
+            idle: self.idle,
+        };
     }
 
     /// Whether `order` is the first queue with files of `generation`: `next_generation` gives
@@ -186,11 +204,18 @@ pub(crate) async fn thumb_worker(
         let start = std::time::Instant::now();
         log!("thumbnail {index} {:?}: started, {} bytes", file.path, file.size);
         // From the cache at once: a thumbnail already made never waits for a SLOW place.
+        let kept = send_cached(&base, &file, |img| {
+            queue.lock().unwrap().previewed(generation, index);
+            log!("thumbnail {index} {:?}: from the cache, in {:.2} s", file.path, start.elapsed().as_secs_f64());
+            send(generation, index, Ok(img))
+        });
+        match kept.await {
+            Some(true) => continue,
+            Some(false) => return, // window closed
+            None => {}
+        }
         // Then a preview inside the video: it never needs a SLOW place either.
-        let (found, how) = match cached(&base, &file).await {
-            None if decode::is_played(&file.path) => (preview(&op, &base, &file).await, "the preview inside the video"),
-            found => (found, "from the cache"),
-        };
+        let found = if decode::is_played(&file.path) { preview(&op, &base, &file).await } else { None };
         // A slow video leaves `previewing` when it waits for its turn (`wait_slow`).
         let slow = found.is_none() && slow_video(&op, &file.path);
         if !slow {
@@ -198,7 +223,7 @@ pub(crate) async fn thumb_worker(
         }
         let sent = match found {
             Some(img) => {
-                log!("thumbnail {index} {:?}: {how}, in {:.2} s", file.path, start.elapsed().as_secs_f64());
+                log!("thumbnail {index} {:?}: the preview inside the video, in {:.2} s", file.path, start.elapsed().as_secs_f64());
                 send(generation, index, Ok(img))
             }
             // Made after the pictures still queued: a phone video is copied whole first (8.8 s for
@@ -236,6 +261,8 @@ async fn idle(op: &Store, base: &str, queue: &Mutex<ThumbQueue>, send: &impl Fn(
         q.slow_waiter |= waiter;
         waiter
     };
+    #[cfg(test)]
+    let _idle = tests::Idle::new(queue);
     if !waiter {
         notified.await;
         return true;
@@ -334,18 +361,25 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File, read: Read) -
         return None;
     }
     let path = &file.path;
+    // A file read whole takes its turn with those of the thumbnails (`reading`), and one over half
+    // the RAM is not read: the grid asked for many together (audit 30/12 N01.d1).
+    let too_large = || thumb_memory::over_half(file.size, thumb_memory::ram());
     // A DWG or DXF whose thumbnail was made before its number was kept with it: read once.
     if crate::cad_convert::can_convert(path) {
         if read == Read::Start {
             return None;
         }
+        if too_large() {
+            return None;
+        }
+        let _turn = reading(base).reserve(file.size).await;
         let (bytes, name) = (op.read(path).await.ok()?, path.clone());
-        let drawing = tokio::task::spawn_blocking(move || crate::cad_meta::summary_of(&bytes, &name)).await.ok()?;
-        let info = crate::thumb_details::Info { drawing, ..Default::default() };
+        let (drawing, revision) = tokio::task::spawn_blocking(move || crate::cad_meta::summary_of(&bytes, &name)).await.ok()?;
+        let info = crate::thumb_details::Info { drawing, revision, ..Default::default() };
         thumbcache::save_info(base, file, &info);
         return Some(info);
     }
-    if crate::model::is_model(path) || crate::cad::is_cad(path) || crate::occt::needs_engine(path) || crate::magick_addon::needs(path) || decode::is_pdf(path) {
+    if without_pixels(path) {
         return Some(Default::default());
     }
     if decode::is_played(path) {
@@ -376,10 +410,13 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File, read: Read) -
         Some(bytes) => of(bytes).await.ok()?,
         None => crate::thumb_details::Info::default(),
     };
-    if info.pixels.is_none() && file.size > HEAD {
-        if read == Read::Start {
-            return None;
-        }
+    if info.pixels.is_none() && file.size > HEAD && read == Read::Start {
+        return None;
+    }
+    if info.pixels.is_none() && file.size > HEAD && !too_large() {
+        let _turn = reading(base).reserve(file.size).await;
+        #[cfg(test)]
+        let _held = tests::Held::new(base, file.size);
         info = of(op.read(path).await.ok()?).await.ok()?;
     }
     // Not all in what was read of it.
@@ -388,6 +425,12 @@ pub(crate) async fn file_info(op: &Store, base: &str, file: &File, read: Read) -
     }
     thumbcache::save_info(base, file, &info);
     Some(info)
+}
+
+/// Whether the file called `path` has no size in pixels to read: a model, a drawing, a PDF, one
+/// that needs an engine not there, or an encrypted one, which is never read.
+pub(crate) fn without_pixels(path: &str) -> bool {
+    crate::model::is_model(path) || crate::cad::is_cad(path) || crate::occt::needs_engine(path) || crate::magick_addon::needs(path) || decode::is_pdf(path) || decode::is_encrypted(path)
 }
 
 /// Whether the name `path` is that of a TIFF.
@@ -420,13 +463,13 @@ async fn count_pages(op: &Store, file: &File) -> Option<u32> {
 }
 
 /// How much of a photo is read for its details when its thumbnail is already made.
-const HEAD: u64 = 256 * 1024;
+pub(crate) const HEAD: u64 = 256 * 1024;
 
 /// A video's or a sound's details: from the metadata the panel read already, else read as the
 /// panel does (container and tracks, not the whole file) and kept for both. A phone on Windows
 /// without partial reads would copy the whole video first: nothing then (the viewer reads it
 /// when the video is opened). Without the video engine nothing is read either.
-async fn video_info(op: &Store, base: &str, file: &File) -> Option<crate::thumb_details::Info> {
+pub(crate) async fn video_info(op: &Store, base: &str, file: &File) -> Option<crate::thumb_details::Info> {
     let key = crate::video_read::meta_key(op, file).await;
     let (b, k) = (base.to_string(), key.clone());
     let saved = tokio::task::spawn_blocking(move || thumbcache::load_meta(&b, &k)).await.ok().flatten();
@@ -448,16 +491,35 @@ async fn video_info(op: &Store, base: &str, file: &File) -> Option<crate::thumb_
 async fn cached(base: &str, file: &File) -> Option<ColorImage> {
     let (base, file) = (base.to_string(), file.clone());
     tokio::task::spawn_blocking(move || {
-        thumbcache::load(&base, &file).or_else(|| {
+        let found = thumbcache::load(&base, &file).or_else(|| {
             let data = thumbcache::take(&file.path, file.size)?;
             thumbcache::save_data(&base, &file, data.clone());
             image::load_from_memory(&data).ok()
-        })
+        });
+        #[cfg(test)]
+        if found.is_some() {
+            let then = tests::AFTER_READ.lock().unwrap().take();
+            then.into_iter().for_each(|f| f());
+        }
+        found
     })
     .await
     .ok()
     .flatten()
     .map(decode::to_color_image)
+}
+
+/// The thumbnail of `file` in the cache given to `send`, and what `send` said; `None` if there is
+/// none. One read just before it was taken from the cache (Shift + F5, a photo saved) and sent
+/// after `Msg::Forgotten` stayed on the screen: read again if any was forgotten meanwhile.
+async fn send_cached(base: &str, file: &File, send: impl Fn(ColorImage) -> bool) -> Option<bool> {
+    loop {
+        let before = thumbcache::forgets();
+        let img = cached(base, file).await?;
+        if let Some(sent) = thumbcache::unless_forgotten(before, || send(img)) {
+            return Some(sent);
+        }
+    }
 }
 
 /// Is the queue still the one of `generation` (same folder, source open)?
@@ -509,20 +571,32 @@ async fn generate(op: &Store, base: &str, file: File, wanted: impl Fn() -> bool)
     let bytes = unless_unwanted(op, read, &wanted).await?;
     #[cfg(test)]
     let _held = tests::Held::new(base, file.size);
-    let (bytes, memory) = if picture { reserved(op, &file.path, bytes, thumb_memory::budget(), wanted).await? } else { (bytes, None) };
+    let (bytes, memory) = if picture {
+        reserved(op, &file.path, bytes, thumb_memory::budget(), wanted).await?
+    } else {
+        let memory = thumb_memory::budget().reserve(model_memory(file.size)).await;
+        if !wanted() {
+            return Err(NOT_WANTED.into());
+        }
+        (bytes, Some(memory))
+    };
     let base = base.to_string();
-    let (sibling, local) = (siblings(op.clone(), file.path.clone()), crate::occt::local(op, &file.path));
+    let (op, local) = (op.clone(), crate::occt::local(op, &file.path));
     tokio::task::spawn_blocking(move || {
         // Given back when the thumbnail is made, or the decoder fails or panics.
-        let _memory = memory;
+        let memory = PicturesMemory::holding(thumb_memory::budget(), if picture { 0 } else { model_memory(file.size) }, memory);
+        #[cfg(test)]
+        let _made = tests::Held::new(&format!("{base}made"), file.size);
         let img = if crate::model::is_model(&file.path) {
+            // The files next to it take as much, counted as each is read (audit 30/12, L30.8).
+            let sibling = siblings_told(op, file.path.clone(), |size| memory.add(model_memory(size)));
             crate::occt::from_file_as(local, crate::occt_engine::Use::Thumbnail, || decode::model_picture_with(&bytes, &file.path, THUMB_SIDE, THUMB_SIDE * 3 / 4, &sibling))?
         } else if crate::cad::is_cad(&file.path) {
-            let missed = missed(&base);
+            let (missed, sibling) = (missed(&base), siblings_told(op, file.path.clone(), |_| ()));
             let sibling = crate::cad_text::remembering(&missed, &file.path, &sibling);
             // Its number and revision kept with it, for the line under it (#144).
-            let info = |d: &crate::cad::Drawing| thumbcache::save_info(&base, &file, &crate::thumb_details::Info { drawing: d.summary.clone(), ..Default::default() });
-            image::DynamicImage::ImageRgba8(drawing(&bytes, &file.path, &sibling, thumb_memory::budget(), info)?)
+            let info = |d: &crate::cad::Drawing| thumbcache::save_info(&base, &file, &crate::thumb_details::Info { drawing: d.summary.0.clone(), revision: d.summary.1.clone(), ..Default::default() });
+            image::DynamicImage::ImageRgba8(drawing(&bytes, &file.path, &sibling, &memory, info)?)
         } else {
             let (img, own) = decode::thumbnail_sized(&bytes, &file.path, THUMB_SIDE)?;
             // The file is read now anyway: its details are kept with its thumbnail, for the line
@@ -559,12 +633,11 @@ async fn from_inside(op: &Store, base: &str, file: &File) -> Option<ColorImage> 
     .flatten()
 }
 
-/// A drawing's thumbnail, with the memory of the pictures next to it reserved in `budget` as each
+/// A drawing's thumbnail, with the memory of the pictures next to it reserved in `memory` as each
 /// is read and held until the drawing is drawn (audit 8/12 V8.1): before, a drawing reserved
 /// nothing, and as many as the workers (one per logical processor) each held up to a sheet of
 /// pictures (`cad_image::MAX_BYTES`) two or three times. `info` gets the drawing before it is drawn.
-fn drawing(bytes: &[u8], path: &str, sibling: crate::model::Sibling, budget: &Budget, info: impl FnOnce(&crate::cad::Drawing)) -> Result<image::RgbaImage, String> {
-    let memory = PicturesMemory::new(budget);
+fn drawing(bytes: &[u8], path: &str, sibling: crate::model::Sibling, memory: &PicturesMemory, info: impl FnOnce(&crate::cad::Drawing)) -> Result<image::RgbaImage, String> {
     let counted = |rel: &str| {
         let bytes = sibling(rel)?;
         if let Some(need) = crate::cad_image::memory(&bytes, rel) {
@@ -577,16 +650,22 @@ fn drawing(bytes: &[u8], path: &str, sibling: crate::model::Sibling, budget: &Bu
     decode::cad_render(&d, THUMB_SIDE, None)
 }
 
-/// The memory reserved for the pictures of a drawing, given back when it is dropped: the bytes,
-/// and the reservations that hold them.
+/// The memory reserved for a model or a drawing and the files next to it, given back when it is
+/// dropped: the bytes, and the reservations that hold them.
 struct PicturesMemory<'a> {
     budget: &'a Budget,
     held: std::cell::RefCell<(u64, Vec<Reservation>)>,
 }
 
 impl<'a> PicturesMemory<'a> {
+    #[cfg(test)]
     fn new(budget: &'a Budget) -> Self {
-        PicturesMemory { budget, held: Default::default() }
+        Self::holding(budget, 0, None)
+    }
+
+    /// With `first`, already reserved for `need` bytes: given back too while it waits for more (`add`).
+    fn holding(budget: &'a Budget, need: u64, first: Option<Reservation>) -> Self {
+        PicturesMemory { budget, held: std::cell::RefCell::new((need, first.into_iter().collect())) }
     }
 
     /// `need` more, waiting while there is no room (on a thread that may block, as
@@ -603,11 +682,21 @@ impl<'a> PicturesMemory<'a> {
         }
         let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
         let all = held.0.saturating_add(need);
-        log!("thumbnail of a drawing: waits for {} MiB of memory for its pictures", all >> 20);
+        log!("thumbnail of a model or a drawing: waits for {} MiB of memory for the files next to it", all >> 20);
         held.1.clear();
         let r = rt.block_on(self.budget.reserve(all));
         *held = (all, vec![r]);
     }
+}
+
+/// The memory that reading a model or a drawing of `size` bytes may take, reserved in #177's budget
+/// (audit 30/12, N56.d1: as many were read together as the processors, each up to some 8 GB): the
+/// formats that pack the most (3MF, a GLB with Draco) take some 60 times their file, and a small file
+/// may unpack to 16 MiB (`model_3mf::may_unpack`).
+// ponytail: one number for every format; an STL takes some 6 times its file, and waits for more
+// memory than it needs. By format, if folders of large STLs prove slow.
+fn model_memory(size: u64) -> u64 {
+    size.saturating_mul(64).max(16 << 20)
 }
 
 /// The files read whole by the thumbnails at the same time, by the size listed: at most 1 GiB, a
@@ -777,6 +866,10 @@ mod td3_phone;
 pub(super) mod tests {
     use super::*;
 
+    /// What the next thumbnail read from the cache does before it goes on, once: a test in a process
+    /// of its own (`own_folder`) holds it there.
+    pub(crate) static AFTER_READ: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+
     /// The files the thumbnails of a test (its own `base`) hold in memory, by their listed size:
     /// after every change, the bytes and the files held at that moment.
     pub(super) static HELD: Mutex<Vec<(String, u64, usize)>> = Mutex::new(Vec::new());
@@ -807,11 +900,33 @@ pub(super) mod tests {
         }
     }
 
-    /// Polls `fut` for about half a second: it must still be waiting.
-    async fn still_waiting<F: std::future::Future + Unpin>(fut: &mut F) {
-        for _ in 0..50 {
+    /// A worker counted among those with nothing to do (`ThumbQueue::at_rest`), until dropped.
+    pub(super) struct Idle<'a>(&'a Mutex<ThumbQueue>);
+
+    impl<'a> Idle<'a> {
+        pub(super) fn new(queue: &'a Mutex<ThumbQueue>) -> Self {
+            queue.lock().unwrap().idle += 1;
+            Idle(queue)
+        }
+    }
+
+    impl Drop for Idle<'_> {
+        fn drop(&mut self) {
+            self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).idle -= 1;
+        }
+    }
+
+    /// Polls `fut` until it is in the line for the memory of `budget`: it must go on waiting there.
+    async fn still_waiting<F: std::future::Future + Unpin>(fut: &mut F, budget: &Budget) {
+        let wait = crate::test_wait::Wait::new();
+        while budget.waiting() == 0 {
             assert!(futures_util::poll!(&mut *fut).is_pending());
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            wait.check(|| "the thumbnail waiting for memory".into());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            tokio::task::yield_now().await;
+        }
+        for _ in 0..10 {
+            assert!(futures_util::poll!(&mut *fut).is_pending());
             tokio::task::yield_now().await;
         }
     }
@@ -836,7 +951,7 @@ pub(super) mod tests {
 
             let all = budget.try_reserve(u64::MAX).unwrap();
             let mut waiting = Box::pin(reserved(&op, "a.png", b"first".to_vec(), &budget, || true));
-            still_waiting(&mut waiting).await;
+            still_waiting(&mut waiting, &budget).await;
             std::fs::write(dir.join("a.png"), b"second").unwrap();
             drop(all);
             let (bytes, memory) = waiting.await.unwrap();
@@ -845,7 +960,7 @@ pub(super) mod tests {
 
             let all = budget.try_reserve(u64::MAX).unwrap();
             let mut stale = Box::pin(reserved(&op, "a.png", b"first".to_vec(), &budget, || false));
-            still_waiting(&mut stale).await;
+            still_waiting(&mut stale, &budget).await;
             drop(all);
             assert_eq!(stale.await.unwrap_err(), NOT_WANTED);
             assert!(budget.try_reserve(u64::MAX).is_some(), "given back");
@@ -869,7 +984,8 @@ pub(super) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let size = 230 << 20;
-        std::fs::File::create(dir.join("huge.cr3")).unwrap().set_len(size).unwrap();
+        // Shorter than listed: only its start may be read, and on Windows 230 MB take their room.
+        std::fs::write(dir.join("huge.cr3"), vec![0; 2 * crate::view_memory::HEAD as usize]).unwrap();
         let file = File { path: "huge.cr3".into(), size, modified: String::new() };
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         source::BYTES_READ.with(|n| n.set(0));
@@ -882,8 +998,8 @@ pub(super) mod tests {
 
     /// Audit 16/12, D1: a link to `/dev/zero` or a FIFO named as a picture, listed with size 0,
     /// gives its thumbnail and the viewer an error at once. Before, both read it whole:
-    /// `/dev/zero` until the memory ran out, the FIFO waiting for ever (its worker held). A time
-    /// limit on each, and the test run inside a memory limit when it fails.
+    /// `/dev/zero` until the memory ran out, the FIFO waiting for ever (its worker held): each is
+    /// left when it goes on (`store_tests::ended`).
     #[cfg(target_os = "linux")]
     #[test]
     fn a_device_or_a_fifo_named_as_a_picture_gives_no_thumbnail() {
@@ -893,24 +1009,22 @@ pub(super) mod tests {
         crate::source::store_tests::not_files(&dir);
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-        fn limit<F: std::future::Future>(f: F) -> tokio::time::Timeout<F> {
-            tokio::time::timeout(std::time::Duration::from_secs(1), f)
-        }
+        use crate::source::store_tests::ended;
         // What went wrong, said after the runtime is let go: a panic inside it would wait for
         // the read held by the FIFO.
         let wrong = |what: String, ended: Option<bool>| match ended {
             Some(true) => None,
             Some(false) => Some(format!("{what}: read")),
-            None => Some(format!("{what}: still reading after 1 s")),
+            None => Some(format!("{what}: did not end")),
         };
         let wrongs = rt.block_on(async {
             let mut wrongs = Vec::new();
             for name in ["zero.jpg", "fifo.jpg"] {
                 let file = File { path: name.into(), size: 0, modified: String::new() };
-                let thumbnail = limit(read_picture(&op, &file, &Budget::new(2 << 30))).await;
-                wrongs.push(wrong(format!("{name}, thumbnail"), thumbnail.ok().map(|r| r.is_err())));
-                let viewer = limit(crate::view_memory::read(&op, name, Some(&file), crate::view_memory::Use::View, false)).await;
-                wrongs.push(wrong(format!("{name}, viewer"), viewer.ok().map(|r| r.is_err())));
+                let thumbnail = ended(read_picture(&op, &file, &Budget::new(2 << 30))).await;
+                wrongs.push(wrong(format!("{name}, thumbnail"), thumbnail.map(|r| r.is_err())));
+                let viewer = ended(crate::view_memory::read(&op, name, Some(&file), crate::view_memory::Use::View, false)).await;
+                wrongs.push(wrong(format!("{name}, viewer"), viewer.map(|r| r.is_err())));
             }
             wrongs.into_iter().flatten().collect::<Vec<_>>()
         });
@@ -943,6 +1057,65 @@ pub(super) mod tests {
         let over: Vec<_> = held.iter().filter(|(mib, files)| *files > 1 && *mib > 1024).collect();
         assert!(over.is_empty(), "more than 1 GiB held by several files at once (MiB, files): {over:?}");
         assert!(most.is_some_and(|n| n >= 2), "never two at once: {held:?}");
+    }
+
+    /// Audit 30/12, N01.d1: the files read whole for their details count among those read at once too,
+    /// and one over half of the memory is not read. Made-up TIFFs, the size after the start read, listed
+    /// as 600 MiB and as more than any RAM.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn files_read_whole_for_their_details_take_turns() {
+        if crate::audit_family_1::own_folder("thumb_queue::tests::files_read_whole_for_their_details_take_turns") {
+            return;
+        }
+        let mut tiff = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(40, 10).write_to(&mut tiff, image::ImageFormat::Tiff).unwrap();
+        let mut far = tiff.into_inner();
+        let first = u32::from_le_bytes(far[4..8].try_into().unwrap()) as usize;
+        let directory = far[first..].to_vec();
+        far.resize(600_000, 0);
+        far[4..8].copy_from_slice(&600_000u32.to_le_bytes());
+        far.extend_from_slice(&directory);
+        let base = "test-details-whole://";
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().unwrap();
+        rt.block_on(async {
+            let op = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
+            let listed = |i: u64| File { path: format!("{i}.tif"), size: if i == 3 { 1 << 60 } else { 600 << 20 }, modified: i.to_string() };
+            for i in 0..4 {
+                op.write(&listed(i).path, far.clone()).await.unwrap();
+                thumbcache::save(base, &listed(i), &image::DynamicImage::new_rgb8(40, 20));
+            }
+            assert!(thumbcache::written(crate::test_wait::limit(60)));
+            let store = Store::Dal(op);
+            let files: Vec<File> = (0..4).map(listed).collect();
+            futures_util::future::join_all(files.iter().map(|f| file_info(&store, base, f, Read::Whole))).await;
+        });
+        let held: Vec<(u64, usize)> = HELD.lock().unwrap().iter().filter(|h| h.0 == base).map(|h| (h.1 >> 20, h.2)).collect();
+        assert_eq!(held.iter().filter(|h| h.1 == 1 && h.0 == 600).count(), 3, "each of the three read once: {held:?}");
+        assert!(held.iter().all(|h| h.1 <= 1 && h.0 <= 600), "together, or the one too large read: {held:?}");
+    }
+
+    /// Audit 30/12, N56.d1: a model takes many times its file while it is read, and nothing of it was
+    /// counted: a folder of large ones had as many read together as the processors. Four made-up
+    /// ones of a triangle, listed as 250 MiB (all four within the 1 GiB of the files read at once):
+    /// what one needs is over half of what the thumbnails may take, so never two at the same time.
+    #[test]
+    fn large_models_are_not_read_together() {
+        let dir = crate::test_folders::Scratch::new("thumb-models");
+        for i in 0..4 {
+            std::fs::write(dir.join(format!("{i}.obj")), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        }
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let base = "test-models-n56-d1://";
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_time().build().unwrap();
+        let listed = |i: u32| File { path: format!("{i}.obj"), size: 250 << 20, modified: i.to_string() };
+        let made = rt.block_on(futures_util::future::join_all((0..4).map(|i| generate(&op, base, listed(i), || true))));
+        assert!(made.iter().all(Result::is_ok), "{:?}", made.iter().filter_map(|r| r.as_ref().err()).collect::<Vec<_>>());
+        let together = HELD.lock().unwrap().iter().filter(|h| h.0 == format!("{base}made")).map(|h| h.2).max();
+        // One, but on a computer with more than 128 GB.
+        let fit = (thumb_memory::ram() / 4 / ((250 * 64) << 20)).max(1) as usize;
+        assert!(together.is_some_and(|n| n <= fit), "{together:?} read together");
+        assert!(model_memory(1) >= 16 << 20 && model_memory(250 << 20) == (250 * 64) << 20 && model_memory(u64::MAX) == u64::MAX);
     }
 
     /// Audit 2.29 (c): the thumbnails of files in Android's trash (in `listing.trashed`, not in
@@ -987,7 +1160,7 @@ pub(super) mod tests {
     /// file here is listed as 2 GiB and held, its reading reserved, before anything of it is read.
     #[test]
     fn a_big_file_of_one_source_holds_no_other_back() {
-        use std::time::{Duration, Instant};
+        use std::time::Instant;
         let dir = std::env::temp_dir().join(format!("thumb-v7-sources-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1003,15 +1176,16 @@ pub(super) mod tests {
             let wait = Mutex::new(wait);
             let wanted = move || {
                 let _ = inside.send(());
-                let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(10));
+                let _ = wait.lock().unwrap().recv();
                 true
             };
             generate(&server, "test-v7-server://", big, wanted).await
         });
-        reserved.recv_timeout(Duration::from_secs(10)).expect("the big file's reading reserved");
+        reserved.recv_timeout(crate::test_wait::limit(60)).expect("the big file's reading reserved");
         let t = Instant::now();
+        // The big one is held until `go` is dropped, however long the small one takes.
         let small = File { path: "a.png".into(), size, modified: "v7-small".into() };
-        let other = rt.block_on(async { tokio::time::timeout(Duration::from_secs(5), generate(&op, "test-v7-disk://", small, || true)).await });
+        let other = rt.block_on(async { tokio::time::timeout(crate::test_wait::limit(60), generate(&op, "test-v7-disk://", small, || true)).await });
         let took = t.elapsed();
         drop(go);
         let _ = rt.block_on(held);
@@ -1022,19 +1196,19 @@ pub(super) mod tests {
     /// Audit V.7 (27/11): a thumbnail no longer wanted (another folder opened) was read to its
     /// end: a big file of a server held the thumbnails back for minutes. A disk's or a server's
     /// read is left as soon as the thumbnail is no longer wanted (a phone's never: a read let go
-    /// half way leaves it answering nothing, V.1). The test server sends this file in 32 s: a wide
-    /// bound still tells (audit P.3, a busy machine).
+    /// half way leaves it answering nothing, V.1). The test server sends one piece of this file and
+    /// no other: read on, it would never end (audit P.3).
     #[test]
     fn a_read_no_longer_wanted_is_left() {
-        use std::time::{Duration, Instant};
-        let (target, _) = crate::ftp::tests::fake::start();
+        let (target, seen) = crate::ftp::tests::fake::start();
         let op = Store::Ftp(crate::ftp::Server::shared(target));
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let file = File { path: "slow/a.png".into(), size: 1 << 20, modified: "v7-slow".into() };
-        let start = Instant::now();
-        let r = rt.block_on(generate(&op, "test-v7-slow://", file, || start.elapsed() < Duration::from_millis(300)));
-        let took = start.elapsed();
-        assert!(took < Duration::from_secs(10), "read on for {took:?} after the thumbnail was no longer wanted: {r:?}");
+        seen.steps.give();
+        // No longer wanted once the first piece came and the second is on its way.
+        let wanted = || !seen.steps.held();
+        let left = rt.block_on(async { tokio::time::timeout(crate::test_wait::limit(60), generate(&op, "test-v7-slow://", file, wanted)).await });
+        let r = left.expect("read on after the thumbnail was no longer wanted");
         assert_eq!(r.err().as_deref(), Some(NOT_WANTED));
     }
 
@@ -1055,6 +1229,23 @@ pub(super) mod tests {
         acadrust::DxfWriter::new(&doc).write_to_vec().unwrap()
     }
 
+    /// C30b.1: the fonts of a drawing are read for its thumbnail too, by all the workers together:
+    /// one made on purpose (68 KB, 1000 characters over one zone) took 60 MB for each of them.
+    #[test]
+    fn c30b_1_the_fonts_of_a_thumbnail() {
+        use crate::cad::heavy_tests::{font, styled};
+        let (font, reads) = (font(1000, 60_000), std::cell::Cell::new(0));
+        let next = |n: &str| {
+            reads.set(reads.get() + usize::from(n == "big.shx"));
+            (n == "big.shx").then(|| font.clone())
+        };
+        let file = styled(&["big.shx".into(), "./big.shx".into()]);
+        let budget = Budget::new(1 << 30);
+        let (r, held) = crate::test_alloc::peak(|| drawing(file.as_bytes(), "a.dxf", &next, &PicturesMemory::new(&budget), |_| {}).map(|_| ()));
+        assert_eq!((r, reads.get()), (Ok(()), 1));
+        assert!(held < 8 << 20, "{} MB held", held >> 20);
+    }
+
     /// Audit 8/12 V8.1: the thumbnail of a drawing reserved no memory for the pictures next to
     /// it, so as many drawings as the workers each held a sheet of them. Three pictures: while
     /// the drawing is drawn, the memory of each (`cad_image::memory`) is reserved; then given back.
@@ -1072,7 +1263,7 @@ pub(super) mod tests {
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let _rt = rt.enter();
         let mut seen = None;
-        let img = drawing(&drawing_of(&names), "a.dxf", &sibling, &budget, |_| seen = Some(budget.free())).unwrap();
+        let img = drawing(&drawing_of(&names), "a.dxf", &sibling, &PicturesMemory::new(&budget), |_| seen = Some(budget.free())).unwrap();
         assert_eq!(img.width().max(img.height()), THUMB_SIDE);
         let reserved = u64::from(total - seen.unwrap()) * MIB;
         assert!(reserved >= 3 * one, "{} MiB reserved for three pictures of {} MiB each", reserved / MIB, one / MIB);

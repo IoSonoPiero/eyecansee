@@ -50,7 +50,7 @@ fn double_click(h: &mut Harness, at: Pos2) -> String {
     made.join(", then ")
 }
 
-/// For the message of the live test when a click does not do its part (SCW, 23/12: in winvm the
+/// For the message of the live test when a click does not do its part (SCW, 23/12: on Windows 11 the
 /// first-start window was over the page and the test said only "the word selected"): what is over
 /// `at`, the windows open, the viewer's picture, and what there is of the PDF at `path`.
 fn seen(h: &Harness, path: &str, at: Pos2) -> String {
@@ -88,6 +88,29 @@ fn open_pdf(h: &mut Harness, i: usize) -> String {
     let path = h.app.files()[i].path.clone();
     h.until(|a| a.zoom_of == a.viewing && a.pdf.docs.get(&path).is_some_and(|o| !o.on_screen.is_empty() && o.on_screen.iter().all(|(p, _)| o.text.pages.contains_key(&(*p as u32)) || o.text.old_engine)), "the PDF and the text of its pages on screen");
     path
+}
+
+/// The text selected goes to where the button is let go, also when the last move of the drag comes in
+/// one frame with it and the pointer goes on: the selection stopped at the move before.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn selected_to_where_it_is_let_go_in_a_slow_frame() {
+    if own_folder_with("pdf_select_view::tests::selected_to_where_it_is_let_go_in_a_slow_frame", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+        return;
+    }
+    let dir = folder("pdf-select-slow", &[]);
+    std::fs::write(dir.join("a.pdf"), fake::file(3, None)).unwrap();
+    let mut h = Harness::new(&dir);
+    let a = open_pdf(&mut h, 0);
+    let [from, near, to, past] = [0, 5, 15, 18].map(|i| on_char(&h.app, &a, 0, i, i != 0));
+    for e in [Event::PointerMoved(from), button(from, true), Event::PointerMoved(near)] {
+        h.frame(vec![e]);
+    }
+    assert_eq!(selected(&h.app, &a).as_deref(), Some("Page 1"));
+    h.frame(vec![Event::PointerMoved(to), button(to, false), Event::PointerMoved(past)]);
+    h.frame(Vec::new());
+    assert_eq!(selected(&h.app, &a).as_deref(), Some("Page 1 of a fake"));
+    assert!(!h.app.pdf.docs[&a].select.dragging, "the drag goes on");
 }
 
 /// PDF22 (#425), Piero's choices of 7/12: dragging over the text selects it, Ctrl+C copies it (not

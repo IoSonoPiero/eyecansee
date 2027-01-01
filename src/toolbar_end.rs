@@ -132,7 +132,7 @@ impl App {
             .desired_width(width.unwrap_or(available));
         let out = address.show(ui);
         crate::address_complete::paint(ui, &out, &self.address);
-        let response = out.response.response;
+        let response = out.response.response.accessible_name(self.i18n.t("bm-address"));
         // The Enter is taken here: left to the grid drawn after, it opened the selected file
         // (an address that does not open left the viewer on it).
         if response.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter)) {
@@ -177,16 +177,19 @@ impl App {
         if copy {
             ui.ctx().copy_text(crate::address::without_password(&self.address));
         }
-        if paste {
+        // Not while the viewer's image is going on the clipboard (`clipboard_taken`).
+        if paste && !self.clipboard_taken() {
             self.address.clear();
             ui.ctx().memory_mut(|m| m.request_focus(address_id()));
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            self.request_paste(ui.ctx());
         }
         if self.viewing.is_none() {
             let desc = self.settings.sort_desc;
             let (by, flip) = sort_buttons(ui, &self.i18n, (self.settings.sort_by, sort), desc);
-            if by != self.settings.sort_by || flip {
-                self.set_sort(by, desc != flip);
+            // The order already there too, clicked: back to it from that by resolution.
+            let by = by.filter(|by| *by != self.settings.sort_by || self.grid_shown.by_pixels.is_some());
+            if by.is_some() || flip {
+                self.set_sort(by.unwrap_or(self.settings.sort_by), desc != flip);
             }
             if view_button(ui, &self.i18n, self.settings.view) {
                 self.act = Some(Act::View(self.settings.view.other()));
@@ -205,22 +208,25 @@ fn clip_buttons(ui: &mut egui::Ui, i18n: &I18n) -> (bool, bool) {
     (copy, paste)
 }
 
-/// The sort drop-down (`width` wide) and direction: the order chosen and whether the direction
-/// was clicked.
-fn sort_buttons(ui: &mut egui::Ui, i18n: &I18n, (mut by, width): (SortBy, f32), desc: bool) -> (SortBy, bool) {
+/// The sort drop-down (`width` wide) and direction: the order clicked, if any, and whether the
+/// direction was.
+fn sort_buttons(ui: &mut egui::Ui, i18n: &I18n, (mut by, width): (SortBy, f32), desc: bool) -> (Option<SortBy>, bool) {
+    let mut chosen = None;
     egui::ComboBox::from_id_salt("sort")
         .width(width)
         .selected_text(i18n.t(by.label()))
         .show_list(ui, |ui| {
             for b in SortBy::ALL {
-                crate::confirm::choice(ui, &mut by, b, i18n.t(b.label()));
+                if crate::confirm::choice(ui, &mut by, b, i18n.t(b.label())).clicked() {
+                    chosen = Some(b);
+                }
             }
         })
         .response
         .on_hover_text(i18n.t("sort-by"));
     let arrow = icons::button(ui, if desc { icons::Line::SortDesc } else { icons::Line::SortAsc });
     let flip = ui.add(arrow).on_hover_text(i18n.t(if desc { "sort-desc" } else { "sort-asc" })).clicked();
-    (by, flip)
+    (chosen, flip)
 }
 
 /// The other view of the grid (#449), its icon and what it is: whether it was clicked.
@@ -260,6 +266,34 @@ mod tests {
     /// egui's default style: padding and spacing 8, slider 100.
     fn default_parts() -> TailParts {
         TailParts::new(8.0, 8.0, 100.0)
+    }
+
+    /// Audit 30/12 N39.d2: in a window where what follows the address goes on a second row, that row is
+    /// whole in the first frame of the grid after the viewer, whose toolbar has one row.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_second_row_there_at_once_after_the_viewer() {
+        if crate::audit_family_1::own_folder("toolbar_end::tests::the_second_row_there_at_once_after_the_viewer") {
+            return;
+        }
+        let dir = crate::audit_family_1::folder("second-row", &["a.png", "b.png"]);
+        let mut h = crate::audit_family_1::Harness::new(&dir);
+        h.keep_painted = true;
+        let sort = h.app.i18n.t(h.app.settings.sort_by.label());
+        let place = |h: &crate::audit_family_1::Harness| h.painted.iter().find(|(t, _)| *t == sort).map(|(_, r)| r.top());
+        h.until(|a| a.files().len() == 2, "the grid");
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        let one = place(&h).expect("the sorting in the toolbar");
+        h.size.x = 800.0;
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        assert!(place(&h).is_some_and(|two| two > one + 10.0), "not on a second row");
+        assert!(h.visible(&sort), "the second row cut in the grid itself");
+        h.app.activate(0);
+        h.until(|a| a.viewing == Some(0) && a.zoom_of == a.viewing, "the viewer");
+        assert_eq!(place(&h), None, "the sorting in the viewer's toolbar");
+        h.app.close_viewer();
+        h.frame(Vec::new());
+        assert!(h.visible(&sort), "the second row cut in the first frame: {:?}", place(&h));
     }
 
     /// The sum, part by part: Copy and Paste 29 wide each (13 + 8 + 8), not the 64 points kept
@@ -302,7 +336,7 @@ mod tests {
     /// stand-in as wide as the bar's left part, at 100 % and 110 %, in the viewer and in the grid,
     /// from a 1400 px window down to 400 px: nothing past the right edge, the last item at the
     /// right edge (on the third row too, in a 400 px window at 110 %), the field at least `FIELD_MIN` wide when what follows is on its row, which it
-    /// is in a 1400 px window at 110 % (warmachinew).
+    /// is in a 1400 px window at 110 % (a Windows laptop).
     #[test]
     fn real_window() {
         let ctx = egui::Context::default();

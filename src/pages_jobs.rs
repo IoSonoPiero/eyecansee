@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use crate::frames::{Pages, Sequence};
 use crate::kept::Kept;
+use crate::replace::seen::Seen;
 use crate::save_stop::Stop;
 use crate::source::{self, Deletion, Error, Store};
 use crate::tiff_file::rewrite::{self, Piece};
@@ -159,6 +160,7 @@ pub(crate) async fn extract(op: &Store, path: &str, file: Arc<Sequence>, keep: V
 /// chosen may not be these.
 pub(crate) async fn remove(op: &Store, base: &str, path: &str, file: Arc<Sequence>, keep: Vec<usize>, how: Deletion) -> Result<(), (Error, Option<Box<Kept>>)> {
     let alone = |e| (e, None);
+    let seen = Seen::of(op, path).await;
     let now = match crate::open_copy::kept(op, path).await {
         Some(bytes) => bytes,
         None => op.read(path).await.map_err(alone)?,
@@ -166,9 +168,9 @@ pub(crate) async fn remove(op: &Store, base: &str, path: &str, file: Arc<Sequenc
     if !matches!(&*file, Sequence::Pages(p) if p.with_file(|f| f == now)) {
         return Err(alone((CHANGED, source::name(path).to_string())));
     }
-    drop(now);
+    let seen = seen.read(now).await.map_err(alone)?.1;
     let data = made(file, keep, true).await.map_err(alone)?;
-    crate::kept::replace(op, base, path, data, how).await
+    crate::kept::replace(op, base, path, data, how, &seen).await
 }
 
 #[cfg(test)]

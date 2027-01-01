@@ -11,7 +11,7 @@ L'editor è una pagina a sé dove disegni su un'immagine, copri i dati sensibili
 - **File > Nuova immagine…** (**Ctrl + N**) apre un'immagine vuota nell'editor. Vedi [Nuova immagine](new-image.md).
 - **File > Apri dagli appunti** apre nell'editor un'immagine copiata in un altro programma. Vedi [Nuova immagine](new-image.md).
 
-L'editor lavora su un'immagine alla volta. Con più immagini selezionate queste voci sono spente; per girare più immagini insieme usa [Ruotare e riflettere](rotate.md) o [Convertire e ridimensionare le immagini](convert.md). Sono spente anche per un'immagine animata, nella griglia come nel visore, perché si salverebbe solo la prima.
+L'editor lavora su un'immagine alla volta. Con più immagini selezionate queste voci sono spente; per girare più immagini insieme usa [Ruotare e riflettere](rotate.md) o [Convertire e ridimensionare le immagini](convert.md). Sono spente anche per un'immagine animata, nella griglia come nel visore, perché si salverebbe solo la prima immagine.
 
 Un **TIFF con più pagine** si modifica una pagina alla volta: dal visore la pagina mostrata, dalla griglia la prima. La barra di stato dice quale, per esempio **Pagina 1 di 5**. Per modificare un'altra pagina chiudi l'editor, vai a quella pagina nel visore e aprilo di nuovo. Il file salvato ha tutte le pagine: vedi [Salvare un'immagine modificata](editor-save.md).
 
@@ -95,8 +95,8 @@ Da sapere:
 
 - **Annulla** (**Ctrl + Z**) riporta l'immagine alla dimensione che aveva, in un passo. Ridimensionare di nuovo riparte sempre dall'originale, così l'immagine non perde qualità due volte.
 - Con l'immagine ruotata di un angolo (vedi [Ruotare e ritagliare](editor-crop.md)) le proporzioni restano quelle: cambiandole verrebbe deformata.
-- La nuova dimensione va nei metadati del file salvato; il resto dei metadati resta. Una foto Ultra HDR resta HDR.
-- Al massimo 20000 pixel per lato. Per ridimensionare molte immagini insieme usa [Convertire e ridimensionare le immagini](convert.md).
+- La nuova dimensione va nei metadati del file salvato, con la fotocamera, la data, il luogo e il resto elencato in [Salvare un'immagine modificata](editor-save.md). Una foto Ultra HDR resta HDR.
+- Al massimo 20000 pixel per lato e 200 megapixel in tutto (o quanti ne ha la foto, se sono di più). Per ridimensionare molte immagini insieme usa [Convertire e ridimensionare le immagini](convert.md).
 
 ## Muoversi nell'immagine
 

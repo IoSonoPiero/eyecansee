@@ -1,6 +1,5 @@
-# Managing servers: the two made-up servers.
+# Crop: the Server manager window, with the two made-up servers.
 open /home/demo/Pictures/Holiday
-width 1000
 3 act servers
-5 shot
+5 shot server-manager 244 186 712 428
 5.5 end

@@ -69,7 +69,7 @@ impl Window {
 
 /// `deg` between -180 and 180, as the slider has it.
 fn within(deg: f32) -> f32 {
-    (deg + 180.0).rem_euclid(360.0) - 180.0
+    if deg.abs() <= 180.0 { deg } else { (deg + 180.0).rem_euclid(360.0) - 180.0 }
 }
 
 /// Proportions and the two ready-made crops. `true` if the crop must be made again.
@@ -82,16 +82,18 @@ fn crop_controls(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> bool {
         Aspect::Custom => t("rc-custom"),
     };
     let before = (w.aspect, w.custom, w.swapped, w.follow);
-    ui.label(t("rc-crop"));
+    let crop = ui.label(t("rc-crop"));
     egui::ComboBox::from_id_salt("rc-aspect").selected_text(label(w.aspect)).show_list(ui, |ui| {
         for a in ASPECTS {
             crate::confirm::choice(ui, &mut w.aspect, a, label(a));
         }
-    });
+    })
+    .response
+    .labelled_by(crop.id);
     if w.aspect == Aspect::Custom {
-        ui.add(crate::human::decimals(egui::DragValue::new(&mut w.custom[0]).range(1.0..=100.0).speed(0.05), i18n));
+        ui.add(crate::human::decimals(egui::DragValue::new(&mut w.custom[0]).range(1.0..=100.0).speed(0.05), i18n)).accessible_name(t("batch-size-width"));
         ui.label(":");
-        ui.add(crate::human::decimals(egui::DragValue::new(&mut w.custom[1]).range(1.0..=100.0).speed(0.05), i18n));
+        ui.add(crate::human::decimals(egui::DragValue::new(&mut w.custom[1]).range(1.0..=100.0).speed(0.05), i18n)).accessible_name(t("batch-size-height"));
     }
     let square = matches!(w.aspect, Aspect::Free | Aspect::Ratio(1, 1));
     let swap = ui.add_enabled(!square, icons::button(ui, Line::Swap)).on_hover_text(t("rc-swap")).on_disabled_hover_text(format!("{}\n{}", t("rc-swap"), t("rc-swap-off")));
@@ -145,6 +147,8 @@ mod tests {
         assert!(w.set_angle(180.1));
         assert!((w.doc.angle + 179.9).abs() < 1e-3, "{}", w.doc.angle);
         assert!(w.set_angle(-540.0) && w.doc.angle == -180.0);
+        // The right end of the slider stays there.
+        assert!(w.set_angle(180.0) && w.doc.angle == 180.0, "{}", w.doc.angle);
         assert!(w.set_angle(0.0));
         assert_eq!(w.doc.crop, whole);
     }

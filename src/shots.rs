@@ -181,6 +181,8 @@ fn act(name: &str) -> Act {
         "batch" => Act::Batch(None),
         "resize" => Act::ResizeCustom(None),
         "duplicates" => Act::Duplicates(None),
+        "encrypt" => Act::Encrypt(None),
+        "decrypt" => Act::Decrypt(None),
         "slideshow" => Act::Slideshow(None),
         "options" => Act::Options,
         "servers" => Act::Servers,
@@ -218,6 +220,8 @@ impl crate::App {
     pub(crate) fn shots_input(&mut self, raw: &mut egui::RawInput) {
         RUN.with_borrow_mut(|run| {
             let Some(run) = run else { return };
+            // On a virtual screen nothing gives the window the keyboard: Tab moved nothing there.
+            raw.focused = true;
             raw.events.append(&mut run.queue);
             raw.events.push(Event::ModifiersChanged(run.mods));
         });
@@ -460,9 +464,10 @@ mod tests {
         assert!(network_line("open /home/demo").is_empty());
     }
 
+    /// The serial given is made up too.
     #[test]
     fn serial_made_up() {
-        assert_eq!(made_up("mtp://R5CT21ABC/Internal storage/DCIM/".into()), "mtp://ABCD1234EFGH/Internal storage/DCIM/");
+        assert_eq!(made_up("mtp://FAKE0000TEST/Internal storage/DCIM/".into()), "mtp://ABCD1234EFGH/Internal storage/DCIM/");
         assert_eq!(made_up("/home/demo/".into()), "/home/demo/");
     }
 }

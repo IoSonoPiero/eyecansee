@@ -7,13 +7,15 @@ libde265, dav1d and ImageMagick are built at the same version for the AppImage
 (tools/build-appimage.sh), the Flatpak (its manifest) and, for dav1d, the video engine
 (tools/build-mpv-linux.sh); ImageMagick's version is also the official Windows build's
 (.github/actions/windows-deps) and that of the ImageMagick component for Windows (src/component.rs,
-MAGICK_WINDOWS: the same version and a build number of ours, "7.1.2-37-1"). OCCT, the CAD engine, is built from the same archive on Linux and
+MAGICK_WINDOWS: the same version and a build number of ours, "7.1.2-38-1"; COMPONENT_WAITS while it
+is still to be made again). OCCT, the CAD engine, is built from the same archive on Linux and
 Windows. PDFium, in the PDF engine, is the same version on Linux and Windows (tools/build-pdf-engine-*)
 and in the two PDF components of src/component.rs ("8206-1": its version and a build number of ours;
 the SHA-256 of the two systems' files differ: not compared). Each file writes its own version and
 SHA-256: nothing else kept them the same (audit 7.14).
 Run by ci.yml at every push.
 """
+import os
 import pathlib
 import re
 import sys
@@ -28,6 +30,11 @@ OCCT_LINUX = "tools/build-occt-linux.sh"
 OCCT_WINDOWS = "tools/build-occt-windows.ps1"
 PDF_LINUX = "tools/build-pdf-engine-linux.sh"
 PDF_WINDOWS = "tools/build-pdf-engine-windows.ps1"
+# The ImageMagick component for Windows is made on Windows and uploaded after the version goes up
+# everywhere else: until then, the (older version it may still have, new version it waits for). Only
+# this pair passes, with a warning; anything else, or the pair left here once the component is the
+# new one, fails, and so does the pair itself on a release branch. None when nothing waits.
+COMPONENT_WAITS = None
 
 
 def read(path):
@@ -73,6 +80,17 @@ def component_im():
     return m[1]
 
 
+def component_waits(built, component):
+    """The error of COMPONENT_WAITS, or None: with it, whether the component is left out today."""
+    if COMPONENT_WAITS is None:
+        return None, False
+    if os.environ.get("GITHUB_REF_NAME", "").startswith("release-"):
+        return f"no release while the ImageMagick component waits: {component}, not {built}", False
+    if (component, built) == COMPONENT_WAITS:
+        return None, True
+    return f"COMPONENT_WAITS is {COMPONENT_WAITS}, but the component is {component} and the builds {built}: set it to None", False
+
+
 def component_pdfium():
     """PDFium's version in the PDF components, Linux's and Windows's, less our build number (D13,
     doubts of 16/12: a new PDFium in one script only, or not in the program, was not seen)."""
@@ -112,6 +130,14 @@ def main():
         },
     }
     bad = 0
+    built, component = shell(APPIMAGE, "IM"), component_im()
+    error, waits = component_waits(built, component)
+    if error:
+        bad += 1
+        print(f"::error file=tools/check-versions.py::{error}")
+    if waits:
+        del libs["ImageMagick"][COMPONENT]
+        print(f"::warning file={COMPONENT}::the ImageMagick component for Windows is still {component}: make it again from {built} before the release")
     for lib, where in libs.items():
         for what, i in (("version", 0), ("SHA-256", 1)):
             seen = {path: v[i] for path, v in where.items() if v[i] is not None}

@@ -1,5 +1,7 @@
 // In release on Windows, no console window next to the program's window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// The tests put their files with opendal itself (`source/dal.rs`).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 // First: the modules after it use its `log!`.
 #[macro_use]
@@ -8,6 +10,7 @@ mod actions;
 mod addons_ui;
 mod address;
 mod address_complete;
+mod address_log;
 mod audio_convert;
 mod audio_job;
 mod app_dialogs;
@@ -33,6 +36,8 @@ mod cad_geom;
 mod cad_compare;
 mod cad_compare_view;
 mod cad_convert;
+mod cad_dwg;
+mod cad_dxf;
 mod cad_hpgl;
 mod cad_image;
 mod cad_layers;
@@ -51,19 +56,30 @@ mod cad_units;
 mod cad_view;
 mod columns;
 mod component;
+mod double_click;
 mod download_fault;
 mod downloads;
+mod aside_back;
 mod ask_look;
 mod confirm;
 mod convert;
 mod copy_count;
 mod copy_image;
 mod copy_image_app;
+mod crypt;
+mod crypt_app;
+mod crypt_job;
+mod crypt_left;
+mod crypt_page;
+mod crypt_said;
+mod crypt_wait;
+mod decrypt_page;
 #[cfg(debug_assertions)]
 mod debug_shot;
 mod decode;
 mod default_app;
 mod delete_plan;
+mod deletion_box;
 mod desktop_icon;
 #[cfg(windows)]
 mod desktop_icon_win;
@@ -150,10 +166,13 @@ mod meta_strip;
 mod meta_write;
 mod mwg;
 mod pixel_limit;
+mod pixel_order;
 mod portal_request;
 mod reduce;
 mod view_memory;
+mod raw_counts;
 mod raw_meta;
+mod raw_size;
 mod model;
 mod model_3mf;
 mod model_3ds;
@@ -186,6 +205,7 @@ mod smooth_gpu;
 mod turn_undo;
 mod motion;
 mod motion_view;
+mod mounts;
 mod mp4;
 mod mp4_data;
 mod mpv;
@@ -225,6 +245,7 @@ mod phone_session;
 mod pano;
 mod pano_view;
 mod password_form;
+mod paste_stop;
 #[cfg(feature = "pdf")]
 mod pdf;
 #[cfg(feature = "pdf")]
@@ -269,6 +290,8 @@ mod pdf_text;
 #[cfg(feature = "pdf")]
 mod pdf_view;
 mod place_watch;
+#[cfg(any(windows, test))]
+mod pointer_back;
 mod presets;
 #[cfg(feature = "print")]
 mod print;
@@ -290,17 +313,22 @@ mod render_gpu;
 mod render_shine;
 mod replace;
 mod recycle_bin;
+mod restore_over;
 mod replaced;
 mod rotate;
 mod edit_page;
 mod save_back;
+mod save_cut;
 mod save_dialogs;
+mod save_end;
+mod save_left;
 mod save_lock;
 mod save_stop;
 mod section_view;
 mod selection;
 mod server_manager;
 mod servers;
+mod set_aside;
 mod settings;
 mod settings_merge;
 mod sidecar;
@@ -327,9 +355,13 @@ mod test_alloc;
 #[cfg(test)]
 mod test_folders;
 #[cfg(test)]
+mod test_live;
+#[cfg(test)]
 mod test_skip;
 #[cfg(test)]
 mod test_wait;
+#[cfg(test)]
+mod killed;
 #[cfg(test)]
 mod read_live;
 #[cfg(all(test, unix))]
@@ -346,6 +378,7 @@ mod transfer_end;
 mod transform;
 mod trash;
 mod tree;
+mod tree_keys;
 mod turn_look;
 mod ultrahdr;
 mod update;
@@ -411,20 +444,11 @@ use loader::{Loader, Msg};
 use settings::Settings;
 use source::Listing;
 // Moved to their modules (R18), still reached as `crate::…`.
+pub(crate) use app_start::version;
 pub(crate) use file_dialogs::PasteAsk;
 pub(crate) use grid_bar::BarDrag;
 pub(crate) use options_tabs::OptTab;
 pub(crate) use tree::Focus;
-
-/// Version number: it lives only in the `VERSION` file (and, identical, in `Cargo.toml`; a test checks it).
-fn version() -> &'static str {
-    include_str!("../VERSION").trim()
-}
-
-/// Images kept in memory around the one open in the viewer, on each side.
-const AROUND: usize = 2;
-/// Seconds between attempts on a phone that shows no storage (like the device check).
-const RETRY_SECS: f64 = 2.0;
 
 struct App {
     i18n: I18n,
@@ -546,7 +570,7 @@ struct App {
     /// FFmpeg offered to save a turned video (`ffmpeg_ask`).
     ffmpeg_ask: Option<ffmpeg_ask::Ask>,
     /// Images being prepared or saved after a turn: not saved again until done (status bar).
-    saving: HashSet<String>,
+    saving: save_dialogs::saving::Saving,
     /// The image whose "Save" is being prepared, before the confirmation (status bar).
     preparing: Option<String>,
     /// What a "Save" on the grid left out or saved, shown once every save is done (`save_dialogs`).
@@ -556,7 +580,7 @@ struct App {
     held: Option<held::Held>,
     /// Leaving an image with changes not saved: what was asked, while the question is open.
     after_turn: Option<save_dialogs::After>,
-    /// The same, after Save was chosen: done once the file is written.
+    /// The Save under way, also of Ctrl+S; what was asked is done once the file is written.
     after_save: Option<save_dialogs::Leaving>,
     /// The saves whose picture was left while they were prepared (`save_dialogs::left`).
     left_saves: Vec<save_dialogs::left::Left>,
@@ -622,8 +646,9 @@ struct App {
     lasting_closed: Option<String>,
     /// The ✕ closed what the bar said of the settings not read (`settings_unread`).
     settings_unread_closed: bool,
-    /// Images changed on a phone or server whose saving failed, kept on the computer (`kept.rs`).
+    /// Images changed on a phone or server whose saving failed, and those an earlier start left (`kept.rs`).
     kept: Vec<kept::Kept>,
+    kept_start: kept::start::State,
     /// New version downloaded at startup, waiting for "Install and restart".
     update: Option<update::Ready>,
     /// Help > Check for updates: what to show (`None` = window closed).
@@ -660,6 +685,8 @@ struct App {
     duplicates: Option<dup_page::Window>,
     /// Convert and resize several images: the choices, then the work.
     batch: Option<batch_page::Window>,
+    /// Encrypting and decrypting with a password: the windows and the job (#19).
+    crypt: crypt_app::State,
     /// The choices of the last one, kept while the program is open.
     batch_form: Option<batch_page::Form>,
     /// The slideshow under way, at full screen.
@@ -687,8 +714,8 @@ struct App {
     options_tab: OptTab,
     /// Options > Add-ons, while shown.
     addons_tab: addons_ui::Tab,
-    /// The question of an Empty button of Options > Thumbnails: what, (files, bytes).
-    purge_confirm: Option<(app_dialogs::Emptying, (u64, u64))>,
+    /// The question of an Empty button of Options > Thumbnails.
+    purge_confirm: Option<app_dialogs::Asked>,
     /// Sources already gone through cache maintenance in this session.
     maintained: HashSet<String>,
     /// The questions of a deletion and the items put back from the trash (`file_dialogs`).
@@ -725,8 +752,9 @@ struct App {
     /// A folder just made, or the editor's copy just saved: selected (and shown in the viewer)
     /// once its folder is read again.
     select_after: Option<String>,
-    /// Enter (true) or Esc (false) pressed while a confirmation is open (deletion, name taken):
-    /// taken through `answer`, by the window on top only.
+    /// The `select_after` of a paste or a rename: the viewer does not go to it.
+    grid_only: Option<String>,
+    /// Enter (true) or Esc (false) pressed while a confirmation is open: taken by the window on top (`answer`).
     key_answer: Option<bool>,
     /// The open local folder, watched for changes made outside EyeCanSee.
     watcher: Option<notify::RecommendedWatcher>,
@@ -761,11 +789,13 @@ struct App {
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.raw_input(ctx, raw_input);
+        double_click::before_frame(ctx, raw_input, self.settings.double_click_ms);
+        input_hook::note_press(ctx, &raw_input.events);
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        // Also with the window hidden: a later start waits for its address to be taken.
-        self.answer_handed(ctx, frame);
+        // Also with the window hidden: a later start waits for its address to be taken; a close.
+        self.also_not_shown(ctx, frame);
         drag_out::bind(ctx, frame);
         gpu_start::frame_drawn(ctx);
         self.save_when_moved(ctx);
@@ -794,6 +824,8 @@ impl eframe::App for App {
         system_theme::sync_window(&ctx);
         self.panels(ui, &ctx);
         self.windows(&ctx);
+        self.start_as_it_closes(&ctx);
+        self.tell_reader(&ctx);
 
         #[cfg(debug_assertions)]
         self.debug_screenshot(&ctx);
@@ -802,12 +834,4 @@ impl eframe::App for App {
 
 fn main() -> eframe::Result {
     app_start::run()
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn version_matches_cargo() {
-        assert_eq!(super::version(), env!("CARGO_PKG_VERSION"), "VERSION and Cargo.toml must match");
-    }
 }

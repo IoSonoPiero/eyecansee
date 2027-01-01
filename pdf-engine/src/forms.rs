@@ -10,8 +10,9 @@
 //! - the words of the tags for those pages go (`tags`).
 //!
 //! PDFium then writes only the objects something still leads to. Nothing is guessed: what cannot be
-//! followed, or an encrypted file (what is written would be read with another key), stays as it is,
-//! and `stuck` says so.
+//! followed stays as it is, and `stuck` (the fields) and `words` (the tags, and the notes they name)
+//! say so. In an encrypted file a text would have to be written with its key: only what has none is
+//! (the notes that go, an element without its words), and the fields stay.
 
 use std::collections::{HashMap, HashSet};
 
@@ -39,6 +40,9 @@ pub struct Taken {
     pub went: bool,
     /// Fields of the pages taken out stay in the file.
     pub stuck: bool,
+    /// The words of the tags for the pages taken out, or notes of theirs, may stay in it, if it has
+    /// tags.
+    pub words: bool,
 }
 
 /// What becomes of a field, or of a widget.
@@ -75,28 +79,32 @@ fn has_form(root: &Dict) -> bool {
 /// (one for each of its pages). `form`: whether PDFium, which writes the new file, sees a form in
 /// it; asked when hayro cannot be relied on for that.
 pub fn without(data: &Bytes, password: Option<&Password>, kept: &[bool], form: impl Fn() -> bool) -> Taken {
-    let nothing = |stuck| Taken { stuck, ..Taken::default() };
-    let Some(pdf) = open(data, password) else { return nothing(form()) };
-    let Some(root) = catalog(&pdf) else { return nothing(true) };
-    let mut walk = Walk::new(&pdf);
-    let all = walk.all(&root, kept);
+    let unknown = |stuck| Taken { stuck, words: true, ..Taken::default() };
+    let Some(pdf) = open(data, password) else { return unknown(form()) };
+    let Some(root) = catalog(&pdf) else { return unknown(true) };
     // A file whose end is broken: hayro and PDFium each look for its objects by themselves, and may
     // not find the same ones. What hayro saw go, or not, says nothing of the new file.
-    let Some(trailer) = layers::last_trailer(data) else { return nothing(form()) };
-    let Some(dynamic) = all else { return nothing(has_form(&root)) };
-    if walk.changed.is_empty() {
-        return nothing(dynamic);
+    let Some(trailer) = layers::last_trailer(data) else { return unknown(form()) };
+    let mut walk = Walk::new(&pdf);
+    let Some(dynamic) = walk.all(&root, kept, trailer.encrypted) else { return unknown(has_form(&root)) };
+    let mut taken = Taken { bytes: None, fields: walk.fields, went: walk.went, stuck: dynamic, words: !walk.silent };
+    let mut changed: Vec<_> = walk.rest.into_iter().collect();
+    if !trailer.encrypted {
+        changed.extend(walk.changed);
+    } else if walk.went {
+        let Some(all) = fields(data, password) else { return unknown(true) };
+        taken = Taken { fields: all, went: false, stuck: true, ..taken };
     }
-    if trailer.encrypted {
-        return nothing(dynamic || walk.went);
+    if changed.is_empty() {
+        return Taken { stuck: taken.stuck, words: taken.words, ..Taken::default() };
     }
-    let bytes = layers::update(data, &trailer, walk.changed.into_iter().collect());
-    Taken { bytes: Some(bytes), fields: walk.fields, went: walk.went, stuck: dynamic }
+    taken.bytes = Some(layers::update(data, &trailer, changed));
+    taken
 }
 
 /// The fields of `data`, in the order of `Taken::fields`; `None` when they cannot be followed.
-pub fn fields(data: &Bytes) -> Option<Vec<Field>> {
-    let pdf = open(data, None)?;
+pub fn fields(data: &Bytes, password: Option<&Password>) -> Option<Vec<Field>> {
+    let pdf = open(data, password)?;
     let mut walk = Walk::new(&pdf);
     walk.form(&catalog(&pdf)?)?;
     Some(walk.fields)
@@ -127,8 +135,11 @@ struct Walk<'a> {
     stay: HashSet<ObjRef>,
     /// The fields walked; `None` while one is: a group that holds itself.
     seen: HashMap<ObjRef, Option<Fate>>,
-    /// The objects to be written again.
+    /// The objects to be written again: those of the form, and the others.
     changed: HashMap<ObjRef, Vec<u8>>,
+    rest: HashMap<ObjRef, Vec<u8>>,
+    /// The tags say nothing more of the pages taken out.
+    silent: bool,
     fields: Vec<Field>,
     went: bool,
     /// A signature field goes, with these signatures; another one signed stays.
@@ -146,6 +157,8 @@ impl<'a> Walk<'a> {
             stay: HashSet::new(),
             seen: HashMap::new(),
             changed: HashMap::new(),
+            rest: HashMap::new(),
+            silent: false,
             fields: Vec::new(),
             went: false,
             signature_went: false,
@@ -154,8 +167,9 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Everything of the pages not `kept`; whether the form is `Form::dynamic`.
-    fn all(&mut self, root: &Dict<'a>, kept: &[bool]) -> Option<bool> {
+    /// Everything of the pages not `kept`; whether the form is `Form::dynamic`. `bare`: no texts in
+    /// `rest`.
+    fn all(&mut self, root: &Dict<'a>, kept: &[bool], bare: bool) -> Option<bool> {
         let pages = inherit::pages(self.pdf)?;
         if pages.len() != kept.len() {
             return None;
@@ -178,14 +192,18 @@ impl<'a> Walk<'a> {
         for at in self.out.iter().filter(|a| !self.stay.contains(a) && self.seen.get(a) != Some(&Some(Fate::Stays))) {
             // What is not a note is not taken for one: the file may use it elsewhere.
             let note = self.pdf.xref().get::<Dict>((*at).into()).is_some_and(|d| d.contains_key(b"Subtype") && d.contains_key(b"Rect"));
-            if note {
-                self.changed.entry(*at).or_insert(b"null".to_vec());
+            if note && !self.changed.contains_key(at) {
+                self.rest.insert(*at, b"null".to_vec());
             }
         }
-        let words = tags::without(self.pdf, root, &self.pages_out, |note| self.changed.contains_key(&note));
+        let goes = |note| self.changed.contains_key(&note) || self.rest.contains_key(&note);
+        let (words, all) = tags::without(self.pdf, root, &self.pages_out, goes, bare);
         for (at, element) in words {
-            self.changed.entry(at).or_insert(element);
+            if !self.changed.contains_key(&at) {
+                self.rest.entry(at).or_insert(element);
+            }
         }
+        self.silent = all;
         Some(form.dynamic)
     }
 

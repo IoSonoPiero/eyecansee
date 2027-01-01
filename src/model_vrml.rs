@@ -8,14 +8,17 @@ use std::rc::Rc;
 
 use crate::model_3mf::Unpacked;
 
-/// Nodes inside nodes; deeper is a damaged file.
-const MAX_DEPTH: u32 = 256;
+/// Nodes inside nodes, those reached through a USE too; deeper is a damaged file.
+pub const MAX_DEPTH: u32 = 256;
 
 #[derive(Debug, Default)]
 pub struct SceneNode {
     pub kind: String,
     /// Field name and value; in X3D's XML the child elements are under the name "".
     pub fields: Vec<(String, Value)>,
+    /// The levels of nodes below it, through the USEs too: the walk of the scene and its release
+    /// go down as many, whatever the text's own nesting is.
+    height: u32,
 }
 
 #[derive(Debug)]
@@ -29,6 +32,17 @@ pub enum Value {
 }
 
 impl SceneNode {
+    fn new(kind: String, fields: Vec<(String, Value)>) -> Self {
+        let mut n = SceneNode { kind, fields, height: 0 };
+        n.height = n.children().map(|c| c.height + 1).max().unwrap_or(0);
+        n
+    }
+
+    /// The node of a USE, placed `depth` levels down in the text.
+    fn used(n: &Rc<Self>, depth: u32) -> Result<Rc<Self>, String> {
+        if depth + n.height > MAX_DEPTH { Err(too_deep()) } else { Ok(n.clone()) }
+    }
+
     pub fn field(&self, name: &str) -> Option<&Value> {
         self.fields.iter().find(|f| f.0 == name).map(|f| &f.1)
     }
@@ -82,6 +96,10 @@ impl SceneNode {
             _ => &[],
         }
     }
+}
+
+pub fn too_deep() -> String {
+    "nodes nested too deep".into()
 }
 
 /// The scene of a file: a root holding the top nodes. A gzipped file is unpacked within what
@@ -192,7 +210,7 @@ impl<'t> Classic<'t> {
                 top.extend(self.node(0)?);
             }
         }
-        Ok(SceneNode { kind: "Scene".into(), fields: vec![("children".into(), Value::Nodes(top))] })
+        Ok(SceneNode::new("Scene".into(), vec![("children".into(), Value::Nodes(top))]))
     }
 
     /// Skips what is not a node or a field (prototypes, routes, the X3D header); false if none.
@@ -237,12 +255,12 @@ impl<'t> Classic<'t> {
 
     fn node(&mut self, depth: u32) -> Result<Option<Rc<SceneNode>>, String> {
         if depth > MAX_DEPTH {
-            return Err("nodes nested too deep".into());
+            return Err(too_deep());
         }
         let t = self.next().ok_or("unexpected end of file")?;
         match t {
             "NULL" => Ok(None),
-            "USE" => Ok(self.next().and_then(|n| self.defs.get(n)).cloned()),
+            "USE" => self.next().and_then(|n| self.defs.get(n)).map(|n| SceneNode::used(n, depth)).transpose(),
             "DEF" => {
                 let name = self.next().ok_or("unexpected end of file")?;
                 let n = self.node(depth + 1)?;
@@ -255,7 +273,7 @@ impl<'t> Classic<'t> {
                 if self.next() != Some("{") {
                     return Err(format!("'{{' expected after {kind}"));
                 }
-                let mut node = SceneNode { kind: kind.to_string(), fields: Vec::new() };
+                let mut fields = Vec::new();
                 while self.peek() != Some("}") {
                     if self.peek().is_none() {
                         return Err("unexpected end of file".into());
@@ -278,10 +296,10 @@ impl<'t> Classic<'t> {
                         _ => {}
                     }
                     let value = self.value(depth, is_index(name))?;
-                    node.fields.push((name.to_string(), value));
+                    fields.push((name.to_string(), value));
                 }
                 self.next();
-                Ok(Some(Rc::new(node)))
+                Ok(Some(Rc::new(SceneNode::new(kind.to_string(), fields))))
             }
         }
     }
@@ -289,7 +307,7 @@ impl<'t> Classic<'t> {
     /// The value of a field; `ints` for an index field (`is_index`).
     fn value(&mut self, depth: u32, ints: bool) -> Result<Value, String> {
         if depth > MAX_DEPTH {
-            return Err("nodes nested too deep".into());
+            return Err(too_deep());
         }
         let t = self.peek().ok_or("unexpected end of file")?;
         if t == "[" {
@@ -365,22 +383,22 @@ fn xml(text: &str) -> Result<SceneNode, String> {
     let doc = crate::model_3mf::parse_xml(text, crate::model_limit::X3D)?;
     let mut defs = HashMap::new();
     let scene = doc.descendants().find(|n| n.has_tag_name("Scene")).ok_or("no Scene in the X3D file")?;
-    Ok(SceneNode { kind: "Scene".into(), fields: vec![("".into(), Value::Nodes(xml_children(scene, &mut defs, 0)?))] })
+    Ok(SceneNode::new("Scene".into(), vec![("".into(), Value::Nodes(xml_children(scene, &mut defs, 0)?))]))
 }
 
 fn xml_children(e: roxmltree::Node, defs: &mut HashMap<String, Rc<SceneNode>>, depth: u32) -> Result<Vec<Rc<SceneNode>>, String> {
     if depth > MAX_DEPTH {
-        return Err("nodes nested too deep".into());
+        return Err(too_deep());
     }
     let mut out = Vec::new();
     for c in e.children().filter(|c| c.is_element()) {
         if let Some(used) = c.attribute("USE") {
-            out.extend(defs.get(used).cloned());
+            out.extend(defs.get(used).map(|n| SceneNode::used(n, depth)).transpose()?);
             continue;
         }
         let mut fields: Vec<(String, Value)> = c.attributes().filter(|a| !matches!(a.name(), "DEF" | "USE" | "containerField")).map(|a| (a.name().to_string(), attribute(a.value(), is_index(a.name())))).collect();
         fields.push((String::new(), Value::Nodes(xml_children(c, defs, depth + 1)?)));
-        let node = Rc::new(SceneNode { kind: c.tag_name().name().to_string(), fields });
+        let node = Rc::new(SceneNode::new(c.tag_name().name().to_string(), fields));
         if let Some(def) = c.attribute("DEF") {
             defs.insert(def.to_string(), node.clone());
         }

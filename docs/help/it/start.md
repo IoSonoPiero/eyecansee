@@ -50,7 +50,7 @@ Fai doppio clic su una miniatura, oppure selezionala e premi **Invio**: la foto 
 
 ## Aiuto
 
-Premi **F1** in qualunque momento: questa guida si apre sulla pagina di ciò che stai facendo. Premi di nuovo **F1** per chiuderla, oppure premi **Esc** due volte di seguito col puntatore sopra la guida. Quando la guida è sopra un'altra finestra, per esempio un messaggio, due **Esc** chiudono la guida ovunque sia il puntatore, e l'altra finestra resta aperta. **Aiuto > Guida** apre l'elenco di tutte le pagine.
+Premi **F1** in qualunque momento: questa guida si apre sulla pagina di ciò che stai facendo. Premi di nuovo **F1** per chiuderla, oppure premi **Esc** due volte di seguito quando il puntatore o la tastiera sono nella guida. Quando la guida è sopra un'altra finestra, per esempio un messaggio, due **Esc** chiudono la guida ovunque sia il puntatore, e l'altra finestra resta aperta. **Aiuto > Guida** apre l'elenco di tutte le pagine.
 
 Il campo in alto a sinistra cerca in tutte le pagine, e ci puoi scrivere appena la guida si apre. Ogni risultato apre la sua pagina, con le parole trovate evidenziate. L'evidenziazione segue ciò che c'è nel campo, e ![Svuota la ricerca](icon://x) lo svuota.
 

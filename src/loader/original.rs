@@ -6,7 +6,18 @@ use std::sync::Arc;
 
 use super::{Loader, Msg, siblings};
 use crate::decode;
+use crate::replace::seen::Seen;
 use crate::source::File;
+
+/// The picture of a page, or why there is none.
+type Picture = Result<(Arc<crate::encode::Original>, crate::mipmap::Halved, u64), String>;
+
+/// The picture `make` gives, or its fault, sent to the page that asked with the number `asked`: it
+/// was left on "Loading" for ever.
+fn tell(tx: &std::sync::mpsc::Sender<Msg>, asked: u64, make: impl FnOnce() -> Picture) {
+    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make));
+    let _ = tx.send(Msg::Original(asked, made.unwrap_or_else(|p| Err(crate::edit_page::fault_text(p.as_ref())))));
+}
 
 impl Loader {
     /// Original for "Save in another format": decoded in full, with a preview no larger than a texture.
@@ -20,6 +31,13 @@ impl Loader {
             let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));
             let sidecar = crate::sidecar::read(&op, &path).await.map(|s| s.xmp);
             let told = tx.clone();
+            // For the editor's saves over it: from its listing on a phone or a server, where the bytes
+            // may come from the copy kept of the file so listed, and nothing is asked for them.
+            let seen = match &listed {
+                _ if !edit => None,
+                Some(f) if crate::kept::remote(&op) => Some(Seen::listed(f)),
+                _ => Some(Seen::of(&op, &path).await),
+            };
             let r = match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::Whole, anyway).await {
                 Ok(bytes) => tokio::task::spawn_blocking(move || {
                     let _ = told.send(Msg::RealName(path.clone(), crate::inside::real_name(&bytes, &path).into_owned()));
@@ -33,6 +51,10 @@ impl Loader {
                     }
                     // The memory was asked of the first page (`view_memory::read`): this one may be larger.
                     if let Some(need) = at.filter(|at| edit && *at > 0 && !anyway).and_then(|at| crate::edit_page::page_too_large(&bytes, &path, at)) {
+                        return Err(crate::view_memory::error(need));
+                    }
+                    // Nor was the gain map counted, that the editor's saves decode too (E.60).
+                    if let Some(need) = (edit && !anyway).then(|| crate::save_back::edit_too_large(&bytes, crate::thumb_memory::ram())).flatten() {
                         return Err(crate::view_memory::error(need));
                     }
                     // Before the picture: Save as… says that it saves only this one.
@@ -56,8 +78,13 @@ impl Loader {
                     // editor needs the whole XMP to save a phone photo as it was.
                     let mut original = if edit { original } else { original.alone() };
                     let size = bytes.len() as u64;
-                    // An Ultra HDR photo saved as JPEG stays one (#66).
-                    if !edit {
+                    // A page of several is looked for in the file as it is at each save (`edit_page::pages`).
+                    let several = original.mark.is_some_and(|m| m.several);
+                    if let Some(seen) = seen.filter(|_| !several) {
+                        let seen = seen.with(crate::tiff_file::mark::sha256(&bytes));
+                        let _ = told.send(Msg::EditRead(asked, Arc::new(bytes), seen));
+                    } else if !edit {
+                        // An Ultra HDR photo saved as JPEG stays one (#66).
                         original.hdr = crate::ultrahdr::Source::of(Arc::new(bytes), Vec::new(), Vec::new()).map(|s| Arc::new(s.beside(original.sidecar.clone())));
                     }
                     let preview = crate::mipmap::Halved::of(decode::preview(&original.image));
@@ -76,12 +103,13 @@ impl Loader {
     pub fn drawing_original(&self, asked: u64, drawing: Arc<crate::cad::Drawing>, file_size: u64) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         self.rt.spawn_blocking(move || {
-            let r = decode::cad_render(&drawing, decode::CAD_SIDE, None).map(|img| {
-                let image = image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(img).into_rgb8());
-                let preview = crate::mipmap::Halved::of(decode::preview(&image));
-                (Arc::new(crate::encode::Original::with_meta(image, &[])), preview, file_size)
+            tell(&tx, asked, || {
+                decode::cad_render(&drawing, decode::CAD_SIDE, None).map(|img| {
+                    let image = image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(img).into_rgb8());
+                    let preview = crate::mipmap::Halved::of(decode::preview(&image));
+                    (Arc::new(crate::encode::Original::with_meta(image, &[])), preview, file_size)
+                })
             });
-            let _ = tx.send(Msg::Original(asked, r));
             ctx.request_repaint();
         });
     }
@@ -90,12 +118,14 @@ impl Loader {
     pub fn model_original(&self, asked: u64, mesh: Arc<crate::model::Mesh>, view: crate::render3d::View, size: [u32; 2], file_size: u64) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         self.rt.spawn_blocking(move || {
-            // Opaque: no note about transparency in the window.
-            let image = image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(crate::render3d::render(&mesh, &view, size[0], size[1], 2)).into_rgb8());
-            let preview = crate::mipmap::Halved::of(decode::preview(&image));
-            let mut original = crate::encode::Original::with_meta(image, &[]);
-            original.notes = mesh.warnings.clone();
-            let _ = tx.send(Msg::Original(asked, Ok((Arc::new(original), preview, file_size))));
+            tell(&tx, asked, || {
+                // Opaque: no note about transparency in the window.
+                let image = image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(crate::render3d::render(&mesh, &view, size[0], size[1], 2)).into_rgb8());
+                let preview = crate::mipmap::Halved::of(decode::preview(&image));
+                let mut original = crate::encode::Original::with_meta(image, &[]);
+                original.notes = mesh.warnings.clone();
+                Ok((Arc::new(original), preview, file_size))
+            });
             ctx.request_repaint();
         });
     }
@@ -112,5 +142,20 @@ impl Loader {
             let _ = tx.send(Msg::Original(asked, r));
             ctx.request_repaint();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fault while the picture of a drawing or of a model is made is told to the page that asked,
+    /// which was left on "Loading" for ever.
+    #[test]
+    fn a_fault_is_told_to_the_page() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let made = std::thread::spawn(move || tell(&tx, 7, || panic!("made up by the test"))).join();
+        assert!(matches!(rx.try_recv(), Ok(Msg::Original(7, Err(e))) if e == "made up by the test"), "nothing told");
+        assert!(made.is_ok());
     }
 }

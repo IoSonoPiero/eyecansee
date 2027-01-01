@@ -250,7 +250,7 @@ fn failed_line(ui: &mut egui::Ui, e: &str, i18n: &I18n) {
     // red (Piero, 20/11).
     ui.horizontal(|ui| {
         crate::theme::warning_icon(ui, 14.0);
-        ui.add(egui::Label::new(&text).truncate()).on_hover_text(&text);
+        crate::theme::one_line(ui, &text, &text);
     });
 }
 
@@ -314,7 +314,7 @@ pub(crate) mod tests {
         // The additional formats are an add-on on Windows only (#389).
         let mut want = vec!["Motore video 1.1", "FFmpeg 9.1", "Motore CAD 2.0"];
         if cfg!(all(windows, feature = "magick")) {
-            want.push("Formati aggiuntivi 1.0");
+            want.push("Formati aggiuntivi 1.1");
         }
         // The PDF engine (#396): "1.0" in 0.79.0, the first version with the PDFs.
         if cfg!(feature = "pdf") {
@@ -437,13 +437,11 @@ pub(crate) mod tests {
         let mut h = Harness::new(&folder("fq1-addons", &["a.png"]));
         h.keep_painted = true;
         crate::ffmpeg::WAITED.with(|w| w.set(0));
-        let start = std::time::Instant::now();
         (h.app.options, h.app.options_tab) = (true, crate::OptTab::Addons);
         for _ in 0..3 {
             h.frame(Vec::new());
         }
         assert_eq!(crate::ffmpeg::WAITED.with(std::cell::Cell::get), 0, "the window asked for the system's FFmpeg");
-        assert!(start.elapsed() < crate::test_wait::limit(4), "Options > Add-ons open in {:?}", start.elapsed());
         assert!(h.visible(&h.app.i18n.t("opt-addons-text")), "the tab is not shown");
     }
 

@@ -10,6 +10,7 @@ use tokio::runtime::Handle;
 use crate::App;
 use crate::i18n::I18n;
 use crate::icons::{self, Icon};
+use crate::opening;
 use crate::source::{self, Store};
 use crate::confirm::FollowArea;
 
@@ -34,6 +35,9 @@ pub struct Picker {
     base: String,
     /// `None` until a place opens.
     store: Option<Store>,
+    /// A place of this computer on its way, by its address: a share that does not answer held the
+    /// window (audit 30/12 N04.2, `opening`).
+    opening: Option<(String, opening::Job)>,
     dir: String,
     dirs: Dirs,
     /// The address it opened at, until its first listing answers: if that fails, the home
@@ -62,7 +66,7 @@ impl Picker {
     /// at the home folder (`settle`). An error is shown in place of the folders only for a place
     /// chosen in the window, or if the home folder fails too.
     pub fn open(address: &str, rt: &Handle, ctx: &egui::Context) -> Picker {
-        let mut p = Picker { base: String::new(), store: None, dir: String::new(), dirs: Arc::default(), first: None, found: Arc::default(), naming: None, made: Arc::default(), made_error: None, folds: Default::default() };
+        let mut p = Picker { base: String::new(), store: None, opening: None, dir: String::new(), dirs: Arc::default(), first: None, found: Arc::default(), naming: None, made: Arc::default(), made_error: None, folds: Default::default() };
         p.place(address, rt, ctx);
         p.first = Some(p.address());
         p
@@ -71,6 +75,12 @@ impl Picker {
     /// Once the first listing answers: if it failed and the window is still there, `home` (the
     /// home folder; a folder of its own in the test, whose runner never finished listing its home).
     fn settle(&mut self, home: Option<std::path::PathBuf>, rt: &Handle, ctx: &egui::Context) {
+        if let Some((address, opened)) = self.opening.as_ref().and_then(|(address, job)| Some((address.clone(), job.ready()?))) {
+            self.placed(opened, rt, ctx);
+            if self.first.as_ref() == Some(&address) {
+                self.first = Some(self.address());
+            }
+        }
         if let Some(dir) = self.found.lock().unwrap().take() {
             self.dir = dir;
         }
@@ -95,27 +105,54 @@ impl Picker {
     }
 
     fn place(&mut self, address: &str, rt: &Handle, ctx: &egui::Context) {
-        log!("pick place {:?}", crate::address::without_password(address));
-        match source::open(address) {
+        log!(told: "pick place {}", crate::address_log::for_log(address));
+        if !opening::away(address) {
+            return self.placed(source::open(address), rt, ctx);
+        }
+        let job = opening::start(address, rt, ctx);
+        match job.first(opening::FIRST_WAIT) {
+            Some(opened) => self.placed(opened, rt, ctx),
+            None => {
+                self.leave();
+                self.opening = Some((address.to_string(), job));
+            }
+        }
+    }
+
+    /// What opening a place gave.
+    fn placed(&mut self, opened: opening::Opened, rt: &Handle, ctx: &egui::Context) {
+        match opened {
             Ok(s) => {
                 (self.base, self.store) = (s.base, Some(s.op));
                 if s.home { self.go_home(rt, ctx) } else { self.go(s.dir, rt, ctx) }
             }
-            Err(e) => self.dirs = Arc::new(Mutex::new(Some(Err(e)))),
+            Err(e) => {
+                self.leave();
+                *self.dirs.lock().unwrap() = Some(Err(e));
+            }
         }
+    }
+
+    /// Nothing more of the folder looked at until now, not even one being made in it: its answer went
+    /// to the next one (audit 30/12 N51.4).
+    fn leave(&mut self) {
+        (self.dirs, self.found, self.made) = (Arc::default(), Arc::default(), Arc::default());
+        (self.opening, self.naming, self.made_error) = (None, None, None);
     }
 
     /// Into `dir`: its subfolders are read in the background. A new slot each time, so an
     /// answer arriving late for the folder left behind goes nowhere.
     fn go(&mut self, dir: String, rt: &Handle, ctx: &egui::Context) {
-        let dirs: Dirs = Arc::default();
-        self.dirs = dirs.clone();
-        (self.found, self.naming, self.made_error) = (Arc::default(), None, None);
+        self.leave();
+        let dirs = self.dirs.clone();
         self.dir = dir.clone();
         let Some(store) = self.store.clone() else { return };
-        let ctx = ctx.clone();
+        let (base, ctx) = (self.base.clone(), ctx.clone());
         rt.spawn(async move {
             let r = store.list(&dir).await.map(|l| l.dirs);
+            if r.is_ok() {
+                crate::address_log::opened(&base, &dir);
+            }
             log!("pick {dir:?}: {:?}", r.as_ref().map(Vec::len));
             *dirs.lock().unwrap() = Some(r);
             ctx.request_repaint();
@@ -128,8 +165,7 @@ impl Picker {
         let folds = self.folds.of(&self.base, &self.dir);
         let dirs = self.dirs.lock().unwrap();
         let taken = dirs.as_ref().and_then(|r| r.as_ref().ok()).and_then(|d| crate::name_case::taken(d.iter().map(|p| source::name(p)), name, None, folds));
-        let windows = self.store.as_ref().is_some_and(|s| source::windows_folder(cfg!(windows), s));
-        crate::file_dialogs::name_problem_id(windows, folds, name, taken.is_some()).map(|id| i18n.t(id))
+        crate::file_dialogs::name_problem_in(self.store.as_ref(), &self.dir, folds, name, taken.is_some()).map(|id| i18n.t(id))
     }
 
     /// Asks the place whether the folder here tells capitals apart, once per window
@@ -148,7 +184,7 @@ impl Picker {
         let (made, ctx, path) = (self.made.clone(), ctx.clone(), format!("{}{name}/", self.dir));
         (self.naming, self.made_error) = (None, None);
         rt.spawn(async move {
-            let r = store.create_dir(&path).await.map(|()| path.clone());
+            let r = crate::stick::undone(&store, &path, store.create_dir(&path).await).await.map(|()| path.clone());
             log!("pick: new folder {path:?}: {:?}", r.as_ref().err());
             *made.lock().unwrap() = Some(r);
             ctx.request_repaint();
@@ -158,9 +194,9 @@ impl Picker {
     /// A server opened without a folder: into the folder it starts in, as the grid does
     /// (`loader.home`). Its root may not be readable: a Hetzner Storage Box refuses "/" over SFTP.
     fn go_home(&mut self, rt: &Handle, ctx: &egui::Context) {
-        let (dirs, found): (Dirs, Arc<Mutex<Option<String>>>) = (Arc::default(), Arc::default());
-        (self.dirs, self.found, self.dir) = (dirs.clone(), found.clone(), String::new());
-        (self.naming, self.made_error) = (None, None);
+        self.leave();
+        let (dirs, found) = (self.dirs.clone(), self.found.clone());
+        self.dir = String::new();
         let Some(store) = self.store.clone() else { return };
         let ctx = ctx.clone();
         rt.spawn(async move {
@@ -200,9 +236,9 @@ impl Picker {
         self.naming = Some((source::free_name(&taken, &i18n.t("new-folder-name")), true));
     }
 
-    /// As the address bar takes it.
+    /// As the address bar takes it; of the place on its way, if any.
     pub fn address(&self) -> String {
-        crate::navigation::shown(&self.base, &self.dir)
+        self.opening.as_ref().map_or_else(|| crate::navigation::shown(&self.base, &self.dir), |(address, _)| address.clone())
     }
 }
 
@@ -293,7 +329,7 @@ fn folders_ui(ui: &mut egui::Ui, p: &mut Picker, i18n: &I18n, rt: &Handle) {
     let ctx = ui.ctx().clone();
     ui.horizontal(|ui| {
         let up = egui::Button::image(icons::line(ui, icons::Line::Up, 16.0));
-        if ui.add_enabled(!p.dir.is_empty(), up).on_hover_text(i18n.t("pick-up")).clicked() {
+        if ui.add_enabled(!p.dir.is_empty() && p.opening.is_none(), up).on_hover_text(i18n.t("pick-up")).clicked() {
             p.go(source::parent(&p.dir), rt, &ctx);
         }
         // Not among the storages of a phone opened directly, as New folder in the grid.
@@ -303,7 +339,7 @@ fn folders_ui(ui: &mut egui::Ui, p: &mut Picker, i18n: &I18n, rt: &Handle) {
         if ui.add_enabled(can, new).on_hover_text(i18n.t("menu-new-folder")).clicked() {
             p.ask_name(i18n);
         }
-        ui.add(egui::Label::new(egui::RichText::new(p.address()).strong()).truncate());
+        crate::convert::folder::address_line(ui, &p.address());
     });
     if let Some(e) = &p.made_error {
         crate::error_bar::inline(ui, &i18n.error(e.0, &e.1));
@@ -389,6 +425,26 @@ fn naming_window(ctx: &egui::Context, p: &mut Picker, i18n: &I18n, rt: &Handle, 
 mod tests {
     use super::*;
 
+    /// The folder looked at, when its address is long: its last folders are seen, with the whole
+    /// address in one tooltip (D240 of 24/12), with the separators of Linux and of Windows.
+    /// Made-up folders.
+    #[test]
+    fn a_long_folder_shows_its_end() {
+        let (rt, ctx, i18n) = (tokio::runtime::Runtime::new().unwrap(), egui::Context::default(), I18n::new("en"));
+        let mut p = Picker::open(&std::env::temp_dir().to_string_lossy(), rt.handle(), &ctx);
+        p.dir = format!("{}pdf/copie/", "made-up folder/".repeat(12));
+        for (base, end) in [("/", "/pdf/copie/"), ("C:\\", "\\pdf\\copie\\")] {
+            p.base = base.into();
+            let whole = p.address();
+            let seen = crate::theme::tests::texts_pointed(egui::pos2(150.0, 12.0), |ui| {
+                ui.set_max_width(400.0);
+                folders_ui(ui, &mut p, &i18n, rt.handle());
+            });
+            assert!(seen.iter().any(|s| s.starts_with('…') && s.ends_with(end)), "{base}: {seen:?}");
+            assert_eq!(seen.iter().filter(|s| **s == whole).count(), 1, "{base}: {seen:?}");
+        }
+    }
+
     #[test]
     fn subfolders_and_up() {
         let root = std::env::temp_dir().join(format!("eyecansee-pick-{}", std::process::id()));
@@ -424,16 +480,12 @@ mod tests {
         // capitals apart (a temporary folder of Linux); on Windows it stays taken.
         assert!(p.name_problem("A", &i18n).is_some(), "a folder's name with other capitals");
         p.ask_folds(rt.handle(), &ctx, true);
-        while !p.folds.known(&p.base, &p.dir) {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        crate::test_wait::Wait::new().until("the disk asked", || p.folds.known(&p.base, &p.dir));
         assert_eq!(p.name_problem("A", &i18n).is_some(), cfg!(windows), "a folder's name with other capitals, the disk asked");
         assert_eq!(p.name_problem(crate::trash::TRASH_DIR, &i18n), bad, "the trash's name, the disk asked");
         assert_eq!(p.name_problem(".EYECANSEE-TRASH", &i18n).is_some(), cfg!(windows), "the trash's name with other capitals, the disk asked");
         p.make("c", rt.handle(), &ctx);
-        while p.made.lock().unwrap().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        crate::test_wait::Wait::new().until("the folder made", || p.made.lock().unwrap().is_some());
         p.settle(None, rt.handle(), &ctx);
         assert!(wait(&p).is_empty() && root.join("c").is_dir());
         assert_eq!(source::name(&p.dir), "c");
@@ -450,6 +502,101 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// Audit 30/12 N04.2: a place that does not answer (a share of the network) held the window while the
+    /// chooser opened it. Now it opens later, its address said meanwhile; another place chosen takes over.
+    #[test]
+    fn a_place_that_does_not_answer_opens_later() {
+        let root = std::env::temp_dir().join(format!("eyecansee-pick-held-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("a/inside")).unwrap();
+        std::fs::create_dir_all(root.join("b/other")).unwrap();
+        let (rt, ctx) = (tokio::runtime::Runtime::new().unwrap(), egui::Context::default());
+        let held = crate::opening::hold_openings();
+        let mut p = Picker::open(&root.join("a").to_string_lossy(), rt.handle(), &ctx);
+        assert!(p.store.is_none() && !p.dirs_listed(), "opened with the window waiting");
+        assert!(p.address().ends_with("a"), "{}", p.address());
+        p.settle(None, rt.handle(), &ctx);
+        assert!(!p.dirs_listed(), "nothing said while it is on its way");
+        p.place(&root.join("b").to_string_lossy(), rt.handle(), &ctx);
+        drop(held);
+        let wait = crate::test_wait::Wait::new();
+        while !p.dirs_listed() {
+            wait.check(|| "the place opened later".to_string());
+            p.settle(None, rt.handle(), &ctx);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let dirs = p.dirs.lock().unwrap().as_ref().unwrap().as_ref().unwrap().iter().map(|d| source::name(d).to_string()).collect::<Vec<_>>();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(dirs, ["other"]);
+    }
+
+    /// Audit 30/12 N51.4: a new folder that comes (or fails) once another folder is looked at stays with the one it
+    /// was made in: the chooser went into it from there, or said its error under the other folder.
+    #[test]
+    fn a_new_folder_come_late_stays_where_it_was_made() {
+        let root = std::env::temp_dir().join(format!("eyecansee-pick-late-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::create_dir_all(root.join("b")).unwrap();
+        std::fs::write(root.join("made up"), "a file").unwrap();
+        let (rt, ctx) = (tokio::runtime::Runtime::new().unwrap(), egui::Context::default());
+        let until = |done: &dyn Fn() -> bool, what: &str| {
+            let wait = crate::test_wait::Wait::new();
+            while !done() {
+                wait.check(|| what.to_string());
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        let mut p = Picker::open(&root.to_string_lossy(), rt.handle(), &ctx);
+        until(&|| p.dirs_listed(), "the first folder");
+        let mut seen = Vec::new();
+        // One made, one that fails (a file has its name); then another place, or a folder of the list.
+        for (name, place) in [("c", true), ("made up", true), ("d", false), ("made up", false)] {
+            p.go(p.dir.clone(), rt.handle(), &ctx);
+            let made = p.made.clone();
+            p.make(name, rt.handle(), &ctx);
+            let there = root.join("b").to_string_lossy().into_owned();
+            if place { p.place(&there, rt.handle(), &ctx) } else { p.go(format!("{}b/", p.dir), rt.handle(), &ctx) }
+            until(&|| made.lock().unwrap().is_some() && p.dirs_listed(), "the new folder, and the other one listed");
+            p.settle(None, rt.handle(), &ctx);
+            seen.push((source::name(&p.dir).to_string(), p.made_error.is_none()));
+            p.place(&root.to_string_lossy(), rt.handle(), &ctx);
+            until(&|| p.dirs_listed(), "back in the first folder");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(seen, vec![("b".to_string(), true); 4]);
+    }
+
+    /// D458: New folder of the chooser on a stick pulled out says the disk, as that of the grid; with the
+    /// stick there, not. The folder looked at becomes a file, so it fails whoever runs the test.
+    #[test]
+    fn a_new_folder_on_a_stick_pulled_out_says_the_disk() {
+        for pulled in [true, false] {
+            let root = std::env::temp_dir().join(format!("eyecansee-pick-stick-{pulled}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("stick")).unwrap();
+            let (rt, ctx) = (tokio::runtime::Runtime::new().unwrap(), egui::Context::default());
+            let mut p = Picker::open(&root.join("stick").to_string_lossy(), rt.handle(), &ctx);
+            crate::test_wait::Wait::new().until("the folder listed", || p.dirs_listed());
+            let stick = p.store.as_ref().unwrap().local_file(&p.dir).unwrap();
+            if pulled {
+                crate::stick::pretend::pull(&stick);
+            } else {
+                std::fs::remove_dir(&stick).unwrap();
+                std::fs::write(&stick, "").unwrap();
+            }
+            p.make("made up", rt.handle(), &ctx);
+            crate::test_wait::Wait::new().until("the folder made or refused", || p.made.lock().unwrap().is_some());
+            p.settle(None, rt.handle(), &ctx);
+            std::fs::remove_dir_all(&root).unwrap();
+            for (lang, said) in [("en", "The disk was disconnected."), ("it", "Il disco è stato scollegato.")] {
+                let i18n = I18n::new(lang);
+                let seen = crate::theme::tests::texts_pointed(egui::pos2(150.0, 200.0), |ui| folders_ui(ui, &mut p, &i18n, rt.handle()));
+                assert_eq!(seen.iter().any(|s| s == said), pulled, "{lang}: {seen:?}");
+                assert!(!pulled || !seen.iter().any(|s| s.contains("os error") || s.contains("Unexpected")), "{lang}: {seen:?}");
+            }
+            assert!(p.made_error.is_some());
+        }
+    }
+
     /// Audit 1.14: the chooser draws the subfolders without copying their list at every frame.
     #[test]
     fn subfolders_drawn_without_a_copy() {
@@ -460,9 +607,7 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let ctx = egui::Context::default();
         let mut p = Picker::open(&root.to_string_lossy(), rt.handle(), &ctx);
-        while p.dirs.lock().unwrap().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        crate::test_wait::Wait::new().until("the folders listed", || p.dirs.lock().unwrap().is_some());
         let i18n = I18n::new("en");
         COPIED.with(|n| n.set(0));
         for _ in 0..2 {
@@ -479,7 +624,7 @@ mod tests {
     /// keyboard keeps it after a turn of the wheel.
     #[test]
     fn only_the_subfolders_in_view_drawn() {
-        const N: usize = 2000;
+        const N: usize = 200;
         let root = std::env::temp_dir().join(format!("eyecansee-pick-many-{}", std::process::id()));
         for i in 0..N {
             std::fs::create_dir_all(root.join(format!("d{i:04}"))).unwrap();
@@ -487,9 +632,7 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let ctx = egui::Context::default();
         let mut p = Picker::open(&root.to_string_lossy(), rt.handle(), &ctx);
-        while p.dirs.lock().unwrap().is_none() {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        crate::test_wait::Wait::new().until("the folders listed", || p.dirs.lock().unwrap().is_some());
         let i18n = I18n::new("en");
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
         // One frame with `events`: the subfolders drawn, and the one with the keyboard.

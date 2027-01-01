@@ -13,11 +13,18 @@ pub struct Chapter {
     pub title: Option<String>,
 }
 
+/// The chapters read of a file, from its start: each takes two questions to mpv as it opens, and its
+/// mark on the bar at every frame. A long audio book has some hundreds.
+pub(crate) const MOST_CHAPTERS: i64 = 1_000;
+
 /// The chapters of the file loaded (mpv's `chapter-list`): an MKV's, an MP4's, an audio book's.
 /// `access-references=no` leaves out only the chapters that are other files (ordered chapters).
 pub(crate) fn read_chapters(mpv: &Mpv) -> Vec<Chapter> {
     let count = mpv.property::<i64>("chapter-list/count", FORMAT_INT64).unwrap_or(0);
-    (0..count)
+    if count > MOST_CHAPTERS {
+        log!("video: {count} chapters, the first {MOST_CHAPTERS} read");
+    }
+    (0..count.min(MOST_CHAPTERS))
         .filter_map(|i| {
             let start = mpv.property::<f64>(&format!("chapter-list/{i}/time"), FORMAT_DOUBLE)?;
             let title = mpv.string(&format!("chapter-list/{i}/title")).filter(|t| !t.trim().is_empty());

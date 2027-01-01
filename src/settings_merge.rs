@@ -42,15 +42,18 @@ pub(crate) fn text_for(path: &Path, mine: &Value, written: &[&str]) -> Option<St
     serde_json::to_string_pretty(&merged(mine, base.as_ref(), read(path).as_ref())).ok()
 }
 
-/// `text` in place of `path`, whose `lock` the caller holds: whether it is there.
+/// `text` in place of `path`, whose `lock` the caller holds, with the permissions `path` had: whether it is there.
 pub(crate) fn put(path: &Path, text: &str) -> bool {
     let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    let old = path.exists().then_some(path);
     // On the disk before it replaces the old file: after a power cut the renamed file could
     // otherwise be empty on some file systems.
     let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| {
-        let mut f = std::fs::File::create(&tmp)?;
+        let mut f = crate::replace::new_hidden(&tmp, old)?;
         std::io::Write::write_all(&mut f, text.as_bytes())?;
-        f.sync_all()
+        f.sync_all()?;
+        drop(f);
+        old.map_or(Ok(()), |old| crate::replace::like_old(&tmp, old))
     });
     match written {
         Ok(()) => std::fs::rename(&tmp, path).is_ok(),
@@ -181,6 +184,22 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::merged;
+
+    /// E.52: a settings file its owner had closed to others was open again after the next save.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_file_keeps_its_permissions() {
+        use crate::replace::private_tests::linux::{attribute, mode, private};
+        let dir = std::env::temp_dir().join(format!("eyecansee-settings-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("settings.json");
+        assert!(super::put(&file, "{}"), "the first one, with its folder");
+        let own = private(&file);
+        assert!(super::put(&file, r#"{"made": "up"}"#));
+        let now = (std::fs::read_to_string(&file).unwrap(), (mode(&file), attribute(&file)), std::fs::read_dir(&dir).unwrap().count());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(now, (r#"{"made": "up"}"#.into(), own, 1));
+    }
 
     /// The case of the issue: a bookmark added in one window stays when the other, which did not
     /// touch the bookmarks, saves its size on closing.

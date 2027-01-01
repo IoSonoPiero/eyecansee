@@ -153,7 +153,7 @@ mod tests {
         assert!(crate::ultrahdr::is(&out));
         assert_eq!(read(crate::ultrahdr::split(&out).unwrap().0), Some(d));
         let image = crate::decode::decode_full(&file, "a.jpg").unwrap();
-        let edited = crate::ultrahdr::edited(&file, image, &[], &[], None, crate::meta_strip::Keep::All, None).unwrap();
+        let edited = crate::ultrahdr::edited(&file, image, &[], &[], None, crate::meta_strip::Keep::All, (None, true)).unwrap();
         assert_eq!(read(crate::ultrahdr::split(&edited).unwrap().0), Some(d));
     }
 }

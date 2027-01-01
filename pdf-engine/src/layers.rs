@@ -22,6 +22,10 @@ const MAX_DEPTH: u32 = 32;
 /// be visited 2^32 times through its 32 levels (S.5, audit 15/12). Five times the rows: a file
 /// that lists its layers has fewer items than that.
 const MAX_VISITS: usize = 5 * MAX_ROWS;
+/// The longest name said, in characters, and the most layers in all the groups together (N09.1,
+/// audit 30/12): EyeCanSee takes no more (its `pdf_layers`).
+const MAX_NAME: usize = 200;
+const MAX_GROUPED: usize = 100_000;
 
 /// A row of the list of layers, as the file orders them (`/Order`).
 #[derive(Debug, PartialEq)]
@@ -139,7 +143,7 @@ fn rows_of(pdf: &Pdf, f: &Found) -> (Vec<Row>, Vec<Vec<u32>>) {
             None if off.contains(r) => false,
             None => on.contains(r) || base_on,
         };
-        let name = ocg.get::<hayro::hayro_syntax::object::String>(b"Name").map(|s| text(s.as_bytes())).unwrap_or_default();
+        let name = ocg.get::<hayro::hayro_syntax::object::String>(b"Name").map(|s| short(s.as_bytes())).unwrap_or_default();
         Row { depth, ocg: Some(i), on: shown, locked: locked.contains(r), name }
     };
     let mut rows = Vec::new();
@@ -151,8 +155,21 @@ fn rows_of(pdf: &Pdf, f: &Found) -> (Vec<Row>, Vec<Vec<u32>>) {
     // The layers not in the list, as the file has them: the panel does not change them.
     let listed: Vec<u32> = rows.iter().filter_map(|r| r.ocg).collect();
     rows.extend((0..f.ocgs.len() as u32).filter(|i| !listed.contains(i)).map(|i| Row { depth: u32::MAX, ..row(0, i) }));
-    let groups = d.and_then(|d| d.get::<Array>(b"RBGroups")).map(|g| g.iter::<Array>().map(|a| a.raw_iter().filter_map(|o| o.as_obj_ref().and_then(place)).collect()).take(MAX_ROWS).collect()).unwrap_or_default();
+    let mut room = MAX_GROUPED;
+    let mut group = |a: Array| {
+        let g: Vec<u32> = a.raw_iter().filter_map(|o| o.as_obj_ref().and_then(place)).take(room).collect();
+        room -= g.len();
+        g
+    };
+    let groups = d.and_then(|d| d.get::<Array>(b"RBGroups")).map(|g| g.iter::<Array>().take(MAX_ROWS).map(&mut group).collect()).unwrap_or_default();
     (rows, groups)
+}
+
+/// The name `b` as `text`, one longer than `MAX_NAME` cut; not read further than that takes (at
+/// most four bytes a character, and the mark before them).
+fn short(b: &[u8]) -> String {
+    let s = text(&b[..b.len().min(4 * MAX_NAME + 8)]);
+    if s.chars().count() <= MAX_NAME { s } else { s.chars().take(MAX_NAME - 1).chain(['…']).collect() }
 }
 
 /// The rows of `/Order` (ISO 32000, 8.11.4.3): a layer is a row; an array after it, its rows one
@@ -164,7 +181,7 @@ fn walk(pdf: &Pdf, list: &Array, depth: u32, place: &impl Fn(ObjRef) -> Option<u
     }
     let mut items = list.raw_iter().peekable();
     if let Some(MaybeRef::NotRef(Object::String(s))) = items.peek() {
-        rows.push(Row { depth: depth.saturating_sub(1), ocg: None, on: false, locked: false, name: text(s.as_bytes()) });
+        rows.push(Row { depth: depth.saturating_sub(1), ocg: None, on: false, locked: false, name: short(s.as_bytes()) });
         items.next();
     }
     for item in items {
@@ -212,8 +229,8 @@ fn pdf_doc(c: u8) -> char {
 }
 
 /// The file `data` with the layers `hidden` (places in `/OCGs`) off and all the others on, as an
-/// update added to its bytes (taken, not copied); `None` when it cannot be changed.
-pub fn with_hidden(data: Vec<u8>, hidden: &[u32]) -> Option<Vec<u8>> {
+/// update added to a copy of its bytes, the only one made; `None` when it cannot be changed.
+pub fn with_hidden(data: impl Into<hayro::hayro_syntax::PdfData>, hidden: &[u32]) -> Option<Vec<u8>> {
     let pdf = Pdf::new(data).ok()?;
     let f = find(&pdf)?;
     build(pdf.data().as_ref(), &pdf, &f, hidden)
@@ -260,8 +277,10 @@ pub(crate) struct Trailer {
     size: u64,
     /// The file is encrypted: what is added to it would be read with another key.
     pub(crate) encrypted: bool,
-    /// ` /Root … /Info … /ID …`, as written.
+    /// ` /Root … /Info … /ID …`, as written, and /Encrypt when it is an object of its own.
     keep: Vec<u8>,
+    /// /Encrypt when it is written in the trailer itself.
+    encrypt: Option<Vec<u8>>,
 }
 
 fn position(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -283,23 +302,41 @@ pub(crate) fn last_trailer(data: &[u8]) -> Option<Trailer> {
     let (dict, stream) = if section.starts_with(b"xref") { (&section[position(section, b"trailer")? + 7..], false) } else { (&section[position(&section[..section.len().min(64)], b"obj")? + 3..], true) };
     let start = lex::skip_white(dict, 0);
     let dict = &dict[start..lex::value_end(dict, start)?];
-    let encrypted = lex::get(dict, b"Encrypt").is_some();
+    let encrypt = lex::get(dict, b"Encrypt");
+    let inside = encrypt.filter(|e| lex::reference(e).is_none());
     lex::get(dict, b"Root")?;
     let size = lex::int(lex::get(dict, b"Size")?)?;
     let mut keep = Vec::new();
-    for k in [&b"Root"[..], b"Info", b"ID"] {
-        if let Some(v) = lex::get(dict, k) {
+    for k in [&b"Root"[..], b"Info", b"ID", b"Encrypt"] {
+        if let Some(v) = lex::get(dict, k).filter(|_| k != b"Encrypt" || inside.is_none()) {
             keep.extend_from_slice(b" /");
             keep.extend_from_slice(k);
             keep.push(b' ');
             keep.extend_from_slice(v);
         }
     }
-    Some(Trailer { prev, stream, size, encrypted, keep })
+    Some(Trailer { prev, stream, size, encrypted: encrypt.is_some(), keep, encrypt: inside.map(<[u8]>::to_vec) })
 }
 
-/// `data` with `objects` written again after it, in a section of the same kind as its last.
+/// `data`, encrypted, with the /Encrypt of its trailer in an object of its own; `None` when it is
+/// already, or there is none. PDFium (chromium/8206) gives the one of a trailer the wrong number in
+/// the file it writes when the last object of `data` is one it leaves out: nothing in that file can
+/// be read.
+pub(crate) fn encrypt_apart(data: &[u8]) -> Option<Vec<u8>> {
+    let t = last_trailer(data).filter(|t| t.encrypt.is_some())?;
+    Some(update(data, &t, Vec::new()))
+}
+
+/// `data` with `objects` written again after it, in a section of the same kind as its last, and
+/// `encrypt_apart`. In an encrypted file `objects` have no texts: they would need its key.
 pub(crate) fn update(data: &[u8], t: &Trailer, mut objects: Vec<(ObjRef, Vec<u8>)>) -> Vec<u8> {
+    let mut size = t.size;
+    let mut keep = String::from_utf8_lossy(&t.keep).into_owned();
+    if let Some(encrypt) = &t.encrypt {
+        objects.push((ObjRef::new(u32::try_from(size).unwrap_or(u32::MAX - 2), 0), encrypt.clone()));
+        keep += &format!(" /Encrypt {size} 0 R");
+        size += 1;
+    }
     objects.sort_by_key(|(r, _)| r.obj_number);
     let mut out = Vec::with_capacity(data.len() + 4096);
     out.extend_from_slice(data);
@@ -312,9 +349,8 @@ pub(crate) fn update(data: &[u8], t: &Trailer, mut objects: Vec<(ObjRef, Vec<u8>
         out.extend_from_slice(b"\nendobj\n");
     }
     let xref = out.len();
-    let keep = String::from_utf8_lossy(&t.keep);
     if t.stream {
-        let n = u32::try_from(t.size).unwrap_or(u32::MAX - 1);
+        let n = u32::try_from(size).unwrap_or(u32::MAX - 1);
         at.push((n, 0, xref));
         let mut rows = Vec::new();
         for (_, g, off) in &at {
@@ -331,7 +367,7 @@ pub(crate) fn update(data: &[u8], t: &Trailer, mut objects: Vec<(ObjRef, Vec<u8>
         for (n, g, off) in &at {
             out.extend_from_slice(format!("{n} 1\n{off:010} {g:05} n \n").as_bytes());
         }
-        out.extend_from_slice(format!("trailer\n<< /Size {} /Prev {}{keep} >>\n", t.size, t.prev).as_bytes());
+        out.extend_from_slice(format!("trailer\n<< /Size {} /Prev {}{keep} >>\n", size, t.prev).as_bytes());
     }
     out.extend_from_slice(format!("startxref\n{xref}\n%%EOF\n").as_bytes());
     out

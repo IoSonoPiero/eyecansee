@@ -137,7 +137,7 @@ fn audit_5_8_lens_after_undo_shows_what_a_cover_hides() {
 }
 
 /// A cover box in the middle of the picture, red.
-fn red_cover(h: &mut Harness) {
+pub(super) fn red_cover(h: &mut Harness) {
     use crate::edit::doc::{Area, Obj, Pt, Shape, Style};
     let w = h.app.editor.as_mut().unwrap();
     w.doc.objects.push(Obj { shape: Shape::Cover(Area { centre: Pt::new(0.0, 0.0), w: 40.0, h: 30.0, rot: 0.0 }), style: Style { color: [255, 0, 0], ..Style::default() } });
@@ -175,7 +175,7 @@ fn audit_5_15_a_save_on_closing_while_the_last_save_is_sent() {
     h.until(|app| app.saving.is_empty() && app.editor.as_ref().is_some_and(|w| w.ready.is_none() && w.copy.done.is_some()), "the copy written");
     // The copy written is still being sent, as `kept::send` keeps it in `saving` until it is there.
     let copy = h.app.editor.as_ref().unwrap().copy.done.as_ref().unwrap().path.clone();
-    h.app.saving.insert(copy);
+    h.app.saving.begin(&h.app.base, copy);
     red_cover(&mut h);
     h.key(Key::Escape);
     h.frame(Vec::new());
@@ -254,12 +254,12 @@ fn ll3_a_save_as_that_fails_after_close_keeps_the_drawing() {
     h.until(|app| app.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… encoded");
     // A save under way, made up: counted by hand; its answer below, a failure, made up too.
     let path = format!("{}.made-up", h.app.editor.as_ref().unwrap().path);
-    h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: path.clone(), ..Default::default() });
+    h.app.save_as_made_up(&path, false);
     assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during Save as… did not ask");
     h.key(Key::ArrowLeft);
     h.key(Key::Enter);
     assert!(!h.app.ending.quit_jobs.asking, "Close EyeCanSee not answered");
-    h.app.tx.send(crate::loader::Msg::Saved(path, Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap();
+    h.app.tx.send(crate::loader::Msg::Saved(h.app.base.clone(), path, Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap();
     for _ in 0..3 {
         h.frame(Vec::new());
         assert!(!h.commands.contains(&egui::ViewportCommand::Close), "closed after a Save as… that failed, the drawing lost");
@@ -293,13 +293,13 @@ fn slow_save_as_then_close(how: &str) {
     h.until(|app| app.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… encoded");
     // A save held by a slow place, made up: counted by hand.
     h.clock = Some(1000.0);
-    h.app.ending.quit_jobs.saves.push(crate::quit_jobs::SaveAs { path: "made-up.png".into(), phone: how == "phone", ..Default::default() });
+    h.app.save_as_made_up("made-up.png", how == "phone");
     assert!(!h.close() && h.app.ending.quit_jobs.asking, "the ✕ during Save as… did not ask");
     h.key(Key::ArrowLeft);
     h.key(Key::Enter);
     assert!(!h.app.ending.quit_jobs.asking, "Close EyeCanSee not answered");
     if how == "stopped" {
-        h.app.tx.send(crate::loader::Msg::Saved("made-up.png".into(), Err((crate::save_stop::STOPPED, String::new())))).unwrap();
+        h.app.tx.send(crate::loader::Msg::Saved(h.app.base.clone(), "made-up.png".into(), Err((crate::save_stop::STOPPED, String::new())))).unwrap();
     } else {
         h.clock = Some(1000.0 + 41.0);
     }
@@ -352,8 +352,7 @@ fn typed_letters_in_the_texts_font() {
         return;
     }
     let Some(font) = fixed_width_font() else {
-        eprintln!("no font with fixed widths on this system: nothing to compare");
-        return;
+        return crate::test_skip::skip("no font with fixed widths on this system");
     };
     let mut h = Harness::new(&white("three-ten-font"));
     editor(&mut h, "a.png", Tool::Draw(Kind::Text));
@@ -395,7 +394,9 @@ fn choosing_a_font_keeps_the_typing() {
     if own_folder("edit_page::defects::choosing_a_font_keeps_the_typing") {
         return;
     }
-    let Some(font) = crate::decode::font_families().first().cloned() else { return };
+    let Some(font) = crate::decode::font_families().first().cloned() else {
+        return crate::test_skip::skip("no font on this system");
+    };
     let mut h = Harness::new(&white("three-ten-list"));
     // The infos of the widgets, to find the list of fonts and its lines.
     h.ctx.global_style_mut(|s| s.debug.show_interactive_widgets = true);
@@ -472,7 +473,8 @@ fn result_failed_without_a_detail_has_no_colon() {
     let mut h = Harness::new(&white("three-three-four"));
     editor(&mut h, "a.png", Tool::Select);
     let ctx = h.ctx.clone();
-    h.app.on_edit_copy(&ctx, Err(String::new()));
+    let asked = h.app.editor.as_ref().unwrap().asked;
+    h.app.on_edit_copy(&ctx, asked, Err(String::new()));
     let copy = h.app.error.take().expect("Copy failed, said");
     h.key_with(Key::S, Modifiers::COMMAND | Modifiers::SHIFT);
     assert!(h.app.convert.is_some(), "Save as… open");
@@ -532,7 +534,7 @@ fn the_tip_of_overwrite_off_has_no_stars() {
     editor(&mut h, "a.png", Tool::Select);
     red_cover(&mut h);
     let path = h.app.editor.as_ref().unwrap().path.clone();
-    h.app.saving.insert(path);
+    h.app.saving.begin(&h.app.base, path);
     h.frame(Vec::new());
     // Every tip shown, as if the pointer rested on each widget.
     h.ctx.memory_mut(|m| m.set_everything_is_visible(true));
@@ -566,7 +568,7 @@ fn overwrite_off_while_the_original_is_saved_says_why() {
     editor(&mut h, "a.png", Tool::Select);
     red_cover(&mut h);
     let path = h.app.editor.as_ref().unwrap().path.clone();
-    h.app.saving.insert(path);
+    h.app.saving.begin(&h.app.base, path);
     h.ctx.memory_mut(|m| m.set_everything_is_visible(true));
     h.keep_painted = true;
     for lang in ["en", "it"] {
@@ -580,4 +582,96 @@ fn overwrite_off_while_the_original_is_saved_says_why() {
         assert!(!tip.is_empty(), "{lang}: no tip on the main button: {:?}", h.painted);
         assert!(tip.iter().all(|t| t.contains(why.as_str()) && !t.contains(format)), "{lang}: {tip:?}");
     }
+}
+
+/// A save on closing, or Ctrl+S, while the original is still being saved by another way (a turn saved
+/// from the viewer): both wrote the same hidden file, and the end of the first closed the page as if
+/// its own were written. With Overwrite as the main save, Ctrl+S says a save is under way, Save… on
+/// closing is off, and so is a Yes to a question open since before.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn overwrite_waits_for_the_save_of_the_viewer() {
+    if own_folder("edit_page::defects::overwrite_waits_for_the_save_of_the_viewer") {
+        return;
+    }
+    let mut h = Harness::new(&white("over-waits"));
+    h.app.settings.edit_main_overwrite = true;
+    editor(&mut h, "a.png", Tool::Select);
+    red_cover(&mut h);
+    let (path, base) = (h.app.editor.as_ref().unwrap().path.clone(), h.app.base.clone());
+    let told = |h: &mut Harness, what: &str| {
+        h.frame(Vec::new());
+        assert!(h.app.notice.take().is_some_and(|n| n.text.contains("a\\.png")), "{what}: nothing said");
+        h.frame(Vec::new());
+    };
+    // The question is open when the other save starts.
+    h.key_with(Key::S, Modifiers::COMMAND);
+    h.until(|app| app.editor.as_ref().is_some_and(|w| w.ready.is_some()), "the confirmation");
+    h.app.saving.begin(&base, path.clone());
+    h.key(crate::audit_family_1::enter());
+    let w = h.app.editor.as_ref().unwrap();
+    assert!(w.ready.is_none() && !w.closing && !w.saves(&base, &path), "saved over the one under way");
+    told(&mut h, "Yes");
+    // Ctrl + S.
+    h.key_with(Key::S, Modifiers::COMMAND);
+    let w = h.app.editor.as_ref().unwrap();
+    assert!(!w.preparing && w.ready.is_none(), "Ctrl+S prepares a second save");
+    told(&mut h, "Ctrl+S");
+    // Save… on closing: greyed out.
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    h.frame(Vec::new());
+    assert!(h.app.editor.as_ref().unwrap().leaving, "the question on closing");
+    let buttons = question_buttons(&h);
+    assert_eq!(buttons.len(), 4, "Save…, Save as…, Don't save, Cancel: {buttons:?}");
+    click(&mut h, buttons[0].center());
+    let w = h.app.editor.as_ref().unwrap();
+    assert!(w.leaving && !w.preparing && !w.closing, "Save… on closing starts a second save");
+    // The other save over: Save… goes.
+    h.app.saving.end(&base, &path);
+    h.frame(Vec::new());
+    click(&mut h, buttons[0].center());
+    h.until(|app| app.editor.as_ref().is_some_and(|w| w.ready.is_some()), "the confirmation of Save…");
+}
+
+/// The editor closed while its copy is still being written, opened again on the same picture and
+/// saved: the copy on its way has no name yet, so the second takes the same. It is not sent then, the
+/// end of the first does not pass for its end, and the next save takes a name of its own.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_copy_waits_for_the_one_of_the_page_before() {
+    if own_folder("edit_page::defects::a_copy_waits_for_the_one_of_the_page_before") {
+        return;
+    }
+    let mut h = Harness::new(&white("copy-waits"));
+    let confirmation = |h: &mut Harness| {
+        h.key_with(Key::S, Modifiers::COMMAND);
+        h.until(|app| app.editor.as_ref().is_some_and(|w| w.ready.is_some()), "the confirmation");
+        h.app.editor.as_ref().unwrap().ready.as_ref().unwrap().0.target.clone()
+    };
+    editor(&mut h, "a.png", Tool::Select);
+    red_cover(&mut h);
+    let first = confirmation(&mut h);
+    let held = crate::replace::seen::meanwhile::held(&first);
+    h.key(crate::audit_family_1::enter());
+    h.until(|_| held.begun(), "the first copy half way");
+    h.app.editor = None;
+    editor(&mut h, "a.png", Tool::Select);
+    red_cover(&mut h);
+    red_cover(&mut h);
+    assert_eq!(confirmation(&mut h), first, "the first copy has a name already: nothing to prove");
+    h.key(crate::audit_family_1::enter());
+    let told = h.app.notice.take().is_some();
+    held.go();
+    h.until(|app| app.saving.is_empty(), "the first copy written");
+    h.frame(Vec::new());
+    assert!(told, "nothing said");
+    assert!(h.app.editor.as_ref().is_some_and(|w| w.changed()), "saved, and in no file");
+    let second = confirmation(&mut h);
+    assert_ne!(second, first);
+    h.key(crate::audit_family_1::enter());
+    h.until(|app| app.saving.is_empty(), "the second copy written");
+    let there = |p: &str| crate::audit_family_1::guard().join("copy-waits").join(crate::source::name(p)).exists();
+    assert!(there(&first) && there(&second));
+    assert!(!h.app.editor.as_ref().unwrap().changed());
 }

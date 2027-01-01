@@ -115,7 +115,8 @@ type Left<'a> = (&'a str, String, String);
 /// order of their names (`source::natural`, as the grid; an error without a name by its words).
 fn groups(i18n: &I18n, failed: &[(&'static str, String)], preset: bool) -> Vec<Group> {
     let mut out: Vec<(&'static str, Vec<Left>)> = Vec::new();
-    for (id, detail) in failed {
+    // A phone gone is said once, on top (`told`).
+    for (id, detail) in failed.iter().filter(|e| !crate::mtp::unanswering(e)) {
         let (heading, names) = group_of(id, preset);
         let (item, copied) = item(i18n, id, detail, names);
         let file = (detail.split('\u{1}').next().unwrap_or_default(), item, copied);
@@ -166,6 +167,23 @@ fn nothing(o: &Outcome) -> bool {
     o.one_pdf.is_none() && o.saved == 0 && o.pages == 0 && o.pages_left_out.is_empty() && o.left_out_meta.is_empty() && o.frames_only.is_empty() && o.done >= o.total
 }
 
+/// The error of a phone gone or answering nothing, which stopped the work (`batch::Progress::phone_gone`).
+fn gone<'a>(o: &Outcome<'a>) -> Option<&'a crate::source::Error> {
+    o.failed.iter().find(|e| crate::mtp::unanswering(e))
+}
+
+/// The title of the command `title` when a phone gone stopped it, as "Copy stopped" (D405, D406).
+fn stopped_title(title: &str) -> &str {
+    match title {
+        "batch-title" => "batch-title-stopped",
+        "batch-title-resize" => "batch-title-resize-stopped",
+        "batch-title-copy-meta" | "batch-title-strip" => "transfer-copy-stopped",
+        "batch-title-extract" => "batch-done-stopped",
+        "drawing-title" => "model-export-stopped",
+        other => other,
+    }
+}
+
 /// What the window for `o` says over its groups, the destination said as `folder`.
 fn told(i18n: &I18n, o: &Outcome, folder: &str) -> String {
     let n = |n: usize| n.to_string();
@@ -196,16 +214,20 @@ fn told(i18n: &I18n, o: &Outcome, folder: &str) -> String {
     if lines.is_empty() {
         lines.push(if nothing(o) { headed(&i18n.t("summary-nothing")) } else { left.remove(0) });
     }
-    let mut after = vec![i18n.t_args("summary-took", &[("time", &crate::human::human_time(i18n, o.took.as_secs()))])];
+    let mut after = vec![match o.took.as_secs() {
+        0 => i18n.t("summary-took-moment"),
+        secs => i18n.t_args("summary-took", &[("time", &crate::human::human_time(i18n, secs))]),
+    }];
     if let Some((before, now)) = o.sizes.filter(|&(before, _)| (o.saved > 0 || pdf) && before > 0) {
         let size = |b| crate::human::size(i18n, b);
         let percent = (now as f64 * 100.0 / before as f64).round().to_string();
         after.push(i18n.t_args("summary-sizes", &[("before", &size(before)), ("after", &size(now)), ("percent", &percent)]));
     }
-    [lines, after, left].iter().filter(|b| !b.is_empty()).map(|b| b.join("\n")).collect::<Vec<_>>().join("\n\n")
+    [gone(o).map(|(id, detail)| headed(&i18n.error_md(id, detail))).into_iter().collect(), lines, after, left].iter().filter(|b| !b.is_empty()).map(|b| b.join("\n")).collect::<Vec<_>>().join("\n\n")
 }
 
-/// The window for `o`, titled with the Fluent id `title` (that of the command); `open` the
+/// The window for `o`, titled with the Fluent id `title` (that of the command, or `stopped_title` when
+/// a phone gone stopped it); `open` the
 /// destination's address.
 pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Summary {
     let [text, whole] = o.folder.map(|folder| told(i18n, o, folder));
@@ -222,7 +244,8 @@ pub(crate) fn summary(i18n: &I18n, title: &str, o: &Outcome, open: String) -> Su
     all.extend(named(i18n, "summary-data-tracks-not-written", o.data_not_written));
     let lists: Vec<(&str, &[String])> = all.iter().map(|g| (g.heading.as_str(), g.copied.as_slice())).collect();
     let copy = crate::notice_list::copied(&whole, &lists);
-    let warning = nothing(o) || !all.is_empty() || matches!(o.one_pdf, Some(Err(_)));
+    let warning = nothing(o) || gone(o).is_some() || !all.is_empty() || matches!(o.one_pdf, Some(Err(_)));
+    let title = if gone(o).is_some() { stopped_title(title) } else { title };
     Summary { title: i18n.t(title), text, warning, groups: all, open: (o.saved + o.pages > 0 || matches!(o.one_pdf, Some(Ok(_)))).then_some(open), copy }
 }
 
@@ -334,11 +357,32 @@ pub(crate) fn group_ui(ui: &mut egui::Ui, g: &Group, open: Option<bool>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn outcome<'a>(failed: &'a [(&'static str, String)], saved: usize, done: usize, total: usize) -> Outcome<'a> {
+    pub(crate) fn outcome<'a>(failed: &'a [(&'static str, String)], saved: usize, done: usize, total: usize) -> Outcome<'a> {
         Outcome { saved, done, total, failed, no_preview: &[], no_audio_tracks: &[], no_subtitles: &[], no_subtitles_not_mkv: &[], no_data_tracks: &[], data_not_written: &[], left_out_meta: &[], frames_only: &[], pages: 0, pages_left_out: &[], one_pdf: None, in_pdf: 0, pdf_pages: 0, preset: false, folder: ["converted", "/p/converted"], took: Duration::from_secs(75), sizes: Some((4 << 20, 1 << 20)) }
+    }
+
+    /// D405, D406: each command stopped by a phone gone or answering nothing says so in its title;
+    /// after any other error, as that of a server, its title is the command.
+    #[test]
+    fn a_work_stopped_by_the_phone_says_so_in_its_title() {
+        let (en, it) = (I18n::new("en"), I18n::new("it"));
+        for (command, stopped) in [
+            ("batch-title", ["Conversion stopped", "Conversione interrotta"]),
+            ("batch-title-resize", ["Resize stopped", "Ridimensionamento interrotto"]),
+            ("batch-title-copy-meta", ["Copy stopped", "Copia interrotta"]),
+            ("batch-title-strip", ["Copy stopped", "Copia interrotta"]),
+            ("batch-title-extract", ["Save stopped", "Salvataggio interrotto"]),
+            ("drawing-title", ["Export stopped", "Esportazione interrotta"]),
+        ] {
+            let titles = |id| [&en, &it].map(|i18n| summary(i18n, command, &outcome(&[(id, "made up".to_string())], 1, 1, 3), String::new()).title);
+            for id in [crate::mtp::DISCONNECTED, "error-phone-timeout"] {
+                assert_eq!(titles(id), stopped, "{command}, {id}");
+            }
+            assert_eq!(titles(crate::source::SILENT), [en.t(command), it.t(command)], "{command}: a server");
+        }
     }
 
     /// The one PDF of the pictures (#22): how many are in it, its name and where, before the other
@@ -430,17 +474,21 @@ mod tests {
         assert_eq!(summary(&i18n, "batch-title", &outcome(&[], 3, 3, 3), String::new()).copy, "3 files saved in /p/converted.\n\nIt took 1 min 15 s.\nFile size: 4.0\u{a0}MB before, 1.0\u{a0}MB after (25%).");
         let it = summary(&I18n::new("it"), "batch-title", &outcome(&[], 2, 2, 2), String::new());
         assert!(it.text.starts_with("2 file salvati in **converted**.\n\nCi sono voluti 1 min 15 s.\nPeso dei file: 4,0\u{a0}MB prima, 1,0\u{a0}MB dopo (25%)."), "{}", it.text);
+        // Under a second (audit 30/12 N38.d1): never "0 s".
+        for (lang, short, one) in [("en", "It took less than a second.", "It took 1 s."), ("it", "Ci è voluto meno di un secondo.", "Ci sono voluti 1 s.")] {
+            for (ms, took) in [(0, short), (999, short), (1000, one)] {
+                let s = summary(&I18n::new(lang), "batch-title", &Outcome { took: Duration::from_millis(ms), ..outcome(&[], 1, 1, 1) }, String::new());
+                assert_eq!(s.text.lines().nth(2), Some(took), "{ms} ms");
+            }
+        }
     }
 
     /// The files that do not decode, as Convert… leaves them out, in the order of their names: a
-    /// PNG cut in half, with a name to escape, and a RAW photo full of zeros.
+    /// text called .png, with a name to escape, and a RAW photo full of zeros. One damaged for
+    /// certain is said so (`batch::damaged`).
     fn not_decoded() -> Vec<(&'static str, String)> {
-        let noise = image::RgbImage::from_fn(64, 64, |x, y| image::Rgb([(x * 7 + y * 13) as u8, (x * y) as u8, (x ^ y) as u8]));
-        let mut png = Vec::new();
-        noise.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
-        png.truncate(png.len() / 2);
         let job = crate::batch::Job { format: Some(crate::encode::Format::Jpeg), ..Default::default() };
-        [(png, "a_b*.png"), (vec![0; 4096], "huge.cr3")].iter().map(|(bytes, name)| crate::batch::convert(bytes, name, &job).unwrap_err()).collect()
+        [(b"made up".to_vec(), "a_b*.png"), (vec![0; 4096], "huge.cr3")].iter().map(|(bytes, name)| crate::batch::convert(bytes, name, &job).unwrap_err()).collect()
     }
 
     /// A file that does not decode is said as the viewer says it (`cannot_load`, the same words):

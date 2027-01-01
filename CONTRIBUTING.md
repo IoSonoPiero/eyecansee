@@ -25,8 +25,6 @@ English is the reference and the fallback: a message missing from a translation 
 
 ## Environment variables
 
-EyeCanSee has no command-line options (every argument is a path to open), so what changes its behaviour for a run is an environment variable. All of those the program reads:
-
 | Variable | What it does |
 |---|---|
 | `EYECANSEE_LOG` | Where the diagnostic log goes: `1` to standard error, any other value the file it names. Set, it overrides the switch in Options > Diagnostics. |
@@ -35,6 +33,8 @@ EyeCanSee has no command-line options (every argument is a path to open), so wha
 | `WGPU_POWER_PREF` | `low`: the integrated graphics card of a computer that has two, instead of the faster one. |
 | `EYECANSEE_MULTI` | Any value but empty or `0`: this process runs on its own, neither handing its path to an EyeCanSee already open nor taking those of later starts. For tests with several windows; give each one its own settings, cache and log (`src/single.rs`). |
 | `EYECANSEE_OCCT` | The path of a CAD engine program (`eyecansee-occt-engine`, `eyecansee-occt-engine.exe`) to use instead of the downloaded one, to try a build of it. |
+| `EYECANSEE_PDF_ENGINE` | The path of a PDF engine program (`eyecansee-pdf-engine`, `eyecansee-pdf-engine.exe`) to use instead of the downloaded one, to try a build of it. |
+| `EYECANSEE_MAGICK` | On Windows, the folder of an installed ImageMagick to use instead of the downloaded one, to try a build of it. |
 
 Only in debug builds (`cargo build`, `cargo run`), to check the interface from a script:
 
@@ -50,4 +50,4 @@ Only in debug builds (`cargo build`, `cargo run`), to check the interface from a
 
 With the `shots` feature, the pictures of the guide and of the tips: `EYECANSEE_SHOTS_SCENE` (the scene to play) and `EYECANSEE_SHOTS_OUT` (where the pictures go), set by `tools/shots.sh`, which reads its own (`EYECANSEE_SHOTS_LANG`, `EYECANSEE_SHOTS_TO`, `EYECANSEE_SHOTS_FILES` and the others at the top of the script). At build time, `EYECANSEE_BUILT` is the date shown next to the version by the private test copy (`--features test-copy`), set by its scripts in `tools/test-copy/`.
 
-The `#[ignore]` tests that need a phone, a server or files that are not in the repository read their own variables (`EYECANSEE_MTP`, `EYECANSEE_SFTP`, `EYECANSEE_SAMPLES` and others), written next to each test. Those that read `notes/test-files` need the developer's private collection and are left out on purpose: the public zips of the [`test-files` release](https://github.com/IoSonoPiero/eyecansee/releases/tag/test-files) hold other files.
+The `#[ignore]` tests that need a phone, a server or files that are not in the repository read their own variables (`EYECANSEE_MTP`, `EYECANSEE_SFTP`, `EYECANSEE_SAMPLES` and others), written next to each test.

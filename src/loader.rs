@@ -17,11 +17,14 @@ use crate::{decode, thumbcache, transfer};
 use crate::video_read::{slow_video, video_input_copied, video_still, SLOW};
 
 mod delete;
+mod delete_together;
 mod meta;
+mod pixels;
 mod msg;
 mod original;
 #[cfg(feature = "pdf")]
 mod pdf_load;
+mod siblings;
 mod trash_folders;
 mod turn;
 
@@ -29,8 +32,11 @@ mod turn;
 pub(crate) use pdf_load::thumbnail as pdf_thumbnail;
 #[cfg(feature = "pdf")]
 pub(crate) use pdf_load::on_disk as pdf_on_disk;
+#[cfg(all(test, feature = "pdf"))]
+pub(crate) use pdf_load::LAYERS_ASKED;
 
 pub(crate) use msg::replaced;
+pub(crate) use siblings::{siblings, siblings_told};
 pub use msg::Msg;
 pub use turn::Made;
 
@@ -56,6 +62,18 @@ fn with_id((id, detail): crate::source::Error) -> String {
 /// one before, whose late results were taken by position for the folder open (audit 1.2), and
 /// its requests still waiting stop at once (`load_full`).
 static GENERATION: std::sync::LazyLock<Arc<AtomicU64>> = std::sync::LazyLock::new(Arc::default);
+
+/// How many pictures are read together for the viewer (`Loader::load_full`).
+const FULL_AT_ONCE: usize = 2;
+
+#[cfg(test)]
+thread_local! {
+    /// The folders whose reading started from this thread (`Loader::list`), answered or not: the
+    /// answer of a quick disk may be taken in within the frame that asked for it.
+    pub(crate) static LISTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The calls of `Loader::load_infos` on this thread.
+    pub(crate) static INFOS_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 pub struct Loader {
     rt: Handle,
@@ -93,7 +111,7 @@ impl Loader {
             tx,
             ctx,
             generation: GENERATION.clone(),
-            full: Arc::new(Semaphore::new(2)),
+            full: Arc::new(Semaphore::new(FULL_AT_ONCE)),
             queue: Arc::default(),
             wake: Arc::default(),
             restoring: Arc::default(),
@@ -109,6 +127,10 @@ impl Loader {
             Store::Ftp(_) => crate::ftp::POOL,
             Store::Dal(_) => cores,
         };
+        #[cfg(test)]
+        {
+            loader.queue.lock().unwrap().workers = workers;
+        }
         for _ in 0..workers {
             loader.rt.spawn(thumb_worker(
                 loader.op.clone(),
@@ -123,6 +145,8 @@ impl Loader {
     }
 
     pub fn list(&self, dir: String) {
+        #[cfg(test)]
+        LISTED.with(|l| l.borrow_mut().push(dir.clone()));
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
         let task = {
             let dir = dir.clone();
@@ -203,6 +227,13 @@ impl Loader {
         self.op.clone()
     }
 
+    /// Reads the sidecars that go with the `photos` of this computer, each time it is called: not
+    /// from the window's thread, which thousands of them would stop.
+    pub fn sidecars(&self, photos: Vec<String>) -> crate::crypt_job::ReadSides {
+        let (rt, op) = (self.rt.clone(), self.op.clone());
+        std::sync::Arc::new(move || crate::crypt_job::Sides::of(rt.block_on(crate::sidecar_follow::along(&op, &photos)), &photos, |p| op.local_file(p)))
+    }
+
     /// The same place through `op`: a phone opened anew (#40, `phone_session`).
     pub fn with_store(&self, op: Store) -> Self {
         Self::new(self.rt.clone(), op, self.base.clone(), self.tx.clone(), self.ctx.clone())
@@ -219,7 +250,7 @@ impl Loader {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
             let r = match transfer::dest_dir(&to).await {
-                Ok(dir) => transfer::conflicts(&clip, &to.op, &to.base, &dir).await.map(|found| (dir, found)),
+                Ok(dir) => crate::stick::undone(&to.op, &dir, transfer::conflicts(&clip, &to.op, &to.base, &dir).await).await.map(|found| (dir, found)),
                 Err(e) => Err(e),
             };
             let _ = tx.send(Msg::PasteCheck(check, r));
@@ -232,7 +263,7 @@ impl Loader {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         // Now, not when the task starts: the window of the paste is right from its first frame.
         transfer::announce(&clip, &to.op, &to.dir, &progress);
-        self.rt.spawn(async move {
+        let work = async move {
             let (gone, r) = transfer::run(&clip, &to.op, &to.base, &to.dir, &choices, &progress).await;
             for path in &gone {
                 thumbcache::delete(&clip.base, path);
@@ -244,7 +275,10 @@ impl Loader {
             // Undo waits for it (`App::undo_after_paste`).
             crate::file_undo::seal(&clip, &to.op, &to.base, &progress).await;
             ctx.request_repaint();
-        });
+        };
+        #[cfg(test)]
+        let work = source::held_half_way(work);
+        self.rt.spawn(work);
     }
 
     pub fn deletion(&self, path: &str, local_permanent: bool, remote: crate::settings::RemoteDelete, check: crate::recycle_bin::Check) -> source::Deletion {
@@ -259,7 +293,7 @@ impl Loader {
     pub fn rename(&self, path: String, new_name: String) {
         let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
-            let r = crate::sidecar_follow::rename(&op, &path, &new_name).await;
+            let r = crate::stick::undone(&op, &path, crate::sidecar_follow::rename(&op, &path, &new_name).await).await;
             let _ = tx.send(at(&base, Msg::Renamed(path, r)));
             ctx.request_repaint();
         });
@@ -268,7 +302,7 @@ impl Loader {
     pub fn make_folder(&self, path: String) {
         let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
-            let r = op.create_dir(&path).await;
+            let r = crate::stick::undone(&op, &path, op.create_dir(&path).await).await;
             let _ = tx.send(at(&base, Msg::MadeFolder(path, r)));
             ctx.request_repaint();
         });
@@ -340,12 +374,18 @@ impl Loader {
     /// free then (D17, `replace::write_beside`); the path written is in `Msg::Saved`. `stop` ends it,
     /// the file cut short removed (`save_stop`).
     pub fn save(&self, path: String, data: Arc<Vec<u8>>, stop: crate::save_stop::Stop) {
-        let (op, tx, ctx) = (self.op.clone(), self.tx.clone(), self.ctx.clone());
+        let (op, base, tx, ctx) = (self.op.clone(), self.base.clone(), self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
             let r = crate::save_stop::write_beside(&op, &path, data.to_vec(), &stop).await;
-            let _ = tx.send(Msg::Saved(path, r));
+            let _ = tx.send(Msg::Saved(base, path, r));
             ctx.request_repaint();
         });
+    }
+
+    /// Whether no picture is being read for the viewer: all that `load_full` sends of one was sent.
+    #[cfg(test)]
+    pub fn full_ended(&self) -> bool {
+        self.full.available_permits() == FULL_AT_ONCE
     }
 
     /// Full-resolution image for the viewer. A picture too large for the memory is not decoded
@@ -466,16 +506,6 @@ fn frames(bytes: Vec<u8>, path: String, tx: Sender<Msg>, ctx: Context) {
     });
 }
 
-/// The files next to a 3D model (`model::Sibling`), read from its source. Called from a blocking
-/// thread (`spawn_blocking`), which may wait for the runtime.
-pub(crate) fn siblings(op: Store, model: String) -> impl Fn(&str) -> Option<Vec<u8>> + Send + 'static {
-    let rt = Handle::current();
-    move |rel| {
-        let path = crate::model::sibling_path(&model, rel)?;
-        rt.block_on(op.read(&path)).ok()
-    }
-}
-
 /// `m`, about paths of the source `base` (`Msg::At`).
 fn at(base: &str, m: Msg) -> Msg {
     Msg::At(base.to_string(), Box::new(m))
@@ -538,16 +568,16 @@ mod tests {
     }
 
     /// Issue #47: a temporary copy made by Windows (a phone photo opened from File Explorer) is
-    /// never saved over: the change would not reach the phone. Save as… is offered instead.
+    /// never saved over: the change would not reach the phone. Save as… is offered instead. The names are made up.
     #[test]
     fn replace_refused_on_windows_temp_copy() {
         let dir = std::env::temp_dir().join(format!("eyecansee-inetcache-{}", std::process::id()));
-        let p = dir.join("Microsoft").join("Windows").join("INetCache").join("IE").join("OC6EAUQ4");
+        let p = dir.join("Microsoft").join("Windows").join("INetCache").join("IE").join("MADEUP01");
         std::fs::create_dir_all(&p).unwrap();
         std::fs::write(p.join("a[1].jpg"), b"copy").unwrap();
         std::fs::write(dir.join("b.jpg"), b"normal").unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
-        let path = "Microsoft/Windows/INetCache/IE/OC6EAUQ4/a[1].jpg";
+        let path = "Microsoft/Windows/INetCache/IE/MADEUP01/a[1].jpg";
         let rt = tokio::runtime::Runtime::new().unwrap();
         assert_eq!(rt.block_on(replace(&op, path, b"new".to_vec(), Deletion::Permanent)).unwrap_err().0, "error-save-temp-copy");
         assert_eq!(std::fs::read(p.join("a[1].jpg")).unwrap(), b"copy");
@@ -587,6 +617,8 @@ mod tests {
     /// the original back; a source that cannot rename gets nothing written.
     #[test]
     fn replace_steps() {
+        #[cfg(unix)]
+        crate::test_skip::as_a_user();
         let dir = std::env::temp_dir().join(format!("eyecansee-replace-{}", std::process::id()));
         let (p, trash) = (dir.join("p"), dir.join("p").join(TRASH_DIR));
         std::fs::create_dir_all(&trash).unwrap();
@@ -627,12 +659,9 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o555)).unwrap();
-            // Not as root, who writes anyway.
-            if std::fs::write(p.join("probe"), b"").is_err() {
-                assert!(rt.block_on(replace(&op, "p/a.png", b"x".to_vec(), Deletion::Permanent)).is_err());
-                assert_eq!(std::fs::read(p.join("a.png")).unwrap(), b"newer");
-                assert!(hidden().is_empty());
-            }
+            assert!(rt.block_on(replace(&op, "p/a.png", b"x".to_vec(), Deletion::Permanent)).is_err());
+            assert_eq!(std::fs::read(p.join("a.png")).unwrap(), b"newer");
+            assert!(hidden().is_empty());
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
 
@@ -653,7 +682,7 @@ mod tests {
     /// A new folder for one test, and a store with its root there.
     fn live_dir(parent: Option<PathBuf>, name: &str) -> (PathBuf, Store) {
         let parent = parent.or_else(|| std::env::var_os("EYECANSEE_SAVE_OUT").map(PathBuf::from)).unwrap_or_else(std::env::temp_dir);
-        let dir = parent.join(format!("{name}-{}", std::process::id()));
+        let dir = parent.join(format!("eyecansee-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         println!("{name}: {}", dir.display());
@@ -740,20 +769,15 @@ mod tests {
         let (dir, op) = live_dir(dir, "save-trash");
         fixtures(&dir);
         let original = std::fs::read(dir.join("even.jpg")).unwrap();
-        let ours = |dir: &Path| {
-            // Windows' Recycle Bin gives "C:\...", canonicalize "\\?\C:\...".
-            let canonical = PathBuf::from(dir.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string());
-            trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_parent == canonical).collect::<Vec<_>>()
-        };
         save(&tokio::runtime::Runtime::new().unwrap(), &op, "even.jpg", Turn::default().then(Op::Cw), Deletion::SystemTrash).unwrap();
         assert!(hidden_in(&dir).is_empty(), "hidden files left");
-        let items = ours(&dir);
+        let items = crate::test_live::trashed(&dir);
         assert_eq!(items.iter().map(|i| i.name.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["even.jpg"], "in the trash under its own name");
         // Back from the trash, where the saved image makes room for it.
         std::fs::rename(dir.join("even.jpg"), dir.join("even-saved.jpg")).unwrap();
         trash::os_limited::restore_all(items).unwrap();
         assert_eq!(std::fs::read(dir.join("even.jpg")).unwrap(), original, "restored byte for byte");
-        let left = ours(&dir);
+        let left = crate::test_live::trashed(&dir);
         if !left.is_empty() {
             trash::os_limited::purge_all(left).unwrap();
         }
@@ -765,13 +789,9 @@ mod tests {
         let (dir, op) = live_dir(dir, "save-trash-leftover");
         fixtures(&dir);
         std::fs::write(dir.join(".even.jpg.eyecansee-old"), b"an earlier original").unwrap();
-        let ours = |dir: &Path| {
-            let canonical = PathBuf::from(dir.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string());
-            trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_parent == canonical).collect::<Vec<_>>()
-        };
         save(&tokio::runtime::Runtime::new().unwrap(), &op, "even.jpg", Turn::default().then(Op::Cw), Deletion::SystemTrash).unwrap();
         assert!(hidden_in(&dir).is_empty(), "hidden files left");
-        let items = ours(&dir);
+        let items = crate::test_live::trashed(&dir);
         let mut names = items.iter().map(|i| i.name.to_string_lossy().into_owned()).collect::<Vec<_>>();
         names.sort();
         assert_eq!(names, ["even (2).jpg", "even.jpg"], "both originals in the trash, under names one can see");
@@ -839,7 +859,7 @@ mod tests {
     #[test]
     #[ignore = "needs a file on a gvfs mount: EYECANSEE_GVFS_FILE"]
     fn save_live_gvfs() {
-        let file = PathBuf::from(std::env::var("EYECANSEE_GVFS_FILE").expect("EYECANSEE_GVFS_FILE"));
+        let file = crate::test_live::gvfs("EYECANSEE_GVFS_FILE");
         let before = std::fs::read(&file).unwrap();
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root("/")).unwrap());
         let path = file.to_string_lossy().trim_start_matches('/').to_string();
@@ -853,18 +873,24 @@ mod tests {
         assert!(hidden_in(file.parent().unwrap()).is_empty());
     }
 
-    /// Local disk with the real system trash: the original goes there under its own name and
-    /// comes back identical; only the items of this test are taken out of the trash.
+    /// Local disk with the system trash, on Linux one of the test's own: the original goes there under
+    /// its own name and comes back identical; only the items of this test are taken out of the trash.
     #[test]
-    #[ignore = "uses the real system trash"]
+    #[ignore = "uses the system trash (on Linux its own)"]
     fn save_live_trash() {
+        if crate::audit_family_1::own_folder("loader::tests::save_live_trash") {
+            return;
+        }
         check_trash(None);
     }
 
-    /// Issue #91 with the real system trash: see `check_trash_leftover`.
+    /// Issue #91 with the system trash: see `check_trash_leftover`.
     #[test]
-    #[ignore = "uses the real system trash"]
+    #[ignore = "uses the system trash (on Linux its own)"]
     fn save_live_trash_leftover() {
+        if crate::audit_family_1::own_folder("loader::tests::save_live_trash_leftover") {
+            return;
+        }
         check_trash_leftover(None);
     }
 
@@ -920,9 +946,14 @@ mod tests {
         check_recover(Some(dir));
     }
 
-    /// On a real phone, not mounted by the desktop and with EyeCanSee closed: a test photo in a
-    /// folder of its own, turned twice (the originals in its trash folder as "a.jpg" and
-    /// "a (2).jpg"), the first one restored; then everything it made is deleted.
+    /// `f` done on the phone, its time printed; its error, with `what` it was.
+    fn timed(what: &str, f: impl FnOnce() -> Result<(), source::Error>) -> Result<(), String> {
+        let t = std::time::Instant::now();
+        let r = f();
+        println!("{what}: {r:?} in {:.2} s", t.elapsed().as_secs_f32());
+        r.map_err(|e| format!("{what}: {e:?}"))
+    }
+
     /// The listing after a delete on the phone: on Windows (WPD) the listing of `DCIM` asked right
     /// after the deletion of its trash folder took 301 s (POCO X7 Pro, 2026-10-28). What hangs:
     /// a file, a folder, the parent's listing or any listing?
@@ -937,61 +968,47 @@ mod tests {
         let other = format!("{}DCIM/", root.dirs[0]);
         println!("mtp_delete_then_list: {dir}");
         let jpeg = encode(&picture(640, 480), image::ImageFormat::Jpeg);
-        let timed = |what: &str, f: &dyn Fn() -> Result<(), source::Error>| {
-            let t = std::time::Instant::now();
-            let r = f();
-            println!("{what}: {:?} in {:.2} s", r, t.elapsed().as_secs_f32());
-        };
         let list = |d: &str| rt.block_on(op.list(d)).map(|_| ());
-        rt.block_on(async {
-            op.create_dir(&dir).await?;
-            op.create_dir(&format!("{dir}sub/")).await?;
+        let delete = |path: String, how| rt.block_on(op.delete(&path, how));
+        let write = |names: &[&str]| -> Result<(), source::Error> { names.iter().try_for_each(|n| rt.block_on(write_whole(&op, &format!("{dir}{n}"), jpeg.clone()))) };
+        let run = || -> Result<(), String> {
+            timed("folders and files made", || {
+                rt.block_on(op.create_dir(&dir))?;
+                rt.block_on(op.create_dir(&format!("{dir}sub/")))?;
+                write(&["f0.jpg", "f1.jpg", "f2.jpg", "sub/s0.jpg", "sub/s1.jpg", "sub/s2.jpg"])
+            })?;
+            timed("list dir", || list(&dir))?;
+            timed("delete f0.jpg", || delete(format!("{dir}f0.jpg"), Deletion::Permanent))?;
+            timed("list dir after file", || list(&dir))?;
+            timed("delete f1.jpg", || delete(format!("{dir}f1.jpg"), Deletion::Permanent))?;
+            timed("list other after file", || list(&other))?;
+            timed("delete sub/", || delete(format!("{dir}sub/"), Deletion::Permanent))?;
+            timed("list dir after folder", || list(&dir))?;
+            timed("two files made again", || write(&["f0.jpg", "f1.jpg"]))?;
+            // As in the app on 2026-10-28: files in the folder's trash, the trash listed and its files
+            // read (thumbnails), then the trash emptied and the folder listed again.
             for i in 0..3 {
-                write_whole(&op, &format!("{dir}f{i}.jpg"), jpeg.clone()).await?;
-                write_whole(&op, &format!("{dir}sub/s{i}.jpg"), jpeg.clone()).await?;
+                timed(&format!("trash f{i}.jpg"), || delete(format!("{dir}f{i}.jpg"), Deletion::TrashFolder))?;
             }
-            Ok::<_, source::Error>(())
-        })
-        .unwrap();
-        timed("list dir", &|| list(&dir));
-        timed("delete f0.jpg", &|| rt.block_on(op.delete(&format!("{dir}f0.jpg"), Deletion::Permanent)));
-        timed("list dir after file", &|| list(&dir));
-        timed("delete f1.jpg", &|| rt.block_on(op.delete(&format!("{dir}f1.jpg"), Deletion::Permanent)));
-        timed("list other after file", &|| list(&other));
-        timed("delete sub/", &|| rt.block_on(op.delete(&format!("{dir}sub/"), Deletion::Permanent)));
-        timed("list dir after folder", &|| list(&dir));
-        rt.block_on(async {
-            for i in 0..2 {
-                write_whole(&op, &format!("{dir}f{i}.jpg"), jpeg.clone()).await?;
-            }
-            Ok::<_, source::Error>(())
-        })
-        .unwrap();
-        // As in the app on 2026-10-28: files in the folder's trash, the trash listed and its files
-        // read (thumbnails), then the trash emptied and the folder listed again.
-        for i in 0..3 {
-            timed(&format!("trash f{i}.jpg"), &|| rt.block_on(op.delete(&format!("{dir}f{i}.jpg"), Deletion::TrashFolder)));
-        }
-        let trash = format!("{dir}{TRASH_DIR}/");
-        timed("list trash", &|| list(&trash));
-        timed("read trash files", &|| {
-            for i in 0..3 {
-                rt.block_on(op.read(&format!("{trash}f{i}.jpg")))?;
-            }
-            Ok(())
-        });
-        timed("delete trash/", &|| rt.block_on(op.delete(&trash, Deletion::Permanent)));
-        timed("list dir after trash", &|| list(&dir));
-        timed("delete dir", &|| rt.block_on(op.delete(&dir, Deletion::Permanent)));
-        timed("list root after folder", &|| list(&root.dirs[0]));
+            let trash = format!("{dir}{TRASH_DIR}/");
+            timed("list trash", || list(&trash))?;
+            timed("read trash files", || (0..3).try_for_each(|i| rt.block_on(op.read(&format!("{trash}f{i}.jpg"))).map(|_| ())))?;
+            timed("delete trash/", || delete(trash.clone(), Deletion::Permanent))?;
+            timed("list dir after trash", || list(&dir))
+        };
+        // The folder goes also after an error, which is said once it is gone.
+        let outcome = run();
+        let cleaned = timed("delete dir", || delete(dir.clone(), Deletion::Permanent));
+        let listed = timed("list root after folder", || list(&root.dirs[0]));
+        outcome.and(cleaned).and(listed).unwrap();
     }
 
-    #[test]
-    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     /// Android's trash on a phone: a hidden ".trashed-<seconds>-<name>" file is shown in the folder's
     /// trash and goes back by renaming, in its own folder (no move: the POCO X7 Pro answered
     /// `GeneralError` to a move into the folder the file was already in, 2026-10-28).
     ///   EYECANSEE_MTP=<serial> cargo test --release mtp_android_trash_live -- --ignored --nocapture
+    #[test]
+    #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_android_trash_live() {
         let serial = std::env::var("EYECANSEE_MTP").expect("EYECANSEE_MTP not set");
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -1040,10 +1057,6 @@ mod tests {
         cleaned.unwrap();
     }
 
-    /// As in the app on Windows on 2026-10-28: ten WebP files written to a folder of the phone
-    /// (Convert and resize), then deleted one by one. The sixth delete hung for about five minutes
-    /// (WPD), with every later call waiting behind it. Times of every call, to find the trigger.
-    ///   EYECANSEE_MTP=<serial> cargo test --release mtp_ten_deletes_live -- --ignored --nocapture
     /// A name longer than MTP allows (254 UTF-16 units): mtp-rs 0.36 refuses it before sending
     /// anything, and the user reads a plain message. Prints what the app shows, in both languages.
     ///   EYECANSEE_MTP=<serial> cargo test --release mtp_long_name_live -- --ignored --nocapture
@@ -1060,8 +1073,9 @@ mod tests {
         let t = std::time::Instant::now();
         let r = rt.block_on(write_whole(&op, &format!("{dir}{name}"), encode(&picture(640, 480), image::ImageFormat::Jpeg)));
         println!("upload of a {}-character name: {r:?} in {:.2} s", name.chars().count(), t.elapsed().as_secs_f32());
-        let left = rt.block_on(op.names(&dir)).unwrap();
+        let left = rt.block_on(op.names(&dir));
         rt.block_on(op.delete(&dir, Deletion::Permanent)).unwrap();
+        let left = left.unwrap();
         let (id, detail) = r.expect_err("a 255-character name must be refused");
         for lang in ["en", "it"] {
             println!("{lang}: {}", crate::i18n::I18n::detect(Some(lang)).t_args(id, &[("detail", &detail)]));
@@ -1070,6 +1084,10 @@ mod tests {
         assert!(left.is_empty(), "nothing must be created: {left:?}");
     }
 
+    /// As in the app on Windows on 2026-10-28: ten WebP files written to a folder of the phone
+    /// (Convert and resize), then deleted one by one. The sixth delete hung for about five minutes
+    /// (WPD), with every later call waiting behind it. Times of every call, to find the trigger.
+    ///   EYECANSEE_MTP=<serial> cargo test --release mtp_ten_deletes_live -- --ignored --nocapture
     #[test]
     #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_ten_deletes_live() {
@@ -1080,25 +1098,24 @@ mod tests {
         let dir = format!("{}EyeCanSee-deletes-test/", root.dirs[0]);
         println!("mtp_ten_deletes_live: {dir}");
         let webp = encode(&picture(800, 600), image::ImageFormat::WebP);
-        let timed = |what: &str, f: &dyn Fn() -> Result<(), source::Error>| {
-            let t = std::time::Instant::now();
-            let r = f();
-            println!("{what}: {:?} in {:.2} s", r, t.elapsed().as_secs_f32());
+        let list = |d: &str| rt.block_on(op.list(d)).map(|_| ());
+        let delete = |path: &str| rt.block_on(op.delete(path, Deletion::Permanent));
+        let made = |dir: &str, n: usize| -> Result<(), source::Error> {
+            rt.block_on(op.create_dir(dir))?;
+            (0..n).try_for_each(|i| rt.block_on(write_whole(&op, &format!("{dir}w{i}.webp"), webp.clone())))
         };
-        rt.block_on(async {
-            op.create_dir(&dir).await?;
+        let first = || -> Result<(), String> {
+            timed("files made", || made(&dir, 10))?;
+            timed("list dir", || list(&dir))?;
             for i in 0..10 {
-                write_whole(&op, &format!("{dir}w{i}.webp"), webp.clone()).await?;
+                timed(&format!("delete w{i}.webp"), || delete(&format!("{dir}w{i}.webp")))?;
             }
-            Ok::<_, source::Error>(())
-        })
-        .unwrap();
-        timed("list dir", &|| rt.block_on(op.list(&dir)).map(|_| ()));
-        for i in 0..10 {
-            timed(&format!("delete w{i}.webp"), &|| rt.block_on(op.delete(&format!("{dir}w{i}.webp"), Deletion::Permanent)));
-        }
-        timed("list dir after", &|| rt.block_on(op.list(&dir)).map(|_| ()));
-        timed("delete dir", &|| rt.block_on(op.delete(&dir, Deletion::Permanent)));
+            timed("list dir after", || list(&dir))
+        };
+        // Each folder goes also after an error, which is said once it is gone.
+        let outcome = first();
+        let cleaned = timed("delete dir", || delete(&dir));
+        outcome.and(cleaned).unwrap();
         // Under DCIM (indexed by Android), and each file read just before it is deleted, as the
         // thumbnails and the metadata panel do in the app.
         // EYECANSEE_MTP_DIR=<folder under the storage, with the final "/">: where the second part
@@ -1106,33 +1123,34 @@ mod tests {
         let under = std::env::var("EYECANSEE_MTP_DIR").unwrap_or_else(|_| "DCIM/".to_string());
         let dcim = format!("{}{under}EyeCanSee-deletes-test/", root.dirs[0]);
         println!("second part in {dcim}");
-        rt.block_on(async {
-            op.create_dir(&dcim).await?;
+        let second = || -> Result<(), String> {
+            timed("dcim files made", || made(&dcim, 6))?;
+            timed("list dcim dir", || list(&dcim))?;
+            // EYECANSEE_DELETE_WAIT=<seconds>: time for the phone's gallery to notice the new files
+            // (in the app they were deleted 2-3 minutes after being written).
+            if let Some(secs) = std::env::var("EYECANSEE_DELETE_WAIT").ok().and_then(|v| v.parse::<u64>().ok()) {
+                println!("waiting {secs} s before deleting");
+                std::thread::sleep(std::time::Duration::from_secs(secs));
+            }
             for i in 0..6 {
-                write_whole(&op, &format!("{dcim}w{i}.webp"), webp.clone()).await?;
+                let path = format!("{dcim}w{i}.webp");
+                if i % 2 == 0 {
+                    timed(&format!("read w{i}.webp"), || rt.block_on(op.read(&path)).map(|_| ()))?;
+                } else {
+                    timed(&format!("read_range w{i}.webp"), || rt.block_on(op.read_range(&path, 0, 4096)).map(|_| ()))?;
+                }
+                timed(&format!("delete w{i}.webp"), || delete(&path))?;
             }
-            Ok::<_, source::Error>(())
-        })
-        .unwrap();
-        timed("list dcim dir", &|| rt.block_on(op.list(&dcim)).map(|_| ()));
-        // EYECANSEE_DELETE_WAIT=<seconds>: time for the phone's gallery to notice the new files
-        // (in the app they were deleted 2-3 minutes after being written).
-        if let Some(secs) = std::env::var("EYECANSEE_DELETE_WAIT").ok().and_then(|v| v.parse::<u64>().ok()) {
-            println!("waiting {secs} s before deleting");
-            std::thread::sleep(std::time::Duration::from_secs(secs));
-        }
-        for i in 0..6 {
-            if i % 2 == 0 {
-                timed(&format!("read w{i}.webp"), &|| rt.block_on(op.read(&format!("{dcim}w{i}.webp"))).map(|_| ()));
-            } else {
-                timed(&format!("read_range w{i}.webp"), &|| rt.block_on(op.read_range(&format!("{dcim}w{i}.webp"), 0, 4096)).map(|_| ()));
-            }
-            timed(&format!("delete w{i}.webp"), &|| rt.block_on(op.delete(&format!("{dcim}w{i}.webp"), Deletion::Permanent)));
-        }
-        timed("list dcim dir after", &|| rt.block_on(op.list(&dcim)).map(|_| ()));
-        timed("delete dcim dir", &|| rt.block_on(op.delete(&dcim, Deletion::Permanent)));
+            timed("list dcim dir after", || list(&dcim))
+        };
+        let outcome = second();
+        let cleaned = timed("delete dcim dir", || delete(&dcim));
+        outcome.and(cleaned).unwrap();
     }
 
+    /// On a real phone, not mounted by the desktop and with EyeCanSee closed: a test photo in a
+    /// folder of its own, turned twice (the originals in its trash folder as "a.jpg" and
+    /// "a (2).jpg"), the first one restored; then everything it made is deleted.
     #[test]
     #[ignore = "needs the phone, EYECANSEE_MTP=<serial>"]
     fn mtp_save_live() {
@@ -1180,6 +1198,8 @@ mod tests {
     /// one, nothing found when the only odd file is in a subfolder; stopped on request.
     #[test]
     fn first_unseen_in_folders() {
+        #[cfg(unix)]
+        crate::test_skip::as_a_user();
         let dir = std::env::temp_dir().join(format!("eyecansee-unseen-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for path in ["Photos/a.jpg", "Photos/sub/notes.txt", "Docs/b.jpg", "Docs/.hidden", "Docs/contract.pdf", "Docs/sub/c.jpg", "Hidden/.git/config"] {
@@ -1203,11 +1223,9 @@ mod tests {
             // A folder that cannot be read: an error, for the careful warning.
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(dir.join("Docs"), std::fs::Permissions::from_mode(0o000)).unwrap();
-            // As root (the CI container) every folder can be read: nothing to check there.
-            let unreadable = std::fs::read_dir(dir.join("Docs")).is_err();
             let r = check(&["Docs/"], &go);
             std::fs::set_permissions(dir.join("Docs"), std::fs::Permissions::from_mode(0o755)).unwrap();
-            assert!(!unreadable || r.is_err(), "{r:?}");
+            assert!(r.is_err(), "{r:?}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1291,7 +1309,7 @@ mod tests {
         let held = old.full.clone().try_acquire_many_owned(2).unwrap();
         let generation = old.next_generation();
         old.load_full(generation, 0, "a.png".into(), None, crate::view_memory::Wanted::Shown);
-        let wait = crate::test_wait::Wait::within(30);
+        let wait = crate::test_wait::Wait::new();
         while Arc::strong_count(&old.full) == idle + 1 {
             wait.check(|| "the request's start".into());
             std::thread::yield_now();
@@ -1330,14 +1348,13 @@ mod tests {
         let loader = Loader::new(rt.handle().clone(), op, "memory-slow-place/".into(), tx, egui::Context::default());
         let generation = loader.next_generation();
         loader.set_thumb_queue(generation, vec![0], || vec![File { path: "a.mp4".into(), size: 4096, modified: String::new() }]);
-        let wait = crate::test_wait::Wait::within(30);
-        while loader.queue.lock().unwrap().slow.is_empty() {
-            wait.check(|| "the video waiting for its turn".into());
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        // Every worker with nothing to do but wait: the video does not come by itself.
+        crate::test_wait::Wait::new().until("the video waiting for its turn", || {
+            let q = loader.queue.lock().unwrap();
+            q.slow.len() == 1 && q.at_rest()
+        });
         drop(held);
-        let (given, wait) = (std::time::Instant::now(), crate::test_wait::Wait::within(40));
+        let (given, wait) = (std::time::Instant::now(), crate::test_wait::Wait::new());
         let mut loaded = None;
         while loaded.is_none() && !wait.over() {
             if let Ok(Msg::Loaded { index: 0, thumb: true, image, .. }) = rx.recv_timeout(std::time::Duration::from_millis(100)) {
@@ -1346,6 +1363,42 @@ mod tests {
         }
         assert!(loaded.is_some(), "no thumbnail {:?} after the places were given back", given.elapsed());
         println!("thumbnail {loaded:?}, {:.2} s after the places were given back", given.elapsed().as_secs_f64());
+    }
+
+    /// Shift + F5 on a slow disk: the grid reads the old thumbnail from the cache before the cache's
+    /// writer takes it away, and it comes after the message that it is gone (`Msg::Forgotten`), both
+    /// before the next frame. It stayed on the screen, and was not made again. The old one is 5x5,
+    /// the one made from the file 8x6.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_thumbnail_read_before_it_was_forgotten_does_not_stay() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("loader::tests::a_thumbnail_read_before_it_was_forgotten_does_not_stay") {
+            return;
+        }
+        let shown = |a: &crate::App| a.thumbs.get(&0).map(|t| t.as_ref().map(|t| t.texture_at(1.0).resolution()).map_err(|e| e.to_string()));
+        let at_rest = |a: &crate::App| a.loader.as_ref().unwrap().queue.lock().unwrap().at_rest();
+        let mut h = Harness::new(&folder("late-old-thumbnail", &["a.png"]));
+        h.until(|a| shown(a).is_some() && thumbcache::stats().0 == 1, "the thumbnail shown and in the cache");
+        assert_eq!(shown(&h.app), Some(Ok([8, 6])));
+        thumbcache::save(&h.app.base, &h.app.files()[0].clone(), &image::DynamicImage::new_rgb8(5, 5));
+        let held = thumbcache::Held::new();
+        let ((read, old_read), (go, wait)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        *crate::thumb_queue::tests::AFTER_READ.lock().unwrap() = Some(Box::new(move || {
+            let _ = read.send(());
+            let _ = wait.recv();
+        }));
+        let ctx = h.ctx.clone();
+        h.app.redo_all_thumbs(&ctx);
+        h.until(|_| old_read.try_recv().is_ok(), "the old thumbnail read from the cache");
+        // Taken away and said, then the old one goes on; no frame until everything is sent.
+        drop(held);
+        assert!(thumbcache::written(crate::test_wait::limit(crate::test_wait::SECS)), "the cache's writer done");
+        assert_eq!(thumbcache::stats().0, 0, "the old thumbnail still in the cache");
+        drop(go);
+        crate::test_wait::Wait::new().until("the thumbnail sent", || at_rest(&h.app));
+        h.until(|a| shown(a).is_some() && at_rest(a), "a thumbnail shown, no other asked");
+        assert_eq!(shown(&h.app), Some(Ok([8, 6])), "the old thumbnail stayed");
     }
 
     /// The viewer asks for a SLOW place while a folder's slow videos wait for one: it is not put
@@ -1365,16 +1418,15 @@ mod tests {
         let loader = Loader::new(rt.handle().clone(), Store::Dal(dal), "memory-viewer-place/".into(), tx, egui::Context::default());
         let generation = loader.next_generation();
         loader.set_thumb_queue(generation, (0..8).collect(), || videos.clone());
-        let wait = crate::test_wait::Wait::within(30);
-        while loader.queue.lock().unwrap().slow.len() < 8 {
-            wait.check(|| "the videos waiting for their turn".into());
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        // Every worker with nothing to do but wait, those for a SLOW place already in its line.
+        crate::test_wait::Wait::new().until("the videos waiting for their turn", || {
+            let q = loader.queue.lock().unwrap();
+            q.slow.len() == 8 && q.at_rest()
+        });
         // The viewer's request polled here, not by a task of the runtime: in SLOW's line before the
         // held places come back, and given one, or not, at that moment. With a task, the count was
         // read after it woke up, and in the whole suite on Windows (no video engine in the tests:
-        // each video fails at once) the worker's one place had made all 8 by then (winvm, 9/12).
+        // each video fails at once) the worker's one place had made all 8 by then (Windows 11, 9/12).
         let mut viewer = std::pin::pin!(SLOW.acquire());
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         assert!(viewer.as_mut().poll(&mut cx).is_pending(), "a SLOW place free while both were held");
@@ -1387,9 +1439,10 @@ mod tests {
     }
 
     /// MIN (16/12): the details are read once the cache's writer has written what it was sent
-    /// before; held, as on a slow disk, the window does not wait for it (`load_infos` returns at
-    /// once) and the details are answered after `WRITTEN_WITHIN` at most. In its own process: the
-    /// writer is held for that long, and it is the writer of every test of the process.
+    /// before; held, as on a slow disk, the window's thread does not wait for it (`load_infos`
+    /// waits on another one) and the details are answered after `WRITTEN_WITHIN` at most. In its
+    /// own process: the writer is held for that long, and it is the writer of every test of the
+    /// process.
     #[test]
     fn details_asked_while_the_cache_is_held_do_not_wait_for_it() {
         if crate::audit_family_1::own_folder("loader::tests::details_asked_while_the_cache_is_held_do_not_wait_for_it") {
@@ -1399,15 +1452,15 @@ mod tests {
         let (loader, rx, dir) = loader_on(&rt, "held-cache");
         let held = crate::thumbcache::Held::new();
         let size = std::fs::metadata(dir.join("a.png")).unwrap().len();
-        let start = std::time::Instant::now();
+        let waits = crate::thumbcache::WAITS.get();
         loader.load_infos(loader.next_generation(), vec![File { path: "a.png".into(), size, modified: String::new() }], crate::thumb_details::Read::Whole);
-        let asked = start.elapsed();
-        let limit = WRITTEN_WITHIN + std::time::Duration::from_secs(10);
-        let answered = std::iter::from_fn(|| rx.recv_timeout(limit.saturating_sub(start.elapsed())).ok()).find(|m| matches!(m, Msg::Info { .. })).map(|_| start.elapsed());
+        let waited = crate::thumbcache::WAITS.get() - waits;
+        // The answer comes while the cache is still held: not at the end of a wait for it.
+        let limit = WRITTEN_WITHIN + crate::test_wait::limit(60);
+        let answered = std::iter::from_fn(|| rx.recv_timeout(limit).ok()).any(|m| matches!(m, Msg::Info { .. }));
         drop(held);
         std::fs::remove_dir_all(dir).unwrap();
-        assert!(asked < std::time::Duration::from_millis(500), "the window waited {asked:?} for the cache");
-        let answered = answered.expect("no answer");
-        assert!(answered < WRITTEN_WITHIN + std::time::Duration::from_secs(5), "answered after {answered:?}");
+        assert_eq!(waited, 0, "the window waited for the cache");
+        assert!(answered, "no answer while the cache was held");
     }
 }

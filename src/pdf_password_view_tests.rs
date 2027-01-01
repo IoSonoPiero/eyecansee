@@ -43,15 +43,21 @@ fn the_window_says(h: &mut Harness, under: &str) {
     }
 }
 
-/// The eye: what is typed hidden, then shown; then hidden again and the field emptied.
+/// The eye, clicked: what is typed hidden, then shown, then hidden again; the field emptied, with
+/// the keyboard.
 fn the_eye(h: &mut Harness) {
     h.frame(vec![egui::Event::Text(WRONG.into())]);
-    assert!(!h.visible(WRONG), "the password shown with the eye closed");
-    h.app.pdf.password.as_mut().unwrap().shown = true;
-    h.frame(Vec::new());
-    assert!(h.visible(WRONG), "the eye does not show the password");
+    h.ctx.enable_accesskit();
+    let name = h.app.i18n.t("crypt-show");
+    let eye = h.nodes().into_iter().find(|n| n.label() == Some(&name)).and_then(|n| n.bounds()).expect("no eye in the window");
+    let eye = egui::pos2(((eye.x0 + eye.x1) / 2.0) as f32, ((eye.y0 + eye.y1) / 2.0) as f32);
+    for shown in [false, true, false] {
+        h.frame(Vec::new());
+        assert_eq!(h.visible(WRONG), shown, "the password on screen, the eye open: {shown}");
+        h.click(eye);
+    }
     let ask = h.app.pdf.password.as_mut().unwrap();
-    (ask.shown, ask.typed) = (false, String::new());
+    (ask.shown, ask.focus, ask.typed) = (false, true, String::new());
 }
 
 fn holds(bytes: &[u8], text: &str) -> bool {

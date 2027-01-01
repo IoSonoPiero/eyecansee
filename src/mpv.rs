@@ -76,7 +76,8 @@ pub enum Input {
 /// opens nothing a file names (HLS segments, MOV references, ordered chapters, archives); the
 /// file itself still opens, and EyeCanSee gives mpv only local paths and "eyecansee://" streams.
 /// ytdl=no: no yt-dlp run on an address. load-scripts=no: no user scripts (libmpv already reads
-/// no configuration). All in mpv's manual since 0.34 (the oldest we take, see `MIN_API`).
+/// no configuration). All in mpv's manual since 0.34 (the oldest we take, see `MIN_API`). Without
+/// the first, mpv does not start (audit N07.1); a libmpv may be built without the other two.
 const UNTRUSTED: &[(&str, &str)] = &[("access-references", "no"), ("ytdl", "no"), ("load-scripts", "no")];
 
 /// An mpv core with its software renderer. `update` is called (from an mpv thread) when there is
@@ -99,6 +100,11 @@ unsafe impl Sync for Mpv {}
 
 impl Mpv {
     pub(crate) fn new(options: &[(&str, &str)], update: impl Fn() + Send + Sync + 'static) -> Result<Mpv, String> {
+        Mpv::with(UNTRUSTED, options, update)
+    }
+
+    /// `new`, with the options against untrusted files given.
+    fn with(untrusted: &[(&str, &str)], options: &[(&str, &str)], update: impl Fn() + Send + Sync + 'static) -> Result<Mpv, String> {
         let api = api()?;
         // SAFETY: calls as documented in client.h and render.h; `Drop` frees what was created.
         unsafe {
@@ -111,8 +117,17 @@ impl Mpv {
             // video-rotate=no: the software renderer crops with the rotated rectangle but scales the
             // unrotated frame (libmpv_sw.c, mpv 0.41): a phone's portrait video (rotation 90 in
             // the file) aborted on an assertion. The rotation is applied by us: see `rotation`.
-            for (k, v) in [("vo", "libmpv"), ("terminal", "no"), ("video-rotate", "no")].iter().chain(UNTRUSTED).chain(options) {
+            for (k, v) in [("vo", "libmpv"), ("terminal", "no"), ("video-rotate", "no")].iter().chain(options) {
                 (api.set_option_string)(handle, cstr(k)?.as_ptr(), cstr(v)?.as_ptr());
+            }
+            // Last, so that no option of ours takes them back.
+            for (i, (k, v)) in untrusted.iter().enumerate() {
+                let r = (api.set_option_string)(handle, cstr(k)?.as_ptr(), cstr(v)?.as_ptr());
+                if r < 0 && i == 0 {
+                    return Err(not_started(&format!("the option {k}={v} (error {r})")));
+                } else if r < 0 {
+                    log!("mpv: no option {k}={v} (error {r})");
+                }
             }
             if (api.initialize)(handle) < 0 {
                 return Err(not_started("mpv_initialize"));
@@ -238,9 +253,11 @@ impl Mpv {
         (w > 0 && h > 0).then_some([w as u32, h as u32])
     }
 
-    /// The current frame scaled to `size`, opaque RGBA. `wait`: until the frame's time comes.
+    /// The current frame scaled to `size`, opaque RGBA. `wait`: until the frame's time comes. Smaller
+    /// beyond `DRAWN_MOST` pixels: the size shown (`size`) is the video's own times the proportions of
+    /// its pixels, which its file says as large as it likes (audit 0.80.0, N08.1).
     pub(crate) fn draw(&self, size: [u32; 2], wait: bool) -> RgbaImage {
-        let [w, h] = size;
+        let size @ [w, h] = within(size, DRAWN_MOST);
         let mut pixels = vec![0u8; w as usize * h as usize * 4];
         self.draw_into(size, wait, &mut pixels);
         RgbaImage::from_raw(w, h, pixels).expect("w × h × 4 bytes")
@@ -279,7 +296,7 @@ impl Mpv {
 }
 
 /// `n` pixels to draw into, from memory the system gives already zeroed: no pass to fill them
-/// first, which mpv overwrites (2 ms a 4K frame, 0.4 ms at 2560x1440 on IronManL, #17).
+/// first, which mpv overwrites (2 ms a 4K frame, 0.4 ms at 2560x1440 on a desktop PC, #17).
 fn zeroed_pixels(n: usize) -> Vec<Color32> {
     if n == 0 {
         return Vec::new();
@@ -298,6 +315,8 @@ fn zeroed_pixels(n: usize) -> Vec<Color32> {
 
 impl Drop for Mpv {
     fn drop(&mut self) {
+        #[cfg(test)]
+        tests::DESTROYED.set(tests::DESTROYED.get() + 1);
         let this = &*self;
         let end = move || {
             // SAFETY: the render context goes before the core (render.h), each freed once.
@@ -307,6 +326,9 @@ impl Drop for Mpv {
                 }
                 (this.api.terminate_destroy)(this.handle);
             }
+            if let Some(stream) = &this.stream {
+                stream.let_closed_go();
+            }
         };
         // On Windows, on a thread of its own. The last handle destroys mpv's core on the thread
         // that frees it, audio output included, and WASAPI's `uninit` (ao_wasapi.c) calls
@@ -314,7 +336,7 @@ impl Drop for Mpv {
         // window's thread each video with sound closed undid one of the window's own COM
         // initializations: after two or three, the taskbar object winit keeps for full screen was
         // gone, and the next F11 or slideshow crashed in `MarkFullscreenWindow` (access
-        // violation; Piero on warmachinew, 2026-11-18: F11 twice, a video opened and closed three
+        // violation; seen on Windows 11, 2026-11-18: F11 twice, a video opened and closed three
         // times, F11).
         if cfg!(windows) {
             std::thread::scope(|s| {
@@ -324,6 +346,22 @@ impl Drop for Mpv {
             end();
         }
     }
+}
+
+/// The most pixels of a frame drawn (`Mpv::draw`), 512 MB: more than a video of 16K has (15360 × 8640).
+/// Fewer in the tests, which ask for more on purpose.
+const DRAWN_MOST: u64 = if cfg!(test) { 1 << 24 } else { 1 << 27 };
+
+/// `size` reduced to at most `most` pixels, its proportions kept as far as they can.
+fn within([w, h]: [u32; 2], most: u64) -> [u32; 2] {
+    let pixels = u64::from(w) * u64::from(h);
+    if pixels <= most {
+        return [w, h];
+    }
+    let scale = (most as f64 / pixels as f64).sqrt();
+    let h = ((f64::from(h) * scale) as u64).clamp(1, most);
+    let w = ((f64::from(w) * scale) as u64).clamp(1, most / h);
+    [w as u32, h as u32]
 }
 
 /// `size` reduced to fit in a `side` × `side` square (0: unchanged), at least 1 × 1.
@@ -398,9 +436,9 @@ pub const INFO_TIMEOUT: &str = "video-info-timeout";
 pub const CANNOT_OPEN: &str = "video-cannot-open";
 
 /// One frame of the video, at most `side` on the longer side. For a thumbnail, at a tenth of the
-/// video (the first ones are often black). `side` 0, the slideshow: at full size, and the first
-/// frame, the one the video starts playing from (at a tenth, the picture jumped as the video
-/// began: Piero, 2026-11-18).
+/// video (the first ones are often black). `side` 0, the slideshow: at full size, within the
+/// largest texture as a photo (`decode::MAX_SIDE`), and the first frame, the one the video starts
+/// playing from (at a tenth, the picture jumped as the video began: Piero, 2026-11-18).
 pub fn still(input: Input, side: u32) -> Result<RgbaImage, String> {
     still_with(input, side, &[])
 }
@@ -437,7 +475,8 @@ pub(crate) fn still_with(input: Input, side: u32, more: &[(&str, &str)]) -> Resu
         }
     }
     let size = mpv.size().ok_or(NO_PICTURE)?;
-    let img = mpv.draw(fit(size, side), false);
+    // It becomes a texture: within the largest side of one, past which the program ends (R22.1).
+    let img = mpv.draw(fit(size, if side == 0 { crate::decode::MAX_SIDE } else { side }), false);
     Ok(match mpv.rotation() {
         90 => image::imageops::rotate90(&img),
         180 => image::imageops::rotate180(&img),
@@ -446,13 +485,15 @@ pub(crate) fn still_with(input: Input, side: u32, more: &[(&str, &str)]) -> Resu
     })
 }
 
-/// What the file says about itself, read without decoding (container and tracks).
+/// What the file says about itself (container and tracks), read without decoding but for a size
+/// the tracks do not say (`decoded_size`).
 #[derive(Debug, Default)]
 pub struct Info {
     /// Container tags found among `TAGS` (key as written there, value).
     pub tags: Vec<(&'static str, String)>,
     pub duration: Option<f64>,
-    /// First video track: codec name ("hevc"), stored size, rotation in degrees, frames a second.
+    /// First video track: codec name ("hevc"), stored size ([0, 0] when the file does not say it and
+    /// no frame was decoded: `decoded_size`), rotation in degrees, frames a second.
     pub video: Option<(String, [i64; 2], i64, Option<f64>)>,
     /// First audio track: codec name, sample rate, channels.
     pub audio: Option<(String, Option<i64>, Option<i64>)>,
@@ -477,7 +518,8 @@ pub const TAGS: &[&str] = &[
     "encoder",
 ];
 
-/// The tags and tracks of a video; no frame is decoded.
+/// The tags and tracks of a video; no frame is decoded, but for a size they do not say
+/// (`decoded_size`).
 pub fn info(input: Input) -> Result<Info, String> {
     // Silent, not without audio: an audio file with "aid=no" has nothing to open (2026-10-30).
     // autoload-files=no: as in `still`.
@@ -507,7 +549,10 @@ pub fn info(input: Input) -> Result<Info, String> {
         let codec = mpv.string(&t("codec")).unwrap_or_default();
         match mpv.string(&t("type")).as_deref() {
             Some("video") if info.video.is_none() && mpv.property::<c_int>(&t("image"), FORMAT_FLAG) != Some(1) => {
-                let size = [mpv.property(&t("demux-w"), FORMAT_INT64).unwrap_or(0), mpv.property(&t("demux-h"), FORMAT_INT64).unwrap_or(0)];
+                let mut size = [mpv.property(&t("demux-w"), FORMAT_INT64).unwrap_or(0), mpv.property(&t("demux-h"), FORMAT_INT64).unwrap_or(0)];
+                if size.contains(&0) {
+                    size = decoded_size(&mpv, deadline);
+                }
                 let rotation = mpv.property(&t("demux-rotation"), FORMAT_INT64).unwrap_or(0);
                 info.video = Some((codec, size, rotation, mpv.property(&t("demux-fps"), FORMAT_DOUBLE)));
             }
@@ -520,6 +565,24 @@ pub fn info(input: Input) -> Result<Info, String> {
     Ok(info)
 }
 
+/// The stored size of the video playing, from its first frame decoded: of a file whose tracks
+/// do not say it. MPEG-4 Part 2 and H.263 in MP4, MOV and 3GP: FFmpeg leaves their size to the
+/// decoder (`mov.c`), and a 1920 × 1080 video was "0 × 0" under its thumbnail and among its
+/// metadata (Piero, 24/12). [0, 0] when no frame comes by `deadline`: no size is shown then.
+fn decoded_size(mpv: &Mpv, deadline: Instant) -> [i64; 2] {
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match mpv.wait(left.as_secs_f64()) {
+            EVENT_PLAYBACK_RESTART => break,
+            EVENT_END_FILE | EVENT_SHUTDOWN => return [0, 0],
+            _ if left.is_zero() => return [0, 0],
+            _ => {}
+        }
+    }
+    let side = |side: &str| mpv.property(&format!("video-params/{side}"), FORMAT_INT64).unwrap_or(0);
+    [side("w"), side("h")]
+}
+
 /// "m:ss" or "h:mm:ss".
 pub fn clock(seconds: f64) -> String {
     let s = seconds.max(0.0) as u64;
@@ -530,6 +593,11 @@ pub fn clock(seconds: f64) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    thread_local! {
+        /// The mpv cores destroyed on this thread (`Drop for Mpv`).
+        pub(crate) static DESTROYED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
 
     /// A file read through `Reader`, as a phone would be.
     struct Bytes(Vec<u8>);
@@ -545,16 +613,33 @@ pub(crate) mod tests {
 
     struct Slow(Bytes, bool);
 
-    /// The bytes of `Bytes`, read at `.1` bytes a second, as a phone or a server.
-    struct Paced(Bytes, f64);
+    /// The bytes of `Bytes`, as from a phone or a server, each read given by the test (`steps`): the
+    /// start is given at once, and `asked` is where the last read held begins.
+    struct Paced {
+        bytes: Bytes,
+        steps: crate::test_wait::Steps,
+        asked: std::sync::atomic::AtomicU64,
+    }
 
     impl Reader for Paced {
         fn size(&self) -> u64 {
-            self.0.size()
+            self.bytes.size()
         }
         fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, String> {
-            std::thread::sleep(Duration::from_secs_f64(len as f64 / self.1));
-            self.0.read(offset, len)
+            if offset > 0 {
+                self.asked.store(offset, std::sync::atomic::Ordering::SeqCst);
+                self.steps.take_blocking();
+            }
+            self.bytes.read(offset, len)
+        }
+    }
+
+    /// Every read still held given, however the test ends: the player waits for them to close.
+    struct Opened(Arc<Paced>);
+
+    impl Drop for Opened {
+        fn drop(&mut self) {
+            self.0.steps.open();
         }
     }
 
@@ -651,7 +736,9 @@ pub(crate) mod tests {
     /// error of its own (`Failure::NoSound`, #327).
     fn settled(player: &Player) -> Option<Failure> {
         let id = |p: &str| player.mpv.property::<i64>(p, FORMAT_INT64);
+        let wait = crate::test_wait::Wait::new();
         loop {
+            wait.check(|| format!("mpv settled on the file: {}", mpv_state(player)));
             if let Some(e) = player.error() {
                 return Some(e);
             }
@@ -679,34 +766,50 @@ pub(crate) mod tests {
         }
         let good = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/site/img/mtp-open.mp4")).unwrap();
         let player = Player::open(stream(good), 0, true, || {}).unwrap();
-        let frames = |secs: f64| {
-            let (t, mut n) = (Instant::now(), 0);
-            while t.elapsed().as_secs_f64() < secs {
+        // Six frames drawn past `from`, however long they take. A test held up while the video ran
+        // to its end goes back to `from` for the rest of them.
+        let plays = |from: f64, what: &str| {
+            let (wait, mut n) = (crate::test_wait::Wait::within(60), 0);
+            while n < 6 {
+                wait.check(|| format!("{what}: {n} frames, {}", mpv_state(&player)));
+                assert_eq!(player.error(), None, "{what}: {}", mpv_state(&player));
                 if let Some(size) = player.video_size() {
                     player.set_size(fit(size, 200));
                 }
-                n += usize::from(player.frame().is_some());
+                n += usize::from(player.frame().is_some() && !player.seeking() && player.position() > from);
+                if player.ended() {
+                    player.seek(from, true);
+                    player.play();
+                    wait.until("back from its end", || !player.ended());
+                }
                 std::thread::sleep(Duration::from_millis(5));
             }
-            n
         };
-        let wait = crate::test_wait::Wait::within(5);
-        while player.video_size().is_none() && !wait.over() {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let before = frames(1.0);
+        plays(0.0, "from its start");
         player.seek(5.0, true);
-        let after = frames(1.0);
-        let at = player.position();
-        println!("{before} frames, then {after} after the jump, at {at:.2} s, error {:?}", player.error());
-        assert!(before > 5 && after > 5 && at > 5.0 && player.error().is_none());
+        plays(5.0, "after the jump");
+    }
+
+    /// Audit N07.1: an mpv that does not take the option keeping it from what a file names does not
+    /// start, with the error of an engine that does not; one without what the others switch off (a
+    /// libmpv with no scripts) does. The option refused is a made-up name.
+    #[test]
+    fn a_defence_refused_starts_no_mpv() {
+        if !available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        let start = |untrusted: &[(&str, &str)]| Mpv::with(untrusted, &[("ao", "null")], || {}).map(drop);
+        assert_eq!(start(UNTRUSTED), Ok(()));
+        assert_eq!(start(&[UNTRUSTED[0], ("made-up-option", "no")]), Ok(()), "one that may be missing");
+        assert_eq!(start(&[("made-up-option", "no"), UNTRUSTED[1]]), Err(NOT_STARTED.into()));
     }
 
     /// #209: a file mpv cannot play says why instead of a spinner forever: one it does not
     /// recognise (noise, as a file and as a stream), one that opens but has no frame that decodes,
     /// one whose stream fails (its own error); a file with sound only is not an error. Skipped
     /// without libmpv (the Windows CI). Without a sound output (`Player::open_silent`): on a
-    /// computer with none it failed (winvm, 9/12).
+    /// computer with none it failed (Windows 11, 9/12).
     #[test]
     fn broken_videos_say_why() {
         if !available() {
@@ -775,6 +878,87 @@ pub(crate) mod tests {
         assert!(said.1.is_some() && said.1 != Some(Failure::NoSound), "with sound: {:?}", said.1);
     }
 
+    /// Piero, 24/12: an MPEG-4 (Part 2) video in an MP4, 1920 × 1080, was "0 × 0" under its
+    /// thumbnail and among its metadata. FFmpeg leaves the size of MPEG-4 Part 2 and H.263 in MP4,
+    /// MOV and 3GP to the decoder, and `info` decoded nothing: the first frame says it. Small
+    /// made-up videos, from a file and as a phone gives them; skipped without libmpv or an ffmpeg
+    /// with those encoders.
+    #[test]
+    fn the_size_of_a_video_whose_tracks_do_not_say_it() {
+        if !available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mpeg4", "h263"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-size0-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sizes = |name: &str, size: &str, codec: &str| {
+            let (file, source) = (dir.join(name), format!("testsrc=d=0.4:s={size}:r=10"));
+            let made = std::process::Command::new("ffmpeg").args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", &source, "-an", "-c:v", codec]).arg(&file).status();
+            assert!(made.is_ok_and(|s| s.success()), "ffmpeg made no {name}");
+            let size = |input| info(input).unwrap().video.map(|(codec, size, ..)| (codec, size));
+            (size(stream(std::fs::read(&file).unwrap())), size(Input::File(file)))
+        };
+        let found = [sizes("a.mp4", "64x32", "mpeg4"), sizes("b.mov", "64x32", "mpeg4"), sizes("c.3gp", "176x144", "h263")];
+        let _ = std::fs::remove_dir_all(&dir);
+        let same = |codec: &str, size| (Some((codec.to_string(), size)), Some((codec.to_string(), size)));
+        assert_eq!(found, [same("mpeg4", [64, 32]), same("mpeg4", [64, 32]), same("h263", [176, 144])]);
+    }
+
+    /// N08.1: a size within the limit is left as it is, another reduced, its proportions kept until a
+    /// side is one pixel.
+    #[test]
+    fn n08_1_sizes_within_a_limit() {
+        let most = 1 << 27;
+        assert_eq!(super::within([15360, 8640], most), [15360, 8640]);
+        assert_eq!(super::within([32768, 16384], most), [16384, 8192]);
+        for size in [[u32::MAX, u32::MAX], [i32::MAX as u32, 1], [1, i32::MAX as u32], [1_920_000, 1080]] {
+            let [w, h] = super::within(size, most);
+            assert!(w > 0 && h > 0 && u64::from(w) * u64::from(h) <= most, "{size:?}: {w} × {h}");
+        }
+    }
+
+    /// Audit 0.80.0, N08.1: a video of 64 × 36 pixels that says each is 20,000 times wider than tall is
+    /// shown by mpv as 1,280,000 × 36: its still at full size (the slideshow) and the frame copied
+    /// or saved are drawn within `DRAWN_MOST`, not 4 bytes for each of those pixels. A made-up
+    /// video; skipped without libmpv or ffmpeg.
+    #[test]
+    fn n08_1_frames_of_very_wide_pixels_within_a_limit() {
+        if !available() {
+            crate::test_skip::skip("no libmpv");
+            return;
+        }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["mjpeg"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("eyecansee-n081-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // In NUT: FFmpeg 4.4 (Ubuntu, GitHub) leaves the shape of the pixels out of a MOV, and mpv does
+        // not find that of a Matroska file made by FFmpeg 9.
+        let file = dir.join("wide.nut");
+        let args = ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=d=1:s=64x36:r=10", "-vf", "setsar=r=20000/1:max=100000", "-an", "-c:v", "mjpeg"];
+        assert!(std::process::Command::new("ffmpeg").args(args).arg(&file).status().is_ok_and(|s| s.success()), "ffmpeg made no video");
+        let player = Player::open(Input::File(file.clone()), 0, true, || {}).unwrap();
+        let said = player_size(&player);
+        let (tx, rx) = std::sync::mpsc::channel();
+        player.grab(move |i| tx.send(i.dimensions()).unwrap());
+        let grabbed = rx.recv_timeout(Duration::from_secs(60)).expect("the frame");
+        drop(player);
+        let still = still(Input::File(file), 0).unwrap().dimensions();
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("mpv says {said:?}, grabbed {grabbed:?}, still {still:?}");
+        assert_eq!(said, [1_280_000, 36]);
+        for (w, h) in [grabbed, still] {
+            assert!(w > 0 && h > 0 && u64::from(w) * u64::from(h) <= super::DRAWN_MOST, "{w} × {h}");
+        }
+        // R22.1: the still becomes a texture, whose longest side the graphics card limits.
+        assert!(still.0.max(still.1) <= crate::decode::MAX_SIDE, "the still of the slideshow, {still:?}, larger than a texture");
+    }
+
     /// 30 s of a Matroska video with sound whose frames all fail to decode: an H.264 track marked
     /// as MPEG-4 Part 2, the decoder opens and no frame comes out (audit 27/11 V.2a); `video`, more
     /// options of its encoding. Needs an ffmpeg with libx264 and libopus (`test_skip::ffmpeg_lacks`).
@@ -796,7 +980,7 @@ pub(crate) mod tests {
     /// Matroska H.264 track marked as MPEG-4 Part 2: the decoder opens, no frame comes out). The
     /// sound played under a spinner to the end of the file, and only then was it said. Said a few
     /// seconds in, and paused. Skipped without libmpv (the Windows CI) or ffmpeg. Without a sound
-    /// output (`Player::open_silent`): on a computer with none it failed (winvm, 9/12).
+    /// output (`Player::open_silent`): on a computer with none it failed (Windows 11, 9/12).
     #[test]
     fn sound_under_a_picture_that_does_not_decode() {
         if !available() {
@@ -831,14 +1015,14 @@ pub(crate) mod tests {
         assert!(player.paused(), "the sound plays on under the message");
     }
 
-    /// NOAO (winvm, 9/12): such a video on a computer with no sound output at all. mpv turns the
+    /// NOAO (Windows 11, 9/12): such a video on a computer with no sound output at all. mpv turns the
     /// sound off, and with nothing to keep time it runs through the frames that do not decode as
     /// fast as it reads them: the rule of `sound_under_a_picture_that_does_not_decode` (seconds
     /// of sound with no picture) never began, and it was said only at the end of the file, once
     /// all of it had been read (a file here at once, from a phone or a server as long as reading
-    /// all of it takes; here 11 MB read in about 6 s). Said a few seconds in here too, and
+    /// all of it takes; here 11 MB, a block at a time). Said a few seconds in here too, and
     /// paused. On Linux in a child process whose sound server cannot be reached
-    /// (`in_a_child_without_sound`); elsewhere only on a computer with no sound output (winvm).
+    /// (`in_a_child_without_sound`); elsewhere only on a computer with no sound output (a virtual machine).
     /// Skipped without libmpv or ffmpeg.
     #[test]
     fn no_sound_output_and_a_picture_that_does_not_decode() {
@@ -862,21 +1046,34 @@ pub(crate) mod tests {
             return;
         }
         let _ = CHILD;
-        // 3 Mbit/s: 11 MB, read through a phone or a server at about 2 MB/s.
+        // 3 Mbit/s: 11 MB, read through a phone or a server.
         let bytes = picture_that_does_not_decode(&["-b:v", "3M", "-minrate", "3M", "-maxrate", "3M", "-bufsize", "1M", "-x264-params", "nal-hrd=cbr", "-s", "320x240"]);
-        let rate = bytes.len() as f64 / 6.0;
-        let player = Player::open(Input::Stream(Arc::new(Paced(Bytes(bytes), rate))), 0, true, || {}).unwrap();
-        // Tracks chosen first, as in `sound_under_a_picture_that_does_not_decode`.
+        let second = bytes.len() as f64 / 30.0;
+        let paced = Arc::new(Paced { bytes: Bytes(bytes), steps: Default::default(), asked: Default::default() });
+        let player = Player::open(Input::Stream(paced.clone()), 0, true, || {}).unwrap();
+        let _opened = Opened(paced.clone());
+        // Tracks chosen first, as in `sound_under_a_picture_that_does_not_decode`: until then
+        // whatever is asked is given.
         let wait = crate::test_wait::Wait::new();
         while player.error().is_none() && player.tracks().is_empty() && !wait.over() {
+            if paced.steps.held() {
+                paced.steps.give();
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
-        let wait = crate::test_wait::Wait::within(60);
+        // Then a block only once the decoders have come to the one before, however slow the
+        // computer is (audit N07.4: given by the clock, a late thread found the file read).
+        let wait = crate::test_wait::Wait::new();
         while player.error().is_none() && !player.ended() && !wait.over() {
+            let asked = paced.asked.load(std::sync::atomic::Ordering::SeqCst) as f64 / second;
+            let block = crate::mpv_stream::BLOCK as f64 / second;
+            if paced.steps.held() && player.reader_pts().is_some_and(|at| at + block >= asked) {
+                paced.steps.give();
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
         // Without sound the file's time stays at its start: how far it was read says when, by
-        // blocks of 1 MB (2.8 s here), so up to a few of them under load; the end is at 30 s.
+        // blocks of 1 MB (2.8 s here); the end is at 30 s.
         let (said, read, ended) = (player.error(), player.reader_pts().unwrap_or(0.0), player.ended());
         let wait = crate::test_wait::Wait::new();
         while said.is_some() && !ended && !player.paused() && !wait.over() {
@@ -1001,7 +1198,7 @@ pub(crate) mod tests {
     }
 
     fn player_size(player: &Player) -> [u32; 2] {
-        let wait = crate::test_wait::Wait::within(5);
+        let wait = crate::test_wait::Wait::within(60);
         while !wait.over() {
             if let Some(s) = player.video_size() {
                 return s;
@@ -1166,7 +1363,7 @@ pub(crate) mod tests {
             seen.push((name, player.error(), player.ended(), player.tracks_ready(), mpv_state(&player)));
         }
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(wait_closed(Duration::from_secs(20)), "a player still closing");
+        assert!(wait_closed(crate::test_wait::limit(60)), "a player still closing");
         for s in &seen {
             println!("{s:?}");
         }
@@ -1181,6 +1378,9 @@ mod info_tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
+    /// What the test itself says to the listener of `audit_4_6_playlist_reference`.
+    const MARK: &[u8] = b"made up: the test itself";
+
     /// Audit 4.6: a file named as a video whose content points at a web address: an M3U playlist
     /// and an mpv EDL (both read by mpv itself; FFmpeg does not take HLS from a ".mp4" name).
     /// Making its thumbnail, reading what it says about itself, or playing it must not call that
@@ -1194,8 +1394,8 @@ mod info_tests {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = server.local_addr().unwrap().port();
         server.set_nonblocking(true).unwrap();
-        let (calls, stop) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
-        let (c, s) = (calls.clone(), stop.clone());
+        let (calls, marks, stop) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+        let (c, m, s) = (calls.clone(), marks.clone(), stop.clone());
         // Every call is counted and closed at once: mpv does not wait for an answer.
         let listener = std::thread::spawn(move || {
             while !s.load(Ordering::Relaxed) {
@@ -1206,16 +1406,24 @@ mod info_tests {
                 use std::io::Read;
                 let mut request = [0u8; 200];
                 socket.set_nonblocking(false).unwrap();
-                socket.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+                socket.set_read_timeout(Some(crate::test_wait::limit(60))).unwrap();
                 let n = socket.read(&mut request).unwrap_or(0);
+                if request[..n] == *MARK {
+                    m.fetch_add(1, Ordering::SeqCst);
+                    continue;
+                }
                 println!("request: {:?}", String::from_utf8_lossy(&request[..n]));
-                c.fetch_add(1, Ordering::Relaxed);
+                c.fetch_add(1, Ordering::SeqCst);
             }
         });
-        // A call, if any, comes while the file opens; a moment more for the last one to arrive.
-        let new_calls = |wait: Duration| {
-            std::thread::sleep(wait);
-            calls.swap(0, Ordering::Relaxed)
+        // The calls of a file are all made once mpv is closed. They are answered in the order they
+        // came: once a call of the test itself, made after them, is, they have all been counted.
+        let new_calls = || {
+            assert!(super::wait_closed(crate::test_wait::limit(60)), "a player still closing");
+            let before = marks.load(Ordering::SeqCst);
+            std::io::Write::write_all(&mut std::net::TcpStream::connect(("127.0.0.1", port)).unwrap(), MARK).unwrap();
+            crate::test_wait::Wait::within(60).until("the test's own call answered", || marks.load(Ordering::SeqCst) > before);
+            calls.swap(0, Ordering::SeqCst)
         };
         let dir = std::env::temp_dir().join(format!("eyecansee-audit-4-6-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1237,19 +1445,25 @@ mod info_tests {
                 let still = super::still(super::Input::File(file.clone()), 256).map(|i| i.dimensions());
                 println!("still: {still:?}");
             }
-            by_still += new_calls(Duration::from_millis(300));
+            by_still += new_calls();
             for _ in 0..5 {
                 let info = super::info(super::Input::File(file.clone())).map(|i| i.duration);
                 println!("info: {info:?}");
             }
-            by_info += new_calls(Duration::from_millis(300));
+            by_info += new_calls();
         }
         // The viewer: the files opened as videos to play.
         let players: Vec<_> = files.iter().map(|f| super::Player::open(super::Input::File(f.clone()), 0, true, || {})).collect();
-        let by_player = new_calls(Duration::from_secs(2));
         println!("players open: {:?}", players.iter().map(Result::is_ok).collect::<Vec<_>>());
+        // Until mpv has done with each file: it says why it does not play it, or is at its end.
+        for p in players.iter().flatten() {
+            let wait = crate::test_wait::Wait::within(60);
+            wait.until("the file played or refused", || p.error().is_some() || p.ended());
+            println!("player: {:?}, ended {}", p.error(), p.ended());
+        }
         drop(players);
-        stop.store(true, Ordering::Relaxed);
+        let by_player = new_calls();
+        stop.store(true, Ordering::SeqCst);
         listener.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         println!("address called: {by_still} times by the thumbnail, {by_info} by the facts, {by_player} by the player");

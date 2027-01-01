@@ -31,7 +31,7 @@ fn pdf_engine_text_live() {
     assert_eq!(hit.boxes.len(), 2, "on two lines");
     let found = e.find(&program, &pdf, 0, 10, crate::pdf_text::FIND_FLAGS, "perche").unwrap().unwrap();
     assert_eq!(found.pages[0].hits.len(), 1, "accents and case ignored");
-    assert!(started_once(e), "started again");
+    assert!(started(e, 1), "started again");
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn pdf_engine_live() {
     let want = vec![size(595.0, 842.0), size(842.0, 595.0), size(842.0, 595.0), size(1008.25, 612.5)];
     assert_eq!(e.sizes(&program, &mixed).unwrap(), Some(want));
     assert_eq!(e.sizes(&program, &dir.join("none.pdf")).unwrap_err().0, "pdf-error-read");
-    assert!(started_once(e), "started again");
+    assert!(started(e, 1), "started again");
     // Many pages, through the engine, with the time: the first request opens the file.
     let many = dir.join("many.pdf");
     let list: Vec<(f32, f32, u32)> = (0..500).map(|i| (400.0 + (i % 4) as f32 * 100.0, 800.0, if i % 3 == 0 { 90 } else { 0 })).collect();
@@ -164,7 +164,7 @@ fn pdf_engine_write_live() {
     let e = real(WAIT, IDLE);
     assert_eq!(e.writable(&program, &pdf), Ok(Some(Writable { pdfium: true, change: true, signatures: 0, pages: 4 })));
     let made = e.rebuild(&program, &pdf, 4, "2-3 0r1").unwrap().expect("engine 1.5");
-    assert!(!made.stuck, "it has no form");
+    assert!(!made.stuck && !made.words, "it has no form, and no tags");
     let new = dir.join("new.pdf");
     std::fs::write(&new, made.bytes).unwrap();
     let size = |width, height| PageSize { width, height };
@@ -180,12 +180,37 @@ fn pdf_engine_write_live() {
     assert!(file.rebuild(4, "3 1").unwrap().is_some_and(|new| new.bytes.starts_with(b"%PDF")));
     assert_eq!(e.count(&program, &pdf), Ok(4), "the file is still the one asked about");
     assert_eq!(std::fs::read(&pdf).unwrap(), before);
-    assert!(started_once(e), "started again");
+    // A new PDF is made by an engine asked about no other (M30.2): started again before each of the
+    // two asked for after the sizes of `new.pdf`.
+    assert!(started(e, 3), "started {} times", e.starts.load(std::sync::atomic::Ordering::SeqCst));
 }
 
-/// Started once: in its box, or, on Windows where the box does not work for it (an SSH session, where
-/// its PDFium does not start in it), once more outside it.
-fn started_once(e: &Engine) -> bool {
+/// The words of the tags that may stay in a new PDF, said by engine 1.6 (protocol 3): here of a PDF
+/// that says it has one page more than it has, and only when a page is left out (the pages all kept
+/// are turned, not moved: PDFium does not move the page such a file has not got).
+#[test]
+#[ignore = "needs the PDF engine 1.6: EYECANSEE_PDF_ENGINE=<its program>"]
+fn pdf_engine_words_live() {
+    let Some(program) = std::env::var_os("EYECANSEE_PDF_ENGINE").map(PathBuf::from) else { return crate::test_skip::skip("no EYECANSEE_PDF_ENGINE") };
+    // Kept to the end of the test: the folder goes when `dir` does.
+    let dir = scratch("words-live");
+    let pdf = dir.join("tags.pdf");
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] >>".to_string();
+    let objects = |count: u32| {
+        let element = "<< /Type /StructElem /S /Figure /P 6 0 R /Pg 5 0 R /K 0 /Alt (Made up) >>".to_string();
+        ["<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R >>".into(), format!("<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count {count} >>"), page.clone(), page.clone(), page.clone(), "<< /Type /StructTreeRoot /K 7 0 R >>".into(), element]
+    };
+    let e = real(WAIT, IDLE);
+    for (count, plan, words) in [(3, "0-1", false), (4, "0-1 3", true), (4, "0r1 1-3", false)] {
+        std::fs::write(&pdf, pdf_from(&objects(count))).unwrap();
+        let new = e.rebuild(&program, &pdf, count, plan).unwrap().expect("engine 1.5");
+        assert_eq!((new.stuck, new.words), (false, words), "{count}, {plan}");
+    }
+}
+
+/// Started `times` times: each in its box, or, on Windows where the box does not work for it (an
+/// SSH session, where its PDFium does not start in it), each once more outside it.
+fn started(e: &Engine, times: u64) -> bool {
     let n = e.starts.load(std::sync::atomic::Ordering::SeqCst);
-    n == 1 || (cfg!(windows) && n == 2 && e.running.lock().unwrap().as_ref().is_some_and(|r| !r.child.boxed))
+    n == times || (cfg!(windows) && n == 2 * times && e.running.lock().unwrap().as_ref().is_some_and(|r| !r.child.boxed))
 }

@@ -15,13 +15,16 @@
 //! EyeCanSee's own paste. Offers of other programs are not taken: winit 0.30 takes nothing in.
 //!
 //! Tried on GNOME 50 (1/12, `rapporti/trascina-fuori-382-2026-12-01/`): the files arrive
-//! copied in Files, and the clipboard keeps working with this second data device.
+//! copied in Files. mutter tells what is on the clipboard only to the last data device a program
+//! made, which is this one: egui's reader gets it through X11, and without X11 it is read here
+//! (`paste`).
 //!
 //! The same data device puts the image copied in the viewer on the clipboard (#430, `clip`); for
 //! it a keyboard of ours too, which says whether the window has the keyboard, and with our pointer
 //! gives the serial of the latest key or click (`State::latest`).
 
 pub(crate) mod clip;
+pub(crate) mod paste;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -184,9 +187,12 @@ impl State {
     }
 }
 
-/// The types an offer has: whether ours is among them.
+/// The types an offer has: whether ours is among them, and those a paste can read (`paste`).
 #[derive(Default)]
-struct Types(AtomicBool);
+struct Types {
+    own: AtomicBool,
+    known: paste::Known,
+}
 
 /// A drag's list, and whether it ended (`dnd_finished` and `cancelled` may both come).
 struct Source {
@@ -232,13 +238,13 @@ impl Dispatch<WlPointer, ()> for State {
 
 impl Dispatch<WlDataDevice, ()> for State {
     /// A drag over the window (ours coming back, or another program's) is not taken: winit 0.30
-    /// takes nothing in on Wayland, and this device only gives. What the clipboard offers is
-    /// left to egui's own device.
+    /// takes nothing in on Wayland, and of drags this device only gives. What the clipboard offers
+    /// is kept, for a paste egui's own reader gives nothing for (`paste`).
     fn event(state: &mut Self, _: &WlDataDevice, event: wl_data_device::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
             wl_data_device::Event::Enter { serial, surface, x, y, id } => {
                 state.forget_offer();
-                let own = id.as_ref().is_some_and(|o| o.data::<Types>().is_some_and(|t| t.0.load(Ordering::SeqCst)));
+                let own = id.as_ref().is_some_and(|o| o.data::<Types>().is_some_and(|t| t.own.load(Ordering::SeqCst)));
                 let content = surface.id() == state.window;
                 if own && !content {
                     log!("drag out: over the window's frame, not taken");
@@ -271,7 +277,7 @@ impl Dispatch<WlDataDevice, ()> for State {
                 }
                 state.forget_offer();
             }
-            wl_data_device::Event::Selection { id: Some(offer) } => offer.destroy(),
+            wl_data_device::Event::Selection { id } => paste::selection(id),
             _ => {}
         }
     }
@@ -283,10 +289,11 @@ impl Dispatch<WlDataDevice, ()> for State {
 
 impl Dispatch<WlDataOffer, Types> for State {
     fn event(_: &mut Self, _: &WlDataOffer, event: wl_data_offer::Event, types: &Types, _: &Connection, _: &QueueHandle<Self>) {
-        if let wl_data_offer::Event::Offer { mime_type } = event
-            && mime_type == own_type()
-        {
-            types.0.store(true, Ordering::SeqCst);
+        if let wl_data_offer::Event::Offer { mime_type } = event {
+            if mime_type == own_type() {
+                types.own.store(true, Ordering::SeqCst);
+            }
+            types.known.note(&mime_type);
         }
     }
 }
@@ -331,26 +338,14 @@ const IDLE: std::time::Duration = std::time::Duration::from_secs(10);
 /// for it to read: a list longer than the pipe holds, to a program that does not read it, is left.
 fn write_within(file: std::fs::File, mut list: &[u8], idle: std::time::Duration) -> std::io::Result<()> {
     use std::io::{Error, ErrorKind};
-    use std::os::fd::AsRawFd;
-    let fd = file.as_raw_fd();
-    // SAFETY: the flags of a descriptor `file` owns, open for the call.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    // SAFETY: as above.
-    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Err(Error::last_os_error());
-    }
-    let wait = i32::try_from(idle.as_millis()).unwrap_or(i32::MAX);
+    never_waiting(&file)?;
     while !list.is_empty() {
         match (&file).write(list) {
             Ok(0) => return Err(ErrorKind::WriteZero.into()),
             Ok(n) => list = &list[n..],
             Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                let mut ready = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
-                // SAFETY: one `pollfd`, alive for the call.
-                match unsafe { libc::poll(&mut ready, 1, wait) } {
-                    0 => return Err(Error::new(ErrorKind::TimedOut, format!("nothing read in {idle:?}"))),
-                    n if n < 0 && Error::last_os_error().kind() != ErrorKind::Interrupted => return Err(Error::last_os_error()),
-                    _ => {}
+                if !ready_within(&file, libc::POLLOUT, idle)? {
+                    return Err(Error::new(ErrorKind::TimedOut, format!("nothing read in {idle:?}")));
                 }
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
@@ -358,6 +353,34 @@ fn write_within(file: std::fs::File, mut list: &[u8], idle: std::time::Duration)
         }
     }
     Ok(())
+}
+
+/// Our end `file` of a pipe never holds a read or a write: they say `WouldBlock` instead.
+fn never_waiting(file: &std::fs::File) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let fd = file.as_raw_fd();
+    // SAFETY: the flags of a descriptor `file` owns, open for the call.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    // SAFETY: as above.
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Waits at most `at_most` for the other end of the pipe (`POLLIN`, `POLLOUT`): `false` when it
+/// did nothing. A signal ends the wait as if it had: the caller tries again.
+fn ready_within(file: &std::fs::File, events: libc::c_short, at_most: std::time::Duration) -> std::io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    let wait = i32::try_from(at_most.as_millis()).unwrap_or(i32::MAX);
+    let mut ready = libc::pollfd { fd: file.as_raw_fd(), events, revents: 0 };
+    // SAFETY: one `pollfd`, alive for the call.
+    let n = unsafe { libc::poll(&mut ready, 1, wait) };
+    if n < 0 {
+        let e = std::io::Error::last_os_error();
+        return if e.kind() == std::io::ErrorKind::Interrupted { Ok(true) } else { Err(e) };
+    }
+    Ok(n > 0)
 }
 
 #[cfg(test)]
@@ -386,7 +409,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let start = Instant::now();
         std::thread::spawn(move || tx.send(super::write_within(ours, &list, Duration::from_millis(200))));
-        let written = rx.recv_timeout(Duration::from_secs(5));
+        let written = rx.recv_timeout(crate::test_wait::limit(60));
         assert!(written.as_ref().is_ok_and(Result::is_err), "{written:?} after {:?}", start.elapsed());
     }
 
@@ -396,7 +419,7 @@ mod tests {
         let (mut theirs, ours) = pipe();
         let list: Vec<u8> = (0..1 << 20).map(|i: u32| (i % 251) as u8).collect();
         let sent = list.clone();
-        let writer = std::thread::spawn(move || super::write_within(ours, &sent, Duration::from_secs(5)));
+        let writer = std::thread::spawn(move || super::write_within(ours, &sent, crate::test_wait::limit(60)));
         let mut got = Vec::new();
         theirs.read_to_end(&mut got).unwrap();
         assert!(writer.join().unwrap().is_ok());

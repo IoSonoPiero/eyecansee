@@ -41,7 +41,7 @@ Going back to a PDF you have already looked at, it opens where you left it, as l
 
 ## Selecting, copying and searching the text
 
-Text is selected by dragging or by double clicking a word, copied with **Ctrl + C** and searched with **Ctrl + F** (regardless of capitals and accents). Documents made only of scans, and those EyeCanSee opens with its backup engine, have no text to select or search. Arabic and Hebrew text may come out in the wrong order. If the author of the document does not allow copying, EyeCanSee respects it, unless you choose otherwise in the [Options](options.md), in the **PDF** tab.
+Text is selected by dragging or by double clicking a word, copied with **Ctrl + C** and searched with **Ctrl + F** (regardless of capitals and accents). Documents made only of scans have no text to select or search. If the author of the document does not allow copying, EyeCanSee respects it, unless you choose otherwise in the [Options](options.md), in the **PDF** tab.
 
 While the search is open, a panel on the right of the pages lists every result: a piece of the sentence with the match standing out, and the page number. A click on a row goes to that result. Drag the panel's edge to make it wider; it closes with the search. A search stops after 1,000,000 results and says **Search stopped: too many results**: the results found until then stay in the list.
 
@@ -75,6 +75,8 @@ What happens when you save:
 - If another program has changed the PDF in the meantime, nothing is saved, and a message says so.
 - In the grid, **Ctrl + Z** right after a **Save** brings the original back and sends the version saved to the trash. Only on this computer's disks, and only if the file has not been changed since.
 - On a phone or a server the original is deleted or goes to its trash folder, as chosen in the [Options](options.md). If the sending fails, the original there is unchanged and the new PDF is kept on this computer: a message says where, and lets you try again.
+- With **The window's ✕ goes back to the grid** on, the ✕ while the PDF is being written closes the page once the file is saved. To close EyeCanSee, click the ✕ again.
+- If you close EyeCanSee while the PDF is being written, it asks first: **Close EyeCanSee** closes once the file is saved, **Keep saving** (highlighted, **Esc** too) leaves everything as it is. If the save finishes successfully before you answer, EyeCanSee closes by itself. If the save never ends, click the ✕ again: **Keep waiting** (highlighted, **Esc** too) leaves everything as it is; **Close anyway** closes at once, and the changes not saved yet may be lost. With a phone it may take a few seconds.
 
 **What goes with a page left out**: its form fields and what was written in them, its comments and links, and the descriptions of its pictures for people who cannot see them. The new file usually no longer has them. A field that is also on a page you keep stays there with its value.
 
@@ -83,7 +85,7 @@ What happens when you save:
 - The titles of the bookmarks, also those of the pages left out: they no longer lead anywhere.
 - What belongs to the whole document: attachments, names of layers, title and author, and scripts, which can name a field that is gone.
 - In a PDF protected by a password or by its author, in one that is badly made, and in some forms made with Adobe's XFA system, what was written in the fields. EyeCanSee tells you before saving.
-- In a protected PDF the descriptions of the pictures and the links they name; in a badly made one they may stay too. EyeCanSee does not tell you about these.
+- In some badly made PDFs, the descriptions of the pictures and the comments. EyeCanSee tells you before saving.
 
 To give the pages to someone without any of this, print them to a new PDF instead.
 
@@ -116,8 +118,6 @@ A PDF with a digital signature can only be saved as a new file, because a change
 ## Things to know
 
 - Pages are drawn as you reach them; a page still being drawn shows a grey sheet with a spinner, and one that cannot be drawn says why.
-- Of a PDF you can change only the pages (see **Editing the pages**, above): the text and the pictures in them cannot be edited, and a PDF cannot be saved in another format yet.
-- The links in a PDF cannot be clicked. Forms are shown with what they already hold, but cannot be filled in.
 - The slideshow skips PDF documents.
 - EyeCanSee does not become the program that opens your PDF documents unless you choose it. On Windows it is in the **Open with** list of a PDF.
 - On Windows, the first time you open a PDF after installing EyeCanSee, Windows may ask which program to open it with: the default program changes only if you choose it there.

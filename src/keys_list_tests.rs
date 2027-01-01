@@ -102,7 +102,7 @@ fn every_keys_button_in_groups() {
     }
 }
 
-/// Piero, 8/12: on a PDF Ctrl + P is in the group of its pages («Pagine»), last, in both
+/// Piero, 8/12: on a PDF Ctrl + P is in the group of its pages, last, in both
 /// languages, where printing is built in (PST); the rest of the group as it is.
 #[test]
 fn ctrl_p_of_a_pdf_among_its_pages() {
@@ -120,7 +120,7 @@ fn ctrl_p_of_a_pdf_among_its_pages() {
 }
 
 /// Piero, 8/12, with a PDF open in the viewer and printing built in: the Keys list has
-/// "Ctrl + P: stampa" in the group «Pagine», after its last page, and nowhere else.
+/// Ctrl + P, print, in the group of the pages, after its last page, and nowhere else.
 #[test]
 #[cfg(all(feature = "pdf", feature = "print"))]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
@@ -494,7 +494,7 @@ fn options_open_without_an_answer() {
     assert!(in_keys(&mut h, "chiude le Opzioni"), "the Options' Esc");
     assert!(!in_keys(&mut h, "risponde alla finestra aperta"), "Enter answers nothing in the Options");
     h.app.options_tab = crate::OptTab::Thumbnails;
-    h.app.purge_confirm = Some((crate::app_dialogs::Emptying::Thumbnails, (0, 0)));
+    h.app.purge_confirm = Some((crate::app_dialogs::Emptying::Thumbnails, std::sync::Arc::new((0, 0).into())));
     assert!(in_keys(&mut h, "chiude le Opzioni") && in_keys(&mut h, "risponde alla finestra aperta"), "the question inside the Options");
 }
 
@@ -745,6 +745,19 @@ fn keys_page_has_the_esc_of_a_print() {
         assert!(crate::i18n::I18n::new(lang).t("hint-print-wait").starts_with("Esc:"), "{lang}");
         let esc = guide_section(md, heading).lines().any(|l| l.starts_with("| Esc (") && l.contains("(print.md)"));
         assert!(esc, "{lang}: no row of Esc for a print in {heading}");
+    }
+}
+
+/// CSG (24/12): Save as… has its key in the grid's Keys list and in the grid's table of the keys
+/// page, in both languages.
+#[test]
+fn save_as_in_the_keys_of_the_grid() {
+    for ((lang, md), heading) in KEYS_PAGE.into_iter().zip(["In the grid\n", "Nella griglia\n"]) {
+        let i18n = crate::i18n::I18n::new(lang);
+        let key = i18n.t("key-save-copy");
+        let text = i18n.t(super::with_print("hint-grid-images"));
+        assert!(super::key_rows(&text).iter().any(|(k, _)| *k == key), "{lang}: {text}");
+        assert!(guide_section(md, heading).contains(&format!("| **{key}** |")), "{lang}: no {key} in {heading}");
     }
 }
 

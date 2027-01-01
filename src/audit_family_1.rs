@@ -1,16 +1,13 @@
 //! Audit of 2026-11-17, family 1 (files of the user that can be lost or overwritten): tests that
-//! reproduce the points that need the whole app (windows, sources, the viewer), run without a
-//! screen. Ignored until each point is fixed; run them one at a time with
-//! `notes/lavori/audit-famiglia-1/script/run.sh`, which gives every run its own settings, cache,
-//! data folder (trash) and `EYECANSEE_MULTI=1` (never the instance the user has open). Once a
-//! point is fixed its test runs with the others: `own_folder` runs it again in a child process
-//! with such a folder.
+//! hold the points that need the whole app (windows, sources, the viewer), run without a screen.
+//! `own_folder` runs each one again in a child process with its own settings, cache, data folder
+//! (trash) and `EYECANSEE_MULTI=1`, never on those of the user.
 
 pub(crate) mod fake_ftp;
 
 mod harness;
 
-pub(crate) use harness::{Drawn, Harness, PLAYER_SECS, enter, focus_stays_in_window, folder, folder_of_length, guard, keys_stay_in_window, keys_stay_over_viewer, never_undone, own_folder, own_folder_phases, own_folder_with, phase, turned_middle, turned_photo};
+pub(crate) use harness::{Drawn, Harness, Order, PLAYER_SECS, enter, focus_stays_in_window, folder, folder_of_length, guard, keys_stay_in_window, keys_stay_over_viewer, never_undone, own_folder, own_folder_phases, own_folder_with, phase, modifier_events, tab_events, turned_middle, turned_photo};
 #[cfg(unix)]
 pub(crate) use harness::{own_folder_with_ffmpeg, own_folder_with_slow_ffmpeg};
 
@@ -103,16 +100,17 @@ fn deletion_under_a_message(name: &str) -> (PathBuf, Harness) {
     (dir, h)
 }
 
-/// Some frames for what a key started (a deletion in the background).
+/// Some frames for what a key asked, then the end of a deletion if it started one.
 fn settle(h: &mut Harness) {
-    for _ in 0..10 {
+    for _ in 0..5 {
         h.frame(Vec::new());
-        std::thread::sleep(std::time::Duration::from_millis(30));
     }
+    h.until(|a| a.deleting.left == 0, "the deletion over");
+    h.frame(Vec::new());
 }
 
 /// The viewer on a.png of the folder `name` (with b.png), turned and not saved.
-fn turned_in_viewer(name: &str) -> (PathBuf, Harness) {
+pub(crate) fn turned_in_viewer(name: &str) -> (PathBuf, Harness) {
     let a = folder(name, &["a.png", "b.png"]);
     let mut h = Harness::new(&a);
     h.app.activate(0);
@@ -320,10 +318,7 @@ fn audit_1_4_deletion_goes_to_the_source_opened_meanwhile() {
     eprintln!("deletion of {a:?} still asked on {:?}: {}", h.app.base, h.app.delete_restore.delete_confirm.is_some());
     assert!(h.app.delete_restore.delete_confirm.is_none(), "the deletion asked on the server is still open over the computer's folder");
     h.key(enter());
-    for _ in 0..20 {
-        h.frame(Vec::new());
-        std::thread::sleep(std::time::Duration::from_millis(30));
-    }
+    settle(&mut h);
     let gone = !local.join("a.png").exists();
     let server_deleted = tree.lock().unwrap().log.iter().any(|l| l.starts_with("DELE") || l.starts_with("RNFR"));
     eprintln!("after Enter: the computer's a.png gone {gone}; the server asked to delete or move {server_deleted}; {:?}", std::fs::read_dir(&local).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
@@ -398,8 +393,10 @@ fn audit_2_1_phone_move_deletes_a_photo_taken_meanwhile() {
         }
         let clip = Clip { op: phone.clone(), base: format!("mtp://{serial}/"), paths: vec![folder.clone()], cut: true, text: String::new() };
         let p = Progress::default();
+        let ended = std::sync::atomic::AtomicBool::new(false);
         let late = async {
-            while p.started.get().is_none() {
+            // A move that fails before it starts never says so: it ends.
+            while p.started.get().is_none() && !ended.load(std::sync::atomic::Ordering::Relaxed) {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
             let at = std::time::Instant::now();
@@ -408,7 +405,12 @@ fn audit_2_1_phone_move_deletes_a_photo_taken_meanwhile() {
         };
         let t = std::time::Instant::now();
         let none = std::collections::HashMap::new();
-        let ((_, moved), (written, waited)) = tokio::join!(run(&clip, &pc, "/", "", &none, &p), late);
+        let moving = async {
+            let r = run(&clip, &pc, "/", "", &none, &p).await;
+            ended.store(true, std::sync::atomic::Ordering::Relaxed);
+            r
+        };
+        let ((_, moved), (written, waited)) = tokio::join!(moving, late);
         let still = phone.names(&pictures).await.unwrap().contains("EyeCanSee-audit-f1");
         let on_phone = if still { phone.names(&folder).await.unwrap_or_default() } else { Default::default() };
         let copied: Vec<String> = std::fs::read_dir(pc_dir.join("EyeCanSee-audit-f1")).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
@@ -417,6 +419,7 @@ fn audit_2_1_phone_move_deletes_a_photo_taken_meanwhile() {
         if still {
             let _ = phone.delete(&folder, crate::source::Deletion::Permanent).await;
         }
+        assert!(p.started.get().is_some(), "the move ended before it started: {moved:?}");
         assert!(written.is_ok(), "race lost: the late photo was not written (run again)");
         assert!(on_phone.contains("IMG_late.jpg") || copied.iter().any(|n| n == "IMG_late.jpg"), "the photo taken during the move is gone");
     });
@@ -514,26 +517,33 @@ fn phone_move_of_300_files_timed() {
 /// The folder of `clip` moved to `pc` with a photo arriving in it once the copy started (in
 /// `phone_move_of_300_files_timed`): whether the photo stayed on the phone, alone in its folder.
 async fn moved_with_a_late_photo(clip: &crate::transfer::Clip, pc: &crate::source::Store) -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     use std::time::{Duration, Instant};
     let p = crate::transfer::Progress::default();
     let folder = &clip.paths[0];
+    let ended = AtomicBool::new(false);
     let late = async {
-        while p.started.get().is_none() {
+        while p.started.get().is_none() && !ended.load(Relaxed) {
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
         crate::replace::write_whole(&clip.op, &format!("{folder}IMG_late.jpg"), b"taken while moving".to_vec()).await
     };
     let t = Instant::now();
     let none = std::collections::HashMap::new();
-    let ((_, moved), wrote) = tokio::join!(crate::transfer::run(clip, pc, "/", "", &none, &p), late);
+    let moving = async {
+        let r = crate::transfer::run(clip, pc, "/", "", &none, &p).await;
+        ended.store(true, Relaxed);
+        r
+    };
+    let ((_, moved), wrote) = tokio::join!(moving, late);
     let on_phone = clip.op.names(folder).await.unwrap_or_default();
     eprintln!("with a photo arriving: move {moved:?} in {:.2?}, photo written {wrote:?}; on the phone {on_phone:?}; named {:?}", t.elapsed(), p.left.lock().unwrap());
     wrote.is_ok() && on_phone.len() == 1 && on_phone.contains("IMG_late.jpg")
 }
 
 /// A folder for the tests of 2.4 and 2.5, which need no app: under the system's temporary
-/// folder, new for every run. The two tests fail on Windows (NTFS) and pass elsewhere: on Linux
-/// they check the rest of the path (the fake server, the names, the paste).
+/// folder, new for every run. On Windows (NTFS) the two tests hold the defect itself, on Linux
+/// the rest of the path (the fake server, the names, the paste).
 fn windows_folder(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("eyecansee-audit-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

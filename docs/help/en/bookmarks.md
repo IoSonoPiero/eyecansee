@@ -35,7 +35,7 @@ On a folder that is already a bookmark, the right-click menu offers ![Remove fro
 
 **Configure…**, at the bottom of the drop-down and of the Bookmarks menu, and in the right-click menu of a bookmark in the panel on the left, opens the list of your bookmarks, one box each, with the name and the address under it:
 
-- ![Change name and address](icon://pencil) changes the name and the address. **Done** or **Enter** ends the change. A password typed in the address is not kept.
+- ![Change name and address](icon://pencil) changes the name and the address. **Done** or **Enter** ends the change; with no address, or with the address of another bookmark, **Done** is off. A password typed in the address is not kept.
 - ![Move up](icon://chevron-up) and ![Move down](icon://chevron-down) move the bookmark up or down in the list (and in the panel on the left).
 - ![Remove from the bookmarks](icon://trash) removes it.
 

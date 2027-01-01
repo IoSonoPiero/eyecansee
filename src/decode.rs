@@ -6,7 +6,6 @@ use std::io::Cursor;
 use std::sync::{Arc, OnceLock};
 
 use eframe::egui::ColorImage;
-use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage};
 use rawler::decoders::RawDecodeParams;
 use rawler::imgop::develop::RawDevelop;
@@ -21,6 +20,11 @@ use magick::*;
 // The door to ImageMagick tried with it missing (#389).
 #[cfg(test)]
 mod magick_missing;
+// The Canon CR3 files kept from ImageMagick.
+#[cfg(test)]
+mod magick_cr3;
+#[cfg(test)]
+pub(crate) use magick_cr3::cr3_start;
 
 // The layers of an XCF, from its header (audit 27/11, R11, Q11): in `decode/xcf.rs`.
 #[cfg(feature = "magick")]
@@ -33,10 +37,26 @@ pub(crate) mod desktop_types;
 // JPEG 2000, its colour profile applied (hayro-jpeg2000 0.5 and later): in `decode/jp2.rs`.
 mod jp2;
 
+// Why a picture was not decoded, a damaged file apart (D436): in `decode/damaged.rs`.
+pub(crate) mod damaged;
+pub use damaged::Failed;
+
+// The size of a picture as it is shown (D238): in `decode/shown_size.rs`.
+mod shown_size;
+pub use shown_size::{header_shown, quarter};
+
 // The depth of SVGs (audit 27/11, DS2): in `decode/svg_limit.rs`.
+mod svg_depth;
+// The font of the letters a font lacks (E.34): in `decode/svg_fallback.rs`.
+mod svg_fallback;
 mod svg_limit;
+mod svg_made;
 // The memory resvg takes to draw an SVG (DS2N): in `decode/svg_layers.rs`.
 mod svg_layers;
+// The pixels its shapes paint (E.53): in `decode/svg_painted.rs`.
+mod svg_painted;
+// What tiny-skia cannot draw of an SVG (E.40, E.41, E.42): in `decode/svg_strokes.rs`.
+mod svg_strokes;
 #[cfg(test)]
 use svg_limit::SVG_MAX_DEPTH;
 pub(crate) use svg_limit::svg_size;
@@ -44,6 +64,7 @@ use svg_limit::svg_tree;
 pub use magick::{MISSING as MAGICK_MISSING, is_magick, magick_meta, present as magick_present};
 #[cfg(feature = "magick")]
 pub(crate) use magick::magick_init;
+pub(crate) use magick::{is_cr3, is_cr3_name};
 #[cfg(test)]
 pub(crate) use magick::pretend_missing as pretend_magick_missing;
 
@@ -68,7 +89,7 @@ const JPEG2000: &[&str] = &["jp2", "j2k", "j2c", "jpf", "jpx"];
 /// Extensions of formats that `image` reads under another name: cursors are icons, MPO
 /// (multi-picture) and JPS (stereo) start with an ordinary JPEG, which is the one shown, and
 /// `.jpe` is a JPEG (`.jfif` `image` knows already).
-fn image_alias(ext: &str) -> &str {
+pub(crate) fn image_alias(ext: &str) -> &str {
     match ext {
         "cur" => "ico",
         "mpo" | "jps" | "jpe" => "jpg",
@@ -158,10 +179,15 @@ pub fn is_played(name: &str) -> bool {
     is_video(name) || is_audio(name)
 }
 
-/// What the grid shows: images, videos, audio files, 3D models, CAD drawings, and PDFs in a build
-/// with the `pdf` feature.
+/// What the grid shows: images, videos, audio files, 3D models, CAD drawings, encrypted files, and
+/// PDFs in a build with the `pdf` feature.
 pub fn is_media(name: &str) -> bool {
-    is_image(name) || is_played(name) || crate::model::is_model(name) || crate::cad::is_cad(name) || is_pdf(name)
+    is_image(name) || is_played(name) || crate::model::is_model(name) || crate::cad::is_cad(name) || is_pdf(name) || is_encrypted(name)
+}
+
+/// A file encrypted with a password (`crypt`, #19): a lock in the grid, and never read there.
+pub fn is_encrypted(name: &str) -> bool {
+    ext(name).is_some_and(|e| e == "age")
 }
 
 /// A PDF, in a build with the `pdf` feature (#396): in the grid with or without the PDF engine
@@ -203,19 +229,20 @@ pub fn decode_full_noted(bytes: &[u8], name: &str, sibling: crate::model::Siblin
         let mesh = crate::model::parse_with(bytes, name, sibling)?;
         return Ok((mesh_picture(&mesh, 1920, 1440), mesh.warnings));
     }
-    decode_full_with(bytes, name, sibling).map(|image| (image, Vec::new()))
+    Ok((decode_full_with(bytes, name, sibling)?, Vec::new()))
 }
 
 /// As `decode_full`, reading through `sibling` the files next to a 3D model (a glTF's `.bin`,
-/// an OBJ's `.mtl`, VRML inlines) or a CAD drawing (its pictures).
-pub fn decode_full_with(bytes: &[u8], name: &str, sibling: crate::model::Sibling) -> std::result::Result<DynamicImage, String> {
+/// an OBJ's `.mtl`, VRML inlines) or a CAD drawing (its pictures). Also says of a picture that
+/// was not decoded whether its file is damaged.
+pub fn decode_full_with(bytes: &[u8], name: &str, sibling: crate::model::Sibling) -> std::result::Result<DynamicImage, Failed> {
     if crate::model::is_model(name) {
-        return model_picture_with(bytes, name, 1920, 1440, sibling);
+        return Ok(model_picture_with(bytes, name, 1920, 1440, sibling)?);
     }
     if crate::cad::is_cad(name) {
         return Ok(DynamicImage::ImageRgba8(cad_render(&crate::cad::read_model(bytes, name, sibling)?, CAD_SIDE, None)?));
     }
-    decode_full(bytes, name)
+    decode_whole(bytes, name)
 }
 
 /// Recognises from the content the formats that `image` cannot identify by itself.
@@ -223,6 +250,8 @@ fn sniff(bytes: &[u8]) -> Option<Kind> {
     const HEIF_BRANDS: &[&[u8]] = &[b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1", b"avif", b"avis"];
     if bytes.get(4..8) == Some(b"ftyp") && bytes.get(8..12).is_some_and(|b| HEIF_BRANDS.contains(&b)) {
         Some(Kind::Heif)
+    } else if is_cr3(bytes) {
+        Some(Kind::Raw)
     } else if bytes.starts_with(&[0xFF, 0x0A]) || bytes.starts_with(b"\0\0\0\x0CJXL ") {
         Some(Kind::Jxl)
     } else if svg_content(bytes) {
@@ -243,18 +272,26 @@ fn svg_content(bytes: &[u8]) -> bool {
 }
 
 fn run(kind: Kind, bytes: &[u8], name: &str) -> Result<DynamicImage> {
-    match kind {
+    let img = match kind {
         Kind::Image => with_image(bytes, name),
         Kind::Jxl => jxl(bytes),
         Kind::Heif => heif(bytes),
-        Kind::Svg => svg(bytes),
+        Kind::Svg => svg(bytes).map(|(img, _)| img),
         // A RAW rawler cannot read (a camera missing from its list, such as the Phase One P40+):
         // ImageMagick, told the format, develops it at full size where it has LibRaw. Read by its
         // content instead, as below, it gave only the small TIFF thumbnail inside (304×220, #7).
-        Kind::Raw => raw(bytes).or_else(|e| magick_after(e, bytes, ext(name).as_deref(), true)),
+        // Not a Canon CR3 (`magick_door`), for which it is not said to be missing either.
+        Kind::Raw => raw(bytes).or_else(|e| {
+            let crop = e.to_string() == crate::raw_meta::RAF_CROP;
+            let magick = magick_after(e, bytes, ext(name).as_deref(), !is_cr3_name(name));
+            magick.or_else(|e| crop.then(|| crate::raw_meta::preview(bytes)).flatten().ok_or(e))
+        }),
         Kind::Extra => extra(bytes, name),
         Kind::Magick => magick(bytes, ext(name).as_deref()),
-    }
+    }?;
+    // Also from the readers that do not pass from `pixel_limit::checked`.
+    crate::pixel_limit::some(img.width(), img.height())?;
+    Ok(img)
 }
 
 /// Image for the viewer, scaled down only beyond the texture limit.
@@ -270,10 +307,14 @@ pub fn decode(bytes: &[u8], name: &str) -> std::result::Result<ColorImage, Strin
     let turbo = bytes.starts_with(&[0xFF, 0xD8, 0xFF]).then(|| jpeg_scaled_sized(bytes, MAX_SIDE).or_else(|_| jpeg_scaled_sized(bytes, u32::MAX)).ok()).flatten();
     let (img, own) = match turbo {
         Some((img, own)) => (img, Some(own)),
+        // Its own size from the reading that draws it, not from another one.
+        None if is_svg(name) => match svg(bytes) {
+            Ok((img, own)) => (img, Some(own)),
+            Err(e) => (otherwise(Kind::Svg, Err(e), bytes, name)?, None),
+        },
         None => (decode_any(bytes, name)?, None),
     };
-    let svg = (kind(name) == Some(Kind::Svg)).then(|| svg_header(bytes)).flatten();
-    let [w, h] = svg.map(|h| h.size).or(own).unwrap_or([img.width(), img.height()]);
+    let [w, h] = own.unwrap_or([img.width(), img.height()]);
     Ok(to_color_image(fit_texture(img)).with_source_size(eframe::egui::vec2(w as f32, h as f32)))
 }
 
@@ -336,38 +377,57 @@ pub fn preview(img: &DynamicImage) -> ColorImage {
 /// Whole image, at full size and upright: for saving in another format. Like `decode`, as a file
 /// of its real format (a RAW called ".jpg" is developed, #440).
 pub fn decode_full(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, String> {
+    Ok(decode_whole(bytes, name)?)
+}
+
+fn decode_whole(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Failed> {
     let name = &*crate::inside::real_name(bytes, name);
     // A lossless JPEG: only libjpeg-turbo reads it (the viewer uses it first).
     decode_any(bytes, name).or_else(|e| if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) { jpeg_scaled(bytes, u32::MAX).map_err(|_| e) } else { Err(e) })
 }
 
-fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, String> {
+fn decode_any(bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Failed> {
     if crate::model::is_model(name) {
-        return model_picture(bytes, name, 1920, 1440);
+        return Ok(model_picture(bytes, name, 1920, 1440)?);
     }
     if crate::cad::is_cad(name) {
-        return cad_picture(bytes, name, CAD_SIDE);
+        return Ok(cad_picture(bytes, name, CAD_SIDE)?);
     }
     let kind = kind(name).unwrap_or(Kind::Image);
+    otherwise(kind, run(kind, bytes, name), bytes, name)
+}
+
+/// The picture `first` of the file `bytes`, read as the `kind` its name says; if it could not be, read
+/// by its content.
+fn otherwise(kind: Kind, first: Result<DynamicImage>, bytes: &[u8], name: &str) -> std::result::Result<DynamicImage, Failed> {
     // Wrong extension (e.g. an iPhone HEIC saved as .jpg): look at the content, then try
     // ImageMagick. The error shown is still the one from the decoder chosen by the extension (or,
     // for a format only ImageMagick reads, that it is missing: `magick_after`).
-    // A picture too large is not handed to the next decoder (`pixel_limit`).
-    let img = run(kind, bytes, name)
+    // A picture too large, or a RAW refused, is not handed to the next decoder (`last_word`).
+    let img = first
         // Neither HEIF nor JPEG XL inside: `image` recognises the rest from the content (a PNG named
         // .heic failed in builds without ImageMagick to fall back on).
         .or_else(|e| match sniff(bytes).unwrap_or(Kind::Image) {
-            _ if too_large(&*e) => Err(e),
+            _ if last_word(&*e) => Err(e),
             k if k != kind => run(k, bytes, name).map_err(|_| e),
             _ => Err(e),
         })
-        .or_else(|e| magick_after(e, bytes, None, false))
-        .map_err(|e| e.to_string())?;
+        // Nor a TIFF whose rows are not in the file: ImageMagick asks for the memory of the whole
+        // picture before it says so.
+        .or_else(|e| if kind != Kind::Raw && crate::tiff_file::rewrite::rows_outside(bytes) { Err(e) } else { magick_after(e, bytes, None, false) })
+        .map_err(|e| Failed::of(&*e, bytes))?;
     Ok(img)
 }
 
-fn too_large(e: &(dyn Error + Send + Sync)) -> bool {
-    crate::pixel_limit::is_too_large(&e.to_string())
+/// An error after which no other reader is tried: a picture too large, or a RAW refused for what it
+/// declares (`refused_raw`; D532).
+fn last_word(e: &(dyn Error + Send + Sync)) -> bool {
+    crate::pixel_limit::is_too_large(&e.to_string()) || refused_raw(e)
+}
+
+/// Is `e` that of a RAW refused for what it declares (`raw`)?
+fn refused_raw(e: &(dyn Error + Send + Sync)) -> bool {
+    e.to_string().starts_with(crate::fault::JOB_UNREADABLE)
 }
 
 /// Without an RGBA copy in between: on a UHD photo the copy took as long as a third of the decoding.
@@ -381,10 +441,19 @@ pub fn to_color_image(img: DynamicImage) -> ColorImage {
 
 /// Decodes applying the EXIF orientation, shared by `image` and `jxl-oxide`.
 fn oriented(mut decoder: impl ImageDecoder) -> Result<DynamicImage> {
-    let orientation = decoder.orientation()?;
+    let orientation = exif_orientation(&mut decoder)?;
     let mut img = whole(decoder)?;
     img.apply_orientation(orientation);
     Ok(img)
+}
+
+/// The orientation the EXIF of a picture asks for, also where it has the start of a JPEG's segment
+/// before it, as some programs write it in a WebP or a PNG: `image` reads none there.
+fn exif_orientation(decoder: &mut impl ImageDecoder) -> image::ImageResult<image::metadata::Orientation> {
+    let read = decoder.orientation()?;
+    let exif = decoder.exif_metadata().ok().flatten();
+    let inner = exif.as_deref().and_then(|e| e.strip_prefix(b"Exif\0\0"));
+    Ok(inner.and_then(image::metadata::Orientation::from_exif_chunk).unwrap_or(read))
 }
 
 /// The picture of a decoder, once its declared size is within the ceiling (`pixel_limit`).
@@ -401,7 +470,15 @@ fn with_image(bytes: &[u8], name: &str) -> Result<DynamicImage> {
     {
         reader.set_format(f);
     }
-    oriented(reader.into_decoder()?)
+    let tiff = reader.format() == Some(image::ImageFormat::Tiff);
+    let mut decoder = reader.into_decoder()?;
+    if tiff && crate::tiff_file::rewrite::rows_outside(bytes) {
+        // What the reader says at the first row that is not there, before the memory of the whole
+        // picture is asked for.
+        crate::pixel_limit::checked(&mut decoder)?;
+        return Err(image::ImageError::IoError(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "failed to fill whole buffer")).into());
+    }
+    oriented(decoder)
 }
 
 /// JPEG decoded with libjpeg-turbo at the smallest scale (from 1/8 up) whose long side is
@@ -436,8 +513,7 @@ fn jpeg_scaled_sized(bytes: &[u8], side: u32) -> Result<(DynamicImage, [u32; 2])
     let mut own = [header.width as u32, header.height as u32];
     if let Ok(o) = image::codecs::jpeg::JpegDecoder::new(Cursor::new(bytes)).and_then(|mut d| d.orientation()) {
         img.apply_orientation(o);
-        use image::metadata::Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
-        if matches!(o, Rotate90 | Rotate90FlipH | Rotate270 | Rotate270FlipH) {
+        if quarter(o) {
             own.reverse();
         }
     }
@@ -524,8 +600,7 @@ pub fn header(bytes: &[u8], name: &str) -> Option<Header> {
 /// fonts: the size does not depend on them. Shown rasterised at `SVG_SIDE`, but that is not the file's.
 fn svg_header(bytes: &[u8]) -> Option<Header> {
     let tree = svg_tree(bytes, usvg_plain()).ok()?;
-    let size = tree.size();
-    Some(Header { format: "SVG".into(), size: [size.width().round() as u32, size.height().round() as u32], color: None })
+    Some(Header { format: "SVG".into(), size: svg_own(&tree), color: None })
 }
 
 /// HEIC and AVIF. libheif applies the container's rotations and mirroring by itself.
@@ -543,8 +618,9 @@ fn heif(bytes: &[u8]) -> Result<DynamicImage> {
     Ok(DynamicImage::ImageRgba8(RgbaImage::from_raw(w, h, data).ok_or("HEIF: inconsistent dimensions")?))
 }
 
-fn svg(bytes: &[u8]) -> Result<DynamicImage> {
-    svg_sized(bytes, SVG_SIDE, usvg_options())
+/// An SVG drawn at `SVG_SIDE`, with the size it declares: a file's, looked at by `svg_strokes`.
+fn svg(bytes: &[u8]) -> Result<(DynamicImage, [u32; 2])> {
+    svg_within(bytes, SVG_SIDE, usvg_options(), svg_layers::LAYERS_MOST, true)
 }
 
 /// A CAD drawing (`cad`) as a picture whose long side is `side`.
@@ -563,7 +639,7 @@ pub fn cad_render(d: &crate::cad::Drawing, side: u32, region: Option<([f32; 4], 
     };
     let Some(([x, y, w, h], [ow, oh])) = region else {
         let img = svg_sized(d.svg(side, 1.0)?.as_bytes(), side as f32, crate::cad_svg::options()).map_err(|e| not_drawn(e.to_string()))?;
-        return Ok(img.into_rgba8());
+        return Ok(img.0.into_rgba8());
     };
     let (sx, sy) = (ow as f32 / w.max(f32::MIN_POSITIVE), oh as f32 / h.max(f32::MIN_POSITIVE));
     let tree = usvg::Tree::from_data(d.svg_part(side, 1.0 / sx, Some([x, y, w, h].map(f64::from)))?.as_bytes(), &crate::cad_svg::options()).map_err(|e| not_drawn(e.to_string()))?;
@@ -581,20 +657,41 @@ pub(crate) fn pixmap_rgba(pixmap: &tiny_skia::Pixmap) -> RgbaImage {
     RgbaImage::from_raw(pixmap.width(), pixmap.height(), data.collect()).unwrap_or_default()
 }
 
-fn svg_sized(bytes: &[u8], side: f32, options: usvg::Options<'static>) -> Result<DynamicImage> {
-    svg_within(bytes, side, options, svg_layers::LAYERS_MOST)
+/// An SVG we wrote ourselves, a CAD drawing (`cad_svg`): lines, texts without a stroke and
+/// pictures, inside the picture, with dashes no finer than four times their stroke. Not looked
+/// at by `svg_strokes`, whose count of the dashes would refuse a large drawing, and drawn at
+/// `side` however much it paints.
+fn svg_sized(bytes: &[u8], side: f32, options: usvg::Options<'static>) -> Result<(DynamicImage, [u32; 2])> {
+    svg_within(bytes, side, options, svg_layers::Layers { painted: u64::MAX, ..svg_layers::LAYERS_MOST }, false)
 }
 
-/// The SVG `bytes` drawn at `side`, or smaller when at `side` the layers resvg makes to draw it
-/// would take more than `most` (DS2N, Piero 19/12: drawn smaller, not refused).
-fn svg_within(bytes: &[u8], side: f32, options: usvg::Options<'static>, most: svg_layers::Layers) -> Result<DynamicImage> {
+/// The size `tree` declares, in whole pixels.
+fn svg_own(tree: &usvg::Tree) -> [u32; 2] {
+    [tree.size().width().round() as u32, tree.size().height().round() as u32]
+}
+
+/// The SVG `bytes`, with its own size (`svg_own`), drawn at `side`, or smaller when at `side` the layers resvg makes to draw it
+/// would take more than `most` (DS2N, Piero 19/12: drawn smaller, not refused). Refused only when
+/// they would at any size tried (`svg_layers::fit`), or when tiny-skia cannot draw it
+/// (`svg_strokes`, for a `file`, not for what we wrote ourselves), a file made for that.
+fn svg_within(bytes: &[u8], side: f32, options: usvg::Options<'static>, most: svg_layers::Layers, file: bool) -> Result<(DynamicImage, [u32; 2])> {
     let tree = svg_tree(bytes, options)?;
     let size = tree.size();
-    let scale = svg_layers::fit(&tree, side / size.width().max(size.height()), most);
+    let whole = side / size.width().max(size.height());
+    // Before `svg_layers::fit`: the boxes it asks usvg for are made from the outlines of the
+    // strokes (E.40).
+    if file {
+        svg_strokes::drawable(&tree, whole)?;
+    }
+    let scale = svg_layers::fit(&tree, whole, most).ok_or_else(|| format!("{}\u{1}", crate::model_limit::MEMORY))?;
+    // Drawn smaller, its dashes are finer: looked at again.
+    if file && scale != whole {
+        svg_strokes::drawable(&tree, scale)?;
+    }
     let (w, h) = ((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32);
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or("SVG: invalid dimensions")?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
-    Ok(DynamicImage::ImageRgba8(pixmap_rgba(&pixmap)))
+    Ok((DynamicImage::ImageRgba8(pixmap_rgba(&pixmap)), svg_own(&tree)))
 }
 
 #[cfg(test)]
@@ -627,7 +724,8 @@ pub(crate) fn usvg_options() -> usvg::Options<'static> {
         }
         Arc::new(db)
     });
-    usvg::Options { fontdb: fontdb.clone(), ..usvg_plain() }
+    let font_resolver = usvg::FontResolver { select_font: usvg::FontResolver::default_font_selector(), select_fallback: Box::new(svg_fallback::fallback) };
+    usvg::Options { fontdb: fontdb.clone(), font_resolver, ..usvg_plain() }
 }
 
 /// usvg's options without the system fonts, for SVGs that use none (icons, sizes), and with only
@@ -661,44 +759,42 @@ pub fn app_icon(side: u32) -> Option<RgbaImage> {
     Some(pixmap_rgba(&pixmap))
 }
 
-/// RAW: the full-resolution preview embedded by the camera if present (fast, camera colours),
-/// otherwise full development of the sensor data.
+/// RAW: the sensor's data developed (rawler 0.8.0 gives no format's own full-size picture:
+/// `full_image` is there for one that will).
 fn raw(bytes: &[u8]) -> Result<DynamicImage> {
     let src = RawSource::new_from_slice(bytes);
-    let decoder = crate::raw_meta::raw_decoder(&src)?;
-    crate::raw_meta::tiff_size(decoder.as_ref(), bytes)?;
+    let decoder = crate::raw_meta::raw_decoder(&src).map_err(|e| match e {
+        rawler::RawlerError::DecoderFailed(why) if why == crate::raw_meta::COUNTS => {
+            log!("decode: RAW: {why}");
+            Box::from(crate::fault::said(crate::fault::JOB_UNREADABLE, ""))
+        }
+        e => Box::<dyn Error + Send + Sync>::from(e),
+    })?;
+    crate::raw_meta::tiff_size(decoder.as_ref(), &src, bytes)?;
     let params = RawDecodeParams::default();
     let mut img = match decoder.full_image(&src, &params) {
         Ok(Some(img)) => img,
         _ => {
-            dng_size(decoder.as_ref())?;
+            crate::raw_size::dng(decoder.as_ref(), &src, bytes)?;
             let raw = decoder.raw_image(&src, &params, false)?;
             let img = RawDevelop::default().develop_intermediate(&raw)?.to_dynamic_image().ok_or("RAW: development failed")?;
-            // rawler 0.8.0 develops the DNGs of Samsung Galaxy phones (linear DNG with restart markers and
-            // black levels repeated per pixel: dnglab #805, #810) into a plain white image. Their preview
-            // is full size, so it takes the place of a development that came out of a single colour.
-            let px = img.as_bytes().len() / (img.width() as usize * img.height() as usize).max(1);
-            let flat = px > 0 && img.as_bytes().chunks_exact(px).all(|p| p == &img.as_bytes()[..px]);
-            match decoder.preview_image(&src, &params) {
-                Ok(Some(preview)) if flat => preview,
-                _ => img,
-            }
+            or_preview(img, || decoder.preview_image(&src, &params).ok().flatten())
         }
     };
-    let exif = crate::raw_meta::metadata(decoder.as_ref(), &src).and_then(|m| m.exif.orientation).or_else(|| crate::raw_meta::orientation(bytes));
-    if let Some(o) = exif.and_then(|o| Orientation::from_exif(o as u8)) {
+    if let Some(o) = crate::raw_meta::orientation_of(decoder.as_ref(), &src, bytes) {
         img.apply_orientation(o);
     }
     Ok(img)
 }
 
-/// The sensor's size as a DNG's tags declare it, checked before rawler asks for its memory. The
-/// other RAW formats have no such tags that rawler shows (`ifd` is DNG's only).
-fn dng_size(decoder: &dyn rawler::decoders::Decoder) -> Result<()> {
-    use rawler::tags::TiffCommonTag;
-    let Ok(Some(ifd)) = decoder.ifd(rawler::decoders::WellKnownIFD::Raw) else { return Ok(()) };
-    let get = |tag| ifd.get_entry(tag).map_or(0, |e| e.force_usize(0) as u64);
-    Ok(crate::pixel_limit::check(get(TiffCommonTag::ImageWidth), get(TiffCommonTag::ImageLength))?)
+/// `img`, a RAW developed, or the camera's `preview` when it came out of a single colour: rawler 0.8.0
+/// develops the DNGs of Samsung Galaxy phones (linear DNG with restart markers and black levels
+/// repeated per pixel: dnglab #805, #810) into a plain white image, and their preview is full size.
+/// Asked for only then: it is a picture more to decode.
+fn or_preview(img: DynamicImage, preview: impl FnOnce() -> Option<DynamicImage>) -> DynamicImage {
+    let px = img.as_bytes().len() / (img.width() as usize * img.height() as usize).max(1);
+    let flat = px > 0 && img.as_bytes().chunks_exact(px).all(|p| p == &img.as_bytes()[..px]);
+    if flat { preview().unwrap_or(img) } else { img }
 }
 
 fn extra(bytes: &[u8], name: &str) -> Result<DynamicImage> {
@@ -760,6 +856,21 @@ fn heif(_: &[u8]) -> Result<DynamicImage> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The camera's preview is decoded only for a RAW that came out of a single colour.
+    #[test]
+    fn preview_only_for_a_flat_raw() {
+        let mut img = DynamicImage::new_rgb8(4, 2);
+        assert_eq!(or_preview(img.clone(), || Some(DynamicImage::new_rgb8(9, 9))).width(), 9);
+        assert_eq!(or_preview(img.clone(), || None).width(), 4);
+        img.as_mut_rgb8().unwrap().put_pixel(3, 1, image::Rgb([1, 2, 3]));
+        let mut asked = false;
+        let kept = or_preview(img, || {
+            asked = true;
+            None
+        });
+        assert!(!asked && kept.width() == 4);
+    }
 
     /// A MIFF written by ImageMagick from a JPEG with EXIF and an sRGB profile: both come back.
     #[cfg(feature = "magick")]
@@ -900,8 +1011,7 @@ pub(crate) mod tests {
         assert_eq!(size(decode_full(&jpeg(200, 150), "small.jpg").unwrap()), (200, 150));
     }
 
-    /// What the guide's known limits say: of an animation and of a TIFF with more pages the
-    /// viewer shows only the first frame or page.
+    /// Of an animation and of a TIFF with more pages only the first frame or page is decoded.
     #[test]
     fn first_frame_only() {
         use eframe::egui::Color32;
@@ -962,7 +1072,7 @@ pub(crate) mod tests {
     fn svg_pixels_come_unmultiplied() {
         let half = r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#ff8000" fill-opacity="0.5"/></svg>"##;
         let near = |got: [u8; 4], what: &str| assert!(got.iter().zip([255u8, 128, 0, 128]).all(|(&g, w)| g.abs_diff(w) <= 2), "{what}: {got:?}");
-        let img = svg(half.as_bytes()).unwrap().to_rgba8();
+        let img = svg(half.as_bytes()).unwrap().0.to_rgba8();
         near(img.get_pixel(img.width() / 2, img.height() / 2).0, "picture");
         near(crate::icons::render(half, 8).pixels()[4 * 8 + 4].to_srgba_unmultiplied(), "interface icon");
         // The app's icon: its pixels as tiny-skia draws them, each one unmultiplied.
@@ -1281,7 +1391,7 @@ pub(crate) mod tests {
         let picture = |f: &str| kind(&format!("x.{}", f.to_lowercase())).is_some_and(|k| k != Kind::Svg);
         let others: Vec<&String> = formats.iter().filter(|f| may(PolicyDomain::Coder, PolicyRights::Read, f) && !picture(f)).collect();
         assert!(others.is_empty(), "read by ImageMagick, not pictures EyeCanSee opens: {others:?}");
-        for f in ["MVG", "MSL", "SVG", "PS", "EPS", "PDF", "TEXT", "TXT", "LABEL", "CAPTION", "EPHEMERAL", "URL", "HTTP", "HTTPS", "INLINE"] {
+        for f in ["CR3", "CRM", "MVG", "MSL", "SVG", "PS", "EPS", "PDF", "TEXT", "TXT", "LABEL", "CAPTION", "EPHEMERAL", "URL", "HTTP", "HTTPS", "INLINE"] {
             assert!(!may(PolicyDomain::Coder, PolicyRights::Read, f), "{f} read");
         }
         for f in ["XCF", "PICT", "MIFF", "MNG", "JNG", "WPG", "PSB", "PSD", "PNG", "JPEG", "TIFF", "WEBP", "DNG", "CR2"] {
@@ -1452,6 +1562,23 @@ pub(crate) mod tests {
         }
     }
 
+    /// Audit 0.80.0, N06.1: ImageMagick reads the version of an XCF with `strtoul` (a space or a sign
+    /// before the digits) and its signature in either case; the header was walked as version 0 there, or
+    /// not at all, and its layers were not counted. Here 2049 layers of 1 x 1, one more than allowed:
+    /// refused before ImageMagick's ping of all of them, when it takes the file as an XCF.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn n06_1_xcf_whose_version_is_written_otherwise() {
+        magick_init().unwrap();
+        for magic in [b"gimp xcf v 11\0", b"gimp xcf v+11\0", b"gimp xcf x011\0", b"gimp xcf v11 \0", b"gimp xcf v0110", b"GIMP XCF v011\0"] {
+            let mut file = xcf(2049, 1, true);
+            file[..14].copy_from_slice(magic);
+            let name = String::from_utf8_lossy(magic).into_owned();
+            assert!(xcf::check(&file).is_err(), "{name:?}: its layers not counted");
+            assert!(magick_size(&file, Some("xcf")).is_err(), "{name:?}: every layer read");
+        }
+    }
+
     /// Every picture under `EYECANSEE_SAMPLES` (the private collection, `notes/test-files`), by
     /// its name and renamed `.jpg` (read by its content), with its thumbnail and, for the formats
     /// handed to ImageMagick, the metadata it gives: one line each, to compare between two builds.
@@ -1485,7 +1612,7 @@ pub(crate) mod tests {
                 let m = magick_meta(&bytes);
                 format!("exif {} xmp {} irb {} icc {}", m.exif.is_some(), m.xmp.is_some(), m.irb.is_some(), m.icc.is_some())
             } else if crate::psd::is_psd(&name) {
-                let written = decode_full(&bytes, &name).map_err(|e| e.to_string()).and_then(|img| crate::psd::encode(&img, &bytes));
+                let written = decode_full(&bytes, &name).map_err(|e| e.to_string()).and_then(|img| crate::psd::encode(&img, &bytes, false));
                 format!("written again {}", written.is_ok())
             } else {
                 String::new()
@@ -1499,7 +1626,10 @@ pub(crate) mod tests {
     /// groups with an opacity (drawn each on a layer of its own); `svg`: SVGs in SVGs; `a`: links;
     /// `tspan`: spans of a text; `svgz`: those spans gzipped; `image`: those spans in an SVG
     /// embedded (a data address) in an SVG one level deep; `chain`: SVGs embedded `levels` times,
-    /// each one as deep as allowed; `use`: a chain of `<use>` each naming the group before.
+    /// each one as deep as allowed; `use`: a chain of `<use>` each naming the group before;
+    /// `twice`, `both`, `spaced`: that chain with each name taken again by an empty group after, with an
+    /// `xlink:href` to nothing beside each `href`, with spaces around the address (audit 0.80.0, N25.2:
+    /// usvg reads each as the chain); `ring`: groups whose `<use>` name each other in a ring.
     fn ds2_svg(case: &str) -> (Vec<u8>, usize) {
         let (kind, levels) = case.split_once('-').unwrap();
         let levels: usize = levels.parse().unwrap();
@@ -1526,9 +1656,35 @@ pub(crate) mod tests {
             }
             "image" => (svg(&ds2_image(&svg(&body))), 2),
             // Groups each holding a `<use>` of the one before, flat in the file.
-            "use" => {
-                let chain: String = (1..=levels).map(|k| format!(r##"<g id="u{k}"><use href="#u{}"/></g>"##, k - 1)).collect();
-                (svg(&format!(r##"<defs><g id="u0">{square}</g>{chain}</defs><use href="#u{levels}"/>"##)), 2 * levels + 4)
+            "use" | "twice" | "both" | "spaced" => {
+                let named = |k: usize| match kind {
+                    "both" => format!(r##"<use href="#u{k}" xlink:href="#nothing"/>"##),
+                    "spaced" => format!(r##"<use href=" #u{k} "/>"##),
+                    _ => format!(r##"<use href="#u{k}"/>"##),
+                };
+                let chain: String = (1..=levels).map(|k| format!(r#"<g id="u{k}">{}</g>"#, named(k - 1))).collect();
+                let again: String = (0..=levels).filter(|_| kind == "twice").map(|k| format!(r#"<g id="u{k}"/>"#)).collect();
+                let body = format!(r#"<defs><g id="u0">{square}</g>{chain}</defs>{}{again}"#, named(levels));
+                (svg(&format!(r#"<g xmlns:xlink="http://www.w3.org/1999/xlink">{body}</g>"#)), 2 * levels + 5)
+            }
+            // Clip paths, masks, patterns, markers and filters each naming the next, flat in the file (N25.d1).
+            "clip" | "mask" | "pattern" | "marker" | "filter" => {
+                let one = |k: usize, next: usize| match kind {
+                    "clip" => format!(r##"<clipPath id="r{k}" clip-path="url(#r{next})">{square}</clipPath>"##),
+                    "mask" => format!(r##"<mask id="r{k}" mask="url(#r{next})"><rect width="9" height="9" fill="white"/></mask>"##),
+                    "pattern" => format!(r##"<pattern id="r{k}" width="1" height="1"><rect width="0.1" height="0.1" fill="url(#r{next}) red"/></pattern>"##),
+                    "marker" => format!(r##"<marker id="r{k}"><path d="M0 0H1V1" stroke="red" marker-end="url(#r{next})"/></marker>"##),
+                    _ => format!(r##"<filter id="r{k}"><feImage href="#i{k}"/></filter><g id="i{k}" filter="url(#r{next})">{square}</g>"##),
+                };
+                let tie = match kind { "clip" => "clip-path", "pattern" => "fill", "marker" => "marker-end", other => other };
+                let chain: String = (0..levels).map(|k| one(k, k + 1)).collect();
+                let depth = match kind { "clip" | "mask" => levels + 3, "filter" => 3 * levels + 3, _ => 2 * levels + 2 };
+                (svg(&format!(r##"<defs>{chain}</defs><path d="M0 0H0.1V0.1z" {tie}="url(#r0)"/>"##)), depth)
+            }
+            // usvg follows a ring of three or more until its own limit of depth.
+            "ring" => {
+                let ring: String = (0..levels).map(|k| format!(r##"<g id="u{k}"><use href="#u{}"/></g>"##, (k + 1) % levels)).collect();
+                (svg(&ring), usize::MAX)
             }
             // Each SVG within the limit, in groups up to it around the next one.
             "chain" => {
@@ -1549,6 +1705,20 @@ pub(crate) mod tests {
         format!(r#"<image width="10" height="10" href="data:image/svg+xml;base64,{}"/>"#, base64::engine::general_purpose::STANDARD.encode(svg))
     }
 
+    /// Audit 0.80.0, N07.d1: a picture that says a side of 0 (a farbfeld and a PAM made up here) is a
+    /// damaged file for the viewer, the grid and Convert, and closes nothing.
+    #[test]
+    fn n07_d1_pictures_with_a_side_of_zero_are_refused() {
+        let farbfeld = |w: u32, h: u32| [&b"farbfeld"[..], &w.to_be_bytes(), &h.to_be_bytes()].concat();
+        let pam = |w: u32, h: u32| format!("P7\nWIDTH {w}\nHEIGHT {h}\nDEPTH 3\nMAXVAL 255\nTUPLTYPE RGB\nENDHDR\n").into_bytes();
+        for (w, h) in [(0, 500), (500, 0)] {
+            for (name, file) in [("x.ff", farbfeld(w, h)), ("x.pam", pam(w, h))] {
+                let read = [decode(&file, name).is_ok(), thumbnail(&file, name, 256).is_ok(), decode_full(&file, name).is_ok()];
+                assert_eq!(read, [false; 3], "{name}, {w} × {h}");
+            }
+        }
+    }
+
     /// Audit 27/11, DS2: SVGs with their elements nested deep, read by the functions of the viewer
     /// (`decode`), of the grid (`thumbnail`) and of the metadata (`header`) on a thread with the
     /// stack of the program's threads, 2 MiB: Rust's default and tokio's, and no thread of the
@@ -1564,8 +1734,11 @@ pub(crate) mod tests {
             // Each kind as deep as allowed (read), one level deeper (refused), and far deeper.
             let at = |kind: &str, more: usize| format!("{kind}-{}", SVG_MAX_DEPTH + more - ds2_svg(&format!("{kind}-0")).1);
             let edges = ["g", "o", "svg", "a", "tspan", "svgz"].into_iter().flat_map(|k| [at(k, 0), at(k, 1)]);
-            let far = ["g-1000", "g-100000", "tspan-1000", "tspan-100000", "svgz-10000", "image-10000", "chain-12", "use-62", "use-63", "use-200"].map(String::from);
-            for case in edges.chain(far) {
+            let far = ["g-1000", "g-100000", "tspan-1000", "tspan-100000", "svgz-10000", "image-10000", "chain-12", "use-61", "use-62", "use-200", "ring-3"].map(String::from);
+            // Read otherwise by us than by usvg, each counted three levels and overflowed the stack.
+            let otherwise = ["twice", "both", "spaced"].into_iter().flat_map(|k| [61, 62, 200, 500].map(|n| format!("{k}-{n}")));
+            let named = [("clip", 125), ("mask", 125), ("pattern", 63), ("marker", 63), ("filter", 41)].into_iter().flat_map(|(k, most)| [most, most + 1, 5000].map(|n| format!("{k}-{n}")));
+            for case in edges.chain(far).chain(otherwise).chain(named) {
                 let (bytes, depth) = ds2_svg(&case);
                 let name = if case.starts_with("svgz") { "deep.svgz" } else { "deep.svg" };
                 println!("ds2\t{case}");

@@ -21,7 +21,11 @@ pub(super) fn turned(name: &str) -> (PathBuf, Harness) {
 
 /// The viewer on the first file of `dir`, turned, its original to the trash of the test.
 pub(super) fn turned_in(dir: &Path) -> Harness {
-    let mut h = Harness::new(dir);
+    turned_there(Harness::new(dir))
+}
+
+/// The viewer of `h` on the first file listed, turned, its original to the trash of the test.
+pub(super) fn turned_there(mut h: Harness) -> Harness {
     h.app.settings.local_permanent = false;
     h.keep_painted = true;
     h.app.activate(0);
@@ -212,7 +216,6 @@ fn asked_again_when_the_trash_changed() {
 }
 
 /// Save pressed as by the button, with `change` before the next frame reads what was prepared.
-#[cfg(unix)]
 fn press_save_then(h: &mut Harness, change: impl FnOnce(&mut Harness)) {
     let after = h.app.after_turn.take().unwrap();
     let path = h.app.files()[h.app.viewing.unwrap()].path.clone();
@@ -228,16 +231,11 @@ fn press_save_then(h: &mut Harness, change: impl FnOnce(&mut Harness)) {
 #[cfg(unix)]
 fn an_error_leaves_on_the_image() {
     use std::os::unix::fs::PermissionsExt;
-    // Not as root, who writes anyway (the CI's container).
-    // SAFETY: geteuid has no failure and no side effects.
-    let root = unsafe { libc::geteuid() } == 0;
+    crate::test_skip::as_a_user();
     if own_folder("save_dialogs::leave_tests::an_error_leaves_on_the_image") {
         return;
     }
     for gone in [true, false] {
-        if root && !gone {
-            continue;
-        }
         let (dir, mut h) = turned(if gone { "leave-gone" } else { "leave-closed" });
         h.app.watcher = None;
         next(&mut h);
@@ -386,7 +384,7 @@ fn a_turn_being_written_stays_with_its_file() {
     for close in [false, true] {
         let mut h = turned_in(&folder(if close { "leave-written-grid" } else { "leave-written-video" }, &["a.png", "b.mp4"]));
         let path = h.app.files()[0].path.clone();
-        h.app.saving.insert(path);
+        h.app.saving.begin(&h.app.base, path);
         if close {
             h.app.close_viewer();
             h.app.saving.clear();
@@ -408,9 +406,8 @@ fn turned_again_while_it_is_prepared() {
     }
     let (dir, mut h) = turned("leave-turned-again");
     next(&mut h);
-    let turn = h.app.turn;
-    press_save(&mut h);
-    h.app.turn = turn.then(Op::Cw);
+    // Not a click: its frames could take the file already prepared before the second turn.
+    press_save_then(&mut h, |h| h.app.turn = h.app.turn.then(Op::Cw));
     no_question_until(&mut h, |a| a.saving.is_empty());
     assert!(h.app.after_save.is_none() && viewed(&h).as_deref() == Some("a.png") && size(&dir.join("a.png")) == (8, 6));
     h.app.ask_save();

@@ -1,10 +1,15 @@
-# Tip "Add-ons": Tools > Options… > Add-ons over the grid of the Holiday folder, the four add-ons
-# offered for download: the engines are set to the downloaded ones and the demo home has none, so
-# the picture does not show what the computer it is taken on has.
+# Tip "Add-ons": Tools > Options… > Add-ons, the four add-ons offered for download: the engines are
+# set to the downloaded ones and the demo home has none, so the picture does not show what the
+# computer it is taken on has. Over a photo opened and made small, that the window hides: only the
+# plain background of the viewer around it.
 open /home/demo/Pictures/Holiday
 set video_engine "downloaded"
 width 640
-3 act options
-3.5 click 292 579
-6 shot addons 208 165 784 441
+2 open Iceberg.jpg
+2.6 key Minus
+2.8 key Minus
+3 key Minus
+3.5 act options
+4 click 292 579
+6 shot addons 173 160 853 480
 6.5 end

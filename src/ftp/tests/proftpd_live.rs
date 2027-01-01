@@ -63,11 +63,15 @@ fn proftpd_trash_live() {
 fn proftpd_patterns_live() {
     let server = live_server();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let decoys = ["Vero 0/", "Vero 2/", "vxxw/"];
+        for decoy in decoys {
+            assert!(server.names(decoy).await.unwrap().contains("decoy.txt"), "the server's data is not there: {decoy}");
+        }
         for folder in ["Vero [2024]/", "v*w/"] {
             let r = server.delete(folder).await;
             println!("{folder}: delete {r:?}; still there: {}", server.exists(folder.trim_end_matches('/')).await);
         }
-        for decoy in ["Vero 0/", "Vero 2/", "vxxw/"] {
+        for decoy in decoys {
             let names = server.names(decoy).await.unwrap_or_default();
             println!("{decoy} {names:?}");
             assert!(names.contains("decoy.txt"), "{decoy}decoy.txt deleted");
@@ -76,12 +80,5 @@ fn proftpd_patterns_live() {
 }
 
 pub(super) fn live_server() -> std::sync::Arc<crate::ftp::Server> {
-    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
-    crate::ftp::Server::shared(crate::ftp::Target {
-        host: var("EYECANSEE_FTP_HOST"),
-        port: var("EYECANSEE_FTP_PORT").parse().unwrap(),
-        user: var("EYECANSEE_FTP_USER"),
-        password: var("EYECANSEE_FTP_PASSWORD"),
-        secure: false,
-    })
+    crate::ftp::Server::shared(crate::test_live::ftp_target())
 }

@@ -85,7 +85,7 @@ pub(crate) type OpenFn = unsafe extern "C" fn(*mut c_void, *mut c_char, *mut Str
 
 /// Bytes asked of the `Reader` at a time: mpv reads in small pieces, a phone answers each request slowly.
 // ponytail: one block kept, no read-ahead; mpv's own cache covers playback
-const BLOCK: u64 = 1 << 20;
+pub(crate) const BLOCK: u64 = 1 << 20;
 
 /// The stream of a player: its `Reader` and what the player needs to know of its reads, shared
 /// with mpv's threads (the user data of `mpv_stream_cb_add_ro`, kept by `Mpv`).
@@ -97,11 +97,28 @@ pub(crate) struct Stream {
     /// The player closes: every read from now on fails at once (#276).
     closed: AtomicBool,
     flow: Mutex<Flow>,
+    /// The cursors mpv has closed (`stream_close`), kept until its core is destroyed: it may cancel
+    /// one from another thread while it closes it, or just after (audit N08.d2).
+    let_go: Mutex<Vec<Closed>>,
+}
+
+/// A cursor mpv has closed, freed with this.
+struct Closed(*mut Cursor);
+
+// SAFETY: the only one that still has the pointer, but for a late `stream_cancel`, over once the
+// core is destroyed, before which nothing here is freed.
+unsafe impl Send for Closed {}
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        // SAFETY: the box of `stream_open`, put here once by `stream_close`.
+        drop(unsafe { Box::from_raw(self.0) });
+    }
 }
 
 impl Stream {
     pub(crate) fn new(reader: Arc<dyn Reader>) -> Stream {
-        Stream { reader, failed: Mutex::new(None), closed: AtomicBool::new(false), flow: Mutex::new(Flow::new(Instant::now())) }
+        Stream { reader, failed: Mutex::new(None), closed: AtomicBool::new(false), flow: Mutex::new(Flow::new(Instant::now())), let_go: Mutex::default() }
     }
 
     /// No data for `STALL` while mpv waits for some: the phone or the server is not answering.
@@ -110,6 +127,13 @@ impl Stream {
         let mut flow = self.flow.lock().unwrap();
         flow.received(now, self.reader.received());
         flow.stalled(now)
+    }
+
+    /// The cursors mpv has closed, freed: once its core is destroyed (`Drop for Mpv`).
+    pub(crate) fn let_closed_go(&self) {
+        // Out of the lock first: each holds this stream.
+        let closed = std::mem::take(&mut *self.let_go.lock().unwrap());
+        drop(closed);
     }
 
     /// The player closes: a read under way is let go (`Reader::cancel`), the next ones fail at
@@ -231,14 +255,21 @@ unsafe extern "C" fn stream_size(cookie: *mut c_void) -> i64 {
 }
 
 unsafe extern "C" fn stream_cancel(cookie: *mut c_void) {
-    // SAFETY: as `stream_read`; from any thread, only the shared `Stream` is touched.
-    let cursor = unsafe { &*(cookie as *const Cursor) };
-    cursor.stream.cancel();
+    // SAFETY: the cursor of `stream_open`, there until the core is destroyed (`Closed`); from any
+    // thread, only its shared `Stream` is looked at, which nothing changes.
+    let stream = unsafe { &(*(cookie as *const Cursor)).stream };
+    stream.cancel();
 }
 
 unsafe extern "C" fn stream_close(cookie: *mut c_void) {
-    // SAFETY: the box of `stream_open`, closed once.
-    drop(unsafe { Box::from_raw(cookie as *mut Cursor) });
+    let cursor = cookie as *mut Cursor;
+    // SAFETY: the box of `stream_open`, closed once, read by no one any more: only its `stream` may
+    // still be looked at (`stream_cancel`), not the block let go here.
+    let stream = unsafe {
+        (*cursor).block = (0, Vec::new());
+        &(*cursor).stream
+    };
+    stream.let_go.lock().unwrap().push(Closed(cursor));
 }
 
 #[cfg(test)]
@@ -273,6 +304,27 @@ mod tests {
         assert_eq!(c.read(&mut out), Ok(10));
         assert_eq!(out[..10], data[data.len() - 10..]);
         assert_eq!(c.read(&mut out), Ok(0)); // end of file
+    }
+
+    /// Audit N08.d2: mpv may cancel a stream from another thread while it closes it, so what the
+    /// cancel looks at is still there after the close, until the core is destroyed.
+    #[test]
+    fn a_cancel_after_the_close_finds_its_stream() {
+        let stream = Arc::new(Stream::new(Arc::new(Bytes(vec![7; 100]))));
+        let mut info = StreamInfo { cookie: std::ptr::null_mut(), read: None, seek: None, size: None, close: None, cancel: None };
+        // SAFETY: called as mpv does, `stream` alive throughout.
+        unsafe {
+            assert_eq!(stream_open(Arc::as_ptr(&stream) as *mut c_void, std::ptr::null_mut(), &mut info), 0);
+            let mut out = [0 as c_char; 10];
+            assert_eq!(info.read.unwrap()(info.cookie, out.as_mut_ptr(), 10), 10);
+            info.close.unwrap()(info.cookie);
+        }
+        assert_eq!(Arc::strong_count(&stream), 2, "the cursor freed by the close");
+        // SAFETY: as above: the cursor is still there.
+        unsafe { info.cancel.unwrap()(info.cookie) };
+        assert!(stream.closed.load(Ordering::Relaxed), "the cancel did not reach the stream");
+        stream.let_closed_go();
+        assert_eq!(Arc::strong_count(&stream), 1, "the cursor never freed");
     }
 
     /// Bytes failing in a range, as a phone that comes back.

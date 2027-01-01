@@ -10,6 +10,7 @@ use crate::grid::{LINE, engine_sign, too_large_sign};
 use crate::grid::locked_sign;
 use crate::icons::{self, Icon};
 use crate::source;
+use crate::tab_order::said;
 use crate::{App, Focus};
 
 /// Under this side a thumbnail has no room for the signs over it: the least of the slider.
@@ -30,7 +31,9 @@ impl App {
         let parent = source::parent(&self.dir);
         let label = if parent.is_empty() { self.display(&parent) } else { self.item_name(&parent) };
         self.drop_zone(ui, rect, crate::drag::To::Here(parent), &label);
-        let mut response = ui.interact(rect, ui.scope_id().with("cell-up"), Sense::click());
+        let mut response = ui.interact(rect, said::cell(ui, "cell-up"), Sense::click());
+        crate::grid_list::said(&response, &name, self.up_selected && !self.cursor);
+        self.reader_on_up(&response);
         if self.cell_tip(&response) {
             response = response.on_hover_text(&name);
         }
@@ -72,8 +75,13 @@ impl App {
         let path = if i < ndirs { listing.dirs[i].clone() } else { listing.files[i - ndirs].path.clone() };
         let name = self.item_name(&path);
         // Dragged, from the picture or the name, it carries the selection (#362).
-        let mut response = ui.interact(rect, ui.scope_id().with(("cell", i)), Sense::click_and_drag());
+        // Known by its path (`cell_clicks`).
+        let mut response = ui.interact(rect, said::cell(ui, ("cell", &path)), Sense::click_and_drag());
+        let selected = self.is_selected(i, &path);
+        crate::grid_list::said(&response, &name, selected);
+        self.reader_on_item(&response, i);
         if i < ndirs {
+            self.folder_said(&response, &name);
             self.drop_zone(ui, rect, crate::drag::To::Here(path.clone()), &name);
         }
         // Not under a confirmation: the name popping up next to it looked like a highlighted item.
@@ -102,7 +110,6 @@ impl App {
         let active = self.focus == Focus::Grid;
         let fill = selection_fill(ui, active);
         let visuals = ui.visuals();
-        let selected = self.is_selected(i, &path);
         // A selected folder fills its cell; a selected image colours its tile instead.
         if selected && i < ndirs {
             painter.rect_filled(rect.shrink(2.0), 6.0, fill);
@@ -136,10 +143,50 @@ impl App {
             }
         }
 
-        self.cell_clicks(ui, &response, i, &path);
+        let opened = self.cell_clicks(ui, &response, i, &path);
         let grip = Rect::from_x_y_ranges(thumb_rect.expand(4.0).x_range(), thumb_rect.top() - 4.0..=rect.bottom());
         self.cell_drag(ui, &response, grip, i, &path);
-        response.double_clicked()
+        opened
+    }
+
+    /// ".." drawn in `r`: said to a screen reader when the keys are on it (`reader_on`).
+    pub(crate) fn reader_on_up(&self, r: &egui::Response) {
+        if self.focus == Focus::Grid && self.up_selected && !self.cursor {
+            self.reader_on(r);
+        }
+    }
+
+    /// Item `i` drawn in `r`: as `reader_on_up`. Of several selected, the one the arrows move.
+    pub(crate) fn reader_on_item(&self, r: &egui::Response, i: usize) {
+        if self.focus == Focus::Grid && self.cursor && i == self.selected {
+            self.reader_on(r);
+        }
+    }
+
+    /// The item the keys are on is not among those `drawn` (positions): the grid is still scrolling
+    /// to it, or was scrolled away from it. A screen reader is told of it all the same, in its
+    /// place and with the id and the words of its cell or row: the window alone would have the
+    /// keyboard meanwhile, and its title would be said at every row the arrows scroll. Nothing is
+    /// drawn, and it is no stop of Tab.
+    pub(crate) fn reader_out_of_view(&self, ui: &Ui, drawn: std::ops::Range<usize>, cell_rect: &impl Fn(usize) -> Rect, (up, ndirs): (usize, usize), columns: &[crate::columns::Place]) {
+        let p = if self.cursor { self.selected + up } else { 0 };
+        if self.focus != Focus::Grid || !(self.cursor || self.up_selected && up == 1) || drawn.contains(&p) || !crate::tab_order::reader_asked(ui.ctx()) {
+            return;
+        }
+        let (cell, up_cell) = if columns.is_empty() { ("cell", "cell-up") } else { ("row", "row-up") };
+        let at = |id| ui.interact(cell_rect(p), id, Sense::hover());
+        if !self.cursor {
+            let r = at(said::cell(ui, up_cell));
+            crate::grid_list::said(&r, &self.i18n.t("menu-parent"), true);
+            return self.reader_on(&r);
+        }
+        let Some((path, texts)) = self.item_texts(self.selected, ndirs) else { return };
+        let (r, name) = (at(said::cell(ui, (cell, &path))), self.item_name(&path));
+        crate::grid_list::said(&r, &texts.said(&name, columns), self.is_selected(self.selected, &path));
+        if columns.is_empty() && self.selected < ndirs {
+            self.folder_said(&r, &name);
+        }
+        self.reader_on(&r);
     }
 
     /// Whether item `i` (`path`) is shown selected: the marked items, if any, are the selection;
@@ -176,6 +223,8 @@ impl App {
         let sign = Rect::from_center_size(thumb_rect.center(), egui::Vec2::splat(side * if small { 0.7 } else { 0.45 }));
         let dim = visuals.weak_text_color();
         match self.thumbs.get(&file) {
+            // An encrypted file (#19): the lock, by its name; it is never read here.
+            _ if self.files().get(file).is_some_and(|f| crate::decode::is_encrypted(&f.path)) => icons::paint(painter, Icon::Lock, sign),
             Some(Ok(tex)) => {
                 let size = tex.resolution_vec2();
                 let scale = (side / size.x).min(side / size.y).min(1.0);
@@ -258,11 +307,20 @@ impl App {
         painter.galley(pos2(thumb_rect.center().x, sign.max.y + 4.0), painter.layout_job(job), dim);
     }
 
+    /// Whether `path` is among those of `clip`. Of many, from a set made once: each cell went through
+    /// the whole list at every frame (audit 30/12 N26.5).
+    pub(crate) fn copied(&self, clip: &crate::transfer::Clip, path: &String) -> bool {
+        if clip.paths.len() < 100 {
+            return clip.paths.contains(path);
+        }
+        self.grid_shown.copied.borrow_mut().get_or_insert_with(|| clip.paths.iter().cloned().collect()).contains(path)
+    }
+
     /// Copied or cut, waiting for Ctrl+V: a badge in the corner; cut items also fade.
     pub(crate) fn clip_badge(&self, painter: &egui::Painter, visuals: &egui::Visuals, thumb_rect: Rect, path: &String) {
         if let Some(clip) = &self.clip
             && clip.base == self.base
-            && clip.paths.contains(path)
+            && self.copied(clip, path)
         {
             if clip.cut {
                 painter.rect_filled(thumb_rect.expand(4.0), 6.0, crate::theme::canvas(visuals).gamma_multiply(0.55));
@@ -272,10 +330,18 @@ impl App {
         }
     }
 
-    /// Click (with Shift or Ctrl), right click and right-click menu of the cell of item `i`.
-    pub(crate) fn cell_clicks(&mut self, ui: &mut Ui, response: &egui::Response, i: usize, path: &String) {
+    /// Click (with Shift or Ctrl), right click and right-click menu of the cell of item `i`; returns
+    /// `true` if it was double-clicked. The items move while the mouse is busy with one (a folder
+    /// read again, the order by resolution): `response` is of `path`, not of the position, so the
+    /// menu open and the button held stay with it, and of a double click both must be on it. By
+    /// position, Delete went to the file that had taken its place. On a slow computer both clicks
+    /// may come in one frame, where egui tells only the last (CLIUNO): there the presses tell.
+    pub(crate) fn cell_clicks(&mut self, ui: &mut Ui, response: &egui::Response, i: usize, path: &String) -> bool {
+        let mut opened = false;
         if response.clicked() {
-            let mods = ui.input(|i| i.modifiers);
+            let before = self.grid_shown.clicked.replace(path.clone());
+            opened = response.double_clicked() && (before.as_ref() == Some(path) || pressed_twice(ui, response.rect));
+            let mods = ui.input(crate::input_hook::at_release);
             if mods.shift {
                 self.mark_range(i);
             } else if mods.command {
@@ -316,5 +382,12 @@ impl App {
                 self.act = Some(a);
             }
         });
+        opened
     }
+}
+
+/// Whether the main button was pressed twice in `rect` in this frame alone.
+fn pressed_twice(ui: &Ui, rect: Rect) -> bool {
+    let here = |e: &&egui::Event| matches!(e, egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } if rect.contains(*pos));
+    ui.input(|i| i.events.iter().filter(here).count() > 1)
 }

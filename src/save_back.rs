@@ -54,30 +54,68 @@ pub fn turned_file_beside(bytes: &[u8], name: &str, turn: Turn, sidecar: Option<
         return Ok((out, false));
     }
     turn.apply(&mut img);
-    encoded_beside(bytes, name, img, sidecar, turn)
+    encoded_beside(bytes, name, img, sidecar, turn, false)
 }
 
 /// Whether turning the file `bytes` (all of it) by `turn`, as `turned_file_beside` does it,
-/// decodes its picture, and so needs the memory of a decoding (#177): every format but JPEG, and
+/// decodes a picture of it, and so needs the memory of a decoding (#177): every format but JPEG, and
 /// a JPEG not turned without re-encoding (its size not whole blocks for that turn, or carrying
-/// more than one picture). A phone photo (Ultra HDR, Motion Photo) by its photo: its gain map,
-/// a sixteenth of it, is not counted. Save over the original and Convert ask the same.
+/// more than one picture), or the gain map of a phone photo (`gain_decoded`). Save over the original
+/// and Convert ask the same.
 pub fn turn_decodes(bytes: &[u8], name: &str, turn: Turn) -> bool {
+    photo_decoded(bytes, name, turn) || gain_decoded(bytes, turn).is_some()
+}
+
+/// `turn_decodes` of the photo alone.
+fn photo_decoded(bytes: &[u8], name: &str, turn: Turn) -> bool {
     let name = &*crate::inside::real_name(bytes, name);
     let jpeg = Format::of_file(name) == Some(Format::Jpeg);
     let whole = jpeg && (can_turn_in_place(bytes, name) || crate::ultrahdr::turns_whole(bytes));
     !(whole && crate::transform::jpeg_lossless_fits(bytes, turn.after(crate::transform::exif_turn(bytes))))
 }
 
+/// The gain map of the Ultra HDR photo `bytes`, when turning the photo by `turn` decodes it: its
+/// sides can be other than whole blocks where those of the photo are, and it larger than the photo.
+fn gain_decoded(bytes: &[u8], turn: Turn) -> Option<&[u8]> {
+    let (photo, gain) = crate::ultrahdr::split(bytes)?;
+    let total = turn.after(crate::transform::exif_turn(photo));
+    (!crate::transform::jpeg_lossless_fits(gain, total)).then_some(gain)
+}
+
+/// The memory the decoding of the JPEG `gain`, a gain map, needs.
+fn gain_need(gain: &[u8]) -> u64 {
+    crate::view_memory::estimate(gain, gain.len() as u64, "a.jpg", crate::view_memory::Use::Whole).need
+}
+
+/// `gain_need` of the Ultra HDR photo `bytes`, 0 for any other file: what making a copy of another size
+/// needs besides the photo.
+pub(crate) fn gain_map_need(bytes: &[u8]) -> u64 {
+    crate::ultrahdr::split(bytes).map_or(0, |(_, gain)| gain_need(gain))
+}
+
+/// The memory editing the Ultra HDR photo `bytes` needs, when over half of `ram`: saved it stays one,
+/// and its gain map is decoded besides the photo (`ultrahdr::edited`). `None` for any other file.
+pub(crate) fn edit_too_large(bytes: &[u8], ram: u64) -> Option<u64> {
+    let gain = Some(gain_map_need(bytes)).filter(|&need| need > 0)?;
+    let size = bytes.len() as u64;
+    crate::view_memory::estimate(bytes, size, "a.jpg", crate::view_memory::Use::Whole).plus(gain).over_half(bytes.len(), size, "a.jpg", ram)
+}
+
 /// The memory turning `bytes` (the start of a file of `size` bytes, or all of it) needs, when
 /// the turn decodes them (`turn_decodes`) and that is over half of `ram` (`view_memory`, Piero,
-/// 21/11/2026). Of a JPEG only all of it can tell: from its start, nothing yet.
+/// 21/11/2026): of a phone photo what is decoded of the two, the photo and its gain map. Of a JPEG
+/// only all of it can tell: from its start, nothing yet.
 pub fn turn_too_large(bytes: &[u8], size: u64, name: &str, turn: Turn, ram: u64) -> Option<u64> {
     let name = &*crate::inside::real_name(bytes, name);
-    if Format::of_file(name) == Some(Format::Jpeg) && (bytes.len() as u64) < size || !turn_decodes(bytes, name, turn) {
+    if Format::of_file(name) == Some(Format::Jpeg) && (bytes.len() as u64) < size {
         return None;
     }
-    crate::view_memory::estimate(bytes, size, name, crate::view_memory::Use::Whole).over_half(bytes.len(), size, name, ram)
+    let gain = gain_decoded(bytes, turn).map_or(0, gain_need);
+    if !photo_decoded(bytes, name, turn) {
+        return (gain > 0 && crate::thumb_memory::over_half(gain, ram)).then_some(gain);
+    }
+    let photo = crate::view_memory::estimate(bytes, size, name, crate::view_memory::Use::Whole);
+    photo.plus(gain).over_half(bytes.len(), size, name, ram)
 }
 
 /// The file decoded, changed by `edit` and encoded again in its own format: a JPEG at its own
@@ -93,7 +131,7 @@ pub fn edited_file(bytes: &[u8], name: &str, edit: impl FnOnce(&mut DynamicImage
 /// with its metadata, as `edited_file`; the file itself is not decoded again.
 #[cfg(test)]
 pub fn encoded_back(bytes: &[u8], name: &str, image: DynamicImage) -> Result<(Vec<u8>, bool), String> {
-    encoded_beside(bytes, name, image, None, Turn::default())
+    encoded_beside(bytes, name, image, None, Turn::default(), false)
 }
 
 /// The bytes of a WebP written without loss (its `VP8L` chunk): written again without loss.
@@ -103,12 +141,13 @@ pub(crate) fn lossless_webp(bytes: &[u8]) -> bool {
 
 /// As `encoded_back`, with the XMP of the photo's `sidecar` added (#24): for a copy in the same
 /// format (Convert and resize), not for the file itself, which keeps its sidecar beside it.
-/// `turn`: how `image` was turned from the file (upside down, the Photo Sphere tags go, #188).
-pub fn encoded_beside(bytes: &[u8], name: &str, image: DynamicImage, sidecar: Option<&[u8]>, turn: Turn) -> Result<(Vec<u8>, bool), String> {
+/// `turn`: how `image` was turned from the file (upside down, the Photo Sphere tags go, #188);
+/// `cut`: a part of it was cut away, and no picture of the whole goes with it (`Original::edited`).
+pub fn encoded_beside(bytes: &[u8], name: &str, image: DynamicImage, sidecar: Option<&[u8]>, turn: Turn, cut: bool) -> Result<(Vec<u8>, bool), String> {
     let name = &*crate::inside::real_name(bytes, name);
     // A PSD comes back flattened: "lossy" when there was more than one plain layer.
     if crate::psd::is_psd(name) {
-        return Ok((crate::psd::encode(&image, bytes)?, !crate::psd::simple(bytes)));
+        return Ok((crate::psd::encode(&image, bytes, cut)?, !crate::psd::simple(bytes)));
     }
     let format = Format::of_file(name).filter(|_| can_turn_in_place(bytes, name)).ok_or_else(|| name.to_string())?;
     let webp_lossless = format == Format::Webp && lossless_webp(bytes);
@@ -117,8 +156,8 @@ pub fn encoded_beside(bytes: &[u8], name: &str, image: DynamicImage, sidecar: Op
     let o = if format == Format::Jpeg { crate::encode::jpeg_quality::like(bytes, o) } else { o };
     // GIF too: its colours are chosen again (at most 256).
     let lossy = matches!(format, Format::Jpeg | Format::Avif | Format::Gif) || (format == Format::Webp && !webp_lossless);
-    let out = Original::with_meta_beside(image, bytes, name, sidecar).upside(turn).encode(&o)?;
-    Ok((if format == Format::Jpeg { with_samsung_tail(out, bytes) } else { out }, lossy))
+    let out = Original::with_meta_beside(image, bytes, name, sidecar).changed(cut).part(cut).upside(turn).encode(&o)?;
+    Ok((if format == Format::Jpeg && !cut { with_samsung_tail(out, bytes) } else { out }, lossy))
 }
 
 /// Can the file be turned and written back over itself, losing at most a little quality? Its
@@ -308,8 +347,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// Samsung's trailer of a plain photo, as a Galaxy A54 writes it (the end of its directory cut).
-    pub(crate) const SAMSUNG_TAIL: &[u8] = b"\0\0\x01\n\x0e\0\0\0Image_UTC_Data1744637969898\0\0\xa1\n\x08\0\0\0MCC_Data260SEFH\x2b\0\0\0SEFT";
+    /// Samsung's trailer of a plain photo, as a Galaxy A54 writes it (the end of its directory cut). The
+    /// time and the code of the network are made up, as long as real ones.
+    pub(crate) const SAMSUNG_TAIL: &[u8] = b"\0\0\x01\n\x0e\0\0\0Image_UTC_Data1111111111111\0\0\xa1\n\x08\0\0\0MCC_Data000SEFH\x2b\0\0\0SEFT";
 
     /// A plain photo of a Samsung (DC3): turned and saved with its trailer after it, without
     /// re-encoding (whole blocks) and encoded again (not whole blocks).
@@ -364,13 +404,14 @@ pub(crate) mod tests {
             }
         }
         assert!(lossless > 0 && decoded > 0, "{lossless} {decoded}");
-        // Photo and gain map (half its sides) both of whole blocks, or neither: the gain map is
-        // not counted (`turn_decodes`), the `lossy` of `turned` is of either.
+        // Photo and gain map each of whole blocks or not.
         for (w, h) in [(64, 48), (68, 44)] {
-            let hdr = crate::ultrahdr::tests::sample(w, h);
-            for turn in turns {
-                let (_, lossy) = crate::ultrahdr::turned(&hdr, turn, None).unwrap().unwrap();
-                assert_eq!(super::turn_decodes(&hdr, "a.jpg", turn), lossy, "Ultra HDR {w}x{h} {turn:?}");
+            for (gw, gh) in [(32, 16), (36, 20)] {
+                let hdr = crate::ultrahdr::tests::with_gain(&crate::ultrahdr::tests::sample(w, h), &jpeg_of(gw, gh, turbojpeg::Subsamp::Sub2x2, false));
+                for turn in turns {
+                    let (_, lossy) = crate::ultrahdr::turned(&hdr, turn, None).unwrap().unwrap();
+                    assert_eq!(super::turn_decodes(&hdr, "a.jpg", turn), lossy, "Ultra HDR {w}x{h}, gain map {gw}x{gh} {turn:?}");
+                }
             }
         }
         let png = {
@@ -395,9 +436,32 @@ pub(crate) mod tests {
         assert_eq!(super::turn_too_large(&not, len(&not), "a.jpg", cw, 0), Some(need(&not, "a.jpg")));
         assert_eq!(super::turn_too_large(&not, len(&not), "a.jpg", cw, 1 << 40), None, "room enough");
         assert_eq!(super::turn_too_large(&not, len(&not) + 1, "a.jpg", cw, 0), None, "only its start");
+        // An Ultra HDR photo: its gain map is decoded too.
+        let hdr = crate::ultrahdr::tests::sample(68, 44);
+        let gain = crate::ultrahdr::split(&hdr).unwrap().1;
+        assert_eq!(super::turn_too_large(&hdr, len(&hdr), "a.jpg", cw, 0), Some(need(&hdr, "a.jpg") + need(gain, "a.jpg")));
+        // Only what is decoded is counted: the gain map alone (R37.1), or the photo alone.
+        let with = |w, h, gain: &[u8]| crate::ultrahdr::tests::with_gain(&crate::ultrahdr::tests::sample(w, h), gain);
+        let alone = with(64, 48, &not);
+        assert_eq!(super::turn_too_large(&alone, len(&alone), "a.jpg", cw, 0), Some(need(&not, "a.jpg")), "the gain map alone");
+        let photo = with(68, 44, &fits);
+        assert_eq!(super::turn_too_large(&photo, len(&photo), "a.jpg", cw, 0), Some(need(&photo, "a.jpg")), "the photo alone");
         let mut png = Vec::new();
         DynamicImage::new_rgb8(30, 20).write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         assert_eq!(super::turn_too_large(&png, len(&png), "a.png", cw, 0), Some(need(&png, "a.png")));
+    }
+
+    /// Reading again after the audit 0.80.0, E.60: a photo opened to be edited is counted with its gain
+    /// map, here larger than the photo, that the save decodes; only one that has it.
+    #[test]
+    fn edit_too_large_with_the_gain_map() {
+        let need = |b: &[u8]| crate::view_memory::estimate(b, b.len() as u64, "a.jpg", crate::view_memory::Use::Whole).need;
+        let gain = jpeg_of(640, 480, turbojpeg::Subsamp::Sub2x2, false);
+        let hdr = crate::ultrahdr::tests::with_gain(&crate::ultrahdr::tests::sample(64, 48), &gain);
+        let both = need(&hdr) + need(&gain);
+        assert_eq!(super::edit_too_large(&hdr, 2 * both - 2), Some(both));
+        assert_eq!(super::edit_too_large(&hdr, 2 * both), None, "exactly half");
+        assert_eq!(super::edit_too_large(&gain, 0), None, "without a gain map: asked when it is read");
     }
 
     /// Audit 3.4: the check made at every opening ("can this file be turned in place?") decodes

@@ -54,6 +54,7 @@ impl App {
         let text = paths.iter().map(|p| self.display(p)).collect::<Vec<_>>().join("\n");
         ctx.copy_text(text.clone());
         self.clip = Some(transfer::Clip { op: loader.store(), base: self.base.clone(), paths, cut, text });
+        self.grid_shown.copied.take();
     }
 
     /// Where a paste can go: a folder of the open source, not its root on a phone, not a trash.
@@ -62,6 +63,7 @@ impl App {
             && self.transfer.is_none()
             && self.paste_ask.is_none()
             && !self.undoing_files()
+            && !self.originals_in_use()
             && !(self.base.starts_with("mtp://") && dir.is_empty())
             && !source::is_trash(dir)
     }
@@ -75,9 +77,9 @@ impl App {
         if self.viewing.is_none() && self.rename.is_none() && self.new_folder.is_none() && self.own_image_held() {
             log!("paste: the viewer's image still on the clipboard, the files without reading it");
             self.paste(Some(dir));
-        } else if self.can_paste(&dir) {
+        } else if self.can_paste(&dir) && !self.clipboard_taken() {
             self.paste_to = Some((dir, std::time::Instant::now()));
-            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            self.request_paste(ctx);
         }
     }
 
@@ -87,16 +89,19 @@ impl App {
         if !self.can_paste(&dir) {
             return;
         }
-        let (Some(loader), Some(clip)) = (&self.loader, &self.clip) else { return };
+        let (Some(loader), Some(clip)) = (&self.loader, &mut self.clip) else { return };
         log!("paste into {dir:?}");
-        let to = transfer::Dest { op: loader.store(), base: self.base.clone(), dir, home: false };
-        self.check_paste(clip.clone(), to, false);
+        // The phone may have been unplugged and plugged in again since the copy: the session of now,
+        // which is the grid's when the paste stays inside it (`transfer::announce`).
+        clip.op = clip.op.in_use();
+        let (clip, to) = (clip.clone(), transfer::Dest { op: loader.store(), base: self.base.clone(), dir, home: false });
+        self.check_paste(clip, to, false);
     }
 
     /// The items dragged onto a folder (#362), `clip` (not the clipboard's: that one stays), into
     /// `to`, which may be another place than the one open: the same questions and copy box as Ctrl+V.
     pub(crate) fn paste_dropped(&mut self, clip: transfer::Clip, to: transfer::Dest) {
-        if self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() {
+        if self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.originals_in_use() {
             return;
         }
         log!("drop: {} items {} into {:?} of {:?}", clip.paths.len(), if clip.cut { "moved" } else { "copied" }, to.dir, crate::address::without_password(&to.base));
@@ -104,25 +109,27 @@ impl App {
     }
 
     /// First the loader looks for names already in the folder of `to`; `dropped`: `clip` is a drag's.
+    /// A move of photos all still being saved is not begun; the clipboard keeps them.
     fn check_paste(&mut self, clip: transfer::Clip, to: transfer::Dest, dropped: bool) {
+        if clip.cut && self.not_being_saved(&clip.base, clip.paths.clone()).is_none() {
+            return;
+        }
         let Some(loader) = &self.loader else { return };
         // Its own number: the answer of a check asked before (a slow phone or server, left
         // meanwhile) is dropped instead of answering this paste (audit 27/11 F.2).
         let check = PASTE_CHECK.fetch_add(1, Ordering::Relaxed) + 1;
         loader.paste_check(clip.clone(), to.clone(), check);
         let dir = to.dir.clone();
-        self.paste_ask = Some(PasteAsk { dir, conflicts: None, choices: HashMap::new(), all: false, dropped: dropped.then_some((clip, to)) });
+        self.paste_ask = Some(PasteAsk { dir, conflicts: None, choices: HashMap::new(), all: false, what: Some((clip, to)), dropped });
     }
 
     fn start_paste(&mut self, ask: PasteAsk) {
         let Some(loader) = &self.loader else { return };
-        let dropped = ask.dropped.is_some();
-        let (clip, mut to) = match ask.dropped {
-            Some(d) => d,
-            None => match &self.clip {
-                Some(clip) => (clip.clone(), transfer::Dest { op: loader.store(), base: self.base.clone(), dir: String::new(), home: false }),
-                None => return,
-            },
+        let dropped = ask.dropped;
+        let (clip, mut to) = match (ask.what, &self.clip) {
+            (Some(what), _) => what,
+            (None, Some(clip)) => (clip.clone(), transfer::Dest { op: loader.store(), base: self.base.clone(), dir: String::new(), home: false }),
+            (None, None) => return,
         };
         // The folder the check found (a server's home asked).
         (to.dir, to.home) = (ask.dir, false);
@@ -133,21 +140,26 @@ impl App {
         for p in &clip.paths {
             choices.entry(p.clone()).or_insert(transfer::Choice::KeepBoth);
         }
+        if self.paste_waits_for_saves(&clip, &to, &mut choices) {
+            return;
+        }
+        let Some(loader) = &self.loader else { return };
         // A file replaced on this computer goes to the trash, and Undo brings it back (#377).
         let progress = Arc::new(transfer::Progress { replaced: crate::replaced::Replaced::Trash, ..Default::default() });
         loader.paste(clip.clone(), to.clone(), choices, progress.clone());
         self.transfer = Some((progress, clip.cut, to.base, to.dir));
         // A move dropped elsewhere takes its items out of the grid at its end (`moved_away`).
-        self.drag.moved_from = dropped.then_some(clip.base);
-        // One paste per copy (chosen by the user): the clip, and its badges, go. A drop leaves it.
+        self.drag.moved_from = dropped.then(|| clip.base.clone());
+        // One paste per copy (chosen by the user): the clip, and its badges, go. A drop leaves it, and so
+        // does a paste asked before something else was copied.
         if !dropped {
-            self.clip = None;
+            self.clip.take_if(|c| (&c.base, &c.paths, c.cut) == (&clip.base, &clip.paths, clip.cut));
         }
     }
 
     /// Whether the paste asked can replace an item already in its folder (`transfer::can_replace`).
     fn paste_can_replace(&self, ask: &PasteAsk) -> bool {
-        match (&ask.dropped, &self.loader) {
+        match (&ask.what, &self.loader) {
             (Some((_, to)), _) => transfer::can_replace(&to.op, &ask.dir),
             (None, Some(loader)) => transfer::can_replace(&loader.store(), &ask.dir),
             (None, None) => true,
@@ -238,7 +250,7 @@ impl App {
                 ui.set_width(360.0);
                 // The app's bold font: `strong()` is only a darker colour (Piero, 25/11: "bold?").
                 ui.add(egui::Label::new(egui::RichText::new(current).family(egui::FontFamily::Name(crate::BOLD.into()))).truncate());
-                ui.add(egui::Label::new(to).truncate()).on_hover_text(whole);
+                theme::one_line(ui, to, whole);
                 ui.label(counts);
                 // Even empty, so the window keeps its height.
                 ui.label(left);
@@ -365,6 +377,9 @@ impl App {
     /// The confirmation for `paths`; `size` of their images, when the open folder cannot tell it
     /// (the duplicates, from any folder).
     pub(crate) fn ask_delete_paths(&mut self, paths: Vec<String>, permanent: bool, size: Option<u64>) {
+        // Without what is left out, still being saved.
+        let size = size.map(|s| s.saturating_sub(self.images_size(&paths.iter().filter(|p| self.saves_in(&self.base, p)).cloned().collect::<Vec<_>>())));
+        let Some(paths) = self.not_being_saved(&self.base.clone(), paths) else { return };
         let Some(path) = paths.first().cloned() else { return };
         let Some(loader) = &self.loader else { return };
         let (hows, off) = self.delete_hows(loader, &paths, permanent);
@@ -407,7 +422,8 @@ impl App {
     /// with a folder chosen Enter cancels too, Delete waits for the reading of the folders' first
     /// level, and a warning appears if they hold something the grid does not show.
     pub(crate) fn delete_window(&mut self, ctx: &egui::Context) {
-        let Some(asked) = self.delete_restore.delete_confirm.clone() else { return };
+        // Taken, not copied at every frame with all its items (audit 30/12 N04.7): put back unless answered.
+        let Some(asked) = self.delete_restore.delete_confirm.take() else { return };
         let (paths, how) = (&asked.paths, asked.how());
         let folders = paths.iter().any(|p| p.ends_with('/')) && !source::is_trash(&paths[0]);
         // The button says what happens: to the trash, or deleted for good.
@@ -438,7 +454,9 @@ impl App {
         match confirm::yes_no(ctx, "delete", ask, yes, !reading, no, keys, safe) {
             Some(true) => {
                 self.stop_delete_check();
-                self.start_delete_each(asked.items());
+                if !self.dup_confirmed(ctx, &asked.items()) {
+                    self.start_delete_each(asked.items());
+                }
                 self.marked.clear();
                 self.delete_restore.delete_confirm = None;
             }
@@ -446,7 +464,7 @@ impl App {
                 self.stop_delete_check();
                 self.delete_restore.delete_confirm = None;
             }
-            None => {}
+            None => self.delete_restore.delete_confirm = Some(asked),
         }
     }
 
@@ -465,7 +483,9 @@ impl App {
         self.deleting.left += items.len();
         self.deleting.emptying = crate::emptying::Emptying::of(&items);
         let paths = items.iter().map(|(p, _)| p.clone()).collect();
-        loader.delete_each(items);
+        let shown = crate::deletion_box::DeletionBox::of(&loader.store(), &items);
+        loader.delete_each(items, shown.as_ref().map(|b| b.stop.clone()).unwrap_or_default());
+        self.deleting.shown = shown;
         self.wait_for_deletion(paths);
     }
 
@@ -526,7 +546,7 @@ impl App {
             return;
         }
         let path = path.or_else(|| self.target()).filter(|p| self.can_change(p) && !source::is_trash(p) && !source::in_trash(p));
-        if let Some(path) = path {
+        if let Some(path) = path.filter(|p| self.not_being_saved(&self.base.clone(), vec![p.clone()]).is_some()) {
             log!("rename? {path:?}");
             self.rename = Some((source::name(&path).to_string(), path, true));
         }
@@ -636,6 +656,16 @@ pub(crate) fn name_problem_id(windows: bool, folds: bool, name: &str, taken: boo
     }
 }
 
+/// `name_problem_id` for an item of the folder `dir` of `store` (Rename, New folder): a folder of Windows
+/// has its own names (`source::windows_folder`), and on a phone a name that ends with a dot or a
+/// blank is not a valid one (`mtp::typed_badly`, D322), on each of its storages.
+pub(crate) fn name_problem_in(store: Option<&source::Store>, dir: &str, folds: bool, name: &str, taken: bool) -> Option<&'static str> {
+    if store.is_some_and(|s| crate::mtp::typed_badly(s, dir, name)) {
+        return Some("rename-bad");
+    }
+    name_problem_id(store.is_some_and(|s| source::windows_folder(cfg!(windows), s)), folds, name, taken)
+}
+
 /// The line under the name field: what is wrong with the name (OK greyed out), or what the name
 /// will do (OK stays on).
 pub(crate) enum NameLine {
@@ -657,9 +687,10 @@ pub(crate) fn name_window(ctx: &egui::Context, id: &str, (title, ok, cancel): (S
     let mut answer = esc.then_some(false);
     egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
         ui.set_width(420.0);
-        crate::theme::title(ui, title);
+        crate::theme::title(ui, title.clone());
         ui.add_space(4.0);
         let mut out = egui::TextEdit::singleline(name).desired_width(f32::INFINITY).show(ui);
+        ui.ctx().accesskit_node_builder(out.response.id, |node| node.set_label(title));
         if let Some(end) = select {
             out.response.request_focus();
             let range = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(end));
@@ -694,16 +725,18 @@ pub(crate) struct PasteAsk {
     pub(crate) choices: HashMap<String, transfer::Choice>,
     /// "Apply to all".
     pub(crate) all: bool,
-    /// Dropped (#362): the items dragged, with their place, and where they go; `None`: Ctrl+V,
-    /// the clipboard's into the place open.
-    pub(crate) dropped: Option<(transfer::Clip, transfer::Dest)>,
+    /// What it takes, as it was when asked (audit 30/12 N50.3: files cut since were moved in its place), and
+    /// where it goes; `None` (tests): the clipboard's into the place open.
+    pub(crate) what: Option<(transfer::Clip, transfer::Dest)>,
+    /// Dropped (#362): `what` is a drag's, not the clipboard's.
+    pub(crate) dropped: bool,
 }
 
 /// The line of the copy box that says where the copy goes, and the whole place for its tip: the
 /// name of the destination folder, as file managers say it (G3, 30/11: the whole path, cut at the
 /// box's width, did not show it), or the whole place at the top of a disk, phone or server.
 fn to_line(i18n: &crate::i18n::I18n, base: &str, dest: &str) -> (String, String) {
-    let whole = shown(base, dest);
+    let whole = crate::navigation::as_text(&shown(base, dest)).into_owned();
     let name = match source::name(dest) {
         "" => whole.as_str(),
         name => name,
@@ -729,6 +762,42 @@ mod tests {
             assert_eq!((super::name_problem_id(true, true, good, false), super::name_problem_id(false, true, good, false)), (None, None), "{good:?}");
         }
         assert_eq!(super::name_problem_id(true, true, "a", true), Some("rename-taken"));
+    }
+
+    /// D322 (24/12): on a phone, Rename and New folder take no name that ends with a dot or a
+    /// blank, taken or not: a memory card drops them, and the item was written over the one named
+    /// without them. In a folder of this computer such a name is its system's to judge.
+    #[test]
+    fn typed_names_on_a_phone() {
+        // A made-up serial: the phone is never asked.
+        let phone = crate::source::Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new("eyecansee-test-no-phone")));
+        let here = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Memory::default()).unwrap());
+        for bad in ["photo.jpg.", "photo.jpg..", "photo.jpg ", "photo.jpg. .", "album.", "album "] {
+            for taken in [false, true] {
+                assert_eq!(super::name_problem_in(Some(&phone), "", true, bad, taken), Some("rename-bad"), "{bad:?}, taken {taken}");
+            }
+            assert_eq!(super::name_problem_in(Some(&here), "", true, bad, false), cfg!(windows).then_some("rename-bad"), "{bad:?} on this computer");
+        }
+        for good in ["photo.jpg", "a.b.jpg", ".hidden", "album", "a (2)", "what?"] {
+            assert_eq!(super::name_problem_in(Some(&phone), "", true, good, false), None, "{good:?}");
+        }
+        assert_eq!(super::name_problem_in(Some(&phone), "", true, "photo.jpg", true), Some("rename-taken"));
+        assert_eq!(super::name_problem_in(None, "", true, "album.", false), None, "no place open");
+    }
+
+    /// Audit 30/12 T30.1: the same on a phone reached through the file manager (gvfs), whose folders are of
+    /// this computer; not in its other folders. Made-up mounts.
+    #[cfg(unix)]
+    #[test]
+    fn typed_names_on_a_phone_through_gvfs() {
+        let here = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root("/")).unwrap());
+        let problem = |dir: &str, name: &str| super::name_problem_in(Some(&here), dir, true, name, false);
+        for bad in ["photo.jpg.", "album ", "album."] {
+            assert_eq!(problem("run/user/1000/gvfs/mtp:host=made-up/Card/DCIM/", bad), Some("rename-bad"), "{bad:?}");
+            assert_eq!(problem("run/user/1000/gvfs/smb-share:server=made-up,share=x/", bad), None, "{bad:?} on a server");
+            assert_eq!(problem("home/made-up/", bad), None, "{bad:?} on this computer");
+        }
+        assert_eq!(problem("run/user/1000/gvfs/mtp:host=made-up/Card/DCIM/", "photo.jpg"), None);
     }
 
     /// #435: the name of EyeCanSee's trash folder is not valid on every place, before a name
@@ -781,16 +850,54 @@ mod tests {
         assert!(some.contains("**1 ") && some.ends_with(&disk), "{some}");
     }
 
+    /// What the guide says (`delete.md`, audit 30/12 N36.1 and N36.d5): with a folder chosen, or a file
+    /// deleted for good, Cancel is highlighted and Enter deletes nothing; Tab goes to Delete, and
+    /// Enter presses it.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn enter_cancels_and_tab_reaches_delete() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui::Key;
+        if own_folder("file_dialogs::tests::enter_cancels_and_tab_reaches_delete") {
+            return;
+        }
+        let dir = folder("delete-tab", &["a.png", "b.png"]);
+        std::fs::create_dir(dir.join("album")).unwrap();
+        let mut h = Harness::new(&dir);
+        for name in ["album/", "a.png"] {
+            let path = format!("{}{name}", h.app.dir);
+            let ask = |h: &mut Harness| {
+                h.app.ask_delete_paths(vec![path.clone()], true, None);
+                h.until(|a| !matches!(a.delete_restore.delete_check, Some(super::DeleteCheck::Checking(_))), "the folder looked into");
+                h.frame(Vec::new());
+                h.frame(Vec::new());
+            };
+            ask(&mut h);
+            h.key(Key::Enter);
+            h.frame(Vec::new());
+            assert!(h.app.delete_restore.delete_confirm.is_none() && h.app.deleting.left == 0 && dir.join(name).exists(), "{name}: Enter did not cancel");
+            ask(&mut h);
+            h.key(Key::Tab);
+            h.key(Key::Enter);
+            h.frame(Vec::new());
+            assert!(h.app.delete_restore.delete_confirm.is_none(), "{name}: Enter on Delete did not press it");
+            h.until(|a| a.deleting.left == 0 && !dir.join(name).exists(), "deleted");
+        }
+    }
+
     /// G3: the copy box names the destination folder, with its whole place in the tip; at the top
     /// of a place, the place.
     #[test]
     fn the_copy_box_names_the_folder() {
         let i18n = crate::i18n::I18n::new("it");
-        assert_eq!(super::to_line(&i18n, "/", "home/piero/Arrivo_it/"), ("In Arrivo_it".to_string(), "/home/piero/Arrivo_it/".to_string()));
+        // A made-up folder.
+        assert_eq!(super::to_line(&i18n, "/", "home/me/Arrivo_it/"), ("In Arrivo_it".to_string(), "/home/me/Arrivo_it/".to_string()));
         assert_eq!(super::to_line(&i18n, "/", ""), ("In /".to_string(), "/".to_string()));
         assert_eq!(super::to_line(&i18n, "sftp://host/", ""), ("In sftp://host/".to_string(), "sftp://host/".to_string()));
         assert_eq!(super::to_line(&i18n, "sftp://host/", "foto/2026/").0, "In 2026");
         assert_eq!(super::to_line(&i18n, r"C:\", "Users/Demo/").1, r"C:\Users\Demo\");
+        // A name with "%20" in it as it is, not as its address has it (R05.3).
+        assert_eq!(super::to_line(&i18n, "sftp://host/", "Mia%20foto/"), ("In Mia%20foto".to_string(), "sftp://host/Mia%20foto/".to_string()));
     }
 
     /// #311: Rename and New folder keep their keys, also with nothing focused (a click on the
@@ -1018,14 +1125,41 @@ mod tests {
         let into = format!("{}b/", h.app.dir);
         h.app.tx.send(crate::loader::Msg::PasteCheck(0, Ok((String::new(), Vec::new())))).unwrap();
         h.app.paste(Some(into.clone()));
-        for _ in 0..30 {
-            h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        // The question, or the paste that started without it.
+        h.until(|a| a.paste_ask.as_ref().is_some_and(|p| p.conflicts.is_some()) || !matches!(a.files_undo.last, crate::file_undo::Last::Nothing), "the check of the paste answered");
         assert_eq!(std::fs::read(dir.join("b/a.png")).unwrap(), b"there before", "b/a.png replaced without a question");
         let asked = h.app.paste_ask.as_ref().and_then(|p| p.conflicts.clone());
         assert_eq!(asked, Some(vec![(format!("{}a.png", h.app.dir), "a.png".to_string())]), "the name taken in b/ not asked about");
         assert!(h.app.transfer.is_none(), "the paste started");
+    }
+
+    /// Audit 30/12 N50.3: files cut while the names of a paste are still looked for: the paste asked goes on
+    /// with its own, and those cut since stay where they are, waiting for a paste.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_paste_takes_what_was_copied_when_asked() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("file_dialogs::tests::a_paste_takes_what_was_copied_when_asked") {
+            return;
+        }
+        let dir = folder("paste-then-cut", &["a.png", "c.png"]);
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        let mut h = Harness::new(&dir);
+        let of = |h: &Harness, name: &str| h.app.files().iter().find(|f| f.path.ends_with(name)).unwrap().path.clone();
+        let (a, c, ctx, into) = (of(&h, "a.png"), of(&h, "c.png"), h.ctx.clone(), format!("{}b/", h.app.dir));
+        h.app.clip(&ctx, Some(a.clone()), false);
+        h.app.paste(Some(into.clone()));
+        h.app.clip(&ctx, Some(c.clone()), true);
+        h.until(|a| a.paste_ask.is_none() && a.transfer.is_none(), "the paste ended");
+        assert!(dir.join("b/a.png").is_file() && dir.join("c.png").is_file() && !dir.join("b/c.png").exists(), "the files cut since were moved");
+        assert_eq!(h.app.clip.as_ref().map(|c| (c.paths.clone(), c.cut)), Some((vec![c], true)), "what was cut since no longer waits");
+        // One paste per copy, as before.
+        h.app.clip(&ctx, Some(a), false);
+        h.app.paste(Some(into));
+        h.until(|a| a.paste_ask.as_ref().is_none_or(|p| p.conflicts.is_some()), "the names looked for");
+        h.app.paste_ask.as_mut().expect("a.png is in b/ already").conflicts = Some(Vec::new());
+        h.until(|a| a.paste_ask.is_none() && a.transfer.is_none(), "the second paste ended");
+        assert!(h.app.clip.is_none(), "the copy pasted still waits");
     }
 
     /// Audit 27/11 F.2, the belt: a paste that starts with no answer for a name taken in the
@@ -1045,10 +1179,81 @@ mod tests {
         let a = h.app.files().iter().find(|f| f.path.ends_with("a.png")).unwrap().path.clone();
         let ctx = h.ctx.clone();
         h.app.clip(&ctx, Some(a), false);
-        h.app.paste_ask = Some(crate::PasteAsk { dir: format!("{}b/", h.app.dir), conflicts: Some(Vec::new()), choices: Default::default(), all: false, dropped: None });
+        h.app.paste_ask = Some(crate::PasteAsk { dir: format!("{}b/", h.app.dir), conflicts: Some(Vec::new()), choices: Default::default(), all: false, what: None, dropped: false });
         h.frame(Vec::new());
         h.until(|app| app.transfer.is_none(), "the paste ended");
         assert_eq!(std::fs::read(dir.join("b/a.png")).unwrap(), b"there before", "b/a.png replaced without an answer");
         assert!(dir.join("b/a (2).png").is_file(), "the copy not beside it: {:?}", std::fs::read_dir(dir.join("b")).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>());
+    }
+
+    /// TELRIC, in the app: a photo copied or cut on a phone, the phone unplugged and plugged in again,
+    /// and opened again in another folder. Ctrl+V there pastes with the grid's session, not with the
+    /// dead one of the copy: the photo arrives whole, and only a move takes the original away.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_paste_after_the_phone_came_back() {
+        use crate::audit_family_1::{Harness, own_folder};
+        use crate::mtp::unplugged::Plugged;
+        use crate::source::Store;
+        if own_folder("file_dialogs::tests::a_paste_after_the_phone_came_back") {
+            return;
+        }
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let png = |w: u32| {
+            let mut png = Vec::new();
+            image::DynamicImage::new_rgb8(w, 6).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+            png
+        };
+        for cut in [false, true] {
+            let phone = Plugged::new(if cut { "app-cut" } else { "app-copy" }, &[("DCIM/a.png", png(8)), ("Arrivo/there.png", png(9))]);
+            let mut h = Harness::open(&format!("{}{}", phone.base(), phone.path("DCIM/")));
+            let (ctx, a) = (h.ctx.clone(), h.app.files()[0].path.clone());
+            h.app.clip(&ctx, Some(a), cut);
+            let old = h.app.clip.as_ref().unwrap().op.clone();
+            phone.lost_in(&mut h);
+            phone.back_in(&mut h, &old);
+            h.app.open_source(&ctx, &format!("{}{}", phone.base(), phone.path("Arrivo/")));
+            h.until(|a| a.base.starts_with("mtp://") && !a.files().is_empty(), "the phone opened again");
+            h.app.paste(None);
+            let grid = h.app.loader.as_ref().unwrap().store();
+            assert!(matches!((&h.app.clip.as_ref().unwrap().op, &grid), (Store::Mtp(a), Store::Mtp(b)) if std::sync::Arc::ptr_eq(a, b)), "cut {cut}: not the session of the grid");
+            h.until(|a| a.paste_ask.is_none() && a.transfer.is_none(), "the paste ended");
+            assert!(h.app.error.is_none() && h.app.notice.is_none(), "cut {cut}: {:?}", h.app.error);
+            assert_eq!(phone.names("Arrivo"), ["a.png", "there.png"], "cut {cut}");
+            assert!(std::fs::read(phone.file("Arrivo/a.png")).unwrap() == png(8), "cut {cut}: not whole");
+            assert_eq!(phone.names("DCIM"), if cut { vec![] } else { vec!["a.png"] });
+        }
+    }
+
+    /// The phone back and held by another program, by KDE, or not opened directly: the paste says to open
+    /// it and try again, not the F5 or the button of the grid (D433). Nothing moves.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_paste_from_a_phone_held_by_another_program() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use crate::mtp::unplugged::{HELD, Plugged, said_out_of_the_grid};
+        if own_folder("file_dialogs::tests::a_paste_from_a_phone_held_by_another_program") {
+            return;
+        }
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let phone = Plugged::new("app-held", &[("DCIM/a.png", b"made up".to_vec())]);
+        let mut h = Harness::open(&format!("{}{}", phone.base(), phone.path("DCIM/")));
+        let (ctx, a) = (h.ctx.clone(), h.app.files()[0].path.clone());
+        h.app.clip(&ctx, Some(a), true);
+        let clip = h.app.clip.clone();
+        phone.lost_in(&mut h);
+        phone.back_in(&mut h, &clip.as_ref().unwrap().op);
+        let to = folder("paste-held", &["there.png"]);
+        h.app.open_source(&ctx, &to.to_string_lossy());
+        h.until(|a| a.files().iter().any(|f| f.path.ends_with("there.png")), "the folder of this computer open");
+        for id in HELD {
+            phone.shut(id);
+            (h.app.clip, h.app.error) = (clip.clone(), None);
+            h.app.paste(None);
+            h.until(|a| a.paste_ask.is_none() && a.transfer.is_none(), "the paste ended");
+            let said = [h.app.error.take(), h.app.notice.take().map(|n| n.text)].into_iter().flatten().collect::<String>();
+            said_out_of_the_grid(&h.app.i18n, id, &crate::save_dialogs::plain(&said));
+            assert_eq!((phone.names("DCIM"), std::fs::read_dir(&to).unwrap().count()), (vec!["a.png".to_string()], 1), "{id}");
+        }
     }
 }

@@ -64,8 +64,8 @@ pub struct Plan {
 /// and pictures of their own (a depth map, the other shots of a stereo photo). Not the previews,
 /// which every save leaves out, nor the gain map of an Ultra HDR photo (`Plan::hdr_lost`); and
 /// any other data after the end of the photo (the trailer of Samsung's portrait photos, audit E.7),
-/// not the small trailer of a plain Samsung photo, metadata that goes as the choice of metadata
-/// says (`save_back::with_samsung_tail_as`, audit 6/12 E.1).
+/// not the small trailer of a plain Samsung photo, metadata of the photo as it was taken
+/// (`save_back::samsung_tail`, audit 6/12 E.1).
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Beyond {
     pub video: bool,
@@ -142,7 +142,8 @@ pub fn plan_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, wo
     let lossy = matches!(format, Format::Jpeg | Format::Avif | Format::Gif) || (format == Format::Webp && !crate::save_back::lossless_webp(bytes));
     let ext = if same.is_some() { None } else { Some(format.ext()) };
     // The metadata alone, without these pixels: as `save_keeping` writes them (`Original::alone`).
-    let meta_left_out = original.with_image(DynamicImage::new_rgb8(1, 1)).alone().left_out(&Options { format, meta: keep, ..Options::default() });
+    let alone = original.with_image(DynamicImage::new_rgb8(1, 1)).changed(!only_turned(doc, size)).alone();
+    let meta_left_out = alone.left_out(&Options { format, meta: keep, ..Options::default() });
     Ok(Plan { name: copy_name(name, ext, word, taken), format, lossy, depth: depth(float, deep, format), data: None, hdr_lost: hdr, beyond: Beyond::of(bytes, name, false), meta_left_out })
 }
 
@@ -200,7 +201,7 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, op
     let original = super::resize::at_size(given, doc.scale);
     let (mut o, float, holes) = done(doc, &original, options);
     if same == Some(Format::Jpeg) && crate::ultrahdr::is(bytes) && keep != Keep::Nothing {
-        return crate::ultrahdr::edited(bytes, o.image, &[doc.edit()], &holes, doc.scale.map(|s| (s.w, s.h)), keep, original.sidecar.as_deref()).map_err(detail);
+        return crate::ultrahdr::edited(bytes, o.image, &[doc.edit()], &holes, doc.scale.map(|s| (s.w, s.h)), keep, (original.sidecar.as_deref(), o.edited)).map_err(detail);
     }
     // As `plan` chose it (the confirmation said it before the file was made): from the photo as
     // given, where `plan` looked; resampled, it can have lost its few pixels not opaque.
@@ -213,12 +214,15 @@ pub fn save_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, op
     // A JPEG saved again as JPEG at its own quality and subsampling (not compressed harder a
     // second time); from another format at 95.
     let opts = if same == Some(Format::Jpeg) { crate::encode::jpeg_quality::like(bytes, opts) } else { opts };
-    o.alone().encode(&opts).map(|out| crate::save_back::with_samsung_tail_as(out, bytes, &opts)).map_err(detail)
+    // Samsung's trailer is told by its end and its size: what is in it cannot be.
+    let tail = if o.edited { None } else { crate::save_back::samsung_tail(bytes) };
+    o.alone().encode(&opts).map(|out| crate::save_back::with_tail_as(out, tail, &opts)).map_err(detail)
 }
 
-/// `original` with `doc` done to it, whether it was in floating point, and the boxes of `paint`.
+/// `original` with `doc` done to it (`Original::edited` when more than turned), whether it was in
+/// floating point, and the boxes of `paint`.
 fn done(doc: &Doc, original: &Original, options: &usvg::Options) -> (Original, bool, Vec<[f32; 4]>) {
-    let mut o = Original::clone(original).turned(doc.turn);
+    let mut o = Original::clone(original).turned(doc.turn).changed(!turned_only(doc, original)).part(doc.edit().cuts(photo_size(doc, original)));
     let float = is_float(&o.image);
     let holes = edited(doc, &original.image, &mut o.image, options);
     (o, float, holes)
@@ -263,6 +267,23 @@ fn target(same: Option<Format>, float: bool, transparent: bool) -> Format {
 /// The result, as it would be saved: for the clipboard.
 pub fn result(doc: &Doc, original: &Original, options: &usvg::Options) -> DynamicImage {
     result_with_holes(doc, original, options).0
+}
+
+/// The result with its metadata, for Save as… (`Original::alone`: the picture without what followed
+/// it in its file). An Ultra HDR photo saved there as JPEG stays one, its gain map edited as the
+/// photo (#66): for that `file`, what the photo was read from.
+pub fn for_save_as(doc: &Doc, original: &Original, file: Option<std::sync::Arc<Vec<u8>>>, options: &usvg::Options) -> Original {
+    let edited = !turned_only(doc, original);
+    let (image, holes) = result_with_holes(doc, original, options);
+    let mut o = Original::clone(original);
+    o.image = image;
+    let mut o = o.alone().changed(edited).upside(doc.turn).part(doc.edit().cuts(photo_size(doc, original)));
+    if edited {
+        o.samsung_tail = None;
+    }
+    let source = file.and_then(|f| crate::ultrahdr::Source::of(f, vec![doc.edit()], holes));
+    o.hdr = source.map(|s| std::sync::Arc::new(s.sized(doc.scale.map(|s| (s.w, s.h))).beside(o.sidecar.clone()).changed(edited)));
+    o
 }
 
 /// Tests: the result panics, as a fault in a filter would (audit 5.15). Set only by a test run in
@@ -311,9 +332,8 @@ pub(crate) fn animated(bytes: &[u8], name: &str) -> bool {
 
 /// Only flips and quarter turns: no angle, no object, the crop all the image, the size the
 /// original's.
-fn only_turned(doc: &Doc, (w, h): (u32, u32)) -> bool {
-    let whole = if doc.turn.sideways() { (h, w) } else { (w, h) };
-    doc.scale.is_none() && doc.angle.rem_euclid(360.0) == 0.0 && doc.objects.is_empty() && doc.crop.pixels() == whole && doc.crop.cx.abs() < 0.5 && doc.crop.cy.abs() < 0.5
+fn only_turned(doc: &Doc, size: (u32, u32)) -> bool {
+    doc.scale.is_none() && doc.objects.is_empty() && !doc.edit().cuts(size)
 }
 
 /// "photo (edited).jpg", "photo (edited 2).jpg"… the first free in `taken` (letter case aside, as
@@ -347,7 +367,7 @@ fn earlier_copy<'a>(stem: &'a str, word: &str) -> Option<&'a str> {
 /// The filters, highlighters and spotlights on the photo, then cover boxes into the pixels and
 /// the other objects over them, in their order (a lens with its picture made from `photo` at
 /// full size, the filters and the cover boxes on it). Returns the boxes whose gain an Ultra HDR photo sets to the lowest: every cover
-/// box, every object drawn and the filters that hide (left, top, right, bottom in pixels of the
+/// box, every object drawn and the filters, highlighters and spotlights that hide (left, top, right, bottom in pixels of the
 /// result).
 fn paint(doc: &Doc, photo: &DynamicImage, img: &mut DynamicImage, options: &usvg::Options) -> Vec<[f32; 4]> {
     let size = (photo.width(), photo.height());
@@ -362,24 +382,30 @@ fn paint(doc: &Doc, photo: &DynamicImage, img: &mut DynamicImage, options: &usvg
     for o in &doc.objects {
         if let Shape::Filter { area, filter, amount, .. } = &o.shape {
             let b = filter_in_place(img, area, doc.angle, corner, *filter, *amount);
-            if filter.hides() {
+            if filter.hides() || filter.flattens(*amount) {
                 holes.push(b);
             }
         }
     }
-    // The highlighters, multiplied into the pixels; an Ultra HDR photo keeps its gain there.
+    // The highlighters, multiplied into the pixels; an Ultra HDR photo keeps its gain there, unless
+    // the colour is so dark that it hides them.
     for o in &doc.objects {
         if let Shape::Highlight { area, .. } = &o.shape {
-            highlight_in_place(img, area, doc.angle, corner, super::photo::highlight_factor(o.style.color, o.style.opacity));
+            let f = super::photo::highlight_factor(o.style.color, o.style.opacity);
+            let b = highlight_in_place(img, area, doc.angle, corner, f);
+            if f.iter().all(|&f| f <= FAINT) {
+                holes.push(b);
+            }
         }
     }
     // The spotlights over the whole result, the transparent pixels left as they are; an Ultra HDR
-    // photo keeps its gain there (darkened, the HDR one is darkened as much).
+    // photo keeps its gain there (darkened, the HDR one is darkened as much), unless they hide it.
     let spots: Vec<Obj> = doc.objects.iter().filter(|o| matches!(o.shape, Shape::Spotlight(_))).cloned().collect();
     if !spots.is_empty() {
         let all = Doc { turn: doc.turn, angle: doc.angle, crop: doc.crop, fill: doc.fill, objects: spots, scale: doc.scale };
         if let Some(p) = render::render(&all, size, &View { x: 0.0, y: 0.0, w: img.width(), h: img.height(), scale: 1.0 }, options) {
             over(img, &p, 0, 0, true);
+            hidden_by(&p, &mut holes);
         }
     }
     // In the order they were drawn: a cover box hides what was drawn before it, what comes after
@@ -402,6 +428,24 @@ fn paint(doc: &Doc, photo: &DynamicImage, img: &mut DynamicImage, options: &usvg
         holes.push(b);
     }
     holes
+}
+
+/// What is left of the light of the photo, at most, where a dark layer hides it.
+const FAINT: f32 = 0.1;
+
+/// The parts of the photo that the spotlights `p`, as large as it, darken until nothing is seen,
+/// added to `holes` row by row: they are all that is around boxes and ellipses, turned too.
+fn hidden_by(p: &tiny_skia::Pixmap, holes: &mut Vec<[f32; 4]>) {
+    let dark = ((1.0 - FAINT) * 255.0) as u8;
+    for (y, row) in p.pixels().chunks_exact(p.width() as usize).enumerate() {
+        let mut x = 0;
+        for run in row.chunk_by(|a, b| (a.alpha() >= dark) == (b.alpha() >= dark)) {
+            if run[0].alpha() >= dark {
+                holes.push([x as f32, y as f32, (x + run.len()) as f32, y as f32 + 1.0]);
+            }
+            x += run.len();
+        }
+    }
 }
 
 /// The object `i` as drawn in the saved file: a lens with its picture at full size, the filters on
@@ -545,13 +589,14 @@ fn pixelate_turned(img: &mut DynamicImage, area: &Area, placed: &Placed, amount:
 }
 
 /// The highlighter multiplied into the pixels of the result whose centre is inside its box, in
-/// the image's own depth (`f` from `photo::highlight_factor`).
-fn highlight_in_place(img: &mut DynamicImage, area: &Area, angle: f32, corner: (f32, f32), f: [f32; 3]) {
+/// the image's own depth (`f` from `photo::highlight_factor`); returns its box.
+fn highlight_in_place(img: &mut DynamicImage, area: &Area, angle: f32, corner: (f32, f32), f: [f32; 3]) -> [f32; 4] {
     let placed = Placed::new(area, angle, corner, area.rot + angle);
     let (xs, ys) = placed.range(img);
     for (x, y) in pixels(xs, ys).filter(|&(x, y)| placed.inside(x, y, 0.0).is_some()) {
         times(img, x, y, f);
     }
+    placed.bounds()
 }
 
 /// The colours of the pixel at `x`, `y` times `f`, its alpha as it was.

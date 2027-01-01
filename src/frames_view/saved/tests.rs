@@ -132,7 +132,7 @@ fn page_saved_stays_until_the_pages_are_read() {
     h.app.turn = cw();
     let pages = h.app.frames.read[&path].clone();
     h.app.held = crate::held::shown(&h.app.full, h.app.viewing, &path, h.app.turn);
-    h.app.on_replaced(&h.ctx.clone(), path.clone(), Ok(()));
+    h.app.on_replaced(&h.ctx.clone(), &h.app.base.clone(), path.clone(), Ok(()));
     let first = crate::mipmap::Picture::halved(&h.ctx, "first", crate::mipmap::Halved::of(pages.image(0).unwrap().as_ref().clone()));
     h.app.full.insert(0, Ok(first));
     h.app.frames.count(&h.app.base.clone(), &path, 4);
@@ -276,11 +276,7 @@ fn a_page_turned_by_another_program_is_not_turned_twice() {
 #[test]
 fn a_save_that_fails_leaves_the_file_and_the_turn() {
     use std::os::unix::fs::PermissionsExt;
-    // Not as root, who writes anyway (the CI's container).
-    // SAFETY: geteuid has no failure and no side effects.
-    if unsafe { libc::geteuid() } == 0 {
-        return;
-    }
+    crate::test_skip::as_a_user();
     if own_folder("frames_view::saved::tests::a_save_that_fails_leaves_the_file_and_the_turn") {
         return;
     }
@@ -288,11 +284,18 @@ fn a_save_that_fails_leaves_the_file_and_the_turn() {
     let (file, mut h) = on_page("turn-page-closed", "scan.tif", &before, 1);
     h.app.turn = cw();
     save(&mut h);
-    let allow = |mode| std::fs::set_permissions(file.parent().unwrap(), std::fs::Permissions::from_mode(mode)).unwrap();
-    allow(0o555);
+    /// The folder open again, also when the test fails: closed, it could not be removed.
+    struct Open(PathBuf);
+    impl Drop for Open {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    let closed = Open(file.parent().unwrap().to_path_buf());
+    std::fs::set_permissions(&closed.0, std::fs::Permissions::from_mode(0o555)).unwrap();
     click(&mut h, "save-yes");
     h.until(|a| a.saving.is_empty(), "the save ended");
-    allow(0o755);
+    drop(closed);
     assert!(h.app.error.is_some(), "not said");
     assert!(shown(&h) == 1 && h.app.turn == cw());
     assert!(std::fs::read(&file).unwrap() == before);

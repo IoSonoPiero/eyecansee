@@ -1,6 +1,6 @@
 # Video formats
 
-What **Convert** can turn a video into. The work is done by [FFmpeg](https://ffmpeg.org): the system's one when there is one, otherwise FFmpeg 9.1 (from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds), GPL) downloaded once by EyeCanSee into its data folder (64.2 MB on Windows, 67.8 MB on Linux). The first time the window shows videos, EyeCanSee tries every encoder below on a few black frames and lists only those that work on that computer: an encoder for a graphics card that is not there, or whose driver is missing, does not appear.
+What **Convert** can turn a video into. The work is done by [FFmpeg](https://ffmpeg.org): the system's one when there is one, otherwise FFmpeg 9.1 (from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds), GPL) downloaded once by EyeCanSee into its data folder (64.2 MB on Windows, 67.8 MB on Linux). The first time the window shows videos, EyeCanSee tries every encoder below on a few black frames and lists only those that work on that computer.
 
 ## Containers
 
@@ -43,7 +43,7 @@ The list in the window shows the graphics card ones first. A graphics card is mu
 | ProRes | | FFmpeg's own (`prores_ks`) |
 | GIF | | FFmpeg's own (`gif`) |
 
-Processor encoders, from the fastest to the slowest at their settings in EyeCanSee: SVT-AV1 and x264, then x265 and libvpx, then libaom. VA-API uses the first graphics device (`/dev/dri/renderD128`): on a computer with two graphics cards it may be the one without VA-API encoding.
+Processor encoders, from the fastest to the slowest at their settings in EyeCanSee: SVT-AV1 and x264, then x265 and libvpx, then libaom. VA-API uses the first graphics device (`/dev/dri/renderD128`).
 
 ## Quality
 
@@ -64,6 +64,6 @@ H.264 from x264, OpenH264 and MPEG-4 is written with 8 bits per colour, so that 
 
 ## Other choices
 
-- **Turn and flip** and **Size** are the same as for images. A phone video recorded sideways is first shown upright, as the phone meant it, then turned. The sides stay even numbers, as most codecs want.
+- **Rotate and flip** and **Size** are the same as for images. A phone video recorded sideways is first shown upright, as the phone meant it, then turned. The sides stay even numbers, as most codecs want.
 - **Keep the metadata**: date, place and camera of the original are copied into the new file.
 - A video on a phone or a server is copied into a temporary file first; a destination there gets the new file at the end.

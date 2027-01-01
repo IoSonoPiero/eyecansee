@@ -176,6 +176,8 @@ pub fn probe(candidates: &[PathBuf]) -> Option<Ready> {
     let small = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(17, 9, |x, y| image::Rgb([(x * 15) as u8, (y * 28) as u8, 128])));
     let blocks = crate::encode::Blocks::default();
     let limit = Some(crate::ffmpeg::PROBE_LIMIT);
+    #[cfg(test)]
+    let limit = limit.filter(|_| !tests::NO_LIMIT.load(Ordering::Relaxed));
     for program in candidates {
         for encoder in Encoder::ALL {
             if stop_asked() {

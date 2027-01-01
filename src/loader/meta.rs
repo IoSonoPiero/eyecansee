@@ -16,6 +16,8 @@ impl Loader {
     /// other: from the cache, or read from the file once (`thumb_queue::file_info`).
     /// `read`: how much of a file whose details are not kept may be read for them.
     pub fn load_infos(&self, generation: u64, files: Vec<File>, read: crate::thumb_details::Read) {
+        #[cfg(test)]
+        super::INFOS_ASKED.set(super::INFOS_ASKED.get() + 1);
         let (op, tx, ctx, base) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), self.base.clone());
         let current = self.generation.clone();
         self.rt.spawn(async move {
@@ -73,7 +75,7 @@ impl Loader {
             // No EXIF in videos, and they are not read whole.
             let meta = if decode::is_played(&path) {
                 video_meta(&op, &path).await
-            } else if decode::is_pdf(&path) {
+            } else if decode::is_pdf(&path) || decode::is_encrypted(&path) {
                 // Not a photo: its details are not looked for in it (#396).
                 Ok(None)
             } else {

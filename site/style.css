@@ -72,8 +72,12 @@ h3 { margin-bottom: 4px; }
 /* The Store badge (original artwork, its own proportions) and the Flatpak button share one height;
    on a narrow phone the button grows to two lines instead of letting the text out. */
 .store { display: inline-block; margin: 0 0 8px; }
+.store, .how .button { vertical-align: top; } /* a badge and a button side by side stay level */
 .store img { width: auto; height: 48px; }
-#elsewhere p { display: flex; flex-wrap: wrap; gap: 12px; }
+/* Four badges: one row on a wide page, two by two on a tablet, one column on a phone. */
+#elsewhere p { display: grid; grid-template-columns: repeat(4, minmax(0, 244px)); gap: 12px; }
+@media (max-width: 860px) { #elsewhere p { grid-template-columns: repeat(2, minmax(0, 244px)); } }
+@media (max-width: 480px) { #elsewhere p { grid-template-columns: minmax(0, 244px); } }
 .store picture { display: block; }
 .button {
   display: inline-flex; align-items: center; justify-content: center; margin: 0 0 8px;
@@ -96,7 +100,7 @@ p code { background: var(--code); padding: 1px 5px; border-radius: 4px; overflow
 li code { overflow-wrap: anywhere; } /* a long name in a list breaks instead of widening the page */
 .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
 .gallery figure { margin: 0; }
-.gallery a, #guide > a { display: block; } /* each screenshot opens at full size */
+.gallery a, #editor > a { display: block; } /* each screenshot opens at full size */
 /* One 3:2 frame for every screenshot, whatever its own size, so a row starts and ends level:
    a wider one (video-convert, 2:1) is cut at the right, never stretched. */
 .gallery .shot { width: 100%; aspect-ratio: 3 / 2; object-fit: cover; object-position: left center; }
@@ -105,12 +109,12 @@ li code { overflow-wrap: anywhere; } /* a long name in a list breaks instead of 
 footer { border-top: 1px solid var(--border); padding: 24px 16px 40px; color: var(--muted); font-size: 0.95rem; }
 footer nav { display: flex; flex-wrap: wrap; gap: 8px 20px; }
 footer p { margin: 16px 0 0; font-size: 0.85rem; }
-/* What it does: the six cards in two full rows of three, then 3D models and CAD drawings half each. */
+/* What it does: the six cards in two full rows of three, then the image editor across the page,
+   its text on the left and its screenshot on the right. */
 @media (min-width: 700px) {
   #features .cards { grid-template-columns: repeat(6, 1fr); }
   #features .card { grid-column: span 2; }
-  #features .card.half { grid-column: span 3; }
-  #features .card.full { grid-column: 1 / -1; }
+  #features .card.full { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 2fr; gap: 24px; }
 }
 @media (max-width: 480px) {
   pre { white-space: pre-wrap; overflow-wrap: anywhere; } /* the command wraps instead of hiding its end */

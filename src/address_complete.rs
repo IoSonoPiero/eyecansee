@@ -345,7 +345,8 @@ mod tests {
     #[test]
     fn none_for_phones_and_servers() {
         let f = ["DCIM", "Pictures"];
-        for typed in ["mtp://R58N123/Internal storage/D", "sftp://anna@nas.lan/P", "ftp://nas.lan/P", "ftps://nas.lan:990/P", "SFTP://nas/P", "/run/user/1000/gvfs/mtp:host=Phone/Internal storage/D", "\"/home/anna/P"] {
+        // A made-up serial.
+        for typed in ["mtp://ABCD1234EFGH/Internal storage/D", "sftp://anna@nas.lan/P", "ftp://nas.lan/P", "ftps://nas.lan:990/P", "SFTP://nas/P", "/run/user/1000/gvfs/mtp:host=Phone/Internal storage/D", "\"/home/anna/P"] {
             assert_eq!(after_tab(typed, &f, false), None, "{typed}");
             assert_eq!(after_tab(typed, &f, true), None, "{typed} on Windows");
         }
@@ -442,10 +443,9 @@ mod tests {
         assert_eq!(h.app.address, format!("{base}alpha2/sub/x"), "a letter after Tab goes at the end");
         // Nothing to propose in an empty folder: Tab leaves the field as before (#311).
         h.key(Key::Backspace);
-        for _ in 0..5 {
-            h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        let ctx = h.ctx.clone();
+        h.until(|_| state(&ctx).lock().unwrap().dir.as_ref().is_some_and(|(d, names)| d.ends_with("alpha2/sub") && names.is_some()), "the empty folder read");
+        h.frame(Vec::new());
         h.key(Key::Tab);
         assert_eq!(h.app.address, format!("{base}alpha2/sub/"));
         assert!(!focused(&h), "without a proposal Tab moves on");
@@ -571,11 +571,14 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         };
-        let wait = |h: &mut Harness| {
-            for _ in 0..5 {
+        // Asked for, and not read yet: held.
+        let until_asked = |h: &mut Harness, d: &PathBuf| {
+            let wait = crate::test_wait::Wait::new();
+            while !matches!(&state(&h.ctx).lock().unwrap().dir, Some((asked, None)) if asked == d) {
+                wait.check(|| format!("{d:?} being read"));
                 h.frame(Vec::new());
-                std::thread::sleep(std::time::Duration::from_millis(20));
             }
+            h.frame(Vec::new());
         };
         h.ctx.memory_mut(|m| m.request_focus(address_id()));
         h.app.address.clear();
@@ -585,7 +588,7 @@ mod tests {
         h.key(Key::Tab);
         assert_eq!(h.app.address, format!("{base}slow/"));
         // "slow" still being read: the second Tab stays in the field and changes nothing.
-        wait(&mut h);
+        until_asked(&mut h, &slow);
         h.key(Key::Tab);
         h.frame(Vec::new());
         assert!(focused(&h), "Tab while the folder is read left the field");
@@ -597,7 +600,7 @@ mod tests {
         assert_eq!(h.app.address, format!("{base}slow/inside/"));
         assert!(focused(&h), "Tab took the folder inside: the keyboard stays");
         // "inside" still being read: Shift + Tab leaves all the same.
-        wait(&mut h);
+        until_asked(&mut h, &inside);
         h.key_with(Key::Tab, egui::Modifiers::SHIFT);
         // The keyboard goes back to the control before in the next frame.
         h.frame(Vec::new());

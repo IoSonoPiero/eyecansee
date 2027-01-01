@@ -47,8 +47,8 @@ pub(super) fn bad_name(op: &Operator, path: &str) -> bool {
 }
 
 /// One item of a local folder: path (folders end in "/"), name, folder or not, size, date, hidden
-/// (Windows' attribute, `hidden`).
-type LocalItem = (String, String, bool, u64, String, bool);
+/// (Windows' attribute, `hidden`), a link that leads out of the folder copied (`items_within`).
+type LocalItem = (String, String, bool, u64, String, bool, bool);
 
 /// The data of an entry of a local folder (size, date, folder or not), asked once: `own` is what
 /// came with the listing (on Windows no call to the disk, or to the share over the network; on
@@ -82,13 +82,20 @@ fn link_to_share(is_link: bool, here: impl FnOnce() -> bool, there: impl FnOnce(
 /// (or to itself) is left out, as OpenDAL did. A folder that is missing or not a folder is empty,
 /// unless its own name cannot be read (`bad_name`).
 pub(super) async fn local_items(op: &Operator, dir: &str) -> Result<Vec<LocalItem>, Error> {
-    Ok(local_entries(op, dir).await?.unwrap_or_default())
+    Ok(local_entries(op, dir, None).await?.unwrap_or_default())
 }
 
-/// `local_items`, `None` for a folder that is missing or not a folder.
-async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>>, Error> {
+/// `local_items` of a folder of the one copied, `top` (`walked_key`), each with whether it is a link to
+/// something out of it (audit 30/12 L30.4), or to a share of the network, which is not asked.
+pub(super) async fn items_within(op: &Operator, dir: &str, top: &Path) -> Result<Vec<LocalItem>, Error> {
+    Ok(local_entries(op, dir, Some(top.to_path_buf())).await?.unwrap_or_default())
+}
+
+/// `local_items`, or `items_within` `top`; `None` for a folder that is missing or not a folder.
+async fn local_entries(op: &Operator, dir: &str, top: Option<PathBuf>) -> Result<Option<Vec<LocalItem>>, Error> {
     let (full, dir, bad) = (local_path(op, dir), dir.to_string(), bad_name(op, dir));
     let io = |e: std::io::Error| (if e.kind() == std::io::ErrorKind::NotFound { NOT_FOUND } else { "error-detail" }, e.to_string());
+    let request = crate::place_watch::receiving();
     tokio::task::spawn_blocking(move || {
         let entries = match std::fs::read_dir(&full) {
             Err(e) if bad && e.kind() == std::io::ErrorKind::NotFound => return Err((BAD_NAME, name(&dir).to_string())),
@@ -101,6 +108,8 @@ async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>
         let (mut items, mut network) = (Vec::new(), None);
         for e in entries {
             let e = e.map_err(io)?;
+            // An answer of the place, each of them (Piero, 10/12).
+            request.arrived(1);
             let own = match e.metadata() {
                 Ok(own) => own,
                 Err(e) if fails_listing(&e, || *network.get_or_insert_with(|| crate::devices::on_network(&full))) => return Err(io(e)),
@@ -108,7 +117,10 @@ async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>
             };
             let hidden = hidden(&own);
             let here = || *network.get_or_insert_with(|| crate::devices::on_network(&full));
-            let (is_dir, size, modified) = if link_to_share(own.file_type().is_symlink(), here, || crate::devices::on_network(&e.path())) {
+            let link = own.file_type().is_symlink();
+            let share = link_to_share(link, here, || crate::devices::on_network(&e.path()));
+            let out = top.as_ref().is_some_and(|top| link && (share || !e.path().canonicalize().is_ok_and(|to| to.starts_with(top))));
+            let (is_dir, size, modified) = if share {
                 // ponytail: a link to a single file on a share shows as a folder too; opening it says so.
                 (true, 0, own.modified())
             } else {
@@ -117,13 +129,18 @@ async fn local_entries(op: &Operator, dir: &str) -> Result<Option<Vec<LocalItem>
             };
             let name = e.file_name().to_string_lossy().into_owned();
             let path = format!("{dir}{name}{}", if is_dir { "/" } else { "" });
-            let modified = modified.ok().and_then(|t| jiff::Timestamp::try_from(t).ok()).map(|t| t.to_string());
-            items.push((path, name, is_dir, size, modified.unwrap_or_default(), hidden));
+            let modified = modified.ok().and_then(listed_date);
+            items.push((path, name, is_dir, size, modified.unwrap_or_default(), hidden, out));
         }
         Ok(Some(items))
     })
     .await
     .map_err(|e| ("error-detail", e.to_string()))?
+}
+
+/// The date of a file of this computer as its folder's listing has it (`File::modified`).
+pub(crate) fn listed_date(modified: std::time::SystemTime) -> Option<String> {
+    jiff::Timestamp::try_from(modified).ok().map(|t| t.to_string())
 }
 
 /// A path of this computer that is there and is neither a file nor a folder, a link followed: a
@@ -177,18 +194,110 @@ pub(super) async fn list(op: &Operator, dir: &str) -> Result<Listing, Error> {
     if op.info().scheme() == "fs" {
         super::share_server::note(&local_path(op, dir));
     }
-    let Some(items) = local_entries(op, dir).await? else {
+    let Some(items) = local_entries(op, dir, None).await? else {
         let (op, dir) = (op.clone(), dir.to_string());
         let above = tokio::task::spawn_blocking(move || above(&op, &dir)).await.ok().flatten();
         return Ok(Listing { missing: true, above, ..Default::default() });
     };
-    let mut listing = Listing::default();
-    for (path, name, is_dir, size, modified, hidden) in items {
-        let shown = !hidden && !crate::batch::writing(&local_path(op, &path));
+    let full = local_path(op, dir);
+    let made = tokio::task::spawn_blocking(move || std::fs::metadata(full).and_then(|m| m.created()).ok()).await.ok().flatten();
+    let mut listing = Listing { made, ..Default::default() };
+    for (path, name, is_dir, size, modified, hidden, _) in items {
+        // A trash that is a link is none: what is there is not of this folder (audit of 30/12, S30b.4).
+        let linked = is_dir && name == super::TRASH_DIR && local_path(op, &path).is_symlink();
+        let shown = !hidden && !linked && !crate::batch::writing(&local_path(op, &path));
         listing.add(path, &name, is_dir, size, modified, shown);
     }
     listing.sort();
     Ok(listing)
+}
+
+/// How long, in ms, a rename Windows refuses is waited for before each new try: 1.3 s in all.
+#[cfg(any(windows, test))]
+const WAITS: &[u64] = &[10, 20, 40, 80, 160, 320, 640];
+
+/// The folders where a rename was refused to the last try (`patient`).
+#[cfg(any(windows, test))]
+type Shut = std::sync::Mutex<std::collections::HashSet<PathBuf>>;
+
+#[cfg(windows)]
+static SHUT: std::sync::LazyLock<Shut> = std::sync::LazyLock::new(Default::default);
+
+/// `rename`, of `from` to `to`, tried again on Windows, which refuses it for as long as another
+/// program (an antivirus, the search index) has the item open, or a file in it: "access denied" (5)
+/// or "in use" (32), seen on a folder just written. Any other error comes back at once. `wait`: the
+/// pause before a new try. A folder that refuses for good does not cost a wait for each of its files:
+/// once given up, the renames from or to it (`shut`) are tried once each, until one is done; not those
+/// that give an item its name back after a failure (`always`), which would stay hidden. A `to` that was
+/// free and has an item after a wait is taken: another program put it there meanwhile.
+// ponytail: where files that go alternate with files that cannot, each of the latter waits again.
+#[cfg(any(windows, test))]
+fn patient((from, to): (&Path, &Path), (shut, always): (&Shut, bool), rename: impl Fn() -> std::io::Result<()>, wait: impl Fn(std::time::Duration)) -> std::io::Result<()> {
+    let folders = || [from, to].into_iter().filter_map(Path::parent);
+    let shut = || shut.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (mut tries, mut free) = (1, false);
+    loop {
+        let Err(e) = rename() else {
+            folders().for_each(|dir| _ = shut().remove(dir));
+            if tries > 1 {
+                log!("rename {from:?} to {to:?}: done at try {tries}");
+            }
+            return Ok(());
+        };
+        if !matches!(e.raw_os_error(), Some(5 | 32)) {
+            return Err(e);
+        }
+        #[cfg(test)]
+        super::arrived::late(&from.join("refused"));
+        // Asked at the first try only: another job that gives up does not cut the wait of this one.
+        if tries == 1 {
+            if !always && folders().any(|dir| shut().contains(dir)) {
+                return Err(e);
+            }
+            free = to.symlink_metadata().is_err();
+        }
+        let Some(ms) = WAITS.get(tries - 1) else {
+            log!("rename {from:?} to {to:?}: given up at try {tries}: {e}");
+            shut().extend(folders().map(Path::to_path_buf));
+            return Err(e);
+        };
+        wait(std::time::Duration::from_millis(*ms));
+        if free && to.symlink_metadata().is_ok() {
+            // ERROR_ALREADY_EXISTS; EEXIST in the tests of Linux.
+            return Err(std::io::Error::from_raw_os_error(if cfg!(windows) { 183 } else { 17 }));
+        }
+        tries += 1;
+    }
+}
+
+/// `patient` for a `rename` of its own, really waiting.
+#[cfg(windows)]
+pub(crate) fn patiently(names: (&Path, &Path), always: bool, rename: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    patient(names, (&SHUT, always), rename, std::thread::sleep)
+}
+
+/// `std::fs::rename`, on Windows tried again when refused for a moment (`patient`). Never in the
+/// thread of the window, which would stop meanwhile.
+pub(crate) fn rename_patient(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename_waiting(from, to, false)
+}
+
+/// `rename_patient` of an item to the name it had, after a failure: waited for in any folder.
+pub(crate) fn rename_back(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename_waiting(from, to, true)
+}
+
+fn rename_waiting(from: &Path, to: &Path, always: bool) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        patiently((from, to), always, || std::fs::rename(from, to))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = always;
+        std::fs::rename(from, to)?;
+        super::fat_names::on_disk(from, to, true)
+    }
 }
 
 /// Renames a local file or folder, over a file already there if any. On Windows that file's
@@ -197,7 +306,7 @@ pub(super) async fn list(op: &Operator, dir: &str) -> Result<Listing, Error> {
 pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     let created = std::fs::symlink_metadata(to).ok().filter(|m| m.is_file()).and_then(|m| m.created().ok());
-    std::fs::rename(from, to)?;
+    rename_patient(from, to)?;
     #[cfg(windows)]
     if let Some(t) = created {
         // The file is already moved: without its old date it is still whole, so a failure stays silent.
@@ -209,21 +318,228 @@ pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
 /// Renames a local file or folder to a name of the same folder, never over another item. On a
 /// disk that does not tell case apart (Windows, FAT, exFAT) a new name that differs only in case
 /// finds the item itself: renamed anyway, through a free name, since Linux's FAT, asked directly,
-/// does nothing and says it did (seen on a vfat image, 22/11).
-pub(super) fn rename_new(from: &Path, to: &Path) -> Result<(), Error> {
+/// does nothing and says it did (seen on a vfat image, 22/11). `back`: as `rename_back`.
+pub(super) fn rename_new(from: &Path, to: &Path, back: bool) -> Result<(), Error> {
     let detail = |e: std::io::Error| ("error-detail", e.to_string());
+    let exists = || ("error-exists", to.display().to_string());
+    // Taken while it was waited for.
+    let not_named = |e: std::io::Error| if e.kind() == std::io::ErrorKind::AlreadyExists { exists() } else { detail(e) };
     if to.symlink_metadata().is_err() {
-        return std::fs::rename(from, to).map_err(detail);
+        return rename_waiting(from, to, back).map_err(not_named);
     }
     if !only_case(from, to) {
-        return Err(("error-exists", to.display().to_string()));
+        return Err(exists());
     }
+    rename_by_step(from, to, back).map_err(not_named)
+}
+
+/// `rename_new` of the capitals alone, through a hidden name: `from` has its own back at an error.
+pub(super) fn rename_by_step(from: &Path, to: &Path, back: bool) -> std::io::Result<()> {
     let step = (0..).map(|i| from.with_file_name(format!(".eyecansee-rename-{}-{i}", std::process::id()))).find(|p| p.symlink_metadata().is_err()).unwrap_or_default();
-    std::fs::rename(from, &step).map_err(detail)?;
-    std::fs::rename(&step, to).map_err(|e| {
-        let _ = std::fs::rename(&step, from);
-        detail(e)
+    // The hidden name is not written to the disk (`fat_names`): a stick pulled out there had the item under that one alone.
+    #[cfg(windows)]
+    rename_waiting(from, &step, back)?;
+    #[cfg(not(windows))]
+    std::fs::rename(from, &step)?;
+    rename_waiting(&step, to, back).inspect_err(|_| {
+        // It can fail once done, not written to the disk: back by way of the hidden name too.
+        if step.symlink_metadata().is_err() {
+            let _ = rename_back(to, &step);
+        }
+        let _ = rename_back(&step, from);
     })
+}
+
+/// `from` renamed to `to` in the same folder, never over an item there (a plain rename replaces a
+/// file, and on Linux an empty folder): `AlreadyExists` then. On a FAT disk the item is written under
+/// its new name (`fat_names`); its folder is by the caller (`folder_on_disk`).
+#[cfg(target_os = "linux")]
+pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    match rename_flagged(from, to, libc::RENAME_NOREPLACE) {
+        Err(e) if flag_refused(&e) => rename_unflagged(from, to)?,
+        done => done?,
+    }
+    super::fat_names::on_disk(from, to, false)
+}
+
+/// `renameat2` with `flags`, and nothing more.
+#[cfg(target_os = "linux")]
+pub(crate) fn rename_flagged(from: &Path, to: &Path, flags: libc::c_uint) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    let (a, b) = (c(from)?, c(to)?);
+    // SAFETY: two paths ending in a zero, alive for the call.
+    match unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), flags) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// Whether `rename_flagged` failed as its disk, or the kernel, does not take the flag (NFS, disks through
+/// FUSE [Unverified]; an exchange on exFAT, and on FAT before Linux 6.0).
+#[cfg(target_os = "linux")]
+pub(crate) fn flag_refused(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP))
+}
+
+/// `rename_free`: `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` refuses a name taken; with
+/// `MOVEFILE_WRITE_THROUGH` it is asked to return once the disk has the new name (`folder_on_disk`
+/// does nothing there). Tried again when refused for a moment (`patient`): not in the thread of the window.
+#[cfg(windows)]
+pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename_free_waiting(from, to, false)
+}
+
+/// `rename_free` of an item to the name it had, waited for as `rename_back`.
+pub(crate) fn rename_back_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    return rename_free_waiting(from, to, true);
+    #[cfg(not(windows))]
+    rename_free(from, to)
+}
+
+#[cfg(windows)]
+fn rename_free_waiting(from: &Path, to: &Path, always: bool) -> std::io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+    let (a, b) = (wide(from)?, wide(to)?);
+    // SAFETY: two paths ending in a zero, alive for the call.
+    let rename = || match unsafe { MoveFileExW(a.as_ptr(), b.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
+        true => Ok(()),
+        false => Err(std::io::Error::last_os_error()),
+    };
+    patiently((from, to), always, rename)
+}
+
+/// `path` for a call of Windows, ending in a zero. A long one, which Windows does not find as it is
+/// (260 characters with the zero, 248 for a folder), is written with "\\?\" before it, as `std::fs` does.
+#[cfg(windows)]
+fn wide(path: &Path) -> std::io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Prefix};
+    let plain = |p: &Path| p.as_os_str().encode_wide().collect::<Vec<u16>>();
+    let whole = std::path::absolute(path)?;
+    let (start, cut) = match whole.components().next() {
+        Some(Component::Prefix(p)) if plain(&whole).len() >= 247 => match p.kind() {
+            Prefix::Disk(_) => (r"\\?\", 0),
+            // "\\server\share" is "\\?\UNC\server\share".
+            Prefix::UNC(..) => (r"\\?\UNC\", 2),
+            _ => ("", 0),
+        },
+        _ => return Ok(plain(path).into_iter().chain([0]).collect()),
+    };
+    Ok(start.encode_utf16().chain(plain(&whole).into_iter().skip(cut)).chain([0]).collect())
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    rename_unflagged(from, to)
+}
+
+/// `rename_free` on a disk that cannot be asked not to replace. A file never takes the place of
+/// another here either: it gets `to` as a second name, which the disk refuses when it is taken, and
+/// then loses the first one; where files have one name only (FAT), `to` is taken with an empty
+/// file of ours, refused in the same way (`create_new`), and the rename replaces that one.
+#[cfg(not(windows))]
+pub(crate) fn rename_unflagged(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !from.symlink_metadata()?.is_file() {
+        return rename_looked(from, to);
+    }
+    let link = || {
+        #[cfg(test)]
+        if NO_LINKS.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
+        std::fs::hard_link(from, to)
+    };
+    match link() {
+        Ok(()) => {
+            if let Err(e) = std::fs::remove_file(from) {
+                log!("rename {from:?}: whole under its new name, the first one stays: {e}");
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) => rename_onto_ours(from, to),
+    }
+}
+
+/// `from` renamed over an empty file made as `to`, only if nothing is there.
+#[cfg(not(windows))]
+fn rename_onto_ours(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::File::options().write(true).create_new(true).open(to)?;
+    std::fs::rename(from, to).inspect_err(|_| {
+        if to.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0) {
+            let _ = std::fs::remove_file(to);
+        }
+    })
+}
+
+/// A rename after a look that finds `to` free: an item made between the two would be replaced.
+/// For folders and links only.
+#[cfg(not(windows))]
+fn rename_looked(from: &Path, to: &Path) -> std::io::Result<()> {
+    if to.symlink_metadata().is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    std::fs::rename(from, to)
+}
+
+/// Tests: the disk has no hard links, as FAT.
+#[cfg(test)]
+pub(crate) static NO_LINKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A second name `to`, never one taken, for the file `from`: a hard link, or a copy where the disk has
+/// none (FAT, exFAT). The copy is made as `hidden` and has the name only once whole: killed in the
+/// middle, half of it was taken for the original of a save (`save_left`, 25/12).
+pub(super) fn link_or_copy(from: &Path, to: &Path, hidden: &Path) -> std::io::Result<()> {
+    if to.symlink_metadata().is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    let link = || {
+        #[cfg(test)]
+        if NO_LINKS.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
+        std::fs::hard_link(from, to)
+    };
+    link().or_else(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => Err(e),
+        _ => copied(from, hidden).and_then(|()| rename_free(hidden, to)).inspect_err(|_| _ = super::fat_names::remove(hidden)),
+    })
+}
+
+/// `from` copied as the new file `to`, with its permissions; on a stick its clusters are taken before its name has them
+/// (`fat_names::new_on_disk`).
+fn copied(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !to.parent().is_some_and(super::fat_names::goes) {
+        return std::fs::copy(from, to).map(drop);
+    }
+    let mut old = std::fs::File::open(from)?;
+    let mut new = std::fs::File::options().write(true).create_new(true).open(to)?;
+    std::io::copy(&mut old, &mut new)?;
+    new.set_permissions(old.metadata()?.permissions())?;
+    super::fat_names::new_on_disk(&new, to)
+}
+
+/// The names in the folder `dir` written to the disk: whether they surely are. Windows is asked with
+/// each rename (`rename_free`), here nothing is known; a disk that cannot (some FUSE and network
+/// ones) is no error.
+pub(crate) fn folder_on_disk(dir: &Path) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        #[cfg(all(test, target_os = "linux"))]
+        super::fat_names::steps::note("folder", dir)?;
+        let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+        match std::fs::File::open(dir).and_then(|d| d.sync_all()) {
+            Err(e) if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS | libc::EBADF | libc::EACCES)) => Err(e),
+            done => Ok(done.is_ok()),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(false)
+    }
 }
 
 /// Is `to`, which exists, `from` itself under a name that differs only in case? Not when the
@@ -250,14 +566,15 @@ fn same_item(a: &Path, b: &Path) -> bool {
     matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
-/// Sets a file's modification date, opening it only to write its attributes (read-only files
-/// too: on Linux the owner may set the dates of a file opened for reading).
+/// Sets the modification date of a file or a folder, opening it only to write its attributes
+/// (read-only files too: on Linux the owner may set the dates of a file opened for reading).
 pub(crate) fn set_modified(path: &Path, t: std::time::SystemTime) -> std::io::Result<()> {
     #[cfg(windows)]
     let f = {
         use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES;
-        std::fs::OpenOptions::new().access_mode(FILE_WRITE_ATTRIBUTES).open(path)?
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES};
+        // A folder opens only with a flag of its own.
+        std::fs::OpenOptions::new().access_mode(FILE_WRITE_ATTRIBUTES).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path)?
     };
     #[cfg(not(windows))]
     let f = std::fs::File::open(path)?;
@@ -302,6 +619,22 @@ mod tests {
     }
 
     use super::*;
+
+    /// Audit 30/12 N29.1 (Piero, 10/12): every item of a folder read is an answer of the place it is
+    /// on, a network folder that lists slowly too: told as it is read, not at the end.
+    #[test]
+    fn a_folder_tells_each_item_read() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-told-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for name in ["a.jpg", "b.jpg"] {
+            std::fs::write(dir.join(name), b"made up").unwrap();
+        }
+        let op = Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (items, told) = rt.block_on(crate::place_watch::tests::counted(local_items(&op, "")));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((items.map(|i| i.len()), told), (Ok(3), 3));
+    }
     use crate::source::Store;
     use opendal::services;
 
@@ -393,6 +726,26 @@ mod tests {
         std::fs::remove_dir_all(&top).unwrap();
     }
 
+    /// Audit 30/12 E.15: a server seen through gvfs can tell of folders without an end: the walk stops past `MAX_DEPTH`, as
+    /// on the servers opened directly. A disk has an end: its folders are walked to the last. Made-up names.
+    #[cfg(unix)]
+    #[test]
+    fn a_walk_through_gvfs_has_an_end() {
+        let top = std::env::temp_dir().join(format!("eyecansee-walk-deep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        let op = Store::Dal(Operator::new(services::Fs::default().root(&top.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let walked = |dir: &str, deep: usize| {
+            std::fs::create_dir_all(top.join(dir).join("a/".repeat(deep))).unwrap();
+            rt.block_on(op.walk(dir, &crate::transfer::Progress::default())).map(|found| found.len()).map_err(|e| e.0)
+        };
+        let server = "gvfs/smb-share:server=made-up.invalid,share=x";
+        let most = crate::source::MAX_DEPTH;
+        let all = [walked(&format!("{server}/fits/"), most), walked(&format!("{server}/deep/"), most + 1), walked("disk/", most + 1)];
+        std::fs::remove_dir_all(&top).unwrap();
+        assert_eq!(all, [Ok(most), Err("error-too-deep"), Ok(most + 1)]);
+    }
+
     /// Issue #82: links to folders are folders when listing (debug builds panicked inside
     /// OpenDAL) and when copying; deleting one takes the link away, never what it points to.
     #[cfg(unix)]
@@ -420,10 +773,26 @@ mod tests {
         let mut names: Vec<_> = rt.block_on(op.names("")).unwrap().into_iter().collect();
         names.sort();
         assert_eq!(names, ["folder", "link", "real"]);
-        // A copy takes what a link points to; a link back to a folder being copied stays empty.
-        let walked = rt.block_on(op.walk("folder/", &crate::transfer::Progress::default())).unwrap();
-        let walked: Vec<_> = walked.iter().map(|(p, size)| format!("{p} {size}")).collect();
-        assert_eq!(walked, ["folder/c.jpg 1", "folder/inner/ 0", "folder/inner/a.jpg 1", "folder/inner/sub/ 0", "folder/inner/sub/b.jpg 1", "folder/self/ 0"]);
+        // A copy takes what a link points to inside the folder; a link back to a folder being copied stays empty.
+        let walked = |dir: &str| {
+            let p = crate::transfer::Progress::default();
+            let found = rt.block_on(op.walk(dir, &p)).unwrap();
+            (found.iter().map(|(p, size)| format!("{p} {size}")).collect::<Vec<_>>(), p.links_skipped.into_inner().unwrap())
+        };
+        assert_eq!(walked("folder/"), (["folder/c.jpg 1", "folder/self/ 0"].map(String::from).to_vec(), vec!["folder/inner".to_string()]));
+        // Audit 30/12 L30.4 (D499): a link that leads out of the folder copied is left out and named, to a file or a
+        // folder, hidden, or in a folder below; the folder copied may be a link itself.
+        link("../folder/c.jpg", "real/out.jpg");
+        link("../folder", "real/.hidden");
+        link("a.jpg", "real/in.jpg");
+        link("../out.jpg", "real/sub/far.jpg");
+        for top in ["real", "link"] {
+            let (mut found, mut skipped) = walked(&format!("{top}/"));
+            found.sort();
+            skipped.sort();
+            assert_eq!(found, ["a.jpg 1", "in.jpg 1", "sub/ 0", "sub/b.jpg 1"].map(|f| format!("{top}/{f}")), "{top}");
+            assert_eq!(skipped, [".hidden", "out.jpg", "sub/far.jpg"].map(|f| format!("{top}/{f}")), "{top}");
+        }
         // Deleted for good or into the trash folder: the link goes, the folder it points to stays whole.
         rt.block_on(op.delete("link/", Deletion::Permanent)).unwrap();
         rt.block_on(op.delete("folder/inner/", Deletion::TrashFolder)).unwrap();
@@ -457,7 +826,7 @@ mod tests {
         }
         seen.sort();
         // The link only where it was made: a `mut` changed under `cfg(unix)` alone was an unused
-        // one for Windows' clippy (winvm, 9/12).
+        // one for Windows' clippy (Windows 11, 9/12).
         let link = cfg!(unix).then(|| ("link.jpg".to_string(), true, false, 3));
         let sub = ("sub".to_string(), false, true, seen.iter().find(|s| s.0 == "sub").map_or(0, |s| s.3));
         let want: Vec<_> = [Some(("a.jpg".to_string(), false, false, 3)), link, Some(sub)].into_iter().flatten().collect();
@@ -496,6 +865,8 @@ mod tests {
     /// only writes the attributes.
     #[test]
     fn modified_date_of_a_read_only_file() {
+        #[cfg(unix)]
+        crate::test_skip::as_a_user();
         let dir = std::env::temp_dir().join(format!("eyecansee-modified-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -571,5 +942,178 @@ mod tests {
         // A folder that is there: where it really is, as before.
         let here = std::env::temp_dir();
         assert_eq!(walked_key(&here), here.canonicalize().unwrap());
+    }
+
+    /// D16B: the rename that gives a whole copy back its name never takes the place of an item:
+    /// a file, an empty folder, a folder; a free name is taken.
+    #[test]
+    fn d16b_rename_never_over_an_item() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-local-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::write(dir.join("a/x.jpg"), b"photo").unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        std::fs::write(dir.join("b/f"), b"new, made up").unwrap();
+        std::fs::create_dir_all(dir.join("b/d/in")).unwrap();
+        std::fs::write(dir.join("c"), b"there, made up").unwrap();
+        std::fs::create_dir_all(dir.join("empty")).unwrap();
+        for (from, to) in [("b/f", "c"), ("b/d", "empty"), ("b/d", "a")] {
+            let e = rename_free(&dir.join(from), &dir.join(to)).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{from} to {to}: {e}");
+        }
+        assert_eq!(std::fs::read(dir.join("c")).unwrap(), b"there, made up");
+        assert!(std::fs::read_dir(dir.join("empty")).unwrap().next().is_none() && dir.join("a/x.jpg").exists());
+        assert!(dir.join("b/f").exists() && dir.join("b/d/in").exists());
+        rename_free(&dir.join("b/d"), &dir.join("free")).unwrap();
+        assert!(dir.join("free/in").is_dir() && !dir.join("b/d").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `a/x` renamed `b/x` by `patient`, refused with the errors `refusals`, one a try, then done:
+    /// what came of it, how many tries, how long it waited in all (nothing is really waited for).
+    fn tried(shut: &Shut, names: (&str, &str), refusals: &[i32]) -> (Option<i32>, usize, u128) {
+        tried_as((shut, false), names, refusals)
+    }
+
+    /// `tried`, with `always` too.
+    fn tried_as(shut: (&Shut, bool), (from, to): (&str, &str), refusals: &[i32]) -> (Option<i32>, usize, u128) {
+        let (tries, waited) = (std::cell::Cell::new(0), std::cell::Cell::new(std::time::Duration::ZERO));
+        let rename = || {
+            tries.set(tries.get() + 1);
+            refusals.get(tries.get() - 1).map_or(Ok(()), |code| Err(std::io::Error::from_raw_os_error(*code)))
+        };
+        let r = patient((Path::new(from), Path::new(to)), shut, rename, |t| waited.set(waited.get() + t));
+        (r.err().and_then(|e| e.raw_os_error()), tries.get(), waited.get().as_millis())
+    }
+
+    /// WINRIN: a rename refused for a moment ("access denied", "in use") is tried again and done.
+    #[test]
+    fn winrin_a_rename_refused_for_a_moment_is_done() {
+        let shut = Shut::default();
+        assert_eq!(tried(&shut, ("a/x", "b/x"), &[]), (None, 1, 0));
+        assert_eq!(tried(&shut, ("a/x", "b/x"), &[5]), (None, 2, 10));
+        assert_eq!(tried(&shut, ("a/x", "b/x"), &[32, 5, 32]), (None, 4, 70));
+        assert!(shut.lock().unwrap().is_empty(), "a folder that lets it is no shut one");
+    }
+
+    /// WINRIN: one refused for good ends, 1.3 s at most; the others of its folder, or to the one it
+    /// was going to, do not wait again, until one is done there.
+    #[test]
+    fn winrin_a_folder_that_refuses_is_waited_for_once() {
+        let (shut, never) = (Shut::default(), [5; 100]);
+        let (r, tries, waited) = tried(&shut, ("a/x", "b/x"), &never);
+        assert_eq!((r, tries), (Some(5), WAITS.len() + 1));
+        assert!((1000..=1300).contains(&waited), "{waited} ms");
+        for again in [("a/y", "b/y"), ("a/y", "c/y"), ("c/y", "b/y")] {
+            assert_eq!(tried(&shut, again, &never), (Some(5), 1, 0), "{again:?}");
+        }
+        assert_eq!(tried(&shut, ("c/y", "d/y"), &[32]), (None, 2, 10), "another folder waits");
+        assert_eq!(tried(&shut, ("a/y", "b/y"), &[]), (None, 1, 0));
+        assert_eq!(tried(&shut, ("a/x", "b/x"), &[5]), (None, 2, 10), "waited for again");
+    }
+
+    /// WINRIN: an item given its name back after a failure is waited for also where a rename was given
+    /// up: it would stay hidden.
+    #[test]
+    fn winrin_a_name_given_back_is_always_waited_for() {
+        let (shut, never) = (Shut::default(), [5; 100]);
+        tried(&shut, ("a/x", "a/y"), &never);
+        assert_eq!(tried(&shut, ("a/.x", "a/x"), &[5, 5]), (Some(5), 1, 0), "the folder is shut");
+        assert_eq!(tried_as((&shut, true), ("a/.x", "a/x"), &never).1, WAITS.len() + 1);
+        assert_eq!(tried_as((&shut, true), ("a/.x", "a/x"), &[5, 5]), (None, 3, 30));
+    }
+
+    /// WINRIN: a file another program makes under the free name while it is waited for is never
+    /// replaced; one that was there all along is, as by any rename. Made-up contents.
+    #[test]
+    fn winrin_a_name_taken_during_the_wait_is_not_replaced() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-local-winrin-{}", std::process::id()));
+        for there in [false, true] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let (from, to) = (dir.join("from"), dir.join("to"));
+            std::fs::write(&from, b"moved, made up").unwrap();
+            if there {
+                std::fs::write(&to, b"there before, made up").unwrap();
+            }
+            let tries = std::cell::Cell::new(0);
+            let rename = || {
+                tries.set(tries.get() + 1);
+                if tries.get() == 1 { Err(std::io::Error::from_raw_os_error(5)) } else { std::fs::rename(&from, &to) }
+            };
+            let r = patient((&from, &to), (&Shut::default(), false), rename, |_| std::fs::write(&to, b"come meanwhile, made up").unwrap());
+            let read = |p: &Path| std::fs::read(p).ok();
+            if there {
+                r.unwrap();
+                assert_eq!((read(&from), read(&to).unwrap()), (None, b"moved, made up".to_vec()));
+            } else {
+                assert_eq!(r.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+                assert_eq!((read(&from).unwrap(), read(&to).unwrap()), (b"moved, made up".to_vec(), b"come meanwhile, made up".to_vec()));
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// WINRIN: `Store::rename` in a folder where a rename was given up, a file of the item open
+    /// elsewhere until the first refusal: as it gives a name back (`given_back`) it waits and is done,
+    /// otherwise it fails at once.
+    #[cfg(windows)]
+    #[test]
+    fn winrin_given_back_in_a_folder_that_refused() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-local-winrin-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".f.eyecansee-moving")).unwrap();
+        std::fs::write(dir.join(".f.eyecansee-moving/a.jpg"), b"made up").unwrap();
+        let op = crate::source::Store::Dal(Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let hidden = op.local_file(".f.eyecansee-moving/").unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for back in [false, true] {
+            SHUT.lock().unwrap().insert(hidden.parent().unwrap().to_path_buf());
+            let open = std::fs::File::open(hidden.join("a.jpg")).unwrap();
+            super::super::arrived::LATE.lock().unwrap().push((hidden.join("refused"), Box::new(move || drop(open))));
+            let rename = op.rename(".f.eyecansee-moving/", "f");
+            let r = if back { rt.block_on(crate::source::given_back(rename)) } else { rt.block_on(rename) };
+            assert_eq!(r.is_ok(), back, "{r:?}");
+        }
+        assert!(dir.join("f/a.jpg").is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// WINRIN: any other error comes back at once: a name taken (17, 183), another disk, nothing there.
+    #[test]
+    fn winrin_other_errors_are_not_waited_for() {
+        let shut = Shut::default();
+        for code in [17, 183, 2, 18] {
+            assert_eq!(tried(&shut, ("a/x", "b/x"), &[code; 100]), (Some(code), 1, 0));
+        }
+        // Another error after a wait ends it.
+        assert_eq!(tried(&shut, ("a/x", "b/x"), &[5, 183]), (Some(183), 2, 10));
+        assert!(shut.lock().unwrap().is_empty());
+    }
+
+    /// D16D: where the disk does not take the flag (NFS), a file is never renamed over another
+    /// either, by its second name or, on disks without them, over an empty file of ours; a rename
+    /// that fails leaves no empty file. Made-up names and contents.
+    #[cfg(not(windows))]
+    #[test]
+    fn d16d_rename_without_the_flag_never_over_a_file() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-local-unflagged-{}", std::process::id()));
+        for rename in [rename_unflagged, rename_onto_ours] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("folder/in")).unwrap();
+            std::fs::write(dir.join("new"), b"new, made up").unwrap();
+            std::fs::write(dir.join("there"), b"there, made up").unwrap();
+            for to in ["there", "folder"] {
+                let e = rename(&dir.join("new"), &dir.join(to)).unwrap_err();
+                assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{to}: {e}");
+            }
+            assert_eq!(std::fs::read(dir.join("there")).unwrap(), b"there, made up");
+            rename(&dir.join("new"), &dir.join("free")).unwrap();
+            assert_eq!(std::fs::read(dir.join("free")).unwrap(), b"new, made up");
+            assert!(!dir.join("new").exists() && dir.join("folder/in").is_dir());
+            assert!(rename(&dir.join("gone"), &dir.join("left")).is_err());
+            assert!(dir.join("left").symlink_metadata().is_err(), "an empty file left");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

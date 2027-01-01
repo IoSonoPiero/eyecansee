@@ -50,8 +50,12 @@ def back(before, after):
     for name in vb.keys() & va.keys() - {"eyecansee"}:  # its own version is set by hand
         # A version that went away for an older one that came (not a duplicate no longer needed).
         gone, came = vb[name] - va[name], va[name] - vb[name]
-        if gone and came and key(min(came, key=key)) < key(max(gone, key=key)):
-            out.append(f"{name} {max(gone, key=key)} -> {min(came, key=key)}")
+        if len(gone) == len(came):
+            # Two duplicates that both go forward (zbus 5 and 6): each against its own.
+            pairs = zip(sorted(gone, key=key), sorted(came, key=key))
+        else:
+            pairs = [(max(gone, key=key), min(came, key=key))] if gone and came else []
+        out += [f"{name} {old} -> {new}" for old, new in pairs if key(new) < key(old)]
     for edge in eb.keys() & ea.keys():
         old, new = eb[edge], ea[edge]
         newest_down = key(max(new, key=key)) < key(max(old, key=key))
@@ -71,6 +75,10 @@ def test():
     # A newer duplicate no longer needed goes away with what used it: not a step back.
     two = lock(g3, g4, ("x", "1.0.0", ["getrandom 0.4.3"]), ("y", "1.0.0", ["getrandom 0.3.4"]))
     assert back(two, lock(g3, ("y", "1.0.0", ["getrandom"]))) == []
+    # Two duplicates, both forward; and one of them back.
+    z = lambda *v: lock(*(("zbus", x, []) for x in v))
+    assert back(z("5.19.0", "6.8.0"), z("5.19.2", "6.11.0")) == []
+    assert back(z("5.19.0", "6.8.0"), z("5.18.0", "6.11.0")) == ["zbus 5.19.0 -> 5.18.0"]
     # Forward, and a pre-release to its release, are not either.
     assert back(lock(("rsa", "0.10.0-rc.18", [])), lock(("rsa", "0.10.0", []))) == []
     assert back(lock(("a", "1.0.0", [])), lock(("a", "0.9.0", []))) == ["a 1.0.0 -> 0.9.0"]

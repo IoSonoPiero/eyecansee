@@ -11,7 +11,7 @@
 set -euo pipefail
 # From the repository's folder wherever it is started: podman mounts it (audit 7.6).
 cd "$(dirname "$0")/.."
-OCCT=8.0.2 TAG=V8_0_2 BUILD=2
+OCCT=8.0.2 TAG=V8_0_2 BUILD=3
 # SHA-256 of the tag's archive (tools/fetch.sh), the same as in build-occt-windows.ps1. OCCT publishes
 # no hash of its sources; the commit inside the archive is the tag's. To update: the new one here.
 OCCT_SHA256=4b3ecaa559cd4f772a8a763668ca692bf79a36b05c41e8871139eb8d4625de9c
@@ -50,10 +50,12 @@ ninja -C "$B/build" -j "${JOBS:-$(nproc)}" install > "$B/build.log" || { tail -4
 OUT=$B/out
 mkdir -p "$OUT"
 ENGINE=$OUT/eyecansee-occt-engine
-# ecs_occt_main.cpp includes ecs_occt.cpp: one file to compile.
+# ecs_occt_main.cpp includes ecs_occt.cpp: one file to compile. --wrap: memory that runs out ends
+# the engine there (`no_memory`).
 g++ -std=c++17 -O2 -fvisibility=hidden -fvisibility-inlines-hidden -ffunction-sections -fdata-sections \
     -I"$P/include/opencascade" tools/occt/ecs_occt_main.cpp \
     -Wl,--start-group "$P"/lib/*.a -Wl,--end-group -Wl,--gc-sections -Wl,--as-needed \
+    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=posix_memalign \
     -static-libstdc++ -static-libgcc -lpthread -ldl -o "$ENGINE"
 strip --strip-unneeded "$ENGINE"
 echo "== needed"
@@ -68,7 +70,7 @@ cp "$SRC/OCCT_LGPL_EXCEPTION.txt" "$OUT/LICENSE.occt-exception"
 cat > "$OUT/SOURCE.txt" <<EOF
 Open CASCADE Technology $OCCT, built by EyeCanSee's tools/build-occt-linux.sh from
 https://github.com/Open-Cascade-SAS/OCCT/archive/refs/tags/$TAG.tar.gz
-with tools/occt/ecs_occt.cpp and ecs_occt_main.cpp (https://github.com/IoSonoPiero/eyecansee).
+with ecs_occt_main.cpp, ecs_occt.cpp and ecs_step_pieces.hpp of tools/occt (https://github.com/IoSonoPiero/eyecansee).
 EOF
 NAME=occt-linux-x64-$OCCT-$BUILD.tar.gz
 tar -C "$OUT" --owner=0 --group=0 --sort=name --mtime=@0 -czf "/src/target/occt-linux/$NAME" .

@@ -4,7 +4,7 @@
 Name:           eyecansee
 Version:        0
 Release:        1%{?dist}
-Summary:        Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor
+Summary:        One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are
 License:        GPL-3.0-or-later
 URL:            https://github.com/IoSonoPiero/eyecansee
 Source0:        %{name}-%{version}.tar.gz
@@ -37,12 +37,9 @@ Recommends:     mpv-libs
 %global _lto_cflags %{nil}
 
 %description
-EyeCanSee is a viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an
-image editor, written in Rust. It browses them in local folders, on external disks, on SFTP
-and FTP servers and on Android phones connected directly over USB (MTP), with thumbnails and a
-full-screen viewer; it copies and moves them from one device to another, finds duplicate
-files, converts images, videos, 3D models and drawings to other formats, and prints
-images and PDFs.
+A multimedia manager for Linux and Windows. One place to manage your photos, videos,
+3D models, CAD drawings and PDFs, wherever they are: view, edit, convert and organize them,
+on computers, disks, servers and phones. Free and open source. Written in Rust.
 
 %prep
 %autosetup

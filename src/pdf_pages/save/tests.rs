@@ -13,6 +13,12 @@ use crate::loader::Msg;
 use crate::pdf::fake;
 use crate::pdf_pages::order::Order;
 
+mod live;
+mod phone;
+
+/// The new PDFs the engine has made, or failed to, and handed over: also those given up meanwhile.
+pub(super) static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 fn own(name: &str) -> bool {
     own_folder_with(&format!("pdf_pages::save::tests::{name}"), &[(fake::VAR, OsStr::new("1"))])
 }
@@ -91,6 +97,17 @@ fn ended(h: &mut Harness) {
 /// Everything drawn, as one text.
 fn drawn(h: &Harness) -> String {
     h.painted.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join("\n")
+}
+
+/// Frames until `text` is drawn.
+#[track_caller]
+fn until_drawn(h: &mut Harness, text: &str) {
+    let wait = crate::test_wait::Wait::within(60);
+    while !drawn(h).contains(text) {
+        wait.check(|| format!("{text:?} drawn: {}", drawn(h)));
+        h.frame(Vec::new());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 /// The bytes of the files in the trash of the run.
@@ -242,15 +259,16 @@ fn a_file_changed_meanwhile_is_not_written_over() {
     }
 }
 
-/// The engine stops, makes no PDF, or the folder takes no new file: the original as it was, the
-/// error said, and the page still there with its changes.
+/// The engine stops, refuses the new file it made, makes no PDF, or the folder takes no new file: the
+/// original as it was and not in the trash, nothing beside it, the error said, and the page still
+/// there with its changes.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn a_save_that_fails_keeps_the_page() {
     if own("a_save_that_fails_keeps_the_page") {
         return;
     }
-    for mark in ["+dies", "+garbage"] {
+    for mark in ["+dies", "+refused", "+late", "+garbage"] {
         let before = fake::with_mark(fake::file(4, None), mark);
         let (mut h, file) = opened(&format!("pages-fail-{}", &mark[1..]), &before);
         without_2(&mut h);
@@ -265,15 +283,15 @@ fn a_save_that_fails_keeps_the_page() {
             ended(&mut h);
             let said = h.app.error.take().unwrap();
             assert!(said.starts_with("Cannot save.") && !said.contains("pdf-e"), "{mark}: {said}");
+            assert_eq!(said.contains("The PDF took too long to answer."), mark == "+late", "{mark}: {said}");
             assert!(h.app.pdf_pages.page.as_ref().is_some_and(|p| p.order.changed()), "{mark}: the changes lost");
-            assert_eq!((std::fs::read(&file).unwrap(), names(file.parent().unwrap()).len()), (before.clone(), 2), "{mark}");
+            assert_eq!((std::fs::read(&file).unwrap(), trashed().len(), names(file.parent().unwrap()).len()), (before.clone(), 0, 2), "{mark}");
         }
     }
-    // Not as root, who writes anyway (the CI's container).
-    // SAFETY: geteuid has no failure and no side effects.
     #[cfg(unix)]
-    if unsafe { libc::geteuid() } != 0 {
+    {
         use std::os::unix::fs::PermissionsExt;
+        crate::test_skip::as_a_user();
         let before = fake::file(4, None);
         let (mut h, file) = opened("pages-fail-folder", &before);
         without_2(&mut h);
@@ -394,14 +412,10 @@ fn save_as_into_another_folder() {
     h.frame(Vec::new());
     h.blur();
     h.key(Key::Enter);
-    for _ in 0..200 {
-        h.frame(Vec::new());
-        if drawn(&h).contains("saved as doc (edited) (2).pdf") {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(drawn(&h).contains(&there) && drawn(&h).contains("saved as doc (edited) (2).pdf"), "{}", drawn(&h));
+    // The names of the folder are read in the background. A long path is cut at its start: the
+    // folder chosen is seen.
+    until_drawn(&mut h, "saved as doc (edited) (2).pdf");
+    assert!(drawn(&h).contains("pages-folder-other/"), "{}", drawn(&h));
     h.blur();
     h.key(Key::Enter);
     h.until(|a| !a.pdf_pages_shown(), "the page closed");
@@ -453,7 +467,7 @@ fn a_key_in_the_second_frame_of_the_chooser_is_its_own() {
     h.key(Key::Enter);
     assert!(matches!(step(&h.app), Step::Naming(_)) && !picking(&h.app), "Enter not taken by the chooser");
     naming(&mut h);
-    assert!(drawn(&h).contains(&there), "{}", drawn(&h));
+    assert!(drawn(&h).contains("pages-chooser-key-other/"), "{}", drawn(&h));
     assert_eq!((names(file.parent().unwrap()), names(&other).len()), (vec!["a.png".to_string(), "doc.pdf".into()], 0));
 }
 
@@ -608,6 +622,31 @@ fn fields_that_stay_are_said() {
     assert!(drawn(&h).contains(LINE), "{}", drawn(&h));
 }
 
+/// The words for the pictures of the pages left out that may still be in the new file: said as the
+/// fields are, after them when both stay.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn words_that_may_stay_are_said() {
+    if own("words_that_may_stay_are_said") {
+        return;
+    }
+    const LINE: &str = "may stay inside the new file";
+    for (name, marks) in [("pages-words", "+words"), ("pages-words-form", "+words +stuck")] {
+        let (mut h, file) = opened(name, &fake::with_mark(fake::file(3, None), marks));
+        choose(&mut h, &[1]);
+        ask(&mut h, Ask::Extract);
+        assert!(drawn(&h).contains(LINE), "{marks}: {}", drawn(&h));
+        h.key(Key::Escape);
+        h.frame(Vec::new());
+        assert_eq!(names(file.parent().unwrap()), ["a.png", "doc.pdf"], "written without the Yes");
+        without_2(&mut h);
+        ask(&mut h, Ask::Save);
+        let said = drawn(&h);
+        let (fields, words) = (said.find(" stays inside the new file"), said.find(LINE));
+        assert!(words.is_some() && fields.is_some() == marks.contains("+stuck") && fields < words, "{marks}: {said}");
+    }
+}
+
 /// While the engine works it is said, and Esc gives it up; so does the ✕, which then asks about the
 /// changes. The file is never touched, and the page keeps its changes.
 #[test]
@@ -616,19 +655,13 @@ fn the_wait_can_be_given_up() {
     if own("the_wait_can_be_given_up") {
         return;
     }
+    let slow = fake::SLOW.lock().unwrap();
     let before = fake::with_mark(fake::file(4, None), "+slow");
     let (mut h, file) = opened("pages-slow", &before);
     without_2(&mut h);
     let wait = |h: &mut Harness| {
         h.app.pdf_pages_ask(Ask::Save);
-        for _ in 0..200 {
-            h.frame(Vec::new());
-            if drawn(h).contains("Making the new PDF") {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        panic!("the wait not shown: {}", drawn(h));
+        until_drawn(h, "Making the new PDF");
     };
     wait(&mut h);
     assert!(h.app.asking() && h.app.pdf_pages_busy());
@@ -639,9 +672,51 @@ fn the_wait_can_be_given_up() {
     assert!(!h.close(), "closed over the changes");
     assert!(matches!(step(&h.app), Step::Leaving(After::Close)));
     // What the engine made of the ones given up comes to nobody.
-    std::thread::sleep(std::time::Duration::from_millis(1200));
-    h.frame(Vec::new());
+    drop(slow);
+    h.until(|_| MADE.load(std::sync::atomic::Ordering::SeqCst) == 2, "the engine done with both");
+    assert_eq!(*fake::SLOW.lock().unwrap(), 2, "both asked to the engine");
+    (0..3).for_each(|_| h.frame(Vec::new()));
     assert!(matches!(step(&h.app), Step::Leaving(After::Close)));
+    assert_eq!((std::fs::read(&file).unwrap(), names(file.parent().unwrap()).len()), (before, 2));
+}
+
+/// The seconds of the engine are seen whatever asked for them: Save, Save as, Extract, and the Save
+/// of the question on leaving the page or on closing EyeCanSee.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_wait_is_seen_however_it_was_asked() {
+    if own("the_wait_is_seen_however_it_was_asked") {
+        return;
+    }
+    let slow = fake::SLOW.lock().unwrap();
+    let before = fake::with_mark(fake::file(4, None), "+slow");
+    let (mut h, file) = opened("pages-wait-seen", &before);
+    without_2(&mut h);
+    choose(&mut h, &[1]);
+    for how in ["Save", "Save as", "Extract", "leave", "close"] {
+        match how {
+            "Save" => h.app.pdf_pages_ask(Ask::Save),
+            "Save as" => {
+                save_as(&mut h);
+                h.key(Key::Enter);
+            }
+            "Extract" => h.app.pdf_pages_ask(Ask::Extract),
+            _ => {
+                h.app.settings.close_to_grid = how == "leave";
+                assert!(!h.close());
+                (0..3).for_each(|_| h.frame(Vec::new()));
+                h.key(Key::Enter);
+            }
+        }
+        h.until(|a| matches!(step(a), Step::Making(_)), how);
+        until_drawn(&mut h, "Making the new PDF…");
+        let said = drawn(&h);
+        assert!(said.contains("A large PDF can take up to two minutes, and other PDFs wait in the meantime.") && said.contains("has not been touched."), "{how}: {said}");
+        h.key(Key::Escape);
+        h.frame(Vec::new());
+        assert!(matches!(step(&h.app), Step::Idle), "{how}: not given up");
+    }
+    drop(slow);
     assert_eq!((std::fs::read(&file).unwrap(), names(file.parent().unwrap()).len()), (before, 2));
 }
 
@@ -699,18 +774,23 @@ fn leaving_with_changes_asks() {
     assert_eq!(plan(&file).as_deref(), Some("0 2-3"));
 }
 
-/// Frames until EyeCanSee closes itself, 5 s at most.
+/// Frames until EyeCanSee closes itself; `false`: it did not, within the tests' limit.
 fn closes(h: &mut Harness) -> bool {
-    (0..500).any(|_| {
+    let wait = crate::test_wait::Wait::within(60);
+    while !wait.over() {
         h.frame(Vec::new());
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        h.commands.contains(&CLOSE)
-    })
+        if h.commands.contains(&CLOSE) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    false
 }
 
 const CLOSE: eframe::egui::ViewportCommand = eframe::egui::ViewportCommand::Close;
 
-/// The ✕ while Save writes over the file is held until it is whole there; then EyeCanSee closes.
+/// The ✕ while Save writes over the file asks, as during every save; "Close EyeCanSee": held until
+/// the file is whole there, then EyeCanSee closes.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn the_x_waits_for_the_file_being_written() {
@@ -719,22 +799,91 @@ fn the_x_waits_for_the_file_being_written() {
     }
     let before = fake::file(4, None);
     let (mut h, file) = opened("pages-x-writing", &before);
+    let write = crate::replace::seen::meanwhile::held(&h.app.pdf_pages.page.as_ref().unwrap().path);
     h.app.settings.close_to_grid = false;
     without_2(&mut h);
     ask(&mut h, Ask::Save);
     h.key(Key::Enter);
-    // Its end is read after the ✕ of the same frame.
     assert!(matches!(step(&h.app), Step::Writing(..)));
-    assert!(!h.close(), "closed while the file was written");
-    assert!(closes(&mut h) || h.app.ending.quitting.is_some(), "EyeCanSee stays open after the save");
+    h.until(|_| write.begun(), "the file being written");
+    assert!(!h.close() && h.app.ending.quit_jobs.asking, "closed while the file was written, or not asked");
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert!(drawn(&h).contains("closes once the file is saved"), "{}", drawn(&h));
+    h.key(Key::ArrowLeft);
+    h.key(Key::Enter);
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert!(!h.app.ending.quit_jobs.asking && !h.commands.contains(&CLOSE) && std::fs::read(&file).unwrap() == before, "closing before the file was written");
+    write.go();
+    assert!(closes(&mut h), "EyeCanSee stays open after the save");
+    assert_eq!((plan(&file).as_deref(), trashed()), (Some("0 2-3"), vec![before]));
+    assert!(h.close(), "the close held back");
+}
+
+/// The same with "goes back to the grid" on: nothing is asked, the page closes once the file is
+/// written, and EyeCanSee stays open.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_x_back_to_the_grid_after_the_file_being_written() {
+    if own("the_x_back_to_the_grid_after_the_file_being_written") {
+        return;
+    }
+    let before = fake::file(4, None);
+    let (mut h, file) = opened("pages-x-to-grid", &before);
+    let write = crate::replace::seen::meanwhile::held(&h.app.pdf_pages.page.as_ref().unwrap().path);
+    assert!(h.app.settings.close_to_grid);
+    without_2(&mut h);
+    ask(&mut h, Ask::Save);
+    h.key(Key::Enter);
+    h.until(|_| write.begun(), "the file being written");
+    assert!(!h.close() && !h.app.ending.quit_jobs.asking, "closed while the file was written, or asked");
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert!(h.app.pdf_pages_shown() && !h.commands.contains(&CLOSE), "the page not there to the end");
+    write.go();
+    h.until(|a| !a.pdf_pages_shown(), "the page closed");
+    assert!(h.app.saving.is_empty() && !h.commands.contains(&CLOSE) && h.app.ending.quitting.is_none() && h.app.error.is_none(), "{:?}", h.app.error);
+    assert_eq!((plan(&file).as_deref(), trashed()), (Some("0 2-3"), vec![before]));
+}
+
+/// The ✕ again there, the file still not written: the page waits for an end that may never come, so
+/// it asks about closing EyeCanSee, and the ✕ after "Close EyeCanSee" offers to close anyway.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_second_x_over_the_file_being_written_asks() {
+    if own("the_second_x_over_the_file_being_written_asks") {
+        return;
+    }
+    let before = fake::file(4, None);
+    let (mut h, file) = opened("pages-x-twice", &before);
+    let write = crate::replace::seen::meanwhile::held(&h.app.pdf_pages.page.as_ref().unwrap().path);
+    without_2(&mut h);
+    ask(&mut h, Ask::Save);
+    h.key(Key::Enter);
+    h.until(|_| write.begun(), "the file being written");
+    assert!(!h.close() && !h.app.ending.quit_jobs.asking, "the first ✕ asked, or closed");
+    for keep in [true, false] {
+        assert!(!h.close() && h.app.ending.quit_jobs.asking, "the second ✕ did not ask");
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        assert!(drawn(&h).contains("closes once the file is saved"), "{}", drawn(&h));
+        if !keep {
+            h.key(Key::ArrowLeft);
+        }
+        h.key(if keep { Key::Escape } else { Key::Enter });
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        assert!(!h.app.ending.quit_jobs.asking && h.app.pdf_pages_shown() && !h.commands.contains(&CLOSE), "keep {keep}");
+    }
+    assert!(!h.close() && h.app.ending.quit_jobs.stuck, "the ✕ after Close EyeCanSee did not offer to close anyway");
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    h.key(Key::Escape);
+    write.go();
+    assert!(closes(&mut h), "EyeCanSee stays open after the save");
     assert_eq!((plan(&file).as_deref(), trashed()), (Some("0 2-3"), vec![before]));
 }
 
 /// The end of a new file kept from the app, as a slow place keeps it: for the app the file is still
 /// being written, until the test hands an end over.
 struct Held {
-    /// The path asked for.
-    asked: String,
+    /// Its place and the path asked for.
+    asked: (String, String),
     /// Its true end: the file is written.
     end: Result<String, Error>,
     /// Whatever else was sent meanwhile is not lost.
@@ -755,7 +904,7 @@ fn held(h: &mut Harness, what: Ask) -> Held {
     h.app.tx = app;
     loop {
         match rest.recv_timeout(crate::test_wait::limit(crate::test_wait::SECS)).expect("the end of the new file") {
-            Msg::Saved(asked, end) => return Held { asked, end, _rest: rest },
+            Msg::Saved(base, asked, end) => return Held { asked: (base, asked), end, _rest: rest },
             other => h.app.tx.send(other).unwrap(),
         }
     }
@@ -811,7 +960,11 @@ fn the_x_while_a_new_file_is_written() {
         if end == End::Written {
             h.key(Key::Escape);
             assert!(!h.app.ending.quit_jobs.asking && as_it_was(&h), "{tag}: Keep saving");
-            h.app.tx.send(Msg::Saved(new.asked, new.end)).unwrap();
+            // The same path of another place is another file.
+            h.app.tx.send(Msg::Saved("sftp://elsewhere.invalid/".into(), new.asked.1.clone(), Ok(new.asked.1.clone()))).unwrap();
+            h.frame(Vec::new());
+            assert!(as_it_was(&h) && h.app.ending.quit_jobs.saves.len() == 1, "{tag}: ended by the file of another place");
+            h.app.tx.send(Msg::Saved(new.asked.0, new.asked.1, new.end)).unwrap();
             (0..3).for_each(|_| h.frame(Vec::new()));
             assert_eq!(names(file.parent().unwrap()).len(), 3, "{tag}");
             the_x_after_the_file(&mut h, &case);
@@ -851,7 +1004,7 @@ fn the_x_after_the_file(h: &mut Harness, case: &Case) {
 }
 
 /// "Close EyeCanSee" to the question, then the end of the file `asked` for, as `case.end` has it.
-fn close_eyecansee(h: &mut Harness, case: &Case, asked: String) {
+fn close_eyecansee(h: &mut Harness, case: &Case, (base, asked): (String, String)) {
     let Case { tag, changed, to_grid, end, .. } = case;
     // The button not highlighted.
     h.key(Key::ArrowLeft);
@@ -861,9 +1014,9 @@ fn close_eyecansee(h: &mut Harness, case: &Case, asked: String) {
     assert!(!h.close() && !h.app.ending.quit_jobs.asking, "{tag}: a ✕ while the file stops: closed, or asked again");
     let stopped = || Err((crate::save_stop::STOPPED, String::new()));
     match end {
-        End::Stopped => h.app.tx.send(Msg::Saved(asked.clone(), stopped())).unwrap(),
+        End::Stopped => h.app.tx.send(Msg::Saved(base.clone(), asked.clone(), stopped())).unwrap(),
         // Made up: an error of the write's own.
-        End::Failed => h.app.tx.send(Msg::Saved(asked.clone(), Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap(),
+        End::Failed => h.app.tx.send(Msg::Saved(base.clone(), asked.clone(), Err((crate::fault::NAME_NOT_HERE, "made up".into())))).unwrap(),
         // Past `quit_jobs::CLOSE_AT_MOST`.
         _ => h.clock = Some(1041.0),
     }
@@ -897,7 +1050,11 @@ fn close_eyecansee(h: &mut Harness, case: &Case, asked: String) {
         h.app.close_pdf_pages();
         h.app.open_convert(h.app.files().iter().find(|f| f.path.ends_with("a.png")).map(|f| f.path.clone()));
         h.frame(Vec::new());
-        h.app.tx.send(Msg::Saved(asked, stopped())).unwrap();
+        // The same path of another place is another file.
+        h.app.tx.send(Msg::Saved("sftp://elsewhere.invalid/".into(), asked.clone(), Ok(asked.clone()))).unwrap();
+        h.frame(Vec::new());
+        assert!(h.app.convert.is_some() && h.app.ending.quit_jobs.saves.len() == 1, "{tag}: the file let go ended by the file of another place");
+        h.app.tx.send(Msg::Saved(base, asked, stopped())).unwrap();
         (0..2).for_each(|_| h.frame(Vec::new()));
         assert!(h.app.convert.is_some() && h.app.ending.quit_jobs.saves.is_empty(), "{tag}: the end of the file let go");
         return;
@@ -980,17 +1137,17 @@ fn the_viewer_reads_the_file_saved() {
     assert!(h.app.pdf.docs[&path].shown < 2);
 }
 
-/// Old engines, a plan longer than the engine takes, a file too large, the trash: off, each with
-/// its reason, before anything is asked.
+/// Old engines, a plan longer than the engine takes, the trash: off, each with its reason, before
+/// anything is asked. A file too large: `a_pdf_too_large_for_the_memory_says_so_of_a_pdf`.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn what_cannot_be_saved_says_why() {
     if own("what_cannot_be_saved_says_why") {
         return;
     }
-    for mark in ["+old", "+hayro"] {
+    for (mark, why) in [("+old", "pdfpages-old-engine"), ("+hayro", "pdfpages-backup-engine")] {
         let (h, _) = opened(&format!("pages-off{mark}"), &fake::with_mark(fake::file(3, None), mark));
-        assert!(h.app.pdf_pages_save_off(&Ask::SaveAs).is_some(), "{mark}");
+        assert_eq!(h.app.pdf_pages_save_off(&Ask::SaveAs), Some(h.app.i18n.t(why)), "{mark}");
     }
     let (mut h, _) = opened("pages-off-many", &fake::file(26_000, None));
     without_2(&mut h);
@@ -999,7 +1156,11 @@ fn what_cannot_be_saved_says_why() {
     change(&mut h, |o| assert!(o.remove(&(1..25_999).step_by(2).collect::<Vec<_>>())));
     assert_eq!(h.app.pdf_pages_save_off(&Ask::Save), Some(h.app.i18n.t("pdfpages-too-many")));
     assert_eq!(h.app.pdf_pages_save_off(&Ask::Leave(After::Close)), None);
-    assert!(guard().exists());
+    // The same page, were its PDF in the trash.
+    h.app.pdf_pages.page.as_mut().unwrap().path = format!("made-up/{}/doc.pdf", crate::trash::TRASH_DIR);
+    for ask in [Ask::Save, Ask::SaveAs, Ask::Extract] {
+        assert_eq!(h.app.pdf_pages_save_off(&ask), Some(h.app.i18n.t("off-trash-change")), "{ask:?}");
+    }
 }
 
 /// Whether it is the same file goes by its size and time on this computer, by its bytes for the
@@ -1020,4 +1181,111 @@ fn still_the_same_file() {
     let after = still(&here, &seen, None);
     std::fs::remove_file(&path).unwrap();
     assert_eq!((same, after, still(&here, &seen, None)), ([true, false], false, false));
+}
+
+/// A PDF too large for the memory says so in words of its own, not in those of the TIFF window
+/// ("extracted or removed"): it is the save that cannot be done, whatever was changed.
+#[test]
+fn a_pdf_too_large_for_the_memory_says_so_of_a_pdf() {
+    const GIB: u64 = 1 << 30;
+    assert_eq!(memory_off(GIB, 6 * GIB), None);
+    let id = memory_off(GIB, 6 * GIB - 2).unwrap();
+    for lang in ["en", "it"] {
+        let i18n = I18n::new(lang);
+        let said = i18n.t(id);
+        assert!(said.contains("PDF") && said != i18n.t("pages-too-large"), "{lang}: {said}");
+    }
+}
+
+/// The PDF is being saved already, by "Try again" of a version kept: its pages do not open, and Save,
+/// pressed, chosen on leaving, or answered yes to just then, writes nothing and says why. The changes
+/// stay, to save once the other save ended.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn one_save_of_a_file_at_a_time() {
+    if own("one_save_of_a_file_at_a_time") {
+        return;
+    }
+    let before = fake::file(3, None);
+    let (mut h, file) = opened("pages-held", &before);
+    let (base, path) = (h.app.base.clone(), h.app.pdf_pages.page.as_ref().unwrap().path.clone());
+    let text = h.app.i18n.t_args("batch-busy", &[("n", "1"), ("name", "doc\\.pdf")]);
+    let told = |h: &mut Harness, what: &str| {
+        assert_eq!(h.app.notice.take().map(|n| n.text).as_ref(), Some(&text), "{what}: not told");
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        assert!(matches!(step(&h.app), Step::Idle) && h.app.saving.len() == 1 && std::fs::read(&file).unwrap() == before, "{what}: saved twice at once");
+    };
+    h.app.saving.begin(&base, path.clone());
+    let changed = |h: &Harness| h.app.pdf_pages.page.as_ref().is_some_and(|p| p.order.changed());
+    without_2(&mut h);
+    h.app.pdf_pages_ask(Ask::Save);
+    h.frame(Vec::new());
+    told(&mut h, "Save");
+    let ctx = h.ctx.clone();
+    h.app.pdf_pages_start(&ctx, What::Save, Some(After::Close));
+    told(&mut h, "Save on leaving");
+    assert!(changed(&h), "the changes gone");
+    h.app.saving.end(&base, &path);
+    ask(&mut h, Ask::Save);
+    h.app.saving.begin(&base, path.clone());
+    h.key(Key::Enter);
+    told(&mut h, "the yes");
+    assert!(changed(&h), "the changes gone");
+    // Save as writes another file: not held.
+    save_as(&mut h);
+    h.key(Key::Escape);
+    h.frame(Vec::new());
+    h.app.close_pdf_pages();
+    h.app.open_pdf_pages(&ctx, Some(path.clone()));
+    assert!(h.app.pdf_pages.opening.is_none(), "opened under its save");
+    told(&mut h, "Edit pages");
+    h.app.saving.end(&base, &path);
+    open(&mut h);
+    without_2(&mut h);
+    ask(&mut h, Ask::Save);
+    h.key(Key::Enter);
+    ended(&mut h);
+    assert_eq!(plan(&file).as_deref(), Some("0 2"));
+}
+
+/// A PDF of the same path saved in another place ("Try again" of one kept): the pages open here stay,
+/// with their changes.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_save_of_another_place_leaves_the_pages() {
+    if own("a_save_of_another_place_leaves_the_pages") {
+        return;
+    }
+    let (mut h, _) = opened("pages-elsewhere", &fake::file(3, None));
+    without_2(&mut h);
+    let (base, path) = (h.app.base.clone(), h.app.pdf_pages.page.as_ref().unwrap().path.clone());
+    for (at, open) in [("sftp://elsewhere.invalid/".to_string(), true), (base, false)] {
+        h.app.tx.send(Msg::Replaced(at, path.clone(), Ok(()))).unwrap();
+        h.frame(Vec::new());
+        assert_eq!(h.app.pdf_pages.page.is_some(), open);
+    }
+}
+
+/// "Close anyway" while Save writes over the file: the original is there when opened again.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn closed_anyway_the_original_is_there() {
+    use crate::audit_family_1::{own_folder_phases, phase};
+    use crate::save_dialogs::closing_tests::{left_half_written, opened_again};
+    if own_folder_phases("pdf_pages::save::tests::closed_anyway_the_original_is_there", &[(fake::VAR, OsStr::new("1"))], &["close", "open"]) {
+        return;
+    }
+    let before = fake::file(4, None);
+    if phase() == "open" {
+        assert!(opened_again(&guard().join("pages-anyway").join("doc.pdf")) == before, "not the file of before");
+        return;
+    }
+    let (mut h, file) = opened("pages-anyway", &before);
+    h.app.settings.close_to_grid = false;
+    let write = crate::replace::seen::meanwhile::held(&h.app.pdf_pages.page.as_ref().unwrap().path);
+    without_2(&mut h);
+    ask(&mut h, Ask::Save);
+    h.key(Key::Enter);
+    h.until(|_| write.begun(), "the file being written");
+    left_half_written(h, write, &file);
 }

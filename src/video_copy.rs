@@ -74,6 +74,7 @@ pub fn default<'a>(names: impl IntoIterator<Item = &'a str>) -> usize {
 pub fn holds(container: usize, source: Option<usize>, video: Option<&str>, audio: &[&str]) -> bool {
     const AVI_AUDIO: &[&str] = &["mp3", "mp2", "ac3", "pcm_s16le", "pcm_s24le", "pcm_u8"];
     let (videos, audios): (&[&str], &[&str]) = match CONTAINERS[container].muxer {
+        // The PCM of discs, the one it refuses, goes as plain PCM (`ffmpeg_tracks::audio_copied`).
         "matroska" => return true,
         "mp4" => (&["h264", "hevc", "av1", "vp9", "mpeg4", "mpeg2video", "mjpeg"], &["aac", "mp3", "mp2", "ac3", "eac3", "alac"]),
         "mov" => (&["h264", "hevc", "prores", "mpeg4", "mpeg2video", "mjpeg"], &["aac", "mp3", "mp2", "ac3", "eac3", "alac", "pcm_s16le", "pcm_s16be", "pcm_s24le"]),
@@ -96,8 +97,8 @@ pub fn choose(chosen: usize, source: Option<usize>, video: Option<&str>, audio: 
 /// ("(attached pic)") is not the video.
 pub fn codecs(text: &str, kind: &str) -> Vec<String> {
     let tag = format!(": {kind}: ");
-    text.lines()
-        .filter(|l| l.trim_start().starts_with("Stream #0:") && !l.contains("(attached pic)"))
+    crate::ffmpeg_tracks::stream_lines(text)
+        .filter(|l| !l.contains("(attached pic)"))
         .filter_map(|l| l.split_once(tag.as_str()))
         .map(|(_, rest)| rest.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or_default().to_string())
         .collect()

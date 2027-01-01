@@ -47,7 +47,7 @@ fn a_big_file_reaches_the_stick_in_steps() {
 #[ignore = "needs a USB stick"]
 #[test]
 fn save_live_usbw_paste_on_a_stick() {
-    let Some(stick) = std::env::var_os("EYECANSEE_STICK").map(PathBuf::from) else { return };
+    let stick = PathBuf::from(crate::test_skip::needed("EYECANSEE_STICK"));
     let size = 100u64 << 20;
     let rt = tokio::runtime::Runtime::new().unwrap();
     let from_dir = std::env::temp_dir().join(format!("eyecansee-usbw-live-{}", std::process::id()));
@@ -60,7 +60,8 @@ fn save_live_usbw_paste_on_a_stick() {
     let mut x = 88172645463325252u64;
     let random: Vec<u8> = (0..size / 8).flat_map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x.to_le_bytes() }).collect();
     std::fs::write(from_dir.join("big.bin"), random).unwrap();
-    std::fs::File::open(from_dir.join("big.bin")).unwrap().sync_all().unwrap();
+    // Windows flushes only a file opened to be written.
+    std::fs::File::options().write(true).open(from_dir.join("big.bin")).unwrap().sync_all().unwrap();
     let store = |d: &std::path::Path| Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(d.to_str().unwrap())).unwrap());
     let (from, to) = (store(&from_dir), store(&to_dir));
     for cancel_at in [size, size / 3] {
@@ -68,7 +69,9 @@ fn save_live_usbw_paste_on_a_stick() {
         let start = Instant::now();
         let (copied, reached) = rt.block_on(async {
             let watch = async {
+                let wait = crate::test_wait::Wait::within(600);
                 while p.done.load(Ordering::Relaxed) < cancel_at {
+                    wait.check(|| format!("{cancel_at} bytes copied"));
                     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                 }
                 p.cancel.store(cancel_at < size, Ordering::Relaxed);

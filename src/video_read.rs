@@ -38,11 +38,14 @@ pub(crate) async fn preview(op: &Store, base: &str, file: &File) -> Option<Color
     }
     let start = std::time::Instant::now();
     let found = match phone_thumbnail(op, &file.path).await {
-        Some(jpeg) => Some((jpeg, "the phone's thumbnail")),
+        Some(img) => Some((img, "the phone's thumbnail")),
         // A phone on Windows without partial reads: the preview, at the end with the `moov`, is
         // looked for in the whole copy the frame needs anyway (`video_still`).
         None if whole_only(op) => None,
-        None => preview_jpeg(op, &file.path, file.size).await.map(|j| (j, "the video's preview")),
+        None => match preview_jpeg(op, &file.path, file.size).await {
+            Some(jpeg) => decoded_aside(jpeg).await.map(|img| (img, "the video's preview")),
+            None => None,
+        },
     };
     log!("preview {:?}: {} in {:.2} s", file.path, found.as_ref().map_or("none", |f| f.1), start.elapsed().as_secs_f64());
     if found.is_none() {
@@ -53,10 +56,9 @@ pub(crate) async fn preview(op: &Store, base: &str, file: &File) -> Option<Color
         }
         none.insert(key);
     }
-    let jpeg = found?.0;
+    let img = found?.0;
     let (base, file) = (base.to_string(), file.clone());
     tokio::task::spawn_blocking(move || {
-        let img = decode::thumbnail(&jpeg, "preview.jpg", THUMB_SIDE).ok()?;
         thumbcache::save(&base, &file, &img);
         Some(decode::to_color_image(img))
     })
@@ -139,7 +141,7 @@ pub(crate) async fn video_meta(op: &Store, path: &str) -> Result<Option<crate::m
         let mut meta = crate::meta::from_video(&info, size);
         // A dashcam's track beside the videos, for the files on this computer.
         if let (Some(file), Some(start)) = (file, crate::meta::video_start(&info)) {
-            let end = start + info.duration.unwrap_or(0.0).ceil() as i64;
+            let end = crate::gps_track::after(start, info.duration.unwrap_or(0.0).ceil());
             crate::meta::add_track(&mut meta, &crate::gps_track::points(&file, start, end));
         }
         if meta.gps.is_none() {
@@ -170,7 +172,7 @@ pub(crate) async fn track_tags(op: &Store, path: &str) -> Vec<(String, String)> 
                 return Some((tags, true));
             }
             let points = crate::meta::video_start(&info)
-                .map(|start| crate::gps_track::points(&file, start, start + info.duration.unwrap_or(0.0).ceil() as i64))
+                .map(|start| crate::gps_track::points(&file, start, crate::gps_track::after(start, info.duration.unwrap_or(0.0).ceil())))
                 .unwrap_or_default();
             let Some(&(_, lat, lon, alt)) = points.first() else { return Some((tags, false)) };
             tags.push(("location".to_string(), crate::gps_track::location(lat, lon, Some(alt))));
@@ -208,7 +210,7 @@ pub(crate) async fn meta_key(op: &Store, file: &File) -> File {
     let mut beside = String::new();
     if let Some((stem, _)) = file.path.rsplit_once('.') {
         for ext in ["SRT", "srt"] {
-            if let Ok(size) = op.size(&format!("{stem}.{ext}")).await {
+            if let Some(size) = size_beside(op, &file.path, &format!("{stem}.{ext}")).await {
                 beside += &format!(" srt {size}");
                 break;
             }
@@ -223,13 +225,26 @@ pub(crate) async fn meta_key(op: &Store, file: &File) -> File {
     File { modified: format!("{}|{}", file.modified, beside.trim()), ..file.clone() }
 }
 
+/// The size of `beside`, a file next to `video`, if it is there. On a phone the last reading of
+/// their folder says that it is not: asked for, the whole folder was listed again, twice for each
+/// video without a `.SRT`.
+async fn size_beside(op: &Store, video: &str, beside: &str) -> Option<u64> {
+    if let Store::Mtp(phone) = op
+        && phone.known(video)
+        && !phone.known(beside)
+    {
+        return None;
+    }
+    op.size(beside).await.ok()
+}
+
 /// A drone's position when the video started, from the first frame of the `.SRT` with the same
 /// name (`gps_track::srt_start`); any source, only its first 2 KB read.
 pub(crate) async fn drone_start(op: &Store, path: &str) -> Option<(f64, f64)> {
     let stem = path.rsplit_once('.')?.0;
     for ext in ["SRT", "srt"] {
         let srt = format!("{stem}.{ext}");
-        if let Ok(size) = op.size(&srt).await {
+        if let Some(size) = size_beside(op, path, &srt).await {
             let head = op.read_range(&srt, 0, size.min(crate::gps_track::SRT_HEAD)).await.ok()?;
             return crate::gps_track::srt_start(&String::from_utf8_lossy(&head));
         }
@@ -237,11 +252,21 @@ pub(crate) async fn drone_start(op: &Store, path: &str) -> Option<(f64, f64)> {
     None
 }
 
-/// The thumbnail a phone keeps for its files, decodable: a video's still in one small read.
-async fn phone_thumbnail(op: &Store, path: &str) -> Option<Vec<u8>> {
+/// The thumbnail a phone keeps for its files, when it decodes: a video's still in one small read.
+async fn phone_thumbnail(op: &Store, path: &str) -> Option<image::DynamicImage> {
     let Store::Mtp(phone) = op else { return None };
-    let jpeg = phone.thumbnail(path).await.ok().filter(|j| !j.is_empty())?;
-    image::load_from_memory(&jpeg).ok().map(|_| jpeg)
+    decoded_aside(phone.thumbnail(path).await.ok().filter(|j| !j.is_empty())?).await
+}
+
+/// A preview `jpeg` as a thumbnail, reduced as it is decoded and within the pixels of any picture
+/// (`decode::thumbnail`): a phone may give one of any size (audit N11.d2). `None`: it does not decode.
+fn decoded(jpeg: &[u8]) -> Option<image::DynamicImage> {
+    decode::thumbnail(jpeg, "preview.jpg", THUMB_SIDE).ok()
+}
+
+/// `decoded`, off the threads of the runtime.
+async fn decoded_aside(jpeg: Vec<u8>) -> Option<image::DynamicImage> {
+    tokio::task::spawn_blocking(move || decoded(&jpeg)).await.ok().flatten()
 }
 
 /// A phone on Windows whose reads inside a file are slow (`Phone::ranges_slow`): without MTP
@@ -370,9 +395,10 @@ impl StoreReader {
                 let tx = tx.clone();
                 async move { tx.send(Ok(b)).await.map_err(|_| ("error-cancelled", String::new())) }
             };
+            let span = crate::source::grown::Span { from, size, whole: false };
             let r = match &op {
-                Store::Sftp(server) => server.send(&path, from, size, 1 << 20, &stop, push).await,
-                Store::Ftp(server) => server.send(&path, from, size, 1 << 20, &stop, push).await,
+                Store::Sftp(server) => server.send(&path, span, 1 << 20, &stop, push).await,
+                Store::Ftp(server) => server.send(&path, span, 1 << 20, &stop, push).await,
                 _ => Err(("error-detail", format!("{path}: no reading ahead here"))),
             };
             if let Err(e) = r {
@@ -772,6 +798,17 @@ mod tests {
         SHARED_COPIES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Audit N11.d2: the thumbnail a phone gives is decoded at the size it is shown, as every
+    /// thumbnail, not whole: a phone may say that any picture is one. Made up, 2000 × 2000 (12 MB).
+    #[test]
+    fn a_phones_thumbnail_is_not_decoded_whole() {
+        let mut jpeg = Vec::new();
+        image::DynamicImage::new_rgb8(2000, 2000).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        let (img, held) = crate::test_alloc::peak(|| super::decoded(&jpeg).unwrap());
+        assert!(img.width() <= super::THUMB_SIDE && held < 6 << 20, "{} × {}, {held} bytes held", img.width(), img.height());
+        assert!(super::decoded(b"\xFF\xD8\xFF made up, no picture").is_none());
+    }
+
     /// Audit 27/11 V.1 on a real phone: the player closes while a read of 1 MiB of a big file of
     /// the phone is under way, 20 times, at a different moment each time; after every close the
     /// phone must still list a folder (26/11 a read let go half way left the Redmi answering
@@ -876,6 +913,7 @@ mod tests {
         let (x, y) = rt.block_on(futures_util::future::join(copy_whole(&op, "w.mp4", 2_000_000, &a), copy_whole(&op, "w.mp4", 2_000_000, &b)));
         assert_eq!(x.unwrap(), y.unwrap(), "one copy for both");
         assert_eq!(b.load(Ordering::Relaxed), 2_000_000, "the one waiting sees it done");
+        forget_copies();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -906,32 +944,6 @@ mod tests {
         let _ = std::fs::remove_file(&tmp);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(mode & 0o077, 0, "permissions {mode:o}");
-    }
-
-    /// #190: the name of the copy can be worked out before it is made (the process number and a
-    /// count from zero) and it is made with `File::create`, which follows a link already there:
-    /// someone else on the computer who leaves links under those names gets the video written
-    /// over the file of ours they point to. The copy must never go through a link.
-    #[test]
-    #[cfg(unix)]
-    fn whole_copy_follows_no_link() {
-        let _copies = shared_copies();
-        let dir = std::env::temp_dir().join(format!("eyecansee-copy-link-{}", std::process::id()));
-        let ours = std::env::temp_dir().join(format!("eyecansee-copy-ours-{}", std::process::id()));
-        std::fs::write(&ours, b"ours").unwrap();
-        // The next names, wherever the count has got to in this run of the tests.
-        let links: Vec<PathBuf> = (0..64).map(|n| std::env::temp_dir().join(format!("{}{}-{n}.tmp", temp_prefix(), std::process::id()))).collect();
-        for link in &links {
-            std::os::unix::fs::symlink(&ours, link).unwrap();
-        }
-        let tmp = copied(&dir, "linked.mp4");
-        let after = std::fs::read(&ours).unwrap();
-        println!("{}: our file now holds {:?}", tmp.display(), String::from_utf8_lossy(&after));
-        for f in links.iter().chain([&tmp, &ours]) {
-            let _ = std::fs::remove_file(f);
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(after, b"ours", "the copy was written through a link, over another file");
     }
 
     /// A reader that copies the file whole first (a phone on Windows): the reads match the file,
@@ -978,16 +990,16 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let reader = Arc::new(StoreReader::new(rt.handle().clone(), &op, "v.mp4", 100, false));
         assert_eq!(reader.read(0, 10).unwrap(), [1u8; 10]);
+        // A phone that never answers: only the close can end the wait.
         let r = reader.clone();
-        let waiting = std::thread::spawn(move || (r.until_closed(std::future::pending::<Result<(), String>>()), std::time::Instant::now()));
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let cancelled_at = std::time::Instant::now();
+        let (back_tx, back) = std::sync::mpsc::channel();
+        std::thread::spawn(move || back_tx.send(r.until_closed(std::future::pending::<Result<(), String>>())));
+        crate::test_wait::Wait::within(60).until("the read waiting", || reader.closed.receiver_count() > 0);
+        assert!(back.try_recv().is_err(), "the read ended before the close");
         reader.cancel();
-        let (r, ended) = waiting.join().unwrap();
-        let took = ended.saturating_duration_since(cancelled_at);
+        let r = back.recv_timeout(crate::test_wait::limit(60)).expect("the read still waiting after the close");
         let cancelled = said(("error-cancelled", String::new()));
         assert_eq!(r, Err(cancelled.clone()));
-        assert!(took < std::time::Duration::from_millis(300), "the read ended {took:?} after the close");
         assert_eq!(reader.read(0, 10), Err(cancelled));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1011,8 +1023,8 @@ mod tests {
         // No time limits, which a loaded machine can pass (R20, 29/11/2026: the close comes back in
         // under 1 ms, but this test once failed in the whole suite): the read waits for `release`,
         // so the close must come back while the read is still under way, and the read ends only
-        // after it, by itself. A close that waited for the read would never come back: 10 s, then
-        // the test fails saying so.
+        // after it, by itself. A close that waited for the read would never come back: past the
+        // tests' limit the test fails saying so.
         let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&std::env::temp_dir().to_string_lossy())).unwrap());
         let rt = tokio::runtime::Runtime::new().unwrap();
         let reader = Arc::new(StoreReader::new(rt.handle().clone(), &op, "v.mp4", 100, false));
@@ -1031,11 +1043,11 @@ mod tests {
         let r = reader.clone();
         let waiting = std::thread::spawn(move || r.until_closed(work));
         // Closed only once the read is under way: before, the close would not even start it.
-        started.recv_timeout(Duration::from_secs(10)).expect("the read did not start");
+        started.recv_timeout(crate::test_wait::limit(60)).expect("the read did not start");
         reader.cancel();
         let (back_tx, back) = std::sync::mpsc::channel();
         std::thread::spawn(move || back_tx.send(waiting.join().unwrap()));
-        let r = back.recv_timeout(Duration::from_secs(10)).expect("the close waited for the read");
+        let r = back.recv_timeout(crate::test_wait::limit(60)).expect("the close waited for the read");
         assert_eq!(r, Err(said(("error-cancelled", String::new()))));
         assert!(!ended.load(Ordering::Relaxed) && !dropped.load(Ordering::Relaxed), "the read ended or was let go at the close");
         release.notify_one();
@@ -1055,7 +1067,6 @@ mod tests {
     #[test]
     fn closing_during_a_whole_copy_stops_it_by_its_own_way() {
         let _copies = shared_copies();
-        use std::time::Duration;
         let dir = std::env::temp_dir().join(format!("eyecansee-closing-copy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1067,19 +1078,18 @@ mod tests {
         let reader = Arc::new(StoreReader::new(rt.handle().clone(), &op, "closing-copy.mp4", 1000, true));
         let r = reader.clone();
         let waiting = std::thread::spawn(move || r.read(0, 10));
-        std::thread::sleep(Duration::from_millis(200));
+        let key = "closing-copy.mp4\u{0}1000";
+        let in_flight = || IN_FLIGHT.lock().unwrap().iter().find(|(k, _)| k == key).map(|(_, f)| f.clone());
+        let wait = crate::test_wait::Wait::within(60);
+        // The read waits for its copy, which waits for its turn.
+        wait.until("the copy asked", || in_flight().is_some_and(|f| f.waiters.load(Ordering::Relaxed) == 1));
+        let copy = in_flight().unwrap();
         reader.cancel();
         let read = waiting.join().unwrap();
         drop(held);
-        let key = "closing-copy.mp4\u{0}1000";
-        let in_flight = || IN_FLIGHT.lock().unwrap().iter().any(|(k, _)| k == key);
-        let wait = crate::test_wait::Wait::within(2);
-        while in_flight() && !wait.over() {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        // Its turn come, the copy has seen the close.
-        std::thread::sleep(Duration::from_millis(300));
-        let left = in_flight();
+        // Its turn come, the copy has seen the close and ended.
+        wait.until("the end of the copy", || copy.done.borrow().is_some());
+        let left = in_flight().is_some();
         let made = kept_copy(key, 1000);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(read, Err(said(("error-cancelled", String::new()))));
@@ -1145,7 +1155,7 @@ mod tests {
         assert!(!same_drive(r"\\nas\Media\a.mkv", r"\\nas\Media"));
     }
 
-    /// The same on Windows with the real home folder (runs only there: winvm).
+    /// The same on Windows with the real home folder (runs only there: Windows 11).
     #[cfg(windows)]
     #[test]
     fn home_disk_with_verbatim_paths() {

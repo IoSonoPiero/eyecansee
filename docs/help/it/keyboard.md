@@ -7,9 +7,11 @@ Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto a
 | Tasto | Azione |
 |---|---|
 | F1 | Apre questa guida sulla pagina di ciò che stai facendo; di nuovo per chiuderla |
-| Esc due volte, rapidamente | Chiude questa guida, col puntatore sopra o mentre scrivi nel suo campo di ricerca (un solo Esc esce soltanto dal campo). Quando la guida è aperta sopra una finestra, per esempio un messaggio, si chiude ovunque sia il puntatore, e la finestra resta aperta |
+| Esc due volte, rapidamente | Chiude questa guida, se il puntatore o la tastiera sono nella guida (mentre scrivi nel suo campo di ricerca, un solo Esc esce soltanto dal campo). Quando la guida è aperta sopra una finestra, per esempio un messaggio, si chiude ovunque sia il puntatore, e la finestra resta aperta |
 | Tab, **Maiusc + Tab** (con questa guida aperta) | Passano tra il campo di ricerca, l'indice e la pagina di questa guida; non arrivano alla griglia o al visore sotto |
-| F6 | Porta la tastiera su **Annulla** di un lavoro in corso: una copia, una conversione o un'esportazione di modelli 3D (con più lavori, F6 di nuovo passa al successivo); **Invio** o **Spazio** lo fermano. Porta anche su **Chiudi** del riquadro di una copia annullata tolta dal telefono |
+| F6 | Porta la tastiera su **Annulla** di un lavoro in corso: una copia o il suo annullamento, una conversione, un'esportazione di modelli 3D, una cifratura o una decifratura, su Linux un'eliminazione su una chiavetta USB o una scheda di memoria FAT32 o exFAT (con più lavori, F6 di nuovo passa al successivo); **Invio** o **Spazio** lo fermano. Quando una copia passa dal computer, F6 di nuovo va anche su **Perché passa dal computer?**, e **Invio** o **Spazio** aprono la spiegazione. Porta anche su **Chiudi** del riquadro di una copia annullata tolta dal telefono |
+
+**Ctrl + +** e **Ctrl + -** ingrandiscono e rimpiccioliscono tutta l'interfaccia, **Ctrl + 0** la rimette com'era.
 
 ## La barra dei menu
 
@@ -39,7 +41,7 @@ Finché la barra dei menu ha la tastiera, i suoi tasti non arrivano a nient'altr
 | Tab (nella barra degli indirizzi, con il nome di una cartella in grigio) | Scrive la cartella proposta, con il separatore dopo; subito è proposta la prima cartella al suo interno, così un altro **Tab** scende di un'altra cartella (vedi [Barra degli indirizzi e Apri indirizzo](address.md)) |
 | Esc (nella barra degli indirizzi, con il nome di una cartella in grigio) | Toglie la proposta; ciò che hai scritto resta. Un secondo **Esc** esce dalla barra |
 
-Nelle finestre che dicono com'è andata un'operazione, **Invio** o **Esc** chiudono la finestra; dopo i suoi pulsanti **Tab** raggiunge la piccola icona di copia (**Copia il messaggio**), e **Invio** su di essa copia il testo. Nelle finestre che chiedono una scelta, all'apertura è evidenziato un pulsante: la scelta principale, oppure **Annulla** quando la scelta principale non si può annullare (eliminare definitivamente o in un cestino, eliminare cartelle, salvare sopra molte foto o sopra un originale eliminato definitivamente, fidarsi di un server nuovo, eliminare un server salvato o la password principale) o farebbe perdere dati. Il pulsante su cui la finestra si apre è colorato di blu e resta così; un anello mostra quello evidenziato, che i tasti spostano. Il pulsante che elimina definitivamente è rosso. **Tab**, **Maiusc + Tab** e le frecce passano tra i pulsanti e gli altri controlli della finestra, nell'ordine che hanno sullo schermo. **Invio** o **Spazio** premono quello evidenziato (su una casella, un elenco o un link spuntano la casella, aprono l'elenco o il link; in un elenco aperto le frecce e **Invio** scelgono, ed **Esc** chiude solo l'elenco). **Esc** annulla. Quando un nome è già usato, è evidenziato **Tieni entrambi**. Con questa guida aperta sopra la finestra, **Esc** va prima alla guida (due la chiudono, come ovunque), **Invio** non risponde alla finestra, e ciò che scrivi nel campo di ricerca della guida resta lì.
+Nelle finestre che dicono com'è andata un'operazione, **Invio** o **Esc** chiudono la finestra; dopo i suoi pulsanti **Tab** raggiunge la piccola icona di copia (**Copia il messaggio**), e **Invio** su di essa copia il testo. Quando il testo è più lungo della finestra, **Pag↓** e **Pag↑** lo scorrono. Nelle finestre che chiedono una scelta, all'apertura è evidenziato un pulsante: la scelta principale, oppure **Annulla** quando la scelta principale non si può annullare (eliminare definitivamente o in un cestino, eliminare cartelle, salvare sopra molte foto o sopra un originale eliminato definitivamente, fidarsi di un server nuovo, eliminare un server salvato o la password principale) o farebbe perdere dati. Il pulsante su cui la finestra si apre è colorato di blu e resta così; un anello mostra quello evidenziato, che i tasti spostano. Il pulsante che elimina definitivamente è rosso. **Tab**, **Maiusc + Tab** e le frecce passano tra i pulsanti e gli altri controlli della finestra, nell'ordine che hanno sullo schermo. **Invio** o **Spazio** premono quello evidenziato (su una casella, un elenco o un link spuntano la casella, aprono l'elenco o il link; in un elenco aperto le frecce e **Invio** scelgono, ed **Esc** chiude solo l'elenco). **Esc** annulla. Quando un nome è già usato, è evidenziato **Tieni entrambi**. Con questa guida aperta sopra la finestra, **Esc** va prima alla guida (due la chiudono, come ovunque), **Invio** non risponde alla finestra, e ciò che scrivi nel campo di ricerca della guida resta lì.
 
 In **Informazioni su EyeCanSee** all'apertura non è evidenziato niente: **Invio** o **Esc** la chiudono. **Tab** e **Maiusc + Tab** passano tra i suoi link e **Copia (per segnalare un problema)**; **Invio** o **Spazio** aprono o premono quello evidenziato.
 
@@ -66,8 +68,8 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | **Ctrl + I** | Filtro: solo i nomi che corrispondono (**Esc** lo chiude) |
 | **Ctrl + 1**, **Ctrl + 2** | Griglia, dettagli (vedi [La griglia delle miniature](grid.md), "La vista a dettagli") |
 | **Ctrl + A** | Seleziona tutto nella cartella |
-| Tab | Elemento successivo; dall'ultimo passa ai segnalibri a sinistra, se ci sono, altrimenti ai dispositivi |
-| **Maiusc + Tab** | Elemento precedente; dal primo passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è, altrimenti alla cartella aperta a sinistra |
+| Tab | Elemento successivo; dall'ultimo passa alla prima parte del pannello a sinistra che contiene qualcosa: i segnalibri, i dispositivi, le cartelle di rete o l'albero |
+| **Maiusc + Tab** | Elemento precedente; dal primo passa al riquadro di un lavoro in corso (quelli di **F6**), se c'è, altrimenti alla cartella aperta a sinistra |
 | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** | Copia, taglia, incolla (vedi [Copiare e spostare](copy-move.md)) |
 | **Ctrl + Maiusc + C** | Non copiare o non tagliare più i file selezionati (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
 | Esc | Chiude la casella delle lettere, poi il filtro, poi non copia più niente (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
@@ -78,6 +80,7 @@ Nella finestra del primo avvio ogni pagina si apre col suo pulsante principale e
 | **Maiusc + Canc** | Elimina definitivamente |
 | **Ctrl + N** | Nuova immagine (vedi [Nuova immagine](new-image.md)) |
 | **Ctrl + E** | Modifica immagine (vedi [Modificare un'immagine](editor.md)); su un PDF, modifica le pagine (vedi [Documenti PDF](pdf.md)) |
+| **Ctrl + Maiusc + S** | Salva come: un'immagine, un modello 3D o un disegno CAD alla volta (vedi [Salva come](save-as.md)) |
 | **Ctrl + B** | Converti… (vedi [Convertire e ridimensionare le immagini](convert.md)) |
 | **Ctrl + D** | Trova duplicati (vedi [Trovare i duplicati](duplicates.md)) |
 | **Ctrl + P** | Stampa le immagini e i documenti PDF selezionati (vedi [Stampare](print.md)) |
@@ -95,7 +98,7 @@ Con il mouse: **Ctrl + clic** aggiunge o toglie un elemento, **Maiusc + clic** s
 | Backspace | Cartella superiore |
 | **Ctrl + Z** | Annulla l'ultimo spostamento o copia di file, o l'ultimo **Salva** delle pagine di un PDF, come nella griglia (vedi [Copiare e spostare](copy-move.md)) |
 | Esc | Chiude il filtro, poi non copia più niente, come nella griglia (vedi [Copiare e spostare](copy-move.md), "Correggere la copia") |
-| Tab | Esce dall'albero, qualunque cartella sia selezionata: passa al riquadro di una copia, di Converti o di un'esportazione di modelli 3D in corso, se c'è (il suo **Annulla**: **Invio** o **Spazio** lo premono, **Tab** prosegue alla griglia, **Maiusc + Tab** torna all'albero), altrimenti alla griglia |
+| Tab | Esce dall'albero, qualunque cartella sia selezionata: passa al riquadro di un lavoro in corso (quelli di **F6**), se c'è (il suo **Annulla**: **Invio** o **Spazio** lo premono, **Tab** prosegue alla griglia, **Maiusc + Tab** torna all'albero), altrimenti alla griglia |
 | **Maiusc + Tab** | Esce dall'albero, qualunque cartella sia selezionata: passa all'ultima cartella di rete, o senza cartelle di rete all'ultimo dispositivo, o senza dispositivi all'ultimo segnalibro (senza nessuno di questi, all'ultimo elemento della griglia) |
 
 Nel blocco **Segnalibri**: ↓ e ↑ cambiano segnalibro, **Invio** lo apre, **Tab** passa al successivo e dall'ultimo ai dispositivi (senza dispositivi, alle cartelle di rete; senza né gli uni né le altre, alle cartelle del computer), **Maiusc + Tab** al precedente e dal primo all'ultimo elemento della griglia.
@@ -190,7 +193,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | L, **Maiusc + L** | Layout successivo, precedente |
 | **Ctrl + L** | Riquadro dei livelli |
 | M | Misura (poi D distanza, A area, G angolo; Invio chiude un'area, Backspace toglie l'ultimo punto, Esc cancella i punti e poi chiude la misura, **Ctrl + C** copia i risultati, M di nuovo la chiude) |
-| N, **Maiusc + N** | Modifica successiva, precedente, confrontando due disegni |
+| N, **Maiusc + N** | Differenza successiva, precedente, confrontando due disegni |
 | **Ctrl + Maiusc + S** | Salva il disegno come immagine |
 | **Ctrl + C** | Copia il disegno come si vede, come immagine, per incollarlo in un altro programma; durante la Misura, i risultati |
 | F2, Canc, **Maiusc + Canc** | Rinomina ed elimina, come nella griglia |
@@ -270,6 +273,7 @@ Vedi [Modificare un'immagine](editor.md).
 
 ## In altre pagine
 
-- **Salva come**: **Tab** e **Maiusc + Tab** passano tra i suoi controlli, le frecce passano dall'uno all'altro, **Invio** o **Spazio** premono quello evidenziato; **Esc** chiude la pagina senza salvare.
+- **Salva come**: **Tab** e **Maiusc + Tab** passano tra i suoi controlli, le frecce passano dall'uno all'altro, **Invio** o **Spazio** premono quello evidenziato; sulla linea di confronto **←** e **→** la spostano (con **Maiusc** di più), **Inizio** e **Fine** la portano ai bordi. **Esc** chiude la pagina senza salvare.
 - **Trova duplicati**: **↑** e **↓** passano tra le copie, **Spazio** mette o toglie la spunta, **Esc** chiude. Invio non elimina. **Tab** va ai controlli della pagina; lì le frecce passano dall'uno all'altro.
+- **Cifra con una password** (vedi [Cifrare file e cartelle](encrypt.md)): **Tab** e **Maiusc + Tab** passano tra i suoi controlli. **Invio** da un campo cifra solo quando gli originali restano; per distruggerli premi **Cifra e distruggi gli originali**. **Esc** chiude la finestra.
 - **Modifica pagine** di un PDF: le frecce passano tra le pagine, **Spazio** mette la spunta, **Ctrl + ←** e **Ctrl + →** spostano le pagine spuntate, **Canc** le toglie, **Esc** chiude. Tutti i suoi tasti sono in [Documenti PDF](pdf.md).

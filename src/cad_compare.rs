@@ -12,13 +12,20 @@ use crate::cad_layers::Layer;
 
 /// Two drawings compared, for the viewer: their paths, as read, and the comparison with the places
 /// where they differ (`changes`).
-#[derive(Debug)]
+#[derive(Clone)]
 pub struct Compared {
     pub paths: [String; 2],
     pub first: std::sync::Arc<Drawing>,
     pub second: std::sync::Arc<Drawing>,
     pub drawing: std::sync::Arc<Drawing>,
     pub changes: Vec<[f64; 4]>,
+}
+
+/// The paths only: written in the log (`save_dialogs::After`), where the drawings have no place.
+impl std::fmt::Debug for Compared {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_tuple("Compared").field(&self.paths).finish()
+    }
 }
 
 /// In both, only in the first, only in the second.
@@ -68,7 +75,7 @@ pub fn compare(first: &Drawing, second: &Drawing, names: [String; 3]) -> Drawing
     d.layers = names.into_iter().zip(COLORS).map(|(name, color)| Layer { name, color, shown: true }).collect();
     d.sets = vec![Vec::new(), vec![0], vec![1], vec![2]];
     let mut put = |item: &Item, which: u32| {
-        d.items.push(recolored(item, COLORS[which as usize]));
+        std::sync::Arc::make_mut(&mut d.items).push(recolored(item, COLORS[which as usize]));
         d.on.push(which + 1);
     };
     for item in first.shown_items() {

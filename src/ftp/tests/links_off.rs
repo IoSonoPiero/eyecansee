@@ -87,18 +87,14 @@ fn ftl_list_reads_the_name_as_a_pattern_as_proftpd() {
 #[ignore = "needs the ProFTPD of the test container: EYECANSEE_FTP_HOST, _PORT, _USER, _PASSWORD"]
 fn ftl_proftpd_live() {
     use crate::source::{Deletion, Store, TRASH_DIR};
-    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} not set"));
-    let target = crate::ftp::Target {
-        host: var("EYECANSEE_FTP_HOST"),
-        port: var("EYECANSEE_FTP_PORT").parse().unwrap(),
-        user: var("EYECANSEE_FTP_USER"),
-        password: var("EYECANSEE_FTP_PASSWORD"),
-        secure: false,
-    };
-    let server = Server::shared(target);
+    let server = super::proftpd_live::live_server();
     let op = Store::Ftp(server.clone());
     let mut lost = Vec::new();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
+        // Nothing deleted nor moved where the made-up data is not there.
+        for kept in ["keep-del/", "keep-foto/", "keep-star/", "keep-tr/", "keep-lnk/", "keep-mv/", "keep-mvl/"] {
+            assert!(server.names(kept).await.unwrap().contains("keep.txt"), "the server's data is not there: {kept}");
+        }
         // `dup/real/x.jpg` and `dup/link`, a link to `dup/real/`: one file, no copies.
         let groups = crate::duplicates::find(&op, "dup/", true, &Default::default()).await.map(|g| g.into_iter().map(|g| g.files.into_iter().map(|f| f.path).collect::<Vec<_>>()).collect::<Vec<_>>());
         println!("Duplicates of dup/: {groups:?}");

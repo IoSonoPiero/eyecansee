@@ -17,6 +17,8 @@ const MAX_HITS: usize = 10_000;
 /// The most matches in one answer (C.1, audit 15/12): the engine stops once it has `MAX_HITS`, at
 /// the end of a page.
 const MOST_HITS: usize = 2 * MAX_HITS;
+/// The most boxes of the matches of one answer (M30.1, audit 30/12): one for each line a match is on.
+const MOST_BOXES: usize = 10 * MOST_HITS;
 /// The most characters of a page (the engine's `text::MAX_CHARS`, which says why): past it, a page
 /// without text, its lines read and let go. 24 bytes each, about 24 MB a page; all the pages the
 /// viewer keeps together have their own ceiling (`pdf_text::KEPT_CHARS`, about 96 MB), those on
@@ -119,7 +121,7 @@ fn found(rest: &str, output: &mut impl BufRead) -> Result<Answer, String> {
     if total > MAX_PAGES || n > MAX_PAGES {
         return Err(format!("bad found {rest:?}"));
     }
-    let (mut pages, mut all) = (Vec::with_capacity(n.min(4096) as usize), 0);
+    let (mut pages, mut all, mut boxes) = (Vec::with_capacity(n.min(4096) as usize), 0, 0);
     for _ in 0..n {
         let l = line(output)?;
         let [page, chars, hits] = numbers::<u32>(&l, 3)?[..] else { unreachable!("three numbers") };
@@ -138,6 +140,10 @@ fn found(rest: &str, output: &mut impl BufRead) -> Result<Answer, String> {
             let (Some(Ok(first)), Some(Ok(count))) = (w.first().map(|w| w.parse::<u32>()), w.get(1).map(|w| w.parse::<u32>())) else { return Err(format!("bad match {l:?}")) };
             if w.len() % 4 != 2 {
                 return Err(format!("bad match {l:?}"));
+            }
+            boxes += w.len() / 4;
+            if boxes > MOST_BOXES {
+                return Err(format!("more than {MOST_BOXES} boxes in one answer"));
             }
             let b = places(&l, &w[2..])?;
             list.push(Hit { first, count, boxes: b.chunks(4).map(|c| [c[0], c[1], c[2], c[3]]).collect() });

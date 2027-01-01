@@ -8,9 +8,12 @@ use eframe::egui::{self, Key};
 use crate::navigation::Go;
 use crate::actions::Act;
 use crate::transform::Turn;
-use crate::{AROUND, App, browser, paint, zoom};
+use crate::{App, browser, paint, zoom};
 // Full screen moved to its module (R18), still reached as `crate::viewer::…`.
 pub(crate) use crate::full_screen::{ahead, bare, enter_full, full_label, full_screen, full_step, toggle_full};
+
+/// Images kept in memory around the one open in the viewer, on each side.
+pub(crate) const AROUND: usize = 2;
 
 /// The images the viewer moves among (`App::viewer_set`): the whole folder, or the marked ones
 /// (positions in `files()`, in order).
@@ -99,15 +102,17 @@ impl App {
     }
 
     /// #311 (Piero, 24/11): in the viewer a button of the bars that has the keyboard (reached with
-    /// Tab) keeps only Tab, Enter and Space, and on the zoom slider ← and →; any other key lets it
-    /// go first, so the viewer reads the key as with nothing focused: Esc, the arrows, and the own
-    /// keys of a video, a panorama, a model or a drawing. Before the pass (`raw_input_hook`), so
+    /// Tab) keeps only Tab, Shift+Tab, Enter and Space, and on the zoom slider ← and →; any other
+    /// key, these too with Shift, Ctrl or Alt, lets it go first, so the viewer reads the key as with
+    /// nothing focused: Esc, the arrows, and the own keys of a video, a panorama, a model or a
+    /// drawing. So do the menus lit with Alt or F10, or two would be lit. Before the pass (`raw_input_hook`), so
     /// that egui does not move the keyboard to another button with the arrows.
     pub(crate) fn viewer_bar_keys(&mut self, ctx: &egui::Context, raw: &egui::RawInput) {
         let modal = ctx.memory(|m| m.top_modal_layer()).is_some();
         // Not with a page over the viewer (Save as, Find duplicates, Edit pages): its controls keep the keys.
         let page = self.convert.is_some() || self.page_over();
-        if self.viewing.is_none() || self.editor.is_some() || page || modal || ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
+        let menus = crate::menu::keys_ui::lit_bar(ctx);
+        if self.viewing.is_none() || self.editor.is_some() || page || modal || ctx.text_edit_focused() || (egui::Popup::is_any_open(ctx) && !menus) {
             return;
         }
         let Some(id) = ctx.memory(|m| m.focused()) else { return };
@@ -116,11 +121,18 @@ impl App {
             return;
         }
         let slider = crate::zoom_bar::slider_focused(ctx);
+        // The picture itself (`name_shown`) is no button: Enter and Space on it are the viewer's too (audit N44.d1).
+        let button = ctx.data(|d| d.get_temp(egui::Id::unique("viewer-shown"))) != Some(id);
         let other = raw.events.iter().any(|e| match e {
-            egui::Event::Key { key, pressed: true, .. } => !matches!(key, Key::Tab | Key::Enter | Key::Space) && !(slider && matches!(key, Key::ArrowLeft | Key::ArrowRight)),
+            // Ctrl + C, X and V come as these, not as keys.
+            egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) | egui::Event::PasteImage(_) => true,
+            // Shift comes as a key too, before the Tab it goes with: alone it is no key of the viewer.
+            egui::Event::Key { key, pressed: true, .. } if crate::menu::keys_ui::is_modifier(*key) => false,
+            egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } => !(modifiers.is_none() || modifiers.shift_only()),
+            egui::Event::Key { key, pressed: true, modifiers, .. } => modifiers.any() || !(button && matches!(key, Key::Enter | Key::Space) || slider && matches!(key, Key::ArrowLeft | Key::ArrowRight)),
             _ => false,
         });
-        if other {
+        if other || menus {
             ctx.memory_mut(|m| m.surrender_focus(id));
         }
     }
@@ -212,7 +224,7 @@ impl App {
             self.turn_undo_keys(ctx, current);
         }
         // Up and down the volume, M sound off and on, as in the players.
-        let (up, down, mute) = ctx.input(|i| (i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown), i.key_pressed(Key::M) && !i.modifiers.command));
+        let (up, down, mute) = ctx.input(|i| (i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown), plain_press(i, Key::M)));
         if up || down {
             self.video_volume(if up { 1 } else { -1 });
         }
@@ -296,16 +308,12 @@ impl App {
     /// was opened again (audit 16/12, D6).
     pub(crate) fn let_viewed_go(&mut self) {
         self.full.clear();
-        self.frames.read.clear();
         #[cfg(feature = "pdf")]
         self.pdf.clear();
-        self.motion.read.clear();
-        self.pano.read.clear();
-        self.model.meshes.clear();
         // Opened again, a model starts from the default view, without the section left on.
         self.model.of = None;
         self.end_compare();
-        self.model.cad.drawings.clear();
+        self.beside_pictures_go();
         self.model.cad.keep_only(&[]);
         // Measure stays on; the index of the triangles is made again for the next model (audit M.2).
         self.model.measure.finder.forget();
@@ -323,14 +331,23 @@ impl App {
     }
 
     fn viewer_first_marked(&self) -> Option<usize> {
-        let marked: Vec<usize> = self.files().iter().enumerate().filter(|(_, f)| self.marked.contains(&f.path)).map(|(i, _)| i).collect();
-        (marked.len() > 1).then(|| marked[0])
+        let marked: Vec<(usize, bool)> = self.files().iter().enumerate().filter(|(_, f)| self.marked.contains(&f.path)).map(|(i, f)| (i, crate::decode::is_encrypted(&f.path))).collect();
+        marked.iter().find(|(_, sealed)| marked.len() > 1 && !sealed).map(|(i, _)| *i)
+    }
+
+    /// The viewer never shows an encrypted file (#19): one that took the place of the file shown
+    /// (deleted, a page left) gives it to the next file that can be seen, or the one before.
+    pub(crate) fn leave_encrypted(&mut self) {
+        let Some(at) = self.viewing.filter(|i| self.files().get(*i).is_some_and(|f| crate::decode::is_encrypted(&f.path))) else { return };
+        let seen = |i: &usize| !crate::decode::is_encrypted(&self.files()[*i].path);
+        self.viewing = (at..self.files().len()).find(seen).or_else(|| (0..at).rev().find(seen));
     }
 
     /// The images the viewer moves among, as positions in `files()`: the marked ones when it
     /// shows one of them and they are more than one (as the slideshow), otherwise the folder.
     /// Asked at every frame: the marked ones are found again only when the marks or the listing
-    /// change (`selection::Marked`, audit 4.11).
+    /// change (`selection::Marked`, audit 4.11), those of a folder with encrypted files, which the
+    /// viewer goes past (#19), only when its listing does (`Kinds::clear`).
     pub(crate) fn viewer_set(&self) -> Among {
         let files = self.files();
         if self.marked.len() > 1
@@ -341,7 +358,15 @@ impl App {
                 return Among::Marked(marked);
             }
         }
-        Among::Folder(files.len())
+        let clear = self.listings.get(&self.dir).and_then(|l| l.as_ref().ok()).and_then(|l| l.kinds().clear);
+        clear.map_or(Among::Folder(files.len()), Among::Marked)
+    }
+
+    /// The place of the file at `i` among those the viewer moves through, and how many they are:
+    /// "2 of 3" with three marked, encrypted files not counted. For the title and the status bar.
+    pub(crate) fn viewer_place(&self, i: usize) -> (usize, usize) {
+        let set = self.viewer_set();
+        (set.find(i).unwrap_or(0) + 1, set.len())
     }
 
     /// Requests the open image and its neighbours (among those it moves through), frees the
@@ -367,12 +392,22 @@ impl App {
             if i != current && !loader.pdf_ahead(&listing.files[i]) {
                 continue;
             }
+            // Nor a STEP, IGES or BREP model: the CAD engine may work on one for two minutes, and
+            // the pictures would wait for its place in the loader (audit 24/12 C.4).
+            if i != current && crate::occt::occt_name(&listing.files[i].path) {
+                continue;
+            }
             // A drawing whose picture is here without its drawing is read again: its drawing
             // comes first, its picture later, and closing the viewer in between dropped the one
             // and kept the other, so Measure never came on it again (#348).
             let path = &listing.files[i].path;
             let lost = crate::cad::is_cad(path) && matches!(self.full.get(&i), Some(Ok(_))) && !self.model.cad.drawings.contains_key(path) && !self.comparing(path);
             let lost = lost || (i == current && pages_missing);
+            // A 3D model's picture here without its model, the same way (D317): the viewer never
+            // shows that picture of a model, so it goes, and the file is read as when first opened.
+            if crate::model::is_model(path) && matches!(self.full.get(&i), Some(Ok(_))) && !self.model.meshes.contains_key(path) {
+                self.full.remove(&i);
+            }
             // A drawing not prepared in advance, its pictures over the memory of the drawings
             // held (M15.1B): asked for again only when shown.
             let later = i != current && self.model.cad.not_ahead.contains(path);
@@ -425,6 +460,7 @@ impl App {
         self.compare_left(current);
         let mut chosen = None;
         if let Some(response) = self.model_view(ui) {
+            self.name_shown(&response, current, egui::Role::Image);
             if response.double_clicked() {
                 self.viewer_double_click(ui.ctx(), self.measure_in_use());
             }
@@ -451,6 +487,7 @@ impl App {
         if let Some((tex, held)) = shown {
             let rect = ui.available_rect_before_wrap();
             let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+            self.name_shown(&response, current, egui::Role::Image);
             // A PDF: its pages one under the other (PDF35).
             #[cfg(feature = "pdf")]
             let column = held.is_none() && self.pdf_column(ui, &response, current);
@@ -488,6 +525,14 @@ impl App {
         }
     }
 
+    /// What shows the file at `current` (`response`), which Tab reaches: a screen reader says the
+    /// file's name, it said "Unknown".
+    pub(crate) fn name_shown(&self, response: &egui::Response, current: usize, role: egui::Role) {
+        let name = self.files().get(current).map_or("", |f| crate::source::name(&f.path));
+        response.widget_info(|| egui::WidgetInfo::labeled(role, true, name));
+        response.ctx.data_mut(|d| d.insert_temp(egui::Id::unique("viewer-shown"), response.id));
+    }
+
     /// In place of a picture not shown: a card of what it needs (an engine, the additional
     /// formats, Open anyway), the start of its error, or the wait while it is read.
     fn viewer_card(&mut self, ui: &mut egui::Ui, current: usize) {
@@ -506,7 +551,7 @@ impl App {
             Some(Err(e)) if e == crate::decode::MAGICK_MISSING && crate::magick_addon::offered().is_some() => self.magick_card(ui),
             // Not opened by its own reader, without the additional formats: its true error, and
             // their download under it as a last try.
-            Some(Err(e)) if self.files().get(current).is_some_and(|f| crate::magick_addon::may_help(&f.path, e)) => {
+            Some(Err(e)) if self.files().get(current).is_some_and(|f| self.magick_may_help(&f.path, e)) => {
                 let error = self.viewer_error().unwrap_or_default();
                 self.magick_try(ui, &error);
             }
@@ -574,12 +619,12 @@ impl App {
             (false, false, false, false)
         } else {
             ui.input(|i| {
-                let key = |k| i.key_pressed(k) && !i.modifiers.command;
+                let key = |k| plain_press(i, k);
                 (key(Key::Plus) || key(Key::Equals), key(Key::Minus), key(Key::Num0), key(Key::Num1))
             })
         };
         let pointer = response.hover_pos().map(|p| ((p - rect.center()) * ppp).into());
-        let drag = response.dragged().then(|| (response.drag_delta() * ppp).into());
+        let drag = crate::input_hook::drag_moved(ui, response).map(|d| (d * ppp).into());
         let input = zoom::Input { wheel, pinch, zoom_in, zoom_out, fitted, actual, ask, pointer, drag };
         let view = zoom::step(zoom::View { zoom: self.zoom, pan: self.pan.into() }, input, t.into(), per, bounds);
         (self.zoom, self.pan) = (view.zoom, view.pan.into());
@@ -687,13 +732,29 @@ fn wheel_events(events: &[egui::Event], wheel_zoom: bool) -> (f32, f32, f32) {
     (wheel, next, pinch)
 }
 
-/// Notches of a wheel event, up positive: a mouse gives lines, a touchpad points.
+/// The presses of `key` in this pass, each with Ctrl, Shift and Alt as they were at the press: at
+/// the end of a slow frame (`InputState::modifiers`) they may be up already, or down for the next key.
+pub(crate) fn presses(i: &egui::InputState, key: Key) -> impl Iterator<Item = egui::Modifiers> {
+    i.events.iter().filter_map(move |e| match e {
+        egui::Event::Key { key: k, pressed: true, modifiers, .. } if *k == key => Some(*modifiers),
+        _ => None,
+    })
+}
+
+/// `key` pressed in this pass without Ctrl, which with +, − and 0 is the size of the interface.
+pub(crate) fn plain_press(i: &egui::InputState, key: Key) -> bool {
+    presses(i, key).any(|m| !m.command)
+}
+
+/// Notches of a wheel event, up positive: a mouse gives lines, a touchpad points. Fifty at most, and
+/// none of what is no number: `wheel_go` counts them down one by one (audit V30b.d8).
 pub(crate) fn notches(unit: egui::MouseWheelUnit, delta: egui::Vec2) -> f32 {
-    match unit {
+    let n = match unit {
         egui::MouseWheelUnit::Line => delta.y,
         egui::MouseWheelUnit::Point => delta.y / 50.0,
         egui::MouseWheelUnit::Page => delta.y * 3.0,
-    }
+    };
+    if n.is_nan() { 0.0 } else { n.clamp(-50.0, 50.0) }
 }
 
 /// Ctrl+S (Save) or Ctrl+Shift+S (Save copy) pressed this pass, taken from the input: the same
@@ -749,6 +810,50 @@ fn speed_key(key: Key, physical: Option<Key>) -> i32 {
 mod tests {
     use super::*;
     use egui::{Event, Modifiers};
+
+    /// Audit N44.d1: Space and Enter on the picture reached with Tab are the viewer's, as on a
+    /// picture not reached: egui took them as a click on it, and nothing happened.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn space_on_the_picture_goes_to_the_next() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("viewer::tests::space_on_the_picture_goes_to_the_next") {
+            return;
+        }
+        let mut h = Harness::new(&folder("viewer-tab-space", &["a.png", "b.png"]));
+        h.app.activate(0);
+        h.until(|a| a.zoom_of == Some(0) && a.full.contains_key(&1), "a.png shown");
+        // The picture is what covers the middle of the window, not a bar.
+        let middle = h.ctx.content_rect().center();
+        let on_picture = |h: &Harness| h.ctx.memory(|m| m.focused()).and_then(|id| h.ctx.read_response(id)).is_some_and(|r| r.rect.contains(middle));
+        for _ in 0..60 {
+            if on_picture(&h) {
+                break;
+            }
+            h.key(Key::Tab);
+            h.frame(Vec::new());
+        }
+        assert!(on_picture(&h), "Tab never reached the picture");
+        h.key(Key::Space);
+        h.frame(Vec::new());
+        assert_eq!(h.app.viewing, Some(1), "Space on the picture did nothing");
+    }
+
+    /// Audit V30b.d8: one turn of the wheel, whatever the driver says of it, is so many notches at
+    /// most, and one that is no number is none: `wheel_go` changed file once for each, without end
+    /// for an infinite one or one so large that a notch less left it as it was.
+    #[test]
+    fn a_turn_of_the_wheel_is_a_few_notches() {
+        use egui::MouseWheelUnit::{Line, Page, Point};
+        for unit in [Line, Page, Point] {
+            for delta in [f32::INFINITY, f32::NEG_INFINITY, f32::MAX, 3.0e7, 1.0e4] {
+                let n = notches(unit, egui::vec2(0.0, delta));
+                assert!(n.abs() <= 100.0 && n * delta >= 0.0, "{unit:?} {delta}: {n}");
+            }
+            assert_eq!(notches(unit, egui::vec2(0.0, f32::NAN)), 0.0, "{unit:?}");
+        }
+        assert_eq!([notches(Line, egui::vec2(0.0, -2.0)), notches(Point, egui::vec2(0.0, 75.0)), notches(Page, egui::vec2(0.0, 1.0))], [-2.0, 1.5, 3.0]);
+    }
 
     /// Audit 4.11: what a frame of the viewer asks of the images it moves among (`prefetch_full`
     /// and the window's title, at every frame: 30 to 60 a second while a video plays) does not
@@ -815,6 +920,67 @@ mod tests {
         assert!(h.app.pending.contains(&1), "the large PDF not asked for when shown");
     }
 
+    /// Audit 24/12 C.4: moving among the pictures around STEP, IGES and BREP models never starts the
+    /// CAD engine (here a pretend one, which works until it is told to end), and the pictures are
+    /// read; a model starts it once it is the file shown, is shown when read, and is not read again
+    /// from the picture next to it.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_cad_model_is_read_only_when_shown() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        let scratch = crate::test_folders::Scratch::new("eyecansee-viewer-cad-near");
+        let engine = crate::occt::tests::fake(&scratch);
+        if own_folder_with("viewer::tests::a_cad_model_is_read_only_when_shown", &[("EYECANSEE_OCCT", engine.as_os_str())]) {
+            return;
+        }
+        let names = ["a.png", "b.step", "c.png", "d.igs", "e.brep", "f.png"];
+        let folder = folder("viewer-c4", &["a.png", "c.png", "f.png"]);
+        let mut h = Harness::new(&folder);
+        // The model is what the engine does: it notes its start, waits for `go` (20 s at most), then
+        // gives a triangle. No frame of the window from here on: the grid's thumbnails start it too.
+        let model = "echo started >> \"$2.seen\"\necho 'eyecansee-occt-engine 1'\n\
+            n=0\nwhile [ ! -e \"$2.go\" ] && [ $n -lt 400 ]; do sleep 0.05; n=$((n+1)); done\n\
+            printf 'ok 3 1 0\\n'\nhead -c 14 /dev/zero\nprintf '\\200\\077'\nhead -c 14 /dev/zero\nprintf '\\200\\077'\nhead -c 4 /dev/zero\n\
+            head -c 4 /dev/zero\nprintf '\\001\\000\\000\\000\\002\\000\\000\\000'\n";
+        for name in ["b.step", "d.igs", "e.brep"] {
+            std::fs::write(folder.join(name), model).unwrap();
+        }
+        let dir = h.app.dir.clone();
+        let files = names.map(|n| crate::source::File { path: format!("{dir}{n}"), size: std::fs::metadata(folder.join(n)).unwrap().len(), modified: String::new() }).to_vec();
+        h.app.listings.insert(dir, Ok(crate::source::Listing { files, ..Default::default() }));
+        h.app.full.clear();
+        h.app.pending.clear();
+        let show = |h: &mut Harness, i: usize| {
+            h.app.viewing = Some(i);
+            h.app.prefetch_full(i);
+        };
+        let read = |h: &mut Harness, i: usize| {
+            let wait = crate::test_wait::Wait::within(crate::test_wait::SECS);
+            while !h.app.full.contains_key(&i) {
+                wait.check(|| format!("{} read, asked for: {:?}", names[i], h.app.pending));
+                h.app.receive(&h.ctx.clone());
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(h.app.full[&i].is_ok(), "{}: {:?}", names[i], h.app.full[&i].as_ref().err());
+        };
+        let started = |i: usize| std::fs::read_to_string(folder.join(format!("{}.seen", names[i]))).map_or(0, |s| s.lines().count());
+        for i in [0, 2, 5, 2] {
+            show(&mut h, i);
+            assert!([1, 3, 4].iter().all(|m| !h.app.pending.contains(m)), "a model asked for from {}: {:?}", names[i], h.app.pending);
+            read(&mut h, i);
+        }
+        assert_eq!([started(1), started(3), started(4)], [0; 3], "the engine started for a model nobody opened");
+        show(&mut h, 1);
+        assert!(h.app.pending.contains(&1) && !h.app.pending.contains(&3), "from the model shown: {:?}", h.app.pending);
+        std::fs::write(folder.join("b.step.go"), "").unwrap();
+        read(&mut h, 1);
+        assert!(!h.app.pending.contains(&1) && h.app.viewed_mesh().is_some(), "the model not shown once read");
+        show(&mut h, 2);
+        show(&mut h, 1);
+        assert!(!h.app.pending.contains(&1) && h.app.viewed_mesh().is_some(), "the model read again from the picture next to it");
+        assert_eq!([started(1), started(3), started(4)], [1, 0, 0]);
+    }
+
     /// M15.1B: a drawing near the one shown not prepared in advance (its pictures over the memory
     /// of the drawings held) is never an error for the user: nothing kept for it, no message, not
     /// asked for again while it is a neighbour, asked for once it is shown; the same when the
@@ -844,6 +1010,8 @@ mod tests {
             h.app.tx.send(crate::loader::Msg::Loaded { generation, index: 1, thumb: false, image: Err(crate::view_memory::NOT_AHEAD.into()), halves: Vec::new() }).unwrap();
             h.app.receive(&h.ctx.clone());
             assert!(!h.app.full.contains_key(&1), "kept for the drawing not prepared: {:?}", h.app.full.get(&1).map(|r| r.as_ref().err()));
+            // Otherwise "asked for again" below would be the request of before.
+            assert!(!h.app.pending.contains(&1), "still waited for once answered");
         };
         not_ahead(&mut h);
         h.app.prefetch_full(0);
@@ -902,6 +1070,39 @@ mod tests {
         same(&h, "a file renamed");
         h.app.marked.clear();
         same(&h, "no marks");
+    }
+
+    /// Audit V.2 of the 0.80.0: in a folder with encrypted files, the files the viewer moves among
+    /// are found once, not at every frame, marked or not; after every change of the listing they
+    /// are those of now: a file renamed into an encrypted one, the order changed, a file deleted.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_encrypted_files_are_left_out_once() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("viewer::tests::the_encrypted_files_are_left_out_once") {
+            return;
+        }
+        let mut h = Harness::new(&folder("among-encrypted", &["a.png", "b.png.age", "c.png", "d.png", "e.png", "f.png.age"]));
+        h.until(|app| app.files().len() == 6 && app.listing_pending.is_empty(), "six files");
+        // The files moved among, by name, and whether two calls give the very same list.
+        let seen = |h: &Harness| {
+            let (Among::Marked(a), Among::Marked(b)) = (h.app.viewer_set(), h.app.viewer_set()) else { panic!("the whole folder") };
+            (a.iter().map(|&i| crate::source::name(&h.app.files()[i].path).to_string()).collect::<Vec<_>>().join(" "), Arc::ptr_eq(&a, &b))
+        };
+        let path = |h: &Harness, name: &str| format!("{}{name}", h.app.dir);
+        h.app.viewing = Some(0);
+        assert_eq!(seen(&h), ("a.png c.png d.png e.png".into(), true));
+        h.app.renamed(&path(&h, "d.png"), &path(&h, "d.png.age"));
+        assert_eq!(seen(&h), ("a.png c.png e.png".into(), true), "renamed into an encrypted one");
+        h.app.set_sort(crate::settings::SortBy::Name, true);
+        assert_eq!(seen(&h), ("e.png c.png a.png".into(), true), "the order the other way");
+        h.app.remove_item(&path(&h, "c.png"), false);
+        assert_eq!(seen(&h), ("e.png a.png".into(), true), "a file deleted");
+        for name in ["a.png", "b.png.age", "e.png"] {
+            h.app.marked.insert(path(&h, name));
+        }
+        h.app.viewing = h.app.files().iter().position(|f| f.path.ends_with("a.png"));
+        assert_eq!(seen(&h), ("e.png a.png".into(), true), "three marked, one encrypted");
     }
 
     fn key(key: Key, pressed: bool, modifiers: Modifiers) -> Event {
@@ -1024,20 +1225,25 @@ mod tests {
         h.key(crate::audit_family_1::enter());
         h.until(|app| app.saving.is_empty() && !app.turn_unsaved(), "saved");
         assert!(crate::pano::detect(&std::fs::read(&file).unwrap()).is_none(), "the panorama saved upside down kept its tags");
-        h.until(|app| app.zoom_of == Some(0) && app.full.contains_key(&0), "a.jpg shown again");
-        for _ in 0..10 {
-            h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(30));
-        }
-        assert!(!h.app.sphere_shown(), "the panorama saved upside down shown as a sphere");
+        // Flat, and from then on never a sphere, until the readings asked for have ended and all they
+        // sent has been taken: whether it is a panorama comes with its picture (`Msg::Pano`).
+        let stays_flat = |h: &mut Harness, what: &str| {
+            h.until(|app| app.zoom_of == Some(0) && app.full.contains_key(&0) && !app.sphere_shown(), &format!("{what}, flat"));
+            let wait = crate::test_wait::Wait::new();
+            loop {
+                let ended = h.app.pending.is_empty() && h.app.loader.as_ref().unwrap().full_ended();
+                h.frame(Vec::new());
+                assert!(!h.app.sphere_shown(), "{what}, flat and then a sphere again");
+                if ended {
+                    break;
+                }
+                wait.check(|| "the pictures read".into());
+            }
+        };
+        stays_flat(&mut h, "the panorama saved upside down");
         h.app.close_viewer();
         h.app.activate(0);
-        h.until(|app| app.zoom_of == Some(0) && app.full.contains_key(&0), "a.jpg opened again");
-        for _ in 0..10 {
-            h.frame(Vec::new());
-            std::thread::sleep(std::time::Duration::from_millis(30));
-        }
-        assert!(!h.app.sphere_shown(), "opened again, shown as a sphere");
+        stays_flat(&mut h, "opened again");
     }
 
     /// Audit 17/11 4.13: the zoom and the pan of the viewer after the keys, the wheel and the pinch
@@ -1097,6 +1303,208 @@ mod tests {
             "0: None 1500.000 1000.000",
         ];
         assert_eq!(seen, expected);
+    }
+
+    /// The loader's answers in the hands of the test, as from a slow disk: the app gets them when
+    /// the test gives them, in the order they came.
+    struct Slow {
+        from: std::sync::mpsc::Receiver<crate::loader::Msg>,
+        to: std::sync::mpsc::Sender<crate::loader::Msg>,
+    }
+
+    impl Slow {
+        fn new(app: &mut App) -> Self {
+            let (to, rx) = std::sync::mpsc::channel();
+            Slow { from: std::mem::replace(&mut app.rx, rx), to }
+        }
+
+        /// The answers before the first that `is` go to the app; that one is held back, and given
+        /// here.
+        fn next(&self, is: impl Fn(&crate::loader::Msg) -> bool) -> crate::loader::Msg {
+            loop {
+                let m = self.from.recv_timeout(crate::test_wait::limit(crate::test_wait::SECS)).expect("the loader's answer waited for");
+                if is(&m) {
+                    return m;
+                }
+                self.to.send(m).unwrap();
+            }
+        }
+
+        /// The model or the drawing of the file `i`, which comes before its picture.
+        fn its(&self, i: usize) -> crate::loader::Msg {
+            use crate::loader::Msg;
+            self.next(|m| matches!(m, Msg::Mesh { index, .. } | Msg::Drawing { index, .. } if *index == i))
+        }
+
+        /// The picture of the file `i` for the viewer.
+        fn picture(&self, i: usize) -> crate::loader::Msg {
+            self.next(|m| matches!(m, crate::loader::Msg::Loaded { index, thumb: false, .. } if *index == i))
+        }
+
+        fn give(&self, m: crate::loader::Msg) {
+            self.to.send(m).unwrap();
+        }
+
+        /// Every answer come so far goes to the app.
+        fn rest(&self) {
+            self.from.try_iter().for_each(|m| self.give(m));
+        }
+    }
+
+    /// When the viewer is left, for `closed_before_its_picture`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Left {
+        /// Between the model and its picture, which comes with the grid shown.
+        BeforeItsPicture,
+        /// The same, and the file is opened again before its picture comes.
+        OpenedAgainBeforeIt,
+        /// The same, the file read as a neighbour of the picture shown.
+        AsANeighbour,
+        /// Before both come.
+        BeforeBoth,
+    }
+
+    /// D317, as #348 for a drawing: the loader sends a 3D model first and its picture later, and
+    /// leaving the viewer in between dropped the model and kept the picture that came after: opened
+    /// again, the model was that picture, flat, never read again. It is read again, once, and that
+    /// picture is not shown meanwhile; a drawing is read again too, and a panorama is a sphere
+    /// again. What comes with the viewer closed is not kept, picture and all (24/12). The answers
+    /// of the loader are given one at a time (`Slow`), no waiting on times.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn closed_before_its_picture_a_model_is_read_again() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("viewer::tests::closed_before_its_picture_a_model_is_read_again") {
+            return;
+        }
+        let cases = [Left::BeforeItsPicture, Left::OpenedAgainBeforeIt, Left::AsANeighbour, Left::BeforeBoth];
+        let mut flat = Vec::new();
+        for (k, (name, left)) in ["a.obj", "c.dxf", "p.jpg"].into_iter().flat_map(|n| cases.map(|c| (n, c))).enumerate() {
+            // Made up: one triangle, one line.
+            let dir = folder(&format!("viewer-d317-{k}"), &["b.png"]);
+            std::fs::write(dir.join("a.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+            std::fs::write(dir.join("c.dxf"), "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n10\n21\n10\n0\nENDSEC\n0\nEOF\n").unwrap();
+            std::fs::write(dir.join("p.jpg"), panorama_jpeg()).unwrap();
+            let mut h = Harness::new(&dir);
+            h.until(|a| a.files().len() == 4, "the files listed");
+            h.app.watcher = None;
+            let slow = Slow::new(&mut h.app);
+            let i = h.app.files().iter().position(|f| f.path.ends_with(name)).unwrap();
+            let path = h.app.files()[i].path.clone();
+            let whole = |a: &App| a.model.meshes.contains_key(&path) || a.model.cad.drawings.contains_key(&path) || a.pano.read.contains_key(&path);
+            let open = |h: &mut Harness, i: usize| {
+                h.app.activate(i);
+                h.frame(Vec::new());
+            };
+            let close = |h: &mut Harness| {
+                h.key(Key::Escape);
+                h.frame(Vec::new());
+                assert!(h.app.viewing.is_none(), "{name}, {left:?}: Esc did not go back to the grid");
+            };
+            let give = |h: &mut Harness, m: crate::loader::Msg| {
+                slow.give(m);
+                h.frame(Vec::new());
+            };
+            open(&mut h, if left == Left::AsANeighbour { i.abs_diff(1) } else { i });
+            assert!(h.app.pending.contains(&i), "{name}, {left:?}: not asked for: {:?}", h.app.pending);
+            if left == Left::BeforeBoth {
+                close(&mut h);
+            }
+            give(&mut h, if name == "p.jpg" { slow.next(|m| matches!(m, crate::loader::Msg::Pano(p, _) if *p == path)) } else { slow.its(i) });
+            if left != Left::BeforeBoth {
+                assert!(whole(&h.app), "{name}, {left:?}: what came before its picture not kept");
+                close(&mut h);
+            }
+            if left == Left::OpenedAgainBeforeIt {
+                open(&mut h, i);
+            }
+            // A model's picture alone, which the viewer would show as a picture: never there once
+            // a frame is drawn. (A drawing's is how the drawing looks: it stays while it is read.)
+            let alone = |a: &App| name == "a.obj" && a.viewing == Some(i) && !whole(a) && matches!(a.full.get(&i), Some(Ok(_)));
+            give(&mut h, slow.picture(i));
+            if h.app.viewing.is_none() {
+                assert!(!whole(&h.app) && h.app.full.is_empty(), "{name}, {left:?}: kept with the viewer closed");
+            }
+            let mut seen_alone = alone(&h.app);
+            open(&mut h, i);
+            seen_alone |= alone(&h.app);
+            // Here whole, or asked for again.
+            if seen_alone || (!whole(&h.app) && !h.app.pending.contains(&i)) {
+                flat.push(format!("{name}, {left:?}"));
+                continue;
+            }
+            // Read again once, not at every picture of it that comes.
+            let wait = crate::test_wait::Wait::new();
+            let read = |a: &App| whole(a) && a.pending.is_empty() && matches!(a.full.get(&i), Some(Ok(_)));
+            while !read(&h.app) {
+                wait.check(|| format!("{name}, {left:?}: read again, asked for {:?}", h.app.pending));
+                slow.rest();
+                h.frame(Vec::new());
+                assert!(!alone(&h.app), "{name}, {left:?}: its picture alone while it is read again");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            for _ in 0..5 {
+                slow.rest();
+                h.frame(Vec::new());
+            }
+            assert!(read(&h.app), "{name}, {left:?}: asked for again once read: {:?}", h.app.pending);
+            assert_eq!(h.app.viewed_mesh().is_some(), name == "a.obj", "{name}, {left:?}: the model not shown as a model");
+        }
+        assert!(flat.is_empty(), "left with its picture alone, never read again: {flat:?}");
+    }
+
+    /// D317 for a STEP model, read by the CAD engine (here a pretend one): left between the model
+    /// and its picture, it is not read again from the picture next to it (audit 24/12 C.4: the
+    /// engine may work for two minutes), and is read again once it is the file shown.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn closed_before_its_picture_a_cad_model_is_read_again_when_shown() {
+        use crate::audit_family_1::{Harness, folder, own_folder_with};
+        let scratch = crate::test_folders::Scratch::new("eyecansee-viewer-cad-left");
+        let engine = crate::occt::tests::fake(&scratch);
+        if own_folder_with("viewer::tests::closed_before_its_picture_a_cad_model_is_read_again_when_shown", &[("EYECANSEE_OCCT", engine.as_os_str())]) {
+            return;
+        }
+        let folder = folder("viewer-d317-cad", &["a.png"]);
+        let mut h = Harness::new(&folder);
+        // The model is what the engine does: it notes its start, then gives a triangle. No frame of
+        // the window from here on: the grid's thumbnails start it too.
+        let model = "echo started >> \"$2.seen\"\necho 'eyecansee-occt-engine 1'\n\
+            printf 'ok 3 1 0\\n'\nhead -c 14 /dev/zero\nprintf '\\200\\077'\nhead -c 14 /dev/zero\nprintf '\\200\\077'\nhead -c 4 /dev/zero\n\
+            head -c 4 /dev/zero\nprintf '\\001\\000\\000\\000\\002\\000\\000\\000'\n";
+        std::fs::write(folder.join("b.step"), model).unwrap();
+        let dir = h.app.dir.clone();
+        let files = ["a.png", "b.step"].map(|n| crate::source::File { path: format!("{dir}{n}"), size: std::fs::metadata(folder.join(n)).unwrap().len(), modified: String::new() }).to_vec();
+        h.app.listings.insert(dir, Ok(crate::source::Listing { files, ..Default::default() }));
+        h.app.full.clear();
+        h.app.pending.clear();
+        let slow = Slow::new(&mut h.app);
+        let show = |h: &mut Harness, i: usize| {
+            h.app.viewing = Some(i);
+            h.app.prefetch_full(i);
+        };
+        let give = |h: &mut Harness, m: crate::loader::Msg| {
+            slow.give(m);
+            h.app.receive(&h.ctx.clone());
+        };
+        let started = || std::fs::read_to_string(folder.join("b.step.seen")).map_or(0, |s| s.lines().count());
+        show(&mut h, 1);
+        give(&mut h, slow.its(1));
+        assert!(h.app.viewed_mesh().is_some(), "the model not shown once read");
+        h.app.close_viewer();
+        give(&mut h, slow.picture(1));
+        assert_eq!(started(), 1);
+        // From the picture next to it: not read again, the engine not started.
+        show(&mut h, 0);
+        assert!(!h.app.pending.contains(&1), "the model asked for from the picture next to it: {:?}", h.app.pending);
+        // Shown: read again, once.
+        show(&mut h, 1);
+        assert!(h.app.pending.contains(&1), "the model left with its picture alone not read again when shown");
+        give(&mut h, slow.its(1));
+        give(&mut h, slow.picture(1));
+        show(&mut h, 1);
+        assert!(h.app.viewed_mesh().is_some() && h.app.pending.is_empty(), "the model not shown, or asked for again: {:?}", h.app.pending);
+        assert_eq!(started(), 2);
     }
 
     /// A JPEG of 64 × 32 whose XMP says it is a whole equirectangular panorama.

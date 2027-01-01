@@ -2,9 +2,11 @@
 //! hello, then the answers, passed on to the request waiting for them (`super::Engine`).
 
 use std::io::{BufRead, Read};
-use std::sync::mpsc::Sender;
 
 use super::{Answer, HELLO, MAX_LINE, MAX_PAGES, MAX_SIDE, PageSize, Said};
+
+/// The most characters kept of what the engine says of an error.
+const MAX_WORDS: usize = 400;
 
 /// A line the engine says, added to `line`: at most `MAX_LINE` bytes, one longer is an error once
 /// that much is read (C.1, audit 15/12). As `BufRead::read_line`, 0 at the end.
@@ -16,20 +18,55 @@ pub(crate) fn read_line(output: &mut impl BufRead, line: &mut String) -> std::io
     Ok(n)
 }
 
-/// Reads what the engine says and passes it on, until it ends or says something wrong.
-pub(super) fn listen(mut output: impl BufRead, tx: &Sender<Said>) {
+/// Reads what the engine says and passes it on with `pass` (false: nobody is there any more), until
+/// it ends or says something wrong. Nothing more is read until `pass` returns.
+pub(super) fn listen(mut output: impl BufRead, pass: impl Fn(Said) -> bool) {
     let mut line = String::new();
     let hello = read_line(&mut output, &mut line).is_ok_and(|_| line.trim_end() == HELLO);
-    let said = if hello { Said::Ready } else { Said::Gone(format!("not the PDF engine this EyeCanSee knows: {:?}", line.trim_end())) };
-    if tx.send(said).is_err() || !hello {
+    let said = if hello { Said::Ready } else { Said::Gone(short(&format!("not the PDF engine this EyeCanSee knows: {:?}", line.trim_end()))) };
+    if !pass(said) || !hello {
         return;
     }
     loop {
-        let said = next(&mut output);
+        let said = match next(&mut output) {
+            Said::Error(code, detail) => Said::Error(short(&code), short(&detail)),
+            Said::Gone(why) => Said::Gone(short(&why)),
+            answer => answer,
+        };
         let gone = matches!(said, Said::Gone(_));
-        if tx.send(said).is_err() || gone {
+        if !pass(said) || gone {
             return;
         }
+    }
+}
+
+/// What the engine says of an error, which may be words of the file: on one line, its control
+/// characters as spaces, and not past `MAX_WORDS` characters (M30.d7, audit 30/12).
+fn short(s: &str) -> String {
+    s.chars().take(MAX_WORDS).map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
+/// Whether `a` is what the request `words` asks: an answer of its kind, a picture no larger than the
+/// side asked but for a pixel of rounding (M30.1, M30.3, audit 30/12).
+pub(super) fn as_asked(words: &str, a: &Answer) -> bool {
+    let mut words = words.split(' ');
+    match (words.next().unwrap_or_default(), a) {
+        (_, Answer::Unknown)
+        | ("pages" | "unlock", Answer::Pages(_))
+        | ("sizes", Answer::Sizes(_))
+        | ("chars", Answer::Chars(_))
+        | ("text", Answer::Text(_))
+        | ("find", Answer::Found(_))
+        | ("layers", Answer::Layers(_))
+        | ("permissions", Answer::Permissions { .. })
+        | ("writable", Answer::Writable(_))
+        | ("rebuild", Answer::Pdf { .. }) => true,
+        // `render <page> <side> …`.
+        ("render", Answer::Image(i)) => {
+            let side = words.nth(1).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0).clamp(1, MAX_SIDE);
+            i.width().max(i.height()) <= side + 1
+        }
+        _ => false,
     }
 }
 

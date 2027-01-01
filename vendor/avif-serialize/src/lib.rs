@@ -443,7 +443,8 @@ impl Aviffy {
         self
     }
 
-    /// Set an ICC colour profile, written as a `colr` box of type `prof` next to the `nclx` one.
+    /// Set an ICC colour profile, written as a `colr` box of type `prof`; the `nclx` one is there too
+    /// only when it is not the default.
     #[inline]
     pub fn set_icc_profile(&mut self, icc: Vec<u8>) -> &mut Self {
         self.icc = Some(icc);

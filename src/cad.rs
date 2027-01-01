@@ -4,11 +4,9 @@
 //! The entities' points are in `cad_shape`, units and sizes in `cad_units`.
 // ponytail: one picture of the whole drawing; zooming in shows its pixels, not new detail
 
-use std::io::Cursor;
-
 use acadrust::entities::{Dimension, EntityType};
 use acadrust::types::{Color, Vector3};
-use acadrust::{CadDocument, DwgReader, DxfError, DxfReader};
+use acadrust::{CadDocument, DxfError};
 
 use crate::cad_geom::{self, Affine, P};
 use crate::cad_shape::{boundary, shape};
@@ -104,7 +102,8 @@ pub enum Baseline {
 
 #[derive(Clone, Debug, Default)]
 pub struct Drawing {
-    pub items: Vec<Item>,
+    /// Shared by its copies with other layers (`with_layers`).
+    pub items: std::sync::Arc<Vec<Item>>,
     /// The layouts (paper space) with something on them, by name, in their tab order.
     pub sheets: Vec<(String, std::sync::Arc<Drawing>)>,
     pub(crate) points: usize,
@@ -122,7 +121,7 @@ pub struct Drawing {
     /// The box shown when some layers are (`Drawing::with_layers`), in place of what is drawn.
     pub(crate) frame: Option<[f64; 4]>,
     /// Its number and revision, for the line under the thumbnail (`cad_meta::summary`).
-    pub summary: Option<String>,
+    pub summary: (Option<String>, Option<String>),
     /// The centres of its circles and arcs, with their set of layers, for the measures.
     pub(crate) centres: Vec<(P, u32)>,
     /// Pictures drawn as their frame only: too many to draw (`cad_image::Pictures`, audit M.5).
@@ -153,22 +152,27 @@ fn read_as(bytes: &[u8], name: &str, sibling: crate::model::Sibling, layouts: bo
     if [".plt", ".hpgl", ".hpg", ".hgl"].iter().any(|e| lower.ends_with(e)) {
         return crate::cad_hpgl::read(bytes);
     }
-    let doc = if lower.ends_with(".dwg") {
-        DwgReader::from_stream(Cursor::new(bytes)).read().map_err(|e| not_read(name, e))?
-    } else {
-        DxfReader::from_reader(Cursor::new(bytes.to_vec())).and_then(|r| r.read()).map_err(|e| not_read(name, e))?
-    };
-    let (layers, index) = crate::cad_layers::table(&doc);
+    drawn(&document(bytes, name)?, sibling, layouts)
+}
+
+/// The document of a DWG, or of a DXF, as `acadrust` reads it.
+pub(crate) fn document(bytes: &[u8], name: &str) -> Result<CadDocument, String> {
+    crate::cad_dxf::document(bytes, name).map_err(|e| not_read(name, e))
+}
+
+/// The drawing of `doc`, as `read_as` gives it.
+pub(crate) fn drawn(doc: &CadDocument, sibling: crate::model::Sibling, layouts: bool) -> Result<Drawing, String> {
+    let (layers, index) = crate::cad_layers::table(doc);
     let index = std::rc::Rc::new(index);
-    let summary = crate::cad_meta::summary(&crate::cad_meta::props(&doc));
-    let mut d = Drawing { unit: insunits(doc.header.insertion_units), extents: extents(&doc), layers: layers.clone(), summary, ..Default::default() };
-    let fonts = std::rc::Rc::new(crate::cad_text::fonts(&doc, sibling));
-    let mut walk = Walk::new(&doc, &mut d);
+    let summary = crate::cad_meta::summary(&crate::cad_meta::props(doc));
+    let mut d = Drawing { unit: insunits(doc.header.insertion_units), extents: extents(doc), layers: layers.clone(), summary, ..Default::default() };
+    let fonts = std::rc::Rc::new(crate::cad_text::fonts(doc, sibling));
+    let mut walk = Walk::new(doc, &mut d);
     walk.sibling = sibling;
     walk.fonts = fonts.clone();
     walk.index = index.clone();
     let model: Vec<&EntityType> = doc.model_space_entities().collect();
-    let model = if model.is_empty() { unplaced(&doc) } else { model };
+    let model = if model.is_empty() { unplaced(doc) } else { model };
     let top = Context { t: Affine::IDENTITY, layer: None, color: WHITE, style: CONTINUOUS, depth: 0, set: 0 };
     for e in model {
         walk.entity(e, &top)?;
@@ -180,7 +184,7 @@ fn read_as(bytes: &[u8], name: &str, sibling: crate::model::Sibling, layouts: bo
         return Err(crate::occt_engine::empty_drawing());
     }
     if layouts {
-        d.sheets = crate::cad_layout::sheets(&doc, sibling, &fonts, (&layers[..], &index), &mut spent, &mut pictures);
+        d.sheets = crate::cad_layout::sheets(doc, sibling, &fonts, (&layers[..], &index), &mut spent, &mut pictures);
     }
     Ok(d)
 }
@@ -330,7 +334,7 @@ impl<'a> Walk<'a> {
 
     /// An item drawn, on the layers of the entity being drawn.
     fn put(&mut self, item: Item) {
-        self.out.items.push(item);
+        std::sync::Arc::make_mut(&mut self.out.items).push(item);
         self.out.on.push(self.set);
     }
 
@@ -382,10 +386,11 @@ impl<'a> Walk<'a> {
     }
 
     /// The dashes of a line type at the drawing's scale (LTSCALE) and the block's.
-    fn stroke(&self, style: Style, t: &Affine) -> Stroke {
+    fn stroke(&mut self, style: Style, t: &Affine) -> Stroke {
         let global = self.doc.header.linetype_scale;
         let global = if global.is_finite() && global > 0.0 { global } else { 1.0 };
         let dash: Vec<f64> = self.doc.line_types.get(style.linetype).map(|lt| lt.elements.iter().map(|e| e.length * global * style.scale * t.length_scale()).collect()).unwrap_or_default();
+        self.met = self.met.saturating_add(dash.len() / 16);
         // Without a gap it is a continuous line.
         let dash = if dash.iter().any(|&v| v < 0.0) && dash.iter().all(|v| v.is_finite()) { dash } else { Vec::new() };
         Stroke { dash, weight: style.weight }
@@ -401,9 +406,17 @@ impl<'a> Walk<'a> {
             (Some(b), None) => cad_geom::clip_polyline(&pts, b),
         };
         for pts in pieces.into_iter().filter(|p| p.len() >= 2) {
+            self.dashes(&stroke)?;
             self.put(Item::Line { pts, color, fill, stroke: stroke.clone() });
         }
         Ok(())
+    }
+
+    /// Every line drawn keeps its own dashes: those beyond the few of a real line type count among
+    /// the points, in the memory they take.
+    fn dashes(&mut self, stroke: &Stroke) -> Result<(), String> {
+        self.out.points += stroke.dash.len().saturating_sub(16) / 2;
+        self.points_over()
     }
 
     fn text(&mut self, t: &Affine, l: Label, color: [u8; 3]) {
@@ -429,14 +442,19 @@ impl<'a> Walk<'a> {
             }
             return;
         }
-        // A text takes the memory of a short line: counted as its two points (`entity` checks).
-        self.out.points += 2;
+        // A text takes the memory of a short line: counted as its two points, and one more every
+        // 16 letters (`entity` checks).
+        self.out.points += 2 + text.len() / 16;
         self.put(Item::Text { at, height, angle, text, color, anchor: l.anchor });
     }
 
     pub(crate) fn entity(&mut self, e: &EntityType, ctx: &Context) -> Result<(), String> {
         // Also those that draw nothing (empty texts, hidden ones) take time, placed in many blocks.
-        self.met += 1;
+        // As many steps as it is long to go through (`cad_shape::weight`), when it draws nothing too.
+        self.met = self.met.saturating_add(1);
+        if !e.common().invisible {
+            self.met = self.met.saturating_add(crate::cad_shape::weight(e));
+        }
         if self.met > share(MAX_POINTS, self.before.met) {
             return Err(crate::model_limit::too_many(crate::model_limit::DRAWING_ENTITIES, MAX_POINTS));
         }
@@ -502,6 +520,7 @@ impl<'a> Walk<'a> {
                 match self.clip {
                     Some(c) => self.draw_infinite(&inf, c),
                     None => {
+                        self.dashes(&inf.stroke)?;
                         self.infinite.push(inf);
                         Ok(())
                     }
@@ -703,6 +722,7 @@ impl<'a> Walk<'a> {
         let pts = vec![[l.base[0] + d[0] * from, l.base[1] + d[1] * from], [l.base[0] + d[0] * reach, l.base[1] + d[1] * reach]];
         let outer = std::mem::replace(&mut self.set, l.set);
         for piece in cad_geom::clip_polyline(&pts, b).into_iter().filter(|p| p.len() >= 2) {
+            self.dashes(&l.stroke)?;
             self.put(Item::Line { pts: piece, color: l.color, fill: None, stroke: l.stroke.clone() });
         }
         self.set = outer;
@@ -758,7 +778,14 @@ impl<'a> Walk<'a> {
 mod said_tests;
 
 #[cfg(test)]
+pub(crate) mod heavy_tests;
+
+#[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
+    use acadrust::{DwgReader, DxfReader};
+
     use super::*;
 
     const DXF: &str = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n62\n1\n10\n0\n20\n0\n30\n0\n11\n100\n21\n50\n31\n0\n0\nCIRCLE\n8\n0\n10\n50\n20\n25\n30\n0\n40\n10\n0\nTEXT\n8\n0\n10\n5\n20\n5\n30\n0\n40\n3\n1\nA & B\n0\nENDSEC\n0\nEOF\n";
@@ -794,7 +821,7 @@ mod tests {
     #[test]
     #[ignore = "drawings of your own: EYECANSEE_CAD_SIZE"]
     fn cad_size_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_CAD_SIZE") else { return };
+        let dir = std::env::var("EYECANSEE_CAD_SIZE").expect("EYECANSEE_CAD_SIZE");
         for f in std::fs::read_dir(dir).unwrap().flatten() {
             let name = f.file_name().to_string_lossy().to_string();
             if !crate::cad_convert::can_convert(&name) {
@@ -813,7 +840,7 @@ mod tests {
     #[test]
     #[ignore = "drawings of your own: EYECANSEE_CAD"]
     fn cad_live() {
-        let (Ok(dir), Ok(out)) = (std::env::var("EYECANSEE_CAD"), std::env::var("EYECANSEE_CAD_OUT")) else { return };
+        let (dir, out) = (std::env::var("EYECANSEE_CAD").expect("EYECANSEE_CAD"), std::env::var("EYECANSEE_CAD_OUT").expect("EYECANSEE_CAD_OUT"));
         let mut failed = Vec::new();
         for sub in std::fs::read_dir(&dir).unwrap().flatten().filter(|s| s.path().is_dir()) {
             for f in std::fs::read_dir(sub.path()).unwrap().flatten() {
@@ -844,7 +871,7 @@ mod tests {
                 }
             }
         }
-        println!("failed: {failed:?}");
+        assert!(failed.is_empty(), "failed: {failed:?}");
     }
 
     #[test]
@@ -865,6 +892,30 @@ mod tests {
         assert!(read(b"0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n", "e.dxf").is_err());
         assert!(read(b"AC1032 not really", "x.dwg").is_err());
         assert!(read(&[0u8; 64], "x.dxf").is_err());
+    }
+
+    /// E.43: a DWG before R13 is said to be of another version, neither empty nor damaged, in the
+    /// viewer, in its thumbnail, as a picture and saved as DXF; its properties are none.
+    #[test]
+    fn e_43_a_dwg_before_r13_is_of_another_version() {
+        use crate::cad_convert::{Refused, Target, convert_checked};
+        for version in ["AC1006", "AC1009", "AD1009"] {
+            let file = format!("{version} made up, not a drawing");
+            let (file, said) = (file.as_bytes(), crate::occt_engine::other_version());
+            assert_eq!(read(file, "x.dwg").err().as_ref(), Some(&said), "{version}");
+            assert_eq!(read_model(file, "X.DWG", &crate::cad_image::none).err().as_ref(), Some(&said), "{version}");
+            assert_eq!(convert_checked(file, "x.dwg", Target::Dxf), Err(Refused::NotRead(said)), "{version}");
+            assert!(crate::cad_meta::meta(file, "x.dwg").is_none(), "{version}");
+        }
+    }
+
+    /// E.43: only the DWG: a DXF of R12 and before opens.
+    #[test]
+    fn e_43_a_dxf_before_r13_opens() {
+        for version in ["AC1009", "AC1006", "AC1003"] {
+            let dxf = format!("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\n{version}\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n100\n21\n50\n0\nENDSEC\n0\nEOF\n");
+            assert_eq!(read(dxf.as_bytes(), "x.dxf").unwrap().items.len(), 1, "{version}");
+        }
     }
 
     /// A DXF whose model places a block of one hidden line `placed` times (and draws a line), with
@@ -922,7 +973,7 @@ mod tests {
     #[test]
     #[ignore = "drawings of your own: EYECANSEE_CAD"]
     fn audit_d3_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_CAD") else { return };
+        let dir = std::env::var("EYECANSEE_CAD").expect("EYECANSEE_CAD");
         let mut stack = vec![std::path::PathBuf::from(dir)];
         let mut paths = Vec::new();
         while let Some(d) = stack.pop() {
@@ -973,7 +1024,7 @@ mod tests {
     #[test]
     #[ignore = "drawings of your own: EYECANSEE_CAD"]
     fn shx_pen_steps_live() {
-        let Ok(dir) = std::env::var("EYECANSEE_CAD") else { return };
+        let dir = std::env::var("EYECANSEE_CAD").expect("EYECANSEE_CAD");
         let mut stack = vec![std::path::PathBuf::from(dir)];
         let mut most = 0;
         while let Some(d) = stack.pop() {
@@ -1009,20 +1060,14 @@ mod tests {
         println!("PEN most: {most}");
     }
 
-    /// Audit 6.6: one INSERT that repeats a block of one TEXT in 32767 rows and 32767 columns (the
-    /// most a DXF can say; 65535 in a DWG): a thousand million texts, which `MAX_POINTS` does not
-    /// count (only the points of the lines). It must be refused before the memory is full.
-    /// `AUDIT_N` = fewer rows and columns, to measure how time and memory grow. Run alone, with a
-    /// ceiling on the memory.
+    /// Audit 6.6: one INSERT that repeats a block of one TEXT over the most things placed (a DXF
+    /// can say 32767 rows and columns, a DWG 65535). Refused by that cap; here a little over it,
+    /// so that without the cap the test fails, not the memory.
     #[test]
     fn audit_6_6_dxf_insert() {
-        let n: u32 = std::env::var("AUDIT_N").ok().and_then(|v| v.parse().ok()).unwrap_or(32767);
         let block = "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n8\n0\n2\nK\n70\n0\n10\n0\n20\n0\n30\n0\n3\nK\n0\nTEXT\n8\n0\n10\n0\n20\n0\n30\n0\n40\n1\n1\nA\n0\nENDBLK\n8\n0\n0\nENDSEC\n";
-        let dxf = format!("{block}0\nSECTION\n2\nENTITIES\n0\nINSERT\n8\n0\n2\nK\n10\n0\n20\n0\n30\n0\n70\n{n}\n71\n{n}\n44\n2\n45\n2\n0\nENDSEC\n0\nEOF\n");
-        println!("DXF of {} bytes, {n} x {n} texts", dxf.len());
-        let t = std::time::Instant::now();
-        let r = read(dxf.as_bytes(), "a.dxf");
-        println!("ended in {:.2?}: {:?}", t.elapsed(), r.as_ref().map(|d| d.items.len()));
-        assert!(r.is_err());
+        let dxf = format!("{block}0\nSECTION\n2\nENTITIES\n0\nINSERT\n8\n0\n2\nK\n10\n0\n20\n0\n30\n0\n70\n1001\n71\n1000\n44\n2\n45\n2\n0\nENDSEC\n0\nEOF\n");
+        let r = read(dxf.as_bytes(), "a.dxf").map(|d| d.items.len());
+        assert_eq!(r, Err(crate::model_limit::too_many(crate::model_limit::DRAWING_PLACED, crate::model::MAX_VISITS)));
     }
 }

@@ -95,8 +95,8 @@ Good to know:
 
 - **Undo** (**Ctrl + Z**) takes the image back to the size it had, in one step. Resizing again always starts from the original, so the image never loses quality twice.
 - With the image rotated by an angle (see [Rotate and crop](editor-crop.md)) the proportions stay as they are: changing them would distort it.
-- The new size goes into the saved file's metadata; the rest of the metadata is kept. An Ultra HDR photo stays HDR.
-- At most 20000 pixels a side. To resize many images at once use [Converting and resizing images](convert.md).
+- The new size goes into the saved file's metadata, with the camera, the date, the place and the rest listed in [Saving an edited image](editor-save.md). An Ultra HDR photo stays HDR.
+- At most 20000 pixels per side and 200 megapixels in all (or as many as the photo has, if more). To resize many images at once use [Converting and resizing images](convert.md).
 
 ## Moving around the image
 

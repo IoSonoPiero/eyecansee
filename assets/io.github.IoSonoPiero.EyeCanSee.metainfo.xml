@@ -2,8 +2,8 @@
 <component type="desktop-application">
   <id>io.github.IoSonoPiero.EyeCanSee</id>
   <name>EyeCanSee</name>
-  <summary>Viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor</summary>
-  <summary xml:lang="it">Visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini</summary>
+  <summary>One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are</summary>
+  <summary xml:lang="it">Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano</summary>
   <developer id="io.github.iosonopiero">
     <name>Pierluigi Montinaro</name>
   </developer>
@@ -12,8 +12,8 @@
   <launchable type="desktop-id">eyecansee.desktop</launchable>
 
   <description>
-    <p>A viewer and manager for photos, videos, 3D models, CAD drawings and PDFs, with an image editor: browse them on computers, disks, servers and phones, copy and move them from one device to another, find duplicate files, and convert images, videos, 3D models and drawings to other formats.</p>
-    <p xml:lang="it">Un visualizzatore e gestore di foto, video, modelli 3D, disegni CAD e PDF, con un editor delle immagini: sfogliali su computer, dischi, server e telefoni, copiali e spostali da un dispositivo all'altro, trova i file doppi, e converti immagini, video, modelli 3D e disegni in altri formati.</p>
+    <p>A multimedia manager for Linux and Windows. One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are: view, edit, convert and organize them, on computers, disks, servers and phones. Free and open source.</p>
+    <p xml:lang="it">Un gestore multimediale per Linux e Windows. Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano: li guardi, li modifichi, li converti e li ordini, su computer, dischi, server e telefoni. Gratuito e open source.</p>
     <ul>
       <li>Folders on the computer, external disks, USB sticks and SD cards, with cached thumbnails</li>
       <li xml:lang="it">Cartelle del computer, dischi esterni, chiavette USB e schede SD, con le miniature in cache</li>
@@ -21,14 +21,14 @@
       <li xml:lang="it">Visore con zoom, dettagli della foto (fotocamera, esposizione, data, posizione) e presentazione</li>
       <li>Copy, move, rename and delete, also between devices, with a trash on every device</li>
       <li xml:lang="it">Copia, sposta, rinomina ed elimina, anche tra dispositivi, con un cestino su ogni dispositivo</li>
-      <li>Videos with thumbnails, playback with sound, their details, and conversion with FFmpeg (MP4, MKV, WebM, H.264, HEVC, AV1, VP9…), on the graphics card when it can</li>
-      <li xml:lang="it">Video con miniature, riproduzione con l'audio, dettagli e conversione con FFmpeg (MP4, MKV, WebM, H.264, HEVC, AV1, VP9…), sulla scheda video quando può</li>
+      <li>Videos with thumbnails, playback with sound, their details, and conversion with FFmpeg (MP4, MKV, WebM, H.264, HEVC, AV1, VP9…), on the graphics card</li>
+      <li xml:lang="it">Video con miniature, riproduzione con l'audio, dettagli e conversione con FFmpeg (MP4, MKV, WebM, H.264, HEVC, AV1, VP9…), sulla scheda video</li>
       <li>3D models and CAD drawings in the grid and in the viewer, exported to other formats</li>
       <li xml:lang="it">Modelli 3D e disegni CAD nella griglia e nel visore, esportati in altri formati</li>
       <li>PDF documents in the grid and in the viewer, with text to copy and search, and printing of images and PDFs</li>
       <li xml:lang="it">Documenti PDF nella griglia e nel visore, con il testo da copiare e cercare, e stampa di immagini e PDF</li>
-      <li>Android phones and cameras opened directly over USB, much faster than through the file manager</li>
-      <li xml:lang="it">Telefoni Android e fotocamere aperti direttamente via USB, molto più veloce che dal file manager</li>
+      <li>Android phones and cameras opened directly over USB</li>
+      <li xml:lang="it">Telefoni Android e fotocamere aperti direttamente via USB</li>
       <li>SFTP, FTP and FTPS servers browsed like any folder, saved with password or SSH key</li>
       <li xml:lang="it">Server SFTP, FTP e FTPS sfogliati come qualunque cartella, salvati con password o chiave SSH</li>
       <li>Image editor: arrows, shapes, text, highlighter, numbered steps, stamps, magnifier, cover boxes, filters, crop and rotate, saved as a copy with the metadata, also on phones and servers</li>
@@ -51,7 +51,7 @@
     </screenshot>
     <screenshot>
       <image>https://raw.githubusercontent.com/IoSonoPiero/eyecansee/main/docs/screenshots/convert.png</image>
-      <caption>Saving in another format, the original and the result side by side</caption>
+      <caption>Saving in another format, the original and the result on the two sides of a line</caption>
     </screenshot>
     <screenshot>
       <image>https://raw.githubusercontent.com/IoSonoPiero/eyecansee/main/docs/screenshots/rotate.png</image>
@@ -93,6 +93,30 @@
   </provides>
 
   <releases>
+    <!-- 0.80.0: replace YYYY-MM-DD with the release date before the tag (notes/RELEASE.md, step 2). -->
+    <release version="0.80.0" date="YYYY-MM-DD">
+      <description>
+        <ul>
+          <li>Encrypt files and folders with a password, in the open age format</li>
+          <li>PDF documents: rotate, move, remove and extract pages (Ctrl+E), then save</li>
+          <li>TIFF files with several pages: extract or remove pages, turn and edit them, convert them keeping every page</li>
+          <li>Save images as PDF, also many in one file</li>
+          <li>A Print window shows each sheet before printing: scaling, position, margin and which sheets</li>
+          <li>Details view (Ctrl+2): name, type, size, resolution and date, sorted with a click on a column's title</li>
+          <li>Converting a video keeps every audio track, the subtitles where the format can hold them, and the camera's data tracks in MP4 and MOV</li>
+          <li>Clearer messages at the end of copies and other jobs</li>
+          <li>Leaving a rotated photo, Save saves at once</li>
+          <li>Closing during a long job asks first</li>
+          <li>The PDF and CAD engines are new: EyeCanSee offers to download them again</li>
+          <li>Linux: with X11 too, files can be dragged out of the window into other applications</li>
+          <li>Linux: with X11, the window opens maximized when it should</li>
+          <li>Linux: copying to a USB stick, the percentage, the time left and Cancel follow what is really written</li>
+          <li>Linux: a photo deleted from a USB stick is written to its trash before it leaves its folder</li>
+          <li>Linux: the other internal disks that are mounted have their own row under This computer</li>
+          <li>Security: huge or crafted SVG, RAW, CAD, 3D and PDF files can no longer fill the memory, close EyeCanSee or keep it busy for long, a STEP file reads only the parts in its own folder, and many other problems are fixed</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.79.0" date="2026-12-20">
       <description>
         <ul>
@@ -108,7 +132,7 @@
           <li>Ctrl+C copies the image shown, or the frame of a video, to paste it into another program</li>
           <li>EyeCanSee asks once whether to count this copy among those in use; it is off unless you say yes</li>
           <li>A file whose name says another format is saved as what it is, and rotating an MP4 or MOV keeps every track</li>
-          <li>Network folders update by themselves, and one that stops answering no longer freezes the window</li>
+          <li>Network folders update by themselves</li>
           <li>Windows: EyeCanSee is in Default apps with all its formats, and a button opens that page</li>
           <li>Windows: with the Recycle Bin turned off for a disk, Delete says the file goes for good</li>
           <li>Linux: on Wayland a file opened from the file manager brings EyeCanSee to the front</li>
@@ -125,17 +149,16 @@
           <li>Videos: the time under the pointer shows on the timeline, and . and , step one frame forward and back</li>
           <li>A picture opened from a phone or a server is not downloaded again to save it</li>
           <li>Every window that asks something can be used with the keyboard: Tab, the arrows, Enter and Space; F6 reaches Cancel of a job under way</li>
-          <li>Phones: copies and moves to the memory card now end up there, and a big file copied inside the phone no longer ends with an error or leaves EyeCanSee waiting forever</li>
+          <li>Phones: copies and moves to the memory card now end up there</li>
           <li>The left panel shows the folder last opened on each phone, server or disk, and going back to it reopens that folder</li>
-          <li>Windows: if the Vulkan driver stops EyeCanSee at startup, the next start goes back to DirectX 12 by itself</li>
-          <li>Linux: without a dedicated graphics card EyeCanSee draws with the integrated one, and a window that cannot be opened is told in a message</li>
+          <li>Linux: without a dedicated graphics card EyeCanSee draws with the integrated one</li>
           <li>Export as a 3D model keeps textures and materials in OBJ, shows its progress and can be cancelled</li>
           <li>The CAD engine is now Open CASCADE 8.0.2</li>
           <li>Messages put each sentence on a line of its own and show names and folders in bold, and lists of names can be copied whole</li>
           <li>Faster with large folders, 3D models, drawings and the editor; many fixes in saving, metadata, copies and videos</li>
           <li>Security: crafted pictures, 3D models, drawings and servers can no longer close EyeCanSee or fill the memory, and downloads are checked before they are unpacked</li>
           <li>Linux: the temporary copies of videos and of CAD models can no longer be read by other users of the computer</li>
-          <li>Linux: in rare cases a video could crash EyeCanSee while mpv first tried Vulkan decoding; mpv now goes straight to the graphics card's own decoders</li>
+          <li>Linux: mpv now goes straight to the graphics card's own decoders</li>
         </ul>
       </description>
     </release>
@@ -147,12 +170,12 @@
           <li>Videos can be rotated without being encoded again; Save frame as… saves the current frame; in full screen the controls hide until the mouse moves</li>
           <li>Convert… also converts audio files, to MP3, AAC, Opus, FLAC, WAV or Ogg Vorbis, keeping their tags and cover art; Resize in the right-click menu, with ready-made sizes</li>
           <li>Save as… lets you choose the folder; Save as, Convert and the editor can leave out the GPS position, or all the metadata</li>
-          <li>Saving DSC_0001.JPG as JPEG no longer replaces the original: names that differ only in upper or lower case count as one</li>
+          <li>Saving DSC_0001.JPG as JPEG: names that differ only in upper or lower case count as one</li>
           <li>The .xmp file of Lightroom or darktable next to a photo is read, kept in copies and goes with the photo</li>
           <li>Image editor: resize the image, rotate objects with a handle, rotate and flip a pasted piece, and File &gt; Open from clipboard</li>
           <li>CAD drawings and 3D models: Measure, a Layers panel, Compare drawings, the title block in the details, and a section view of models</li>
           <li>Thumbnails: size, dimensions, date or duration under each one</li>
-          <li>Windows: entering full screen no longer makes the screen flash; EyeCanSee now draws with DirectX 12</li>
+          <li>Windows: EyeCanSee now draws with DirectX 12</li>
           <li>A tip at startup, once a day</li>
           <li>Security: a crafted compressed glTF or GLB 3D model is now refused</li>
         </ul>

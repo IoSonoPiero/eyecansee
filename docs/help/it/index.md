@@ -53,6 +53,7 @@
 - [Eliminare e cestino](delete.md)
 - [Nuova immagine](new-image.md)
 - [Trovare i duplicati](duplicates.md)
+- [Cifrare file e cartelle](encrypt.md)
 
 ## Dispositivi e server
 
@@ -67,9 +68,9 @@
 - [Opzioni](options.md)
 - [Aggiornamenti](updates.md)
 - [Componenti aggiuntivi](components.md)
+- [Scheda video](limits.md)
 
 ## Riferimento
 
 - [Scorciatoie da tastiera](keyboard.md)
 - [Formati supportati](formats.md)
-- [Limiti noti](limits.md)

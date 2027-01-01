@@ -147,7 +147,7 @@ impl App {
     pub(super) fn editor_waits(&mut self, w: &mut Window) {
         let Some(loader) = self.loader.as_ref().filter(|_| w.waits) else { return };
         let tiff = self.page_count(&w.path).is_some() || Format::of_file(self.real_name(&w.path)) == Some(Format::Tiff);
-        if tiff && self.saving.contains(&w.path) {
+        if tiff && w.place.as_ref().is_some_and(|p| self.saving.has(&p.base, &w.path)) {
             return;
         }
         w.waits = false;
@@ -173,6 +173,13 @@ impl App {
         self.editor_original(ctx, Ok((original, preview, 0)));
     }
 
+    /// The file of the picture being opened, for its saves (`Msg::EditRead`).
+    pub(crate) fn on_edit_read(&mut self, asked: u64, bytes: Arc<Vec<u8>>, seen: crate::replace::seen::Seen) {
+        if let Some(w) = self.editor.as_mut().filter(|w| w.asked == asked) {
+            (w.bytes, w.opened) = (Some(bytes), Some(seen));
+        }
+    }
+
     pub(crate) fn editor_original(&mut self, ctx: &egui::Context, r: Result<(Arc<Original>, crate::mipmap::Halved, u64), String>) {
         let Some(w) = &mut self.editor else { return };
         // Sent before its picture (`Msg::RealName`).
@@ -188,7 +195,8 @@ impl App {
         w.full = r.as_ref().ok().map(|(original, ..)| original.clone());
         w.scaled = None;
         w.original = Some(r.map(|(original, preview, size)| (original, crate::mipmap::Picture::halved(ctx, "edit-original", preview), size)));
-        if w.history.is_some() {
+        // Nor from an error: the memory asked about first (`view_memory`), the image comes after.
+        if w.history.is_some() || !matches!(w.original, Some(Ok(_))) {
             return;
         }
         // The document starts from the image as the viewer showed it.
@@ -214,9 +222,11 @@ impl App {
 /// its start, or by the whole file when short, or with `whole`; `false` when not known. With it how
 /// many pages it has, when it is a TIFF and they can be counted: read whole, or on this computer.
 async fn found_animated(store: &crate::source::Store, path: &str, size: Option<u64>, whole: bool) -> (bool, Option<usize>) {
-    let short = size.is_none_or(|s| s <= HEAD);
-    let head = if short { store.read(path).await } else { store.read_range(path, 0, HEAD).await };
+    let short = read_whole(size);
+    let head = if short { store.read(path).await } else { start(store, path).await };
     let Ok(head) = head else { return (false, None) };
+    // Of a size not known, and its start was all of it.
+    let short = short || (head.len() as u64) < HEAD;
     let told = if short { None } else { anim::from_head(&head, &crate::inside::real_name(&head, path)) };
     let (found, pages) = match told {
         Some(true) => (true, pages_on_disk(store, path, &head).await),
@@ -230,6 +240,25 @@ async fn found_animated(store: &crate::source::Store, path: &str, size: Option<u
     };
     log!("animated {path:?}: {found} ({})", if told.is_some() { "from its start" } else { "read whole" });
     (found, pages)
+}
+
+/// Whether a file of `size` bytes is read whole at once, not only its start: only one known to be
+/// short, not of a size unknown, or that a server gives as 0.
+fn read_whole(size: Option<u64>) -> bool {
+    size.is_some_and(|s| (1..=HEAD).contains(&s))
+}
+
+/// The first `HEAD` bytes of the file `path`, all of it when it is shorter. Where a read past the
+/// end is an error (`inside::head`) its size is asked, and never more than `HEAD` bytes are read:
+/// a server that gives 0 for a size it does not know gets no read of the whole file.
+async fn start(store: &crate::source::Store, path: &str) -> Result<Vec<u8>, crate::source::Error> {
+    match store.read_range(path, 0, HEAD).await {
+        Err(e) => match store.size(path).await {
+            Ok(size) if (1..HEAD).contains(&size) => store.read_range(path, 0, size).await,
+            _ => Err(e),
+        },
+        head => head,
+    }
 }
 
 /// How many pages the file `path`, which starts with `head`, has, when it is a TIFF on this
@@ -252,6 +281,39 @@ fn fonts_aside() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file is read whole at once only when it is known to be short: of an unknown size, or one a
+    /// server gives as 0, only its start (a file of gigabytes was read whole).
+    #[test]
+    fn only_a_short_file_is_read_whole() {
+        assert!(read_whole(Some(1)) && read_whole(Some(HEAD)));
+        for size in [None, Some(0), Some(HEAD + 1)] {
+            assert!(!read_whole(size), "{size:?}");
+        }
+    }
+
+    /// A picture that could not be read at first (the memory asked about), then read: the document
+    /// starts from the picture, with its size and its widths, not from the error's 1 × 1.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_document_starts_from_the_picture_read() {
+        use crate::audit_family_1::{Harness, own_folder};
+        if own_folder("edit_page::open::tests::the_document_starts_from_the_picture_read") {
+            return;
+        }
+        let mut h = Harness::new(&super::super::defects::white("read-after-error"));
+        let mut w = Window::new("p/a.png".into(), Turn::default(), Tool::Select);
+        w.styles = vec![(crate::edit::geom::Kind::Rect, crate::edit::doc::Style { width: 0.25, ..Default::default() })];
+        h.app.editor = Some(w);
+        let ctx = h.ctx.clone();
+        h.app.editor_original(&ctx, Err(crate::view_memory::error(1 << 40)));
+        let image = image::DynamicImage::new_rgb8(64, 48);
+        let preview = crate::mipmap::Halved::of(crate::decode::preview(&image));
+        h.app.editor_original(&ctx, Ok((Arc::new(Original::with_meta(image, &[])), preview, 0)));
+        let w = h.app.editor.as_ref().unwrap();
+        assert_eq!((w.doc.crop.w, w.doc.crop.h, w.styles[0].1.width), (64.0, 48.0, 16.0));
+        assert_eq!(w.history.as_ref().map(|h| h.doc() == &w.doc), Some(true));
+    }
 
     /// Edit image… off from the grid too: an animated or multi-page file is found from its start,
     /// a large one whose start does not tell only when it may be read whole; a still one never.
@@ -278,6 +340,8 @@ mod tests {
         assert_eq!(found("moving.png", size(1), false), (true, None));
         assert_eq!(found("moving.png", None, false), (true, None));
         assert_eq!(found("pages.tif", size(2), false), (false, None));
+        // Of a size not known: only its start is read, as of one known to be long.
+        assert_eq!(found("pages.tif", None, false), (false, None));
         assert_eq!(found("pages.tif", size(2), true), (true, Some(2)), "with how many pages");
         assert_eq!(found("gone.png", None, true), (false, None));
         // The start tells that there are more, the directories on the disk how many.

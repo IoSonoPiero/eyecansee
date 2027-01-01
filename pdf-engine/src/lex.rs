@@ -3,6 +3,9 @@
 //! some keys left out or added; the values are copied byte for byte, so that what is not changed
 //! stays as the file had it.
 
+use std::borrow::Cow;
+use std::collections::HashSet;
+
 /// The deepest nesting of arrays and dictionaries followed: past it, not a dictionary we write.
 const DEPTH: usize = 64;
 
@@ -105,15 +108,39 @@ fn value_end_in(raw: &[u8], at: usize, depth: usize) -> Option<usize> {
     }
 }
 
+/// The name `k`, as written without its slash, with each `#xx` as the byte it stands for (ISO 32000,
+/// 7.3.5): `Rot#61te` is `Rotate`. A `#` without two hexadecimal digits stays.
+pub(crate) fn name(k: &[u8]) -> Cow<'_, [u8]> {
+    if !k.contains(&b'#') {
+        return Cow::Borrowed(k);
+    }
+    let digit = |at: usize| k.get(at).and_then(|&b| char::from(b).to_digit(16));
+    let (mut out, mut i) = (Vec::with_capacity(k.len()), 0);
+    while i < k.len() {
+        match (k[i], digit(i + 1), digit(i + 2)) {
+            (b'#', Some(high), Some(low)) => {
+                out.push((high * 16 + low) as u8);
+                i += 3;
+            }
+            (b, ..) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    Cow::Owned(out)
+}
+
 /// The entries of the dictionary written in `raw` (from `<<` to `>>`, white space around): each
-/// key as written, without its slash, and its value's bytes. None when it is not one.
+/// key as written, without its slash, and its value's bytes. None when it is not one, or has the
+/// same key twice (P30b.2, audit 30/12): which of the two counts, each program says its own.
 pub(crate) fn entries(raw: &[u8]) -> Option<Vec<(&[u8], &[u8])>> {
     let mut i = skip_white(raw, 0);
     if raw.get(i..i + 2)? != b"<<" {
         return None;
     }
     i += 2;
-    let mut out = Vec::new();
+    let (mut out, mut seen) = (Vec::new(), HashSet::new());
     loop {
         i = skip_white(raw, i);
         if raw.get(i..i + 2)? == b">>" {
@@ -125,21 +152,26 @@ pub(crate) fn entries(raw: &[u8]) -> Option<Vec<(&[u8], &[u8])>> {
         let key_end = token_end(raw, i + 1);
         let at = skip_white(raw, key_end);
         let end = value_end_in(raw, at, 1)?;
-        out.push((&raw[i + 1..key_end], &raw[at..end]));
+        let key = &raw[i + 1..key_end];
+        if !seen.insert(name(key)) {
+            return None;
+        }
+        out.push((key, &raw[at..end]));
         i = end;
     }
 }
 
-/// The value of `key` in the dictionary `raw`.
+/// The value of `key` in the dictionary `raw`, however it is written.
 pub(crate) fn get<'a>(raw: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
-    entries(raw)?.into_iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+    entries(raw)?.into_iter().find(|(k, _)| name(k) == name(key)).map(|(_, v)| v)
 }
 
 /// The dictionary `raw` written again: without the keys `drop`, then the entries `add` (key
 /// without its slash, value as written).
 pub(crate) fn rewrite(raw: &[u8], drop: &[&[u8]], add: &[(&[u8], &[u8])]) -> Option<Vec<u8>> {
     let mut out = b"<<".to_vec();
-    let kept = entries(raw)?.into_iter().filter(|(k, _)| !drop.contains(k) && !add.iter().any(|(a, _)| a == k));
+    let gone: Vec<_> = drop.iter().chain(add.iter().map(|(a, _)| a)).map(|k| name(k)).collect();
+    let kept = entries(raw)?.into_iter().filter(|(k, _)| !gone.contains(&name(k)));
     for (k, v) in kept.chain(add.iter().copied()) {
         out.extend_from_slice(b" /");
         out.extend_from_slice(k);
@@ -171,6 +203,19 @@ pub(crate) fn reference(v: &[u8]) -> Option<(u32, i32)> {
     words.next().is_none().then_some((n, g))
 }
 
+/// Whether something in `raw`, a value as written, is a text. A comment may be taken for one.
+pub(crate) fn has_text(raw: &[u8]) -> bool {
+    let mut i = 0;
+    while i < raw.len() {
+        match raw[i] {
+            b'<' if raw.get(i + 1) == Some(&b'<') => i += 2,
+            b'(' | b'<' => return true,
+            _ => i += 1,
+        }
+    }
+    false
+}
+
 /// A whole number written as the value `v`.
 pub(crate) fn int(v: &[u8]) -> Option<u64> {
     std::str::from_utf8(v).ok()?.trim().parse().ok()
@@ -199,6 +244,22 @@ mod tests {
         assert_eq!(int(b" 42 "), Some(42));
     }
 
+    /// P30b.2 (audit 30/12): `#xx` in a key is the letter it stands for; a key that is there twice,
+    /// however it is written, makes a dictionary that is not written again.
+    #[test]
+    fn a_key_is_the_same_however_it_is_written() {
+        assert_eq!(get(b"<< /Rot#61te 90 >>", b"Rotate"), Some(&b"90"[..]));
+        assert_eq!(get(b"<< /#52#6f#54ate 90 >>", b"RoTate"), Some(&b"90"[..]));
+        assert_eq!(get(b"<< /Rotate 90 >>", b"Rot#61te"), Some(&b"90"[..]));
+        // Not two hexadecimal digits: as written.
+        assert_eq!(get(b"<< /A#g1 1 /B# 2 /C#4 3 >>", b"A#g1"), Some(&b"1"[..]));
+        assert_eq!(rewrite(b"<< /Rot#61te 90 /T#20x 1 >>", &[], &[(&b"Rotate"[..], &b"0"[..])]), Some(b"<< /T#20x 1 /Rotate 0 >>".to_vec()));
+        assert_eq!(rewrite(b"<< /Rot#61te 90 /B 1 >>", &[&b"Rotate"[..]], &[]), Some(b"<< /B 1 >>".to_vec()));
+        for twice in [&b"<< /Rotate 90 /Rot#61te 0 >>"[..], b"<< /Rotate 90 /B 1 /Rotate 90 >>"] {
+            assert!(entries(twice).is_none() && get(twice, b"Rotate").is_none() && rewrite(twice, &[], &[]).is_none());
+        }
+    }
+
     #[test]
     fn what_is_not_a_dictionary_is_none() {
         for bad in [&b"[1 2]"[..], b"<< /A", b"<< /A (open >>", b"<< A 1 >>", b"<< /A [1 2 >>", b""] {
@@ -209,6 +270,16 @@ mod tests {
         // A number not followed by a reference's R stays a number.
         assert_eq!(get(b"<< /A 1 /B 2 0 R /C [4 5] >>", b"A"), Some(&b"1"[..]));
         assert_eq!(get(b"<< /A 1 /B 2 0 R /C [4 5] >>", b"B"), Some(&b"2 0 R"[..]));
+    }
+
+    #[test]
+    fn a_text_is_seen_anywhere_in_a_value() {
+        for with in [&b"(a)"[..], b"<0A>", b"<< /A <0A> >>", b"<</K[<</A<</B(x)>>>>]>>"] {
+            assert!(has_text(with), "{}", String::from_utf8_lossy(with));
+        }
+        for without in [&b"<< /S /P /K [0 << /Type /OBJR /Obj 1 0 R >>] >>"[..], b"<</A<</B 1>>>>", b"3 0 R", b""] {
+            assert!(!has_text(without), "{}", String::from_utf8_lossy(without));
+        }
     }
 
     #[test]

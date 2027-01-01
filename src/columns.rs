@@ -31,7 +31,8 @@ impl Column {
         self.sort().map_or("column-resolution", SortBy::label)
     }
 
-    /// The order a click on its title gives; none for the resolution, which is only shown.
+    /// The order a click on its title gives; none of these for the resolution, which has its own
+    /// (`pixel_order`).
     pub(crate) fn sort(self) -> Option<SortBy> {
         match self {
             Column::Name => Some(SortBy::Name),
@@ -171,7 +172,7 @@ mod tests {
         }
     }
 
-    /// The titles are those of "Sort by" but for the resolution, the only one not clicked.
+    /// The titles are those of "Sort by" but for the resolution, whose order is not there.
     #[test]
     fn titles() {
         let titles = |lang| Column::ALL.map(|c| I18n::new(lang).t(c.label()));

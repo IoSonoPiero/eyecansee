@@ -59,7 +59,7 @@ Exec=$DIR/avvia.sh %f
 Icon=$DIR/eyecansee-prova.png
 StartupWMClass=eyecansee-prova
 StartupNotify=true
-Categories=Graphics;Viewer;
+Categories=Graphics;Photography;
 $mime
 Terminal=false
 DESK

@@ -483,6 +483,8 @@ impl Obj {
             // Made again for the photo under it.
             Shape::Filter { preview, .. } | Shape::Lens { preview, .. } | Shape::Highlight { preview, .. } => *preview = Preview::default(),
             Shape::Text { rot, .. } => *rot = text_turned(*rot, op),
+            // As a text, its icon never mirrored (an arrow pointed elsewhere after a turn).
+            Shape::Stamp(a) => a.rot = stamp_turned(self.shape.area().map_or(0.0, |a| a.rot), op, self.style.stamp),
             _ => {}
         }
         Obj { shape, style: self.style }
@@ -629,6 +631,14 @@ fn text_turned(rot: f32, op: Op) -> f32 {
     (r + 180.0).rem_euclid(360.0) - 180.0
 }
 
+/// `text_turned` for the stamp `icon`. The arrows to the left and to the right are the same upside down,
+/// not left to right: half a turn more makes of them what a flip does, and they point at the same part
+/// of the image, as those up and down do without it (R32.2).
+fn stamp_turned(rot: f32, op: Op, icon: Stamp) -> f32 {
+    let turned = text_turned(rot, op);
+    if is_flip(op) && matches!(icon, Stamp::Left | Stamp::Right) { text_turned(turned, Op::Half) } else { turned }
+}
+
 fn is_flip(op: Op) -> bool {
     matches!(op, Op::FlipH | Op::FlipV)
 }
@@ -729,6 +739,38 @@ pub(crate) mod tests {
             let mut d = start.clone();
             d.turned(op);
             assert_eq!(d.objects[0].shape.area().map(|a| a.rot), Some(rot), "{op:?}");
+        }
+    }
+
+    /// A stamp turns with the image, as a text (an arrow pointed elsewhere after a turn); a flip
+    /// tilts it, its icon never mirrored.
+    #[test]
+    fn stamps_turn_with_the_image() {
+        let area = Area { centre: Pt::new(3.0, -2.0), w: 6.0, h: 6.0, rot: 20.0 };
+        let mut start = Doc::new(40, 30, None);
+        start.objects = vec![Obj { shape: Shape::Stamp(area), style: Style::default() }];
+        for (op, rot) in [(Op::Cw, 110.0), (Op::Ccw, -70.0), (Op::Half, -160.0), (Op::FlipH, -20.0), (Op::FlipV, 160.0)] {
+            let mut d = start.clone();
+            d.turned(op);
+            assert_eq!(d.objects[0].shape.area().map(|a| a.rot), Some(rot), "{op:?}");
+        }
+    }
+
+    /// Reading again after the audit 0.80.0, R32.2: an arrow points at the same part of the image after
+    /// any flip or turn (to the left and to the right it did not after a flip).
+    #[test]
+    fn arrows_point_at_the_same_part() {
+        for (stamp, x, y) in [(Stamp::Up, 0.0, -1.0), (Stamp::Down, 0.0, 1.0), (Stamp::Left, -1.0, 0.0), (Stamp::Right, 1.0, 0.0)] {
+            // Where the icon points once turned by `rot`.
+            let points = |rot: f32| crate::edit::geom::turned(Pt::new(x, y), rot);
+            for op in OPS {
+                let mut d = Doc::new(40, 30, None);
+                let area = Area { centre: Pt::new(3.0, -2.0), w: 6.0, h: 6.0, rot: 20.0 };
+                d.objects = vec![Obj { shape: Shape::Stamp(area), style: Style { stamp, ..Style::default() } }];
+                d.turned(op);
+                let (now, want) = (points(d.objects[0].shape.area().unwrap().rot), points(20.0).turned(op));
+                assert!((now.x - want.x).hypot(now.y - want.y) < 1e-3, "{stamp:?} {op:?}: {now:?}, not {want:?}");
+            }
         }
     }
 

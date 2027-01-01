@@ -5,10 +5,16 @@
 use crate::loader::SKIPPED;
 use crate::source::{self, Store};
 use crate::tiff_file;
+use seen::Seen;
 
+mod fresh;
+mod in_place;
 #[cfg(windows)]
 mod like;
 mod local;
+pub(crate) mod rights;
+pub(crate) mod seen;
+mod together;
 mod went;
 
 /// Elsewhere than on Windows `local::keep` already gave the new file what is not content of the
@@ -22,7 +28,18 @@ mod like {
     pub(super) fn give(_: &Like, _: &std::path::Path) {}
 }
 
-pub(crate) use local::{closed_folder, copy_in_place};
+#[cfg(windows)]
+pub(crate) use local::by_handle;
+pub(crate) use fresh::{Made, call, give, hold, on_disk, stage, taken};
+pub(crate) use in_place::over;
+pub(crate) use together::together;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use {fresh::takes_none, in_place::tests::unplug};
+#[cfg(target_os = "linux")]
+pub(crate) use local::begins;
+pub(crate) use local::{closed_folder, copy_in_place, in_place_there, like_old, new_hidden};
+#[cfg(target_os = "linux")]
+pub(crate) use local::keep;
 
 /// Writes a file whole: as `write_file`, nothing half written left at a failure. The program
 /// writes new files with `write_new` and `write_beside` (D17); the tests put their files so.
@@ -34,23 +51,33 @@ pub(crate) async fn write_whole(op: &Store, path: &str, data: Vec<u8>) -> Result
 
 /// Writes a new file whole under a name seen free, from a listing that may be old: an item that
 /// took the name since (another computer, after the folder was read) is never replaced, the
-/// answer is "already exists" (D17, 16/12; Q42 for a paste). Asked where the file goes, at the
-/// moment of writing: on this computer the name is taken first (`claim`); servers and phones
-/// refuse a name taken (`Store::write_chunks_as`); under gvfs the name is only asked first.
+/// answer is "already exists" (D17, 16/12; Q42 for a paste). As a paste, it has its name only
+/// once whole, where that can be done (`write_replacing`).
 pub(crate) async fn write_new(op: &Store, path: &str, data: Vec<u8>) -> Result<(), source::Error> {
-    take_name(op, path).await?;
-    let size = data.len() as u64;
-    write_file(op, path, size, whole(data), Some(false)).await
+    write_new_from(op, path, data.len() as u64, whole(data)).await
+}
+
+/// `write_new` of `size` bytes from `chunks`.
+async fn write_new_from(op: &Store, path: &str, size: u64, chunks: Chunks) -> Result<(), source::Error> {
+    // Apart, for the stack: a debug build keeps every future waited for on it.
+    Box::pin(write_replacing(op, path, size, chunks, Some(false), None, None)).await?;
+    on_disk(op, path).await;
+    Ok(())
 }
 
 /// On this computer, `path` taken for a new file while it is free, as the disk tells (an empty
 /// file made with `create_new`, `transfer::claim`); under gvfs only asked. Elsewhere nothing:
-/// servers and phones are asked as the file is written (`Store::write_chunks_as` with `new`).
+/// servers and phones are asked as the file is written (`Store::write_chunks_as` with `new`). A disk
+/// unplugged is said as such, not as a file that is not there (`stick::undone`).
 pub(crate) async fn take_name(op: &Store, path: &str) -> Result<(), source::Error> {
     if op.gvfs(path) && op.exists(path).await {
         return Err(("error-exists", source::name(path).to_string()));
     }
-    crate::transfer::claim(op, path)
+    crate::stick::undone(op, path, crate::transfer::claim(op, path).await).await?;
+    if op.local_file(path).is_some() && !op.gvfs(path) {
+        crate::save_stop::opened(path);
+    }
+    Ok(())
 }
 
 /// How many times `write_beside` looks for another name, each taken as it wrote.
@@ -59,22 +86,28 @@ pub(crate) const BESIDE_TRIES: usize = 4;
 /// `write_new` as `path`, or, taken meanwhile, under the first name free there then (read
 /// again), as Save as… names a file whose name is taken: the path written returned.
 pub(crate) async fn write_beside(op: &Store, path: &str, data: Vec<u8>) -> Result<String, source::Error> {
+    let data = bytes::Bytes::from(data);
+    write_beside_from(op, path, data.len() as u64, || whole(data.clone())).await
+}
+
+/// `write_beside` of `size` bytes from the chunks `chunks` gives anew for each name tried.
+pub(crate) async fn write_beside_from(op: &Store, path: &str, size: u64, chunks: impl Fn() -> Chunks) -> Result<String, source::Error> {
     let (dir, wanted) = (source::parent(path), source::name(path).to_string());
     let mut path = path.to_string();
     for _ in 1..BESIDE_TRIES {
-        match write_new(op, &path, data.clone()).await {
+        match write_new_from(op, &path, size, chunks()).await {
             Err(("error-exists", _)) => {
                 let taken = op.names(&dir).await?;
-                path = format!("{dir}{}", source::free_name(&taken, &wanted));
+                path = format!("{dir}{}", op.free_name(&taken, &wanted));
             }
             r => return r.map(|()| path),
         }
     }
-    write_new(op, &path, data).await.map(|()| path)
+    write_new_from(op, &path, size, chunks()).await.map(|()| path)
 }
 
 /// The chunks of `data`, all of it in one.
-fn whole(data: impl Into<bytes::Bytes>) -> Chunks {
+pub(crate) fn whole(data: impl Into<bytes::Bytes>) -> Chunks {
     let (tx, rx) = tokio::sync::mpsc::channel(1);
     let _ = tx.try_send(Ok(data.into()));
     rx
@@ -92,14 +125,50 @@ type Chunks = tokio::sync::mpsc::Receiver<std::io::Result<bytes::Bytes>>;
 /// The folder is never read for this: what a save cut short left there is tidied up when the
 /// folder is listed (`Store::recover`). Reading it for every file made a paste of 300 files over
 /// SFTP take 241 s instead of 44 (2026-11-10).
-pub(crate) async fn write_file(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>) -> Result<(), source::Error> {
-    write_replacing(op, path, size, chunks, existed, None, None).await.map(drop)
+/// `modified`: the date a phone gives the file, as in `write_replacing`.
+pub(crate) async fn write_dated(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>, modified: Option<std::time::SystemTime>) -> Result<(), source::Error> {
+    write_here(op, path, size, chunks, existed, None, modified).await.map(drop)
 }
 
-/// `write_file` for a paste (#377): a file of this computer replaced goes `away` (to the trash),
+/// `write_dated` without a date.
+#[cfg(test)]
+pub(crate) async fn write_file(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>) -> Result<(), source::Error> {
+    write_dated(op, path, size, chunks, existed, None).await
+}
+
+/// `write_file` for a paste (#377), and for any new file (`existed` false): a file of this computer replaced goes `away` (to the trash),
 /// and where it went is returned; `None` deletes it for good, as `write_file`. `modified`: the
 /// original's date, which a phone takes only with the file (DT; `Store::write_chunks_as`).
+/// A new file never has its name before it is whole, where that can be done (`fresh`, D16D);
+/// elsewhere its name is taken first (`take_name`; under gvfs, where nothing takes a name for us,
+/// only asked: question 24). Which of the two is asked once: a name neither taken nor given at the
+/// end could be another file's. A new file that is a copy of one of this computer has its permissions (`rights::given`).
 pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>, away: Option<source::Deletion>, modified: Option<std::time::SystemTime>) -> Result<Option<crate::replaced::Away>, source::Error> {
+    let (hidden, like) = (fresh::hides(op, path), rights::here());
+    let existed = match existed {
+        None if hidden || like.is_some() => Some(op.exists(path).await),
+        e => e,
+    };
+    let written = match existed {
+        Some(false) if hidden => fresh::write(op, path, size, chunks).await.map(|()| None),
+        _ => {
+            if existed == Some(false) {
+                take_name(op, path).await?;
+            }
+            write_here(op, path, size, chunks, existed, away, modified).await
+        }
+    };
+    if written.is_ok()
+        && existed == Some(false)
+        && let Some((like, new)) = like.zip(op.local_file(path))
+    {
+        source::off(move || like.end(&new)).await?;
+    }
+    written
+}
+
+/// `write_replacing`, a new file written under its own name.
+async fn write_here(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>, away: Option<source::Deletion>, modified: Option<std::time::SystemTime>) -> Result<Option<crate::replaced::Away>, source::Error> {
     // A name the caller saw free: an item that took it meanwhile stays (Q42).
     let new = existed == Some(false);
     let existed = match existed {
@@ -109,12 +178,15 @@ pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: C
     if !existed || !op.can_rename() || op.gvfs(path) {
         return op.write_chunks_as(path, size, chunks, new, modified).await.map(|()| None);
     }
+    // A save of it on its way, in any window, writes the same hidden file (audit 30/12 E.29).
+    let _alone = crate::save_lock::alone(op, path)?;
     if let Some(file) = op.local_file(path) {
         let (chunks, relay) = source::sized(source::name(path), size, chunks);
-        return tokio::join!(local::write_over(op, path, file, chunks, away), relay).0;
+        return tokio::join!(local::write_over(op, path, file, (size, chunks), away), relay).0;
     }
     let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let (new, old) = (source::save_names(path).0, source::aside_name(path));
+    no_link(op, &new).await?;
     let r = match op.write_chunks_as(&new, size, chunks, false, modified).await {
         Ok(()) => put_in_place(op, &new, path, &old).await,
         Err(e) => Err(e),
@@ -123,6 +195,21 @@ pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: C
     // (#357; audit 6/12 T.4). After the change, so that no read meanwhile keeps the old one again.
     crate::open_copy::forget(op, path);
     r.map(|()| None)
+}
+
+/// A link under the hidden name `new` goes before the new file is written there, and not where it leads (`local::no_link`).
+/// On SFTP too; FTP does not say what is a link, a phone has none.
+async fn no_link(op: &Store, new: &str) -> Result<(), source::Error> {
+    if let Some(file) = op.local_file(new) {
+        return match local::no_link(&file) {
+            Err(e) => Err(local::at_aside(&file, "write", e).await),
+            Ok(()) => Ok(()),
+        };
+    }
+    if op.is_link(new).await.unwrap_or(false) {
+        op.delete(new, source::Deletion::Permanent).await?;
+    }
+    Ok(())
 }
 
 /// On a phone or a server, the new file `new`, whole, takes the place of `path`, which is deleted.
@@ -148,33 +235,46 @@ async fn put_in_place(op: &Store, new: &str, path: &str, old: &str) -> Result<()
         }
         return r;
     }
+    let mut sides = crate::aside_back::Sides::of(op, path).await;
     let named = match aside(op, path, old).await {
-        Ok(moved) => raw_rename(op, new, path).await.map(|()| moved),
+        Ok(moved) => {
+            sides.aside(op).await;
+            raw_rename(op, new, path).await.map(|()| moved)
+        }
         Err(e) => Err(e),
     };
     match named {
         Err(e) => {
             undo(op, path, new, old).await;
+            sides.back_or_with(op, old).await;
             Err(e)
         }
         Ok(true) => {
+            #[cfg(test)]
+            crate::aside_back::tests::in_place();
             if let Err(e) = op.delete(old, source::Deletion::Permanent).await {
                 log!("save {path:?}: original kept as {old:?}: {e:?}");
+                sides.back_or_with(op, old).await;
+            } else {
+                sides.back(op).await;
             }
             Ok(())
         }
-        Ok(false) => Ok(()),
+        Ok(false) => {
+            sides.back(op).await;
+            Ok(())
+        }
     }
 }
 
 /// The original `path` renamed `old`; false if it is not there any more (gone since it was seen).
 /// Looked at only when the rename fails: a file already under `old`, put aside by a paste cut
-/// short after its new version took the name, is deleted first, as that paste would have done.
+/// short after its new version took the name, is first given a free name, seen again (D328).
 pub(crate) async fn aside(op: &Store, path: &str, old: &str) -> Result<bool, source::Error> {
     let Err(e) = raw_rename(op, path, old).await else { return Ok(true) };
-    match (op.exists(path).await, op.exists(old).await) {
+    match (op.exists(path).await, op.exists(old).await || op.unlisted(old).await) {
         (true, true) => {
-            op.delete(old, source::Deletion::Permanent).await?;
+            crate::aside_back::make_way(op, path).await?;
             raw_rename(op, path, old).await.map(|()| true)
         }
         // The rename was done, its answer lost with the connection.
@@ -184,9 +284,11 @@ pub(crate) async fn aside(op: &Store, path: &str, old: &str) -> Result<bool, sou
     }
 }
 
-/// `from` renamed `to` (a path of the same folder) on a server without asking first whether `to`
-/// is free, which costs a request: the server refuses, or replaces it (some FTP servers).
-async fn raw_rename(op: &Store, from: &str, to: &str) -> Result<(), source::Error> {
+/// `from` renamed `to` (a path of the same folder) on a server without reading the folder first to
+/// see whether `to` is free: the server refuses, or is asked for `to` alone (`ftp::Server::rename`).
+pub(crate) async fn raw_rename(op: &Store, from: &str, to: &str) -> Result<(), source::Error> {
+    #[cfg(test)]
+    crate::aside_back::tests::before_a_step();
     match op {
         Store::Sftp(server) => server.rename(from, to).await,
         Store::Ftp(server) => server.rename(from, to).await,
@@ -202,17 +304,21 @@ pub(crate) const TOO_LARGE: &str = "save-too-large";
 /// The image read and turned in its own format, and whether it lost quality. Unless `anyway`, one
 /// too large for the memory, once decoded or, of a TIFF turned by its pages, with the new file, is
 /// not turned (`TOO_LARGE`); a JPEG turned without re-encoding never is. Of a TIFF of several pages the page `only` (from 0), or all of them.
+#[cfg(test)]
 pub(crate) async fn turned(op: &Store, path: &str, (turn, only): (crate::transform::Turn, Option<usize>), anyway: bool) -> Result<(Vec<u8>, bool), source::Error> {
     turned_for(op, path, (turn, only), anyway, crate::thumb_memory::ram()).await
 }
 
 /// `turned` on a computer with `ram` bytes of memory.
+#[cfg(test)]
 async fn turned_for(op: &Store, path: &str, (turn, only): (crate::transform::Turn, Option<usize>), anyway: bool, ram: u64) -> Result<(Vec<u8>, bool), source::Error> {
     let bytes = read_for(op, path, turn, anyway, ram).await?;
     turned_bytes(bytes, path, turn, only).await
 }
 
-/// The bytes of `path` for `turned_bytes`, as `turned` reads them.
+/// The bytes of `path` for `turned_bytes`. Unless `anyway`, one too large for the memory, once
+/// decoded or, of a TIFF turned by its pages, with the new file, is not read (`TOO_LARGE`); a JPEG
+/// turned without re-encoding always is.
 pub(crate) async fn read_to_turn(op: &Store, path: &str, turn: crate::transform::Turn, anyway: bool) -> Result<Vec<u8>, source::Error> {
     read_for(op, path, turn, anyway, crate::thumb_memory::ram()).await
 }
@@ -231,7 +337,8 @@ async fn read_for(op: &Store, path: &str, turn: crate::transform::Turn, anyway: 
     })
 }
 
-/// The file `bytes` (at `path`) turned, as `turned` says.
+/// The file `bytes` (at `path`) turned in its own format, and whether it lost quality. Of a TIFF of
+/// several pages the page `only` (from 0), or all of them.
 pub(crate) async fn turned_bytes(bytes: Vec<u8>, path: &str, turn: crate::transform::Turn, only: Option<usize>) -> Result<(Vec<u8>, bool), source::Error> {
     use crate::save_back::pages;
     if pages::in_pages(&bytes, source::name(path)) {
@@ -292,25 +399,53 @@ async fn rewritten<T: Send + 'static>(bytes: Vec<u8>, path: &str, make: impl FnO
 /// Never under gvfs (issue #45): for seconds after a rename gvfs-mtp still answers that the old
 /// name exists, and a rename onto that name can delete the file that left it (seen with test files
 /// on a phone, 2026-11-04). The app offers "Save as…" there instead (`Loader::no_overwrite`).
-pub(crate) async fn replace(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion) -> Result<(), source::Error> {
-    replace_as(op, path, data, how, false).await
-}
-
-/// As `replace`, for the editor's "Overwrite the original": the original must reach its trash.
+///
+/// Nor over a file that is no longer the one it was made from (`seen`).
+///
+/// `strict`, for the editor's "Overwrite the original": the original must reach its trash.
 /// When it cannot go into the `.EyeCanSee-trash` folder (it cannot be made, no permission), the
 /// new image leaves its name again and the original gets it back: nothing changed, and the error
-/// says why (`replace` leaves it hidden until the next save instead).
-pub(crate) async fn replace_keeping(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion) -> Result<(), source::Error> {
-    replace_as(op, path, data, how, true).await
+/// says why (otherwise it stays hidden, and goes at the next start or the next save: `save_left`).
+pub(crate) async fn replace_seen(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion, strict: bool, seen: Option<&Seen>) -> Result<(), source::Error> {
+    can_replace(op, path).await?;
+    let data = bytes::Bytes::from(data);
+    // One whose pages are not all there does not even leave this computer.
+    let reread = if tiff_file::is_tiff(&data) { Some(Reread::tiff(data.clone(), tiff_file::rewrite::whole(&data).map_err(|e| e.source())?)) } else { None };
+    let (size, seen) = (data.len() as u64, seen.map(|seen| (seen, Some(data.clone()))));
+    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, reread, how, strict, seen).await.map(|_| ())
 }
 
-/// As `replace`, the new file a local `file`, sent a MB at a time: a video turned (#125), too
+/// `replace_seen` over whatever file is there: the tests put their files so.
+#[cfg(test)]
+pub(crate) async fn replace(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion) -> Result<(), source::Error> {
+    replace_seen(op, path, data, how, false, None).await
+}
+
+/// As `replace`, `strict`.
+#[cfg(test)]
+pub(crate) async fn replace_keeping(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion) -> Result<(), source::Error> {
+    replace_seen(op, path, data, how, true, None).await
+}
+
+/// As `replace_seen`, the new file a local `file`, sent a MB at a time: a video turned (#125), too
 /// large to hold in memory.
-pub(crate) async fn replace_with_file(op: &Store, path: &str, file: &std::path::Path, how: source::Deletion) -> Result<(), source::Error> {
-    can_replace(op, path)?;
-    let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
-    let write = |new: String| async move { crate::batch::upload(op, &new, file, || false, |_| {}).await.map_err(|e| ("error-detail", e.to_string())) };
-    swap(op, path, write, None, how, false).await.map(|_| ())
+pub(crate) async fn replace_with_file(op: &Store, path: &str, file: &std::path::Path, how: source::Deletion, seen: &Seen) -> Result<(), source::Error> {
+    can_replace(op, path).await?;
+    let write = |new: String| async move { crate::batch::upload(op, &new, file, || false, |_| {}).await.map_err(|e| crate::fault::refused_name(&e.to_string()).unwrap_or_else(|| ("error-detail", e.to_string()))) };
+    swap(op, path, write, None, how, false, Some((seen, None))).await.map(|_| ())
+}
+
+/// `replace_with_file` on this computer, the new file written once, by `write`, beside the original: it is
+/// given its hidden file, empty. Then on the disk before the original is touched, as one sent there.
+pub(crate) async fn replace_written<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &str, write: impl FnOnce(std::path::PathBuf) -> W, how: source::Deletion, seen: &Seen) -> Result<(), source::Error> {
+    can_replace(op, path).await?;
+    let said = |e: std::io::Error| crate::fault::refused_name(&e.to_string()).unwrap_or_else(|| ("error-detail", e.to_string()));
+    let made = |new: String| async move {
+        let Some(file) = op.local_file(&new) else { return Err(("error-detail", new)) };
+        write(file.clone()).await?;
+        source::off(move || std::fs::File::options().write(true).open(&file).and_then(|f| source::fat_names::new_on_disk(&f, &file))).await?.map_err(said)
+    };
+    swap(op, path, made, None, how, false, Some((seen, None))).await.map(|_| ())
 }
 
 /// Whether the original is still the file the new one was made from, asked right before it is
@@ -319,26 +454,26 @@ pub(crate) async fn replace_with_file(op: &Store, path: &str, file: &std::path::
 /// (`save_back::pages::changed`).
 pub(crate) type Still = std::sync::Arc<dyn Fn(Option<&[u8]>) -> Result<(), &'static str> + Send + Sync>;
 
-/// As `replace_keeping`, for a PDF made anew with some of its pages (`pdf_pages`): the new file is
+/// As `replace_seen` and `strict`, for a PDF made anew with some of its pages (`pdf_pages`): the new file is
 /// read again before the original is touched, as a TIFF's, and the original only while it is
 /// `still` the file the new one was made from. Gives where the original went, for Undo; `None`: it
 /// was deleted for good, or it is on a phone or a server.
 #[cfg_attr(not(feature = "pdf"), allow(dead_code))]
 pub(crate) async fn replace_pdf(op: &Store, path: &str, data: bytes::Bytes, how: source::Deletion, still: Still) -> Result<Option<crate::replaced::Away>, source::Error> {
-    can_replace(op, path)?;
-    let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
-    let (size, reread) = (data.len() as u64, Reread::pdf(data.clone(), still));
-    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, Some(reread), how, true).await
+    replace_read_again(op, path, data, how, Some(still)).await
 }
 
-async fn replace_as(op: &Store, path: &str, data: Vec<u8>, how: source::Deletion, strict: bool) -> Result<(), source::Error> {
-    can_replace(op, path)?;
-    let _saving = crate::save_lock::saving(op, vec![path.to_string()]);
-    let data = bytes::Bytes::from(data);
-    // One whose pages are not all there does not even leave this computer.
-    let reread = if tiff_file::is_tiff(&data) { Some(Reread::tiff(data.clone(), tiff_file::rewrite::whole(&data).map_err(|e| e.source())?)) } else { None };
-    let size = data.len() as u64;
-    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, reread, how, strict).await.map(|_| ())
+/// As `replace_seen` and `strict`, the new file read again before the original is touched, whatever it is:
+/// for a version kept since an earlier start, which goes away once this one is there
+/// (`kept/start.rs`).
+pub(crate) async fn replace_checked(op: &Store, path: &str, data: bytes::Bytes, how: source::Deletion) -> Result<(), source::Error> {
+    replace_read_again(op, path, data, how, None).await.map(drop)
+}
+
+async fn replace_read_again(op: &Store, path: &str, data: bytes::Bytes, how: source::Deletion, still: Option<Still>) -> Result<Option<crate::replaced::Away>, source::Error> {
+    can_replace(op, path).await?;
+    let (size, reread) = (data.len() as u64, Reread::bytes(data.clone(), still));
+    swap(op, path, |new| async move { op.write_chunks(&new, size, whole(data)).await }, Some(reread), how, true, None).await
 }
 
 /// What a file just written must be when it is read again, before the original is touched: a
@@ -361,9 +496,9 @@ impl Reread {
         Reread { made, pages, count, error: |expected, found| tiff_file::Error::Check { expected, found }.source(), still: None }
     }
 
-    /// A PDF: its pages were counted by the engine that made it, here its bytes tell.
-    fn pdf(made: bytes::Bytes, still: Still) -> Self {
-        Reread { made, pages: 0, count: |_| 0, error: |_, _| ("tiff-error-check", String::new()), still: Some(still) }
+    /// By its bytes alone: a PDF, whose pages were counted by the engine that made it, or any file.
+    fn bytes(made: bytes::Bytes, still: Option<Still>) -> Self {
+        Reread { made, pages: 0, count: |_| 0, error: |_, _| ("tiff-error-check", String::new()), still }
     }
 }
 
@@ -391,7 +526,7 @@ async fn untouched(op: &Store, path: &str, still: &Still) -> Result<(), source::
 }
 
 /// Whether `path` can be saved over here (`replace`).
-fn can_replace(op: &Store, path: &str) -> Result<(), source::Error> {
+async fn can_replace(op: &Store, path: &str) -> Result<(), source::Error> {
     // Only the tests' stores (OpenDAL's memory) cannot rename: the program opens `fs` only.
     if !op.can_rename() {
         return Err(("error-detail", path.to_string()));
@@ -404,19 +539,39 @@ fn can_replace(op: &Store, path: &str) -> Result<(), source::Error> {
         return Err(("error-save-temp-copy", path.to_string()));
     }
     if let Some(file) = op.local_file(path) {
-        local::writable(&file)?;
+        local::writable(&file).await?;
     }
     Ok(())
 }
 
+tokio::task_local! {
+    /// Done by `swap` as soon as the new file has its name and nothing can take it back: the copy of
+    /// it on this computer goes (`kept::until_in_place`).
+    pub(crate) static IN_PLACE: Box<dyn Fn() + Send + Sync>;
+}
+
 /// The new file written by `write` (given its hidden name) and put in the place of the original,
 /// which goes as `how` says. With `reread` (`read_again`) the new file is read again before the
-/// original is touched, and with its `still` the answer is where the original went.
-async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &str, write: impl FnOnce(String) -> W, reread: Option<Reread>, how: source::Deletion, strict: bool) -> Result<Option<crate::replaced::Away>, source::Error> {
+/// original is touched, and with its `still` the answer is where the original went. With `seen`, and
+/// the bytes of the new file when they are in memory, only over the file it was made from.
+async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &str, write: impl FnOnce(String) -> W, reread: Option<Reread>, how: source::Deletion, strict: bool, seen: Option<(&Seen, Option<bytes::Bytes>)>) -> Result<Option<crate::replaced::Away>, source::Error> {
+    let _alone = crate::save_lock::alone(op, path)?;
+    let mut saving = crate::save_lock::saving(op, vec![path.to_string()]);
     let own = source::name(path);
     let (new, old) = source::save_names(path);
+    let new = match op.local_file(path) {
+        Some(photo) => {
+            let own = own.to_string();
+            source::parent(path) + &source::off(move || source::fat_names::new_name(&photo, &own)).await?
+        }
+        None => new,
+    };
+    no_link(op, &new).await?;
     // A failed write leaves nothing (`Store::write_chunks`), the original untouched.
-    write(new.clone()).await?;
+    // A phone that refuses the name (24/12): that of the file saved, not the hidden one.
+    local::write_hidden(op, path, &new, write).await.map_err(|e| if [crate::mtp::NAME_REFUSED, crate::mtp::UNEXPLAINED].contains(&e.0) { (e.0, own.to_string()) } else { e })?;
+    #[cfg(test)]
+    seen::meanwhile::run(path);
     if let Some(reread) = &reread
         && let Err(e) = read_again(op, &new, reread).await
     {
@@ -425,20 +580,23 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
         return Err(e);
     }
     let still = reread.as_ref().and_then(|r| r.still.as_ref());
-    if let Some(still) = still
-        && let Err(e) = untouched(op, path, still).await
-    {
+    let same = match (still, &seen) {
+        (Some(still), _) => untouched(op, path, still).await,
+        (None, Some((seen, made))) => seen.still(op, path, made.as_deref()).await,
+        (None, None) => Ok(()),
+    };
+    if let Err(e) = same {
         let gone = op.delete(&new, source::Deletion::Permanent).await;
         log!("save {path:?}: {e:?}: nothing written; the new file removed: {gone:?}");
         return Err(e);
     }
-    let watch = still.and_then(|_| went::Watch::new(op, path, how));
+    let watch = if still.is_some() { went::Watch::new(op, path, how).await } else { None };
     let mut left = leave(op, path, &old, how, strict).await;
-    // An original left by an earlier save cut short after its new version took the name: it goes
-    // where that save would have sent it, then this one leaves. Looked for only when needed: the
-    // folder is not read for every save.
-    if left.is_err() && op.exists(&old).await && op.exists(path).await {
-        left = match put_away_leftover(op, &old, own, how).await {
+    // An original left by an earlier save cut short after its new version took the name goes first
+    // (`make_room`), then this one leaves. Looked for only when needed: the
+    // folder is not read for every save. Asked itself too, where a listing leaves it out (#459).
+    if left.is_err() && (op.exists(&old).await || op.unlisted(&old).await) && op.exists(path).await {
+        left = match make_room(op, path, &old, how).await {
             Ok(()) => leave(op, path, &old, how, strict).await,
             Err(e) => Err(e),
         };
@@ -449,19 +607,31 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
     };
     if let Err(e) = named {
         undo(op, path, &new, &old).await;
-        return Err(e);
+        return crate::stick::undone(op, path, Err(e)).await;
     }
-    let held = watch.as_ref().map(went::Watch::held);
-    // The new image is in place: if the original cannot go, it stays hidden until the next save,
-    // or (`strict`) everything goes back as it was.
+    let back_if_refused = strict && how == source::Deletion::TrashFolder;
+    if !back_if_refused {
+        let _ = IN_PLACE.try_with(|done| done());
+    }
+    let watch = if let Some(watch) = watch { watch.held().await } else { None };
+    if how == source::Deletion::Permanent {
+        saving.over(op, path, &old).await;
+    }
+    #[cfg(test)]
+    {
+        crate::aside_back::tests::in_place();
+        seen::meanwhile::run(&format!("in place {path}"));
+    }
+    // The new image is in place: if the original cannot go, it stays hidden until the next start
+    // or the next save (`save_left`), or (`strict`) everything goes back as it was.
     if let Err(e) = put_away(op, &old, own, how).await {
         log!("save {path:?}: original kept as {old:?}: {e:?}");
-        if strict && how == source::Deletion::TrashFolder {
+        if back_if_refused {
             back(op, path, &new, &old).await;
             return Err(trash_failed(e));
         }
     }
-    Ok(watch.zip(held).and_then(|(watch, held)| watch.went(&held)))
+    Ok(if let Some(watch) = watch { watch.went().await } else { None })
 }
 
 /// The original leaves its name and waits as `old`. To the system trash it goes now with its own
@@ -472,7 +642,8 @@ async fn leave(op: &Store, path: &str, old: &str, how: source::Deletion, strict:
     match how {
         source::Deletion::SystemTrash => {
             op.link_or_copy(path, old).await?;
-            let r = op.delete(path, how).await;
+            // The library of the trash says a stick pulled out in its own words.
+            let r = crate::stick::undone(op, path, op.delete(path, how).await).await;
             if r.is_err() && op.exists(path).await {
                 let gone = op.delete(old, source::Deletion::Permanent).await;
                 log!("save {path:?}: refused by the trash, second name {old:?} removed: {gone:?}");
@@ -494,24 +665,35 @@ fn trash_failed(e: source::Error) -> source::Error {
 /// The new image, already under the original's name, leaves it again; the original, waiting as
 /// `old`, gets it back; the new image goes.
 async fn back(op: &Store, path: &str, new: &str, old: &str) {
-    let r = async {
+    let r = source::given_back(async {
         op.rename(path, source::name(new)).await?;
         op.rename(old, source::name(path)).await?;
         op.delete(new, source::Deletion::Permanent).await
-    }
+    })
     .await;
     log!("save {path:?}: put back as it was: {r:?}");
+    if r.is_err() {
+        op.left_aside(old);
+    }
 }
 
 /// After a failed step of `swap`: the original back under its name if that is free (never over
-/// another file), the new file gone.
+/// another file), the new file gone. The hidden files are asked themselves where the listing leaves
+/// them out (`Store::unlisted`, #459). An original that may stay hidden, the server gone, is
+/// remembered for the next listing of its folder (`Store::left_aside`).
 pub(crate) async fn undo(op: &Store, path: &str, new: &str, old: &str) {
-    let names = op.names(&source::parent(path)).await.unwrap_or_default();
-    if names.contains(source::name(old)) && !names.contains(source::name(path)) {
-        let r = op.rename(old, source::name(path)).await;
+    let names = op.names(&source::parent(path)).await;
+    let listed = |p: &str| names.as_ref().is_ok_and(|n| n.contains(source::name(p)));
+    let mut left = names.is_err();
+    if names.is_ok() && !listed(path) && (listed(old) || op.unlisted(old).await) {
+        let r = source::given_back(op.rename(old, source::name(path))).await;
         log!("save {path:?}: original back: {r:?}");
+        left = r.is_err();
     }
-    if names.contains(source::name(new)) {
+    if left {
+        op.left_aside(old);
+    }
+    if listed(new) || op.unlisted(new).await {
         let _ = op.delete(new, source::Deletion::Permanent).await;
     }
 }
@@ -519,15 +701,42 @@ pub(crate) async fn undo(op: &Store, path: &str, new: &str, old: &str) {
 /// An original left by an earlier save cut short: where a deletion would send it. To the system
 /// trash under a free name one can see ("a (2).jpg"), not deleted for good: it may be the only copy
 /// of the original left, and Restore would give back a hidden file under its hidden name (issue #91).
-/// If the trash refuses it, it stays in its folder under that name, where it can be seen.
-async fn put_away_leftover(op: &Store, old: &str, own: &str, how: source::Deletion) -> Result<(), source::Error> {
+/// If the trash refuses it, it stays in its folder under that name, where it can be seen; or hidden
+/// as it was (`hide_again`: a listing, which would show a file that comes from no one's request).
+pub(crate) async fn put_away_leftover(op: &Store, old: &str, own: &str, how: source::Deletion, hide_again: bool) -> Result<(), source::Error> {
     if how != source::Deletion::SystemTrash {
         return put_away(op, old, own, how).await;
     }
     let dir = source::parent(old);
-    let shown = source::free_name(&op.names(&dir).await?, own);
+    let shown = op.free_name(&op.names(&dir).await?, own);
     let shown = op.rename(old, &shown).await?;
-    op.delete(&shown, how).await
+    let r = op.delete(&shown, how).await;
+    if r.is_err() && hide_again {
+        let back = op.rename(&shown, source::name(old)).await;
+        log!("save: {old:?} refused by the trash, hidden again: {back:?}");
+    }
+    r
+}
+
+/// The original `old`, left by an earlier save of `path` cut short, out of the way of this one, whose
+/// original goes `how`. Never for good: nothing says any more that it was surely replaced
+/// (`save_lock::saving`, SALEDI). With no trash that takes it, it is seen again under a free name.
+async fn make_room(op: &Store, path: &str, old: &str, how: source::Deletion) -> Result<(), source::Error> {
+    let own = source::name(path);
+    // It may have the same bytes as the photo: in a trash, a copy and a deletion on a stick, they would go (K30b.3).
+    if let (Some(left), Some(photo)) = (op.local_file(old), op.local_file(path))
+        && source::off(move || source::fat_names::shared(&left, Some(&photo))).await?
+    {
+        return op.rename(old, source::name(&crate::trash::copy_name(path))).await.map(drop);
+    }
+    let trash = if how == source::Deletion::Permanent { crate::save_left::kept(op, path) } else { how };
+    if let Err(e) = put_away_leftover(op, old, own, trash, false).await {
+        log!("save {path:?}: no trash for {old:?}, left by an earlier save: {e:?}");
+        if op.exists(old).await || op.unlisted(old).await {
+            op.shown_again(&source::parent(path), old, own).await?;
+        }
+    }
+    Ok(())
 }
 
 /// The original, waiting as `old`, goes as `how` says, under its own name `own`. With the system
@@ -535,12 +744,23 @@ async fn put_away_leftover(op: &Store, old: &str, own: &str, how: source::Deleti
 async fn put_away(op: &Store, old: &str, own: &str, how: source::Deletion) -> Result<(), source::Error> {
     match how {
         source::Deletion::TrashFolder => op.to_trash_folder(old, own).await,
-        _ => op.delete(old, source::Deletion::Permanent).await,
+        _ => {
+            if let Some(file) = op.local_file(old)
+                && source::off(move || source::fat_names::shared(&file, None)).await?
+            {
+                return Ok(());
+            }
+            op.delete(old, source::Deletion::Permanent).await
+        }
     }
 }
 
 #[cfg(test)]
+mod meanwhile_tests;
+#[cfg(test)]
 mod pdf_tests;
+#[cfg(test)]
+pub(crate) mod private_tests;
 #[cfg(test)]
 mod tiff_tests;
 
@@ -548,6 +768,31 @@ mod tiff_tests;
 mod tests {
     use super::*;
     use crate::source::Deletion;
+
+    /// Save copy on a stick pulled out: said of the disk, not as a file that is not there; with the disk
+    /// there (a file where the folder was) the error is as it came.
+    #[test]
+    fn a_new_file_on_a_stick_pulled_out_says_the_disk() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for pulled in [true, false] {
+            let dir = std::env::temp_dir().join(format!("eyecansee-new-on-stick-{pulled}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("stick")).unwrap();
+            let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+            if pulled {
+                crate::stick::pretend::pull(&op.local_file("stick").unwrap());
+            } else {
+                std::fs::remove_dir(dir.join("stick")).unwrap();
+                std::fs::write(dir.join("stick"), "").unwrap();
+            }
+            let e = rt.block_on(write_new(&op, "stick/copy.jpg", b"made up".to_vec())).unwrap_err();
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(e == ("error-detail", crate::stick::GONE.to_string()), pulled, "{e:?}");
+            for (lang, said) in [("en", "The disk was disconnected."), ("it", "Il disco è stato scollegato.")] {
+                assert_eq!(crate::i18n::I18n::new(lang).error(e.0, &e.1) == said, pulled, "{lang}: {e:?}");
+            }
+        }
+    }
 
     /// D17 (16/12): Save as… under a name free in a listing read before, taken since by another
     /// computer: on this computer, on an FTP server and on a phone what is there stays, the new
@@ -784,6 +1029,10 @@ mod tests {
         rt.block_on(replace(&op, "blocked/a.jpg", b"new".to_vec(), Deletion::TrashFolder)).unwrap();
         assert_eq!(std::fs::read(blocked.join("a.jpg")).unwrap(), b"new");
         assert!(names("blocked").iter().any(|n| n.ends_with(".eyecansee-old")), "{:?}", names("blocked"));
+        // The next one too: the original left hidden, which that trash refuses again, is seen under a free name.
+        rt.block_on(replace(&op, "blocked/a.jpg", b"newer".to_vec(), Deletion::TrashFolder)).unwrap();
+        assert_eq!(std::fs::read(blocked.join("a.jpg")).unwrap(), b"newer");
+        assert_eq!(std::fs::read(blocked.join("a (2).jpg")).unwrap(), b"original", "{:?}", names("blocked"));
         // A trash that can be made: the original goes there.
         std::fs::create_dir_all(dir.join("free")).unwrap();
         std::fs::write(dir.join("free/a.jpg"), b"original").unwrap();
@@ -814,7 +1063,7 @@ mod tests {
         let (new, old) = source::save_names("a.jpg");
         std::fs::write(dir.join("a.jpg"), b"original").unwrap();
         std::fs::write(dir.join(&old), b"saved before").unwrap();
-        for (round, aside_left) in [(1, false), (2, true)] {
+        for (round, aside_left, there) in [(1, false, &[".a.jpg.eyecansee-old", "a.jpg"][..]), (2, true, &[".a.jpg.eyecansee-old", "a (2).jpg", "a.jpg"])] {
             if aside_left {
                 std::fs::write(dir.join(source::aside_name("a.jpg")), b"pasted over before").unwrap();
             }
@@ -822,8 +1071,9 @@ mod tests {
             rt.block_on(put_in_place(&op, &new, "a.jpg", &source::aside_name("a.jpg"))).unwrap();
             assert_eq!(std::fs::read_to_string(dir.join("a.jpg")).unwrap(), format!("pasted {round}"));
             assert_eq!(std::fs::read(dir.join(&old)).unwrap(), b"saved before", "round {round}");
-            assert_eq!(names(), [".a.jpg.eyecansee-old", "a.jpg"], "round {round}");
+            assert_eq!(names(), there, "round {round}");
         }
+        assert_eq!(std::fs::read(dir.join("a (2).jpg")).unwrap(), b"pasted over before");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -871,7 +1121,7 @@ mod tests {
             assert!(e.1.to_lowercase().contains("space"), "{e:?}");
             assert_eq!(names(), ["a.jpg"]);
             // Over a file: the new version, under its hidden name, does not fit.
-            std::os::unix::fs::symlink("/dev/full", dir.join(source::save_names("a.jpg").0)).unwrap();
+            source::fat_names::steps::never(&dir, "new", libc::ENOSPC);
             rt.block_on(write_whole(&op, "a.jpg", big)).unwrap_err();
             assert_eq!(names(), ["a.jpg"]);
             assert_eq!(std::fs::read(dir.join("a.jpg")).unwrap(), b"second");
@@ -918,7 +1168,7 @@ mod tests {
     #[test]
     fn turned_only_when_it_fits_the_memory() {
         use crate::transform::{Op, Turn};
-        let dir = std::env::temp_dir().join(format!("eyecansee-turn-memory-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ecs-turn-memory-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = |format| {
@@ -958,7 +1208,7 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let before: Vec<bool> = ["a.jpg", "b.mp4", "c.jpg"].iter().map(|n| crate::save_lock::taken_once(&file(n))).collect();
         rt.block_on(replace_keeping(&op, "r2-3/a.jpg", b"new".to_vec(), Deletion::Permanent)).unwrap();
-        rt.block_on(replace_with_file(&op, "r2-3/b.mp4", &root.join("r2-3/turned.mp4"), Deletion::Permanent)).unwrap();
+        rt.block_on(replace_with_file(&op, "r2-3/b.mp4", &root.join("r2-3/turned.mp4"), Deletion::Permanent, &Seen { stamp: None, sha: None })).unwrap();
         let (tx, rx) = tokio::sync::mpsc::channel(1);
         let c = file("c.jpg");
         let while_writing = std::thread::scope(|s| {
@@ -983,5 +1233,59 @@ mod tests {
         assert!(while_writing, "the paste not told to the other windows while it writes");
         assert!(!held_after, "still told once done");
         assert_eq!(content, b"new");
+    }
+
+    /// A video turned and saved over itself on a phone that refuses the hidden name its new file
+    /// is written under (24/12): said with the name of the video, not the hidden one, and the video
+    /// stays as it was, with nothing left beside it. One of the longest name a phone holds is
+    /// saved: its hidden name was one character too long for MTP. On mtp-rs's virtual phone, which
+    /// refuses what the disks here do: a name of Windows, a folder that takes nothing elsewhere.
+    #[test]
+    fn a_video_saved_under_a_name_the_phone_refuses() {
+        use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig, register_virtual_device, unregister_virtual_device};
+        #[cfg(unix)]
+        crate::test_skip::as_a_user();
+        let _one = crate::mtp::TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("eyecansee-turned-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dcim = root.join("phone/DCIM");
+        std::fs::create_dir_all(&dcim).unwrap();
+        let turned = root.join("turned.mp4");
+        std::fs::write(&turned, b"made-up video, turned").unwrap();
+        let (asked, long) = ("what?.mp4", format!("{}.mp4", "a".repeat(250)));
+        for name in [asked, &long] {
+            if cfg!(not(windows)) || name != asked {
+                std::fs::write(dcim.join(name), b"made-up video").unwrap();
+            }
+        }
+        // A made-up serial.
+        let serial = format!("eyecansee-test-turned-{}", std::process::id());
+        let storage = VirtualStorageConfig { description: "Internal storage".into(), capacity: 1 << 30, backing_dir: root.join("phone"), read_only: false };
+        let device = register_virtual_device(&VirtualDeviceConfig { serial: serial.clone(), storages: vec![storage], watch_backing_dirs: false, ..Default::default() });
+        let phone = Store::Mtp(std::sync::Arc::new(crate::mtp::Phone::new(&serial)));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let save = |name: &str| rt.block_on(replace_with_file(&phone, &format!("Internal storage/DCIM/{name}"), &turned, Deletion::Permanent, &Seen { stamp: None, sha: None }));
+        #[cfg(unix)]
+        let takes = |mode| std::fs::set_permissions(&dcim, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        #[cfg(unix)]
+        takes(0o555);
+        let refused = save(asked);
+        #[cfg(unix)]
+        takes(0o755);
+        let kept = std::fs::read(dcim.join(asked)).ok();
+        let whole = save(&long);
+        drop((phone, rt));
+        unregister_virtual_device(device.location_id);
+        let mut left: Vec<String> = std::fs::read_dir(&dcim).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        let saved = std::fs::read(dcim.join(&long)).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(refused, Err((crate::mtp::NAME_REFUSED, asked.to_string())));
+        assert_eq!((whole, saved), (Ok(()), b"made-up video, turned".to_vec()), "the longest name");
+        if cfg!(windows) {
+            assert_eq!(left, [long]);
+        } else {
+            assert_eq!((kept, left), (Some(b"made-up video".to_vec()), vec![long, asked.to_string()]));
+        }
     }
 }

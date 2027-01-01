@@ -23,6 +23,9 @@ pub struct Tree {
     pub log: Vec<String>,
     /// Folders the user may not read (absolute, no final "/").
     pub denied: HashSet<String>,
+    /// Files DELE does not take away (absolute): its answer, and whether every folder is refused
+    /// from then on (`denied`), as a place that goes away.
+    pub stuck: HashMap<String, (&'static str, bool)>,
     /// The only password a login may give (made up for the tests); `None`: any.
     pub password: Option<String>,
 }
@@ -99,6 +102,14 @@ fn session(control: TcpStream, tree: &Mutex<Tree>) -> std::io::Result<()> {
             }
             "CWD" | "LIST" if t.denied.contains(&key(path)) => say("550 Permission denied")?,
             "CWD" => say(if t.folders.contains_key(&key(path)) { "250 fine" } else { "550 no such folder" })?,
+            "DELE" if t.stuck.contains_key(&key(path)) => {
+                let (answer, shut) = t.stuck[&key(path)];
+                if shut {
+                    let all: Vec<String> = t.folders.keys().cloned().collect();
+                    t.denied.extend(all);
+                }
+                say(answer)?
+            }
             "DELE" => match t.files.remove(&key(path)) {
                 Some(_) => {
                     let (dir, own) = key(path).rsplit_once('/').map(|(d, n)| (d.to_string(), n.to_string())).unwrap_or_default();

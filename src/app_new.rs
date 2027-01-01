@@ -81,7 +81,7 @@ impl App {
             save_ready: None,
             save_big: None,
             ffmpeg_ask: None,
-            saving: HashSet::new(),
+            saving: Default::default(),
             preparing: None,
             grid_save: Default::default(),
             held: None,
@@ -122,6 +122,7 @@ impl App {
             lasting_closed: None,
             settings_unread_closed: false,
             kept: Vec::new(),
+            kept_start: crate::kept::start::State::at_start(),
             title: String::new(),
             help: help::Guide::default(),
             tip: None,
@@ -165,6 +166,7 @@ impl App {
             duplicates: None,
             batch: None,
             batch_form: None,
+            crypt: Default::default(),
             show: None,
             maintained: HashSet::new(),
             delete_restore: Default::default(),
@@ -178,6 +180,7 @@ impl App {
             pdf_pages: Default::default(),
             model_export_kind: crate::model_export::Kind::Stl,
             select_after: None,
+            grid_only: None,
             watcher: None,
             watched: None,
             gone_waiting: Default::default(),
@@ -197,6 +200,7 @@ impl App {
         let wake = ctx.clone();
         mtp::on_change(move || wake.request_repaint());
         theme::apply(ctx, app.settings.theme);
+        crate::save_left::follow(&app.settings);
         crate::open_copy::set_limit(app.settings.copies_unit.bytes(app.settings.copies_space));
         devices::watch(app.tx.clone(), ctx.clone());
         crate::network::watch(app.tx.clone(), ctx.clone());
@@ -215,6 +219,7 @@ impl App {
             // The first-start window (#212) and the tip are never shown one after the other.
             app.tip_at_start(arg.is_some());
         }
+        app.crypt_left_at_start(ctx);
         match (arg, last) {
             (Some(arg), _) => {
                 app.open_outside(ctx, &arg);
