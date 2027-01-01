@@ -1000,7 +1000,7 @@ pub(crate) mod tests {
         }
         let (mut h, dir) = on_share("lost-save", &["a.png"]);
         let eio: Error = ("error-detail", "Input/output error (os error 5)".into());
-        let failed = h.app.i18n.save_failed(&eio);
+        let failed = h.app.i18n.save_failed_of(Some("a.png"), &eio);
         h.app.tx.send(crate::loader::Msg::Replaced(h.app.base.clone(), h.app.files()[0].path.clone(), Err(eio))).unwrap();
         h.until(|a| a.error.is_some(), "the save said");
         assert_eq!(h.app.error.as_ref(), Some(&failed));

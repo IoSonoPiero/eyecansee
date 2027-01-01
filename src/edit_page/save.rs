@@ -610,8 +610,7 @@ impl Window {
     }
 
     /// The file `path` of the place `base` is one this page saves.
-    #[cfg(test)]
-    pub(super) fn saves(&self, base: &str, path: &str) -> bool {
+    pub(crate) fn saves(&self, base: &str, path: &str) -> bool {
         self.placed_in(base) && self.copy.paths().chain(self.overwritten.paths()).any(|p| p == path)
     }
 

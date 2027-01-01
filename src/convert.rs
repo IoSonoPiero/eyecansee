@@ -397,7 +397,7 @@ impl crate::App {
             Err((id, detail)) => {
                 log!("{}", failed_line("save as: write", asked, id, &detail));
                 self.a_save_failed();
-                self.say_failed(&[crate::navigation::shown(base, asked)], self.i18n.save_failed(&(id, detail)));
+                self.say_failed(&[crate::navigation::shown(base, asked)], self.i18n.save_failed_of(Some(crate::source::name(asked)), &(id, detail)));
             }
         }
     }

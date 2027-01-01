@@ -2410,6 +2410,9 @@ save-confirm-permanent = Salvare le modifiche sopra **{ $name }**?
 save-yes = Salva
 save-failed = Impossibile salvare.
     { $detail }
+# The same, once the picture is no longer on the screen.
+save-failed-name = Impossibile salvare { $name }.
+    { $detail }
 ## Estrai pagine… e Togli pagine… di un TIFF (src/pages_page.rs, #439)
 menu-pages-extract = Estrai pagine…
 menu-pages-remove = Togli pagine…

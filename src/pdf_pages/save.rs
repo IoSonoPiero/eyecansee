@@ -376,7 +376,7 @@ impl App {
     }
 
     /// The page open is of the file `path` of the place `base`.
-    fn pdf_pages_of(&self, base: &str, path: &str) -> bool {
+    pub(crate) fn pdf_pages_of(&self, base: &str, path: &str) -> bool {
         self.pdf_pages.page.as_ref().is_some_and(|p| p.path == path) && self.pdf_pages.save.place.as_ref().is_some_and(|p| same_place(&p.base, base))
     }
 

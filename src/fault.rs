@@ -423,7 +423,7 @@ fn new_line(last: &mut std::collections::VecDeque<String>, line: &str) -> bool {
 /// the raw text could be said, the raw text in brackets, as the detail (`kept`: as it is kept in
 /// the text, `md` in a message window). For a sentence that ends where the error starts on a
 /// line of its own (`save-failed`, `kept-failed-phone`).
-fn apart(said: String, raw: &str, kept: &str) -> String {
+pub(crate) fn apart(said: String, raw: &str, kept: &str) -> String {
     let raw = raw.trim();
     if said.trim() != kept.trim() || raw.is_empty() || raw.starts_with('(') || raw.contains('\n') {
         return said;
