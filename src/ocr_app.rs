@@ -79,6 +79,15 @@ impl App {
         self.ocr.window.is_some() && !self.options
     }
 
+    /// The question before the original is deleted for good is in the window's place: its keys are a
+    /// question's, Esc too with the keyboard on one of its buttons (`confirm::form_asks`).
+    pub(crate) fn ocr_question(&self) -> bool {
+        #[cfg(feature = "pdf")]
+        return self.ocr_asking() && self.ocr.window.as_ref().is_some_and(|w| w.asking);
+        #[cfg(not(feature = "pdf"))]
+        false
+    }
+
     /// The place open is left: the job goes on, what only asks goes.
     pub(crate) fn ocr_left(&mut self) {
         (self.ocr.window, self.ocr.area) = (None, None);

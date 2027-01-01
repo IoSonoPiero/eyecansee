@@ -449,13 +449,20 @@ fn over_the_original_in_the_viewer() {
     // The tests delete for good: said so.
     drawn(&h, "In place of the original (deleted for good)");
     h.app.ocr.window.as_mut().unwrap().choices.save = Save::Replace;
-    // Asked first. Cancel and Esc: back to the window as it was, nothing begun, nothing touched.
-    for esc in [false, true] {
+    // Asked first, on Cancel. Cancel, Esc and Enter: back to the window as it was, nothing begun, nothing
+    // touched.
+    for way in ["Cancel", "Esc", "Enter"] {
         press(&mut h, "Recognize");
         at_rest(&mut h, window::GONE_ID);
         drawn(&h, "It cannot be undone.");
-        if esc { h.key(Key::Escape) } else { press(&mut h, "Cancel") }
+        match way {
+            "Esc" => h.key(Key::Escape),
+            "Enter" => h.key(Key::Enter),
+            _ => press(&mut h, "Cancel"),
+        }
+        assert!(h.app.ocr.job.is_none() && h.app.ocr.window.is_some(), "begun by {way}");
         settled(&mut h);
+        assert!(!window(&h).asking, "still asked after {way}");
         assert_eq!(window(&h).choices.save, Save::Replace);
         assert!(h.app.ocr.job.is_none() && !script("read").exists(), "begun");
         assert_eq!(h.app.settings.ocr.save, Save::Beside, "remembered");
@@ -469,6 +476,40 @@ fn over_the_original_in_the_viewer() {
     assert!(fake::ocr_in(&std::fs::read(dir().join("scan.pdf")).unwrap()).is_some(), "the original is as it was");
     h.until(|a| open(a).is_some_and(|o| Some(o) != before), "the PDF read again");
     assert_eq!(h.app.settings.ocr.save, Save::Replace, "the choice forgotten");
+}
+
+/// Esc closes the window wherever the keyboard is in it, on a button, a check box or a choice: nothing
+/// begun, nothing remembered, the viewer under it still open.
+#[test]
+fn esc_closes_the_window() {
+    if own("esc_closes_the_window", false) {
+        return;
+    }
+    let mut h = on(PDF, &scan());
+    ready(&mut h);
+    h.app.activate(PDF);
+    h.until(|a| !a.pdf.docs.is_empty(), "the PDF open in the viewer");
+    let before = h.app.settings.ocr.clone();
+    // Which control has the keyboard is what a screen reader is told.
+    h.ctx.enable_accesskit();
+    for control in ["Recognize", "Skip the pages that already have text", "In place of the original"] {
+        act(&mut h, Act::Ocr(None));
+        settled(&mut h);
+        // It opens with the keyboard on its first button; Shift+Tab takes it back through the others (a
+        // click gives it to nothing).
+        let mut heard = vec![h.heard().unwrap_or_default()];
+        while !heard[heard.len() - 1].starts_with(control) {
+            assert!(heard.len() < 20, "the keyboard never on {control:?}: {heard:?}");
+            h.tab(true);
+            heard.push(h.heard().unwrap_or_default());
+        }
+        h.key(Key::Escape);
+        h.frame(Vec::new());
+        assert!(h.app.ocr.window.is_none(), "Esc on {control:?} left the window open");
+        assert!(h.app.viewing.is_some(), "Esc on {control:?} closed the viewer");
+    }
+    assert!(h.app.ocr.job.is_none() && !script("read").exists(), "begun");
+    assert_eq!(h.app.settings.ocr, before, "remembered");
 }
 
 /// A picture makes a PDF of its own name, and is offered neither the text it has nor its own place.

@@ -135,7 +135,10 @@ impl App {
         if came && w.ready() {
             return self.ocr_window_goes(ctx, w);
         }
-        let esc = crate::confirm::answer(ctx, &mut self.key_answer, ID) == Some(false);
+        // With the keyboard on one of its controls Esc is left to egui (`asking_keys`): read there too, as
+        // the print window does, unless a list or another window over it has the keys.
+        let own = crate::confirm::on_top(ctx, ID) && !egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let esc = crate::confirm::answer(ctx, &mut self.key_answer, ID) == Some(false) || own;
         let answer = draw::window(ctx, &mut w, &self.downloads, &self.i18n);
         match if esc { Some(Answer::Cancel) } else { answer } {
             Some(Answer::Start) => {
