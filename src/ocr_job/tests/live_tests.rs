@@ -147,18 +147,19 @@ fn ocr_job_live() {
     assert!(part.contains("window") && part.len() < whole.len() / 2, "{part}");
     scanned(&page, &reader, &dir);
     photos(&page, &reader, &dir);
-    small(&page, reader, &dir);
+    [2, 3].iter().for_each(|by| small(&page, *by, &reader, &dir));
 }
 
-/// The page half as large and its lower half in a light shadow, which is read larger: in its PDF the picture
-/// as it was, and the words where they are in the page without the shadow.
-fn small(page: &DynamicImage, reader: Reader, dir: &Path) {
-    let even = page.resize_exact(page.width() / 2, page.height() / 2, image::imageops::FilterType::Triangle).to_luma8();
-    let (mut page, middle) = (even.clone(), even.height() / 2);
+/// The page `by` times smaller, which is told to the engine at a lower resolution than its page in the PDF has,
+/// and then its lower half in a light shadow, which is read larger: in its PDF the picture as it was, and the
+/// words where there is ink, the same with the shadow and without.
+fn small(page: &DynamicImage, by: u32, reader: &Reader, dir: &Path) {
+    let even = page.resize_exact(page.width() / by, page.height() / by, image::imageops::FilterType::Triangle).to_luma8();
+    let (mut page, middle, seen) = (even.clone(), even.height() / 2, DynamicImage::from(even.clone()));
     page.enumerate_pixels_mut().filter(|(_, y, _)| *y > middle).for_each(|(.., p)| p.0[0] = (u16::from(p.0[0]) * 7 / 10) as u8);
     let [plain, shaded] = [("even", even), ("shaded", page)].map(|(name, page)| {
         let photo = Picture::made_up(crate::ocr_engine::tests::jpeg(&page.into(), None), "made-up.jpg", Turn::default());
-        let made = photo.searchable(&reader, &Progress::default()).unwrap();
+        let made = photo.searchable(reader, &Progress::default()).unwrap();
         assert!(crate::binary::find(&made.bytes, &photo.bytes).is_some(), "{name}: not the JPEG as it is");
         let file = dir.join(format!("small {name}.pdf"));
         std::fs::write(&file, made.bytes).unwrap();
@@ -166,6 +167,7 @@ fn small(page: &DynamicImage, reader: Reader, dir: &Path) {
     });
     println!("small: {plain:?}, shaded {shaded:?}");
     assert!(plain.iter().all(|a| !a.is_empty()) && near(&plain, &shaded), "{plain:?}, shaded {shaded:?}");
+    assert!(ink(&seen, &plain.concat()) > 2.0 * ink(&seen, &[[0.0, 0.0, 595.0, 842.0]]), "no words there: {plain:?}");
 }
 
 /// Made-up lines, for a page drawn by the test.
