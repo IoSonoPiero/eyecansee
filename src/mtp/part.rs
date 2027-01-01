@@ -5,7 +5,8 @@
 //! replaced file (`trash::save_names`) as a whole new version (`Store::recover`). So a file takes
 //! its name only once whole (`Phone::send_whole`), and what a write cut short left goes at a
 //! later listing of its folder, only when it is surely nobody's any more (`left_behind`): when in
-//! doubt it stays, a rest being better than a file lost.
+//! doubt it stays, a rest being better than a file lost. One that was whole, EyeCanSee closed just
+//! before it was named, is given its name then (MTPINT, `left_whole`).
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -16,9 +17,16 @@ use crate::source::File;
 use crate::trash::settled;
 
 /// How the hidden names begin; then the moment, the process, a number, so that no two writes
-/// share one, and the size of the whole file. Not the file's own name, which with more characters
-/// could be too long for a phone.
+/// share one, and the size of the whole file; then, where it fits (`HIDDEN_BYTES`), the file's own
+/// name, ended by `END`. 0.80.0 takes one that tells a name for no rest of its own, and leaves it alone.
 const PART: &str = ".EyeCanSee-part-";
+
+/// After the own name in a hidden one: without it, the phone cut the name.
+const END: char = '~';
+
+/// The longest hidden name that tells an own one, in bytes: what an encrypted folder or memory card
+/// takes (eCryptfs) [Inference]; a longer one could have a file refused that goes today.
+const HIDDEN_BYTES: usize = 143;
 
 /// The longest name MTP takes, in UTF-16 units: mtp-rs refuses a longer one before anything is sent.
 const NAME_UNITS: usize = 254;
@@ -68,9 +76,19 @@ pub(super) struct Part(String);
 impl Part {
     /// The hidden name of a file of `size` bytes, which it tells (`cut`).
     pub(super) fn new(size: u64) -> Self {
+        Part::of("", size)
+    }
+
+    /// `new` for the file to be named `own`, which it tells too, never cut: not at all when it is too
+    /// long. Of the new version of a file there (`trash::NEW`), the name of that file.
+    pub(super) fn of(own: &str, size: u64) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-        let name = format!("{PART}{at}-{}-{}-{size}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let mut name = format!("{PART}{at}-{}-{}-{size}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let own = own.strip_prefix('.').and_then(|n| n.strip_suffix(crate::trash::NEW)).unwrap_or(own);
+        if may_be_given(own) && name.len() + 1 + own.len() + END.len_utf8() <= HIDDEN_BYTES {
+            name = format!("{name}-{own}{END}");
+        }
         OURS.lock().unwrap().names.insert(name.clone(), None);
         Part(name)
     }
@@ -129,18 +147,33 @@ fn too_far(path: &str) -> bool {
     path.len() > PATH_BYTES
 }
 
-/// The process and the size of the whole file that the hidden name `name` tells, if it is exactly
-/// one that `Part::new` makes.
-fn told(name: &str) -> Option<(u32, u64)> {
-    let rest: Vec<&str> = name.strip_prefix(PART)?.split('-').collect();
-    let number = |n: &&str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
-    match rest[..] {
-        [_, pid, _, size] if rest.iter().all(number) => Some((pid.parse().ok()?, size.parse().ok()?)),
-        _ => None,
-    }
+/// Whether `own`, read in a hidden name, may be given to its file: a phone can hold any text there.
+/// One item of a path, which a phone takes, and none of our hidden names.
+fn may_be_given(own: &str) -> bool {
+    crate::source::safe_name(own) && !may_be_refused(own) && !own.to_lowercase().contains(".eyecansee-")
 }
 
-/// Is `name` exactly one that `Part::new` makes?
+/// What a hidden name tells of its file: the process that writes it, its whole size, its own name.
+struct Told<'a> {
+    pid: u32,
+    size: u64,
+    own: Option<&'a str>,
+}
+
+/// What the hidden name `name` tells, if it is exactly one that `Part::of` makes.
+fn told(name: &str) -> Option<Told<'_>> {
+    let rest: Vec<&str> = name.strip_prefix(PART)?.splitn(5, '-').collect();
+    let number = |n: &&str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let (numbers, own) = rest.split_at_checked(4)?;
+    let own = match own {
+        [own] => Some(own.strip_suffix(END).filter(|own| may_be_given(own))?),
+        _ => None,
+    };
+    numbers.iter().all(number).then_some(())?;
+    Some(Told { pid: numbers[1].parse().ok()?, size: numbers[3].parse().ok()?, own })
+}
+
+/// Is `name` exactly one that `Part::of` makes?
 pub(super) fn is_part(name: &str) -> bool {
     told(name).is_some()
 }
@@ -155,8 +188,16 @@ fn alive(pid: u32) -> bool {
 /// the whole file its name tells: surely cut short. One as big may be whole, and is never deleted
 /// by itself, whoever wrote it and however long ago (D312): a rest is better than a file lost.
 pub(super) fn cut(name: &str, size: u64) -> bool {
-    told(name).is_some_and(|(_, whole)| size < whole)
+    size != UNKNOWN && told(name).is_some_and(|told| size < told.size)
 }
+
+/// Whether it is exactly as big as its name, made before its first byte, tells.
+pub(super) fn whole(name: &str, size: u64) -> bool {
+    size != UNKNOWN && told(name).is_some_and(|told| size == told.size)
+}
+
+/// The size of a file of 4 GB or more on a phone that cannot tell it.
+const UNKNOWN: u64 = u32::MAX as u64;
 
 /// Now, as `left_behind` is told it; the tests move it on (`LATER`).
 pub(super) fn now() -> Instant {
@@ -167,7 +208,26 @@ pub(super) fn now() -> Instant {
 }
 
 /// Whether the hidden file `file` (`is_part`) of the phone `serial`, seen `now` by a listing, is
-/// surely the rest of a write cut short: never one that may be whole (`cut`).
+/// surely the rest of a write cut short: never one that may be whole (`cut`), nor one whose write
+/// may go on (`over`).
+pub(super) fn left_behind(serial: &str, file: &File, listed: (u64, bool), now: Instant) -> bool {
+    cut(crate::source::name(&file.path), file.size) && over(serial, file, listed, now)
+}
+
+/// The own name of the hidden file `file`, as `left_behind` is told it, when it is `whole` and its
+/// write is over, its name not given.
+pub(super) fn left_whole<'a>(serial: &str, file: &'a File, listed: (u64, bool), now: Instant) -> Option<&'a str> {
+    let name = crate::source::name(&file.path);
+    told(name)?.own.filter(|_| whole(name, file.size) && over(serial, file, listed, now))
+}
+
+/// The hidden file `name` has its own name now. Seen again under this one, on a phone that said so
+/// and did not do it, it is left alone: it would be named at each listing, without an end.
+pub(super) fn named(name: &str) {
+    OURS.lock().unwrap().names.insert(name.to_string(), None);
+}
+
+/// Whether the write of the hidden file `file` is surely over, by what a listing saw.
 /// - One of this process: only if its write had ended before the listing was asked (`ended`, the
 ///   count taken then). Judged by how things are when the answer is looked at, a file that got its
 ///   name in between, whole, was taken for a rest and deleted, and in a move its original was
@@ -177,15 +237,12 @@ pub(super) fn now() -> Instant {
 ///   can do; and no process of this computer has the number in its name.
 /// - Any other, which may still be written: only once it has stayed as it is for five minutes
 ///   under our eyes (`trash::settled`); a window lasts about 2 s.
-pub(super) fn left_behind(serial: &str, file: &File, (ended, alone): (u64, bool), now: Instant) -> bool {
+fn over(serial: &str, file: &File, (ended, alone): (u64, bool), now: Instant) -> bool {
     let name = crate::source::name(&file.path);
-    if !cut(name, file.size) {
-        return false;
-    }
     if let Some(over) = OURS.lock().unwrap().names.get(name) {
         return over.is_some_and(|at| at <= ended);
     }
-    let nobody = told(name).is_some_and(|(pid, _)| !alive(pid));
+    let nobody = told(name).is_some_and(|told| !alive(told.pid));
     (alone && nobody) || settled(&mut SEEN.lock().unwrap(), &format!("{serial} {}", file.path), file, now)
 }
 
@@ -233,6 +290,42 @@ mod tests {
             assert!(!is_part(not_ours), "{not_ours}");
         }
         assert!(keeps_name("a.jpg", 0) && keeps_name(&"a".repeat(255), 1) && !keeps_name(&"a".repeat(254), 1));
+    }
+
+    /// MTPINT: the hidden name tells the file's own, whole or not at all, and never one of ours; only
+    /// a file as big as the name tells has it, once its write is over. Made-up names and phones.
+    #[test]
+    fn mtpint_a_hidden_name_tells_its_own() {
+        for (own, tells) in [("a.jpg", Some("a.jpg")), ("a-b - c~.mp4", Some("a-b - c~.mp4")), ("caff\u{e8} \u{1f600}.jpg", Some("caff\u{e8} \u{1f600}.jpg")), (".v.mp4.eyecansee-new", Some("v.mp4")), (".v.mp4.eyecansee-old", None), ("", None), ("..", None), ("a\\b", None), (&"\u{e8}".repeat(70), None)] {
+            let part = Part::of(own, 9);
+            assert!(is_part(part.name()) && part.name().len() <= HIDDEN_BYTES, "{own:?}: {}", part.name());
+            assert_eq!(told(part.name()).unwrap().own, tells, "{own:?}");
+        }
+        for not_ours in ["a/b~", "a\\b~", "..~", "~", "a\tb~", ".EyeCanSee-part-1-2-3-4~", ".a.jpg.eyecansee-aside~", "a.jpg"] {
+            assert!(!is_part(&format!(".EyeCanSee-part-1-2-3-9-{not_ours}")), "{not_ours}");
+        }
+        let file = |name: &str, size| File { path: format!("Internal storage/DCIM/{name}"), size, modified: "2026-01-01T00:00:00".into() };
+        let now = Instant::now();
+        // Written by this process: not while the write goes on, nor by a listing asked before its end.
+        let part = Part::of("a.jpg", 9);
+        let written = file(part.name(), 9);
+        let asked = ended();
+        assert_eq!(left_whole("made-up-w", &written, (asked, true), now), None);
+        drop(part);
+        assert_eq!(left_whole("made-up-w", &written, (asked, true), now), None);
+        assert_eq!(left_whole("made-up-w", &written, (ended(), true), now), Some("a.jpg"));
+        named(crate::source::name(&written.path));
+        assert_eq!(left_whole("made-up-w", &written, (ended(), true), now), None, "once");
+        // A size that is not the one told, or that the phone cannot tell: neither named nor deleted,
+        // but for a smaller one. After five minutes too, when it may no longer be written.
+        for (told, size, deleted) in [(9, 5, true), (9, 12, false), (1 << 33, UNKNOWN, false), (UNKNOWN, UNKNOWN, false)] {
+            let left = file(&format!(".EyeCanSee-part-1-{}-3-{told}-a.jpg~", u32::MAX), size);
+            for s in [0, 301] {
+                let now = now + Duration::from_secs(s);
+                assert_eq!(left_whole("made-up-s", &left, (0, false), now), None, "{told}, {size}");
+                assert_eq!(left_behind("made-up-s", &left, (0, false), now), deleted && s > 0, "{told}, {size}");
+            }
+        }
     }
 
     /// The names a phone may refuse, or write as another: they go under their own name (defect 3).

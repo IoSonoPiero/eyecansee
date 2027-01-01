@@ -201,7 +201,7 @@ impl Phone {
             return Ok((self.start_own(storage, parent, info, path, UploadPacing::HeldOpen).await?, None));
         }
         let hidden = async || {
-            let (part, mut info) = (Part::new(info.size), info.clone());
+            let (part, mut info) = (Part::of(own, info.size), info.clone());
             info.filename = part.name().to_string();
             let upload = self.queued("upload", path, storage.start_upload(parent, info, PACING)).await.map_err(|e| (e.source, e.partial))?;
             Ok::<_, Failed>((upload, part))
@@ -326,20 +326,31 @@ impl Phone {
     /// of `storage` just listed, each with the object the listing gave, deleted
     /// (`part::left_behind`; `ended`: `part::ended` before the listing was asked). By that object,
     /// and only once the phone says it still has that hidden name and is still smaller than the
-    /// whole file: one named since, or whole by now, stays.
-    pub(super) async fn tidy_parts(&self, storage: &Storage, parts: Vec<(source::File, ObjectHandle)>, ended: u64) {
+    /// whole file: one named since, or whole by now, stays. One left whole, EyeCanSee closed before it
+    /// was named, has the name of its file (MTPINT, `part::left_whole`), asked again in the same way;
+    /// never in place of another (`put_back`). Whether any was named: the listing is then old.
+    pub(super) async fn tidy_parts(&self, storage: &Storage, parts: Vec<(source::File, ObjectHandle)>, ended: u64) -> bool {
         let alone = self.open.get().is_some_and(|(device, _)| device.capabilities().supports_windowed_upload);
+        let mut named = false;
         for (file, h) in parts {
-            if !part::left_behind(&self.serial, &file, (ended, alone), part::now()) {
+            let whole = part::left_whole(&self.serial, &file, (ended, alone), part::now());
+            if whole.is_none() && !part::left_behind(&self.serial, &file, (ended, alone), part::now()) {
                 continue;
             }
             let now = self.queued_on("info", &file.path, h, storage.get_object_info(h)).await.map(|o| (o.filename, o.size));
-            let gone = match &now {
-                Ok((name, size)) if name == source::name(&file.path) && part::cut(name, *size) => self.delete_object(storage, &file.path, h).await.map(|()| "deleted"),
+            let same = now.as_ref().ok().filter(|(name, _)| name == source::name(&file.path));
+            let done = match (same, whole) {
+                (Some((name, size)), Some(own)) if part::whole(name, *size) => self.put_back(&file.path, own).await.map(|()| {
+                    named = true;
+                    part::named(name);
+                    "given its name"
+                }),
+                (Some((name, size)), None) if part::cut(name, *size) => self.delete_object(storage, &file.path, h).await.map(|()| "deleted"),
                 _ => Ok("left alone"),
             };
-            log!("phone {}: {:?}, the rest of a write cut short (the phone says it is {now:?}): {gone:?}", self.serial, file.path);
+            log!("phone {}: {:?}, left by a write not ended (the phone says it is {now:?}): {done:?}", self.serial, file.path);
         }
+        named
     }
 
     /// `upload`, begun for `path`, marked as ours and told in the log (`start_paced`).

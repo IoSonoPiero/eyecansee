@@ -361,8 +361,8 @@ impl Phone {
             let r = self.delete(&tmp).await;
             log!("phone {}: {tmp:?} left by a copy broken off, deleted: {r:?}", self.serial);
         }
-        self.tidy_parts(&storage, parts, ended).await;
-        if self.put_right(dir, &set_aside).await {
+        let named = self.tidy_parts(&storage, parts, ended).await;
+        if self.put_right(dir, &set_aside).await || named {
             return Box::pin(self.list(dir)).await;
         }
         listing.sort();

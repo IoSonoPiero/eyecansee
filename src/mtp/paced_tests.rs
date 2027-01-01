@@ -750,3 +750,63 @@ fn mt62_replace_and_save_never_lose_the_original() {
     assert_eq!(std::fs::metadata(v.on_phone(crate::source::TRASH_DIR).join("a.mp4")).unwrap().len(), BIG, "the original in the trash");
     assert_eq!(v.names(), [crate::source::TRASH_DIR, "a.mp4"]);
 }
+
+/// MTPINT: EyeCanSee closed between the last byte of a file and its name: the hidden name tells its
+/// own, and at the next listing the file, whole, has it; that of a file replaced, whose original is
+/// still there, goes beside it. A name too long to be told whole is not told, and the file stays
+/// hidden, as before. Cut short it goes, as before.
+#[test]
+fn mtpint_a_whole_file_left_hidden_gets_its_name() {
+    let long = format!("{}.mp4", "l".repeat(150));
+    for (n, (written, whole, after)) in [("a.mp4", true, Some(vec!["a.mp4"])), ("a.mp4", false, Some(vec![])), (".b.mp4.eyecansee-new", true, Some(vec!["b (2).mp4", "b.mp4"])), (&long, true, None)].into_iter().enumerate() {
+        let v = Virtual::new(&format!("named-{n}"), redmi());
+        if after.as_ref().is_some_and(|names| names.contains(&"b.mp4")) {
+            std::fs::write(v.on_phone("b.mp4"), b"original").unwrap();
+        }
+        let (phone, rt) = (v.open(), rt());
+        cut_short(&rt, &phone, written, BIG, Some(then()));
+        drop((phone, rt));
+        let hidden = v.names().into_iter().find(|n| n.starts_with(".EyeCanSee-part-")).unwrap();
+        if whole {
+            std::fs::File::options().write(true).open(v.on_phone(&hidden)).unwrap().set_len(BIG).unwrap();
+        }
+        let (phone, rt) = (v.open(), self::rt());
+        let listed: Vec<_> = rt.block_on(phone.list(DCIM)).unwrap().files.into_iter().map(|f| f.path[DCIM.len()..].to_string()).collect();
+        match after {
+            Some(names) => {
+                assert_eq!((v.names(), listed.len()), (names.iter().map(|n| n.to_string()).collect(), names.len()), "{written}, whole {whole}: {hidden}");
+                assert!(names.iter().all(|n| listed.iter().any(|l| l == n)), "{listed:?}");
+            }
+            None => assert_eq!(v.names(), [hidden]),
+        }
+        if n == 2 {
+            assert_eq!(std::fs::read(v.on_phone("b.mp4")).unwrap(), b"original");
+            assert_eq!(std::fs::metadata(v.on_phone("b (2).mp4")).unwrap().len(), BIG);
+        }
+    }
+}
+
+/// What may not be given a name: a file that may still be written by another EyeCanSee, until it has
+/// stayed as it is for five minutes; one longer than its name tells; one whose name tells nothing, or
+/// what is not the name of a file. Taken with other capitals, a name is taken.
+#[test]
+fn mtpint_what_is_not_surely_whole_stays_hidden() {
+    let v = Virtual::new("named-others", redmi());
+    let (me, nobody) = (std::process::id(), u32::MAX);
+    // Of 7 bytes each.
+    let writing = format!(".EyeCanSee-part-1-{me}-3-7-w.jpg~");
+    let mut stay = vec![format!(".EyeCanSee-part-1-{nobody}-4-5-long.jpg~"), format!(".EyeCanSee-part-1-{nobody}-5-7"), format!(".EyeCanSee-part-1-{nobody}-6-7-open.jpg"), format!(".EyeCanSee-part-1-{nobody}-7-7-~"), format!(".EyeCanSee-part-1-{nobody}-8-7-..~"), format!(".EyeCanSee-part-1-{nobody}-9-7-.EyeCanSee-trash~")];
+    let taken = format!(".EyeCanSee-part-1-{nobody}-10-7-TAKEN.JPG~");
+    stay.iter().chain([&writing, &taken]).for_each(|n| std::fs::write(v.on_phone(n), b"made up").unwrap());
+    std::fs::write(v.on_phone("taken.jpg"), b"there").unwrap();
+    let (phone, rt) = (v.open(), rt());
+    rt.block_on(phone.list(DCIM)).unwrap();
+    assert!(v.names().contains(&writing), "it may still be written: {:?}", v.names());
+    part::LATER.set(Duration::from_secs(5 * 60 + 1));
+    rt.block_on(phone.list(DCIM)).unwrap();
+    part::LATER.set(Duration::ZERO);
+    stay.extend(["TAKEN (2).JPG", "taken.jpg", "w.jpg"].map(String::from));
+    stay.sort();
+    assert_eq!(v.names(), stay);
+    assert_eq!(std::fs::read(v.on_phone("taken.jpg")).unwrap(), b"there");
+}
