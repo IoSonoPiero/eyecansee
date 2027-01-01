@@ -201,15 +201,29 @@ fn removed(_held: &File, path: &Path, bin: &Path) -> Result<()> {
     std::fs::remove_file(path).and_then(|()| fat_names::names_on_disk(bin))
 }
 
-/// Whether the copy `file` was made a week ago or more. The date it has is that of what it is of; not known when it was
-/// made: no.
+/// Whether the copy `file` was made a week ago or more. The date it has is that of what it is of. A disk through FUSE (NTFS,
+/// an old exFAT) does not say when it was made: when it last changed then (R02.3), which is as it got that date, the last
+/// thing done to it. The old exFAT gives the date of the file for that too: there it goes before.
 fn old(file: &File, now: SystemTime) -> bool {
-    let made = file.metadata().and_then(|m| m.created());
-    made.is_ok_and(|made| now.duration_since(made).is_ok_and(|age| age >= Duration::from_secs(7 * 24 * 3600)))
+    let Ok(meta) = file.metadata() else { return false };
+    let changed = || Some(SystemTime::UNIX_EPOCH + Duration::from_secs(meta.ctime().try_into().ok()?));
+    let made = born(&meta).ok().or_else(changed);
+    made.is_some_and(|made| now.duration_since(made).is_ok_and(|age| age >= Duration::from_secs(7 * 24 * 3600)))
+}
+
+/// When the file of `meta` was made, as its disk says it.
+fn born(meta: &Metadata) -> Result<SystemTime> {
+    #[cfg(test)]
+    if UNBORN.get() {
+        return Err(std::io::ErrorKind::Unsupported.into());
+    }
+    meta.created()
 }
 
 #[cfg(test)]
 thread_local! {
+    /// The disks of this thread do not say when a file was made, as those through FUSE.
+    pub(super) static UNBORN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// How many times this thread went through the files of the trash for a copy (`twin`).
     pub(super) static TWINS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

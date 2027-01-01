@@ -623,6 +623,30 @@ fn an_old_copy_goes_without_its_file() {
     assert_eq!(disk.hidden(), Vec::<String>::new());
 }
 
+/// The same on a disk that does not say when a file was made, as NTFS through FUSE (R02.3): a whole copy, with the date of
+/// its file, and half of one, with that of its last bytes. They stayed for ever.
+#[test]
+fn an_old_copy_goes_where_the_disk_does_not_say_when_it_was_made() {
+    if own_folder("trash::system::copied_tests::an_old_copy_goes_where_the_disk_does_not_say_when_it_was_made") {
+        return;
+    }
+    let disk = Disk::of("fuseblk", PHOTO);
+    let (dir, bin) = (disk.run.join("work").canonicalize().unwrap(), disk.run.join("data/Trash"));
+    let item = dir.join("x.jpg");
+    let ours = bin.join(format!(".eyecansee-trash-{}-1", item_mark(&item, &item.metadata().unwrap()).unwrap()));
+    std::fs::remove_file(&item).unwrap();
+    super::left::UNBORN.set(true);
+    let after = |days: u64| super::left::copies_of(&dir, &disk.run, &bin, SystemTime::now() + Duration::from_secs(days * 24 * 3600));
+    for (what, make) in [("whole", &(|| put(&ours, PHOTO, date())) as &dyn Fn()), ("half", &|| std::fs::write(&ours, b"mad").unwrap())] {
+        make();
+        after(0);
+        after(6);
+        assert!(ours.exists(), "{what}, of this week");
+        after(8);
+        assert!(!ours.exists(), "{what}, a week old");
+    }
+}
+
 /// Not on a disk that is not FAT.
 #[test]
 fn on_another_disk_a_copy_stays() {
