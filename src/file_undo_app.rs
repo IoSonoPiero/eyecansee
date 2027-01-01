@@ -301,6 +301,7 @@ impl App {
             Why::Gone | Why::InTrash => "undo-save-gone",
             Why::BothInTrash => "undo-save-not-back",
             Why::OneInTrash => "undo-save-one-left",
+            Why::NoneInTrash => "undo-save-none-left",
             Why::Taken | Why::Failed(_) => "undo-save-failed",
         };
         let mut text = self.i18n.t_args(id, &[("name", &name)]);
@@ -467,6 +468,8 @@ pub(crate) mod tests {
             ("it", Why::BothInTrash, "non si è potuto rimettere al suo posto: l'originale e la versione salvata sono nel cestino."),
             ("en", Why::OneInTrash, "could not be put back in its place: only one of the two versions is in the trash."),
             ("it", Why::OneInTrash, "non si è potuto rimettere al suo posto: nel cestino c'è solo una delle due versioni."),
+            ("en", Why::NoneInTrash, "could not be put back in its place: neither of the two versions is in the trash."),
+            ("it", Why::NoneInTrash, "non si è potuto rimettere al suo posto: nel cestino non c'è nessuna delle due versioni."),
         ];
         for (lang, why, sentence) in cases {
             let Last::Local(rec) = record(false) else { unreachable!() };

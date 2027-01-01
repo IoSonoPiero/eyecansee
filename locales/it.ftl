@@ -2532,6 +2532,7 @@ undo-save-gone = **{ $name }** è rimasto com'è: l'originale non è più nel ce
 undo-save-failed = Il salvataggio di **{ $name }** non è stato annullato: il file è come l'hai salvato.
 undo-save-not-back = **"{ $name }"** non si è potuto rimettere al suo posto: l'originale e la versione salvata sono nel cestino.
 undo-save-one-left = **"{ $name }"** non si è potuto rimettere al suo posto: nel cestino c'è solo una delle due versioni.
+undo-save-none-left = **"{ $name }"** non si è potuto rimettere al suo posto: nel cestino non c'è nessuna delle due versioni.
 
 ## Pagine di un PDF: errori del motore (src/pdf_engine/write.rs)
 pdf-error-write = Il motore PDF non è riuscito a fare il PDF nuovo. L'originale è rimasto com'era.

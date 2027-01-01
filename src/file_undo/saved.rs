@@ -47,7 +47,9 @@ fn swap_back(e: &Entry, trash: &Trash, how: Deletion) -> Result<(), Why> {
         // The trash read again: `trash` is from before.
         match (there(original, &Trash::read(std::iter::once(original))), saved == Why::InTrash) {
             (true, true) => Why::BothInTrash,
-            (false, false) => why,
+            // The trash may have gone with its disk: then nothing is known of the two.
+            (false, false) if crate::stick::lost(&e.to, None) => Why::Failed(crate::stick::GONE.to_string()),
+            (false, false) => Why::NoneInTrash,
             _ => Why::OneInTrash,
         }
     })
@@ -149,18 +151,19 @@ mod tests {
     }
 
     /// RIMSOS: a folder takes the place once the version saved has gone, and neither comes back: said
-    /// with both in the trash, and with only the original or only the version saved there.
+    /// with both in the trash, with only the original or only the version saved there, and with neither
+    /// (RIMSOS2: it was said left as it is, or as it was saved).
     #[test]
     fn a_save_whose_versions_stay_in_the_trash_says_so() {
         let (original, version) = (b"%PDF- the original".to_vec(), b"%PDF- saved".to_vec());
-        for (what, why, stay) in [("both", Why::BothInTrash, vec![&original, &version]), ("original", Why::OneInTrash, vec![&original]), ("version", Why::OneInTrash, vec![&version])] {
+        for (what, why, stay) in [("both", Why::BothInTrash, vec![&original, &version]), ("original", Why::OneInTrash, vec![&original]), ("version", Why::OneInTrash, vec![&version]), ("neither", Why::NoneInTrash, vec![])] {
             let (dir, rec) = saved(what);
             let e = rec.entries[0].clone();
             let (taken, Some(Away::Folder { held, .. })) = (e.to.clone(), e.replaced.clone()) else { panic!("not in the trash folder") };
             crate::source::arrived::LATE.lock().unwrap().push((e.to.join("away"), Box::new(move || {
                 std::fs::create_dir(taken).unwrap();
                 for f in std::fs::read_dir(held.parent().unwrap()).unwrap().map(|f| f.unwrap().path()) {
-                    if what != "both" && (f == held) == (what == "version") {
+                    if what == "neither" || what != "both" && (f == held) == (what == "version") {
                         std::fs::remove_file(f).unwrap();
                     }
                 }

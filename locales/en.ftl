@@ -2524,6 +2524,7 @@ undo-save-gone = **{ $name }** was left as it is: the original is no longer in t
 undo-save-failed = The save of **{ $name }** was not undone: the file is as it was saved.
 undo-save-not-back = **"{ $name }"** could not be put back in its place: the original and the saved version are in the trash.
 undo-save-one-left = **"{ $name }"** could not be put back in its place: only one of the two versions is in the trash.
+undo-save-none-left = **"{ $name }"** could not be put back in its place: neither of the two versions is in the trash.
 
 ## Pages of a PDF: errors of the engine (src/pdf_engine/write.rs)
 pdf-error-write = The PDF engine could not make the new PDF. The original is as it was.
