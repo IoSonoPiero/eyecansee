@@ -131,6 +131,21 @@ foreach ($want in "HAVE_AVX2: ON", "HAVE_AVX512VNNI: ON", "HAVE_FMA: ON", "HAVE_
 
 $Engine = "$Out/tesseract.exe"
 Copy-Item (Get-ChildItem "$B/tesseract-build/bin" -Recurse -Filter "tesseract.exe").FullName $Engine
+# Its texts in UTF-8, whatever the system's code page (Windows 10 1903 or later): Tesseract takes the whole
+# path of a language as a text, also when it is given a relative one (ModelFileName), and stopped at the
+# first letter the code page does not have. Added to the manifest the linker made.
+[System.IO.File]::WriteAllText("$B/utf8.manifest", @'
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>
+'@)
+mt.exe -nologo "-inputresource:$Engine;#1" -manifest "$B/utf8.manifest" "-outputresource:$Engine;#1"
+if ($LASTEXITCODE) { throw "mt failed with $LASTEXITCODE" }
 Copy-Item "$B/tesseract-$Tesseract/tessdata/pdf.ttf" $Out
 # The map must be one with names, or its silence would say nothing.
 if (-not (Select-String -Quiet -SimpleMatch "pixReadMemBmp" "$B/tesseract.map")) { throw "tesseract.map has not the names of Leptonica" }
