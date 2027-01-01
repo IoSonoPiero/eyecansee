@@ -439,7 +439,7 @@ pub fn to_color_image(img: DynamicImage) -> ColorImage {
     }
 }
 
-/// Decodes applying the EXIF orientation, shared by `image` and `jxl-oxide`.
+/// Decodes applying the EXIF orientation.
 fn oriented(mut decoder: impl ImageDecoder) -> Result<DynamicImage> {
     let orientation = exif_orientation(&mut decoder)?;
     let mut img = whole(decoder)?;
@@ -530,8 +530,10 @@ pub(crate) fn jpeg_factor(long: usize, side: u32) -> turbojpeg::ScalingFactor {
     factors.into_iter().find(|f| f.scale(long) >= side as usize).unwrap_or(turbojpeg::ScalingFactor::ONE)
 }
 
+/// Turned by its own header alone, as its decoder gives it: the EXIF beside it says the same thing again, and
+/// was applied too when it came before the picture (JXLGIR).
 fn jxl(bytes: &[u8]) -> Result<DynamicImage> {
-    oriented(jxl_oxide::integration::JxlDecoder::new(Cursor::new(bytes))?)
+    whole(jxl_oxide::integration::JxlDecoder::new(Cursor::new(bytes))?)
 }
 
 /// What a file's header says, for the metadata panel.

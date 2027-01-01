@@ -129,20 +129,26 @@ const JXL_TURNED: [u8; 72] = [
     0x48, 0x38, 0x43, 0xd9, 0x4d, 0x3d, 0x50, 0xf3, 0xb4, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x64, 0x38, 0xdb, 0x0d, 0x32, 0x54, 0x6a, 0xa6, 0x92, 0x04,
 ];
 
-/// A JPEG XL turned by its codestream, with an EXIF 6 beside it whose TIFF data begin at once or
-/// after "Exif\0\0" (as ImageMagick writes it): whatever the decoder does with it, the panel does.
+/// JXLGIR: a JPEG XL turned by its codestream, with an EXIF beside it that says so too, before the picture or
+/// after it, its TIFF data at once or after "Exif\0\0" (as ImageMagick writes it): turned once, the same
+/// picture as without the EXIF, in the panel, the grid and the viewer. Turned twice where it was before.
 #[test]
-fn a_jpeg_xl_as_its_decoder_turns_it() {
+fn a_jpeg_xl_is_turned_once() {
     let boxed = |kind: &[u8; 4], data: &[u8]| [&(8 + data.len() as u32).to_be_bytes()[..], kind, data].concat();
     let start = [&b"\0\0\0\x0CJXL \r\n\x87\n"[..], &boxed(b"ftyp", b"jxl \0\0\0\0jxl ")].concat();
     let plain = [&start[..], &boxed(b"jxlc", &JXL_TURNED)].concat();
     say(&plain, "a.jxl", [20, 30], "no EXIF");
-    for before in [&b""[..], b"Exif\0\0"] {
-        let exif = [&(before.len() as u32).to_be_bytes()[..], before, &exif_block(6, Some([30, 20]))].concat();
-        let (exif, code) = (boxed(b"Exif", &exif), boxed(b"jxlc", &JXL_TURNED));
-        for bytes in [[&start[..], &exif, &code].concat(), [&start[..], &code, &exif].concat()] {
-            let shown = bar(&bytes, "a.jxl").unwrap();
-            say(&bytes, "a.jxl", shown, &format!("EXIF after {before:?}"));
+    let pixels = |bytes: &[u8]| crate::decode::decode_full(bytes, "a.jxl").unwrap().to_rgb8();
+    let once = pixels(&plain);
+    for o in [3, 5, 6, 7, 8] {
+        for before in [&b""[..], b"Exif\0\0"] {
+            let exif = [&(before.len() as u32).to_be_bytes()[..], before, &exif_block(o, Some([30, 20]))].concat();
+            let (exif, code) = (boxed(b"Exif", &exif), boxed(b"jxlc", &JXL_TURNED));
+            for (place, bytes) in [("first", [&start[..], &exif, &code].concat()), ("last", [&start[..], &code, &exif].concat())] {
+                let what = format!("EXIF {o} {place}, after {before:?}");
+                say(&bytes, "a.jxl", [20, 30], &what);
+                assert!(pixels(&bytes) == once, "{what}: another picture");
+            }
         }
     }
 }
