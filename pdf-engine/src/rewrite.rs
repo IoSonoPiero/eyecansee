@@ -14,6 +14,7 @@ use pdfium_render::prelude::*;
 use crate::{forms, inherit, layers};
 use crate::pages::{Bytes, MAX_FILE, Pages, Password};
 use crate::protocol::{Answer, Code};
+use crate::sheet::Sheet;
 
 /// Pages `first` to `last` of the file in their order, each turned `turn` quarters clockwise more
 /// than it is.
@@ -196,8 +197,11 @@ pub(crate) fn made(lib: &'static Pdfium, data: &Bytes, password: Option<&Passwor
     if raw.pages() != pages {
         return Err(failed("other pages when opened again"));
     }
-    for &(page, turn) in sheets.iter().filter(|(_, turn)| *turn != 0) {
-        raw.turn(page, turn)?;
+    // Where each goes, before any is turned: a page the file lists twice is one, and turns once.
+    let to = |&(page, turn): &(u32, u8)| Some((page, (Sheet::open(&raw, page)?.rotation() + turn) % 4));
+    let turned: Option<Vec<_>> = sheets.iter().filter(|s| s.1 != 0).map(to).collect();
+    for (page, to) in turned.ok_or_else(|| failed("a page to turn not opened"))? {
+        raw.turn(page, to)?;
     }
     raw.keep(pages, sheets)?;
     let bytes = raw.save(MAX_FILE)?;
@@ -305,8 +309,9 @@ impl<'a> Raw<'a> {
         }
     }
 
-    /// Page `page` turned `turn` quarters clockwise more than it is.
-    fn turn(&self, page: u32, turn: u8) -> Result<(), Answer> {
+    /// Page `page` turned `to` quarters clockwise, however it was.
+    fn turn(&self, page: u32, to: u8) -> Result<(), Answer> {
+        let to = c_int::from(to);
         // SAFETY: the document is open; a page not opened (null) is not used, and the page is closed
         // before the document.
         let done = unsafe {
@@ -314,7 +319,6 @@ impl<'a> Raw<'a> {
             if p.is_null() {
                 return Err(failed(&format!("page {page} not opened")));
             }
-            let to = (self.b.FPDFPage_GetRotation(p) + c_int::from(turn)) % 4;
             self.b.FPDFPage_SetRotation(p, to);
             let done = self.b.FPDFPage_GetRotation(p) == to;
             self.b.FPDF_ClosePage(p);

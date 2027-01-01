@@ -269,6 +269,26 @@ fn the_rest_of_the_file_stays() {
     assert!(has(&bytes, "Alpha") && !has(&bytes, "Bravo"));
 }
 
+/// A page the file lists twice, to be turned in both its places, turns once, with its text where it
+/// was read; it cannot be turned in two ways.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn a_page_listed_twice_turns_once_with_its_text() {
+    let mut pages = engine();
+    let mut file = scan("/MediaBox [0 0 300 200]", "q 300 0 0 200 0 0 cm /I Do Q");
+    file[1] = "<< /Type /Pages /Kids [3 0 R 3 0 R] /Count 2 >>".into();
+    give(&mut pages, "a.pdf", &pdf_of(&file));
+    let text = |page, turn| found(page, turn, &[(50.0, 50.0, 20.0, "Alpha")]);
+    let new = searchable(&mut pages, "a.pdf", 2, &[text(0, 1), text(1, 1)]);
+    give(&mut pages, "new.pdf", &new);
+    assert_eq!(pages.sizes(Path::new("new.pdf")), Answer::Sizes(vec![(200.0, 300.0); 2]));
+    for page in [0, 1] {
+        let [at] = places(&mut pages, "new.pdf", page, "Alpha")[..] else { panic!("not found once on {page}") };
+        assert!((at[0] - 0.1).abs() < 0.01 && (at[2] - 0.2).abs() < 0.01 && (at[3] - 0.875).abs() < 0.01, "{at:?}");
+    }
+    assert_eq!(refused(pages.searchable(Path::new("a.pdf"), 2, &[text(0, 1), text(1, 2)])).0, Code::Write);
+}
+
 /// Encrypted files stay so, with their passwords, wherever their /Encrypt is; what one page shares
 /// with others, when it has texts another key reads, is refused.
 #[test]

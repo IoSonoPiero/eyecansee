@@ -14,7 +14,7 @@
 //! 3. PDFium takes the pages of the helper out, turns those to be turned, and writes the file whole
 //!    (`rewrite::made`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_int;
 use std::path::Path;
 
@@ -101,7 +101,7 @@ fn with_text(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, sh
     // The one with the names is a page more.
     let extra = forms.len() as u32 + 1;
     let joined = joined(lib, data, password, pages, &helper, extra)?;
-    let on: Vec<u32> = forms.iter().map(|f| f.page).collect();
+    let on: Vec<(u32, u8)> = forms.iter().map(|f| (f.page, sheets[f.page as usize].1)).collect();
     let (joined, drawing) = drawing(joined, password, pages, &on).map_err(failed)?;
     // One thing more is drawn on each of those pages.
     if let Some((_, drawn)) = &mut was {
@@ -110,7 +110,7 @@ fn with_text(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, sh
     let new = made(lib, &joined, password, pages + extra, sheets, &was)?;
     if was.is_none() {
         let raw = Raw::open(lib, &new, None).ok_or_else(|| failed("the new file does not open"))?;
-        if on.iter().zip(before).any(|(page, n)| drawing.contains(page) && raw.drawn(*page) != n + 1) {
+        if on.iter().zip(before).any(|((page, _), n)| raw.drawn(*page) != n + 1) {
             return Err(failed("the text is not in the new file"));
         }
     }
@@ -364,10 +364,10 @@ fn draws(name: &str) -> String {
     format!("q /{name} Do Q")
 }
 
-/// `joined`, the file of `pages` pages with those of the helper after them, each page of `on` drawing
-/// the form of its page of the helper, in their order; and the pages that do. A page the file lists
-/// twice is given the first text alone.
-fn drawing(joined: Bytes, password: Option<&Password>, pages: u32, on: &[u32]) -> Result<(Bytes, HashSet<u32>), &'static str> {
+/// `joined`, the file of `pages` pages with those of the helper after them, each page of `on` (with
+/// its turn) drawing the form of its page of the helper, in their order; and the pages that do. A page
+/// the file lists twice is given the first text alone, and turns one way.
+fn drawing(joined: Bytes, password: Option<&Password>, pages: u32, on: &[(u32, u8)]) -> Result<(Bytes, Vec<u32>), &'static str> {
     const UNKNOWN: &str = "its pages cannot be followed";
     let trailer = layers::last_trailer(&joined).ok_or(UNKNOWN)?;
     let pdf = Pdf::new_with_password(joined.clone(), password.map_or("", Password::as_str)).map_err(|_| UNKNOWN)?;
@@ -375,16 +375,18 @@ fn drawing(joined: Bytes, password: Option<&Password>, pages: u32, on: &[u32]) -
     let (own, helpers) = all.split_at(pages as usize);
     let contents: Array = helpers[0].1.get(b"Contents").ok_or(UNKNOWN)?;
     let draws = lex::items(contents.data()).filter(|d| d.len() == NAMES.len()).ok_or(UNKNOWN)?;
-    let (mut objects, mut done) = (Vec::new(), HashSet::new());
-    for (page, (_, helper, _)) in on.iter().zip(&helpers[1..]) {
+    let (mut objects, mut done) = (Vec::new(), HashMap::new());
+    for ((page, turn), (_, helper, _)) in on.iter().zip(&helpers[1..]) {
         let (at, dict, given) = &own[*page as usize];
-        if !done.insert(*at) {
-            continue;
+        match done.insert(*at, *turn) {
+            None => {}
+            Some(before) if before == *turn => continue,
+            Some(_) => return Err("a page listed twice, turned in two ways"),
         }
         let form = helper.get::<Dict>(b"Resources").and_then(|r| r.get::<Dict>(b"XObject")).and_then(|x| x.get_ref(b"T")).ok_or(UNKNOWN)?;
         objects.push((*at, page_with(&pdf, dict, given.as_deref(), form, &draws, trailer.encrypted)?));
     }
-    let with = (0..pages).filter(|p| done.contains(&own[*p as usize].0)).collect();
+    let with = (0..pages).filter(|p| done.contains_key(&own[*p as usize].0)).collect();
     let new = layers::update(&joined, &trailer, objects);
     Ok((Bytes::new(new), with))
 }
