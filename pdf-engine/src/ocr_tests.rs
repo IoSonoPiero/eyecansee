@@ -132,8 +132,8 @@ fn line(words: &[(&str, f64, f64)]) -> String {
 }
 
 /// The space Tesseract puts after every word goes between two Japanese or Chinese characters, and
-/// between one and 。 or 、; the word before reaches the next. Not by another writing, nor where there
-/// is room for a letter, nor at the end of a line, nor where a word has been taken out.
+/// by their marks; the word before reaches the next. Not by another writing, nor where there is room
+/// for a letter, nor at the end of a line, nor where a word has been taken out.
 #[test]
 fn japanese_and_chinese_have_no_spaces() {
     let tidied = |c: &str| ocr::tests::tidied(c, '!');
@@ -144,8 +144,18 @@ fn japanese_and_chinese_have_no_spaces() {
     for (a, b) in [("本", "ア"), ("ー", "𠮷"), ("𠮷", "ん"), ("々", "、"), ("、", "ｱ"), ("们", "说")] {
         assert!(tidied(&line(&[(a, 200.0, 0.0), (b, 200.0, 12.0)])).is_some(), "{a}{b}");
     }
-    for (a, b) in [("한국", "사람"), ("本", "한"), ("本", "pen"), ("pen", "本"), ("a", "。"), ("。", "、"), ("25", "日")] {
-        assert_eq!(tidied(&line(&[(a, 200.0, 0.0), (b, 200.0, 25.0)])), None, "{a} {b}");
+    // `b` a point after the end of `a`, as close as Tesseract's words are.
+    let beside = |a: &str, b: &str| tidied(&line(&[(a, 200.0, 0.0), (b, 200.0, 10.0 * a.encode_utf16().count() as f64 + 1.0)]));
+    for mark in "。、，．！？：；（）［］｛｝「」『』《》〈〉【】〔〕〖〗〜～・･｡｢｣､︰︵︶﹁﹂﹐".chars().map(String::from) {
+        for (a, b) in [("本", &*mark), (&*mark, "本"), ("」", &*mark)] {
+            assert!(beside(a, b).is_some(), "{a}{b}");
+        }
+        for (a, b) in [("pen", &*mark), (&*mark, "pen"), ("25", &*mark), ("한국", &*mark), (&*mark, "한국")] {
+            assert_eq!(beside(a, b), None, "{a} {b}");
+        }
+    }
+    for (a, b) in [("한국", "사람"), ("本", "한"), ("本", "pen"), ("pen", "本"), ("25", "日"), ("本", "Ａ"), ("１", "本"), ("本", ","), ("本", "\u{3000}")] {
+        assert_eq!(beside(a, b), None, "{a} {b}");
     }
     assert_eq!(tidied(&line(&[("本", 200.0, 0.0), ("の", 200.0, 20.5)])), None, "room for a letter");
     assert_eq!(tidied(&(line(&[("本", 200.0, 0.0)]) + &line(&[("の", 200.0, 0.0)]))), None, "no farther along");

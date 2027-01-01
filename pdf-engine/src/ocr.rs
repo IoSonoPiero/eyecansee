@@ -236,15 +236,22 @@ impl Word {
     }
 
     /// Whether the space between it and `next` is only Tesseract's, which puts one after every word:
-    /// Japanese and Chinese have none between their characters, nor before or after 。 and 、.
+    /// Japanese and Chinese have none between their characters, nor by their marks. Beside another
+    /// writing it stays, by a mark too: Korean has the same brackets, and its spaces are its own.
     fn runs_into(&self, next: &Word) -> bool {
         let han_or_kana = |c: char| {
             matches!(c, '\u{2e80}'..='\u{2fd5}' | '々' | '〇' | '〡'..='〩' | '〸'..='〻' | '\u{3041}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}')
                 || matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff66}'..='\u{ff9f}' | '\u{1aff0}'..='\u{1b16f}' | '\u{20000}'..='\u{3ffff}')
         };
-        let stop = |c: char| matches!(c, '。' | '、');
+        // CJK Symbols and Punctuation without its space, the forms for vertical lines and the small ones,
+        // and the full and half width forms without their letters and digits, which are Latin.
+        let mark = |c: char| {
+            matches!(c, '\u{3001}'..='\u{303f}' | '\u{fe10}'..='\u{fe1f}' | '\u{fe30}'..='\u{fe6f}')
+                || matches!(c, '\u{ff01}'..='\u{ff0f}' | '\u{ff1a}'..='\u{ff20}' | '\u{ff3b}'..='\u{ff40}' | '\u{ff5b}'..='\u{ff65}')
+        };
+        let theirs = |c: char| han_or_kana(c) || mark(c);
         let (Some(a), Some(b)) = (char::decode_utf16(self.letters.iter().copied()).last().and_then(Result::ok), char::decode_utf16(next.letters.iter().copied()).next().and_then(Result::ok)) else { return false };
-        han_or_kana(a) && (han_or_kana(b) || stop(b)) || stop(a) && han_or_kana(b)
+        theirs(a) && theirs(b)
     }
 }
 
