@@ -29,8 +29,9 @@ fn rows(conn: &Connection) -> rusqlite::Result<Vec<(String, File)>> {
 
 /// The rows of the files `files` as they were when seen by another path of their folder, whatever their
 /// size and date then (one changed since: R15.4), as `erase` takes them in `seen`: each with the file of
-/// `files` it is of. To ask while their folders are still there. It asks the disk where the folder of each
-/// row of those names leads: a share that does not answer keeps it waiting.
+/// `files` it is of. To ask while they are still there. It asks the disk where the folder of each row of those
+/// names leads, and of a share, whose folders lead nowhere else, whether the file there is the same: one that
+/// does not answer keeps it waiting.
 pub(crate) fn other_versions(files: &[PathBuf]) -> Vec<(PathBuf, File)> {
     let mut real: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
     let mut of = |dir: &Path| real.entry(dir.into()).or_insert_with(|| dir.canonicalize().ok()).clone();
@@ -44,10 +45,18 @@ pub(crate) fn other_versions(files: &[PathBuf]) -> Vec<(PathBuf, File)> {
     for f in kept() {
         let name = crate::source::name(&f.path);
         let Some(ours) = names.get(name) else { continue };
-        let Some(dir) = Path::new(&f.path).parent().and_then(&mut of) else { continue };
-        found.extend(ours.iter().filter(|(theirs, _)| *theirs == dir).map(|(_, file)| (file.to_path_buf(), File { path: name.into(), ..f.clone() })));
+        let dir = Path::new(&f.path).parent().and_then(&mut of);
+        found.extend(ours.iter().filter(|(theirs, file)| dir.as_ref() == Some(theirs) || same_file(Path::new(&f.path), file)).map(|(_, file)| (file.to_path_buf(), File { path: name.into(), ..f.clone() })));
     }
     found
+}
+
+/// Whether the file now at `seen` is `ours` seen by another path (CACRET): as long and of the same date, which
+/// a share may give cut short (FAT to two seconds). A copy of it is taken for it too: its row is made again.
+fn same_file(seen: &Path, ours: &Path) -> bool {
+    let of = |path: &Path| path.metadata().ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
+    let (Some((len, date)), Some((our_len, our_date))) = (of(seen), of(ours)) else { return false };
+    len == our_len && date.duration_since(our_date).unwrap_or_else(|e| e.duration()) <= std::time::Duration::from_secs(2)
 }
 
 /// The files of this computer that the cache keeps something of, by their whole paths, as `erase` takes

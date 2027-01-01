@@ -270,6 +270,41 @@ fn the_cache_forgets_an_earlier_version_under_another_path() {
     }
 }
 
+/// CACRET: also where the folder was seen as a share of the network, whose path leads nowhere else: the file
+/// there is the same by its name, its size and its date, which a share may cut short, and what the cache has
+/// of it from before its last change goes. Here the share is a folder with a copy of it; another photo of
+/// that name keeps its own.
+#[test]
+fn the_cache_forgets_an_earlier_version_seen_through_a_share() {
+    use crate::source::File;
+    use crate::thumbcache::{load_info, load_meta, save_data, save_info, save_meta, stored};
+    let d = Dir::new("cache-share");
+    let date = std::time::UNIX_EPOCH + std::time::Duration::new(1_000_000_000, 123_456_789);
+    let put = |path: &str, data: &[u8], date| {
+        std::fs::create_dir_all(d.0.join(path).parent().unwrap()).unwrap();
+        let file = d.put(path, data);
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(date).unwrap();
+        file
+    };
+    let a = put("real/a.jpg", b"a made-up photo", date);
+    put("share/a.jpg", b"a made-up photo", date - std::time::Duration::from_nanos(456_789));
+    put("other/a.jpg", b"another made-up photo", date);
+    put("later/a.jpg", b"a made-up photo", date + std::time::Duration::from_secs(9));
+    let job = d.job(std::slice::from_ref(&a), "a.age");
+    let rows = [("share/a.jpg", 3), ("other/a.jpg", 4), ("later/a.jpg", 5)].map(|(path, size)| File { path: path.into(), size, modified: "Fake date 1".into() });
+    for one in &rows {
+        save_data(&job.base, one, vec![1]);
+        save_meta(&job.base, one, "{}".into());
+        save_info(&job.base, one, &Default::default());
+    }
+    let base = job.base.clone();
+    assert!(crate::thumbcache::written(crate::test_wait::limit(60)));
+    let done = encrypt(job, &Progress::default()).unwrap();
+    assert!(!a.exists(), "{done:?}");
+    let there = rows.map(|one| [stored(&base, &one.path).is_some(), load_meta(&base, &one).is_some(), load_info(&base, &one).is_some()]);
+    assert_eq!(there, [[false; 3], [true; 3], [true; 3]]);
+}
+
 /// On Windows the files have "\\?\" before them, and the place they were seen in has not: still in it.
 /// Only text: tried the same on Linux.
 #[test]
