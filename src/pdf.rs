@@ -592,7 +592,8 @@ pub(crate) mod fake {
     const OCR: &str = "+ocr:";
 
     /// What the PDF `bytes` was given by `searchable`: "0r1:some_words" for each page, `r` and its
-    /// quarters, the second line of the PDF with its text.
+    /// quarters, the second line of the PDF with its text. The fake engine it is asked with is on Linux.
+    #[cfg(target_os = "linux")]
     pub(crate) fn ocr_in(bytes: &[u8]) -> Option<Vec<String>> {
         let text = String::from_utf8_lossy(bytes);
         text.rsplit(' ').find_map(|w| w.strip_prefix(OCR)).map(|g| g.split(',').map(str::to_string).collect())
