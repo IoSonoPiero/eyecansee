@@ -46,18 +46,22 @@ impl Opened {
         self.place.store.deletion(&self.place.path, settings.local_permanent, settings.remote_delete, crate::recycle_bin::Check::Keep)
     }
 
+    /// The file on this computer is still the one that was opened; an error as text, as `make`'s. A
+    /// copy is always.
+    pub(crate) fn same(&self) -> Result<(), String> {
+        match self.doc.file.is_copy() || self.doc.file.unchanged(&self.seen) {
+            true => Ok(()),
+            false => Err(format!("{}\u{1}{}", self.changed(), source::name(self.path()))),
+        }
+    }
+
     /// The new PDF that `ask` has the engine make of this one; an error as text (`I18n::told`). Not
     /// on the interface's thread: the engine may take two minutes.
     pub(crate) fn make(&self, ask: impl FnOnce(&OnDisk) -> Result<Option<NewPdf>, String>) -> Result<NewPdf, String> {
-        let file = &self.doc.file;
-        let same = || match file.is_copy() || file.unchanged(&self.seen) {
-            true => Ok(()),
-            false => Err(format!("{}\u{1}{}", self.changed(), source::name(self.path()))),
-        };
-        same()?;
-        let made = crate::pdf_engine::for_viewer(|| ask(file));
+        self.same()?;
+        let made = crate::pdf_engine::for_viewer(|| ask(&self.doc.file));
         // First: a file changed while it was read is why the engine did not find its pages.
-        same()?;
+        self.same()?;
         let made = made?.ok_or("pdf-error-write\u{1}")?;
         if !made.bytes.starts_with(b"%PDF-") {
             return Err("pdf-error-write\u{1}".into());

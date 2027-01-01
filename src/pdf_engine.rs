@@ -31,7 +31,6 @@ mod appcontainer;
 mod container;
 mod feed;
 mod given;
-#[expect(dead_code, reason = "the OCR window will ask for them (PDF27)")]
 pub(crate) mod ocr;
 mod said;
 mod start;
@@ -67,7 +66,7 @@ const NO_PDFIUM: &str = "pdfium";
 /// `protocol::MAX_PATH`): past it an older engine would take the rest for requests.
 const MAX_PATH: usize = 64 * 1024;
 /// The longest side of a page the engine draws (its `pages::MAX_SIDE`): a larger answer is wrong.
-const MAX_SIDE: u32 = 8192;
+pub(crate) const MAX_SIDE: u32 = 8192;
 /// The largest file the engine opens (its `pages::MAX_FILE`): it reads it whole.
 pub(crate) const MAX_FILE: u64 = 1 << 30;
 /// The most pages of a PDF: past it a count is wrong (the largest PDF of the collection has 1 224;

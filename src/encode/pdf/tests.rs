@@ -128,6 +128,76 @@ fn close(a: &[f64], b: &[f64]) {
     assert!(a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01), "{a:?}, wanted {b:?}");
 }
 
+/// A JPEG of 3 × 2 pixels drawn by the matrix of `pdf` is `seen`: each of its pixels in its place.
+#[cfg(feature = "pdf")]
+#[track_caller]
+fn drawn_as(pdf: &[u8], stored: &DynamicImage, seen: &DynamicImage) {
+    let (page, m) = laid(pdf);
+    let (w, h) = (f64::from(stored.width()), f64::from(stored.height()));
+    for (x, y, pixel) in stored.pixels() {
+        // A picture is a square of side 1, its first line on top.
+        let (u, v) = ((f64::from(x) + 0.5) / w, 1.0 - (f64::from(y) + 0.5) / h);
+        let (px, py) = (m[0] * u + m[2] * v + m[4], m[1] * u + m[3] * v + m[5]);
+        let at = (px / page[0] * f64::from(seen.width()), (1.0 - py / page[1]) * f64::from(seen.height()));
+        assert_eq!(seen.get_pixel(at.0 as u32, at.1 as u32), pixel, "{x}, {y} at {at:?} with {m:?}");
+    }
+}
+
+/// A photo in the PDF of the OCR, in each of the eight orientations of the EXIF: its JPEG byte for
+/// byte, and the page as it is seen, turned in the viewer too.
+#[cfg(feature = "pdf")]
+#[test]
+fn a_jpeg_as_it_is() {
+    let stored = colours(3, 2);
+    for orientation in 1..=8 {
+        let exif = Turn::from_orientation(image::metadata::Orientation::from_exif(orientation).unwrap());
+        let file = crate::ocr_engine::tests::jpeg(&stored, Some(orientation.into()));
+        for viewer in [Turn::default(), Turn::default().then(Op::Cw), Turn::default().then(Op::FlipH)] {
+            let mut upright = stored.clone();
+            exif.apply(&mut upright);
+            let original = Original::with_meta(upright, &file);
+            let seen = viewer.turned(&original.image).unwrap_or_else(|| original.image.clone());
+            let mut doc = Document::new();
+            doc.add(original.scan_page(&seen, Some(&file), viewer, 300).unwrap()).unwrap();
+            let pdf = doc.finish().unwrap();
+            let p = picture(&pdf);
+            assert!(p.data == file && p.dict.contains("/DCTDecode"), "orientation {orientation}");
+            assert_eq!((number(&p.dict, "/Width"), number(&p.dict, "/Height")), (3, 2));
+            // Pages smaller than 3 points are not made: one of 3 × 2 pixels at 24 dpi.
+            let mut doc = Document::new();
+            doc.add(original.scan_page(&seen, Some(&file), viewer, 24).unwrap()).unwrap();
+            drawn_as(&doc.finish().unwrap(), &stored, &seen);
+        }
+    }
+}
+
+/// What does not go as it is keeps its pixels without loss: a JPEG cut short, CMYK, of another size
+/// than its picture, a PNG. The page is as large as the picture at the resolution given.
+#[cfg(feature = "pdf")]
+#[test]
+fn a_scan_without_loss() {
+    let image = colours(60, 40);
+    let jpeg = crate::ocr_engine::tests::jpeg(&image, None);
+    let sof = jpeg.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
+    let cmyk = [&jpeg[..sof + 9], &[4], &jpeg[sof + 10..]].concat();
+    let larger = crate::ocr_engine::tests::jpeg(&colours(61, 40), None);
+    for (what, file) in [("cut", &jpeg[..jpeg.len() - 2]), ("cmyk", &cmyk), ("another size", &larger), ("a png", b"\x89PNG made up")] {
+        let mut doc = Document::new();
+        doc.add(plain(image.clone()).scan_page(&image, Some(file), Turn::default(), 200).unwrap()).unwrap();
+        let pdf = doc.finish().unwrap();
+        assert_eq!(unpacked(&picture(&pdf)), image, "{what}");
+        close(&laid(&pdf).0, &[21.6, 14.4]);
+    }
+}
+
+/// The resolution of a scanner is the page's; that of a screen, of a phone, or none is not.
+#[test]
+fn the_resolution_of_a_scan() {
+    for (density, want) in [(None, 300), (Some(dpi(72)), 300), (Some(dpi(149)), 300), (Some(dpi(150)), 150), (Some(dpi(600)), 600), (Some(dpi(2400)), 300)] {
+        assert_eq!(Original { density, ..plain(colours(4, 4)) }.scan_dpi(), want);
+    }
+}
+
 /// The sheet turned as the picture, the picture in the margins of 1 cm and centred.
 #[test]
 fn pages_of_every_paper() {

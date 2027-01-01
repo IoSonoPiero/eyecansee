@@ -154,19 +154,21 @@ struct Said {
     err: String,
 }
 
-struct Engine {
+/// The engine found once for many pages (`ocr_job`), its functions those of this module.
+#[derive(Clone)]
+pub(crate) struct Engine {
     program: PathBuf,
     cap: u64,
     wait: fn(u64) -> Duration,
 }
 
 impl Engine {
-    fn here() -> Result<Engine, Error> {
+    pub(crate) fn here() -> Result<Engine, Error> {
         let program = program().ok_or_else(|| (MISSING, String::new()))?;
         Ok(Engine { program, cap: MEMORY_CAP, wait })
     }
 
-    fn text(&self, page: Page, languages: Languages, cancel: &AtomicBool) -> Result<String, Error> {
+    pub(crate) fn text(&self, page: Page, languages: Languages, cancel: &AtomicBool) -> Result<String, Error> {
         // Without it a space goes after each word found, also in Japanese, Chinese and Thai, which
         // have none; with it only where there is one.
         let out = self.read(page, languages, &["preserve_interword_spaces=1"], cancel)?;
@@ -175,7 +177,7 @@ impl Engine {
         Ok(one_space(text.trim_end()))
     }
 
-    fn text_layer(&self, page: Page, languages: Languages, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
+    pub(crate) fn text_layer(&self, page: Page, languages: Languages, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
         whole_pdf(self.read(page, languages, &["tessedit_create_pdf=1", "textonly_pdf=1"], cancel)?)
     }
 
@@ -202,7 +204,7 @@ impl Engine {
         whole_pdf(self.answer(Input::File(&picture.path), page, (languages.folder, &names), &["tessedit_create_pdf=1"], most, cancel)?)
     }
 
-    fn turn(&self, page: Page, cancel: &AtomicBool) -> Result<Option<Turn>, Error> {
+    pub(crate) fn turn(&self, page: Page, cancel: &AtomicBool) -> Result<Option<Turn>, Error> {
         // `osd.traineddata`, which is not a language, comes with the program.
         let folder = self.program.parent().unwrap_or(Path::new("."));
         let image = pixels(page, cancel)?;
@@ -363,7 +365,7 @@ fn arguments(input: &OsStr, folder: &Path, dpi: u32, more: &[&str]) -> Vec<OsStr
 /// The names of the languages as the engine takes them together (`ita+eng`), each with its file
 /// there: it says nothing of one missing when it has another. A name is only letters, digits, `_`
 /// and `/`: nothing the engine reads otherwise (`+`, `~`) or that leads out of the folder.
-fn checked(languages: Languages) -> Result<String, Error> {
+pub(crate) fn checked(languages: Languages) -> Result<String, Error> {
     for name in languages.names {
         let plain = name.split('/').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
         let file = languages.folder.join(format!("{name}.traineddata"));
@@ -418,15 +420,33 @@ fn png(image: &DynamicImage) -> Result<Vec<u8>, Error> {
 }
 
 /// Whether the file `jpeg` shows in a PDF what `image`, decoded from it, is: as large, not turned by
-/// its EXIF, which a PDF does not read, and of a kind every reader has (baseline or progressive, 8
-/// bits, greys or three colours: the engine makes no PDF of a CMYK one).
+/// its EXIF, which a PDF does not read, and of a kind every reader has (`plain_jpeg`: the engine makes
+/// no PDF of a CMYK one).
 fn goes_as_it_is(jpeg: &[u8], image: &DynamicImage) -> bool {
-    use image::ImageDecoder;
-    let Some((_, at, end)) = crate::jpeg_segments::segments(jpeg).into_iter().find(|s| matches!(s.0, 0xC0..=0xC2)) else { return false };
-    let &[8, h1, h0, w1, w0, 1 | 3, ..] = &jpeg[at + 4..end] else { return false };
-    let size = (u32::from(u16::from_be_bytes([w1, w0])), u32::from(u16::from_be_bytes([h1, h0])));
-    let orientation = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(jpeg)).and_then(|mut d| d.orientation());
-    size == (image.width(), image.height()) && matches!(orientation, Ok(image::metadata::Orientation::NoTransforms))
+    crate::encode::pdf::plain_jpeg(jpeg).is_some_and(|(size, _)| size == [image.width(), image.height()]) && crate::transform::exif_turn(jpeg).is_none()
+}
+
+/// Whether the `layer` of a page (`text_layer`) has a text: one without is a PDF all the same. Its
+/// words are in the content of the page, compressed, each as the codes of its letters with a space
+/// after (`[ <00740065006E0020> ] TJ`). One not read so is taken for a page with a text.
+pub(crate) fn has_words(layer: &[u8]) -> bool {
+    const START: &[u8] = b"stream\n";
+    let (mut rest, mut known) = (layer, false);
+    while let Some(at) = crate::binary::find(rest, START) {
+        rest = &rest[at + START.len()..];
+        let mut content = Vec::new();
+        // The other streams are the letters of the font, and its table.
+        let _ = flate2::read::ZlibDecoder::new(rest).take(MAX_ANSWER).read_to_end(&mut content);
+        if !content.starts_with(b"q ") {
+            continue;
+        }
+        known = true;
+        let codes = content.split(|b| *b == b'<').skip(1).filter_map(|c| c.split(|b| *b == b'>').next());
+        if codes.flat_map(|c| c.chunks(4)).any(|code| ![&b"0020"[..], b"00A0", b"0000"].contains(&code)) {
+            return true;
+        }
+    }
+    !known
 }
 
 /// A picture in a file of its own for the engine, only the user's, gone when dropped.
@@ -465,7 +485,7 @@ fn turned(said: &str) -> Option<Turn> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(all(test, target_os = "linux"))]
 mod live_tests;

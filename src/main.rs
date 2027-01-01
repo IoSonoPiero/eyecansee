@@ -222,9 +222,12 @@ mod navigation;
 mod occt;
 mod occt_engine;
 mod ocr_langs;
-// Until the OCR's windows use it; the tests use all of it.
+// Until the OCR's windows use them; the tests use all of them.
 #[cfg_attr(not(test), expect(dead_code, reason = "the OCR's windows come next"))]
 mod ocr_engine;
+// Without `pdf` only the text of one picture is left.
+#[cfg_attr(not(all(test, feature = "pdf")), expect(dead_code, reason = "the OCR's windows come next"))]
+mod ocr_job;
 mod ocr_options;
 mod other_windows;
 mod open_copy;
