@@ -144,6 +144,21 @@ fn a_layer_with_words() {
     assert!(has_words(b"%PDF-1.5\nmade up\n%%EOF\n") && has_words(&layer("another content")));
 }
 
+/// The letters that tell which of two readings is better: not those of short words, which a page badly read is
+/// full of, but in Chinese and Japanese; in a table only those of the sure words. The same in a layer.
+#[test]
+fn the_letters_of_a_reading() {
+    assert_eq!(letters("ten è 1,5 |. 1860".split(' ')), 7);
+    assert_eq!(letters("東京 都".split(' ')), 3);
+    let row = |sure: &str, word: &str| format!("5\t1\t1\t1\t1\t1\t60\t40\t90\t20\t{sure}\t{word}");
+    let table = ["level\tpage_num\ttext".into(), "4\t1\t1\t1\t1\t0\t60\t40\t90\t20\t-1\t".into(), row("96.1", "ten"), row("79.9", "unsure"), row("80", "1860")];
+    assert_eq!(sure_letters(table.join("\r\n").as_bytes()), 7);
+    assert_eq!(sure_letters(b"made up\n5\t\n"), 0);
+    let words = "q 595.2 0 0 841.92 0 0 cm Q\n[ <00740065006E0020> ] TJ [ <D840DC0B0020> ] TJ [ <zz> ] TJ\n";
+    assert_eq!(layer_words(&layer(words)).unwrap(), ["ten ", "\u{2000B} ", "\u{FFFD}"]);
+    assert_eq!(layer_words(b"made up"), None);
+}
+
 /// The JPEG of `image` by our own encoder, with the EXIF orientation `turned`.
 pub(crate) fn jpeg(image: &DynamicImage, turned: Option<u16>) -> Vec<u8> {
     use image::ImageEncoder;
@@ -286,6 +301,27 @@ pub(crate) mod fake {
         assert_eq!(args(&f, (10, 2500), 300), (expected("300", "0.2381"), "10 2500".into()));
         let _ = f.turn();
         assert!(f.said("args").ends_with("--dpi 300 --psm 0\n") && f.said("size") == "8 8\n", "{}", f.said("args"));
+    }
+
+    /// A page in shadow is read both ways, and the reading with more letters kept, in a text as in a layer.
+    #[test]
+    fn the_better_of_two_readings() {
+        for (name, plain, treated, kept) in [("better", "two words", "two whole words", "two whole words"), ("worse", "two words", "| . two", "two words")] {
+            let mut f = Fake::new(name, "cat > /dev/null\ncase \"$*\" in\n*textonly*threshold*) cat \"$D/treated.pdf\";;\n*textonly*) cat \"$D/plain.pdf\";;\n*threshold*) cat \"$D/treated\";;\n*) cat \"$D/plain\";;\nesac\n");
+            f.engine.improve = true;
+            let pdf = |text: &str| {
+                let word = |w: &str| format!("[ <{}0020> ] TJ ", w.encode_utf16().map(|c| format!("{c:04X}")).collect::<String>());
+                layer(&format!("q 1 0 0 1 0 0 cm Q\n{}", text.split(' ').map(word).collect::<String>()))
+            };
+            for (file, text) in [("plain", plain), ("treated", treated)] {
+                std::fs::write(f.dir.join(file), text).unwrap();
+                std::fs::write(f.dir.join(format!("{file}.pdf")), pdf(text)).unwrap();
+            }
+            let image = lit_page(700, 1000, (20, 250), |_, y| if y > 0.5 { 0.4 } else { 1.0 });
+            assert_eq!(f.text_in(&["ita"], &image, &never()), Ok(kept.into()), "{name}");
+            let read = f.engine.text_layer(Page { image: &image, dpi: 300 }, Languages { folder: &f.dir, names: &["ita".into()] }, &never());
+            assert!(read == Ok(pdf(kept)), "{name}: the layer");
+        }
     }
 
     /// The lines of a text as the engine ends them on Windows.

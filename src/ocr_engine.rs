@@ -51,13 +51,17 @@ const MAX_SAID: u64 = 1 << 20;
 /// How often `cancel` is looked at.
 const TICK: Duration = Duration::from_millis(50);
 
-/// Under this confidence a page said to lie on its side is left as it is (`turn`), and one said to be upside
-/// down under `SURE_DOWN`. Measured on 1/1/2027 on the 1528 pages of the UNLV series, which are upright, and on
-/// 600 turned on purpose: the engine takes an upright page, of numbers or badly printed, for one upside down
-/// (twice from 5 on, up to 9.8), and never for one on its side. So no upright page is turned, and 540 of the
-/// 600 are put right. Pages without text stay under 2.1.
+/// Under this confidence how a page is turned is in doubt (`turn`), and for one said to be upside down under
+/// `SURE_DOWN`: then it is read both ways (`upside_down`). Measured on 1/1/2027 on the 1528 pages of the UNLV
+/// series, which are upright, and on 600 turned on purpose: the engine takes an upright page, of numbers or
+/// badly printed, for one upside down (twice from 5 on, up to 9.8), and never for one on its side; a turned
+/// one for an upright one up to 2.5.
 const SURE: f32 = 5.0;
 const SURE_DOWN: f32 = 12.0;
+/// From this confidence on, of 100, a word read is sure, and a page read upside down has words: with this many
+/// letters or more in them.
+const SURE_WORD: f32 = 80.0;
+const SURE_LETTERS: usize = 20;
 
 /// A picture to read, as it is seen: already turned as its EXIF says.
 #[derive(Clone, Copy)]
@@ -136,11 +140,12 @@ pub(crate) struct Engine {
     program: PathBuf,
     cap: u64,
     wait: fn(u64) -> Duration,
-    /// Photos and pages in shadow are read better: of a page with a part in shadow (`in_shadow`) a small
-    /// picture is read larger, and its black and white is made bit by bit, not with one threshold for the
-    /// whole page. An even page is read as without: measured on 1/1/2027, there the threshold helps no
-    /// writing, and both read Arabic worse, by one to four letters in a hundred; larger, a small Latin page
-    /// would gain as much. Not for `turn`.
+    /// Photos and pages in shadow are read better: a page with a part in shadow (`in_shadow`) is read also with
+    /// its black and white made bit by bit, not with one threshold for the whole page, and a small picture
+    /// larger; the reading with more letters is kept (`read`), as on a page of pictures or on a coloured
+    /// background the treatment may lose the text. An even page is read as without: measured on 1/1/2027, there
+    /// the threshold helps no writing, and both read Arabic worse, by one to four letters in a hundred; larger,
+    /// a small Latin page would gain as much. Not for `turn`.
     pub(crate) improve: bool,
     /// The picture goes as a BMP (`give`).
     bmp: bool,
@@ -156,7 +161,8 @@ impl Engine {
     pub(crate) fn text(&self, page: Page, languages: Languages, cancel: &AtomicBool) -> Result<String, Error> {
         // Without it a space goes after each word found, also in Japanese, Chinese and Thai, which
         // have none; with it only where there is one.
-        let out = self.read(page, languages, &["preserve_interword_spaces=1"], cancel)?;
+        let count = |out: &[u8]| letters(String::from_utf8_lossy(out).split_whitespace());
+        let out = self.read(page, languages, &["preserve_interword_spaces=1"], count, cancel)?;
         // Nothing marks the end of a text, and a page without text is nothing at all.
         let text = std::str::from_utf8(&out).map_err(failed)?;
         // On Windows its lines end as Windows' do.
@@ -166,24 +172,55 @@ impl Engine {
     /// A PDF of one page as large as `page`, with its text only, invisible, each word where it is in the
     /// picture: to lay over a page that is already there.
     pub(crate) fn text_layer(&self, page: Page, languages: Languages, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
-        whole_pdf(self.read(page, languages, &["tessedit_create_pdf=1", "textonly_pdf=1"], cancel)?)
+        let count = |layer: &[u8]| letters(layer_words(layer).unwrap_or_default().iter().map(String::as_str));
+        whole_pdf(self.read(page, languages, &["tessedit_create_pdf=1", "textonly_pdf=1"], count, cancel)?)
     }
 
-    /// What the engine answers, with the `settings`, for `page`.
-    fn read(&self, page: Page, languages: Languages, settings: &[&str], cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
+    /// What the engine answers, with the `settings`, for `page`: in shadow, the one of its two answers with
+    /// more letters (`count`).
+    fn read(&self, page: Page, languages: Languages, settings: &[&str], count: impl Fn(&[u8]) -> usize, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
+        checked(languages)?;
+        let image = pixels(page, cancel)?;
+        let plain = self.answer(Page { image: &image, ..page }, languages, settings, &[], cancel)?;
+        let Some((image, dpi, threshold)) = self.treated(&image, page.dpi) else { return Ok(plain) };
+        let treated = self.answer(Page { image: &image, dpi }, languages, settings, &threshold, cancel)?;
+        Ok(if count(&treated) >= count(&plain) { treated } else { plain })
+    }
+
+    /// What the engine answers for the pixels of `page`, as they are.
+    fn answer(&self, page: Page, languages: Languages, settings: &[&str], threshold: &[String], cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
         let names = checked(languages)?;
-        let (mut image, mut dpi, mut threshold) = (pixels(page, cancel)?, page.dpi, Vec::new());
-        if self.improve && in_shadow(&image) {
-            (image, dpi) = larger(image, dpi);
-            threshold = local_threshold(&image, dpi);
-        }
         let settings = settings.iter().copied().chain(threshold.iter().map(String::as_str));
         let more: Vec<&str> = ["-l", &names].into_iter().chain(settings.flat_map(|s| ["-c", s])).collect();
-        self.good(self.run(languages.folder, &arguments(dpi, &more), Page { image: &image, dpi }, cancel)?)
+        self.good(self.run(languages.folder, &arguments(page.dpi, &more), page, cancel)?)
     }
 
-    /// How `page` is turned, by quarters; `None` when it cannot be told: too little text, or too little
-    /// sure. Needs no language.
+    /// An `image` in shadow as it is read better, with its resolution and its threshold; `None`: an even one,
+    /// or photos are not improved.
+    fn treated<'a>(&self, image: &'a DynamicImage, dpi: u32) -> Option<(Cow<'a, DynamicImage>, u32, Vec<String>)> {
+        if !self.improve || !in_shadow(image) {
+            return None;
+        }
+        let (image, dpi) = larger(Cow::Borrowed(image), dpi);
+        let threshold = local_threshold(&image, dpi);
+        Some((image, dpi, threshold))
+    }
+
+    /// Whether `page`, in doubt (`turn`), is upside down: read both ways, it has more than twice the letters in
+    /// sure words so. One on its side is read by the engine as it is when its top is on one side, and upside
+    /// down when it is on the other. Measured on 1/1/2027 on 500 pages in doubt: an upright page has at most
+    /// 0.52 times as many letters upside down, one to be turned at least 4.6 times.
+    pub(crate) fn upside_down(&self, page: Page, languages: Languages, cancel: &AtomicBool) -> Result<bool, Error> {
+        checked(languages)?;
+        let image = pixels(page, cancel)?;
+        let (image, dpi, threshold) = self.treated(&image, page.dpi).unwrap_or((Cow::Borrowed(&image), page.dpi, Vec::new()));
+        let sure = |image: &DynamicImage| Ok(sure_letters(&self.answer(Page { image, dpi }, languages, &["tessedit_create_tsv=1"], &threshold, cancel)?));
+        let down = sure(&image.rotate180())?;
+        Ok(down >= SURE_LETTERS && down > 2 * sure(&image)?)
+    }
+
+    /// How `page` is turned, by quarters; `None` when it is in doubt: too little text, or too little sure.
+    /// Needs no language.
     pub(crate) fn turn(&self, page: Page, cancel: &AtomicBool) -> Result<Option<Turn>, Error> {
         // `osd.traineddata`, which is not a language, comes with the program.
         let folder = self.program.parent().unwrap_or(Path::new("."));
@@ -447,12 +484,36 @@ fn give(engine: &mut impl Write, image: &DynamicImage, bmp: bool) -> std::io::Re
     Ok(())
 }
 
-/// Whether the `layer` of a page (`text_layer`) has a text: one without is a PDF all the same. Its
-/// words are in the content of the page, compressed, each as the codes of its letters with a space
-/// after (`[ <00740065006E0020> ] TJ`). One not read so is taken for a page with a text.
+/// The letters and digits in the `words` of three or more, which are seldom made of stains; in Chinese and
+/// Japanese, where a word is often one sign, in all.
+fn letters<'a>(words: impl Iterator<Item = &'a str>) -> usize {
+    let of = |word: &str| word.chars().filter(|c| c.is_alphanumeric()).count();
+    words.map(|w| if of(w) >= 3 || w.chars().any(|c| c >= '\u{2E80}') { of(w) } else { 0 }).sum()
+}
+
+/// The `letters` in the sure words of an answer as a table: in the row of a word the first column is 5, the
+/// last two how sure it is and the word.
+fn sure_letters(table: &[u8]) -> usize {
+    let table = String::from_utf8_lossy(table);
+    let words = table.lines().filter_map(|l| {
+        let (row, word) = l.strip_prefix("5\t")?.rsplit_once('\t')?;
+        let sure: f32 = row.rsplit('\t').next()?.parse().ok()?;
+        (sure >= SURE_WORD).then_some(word)
+    });
+    letters(words)
+}
+
+/// Whether the `layer` of a page (`text_layer`) has a text: one without is a PDF all the same. One not read
+/// so is taken for a page with a text.
 pub(crate) fn has_words(layer: &[u8]) -> bool {
+    layer_words(layer).is_none_or(|words| words.iter().any(|w| w.contains(|c| ![' ', '\u{A0}', '\0'].contains(&c))))
+}
+
+/// The words of the `layer` of a page: they are in its content, compressed, each as the codes of its letters
+/// with a space after (`[ <00740065006E0020> ] TJ`). `None`: no such content.
+fn layer_words(layer: &[u8]) -> Option<Vec<String>> {
     const START: &[u8] = b"stream\n";
-    let (mut rest, mut known) = (layer, false);
+    let (mut rest, mut words) = (layer, None);
     while let Some(at) = crate::binary::find(rest, START) {
         rest = &rest[at + START.len()..];
         let mut content = Vec::new();
@@ -461,13 +522,12 @@ pub(crate) fn has_words(layer: &[u8]) -> bool {
         if !content.starts_with(b"q ") {
             continue;
         }
-        known = true;
         let codes = content.split(|b| *b == b'<').skip(1).filter_map(|c| c.split(|b| *b == b'>').next());
-        if codes.flat_map(|c| c.chunks(4)).any(|code| ![&b"0020"[..], b"00A0", b"0000"].contains(&code)) {
-            return true;
-        }
+        let code = |c: &[u8]| std::str::from_utf8(c).ok().and_then(|c| u16::from_str_radix(c, 16).ok()).unwrap_or(0xFFFD);
+        let word = |c: &[u8]| String::from_utf16_lossy(&c.chunks(4).map(code).collect::<Vec<_>>());
+        words.get_or_insert_with(Vec::new).extend(codes.map(word));
     }
-    !known
+    words
 }
 
 /// `pdf`, if it is there from its start to its end.

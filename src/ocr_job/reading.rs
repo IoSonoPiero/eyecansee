@@ -41,11 +41,16 @@ pub(super) struct Found {
 }
 
 impl Reader {
-    /// `image` upright, and the quarters clockwise it was turned: none when the engine is not sure, or
-    /// not asked to.
+    /// `image` upright, and the quarters clockwise it was turned: none when not asked to. When the engine is
+    /// in doubt, upside down if it is read better so.
     pub(super) fn upright(&self, image: DynamicImage, dpi: u32, cancel: &AtomicBool) -> Result<(DynamicImage, u8), Error> {
-        let turn = if self.turn { self.engine.turn(Page { image: &image, dpi }, cancel)? } else { None };
-        Ok(match turn.map_or(0, |t| t.clockwise) {
+        let page = Page { image: &image, dpi };
+        let turn = match self.turn.then(|| self.engine.turn(page, cancel)).transpose()? {
+            Some(Some(t)) => t.clockwise,
+            Some(None) if self.engine.upside_down(page, self.languages(), cancel)? => 180,
+            _ => 0,
+        };
+        Ok(match turn {
             90 => (image.rotate90(), 1),
             180 => (image.rotate180(), 2),
             270 => (image.rotate270(), 3),

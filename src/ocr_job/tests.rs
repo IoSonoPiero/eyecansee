@@ -59,7 +59,8 @@ pub(crate) mod fake {
     /// Reads a page whose first pixel has the red `$R` (`pdf::fake::colour`: 40 for each page). Files
     /// in `$D` say what happens with it: `turn.40` what `--psm 0` says of it ("90 9.5"), `dies.40` the
     /// engine is killed, `blank.40` it has no text, `holds.40` it never answers, `appends.40` it adds
-    /// to the file named in it, as another program would meanwhile. In `read`, what was read: `40 60x80`.
+    /// to the file named in it, as another program would meanwhile, `sure.40` the sure words seen when it is
+    /// in doubt how it is turned. In `read`, what was read: `40 60x80`.
     pub(crate) const SCRIPT: &str = r#"
 export LC_ALL=C
 cat > "$D/in.$$"
@@ -71,6 +72,10 @@ case "$*" in *--psm*)
     read DEGREES SURE < "$D/turn.$R"
     printf 'Rotate: %s\nOrientation confidence: %s\n' "$DEGREES" "$SURE"
     exit;;
+esac
+case "$*" in *tsv*)
+    [ -f "$D/sure.$R" ] && printf '5\t1\t1\t1\t1\t1\t0\t0\t9\t9\t95.5\t%s\n' $(cat "$D/sure.$R")
+    exit 0;;
 esac
 echo "$R $SIZE" >> "$D/read"
 [ -f "$D/holds.$R" ] && { touch "$D/held"; exec sleep 600; }
@@ -167,6 +172,28 @@ esac
         let photo = picture("made-up.png", &flat(10, 40, 30), image::ImageFormat::Png);
         assert_eq!(photo.text(None, None, &ocr.reader, &Progress::default()).unwrap_err().0, NO_MEMORY);
         assert!(ocr.read().is_empty());
+    }
+
+    /// In doubt how it is turned, a picture is upside down if so it has more than twice the letters, and
+    /// enough; as it is when not asked to turn it.
+    #[test]
+    fn a_picture_in_doubt() {
+        let long = "twentyletterstogether";
+        for (name, up, down, asked, red) in [
+            ("doubt-down", "", long, true, 20),
+            ("doubt-few", "", "nineteenletterstoge", true, 10),
+            ("doubt-same", long, long, true, 10),
+            ("doubt-as-it-is", "", long, false, 10),
+        ] {
+            let mut ocr = Ocr::new(name);
+            ocr.reader.turn = asked;
+            ocr.says("sure.10", up);
+            ocr.says("sure.20", down);
+            let mut image = RgbImage::from_pixel(40, 30, Rgb([10, 0, 0]));
+            image.put_pixel(39, 29, Rgb([20, 0, 0]));
+            let photo = picture("made-up.png", &image.into(), image::ImageFormat::Png);
+            assert_eq!(photo.text(None, None, &ocr.reader, &Progress::default()), Ok(format!("red {red} of 40x30")), "{name}");
+        }
     }
 
     /// The memory counts the pixels the engine is given: a small picture is larger for it, a large one is
