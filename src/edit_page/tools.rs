@@ -115,7 +115,7 @@ impl App {
             self.save_items(ui, w, over_main, off.as_deref(), &mut ask);
             // The menu bar is not drawn over the editor: the Options from here (TD23).
             ui.separator();
-            if ui.add(egui::Button::image_and_text(icons::line(ui, Line::Settings, 16.0), i18n.t("menu-options"))).clicked() {
+            if crate::browser::chosen(&ui.add(egui::Button::image_and_text(icons::line(ui, Line::Settings, 16.0), i18n.t("menu-options")))) {
                 ask = Some(Ask::Options);
             }
         });
@@ -129,13 +129,13 @@ impl App {
         let copy = copy_text(w.copy.done.is_some());
         if over_main {
             let r = ui.add_enabled(off.is_none(), egui::Button::image_and_text(icons::line(ui, Line::Save, 16.0), i18n.t(copy.0))).on_hover_text(i18n.t(copy.1));
-            if r.clicked() {
+            if crate::browser::chosen(&r) {
                 *ask = Some(Ask::Save);
             }
         }
         let save_as = egui::Button::image_and_text(icons::line(ui, Line::SaveAs, 16.0), i18n.t("menu-save-copy")).shortcut_text(i18n.t("key-save-copy"));
         let r = ui.add_enabled(!w.preparing, save_as).on_hover_text(i18n.t("rc-save-as-hint"));
-        if r.clicked() {
+        if crate::browser::chosen(&r) {
             *ask = Some(Ask::SaveAs);
         }
         if over_main {
@@ -149,7 +149,7 @@ impl App {
                 ui.set_max_width(320.0);
                 crate::save_dialogs::notice_text(ui, &why);
             });
-        } else if r.clicked() {
+        } else if crate::browser::chosen(&r) {
             *ask = Some(Ask::Overwrite);
         }
     }
@@ -343,7 +343,7 @@ pub(super) fn filters_menu(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
             let r = ui.add(icons::menu_item(ui, Some(Line::Filter(f)), i18n.t(f.label()), String::new()));
             // Blur and Pixelate look like hiding, and are not enough for private text.
             let r = if f.hides() { r.on_hover_text(i18n.t("edit-filter-not-cover")) } else { r };
-            if r.clicked() {
+            if crate::browser::chosen(&r) {
                 w.add_filter(f);
             }
         }

@@ -449,7 +449,7 @@ fn item(label: String, keys: String) -> (String, String) {
 
 /// Records the item chosen; it runs after the menus are drawn.
 fn pick(act: &Cell<Option<Act>>, r: egui::Response, a: Act) {
-    if r.clicked() {
+    if crate::browser::chosen(&r) {
         act.set(Some(a));
     }
 }

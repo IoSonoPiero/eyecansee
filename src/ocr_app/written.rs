@@ -45,6 +45,9 @@ impl App {
 
     /// The searchable PDF of `document`, made in the background with the choices of the settings.
     pub(super) fn ocr_make(&mut self, ctx: &egui::Context, target: Target, document: Arc<Document>) {
+        if !self.ocr_begins() {
+            return;
+        }
         let choices = self.settings.ocr.clone();
         // A picture goes always in a new file.
         let over = match &document.open {

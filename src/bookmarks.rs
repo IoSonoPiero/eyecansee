@@ -171,7 +171,7 @@ impl App {
         }
         for (i, b) in list.iter().enumerate() {
             let r = ui.add(icons::menu_item(ui, None, b.label().to_string(), String::new())).on_hover_text(&b.address);
-            if r.clicked() {
+            if crate::browser::chosen(&r) {
                 chosen = Some(Act::Bookmark(i));
             }
         }
@@ -180,11 +180,11 @@ impl App {
             let have = self.here_kept();
             let add = t(if self.viewing.is_some() { "bm-add-image" } else { "bm-add-folder" });
             let r = ui.add_enabled(self.loader.is_some() && !have, icons::menu_item(ui, None, add, String::new()));
-            if crate::menu::keys_ui::greyed(r, t(if have { "bm-already" } else { "tb-off-no-folder" })).clicked() {
+            if crate::browser::chosen(&crate::menu::keys_ui::greyed(r, t(if have { "bm-already" } else { "tb-off-no-folder" }))) {
                 chosen = Some(Act::AddBookmark(None));
             }
         }
-        if ui.add(icons::menu_item(ui, None, t("bm-configure"), String::new())).clicked() {
+        if crate::browser::chosen(&ui.add(icons::menu_item(ui, None, t("bm-configure"), String::new()))) {
             chosen = Some(Act::Bookmarks);
         }
         chosen

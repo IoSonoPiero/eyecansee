@@ -7,7 +7,6 @@ use super::languages::Said;
 use super::missing::State;
 use super::window::{Answer, ID, Off, Window};
 use crate::ask_look;
-use crate::confirm::FollowArea;
 use crate::downloads::Downloads;
 use crate::i18n::I18n;
 use crate::ocr_langs::Quality;
@@ -27,8 +26,7 @@ pub(super) fn window(ctx: &egui::Context, w: &mut Window, downloads: &Downloads,
         ask_look::heading(ui, &i18n.t_plain(title, &[("name", crate::source::name(&w.target.path))]));
         ui.add_space(10.0);
         let room = (screen.y - AROUND).max(80.0);
-        let area = egui::ScrollArea::vertical().id_salt("ocr-body").max_height(room).auto_shrink([false, true]);
-        let asked = area.show_follow(ui, |ui| ui.add_enabled_ui(w.going.is_none(), |ui| body(ui, w, i18n, room)).inner).inner;
+        let asked = ask_look::scrolled(ui, "ocr-body", room, |ui| ui.add_enabled_ui(w.going.is_none(), |ui| body(ui, w, i18n, room)).inner);
         under(ui, w, downloads, i18n);
         buttons(ui, w, i18n).or(asked)
     })

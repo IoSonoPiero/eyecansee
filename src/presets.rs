@@ -81,7 +81,9 @@ pub fn options_ui(ui: &mut egui::Ui, s: &mut Settings, i18n: &I18n) {
                 ui.add(egui::TextEdit::singleline(&mut p.name).id_salt(("preset-name", i)).desired_width(130.0).hint_text(t("opt-resize-name"))).accessible_name(t("opt-resize-name"));
                 kind_combo(ui, &mut p.size, i, i18n);
                 crate::batch_page::size_fields(ui, &mut p.size, true, i18n);
-                if ui.add(crate::icons::small(ui, crate::icons::Line::Close)).on_hover_text(t("opt-resize-remove")).clicked() {
+                // The second click of a double one falls on the ✕ of the row under it, come up in its place.
+                let close = ui.add(crate::icons::small(ui, crate::icons::Line::Close)).on_hover_text(t("opt-resize-remove"));
+                if crate::addons_ui::on_purpose(&close, "opt-resize-remove") {
                     remove = Some(i);
                 }
             });
@@ -137,6 +139,37 @@ mod tests {
                 assert!(page.contains(&label), "{code}: the guide does not name {label}");
             }
         }
+    }
+
+    /// A double click on the ✕ of a size removes that one only: the one under it comes up under the pointer.
+    /// A click later on removes that one too.
+    #[test]
+    fn a_double_click_removes_one() {
+        use crate::addons_ui::tests::headless;
+        let (ctx, _) = headless();
+        let (i18n, mut s) = (I18n::new("en"), Settings::default());
+        let button = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        ctx.enable_accesskit();
+        // Where the first button is, the ✕ of the first size, and how many sizes there are.
+        let mut frame = |time: f64, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))), events, time: Some(time), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| options_ui(ui, &mut s, &i18n));
+            out.textures_delta.clear();
+            let told = out.platform_output.accesskit_update.take().expect("no accessibility tree").nodes;
+            let buttons = told.iter().filter(|(_, n)| n.role() == egui::accesskit::Role::Button).filter_map(|(_, n)| n.bounds());
+            let first = buttons.min_by(|a, b| a.y0.total_cmp(&b.y0)).map(|b| egui::pos2((b.x0 + b.x1) as f32 / 2.0, (b.y0 + b.y1) as f32 / 2.0));
+            (first, of(&s, &i18n).len())
+        };
+        frame(1.0, Vec::new());
+        let at = frame(1.1, Vec::new()).0.expect("no ✕");
+        frame(1.2, vec![egui::Event::PointerMoved(at)]);
+        for (n, pressed) in [true, false, true, false].into_iter().enumerate() {
+            frame(1.3 + n as f64 / 50.0, vec![button(at, pressed)]);
+        }
+        assert_eq!(frame(1.5, Vec::new()).1, 3, "a double click");
+        frame(5.0, vec![button(at, true)]);
+        frame(5.1, vec![button(at, false)]);
+        assert_eq!(frame(5.2, Vec::new()).1, 2, "a click later");
     }
 
     /// Every kind is said in words in both languages, and the menu shows the name with it.

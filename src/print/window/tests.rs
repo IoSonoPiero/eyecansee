@@ -25,15 +25,20 @@ fn made((width, height): (u32, u32), pdf: bool) -> Preview {
 
 impl Bench {
     fn new(lang: &str, size: [f32; 2], sheets: usize, current: Option<usize>, has: (bool, bool)) -> Bench {
+        let mut b = Bench::opened(lang, size, sheets, current, has);
+        // Measured, then drawn at its place.
+        (0..3).for_each(|_| assert_eq!(b.pass(Vec::new()), Answer::None));
+        b
+    }
+
+    /// Before its first pass.
+    fn opened(lang: &str, size: [f32; 2], sheets: usize, current: Option<usize>, has: (bool, bool)) -> Bench {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts::fonts());
         crate::theme::apply(&ctx, crate::settings::ThemeChoice::Light);
         let mut w = Window::new(Choices::default(), Which::All, sheets, current, has);
         w.inches = false;
-        let mut b = Bench { ctx, w, i18n: I18n::new(lang), paper: Paper::default(), size: size.into(), texts: Vec::new(), pictures: Vec::new(), frames: Vec::new(), out: None };
-        // Measured, then drawn at its place.
-        (0..3).for_each(|_| assert_eq!(b.pass(Vec::new()), Answer::None));
-        b
+        Bench { ctx, w, i18n: I18n::new(lang), paper: Paper::default(), size: size.into(), texts: Vec::new(), pictures: Vec::new(), frames: Vec::new(), out: None }
     }
 
     fn pass(&mut self, events: Vec<Event>) -> Answer {
@@ -323,6 +328,44 @@ fn the_preview_is_the_print() {
         b.pictures.iter().map(|p| p.0.area()).fold(0.0, f32::max)
     };
     assert!(small(&mut b, false) < small(&mut b, true));
+}
+
+/// While a sheet comes there is no paper, only the stage with the wheel: upright first, it would turn when a
+/// wide picture came. With the picture the sheet lies as it prints, and one not read has its paper to say so.
+#[test]
+fn no_paper_before_the_sheet() {
+    let mut b = Bench::new("en", [1280.0, 800.0], 2, None, (true, false));
+    let papers = |b: &Bench, turned: bool| {
+        let sheet = b.paper.sheet();
+        let ratio = if turned { sheet.height / sheet.width } else { sheet.width / sheet.height } as f32;
+        b.frames.iter().filter(|(r, _)| r.height() > 100.0 && (r.aspect_ratio() - ratio).abs() < 0.005).count()
+    };
+    let none = |b: &Bench, when: &str| assert_eq!((papers(b, false), papers(b, true)), (0, 0), "{when}: {:?}", b.frames);
+    none(&b, "just opened");
+    b.w.came(0, Some(made((3000, 2000), false)));
+    b.pass(Vec::new());
+    assert!(papers(&b, true) > 0 && papers(&b, false) == 0, "not turned: {:?}", b.frames);
+    b.w.show(1);
+    b.pass(Vec::new());
+    none(&b, "the next sheet");
+    b.w.came(1, None);
+    b.pass(Vec::new());
+    assert!(papers(&b, false) > 0, "no paper: {:?}", b.frames);
+}
+
+/// It opens as tall as it stays: each frame took its height from the one before, and it grew for five.
+#[test]
+fn it_opens_at_its_height() {
+    for size in [[675.0, 550.0], [1280.0, 800.0]] {
+        let mut b = Bench::opened("en", size, 3, None, (true, true));
+        // The first frame only measures it, unseen.
+        b.pass(Vec::new());
+        let heights = [(); 8].map(|()| {
+            b.pass(Vec::new());
+            b.window().height()
+        });
+        assert!(heights.iter().all(|h| *h == heights[7]), "{size:?}: {heights:?}");
+    }
 }
 
 /// A click on a cell chooses its position.

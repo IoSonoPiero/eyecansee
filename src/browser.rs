@@ -37,15 +37,24 @@ pub(crate) fn with_about(ui: &Ui, r: egui::Response, act: &Act) -> egui::Respons
     }
 }
 
+/// `r`, an entry of a menu that does something, was chosen: the menu closes. egui closes it for a click of
+/// the mouse only: chosen by a screen reader, or with Enter, it stayed open over what the entry opened.
+pub(crate) fn chosen(r: &egui::Response) -> bool {
+    if r.clicked() {
+        egui::Popup::close_all(&r.ctx);
+    }
+    r.clicked()
+}
+
 /// Right-click menu; returns the chosen item, which the caller runs at the end of the frame (`App::act`).
 pub(crate) fn context_menu(ui: &mut Ui, items: Vec<MenuItem>) -> Option<Act> {
-    let mut chosen = None;
+    let mut act_chosen = None;
     for item in items {
         match item {
             Some((label, _, Act::Submenu(sub))) => {
                 crate::menu::keys_ui::sub_menu(ui, crate::icons::menu_icon(ui, None), label, |ui| {
                     if let Some(a) = context_menu(ui, sub) {
-                        chosen = Some(a);
+                        act_chosen = Some(a);
                     }
                 });
             }
@@ -54,8 +63,8 @@ pub(crate) fn context_menu(ui: &mut Ui, items: Vec<MenuItem>) -> Option<Act> {
             }
             Some((label, keys, act)) => {
                 let r = ui.add(crate::icons::menu_item(ui, act.icon(), label, keys));
-                if with_about(ui, r, &act).clicked() {
-                    chosen = Some(act);
+                if chosen(&with_about(ui, r, &act)) {
+                    act_chosen = Some(act);
                 }
             }
             None => {
@@ -63,7 +72,7 @@ pub(crate) fn context_menu(ui: &mut Ui, items: Vec<MenuItem>) -> Option<Act> {
             }
         }
     }
-    chosen
+    act_chosen
 }
 
 impl App {
@@ -476,6 +485,84 @@ mod tests {
         h.frame(Vec::new());
         assert!(!egui::Popup::is_any_open(&h.ctx), "the menu closed by its item");
         assert_eq!(h.app.viewing, Some(0), "Open ran on the selection, from a.png");
+    }
+
+    type Names = std::collections::HashMap<egui::accesskit::NodeId, String>;
+
+    /// The entry or the menu `name` pressed as a screen reader does: no pointer, no key. Not one of `before`,
+    /// those there before its menu opened: the toolbar has a "Rename…" too. Gives those there at the press.
+    #[track_caller]
+    fn press_by_reader(h: &mut Harness, name: &str, before: &Names) -> Names {
+        use egui::accesskit::{Action, ActionRequest, TreeId};
+        let all = h.names();
+        let named: Names = all.iter().filter(|(id, _)| !before.contains_key(id)).map(|(id, n)| (*id, n.clone())).collect();
+        // The name alone, or with its key after it.
+        let is = |n: &String, whole: bool| n.strip_prefix(name).is_some_and(|rest| rest.is_empty() || (!whole && rest.starts_with(' ')));
+        let found = named.iter().find(|(_, n)| is(n, true)).or_else(|| named.iter().find(|(_, n)| is(n, false)));
+        let Some((&target_node, _)) = found else { panic!("no {name:?} in {:?}", named.values()) };
+        h.frame(vec![egui::Event::AccessKitActionRequest(ActionRequest { action: Action::Click, target_tree: TreeId::ROOT, target_node, data: None })]);
+        h.frame(Vec::new());
+        all
+    }
+
+    /// An entry chosen without the pointer closes its menu: egui does it for a click of the mouse only, and
+    /// the menu stayed over the window the entry opened. In the bar, in a submenu and with the right button;
+    /// by a screen reader and with Enter, which reaches nothing else.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_menu_closes_without_the_pointer() {
+        if own_folder("browser::tests::a_menu_closes_without_the_pointer") {
+            return;
+        }
+        let mut h = Harness::new(&folder("menu-reader", &["a.png", "b.png"]));
+        h.app.i18n = crate::i18n::I18n::new("en");
+        h.app.focus = crate::Focus::Grid;
+        h.ctx.enable_accesskit();
+        let (mut left, open) = (Vec::new(), |h: &Harness| egui::Popup::is_any_open(&h.ctx));
+
+        let before = press_by_reader(&mut h, "Tools", &Names::new());
+        assert!(open(&h), "Tools not open");
+        press_by_reader(&mut h, "Options…", &before);
+        assert!(h.app.options, "the Options not open");
+        left.extend(open(&h).then_some("Tools"));
+        egui::Popup::close_all(&h.ctx);
+        h.app.options = false;
+        h.frame(Vec::new());
+
+        let mut before = Names::new();
+        for name in ["View", "Sort by", "Size"] {
+            before = press_by_reader(&mut h, name, &before);
+        }
+        assert_eq!(h.app.settings.sort_by, crate::settings::SortBy::Size);
+        left.extend(open(&h).then_some("View > Sort by"));
+        egui::Popup::close_all(&h.ctx);
+        h.frame(Vec::new());
+
+        for by_key in [false, true] {
+            let before = h.names();
+            let a = cell(&h, 1);
+            click(&mut h, a, egui::PointerButton::Secondary);
+            assert!(open(&h), "the right-click menu not open");
+            if by_key {
+                let mut heard = Vec::new();
+                while heard.last().is_none_or(|n: &String| !n.starts_with("Rename")) {
+                    assert!(heard.len() < 60, "Rename not reached: {heard:?}");
+                    h.key(egui::Key::ArrowDown);
+                    h.frame(Vec::new());
+                    heard.push(h.heard().unwrap_or_default());
+                }
+                h.key(egui::Key::Enter);
+                h.frame(Vec::new());
+            } else {
+                press_by_reader(&mut h, "Rename…", &before);
+            }
+            assert!(h.app.rename.is_some() && h.app.viewing.is_none(), "by key {by_key}: Rename not open, or the file is");
+            left.extend(open(&h).then_some(if by_key { "right click, Enter" } else { "right click" }));
+            egui::Popup::close_all(&h.ctx);
+            h.app.rename = None;
+            h.frame(Vec::new());
+        }
+        assert!(left.is_empty(), "still open: {left:?}");
     }
 
     /// L26 of 2026-11-21: a click outside the right-click menu, to close it, also selected the

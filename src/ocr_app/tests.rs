@@ -2,7 +2,7 @@
 //! clipboard, then what it says of each end. The engines are made up (`ocr_job::tests::fake`,
 //! `pdf::fake`), the languages are files of a few bytes, the downloads are those the test holds, and every
 //! file is of these tests only: a picture of one colour and PDFs whose pages have a colour each, which the
-//! engine says it reads as "red 40 of 90x120": small ones are read half as large again.
+//! engine says it reads as "red 40 of 60x80".
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
@@ -111,8 +111,8 @@ pub(super) fn settled(h: &mut Harness) {
 
 /// The window `id` drawn until it is still.
 fn at_rest(h: &mut Harness, id: &str) {
-    // It grows to its height in its first frames, centred by the size it had in the frame before: until
-    // it is still. Its own rectangle only: the empty texts of the metadata of a picture have none (NaN).
+    // Its first frame only measures it, and each is centred by the size it had in the one before: until it
+    // is still. Its own rectangle only: the empty texts of the metadata of a picture have none (NaN).
     let (wait, mut before) = (crate::test_wait::Wait::new(), None);
     loop {
         h.frame(Vec::new());
@@ -279,12 +279,12 @@ fn the_text_of_a_picture_from_nothing() {
     language("fast", "eng");
     came(&english);
     h.until(|a| a.ocr.window.is_none(), "the window gone by itself");
-    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 12x9"));
+    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 8x6"));
     assert_eq!(h.app.status.status_note.as_deref(), Some("Text copied (English)"));
 
     act(&mut h, Act::CopyText(None, false));
     assert!(h.app.ocr.window.is_none(), "asked again");
-    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 12x9"));
+    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 8x6"));
 
     // Without any text: said, and the clipboard is left alone.
     std::fs::write(script("blank.0"), "").unwrap();
@@ -306,7 +306,7 @@ fn never_in_a_language_not_seen() {
     settled(&mut h);
     assert!(h.app.ocr.job.is_none() && !script("read").exists());
     press(&mut h, "Copy the text");
-    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 12x9"));
+    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 8x6"));
     // One that was removed since is asked about too.
     std::fs::remove_dir_all(component::dir().unwrap().join("tessdata")).unwrap();
     act(&mut h, Act::CopyText(None, false));
@@ -348,8 +348,57 @@ fn the_text_of_an_area() {
     // The picture is drawn on whole pixels of the screen: a pixel more or less.
     let text = ended(&mut h).expect("nothing copied");
     let size: Vec<i32> = text.strip_prefix("red 0 of ").unwrap_or_else(|| panic!("{text}")).split('x').map(|n| n.parse().unwrap()).collect();
-    // Half as large again, as a small picture is read.
-    assert!((size[0] - 300).abs() <= 2 && (size[1] - 225).abs() <= 2, "{text}");
+    assert!((size[0] - 200).abs() <= 1 && (size[1] - 150).abs() <= 1, "{text}");
+}
+
+/// An area still to be drawn goes when the text of the whole picture is asked for meanwhile: let go over that
+/// job it took its place, and what had been asked first never came. A job never takes the place of another.
+#[test]
+fn an_area_never_ends_a_job() {
+    if own("an_area_never_ends_a_job", false) {
+        return;
+    }
+    let mut h = on(PICTURE, &scan());
+    ready(&mut h);
+    h.app.activate(PICTURE);
+    h.until(|a| a.zoom_of == Some(PICTURE) && a.full.contains_key(&PICTURE), "the picture shown");
+    act(&mut h, Act::CopyText(None, true));
+    assert!(h.app.ocr_area_on());
+    std::fs::write(script("holds.0"), "").unwrap();
+    act(&mut h, Act::CopyText(None, false));
+    h.until(|_| script("held").exists(), "the engine at work");
+    let area = h.app.ocr_area_on();
+    let job = |h: &Harness| h.app.ocr.job.as_ref().map(|j| Arc::as_ptr(&j.progress));
+    let first = job(&h);
+    assert!(first.is_some());
+    let target = h.app.ocr.job.as_ref().unwrap().target.clone();
+    h.app.ocr_read(&h.ctx.clone(), target);
+    let second = job(&h);
+    // Nothing is left at work, also when this fails.
+    press(&mut h, "Cancel");
+    ended(&mut h);
+    assert!(!area, "the area is still there over the job");
+    assert_eq!(first, second, "a second job in the place of the first");
+}
+
+/// The window opens as tall as it stays: each frame took its height from the one before, and it grew for five.
+#[test]
+fn it_opens_at_its_height() {
+    if own("it_opens_at_its_height", false) {
+        return;
+    }
+    let mut h = on(PDF, &scan());
+    ready(&mut h);
+    h.app.act = Some(Act::Ocr(None));
+    h.until(|a| a.ocr.window.as_ref().is_some_and(|w| w.list.ready()), "the window with the languages");
+    // The first frame it is in only measures it, unseen.
+    let heights = [(); 8].map(|()| {
+        h.frame(Vec::new());
+        h.ctx.memory(|m| m.area_rect(egui::Id::unique(window::ID))).expect("the window drawn").height()
+    });
+    settled(&mut h);
+    let still = h.ctx.memory(|m| m.area_rect(egui::Id::unique(window::ID))).unwrap().height();
+    assert!(still > 400.0 && heights.iter().all(|height| *height == still), "{still}: {heights:?}");
 }
 
 /// Where the picture of the viewer was drawn in the last frame.

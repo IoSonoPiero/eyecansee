@@ -47,6 +47,49 @@ fn a_picture_that_cannot_be_read() {
     assert!(u64::from(MAX_SIDE) * u64::from(MAX_SIDE) > MAX_PIXELS, "the pixels are never the limit");
 }
 
+/// A made-up page of `w` × `h`: lines of ink, a fifth of the page, on paper whose light (0 to 1) is
+/// `light` at each place (0 to 1 too).
+fn lit_page(w: u32, h: u32, (ink, paper): (u8, u8), light: impl Fn(f32, f32) -> f32) -> DynamicImage {
+    DynamicImage::ImageLuma8(GrayImage::from_fn(w, h, |x, y| {
+        let grey = if y % 20 < 8 && x % 10 < 5 { ink } else { paper };
+        Luma([(f32::from(grey) * light(x as f32 / w as f32, y as f32 / h as f32)) as u8])
+    }))
+}
+
+/// In shadow: a half, a corner, a side that fades, also in colour, in a small picture and in one line of
+/// text. Not: an even page, white, grey or dark with a light text, one a little darker at the bottom, a
+/// small stain, a few letters alone, the least picture.
+#[test]
+fn a_page_in_shadow() {
+    let (dark_text, light_text) = ((20, 250), (250, 40));
+    let even = |_: f32, _: f32| 1.0;
+    let half = |_: f32, y: f32| if y > 0.5 { 0.4 } else { 1.0 };
+    let corner = |x: f32, y: f32| if x > 0.7 && y > 0.7 { 0.5 } else { 1.0 };
+    for (what, page) in [
+        ("half", lit_page(700, 1000, dark_text, half)),
+        ("a large half", lit_page(2480, 3508, dark_text, half)),
+        ("half, light text", lit_page(700, 1000, (250, 120), half)),
+        ("a corner", lit_page(1400, 2000, dark_text, corner)),
+        ("fading", lit_page(1400, 2000, dark_text, |x, _| 1.0 - 0.5 * x)),
+        ("one line", lit_page(900, 20, dark_text, |x, _| if x > 0.6 { 0.4 } else { 1.0 })),
+    ] {
+        assert!(in_shadow(&page), "{what}");
+        assert!(in_shadow(&DynamicImage::ImageRgb8(page.to_rgb8())), "{what}, in colour");
+    }
+    for (what, page) in [
+        ("white", lit_page(1400, 2000, dark_text, even)),
+        ("grey", lit_page(1400, 2000, (20, 120), even)),
+        ("light text", lit_page(1400, 2000, light_text, even)),
+        ("a little darker", lit_page(1400, 2000, dark_text, |_, y| 1.0 - 0.15 * y)),
+        ("a stain", lit_page(1400, 2000, dark_text, |x, y| if x < 0.1 && y < 0.1 { 0.2 } else { 1.0 })),
+        ("a word", lit_page(90, 30, dark_text, even)),
+        ("a pixel", grey(1, 1)),
+        ("a thread", grey(3000, 1)),
+    ] {
+        assert!(!in_shadow(&page), "{what}");
+    }
+}
+
 /// The time of a page grows with it, and has an end.
 #[test]
 fn time_by_the_pixels() {
@@ -197,18 +240,22 @@ pub(crate) mod fake {
         assert_eq!(std::fs::read(f.dir.join("in")).unwrap(), sent(&image));
     }
 
-    /// With photos improved: a small picture goes in one and a half times as large with its resolution, so
-    /// that its page is as large as it was; a large one goes as it is; both with a threshold in a window a
-    /// 35th of their longest side. How it is turned is asked as before.
+    /// With photos improved, of pages with a half in shadow: a small picture goes in one and a half times as
+    /// large with its resolution, so that its page is as large as it was; a large one goes as it is; both with
+    /// a threshold in a window a 35th of their longest side. An even page goes as without. How it is turned is
+    /// asked as before.
     #[test]
     fn photos_improved() {
         let mut f = Fake::new("improved", "echo \"$@\" > \"$D/args\"\nsed -n '2{p;q}' > \"$D/size\"\ncat > /dev/null\nprintf '%%PDF-1.5\\nmade up\\n%%%%EOF\\n'\n");
         f.engine.improve = true;
-        let args = |f: &Fake, (w, h), dpi| {
-            f.engine.text_layer(Page { image: &grey(w, h), dpi }, Languages { folder: &f.dir, names: &["ita".into()] }, &never()).unwrap();
+        let shown = |f: &Fake, image: &DynamicImage, dpi| {
+            f.engine.text_layer(Page { image, dpi }, Languages { folder: &f.dir, names: &["ita".into()] }, &never()).unwrap();
             let args = f.said("args").split_once("--dpi ").unwrap().1.trim().to_string();
             (args, f.said("size").trim().to_string())
         };
+        let args = |f: &Fake, (w, h), dpi| shown(f, &lit_page(w, h, (20, 250), |_, y| if y > 0.5 { 0.4 } else { 1.0 }), dpi);
+        let even = lit_page(700, 1000, (20, 250), |_, _| 1.0);
+        assert_eq!(shown(&f, &even, 300), ("300 -l ita -c tessedit_create_pdf=1 -c textonly_pdf=1".into(), "700 1000".into()));
         let expected = |dpi: &str, window: &str| format!("{dpi} -l ita -c tessedit_create_pdf=1 -c textonly_pdf=1 -c thresholding_method=2 -c thresholding_kfactor=0.2 -c thresholding_window_size={window}");
         // 1500 pixels / 35 / 450 dpi; 262 / 175 of 700 pixels; 2500 pixels / 35 / 300 dpi.
         assert_eq!(args(&f, (700, 1000), 300), (expected("450", "0.0952"), "1050 1500".into()));

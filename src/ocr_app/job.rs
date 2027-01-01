@@ -64,8 +64,18 @@ impl App {
         self.ocr.job.iter_mut().filter(|j| j.reading()).for_each(Job::cancel);
     }
 
+    /// A job can begin: none is there, whose place it would take without a word. An area still to be drawn
+    /// goes: let go at its end, it would ask for another job over this one.
+    pub(super) fn ocr_begins(&mut self) -> bool {
+        self.ocr.area = None;
+        self.ocr.job.is_none()
+    }
+
     /// The text of `target` read, to be copied: with the choices of the settings.
     pub(super) fn ocr_read(&mut self, ctx: &egui::Context, target: Target) {
+        if !self.ocr_begins() {
+            return;
+        }
         let (choices, rt, of) = (self.settings.ocr.clone(), self.rt.handle().clone(), target.clone());
         let (named, progress) = (languages::named(&choices, &self.i18n), Arc::new(Progress::default()));
         log!("ocr: the text of {:?}, {:?} {:?}, area {:?}", target.path, choices.languages, choices.quality, target.area);

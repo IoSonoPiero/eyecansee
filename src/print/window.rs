@@ -12,7 +12,7 @@ use super::LONG;
 use super::options::{Choices, Paper, Which, parse_ranges};
 use super::preview::Preview;
 use crate::ask_look;
-use crate::confirm::{self, FollowArea, FollowList};
+use crate::confirm::{self, FollowList};
 use crate::i18n::I18n;
 use crate::icons::{self, Line};
 use crate::print_layout::{POINTS_PER_INCH, Placed, Position, Sheet, natural_dpi, page_at};
@@ -129,8 +129,7 @@ pub(super) fn draw(ctx: &egui::Context, w: &mut Window, i18n: &I18n, paper: &Pap
         ui.add_space(10.0);
         // Everything but the choices is always in sight, also in a window as low as can be.
         let room = (screen.y - 210.0).max(80.0);
-        let area = egui::ScrollArea::vertical().id_salt("print-body").max_height(room).auto_shrink([false, true]);
-        let (shown, left) = area.show_follow(ui, |ui| body(ui, w, i18n, paper, room)).inner;
+        let (shown, left) = ask_look::scrolled(ui, "print-body", room, |ui| body(ui, w, i18n, paper, room));
         ui.add_space(8.0);
         let about = i18n.t_args("print-win-paper", &[("paper", &paper_name(paper, w.inches, i18n))]);
         ui.add(egui::Label::new(egui::RichText::new(about).color(crate::theme::faint(ui.visuals()))).wrap());
@@ -197,21 +196,22 @@ fn preview(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, paper: &Paper, size: 
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &n));
     ui.painter().rect_filled(rect, 4.0, crate::theme::stage(ui.visuals()));
     let layout = w.preview.as_ref().and_then(|p| page_at(&p.item, &paper.sheet(), &w.choices.layout(p.pdf)));
-    let (sheet, on) = paper_rect(rect.shrink(10.0), &layout.map_or(paper.sheet(), |(sheet, _)| sheet));
-    ui.painter().rect_filled(on, 0.0, Color32::WHITE);
-    match (layout, &w.preview) {
-        (Some((sheet_of, placed)), Some(p)) => {
+    if w.preview.is_none() && !w.unreadable {
+        // Without its paper, upright until the picture says how it lies: it turned when a wide one came.
+        egui::Spinner::new().paint_at(ui, Rect::from_center_size(rect.center(), vec2(28.0, 28.0)));
+    } else {
+        let (sheet, on) = paper_rect(rect.shrink(10.0), &layout.map_or(paper.sheet(), |(sheet, _)| sheet));
+        ui.painter().rect_filled(on, 0.0, Color32::WHITE);
+        if let (Some((sheet_of, placed)), Some(p)) = (layout, &w.preview) {
             let picture = w.picture.get_or_insert_with(|| ui.ctx().load_texture("print-preview", p.thumb.clone(), TextureOptions::LINEAR));
             paint_sheet(ui, on, sheet, &sheet_of, &placed, picture.id());
-        }
-        // Black on the paper, white in both themes.
-        _ if w.unreadable || w.preview.is_some() => {
+        } else {
+            // Black on the paper, white in both themes.
             let text = i18n.t("pages-unreadable");
             ui.painter().text(on.center(), egui::Align2::CENTER_CENTER, text, egui::TextStyle::Body.resolve(ui.style()), Color32::BLACK);
         }
-        _ => egui::Spinner::new().color(Color32::GRAY).paint_at(ui, Rect::from_center_size(on.center(), vec2(28.0, 28.0))),
+        ui.painter().rect_stroke(on, 0.0, Stroke::new(1.0, Color32::GRAY), StrokeKind::Outside);
     }
-    ui.painter().rect_stroke(on, 0.0, Stroke::new(1.0, Color32::GRAY), StrokeKind::Outside);
     ui.add_space(4.0);
     // Its line is there also while the sheet is made: the window does not change height.
     let said = match (layout, &w.preview) {

@@ -231,7 +231,7 @@ impl App {
         }
         if row.recent {
             r.context_menu(|ui| {
-                if ui.button(self.i18n.t("network-forget")).clicked() {
+                if crate::browser::chosen(&ui.button(self.i18n.t("network-forget"))) {
                     *forget = Some(row.open.clone());
                 }
             });
