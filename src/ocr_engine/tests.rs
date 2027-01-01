@@ -103,6 +103,8 @@ fn a_page_in_shadow() {
         ("light text", lit_page(1400, 2000, light_text, even)),
         ("a little darker", lit_page(1400, 2000, dark_text, |_, y| 1.0 - 0.15 * y)),
         ("a stain", lit_page(1400, 2000, dark_text, |x, y| if x < 0.1 && y < 0.1 { 0.2 } else { 1.0 })),
+        ("a black edge", lit_page(1400, 2000, (0, 255), |x, y| if x < 0.12 || y > 0.9 { 0.0 } else { 1.0 })),
+        ("a black picture", lit_page(1400, 2000, (0, 255), |x, y| if x > 0.5 && y > 0.5 { 0.0 } else { 1.0 })),
         ("a word", lit_page(90, 30, dark_text, even)),
         ("a pixel", grey(1, 1)),
         ("a thread", grey(3000, 1)),

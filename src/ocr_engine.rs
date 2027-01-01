@@ -374,8 +374,9 @@ fn pixels<'a>(page: Page<'a>, cancel: &AtomicBool) -> Result<Cow<'a, DynamicImag
 /// Some of the page is in shadow: the paper of its darkest parts has less than three quarters of the light of
 /// the brightest. The paper of a part is the middle grey of a block, which has less ink than paper, whether
 /// the text is dark or light. The twentieth part of the blocks at either end is not looked at, as a stain or a
-/// small figure. Measured on 1/1/2027: with one threshold for the whole page the text starts to be lost under
-/// 0.7; good scans, of a book of 1860 too, have 0.92 or more.
+/// small figure, nor those with less than an eighth of the light of the brightest: not paper, but the black
+/// edge of a scan or a picture. Measured on 1/1/2027: with one threshold for the whole page the text starts to
+/// be lost under 0.7; good scans, of a book of 1860 too, have 0.92 or more; the darkest shadow has 0.17.
 fn in_shadow(image: &DynamicImage) -> bool {
     use image::{GenericImageView, Pixel};
     let (w, h) = image.dimensions();
@@ -391,8 +392,9 @@ fn in_shadow(image: &DynamicImage) -> bool {
     };
     let mut papers: Vec<u8> = (0..down).flat_map(|y| (0..across).map(move |x| (x, y))).map(|(x, y)| paper(x, y)).collect();
     papers.sort_unstable();
-    let (dark, light) = (papers[papers.len() / 20], papers[papers.len() - 1 - papers.len() / 20]);
-    u32::from(dark) * 4 < u32::from(light) * 3
+    let light = u32::from(papers[papers.len() - 1 - papers.len() / 20]);
+    papers.retain(|p| u32::from(*p) * 8 >= light);
+    u32::from(papers[papers.len() / 20]) * 4 < light * 3
 }
 
 /// A small `image` one and a half times as large, and its resolution with it: the page stays as large as
