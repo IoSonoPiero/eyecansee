@@ -237,7 +237,11 @@ fn local(path: &Path) -> Result<Source, Error> {
     };
     // A folder is a folder, also with the name of an image: the disk says.
     let slash = if real.is_dir() { "/" } else { "" };
-    let (dir, start) = split(&format!("{}{slash}", rel.join("/")));
+    let (mut dir, start) = split(&format!("{}{slash}", rel.join("/")));
+    // A file that is no picture nor video opens its folder: it was told as a folder that is no longer there.
+    if start.is_none() && real.is_file() {
+        dir = parent(&dir);
+    }
     let op = Operator::new(services::Fs::default().root(&root)).map_err(|e| ("error-source", e.to_string()))?;
     Ok(Source { op: Store::Dal(op), base, dir, start, home: false })
 }
@@ -366,6 +370,16 @@ mod tests {
             }
             assert_eq!(crate::navigation::shown("/", dir), format!("/{dir}"), "a folder of this computer");
         }
+    }
+
+    /// A file that is no picture nor video, opened from another program, opens its folder, with nothing chosen:
+    /// it was told as a folder no longer there. A path that is not there stays an error.
+    #[test]
+    fn a_file_of_another_kind_opens_its_folder() {
+        let folder = open(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let file = open(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
+        assert_eq!((file.base, file.dir, file.start), (folder.base, folder.dir, None));
+        assert!(open(concat!(env!("CARGO_MANIFEST_DIR"), "/made-up-and-missing.toml")).is_err());
     }
 
     /// Audit 30/12 A30b.1: an address with a password that cannot be read was said, and drawn, with it.

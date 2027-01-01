@@ -746,7 +746,8 @@ mod tests {
             (h.app.dir.rsplit_once("/spzloc/").map(|(_, rest)| rest.to_string()), h.app.start.as_deref().map(|s| source::name(s).to_string()))
         };
         assert_eq!(open("album "), (Some("album /".into()), None));
-        assert_ne!(open("foto.png ").1.as_deref(), Some("foto.png"), "the photo beside it");
+        // Its ending is not one of a picture: its folder, and not the photo beside it.
+        assert_eq!(open("foto.png "), (Some(String::new()), None));
         assert_eq!(open("album"), (Some("album/".into()), None));
         assert_eq!(open("foto.png \n"), (Some(String::new()), Some("foto.png".into())), "blanks that are of no name");
     }
