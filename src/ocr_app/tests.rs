@@ -111,8 +111,8 @@ pub(super) fn settled(h: &mut Harness) {
 
 /// The window `id` drawn until it is still.
 fn at_rest(h: &mut Harness, id: &str) {
-    // It grows to its height in its first frames, centred by the size it had in the frame before: until
-    // it is still. Its own rectangle only: the empty texts of the metadata of a picture have none (NaN).
+    // Its first frame only measures it, and each is centred by the size it had in the one before: until it
+    // is still. Its own rectangle only: the empty texts of the metadata of a picture have none (NaN).
     let (wait, mut before) = (crate::test_wait::Wait::new(), None);
     loop {
         h.frame(Vec::new());
@@ -350,6 +350,26 @@ fn the_text_of_an_area() {
     let size: Vec<i32> = text.strip_prefix("red 0 of ").unwrap_or_else(|| panic!("{text}")).split('x').map(|n| n.parse().unwrap()).collect();
     // Half as large again, as a small picture is read.
     assert!((size[0] - 300).abs() <= 2 && (size[1] - 225).abs() <= 2, "{text}");
+}
+
+/// The window opens as tall as it stays: each frame took its height from the one before, and it grew for five.
+#[test]
+fn it_opens_at_its_height() {
+    if own("it_opens_at_its_height", false) {
+        return;
+    }
+    let mut h = on(PDF, &scan());
+    ready(&mut h);
+    h.app.act = Some(Act::Ocr(None));
+    h.until(|a| a.ocr.window.as_ref().is_some_and(|w| w.list.ready()), "the window with the languages");
+    // The first frame it is in only measures it, unseen.
+    let heights = [(); 8].map(|()| {
+        h.frame(Vec::new());
+        h.ctx.memory(|m| m.area_rect(egui::Id::unique(window::ID))).expect("the window drawn").height()
+    });
+    settled(&mut h);
+    let still = h.ctx.memory(|m| m.area_rect(egui::Id::unique(window::ID))).unwrap().height();
+    assert!(still > 400.0 && heights.iter().all(|height| *height == still), "{still}: {heights:?}");
 }
 
 /// Where the picture of the viewer was drawn in the last frame.

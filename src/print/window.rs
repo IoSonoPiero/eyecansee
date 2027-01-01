@@ -12,7 +12,7 @@ use super::LONG;
 use super::options::{Choices, Paper, Which, parse_ranges};
 use super::preview::Preview;
 use crate::ask_look;
-use crate::confirm::{self, FollowArea, FollowList};
+use crate::confirm::{self, FollowList};
 use crate::i18n::I18n;
 use crate::icons::{self, Line};
 use crate::print_layout::{POINTS_PER_INCH, Placed, Position, Sheet, natural_dpi, page_at};
@@ -129,8 +129,7 @@ pub(super) fn draw(ctx: &egui::Context, w: &mut Window, i18n: &I18n, paper: &Pap
         ui.add_space(10.0);
         // Everything but the choices is always in sight, also in a window as low as can be.
         let room = (screen.y - 210.0).max(80.0);
-        let area = egui::ScrollArea::vertical().id_salt("print-body").max_height(room).auto_shrink([false, true]);
-        let (shown, left) = area.show_follow(ui, |ui| body(ui, w, i18n, paper, room)).inner;
+        let (shown, left) = ask_look::scrolled(ui, "print-body", room, |ui| body(ui, w, i18n, paper, room));
         ui.add_space(8.0);
         let about = i18n.t_args("print-win-paper", &[("paper", &paper_name(paper, w.inches, i18n))]);
         ui.add(egui::Label::new(egui::RichText::new(about).color(crate::theme::faint(ui.visuals()))).wrap());

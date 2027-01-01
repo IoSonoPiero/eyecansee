@@ -25,15 +25,20 @@ fn made((width, height): (u32, u32), pdf: bool) -> Preview {
 
 impl Bench {
     fn new(lang: &str, size: [f32; 2], sheets: usize, current: Option<usize>, has: (bool, bool)) -> Bench {
+        let mut b = Bench::opened(lang, size, sheets, current, has);
+        // Measured, then drawn at its place.
+        (0..3).for_each(|_| assert_eq!(b.pass(Vec::new()), Answer::None));
+        b
+    }
+
+    /// Before its first pass.
+    fn opened(lang: &str, size: [f32; 2], sheets: usize, current: Option<usize>, has: (bool, bool)) -> Bench {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts::fonts());
         crate::theme::apply(&ctx, crate::settings::ThemeChoice::Light);
         let mut w = Window::new(Choices::default(), Which::All, sheets, current, has);
         w.inches = false;
-        let mut b = Bench { ctx, w, i18n: I18n::new(lang), paper: Paper::default(), size: size.into(), texts: Vec::new(), pictures: Vec::new(), frames: Vec::new(), out: None };
-        // Measured, then drawn at its place.
-        (0..3).for_each(|_| assert_eq!(b.pass(Vec::new()), Answer::None));
-        b
+        Bench { ctx, w, i18n: I18n::new(lang), paper: Paper::default(), size: size.into(), texts: Vec::new(), pictures: Vec::new(), frames: Vec::new(), out: None }
     }
 
     fn pass(&mut self, events: Vec<Event>) -> Answer {
@@ -346,6 +351,21 @@ fn no_paper_before_the_sheet() {
     b.w.came(1, None);
     b.pass(Vec::new());
     assert!(papers(&b, false) > 0, "no paper: {:?}", b.frames);
+}
+
+/// It opens as tall as it stays: each frame took its height from the one before, and it grew for five.
+#[test]
+fn it_opens_at_its_height() {
+    for size in [[675.0, 550.0], [1280.0, 800.0]] {
+        let mut b = Bench::opened("en", size, 3, None, (true, true));
+        // The first frame only measures it, unseen.
+        b.pass(Vec::new());
+        let heights = [(); 8].map(|()| {
+            b.pass(Vec::new());
+            b.window().height()
+        });
+        assert!(heights.iter().all(|h| *h == heights[7]), "{size:?}: {heights:?}");
+    }
 }
 
 /// A click on a cell chooses its position.

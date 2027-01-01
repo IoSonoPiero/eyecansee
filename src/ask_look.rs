@@ -136,6 +136,17 @@ pub(crate) fn modal_at<R>(ctx: &egui::Context, id: &str, width: f32, content: im
         .inner
 }
 
+/// The choices `id` of a tall window, which scroll past `room` points. Given that room before they are
+/// drawn: a window has the height of its last frame, and it grew to its own for some frames.
+pub(crate) fn scrolled<R>(ui: &mut egui::Ui, id: &str, room: f32, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    use crate::confirm::FollowArea;
+    ui.scope(|ui| {
+        ui.set_max_height(room);
+        egui::ScrollArea::vertical().id_salt(id).max_height(room).auto_shrink([false, true]).show_follow(ui, contents).inner
+    })
+    .inner
+}
+
 /// The top of a window: `sign` at the left (none: the text from the left edge), and at its right
 /// the title, the text (its first paragraph in bold when `bold_lead`), then what `extra` draws (a
 /// list, a check box).
