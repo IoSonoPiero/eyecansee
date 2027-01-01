@@ -148,6 +148,7 @@ On Linux: `cargo test --release <name> -- --ignored --nocapture`.
 - `pdf_engine_password_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.4 (add-on 8193-5 or later, or a build of pdf-engine/), for the password of a PDF that asks one to be opened (PDFPW, #425): EYECANSEE_PDF_ENGINE
 - `pdf_engine_write_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.5 (add-on 8206-3 or later, or a build of pdf-engine/), for a new PDF with some pages of another, moved and turned, and one before it, which says it does not know the request: EYECANSEE_PDF_ENGINE, EYECANSEE_PDF_ENGINE_OLD=<8206-1 or 8206-2>, each on its own too
 - `pdf_engine_words_live` (src/pdf_engine/tests/live.rs): needs the PDF engine 1.6 (add-on 8206-4 or later, or a build of pdf-engine/), for what may stay in a new PDF of the pages left out, said in protocol 3: EYECANSEE_PDF_ENGINE
+- `pdf_engine_ocr_live` (src/pdf_engine/tests/ocr_live.rs): needs the PDF engine 1.7 (a build of pdf-engine/) and Tesseract, for the text OCR finds in a PDF: EYECANSEE_PDF_ENGINE, EYECANSEE_TESSERACT=<its program>, EYECANSEE_TESSDATA=<the folder of eng.traineddata>; EYECANSEE_PDF_ENGINE_OLD=<an engine before 1.7> too, which says it does not know the requests
 - `an_encrypted_pdf_saved_over_itself_live` (src/pdf_pages/save/tests/live.rs): needs the PDF engine of the add-on 8206-4 or later, or a build of pdf-engine/, for an encrypted PDF whose pages are taken out, turned and moved, saved over itself through the whole app (#453): EYECANSEE_PDF_ENGINE
 - `a_pdf_saved_seen_by_the_engine_live` (src/convert/pdf_tests.rs): a TIFF of three pages saved as PDF from the viewer (#22), which then shows it with the engine: EYECANSEE_PDF_ENGINE
 
@@ -406,4 +407,14 @@ Before a new archive of the add-on (tools/build-pdf-engine-linux.sh, tools/build
 - `a_form_only_pdfium_reads_is_said` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `the_fields_of_a_broken_file_go` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
 - `a_doubtful_file_is_made_again` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `a_page_only_hayro_opens_after_one_listed_twice` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `a_page_listed_twice_turns_once` (pdf-engine/src/rewrite_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `a_page_listed_twice_turns_once_with_its_text` (pdf-engine/src/ocr_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `the_text_is_where_it_was_read` (pdf-engine/src/ocr_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `the_rest_of_the_file_stays` (pdf-engine/src/ocr_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `an_encrypted_file_is_given_text` (pdf-engine/src/ocr_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `odd_files_and_odd_texts` (pdf-engine/src/ocr_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `what_a_page_has_is_said` (pdf-engine/src/ocr_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `a_word_already_there_is_not_written_again` (pdf-engine/src/ocr_tests.rs): the PDF engine with PDFium: EYECANSEE_PDFIUM_DIR
+- `japanese_and_chinese_are_found` (pdf-engine/src/ocr_tests.rs): the PDF engine with PDFium, and Tesseract: EYECANSEE_PDFIUM_DIR, EYECANSEE_TESSERACT=<its program>, EYECANSEE_TESSDATA=<the folder of eng.traineddata>
 - `the_collection_without_a_page` (pdf-engine/src/forms_tests.rs): the PDF engine with PDFium and the private collection, or another folder of PDFs, each made without a page: EYECANSEE_PDFIUM_DIR, EYECANSEE_TEST_FILES; EYECANSEE_FORMS_OUT=<folder> keeps the new files that lost a field, for other programs to open

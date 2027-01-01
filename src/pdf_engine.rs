@@ -31,6 +31,8 @@ mod appcontainer;
 mod container;
 mod feed;
 mod given;
+#[expect(dead_code, reason = "the OCR window will ask for them (PDF27)")]
+pub(crate) mod ocr;
 mod said;
 mod start;
 mod text;
@@ -294,6 +296,8 @@ enum Answer {
     Writable(Writable),
     /// A new PDF, and its pages, counted by the engine in it.
     Pdf { pages: u32, new: NewPdf },
+    /// From engine 1.7 (`ocr`).
+    Letters(ocr::LettersBlock),
     /// The engine does not know the request (`UNKNOWN_REQUEST`).
     Unknown,
     /// The version of the protocol it speaks (`given::speaks_2`), and whether its PDFium is loaded
@@ -314,6 +318,8 @@ struct Running {
     said: Receiver<Said>,
     /// The files given, when it speaks protocol 2 (`given`); `None`: it reads the paths.
     given: Option<given::Given>,
+    /// The protocol both speak; 1 when it does not say.
+    protocol: u32,
     /// The PDFs it was asked about: one that was asked about another makes no new PDF
     /// (`ask_once`).
     asked: HashSet<PathBuf>,
@@ -376,7 +382,7 @@ impl Engine {
             return Ok(Unlocked::Wrong);
         }
         let before = self.passwords().insert(path.to_path_buf(), password.clone());
-        let said = self.ask_once(&mut self.running(), program, &format!("unlock {}", password.0.len()), password.0.as_bytes(), path);
+        let said = self.ask_once(&mut self.running(), program, &format!("unlock {}", password.0.len()), password.0.as_bytes(), b"", path);
         let unlocked = match said {
             Ok(Answer::Pages(_)) => Ok(Unlocked::Open),
             Ok(Answer::Unknown) => Ok(Unlocked::OldEngine),
@@ -466,14 +472,20 @@ impl Engine {
     /// opened with a password (`unlock`) that the engine does not know any more (one started
     /// since) gets it again, and the request is asked again; no other PDF is asked about between.
     fn ask_with(&'static self, program: &Path, words: &str, before: &[u8], path: &Path) -> Result<Answer, (String, String)> {
+        self.ask_with_body(program, words, before, b"", path)
+    }
+
+    /// `ask_with` with `body` after the path, not counted in the length (`ocr::searchable`): only to an
+    /// engine that has such requests, `Answer::Unknown` from another.
+    fn ask_with_body(&'static self, program: &Path, words: &str, before: &[u8], body: &[u8], path: &Path) -> Result<Answer, (String, String)> {
         let mut running = self.running();
-        let answer = self.ask_once(&mut running, program, words, before, path);
+        let answer = self.ask_once(&mut running, program, words, before, body, path);
         if !matches!(&answer, Err((id, _)) if id == PASSWORD) {
             return answer;
         }
         let Some(password) = self.passwords().get(path).cloned() else { return answer };
-        match self.ask_once(&mut running, program, &format!("unlock {}", password.0.len()), password.0.as_bytes(), path) {
-            Ok(Answer::Pages(_)) => self.ask_once(&mut running, program, words, before, path),
+        match self.ask_once(&mut running, program, &format!("unlock {}", password.0.len()), password.0.as_bytes(), b"", path) {
+            Ok(Answer::Pages(_)) => self.ask_once(&mut running, program, words, before, body, path),
             _ => answer,
         }
     }
@@ -481,13 +493,13 @@ impl Engine {
     /// `ask_with`, once, to the engine `running`. A new PDF is made by one that was asked about no
     /// other PDF: one made to take hold of the engine could write what it likes in this one, saved
     /// over the user's (M30.2, audit 30/12).
-    fn ask_once(&'static self, running: &mut Option<Running>, program: &Path, words: &str, before: &[u8], path: &Path) -> Result<Answer, (String, String)> {
+    fn ask_once(&'static self, running: &mut Option<Running>, program: &Path, words: &str, before: &[u8], body: &[u8], path: &Path) -> Result<Answer, (String, String)> {
         let raw = [before, &path_bytes(path)?].concat();
         // Past it the engine would take the rest for requests: the path of a file given too (`file`).
         if raw.len() > MAX_PATH {
             return Err(("pdf-error-read".to_string(), "path too long".to_string()));
         }
-        let alone = words.starts_with("rebuild ");
+        let alone = makes_a_pdf(words);
         // Another program (the add-on was updated) or an engine that has ended: a new one.
         if running.as_mut().is_some_and(|r| r.program != program || !matches!(r.child.try_wait(), Ok(None)) || alone && r.asked.iter().any(|p| p != path)) {
             *running = None;
@@ -498,8 +510,11 @@ impl Engine {
                 *running = Some(self.start(program)?);
             }
             let r = running.as_mut().expect("started");
+            if !body.is_empty() && r.protocol < ocr::PROTOCOL {
+                return Ok(Answer::Unknown);
+            }
             r.asked.insert(path.to_path_buf());
-            match self.exchange(r, words, &raw, path) {
+            match self.exchange(r, words, &raw, body, path) {
                 Ok(s) => {
                     said = Some(s);
                     break;
@@ -541,15 +556,15 @@ impl Engine {
     /// Sends the request to `r` and waits for what it says; to an engine speaking protocol 2 the file
     /// at `path` first, when it has not got it as it is now, and again once when it says it let it go
     /// (`given::ABSENT`). `NotGiven::Gone`: it did not take the request.
-    fn exchange(&self, r: &mut Running, words: &str, raw: &[u8], path: &Path) -> Result<Result<Said, RecvTimeoutError>, given::NotGiven> {
+    fn exchange(&self, r: &mut Running, words: &str, raw: &[u8], body: &[u8], path: &Path) -> Result<Result<Said, RecvTimeoutError>, given::NotGiven> {
         let raw_path = path_bytes(path).map_err(given::NotGiven::File)?;
         let mut again = false;
         loop {
             if let Some(files) = &mut r.given {
                 given::give(&mut r.input, &r.said, files, path, &raw_path, again, self.wait)?;
             }
-            r.input.allow(self.wait);
-            send(&mut r.input, words, raw).map_err(|e| given::NotGiven::sent(e, |_| given::NotGiven::Gone))?;
+            r.input.allow(self.wait + given::time_to_read(body.len() as u64));
+            send(&mut r.input, words, raw, body).map_err(|e| given::NotGiven::sent(e, |_| given::NotGiven::Gone))?;
             let said = r.said.recv_timeout(self.wait_for(words));
             if again || r.given.is_none() || !matches!(&said, Ok(Said::Error(code, _)) if code == given::ABSENT) {
                 return Ok(said);
@@ -560,7 +575,7 @@ impl Engine {
 
     /// How long the answer to `words` may take.
     fn wait_for(&self, words: &str) -> Duration {
-        if words.starts_with("rebuild ") { self.rebuild_wait } else { self.wait }
+        if makes_a_pdf(words) { self.rebuild_wait } else { self.wait }
     }
 
     /// `program` is the one that would not start unprotected (`unsafe_program`).
@@ -614,10 +629,17 @@ fn path_bytes(path: &Path) -> Result<Vec<u8>, (String, String)> {
     path.to_str().map(|s| s.as_bytes().to_vec()).ok_or_else(|| ("pdf-error-read".to_string(), path.display().to_string()))
 }
 
-fn send(input: &mut feed::Feed, words: &str, path: &[u8]) -> std::io::Result<()> {
+/// Whether the request `words` is answered by a new PDF.
+fn makes_a_pdf(words: &str) -> bool {
+    ["rebuild ", "searchable "].iter().any(|w| words.starts_with(w))
+}
+
+fn send(input: &mut feed::Feed, words: &str, path: &[u8], body: &[u8]) -> std::io::Result<()> {
     let mut request = format!("{words} {}\n", path.len()).into_bytes();
     request.extend_from_slice(path);
     input.write_all(&request)?;
+    // In pieces: `Feed` copies each.
+    body.chunks(64 * 1024).try_for_each(|piece| input.write_all(piece))?;
     input.flush()
 }
 

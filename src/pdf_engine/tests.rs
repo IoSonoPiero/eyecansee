@@ -8,6 +8,8 @@ mod fake_engine;
 mod first_start;
 mod protocol_2;
 mod live;
+mod ocr;
+mod ocr_live;
 mod write;
 
 /// `said::listen`, what it says kept in the channel until it is looked at.

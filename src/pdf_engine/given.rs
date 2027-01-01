@@ -14,6 +14,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, SystemTime};
 
 use super::feed::Feed;
+use super::ocr::PROTOCOL;
 use super::{Answer, Said, UNKNOWN_REQUEST, failed, fits};
 
 /// How an engine speaking protocol 2 answers a request about a path it was not given, or let go.
@@ -29,15 +30,15 @@ pub(super) struct Stamp {
 /// The files given to an engine that speaks protocol 2, as they were then.
 pub(super) type Given = HashMap<PathBuf, Stamp>;
 
-/// Whether the engine speaks protocol 2 or later, asked once after its hello: with it, whether its PDFium is
-/// loaded (an engine that does not say has it). `None`: an engine before it, which answers as to a
-/// request it has not got: protocol 1, the paths. Protocol 3 only adds to the answer of `rebuild`
-/// (`write::NewPdf::words`): an engine of protocol 2 says 2, and answers as before.
-pub(super) fn speaks_2(input: &mut Feed, said: &Receiver<Said>, wait: Duration) -> Result<Option<bool>, (String, String)> {
+/// Whether the engine speaks protocol 2 or later, asked once after its hello: which, and whether its
+/// PDFium is loaded (an engine that does not say has it). `None`: an engine before it, which answers as
+/// to a request it has not got: protocol 1, the paths. Protocol 3 only adds to the answer of `rebuild`
+/// (`write::NewPdf::words`), 4 the requests of `ocr`: an engine of protocol 2 says 2, and answers as before.
+pub(super) fn speaks_2(input: &mut Feed, said: &Receiver<Said>, wait: Duration) -> Result<Option<(u32, bool)>, (String, String)> {
     input.allow(wait);
-    input.write_all(b"protocol 3 0\n").and_then(|()| input.flush()).map_err(|e| failed(format!("protocol: {e}")))?;
+    input.write_all(format!("protocol {PROTOCOL} 0\n").as_bytes()).and_then(|()| input.flush()).map_err(|e| failed(format!("protocol: {e}")))?;
     match said.recv_timeout(wait) {
-        Ok(Said::Answer(Answer::Protocol(n, pdfium))) if n >= 2 => Ok(Some(pdfium != Some(false))),
+        Ok(Said::Answer(Answer::Protocol(n, pdfium))) if n >= 2 => Ok(Some((n, pdfium != Some(false)))),
         Ok(Said::Answer(Answer::Protocol(..))) => Ok(None),
         Ok(Said::Error(code, detail)) if code == "request" && detail.starts_with(UNKNOWN_REQUEST) => Ok(None),
         Ok(Said::Gone(why)) => Err(failed(why)),
@@ -89,7 +90,7 @@ pub(super) fn give(input: &mut Feed, said: &Receiver<Said>, given: &mut Given, p
 
 /// How long an engine may take to read `len` bytes from its pipe, beyond the wait of any request: a
 /// second for each MB, far more than it takes, so that none is given up on a slow or busy PC.
-fn time_to_read(len: u64) -> Duration {
+pub(super) fn time_to_read(len: u64) -> Duration {
     Duration::from_secs(len >> 20)
 }
 
