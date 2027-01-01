@@ -37,6 +37,9 @@ pub(crate) mod desktop_types;
 // JPEG 2000, its colour profile applied (hayro-jpeg2000 0.5 and later): in `decode/jp2.rs`.
 mod jp2;
 
+// The colours of a TIFF already multiplied by its transparency (TIFALF): in `decode/tiff_alpha.rs`.
+pub(crate) mod tiff_alpha;
+
 // Why a picture was not decoded, a damaged file apart (D436): in `decode/damaged.rs`.
 pub(crate) mod damaged;
 pub use damaged::Failed;
@@ -478,7 +481,7 @@ fn with_image(bytes: &[u8], name: &str) -> Result<DynamicImage> {
         crate::pixel_limit::checked(&mut decoder)?;
         return Err(image::ImageError::IoError(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "failed to fill whole buffer")).into());
     }
-    oriented(decoder)
+    Ok(tiff_alpha::apart(oriented(decoder)?, bytes))
 }
 
 /// JPEG decoded with libjpeg-turbo at the smallest scale (from 1/8 up) whose long side is

@@ -135,6 +135,43 @@ fn put(out: &mut Vec<u8>, kind: Kind, dir: &Dir) -> (u64, usize) {
     (at, out.len() - slot)
 }
 
+/// How the picture of `see_through` is cut in its file: one strip, one a row, or tiles.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Blocks {
+    One,
+    Rows,
+    Tiles,
+}
+
+/// A TIFF in each of the four kinds, with a page of 20 × 3 for each of `pages`: what its channels
+/// after the colours are (ExtraSamples; empty, no such tag) and the samples of its one pixel, of
+/// `bits` each (32: the bits of a float).
+pub(crate) fn see_through(cut: Blocks, bits: u64, pages: &[(&[u64], &[u64])]) -> Vec<Vec<u8>> {
+    let page = |kind: Kind, (extra, pixel): &(&[u64], &[u64])| {
+        let n = pixel.len();
+        let (blocks, pixels) = match cut {
+            Blocks::One => (1, 60),
+            Blocks::Rows => (3, 20),
+            Blocks::Tiles => (2, 16 * 16),
+        };
+        let one: Vec<u8> = pixel.iter().flat_map(|v| kind.bytes(*v, bits as usize / 8).unwrap()).collect();
+        let mut tags = vec![number(256, 20), number(257, 3), shorts(258, &vec![bits; n]), shorts(259, &[1]), shorts(262, &[2]), shorts(277, &[n as u64])];
+        match cut {
+            Blocks::One => tags.push(number(278, 3)),
+            Blocks::Rows => tags.push(number(278, 1)),
+            Blocks::Tiles => tags.extend([number(322, 16), number(323, 16)]),
+        }
+        if !extra.is_empty() {
+            tags.push(shorts(338, extra));
+        }
+        if bits == 32 {
+            tags.push(shorts(339, &vec![3; n]));
+        }
+        Dir { tags, blocks: vec![one.repeat(pixels); blocks], tiles: matches!(cut, Blocks::Tiles), ..Dir::default() }
+    };
+    KINDS.map(|kind| file(kind, &pages.iter().map(|p| page(kind, p)).collect::<Vec<_>>())).to_vec()
+}
+
 /// `image`, in grey of 16 bits, as a big-endian TIFF compressed with PackBits.
 pub(crate) fn big_endian_16(image: &DynamicImage) -> Vec<u8> {
     let grey = image.to_luma16();
