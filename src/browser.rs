@@ -565,6 +565,31 @@ mod tests {
         assert!(left.is_empty(), "still open: {left:?}");
     }
 
+    /// The same for the menu of a saved server in the left panel, which is not made by `context_menu`.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_menu_of_a_server_closes_without_the_pointer() {
+        if own_folder("browser::tests::the_menu_of_a_server_closes_without_the_pointer") {
+            return;
+        }
+        let mut h = Harness::new(&folder("menu-server", &["a.png"]));
+        h.app.i18n = crate::i18n::I18n::new("en");
+        // Made up.
+        h.app.saved_servers = vec![crate::servers::Saved { name: "Made up".into(), scheme: "ftp".into(), host: "made-up.invalid".into(), ..Default::default() }];
+        crate::servers::save(&h.app.saved_servers).unwrap();
+        h.ctx.enable_accesskit();
+        h.keep_painted = true;
+        h.frame(Vec::new());
+        let row = h.painted.iter().find(|(s, _)| s == "Made up").expect("the server not painted").1.center();
+        let before = h.names();
+        click(&mut h, row, egui::PointerButton::Secondary);
+        assert!(egui::Popup::is_any_open(&h.ctx), "the menu not open");
+        let edit = h.app.i18n.t("srv-edit");
+        press_by_reader(&mut h, &edit, &before);
+        assert!(h.app.server_manager.is_some(), "the server manager not open");
+        assert!(!egui::Popup::is_any_open(&h.ctx), "the menu still open");
+    }
+
     /// L26 of 2026-11-21: a click outside the right-click menu, to close it, also selected the
     /// file under the pointer and dropped the others.
     #[test]

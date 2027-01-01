@@ -7,7 +7,7 @@ use std::sync::Arc;
 use eframe::egui::{self, Color32, Rect, ScrollArea, Ui, collapsing_header::CollapsingState};
 
 use crate::actions::Act;
-use crate::browser::{context_menu, focus_frame, selection_fill};
+use crate::browser::{chosen, context_menu, focus_frame, selection_fill};
 use crate::devices::Device;
 use crate::drag::To;
 use crate::icons::{self, Icon};
@@ -177,10 +177,10 @@ impl App {
             }
             r.context_menu(|ui| {
                 // Not during a copy: it could be using this connection.
-                if ui.add_enabled(live && !self.server_in_use(), egui::Button::new(self.i18n.t("srv-disconnect"))).clicked() {
+                if chosen(&ui.add_enabled(live && !self.server_in_use(), egui::Button::new(self.i18n.t("srv-disconnect")))) {
                     close = Some((here, s.clone()));
                 }
-                if ui.button(self.i18n.t("srv-edit")).clicked() {
+                if chosen(&ui.button(self.i18n.t("srv-edit"))) {
                     edit = Some(s.clone());
                 }
             });
