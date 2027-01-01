@@ -261,7 +261,9 @@ fn the_rest_of_the_file_stays() {
     let hex = |s: &str| s.bytes().map(|b| format!("00{b:02X}")).collect::<String>();
     let has = |bytes: &[u8], w: &str| Everything::of(bytes).has(&hex(w));
     assert!(has(&new, "Bravo") && !has(&new, "Echo"));
-    assert_eq!(Pdf::new(new).unwrap().pages().len(), 6);
+    // hayro lists once a page listed twice (five here, PDFium six): the new file is to it as the original.
+    let listed = |bytes: &[u8]| Pdf::new(bytes.to_vec()).unwrap().pages().len();
+    assert_eq!((listed(&file), listed(&new)), (5, 5));
     // A page taken out later takes its text with it.
     let Answer::Pdf { bytes, .. } = rebuild(&mut pages, "new.pdf", 6, "0 2-5") else { panic!() };
     assert!(has(&bytes, "Alpha") && !has(&bytes, "Bravo"));
