@@ -11,7 +11,7 @@ use crate::test_wait::Wait;
 struct Screen {
     ctx: egui::Context,
     tab: Tab,
-    flights: Vec<Flight>,
+    downloads: Downloads,
     i18n: I18n,
     /// What a screen reader is told in the last frame.
     nodes: Vec<(accesskit::NodeId, accesskit::Node)>,
@@ -37,7 +37,7 @@ impl Screen {
         ctx.set_fonts(crate::fonts::fonts());
         ctx.enable_accesskit();
         let dir = languages.dir().to_path_buf();
-        let mut s = Screen { ctx, tab: Tab::with(languages), flights: Vec::new(), i18n: I18n::new("it"), nodes: Vec::new(), focus: accesskit::NodeId(0), texts: Vec::new(), now: 1.0, dir };
+        let mut s = Screen { ctx, tab: Tab::with(languages), downloads: Downloads::default(), i18n: I18n::new("it"), nodes: Vec::new(), focus: accesskit::NodeId(0), texts: Vec::new(), now: 1.0, dir };
         s.settle();
         s
     }
@@ -45,8 +45,8 @@ impl Screen {
     fn frame(&mut self, events: Vec<egui::Event>) {
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(572.0, 415.0))), time: Some(self.now), events, ..Default::default() };
         self.now += 1e-6;
-        let (tab, flights, i18n) = (&mut self.tab, &mut self.flights, &self.i18n);
-        let mut out = self.ctx.run_ui(input, |ui| tab.ui(ui, flights, i18n));
+        let (tab, downloads, i18n) = (&mut self.tab, &mut self.downloads, &self.i18n);
+        let mut out = self.ctx.run_ui(input, |ui| tab.ui(ui, downloads, i18n));
         out.textures_delta.clear();
         let told = out.platform_output.accesskit_update.take().expect("no accessibility tree");
         (self.nodes, self.focus) = (told.nodes, told.focus);
@@ -66,12 +66,45 @@ impl Screen {
         loop {
             self.frame(Vec::new());
             let t = &self.tab;
-            if t.files.is_some() && t.reading.is_none() && !t.again && t.removing.is_empty() && self.flights.iter().all(|f| f.seen) {
+            if t.files.is_some() && t.reading.is_none() && !t.again && t.removing.is_empty() && self.downloads.languages.iter().all(|f| f.seen) {
                 return self.frame(Vec::new());
             }
             wait.check(|| "the tab at rest".into());
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+    }
+
+    /// Frames until `is` says so, with a download that goes on.
+    fn until(&mut self, what: &str, is: impl Fn(&Screen) -> bool) {
+        let wait = Wait::new();
+        while !is(self) {
+            self.frame(Vec::new());
+            wait.check(|| what.into());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    /// Another tab of the Options, then this one again; the engine is there.
+    fn reopen(&mut self) {
+        self.tab.left();
+        self.tab.engine = Some(None);
+        self.settle();
+    }
+
+    fn wheel(&mut self, down: f32) {
+        let pos = egui::pos2(100.0, 300.0);
+        self.frame(vec![egui::Event::PointerMoved(pos)]);
+        self.frame(vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -down), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE }]);
+        // egui scrolls in steps, by the clock.
+        for _ in 0..60 {
+            self.now += 0.05;
+            self.frame(Vec::new());
+        }
+    }
+
+    /// The names seen, from the top, without what is in the columns.
+    fn names(&self) -> Vec<&str> {
+        self.texts.iter().map(String::as_str).filter(|t| t.starts_with(char::is_uppercase) && !["Cerca una lingua…", "Lingua", "Alfabeto", "Veloce", "Migliore", "Scarica", "Togli", "Aggiorna", "Annulla"].contains(t)).collect()
     }
 
     fn filter(&mut self, text: &str) {
@@ -189,22 +222,22 @@ fn a_language_comes_and_goes() {
     s.click("Scarica Bengalese, migliore");
     s.settle();
     assert_eq!(asked(&release), ["ocr-languages.txt.minisig", "ocr-languages.txt", "eng.best.traineddata", "ben.best.traineddata"]);
-    assert!(s.flights.is_empty() && s.says("scaricata"), "{:?}", s.texts);
+    assert!(s.downloads.languages.is_empty() && s.says("scaricata"), "{:?}", s.texts);
     assert_eq!(s.buttons(), ["Togli Bengalese, migliore"]);
     s.filter("inglese");
     s.click("Togli Inglese, migliore");
     s.settle();
-    assert!(s.says("Serve a: Bengalese"), "{:?}", s.texts);
+    assert!(s.says("Non si può togliere: serve a Bengalese."), "{:?}", s.texts);
     assert_eq!(s.buttons(), ["Togli Inglese, migliore"]);
 
     release.publish(&day_2(), SIGNED_2, 2);
     s.filter("ital");
     s.click("Scarica Italiano, veloce");
     s.settle();
-    assert!(!s.says("Serve a: Bengalese"));
+    assert!(!s.says("Non si può togliere: serve a Bengalese."));
     // That download brought the new list: the English on the disk is now the older one.
     s.filter("inglese");
-    assert_eq!(s.buttons(), ["Aggiorna Inglese, migliore"]);
+    assert_eq!(s.buttons(), ["Togli Inglese, migliore", "Aggiorna Inglese, migliore"]);
     s.click("Aggiorna Inglese, migliore");
     s.settle();
     assert_eq!(s.buttons(), ["Togli Inglese, migliore"]);
@@ -249,6 +282,7 @@ fn a_key_held_down_is_pressed_once() {
     let id = s.focus(download);
     for after in [remove, download] {
         asked(&release);
+        s.now += 1.0;
         s.key(egui::Key::Enter, true, false);
         // Held well past the end of the download, or of the removal.
         for _ in 0..3 {
@@ -265,6 +299,180 @@ fn a_key_held_down_is_pressed_once() {
     }
 }
 
+/// Cancel stops the download: Download is back with the keyboard on it, nothing is left on the disk, and
+/// an older version stays with its two buttons. A double click on Cancel, or Enter held down, does not
+/// start it again.
+#[test]
+fn cancel_stops_a_language() {
+    let (l, release) = made_up("tab-cancel");
+    let part = l.dir().join(".part-tessdata");
+    let mut s = Screen::open(l.including_day_1());
+    let file = "ita.fast.traineddata";
+    s.filter("ital");
+    let (download, cancel, update, remove) = ("Scarica Italiano, veloce", "Annulla Italiano, veloce", "Aggiorna Italiano, veloce", "Togli Italiano, veloce");
+    let half_way = |s: &Screen| s.downloads.languages.first().is_some_and(|f| f.download.done.load(Ordering::Relaxed) == 3);
+    let gone = |part: &std::path::Path| Wait::new().until("the files aside gone", || !part.exists());
+    release.silence(&[file]);
+    s.click(download);
+    s.until("the first bytes", half_way);
+    assert_eq!(s.buttons(), [cancel]);
+    assert!(part.exists(), "nothing aside half way");
+    s.click(cancel);
+    assert!(s.downloads.languages.is_empty());
+    asked(&release);
+    s.again(download);
+    assert_eq!((s.buttons(), s.downloads.languages.len()), (vec![download.to_string()], 0));
+    gone(&part);
+
+    // With the keyboard, and an older version on the disk.
+    release.silence(&[]);
+    s.click(download);
+    s.settle();
+    release.publish(&day_2(), SIGNED_2, 2);
+    s.filter("latin");
+    s.click("Scarica Alfabeto: Latino, veloce");
+    s.settle();
+    s.filter("ital");
+    assert_eq!(s.buttons(), [remove, update]);
+    release.silence(&[file]);
+    let id = s.focus(update);
+    s.now += 1.0;
+    s.key(egui::Key::Enter, true, false);
+    s.key(egui::Key::Enter, false, false);
+    s.until("the first bytes", half_way);
+    assert_eq!((s.buttons(), s.focus), (vec![cancel.to_string()], id));
+    s.now += 1.0;
+    s.key(egui::Key::Enter, true, false);
+    for _ in 0..5 {
+        s.now += 0.1;
+        s.key(egui::Key::Enter, true, true);
+    }
+    assert_eq!((s.buttons(), s.focus, s.downloads.languages.len()), (vec![remove.to_string(), update.to_string()], id, 0));
+    gone(&part);
+    s.key(egui::Key::Enter, false, false);
+    s.click(remove);
+    s.settle();
+    assert_eq!(s.buttons(), [download]);
+}
+
+/// A click meant for Cancel that comes just as the download ends does not remove what has arrived.
+#[test]
+fn a_late_cancel_removes_nothing() {
+    let (l, _release) = made_up("tab-late");
+    let mut s = Screen::open(l.including_day_1());
+    s.filter("ital");
+    s.click("Scarica Italiano, veloce");
+    s.settle();
+    // As if it was still under way, and ended now.
+    let d = Arc::new(Download::default());
+    s.downloads.languages.push(Flight { key: (Quality::Fast, "ita"), total: 200, download: d.clone(), seen: false });
+    s.now += 5.0;
+    s.frame(Vec::new());
+    assert_eq!(s.buttons(), ["Annulla Italiano, veloce"]);
+    s.now += 5.0;
+    *d.result.lock().unwrap() = Some(Ok(()));
+    s.settle();
+    s.again("Togli Italiano, veloce");
+    s.settle();
+    assert_eq!(s.buttons(), ["Togli Italiano, veloce"]);
+    s.click("Togli Italiano, veloce");
+    s.settle();
+    assert_eq!(s.buttons(), ["Scarica Italiano, veloce"]);
+}
+
+/// What was here when the tab opened is at the top, under its title, alphabets too and named as such. A
+/// row does not move while one looks at it: one downloaded or removed is moved when the tab opens again.
+#[test]
+fn rows_stay_in_their_place() {
+    let (l, _release) = made_up("tab-order");
+    let mut s = Screen::open(l.including_day_1());
+    let first = |s: &Screen, n: usize| s.names().into_iter().take(n).map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(first(&s, 2), ["Afrikaans", "Albanese"]);
+    for (filter, button) in [("ital", "Scarica Italiano, veloce"), ("latin", "Scarica Alfabeto: Latino, veloce"), ("bengalese", "Scarica Bengalese, migliore")] {
+        s.filter(filter);
+        s.click(button);
+        s.settle();
+    }
+    s.filter("");
+    assert_eq!(first(&s, 2), ["Afrikaans", "Albanese"]);
+    s.filter("ital");
+    assert_eq!(s.names(), ["Italiano", "Italiano (antico)"]);
+    s.filter("");
+    s.reopen();
+    let here = ["Scaricate", "Bengalese", "Inglese", "Italiano", "Alfabeto: Latino", "Altre lingue", "Afrikaans"];
+    assert_eq!(first(&s, 7), here);
+    s.filter("ital");
+    assert_eq!(s.names(), ["Scaricate", "Italiano", "Altre lingue", "Italiano (antico)"]);
+    s.click("Togli Italiano, veloce");
+    s.settle();
+    assert_eq!(s.names(), ["Scaricate", "Italiano", "Altre lingue", "Italiano (antico)"]);
+    s.filter("");
+    assert_eq!(first(&s, 7), here);
+    s.reopen();
+    assert_eq!(first(&s, 6), ["Scaricate", "Bengalese", "Inglese", "Alfabeto: Latino", "Altre lingue", "Afrikaans"]);
+}
+
+/// The head of the names says what the first row seen is: the alphabets scrolled to, or alone with the
+/// filter, and the languages again on the way back. The columns stay where they are.
+#[test]
+fn the_head_follows_the_list() {
+    let (l, _release) = made_up("tab-head");
+    let mut s = Screen::open(l.including_day_1());
+    for (lang, language, alphabet, one) in [("it", "Lingua", "Alfabeto", "Etiope"), ("en", "Language", "Alphabet", "Ethiopic")] {
+        s.i18n = I18n::new(lang);
+        s.filter("");
+        let head = |s: &Screen| (s.says(language), s.says(alphabet));
+        let columns = |s: &Screen| s.nodes.iter().filter(|(_, n)| n.value().is_some_and(|v| ["Veloce", "Migliore", "Fast", "Best"].contains(&v))).filter_map(|(_, n)| n.bounds()).map(|b| b.x0).collect::<Vec<_>>();
+        let before = columns(&s);
+        assert!(!before.is_empty());
+        assert_eq!(head(&s), (true, false), "{lang}");
+        s.wheel(100_000.0);
+        assert_eq!((head(&s), columns(&s)), ((false, true), before.clone()), "{lang}: at the end");
+        // Back to the first alphabets, the last languages over them.
+        s.wheel(-36.0 * ROW);
+        assert_eq!(head(&s), (true, false), "{lang}: {:?}", s.texts);
+        s.wheel(-100_000.0);
+        assert_eq!(head(&s), (true, false), "{lang}: at the top");
+        s.filter(one);
+        assert_eq!(head(&s), (false, true), "{lang}: an alphabet alone, {:?}", s.texts);
+        s.filter("a");
+        assert_eq!(head(&s), (true, false), "{lang}: a language first");
+    }
+}
+
+/// Without the OCR engine its row is over the list, with its size and Download; once it is there the row
+/// says so, and is no longer shown when the tab opens again. None on a system that has no engine yet.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_engine_is_offered_while_it_is_missing() {
+    use crate::audit_family_1::{Harness, folder, own_folder};
+    if own_folder("ocr_options::tests::the_engine_is_offered_while_it_is_missing") {
+        return;
+    }
+    let Some(c) = crate::component::OCR else { return };
+    let mut h = Harness::new(&folder("opt-ocr-engine", &["a.png"]));
+    h.app.first_start = None;
+    h.app.i18n = I18n::new("it");
+    h.keep_painted = true;
+    let shown = |h: &mut Harness, tab| {
+        (h.app.options, h.app.options_tab) = (true, tab);
+        h.until(|a| tab != crate::OptTab::Ocr || a.ocr_tab.read(), "the tab");
+        for _ in 0..3 {
+            h.frame(Vec::new());
+        }
+        [&format!("Motore OCR {}", c.shown), &crate::human::size(&h.app.i18n, c.size), "Scaricato."].map(|t| h.visible(t))
+    };
+    assert_eq!(shown(&mut h, crate::OptTab::Ocr), [true, true, false]);
+    let d = Arc::new(Download::default());
+    h.app.downloads.ocr = Some(d.clone());
+    crate::component::pretend_installed(&c);
+    *d.result.lock().unwrap() = Some(Ok(()));
+    assert_eq!(shown(&mut h, crate::OptTab::Ocr), [true, true, true], "the list must not jump");
+    shown(&mut h, crate::OptTab::General);
+    assert_eq!(shown(&mut h, crate::OptTab::Ocr), [false; 3]);
+    assert!(h.visible("Cerca una lingua…"));
+}
+
 /// A download that fails says why under its language, as the add-ons do, and can be tried again; it is
 /// still said after the Options were closed and opened.
 #[test]
@@ -277,14 +485,12 @@ fn a_failed_download_says_why() {
     s.settle();
     assert!(s.says(why), "{:?}", s.texts);
     assert_eq!(s.buttons(), ["Scarica Malayalam, migliore"]);
-    let languages = s.tab.languages.clone();
-    s.tab = Tab { languages, filter: "malay".into(), ..Default::default() };
-    s.settle();
+    s.reopen();
     assert!(s.says(why), "{:?}", s.texts);
 }
 
-/// Under way: the bar with how far it is, no button, Remove of another refused; the keyboard that pressed
-/// Download stays there, and is on Remove at the end.
+/// Under way: the bar with how far it is, and Cancel; the keyboard that pressed Download is on it, and on
+/// the button of the end.
 #[test]
 fn a_download_under_way() {
     let (l, _release) = made_up("tab-runs");
@@ -294,12 +500,13 @@ fn a_download_under_way() {
     let id = s.focus(name);
     // A download that goes on until the test ends it.
     let d = Arc::new(Download::default());
-    s.flights.push(Flight { key: (Quality::Fast, "ita"), total: 200, download: d.clone(), seen: false });
+    s.downloads.languages.push(Flight { key: (Quality::Fast, "ita"), total: 200, download: d.clone(), seen: false });
     d.done.store(90, Ordering::Relaxed);
     for _ in 0..3 {
         s.frame(Vec::new());
     }
-    assert!(s.flights[0].running() && s.says("45%") && s.buttons().is_empty(), "{:?}", s.texts);
+    assert!(s.downloads.languages[0].running() && s.says("45%"), "{:?}", s.texts);
+    assert_eq!(s.buttons(), ["Annulla Italiano, veloce"]);
     assert_eq!(s.focus, id, "the keyboard left the language");
     assert!(s.nodes.iter().any(|(_, n)| n.value().or(n.label()) == Some("Italiano, veloce: Scaricamento: 90\u{a0}byte di 200\u{a0}byte")), "{:?}", s.nodes);
     // It ends with an error: its button is back, with the keyboard on it.
@@ -324,7 +531,7 @@ fn the_disk_is_not_read_at_every_frame() {
     assert_eq!(s.buttons(), ["Scarica Italiano, veloce"]);
     s.tab.again = true;
     s.settle();
-    assert_eq!(s.buttons(), ["Aggiorna Italiano, veloce"]);
+    assert_eq!(s.buttons(), ["Togli Italiano, veloce", "Aggiorna Italiano, veloce"]);
 }
 
 /// A removal while a download goes on, here or in another window, is refused and says so.
@@ -333,6 +540,9 @@ fn nothing_is_removed_during_a_download() {
     for lang in ["it", "en"] {
         let said = kept_text(&I18n::new(lang), (Quality::Fast, "ita"), Ok(Removal::Busy)).unwrap();
         assert_eq!(said, if lang == "it" { "Uno scaricamento è ancora in corso." } else { "A download is still in progress." });
+        // And one that others need says which, with commas.
+        let said = kept_text(&I18n::new(lang), (Quality::Best, "eng"), Ok(Removal::Needed(vec!["ben".into(), "mal".into()]))).unwrap();
+        assert_eq!(said, if lang == "it" { "Non si può togliere: serve a Bengalese, Malayalam." } else { "Can't be removed: needed by Bengali, Malayalam." });
     }
 }
 

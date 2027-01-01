@@ -10,9 +10,7 @@
 //! languages a file loads by itself in the same folder). Next to each file its line
 //! of the list it came from (`ita.txt`), which tells a file replaced since.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
 
 use crate::component::{self, Download};
 use crate::download_fault as dl;
@@ -155,10 +153,10 @@ impl Languages {
 
     /// Downloads the list, and keeps it if it is signed and not older than the one known: an
     /// old one sent again would bring back a file replaced since. Not in the window's thread.
-    pub(crate) fn refresh(&self) -> Result<List, String> {
-        let minisig = self.small(&format!("{}.minisig", list::NAME), MAX_SIGNATURE)?;
+    pub(crate) fn refresh(&self, on: &Download) -> Result<List, String> {
+        let minisig = self.small(&format!("{}.minisig", list::NAME), MAX_SIGNATURE, on)?;
         let minisig = String::from_utf8_lossy(&minisig);
-        let text = self.small(list::NAME, list::MAX)?;
+        let text = self.small(list::NAME, list::MAX, on)?;
         let new = List::open(&text, &minisig, self.keys)?;
         let local = |e: std::io::Error| dl::local("ocr languages: the list", &e);
         std::fs::create_dir_all(self.dir.join(KIND)).map_err(local)?;
@@ -177,11 +175,13 @@ impl Languages {
     }
 
     /// A small file of the release, `max` bytes at most.
-    fn small(&self, name: &str, max: u64) -> Result<Vec<u8>, String> {
-        let (what, url) = (format!("ocr languages: {name}"), format!("{}/{name}", self.release));
-        let body = self.agent.get(&url).call().map_err(|e| dl::request(&what, &url, &e))?.into_body().into_reader();
+    fn small(&self, name: &str, max: u64, on: &Download) -> Result<Vec<u8>, String> {
+        let what = format!("ocr languages: {name}");
         let mut bytes = Vec::new();
-        body.take(max + 1).read_to_end(&mut bytes).map_err(|e| dl::read(&what, &e))?;
+        component::stream(&what, &format!("{}/{name}", self.release), max + 1, &self.agent, on, |more| {
+            bytes.extend_from_slice(more);
+            Ok(())
+        })?;
         if bytes.len() as u64 > max {
             return Err(dl::damaged(&what, format_args!("larger than {max} bytes")));
         }
@@ -242,15 +242,15 @@ impl Languages {
         Ok(Removal::Done)
     }
 
-    /// Downloads `code` and the languages it loads, those not there yet or replaced since; `done`
-    /// counts the bytes. The list is asked again first: one read a while ago may tell of a file
+    /// Downloads `code` and the languages it loads, those not there yet or replaced since,
+    /// followed by `on`. The list is asked again first: one read a while ago may tell of a file
     /// replaced since. One download at a time, in all the windows. Nothing goes in its place before
     /// all of it has arrived with the size and the SHA-256 of the list.
-    pub(crate) fn install(&self, quality: Quality, code: &str, done: &AtomicU64) -> Result<(), String> {
+    pub(crate) fn install(&self, quality: Quality, code: &str, on: &Download) -> Result<(), String> {
         let local = |e: std::io::Error| dl::local(&format!("ocr languages: {code}"), &e);
         std::fs::create_dir_all(&self.dir).map_err(local)?;
-        let _lock = crate::proc_lock::hold(&component::lock(&self.dir, KIND));
-        let list = self.refresh()?;
+        let _lock = on.hold(&component::lock(&self.dir, KIND))?;
+        let list = self.refresh(on)?;
         if list.get(quality, code).is_none() {
             return Err(dl::other("ocr languages", format_args!("{code} ({}) is not in the list of {}", quality.id(), list.date)));
         }
@@ -261,10 +261,11 @@ impl Languages {
         let r = (|| {
             for e in &wanted {
                 let (name, to) = (e.name(), aside.join(e.name()));
-                component::fetch(&format!("ocr languages: {name}"), &format!("{}/{name}", self.release), (e.size, &e.sha256), &self.agent, &to, done)?;
+                component::fetch(&format!("ocr languages: {name}"), &format!("{}/{name}", self.release), (e.size, &e.sha256), &self.agent, &to, on)?;
                 // On the disk before it has its name: a power cut leaves no file cut short there.
                 std::fs::OpenOptions::new().write(true).open(&to).and_then(|f| f.sync_all()).map_err(local)?;
             }
+            on.place()?;
             // `code` last: once it is there, so is what it loads.
             wanted.iter().try_for_each(|e| self.put(e, &aside.join(e.name()))).map_err(local)
         })();
@@ -288,5 +289,5 @@ pub(crate) fn start(languages: std::sync::Arc<Languages>, quality: Quality, code
     let code = code.to_string();
     // By its place on the disk: the same file of the same folder is the one under way.
     let name = languages.file(quality, &code).display().to_string();
-    component::begin(&name, move |done| languages.install(quality, &code, done), repaint)
+    component::begin(&name, move |on| languages.install(quality, &code, on), repaint)
 }

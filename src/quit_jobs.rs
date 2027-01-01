@@ -182,7 +182,7 @@ impl App {
         let crypt = self.crypt.job.as_ref().map(crate::crypt_app::Job::phase);
         let emptying = self.deleting.emptying.trash.is_some();
         let downloads = &self.downloads;
-        let downloading = [&downloads.video, &downloads.cad, &downloads.ffmpeg, &downloads.magick, &downloads.pdf].into_iter().any(crate::downloads::running) || downloads.languages.iter().any(crate::ocr_options::Flight::running);
+        let downloading = [&downloads.video, &downloads.cad, &downloads.ffmpeg, &downloads.magick, &downloads.pdf, &downloads.ocr].into_iter().any(crate::downloads::running) || downloads.languages.iter().any(crate::ocr_options::Flight::running);
         [
             (Job::Export, self.export_said.running()),
             (Job::Encrypt, matches!(crypt, Some(Phase::Encrypting | Phase::Checking))),
@@ -631,6 +631,14 @@ mod tests {
             }
             // The close egui gives back in the next frame goes through, the job still under way.
             assert!(h.close(), "{what}: the close of Close EyeCanSee held back");
+        }
+    }
+
+    /// The question during a download, of an add-on or of a language (Piero, 1/1/2027).
+    #[test]
+    fn a_download_stops() {
+        for (lang, wanted) in [("it", "Uno scaricamento è ancora in corso.\n\nSe chiudi adesso, lo scaricamento si ferma."), ("en", "A download is still in progress.\n\nIf you close now, the download stops.")] {
+            assert_eq!(crate::save_dialogs::plain(&crate::i18n::I18n::new(lang).t("quit-download-ask")), wanted);
         }
     }
 

@@ -244,10 +244,11 @@ fn the_box_of_the_options() {
     assert_eq!(std::fs::read(&list).unwrap(), b"\xff");
 }
 
-/// The settings of an EyeCanSee 0.78 (made up): the welcome seen, its three add-ons offered.
+/// The settings of an EyeCanSee 0.78 (made up): the welcome seen, its three add-ons offered. The OCR
+/// engine (#507) too, so that the PDF engine alone is new.
 fn from_0_78(s: &mut crate::settings::Settings) {
     s.welcome_seen = true;
-    s.addons_offered = ["libmpv", "ffmpeg", "occt"].map(String::from).to_vec();
+    s.addons_offered = ["libmpv", "ffmpeg", "occt", "tesseract"].map(String::from).to_vec();
 }
 
 /// Who updates: the window with the PDF engine alone, as tall as its card; ticked, the footer

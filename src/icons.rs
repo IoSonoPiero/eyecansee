@@ -43,6 +43,9 @@ pub enum Icon {
     Convert,
     /// The PDF engine's row in the add-ons, and a PDF whose thumbnail waits for it (Piero, 12/12).
     Pdf,
+    /// The OCR engine's row in the add-ons (#507).
+    #[cfg_attr(windows, allow(dead_code, reason = "no OCR engine for Windows yet"))]
+    Ocr,
     /// A PDF whose thumbnail is not made: it asks a password to be opened (#425).
     #[cfg_attr(not(feature = "pdf"), allow(dead_code, reason = "the PDFs are behind the pdf feature"))]
     Lock,
@@ -72,6 +75,8 @@ const CONVERT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2
 /// The PDF engine's row (Piero, 12/12): "PDF" on red. The letters are lines, not text: an SVG here
 /// has no fonts, and the name is the same in every language.
 const PDF: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="3.5" fill="#c62828"/><path d="M5.4 15.6V9.1h1.3a1.75 1.75 0 0 1 0 3.5H5.4M10.9 9.1v5.8h.7a2.4 2.9 0 0 0 0-5.8zM16.4 15.6V9.1h2.9M16.4 12.2h2.4" fill="none" stroke="#ffffff" stroke-width="1.4"/></svg>"##;
+/// The OCR engine's row (#507): the lines of a text in the corners of a scan, as `Line::ScanText`.
+const OCR: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="3.5" fill="#0f7b83"/><path d="M5.5 8.5v-1.5a1.5 1.5 0 0 1 1.5-1.5h1.5M15.5 5.5h1.5a1.5 1.5 0 0 1 1.5 1.5v1.5M18.5 15.5v1.5a1.5 1.5 0 0 1-1.5 1.5h-1.5M8.5 18.5h-1.5a1.5 1.5 0 0 1-1.5-1.5v-1.5M8.5 9.5h7M8.5 12h7M8.5 14.5h4.5" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 const COPIED: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11.5" fill="#1a62c9"/><rect x="6" y="5" width="8.5" height="10.5" rx="1.5" fill="none" stroke="#ffffff" stroke-width="1.8"/><rect x="9.5" y="8.5" width="8.5" height="10.5" rx="1.5" fill="#1a62c9" stroke="#ffffff" stroke-width="1.8"/></svg>"##;
 const CUT: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11.5" fill="#d9541e"/><circle cx="8" cy="16.5" r="2.4" fill="none" stroke="#ffffff" stroke-width="1.8"/><circle cx="16" cy="16.5" r="2.4" fill="none" stroke="#ffffff" stroke-width="1.8"/><path d="M9.6 14.6 16.5 5M14.4 14.6 7.5 5" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round"/></svg>"##;
 
@@ -96,6 +101,7 @@ pub(crate) fn svg(icon: Icon) -> &'static str {
         Icon::EngineVideo => ENGINE_VIDEO,
         Icon::Convert => CONVERT,
         Icon::Pdf => PDF,
+        Icon::Ocr => OCR,
         Icon::Lock => LOCK,
     }
 }

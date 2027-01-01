@@ -21,6 +21,8 @@ pub(crate) struct Downloads {
     pub(crate) magick: Slot,
     /// The PDF engine (`pdf_engine.rs`, #396).
     pub(crate) pdf: Slot,
+    /// The OCR engine (`ocr_engine.rs`, #507).
+    pub(crate) ocr: Slot,
     /// The languages of the text recognition (`ocr_options.rs`): none, or more than one.
     pub(crate) languages: Vec<crate::ocr_options::Flight>,
     /// A Save just said the additional formats are missing (a PSD saved over itself): the menu
@@ -38,6 +40,7 @@ impl Downloads {
             "occt" => Some(&mut self.cad),
             "magick" => Some(&mut self.magick),
             "pdf-engine" => Some(&mut self.pdf),
+            "tesseract" => Some(&mut self.ocr),
             _ => None,
         }
     }
@@ -51,7 +54,20 @@ impl Downloads {
             "occt" => &self.cad,
             "magick" => &self.magick,
             "pdf-engine" => &self.pdf,
+            "tesseract" => &self.ocr,
             _ => NONE,
+        }
+    }
+
+    /// The user's Cancel on the download of this kind: stopped and forgotten, as if it was never
+    /// started. One already going in its place goes on to its end, a moment (`Download::cancel`).
+    pub(crate) fn cancel(&mut self, kind: &str) {
+        if let Some(slot) = self.slot(kind)
+            && running(slot)
+            && slot.as_ref().is_some_and(|d| d.cancel())
+        {
+            log!("component {kind}: download cancelled");
+            *slot = None;
         }
     }
 
@@ -64,6 +80,18 @@ impl Downloads {
         let ctx = ctx.clone();
         *slot = Some(crate::component::start(c, move || ctx.request_repaint()));
         true
+    }
+
+    /// What the button of `c`'s row asked, in the Options.
+    pub(crate) fn pressed(&mut self, c: crate::component::Component, what: crate::addons_ui::Pressed, ctx: &eframe::egui::Context) {
+        match what {
+            crate::addons_ui::Pressed::Cancel => self.cancel(c.kind),
+            crate::addons_ui::Pressed::Download => {
+                if self.start(c, ctx) {
+                    log!("options: downloading {}", c.kind);
+                }
+            }
+        }
     }
 }
 
