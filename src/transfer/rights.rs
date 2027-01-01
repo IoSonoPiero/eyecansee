@@ -105,6 +105,91 @@ fn a_move_to_another_disk_and_its_undo_keep_the_permissions() {
     assert_eq!(seen(&two.0.join("from")), before, "put back");
 }
 
+/// The folders of `ITEMS`, the deepest first, with a made-up date each.
+const DATED: [(&str, u64); 2] = [("sub/deep", 1_500_000_000), ("sub", 1_600_000_000)];
+
+/// The folders of `DATED` in `dir`, given those dates.
+fn dated(dir: &Path) {
+    for (folder, date) in DATED {
+        crate::source::set_modified(&dir.join(folder), std::time::UNIX_EPOCH + std::time::Duration::from_secs(date)).unwrap();
+    }
+}
+
+/// Those dates, as they are now.
+fn dates(dir: &Path) -> Vec<(&'static str, u64)> {
+    let date = |folder| dir.join(folder).metadata().unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    DATED.map(|(folder, _)| (folder, date(folder))).into()
+}
+
+/// PERAND: moved to another disk, folders keep their date too, and one closed to writing goes with what is in it; also
+/// back by Undo. The dates of a copy are its own, and so are those of a folder that was there.
+#[test]
+fn a_folder_moved_to_another_disk_keeps_its_date() {
+    crate::test_skip::as_a_user();
+    let two = Two::new("dates");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let from = two.0.join("from");
+    dated(&from);
+    ["sub/deep", "sub"].iter().for_each(|folder| set(&from.join(folder), 0o500));
+    let before = seen(&from);
+    rt.block_on(pasted(&two.0, &two.1, &["sub/"], false));
+    let copied = dates(&two.1.join("to"));
+    assert!(copied.iter().zip(DATED).all(|(new, was)| new.1 != was.1), "a copy: {copied:?}");
+    std::fs::rename(two.1.join("to"), two.1.join("copied")).unwrap();
+    std::fs::create_dir(two.1.join("to")).unwrap();
+
+    let p = rt.block_on(pasted(&two.0, &two.1, &["sub/"], true));
+    assert_eq!((dates(&two.1.join("to")), &seen(&two.1.join("to"))[3..]), (DATED.to_vec(), &before[3..]), "moved");
+    assert!(!from.join("sub").exists(), "the original");
+    let Some(Last::Local(rec)) = p.undo.get().cloned() else { panic!("no undo") };
+    let report = rt.block_on(undo(rec, None, Arc::new(Undoing::default())));
+    assert!(report.left.is_empty() && report.rest.is_empty(), "{report:?}");
+    assert_eq!((dates(&from), seen(&from)), (DATED.to_vec(), before), "put back");
+    assert!(!two.1.join("to/sub").exists(), "what had been moved");
+
+    // Merged into one that is there: that keeps its permissions, and the folder new in it has those of its original.
+    std::fs::create_dir(two.1.join("to/sub")).unwrap();
+    set(&two.1.join("to/sub"), 0o755);
+    rt.block_on(pasted(&two.0, &two.1, &["sub/"], true));
+    let there = two.1.join("to/sub");
+    assert_eq!((mode(&there), mode(&there.join("deep")), dates(&two.1.join("to"))[0]), (0o755, 0o500, DATED[0]), "merged");
+    assert!(there.join("in.jpg").exists() && !from.join("sub").exists());
+}
+
+/// PERAND: a folder closed to writing that keeps something not moved, here a link out of it, is closed as before.
+#[test]
+fn a_closed_folder_that_stays_is_closed_again() {
+    crate::test_skip::as_a_user();
+    let two = Two::new("stays");
+    let from = two.0.join("from");
+    std::os::unix::fs::symlink(from.join("run.sh"), from.join("sub/out.sh")).unwrap();
+    set(&from.join("sub"), 0o500);
+    let p = tokio::runtime::Runtime::new().unwrap().block_on(pasted(&two.0, &two.1, &["sub/"], true));
+    assert_eq!(p.links_skipped.lock().unwrap().clone(), ["from/sub/out.sh"]);
+    let left: Vec<_> = std::fs::read_dir(from.join("sub")).unwrap().map(|item| item.unwrap().file_name()).collect();
+    assert_eq!((left, mode(&from.join("sub"))), (vec!["out.sh".into()], 0o500));
+    assert!(two.1.join("to/sub/in.jpg").exists());
+}
+
+/// PERAND: moved from a disk that shows one permission for all, or to it, everything arrives and the originals go; neither
+/// permissions nor dates of folders are taken from it.
+#[test]
+fn a_move_from_or_to_a_disk_without_permissions_loses_nothing() {
+    for onto in [false, true] {
+        let two = Two::new(&format!("move-none-{onto}"));
+        let (a, b) = if onto { (&two.1, &two.0) } else { (&two.0, &two.1) };
+        crate::crypt::pretend::mount(&two.0.canonicalize().unwrap(), "exfat");
+        // As such a disk is mounted.
+        ["sub/deep", "sub", "sub/in.jpg", "run.sh"].iter().for_each(|item| set(&a.join("from").join(item), 0o755));
+        dated(&a.join("from"));
+        tokio::runtime::Runtime::new().unwrap().block_on(pasted(a, b, &ALL, true));
+        assert!(seen(&a.join("from")).iter().all(|item| item.1 == "none"), "the originals, {onto}");
+        assert!(seen(&b.join("to")).iter().all(|item| item.1 != "none"), "moved, {onto}");
+        assert_eq!(std::fs::read(b.join("to/sub/in.jpg")).unwrap(), std::fs::read(b.join("from/sub/in.jpg")).unwrap());
+        assert!(dates(&b.join("to")).iter().zip(DATED).all(|(new, was)| new.1 != was.1), "{onto}");
+    }
+}
+
 /// A disk that shows one permission for all: the copy is as any new file, never one that can be run. Only that it is
 /// closed to others is believed. Copied to such a disk, as before.
 #[test]

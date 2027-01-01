@@ -412,6 +412,15 @@ async fn delete_folder(from: &Store, src: &str, copied: &[String], p: &Progress)
     // list (the walk gives a folder before what it holds).
     folders.sort_by_key(|f| std::cmp::Reverse(f.matches('/').count()));
     let walked: HashSet<&str> = folders.iter().map(|f| f.as_str()).collect();
+    // Never one reached through a link: it stays.
+    let own = folders.iter().filter(|f| !links.through(f)).filter_map(|f| from.local_file(f).filter(|_| !from.gvfs(f)));
+    let _opened = match (from.local_file(src).filter(|_| !from.gvfs(src)), p.moved_to.get().cloned()) {
+        (Some(top), Some(to)) => {
+            let own: Vec<_> = own.collect();
+            Some(crate::source::off(move || super::other_disk::two(&top, &to).then(|| super::other_disk::Opened::new(own))).await?)
+        }
+        _ => None,
+    };
     let mut went = false;
     for dir in folders {
         let gone = if links.gone.contains(dir) {

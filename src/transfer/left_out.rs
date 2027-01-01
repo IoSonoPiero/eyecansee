@@ -35,7 +35,7 @@ pub(super) fn not_to_come(p: &Progress, file: bool, size: u64, was: u64) {
 /// name, or refuses it for no reason it names (`left_to_say`). `merge`: in a merge, the names
 /// there, and whether it is below the folder merged: Undo is then told of one that was not there.
 /// A new one has the permissions of `from`, of `op`, and until the end of the paste what is needed to write in it
-/// (`Progress::folders`).
+/// (`Progress::folders`); moved to another disk, its date too (`other_disk`).
 pub(super) async fn make_folder((op, to): (&Store, &Store), (from, dest): (&str, &str), merge: Option<(&mut Present, bool)>, p: &Progress) -> Result<bool, Error> {
     let mut new = false;
     if let Some((there, below)) = merge {
@@ -52,9 +52,11 @@ pub(super) async fn make_folder((op, to): (&Store, &Store), (from, dest): (&str,
     if made.is_ok()
         && let Some((like, folder)) = like
     {
+        let original = op.local_file(from).filter(|_| p.moved_to.get().is_some());
         let begun = crate::source::off(move || {
             let _ = std::fs::File::open(&folder).map(|new| like.begin(&new));
-            (folder, like)
+            let date = original.and_then(|original| super::other_disk::date(&original, &folder));
+            (folder, like, date)
         });
         let begun = begun.await?;
         p.folders.lock().unwrap().push(begun);

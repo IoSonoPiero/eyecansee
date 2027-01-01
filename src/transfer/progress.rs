@@ -34,8 +34,10 @@ pub struct Progress {
     /// Destination folders whose new names are not known to be on the disk yet (`on_disk`).
     pub unsynced: Mutex<std::collections::BTreeSet<String>>,
     /// The folders made on this computer, parents first, with the permissions of their originals: a read-only one can
-    /// be written in until the end (`folders_done`).
-    pub(crate) folders: Mutex<Vec<(std::path::PathBuf, crate::replace::rights::Rights)>>,
+    /// be written in until the end (`folders_done`). And with their date, those moved from another disk (`other_disk`).
+    pub(crate) folders: Mutex<Vec<(std::path::PathBuf, crate::replace::rights::Rights, Option<std::time::SystemTime>)>>,
+    /// Where a move goes, a folder on a disk of this computer.
+    pub(crate) moved_to: OnceLock<std::path::PathBuf>,
     /// Seconds spent looking, for the log.
     pub looked: Mutex<f64>,
     /// When the copy itself started, after looking: the UI works out speed and time left from it.
@@ -140,8 +142,14 @@ impl Progress {
     /// Nothing more is written in the `folders`.
     pub(super) async fn folders_done(&self) {
         let folders = std::mem::take(&mut *self.folders.lock().unwrap());
-        // The deepest first: one that cannot be entered would hold them.
-        let _ = crate::source::off(move || folders.iter().rev().for_each(|(folder, like)| like.end(folder))).await;
+        // The deepest first: one that cannot be entered would hold them. The date before, of one that cannot be read after.
+        let done = move || {
+            for (folder, like, date) in folders.iter().rev() {
+                super::other_disk::give(folder, *date);
+                like.end(folder);
+            }
+        };
+        let _ = crate::source::off(done).await;
     }
 
     /// `from` arrived whole as `to` (`file_undo::Did::Item`).

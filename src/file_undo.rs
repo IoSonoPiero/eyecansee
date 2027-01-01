@@ -16,7 +16,7 @@ use std::time::SystemTime;
 use crate::replace::rights::Rights;
 use crate::source::fat_names::{Going, create_dirs};
 use crate::source::{Deletion, Store, parent, rename_free};
-use crate::transfer::{Clip, Progress};
+use crate::transfer::{Clip, Progress, other_disk};
 
 mod in_part;
 pub use in_part::Originals;
@@ -507,6 +507,9 @@ pub(crate) fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Pa
     dress_folders((to, u.own), from, &hidden, &made);
     #[cfg(test)]
     back_there(to);
+    // A folder closed to writing lets go of what is back, as in the move.
+    let folders = made.iter().rev().filter_map(|copy| copy.strip_prefix(&hidden).ok()).map(|rel| below(to, rel));
+    let _opened = other_disk::two(to, from).then(|| other_disk::Opened::new(folders));
     take_moved(to, (&hidden, &made), &was, u).map_err(failed)?;
     u.stayed.lock().unwrap().extend(still_there(to, &was));
     Ok(())
@@ -527,6 +530,7 @@ fn dress_folders((to, own): (&Path, bool), from: &Path, hidden: &Path, made: &[P
         let Some(meta) = there.symlink_metadata().ok().filter(|m| m.is_dir()) else { continue };
         let new = below(from, rel);
         if !own {
+            other_disk::give(&new, other_disk::date(&there, &new));
             Rights::of(&there).iter().for_each(|like| like.end(&new));
             continue;
         }

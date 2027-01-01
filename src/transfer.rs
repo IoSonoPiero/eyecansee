@@ -44,6 +44,7 @@ mod not_whole;
 #[cfg(test)]
 mod on_stick;
 mod originals;
+pub(crate) mod other_disk;
 mod progress;
 mod renames;
 #[cfg(test)]
@@ -300,6 +301,9 @@ pub async fn run(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: 
     let top = crate::notice_list::common_folder(clip.paths.iter().map(String::as_str));
     let _ = p.from.set(crate::navigation::shown(&clip.base, top));
     let _ = p.tops.set([top.to_string(), to_dir.to_string()]);
+    if let Some(dir) = to.local_file(to_dir).filter(|_| clip.cut && !to.gvfs(to_dir)) {
+        let _ = p.moved_to.set(dir);
+    }
     clip.paths.retain(|src| allowed(&clip.op, to_windows(to), src, name(src), p) && exact::for_a_phone(to, to_dir, src, name(src), p));
     // Apart, for the stack: held here, it took its room twice (`folders_once`).
     let r = crate::aside_back::folders_once(Box::pin(paste(&clip, to, to_base, to_dir, choices, p, &mut gone))).await;
