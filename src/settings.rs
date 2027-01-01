@@ -118,6 +118,9 @@ pub struct Settings {
     /// The editor's last style for each kind of object (`edit::geom::Kind`), the width (the size
     /// of a text) as a fraction of the long side of the image, so it looks the same on any photo.
     pub edit_styles: Vec<(crate::edit::geom::Kind, crate::edit::doc::Style)>,
+    /// The last colours the editor's eyedroppers took, the newest first (`edit_page::taken`).
+    #[serde(default)]
+    pub edit_colours: Vec<[u8; 3]>,
     /// The highlighters remembered before it multiplied (at 40%, for a plain fill) are at full
     /// opacity: done once (2026-11-06). Off only in a file without the key, one of an older
     /// version; on in the defaults, so a first start is not taken for one (audit 1.16, ED).
@@ -412,6 +415,7 @@ impl Default for Settings {
             slideshow_fade: crate::slideshow::Fade::Cross,
             slideshow_loop: true,
             edit_styles: Vec::new(),
+            edit_colours: Vec::new(),
             edit_multiply: true,
             // Off: Save copy and Overwrite leave the page open, as up to 0.76.0; who updates
             // does not find the editor closing without choosing it.
@@ -559,6 +563,8 @@ impl Settings {
             b.address = crate::address::to_keep(&b.address);
         }
         self.double_click_ms = crate::double_click::within(self.double_click_ms);
+        // Those of two windows, put together (`settings_merge`), can be more.
+        self.edit_colours.truncate(crate::edit_page::taken::MOST);
         self
     }
 
@@ -803,6 +809,17 @@ mod tests {
         assert_eq!(again.upgraded().edit_styles[0].1.opacity, 0.4);
     }
 
+    /// A settings.json written before the editor's colours taken were kept is read, with none; a
+    /// longer list (two windows put together) is cut.
+    #[test]
+    fn the_colours_taken() {
+        let old: Settings = serde_json::from_str(r#"{"pdf_strip": false}"#).unwrap();
+        assert!(old.upgraded().edit_colours.is_empty());
+        let many = Settings { edit_colours: (0..14).map(|g| [g; 3]).collect(), ..Settings::default() };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&many).unwrap()).unwrap();
+        assert_eq!(back.upgraded().edit_colours, many.edit_colours[..10]);
+    }
+
     /// #357: the space of the copies of files from phones and servers, 2 GB unless chosen, in MB
     /// or GB as written.
     #[test]
@@ -820,7 +837,7 @@ mod tests {
         // Every key 0.76.0 wrote, none of those added after it.
         let mut old = serde_json::to_value(Settings::default()).unwrap();
         let keys = old.as_object_mut().unwrap();
-        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "count_copy", "count_day", "diagnostic_log", "double_click_full", "double_click_ms", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_change_rule", "pdf_print_scaling", "view", "print_scaling", "print_position", "print_margin_mm", "print_paper", "ocr", "network_recent", "network_removed"].contains(&k.as_str()));
+        keys.retain(|k, _| !["edit_after_save", "edit_main_overwrite", "resize_presets", "thumb_details", "tips", "tip_next", "tips_day", "smooth", "smooth_filter", "meta_size", "graphics", "welcome_seen", "addons_offered", "count_copy", "count_day", "diagnostic_log", "double_click_full", "double_click_ms", "copies_space", "copies_unit", "video_time_left", "subtitles_off", "subtitles_lang", "audio_lang", "edit_tools", "pdf_strip", "pdf_print_rule", "pdf_copy_rule", "pdf_change_rule", "pdf_print_scaling", "view", "print_scaling", "print_position", "print_margin_mm", "print_paper", "ocr", "network_recent", "network_removed", "edit_colours"].contains(&k.as_str()));
         assert_eq!(keys.len(), 32, "the keys of 0.76.0's settings.json");
         let s: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(s.edit_after_save, AfterSave::Stay, "the page stays open unless chosen");

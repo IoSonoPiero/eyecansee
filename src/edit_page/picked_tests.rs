@@ -164,10 +164,12 @@ fn a_late_answer_goes_to_its_object_or_nowhere() {
     h.frame(Vec::new());
     let w = editor(&mut h);
     assert!(w.screen_picking.is_some() && w.doc.objects[0].style == before, "the answer to another page");
+    assert_eq!(h.app.settings.edit_colours, [SCREEN], "among the colours taken, once");
     h.app.editor = None;
-    h.app.tx.send(Msg::EditPicked(asked, Ok(SCREEN))).unwrap();
+    h.app.tx.send(Msg::EditPicked(asked, Ok(IMAGE))).unwrap();
     h.frame(Vec::new());
-    assert_eq!((h.copied.as_deref(), &h.app.error), (Some("#1A2B3C"), &None), "the page closed");
+    assert_eq!((h.copied.as_deref(), &h.app.error), (Some("#FAFAFA"), &None), "the page closed");
+    assert_eq!(h.app.settings.edit_colours, [IMAGE, SCREEN], "the page closed: among the colours taken");
 }
 
 /// The bar of an object drawn without the app, as in a window `width` wide: what a pass gave.

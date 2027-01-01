@@ -113,7 +113,7 @@ pub(crate) fn merged(mine: &Value, base: Option<&Value>, disk: Option<&Value>) -
 
 /// The settings that are lists the user makes, one key each (audit 8/12 A8.1): two windows that
 /// each add, remove or move some elements keep both changes, not only the last window's list.
-const LISTS: [&str; 7] = ["bookmarks", "meta_hidden", "edit_styles", "resize_presets", "addons_offered", "network_recent", "network_removed"];
+const LISTS: [&str; 8] = ["bookmarks", "meta_hidden", "edit_styles", "edit_colours", "resize_presets", "addons_offered", "network_recent", "network_removed"];
 
 /// What tells an element of the list `key` from the others: a bookmark's address, a size's name,
 /// the kind of object of a style; the element itself for a list of names.
@@ -146,7 +146,9 @@ fn lists_merged(key: &str, base: Option<&Value>, mine: &Value, theirs: &Value) -
 /// The list `key` that `mine` and `theirs` both changed from `base`. The order is this window's,
 /// unless only the other window moved elements; on it go the other side's changes: its removals,
 /// its changed elements (when this window did not change the same one) and its additions, at
-/// the end. An element changed or added in both is this window's, the last to save.
+/// the end. An element changed or added in both is this window's, the last to save. The colours
+/// taken, the newest first and only so many kept: the other side's after the first side's new
+/// ones, before the old ones.
 fn list_merged(key: &str, base: &[Value], mine: &[Value], theirs: &[Value]) -> Vec<Value> {
     // The elements both have, in `side`'s order and in `base`'s: different if `side` moved some.
     let moved = |side: &[Value]| {
@@ -167,6 +169,10 @@ fn list_merged(key: &str, base: &[Value], mine: &[Value], theirs: &[Value]) -> V
         match out.iter().position(|o| element_id(key, o) == element_id(key, e)) {
             Some(i) if !mine_first => out[i] = e.clone(),
             Some(_) => {}
+            None if key == "edit_colours" => {
+                let old = out.iter().position(|o| find(key, base, o).is_some()).unwrap_or(out.len());
+                out.insert(old, e.clone());
+            }
             None => out.push(e.clone()),
         }
     }
@@ -278,6 +284,19 @@ mod tests {
                 let got = merged(&with(mine), Some(&with(base)), Some(&with(theirs)));
                 assert_eq!(got, with(expected), "{key}: {case}");
             }
+        }
+    }
+
+    /// The colours taken in two windows: the new ones of both before the old ones, which are the
+    /// ones to go past the most kept; a list emptied here keeps those taken there.
+    #[test]
+    fn colours_taken_in_two_windows() {
+        let list = |greys: &[u8]| json!({"edit_colours": greys.iter().map(|g| [*g; 3]).collect::<Vec<_>>()});
+        let base = list(&[1, 2, 3]);
+        // The second: 3 taken again there.
+        let cases: [[&[u8]; 3]; 3] = [[&[10, 1, 2], &[21, 20, 1, 2], &[10, 21, 20, 1, 2]], [&[10, 1, 2, 3], &[10, 3, 1, 2], &[10, 3, 1, 2]], [&[], &[20, 1, 2, 3], &[20]]];
+        for [mine, theirs, expected] in cases {
+            assert_eq!(merged(&list(mine), Some(&base), Some(&list(theirs))), list(expected), "{mine:?} and {theirs:?}");
         }
     }
 

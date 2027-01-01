@@ -4,5 +4,6 @@ open /home/demo/Pictures/Holiday
 3.5 act edit
 6 key R
 6.2 drag 700 470 830 590 0.5
-8 shot editor-props 0 0 1200 62
+en: 8 shot editor-props 0 0 1200 64
+it: 8 shot editor-props 0 0 1200 95
 8.5 end

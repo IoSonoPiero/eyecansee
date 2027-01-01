@@ -1,0 +1,12 @@
+# Crop: the list of the colours taken, open, with a rectangle selected.
+open /home/demo/Pictures/Holiday
+set edit_colours [[38,70,83],[42,157,143],[233,196,106],[231,111,81]]
+2 open Wilderness.jpg
+3.5 act edit
+6 key R
+6.2 drag 700 470 830 590 0.5
+en: 7 click 920 16
+it: 7 click 34 47
+en: 8 shot editor-taken 0 0 1200 200
+it: 8 shot editor-taken 0 0 1200 232
+8.5 end

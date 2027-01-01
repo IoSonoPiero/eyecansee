@@ -43,6 +43,16 @@ Linee, frecce, tratti a mano libera, rettangoli ed ellissi possono essere ![Cont
 
 Esc annulla. Con uno strumento di disegno, **Alt + clic** prende subito un colore, per il primo della barra, e lo strumento resta.
 
+## Colori presi
+
+![Colori presi](../img/editor-taken.webp)
+
+Il pulsante dopo i colori mostra l'ultimo colore preso. Aprilo per l'elenco degli ultimi dieci, il più recente in alto; restano anche dopo la chiusura.
+
+- Clic su un valore: lo copia così com'è scritto, esadecimale, RGB o HSL.
+- **Bordo**, **Riempimento**, **Lettere**: usano lì il colore. Con un colore solo c'è **Usa**.
+- **Svuota** toglie tutti i colori dall'elenco.
+
 ## Colori da qualsiasi punto dello schermo
 
 - **Linux**: il pulsante di un contagocce apre il selettore di colore del sistema, per prendere un colore da qualsiasi punto dello schermo; **Maiusc + I** fa lo stesso per il primo colore della barra. **I** lo prende sull'immagine, con il riquadro.

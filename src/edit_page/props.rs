@@ -26,7 +26,9 @@ pub(super) fn whole<R>(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut egui
     {
         ui.end_row();
     }
-    let r = ui.horizontal(add);
+    // As tall as the buttons from the start: `horizontal` starts lower and grows down, out of line.
+    let size = egui::vec2(ui.available_size_before_wrap().x, icons::BUTTON.y);
+    let r = ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), add);
     let width = r.response.rect.width();
     ui.data_mut(|d| d.insert_temp(id, width));
     if last.is_none() {

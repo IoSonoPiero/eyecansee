@@ -94,8 +94,6 @@ pub(super) struct Aim {
 pub(super) fn row(ui: &mut egui::Ui, w: &mut Window, style: &mut Style, (kind, target): (Kind, Target), i18n: &I18n) -> Option<egui::Response> {
     let (name, pick) = target.names(kind);
     let label = super::props::whole(ui, pick, |ui| {
-        // The swatches in the middle of the eyedropper, taller than them.
-        ui.set_min_height(icons::BUTTON.y);
         // A text's rows are named by the buttons before them, its letters by nothing.
         let label = name.filter(|_| kind != Kind::Text).map(|id| ui.label(i18n.t(id)));
         colours(ui, style, (kind, target), i18n);
@@ -155,12 +153,13 @@ impl Window {
         Some(Aim { shape: object.map(|o| o.shape.clone()), kind, target })
     }
 
-    /// A colour taken: to where it was asked for, its hex code on the clipboard, its codes in the
-    /// status bar.
+    /// A colour taken: to where it was asked for and to the colours taken, its hex code on the
+    /// clipboard, its codes in the status bar.
     pub(super) fn take_colour(&mut self, ctx: &egui::Context, colour: [u8; 3], aim: Option<Aim>) {
         if let Some(aim) = aim {
             self.give(&aim, colour);
         }
+        super::taken::push(&mut self.taken, colour);
         self.just_picked = Some(colour);
         copy_hex(ctx, colour);
     }

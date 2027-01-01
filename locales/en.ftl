@@ -2154,6 +2154,19 @@ edit-pick-outline = Outline eyedropper
 edit-pick-back = Background eyedropper
 edit-picked = Colour taken: { $codes } (code copied to the clipboard)
 edit-pick-size = One pixel, or the average of the pixels around it
+# The colours the eyedroppers took: the list, the values to copy, the buttons that use a colour.
+edit-taken = Colours taken
+edit-taken-none = No colour taken
+edit-taken-hint = Click a value to copy it
+edit-taken-copy = Copy { $value }
+edit-taken-copied = Copied: { $value }
+edit-taken-clear = Clear
+edit-use = Use
+edit-use-border = Use for the border
+edit-use-fill = Use for the fill
+edit-use-letters = Use for the letters
+edit-use-outline = Use for the outline
+edit-use-back = Use for the background
 # The same in every language today (audit 5.16): the key of Close, the sizes of the eyedropper, the zoom of a magnifier.
 key-esc = Esc
 edit-pick-one = 1 px

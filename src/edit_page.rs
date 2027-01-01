@@ -60,6 +60,9 @@ mod props;
 mod resize;
 mod save;
 mod style_bar;
+pub(crate) mod taken;
+#[cfg(test)]
+mod taken_tests;
 mod tools;
 mod typing;
 mod work;
@@ -215,6 +218,8 @@ pub struct Window {
     screen_picking: Option<picked::Aim>,
     /// The colour just taken, for its codes in the status bar.
     just_picked: Option<[u8; 3]>,
+    /// The colours taken, the last one first (`taken`), kept in the settings by `settle`.
+    taken: Vec<[u8; 3]>,
     /// The eyedropper takes one pixel, or the average of 3 × 3 or 5 × 5.
     pick_size: u8,
     /// Where the eyedropper's box was last, inside the window.
@@ -349,6 +354,7 @@ impl Window {
             picking: None,
             screen_picking: None,
             just_picked: None,
+            taken: Vec::new(),
             pick_size: 1,
             pick_box: None,
             ask_pick: None,
@@ -725,6 +731,10 @@ impl App {
     /// End of the frame: an operation over (no button held, no field typed in, no drag) becomes a
     /// step of the history; a text left empty goes; the styles changed are kept in the settings.
     fn settle(&mut self, ctx: &egui::Context, w: &mut Window) {
+        if self.settings.edit_colours != w.taken {
+            self.settings.edit_colours.clone_from(&w.taken);
+            self.settings.save();
+        }
         // The fonts tried while the list is open are not steps of the history.
         let busy = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input() || w.focus_text || w.hold.is_some() || w.drag.is_some() || w.font_preview.is_some();
         if busy {

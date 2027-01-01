@@ -121,7 +121,7 @@ find "$D" "$WORK/disks" "$WORK/ftp" "$F" -type d -exec touch -d "2025-07-14 18:3
 # The first-start window closed already: started on a folder, it would come over the grid.
 cat > "$WORK/settings.json" <<'JSON'
 {"check_updates": false, "tips": false, "theme": "dark", "remember_location": false, "window_start": "normal", "meta_collapsed": true,
- "welcome_seen": true, "addons_offered": ["libmpv", "ffmpeg", "occt", "magick", "pdf-engine"], "count_copy": false}
+ "welcome_seen": true, "addons_offered": ["libmpv", "ffmpeg", "occt", "magick", "pdf-engine", "tesseract"], "count_copy": false}
 JSON
 # The bookmarks, only in the scenes with the line `bookmarks` (tools/shots.sh): with one, the left
 # panel has a Bookmarks block at the top (#351), and every other picture of it would change.

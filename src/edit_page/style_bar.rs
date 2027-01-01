@@ -18,7 +18,7 @@ use crate::page_bar::bar_button;
 use crate::confirm::FollowList;
 
 /// The edge of a swatch, and how thick the ring of the one in use is.
-const EDGE: Color32 = Color32::from_gray(120);
+pub(super) const EDGE: egui::Stroke = egui::Stroke { width: 1.0, color: Color32::from_gray(120) };
 pub(super) const RING: f32 = 2.0;
 
 /// Ready-made colours: red, orange, yellow, green, blue, purple, black, white.
@@ -98,6 +98,9 @@ pub(super) fn style_bar(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> Optio
     if boxed(kind) {
         ui.separator();
         picked::row(ui, w, &mut style, (kind, Target::Fill), i18n);
+    }
+    if coloured(kind) {
+        super::taken::button(ui, w, &mut style, kind, i18n);
     }
     style_controls(ui, &mut style, kind, w.long(), i18n);
     kind_controls(ui, w, &mut style, (kind, selected), i18n);
@@ -312,17 +315,19 @@ pub(super) fn colours(ui: &mut egui::Ui, style: &mut Style, (kind, target): (Kin
 
 /// A colour to click, called `name`: a grey edge, strong with the keyboard on it; ringed when it
 /// is the one in use.
-fn swatch(ui: &mut egui::Ui, width: f32, [r, g, b]: [u8; 3], ringed: bool, name: &str) -> egui::Response {
+fn swatch(ui: &mut egui::Ui, width: f32, colour: [u8; 3], ringed: bool, name: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 20.0), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), ringed, name));
-    let edge = if response.has_focus() { egui::Stroke::new(2.0, ui.visuals().strong_text_color()) } else { egui::Stroke::new(1.0, EDGE) };
-    let p = ui.painter();
-    p.rect_filled(rect.shrink(2.0), 3.0, Color32::from_rgb(r, g, b));
-    p.rect_stroke(rect.shrink(2.0), 3.0, edge, egui::StrokeKind::Inside);
+    let edge = if response.has_focus() { egui::Stroke::new(2.0, ui.visuals().strong_text_color()) } else { EDGE };
+    paint_swatch(ui.painter(), rect.shrink(2.0), colour, edge);
     if ringed {
-        p.rect_stroke(rect, 4.0, egui::Stroke::new(RING, ui.visuals().selection.stroke.color), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, 4.0, egui::Stroke::new(RING, ui.visuals().selection.stroke.color), egui::StrokeKind::Inside);
     }
     response
+}
+
+pub(super) fn paint_swatch(painter: &egui::Painter, rect: egui::Rect, [r, g, b]: [u8; 3], edge: egui::Stroke) {
+    painter.rect(rect, 3.0, Color32::from_rgb(r, g, b), edge, egui::StrokeKind::Inside);
 }
 
 /// The font of the selected text: pointing at one in the list shows the text in it, choosing one

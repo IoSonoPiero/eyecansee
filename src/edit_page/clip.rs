@@ -49,12 +49,16 @@ impl App {
     }
 
     /// The screen's eyedropper answered the page `asked`: the colour goes to where it was asked for
-    /// (`Window::take_colour`), nowhere when that page is closed; or why there is none.
+    /// (`Window::take_colour`), to the colours taken alone when that page is closed; or why there is none.
     pub(crate) fn on_edit_picked(&mut self, ctx: &egui::Context, asked: u64, r: Result<[u8; 3], String>) {
         let aim = self.editor.as_mut().filter(|w| w.asked == asked).and_then(|w| w.screen_picking.take());
         match (r, &mut self.editor) {
             (Ok(c), Some(w)) => w.take_colour(ctx, c, aim),
-            (Ok(c), None) => super::picked::copy_hex(ctx, c),
+            (Ok(c), None) => {
+                super::picked::copy_hex(ctx, c);
+                super::taken::push(&mut self.settings.edit_colours, c);
+                self.settings.save();
+            }
             (Err(e), Some(_)) if e != "cancelled" => {
                 // In the error bar, to close and to copy, as every error: it was a note in the status
                 // bar that went after six seconds.

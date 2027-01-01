@@ -2162,6 +2162,19 @@ edit-pick-outline = Contagocce del contorno
 edit-pick-back = Contagocce dello sfondo
 edit-picked = Colore preso: { $codes } (codice copiato negli appunti)
 edit-pick-size = Un pixel, o la media dei pixel intorno
+# I colori presi con i contagocce: l'elenco, i valori da copiare, i pulsanti che usano un colore.
+edit-taken = Colori presi
+edit-taken-none = Nessun colore preso
+edit-taken-hint = Clic su un valore: lo copia
+edit-taken-copy = Copia { $value }
+edit-taken-copied = Copiato: { $value }
+edit-taken-clear = Svuota
+edit-use = Usa
+edit-use-border = Usa per il bordo
+edit-use-fill = Usa per il riempimento
+edit-use-letters = Usa per le lettere
+edit-use-outline = Usa per il contorno
+edit-use-back = Usa per lo sfondo
 # Uguali in ogni lingua oggi (audit 5.16): il tasto di Chiudi, le misure del contagocce, l'ingrandimento della lente.
 key-esc = Esc
 edit-pick-one = 1 px

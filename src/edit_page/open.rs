@@ -136,6 +136,7 @@ impl App {
         w.place = Some(Place { store, base: self.base.clone() });
         // Fractions of the long side until the image is read (`editor_original`).
         w.styles = self.settings.edit_styles.clone();
+        w.taken = self.settings.edit_colours.clone();
         w.waits = true;
         self.editor_waits(&mut w);
         self.editor = Some(w);
@@ -167,6 +168,7 @@ impl App {
         w.place = Some(Place { store: loader.store(), base: self.base.clone() });
         w.new = true;
         w.styles = self.settings.edit_styles.clone();
+        w.taken = self.settings.edit_colours.clone();
         self.editor = Some(w);
         let original = Arc::new(Original::with_meta(image, &[]));
         let preview = crate::mipmap::Halved::of(crate::decode::preview(&original.image));

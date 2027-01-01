@@ -43,6 +43,16 @@ Lines, arrows, freehand strokes, rectangles and ellipses can be ![Solid](icon://
 
 Esc cancels. With a drawing tool, **Alt + click** takes a colour at once, for the first one of the bar, and keeps the tool.
 
+## Colours taken
+
+![Colours taken](../img/editor-taken.webp)
+
+The button after the colours shows the last colour taken. Open it for the list of the last ten, the newest at the top; they stay after EyeCanSee is closed.
+
+- Click a value to copy it as it is written: hex, RGB or HSL.
+- **Border**, **Fill**, **Letters**: use the colour there. With a single colour there is **Use**.
+- **Clear** takes all the colours off the list.
+
 ## Colours from anywhere on the screen
 
 - **Linux**: the button of an eyedropper opens the system's colour picker, to take a colour from anywhere on the screen; **Shift + I** does the same for the first colour of the bar. **I** takes it on the image, with the box.
