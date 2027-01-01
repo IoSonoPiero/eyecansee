@@ -197,29 +197,28 @@ mod fake {
     }
 
     /// The engine reads the pixels on its standard input, in the languages asked, the folder of
-    /// those given; its text comes back without the form feed of the end of the page, and with one
-    /// space for a wide gap.
+    /// those given; its text comes back without its last line end, and with one space for a wide gap.
     #[test]
     fn a_text_comes_back() {
-        let f = Fake::new("text", "echo \"$@\" > \"$D/args\"\ncat > \"$D/in\"\nprintf 'Una riga   finta\\n\\nè finta\\n\\f'\n");
+        let f = Fake::new("text", "echo \"$@\" > \"$D/args\"\ncat > \"$D/in\"\nprintf 'Una riga   finta\\n\\nè finta\\n'\n");
         let image = grey(8, 8);
         assert_eq!(f.text_in(&["ita", "script/Latin"], &image, &never()), Ok("Una riga finta\n\nè finta".into()));
         assert_eq!(f.said("args"), format!("- - --tessdata-dir {} --dpi 300 -l ita+script/Latin -c preserve_interword_spaces=1\n", f.dir.display()));
         assert_eq!(std::fs::read(f.dir.join("in")).unwrap(), sent(&image));
     }
 
-    /// A page without text is nothing at all, not an error; a text without the end of its page is.
+    /// A page without text is nothing at all, not an error; half a letter is.
     #[test]
-    fn no_text_and_a_text_cut_short() {
+    fn no_text_and_half_a_letter() {
         assert_eq!(Fake::new("blank", "cat > /dev/null\n").text(), Ok(String::new()));
-        assert_eq!(Fake::new("cut", "cat > /dev/null\nprintf 'Una riga fi'\n").text().unwrap_err().0, FAILED);
+        assert_eq!(Fake::new("cut", "cat > /dev/null\nprintf 'Una riga \\303'\n").text().unwrap_err().0, FAILED);
     }
 
     /// A language that is not there, or is empty, is said before the engine starts, and so is a name
     /// the engine or the disk would take for something else.
     #[test]
     fn a_language_not_there() {
-        let f = Fake::new("languages", "touch \"$D/started\"\nprintf '\\f'\n");
+        let f = Fake::new("languages", "touch \"$D/started\"\n");
         std::fs::write(f.dir.join("eng.traineddata"), b"").unwrap();
         std::fs::create_dir(f.dir.join("deu.traineddata")).unwrap();
         for name in ["fra", "eng", "deu", "", "~ita", "ita+ita", "script/", "/ita", "../ita", "script/../ita", "-l"] {
@@ -233,7 +232,7 @@ mod fake {
     /// one that another loads by itself): an error all the same, with its name.
     #[test]
     fn ended_with_0_without_a_language() {
-        let f = Fake::new("without", "cat > /dev/null\necho \"Failed loading language 'jpn_vert'\" >&2\nprintf 'Una riga finta\\n\\f'\n");
+        let f = Fake::new("without", "cat > /dev/null\necho \"Failed loading language 'jpn_vert'\" >&2\nprintf 'Una riga finta\\n'\n");
         assert_eq!(f.text(), Err((LANGUAGE, "jpn_vert".into())));
     }
 
@@ -268,7 +267,7 @@ mod fake {
     /// for the other.
     #[test]
     fn both_outputs_and_the_input_at_once() {
-        let f = Fake::new("pipes", "head -c 3000000 /dev/zero | tr '\\0' w >&2\nhead -c 3000000 /dev/zero | tr '\\0' a\ncat | wc -c > \"$D/read\"\nprintf '\\f'\n");
+        let f = Fake::new("pipes", "head -c 3000000 /dev/zero | tr '\\0' w >&2\nhead -c 3000000 /dev/zero | tr '\\0' a\ncat | wc -c > \"$D/read\"\n");
         let image = grey(1000, 3000);
         assert_eq!(f.text_in(&["ita"], &image, &never()).unwrap().len(), 3_000_000);
         assert_eq!(f.said("read").trim(), sent(&image).len().to_string());
@@ -364,5 +363,6 @@ mod fake {
         assert_eq!(says("unsure", "0.8").turn(), Ok(None));
         assert_eq!(Fake::new("few", "echo 'Too few characters. Skipping this page' >&2\nexit 1\n").turn(), Ok(None));
         assert_eq!(Fake::new("nonsense", "echo 'made up'\n").turn().unwrap_err().0, FAILED);
+        assert_eq!(Fake::new("no-osd", "echo \"Failed loading language 'osd'\" >&2\nexit 1\n").turn().unwrap_err().0, FAILED);
     }
 }

@@ -9,9 +9,8 @@
 //!
 //! Tesseract reads what it does not know as a picture as a list of files to open: it is only given
 //! the pixels decoded here, as a PNM made here on its standard input, or a file made here
-//! (`Picture`). That it ended with 0 is not enough: it does so also without one of the languages, and
-//! with an answer cut short. So the languages are looked for first, and what it said and the end of
-//! its answer are looked at.
+//! (`Picture`). That it ended with 0 is not enough: it does so also without one of the languages. So
+//! the languages are looked for first, and what it said and the end of a PDF are looked at.
 
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
@@ -171,13 +170,8 @@ impl Engine {
         // Without it a space goes after each word found, also in Japanese, Chinese and Thai, which
         // have none; with it only where there is one.
         let out = self.read(page, languages, &["preserve_interword_spaces=1"], cancel)?;
-        // A page with text ends with a form feed, one without is nothing at all.
-        let whole = match out.as_slice() {
-            [] => &[],
-            [text @ .., 0x0C] => text,
-            _ => return Err(failed("the text is cut short")),
-        };
-        let text = std::str::from_utf8(whole).map_err(failed)?;
+        // Nothing marks the end of a text, and a page without text is nothing at all.
+        let text = std::str::from_utf8(&out).map_err(failed)?;
         Ok(one_space(text.trim_end()))
     }
 
@@ -238,7 +232,9 @@ impl Engine {
         }
         // It goes on without a language when it has another.
         if let Some((_, rest)) = said.err.split_once("Failed loading language '") {
-            return Err((LANGUAGE, rest.split('\'').next().unwrap_or_default().to_string()));
+            let name = rest.split('\'').next().unwrap_or_default();
+            // `turn`'s own file, not one of the user's languages: the add-on is damaged.
+            return Err(if name == "osd" { failed("osd.traineddata") } else { (LANGUAGE, name.to_string()) });
         }
         // Tesseract's words, and Leptonica's (`malloc fail`, `calloc fail`).
         if said.err.contains("bad_alloc") || said.err.contains("alloc fail") {
