@@ -106,11 +106,11 @@ pub(super) fn window(h: &Harness) -> &window::Window {
 pub(super) fn settled(h: &mut Harness) {
     let still = |w: &window::Window| w.list.ready() && !w.list.reads() && w.pages.as_ref().is_none_or(pages::Pages::at_rest);
     h.until(|a| a.ocr.window.as_ref().is_some_and(still), "the window with what is on the disk");
-    still(h, window::ID);
+    at_rest(h, window::ID);
 }
 
 /// The window `id` drawn until it is still.
-fn still(h: &mut Harness, id: &str) {
+fn at_rest(h: &mut Harness, id: &str) {
     // It grows to its height in its first frames, centred by the size it had in the frame before: until
     // it is still. Its own rectangle only: the empty texts of the metadata of a picture have none (NaN).
     let (wait, mut before) = (crate::test_wait::Wait::new(), None);
@@ -452,7 +452,7 @@ fn over_the_original_in_the_viewer() {
     // Asked first. Cancel and Esc: back to the window as it was, nothing begun, nothing touched.
     for esc in [false, true] {
         press(&mut h, "Recognize");
-        still(&mut h, window::GONE_ID);
+        at_rest(&mut h, window::GONE_ID);
         drawn(&h, "It cannot be undone.");
         if esc { h.key(Key::Escape) } else { press(&mut h, "Cancel") }
         settled(&mut h);
@@ -462,7 +462,7 @@ fn over_the_original_in_the_viewer() {
         assert_eq!(std::fs::read(dir().join("scan.pdf")).unwrap(), scan());
     }
     press(&mut h, "Recognize");
-    still(&mut h, window::GONE_ID);
+    at_rest(&mut h, window::GONE_ID);
     press(&mut h, "Delete");
     ended(&mut h);
     assert_eq!(names(), ["photo.png", "scan.pdf"]);

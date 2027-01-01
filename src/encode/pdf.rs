@@ -98,6 +98,7 @@ fn unit_matrix(turn: Turn) -> [f64; 6] {
 /// The size and whether it has one channel of a JPEG that every reader of PDF shows as it is:
 /// baseline or progressive, 8 bits, greys or three colours that are not said to be RGB. It may be
 /// turned by its EXIF, which a PDF does not read.
+#[cfg_attr(not(feature = "pdf"), allow(dead_code))]
 pub(crate) fn plain_jpeg(jpeg: &[u8]) -> Option<([u32; 2], bool)> {
     let (_, at, end) = crate::jpeg_segments::segments(jpeg).into_iter().find(|s| matches!(s.0, 0xC0..=0xC2))?;
     let &[8, h1, h0, w1, w0, channels @ (1 | 3), ref rest @ ..] = &jpeg[at + 4..end] else { return None };

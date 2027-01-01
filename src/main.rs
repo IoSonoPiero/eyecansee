@@ -223,7 +223,10 @@ mod occt;
 mod occt_engine;
 mod ocr_langs;
 mod ocr_app;
+// Without `pdf` only the text of a picture is read.
+#[cfg_attr(not(feature = "pdf"), allow(dead_code))]
 mod ocr_engine;
+#[cfg_attr(not(feature = "pdf"), allow(dead_code))]
 mod ocr_job;
 mod ocr_options;
 mod other_windows;

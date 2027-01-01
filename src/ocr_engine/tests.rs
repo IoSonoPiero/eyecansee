@@ -78,6 +78,22 @@ fn a_layer_with_words() {
     assert!(has_words(b"%PDF-1.5\nmade up\n%%EOF\n") && has_words(&layer("another content")));
 }
 
+/// The JPEG of `image` by our own encoder, with the EXIF orientation `turned`.
+pub(crate) fn jpeg(image: &DynamicImage, turned: Option<u16>) -> Vec<u8> {
+    use image::ImageEncoder;
+    let mut file = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut file);
+    if let Some(o) = turned {
+        // A TIFF of one entry: Orientation, SHORT, 1.
+        let mut exif = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".to_vec();
+        exif.extend(o.to_be_bytes());
+        exif.extend([0; 6]);
+        encoder.set_exif_metadata(exif).unwrap();
+    }
+    image.write_with_encoder(encoder).unwrap();
+    file
+}
+
 /// What `--psm 0` says, as Tesseract 5.5.6 writes it.
 #[test]
 fn how_a_page_is_turned_read() {

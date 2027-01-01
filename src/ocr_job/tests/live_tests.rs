@@ -59,22 +59,6 @@ fn ink(page: &DynamicImage, at: &[[f32; 4]]) -> f64 {
     dark / all
 }
 
-/// The JPEG of `image` by our own encoder, with the EXIF orientation `turned`.
-fn jpeg(image: &DynamicImage, turned: Option<u16>) -> Vec<u8> {
-    use image::ImageEncoder;
-    let mut file = Vec::new();
-    let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut file);
-    if let Some(o) = turned {
-        // A TIFF of one entry: Orientation, SHORT, 1.
-        let mut exif = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".to_vec();
-        exif.extend(o.to_be_bytes());
-        exif.extend([0; 6]);
-        encoder.set_exif_metadata(exif).unwrap();
-    }
-    image.write_with_encoder(encoder).unwrap();
-    file
-}
-
 /// The photo of the page in each of the eight orientations of the EXIF: in its PDF the JPEG is byte for
 /// byte, the page upright, its words where they are seen, and what its sidecar says.
 fn photos(page: &DynamicImage, reader: &Reader, dir: &Path) {
@@ -83,7 +67,7 @@ fn photos(page: &DynamicImage, reader: &Reader, dir: &Path) {
     for (orientation, turn) in all.clone() {
         let (_, back) = all.clone().find(|(_, back)| turn.after(*back).is_none()).unwrap();
         let stored = back.turned(page).unwrap_or_else(|| page.clone());
-        let mut photo = Picture::made_up(jpeg(&stored, Some(orientation.into())), "made-up.jpg", Turn::default());
+        let mut photo = Picture::made_up(crate::ocr_engine::tests::jpeg(&stored, Some(orientation.into())), "made-up.jpg", Turn::default());
         photo.sidecar = Some(br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title><rdf:Alt><rdf:li xml:lang="x-default">A made-up title</rdf:li></rdf:Alt></dc:title></rdf:Description></rdf:RDF></x:xmpmeta>"#.to_vec());
         let p = Progress::default();
         let made = photo.searchable(reader, &p).unwrap();
