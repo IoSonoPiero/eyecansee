@@ -3760,7 +3760,6 @@ ocr-quality = Qualità
 ocr-pages = Pagine
 ocr-turn = Ruota le pagine girate
 ocr-skip = Salta le pagine che hanno già testo
-ocr-improve = Leggi meglio foto e pagine in ombra
 ocr-page-previous = Pagina precedente
 ocr-page-next = Pagina seguente
 ocr-save = Salva

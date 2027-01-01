@@ -29,7 +29,7 @@ impl Fake {
         let program = dir.join("tesseract.cmd");
         std::fs::write(&program, format!("@echo off\r\n{script}\r\n")).unwrap();
         std::fs::write(dir.join("ita.traineddata"), b"not a real one").unwrap();
-        Fake { _scratch: scratch, dir, engine: Engine { program, cap: MEMORY_CAP, wait, improve: false, bmp: true } }
+        Fake { _scratch: scratch, dir, engine: Engine { program, cap: MEMORY_CAP, wait, bmp: true } }
     }
 
     fn text(&self, side: u32, cancel: &AtomicBool) -> Result<String, Error> {

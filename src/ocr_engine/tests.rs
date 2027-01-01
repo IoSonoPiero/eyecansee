@@ -242,7 +242,7 @@ pub(crate) mod fake {
             for language in ["ita", "script/Latin"] {
                 std::fs::write(dir.join(format!("{language}.traineddata")), b"not a real one").unwrap();
             }
-            Fake { dir, engine: Engine { program, cap: MEMORY_CAP, wait, improve: false, bmp: false } }
+            Fake { dir, engine: Engine { program, cap: MEMORY_CAP, wait, bmp: false } }
         }
 
         fn text_in(&self, names: &[&str], image: &DynamicImage, cancel: &AtomicBool) -> Result<String, Error> {
@@ -279,14 +279,13 @@ pub(crate) mod fake {
         assert_eq!(std::fs::read(f.dir.join("in")).unwrap(), sent(&image));
     }
 
-    /// With photos improved, of pages with a half in shadow: a small picture goes in one and a half times as
+    /// Of pages with a half in shadow: a small picture goes in one and a half times as
     /// large with its resolution, so that its page is as large as it was; a large one goes as it is; both with
-    /// a threshold in a window a 35th of their longest side. An even page goes as without. How it is turned is
+    /// a threshold in a window a 35th of their longest side. An even page goes as it is. How it is turned is
     /// asked as before.
     #[test]
-    fn photos_improved() {
-        let mut f = Fake::new("improved", "echo \"$@\" > \"$D/args\"\nsed -n '2{p;q}' > \"$D/size\"\ncat > /dev/null\nprintf '%%PDF-1.5\\nmade up\\n%%%%EOF\\n'\n");
-        f.engine.improve = true;
+    fn photos_in_shadow() {
+        let f = Fake::new("shadow", "echo \"$@\" > \"$D/args\"\nsed -n '2{p;q}' > \"$D/size\"\ncat > /dev/null\nprintf '%%PDF-1.5\\nmade up\\n%%%%EOF\\n'\n");
         let shown = |f: &Fake, image: &DynamicImage, dpi| {
             f.engine.text_layer(Page { image, dpi }, Languages { folder: &f.dir, names: &["ita".into()] }, &never()).unwrap();
             let args = f.said("args").split_once("--dpi ").unwrap().1.trim().to_string();
@@ -308,8 +307,7 @@ pub(crate) mod fake {
     #[test]
     fn the_better_of_two_readings() {
         for (name, plain, treated, kept) in [("better", "two words", "two whole words", "two whole words"), ("worse", "two words", "| . two", "two words")] {
-            let mut f = Fake::new(name, "cat > /dev/null\ncase \"$*\" in\n*textonly*threshold*) cat \"$D/treated.pdf\";;\n*textonly*) cat \"$D/plain.pdf\";;\n*threshold*) cat \"$D/treated\";;\n*) cat \"$D/plain\";;\nesac\n");
-            f.engine.improve = true;
+            let f = Fake::new(name, "cat > /dev/null\ncase \"$*\" in\n*textonly*threshold*) cat \"$D/treated.pdf\";;\n*textonly*) cat \"$D/plain.pdf\";;\n*threshold*) cat \"$D/treated\";;\n*) cat \"$D/plain\";;\nesac\n");
             let pdf = |text: &str| {
                 let word = |w: &str| format!("[ <{}0020> ] TJ ", w.encode_utf16().map(|c| format!("{c:04X}")).collect::<String>());
                 layer(&format!("q 1 0 0 1 0 0 cm Q\n{}", text.split(' ').map(word).collect::<String>()))

@@ -297,7 +297,7 @@ fn the_disk_full() {
 /// A photo: its PDF has the JPEG byte for byte, and the text found in it as it is seen.
 #[test]
 fn a_photo() {
-    let (mut ocr, _pdf) = (Ocr::new("photo"), pretend_engine());
+    let (ocr, _pdf) = (Ocr::new("photo"), pretend_engine());
     // Read from its folder, with its sidecar.
     let f = Folder::new("photo", Vec::new());
     let bytes = picture("made-up.jpg", &flat(0, 90, 60), image::ImageFormat::Jpeg).bytes;
@@ -315,11 +315,8 @@ fn a_photo() {
     // Half of it in shadow: read larger, and the same in its PDF.
     let half = image::RgbImage::from_fn(900, 600, |x, _| if x < 450 { image::Rgb([200; 3]) } else { image::Rgb([60; 3]) });
     let photo = picture("made-up.jpg", &half.into(), image::ImageFormat::Jpeg);
-    let [plain, improved] = [false, true].map(|improve| {
-        ocr.reader.engine.improve = improve;
-        photo.searchable(&ocr.reader, &Progress::default()).unwrap().bytes
-    });
-    assert!(improved == plain, "another PDF with photos improved");
+    let made = photo.searchable(&ocr.reader, &Progress::default()).unwrap();
+    assert!(crate::binary::find(&made.bytes, &photo.bytes).is_some(), "not the JPEG as it is");
     assert_eq!(ocr.read().iter().filter(|r| r.ends_with(" 1350x900")).count(), 1, "{:?}", ocr.read());
 }
 

@@ -3752,7 +3752,6 @@ ocr-quality = Quality
 ocr-pages = Pages
 ocr-turn = Turn the rotated pages upright
 ocr-skip = Skip the pages that already have text
-ocr-improve = Read photos and pages in shadow better
 ocr-page-previous = Previous page
 ocr-page-next = Next page
 ocr-save = Save

@@ -498,7 +498,6 @@ fn over_the_original_in_the_viewer() {
     settled(&mut h);
     // The tests delete for good: said so.
     drawn(&h, "In place of the original (deleted for good)");
-    drawn(&h, "Read photos and pages in shadow better");
     h.app.ocr.window.as_mut().unwrap().choices.save = Save::Replace;
     // Asked first, on Cancel. Cancel, Esc and Enter: back to the window as it was, nothing begun, nothing
     // touched.
@@ -579,7 +578,6 @@ fn a_picture_to_a_pdf() {
         assert!(!said(&h).contains(&no), "{no}");
     }
     drawn(&h, "In a new PDF, next to it");
-    drawn(&h, "Read photos and pages in shadow better");
     let before = std::fs::read(dir().join("photo.png")).unwrap();
     press(&mut h, "Recognize");
     ended(&mut h);

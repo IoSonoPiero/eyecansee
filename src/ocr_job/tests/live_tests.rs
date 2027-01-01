@@ -150,24 +150,22 @@ fn ocr_job_live() {
     small(&page, reader, &dir);
 }
 
-/// The page half as large and its lower half in a light shadow, which is read larger when photos are improved:
-/// in its PDF the picture as it was, and the words where they are without.
-fn small(page: &DynamicImage, mut reader: Reader, dir: &Path) {
-    let mut page = page.resize_exact(page.width() / 2, page.height() / 2, image::imageops::FilterType::Triangle).to_luma8();
-    let middle = page.height() / 2;
+/// The page half as large and its lower half in a light shadow, which is read larger: in its PDF the picture
+/// as it was, and the words where they are in the page without the shadow.
+fn small(page: &DynamicImage, reader: Reader, dir: &Path) {
+    let even = page.resize_exact(page.width() / 2, page.height() / 2, image::imageops::FilterType::Triangle).to_luma8();
+    let (mut page, middle) = (even.clone(), even.height() / 2);
     page.enumerate_pixels_mut().filter(|(_, y, _)| *y > middle).for_each(|(.., p)| p.0[0] = (u16::from(p.0[0]) * 7 / 10) as u8);
-    let page = DynamicImage::from(page);
-    let photo = Picture::made_up(crate::ocr_engine::tests::jpeg(&page, None), "made-up.jpg", Turn::default());
-    let [plain, improved] = [false, true].map(|improve| {
-        reader.engine.improve = improve;
+    let [plain, shaded] = [("even", even), ("shaded", page)].map(|(name, page)| {
+        let photo = Picture::made_up(crate::ocr_engine::tests::jpeg(&page.into(), None), "made-up.jpg", Turn::default());
         let made = photo.searchable(&reader, &Progress::default()).unwrap();
-        assert!(crate::binary::find(&made.bytes, &photo.bytes).is_some(), "improved {improve}: not the JPEG as it is");
-        let file = dir.join(format!("small {improve}.pdf"));
+        assert!(crate::binary::find(&made.bytes, &photo.bytes).is_some(), "{name}: not the JPEG as it is");
+        let file = dir.join(format!("small {name}.pdf"));
         std::fs::write(&file, made.bytes).unwrap();
         places(&OnDisk::local(file), 0)
     });
-    println!("small: {plain:?}, improved {improved:?}");
-    assert!(plain.iter().all(|a| !a.is_empty()) && near(&plain, &improved), "{plain:?}, improved {improved:?}");
+    println!("small: {plain:?}, shaded {shaded:?}");
+    assert!(plain.iter().all(|a| !a.is_empty()) && near(&plain, &shaded), "{plain:?}, shaded {shaded:?}");
 }
 
 /// Made-up lines, for a page drawn by the test.
@@ -182,16 +180,15 @@ const LINES: [&str; 8] = [
     "until another imaginary summer arrives",
 ];
 
-/// A clean scan, at 300 dpi and at 150, loses no line with photos improved: each has nearly all its words.
+/// A clean scan, at 300 dpi and at 150, loses no line: each has nearly all its words.
 #[test]
 #[ignore = "needs the OCR engine: EYECANSEE_OCR_ENGINE, EYECANSEE_OCR_PAGES"]
 fn ocr_clean_scan_live() {
     needed("EYECANSEE_OCR_ENGINE");
     let pages = std::path::PathBuf::from(needed("EYECANSEE_OCR_PAGES"));
-    let (page, mut reader) = (image::open(pages.join("eng-page.png")).unwrap(), reader(pages.join("fast")));
+    let (page, reader) = (image::open(pages.join("eng-page.png")).unwrap(), reader(pages.join("fast")));
     let written = std::fs::read_to_string(pages.join("eng-page.txt")).unwrap();
     let lines = |text: &str| text.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect::<Vec<_>>();
-    reader.engine.improve = true;
     for image in [page.clone(), page.resize_exact(page.width() / 2, page.height() / 2, image::imageops::FilterType::Triangle)] {
         let mut png = std::io::Cursor::new(Vec::new());
         image.write_to(&mut png, image::ImageFormat::Png).unwrap();
@@ -206,12 +203,12 @@ fn ocr_clean_scan_live() {
     }
 }
 
-/// A page small as a photo, its lower half in shadow: read whole with photos improved, and not without.
+/// A page small as a photo, its lower half in shadow: read whole.
 #[test]
 #[ignore = "needs the OCR engine: EYECANSEE_OCR_ENGINE, EYECANSEE_OCR_PAGES"]
 fn ocr_in_shadow_live() {
     needed("EYECANSEE_OCR_ENGINE");
-    let mut reader = reader(std::path::PathBuf::from(needed("EYECANSEE_OCR_PAGES")).join("fast"));
+    let reader = reader(std::path::PathBuf::from(needed("EYECANSEE_OCR_PAGES")).join("fast"));
     let lines: String = LINES.iter().enumerate().map(|(n, line)| format!(r#"<text x="90" y="{}">{line}</text>"#, 200 + n * 180)).collect();
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1754"><rect width="1240" height="1754" fill="white"/><g font-family="sans-serif" font-size="40">{lines}</g><rect y="820" width="1240" height="934" opacity="0.7"/></svg>"#
@@ -221,13 +218,9 @@ fn ocr_in_shadow_live() {
     let photo = Picture::made_up(png.into_inner(), "made-up.png", Turn::default());
     // A capital where there is none is a word read all the same.
     let all: Vec<&str> = LINES.iter().flat_map(|l| l.split(' ')).collect();
-    let [plain, improved] = [false, true].map(|improve| {
-        reader.engine.improve = improve;
-        let start = std::time::Instant::now();
-        let text = photo.text(None, None, &reader, &Progress::default()).unwrap();
-        let read = all.iter().filter(|w| text.split_whitespace().any(|t| t.eq_ignore_ascii_case(w))).count();
-        println!("improved {improve}: {read} words of {}, in {:.1?}", all.len(), start.elapsed());
-        read
-    });
-    assert!(improved == all.len() && plain < all.len() * 3 / 4, "{plain} and {improved} of {}", all.len());
+    let start = std::time::Instant::now();
+    let text = photo.text(None, None, &reader, &Progress::default()).unwrap();
+    println!("in {:.1?}", start.elapsed());
+    let lost: Vec<_> = all.iter().filter(|w| !text.split_whitespace().any(|t| t.eq_ignore_ascii_case(w))).collect();
+    assert!(lost.is_empty(), "{lost:?} lost of {}", all.len());
 }

@@ -127,9 +127,8 @@ const SMALL: u32 = 2500;
 /// (`local_threshold`): a tenth of an inch on an A4 page.
 const WINDOWS: f64 = 35.0;
 
-/// The most pixels the engine is given for a picture of `w` × `h` when photos are improved
-/// (`Engine::improve`): those of one in shadow.
-pub(crate) fn improved(w: u64, h: u64) -> u64 {
+/// The most pixels the engine is given for a picture of `w` × `h`: those of one in shadow.
+pub(crate) fn given(w: u64, h: u64) -> u64 {
     let pixels = w.saturating_mul(h);
     if w.max(h) < u64::from(SMALL) { pixels * 9 / 4 } else { pixels }
 }
@@ -140,13 +139,6 @@ pub(crate) struct Engine {
     program: PathBuf,
     cap: u64,
     wait: fn(u64) -> Duration,
-    /// Photos and pages in shadow are read better: a page with a part in shadow (`in_shadow`) is read also with
-    /// its black and white made bit by bit, not with one threshold for the whole page, and a small picture
-    /// larger; the reading with more letters is kept (`read`), as on a page of pictures or on a coloured
-    /// background the treatment may lose the text. An even page is read as without: measured on 1/1/2027, there
-    /// the threshold helps no writing, and both read Arabic worse, by one to four letters in a hundred; larger,
-    /// a small Latin page would gain as much. Not for `turn`.
-    pub(crate) improve: bool,
     /// The picture goes as a BMP (`give`).
     bmp: bool,
 }
@@ -154,7 +146,7 @@ pub(crate) struct Engine {
 impl Engine {
     pub(crate) fn here() -> Result<Engine, Error> {
         let program = program().ok_or_else(|| (MISSING, String::new()))?;
-        Ok(Engine { program, cap: MEMORY_CAP, wait, improve: false, bmp: cfg!(windows) })
+        Ok(Engine { program, cap: MEMORY_CAP, wait, bmp: cfg!(windows) })
     }
 
     /// The text of `page`, its lines and paragraphs as the engine finds them; empty for a page without.
@@ -176,13 +168,14 @@ impl Engine {
         whole_pdf(self.read(page, languages, &["tessedit_create_pdf=1", "textonly_pdf=1"], count, cancel)?)
     }
 
-    /// What the engine answers, with the `settings`, for `page`: in shadow, the one of its two answers with
-    /// more letters (`count`).
+    /// What the engine answers, with the `settings`, for `page`: in shadow (`treated`), the one of its two
+    /// answers with more letters (`count`), as on a page of pictures or on a coloured background the treatment
+    /// may lose the text.
     fn read(&self, page: Page, languages: Languages, settings: &[&str], count: impl Fn(&[u8]) -> usize, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
         checked(languages)?;
         let image = pixels(page, cancel)?;
         let plain = self.answer(Page { image: &image, ..page }, languages, settings, &[], cancel)?;
-        let Some((image, dpi, threshold)) = self.treated(&image, page.dpi) else { return Ok(plain) };
+        let Some((image, dpi, threshold)) = Engine::treated(&image, page.dpi) else { return Ok(plain) };
         let treated = self.answer(Page { image: &image, dpi }, languages, settings, &threshold, cancel)?;
         Ok(if count(&treated) >= count(&plain) { treated } else { plain })
     }
@@ -195,10 +188,13 @@ impl Engine {
         self.good(self.run(languages.folder, &arguments(page.dpi, &more), page, cancel)?)
     }
 
-    /// An `image` in shadow as it is read better, with its resolution and its threshold; `None`: an even one,
-    /// or photos are not improved.
-    fn treated<'a>(&self, image: &'a DynamicImage, dpi: u32) -> Option<(Cow<'a, DynamicImage>, u32, Vec<String>)> {
-        if !self.improve || !in_shadow(image) {
+    /// An `image` in shadow as it is read better, with its resolution and its threshold: a small picture larger,
+    /// and its black and white made bit by bit, not with one threshold for the whole page. `None`: an even one.
+    /// Measured on 1/1/2027: on pages in shadow in 23 languages it helps them all; on even ones the threshold
+    /// helps no writing, and both read Arabic worse, by one to four letters in a hundred; larger, a small Latin
+    /// page would gain as much.
+    fn treated<'a>(image: &'a DynamicImage, dpi: u32) -> Option<(Cow<'a, DynamicImage>, u32, Vec<String>)> {
+        if !in_shadow(image) {
             return None;
         }
         let (image, dpi) = larger(Cow::Borrowed(image), dpi);
@@ -214,7 +210,7 @@ impl Engine {
     pub(crate) fn better_way(&self, page: Page, languages: Languages, cancel: &AtomicBool) -> Result<u16, Error> {
         checked(languages)?;
         let image = pixels(page, cancel)?;
-        let (image, dpi, threshold) = self.treated(&image, page.dpi).unwrap_or((Cow::Borrowed(&image), page.dpi, Vec::new()));
+        let (image, dpi, threshold) = Engine::treated(&image, page.dpi).unwrap_or((Cow::Borrowed(&image), page.dpi, Vec::new()));
         let sure = |image: &DynamicImage| Ok(sure_letters(&self.answer(Page { image, dpi }, languages, &["tessedit_create_tsv=1"], &threshold, cancel)?));
         let (as_it_is, down) = (sure(&image)?, sure(&image.rotate180())?);
         let on_its_side = |(all, tall): (usize, usize)| all >= SURE_LETTERS && tall * 2 > all;

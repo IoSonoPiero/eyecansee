@@ -10,14 +10,11 @@ use super::*;
 fn the_choices() {
     let first: Choices = serde_json::from_str("{}").unwrap();
     assert_eq!(first, Choices::default());
-    assert_eq!(first, Choices { languages: vec!["eng".into()], quality: Quality::Fast, turn: true, skip: true, improve: true, save: Save::Beside, seen: false });
-    let other = Choices { languages: vec!["ita".into(), "script-Latin".into()], quality: Quality::Best, turn: false, skip: false, improve: false, save: Save::Replace, seen: true };
+    assert_eq!(first, Choices { languages: vec!["eng".into()], quality: Quality::Fast, turn: true, skip: true, save: Save::Beside, seen: false });
+    let other = Choices { languages: vec!["ita".into(), "script-Latin".into()], quality: Quality::Best, turn: false, skip: false, save: Save::Replace, seen: true };
     let text = serde_json::to_string(&other).unwrap();
-    assert_eq!(text, r#"{"languages":["ita","script-Latin"],"quality":"best","turn":false,"skip":false,"improve":false,"save":"replace","seen":true}"#);
+    assert_eq!(text, r#"{"languages":["ita","script-Latin"],"quality":"best","turn":false,"skip":false,"save":"replace","seen":true}"#);
     assert_eq!(serde_json::from_str::<Choices>(&text).unwrap(), other);
-    // Settings kept before the box of the photos: ticked, and the rest as it was.
-    let before = text.replace(r#""improve":false,"#, "");
-    assert_eq!(serde_json::from_str::<Choices>(&before).unwrap(), Choices { improve: true, ..other });
 }
 
 /// The result comes from the channel, and a panic is an error, not a job that never ends.
@@ -201,12 +198,10 @@ esac
     }
 
     /// The memory counts the pixels the engine is given: a small picture is larger for it, a large one is
-    /// not, and with the box unticked none is.
+    /// not.
     #[test]
     fn the_memory_of_a_small_picture() {
-        let mut ocr = Ocr::new("improve-memory");
-        assert_eq!(ocr.reader.need(1000, 2000), reading::need(2_000_000));
-        ocr.reader.engine.improve = true;
+        let ocr = Ocr::new("small-memory");
         assert_eq!(ocr.reader.need(1000, 2000), reading::need(4_500_000));
         assert_eq!(ocr.reader.need(2480, 3508), reading::need(2480 * 3508));
     }

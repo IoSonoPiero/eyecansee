@@ -185,7 +185,6 @@ mod page {
             if pdf {
                 ui.checkbox(&mut c.skip, i18n.t("ocr-skip"));
             }
-            ui.checkbox(&mut c.improve, i18n.t("ocr-improve"));
         });
         card_gap(ui);
         titled_card(ui, CHOICES, &i18n.t("ocr-save"), |ui| {
