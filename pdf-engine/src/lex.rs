@@ -203,6 +203,24 @@ pub(crate) fn reference(v: &[u8]) -> Option<(u32, i32)> {
     words.next().is_none().then_some((n, g))
 }
 
+/// Every object the value `raw` refers to, however deep; `None` when it is not followed.
+pub(crate) fn references(raw: &[u8]) -> Option<Vec<(u32, i32)>> {
+    let (mut out, mut i) = (Vec::new(), skip_white(raw, 0));
+    while i < raw.len() {
+        i = match raw[i] {
+            b'[' | b']' => i + 1,
+            _ if matches!(raw.get(i..i + 2), Some(b"<<" | b">>")) => i + 2,
+            _ => {
+                let end = value_end(raw, i)?;
+                out.extend(reference(&raw[i..end]));
+                end
+            }
+        };
+        i = skip_white(raw, i);
+    }
+    Some(out)
+}
+
 /// Whether something in `raw`, a value as written, is a text. A comment may be taken for one.
 pub(crate) fn has_text(raw: &[u8]) -> bool {
     let mut i = 0;
@@ -280,6 +298,13 @@ mod tests {
         for without in [&b"<< /S /P /K [0 << /Type /OBJR /Obj 1 0 R >>] >>"[..], b"<</A<</B 1>>>>", b"3 0 R", b""] {
             assert!(!has_text(without), "{}", String::from_utf8_lossy(without));
         }
+    }
+
+    #[test]
+    fn references_are_found_at_any_depth() {
+        assert_eq!(references(b"<< /A 3 0 R /B [4 0 R (5 0 R) << /C 6 1 R >> 7] /D /E >>"), Some(vec![(3, 0), (4, 0), (6, 1)]));
+        assert_eq!(references(b" 8 0 R"), Some(vec![(8, 0)]));
+        assert_eq!(references(b"<< /A (open >>"), None);
     }
 
     #[test]

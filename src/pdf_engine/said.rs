@@ -60,7 +60,8 @@ pub(super) fn as_asked(words: &str, a: &Answer) -> bool {
         | ("layers", Answer::Layers(_))
         | ("permissions", Answer::Permissions { .. })
         | ("writable", Answer::Writable(_))
-        | ("rebuild", Answer::Pdf { .. }) => true,
+        | ("rebuild" | "searchable", Answer::Pdf { .. })
+        | ("letters", Answer::Letters(_)) => true,
         // `render <page> <side> …`.
         ("render", Answer::Image(i)) => {
             let side = words.nth(1).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0).clamp(1, MAX_SIDE);
@@ -104,6 +105,7 @@ fn next(output: &mut impl BufRead) -> Said {
         },
         "chars" | "text" | "found" => super::text::answer(kind, rest, output).map_or_else(Said::Gone, Said::Answer),
         "writable" | "pdf" => super::write::answer(kind, rest, output).map_or_else(Said::Gone, Said::Answer),
+        "letters" => super::ocr::answer(rest, output).map_or_else(Said::Gone, Said::Answer),
         "layers" => crate::pdf_layers::answer(rest, output).map_or_else(Said::Gone, |l| Said::Answer(Answer::Layers(l))),
         "permissions" => match (num(), num()) {
             (Some(p @ 0..=1), Some(0..=1)) => Said::Answer(Answer::Permissions { print: p == 1 }),

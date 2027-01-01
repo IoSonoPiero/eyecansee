@@ -18,6 +18,7 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use pdfium_render::prelude::*;
 
+use crate::inherit;
 use crate::protocol::{Answer, Code};
 use crate::text::Kept;
 
@@ -250,7 +251,11 @@ impl Pages {
             }
         }
         match self.hayro_of_last() {
-            Some(h) => hayro_page(h, page, side).unwrap_or_else(|e| first.unwrap_or(e)),
+            Some(h) => {
+                // PDFium counted the pages when it opened the file (`first`).
+                let page = first.as_ref().and_then(|_| u32::try_from(*inherit::hayro_s(h).get(page as usize)?).ok()).unwrap_or(page);
+                hayro_page(h, page, side).unwrap_or_else(|e| first.unwrap_or(e))
+            }
             None => first.unwrap_or_else(|| Answer::Error(Code::Open, String::new())),
         }
     }
@@ -284,7 +289,8 @@ impl Pages {
         };
         let pdfium: Vec<Option<(f32, f32)>> = p.pages().as_range().map(|i| p.pages().page_size(i).ok().map(|r| (r.width().value, r.height().value))).collect();
         let h = if pdfium.iter().any(Option::is_none) { self.hayro_of_last() } else { None };
-        let hayro = |i: usize| h.and_then(|h| h.pages().get(i)).map(|page| page.render_dimensions());
+        let its = h.map(inherit::hayro_s).unwrap_or_default();
+        let hayro = |i: usize| h.and_then(|h| h.pages().get(its.get(i).copied().unwrap_or(i))).map(|page| page.render_dimensions());
         Answer::Sizes(pdfium.iter().enumerate().map(|(i, s)| s.or_else(|| hayro(i)).unwrap_or((0.0, 0.0))).collect())
     }
 

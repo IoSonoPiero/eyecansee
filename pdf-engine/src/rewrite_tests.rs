@@ -383,6 +383,44 @@ fn pdfium_moves_a_turn_written_in_another_way() {
     assert!(matches!(rebuild(&mut pages, "b.pdf", 4, "1 0 2-3"), Answer::Error(Code::Write, _)));
 }
 
+/// A page the file lists twice is one page: turned in both its places, it turns once.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn a_page_listed_twice_turns_once() {
+    let mut pages = engine();
+    let page = |keys: &str| format!("<< /Type /Page /Parent 2 0 R {keys} >>");
+    give(&mut pages, "a.pdf", &pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R 3 0 R] /Count 3 >>".into(),
+        page("/MediaBox [0 0 300 200]"),
+        page("/MediaBox [0 0 250 400] /Rotate 90"),
+    ]));
+    let (upright, turned) = ((300.0, 200.0), (200.0, 300.0));
+    for (plan, size) in [("0-2r1", vec![turned, (250.0, 400.0), turned]), ("0r1 1 2r1", vec![turned, (400.0, 250.0), turned]), ("2r1 0r1", vec![turned; 2]), ("0-2r2", vec![upright, (400.0, 250.0), upright])] {
+        made(&mut pages, "a.pdf", 3, plan);
+        assert_eq!(sizes(&mut pages, "new.pdf"), size, "{plan}");
+    }
+}
+
+/// PDFium counts a page each time the file lists it, hayro once: one that PDFium cannot open, after
+/// it, is still that page when hayro measures and draws it, not the next.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn a_page_only_hayro_opens_after_one_listed_twice() {
+    let mut pages = engine();
+    let page = |kind: &str, size: &str| format!("<< /Type /{kind} /Parent 2 0 R /MediaBox [0 0 {size}] >>");
+    give(&mut pages, "a.pdf", &pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R 3 0 R 4 0 R 5 0 R] /Count 4 >>".into(),
+        page("Page", "300 200"),
+        page("Made", "100 400"),
+        page("Page", "500 100"),
+    ]));
+    assert_eq!(sizes(&mut pages, "a.pdf"), [(300.0, 200.0), (300.0, 200.0), (100.0, 400.0), (500.0, 100.0)]);
+    let Answer::Image { width, height, engine, .. } = pages.render(Path::new("a.pdf"), 2, 400, None) else { panic!("not drawn") };
+    assert_eq!((width, height, engine), (100, 400, "hayro"));
+}
+
 /// A plan is read as it is written, and nothing near it.
 #[test]
 fn plans_are_read() {

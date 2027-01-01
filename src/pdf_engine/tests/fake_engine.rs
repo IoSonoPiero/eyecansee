@@ -127,12 +127,22 @@ struct Files(std::collections::HashMap<Vec<u8>, Vec<u8>>);
 /// - `given-never`: never has the file;
 /// - `given-ends`: ends when it is given a file, without reading its bytes;
 /// - `given-deaf`: as `given` for a file of 3 bytes; the bytes of any other it never reads, and it does not end;
-/// - `given-nopdfium`: as `given`, but says its PDFium is not loaded.
+/// - `given-nopdfium`: as `given`, but says its PDFium is not loaded;
+/// - `given-ocr <n>`: as `given`, and protocol 4: its new PDF is said to have n pages, and its bytes
+///   are what was asked, the path and what came after it.
 fn given(mode: &str, asked: &Asked, input: &mut impl Read, files: &mut Files) -> Option<Vec<u8>> {
     let line = |s: String| Some(format!("{s}\n").into_bytes());
     let v2 = mode.starts_with("given");
     match asked.request {
         "protocol" if mode == "given-nopdfium" => line("protocol 2 0".into()),
+        "protocol" if mode.starts_with("given-ocr") => line(format!("protocol {}", asked.first)),
+        "searchable" if mode.starts_with("given-ocr") => {
+            let mut body = vec![0; asked.second.parse().ok()?];
+            input.read_exact(&mut body).ok()?;
+            let bytes = [format!("[{} ", asked.first).as_bytes(), asked.payload, b" ", &body, b"]"].concat();
+            Some([format!("pdf {} {} 0\n", mode.trim_start_matches("given-ocr "), bytes.len()).as_bytes(), &bytes].concat())
+        }
+        "letters" if mode.starts_with("given-ocr") => line(format!("letters 2 {}\n{} 0 100\n7 7 0", mode.trim_start_matches("given-ocr "), asked.first)),
         "protocol" if v2 => line("protocol 2".into()),
         "protocol" => line(format!("error request unknown request \"protocol {} 0\\n\"", asked.first)),
         "file" if mode == "given-ends" => std::process::exit(0),

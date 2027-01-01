@@ -14,6 +14,7 @@ use pdfium_render::prelude::*;
 use crate::{forms, inherit, layers};
 use crate::pages::{Bytes, MAX_FILE, Pages, Password};
 use crate::protocol::{Answer, Code};
+use crate::sheet::Sheet;
 
 /// Pages `first` to `last` of the file in their order, each turned `turn` quarters clockwise more
 /// than it is.
@@ -116,7 +117,7 @@ impl Pages {
     }
 }
 
-fn failed(why: &str) -> Answer {
+pub(crate) fn failed(why: &str) -> Answer {
     Answer::Error(Code::Write, why.into())
 }
 
@@ -187,7 +188,7 @@ fn as_meant(new: Vec<u8>, password: Option<&Password>, fields: &[forms::Field]) 
 
 /// `data`, a PDF of `pages` pages that `password` opens, with `sheets` alone; the bytes made are
 /// opened again (`checked`), with `was` what the original has on `sheets`.
-fn made(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, pages: u32, sheets: &[(u32, u8)], was: &Locked) -> Result<Vec<u8>, Answer> {
+pub(crate) fn made(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, pages: u32, sheets: &[(u32, u8)], was: &Locked) -> Result<Vec<u8>, Answer> {
     let moved = !sheets.is_sorted_by_key(|s| s.0);
     let own = if moved { inherit::own(data, password).map_err(failed)? } else { None };
     let data = own.as_deref().unwrap_or(data);
@@ -196,8 +197,11 @@ fn made(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, pages: 
     if raw.pages() != pages {
         return Err(failed("other pages when opened again"));
     }
-    for &(page, turn) in sheets.iter().filter(|(_, turn)| *turn != 0) {
-        raw.turn(page, turn)?;
+    // Where each goes, before any is turned: a page the file lists twice is one, and turns once.
+    let to = |&(page, turn): &(u32, u8)| Some((page, (Sheet::open(&raw, page)?.rotation() + turn) % 4));
+    let turned: Option<Vec<_>> = sheets.iter().filter(|s| s.1 != 0).map(to).collect();
+    for (page, to) in turned.ok_or_else(|| failed("a page to turn not opened"))? {
+        raw.turn(page, to)?;
     }
     raw.keep(pages, sheets)?;
     let bytes = raw.save(MAX_FILE)?;
@@ -223,14 +227,14 @@ fn checked(lib: &'static Pdfium, new: &[u8], password: Option<&Password>, pages:
 
 /// The revision of a file's encryption, and how many things are drawn on each of the pages asked
 /// (-1: not opened); `None` when it is not encrypted.
-type Locked = Option<(c_int, Vec<c_int>)>;
+pub(crate) type Locked = Option<(c_int, Vec<c_int>)>;
 
 /// A PDF opened by PDFium's own functions, closed at the end: pdfium-render keeps the handle of its
 /// documents to itself, and has nothing for signatures, moving pages or saving behind a limit.
-struct Raw<'a> {
-    b: &'static dyn PdfiumLibraryBindings,
+pub(crate) struct Raw<'a> {
+    pub(crate) b: &'static dyn PdfiumLibraryBindings,
     /// PDFium's `FPDF_DOCUMENT`, a type pdfium-render does not name outside; never null.
-    handle: *mut c_void,
+    pub(crate) handle: *mut c_void,
     /// What PDFium reads until the document is closed.
     _data: std::marker::PhantomData<&'a [u8]>,
 }
@@ -243,7 +247,7 @@ impl Drop for Raw<'_> {
 }
 
 impl<'a> Raw<'a> {
-    fn open(lib: &'static Pdfium, data: &'a [u8], password: Option<&Password>) -> Option<Self> {
+    pub(crate) fn open(lib: &'static Pdfium, data: &'a [u8], password: Option<&Password>) -> Option<Self> {
         let b = lib.bindings();
         // SAFETY: PDFium reads `data` until the document is closed, which `'a` outlives.
         let handle = unsafe { b.FPDF_LoadMemDocument64(data, password.map(Password::as_str)) };
@@ -256,7 +260,7 @@ impl<'a> Raw<'a> {
         unsafe { self.b.FPDF_GetFormType(self.handle.cast()) != 0 }
     }
 
-    fn pages(&self) -> u32 {
+    pub(crate) fn pages(&self) -> u32 {
         // SAFETY: the document is open.
         u32::try_from(unsafe { self.b.FPDF_GetPageCount(self.handle.cast()) }).unwrap_or(0)
     }
@@ -284,14 +288,14 @@ impl<'a> Raw<'a> {
     }
 
     /// `Locked` of `pages`, opened one at a time.
-    fn locked(&self, pages: impl Iterator<Item = u32>) -> Locked {
+    pub(crate) fn locked(&self, pages: impl Iterator<Item = u32>) -> Locked {
         // SAFETY: the document is open.
         let revision = unsafe { self.b.FPDF_GetSecurityHandlerRevision(self.handle.cast()) };
         (revision >= 0).then(|| (revision, pages.map(|p| self.drawn(p)).collect()))
     }
 
     /// How many things are drawn on `page`; -1 when it does not open.
-    fn drawn(&self, page: u32) -> c_int {
+    pub(crate) fn drawn(&self, page: u32) -> c_int {
         // SAFETY: the document is open; a page not opened (null) is not used, and the page is closed
         // before the document.
         unsafe {
@@ -305,8 +309,9 @@ impl<'a> Raw<'a> {
         }
     }
 
-    /// Page `page` turned `turn` quarters clockwise more than it is.
-    fn turn(&self, page: u32, turn: u8) -> Result<(), Answer> {
+    /// Page `page` turned `to` quarters clockwise, however it was.
+    fn turn(&self, page: u32, to: u8) -> Result<(), Answer> {
+        let to = c_int::from(to);
         // SAFETY: the document is open; a page not opened (null) is not used, and the page is closed
         // before the document.
         let done = unsafe {
@@ -314,7 +319,6 @@ impl<'a> Raw<'a> {
             if p.is_null() {
                 return Err(failed(&format!("page {page} not opened")));
             }
-            let to = (self.b.FPDFPage_GetRotation(p) + c_int::from(turn)) % 4;
             self.b.FPDFPage_SetRotation(p, to);
             let done = self.b.FPDFPage_GetRotation(p) == to;
             self.b.FPDF_ClosePage(p);
@@ -346,7 +350,7 @@ impl<'a> Raw<'a> {
     }
 
     /// The whole file as it is now, at most `most` bytes.
-    fn save(&self, most: u64) -> Result<Vec<u8>, Answer> {
+    pub(crate) fn save(&self, most: u64) -> Result<Vec<u8>, Answer> {
         let mut out = Out { version: 1, write: write_block, bytes: Vec::new(), most, full: false };
         // SAFETY: the document is open; `out` begins as PDFium's `FPDF_FILEWRITE` and lives until
         // the call returns, which alone uses it.

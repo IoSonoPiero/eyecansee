@@ -7,6 +7,7 @@
 //! added to the bytes in memory, as the layers have it (`layers::update`). Only for a file with a
 //! group under the first that has something to give: a move changes nothing in the others.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use hayro::hayro_syntax::Pdf;
@@ -81,6 +82,22 @@ impl<'a> Tree<'a> {
 pub fn pages(pdf: &Pdf) -> Option<Vec<(ObjRef, Dict<'_>)>> {
     let tree = Tree::of(pdf).filter(|t| t.counted)?;
     Some(tree.pages.into_iter().map(|(at, dict, _)| (at, dict)).collect())
+}
+
+/// Which of hayro's pages each page is: hayro lists once a page the file lists twice, PDFium each time.
+/// Empty when they cannot be followed: then the same of both.
+pub fn hayro_s(pdf: &Pdf) -> Vec<usize> {
+    let mut first = HashMap::new();
+    pages(pdf).unwrap_or_default().iter().map(|(at, _)| { let n = first.len(); *first.entry(*at).or_insert(n) }).collect()
+}
+
+/// A page, its dictionary, and the `/Resources` the groups above it give, as written there.
+pub type GivenPage<'a> = (ObjRef, Dict<'a>, Option<Rc<[u8]>>);
+
+/// `pages`, each with what its groups give.
+pub fn pages_given(pdf: &Pdf) -> Option<Vec<GivenPage<'_>>> {
+    let tree = Tree::of(pdf).filter(|t| t.counted)?;
+    Some(tree.pages.into_iter().map(|(at, dict, [resources, ..])| (at, dict, resources)).collect())
 }
 
 /// `data`, a PDF that `password` opens, with every page holding all it takes from the groups above

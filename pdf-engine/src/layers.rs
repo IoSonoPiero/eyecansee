@@ -283,6 +283,15 @@ pub(crate) struct Trailer {
     encrypt: Option<Vec<u8>>,
 }
 
+impl Trailer {
+    /// The first of `n` numbers no object of the file has, for those `update` is to add to it.
+    pub(crate) fn room(&mut self, n: usize) -> Option<u32> {
+        let first = u32::try_from(self.size).ok()?;
+        self.size = u64::from(first.checked_add(u32::try_from(n).ok()?)?);
+        Some(first)
+    }
+}
+
 fn position(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }

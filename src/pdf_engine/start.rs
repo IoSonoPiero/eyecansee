@@ -107,6 +107,7 @@ impl Engine {
             input: super::feed::Feed::new(input, self.wait).map_err(failed)?,
             said,
             given: None,
+            protocol: 1,
             asked: Default::default(),
             last: Instant::now(),
             start,
@@ -128,8 +129,8 @@ impl Engine {
         }
         match given::speaks_2(&mut r.input, &r.said, left()) {
             // Hayro alone in its box, PDFium outside it: the box is what is given up.
-            Ok(Some(false)) if r.child.boxed => return Err(container::Start::Unboxed("PDFium does not start there".into())),
-            Ok(Some(_)) => r.given = Some(given::Given::new()),
+            Ok(Some((_, false))) if r.child.boxed => return Err(container::Start::Unboxed("PDFium does not start there".into())),
+            Ok(Some((protocol, _))) => (r.protocol, r.given) = (protocol, Some(given::Given::new())),
             Ok(None) if r.child.boxed => return Err(container::Start::Unboxed("protocol 1, the paths".into())),
             Ok(None) => log!("pdf engine: protocol 1 (an older engine): it reads the files by their paths"),
             Err(e) if r.child.boxed => return Err(container::Start::Unboxed(e.1)),
