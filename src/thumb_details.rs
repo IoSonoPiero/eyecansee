@@ -76,11 +76,12 @@ pub struct Info {
 }
 
 impl Info {
-    /// From the bytes of an image whose thumbnail, upright, is `thumb` (width, height): the size
-    /// the file stores, turned as the thumbnail is, and the date taken. `decoded`: the size of the
-    /// picture decoded whole for its thumbnail, for the formats whose header is not read.
+    /// From the bytes of an image whose thumbnail, upright, is `thumb` (width, height): the size as it is
+    /// shown, by its EXIF, and by the thumbnail where `bytes` is a start without it, and the date taken.
+    /// `decoded`: the size of the picture decoded whole for its thumbnail, for the formats whose header
+    /// is not read.
     pub fn of(bytes: &[u8], name: &str, thumb: (u32, u32), decoded: Option<[u32; 2]>) -> Info {
-        let pixels = crate::decode::header(bytes, name).map(|h| upright(h.size, thumb)).or(decoded);
+        let pixels = crate::decode::header_shown(bytes, name).map(|h| upright(h.size, thumb)).or(decoded);
         let taken = crate::meta::taken(bytes);
         Info { pixels, taken, pages: pages_in(bytes, name), ..Info::default() }
     }
@@ -94,14 +95,33 @@ impl Info {
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::to_string(self).unwrap_or_default()
+        serde_json::to_string(&Kept { info: self.clone(), turned: true }).unwrap_or_default()
     }
 
     /// `None` also for a size of 0 pixels, kept for a video whose size was not found (0.79.0 and
-    /// before, `mpv::decoded_size`): never read, so it is read again.
+    /// before, `mpv::decoded_size`): never read, so it is read again. So is one almost square kept by
+    /// 0.80.0 and before, its sides maybe swapped (QUADR).
     pub fn from_json(s: &str) -> Option<Info> {
-        serde_json::from_str(s).ok().filter(|i: &Info| !i.pixels.is_some_and(|p| p.contains(&0)))
+        let Kept { info, turned } = serde_json::from_str(s).ok()?;
+        let wrong = |p: [u32; 2]| p.contains(&0) || (!turned && almost_square(p));
+        (!info.pixels.is_some_and(wrong)).then_some(info)
     }
+}
+
+/// `Info` as the cache keeps it.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    #[serde(flatten)]
+    info: Info,
+    /// The size was turned by the EXIF, not only as the thumbnail is.
+    #[serde(default)]
+    turned: bool,
+}
+
+/// Whether the thumbnail of a picture of this size is a square, though the picture is not.
+fn almost_square([w, h]: [u32; 2]) -> bool {
+    let (long, short, side) = (f64::from(w.max(h)), f64::from(w.min(h)), f64::from(crate::loader::THUMB_SIDE));
+    w != h && long > side && (short * side / long).round() == side
 }
 
 /// The pages of the TIFF `bytes` called `name`, a whole file or its start; `None` when it is not a
@@ -116,9 +136,9 @@ pub(crate) fn pages_in(bytes: &[u8], name: &str) -> Option<u32> {
     }
 }
 
-/// `stored` swapped when the thumbnail is the other way round (portrait against landscape).
-fn upright(stored: [u32; 2], (tw, th): (u32, u32)) -> [u32; 2] {
-    let [w, h] = stored;
+/// `size` swapped when the thumbnail is the other way round (portrait against landscape).
+fn upright(size: [u32; 2], (tw, th): (u32, u32)) -> [u32; 2] {
+    let [w, h] = size;
     if w != h && tw != th && (w > h) != (tw > th) { [h, w] } else { [w, h] }
 }
 

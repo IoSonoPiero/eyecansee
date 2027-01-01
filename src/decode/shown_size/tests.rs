@@ -153,6 +153,29 @@ fn a_jpeg_xl_is_turned_once() {
     }
 }
 
+/// QUADR: a photo almost square, turned by its EXIF: its thumbnail is square, and does not tell which side is
+/// the longer one. What the cache kept of one before, maybe swapped, is read again.
+#[test]
+fn almost_square_photos_turned_by_their_exif() {
+    use crate::thumb_details::Info;
+    let img = image::RgbImage::from_fn(600, 599, |x, y| image::Rgb([(x / 4) as u8, (y / 4) as u8, 90]));
+    for (o, size) in [(1, [600, 599]), (3, [600, 599]), (6, [599, 600]), (8, [599, 600])] {
+        let mut bytes = Vec::new();
+        let mut e = image::codecs::jpeg::JpegEncoder::new(&mut bytes);
+        image::ImageEncoder::set_exif_metadata(&mut e, exif_block(o, None)).unwrap();
+        image::ImageEncoder::write_image(e, &img, 600, 599, image::ExtendedColorType::Rgb8).unwrap();
+        let (thumb, _) = crate::decode::thumbnail_sized(&bytes, "a.jpg", crate::loader::THUMB_SIDE).unwrap();
+        assert_eq!(thumb.width(), thumb.height(), "the thumbnail tells them apart");
+        say(&bytes, "a.jpg", size, &format!("orientation {o}"));
+        let info = Info::of(&bytes, "a.jpg", (thumb.width(), thumb.height()), None);
+        assert_eq!(Info::from_json(&info.to_json()), Some(info), "orientation {o}: read again each time");
+    }
+    assert_eq!(Info::from_json(r#"{"pixels":[4000,3999]}"#), None, "kept as it was before");
+    for sure in ["[4000,4000]", "[4000,3000]", "[200,199]"] {
+        assert!(Info::from_json(&format!(r#"{{"pixels":{sure}}}"#)).is_some(), "{sure} read again");
+    }
+}
+
 /// A name that is not of what is inside: the size is of the picture shown.
 #[test]
 fn under_another_name() {
