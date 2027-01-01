@@ -1,6 +1,6 @@
 [package]
 name = "eyecansee"
-version = "0.80.0"
+version = "0.81.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A multimedia manager for Linux and Windows. One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are."
