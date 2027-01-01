@@ -18,8 +18,10 @@ struct Screen {
     focus: accesskit::NodeId,
     /// The texts painted in the last frame.
     texts: Vec<String>,
-    /// The boxes of the two columns, in the last frame.
-    boxes: Vec<egui::Rect>,
+    /// Where each of them is.
+    places: Vec<egui::Rect>,
+    /// How wide the page is.
+    width: f32,
     /// The clock, in seconds: still between the frames, so that how long the disk takes does not tell a
     /// double click from two.
     now: f64,
@@ -39,13 +41,13 @@ impl Screen {
         ctx.set_fonts(crate::fonts::fonts());
         ctx.enable_accesskit();
         let dir = languages.dir().to_path_buf();
-        let mut s = Screen { ctx, tab: Tab::with(languages), downloads: Downloads::default(), i18n: I18n::new("it"), nodes: Vec::new(), focus: accesskit::NodeId(0), texts: Vec::new(), boxes: Vec::new(), now: 1.0, dir };
+        let mut s = Screen { ctx, tab: Tab::with(languages), downloads: Downloads::default(), i18n: I18n::new("it"), nodes: Vec::new(), focus: accesskit::NodeId(0), texts: Vec::new(), places: Vec::new(), width: 572.0, now: 1.0, dir };
         s.settle();
         s
     }
 
     fn frame(&mut self, events: Vec<egui::Event>) {
-        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(572.0, 415.0))), time: Some(self.now), events, ..Default::default() };
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(self.width, 415.0))), time: Some(self.now), events, ..Default::default() };
         self.now += 1e-6;
         let (tab, downloads, i18n) = (&mut self.tab, &mut self.downloads, &self.i18n);
         let mut out = self.ctx.run_ui(input, |ui| tab.ui(ui, downloads, i18n));
@@ -53,17 +55,16 @@ impl Screen {
         let told = out.platform_output.accesskit_update.take().expect("no accessibility tree");
         (self.nodes, self.focus) = (told.nodes, told.focus);
         self.texts.clear();
+        self.places.clear();
         for c in &out.shapes {
             if let egui::Shape::Text(t) = &c.shape
                 && c.clip_rect.intersects(t.visual_bounding_rect())
             {
                 assert!(!t.galley.elided, "cut: {:?}", t.galley.text());
                 self.texts.push(t.galley.text().to_string());
+                self.places.push(t.visual_bounding_rect());
             }
         }
-        // Drawn together, the last over the rows.
-        let boxes = out.shapes.iter().rev().find_map(|c| if let egui::Shape::Vec(v) = &c.shape { Some(v) } else { None });
-        self.boxes = boxes.into_iter().flatten().filter_map(|s| if let egui::Shape::Rect(r) = s { Some(r.rect) } else { None }).collect();
     }
 
     /// Frames until no download is under way and the disk was read after the last.
@@ -110,7 +111,7 @@ impl Screen {
 
     /// The names seen, from the top, without what is in the columns.
     fn names(&self) -> Vec<&str> {
-        self.texts.iter().map(String::as_str).filter(|t| t.starts_with(char::is_uppercase) && !["Cerca una lingua…", "Lingua", "Alfabeto", "Veloce", "Migliore", "Scarica", "Togli", "Aggiorna", "Annulla"].contains(t)).collect()
+        self.texts.iter().map(String::as_str).filter(|t| t.starts_with(char::is_uppercase) && !["Cerca una lingua…", "Lingua", "Alfabeto", "Veloce", "Migliore"].contains(t)).collect()
     }
 
     fn filter(&mut self, text: &str) {
@@ -119,15 +120,21 @@ impl Screen {
         self.frame(Vec::new());
     }
 
-    /// The names of the buttons, for a screen reader, from the top.
+    /// The cells to press, from the top: their places, and their names for a screen reader.
+    fn cells(&self) -> Vec<(egui::Rect, String)> {
+        let rect = |b: accesskit::Rect| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+        let mut found: Vec<_> = self.nodes.iter().filter(|(_, n)| n.role() == accesskit::Role::Button).filter_map(|(_, n)| Some((rect(n.bounds()?), n.label()?.to_string()))).collect();
+        found.sort_by(|(a, _), (b, _)| (a.top(), a.left()).partial_cmp(&(b.top(), b.left())).unwrap());
+        found
+    }
+
+    /// The names of the cells to press, from the top, without the sizes.
     fn buttons(&self) -> Vec<String> {
-        let mut found: Vec<_> = self.nodes.iter().filter(|(_, n)| n.role() == accesskit::Role::Button).filter_map(|(_, n)| Some((n.bounds()?, n.label()?.to_string()))).collect();
-        found.sort_by(|(a, _), (b, _)| (a.y0, a.x0).partial_cmp(&(b.y0, b.x0)).unwrap());
-        found.into_iter().map(|(_, name)| name).collect()
+        self.cells().iter().map(|(_, name)| unsized_name(name).to_string()).collect()
     }
 
     fn center(&self, name: &str) -> egui::Pos2 {
-        let node = self.nodes.iter().find(|(_, n)| n.label() == Some(name));
+        let node = self.nodes.iter().find(|(_, n)| n.label().map(unsized_name) == Some(name));
         let b = node.and_then(|(_, n)| n.bounds()).unwrap_or_else(|| panic!("no {name:?} among {:?}", self.buttons()));
         egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
     }
@@ -160,7 +167,7 @@ impl Screen {
 
     /// The keyboard brought to the button `name` with Tab; its id.
     fn focus(&mut self, name: &str) -> accesskit::NodeId {
-        let id = self.nodes.iter().find(|(_, n)| n.label() == Some(name)).expect("no such button").0;
+        let id = self.nodes.iter().find(|(_, n)| n.label().map(unsized_name) == Some(name)).expect("no such button").0;
         for _ in 0..20 {
             if self.focus == id {
                 return id;
@@ -189,6 +196,11 @@ impl Screen {
     }
 }
 
+/// The name of a cell without the size, which is at its end.
+fn unsized_name(name: &str) -> &str {
+    name.strip_suffix(')').and_then(|n| n.rsplit_once(" (")).map_or(name, |(n, _)| n)
+}
+
 /// What was asked of the release, the list too.
 fn asked(release: &Release) -> Vec<String> {
     std::mem::take(&mut *release.asked.lock().unwrap())
@@ -200,7 +212,7 @@ fn asked(release: &Release) -> Vec<String> {
 fn opening_asks_nothing_of_the_network() {
     let (l, release) = made_up("tab-opens");
     let mut s = Screen::open(l.including_day_1());
-    assert_eq!(s.buttons(), ["Scarica Bengalese, migliore", "Scarica Inglese, migliore", "Scarica Italiano, veloce", "Scarica Malayalam, migliore", "Scarica Alfabeto: Latino, veloce"]);
+    assert_eq!(s.buttons(), ["Scarica Bengalese, Migliore", "Scarica Inglese, Migliore", "Scarica Italiano, Veloce", "Scarica Malayalam, Migliore", "Scarica Alfabeto: Latino, Veloce"]);
     let size = |key: Key| s.tab.files.as_ref().unwrap()[&key].1;
     assert_eq!(size((Quality::Best, "ben")), size((Quality::Best, "eng")) * 2, "two files as long");
     for text in ["Lingua", "Veloce", "Migliore", "Afrikaans"] {
@@ -226,7 +238,7 @@ fn the_filter_finds_languages_and_alphabets() {
     s.frame(vec![egui::Event::Text("ital".into())]);
     s.frame(Vec::new());
     assert!(s.says("Italiano") && s.says("Italiano (antico)") && !s.says("Inglese") && !s.says(title), "{:?}", s.texts);
-    assert_eq!(s.buttons(), ["Scarica Italiano, veloce"]);
+    assert_eq!(s.buttons(), ["Scarica Italiano, Veloce"]);
     s.filter("latin");
     assert!(s.says(title) && s.says("Latino") && !s.says("Italiano"), "{:?}", s.texts);
     s.filter("greco");
@@ -242,36 +254,36 @@ fn a_language_comes_and_goes() {
     let (l, release) = made_up("tab-goes");
     let mut s = Screen::open(l.including_day_1());
     s.filter("bengalese");
-    s.click("Scarica Bengalese, migliore");
+    s.click("Scarica Bengalese, Migliore");
     s.settle();
     assert_eq!(asked(&release), ["ocr-languages.txt.minisig", "ocr-languages.txt", "eng.best.traineddata", "ben.best.traineddata"]);
-    assert!(s.downloads.languages.is_empty() && s.says("scaricata"), "{:?}", s.texts);
-    assert_eq!(s.buttons(), ["Togli Bengalese, migliore"]);
+    assert!(s.downloads.languages.is_empty());
+    assert_eq!(s.buttons(), ["Togli Bengalese, Migliore"]);
     s.filter("inglese");
-    s.click("Togli Inglese, migliore");
+    s.click("Togli Inglese, Migliore");
     s.settle();
     assert!(s.says("Non si può togliere: serve a Bengalese."), "{:?}", s.texts);
-    assert_eq!(s.buttons(), ["Togli Inglese, migliore"]);
+    assert_eq!(s.buttons(), ["Togli Inglese, Migliore"]);
 
     release.publish(&day_2(), SIGNED_2, 2);
     s.filter("ital");
-    s.click("Scarica Italiano, veloce");
+    s.click("Scarica Italiano, Veloce");
     s.settle();
     assert!(!s.says("Non si può togliere: serve a Bengalese."));
     // That download brought the new list: the English on the disk is now the older one.
     s.filter("inglese");
-    assert_eq!(s.buttons(), ["Aggiorna Inglese, migliore", "Togli Inglese, migliore"]);
-    s.click("Aggiorna Inglese, migliore");
+    assert_eq!(s.buttons(), ["Aggiorna Inglese, Migliore", "Togli Inglese, Migliore"]);
+    s.click("Aggiorna Inglese, Migliore");
     s.settle();
-    assert_eq!(s.buttons(), ["Togli Inglese, migliore"]);
+    assert_eq!(s.buttons(), ["Togli Inglese, Migliore"]);
     s.filter("bengalese");
-    s.click("Togli Bengalese, migliore");
+    s.click("Togli Bengalese, Migliore");
     s.settle();
-    assert_eq!(s.buttons(), ["Scarica Bengalese, migliore"]);
+    assert_eq!(s.buttons(), ["Scarica Bengalese, Migliore"]);
     s.filter("inglese");
-    s.click("Togli Inglese, migliore");
+    s.click("Togli Inglese, Migliore");
     s.settle();
-    assert_eq!(s.buttons(), ["Scarica Inglese, migliore"]);
+    assert_eq!(s.buttons(), ["Scarica Inglese, Migliore"]);
 }
 
 /// The second click of a double one does not undo the first: Download does not become Remove, nor Remove
@@ -281,7 +293,7 @@ fn a_double_click_is_pressed_once() {
     let (l, release) = made_up("tab-double");
     let mut s = Screen::open(l.including_day_1());
     s.filter("malay");
-    let (download, remove) = ("Scarica Malayalam, migliore", "Togli Malayalam, migliore");
+    let (download, remove) = ("Scarica Malayalam, Migliore", "Togli Malayalam, Migliore");
     s.click(download);
     s.settle();
     s.again(remove);
@@ -301,7 +313,7 @@ fn a_key_held_down_is_pressed_once() {
     let (l, release) = made_up("tab-held");
     let mut s = Screen::open(l.including_day_1());
     s.filter("latin");
-    let (download, remove) = ("Scarica Alfabeto: Latino, veloce", "Togli Alfabeto: Latino, veloce");
+    let (download, remove) = ("Scarica Alfabeto: Latino, Veloce", "Togli Alfabeto: Latino, Veloce");
     let id = s.focus(download);
     for after in [remove, download] {
         asked(&release);
@@ -332,7 +344,7 @@ fn cancel_stops_a_language() {
     let mut s = Screen::open(l.including_day_1());
     let file = "ita.fast.traineddata";
     s.filter("ital");
-    let (download, cancel, update, remove) = ("Scarica Italiano, veloce", "Annulla Italiano, veloce", "Aggiorna Italiano, veloce", "Togli Italiano, veloce");
+    let (download, cancel, update, remove) = ("Scarica Italiano, Veloce", "Annulla lo scaricamento di Italiano, Veloce", "Aggiorna Italiano, Veloce", "Togli Italiano, Veloce");
     let half_way = |s: &Screen| s.downloads.languages.first().is_some_and(|f| f.download.done.load(Ordering::Relaxed) == 3);
     let gone = |part: &std::path::Path| Wait::new().until("the files aside gone", || !part.exists());
     release.silence(&[file]);
@@ -353,7 +365,7 @@ fn cancel_stops_a_language() {
     s.settle();
     release.publish(&day_2(), SIGNED_2, 2);
     s.filter("latin");
-    s.click("Scarica Alfabeto: Latino, veloce");
+    s.click("Scarica Alfabeto: Latino, Veloce");
     s.settle();
     s.filter("ital");
     assert_eq!(s.buttons(), [update, remove]);
@@ -392,14 +404,14 @@ fn cancel_stops_a_language() {
 fn a_click_after_update_removes_nothing() {
     let (l, release) = made_up("tab-update");
     let mut s = Screen::open(l.including_day_1());
-    let (cancel, update, remove) = ("Annulla Italiano, veloce", "Aggiorna Italiano, veloce", "Togli Italiano, veloce");
+    let (cancel, update, remove) = ("Annulla lo scaricamento di Italiano, Veloce", "Aggiorna Italiano, Veloce", "Togli Italiano, Veloce");
     s.filter("ital");
-    s.click("Scarica Italiano, veloce");
+    s.click("Scarica Italiano, Veloce");
     s.settle();
     release.publish(&day_2(), SIGNED_2, 2);
     // The new list arrives with another language.
     s.filter("latin");
-    s.click("Scarica Alfabeto: Latino, veloce");
+    s.click("Scarica Alfabeto: Latino, Veloce");
     s.settle();
     s.filter("ital");
     release.silence(&["ita.fast.traineddata"]);
@@ -421,23 +433,23 @@ fn a_late_cancel_removes_nothing() {
     let (l, _release) = made_up("tab-late");
     let mut s = Screen::open(l.including_day_1());
     s.filter("ital");
-    s.click("Scarica Italiano, veloce");
+    s.click("Scarica Italiano, Veloce");
     s.settle();
     // As if it was still under way, and ended now.
     let d = Arc::new(Download::default());
     s.downloads.languages.push(Flight { key: (Quality::Fast, "ita"), total: 200, download: d.clone(), seen: false });
     s.now += 5.0;
     s.frame(Vec::new());
-    assert_eq!(s.buttons(), ["Annulla Italiano, veloce"]);
+    assert_eq!(s.buttons(), ["Annulla lo scaricamento di Italiano, Veloce"]);
     s.now += 5.0;
     *d.result.lock().unwrap() = Some(Ok(()));
     s.settle();
-    s.again("Togli Italiano, veloce");
+    s.again("Togli Italiano, Veloce");
     s.settle();
-    assert_eq!(s.buttons(), ["Togli Italiano, veloce"]);
-    s.click("Togli Italiano, veloce");
+    assert_eq!(s.buttons(), ["Togli Italiano, Veloce"]);
+    s.click("Togli Italiano, Veloce");
     s.settle();
-    assert_eq!(s.buttons(), ["Scarica Italiano, veloce"]);
+    assert_eq!(s.buttons(), ["Scarica Italiano, Veloce"]);
 }
 
 /// What was here when the tab opened is at the top, under its title, alphabets too and named as such. A
@@ -448,7 +460,7 @@ fn rows_stay_in_their_place() {
     let mut s = Screen::open(l.including_day_1());
     let first = |s: &Screen, n: usize| s.names().into_iter().take(n).map(str::to_string).collect::<Vec<_>>();
     assert_eq!(first(&s, 2), ["Afrikaans", "Albanese"]);
-    for (filter, button) in [("ital", "Scarica Italiano, veloce"), ("latin", "Scarica Alfabeto: Latino, veloce"), ("bengalese", "Scarica Bengalese, migliore")] {
+    for (filter, button) in [("ital", "Scarica Italiano, Veloce"), ("latin", "Scarica Alfabeto: Latino, Veloce"), ("bengalese", "Scarica Bengalese, Migliore")] {
         s.filter(filter);
         s.click(button);
         s.settle();
@@ -463,7 +475,7 @@ fn rows_stay_in_their_place() {
     assert_eq!(first(&s, 7), here);
     s.filter("ital");
     assert_eq!(s.names(), ["Scaricate", "Italiano", "Altre lingue", "Italiano (antico)"]);
-    s.click("Togli Italiano, veloce");
+    s.click("Togli Italiano, Veloce");
     s.settle();
     assert_eq!(s.names(), ["Scaricate", "Italiano", "Altre lingue", "Italiano (antico)"]);
     s.filter("");
@@ -533,14 +545,15 @@ fn the_engine_is_offered_while_it_is_missing() {
     assert!(h.visible("Cerca una lingua…"));
 }
 
-/// The longest names are whole, on two lines where one has no room for them, in their column and apart from
-/// each other; also as alphabets among the languages already here.
+/// The longest names are whole, on more lines in a page too narrow for them, in their column and apart
+/// from each other; also as alphabets among the languages already here.
 #[test]
 fn long_names_are_whole() {
     let (l, _release) = made_up("tab-long");
     let mut s = Screen::open(l.including_day_1());
     s.i18n = I18n::new("en");
-    for here in [false, true] {
+    for (here, width) in [(false, 572.0), (true, 572.0), (false, 400.0), (true, 400.0)] {
+        s.width = width;
         s.tab.here = here.then(|| vec!["script-HanS_vert", "script-HanT_vert"]);
         s.filter("vertical");
         let bounds = |text: &str| s.nodes.iter().find(|(_, n)| n.value() == Some(text)).and_then(|(_, n)| n.bounds()).unwrap_or_else(|| panic!("no {text:?} in {:?}", s.texts));
@@ -548,8 +561,7 @@ fn long_names_are_whole() {
         let names = ["Chinese (Simplified, Vertical)", "Chinese (Traditional, Vertical)"].map(|n| bounds(&if here { format!("Alphabet: {n}") } else { n.into() }));
         assert!(names.iter().all(|b| b.x1 < fast.x0), "{names:?} over {fast:?}");
         assert!(names[0].y1 <= names[1].y0, "{names:?}");
-        // In this window one line has room for them without "Alphabet".
-        assert_eq!(names[0].y1 - names[0].y0 > 1.5 * (fast.y1 - fast.y0), here, "{names:?}");
+        assert_eq!(names[0].y1 - names[0].y0 > 1.5 * (fast.y1 - fast.y0), width == 400.0, "{names:?}");
     }
 }
 
@@ -561,22 +573,22 @@ fn a_failed_download_says_why() {
     let mut s = Screen::open(l.including_day_1().without_network());
     let why = "Scaricamento non riuscito: controlla la connessione a internet.";
     s.filter("malay");
-    s.click("Scarica Malayalam, migliore");
+    s.click("Scarica Malayalam, Migliore");
     s.settle();
     assert!(s.says(why), "{:?}", s.texts);
-    assert_eq!(s.buttons(), ["Scarica Malayalam, migliore"]);
+    assert_eq!(s.buttons(), ["Scarica Malayalam, Migliore"]);
     s.reopen();
     assert!(s.says(why), "{:?}", s.texts);
 }
 
-/// Under way: the bar with how far it is, and Cancel; the keyboard that pressed Download is on it, and on
-/// the button of the end.
+/// Under way the cell says how far it is, and cancels; the keyboard that pressed Download stays on it, and
+/// is there at the end.
 #[test]
 fn a_download_under_way() {
     let (l, _release) = made_up("tab-runs");
     let mut s = Screen::open(l.including_day_1());
     s.filter("ital");
-    let name = "Scarica Italiano, veloce";
+    let name = "Scarica Italiano, Veloce";
     let id = s.focus(name);
     // A download that goes on until the test ends it.
     let d = Arc::new(Download::default());
@@ -586,9 +598,9 @@ fn a_download_under_way() {
         s.frame(Vec::new());
     }
     assert!(s.downloads.languages[0].running() && s.says("45%"), "{:?}", s.texts);
-    assert_eq!(s.buttons(), ["Annulla Italiano, veloce"]);
+    assert_eq!(s.buttons(), ["Annulla lo scaricamento di Italiano, Veloce"]);
     assert_eq!(s.focus, id, "the keyboard left the language");
-    assert!(s.nodes.iter().any(|(_, n)| n.value().or(n.label()) == Some("Italiano, veloce: Scaricamento: 90\u{a0}byte di 200\u{a0}byte")), "{:?}", s.nodes);
+    assert!(s.nodes.iter().any(|(i, n)| *i == id && n.description() == Some("Scaricamento: 90\u{a0}byte di 200\u{a0}byte")), "{:?}", s.nodes);
     // It ends with an error: its button is back, with the keyboard on it.
     *d.result.lock().unwrap() = Some(Err("x".into()));
     s.settle();
@@ -608,10 +620,10 @@ fn the_disk_is_not_read_at_every_frame() {
         s.frame(Vec::new());
         assert!(s.tab.reading.is_none());
     }
-    assert_eq!(s.buttons(), ["Scarica Italiano, veloce"]);
+    assert_eq!(s.buttons(), ["Scarica Italiano, Veloce"]);
     s.tab.again = true;
     s.settle();
-    assert_eq!(s.buttons(), ["Aggiorna Italiano, veloce", "Togli Italiano, veloce"]);
+    assert_eq!(s.buttons(), ["Aggiorna Italiano, Veloce", "Togli Italiano, Veloce"]);
 }
 
 /// A removal while a download goes on, here or in another window, is refused and says so.
@@ -626,58 +638,102 @@ fn nothing_is_removed_during_a_download() {
     }
 }
 
-/// In both languages the texts of the columns have their room, the longest names are cut and not
-/// drawn over them, and nothing goes past the page.
+/// The two versions of a language are here together, beside each other on its row. The check of one
+/// removes that one only, with a click or with Space.
 #[test]
-fn nothing_goes_over_the_columns() {
-    let (l, _release) = made_up("tab-room");
+fn the_two_versions_together() {
+    let (l, _release) = made_up("tab-both");
+    // Made up, and not in the list: what is there is good.
+    let best = l.folder(Quality::Best).join("ita.traineddata");
+    std::fs::create_dir_all(best.parent().unwrap()).unwrap();
+    std::fs::write(&best, b"made-up").unwrap();
     let mut s = Screen::open(l.including_day_1());
-    for lang in ["it", "en"] {
-        s.i18n = I18n::new(lang);
-        s.filter("");
-        s.filter("a");
-        let (ctx, i18n) = (s.ctx.clone(), &s.i18n);
-        crate::addons_ui::tests::frame(&ctx, Vec::new(), |ui| {
-            let look = Look::new(ui, i18n);
-            let (name, columns) = look.split(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(556.0, ROW)));
-            assert!(name.width() > 150.0, "{lang}: {} points for the names", name.width());
-            assert!(name.right() < columns[0].left() && columns[0].right() < columns[1].left(), "{lang}");
-        });
-    }
+    s.filter("ital");
+    assert_eq!(s.buttons(), ["Scarica Italiano, Veloce", "Togli Italiano, Migliore"]);
+    s.click("Scarica Italiano, Veloce");
+    s.settle();
+    assert_eq!(s.buttons(), ["Togli Italiano, Veloce", "Togli Italiano, Migliore"]);
+    let [(a, _), (b, _)] = s.cells()[..] else { unreachable!() };
+    assert_eq!((a.y_range(), a.size()), (b.y_range(), b.size()));
+    assert!(a.right() < b.left(), "{a:?} over {b:?}");
+    s.click("Togli Italiano, Veloce");
+    s.settle();
+    assert_eq!(s.buttons(), ["Scarica Italiano, Veloce", "Togli Italiano, Migliore"]);
+    assert!(best.is_file());
+    s.focus("Togli Italiano, Migliore");
+    s.now += 1.0;
+    s.key(egui::Key::Space, true, false);
+    s.key(egui::Key::Space, false, false);
+    s.settle();
+    assert_eq!(s.buttons(), ["Scarica Italiano, Veloce"]);
+    assert!(!best.exists());
 }
 
-/// Fast and Best are two boxes apart from each other, and in every row, whatever its state, what is said
-/// of a file is in the box of its button, next to it.
+/// Each state of a cell: its name for a screen reader, in both languages, and what it shows, inside it.
+/// Its edges are always the same, and the ✕ of a download does not move as it goes on.
 #[test]
-fn each_version_is_in_its_box() {
-    let (l, _release) = made_up("tab-boxes");
+fn each_state_of_a_cell() {
+    let (l, _release) = made_up("tab-states");
     let mut s = Screen::open(l.including_day_1());
-    // Made-up sizes, from the shortest to the widest.
-    for (lang, filter) in [("it", "ital"), ("en", "ital")] {
+    let key = (Quality::Fast, "ita");
+    let total: u64 = 200 << 20;
+    for (lang, [download, remove, update, cancel]) in [
+        ("it", ["Scarica Italiano, Veloce", "Togli Italiano, Veloce", "Aggiorna Italiano, Veloce", "Annulla lo scaricamento di Italiano, Veloce"]),
+        ("en", ["Download Italian, Fast", "Remove Italian, Fast", "Update Italian, Fast", "Cancel the download of Italian, Fast"]),
+    ] {
         s.i18n = I18n::new(lang);
-        for state in [State::Missing, State::Ready] {
-            for bytes in [1, 200 << 20] {
-                for code in ["ita", "ita_old"] {
-                    for quality in [Quality::Fast, Quality::Best] {
-                        s.tab.files.as_mut().unwrap().insert((quality, code), (state, bytes));
-                    }
+        let [small, large] = [1, total].map(|n| crate::human::size(&s.i18n, n));
+        let running = |percent: u64| Some(total * percent / 100);
+        let mut edges = None;
+        for (state, bytes, done, names, text) in [
+            (State::Missing, 1, None, vec![format!("{download} ({small})")], small.as_str()),
+            (State::Missing, total, None, vec![format!("{download} ({large})")], &large),
+            (State::Ready, 0, None, vec![remove.into()], ""),
+            (State::Older, total, None, vec![update.into(), remove.into()], ""),
+            (State::Missing, total, running(0), vec![cancel.into()], "0%"),
+            (State::Older, total, running(50), vec![cancel.into()], "50%"),
+            (State::Missing, total, running(100), vec![cancel.into()], "100%"),
+        ] {
+            for trouble in [false, true] {
+                s.tab.files.as_mut().unwrap().insert(key, (state, bytes));
+                s.tab.kept = trouble.then(|| (key, "made-up".to_string())).into_iter().collect();
+                s.downloads.languages.clear();
+                if let Some(n) = done {
+                    s.downloads.languages.push(Flight { total, ..Flight::forever() });
+                    s.downloads.languages[0].download.done.store(n, Ordering::Relaxed);
                 }
-                s.filter(filter);
-                let said = if state == State::Ready { s.i18n.t("opt-ocr-downloaded") } else { crate::human::size(&s.i18n, bytes) };
-                let [fast, best] = s.boxes[..] else { panic!("{lang}: the boxes are {:?}", s.boxes) };
-                assert!(fast.right() + 8.0 <= best.left(), "{lang}: {fast:?} and {best:?} touch");
-                let found = |role, is: &dyn Fn(&accesskit::Node) -> bool| s.nodes.iter().filter(|(_, n)| n.role() == role && is(n)).filter_map(|(_, n)| n.bounds()).map(|b| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))).collect::<Vec<_>>();
-                let buttons = found(accesskit::Role::Button, &|_| true);
-                let texts = found(accesskit::Role::Label, &|n| n.value() == Some(said.as_str()));
-                assert_eq!((buttons.len(), texts.len()), (4, 4), "{lang}, {said}: two rows of two");
-                for b in &buttons {
-                    let inside = [fast, best].into_iter().find(|f| f.contains_rect(*b)).unwrap_or_else(|| panic!("{lang}: {b:?} out of {fast:?} and {best:?}"));
-                    let own: Vec<_> = texts.iter().filter(|t| inside.contains_rect(**t) && b.y_range().contains(t.center().y)).collect();
-                    assert!(own.len() == 1 && (0.0..=GAP + 1.0).contains(&(b.left() - own[0].right())), "{lang}, {said}: {own:?} beside {b:?}");
-                }
+                s.filter("ital");
+                let cells = s.cells();
+                assert_eq!(cells.iter().map(|(_, n)| n).collect::<Vec<_>>(), names.iter().collect::<Vec<_>>(), "{lang}");
+                let cell = cells.iter().map(|(r, _)| *r).reduce(|a, b| a | b).unwrap();
+                assert_eq!(*edges.get_or_insert(cell), cell, "{lang}: {names:?} moved the edges");
+                let inside: Vec<_> = s.texts.iter().zip(&s.places).filter(|(_, r)| r.intersects(cell)).collect();
+                let whole = inside.iter().all(|(_, r)| cell.contains_rect(**r));
+                assert!(whole && inside.iter().map(|(t, _)| t.as_str()).eq((!text.is_empty()).then_some(text)), "{lang}, {names:?}: {inside:?} in {cell:?}");
             }
         }
     }
+}
+
+/// Under the pointer a cell says what it does, and how far a download is.
+#[test]
+fn the_pointer_says_what_a_cell_does() {
+    let (l, _release) = made_up("tab-pointer");
+    let mut s = Screen::open(l.including_day_1());
+    s.filter("ital");
+    let point = |s: &mut Screen| {
+        let pos = s.cells()[0].0.center();
+        s.frame(vec![egui::Event::PointerMoved(pos)]);
+        for _ in 0..3 {
+            s.now += 1.0;
+            s.frame(Vec::new());
+        }
+    };
+    point(&mut s);
+    assert!(s.texts.iter().any(|t| t.starts_with("Scarica Italiano, Veloce (")), "{:?}", s.texts);
+    s.downloads.languages.push(Flight { total: 200, ..Flight::forever() });
+    point(&mut s);
+    assert!(s.says("Annulla lo scaricamento di Italiano, Veloce\nScaricamento: 0\u{a0}byte di 200\u{a0}byte"), "{:?}", s.texts);
 }
 
 /// The window of the Options is as large on this tab as on the others, in both languages, and in the

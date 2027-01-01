@@ -1219,20 +1219,22 @@ opt-log-now = Questa sessione scrive il registro in { $file }
 opt-log-folder = Apri la cartella dei registri
 opt-addons-text = Si scaricano solo se li vuoi.
     Ognuno ti viene proposto anche quando serve.
-# Options > OCR: the heads of the columns of the languages, and a file already here.
+# Options > OCR: the heads of the columns of the languages.
 opt-ocr-search = Cerca una lingua…
 opt-ocr-language = Lingua
 opt-ocr-alphabet = Alfabeto
 opt-ocr-fast = Veloce
 opt-ocr-best = Migliore
-opt-ocr-downloaded = scaricata
 # The two groups of the languages, when some are already here.
 opt-ocr-here = Scaricate
 opt-ocr-others = Altre lingue
 opt-ocr-alphabets = Non trovi la lingua? Scegli l'alfabeto
 opt-ocr-needed = Non si può togliere: serve a { $languages }.
-# For a screen reader, a button and its row and column: "Scarica Italiano, veloce".
-opt-ocr-button = { $button } { $language }, { $quality }
+# What a cell of the table does, under the pointer and for a screen reader: "Scarica Italiano, Veloce (2,6 MB)".
+opt-ocr-download = Scarica { $language }, { $quality } ({ $size })
+opt-ocr-remove = Togli { $language }, { $quality }
+opt-ocr-update = Aggiorna { $language }, { $quality }
+opt-ocr-cancel = Annulla lo scaricamento di { $language }, { $quality }
 opt-under-thumbs = Sotto le miniature
 opt-under-thumbs-hint = I dati scelti vanno su una riga sotto il nome. Con le miniature piccole resta solo il nome.
 opt-under-name = Nome

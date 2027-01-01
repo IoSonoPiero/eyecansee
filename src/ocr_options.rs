@@ -1,9 +1,10 @@
 //! Options > OCR (#507): the languages of the text recognition, each in its two versions, to download,
-//! update or remove (Piero, 1/1/2027: `notes/bozze/finestra-ocr.md`, drawing 2). A field that filters
-//! while one types, those already here under a title of their own, the other languages, then the
-//! alphabets under theirs; over all of them the OCR engine, while it is missing. Opening it asks nothing of
-//! the network: the sizes come from the list there is (`Languages::known`). What is on the disk is read in
-//! a thread, when the tab opens and again when a download or a removal ends, never while it draws.
+//! update or remove: a light table, a cell to press for each version (Piero, 1/1/2027, drawing A1). A
+//! field that filters while one types, those already here under a title of their own, the other languages,
+//! then the alphabets under theirs; over all of them the OCR engine, while it is missing. Opening it asks
+//! nothing of the network: the sizes come from the list there is (`Languages::known`). What is on the disk
+//! is read in a thread, when the tab opens and again when a download or a removal ends, never while it
+//! draws.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,10 +13,11 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui;
 
-use crate::addons_ui::{CANCEL, on_purpose};
+use crate::addons_ui::on_purpose;
 use crate::component::{Addon, Download, Have};
 use crate::downloads::Downloads;
 use crate::i18n::I18n;
+use crate::icons::Line;
 use crate::ocr_langs::names::{self, Named};
 use crate::ocr_langs::{Languages, Quality, Removal, State};
 
@@ -24,17 +26,18 @@ mod tests;
 
 /// The two columns, with the id of their heads.
 const COLUMNS: [(Quality, &str); 2] = [(Quality::Fast, "opt-ocr-fast"), (Quality::Best, "opt-ocr-best")];
-/// Height of a row, and of its buttons.
-const ROW: f32 = 28.0;
-const BUTTON: f32 = 24.0;
-/// Between the size and its button, from the edge of a box to what is in it, and between the two boxes.
-const GAP: f32 = 8.0;
-const INSIDE: f32 = 6.0;
-const BETWEEN: f32 = 12.0;
-/// Removes a file: the Fluent id of its button.
-const REMOVE: &str = "opt-resize-remove";
-/// Side of the triangle of a warning.
-const WARNING: f32 = 14.0;
+/// Height of the heads, of a row, and of its cells.
+const HEADS: f32 = 30.0;
+const ROW: f32 = 34.0;
+const CELL: f32 = 26.0;
+/// Width of Update, at the left of a cell.
+const UPDATE: f32 = 30.0;
+/// Side of an icon, and of the triangle of a warning.
+const ICON: f32 = 14.0;
+/// Between an icon and its text, from the edge of a cell to what is in it, and between the cells.
+const GAP: f32 = 4.0;
+const INSIDE: f32 = 8.0;
+const BETWEEN: f32 = 8.0;
 
 /// A file of a language: its version and its code.
 pub(crate) type Key = (Quality, &'static str);
@@ -205,7 +208,7 @@ impl Tab {
         let here = self.here.get_or_insert_with(|| names::codes().filter(on_disk).collect());
         let [languages, alphabets] = [&names.languages, &names.alphabets].map(|n| names::filtered(n, &self.filter).into_iter().partition::<Vec<_>, _>(|n| here.contains(&n.code)));
         let groups = [[languages.0, alphabets.0].concat(), languages.1, alphabets.1];
-        let page = Page { i18n, files, kept: &self.kept, flights, look: Look::new(ui, i18n), some_here: !here.is_empty() };
+        let page = Page { i18n, files, kept: &self.kept, flights, cell: cell_width(ui, i18n), some_here: !here.is_empty() };
         let (pressed, first) = page.ui(ui, &groups, self.alphabets_first);
         let alphabets_first = first == Some(ALPHABETS);
         if alphabets_first != self.alphabets_first {
@@ -312,46 +315,36 @@ fn kept_text(i18n: &I18n, key: Key, removal: Result<Removal, String>) -> Option<
 /// A line of warning, as the error of an add-on: cut where the room ends, whole under the pointer.
 fn warning(ui: &mut egui::Ui, text: &str) {
     ui.horizontal(|ui| {
-        crate::theme::warning_icon(ui, WARNING);
+        crate::theme::warning_icon(ui, ICON);
         crate::theme::one_line(ui, text, text);
     });
 }
 
-/// The widths of a column, the same for both: the widest text that can be in it, and the widest button.
-struct Look {
-    said: f32,
-    button: f32,
+/// What a part of a cell shows, and asks when it is pressed.
+#[derive(Clone, Copy)]
+enum Shown {
+    /// Not here, of these bytes: downloads it.
+    Size(u64),
+    /// Here: removes it.
+    Here,
+    /// The list has another file for it: downloads that.
+    Older,
+    /// Under way, the bytes that came and all of them: cancels it.
+    Coming(u64, u64),
 }
 
-impl Look {
-    fn new(ui: &egui::Ui, i18n: &I18n) -> Look {
-        // As wide as a button with it, without the 4 points that a field has for its cursor: the names
-        // need them.
-        let wide = |text: &str| crate::theme::hint_width(ui, text) - 4.0;
-        let widest = |texts: [String; 2]| texts.iter().map(|t| wide(t)).fold(0.0, f32::max);
-        let button = |id: &str| wide(&i18n.t(id));
-        // The largest file of today is 97 MB (1/1/2027); the size of two together may be more.
-        let size = crate::human::size(i18n, 200 << 20);
-        // Update too, on the left of Remove.
-        Look { said: widest([i18n.t("opt-ocr-downloaded"), size]).max(button("addon-update")), button: ["addon-download", "addon-update", REMOVE, CANCEL].map(button).into_iter().fold(0.0, f32::max) }
-    }
+/// The width of a cell, whatever it shows: a warning, an arrow and the widest size.
+fn cell_width(ui: &egui::Ui, i18n: &I18n) -> f32 {
+    // The largest file of today is 97 MB (1/1/2027); the size of two together may be more.
+    let size = ink(ui, crate::human::size(i18n, 200 << 20), egui::Color32::WHITE);
+    2.0 * (INSIDE + ICON + GAP) + size.size().x
+}
 
-    fn column(&self) -> f32 {
-        self.said + GAP + self.button
-    }
-
-    /// The name's place in `row`, and the one of each column, inside its box.
-    fn split(&self, row: egui::Rect) -> (egui::Rect, [egui::Rect; 2]) {
-        let boxes = self.boxes(row);
-        (row.with_max_x(boxes[0].left() - GAP), boxes.map(|b| b.shrink2(egui::vec2(INSIDE, 0.0))))
-    }
-
-    /// The boxes of the two columns, as high as `row`.
-    fn boxes(&self, row: egui::Rect) -> [egui::Rect; 2] {
-        let width = self.column() + 2.0 * INSIDE;
-        let best = row.with_min_x(row.right() - width);
-        [best.translate(egui::vec2(-width - BETWEEN, 0.0)), best]
-    }
+/// The name's place in `row`, and its two cells, `cell` wide.
+fn split(row: egui::Rect, cell: f32) -> (egui::Rect, [egui::Rect; 2]) {
+    let best = egui::Rect::from_min_max(egui::pos2(row.right() - cell, row.center().y - CELL / 2.0), egui::pos2(row.right(), row.center().y + CELL / 2.0));
+    let fast = best.translate(egui::vec2(-cell - BETWEEN, 0.0));
+    (row.with_max_x(fast.left() - BETWEEN), [fast, best])
 }
 
 /// What the lists are drawn from.
@@ -360,7 +353,8 @@ struct Page<'a> {
     files: &'a HashMap<Key, (State, u64)>,
     kept: &'a HashMap<Key, String>,
     flights: &'a [Flight],
-    look: Look,
+    /// The width of a cell.
+    cell: f32,
     /// Something was here when the tab opened: the other languages have a title too.
     some_here: bool,
 }
@@ -375,26 +369,18 @@ impl Page<'_> {
         }
         // The rows leave the scroll bar its room also when it is not there: they stay under their heads.
         let width = ui.available_width() - egui::style::ScrollStyle::solid().allocated_width();
-        let (behind, corner) = (ui.painter().add(egui::Shape::Noop), ui.cursor().min);
-        let room = self.look.split(egui::Rect::from_min_size(corner, egui::vec2(width, ROW))).0.width();
         ui.spacing_mut().item_spacing.y = 0.0;
         self.heads(ui, width, if alphabets { "opt-ocr-alphabet" } else { "opt-ocr-language" });
         let (mut pressed, mut first) = (None, None);
-        let area = egui::ScrollArea::vertical().auto_shrink([false, false]);
-        let shown = crate::theme::unfaded_bars_shown(ui, area, |ui| {
+        crate::theme::solid_bars(ui, egui::ScrollArea::vertical().auto_shrink([false, false]), |ui| {
             ui.set_max_width(width);
-            ui.add_space(6.0);
-            let (start, seen) = (ui.cursor().top(), ui.clip_rect().top() + ROW / 4.0);
+            let seen = ui.clip_rect().top() + ROW / 4.0;
             let titles = [Some("opt-ocr-here"), self.some_here.then_some("opt-ocr-others"), Some("opt-ocr-alphabets")];
             for (i, names) in groups.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
                 if let Some(title) = titles[i] {
-                    ui.add_space(if ui.cursor().top() > start { 12.0 } else { 0.0 });
-                    // As wide as the names: the boxes go on beside it.
-                    ui.scope(|ui| {
-                        ui.set_max_width(room);
-                        ui.label(bold(self.i18n.t(title)));
-                    });
-                    ui.add_space(4.0);
+                    ui.add_space(12.0);
+                    ui.label(bold(self.i18n.t(title)));
+                    ui.add_space(2.0);
                 }
                 for named in names {
                     pressed = self.row(ui, named, i == HERE).or(pressed);
@@ -406,75 +392,60 @@ impl Page<'_> {
             ui.add_space(4.0);
             crate::confirm::follow_focus(ui);
         });
-        let bottom = shown.inner_rect.top() + shown.content_size.y.min(shown.inner_rect.height());
-        self.boxes(ui, behind, egui::Rect::from_min_max(corner, egui::pos2(corner.x + width, bottom)));
         (pressed, first)
     }
 
-    /// The boxes of the two columns, as high as `all`: the heads and the rows seen. They are still, and
-    /// the rows scroll over them: the fill is `behind` these, the edge over those cut at the bottom.
-    fn boxes(&self, ui: &egui::Ui, behind: egui::layers::ShapeIdx, all: egui::Rect) {
-        let card = crate::theme::card(ui.visuals());
-        let drawn = |fill| {
-            let boxes = self.look.boxes(all).map(|b| egui::epaint::RectShape::new(b, card.corner_radius, fill, card.stroke, egui::StrokeKind::Inside).into());
-            egui::Shape::Vec(boxes.to_vec())
-        };
-        ui.painter().set(behind, drawn(card.fill));
-        ui.painter().add(drawn(egui::Color32::TRANSPARENT));
-    }
-
+    /// The heads, each column's in the middle over its cells, and the line under them.
     fn heads(&self, ui: &mut egui::Ui, width: f32, names: &str) {
-        let (row, _) = ui.allocate_exact_size(egui::vec2(width, ui.text_style_height(&egui::TextStyle::Body) + 10.0), egui::Sense::hover());
-        let (name, columns) = self.look.split(row);
-        for (i, (place, id)) in [(name, names), (columns[0], COLUMNS[0].1), (columns[1], COLUMNS[1].1)].into_iter().enumerate() {
-            at(ui, place, ("head", i)).label(bold(self.i18n.t(id)));
-        }
-        let [fast, best] = self.look.boxes(row);
-        for place in [name, fast.shrink(1.0), best.shrink(1.0)] {
-            ui.painter().hline(place.x_range(), row.bottom(), ui.visuals().widgets.noninteractive.bg_stroke);
+        let (row, _) = ui.allocate_exact_size(egui::vec2(width, HEADS), egui::Sense::hover());
+        let (name, cells) = split(row, self.cell);
+        at(ui, name, "head").label(bold(self.i18n.t(names)));
+        for ((quality, id), cell) in COLUMNS.into_iter().zip(cells) {
+            at(ui, cell, ("head", quality)).centered_and_justified(|ui| ui.label(bold(self.i18n.t(id))));
         }
         // The rows go under the line.
         ui.add_space(1.0);
+        ui.painter().hline(row.x_range(), row.bottom() + 0.5, ui.visuals().widgets.inactive.bg_stroke);
     }
 
-    /// A language: its name, the two columns, and under them what did not go as asked. `together`: among
-    /// languages and alphabets, where an alphabet says that it is one.
+    /// A language: its name, its two cells, under them what did not go as asked, and a thin line.
+    /// `together`: among languages and alphabets, where an alphabet says that it is one.
     fn row(&self, ui: &mut egui::Ui, named: &Named, together: bool) -> Option<Press> {
         let anywhere = names::name_anywhere(self.i18n, named.code);
         let shown = if together { &anywhere } else { &named.name };
         // A long name goes on a second line, and its row is taller.
         let size = egui::vec2(ui.available_width(), ROW);
-        let room = self.look.split(egui::Rect::from_min_size(egui::Pos2::ZERO, size)).0.width();
+        let room = split(egui::Rect::from_min_size(egui::Pos2::ZERO, size), self.cell).0.width();
         let text = ui.painter().layout(shown.clone(), egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color(), room);
-        let (row, _) = ui.allocate_exact_size(egui::vec2(size.x, ROW.max(text.size().y + 4.0)), egui::Sense::hover());
-        let (name, columns) = self.look.split(row);
+        let (row, _) = ui.allocate_exact_size(egui::vec2(size.x, ROW.max(text.size().y + 8.0)), egui::Sense::hover());
+        let (name, cells) = split(row, self.cell);
         if ui.is_rect_visible(row) {
             at(ui, name, named.code).label(text);
         }
         let mut pressed = None;
         let mut said: Vec<String> = Vec::new();
-        for ((quality, head), place) in COLUMNS.into_iter().zip(columns) {
+        for ((quality, head), cell) in COLUMNS.into_iter().zip(cells) {
             let key = (quality, named.code);
             let flight = self.flights.iter().find(|f| f.key == key);
             let error = flight.and_then(Flight::error).map(|e| crate::addons_ui::failed_text(self.i18n, &e));
             let trouble = self.kept.get(&key).cloned().or(error);
-            let who = Who { name: anywhere.clone(), quality: self.i18n.t(head).to_lowercase() };
-            pressed = self.file(ui, place, key, (flight, trouble.is_some()), &who).or(pressed);
+            pressed = self.file(ui, cell, key, (flight, trouble.is_some()), (&anywhere, &self.i18n.t(head))).or(pressed);
             said.extend(trouble.filter(|t| !said.contains(t)));
         }
         for text in said {
-            self.trouble(ui, room, text);
-            ui.add_space(4.0);
+            self.trouble(ui, text);
+            ui.add_space(6.0);
         }
+        ui.painter().hline(row.x_range(), ui.cursor().top() - 0.5, ui.visuals().widgets.noninteractive.bg_stroke);
         pressed
     }
 
-    /// What did not go as asked, under the name and as wide (`room`), the boxes beside it: on eight
-    /// lines at most (an error of the network may be long), whole under the pointer.
-    fn trouble(&self, ui: &mut egui::Ui, room: f32, text: String) {
+    /// What did not go as asked, under the name: on eight lines at most (an error of the network may be
+    /// long), whole under the pointer.
+    fn trouble(&self, ui: &mut egui::Ui, text: String) {
         ui.horizontal_top(|ui| {
-            crate::theme::warning_icon(ui, WARNING);
-            let room = room - WARNING - ui.spacing().item_spacing.x;
+            crate::theme::warning_icon(ui, ICON);
+            let room = ui.available_width();
             let mut job = egui::text::LayoutJob::simple(text.clone(), egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color(), room);
             job.wrap.max_rows = 8;
             let lines = ui.painter().layout_job(job);
@@ -482,103 +453,101 @@ impl Page<'_> {
         });
     }
 
-    /// A version of a language: how large it is, or that it is here, and its button; an older one has
-    /// Update and Remove, always the last; under way, the bar and Cancel. The buttons are always drawn, out of sight too:
-    /// the keyboard goes through all of them.
-    fn file(&self, ui: &mut egui::Ui, place: egui::Rect, key: Key, (flight, trouble): (Option<&Flight>, bool), who: &Who) -> Option<Press> {
-        let said = place.with_max_x(place.left() + self.look.said);
-        // The same id whatever the button is: the keyboard that pressed it is on the next one.
-        let button = |ui: &mut egui::Ui, room: egui::Rect, which: &str| {
-            let rect = egui::Rect::from_center_size(room.center(), egui::vec2(room.width(), BUTTON));
-            let layout = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
-            ui.new_child(egui::UiBuilder::new().scope_id(ui.scope_id().with((key, which))).max_rect(rect).layout(layout))
-        };
-        // Made after what is on its left: the screen reader and Tab follow the screen.
-        let last = |ui: &mut egui::Ui| button(ui, place.with_min_x(place.right() - self.look.button), "button");
+    /// A version of a language, in its `cell`; `who`: the names of the two. An older one has Update on the
+    /// left of the check. Always there, out of sight too: the keyboard goes through all of them.
+    fn file(&self, ui: &mut egui::Ui, cell: egui::Rect, key: Key, (flight, trouble): (Option<&Flight>, bool), who: (&str, &str)) -> Option<Press> {
+        // The same id whatever the cell shows: the keyboard that pressed it stays on it.
+        let id = ui.scope_id().with((key, "cell"));
         if let Some(f) = flight.filter(|f| f.running()) {
-            self.progress(ui, said, f, who);
-            return self.button(&mut last(ui), CANCEL, who).1.then_some(Press::Cancel(key));
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
+            let (done, total) = f.bytes();
+            return self.part(ui, (cell, id), Shown::Coming(done.min(total), total), trouble, who).1.then_some(Press::Cancel(key));
         }
         let (state, bytes) = self.files.get(&key).copied().unwrap_or((State::Missing, 0));
-        // Just arrived: here, before the disk is read again. No button, but its place keeps the keyboard.
-        if flight.is_some_and(|f| f.error().is_none()) {
-            let text = self.i18n.t("opt-ocr-downloaded");
-            let right = last(ui);
-            let r = right.interact(place, right.next_auto_id(), egui::Sense::focusable_noninteractive());
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{}, {}: {text}", who.name, who.quality)));
-            self.said(ui, said, key, &text, trouble);
-            return None;
+        // Just arrived: here, before the disk is read again.
+        let arrived = flight.is_some_and(|f| f.error().is_none());
+        if state == State::Missing && !arrived {
+            // Not in the list: nothing to download.
+            return (bytes > 0 && self.part(ui, (cell, id), Shown::Size(bytes), trouble, who).1).then_some(Press::Download(key, bytes));
         }
-        if state == State::Ready {
-            self.said(ui, said, key, &self.i18n.t("opt-ocr-downloaded"), trouble);
-            return self.button(&mut last(ui), REMOVE, who).1.then_some(Press::Remove(key));
-        }
-        // Not in the list: nothing to download.
-        if bytes == 0 {
-            return None;
-        }
-        let size = crate::human::size(self.i18n, bytes);
-        if state == State::Missing {
-            self.said(ui, said, key, &size, trouble);
-            return self.button(&mut last(ui), "addon-download", who).1.then_some(Press::Download(key, bytes));
-        }
-        let (update, pressed) = self.button(&mut button(ui, said, "older"), "addon-update", who);
-        let (remove, removed) = self.button(&mut last(ui), REMOVE, who);
-        if pressed {
-            // Update goes: the keyboard on it goes on to Cancel, which takes the place of Remove.
+        let (left, right) = cell.split_left_right_at_x(cell.left() + UPDATE);
+        // Made before the check: the screen reader and Tab follow the screen.
+        let update = (state == State::Older && !arrived).then(|| self.part(ui, (left, id.with("older")), Shown::Older, false, who));
+        let here = if update.is_some() { right.with_min_x(right.left() + 2.0) } else { cell };
+        let (check, removed) = self.part(ui, (here, id), Shown::Here, trouble, who);
+        if let Some((update, true)) = update {
+            // Update goes: the keyboard on it goes on to the whole cell.
             if update.has_focus() {
-                remove.request_focus();
+                check.request_focus();
             }
             return Some(Press::Download(key, bytes));
         }
-        update.on_hover_text(size);
         removed.then_some(Press::Remove(key))
     }
 
-    /// The button `id` of a file, and whether it was pressed.
-    fn button(&self, ui: &mut egui::Ui, id: &'static str, who: &Who) -> (egui::Response, bool) {
-        let text = self.i18n.t(id);
-        let r = ui.add(egui::Button::new(&text).wrap_mode(egui::TextWrapMode::Extend));
-        let r = r.accessible_name(self.i18n.t_args("opt-ocr-button", &[("button", &text), ("language", &who.name), ("quality", &who.quality)]));
-        let pressed = on_purpose(&r, id);
-        (r, pressed)
-    }
-
-    /// What is on the left of a button, next to it.
-    fn said(&self, ui: &mut egui::Ui, place: egui::Rect, key: Key, text: &str, trouble: bool) {
-        if ui.is_rect_visible(place) {
-            at(ui, place, (key, "said")).with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.weak(text);
-                if trouble {
-                    crate::theme::warning_icon(ui, WARNING);
-                }
-            });
+    /// A cell, or a part of one, to press: lit under the pointer, with a ring when it has the keyboard;
+    /// and whether it was pressed.
+    fn part(&self, ui: &mut egui::Ui, (rect, id): (egui::Rect, egui::Id), shown: Shown, trouble: bool, (language, quality): (&str, &str)) -> (egui::Response, bool) {
+        let (what, size) = match shown {
+            Shown::Size(bytes) => ("opt-ocr-download", crate::human::size(self.i18n, bytes)),
+            Shown::Here => ("opt-ocr-remove", String::new()),
+            Shown::Older => ("opt-ocr-update", String::new()),
+            Shown::Coming(..) => ("opt-ocr-cancel", String::new()),
+        };
+        let mut name = self.i18n.t_args(what, &[("language", language), ("quality", quality), ("size", &size)]);
+        let r = ui.interact(rect, id, egui::Sense::click());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+        if ui.is_rect_visible(rect) {
+            let v = ui.visuals();
+            let fill = match (shown, r.hovered()) {
+                (Shown::Here | Shown::Older, false) => crate::theme::tile_selected(v),
+                (Shown::Here | Shown::Older, true) => v.selection.bg_fill,
+                (_, true) => v.widgets.hovered.weak_bg_fill,
+                _ => egui::Color32::TRANSPARENT,
+            };
+            let ring = egui::Stroke::new(if r.has_focus() { 2.0 } else { 0.0 }, crate::theme::accent(v));
+            ui.painter().rect(rect, 5, fill, ring, egui::StrokeKind::Inside);
+            self.draw(ui, rect, shown, trouble);
         }
+        let pressed = on_purpose(&r, what);
+        if let Shown::Coming(done, total) = shown {
+            let far = crate::addons_ui::progress_text(self.i18n, done, total);
+            name = format!("{name}\n{far}");
+            ui.ctx().accesskit_node_builder(id, |node| node.set_description(far));
+        }
+        (r.on_hover_text(name), pressed)
     }
 
-    /// How far a download is: the bar of the add-ons, and their sentence under the pointer.
-    fn progress(&self, ui: &mut egui::Ui, place: egui::Rect, f: &Flight, who: &Who) {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
-        let done = f.download.done.load(Ordering::Relaxed).min(f.total);
-        let part = done as f32 / f.total.max(1) as f32;
-        let text = crate::addons_ui::progress_text(self.i18n, done, f.total);
-        at(ui, place, (f.key, "progress")).with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.weak(format!("{:.0}%", (part * 100.0).floor()));
-            ui.add_space(4.0);
-            let bar = egui::ProgressBar::new(part).desired_width(ui.available_width()).desired_height(6.0).fill(crate::theme::accent(ui.visuals()));
-            ui.add(bar);
-        });
-        let r = ui.interact(place, ui.scope_id().with((f.key, "how far")), egui::Sense::hover());
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{}, {}: {text}", who.name, who.quality)));
-        r.on_hover_text(text);
+    /// What a part shows, in the middle of `rect`: the warning of what did not go as asked, an icon, and
+    /// the size, or before the icon how far it is.
+    fn draw(&self, ui: &egui::Ui, rect: egui::Rect, shown: Shown, trouble: bool) {
+        let v = ui.visuals();
+        let (icon, text, colour) = match shown {
+            Shown::Size(bytes) => (Line::ArrowDown, crate::human::size(self.i18n, bytes), v.hyperlink_color),
+            Shown::Here => (Line::Check, String::new(), v.selection.stroke.color),
+            Shown::Older => (Line::Refresh, String::new(), v.selection.stroke.color),
+            Shown::Coming(done, total) => (Line::Close, format!("{}%", done * 100 / total.max(1)), v.text_color()),
+        };
+        let text = ink(ui, text, colour);
+        let coming = matches!(shown, Shown::Coming(..));
+        // The ✕ stays where it is while the numbers go on.
+        let wide = if coming { ink(ui, "100%".into(), colour).size().x } else { text.size().x };
+        let room = if wide > 0.0 { wide + GAP } else { 0.0 };
+        let mut left = rect.center().x - (ICON + room + if trouble { ICON + GAP } else { 0.0 }) / 2.0;
+        let square = |left| egui::Rect::from_min_size(egui::pos2(left, rect.center().y - ICON / 2.0), egui::Vec2::splat(ICON));
+        if trouble {
+            crate::theme::paint_warning(ui.painter(), square(left));
+            left += ICON + GAP;
+        }
+        let (icon_left, text_right) = if coming { (left + room, left + wide) } else { (left, left + ICON + room) };
+        crate::icons::line_in(ui.ctx(), icon, ICON, colour).paint_at(ui, square(icon_left));
+        ui.painter().galley(egui::pos2(text_right - text.size().x, rect.center().y - text.size().y / 2.0), text, colour);
     }
 }
 
-/// How a screen reader names a file: its language, and its version as in the middle of a sentence.
-struct Who {
-    name: String,
-    quality: String,
+/// `text` on one line, as the body is written.
+fn ink(ui: &egui::Ui, text: String, colour: egui::Color32) -> Arc<egui::Galley> {
+    ui.painter().layout_no_wrap(text, egui::TextStyle::Body.resolve(ui.style()), colour)
 }
 
 fn bold(text: String) -> egui::RichText {

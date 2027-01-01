@@ -1224,20 +1224,22 @@ opt-log-now = This session writes its log to { $file }
 opt-log-folder = Open the logs folder
 opt-addons-text = Downloaded only if you want them.
     Each one is also offered when needed.
-# Options > OCR: the heads of the columns of the languages, and a file already here.
+# Options > OCR: the heads of the columns of the languages.
 opt-ocr-search = Search for a language…
 opt-ocr-language = Language
 opt-ocr-alphabet = Alphabet
 opt-ocr-fast = Fast
 opt-ocr-best = Best
-opt-ocr-downloaded = downloaded
 # The two groups of the languages, when some are already here.
 opt-ocr-here = Downloaded
 opt-ocr-others = Other languages
 opt-ocr-alphabets = Can't find the language? Choose the alphabet
 opt-ocr-needed = Can't be removed: needed by { $languages }.
-# For a screen reader, a button and its row and column: "Download Italian, fast".
-opt-ocr-button = { $button } { $language }, { $quality }
+# What a cell of the table does, under the pointer and for a screen reader: "Download Italian, Fast (2.6 MB)".
+opt-ocr-download = Download { $language }, { $quality } ({ $size })
+opt-ocr-remove = Remove { $language }, { $quality }
+opt-ocr-update = Update { $language }, { $quality }
+opt-ocr-cancel = Cancel the download of { $language }, { $quality }
 opt-under-thumbs = Under the thumbnails
 opt-under-thumbs-hint = The details chosen go on one line under the name. With small thumbnails only the name stays.
 opt-under-name = Name

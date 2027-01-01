@@ -268,6 +268,10 @@ pub enum Line {
     Pages,
     /// The password typed shown or hidden, in the windows that ask one (`password_form`).
     Eye,
+    /// A file to download, and one that is here, in a cell of a table (`ocr_options`): Lucide's arrow-down
+    /// and check.
+    ArrowDown,
+    Check,
 }
 
 macro_rules! lucide {
@@ -346,8 +350,8 @@ pub(crate) fn line_svg(icon: Line) -> std::borrow::Cow<'static, str> {
         Line::Star => lucide!("star").into(),
         Line::StarFilled => lucide!("star").replacen("fill=\"none\"", "fill=\"currentColor\"", 1).into(),
         Line::Bookmark => lucide!("bookmark").into(),
-        Line::List | Line::Palette | Line::ScanText | Line::Puzzle | Line::Eye | Line::Restore => few_svg(icon).into(),
-        Line::Back | Line::Forward | Line::ToFront | Line::ToBack => own(arrow(icon)),
+        Line::List | Line::Palette | Line::ScanText | Line::Puzzle | Line::Eye | Line::Restore | Line::Check => few_svg(icon).into(),
+        Line::Back | Line::Forward | Line::ArrowDown | Line::ToFront | Line::ToBack => own(arrow(icon)),
         Line::Play | Line::Pause | Line::Volume | Line::Mute | Line::JumpBack | Line::JumpOn | Line::ChapterBack | Line::ChapterOn | Line::FullScreen | Line::LeaveFull | Line::Subtitles | Line::SubtitlesOff | Line::AudioTrack => video_svg(icon),
         Line::HeadFilled => format!(r#"{LINE}<path d="M3 12h11"/><path d="M13 7l8 5-8 5z" fill="currentColor"/></svg>"#).into(),
         Line::HeadOpen => own("M3 12h17M15 7l5 5-5 5"),
@@ -364,7 +368,8 @@ pub(crate) fn line_svg(icon: Line) -> std::borrow::Cow<'static, str> {
 }
 
 /// Lucide's icons of one window each: the tabs of the Options window (Appearance, Add-ons), the
-/// windows that ask a password (`password_form`), the pages of a PDF (`pdf_pages`).
+/// windows that ask a password (`password_form`), the pages of a PDF (`pdf_pages`), the languages of the
+/// OCR (`ocr_options`).
 fn few_svg(icon: Line) -> &'static str {
     match icon {
         Line::List => lucide!("list"),
@@ -372,14 +377,16 @@ fn few_svg(icon: Line) -> &'static str {
         Line::ScanText => lucide!("scan-text"),
         Line::Puzzle => lucide!("puzzle"),
         Line::Restore => lucide!("rotate-ccw-clock"),
+        Line::Check => lucide!("check"),
         _ => lucide!("eye"),
     }
 }
 
-/// The path of an arrow: back and forward (Lucide's arrow-left and arrow-right), to the front and
-/// to the back (ours, an arrow to a line).
+/// The path of an arrow: back, forward and down (Lucide's arrow-left, arrow-right and arrow-down), to the
+/// front and to the back (ours, an arrow to a line).
 fn arrow(icon: Line) -> &'static str {
     match icon {
+        Line::ArrowDown => "M12 5v14M19 12l-7 7-7-7",
         Line::Back => "m12 19-7-7 7-7M19 12H5",
         Line::Forward => "M5 12h14M12 5l7 7-7 7",
         Line::ToFront => "M5 3h14M12 21V8M7 13l5-5 5 5",
@@ -531,7 +538,7 @@ mod tests {
     #[test]
     fn line_icons_draw() {
         use Line::*;
-        for icon in [Up, Refresh, Info, Grid, List, RotateCcw, RotateCw, NewFolder, Copy, Cut, Paste, Rename, Delete, Save, SaveAs, Batch, Duplicates, More, Edit, Select, Arrow, Stroke, Pen, Rect, Ellipse, Highlight, Spotlight, Text, Bubble, Step, Lens, Circle, Stamp, Cover, Crop, Undo, Redo, Restore, Close, Down, ZoomIn, ZoomOut, Swap, ChevronUp, SortAsc, SortDesc, Image, Play, Pause, Volume, Mute, Settings, Manual, Quit, Server, Address, Slideshow, FlipH, FlipV, Updates, Pipette, Marquee, Filters, NewImage, HeadFilled, HeadOpen, HeadDouble, HeadDot, Solid, Dashed, Dotted, Star, StarFilled, Bookmark, ToFront, ToBack, Attach, Detach, Pages, Palette, ScanText, Puzzle, Back, Forward, JumpBack, JumpOn, ChapterBack, ChapterOn, FullScreen, LeaveFull, Subtitles, SubtitlesOff, AudioTrack, Eye] {
+        for icon in [Up, Refresh, Info, Grid, List, RotateCcw, RotateCw, NewFolder, Copy, Cut, Paste, Rename, Delete, Save, SaveAs, Batch, Duplicates, More, Edit, Select, Arrow, Stroke, Pen, Rect, Ellipse, Highlight, Spotlight, Text, Bubble, Step, Lens, Circle, Stamp, Cover, Crop, Undo, Redo, Restore, Close, Down, ZoomIn, ZoomOut, Swap, ChevronUp, SortAsc, SortDesc, Image, Play, Pause, Volume, Mute, Settings, Manual, Quit, Server, Address, Slideshow, FlipH, FlipV, Updates, Pipette, Marquee, Filters, NewImage, HeadFilled, HeadOpen, HeadDouble, HeadDot, Solid, Dashed, Dotted, Star, StarFilled, Bookmark, ToFront, ToBack, Attach, Detach, Pages, Palette, ScanText, Puzzle, Back, Forward, JumpBack, JumpOn, ChapterBack, ChapterOn, FullScreen, LeaveFull, Subtitles, SubtitlesOff, AudioTrack, Eye, ArrowDown, Check] {
             let img = render(&line_svg(icon).replace("currentColor", "#ff0000"), 24);
             let red = img.pixels().iter().filter(|p| p.a() > 128 && p.r() > 200 && p.g() < 60).count();
             assert!(red > 10, "{icon:?}: {red} pixels");
