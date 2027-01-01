@@ -402,6 +402,25 @@ fn a_page_listed_twice_turns_once() {
     }
 }
 
+/// PDFium counts a page each time the file lists it, hayro once: one that PDFium cannot open, after
+/// it, is still that page when hayro measures and draws it, not the next.
+#[test]
+#[ignore = "needs PDFium: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>"]
+fn a_page_only_hayro_opens_after_one_listed_twice() {
+    let mut pages = engine();
+    let page = |kind: &str, size: &str| format!("<< /Type /{kind} /Parent 2 0 R /MediaBox [0 0 {size}] >>");
+    give(&mut pages, "a.pdf", &pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R 3 0 R 4 0 R 5 0 R] /Count 4 >>".into(),
+        page("Page", "300 200"),
+        page("Made", "100 400"),
+        page("Page", "500 100"),
+    ]));
+    assert_eq!(sizes(&mut pages, "a.pdf"), [(300.0, 200.0), (300.0, 200.0), (100.0, 400.0), (500.0, 100.0)]);
+    let Answer::Image { width, height, engine, .. } = pages.render(Path::new("a.pdf"), 2, 400, None) else { panic!("not drawn") };
+    assert_eq!((width, height, engine), (100, 400, "hayro"));
+}
+
 /// A plan is read as it is written, and nothing near it.
 #[test]
 fn plans_are_read() {
