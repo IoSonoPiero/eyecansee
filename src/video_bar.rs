@@ -185,7 +185,7 @@ fn speed_menu(ui: &mut egui::Ui, speed: f64, shown: Option<String>, width: f32, 
     let (r, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
         ui.label(egui::RichText::new(i18n.t("video-speed")).strong());
         for s in SPEEDS {
-            if ui.radio((s - speed).abs() < 1e-6, name(s)).clicked() {
+            if crate::browser::chosen(&ui.radio((s - speed).abs() < 1e-6, name(s))) {
                 chosen = Some(s);
             }
         }
@@ -202,11 +202,11 @@ fn subtitles_menu(ui: &mut egui::Ui, names: &[(i64, String)], on: Option<i64>, i
     let mut chosen = None;
     let (r, _) = egui::containers::menu::MenuButton::from_button(egui::Button::image(icon)).ui(ui, |ui| {
         ui.label(egui::RichText::new(i18n.t("video-subtitles")).strong());
-        if ui.radio(on.is_none(), i18n.t("video-subtitles-off")).clicked() {
+        if crate::browser::chosen(&ui.radio(on.is_none(), i18n.t("video-subtitles-off"))) {
             chosen = Some(None);
         }
         for (id, name) in names {
-            if ui.radio(on == Some(*id), name).clicked() {
+            if crate::browser::chosen(&ui.radio(on == Some(*id), name)) {
                 chosen = Some(Some(*id));
             }
         }
@@ -226,7 +226,7 @@ fn audio_menu(ui: &mut egui::Ui, names: &[(i64, String)], on: Option<i64>, i18n:
     let (r, _) = egui::containers::menu::MenuButton::from_button(egui::Button::image(icon)).ui(ui, |ui| {
         ui.label(egui::RichText::new(i18n.t("video-audio-track")).strong());
         for (id, name) in names {
-            if ui.radio(on == Some(*id), name).clicked() {
+            if crate::browser::chosen(&ui.radio(on == Some(*id), name)) {
                 chosen = Some(*id);
             }
         }

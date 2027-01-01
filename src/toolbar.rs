@@ -342,7 +342,7 @@ fn more(ui: &mut egui::Ui, groups: &[&[Op]], i18n: &I18n, chosen: &mut Option<Ac
                     Some(why) => r.on_disabled_hover_text(why),
                     None => r,
                 };
-                if r.clicked() {
+                if crate::browser::chosen(&r) {
                     *chosen = Some(op.act.clone());
                 }
             }

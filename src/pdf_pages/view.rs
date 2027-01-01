@@ -163,7 +163,7 @@ fn saves(ui: &mut egui::Ui, i18n: &I18n, offs: &Offs, asked: &mut Vec<Do>) {
         if let Some(why) = save_as {
             r = r.on_disabled_hover_text(why);
         }
-        if r.clicked() {
+        if crate::browser::chosen(&r) {
             asked.push(Do::Ask(Ask::SaveAs));
         }
     });
