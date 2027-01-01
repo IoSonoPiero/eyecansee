@@ -347,6 +347,20 @@ fn odd_files_and_odd_texts() {
         let (code, why) = refused(pages.searchable(Path::new("a.pdf"), 1, &[Found { page: 0, turn: 0, pdf }]));
         assert!(code == Code::Write && why.starts_with("page 0: "), "{what}: {why}");
     }
+    // The shapes of a Type 3 font are seen however they are drawn.
+    let other = |from: &str, to: &str| String::from_utf8(text_only(&content(&[(50.0, 50.0, 20.0, "Alpha")]))).unwrap().replace(from, to).into_bytes();
+    let (code, why) = refused(pages.searchable(Path::new("a.pdf"), 1, &[Found { page: 0, turn: 0, pdf: other("/Subtype /Type0", "/Subtype /Type3") }]));
+    assert!(code == Code::Write && why.ends_with("is seen"), "{why}");
+    // All the texts have one font, called in one way.
+    give(&mut pages, "three.pdf", &three_pages());
+    let two = [Found { page: 0, turn: 0, pdf: other("", "") }, Found { page: 1, turn: 0, pdf: other("f-0-0", "g-0-0") }];
+    let (code, why) = refused(pages.searchable(Path::new("three.pdf"), 3, &two));
+    assert!(code == Code::Write && why.contains("same font"), "{why}");
+    // A word without a width is no text already there.
+    let flat = Found { page: 0, turn: 0, pdf: text_only("BT 3 Tr 1 0 0 1 50 50 Tm /f-0-0 20 Tf 0 Tz [ <00410042> ] TJ ET") };
+    give(&mut pages, "number.pdf", &pdf_of(&scan("/MediaBox [0 0 300 200]", "BT /F 10 Tf 250 180 Td (7) Tj ET")));
+    let new = searchable(&mut pages, "number.pdf", 1, &[flat]);
+    assert!(Everything::of(&new).has("<00410042>"));
     // No words, or no text at all: the page is only turned.
     for f in [found(0, 1, &[]), Found { page: 0, turn: 1, pdf: Vec::new() }] {
         let new = searchable(&mut pages, "a.pdf", 1, &[f]);

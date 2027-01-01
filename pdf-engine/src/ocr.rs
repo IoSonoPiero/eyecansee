@@ -2,7 +2,8 @@
 //! asked and answered). Tesseract gives, for each page, a PDF of one page with invisible text alone
 //! (`textonly_pdf=1`). Here each becomes a form, a small drawing of its own, that the page draws
 //! before anything else: what the page itself draws comes after, as it was, so that nothing it leaves
-//! open (a matrix, a clip) reaches the text, and no image or stream of it is touched. Text under an
+//! open (a matrix, a clip) reaches the text. Its images and its contents say what they said: PDFium
+//! copies every stream that has a filter byte for byte, and packs those without one. Text under an
 //! image is found, selected and copied as text over it, being invisible either way.
 //!
 //! How, in three steps, the same for a file with a password or without:
@@ -19,7 +20,7 @@ use std::ffi::c_int;
 use std::path::Path;
 
 use hayro::hayro_syntax::Pdf;
-use hayro::hayro_syntax::object::{Array, Dict, ObjRef, Stream};
+use hayro::hayro_syntax::object::{Array, Dict, Name, ObjRef, Stream};
 use pdfium_render::prelude::*;
 
 use crate::pages::{Bytes, MAX_FILE, Pages, Password};
@@ -93,7 +94,7 @@ fn with_text(lib: &'static Pdfium, data: &Bytes, password: Option<&Password>, sh
     };
     let before: Vec<c_int> = forms.iter().map(|f| raw.drawn(f.page)).collect();
     drop(raw);
-    if forms.iter().any(|f| f.text.font != first.text.font) {
+    if forms.iter().any(|f| f.text.fonts != first.text.fonts || f.text.font != first.text.font) {
         return Err(failed("the texts have not the same font"));
     }
     let pdf = found.iter().find(|f| f.page == first.page).map(|f| &f.pdf[..]).unwrap_or_default();
@@ -181,7 +182,8 @@ fn falls_on(word: &Word, matrix: &[f64; 6], there: &[Bounds]) -> bool {
         w.max(h) >= size / 2.0 && w.min(h) <= size * 2.0
     };
     let covered: f64 = there.iter().filter(alike).map(|b| common(&at, b)).sum();
-    covered * 3.0 >= (at[2] - at[0]) * (at[3] - at[1])
+    let area = (at[2] - at[0]) * (at[3] - at[1]);
+    area > 0.0 && covered * 3.0 >= area
 }
 
 /// A word of Tesseract's: where it is, and its letters in the content, the brackets with them.
@@ -227,8 +229,14 @@ impl Text {
             _ => return Err(NOT),
         };
         let content = stream.decoded().map_err(|_| NOT)?.into_owned();
-        let words = words(&content).ok_or("its page has more than invisible text")?;
+        const SEEN: &str = "its page has text, or more, that is seen";
+        let words = words(&content).ok_or(SEEN)?;
         let fonts: Dict = page.get::<Dict>(b"Resources").and_then(|r| r.get(b"Font")).ok_or(NOT)?;
+        // Invisible is not for the shapes of a Type 3 font (ISO 32000, 9.3.6).
+        let composite = |k: &[u8]| fonts.get::<Dict>(k).and_then(|f| f.get::<Name>(b"Subtype")).is_some_and(|s| s.as_ref() == b"Type0");
+        if !lex::entries(fonts.data()).ok_or(NOT)?.iter().all(|(k, _)| composite(&lex::name(k))) {
+            return Err(SEEN);
+        }
         let font = whole(&pdf, fonts.data()).ok_or(NOT)?;
         Ok(Text { size: [w, h], fonts: fonts.data().to_vec(), font, content, stream: stream.raw_data().into_owned(), filter, words })
     }
