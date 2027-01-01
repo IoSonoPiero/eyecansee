@@ -27,9 +27,10 @@ const COLUMNS: [(Quality, &str); 2] = [(Quality::Fast, "opt-ocr-fast"), (Quality
 /// Height of a row, and of its buttons.
 const ROW: f32 = 28.0;
 const BUTTON: f32 = 24.0;
-/// Between the size and its button, and between the columns.
+/// Between the size and its button, from the edge of a box to what is in it, and between the two boxes.
 const GAP: f32 = 8.0;
-const BETWEEN: f32 = 20.0;
+const INSIDE: f32 = 6.0;
+const BETWEEN: f32 = 12.0;
 /// Removes a file: the Fluent id of its button.
 const REMOVE: &str = "opt-resize-remove";
 /// Side of the triangle of a warning.
@@ -324,8 +325,11 @@ struct Look {
 
 impl Look {
     fn new(ui: &egui::Ui, i18n: &I18n) -> Look {
-        let widest = |texts: [String; 2]| texts.iter().map(|t| crate::theme::hint_width(ui, t)).fold(0.0, f32::max);
-        let button = |id: &str| crate::theme::hint_width(ui, &i18n.t(id));
+        // As wide as a button with it, without the 4 points that a field has for its cursor: the names
+        // need them.
+        let wide = |text: &str| crate::theme::hint_width(ui, text) - 4.0;
+        let widest = |texts: [String; 2]| texts.iter().map(|t| wide(t)).fold(0.0, f32::max);
+        let button = |id: &str| wide(&i18n.t(id));
         // The largest file of today is 97 MB (1/1/2027); the size of two together may be more.
         let size = crate::human::size(i18n, 200 << 20);
         // Update too, on the left of Remove.
@@ -336,11 +340,17 @@ impl Look {
         self.said + GAP + self.button
     }
 
-    /// The name's place in `row`, and the one of each column.
+    /// The name's place in `row`, and the one of each column, inside its box.
     fn split(&self, row: egui::Rect) -> (egui::Rect, [egui::Rect; 2]) {
-        let best = row.with_min_x(row.right() - self.column());
-        let fast = best.translate(egui::vec2(-self.column() - BETWEEN, 0.0));
-        (row.with_max_x(fast.left() - GAP), [fast, best])
+        let boxes = self.boxes(row);
+        (row.with_max_x(boxes[0].left() - GAP), boxes.map(|b| b.shrink2(egui::vec2(INSIDE, 0.0))))
+    }
+
+    /// The boxes of the two columns, as high as `row`.
+    fn boxes(&self, row: egui::Rect) -> [egui::Rect; 2] {
+        let width = self.column() + 2.0 * INSIDE;
+        let best = row.with_min_x(row.right() - width);
+        [best.translate(egui::vec2(-width - BETWEEN, 0.0)), best]
     }
 }
 
@@ -365,18 +375,25 @@ impl Page<'_> {
         }
         // The rows leave the scroll bar its room also when it is not there: they stay under their heads.
         let width = ui.available_width() - egui::style::ScrollStyle::solid().allocated_width();
+        let (behind, corner) = (ui.painter().add(egui::Shape::Noop), ui.cursor().min);
+        let room = self.look.split(egui::Rect::from_min_size(corner, egui::vec2(width, ROW))).0.width();
+        ui.spacing_mut().item_spacing.y = 0.0;
         self.heads(ui, width, if alphabets { "opt-ocr-alphabet" } else { "opt-ocr-language" });
         let (mut pressed, mut first) = (None, None);
-        ui.spacing_mut().item_spacing.y = 0.0;
         let area = egui::ScrollArea::vertical().auto_shrink([false, false]);
-        crate::theme::solid_bars(ui, area, |ui| {
+        let shown = crate::theme::unfaded_bars_shown(ui, area, |ui| {
             ui.set_max_width(width);
+            ui.add_space(6.0);
             let (start, seen) = (ui.cursor().top(), ui.clip_rect().top() + ROW / 4.0);
             let titles = [Some("opt-ocr-here"), self.some_here.then_some("opt-ocr-others"), Some("opt-ocr-alphabets")];
             for (i, names) in groups.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
                 if let Some(title) = titles[i] {
                     ui.add_space(if ui.cursor().top() > start { 12.0 } else { 0.0 });
-                    ui.label(bold(self.i18n.t(title)));
+                    // As wide as the names: the boxes go on beside it.
+                    ui.scope(|ui| {
+                        ui.set_max_width(room);
+                        ui.label(bold(self.i18n.t(title)));
+                    });
                     ui.add_space(4.0);
                 }
                 for named in names {
@@ -386,19 +403,38 @@ impl Page<'_> {
                     }
                 }
             }
+            ui.add_space(4.0);
             crate::confirm::follow_focus(ui);
         });
+        let bottom = shown.inner_rect.top() + shown.content_size.y.min(shown.inner_rect.height());
+        self.boxes(ui, behind, egui::Rect::from_min_max(corner, egui::pos2(corner.x + width, bottom)));
         (pressed, first)
     }
 
+    /// The boxes of the two columns, as high as `all`: the heads and the rows seen. They are still, and
+    /// the rows scroll over them: the fill is `behind` these, the edge over those cut at the bottom.
+    fn boxes(&self, ui: &egui::Ui, behind: egui::layers::ShapeIdx, all: egui::Rect) {
+        let card = crate::theme::card(ui.visuals());
+        let drawn = |fill| {
+            let boxes = self.look.boxes(all).map(|b| egui::epaint::RectShape::new(b, card.corner_radius, fill, card.stroke, egui::StrokeKind::Inside).into());
+            egui::Shape::Vec(boxes.to_vec())
+        };
+        ui.painter().set(behind, drawn(card.fill));
+        ui.painter().add(drawn(egui::Color32::TRANSPARENT));
+    }
+
     fn heads(&self, ui: &mut egui::Ui, width: f32, names: &str) {
-        let (row, _) = ui.allocate_exact_size(egui::vec2(width, ui.text_style_height(&egui::TextStyle::Body) + 4.0), egui::Sense::hover());
+        let (row, _) = ui.allocate_exact_size(egui::vec2(width, ui.text_style_height(&egui::TextStyle::Body) + 10.0), egui::Sense::hover());
         let (name, columns) = self.look.split(row);
         for (i, (place, id)) in [(name, names), (columns[0], COLUMNS[0].1), (columns[1], COLUMNS[1].1)].into_iter().enumerate() {
             at(ui, place, ("head", i)).label(bold(self.i18n.t(id)));
         }
-        ui.painter().hline(row.x_range(), row.bottom(), ui.visuals().widgets.noninteractive.bg_stroke);
-        ui.add_space(4.0);
+        let [fast, best] = self.look.boxes(row);
+        for place in [name, fast.shrink(1.0), best.shrink(1.0)] {
+            ui.painter().hline(place.x_range(), row.bottom(), ui.visuals().widgets.noninteractive.bg_stroke);
+        }
+        // The rows go under the line.
+        ui.add_space(1.0);
     }
 
     /// A language: its name, the two columns, and under them what did not go as asked. `together`: among
@@ -427,10 +463,23 @@ impl Page<'_> {
             said.extend(trouble.filter(|t| !said.contains(t)));
         }
         for text in said {
-            warning(ui, &text);
+            self.trouble(ui, room, text);
             ui.add_space(4.0);
         }
         pressed
+    }
+
+    /// What did not go as asked, under the name and as wide (`room`), the boxes beside it: on eight
+    /// lines at most (an error of the network may be long), whole under the pointer.
+    fn trouble(&self, ui: &mut egui::Ui, room: f32, text: String) {
+        ui.horizontal_top(|ui| {
+            crate::theme::warning_icon(ui, WARNING);
+            let room = room - WARNING - ui.spacing().item_spacing.x;
+            let mut job = egui::text::LayoutJob::simple(text.clone(), egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color(), room);
+            job.wrap.max_rows = 8;
+            let lines = ui.painter().layout_job(job);
+            ui.label(lines).on_hover_text(text);
+        });
     }
 
     /// A version of a language: how large it is, or that it is here, and its button; an older one has
@@ -489,20 +538,22 @@ impl Page<'_> {
     /// The button `id` of a file, and whether it was pressed.
     fn button(&self, ui: &mut egui::Ui, id: &'static str, who: &Who) -> (egui::Response, bool) {
         let text = self.i18n.t(id);
-        let r = ui.add(egui::Button::new(&text));
+        let r = ui.add(egui::Button::new(&text).wrap_mode(egui::TextWrapMode::Extend));
         let r = r.accessible_name(self.i18n.t_args("opt-ocr-button", &[("button", &text), ("language", &who.name), ("quality", &who.quality)]));
         let pressed = on_purpose(&r, id);
         (r, pressed)
     }
 
-    /// What is on the left of a button.
+    /// What is on the left of a button, next to it.
     fn said(&self, ui: &mut egui::Ui, place: egui::Rect, key: Key, text: &str, trouble: bool) {
         if ui.is_rect_visible(place) {
-            let mut left = at(ui, place, (key, "said"));
-            if trouble {
-                crate::theme::warning_icon(&mut left, WARNING);
-            }
-            left.weak(text);
+            at(ui, place, (key, "said")).with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.weak(text);
+                if trouble {
+                    crate::theme::warning_icon(ui, WARNING);
+                }
+            });
         }
     }
 

@@ -542,8 +542,20 @@ pub(crate) fn solid_bars<R>(ui: &mut egui::Ui, area: egui::ScrollArea, add: impl
 
 /// `solid_bars`, with what egui tells of the area it showed.
 pub(crate) fn solid_bars_shown<R>(ui: &mut egui::Ui, area: egui::ScrollArea, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
+    bars_shown(ui, area, egui::style::ScrollStyle::solid(), add)
+}
+
+/// `solid_bars_shown` without egui's fade at the edges: it has one colour, and would go over the cards
+/// behind the rows.
+pub(crate) fn unfaded_bars_shown<R>(ui: &mut egui::Ui, area: egui::ScrollArea, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
+    let mut scroll = egui::style::ScrollStyle::solid();
+    scroll.fade.strength = 0.0;
+    bars_shown(ui, area, scroll, add)
+}
+
+fn bars_shown<R>(ui: &mut egui::Ui, area: egui::ScrollArea, scroll: egui::style::ScrollStyle, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::scroll_area::ScrollAreaOutput<R> {
     let before = ui.style().clone();
-    crate::grid_bar::bar_style(ui, egui::style::ScrollStyle::solid());
+    crate::grid_bar::bar_style(ui, scroll);
     let widgets = before.visuals.widgets.clone();
     let shown = area.show(ui, |ui| {
         ui.visuals_mut().widgets = widgets;

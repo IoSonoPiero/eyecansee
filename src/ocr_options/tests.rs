@@ -18,6 +18,8 @@ struct Screen {
     focus: accesskit::NodeId,
     /// The texts painted in the last frame.
     texts: Vec<String>,
+    /// The boxes of the two columns, in the last frame.
+    boxes: Vec<egui::Rect>,
     /// The clock, in seconds: still between the frames, so that how long the disk takes does not tell a
     /// double click from two.
     now: f64,
@@ -37,7 +39,7 @@ impl Screen {
         ctx.set_fonts(crate::fonts::fonts());
         ctx.enable_accesskit();
         let dir = languages.dir().to_path_buf();
-        let mut s = Screen { ctx, tab: Tab::with(languages), downloads: Downloads::default(), i18n: I18n::new("it"), nodes: Vec::new(), focus: accesskit::NodeId(0), texts: Vec::new(), now: 1.0, dir };
+        let mut s = Screen { ctx, tab: Tab::with(languages), downloads: Downloads::default(), i18n: I18n::new("it"), nodes: Vec::new(), focus: accesskit::NodeId(0), texts: Vec::new(), boxes: Vec::new(), now: 1.0, dir };
         s.settle();
         s
     }
@@ -59,6 +61,9 @@ impl Screen {
                 self.texts.push(t.galley.text().to_string());
             }
         }
+        // Drawn together, the last over the rows.
+        let boxes = out.shapes.iter().rev().find_map(|c| if let egui::Shape::Vec(v) = &c.shape { Some(v) } else { None });
+        self.boxes = boxes.into_iter().flatten().filter_map(|s| if let egui::Shape::Rect(r) = s { Some(r.rect) } else { None }).collect();
     }
 
     /// Frames until no download is under way and the disk was read after the last.
@@ -638,6 +643,40 @@ fn nothing_goes_over_the_columns() {
             assert!(name.width() > 150.0, "{lang}: {} points for the names", name.width());
             assert!(name.right() < columns[0].left() && columns[0].right() < columns[1].left(), "{lang}");
         });
+    }
+}
+
+/// Fast and Best are two boxes apart from each other, and in every row, whatever its state, what is said
+/// of a file is in the box of its button, next to it.
+#[test]
+fn each_version_is_in_its_box() {
+    let (l, _release) = made_up("tab-boxes");
+    let mut s = Screen::open(l.including_day_1());
+    // Made-up sizes, from the shortest to the widest.
+    for (lang, filter) in [("it", "ital"), ("en", "ital")] {
+        s.i18n = I18n::new(lang);
+        for state in [State::Missing, State::Ready] {
+            for bytes in [1, 200 << 20] {
+                for code in ["ita", "ita_old"] {
+                    for quality in [Quality::Fast, Quality::Best] {
+                        s.tab.files.as_mut().unwrap().insert((quality, code), (state, bytes));
+                    }
+                }
+                s.filter(filter);
+                let said = if state == State::Ready { s.i18n.t("opt-ocr-downloaded") } else { crate::human::size(&s.i18n, bytes) };
+                let [fast, best] = s.boxes[..] else { panic!("{lang}: the boxes are {:?}", s.boxes) };
+                assert!(fast.right() + 8.0 <= best.left(), "{lang}: {fast:?} and {best:?} touch");
+                let found = |role, is: &dyn Fn(&accesskit::Node) -> bool| s.nodes.iter().filter(|(_, n)| n.role() == role && is(n)).filter_map(|(_, n)| n.bounds()).map(|b| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))).collect::<Vec<_>>();
+                let buttons = found(accesskit::Role::Button, &|_| true);
+                let texts = found(accesskit::Role::Label, &|n| n.value() == Some(said.as_str()));
+                assert_eq!((buttons.len(), texts.len()), (4, 4), "{lang}, {said}: two rows of two");
+                for b in &buttons {
+                    let inside = [fast, best].into_iter().find(|f| f.contains_rect(*b)).unwrap_or_else(|| panic!("{lang}: {b:?} out of {fast:?} and {best:?}"));
+                    let own: Vec<_> = texts.iter().filter(|t| inside.contains_rect(**t) && b.y_range().contains(t.center().y)).collect();
+                    assert!(own.len() == 1 && (0.0..=GAP + 1.0).contains(&(b.left() - own[0].right())), "{lang}, {said}: {own:?} beside {b:?}");
+                }
+            }
+        }
     }
 }
 
