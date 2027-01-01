@@ -325,6 +325,29 @@ fn the_preview_is_the_print() {
     assert!(small(&mut b, false) < small(&mut b, true));
 }
 
+/// While a sheet comes there is no paper, only the stage with the wheel: upright first, it would turn when a
+/// wide picture came. With the picture the sheet lies as it prints, and one not read has its paper to say so.
+#[test]
+fn no_paper_before_the_sheet() {
+    let mut b = Bench::new("en", [1280.0, 800.0], 2, None, (true, false));
+    let papers = |b: &Bench, turned: bool| {
+        let sheet = b.paper.sheet();
+        let ratio = if turned { sheet.height / sheet.width } else { sheet.width / sheet.height } as f32;
+        b.frames.iter().filter(|(r, _)| r.height() > 100.0 && (r.aspect_ratio() - ratio).abs() < 0.005).count()
+    };
+    let none = |b: &Bench, when: &str| assert_eq!((papers(b, false), papers(b, true)), (0, 0), "{when}: {:?}", b.frames);
+    none(&b, "just opened");
+    b.w.came(0, Some(made((3000, 2000), false)));
+    b.pass(Vec::new());
+    assert!(papers(&b, true) > 0 && papers(&b, false) == 0, "not turned: {:?}", b.frames);
+    b.w.show(1);
+    b.pass(Vec::new());
+    none(&b, "the next sheet");
+    b.w.came(1, None);
+    b.pass(Vec::new());
+    assert!(papers(&b, false) > 0, "no paper: {:?}", b.frames);
+}
+
 /// A click on a cell chooses its position.
 #[test]
 fn a_position_by_the_mouse() {

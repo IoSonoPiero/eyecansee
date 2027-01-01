@@ -197,21 +197,22 @@ fn preview(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, paper: &Paper, size: 
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &n));
     ui.painter().rect_filled(rect, 4.0, crate::theme::stage(ui.visuals()));
     let layout = w.preview.as_ref().and_then(|p| page_at(&p.item, &paper.sheet(), &w.choices.layout(p.pdf)));
-    let (sheet, on) = paper_rect(rect.shrink(10.0), &layout.map_or(paper.sheet(), |(sheet, _)| sheet));
-    ui.painter().rect_filled(on, 0.0, Color32::WHITE);
-    match (layout, &w.preview) {
-        (Some((sheet_of, placed)), Some(p)) => {
+    if w.preview.is_none() && !w.unreadable {
+        // Without its paper, upright until the picture says how it lies: it turned when a wide one came.
+        egui::Spinner::new().paint_at(ui, Rect::from_center_size(rect.center(), vec2(28.0, 28.0)));
+    } else {
+        let (sheet, on) = paper_rect(rect.shrink(10.0), &layout.map_or(paper.sheet(), |(sheet, _)| sheet));
+        ui.painter().rect_filled(on, 0.0, Color32::WHITE);
+        if let (Some((sheet_of, placed)), Some(p)) = (layout, &w.preview) {
             let picture = w.picture.get_or_insert_with(|| ui.ctx().load_texture("print-preview", p.thumb.clone(), TextureOptions::LINEAR));
             paint_sheet(ui, on, sheet, &sheet_of, &placed, picture.id());
-        }
-        // Black on the paper, white in both themes.
-        _ if w.unreadable || w.preview.is_some() => {
+        } else {
+            // Black on the paper, white in both themes.
             let text = i18n.t("pages-unreadable");
             ui.painter().text(on.center(), egui::Align2::CENTER_CENTER, text, egui::TextStyle::Body.resolve(ui.style()), Color32::BLACK);
         }
-        _ => egui::Spinner::new().color(Color32::GRAY).paint_at(ui, Rect::from_center_size(on.center(), vec2(28.0, 28.0))),
+        ui.painter().rect_stroke(on, 0.0, Stroke::new(1.0, Color32::GRAY), StrokeKind::Outside);
     }
-    ui.painter().rect_stroke(on, 0.0, Stroke::new(1.0, Color32::GRAY), StrokeKind::Outside);
     ui.add_space(4.0);
     // Its line is there also while the sheet is made: the window does not change height.
     let said = match (layout, &w.preview) {
