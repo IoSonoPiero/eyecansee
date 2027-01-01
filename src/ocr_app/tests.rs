@@ -352,6 +352,36 @@ fn the_text_of_an_area() {
     assert!((size[0] - 300).abs() <= 2 && (size[1] - 225).abs() <= 2, "{text}");
 }
 
+/// An area still to be drawn goes when the text of the whole picture is asked for meanwhile: let go over that
+/// job it took its place, and what had been asked first never came. A job never takes the place of another.
+#[test]
+fn an_area_never_ends_a_job() {
+    if own("an_area_never_ends_a_job", false) {
+        return;
+    }
+    let mut h = on(PICTURE, &scan());
+    ready(&mut h);
+    h.app.activate(PICTURE);
+    h.until(|a| a.zoom_of == Some(PICTURE) && a.full.contains_key(&PICTURE), "the picture shown");
+    act(&mut h, Act::CopyText(None, true));
+    assert!(h.app.ocr_area_on());
+    std::fs::write(script("holds.0"), "").unwrap();
+    act(&mut h, Act::CopyText(None, false));
+    h.until(|_| script("held").exists(), "the engine at work");
+    let area = h.app.ocr_area_on();
+    let job = |h: &Harness| h.app.ocr.job.as_ref().map(|j| Arc::as_ptr(&j.progress));
+    let first = job(&h);
+    assert!(first.is_some());
+    let target = h.app.ocr.job.as_ref().unwrap().target.clone();
+    h.app.ocr_read(&h.ctx.clone(), target);
+    let second = job(&h);
+    // Nothing is left at work, also when this fails.
+    press(&mut h, "Cancel");
+    ended(&mut h);
+    assert!(!area, "the area is still there over the job");
+    assert_eq!(first, second, "a second job in the place of the first");
+}
+
 /// The window opens as tall as it stays: each frame took its height from the one before, and it grew for five.
 #[test]
 fn it_opens_at_its_height() {
