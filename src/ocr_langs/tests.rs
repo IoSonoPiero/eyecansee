@@ -615,3 +615,18 @@ fn the_newest_list_counts() {
     assert_eq!(l.known(), List::parse(&day_2()).ok());
     let _ = std::fs::remove_dir_all(&l.dir);
 }
+
+/// The list signed for the release `ocr`, before it is uploaded: taken with the program's own key, not
+/// older than the one in the program, and refused once a letter of it changes.
+#[test]
+#[ignore = "needs the signed list: EYECANSEE_OCR_LIST=<the folder of ocr-languages.txt and its .minisig>"]
+fn ocr_list_signed_live() {
+    let folder = std::path::PathBuf::from(crate::test_skip::needed("EYECANSEE_OCR_LIST"));
+    let text = std::fs::read(folder.join(NAME)).unwrap();
+    let minisig = std::fs::read_to_string(folder.join(format!("{NAME}.minisig"))).unwrap();
+    let list = List::open(&text, &minisig, crate::update::PUBLIC_KEYS).unwrap();
+    assert!(list.date >= List::parse(INCLUDED).unwrap().date, "older than the list in the program: {}", list.date);
+    let mut changed = text;
+    *changed.last_mut().unwrap() = b' ';
+    assert!(List::open(&changed, &minisig, crate::update::PUBLIC_KEYS).is_err());
+}
