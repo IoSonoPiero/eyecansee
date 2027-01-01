@@ -17,6 +17,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_int;
+use std::ops::Range;
 use std::path::Path;
 
 use hayro::hayro_syntax::Pdf;
@@ -34,6 +35,11 @@ use crate::{inherit, layers, lex};
 const NAMES: [&str; 8] = ["EcsOcr", "EcsOcr1", "EcsOcr2", "EcsOcr3", "EcsOcr4", "EcsOcr5", "EcsOcr6", "EcsOcr7"];
 /// The width of every letter of Tesseract's font, for a size of 1 (its `/DW`).
 const LETTER: f64 = 0.5;
+/// How much farther than to the start of the next a word reaches, when the space between them goes
+/// (`tidied`): a hundredth of the way. A word of one character that the one before only touches is
+/// for PDFium on another line, when the text goes up or down in its form: on a page seen turned a
+/// quarter, and in a line written downwards.
+const INTO: f64 = 1.01;
 
 /// What `searchable` is given for a page: the quarters clockwise it is turned more than it is, and
 /// Tesseract's PDF with its text; empty: none.
@@ -151,8 +157,9 @@ fn form(raw: &Raw, found: &Found, mut text: Text) -> Result<Option<Form>, Answer
         there.push(m.bounds);
         true
     });
-    if !there.is_empty() {
-        text.keep(|w| !falls_on(w, &matrix, &there));
+    if let Some(content) = tidied(&text.content, &mut text.words, |w| !falls_on(w, &matrix, &there)) {
+        // PDFium packs it.
+        (text.stream, text.filter) = (content, "");
     }
     Ok((!text.words.is_empty()).then_some(Form { page, text, matrix }))
 }
@@ -175,8 +182,8 @@ fn placed(&[left, bottom, right, top]: &Bounds, turn: u8, [w, h]: [f64; 2]) -> [
 /// across a whole scan, are not what OCR read there, nor are smaller ones. A letter may be far wider
 /// than high (Tesseract stretches them), or far higher than wide.
 fn falls_on(word: &Word, matrix: &[f64; 6], there: &[Bounds]) -> bool {
-    let at = through(matrix, &word.bounds);
-    let size = word.size * (matrix[0] * matrix[3] - matrix[1] * matrix[2]).abs().sqrt();
+    let at = through(matrix, &word.bounds());
+    let size = word.size() * (matrix[0] * matrix[3] - matrix[1] * matrix[2]).abs().sqrt();
     let alike = |b: &&Bounds| {
         let (w, h) = (b[2] - b[0], b[3] - b[1]);
         w.max(h) >= size / 2.0 && w.min(h) <= size * 2.0
@@ -186,13 +193,95 @@ fn falls_on(word: &Word, matrix: &[f64; 6], there: &[Bounds]) -> bool {
     area > 0.0 && covered * 3.0 >= area
 }
 
-/// A word of Tesseract's: where it is, and its letters in the content, the brackets with them.
-#[derive(Debug, PartialEq)]
+/// A word of Tesseract's.
+#[derive(Debug)]
 struct Word {
-    at: std::ops::Range<usize>,
-    bounds: Bounds,
-    /// That of its font.
-    size: f64,
+    /// Which of the page's it is.
+    n: usize,
+    /// Its letters in the content, the brackets with them, and the number that says how wide they are
+    /// (`Tz`), when it is for this word alone.
+    at: Range<usize>,
+    wide: Option<Range<usize>>,
+    letters: Vec<u16>,
+    /// How many spaces come after them, in the same text.
+    spaces: usize,
+    /// The start of its line, and how far along it the word is.
+    line: [f64; 6],
+    along: f64,
+    font: f64,
+    width: f64,
+}
+
+impl Word {
+    /// Its box on its page.
+    fn bounds(&self) -> Bounds {
+        through(&self.line, &[self.along, 0.0, self.along + self.width, self.font])
+    }
+
+    /// The size of its letters on its page.
+    fn size(&self) -> f64 {
+        let [a, b, c, d, ..] = self.line;
+        self.font * (a * d - b * c).abs().sqrt()
+    }
+
+    /// How far along its line `next` begins, when that is the word after, on the same line, no farther
+    /// than a letter from its end.
+    fn reach(&self, next: &Word) -> Option<f64> {
+        let [a, b, c, d, ..] = self.line;
+        let (x, y) = (next.line[4] - self.line[4], next.line[5] - self.line[5]);
+        let det = a * d - b * c;
+        let (right, up) = ((x * d - y * c) / det - self.along, (y * a - x * b) / det);
+        let same = next.n == self.n + 1 && next.along == 0.0 && next.line[..4] == self.line[..4];
+        (same && up.abs() < self.font / 2.0 && right > 0.0 && right <= self.width + self.font).then_some(right)
+    }
+
+    /// Whether the space between it and `next` is only Tesseract's, which puts one after every word:
+    /// Japanese and Chinese have none between their characters, nor before or after 。 and 、.
+    fn runs_into(&self, next: &Word) -> bool {
+        let han_or_kana = |c: char| {
+            matches!(c, '\u{2e80}'..='\u{2fd5}' | '々' | '〇' | '〡'..='〩' | '〸'..='〻' | '\u{3041}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}')
+                || matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff66}'..='\u{ff9f}' | '\u{1aff0}'..='\u{1b16f}' | '\u{20000}'..='\u{3ffff}')
+        };
+        let stop = |c: char| matches!(c, '。' | '、');
+        let (Some(a), Some(b)) = (char::decode_utf16(self.letters.iter().copied()).last().and_then(Result::ok), char::decode_utf16(next.letters.iter().copied()).next().and_then(Result::ok)) else { return false };
+        han_or_kana(a) && (han_or_kana(b) || stop(b)) || stop(a) && han_or_kana(b)
+    }
+}
+
+/// `content` with only those of its `words` that `keep` wants, and without the spaces that are only
+/// Tesseract's (`Word::runs_into`): each word before one is made as wide as to reach the next, and a
+/// little into it (`INTO`), or PDFium would put a space there by itself, or the end of a line. `None`
+/// when it stays as it is.
+fn tidied(content: &[u8], words: &mut Vec<Word>, keep: impl Fn(&Word) -> bool) -> Option<Vec<u8>> {
+    let mut new: Vec<(Range<usize>, String)> = Vec::new();
+    words.retain(|w| {
+        let kept = keep(w);
+        if !kept {
+            // As far along as its letters went: each is half the size, written in thousandths.
+            new.push((w.at.clone(), format!("[ -{} ]", (w.letters.len() + w.spaces) * 500)));
+        }
+        kept
+    });
+    for pair in words.windows(2) {
+        let [a, b] = pair else { continue };
+        let (Some(wide), Some(_), true, true) = (&a.wide, &b.wide, a.spaces > 0, a.runs_into(b)) else { continue };
+        let Some(reach) = a.reach(b) else { continue };
+        let hex: String = a.letters.iter().map(|u| format!("{u:04X}")).collect();
+        new.push((wide.clone(), format!("{:.3}", reach * INTO / (a.letters.len() as f64 * LETTER * a.font) * 100.0)));
+        new.push((a.at.clone(), format!("[ <{hex}> ]")));
+    }
+    if new.is_empty() {
+        return None;
+    }
+    new.sort_by_key(|(at, _)| at.start);
+    let (mut all, mut done) = (Vec::with_capacity(content.len()), 0);
+    for (at, text) in new {
+        all.extend_from_slice(&content[done..at.start]);
+        all.extend_from_slice(text.as_bytes());
+        done = at.end;
+    }
+    all.extend_from_slice(&content[done..]);
+    Some(all)
 }
 
 /// The text of one of Tesseract's PDFs.
@@ -241,21 +330,6 @@ impl Text {
         Ok(Text { size: [w, h], fonts: fonts.data().to_vec(), font, content, stream: stream.raw_data().into_owned(), filter, words })
     }
 
-    /// Takes the words out that `keep` does not want.
-    fn keep(&mut self, keep: impl Fn(&Word) -> bool) {
-        let (kept, out): (Vec<Word>, Vec<Word>) = std::mem::take(&mut self.words).into_iter().partition(keep);
-        self.words = kept;
-        if out.is_empty() {
-            return;
-        }
-        for word in out {
-            // Spaces in their place: those after stay where they are.
-            self.content[word.at.start + 1..word.at.end - 1].fill(b' ');
-        }
-        // Not packed again: few pages have words to take out.
-        (self.stream, self.filter) = (self.content.clone(), "");
-    }
-
     /// The form that draws it through `matrix`.
     fn form(&self, matrix: &[f64; 6]) -> Vec<u8> {
         let [w, h] = self.size;
@@ -285,10 +359,11 @@ fn whole(pdf: &Pdf, raw: &[u8]) -> Option<Vec<u8>> {
 /// The words of `content`, as Tesseract's `textonly_pdf` writes it; `None` when it draws anything that
 /// is seen, or that Tesseract does not draw.
 fn words(content: &[u8]) -> Option<Vec<Word>> {
-    let (mut all, mut args, mut i) = (Vec::new(), Vec::<std::ops::Range<usize>>::new(), lex::skip_white(content, 0));
+    let (mut all, mut args, mut i) = (Vec::<Word>::new(), Vec::<Range<usize>>::new(), lex::skip_white(content, 0));
     // `q`s open; invisible text; the start of the line, the letters' size and how wide they are, and how
-    // far along the line.
-    let (mut open, mut hidden, mut line, mut size, mut wide, mut along) = (0u32, false, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0.0, 1.0, 0.0);
+    // far along the line; where the `Tz` right before is.
+    let (mut open, mut hidden, mut line, mut font, mut wide, mut along) = (0u32, false, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0.0, 1.0, 0.0);
+    let mut just = None;
     while i < content.len() {
         let at = i..lex::value_end(content, i)?;
         i = lex::skip_white(content, at.end);
@@ -298,6 +373,7 @@ fn words(content: &[u8]) -> Option<Vec<Word>> {
             continue;
         }
         let number = |k: usize| std::str::from_utf8(&content[args.get(k)?.clone()]).ok()?.parse::<f64>().ok().filter(|v| v.is_finite());
+        let before = just.take();
         match (word, args.len()) {
             (b"q", 0) => open += 1,
             // What it gives back may be text that is seen.
@@ -306,18 +382,21 @@ fn words(content: &[u8]) -> Option<Vec<Word>> {
             (b"BT", 0) if open == 0 => (line, along) = ([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0.0),
             (b"ET", 0) => {}
             (b"Tr", 1) => hidden = number(0)? == 3.0,
-            (b"Tf", 2) => size = number(1)?,
-            (b"Tz", 1) => wide = number(0)? / 100.0,
+            (b"Tf", 2) => font = number(1)?,
+            (b"Tz", 1) => (wide, just) = (number(0)? / 100.0, Some(args[0].clone())),
             (b"Tm", 6) => (line, along) = ([number(0)?, number(1)?, number(2)?, number(3)?, number(4)?, number(5)?], 0.0),
             (b"Td", 2) => (line, along) = (crate::sheet::product(&[1.0, 0.0, 0.0, 1.0, number(0)?, number(1)?], &line), 0.0),
             (b"TJ", 1) if hidden && open == 0 => {
-                let list = args[0].clone();
-                let (letters, spaces) = letters(content[list.clone()].strip_prefix(b"[")?.strip_suffix(b"]")?)?;
-                let width = |n: usize| n as f64 * LETTER * size * wide;
-                if letters > spaces {
-                    all.push(Word { at: list, bounds: through(&line, &[along, 0.0, along + width(letters - spaces), size]), size: size * (line[0] * line[3] - line[1] * line[2]).abs().sqrt() });
+                let at = args[0].clone();
+                let mut letters = letters(content[at.clone()].strip_prefix(b"[")?.strip_suffix(b"]")?)?;
+                let whole = letters.len();
+                letters.truncate(letters.iter().rposition(|u| *u != 0x20).map_or(0, |last| last + 1));
+                let width = |n: usize| n as f64 * LETTER * font * wide;
+                let (spaces, its) = (whole - letters.len(), width(letters.len()));
+                if !letters.is_empty() {
+                    all.push(Word { n: all.len(), at, wide: before, letters, spaces, line, along, font, width: its });
                 }
-                along += width(letters);
+                along += width(whole);
             }
             _ => return None,
         }
@@ -326,9 +405,8 @@ fn words(content: &[u8]) -> Option<Vec<Word>> {
     (open == 0 && args.is_empty()).then_some(all)
 }
 
-/// How many letters the texts of an array have, two bytes each, all in hexadecimal; and how many of
-/// them are spaces at the end.
-fn letters(list: &[u8]) -> Option<(usize, usize)> {
+/// The letters the texts of an array have, two bytes each, all in hexadecimal.
+fn letters(list: &[u8]) -> Option<Vec<u16>> {
     let mut hex = Vec::new();
     for item in lex::items(list)? {
         hex.extend_from_slice(item.strip_prefix(b"<")?.strip_suffix(b">")?);
@@ -337,7 +415,7 @@ fn letters(list: &[u8]) -> Option<(usize, usize)> {
     if !rest.is_empty() || !hex.iter().all(u8::is_ascii_hexdigit) {
         return None;
     }
-    Some((all.len(), all.iter().rev().take_while(|c| *c == b"0020").count()))
+    all.iter().map(|c| u16::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok()).collect()
 }
 
 /// A PDF made from `first`, Tesseract's of the first of `forms`, whose font they all use: a page whose
@@ -443,6 +521,18 @@ fn page_with(pdf: &Pdf, dict: &Dict, given: Option<&[u8]>, form: ObjRef, draws: 
 pub mod tests {
     /// `super::words`: the box and the size of each.
     pub fn words(content: &[u8]) -> Option<Vec<[f64; 5]>> {
-        super::words(content).map(|all| all.iter().map(|w| [w.bounds[0], w.bounds[1], w.bounds[2], w.bounds[3], w.size]).collect())
+        super::words(content).map(|all| all.iter().map(|w| (w.bounds(), w.size())).map(|([l, b, r, t], size)| [l, b, r, t, size]).collect())
+    }
+
+    /// `super::falls_on` for each word of `content`, drawn through `matrix`.
+    pub fn fall_on(content: &str, matrix: &[f64; 6], there: &[[f64; 4]]) -> Vec<bool> {
+        super::words(content.as_bytes()).unwrap().iter().map(|w| super::falls_on(w, matrix, there)).collect()
+    }
+
+    /// `super::tidied`, without the words that begin with `without`.
+    pub fn tidied(content: &str, without: char) -> Option<String> {
+        let mut words = super::words(content.as_bytes()).unwrap();
+        let new = super::tidied(content.as_bytes(), &mut words, |w| w.letters[0] != without as u16);
+        new.map(|n| String::from_utf8(n).unwrap())
     }
 }

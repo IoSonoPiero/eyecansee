@@ -1,8 +1,9 @@
 //! PDFs given the text OCR found in them (engine 1.7, `searchable` and `letters`), all made here:
-//! every word in them is made up. The texts are written as Tesseract writes them (`found`); in the
-//! last tests by Tesseract itself. PDFium writes the files: `EYECANSEE_PDFIUM_DIR`, as in
-//! `rewrite_tests`.
+//! every word in them is made up. The texts are written as Tesseract writes them (`found`); Tesseract
+//! itself reads pages in EyeCanSee's `src/pdf_engine/tests/ocr_live.rs`. PDFium writes the files:
+//! `EYECANSEE_PDFIUM_DIR`, as in `rewrite_tests`.
 
+use std::io::Write;
 use std::path::Path;
 
 use hayro::hayro_syntax::Pdf;
@@ -15,6 +16,7 @@ use crate::pages::{Pages, Password};
 use crate::protocol::{self, Answer, Code, Request};
 use crate::rewrite::tests::{Everything, engine, give, rebuild, stream, texts};
 use crate::tests::{pdf_of, three_pages};
+use crate::{inherit, layers};
 
 /// A word of a text: its left side and its base line, in points of its page from the bottom left, the
 /// size of its letters, and its letters.
@@ -118,6 +120,100 @@ fn what_tesseract_writes_is_read() {
         "BT 3 Tr [ <0041",
     ] {
         assert_eq!(read(seen), None, "{seen}");
+    }
+}
+
+/// A line of `words` as Tesseract writes it: each its letters, how wide they are and how far from the
+/// start of the word before.
+fn line(words: &[(&str, f64, f64)]) -> String {
+    let hex = |w: &str| w.encode_utf16().map(|u| format!("{u:04X}")).collect::<String>();
+    let words: String = words.iter().map(|(w, wide, from)| format!("{from} 0 Td {wide} Tz [ <{}0020> ] TJ ", hex(w))).collect();
+    format!("BT\n3 Tr 1 0 0 1 20 100 Tm /f-0-0 10 Tf {words}\nET\n")
+}
+
+/// The space Tesseract puts after every word goes between two Japanese or Chinese characters, and
+/// between one and 。 or 、; the word before reaches the next. Not by another writing, nor where there
+/// is room for a letter, nor at the end of a line, nor where a word has been taken out.
+#[test]
+fn japanese_and_chinese_have_no_spaces() {
+    let tidied = |c: &str| ocr::tests::tidied(c, '!');
+    // 10 points high: letters 5 points wide, twice as much at 200. Each reaches the next (20, 9 and 10
+    // points away) and a hundredth more.
+    assert_eq!(tidied(&line(&[("見本", 180.0, 0.0), ("の", 300.0, 20.0), ("。", 50.0, 9.0), ("次", 200.0, 10.0)])).unwrap(),
+        "BT\n3 Tr 1 0 0 1 20 100 Tm /f-0-0 10 Tf 0 0 Td 202.000 Tz [ <898B672C> ] TJ 20 0 Td 181.800 Tz [ <306E> ] TJ 9 0 Td 202.000 Tz [ <3002> ] TJ 10 0 Td 200 Tz [ <6B210020> ] TJ \nET\n");
+    for (a, b) in [("本", "ア"), ("ー", "𠮷"), ("𠮷", "ん"), ("々", "、"), ("、", "ｱ"), ("们", "说")] {
+        assert!(tidied(&line(&[(a, 200.0, 0.0), (b, 200.0, 12.0)])).is_some(), "{a}{b}");
+    }
+    for (a, b) in [("한국", "사람"), ("本", "한"), ("本", "pen"), ("pen", "本"), ("a", "。"), ("。", "、"), ("25", "日")] {
+        assert_eq!(tidied(&line(&[(a, 200.0, 0.0), (b, 200.0, 25.0)])), None, "{a} {b}");
+    }
+    assert_eq!(tidied(&line(&[("本", 200.0, 0.0), ("の", 200.0, 20.5)])), None, "room for a letter");
+    assert_eq!(tidied(&(line(&[("本", 200.0, 0.0)]) + &line(&[("の", 200.0, 0.0)]))), None, "no farther along");
+    assert_eq!(tidied(&line(&[("本", 200.0, 0.0), ("の", 200.0, 12.0)]).replace("12 0 Td", "12 -20 Td")), None, "another line");
+    assert_eq!(tidied(&line(&[("本", 200.0, 0.0), ("!", 200.0, 10.0), ("の", 200.0, 5.0)])).unwrap().matches("0020").count(), 2, "one taken out");
+    assert!(tidied(&line(&[("!", 200.0, 0.0), ("a", 200.0, 20.0)])).unwrap().contains("[ -1000 ] TJ 20 0 Td 200 Tz [ <00610020> ]"));
+}
+
+/// Piero, 1/1/2027: a word on a page number or a stamp is not written, nor one that an OCR before has
+/// found; the word beside it is, and so is one under a large word across the page, or over a speck.
+#[test]
+fn words_on_text_already_there_are_known() {
+    // "12" and "ab" in the picture, twice as large as the page: at 10 to 20 and 30 to 40 points, 10 high.
+    let two = content(&[(20.0, 40.0, 20.0, "12"), (60.0, 40.0, 20.0, "ab")]);
+    let on = |there: &[[f64; 4]]| ocr::tests::fall_on(&two, &[0.5, 0.0, 0.0, 0.5, 0.0, 0.0], there);
+    assert_eq!(on(&[]), [false, false]);
+    assert_eq!(on(&[[10.5, 20.0, 14.5, 27.0], [15.0, 20.0, 19.5, 27.0]]), [true, false], "a page number");
+    assert_eq!(on(&[[30.0, 20.0, 40.0, 30.0]]), [false, true], "read before");
+    assert_eq!(on(&[[0.0, 0.0, 60.0, 80.0]]), [false, false], "a letter across the page");
+    assert_eq!(on(&[[10.0, 20.0, 12.0, 22.0]; 9]), [false, false], "specks");
+    assert_eq!(on(&[[18.0, 20.0, 28.0, 30.0]]), [false, false], "a letter that only touches it");
+}
+
+/// `content` in a PDF Tesseract made of a blank page of 500 × 400 points, with its own font: PDFium
+/// leaves kana and some han out of a text whose font is not in the file, as that of `text_only`.
+fn in_tesseract_s_own(content: &str) -> Vec<u8> {
+    let var = |name: &str| std::env::var_os(name).unwrap_or_else(|| panic!("{name}"));
+    let mut child = std::process::Command::new(var("EYECANSEE_TESSERACT"))
+        .args(["-", "-", "-l", "eng", "--dpi", "72", "-c", "tessedit_create_pdf=1", "-c", "textonly_pdf=1", "--tessdata-dir"])
+        .arg(var("EYECANSEE_TESSDATA"))
+        .env_remove("TESSDATA_PREFIX")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&[b"P5\n500 400\n255\n", &[255; 500 * 400][..]].concat()).unwrap();
+    let made = child.wait_with_output().unwrap().stdout;
+    let pdf = Pdf::new(made.clone()).unwrap();
+    let contents = inherit::pages(&pdf).unwrap()[0].1.get_ref(b"Contents").unwrap();
+    layers::update(&made, &layers::trailer(&made).unwrap(), vec![(contents, stream("", content).into_bytes())])
+}
+
+/// The same through PDFium: words of any length are found, and what has spaces keeps them, whichever
+/// way the page is turned, in a line written across and in one written downwards. The picture has the
+/// proportions of its page, as a scan has: every word is as long on the page as in the text.
+#[test]
+#[ignore = "needs PDFium and Tesseract: EYECANSEE_PDFIUM_DIR=<folder of libpdfium.so>, EYECANSEE_TESSERACT=<its program>, EYECANSEE_TESSDATA=<the folder of eng.traineddata>"]
+fn japanese_and_chinese_are_found() {
+    let mut pages = engine();
+    let across = line(&[("見本", 180.0, 0.0), ("の", 300.0, 20.0), ("猫", 210.0, 14.0), ("。", 50.0, 11.0), ("Made", 90.0, 14.0), ("up", 90.0, 22.0), ("次", 200.0, 14.0), ("한국", 200.0, 20.0), ("사람", 200.0, 25.0)]);
+    // As Tesseract writes a column of Japanese: the line turned, from the top down.
+    let down = across.replace("1 0 0 1 20 100 Tm", "0 -1 1 0 250 350 Tm");
+    let read = [("across", in_tesseract_s_own(&across)), ("down", in_tesseract_s_own(&down))];
+    for (rotate, (way, pdf)) in [0, 90, 180, 270].into_iter().flat_map(|r| read.iter().map(move |l| (r, l))) {
+        // The text is of a page seen 500 points wide and 400 high.
+        let (w, h) = if rotate % 180 == 0 { (500, 400) } else { (400, 500) };
+        give(&mut pages, "a.pdf", &pdf_of(&scan(&format!("/MediaBox [0 0 {w} {h}] /Rotate {rotate}"), &format!("q {w} 0 0 {h} 0 0 cm /I Do Q"))));
+        let text = [Found { page: 0, turn: 0, pdf: pdf.clone() }];
+        let new = searchable(&mut pages, "a.pdf", 1, &text);
+        give(&mut pages, "new.pdf", &new);
+        assert_eq!(texts(&mut pages, "new.pdf")[0].trim(), "見本の猫。 Made up 次 한국 사람", "{rotate}, {way}");
+        for word in ["見本の猫。", "本の", "の猫", "made up", "한국 사람"] {
+            assert_eq!(places(&mut pages, "new.pdf", 0, word).len(), 1, "{rotate}, {way}: {word}");
+        }
+        let looked = look(&mut pages, "new.pdf", 0);
+        let again = searchable(&mut pages, "new.pdf", 1, &text);
+        give(&mut pages, "again.pdf", &again);
+        assert_eq!(look(&mut pages, "again.pdf", 0), looked, "{rotate}, {way}: added something");
     }
 }
 
