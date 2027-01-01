@@ -678,7 +678,7 @@ pub(crate) fn fewer_bits(image: &DynamicImage, format: Format) -> Option<u16> {
 /// only PNG and TIFF take 16 bits (and HEIC, for its 10); floating point (EXR, HDR) becomes 8 bits.
 /// The picture itself when its pixels are already those (audit 3.11: a copy of a large picture
 /// for nothing), otherwise the pixels made.
-fn pixels(img: &DynamicImage, format: Format) -> Cow<'_, DynamicImage> {
+pub(crate) fn pixels(img: &DynamicImage, format: Format) -> Cow<'_, DynamicImage> {
     use DynamicImage::*;
     let made = |same: bool, make: &dyn Fn() -> DynamicImage| if same { Cow::Borrowed(img) } else { Cow::Owned(make()) };
     let alpha = img.color().has_alpha();

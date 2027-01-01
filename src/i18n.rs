@@ -193,12 +193,12 @@ mod tests {
     /// Every English message is used (audit G.8: five were left behind): its id is written in
     /// `src/` between quotes, or it is of a family whose ids the code builds: `tip-` (tips.rs),
     /// `meta-` (menu.rs, meta_panel.rs), `preset-desc-` (presets.rs), `vault-strength-`
-    /// (vault_page.rs), `lang-` (video_subs.rs), `delete-confirm` (file_dialogs.rs),
-    /// `edit-stamp-` (edit/doc.rs), `letter-` (read by i18n.rs and menu/keys.rs), `…-brief`
-    /// (fault.rs, model_limit.rs) and `opt-smooth-…-hint` (app_dialogs.rs).
+    /// (vault_page.rs), `lang-` (video_subs.rs), `ocr-lang-` and `ocr-script-` (ocr_langs/names.rs),
+    /// `delete-confirm` (file_dialogs.rs), `edit-stamp-` (edit/doc.rs), `letter-` (read by i18n.rs and
+    /// menu/keys.rs), `…-brief` (fault.rs, model_limit.rs) and `opt-smooth-…-hint` (app_dialogs.rs).
     #[test]
     fn every_message_is_used() {
-        const BUILT: &[&str] = &["tip-", "meta-", "preset-desc-", "vault-strength-", "lang-", "delete-confirm", "edit-stamp-", "letter-"];
+        const BUILT: &[&str] = &["ocr-lang-", "ocr-script-", "tip-", "meta-", "preset-desc-", "vault-strength-", "lang-", "delete-confirm", "edit-stamp-", "letter-"];
         let built = |id: &str| BUILT.iter().any(|p| id.starts_with(p)) || id.ends_with("-brief") || (id.starts_with("opt-smooth-") && id.ends_with("-hint"));
         let mut code = String::new();
         let mut paths = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
