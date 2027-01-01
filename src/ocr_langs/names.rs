@@ -32,11 +32,20 @@ const SCRIPTS: &[&str] = &[
     "script-Tibetan", "script-Vietnamese",
 ];
 
+/// Other words the filter finds a language by, already without capitals and accents: in Italian the two
+/// have their years in place of "medio" (Piero, 1/1/2027).
+const WORDS: &[(&str, &str)] = &[("enm", "medio medievale"), ("frm", "medio medievale")];
+
 /// A language or an alphabet of the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Named {
     pub(crate) code: &'static str,
     pub(crate) name: String,
+}
+
+/// Every language, then every alphabet.
+pub(crate) fn codes() -> impl Iterator<Item = &'static str> {
+    LANGUAGES.iter().chain(SCRIPTS).copied()
 }
 
 /// The languages by name, in alphabetical order.
@@ -72,8 +81,10 @@ pub(crate) fn name_anywhere(i18n: &I18n, code: &str) -> String {
 }
 
 /// Those of `names` that `text` finds, all of them when it is empty: in the name as the filter of the
-/// grid does (capitals and accents do not count), or at the start of the code (`ita`, `latin`).
+/// grid does (capitals and accents do not count), at the start of the code (`ita`, `latin`), or in its
+/// `WORDS`.
 pub(crate) fn filtered<'a>(names: &'a [Named], text: &str) -> Vec<&'a Named> {
     let (within, start) = (Pattern::filter(text.trim()), Pattern::jump(text.trim()));
-    names.iter().filter(|n| within.matches(&n.name) || start.matches(n.code.strip_prefix(SCRIPT).unwrap_or(n.code))).collect()
+    let words = |code: &str| WORDS.iter().find(|w| w.0 == code).is_some_and(|w| within.matches(w.1));
+    names.iter().filter(|n| within.matches(&n.name) || start.matches(n.code.strip_prefix(SCRIPT).unwrap_or(n.code)) || words(n.code)).collect()
 }

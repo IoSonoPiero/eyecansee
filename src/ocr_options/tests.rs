@@ -1,0 +1,388 @@
+//! Tests of Options > OCR: made-up languages of a few bytes, from a release on 127.0.0.1
+//! (`ocr_langs::tests`), or from nobody.
+
+use eframe::egui::{self, accesskit};
+
+use super::*;
+use crate::ocr_langs::tests::{Release, SIGNED_2, day_2, made_up};
+use crate::test_wait::Wait;
+
+/// The tab without a screen, as wide as the page of the Options.
+struct Screen {
+    ctx: egui::Context,
+    tab: Tab,
+    flights: Vec<Flight>,
+    i18n: I18n,
+    /// What a screen reader is told in the last frame.
+    nodes: Vec<(accesskit::NodeId, accesskit::Node)>,
+    focus: accesskit::NodeId,
+    /// The texts painted in the last frame.
+    texts: Vec<String>,
+    /// The clock, in seconds: still between the frames, so that how long the disk takes does not tell a
+    /// double click from two.
+    now: f64,
+    dir: std::path::PathBuf,
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Screen {
+    /// Open on `languages`, in Italian, once the disk was read.
+    fn open(languages: Languages) -> Screen {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::fonts::fonts());
+        ctx.enable_accesskit();
+        let dir = languages.dir().to_path_buf();
+        let mut s = Screen { ctx, tab: Tab::with(languages), flights: Vec::new(), i18n: I18n::new("it"), nodes: Vec::new(), focus: accesskit::NodeId(0), texts: Vec::new(), now: 1.0, dir };
+        s.settle();
+        s
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>) {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(572.0, 415.0))), time: Some(self.now), events, ..Default::default() };
+        self.now += 1e-6;
+        let (tab, flights, i18n) = (&mut self.tab, &mut self.flights, &self.i18n);
+        let mut out = self.ctx.run_ui(input, |ui| tab.ui(ui, flights, i18n));
+        out.textures_delta.clear();
+        let told = out.platform_output.accesskit_update.take().expect("no accessibility tree");
+        (self.nodes, self.focus) = (told.nodes, told.focus);
+        self.texts.clear();
+        for c in &out.shapes {
+            if let egui::Shape::Text(t) = &c.shape
+                && c.clip_rect.intersects(t.visual_bounding_rect())
+            {
+                self.texts.push(t.galley.text().to_string());
+            }
+        }
+    }
+
+    /// Frames until no download is under way and the disk was read after the last.
+    fn settle(&mut self) {
+        let wait = Wait::new();
+        loop {
+            self.frame(Vec::new());
+            let t = &self.tab;
+            if t.files.is_some() && t.reading.is_none() && !t.again && t.removing.is_empty() && self.flights.iter().all(|f| f.seen) {
+                return self.frame(Vec::new());
+            }
+            wait.check(|| "the tab at rest".into());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    fn filter(&mut self, text: &str) {
+        self.tab.filter = text.into();
+        self.frame(Vec::new());
+        self.frame(Vec::new());
+    }
+
+    /// The names of the buttons, for a screen reader, from the top.
+    fn buttons(&self) -> Vec<String> {
+        let mut found: Vec<_> = self.nodes.iter().filter(|(_, n)| n.role() == accesskit::Role::Button).filter_map(|(_, n)| Some((n.bounds()?, n.label()?.to_string()))).collect();
+        found.sort_by(|(a, _), (b, _)| (a.y0, a.x0).partial_cmp(&(b.y0, b.x0)).unwrap());
+        found.into_iter().map(|(_, name)| name).collect()
+    }
+
+    fn center(&self, name: &str) -> egui::Pos2 {
+        let node = self.nodes.iter().find(|(_, n)| n.label() == Some(name));
+        let b = node.and_then(|(_, n)| n.bounds()).unwrap_or_else(|| panic!("no {name:?} among {:?}", self.buttons()));
+        egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+    }
+
+    /// A click on the button `name`, a second after what was before.
+    fn click(&mut self, name: &str) {
+        self.now += 1.0;
+        self.again(name);
+    }
+
+    /// A click on the button `name` right after the last: of one in the same place, the second of a
+    /// double click.
+    fn again(&mut self, name: &str) {
+        let pos = self.center(name);
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        self.now += 0.1;
+        self.frame(vec![egui::Event::PointerMoved(pos)]);
+        self.frame(vec![button(true)]);
+        self.frame(vec![button(false)]);
+        self.frame(Vec::new());
+    }
+
+    fn key(&mut self, key: egui::Key, pressed: bool, repeat: bool) {
+        self.frame(vec![egui::Event::Key { key, physical_key: None, pressed, repeat, modifiers: egui::Modifiers::NONE }]);
+    }
+
+    /// The keyboard brought to the button `name` with Tab; its id.
+    fn focus(&mut self, name: &str) -> accesskit::NodeId {
+        let id = self.nodes.iter().find(|(_, n)| n.label() == Some(name)).expect("no such button").0;
+        for _ in 0..20 {
+            if self.focus == id {
+                return id;
+            }
+            self.key(egui::Key::Tab, true, false);
+            self.key(egui::Key::Tab, false, false);
+        }
+        panic!("Tab does not reach {name:?}");
+    }
+
+    fn says(&self, text: &str) -> bool {
+        self.texts.iter().any(|t| t == text)
+    }
+}
+
+/// What was asked of the release, the list too.
+fn asked(release: &Release) -> Vec<String> {
+    std::mem::take(&mut *release.asked.lock().unwrap())
+}
+
+/// The tab opens with the sizes of the list in the program and asks nothing of the network; the files a
+/// language loads count in its size, and a file the list has not has no button.
+#[test]
+fn opening_asks_nothing_of_the_network() {
+    let (l, release) = made_up("tab-opens");
+    let mut s = Screen::open(l.including_day_1());
+    assert_eq!(s.buttons(), ["Scarica Bengalese, migliore", "Scarica Inglese, migliore", "Scarica Italiano, veloce", "Scarica Malayalam, migliore", "Scarica Alfabeto: Latino, veloce"]);
+    let size = |key: Key| s.tab.files.as_ref().unwrap()[&key].1;
+    assert_eq!(size((Quality::Best, "ben")), size((Quality::Best, "eng")) * 2, "two files as long");
+    for text in ["Lingua", "Veloce", "Migliore", "Afrikaans"] {
+        assert!(s.says(text), "{text}: {:?}", s.texts);
+    }
+    s.filter("ital");
+    s.filter("");
+    assert_eq!(asked(&release), [""; 0]);
+}
+
+/// The field filters the languages and the alphabets while one types, and says when it finds none.
+#[test]
+fn the_filter_finds_languages_and_alphabets() {
+    let (l, _release) = made_up("tab-filter");
+    let mut s = Screen::open(l.including_day_1());
+    let title = "Non trovi la lingua? Scegli l'alfabeto";
+    s.ctx.memory_mut(|m| m.request_focus(egui::Id::NULL));
+    let field = s.center("Cerca una lingua…");
+    let button = |pressed| egui::Event::PointerButton { pos: field, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    s.frame(vec![egui::Event::PointerMoved(field)]);
+    s.frame(vec![button(true)]);
+    s.frame(vec![button(false)]);
+    s.frame(vec![egui::Event::Text("ital".into())]);
+    s.frame(Vec::new());
+    assert!(s.says("Italiano") && s.says("Italiano (antico)") && !s.says("Inglese") && !s.says(title), "{:?}", s.texts);
+    assert_eq!(s.buttons(), ["Scarica Italiano, veloce"]);
+    s.filter("latin");
+    assert!(s.says(title) && s.says("Latino") && !s.says("Italiano"), "{:?}", s.texts);
+    s.filter("greco");
+    assert_eq!(s.texts.iter().filter(|t| *t == "Greco").count(), 2, "the language and the alphabet: {:?}", s.texts);
+    s.filter("zzz");
+    assert!(s.says("Nessun risultato") && !s.says("Veloce"), "{:?}", s.texts);
+}
+
+/// Download, then Remove; one that another loads stays, and says which; a list with another file for it
+/// offers Update.
+#[test]
+fn a_language_comes_and_goes() {
+    let (l, release) = made_up("tab-goes");
+    let mut s = Screen::open(l.including_day_1());
+    s.filter("bengalese");
+    s.click("Scarica Bengalese, migliore");
+    s.settle();
+    assert_eq!(asked(&release), ["ocr-languages.txt.minisig", "ocr-languages.txt", "eng.best.traineddata", "ben.best.traineddata"]);
+    assert!(s.flights.is_empty() && s.says("scaricata"), "{:?}", s.texts);
+    assert_eq!(s.buttons(), ["Togli Bengalese, migliore"]);
+    s.filter("inglese");
+    s.click("Togli Inglese, migliore");
+    s.settle();
+    assert!(s.says("Serve a: Bengalese"), "{:?}", s.texts);
+    assert_eq!(s.buttons(), ["Togli Inglese, migliore"]);
+
+    release.publish(&day_2(), SIGNED_2, 2);
+    s.filter("ital");
+    s.click("Scarica Italiano, veloce");
+    s.settle();
+    assert!(!s.says("Serve a: Bengalese"));
+    // That download brought the new list: the English on the disk is now the older one.
+    s.filter("inglese");
+    assert_eq!(s.buttons(), ["Aggiorna Inglese, migliore"]);
+    s.click("Aggiorna Inglese, migliore");
+    s.settle();
+    assert_eq!(s.buttons(), ["Togli Inglese, migliore"]);
+    s.filter("bengalese");
+    s.click("Togli Bengalese, migliore");
+    s.settle();
+    assert_eq!(s.buttons(), ["Scarica Bengalese, migliore"]);
+    s.filter("inglese");
+    s.click("Togli Inglese, migliore");
+    s.settle();
+    assert_eq!(s.buttons(), ["Scarica Inglese, migliore"]);
+}
+
+/// The second click of a double one does not undo the first: Download does not become Remove, nor Remove
+/// Download.
+#[test]
+fn a_double_click_is_pressed_once() {
+    let (l, release) = made_up("tab-double");
+    let mut s = Screen::open(l.including_day_1());
+    s.filter("malay");
+    let (download, remove) = ("Scarica Malayalam, migliore", "Togli Malayalam, migliore");
+    s.click(download);
+    s.settle();
+    s.again(remove);
+    s.settle();
+    assert_eq!(s.buttons(), [remove]);
+    asked(&release);
+    s.click(remove);
+    s.settle();
+    s.again(download);
+    s.settle();
+    assert_eq!((s.buttons(), asked(&release)), (vec![download.to_string()], vec![]));
+}
+
+/// Nor does Enter held down, which the system sends again and again.
+#[test]
+fn a_key_held_down_is_pressed_once() {
+    let (l, release) = made_up("tab-held");
+    let mut s = Screen::open(l.including_day_1());
+    s.filter("latin");
+    let (download, remove) = ("Scarica Alfabeto: Latino, veloce", "Togli Alfabeto: Latino, veloce");
+    let id = s.focus(download);
+    for after in [remove, download] {
+        asked(&release);
+        s.key(egui::Key::Enter, true, false);
+        // Held well past the end of the download, or of the removal.
+        for _ in 0..3 {
+            s.settle();
+            for _ in 0..5 {
+                s.key(egui::Key::Enter, true, true);
+            }
+        }
+        s.settle();
+        assert_eq!((s.buttons(), s.focus), (vec![after.to_string()], id));
+        let files = asked(&release).iter().filter(|n| n.ends_with(".traineddata")).count();
+        assert_eq!(files, usize::from(after == remove), "files downloaded");
+        s.key(egui::Key::Enter, false, false);
+    }
+}
+
+/// A download that fails says why under its language, as the add-ons do, and can be tried again; it is
+/// still said after the Options were closed and opened.
+#[test]
+fn a_failed_download_says_why() {
+    let (l, _release) = made_up("tab-fails");
+    let mut s = Screen::open(l.including_day_1().without_network());
+    let why = "Scaricamento non riuscito: controlla la connessione a internet.";
+    s.filter("malay");
+    s.click("Scarica Malayalam, migliore");
+    s.settle();
+    assert!(s.says(why), "{:?}", s.texts);
+    assert_eq!(s.buttons(), ["Scarica Malayalam, migliore"]);
+    let languages = s.tab.languages.clone();
+    s.tab = Tab { languages, filter: "malay".into(), ..Default::default() };
+    s.settle();
+    assert!(s.says(why), "{:?}", s.texts);
+}
+
+/// Under way: the bar with how far it is, no button, Remove of another refused; the keyboard that pressed
+/// Download stays there, and is on Remove at the end.
+#[test]
+fn a_download_under_way() {
+    let (l, _release) = made_up("tab-runs");
+    let mut s = Screen::open(l.including_day_1());
+    s.filter("ital");
+    let name = "Scarica Italiano, veloce";
+    let id = s.focus(name);
+    // A download that goes on until the test ends it.
+    let d = Arc::new(Download::default());
+    s.flights.push(Flight { key: (Quality::Fast, "ita"), total: 200, download: d.clone(), seen: false });
+    d.done.store(90, Ordering::Relaxed);
+    for _ in 0..3 {
+        s.frame(Vec::new());
+    }
+    assert!(s.flights[0].running() && s.says("45%") && s.buttons().is_empty(), "{:?}", s.texts);
+    assert_eq!(s.focus, id, "the keyboard left the language");
+    assert!(s.nodes.iter().any(|(_, n)| n.value().or(n.label()) == Some("Italiano, veloce: Scaricamento: 90\u{a0}byte di 200\u{a0}byte")), "{:?}", s.nodes);
+    // It ends with an error: its button is back, with the keyboard on it.
+    *d.result.lock().unwrap() = Some(Err("x".into()));
+    s.settle();
+    assert_eq!((s.buttons(), s.focus), (vec![name.to_string()], id));
+}
+
+/// What is on the disk is read when the tab opens and after a download or a removal, not while it draws.
+#[test]
+fn the_disk_is_not_read_at_every_frame() {
+    let (l, _release) = made_up("tab-disk");
+    let file = l.folder(Quality::Fast).join("ita.traineddata");
+    let mut s = Screen::open(l.including_day_1());
+    s.filter("ital");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, b"made-up").unwrap();
+    for _ in 0..5 {
+        s.frame(Vec::new());
+        assert!(s.tab.reading.is_none());
+    }
+    assert_eq!(s.buttons(), ["Scarica Italiano, veloce"]);
+    s.tab.again = true;
+    s.settle();
+    assert_eq!(s.buttons(), ["Aggiorna Italiano, veloce"]);
+}
+
+/// A removal while a download goes on, here or in another window, is refused and says so.
+#[test]
+fn nothing_is_removed_during_a_download() {
+    for lang in ["it", "en"] {
+        let said = kept_text(&I18n::new(lang), (Quality::Fast, "ita"), Ok(Removal::Busy)).unwrap();
+        assert_eq!(said, if lang == "it" { "Uno scaricamento è ancora in corso." } else { "A download is still in progress." });
+    }
+}
+
+/// In both languages the texts of the columns have their room, the longest names are cut and not
+/// drawn over them, and nothing goes past the page.
+#[test]
+fn nothing_goes_over_the_columns() {
+    let (l, _release) = made_up("tab-room");
+    let mut s = Screen::open(l.including_day_1());
+    for lang in ["it", "en"] {
+        s.i18n = I18n::new(lang);
+        s.filter("");
+        s.filter("a");
+        let (ctx, i18n) = (s.ctx.clone(), &s.i18n);
+        crate::addons_ui::tests::frame(&ctx, Vec::new(), |ui| {
+            let look = Look::new(ui, i18n);
+            let (name, columns) = look.split(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(556.0, ROW)));
+            assert!(name.width() > 150.0, "{lang}: {} points for the names", name.width());
+            assert!(name.right() < columns[0].left() && columns[0].right() < columns[1].left(), "{lang}");
+        });
+    }
+}
+
+/// The window of the Options is as large on this tab as on the others, in both languages, and in the
+/// smallest window of EyeCanSee the page stays inside it. Nothing of the tab is over its edges.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_window_keeps_its_size() {
+    use crate::audit_family_1::{Harness, folder, own_folder};
+    if own_folder("ocr_options::tests::the_window_keeps_its_size") {
+        return;
+    }
+    let mut h = Harness::new(&folder("opt-ocr-size", &["a.png"]));
+    h.app.options = true;
+    for (lang, size) in ["it", "en"].into_iter().flat_map(|l| [(l, egui::vec2(1280.0, 800.0)), (l, egui::Vec2::from(crate::frame::LEAST_WINDOW))]) {
+        h.app.i18n = I18n::new(lang);
+        h.size = size;
+        let window = |h: &mut Harness, tab| {
+            h.app.options_tab = tab;
+            h.until(|a| tab != crate::OptTab::Ocr || a.ocr_tab.read(), "the tab");
+            for _ in 0..3 {
+                h.frame(Vec::new());
+            }
+            h.ctx.memory(|m| m.area_rect(egui::Id::unique("options"))).expect("no Options window")
+        };
+        h.app.ocr_tab = Tab::filtered("ital");
+        let (general, ocr) = (window(&mut h, crate::OptTab::General), window(&mut h, crate::OptTab::Ocr));
+        assert_eq!(general.size(), ocr.size(), "{lang} {size:?}");
+        let rects = h.ctx.viewport(|v| v.prev_pass.widgets.layers().filter(|(l, _)| l.order == egui::Order::Middle).flat_map(|(_, w)| w.iter().map(|w| w.rect)).collect::<Vec<_>>());
+        let right = rects.iter().map(|r| r.right()).fold(0.0, f32::max);
+        assert!(right <= ocr.right(), "{lang} {size:?}: a control up to {right}, past {}", ocr.right());
+    }
+}

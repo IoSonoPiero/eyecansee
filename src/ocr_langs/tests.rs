@@ -15,12 +15,12 @@ use crate::i18n::I18n;
 // signatures with `minisign -S -s <key> -m <list> -t "file:ocr-languages.txt version:<yyyymmdd>"`. The
 // lists are those of `signed_list`: SIGNED_1 is of `day_1`, the others but NEXT_FORMAT of `day_2`.
 const KEYS: &[&str] = &["RWQhR40ovBmpbMrzASO2CxvfccsAvj2mmYEYbbJfd/7scpAznymbXhQ2"];
-const SIGNED_1: &str = "untrusted comment: signature from minisign secret key
+pub(crate) const SIGNED_1: &str = "untrusted comment: signature from minisign secret key
 RUQhR40ovBmpbA/1+HvF2PN9xIPiSBe4f7eMo/pHldEQUKeTuwWZMggMOUf4iF8Db/d8WOlaY8f++Qn+GnGrpoUURGBrndSpnQU=
 trusted comment: file:ocr-languages.txt version:20270101
 TzmaNZuIl+1NzSKQ4q8lDi1JqTDU/nSKdor7J+XaplM/ZiQo6aO8PMyAVRsv0EJmHtKxuiL/1IkzVHM+3PAoCA==
 ";
-const SIGNED_2: &str = "untrusted comment: signature from minisign secret key
+pub(crate) const SIGNED_2: &str = "untrusted comment: signature from minisign secret key
 RUQhR40ovBmpbCdLg8LbXF1R6APJfnxffzip6aNjhyKuq0+ts4y+4FdaLExUJQnOXTsNOtdCeEWXQdMXo2v7SpfBCHb43WtEUwA=
 trusted comment: file:ocr-languages.txt version:20270102
 YT/0GJqXcEmkieoiodRcebBrLLeuWkQyto7KMhrU4Zhg8Mf3nzpmmkBCOHp5dPf0px29YnisSuMqXlc/89loBg==
@@ -62,11 +62,11 @@ fn signed_list(date: u32, n: u8) -> String {
     format!("{FIRST_WORD}1 {date}\n") + &line("eng.best", n, "-") + &line("ben.best", 1, "eng") + &line("mal.best", 1, "eng") + &line("ita.fast", n, "-") + &line("script-Latin.fast", 1, "-")
 }
 
-fn day_1() -> String {
+pub(crate) fn day_1() -> String {
     signed_list(20270101, 1)
 }
 
-fn day_2() -> String {
+pub(crate) fn day_2() -> String {
     signed_list(20270102, 2)
 }
 
@@ -75,9 +75,9 @@ type Served = (Vec<u8>, usize);
 
 /// The release, on 127.0.0.1: the files by their names, and the names asked so far.
 #[derive(Clone, Default)]
-struct Release {
+pub(crate) struct Release {
     files: Arc<Mutex<HashMap<String, Served>>>,
-    asked: Arc<Mutex<Vec<String>>>,
+    pub(crate) asked: Arc<Mutex<Vec<String>>>,
 }
 
 impl Release {
@@ -86,7 +86,7 @@ impl Release {
     }
 
     /// The list `text` and its signature, and the files of its version `n`.
-    fn publish(&self, text: &str, minisig: &str, n: u8) {
+    pub(crate) fn publish(&self, text: &str, minisig: &str, n: u8) {
         self.put(NAME, text);
         self.put(&format!("{NAME}.minisig"), minisig);
         for (file, n) in [("eng.best", n), ("ben.best", 1), ("mal.best", 1), ("ita.fast", n), ("script-Latin.fast", 1)] {
@@ -124,14 +124,32 @@ impl Release {
     }
 }
 
+impl Languages {
+    /// With the list of the first day in the program.
+    pub(crate) fn including_day_1(mut self) -> Languages {
+        self.included = day_1().leak();
+        self
+    }
+
+    /// Without the release: nobody answers.
+    pub(crate) fn without_network(mut self) -> Languages {
+        self.release = RELEASE.into();
+        self
+    }
+
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+}
+
 /// A folder of its own for the test `name`, and a release with the list of the first day.
-fn made_up(name: &str) -> (Languages, Release) {
+pub(crate) fn made_up(name: &str) -> (Languages, Release) {
     let dir = std::env::temp_dir().join(format!("eyecansee-ocr-langs-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let release = Release::default();
     release.publish(&day_1(), SIGNED_1, 1);
     let agent = crate::update::agent_with(crate::test_wait::limit(60));
-    (Languages { dir, release: release.serve(), keys: KEYS, agent }, release)
+    (Languages { dir, release: release.serve(), keys: KEYS, agent, included: "" }, release)
 }
 
 fn install(l: &Languages, quality: Quality, code: &str) -> Result<u64, String> {
@@ -394,11 +412,14 @@ fn nothing_removed_during_a_download() {
 #[test]
 fn started_downloads_end() {
     let wait = crate::test_wait::Wait::new();
-    for d in [start_list(|| {}), start(Quality::Fast, "ita", || {})] {
-        wait.until("the end of the download", || d.result.lock().unwrap().is_some());
-        let said = d.result.lock().unwrap().clone().unwrap().map_err(|e| said_it(&e));
-        assert_eq!(said, Err("controlla la connessione a internet.".into()));
-    }
+    let (mut l, _) = made_up("started");
+    l.release = RELEASE.into();
+    let l = Arc::new(l);
+    let d = start(l.clone(), Quality::Fast, "script-Latin", || {});
+    wait.until("the end of the download", || d.result.lock().unwrap().is_some());
+    let said = d.result.lock().unwrap().clone().unwrap().map_err(|e| said_it(&e));
+    assert_eq!(said, Err("controlla la connessione a internet.".into()));
+    let _ = std::fs::remove_dir_all(&l.dir);
 }
 
 /// A component's update deletes what starts with its `kind` in the same folder (`remove_old`), and
@@ -471,6 +492,58 @@ fn languages_filtered() {
     assert_eq!(found(&en, "maori"), ["mri"]);
     assert_eq!(found(&it, "german"), [""; 0]);
     assert_eq!((found(&it, "").len(), found(&it, "zzz").len()), (123, 0));
-    assert_eq!(found(&alphabets(&I18n::new("it")), "latin"), ["script-Latin", "script-Fraktur"]);
+    assert_eq!(found(&alphabets(&I18n::new("it")), "latin"), ["script-Latin"]);
     assert_eq!(found(&alphabets(&I18n::new("it")), "cyr"), ["script-Cyrillic"]);
+}
+
+/// The names Piero chose for the Italian list (1/1/2027), each found also by the words it had before.
+#[test]
+fn renamed_languages_found_by_their_old_words() {
+    let it = I18n::new("it");
+    let (languages, alphabets) = (languages(&it), alphabets(&it));
+    let found = |names: &[names::Named], text: &str| filtered(names, text).iter().map(|n| n.name.clone()).collect::<Vec<_>>();
+    for word in ["medio", "Medievale", "mediev"] {
+        assert_eq!(found(&languages, word), ["Francese (1400-1600)", "Inglese (1100-1500)"], "{word}");
+    }
+    let chinese = ["Cinese (semplificato)", "Cinese (semplificato, verticale)", "Cinese (tradizionale)", "Cinese (tradizionale, verticale)"];
+    assert_eq!(found(&alphabets, "cinese"), chinese);
+    assert_eq!(found(&alphabets, "Han"), [&chinese[..], &["Hangul", "Hangul (verticale)"]].concat());
+    for (word, name) in [("gotico", "Gotico"), ("Fraktur", "Gotico"), ("odia", "Odia"), ("Oriya", "Odia")] {
+        assert_eq!(found(&alphabets, word), [name], "{word}");
+    }
+    let en = I18n::new("en");
+    assert_eq!((name(&en, "enm"), name(&en, "frm")), ("Middle English".into(), "Middle French".into()));
+}
+
+/// The list in the program can be read, and has every language and alphabet of this version in the two
+/// qualities.
+#[test]
+fn the_list_in_the_program_is_whole() {
+    let list = List::parse(INCLUDED).unwrap();
+    for code in include_str!("codes.txt").lines() {
+        for quality in [Quality::Fast, Quality::Best] {
+            assert!(list.get(quality, code).is_some(), "{code} {quality:?}");
+        }
+    }
+}
+
+/// The newest list counts, the one in the program or the one last accepted (of two of one day, the
+/// second); one older than that in the program is refused, as an old one sent again is.
+#[test]
+fn the_newest_list_counts() {
+    let (mut l, release) = made_up("newest");
+    assert_eq!(l.known(), None);
+    let of = |date| &*signed_list(date, 1).leak();
+    l.included = of(20261231);
+    assert_eq!(l.known().unwrap().date, 20261231);
+    assert!(release.asked.lock().unwrap().is_empty(), "the network asked for what is in the program");
+    l.refresh().unwrap();
+    assert_eq!(l.known().unwrap().date, 20270101);
+    l.included = of(20270102);
+    assert_eq!(l.known().unwrap().date, 20270102);
+    assert_eq!(l.refresh().map_err(|e| said_it(&e)), Err(TRY_LATER.into()), "a list older than the one in the program");
+    release.publish(&day_2(), SIGNED_2, 2);
+    l.refresh().unwrap();
+    assert_eq!(l.known(), List::parse(&day_2()).ok());
+    let _ = std::fs::remove_dir_all(&l.dir);
 }

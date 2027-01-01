@@ -182,7 +182,7 @@ impl App {
         let crypt = self.crypt.job.as_ref().map(crate::crypt_app::Job::phase);
         let emptying = self.deleting.emptying.trash.is_some();
         let downloads = &self.downloads;
-        let downloading = [&downloads.video, &downloads.cad, &downloads.ffmpeg, &downloads.magick, &downloads.pdf].into_iter().any(crate::downloads::running);
+        let downloading = [&downloads.video, &downloads.cad, &downloads.ffmpeg, &downloads.magick, &downloads.pdf].into_iter().any(crate::downloads::running) || downloads.languages.iter().any(crate::ocr_options::Flight::running);
         [
             (Job::Export, self.export_said.running()),
             (Job::Encrypt, matches!(crypt, Some(Phase::Encrypting | Phase::Checking))),
@@ -592,7 +592,7 @@ mod tests {
         if own_folder("quit_jobs::tests::ll4_the_x_asks_during_a_deletion_a_search_or_a_download") {
             return;
         }
-        for what in ["deletion", "emptying", "duplicates", "download"] {
+        for what in ["deletion", "emptying", "duplicates", "download", "language"] {
             let mut h = Harness::new(&folder("quit-jobs-ll4", &["a.png"]));
             let dir = h.app.dir.clone();
             let (spot, job) = match what {
@@ -609,6 +609,10 @@ mod tests {
                     h.app.open_duplicates(None);
                     h.app.duplicates.as_mut().unwrap().search_forever();
                     ("help:duplicates", Job::Duplicates)
+                }
+                "language" => {
+                    h.app.downloads.languages.push(crate::ocr_options::Flight::forever());
+                    ("help:components", Job::Download)
                 }
                 _ => {
                     // Made up: a download that never ends, no network reached.

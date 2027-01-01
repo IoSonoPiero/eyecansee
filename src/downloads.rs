@@ -21,6 +21,8 @@ pub(crate) struct Downloads {
     pub(crate) magick: Slot,
     /// The PDF engine (`pdf_engine.rs`, #396).
     pub(crate) pdf: Slot,
+    /// The languages of the text recognition (`ocr_options.rs`): none, or more than one.
+    pub(crate) languages: Vec<crate::ocr_options::Flight>,
     /// A Save just said the additional formats are missing (a PSD saved over itself): the menu
     /// bar offers them until they arrive.
     pub(crate) magick_wanted: bool,

@@ -221,12 +221,11 @@ mod name_match;
 mod navigation;
 mod occt;
 mod occt_engine;
-// Until the section of the Options and the window of the OCR use it; the tests use all of it.
-#[cfg_attr(not(test), expect(dead_code, reason = "the OCR's windows come next"))]
 mod ocr_langs;
 // Until the OCR's windows use it; the tests use all of it.
 #[cfg_attr(not(test), expect(dead_code, reason = "the OCR's windows come next"))]
 mod ocr_engine;
+mod ocr_options;
 mod other_windows;
 mod open_copy;
 mod opening;
@@ -720,6 +719,8 @@ struct App {
     options_tab: OptTab,
     /// Options > Add-ons, while shown.
     addons_tab: addons_ui::Tab,
+    /// Options > OCR, while shown.
+    ocr_tab: ocr_options::Tab,
     /// The question of an Empty button of Options > Thumbnails.
     purge_confirm: Option<app_dialogs::Asked>,
     /// Sources already gone through cache maintenance in this session.

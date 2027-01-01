@@ -28,7 +28,8 @@ const PAD: f32 = 8.0;
 /// The tabs in their order, each with the id of its name and its icon. General first, upkeep
 /// (the thumbnail cache) last; between them the order of a visit: look, watch, edit, delete
 /// (Microsoft's guidelines for options windows). Then the add-ons. With the PDFs, their tab after
-/// Video (Piero, 7/12: all that is of the PDFs goes there).
+/// Video (Piero, 7/12: all that is of the PDFs goes there), and that of the text recognition next to
+/// it, not in it (Piero, 1/1/2027).
 fn tabs() -> Vec<(OptTab, &'static str, Line)> {
     let mut tabs = vec![
         (OptTab::General, "opt-tab-general", Line::Settings),
@@ -40,6 +41,7 @@ fn tabs() -> Vec<(OptTab, &'static str, Line)> {
     #[cfg(feature = "pdf")]
     tabs.push((OptTab::Pdf, "opt-tab-pdf", Line::Manual));
     tabs.extend([
+        (OptTab::Ocr, "opt-tab-ocr", Line::ScanText),
         (OptTab::Editor, "opt-tab-editor", Line::Edit),
         (OptTab::Resize, "opt-tab-resize", Line::Batch),
         (OptTab::Deleting, "opt-tab-deleting", Line::Delete),
@@ -50,7 +52,7 @@ fn tabs() -> Vec<(OptTab, &'static str, Line)> {
     tabs
 }
 
-/// The height a row more takes in the column (the PDFs' tab).
+/// The height a row more takes in the column (the PDFs' tab, that of the OCR).
 pub(crate) const ONE_MORE: f32 = ROW + GAP;
 
 /// The column, as tall as the window (`height`): a click on a row opens its tab.
@@ -121,6 +123,8 @@ pub(crate) enum OptTab {
     /// All that is of the PDFs (#396): today the wheel on their pages.
     #[cfg(feature = "pdf")]
     Pdf,
+    /// The languages of the text recognition (#507).
+    Ocr,
     Editor,
     Resize,
     Deleting,
@@ -159,8 +163,8 @@ mod tests {
         }
         assert_eq!((tabs[0], tabs[tabs.len() - 1]), (OptTab::General, OptTab::Addons));
         #[cfg(feature = "pdf")]
-        assert_eq!(at(OptTab::Pdf), at(OptTab::Video) + 1);
-        assert_eq!(tabs.len(), if cfg!(feature = "pdf") { 12 } else { 11 });
+        assert_eq!((at(OptTab::Pdf), at(OptTab::Ocr)), (at(OptTab::Video) + 1, at(OptTab::Video) + 2));
+        assert_eq!(tabs.len(), if cfg!(feature = "pdf") { 13 } else { 12 });
     }
 
     /// In every language the column is as wide and as tall as it is meant to be: no name is cut,

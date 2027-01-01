@@ -16,12 +16,11 @@ use std::sync::atomic::AtomicU64;
 
 use crate::component::{self, Download};
 use crate::download_fault as dl;
-use crate::fault::said;
 
 pub(crate) mod list;
 pub(crate) mod names;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use list::{Entry, List};
 
@@ -35,6 +34,11 @@ const RELEASE: &str = "https://github.com/IoSonoPiero/eyecansee/releases/downloa
 /// The tests never reach the network: a port nobody answers on, unless they give their own.
 #[cfg(test)]
 const RELEASE: &str = "http://127.0.0.1:9";
+
+/// The signed list as it was when this version was made: the sizes are there without the network. Part of
+/// the program, it needs no signature. Its day must never be after that of the list in the release:
+/// `refresh` refuses one older than this, and no language could be downloaded.
+const INCLUDED: &str = include_str!("ocr_langs/included.txt");
 
 /// The largest signature accepted: a minisign one is about 300 bytes.
 const MAX_SIGNATURE: u64 = 4 << 10;
@@ -90,12 +94,14 @@ pub(crate) struct Languages {
     release: String,
     keys: &'static [&'static str],
     agent: ureq::Agent,
+    /// `INCLUDED`; the tests have their own.
+    included: &'static str,
 }
 
 impl Languages {
     /// `None`: this system has no folder for the app's data.
     pub(crate) fn here() -> Option<Languages> {
-        Some(Languages { dir: component::dir()?, release: RELEASE.to_string(), keys: crate::update::PUBLIC_KEYS, agent: crate::update::agent() })
+        Some(Languages { dir: component::dir()?, release: RELEASE.to_string(), keys: crate::update::PUBLIC_KEYS, agent: crate::update::agent(), included: INCLUDED })
     }
 
     /// The folder Tesseract is given for `quality`.
@@ -134,11 +140,20 @@ impl Languages {
         List::open(list.as_bytes(), minisig, self.keys).ok()
     }
 
+    /// The newest list there is without the network: the one in the program, or the one last accepted.
+    pub(crate) fn known(&self) -> Option<List> {
+        let included = List::parse(self.included).inspect_err(|e| log!("ocr languages: the list in the program: {e}")).ok();
+        match (self.saved(), included) {
+            (Some(saved), Some(included)) if included.date > saved.date => Some(included),
+            (saved, included) => saved.or(included),
+        }
+    }
+
     fn saved_file(&self) -> PathBuf {
         self.dir.join(KIND).join("list.txt")
     }
 
-    /// Downloads the list, and keeps it if it is signed and not older than the last one accepted: an
+    /// Downloads the list, and keeps it if it is signed and not older than the one known: an
     /// old one sent again would bring back a file replaced since. Not in the window's thread.
     pub(crate) fn refresh(&self) -> Result<List, String> {
         let minisig = self.small(&format!("{}.minisig", list::NAME), MAX_SIGNATURE)?;
@@ -149,8 +164,8 @@ impl Languages {
         std::fs::create_dir_all(self.dir.join(KIND)).map_err(local)?;
         let kind = format!("{KIND}-list");
         let _lock = crate::proc_lock::hold(&component::lock(&self.dir, &kind));
-        if let Some(old) = self.saved().filter(|old| old.date > new.date) {
-            return Err(dl::other("ocr languages", format_args!("the list of {} refused, one of {} was accepted before", new.date, old.date)));
+        if let Some(old) = self.known().filter(|old| old.date > new.date) {
+            return Err(dl::other("ocr languages", format_args!("the list of {} refused, one of {} is known", new.date, old.date)));
         }
         let aside = component::staging(&self.dir, &kind);
         let whole = [minisig.trim_end().as_bytes(), b"\n", &text].concat();
@@ -269,17 +284,9 @@ impl Languages {
 
 /// `Languages::install` in a thread of its own, followed as the add-ons' downloads are; `repaint`
 /// when it ends. The download of the same file under way, if there is one.
-pub(crate) fn start(quality: Quality, code: &str, repaint: impl Fn() + Send + 'static) -> std::sync::Arc<Download> {
+pub(crate) fn start(languages: std::sync::Arc<Languages>, quality: Quality, code: &str, repaint: impl Fn() + Send + 'static) -> std::sync::Arc<Download> {
     let code = code.to_string();
-    let name = list::file_name(quality, &code);
-    component::begin(&name, move |done| here()?.install(quality, &code, done), repaint)
-}
-
-/// `Languages::refresh` in a thread of its own, as `start`; then the list is in `Languages::saved`.
-pub(crate) fn start_list(repaint: impl Fn() + Send + 'static) -> std::sync::Arc<Download> {
-    component::begin(list::NAME, |_| here()?.refresh().map(drop), repaint)
-}
-
-fn here() -> Result<Languages, String> {
-    Languages::here().ok_or_else(|| said("download-no-data-folder", ""))
+    // By its place on the disk: the same file of the same folder is the one under way.
+    let name = languages.file(quality, &code).display().to_string();
+    component::begin(&name, move |done| languages.install(quality, &code, done), repaint)
 }

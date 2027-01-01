@@ -13,10 +13,10 @@ use crate::settings::{AfterSave, Graphics, RemoteDelete, Settings, SmoothFilter,
 /// two sizes) and the space between the column of tabs and the page.
 const PAGE: f32 = 572.0;
 const GAP: f32 = 14.0;
-/// Its height, that of the column with the PDFs' tab (also without the `pdf` feature: the longest
-/// tab, General, needs it since the time of a double click came, #464), the same for every tab:
-/// changing tab does not resize the window.
-pub(crate) const OPTIONS_HEIGHT: f32 = 357.0 + crate::options_tabs::ONE_MORE;
+/// Its height, that of the column with the tabs of the PDFs and of the OCR (also without the `pdf`
+/// feature: the longest tab, General, needs it since the time of a double click came, #464), the same
+/// for every tab: changing tab does not resize the window.
+pub(crate) const OPTIONS_HEIGHT: f32 = 357.0 + 2.0 * crate::options_tabs::ONE_MORE;
 
 /// What the window of Check for updates says; `warning`: the check failed (the triangle).
 pub(crate) struct UpdateNote {
@@ -47,7 +47,8 @@ impl App {
         let tab = &mut self.options_tab;
         let confirm = &mut self.purge_confirm;
         let s = &mut self.settings;
-        let (addons, downloads) = (&mut self.addons_tab, &self.downloads);
+        let (addons, downloads) = (&mut self.addons_tab, &mut self.downloads);
+        let ocr = &mut self.ocr_tab;
         let mut download = None;
         let mut make_default = false;
         #[cfg_attr(not(feature = "pdf"), allow(unused_mut))]
@@ -77,6 +78,7 @@ impl App {
                         OptTab::Viewer => viewer_tab(ui, s, i18n),
                         #[cfg(feature = "pdf")]
                         OptTab::Pdf => pdf = crate::pdf_options::tab(ui, s, i18n),
+                        OptTab::Ocr => ocr.ui(ui, &mut downloads.languages, i18n),
                         OptTab::Deleting => deleting_tab(ui, s, i18n),
                         OptTab::Thumbnails => purged = thumbnails_tab(ui, s, i18n, confirm),
                         OptTab::Editor => editor_tab(ui, s, i18n),
@@ -90,6 +92,7 @@ impl App {
             self.purge_confirm = None;
             // Read again at the next opening: something may have changed meanwhile.
             self.addons_tab = Default::default();
+            self.ocr_tab = Default::default();
         }
         // The same download the red buttons and the first-start window start (#212).
         if let Some(c) = download
@@ -1001,11 +1004,16 @@ mod tests {
         let mut h = options("opt-round");
         // Every page: its first and last controls differ (lists, fields, buttons greyed out).
         #[allow(unused_mut)]
-        let mut tabs = vec![OptTab::General, OptTab::Look, OptTab::Viewer, OptTab::Slideshow, OptTab::Video, OptTab::Editor, OptTab::Resize, OptTab::Deleting, OptTab::Thumbnails, OptTab::Diagnostics, OptTab::Addons];
+        let mut tabs = vec![OptTab::General, OptTab::Look, OptTab::Viewer, OptTab::Slideshow, OptTab::Video, OptTab::Ocr, OptTab::Editor, OptTab::Resize, OptTab::Deleting, OptTab::Thumbnails, OptTab::Diagnostics, OptTab::Addons];
         #[cfg(feature = "pdf")]
         tabs.push(OptTab::Pdf);
         for tab in tabs {
             h.app.options_tab = tab;
+            if tab == OptTab::Ocr {
+                // Four of its languages' files: all of them are more than the presses of this test.
+                h.app.ocr_tab = crate::ocr_options::Tab::filtered("ital");
+                h.until(|a| a.ocr_tab.read(), "the languages read");
+            }
             h.blur();
             crate::audit_family_1::focus_stays_in_window(&mut h);
             crate::window_keys::both_ways(&mut h, &format!("Options, {tab:?}"), 4);
