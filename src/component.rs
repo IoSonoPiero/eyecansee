@@ -155,22 +155,22 @@ pub const PDF: Option<Component> = Some(Component {
 });
 
 /// The engine on Windows, with pdfium.dll next to it, built on Windows 11 by
-/// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-5, PDFium chromium/8206 as 8206-1 (the fix
-/// of CVE-2026-153142), engine 1.6 with protocol 3: it takes the PDFs as bytes, so it works in its
+/// `tools/build-pdf-engine-windows.ps1`. Today it is 8206-6, the same as on Linux: PDFium
+/// chromium/8206, engine 1.7. It takes the PDFs as bytes, so it works in its
 /// box (`pdf_engine/appcontainer.rs`), and still shuts itself in before it reads one
 /// (`pdf-engine/src/fence_windows.rs`); Japanese and Korean not in the PDF are drawn with the fonts
-/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built on 31/12 from bc2c15ee, which its
+/// Windows has (`pdf-engine/src/fonts_windows.rs`). Built on 1/1/2027 from 27b81a14, which its
 /// LICENSES-PDF.txt names.
 #[cfg(all(feature = "pdf", windows))]
 pub const PDF: Option<Component> = Some(Component {
     kind: "pdf-engine",
-    version: "8206-5",
+    version: "8206-6",
     file: "eyecansee-pdf-engine.exe",
-    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8206-5.tar.gz",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/pdf-engine-windows-x64-8206-6.tar.gz",
     archive: true,
-    sha256: "6e6c9db351e78d5b44130681ebec47f6ea3958a2c27b58c2e8efc4a015c48465",
-    size: 7_392_104,
-    shown: "1.1",
+    sha256: "3ee63cf99e40944baf7041332010a49cc01c8e176fbb417499ab42bfbbfd7167",
+    size: 7_439_592,
+    shown: "1.2",
 });
 
 /// Without the feature `pdf` there is no PDF engine to offer.
@@ -193,11 +193,19 @@ pub const OCR: Option<Component> = Some(Component {
     shown: "1.0",
 });
 
-/// The same on Windows, built by `tools/build-tesseract-windows.ps1` (static C runtime, only system
-/// DLLs), which says at its end the version, the address, the SHA-256 and the size to write here. Until
-/// then `None`: the OCR is not offered there.
+/// The same on Windows, built on Windows 11 by `tools/build-tesseract-windows.ps1` (static C runtime,
+/// only system DLLs, its texts in UTF-8: 15 MB, 6 MB compressed).
 #[cfg(windows)]
-pub const OCR: Option<Component> = None;
+pub const OCR: Option<Component> = Some(Component {
+    kind: "tesseract",
+    version: "5.5.6-1",
+    file: "tesseract.exe",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/tesseract-windows-x64-5.5.6-1.tar.gz",
+    archive: true,
+    sha256: "f6c926c2eec465eb64971b1cb4fc1392187cf4e5b55b28aad147888b92478f51",
+    size: 6_293_740,
+    shown: "1.0",
+});
 
 /// The additional formats: ImageMagick, on Windows only (`magick_win.rs`, #389); elsewhere it
 /// comes with the program.
