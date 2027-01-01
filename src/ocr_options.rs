@@ -328,8 +328,8 @@ impl Look {
         let button = |id: &str| crate::theme::hint_width(ui, &i18n.t(id));
         // The largest file of today is 97 MB (1/1/2027); the size of two together may be more.
         let size = crate::human::size(i18n, 200 << 20);
-        // Remove too, on the left of Update.
-        Look { said: widest([i18n.t("opt-ocr-downloaded"), size]).max(button(REMOVE)), button: ["addon-download", "addon-update", REMOVE, CANCEL].map(button).into_iter().fold(0.0, f32::max) }
+        // Update too, on the left of Remove.
+        Look { said: widest([i18n.t("opt-ocr-downloaded"), size]).max(button("addon-update")), button: ["addon-download", "addon-update", REMOVE, CANCEL].map(button).into_iter().fold(0.0, f32::max) }
     }
 
     fn column(&self) -> f32 {
@@ -404,12 +404,16 @@ impl Page<'_> {
     /// A language: its name, the two columns, and under them what did not go as asked. `together`: among
     /// languages and alphabets, where an alphabet says that it is one.
     fn row(&self, ui: &mut egui::Ui, named: &Named, together: bool) -> Option<Press> {
-        let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), egui::Sense::hover());
-        let (name, columns) = self.look.split(row);
         let anywhere = names::name_anywhere(self.i18n, named.code);
+        let shown = if together { &anywhere } else { &named.name };
+        // A long name goes on a second line, and its row is taller.
+        let size = egui::vec2(ui.available_width(), ROW);
+        let room = self.look.split(egui::Rect::from_min_size(egui::Pos2::ZERO, size)).0.width();
+        let text = ui.painter().layout(shown.clone(), egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color(), room);
+        let (row, _) = ui.allocate_exact_size(egui::vec2(size.x, ROW.max(text.size().y + 4.0)), egui::Sense::hover());
+        let (name, columns) = self.look.split(row);
         if ui.is_rect_visible(row) {
-            let shown = if together { &anywhere } else { &named.name };
-            crate::theme::one_line(&mut at(ui, name, named.code), shown, shown);
+            at(ui, name, named.code).label(text);
         }
         let mut pressed = None;
         let mut said: Vec<String> = Vec::new();
@@ -430,7 +434,7 @@ impl Page<'_> {
     }
 
     /// A version of a language: how large it is, or that it is here, and its button; an older one has
-    /// Remove and Update; under way, the bar and Cancel. The buttons are always drawn, out of sight too:
+    /// Update and Remove, always the last; under way, the bar and Cancel. The buttons are always drawn, out of sight too:
     /// the keyboard goes through all of them.
     fn file(&self, ui: &mut egui::Ui, place: egui::Rect, key: Key, (flight, trouble): (Option<&Flight>, bool), who: &Who) -> Option<Press> {
         let said = place.with_max_x(place.left() + self.look.said);
@@ -440,15 +444,17 @@ impl Page<'_> {
             let layout = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
             ui.new_child(egui::UiBuilder::new().scope_id(ui.scope_id().with((key, which))).max_rect(rect).layout(layout))
         };
-        let mut right = button(ui, place.with_min_x(place.right() - self.look.button), "button");
+        // Made after what is on its left: the screen reader and Tab follow the screen.
+        let last = |ui: &mut egui::Ui| button(ui, place.with_min_x(place.right() - self.look.button), "button");
         if let Some(f) = flight.filter(|f| f.running()) {
             self.progress(ui, said, f, who);
-            return self.button(&mut right, CANCEL, who).1.then_some(Press::Cancel(key));
+            return self.button(&mut last(ui), CANCEL, who).1.then_some(Press::Cancel(key));
         }
         let (state, bytes) = self.files.get(&key).copied().unwrap_or((State::Missing, 0));
         // Just arrived: here, before the disk is read again. No button, but its place keeps the keyboard.
         if flight.is_some_and(|f| f.error().is_none()) {
             let text = self.i18n.t("opt-ocr-downloaded");
+            let right = last(ui);
             let r = right.interact(place, right.next_auto_id(), egui::Sense::focusable_noninteractive());
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{}, {}: {text}", who.name, who.quality)));
             self.said(ui, said, key, &text, trouble);
@@ -456,7 +462,7 @@ impl Page<'_> {
         }
         if state == State::Ready {
             self.said(ui, said, key, &self.i18n.t("opt-ocr-downloaded"), trouble);
-            return self.button(&mut right, REMOVE, who).1.then_some(Press::Remove(key));
+            return self.button(&mut last(ui), REMOVE, who).1.then_some(Press::Remove(key));
         }
         // Not in the list: nothing to download.
         if bytes == 0 {
@@ -465,12 +471,19 @@ impl Page<'_> {
         let size = crate::human::size(self.i18n, bytes);
         if state == State::Missing {
             self.said(ui, said, key, &size, trouble);
-            return self.button(&mut right, "addon-download", who).1.then_some(Press::Download(key, bytes));
+            return self.button(&mut last(ui), "addon-download", who).1.then_some(Press::Download(key, bytes));
         }
-        let remove = self.button(&mut button(ui, said, "older"), REMOVE, who).1;
-        let (update, pressed) = self.button(&mut right, "addon-update", who);
+        let (update, pressed) = self.button(&mut button(ui, said, "older"), "addon-update", who);
+        let (remove, removed) = self.button(&mut last(ui), REMOVE, who);
+        if pressed {
+            // Update goes: the keyboard on it goes on to Cancel, which takes the place of Remove.
+            if update.has_focus() {
+                remove.request_focus();
+            }
+            return Some(Press::Download(key, bytes));
+        }
         update.on_hover_text(size);
-        if remove { Some(Press::Remove(key)) } else { pressed.then_some(Press::Download(key, bytes)) }
+        removed.then_some(Press::Remove(key))
     }
 
     /// The button `id` of a file, and whether it was pressed.

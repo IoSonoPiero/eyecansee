@@ -351,8 +351,9 @@ pub(crate) mod tests {
             want.push("Formati aggiuntivi 1.1");
         }
         // The PDF engine (#396): "1.0" in 0.79.0, the first version with the PDFs.
+        // 1.2 adds the text read by the OCR, on Linux only for now.
         if cfg!(feature = "pdf") {
-            want.push("Motore PDF 1.1");
+            want.push(if cfg!(windows) { "Motore PDF 1.1" } else { "Motore PDF 1.2" });
         }
         // The OCR engine (#507), on Linux only for now.
         if cfg!(not(windows)) {

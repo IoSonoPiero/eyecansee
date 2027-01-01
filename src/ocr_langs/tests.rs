@@ -581,6 +581,14 @@ fn renamed_languages_found_by_their_old_words() {
     }
     let en = I18n::new("en");
     assert_eq!((name(&en, "enm"), name(&en, "frm")), ("Middle English".into(), "Middle French".into()));
+    // The same in English, in the place of its new name, between Cherokee and Cyrillic.
+    let alphabets = names::alphabets(&en);
+    let chinese = ["Chinese (Simplified)", "Chinese (Simplified, Vertical)", "Chinese (Traditional)", "Chinese (Traditional, Vertical)"];
+    assert_eq!(found(&alphabets, "chinese"), chinese);
+    assert_eq!(found(&alphabets, "Han"), [&chinese[..], &["Hangul", "Hangul (Vertical)"]].concat());
+    let at = alphabets.iter().position(|n| n.code == "script-HanS").unwrap();
+    assert_eq!((&*alphabets[at - 1].name, &*alphabets[at + 4].name), ("Cherokee", "Cyrillic"));
+    assert_eq!(name_anywhere(&en, "script-HanS"), "Alphabet: Chinese (Simplified)");
 }
 
 /// The list in the program can be read, and has every language and alphabet of this version in the two
@@ -614,4 +622,19 @@ fn the_newest_list_counts() {
     l.refresh(&Download::default()).unwrap();
     assert_eq!(l.known(), List::parse(&day_2()).ok());
     let _ = std::fs::remove_dir_all(&l.dir);
+}
+
+/// The list signed for the release `ocr`, before it is uploaded: taken with the program's own key, not
+/// older than the one in the program, and refused once a letter of it changes.
+#[test]
+#[ignore = "needs the signed list: EYECANSEE_OCR_LIST=<the folder of ocr-languages.txt and its .minisig>"]
+fn ocr_list_signed_live() {
+    let folder = std::path::PathBuf::from(crate::test_skip::needed("EYECANSEE_OCR_LIST"));
+    let text = std::fs::read(folder.join(NAME)).unwrap();
+    let minisig = std::fs::read_to_string(folder.join(format!("{NAME}.minisig"))).unwrap();
+    let list = List::open(&text, &minisig, crate::update::PUBLIC_KEYS).unwrap();
+    assert!(list.date >= List::parse(INCLUDED).unwrap().date, "older than the list in the program: {}", list.date);
+    let mut changed = text;
+    *changed.last_mut().unwrap() = b' ';
+    assert!(List::open(&changed, &minisig, crate::update::PUBLIC_KEYS).is_err());
 }
