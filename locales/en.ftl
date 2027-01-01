@@ -3703,6 +3703,12 @@ pdf-password-wrong = Wrong password.
 pdf-error-page = This page is not in the PDF.
 pdf-error-timeout = The PDF took too long to answer.
 pdf-error-size = The PDF is larger than 1 GB: the PDF engine does not open files this large.
+# Why the text of a picture is not read (ocr_engine.rs, #507).
+ocr-engine-missing = The OCR engine is missing.
+ocr-engine-failed = The OCR engine stopped working.
+ocr-language-failed = The file of a language chosen for the OCR is missing or damaged.
+ocr-too-large = The image is too large for the OCR.
+ocr-timeout = Reading the text of this page took too long.
 pdf-find-hint = Search the document
 pdf-find-count = { $n } of { $total }
 pdf-find-searching = Searching… page { $page } of { $pages }

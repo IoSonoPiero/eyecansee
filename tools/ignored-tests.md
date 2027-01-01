@@ -172,6 +172,7 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `e16_real_svgs_are_all_read` (src/decode/svg_depth.rs): the SVGs of the system, /usr/share, and of the private collection, none refused by the counts made before they are read and drawn, with the most of each limit any of them takes: EYECANSEE_TEST_FILES, --nocapture
 - `ds2n_system_svgs_within_the_limit` (src/decode/svg_layers.rs): the SVGs of the system, /usr/share: a long check, by hand
 - `made_up_files_measured` (src/tiff_file/mark.rs): a measure: EYECANSEE_TIFF_MB and EYECANSEE_TIFF_PAGES, in --release
+- `ocr_component_served_live` (src/component.rs): the OCR engine as built here, before it is in the release `components`: EYECANSEE_OCR_COMPONENT=<its archive>
 - `occt_component_served_live` (src/component.rs): the CAD engine as built here, before it is in the release `components`: EYECANSEE_OCCT_COMPONENT=<its archive>, EYECANSEE_STEP_FILE, --nocapture
 - `pdf_component_unpacked_live` (src/component.rs): the PDF engine built here (tools/build-pdf-engine-linux.sh), before it is published: `--features pdf`, EYECANSEE_PDF_COMPONENT=<archive>
 - `td3_phone_thumbnails_live` (src/thumb_queue/td3_live.rs): a measure of TD3 (the thumbnails of a phone's photos), needs the phone, EYECANSEE_MTP=<serial> and TD3_DIR
@@ -269,6 +270,9 @@ Measures (in `--release`), files of one's own or of the private collection, devi
 - `mtp42sd_live` (src/mtp/sd_live.rs): needs the phone with an SD card, EYECANSEE_MTP=<serial> MTP42SD_SIZE=<bytes> MTP42SD_RUN=<label>, and MTP42SD_PICTURES=<folder of pictures of the internal storage>/ if not `Download/BingWallpaper/`
 - `mwg_live` (src/mwg/tests.rs): files of your own: EYECANSEE_MWG
 - `nv_many_tiny_pictures` (src/cad_image.rs): a measure for NV other 9 (doubts of 16/12): by name, in --release, --nocapture
+- `ocr_engine_held_in_live` (src/ocr_engine/live_tests.rs): the real OCR engine with little memory says so, and is stopped when asked (#507): EYECANSEE_OCR_ENGINE=<its program>, EYECANSEE_OCR_PAGES=<as `ocr_pages_read_live`>, --nocapture
+- `ocr_pages_read_live` (src/ocr_engine/live_tests.rs): on Linux, pages made for it read by the real OCR engine, as text and as PDF: EYECANSEE_OCR_ENGINE, EYECANSEE_OCR_PAGES=<a folder with `fast/` and `best/` (`ita.traineddata`…), and pages `<languages>-<name>.png` at 300 dpi each with its `.txt`>, --nocapture
+- `ocr_pages_turned_live` (src/ocr_engine/live_tests.rs): the same pages, turned by quarters, are told how to be put upright: EYECANSEE_OCR_ENGINE, EYECANSEE_OCR_PAGES, --nocapture
 - `occt_engine_cost_live` (src/occt_engine/live_tests.rs): the cost of the CAD engine as a program for each file (#175: its start, then each model read whole, with its bytes): EYECANSEE_OCCT, EYECANSEE_STEP, --nocapture
 - `occt_engine_ends_with_eyecansee_live` (src/occt_engine/win_tests.rs): on Windows, the real CAD engine ends with an EyeCanSee ended from outside, and starts no other program (#175, its job object): EYECANSEE_OCCT, EYECANSEE_STEP_BIG=<a model that takes it some seconds>, --nocapture
 - `occt_engine_low_cap_live` (src/occt_engine/live_tests.rs): the real CAD engine under low memory caps (120-400 MB, on Windows from 4) ends within seconds, never waited for until its time (#175: a thread of Open CASCADE's pool that could not start): EYECANSEE_OCCT, EYECANSEE_STEP_FILE=<nist_ftc_09_asme1_ap242-e1.stp of test-files>, --nocapture
