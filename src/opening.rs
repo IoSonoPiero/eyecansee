@@ -78,7 +78,12 @@ pub(crate) fn start(address: &str, handle: &tokio::runtime::Handle, ctx: &egui::
 /// Opens `address` of this computer. On Windows, whether its drive is of the network is asked here
 /// too (`GetDriveTypeW` opens its root, which waits as the opening does), then known to
 /// `devices::on_network_now`, with the links on its disk (`win_root::network_here_now`).
+/// The blanks around it go, unless something is there under that very name (SPZLOC: `foto.jpg ` from
+/// another program opened `foto.jpg`); not asked on Windows, whose paths drop those at the end.
 fn open_here(address: &str, handle: &tokio::runtime::Handle) -> Opened {
+    let trimmed = address.trim();
+    let as_is = cfg!(not(windows)) && trimmed != address && std::path::Path::new(address).symlink_metadata().is_ok();
+    let address = if as_is { address } else { trimmed };
     let opened = {
         let _guard = handle.enter();
         source::open(address)
@@ -160,7 +165,7 @@ impl App {
             };
             return self.opened(ctx, address, back, opened);
         }
-        let job = start(trimmed, self.rt.handle(), ctx);
+        let job = start(address, self.rt.handle(), ctx);
         match job.first(FIRST_WAIT) {
             Some(opened) => self.opened(ctx, address, back, opened),
             None => {

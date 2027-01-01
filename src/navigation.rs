@@ -725,6 +725,32 @@ mod tests {
         h.until(|a| a.files().first().is_some_and(|f| f.path.ends_with("b.png")), "the other folder in the grid");
     }
 
+    /// SPZLOC: a file or a folder whose name ends with a space, opened by another program (Open with), is
+    /// never the one beside it named without: `foto.png` was shown for `foto.png `. The blanks around an
+    /// address that is nothing as it is still go. Not on Windows, whose paths drop them.
+    #[cfg(unix)]
+    #[test]
+    fn spzloc_an_address_that_ends_with_a_space_is_itself() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("navigation::tests::spzloc_an_address_that_ends_with_a_space_is_itself") {
+            return;
+        }
+        // Made-up names.
+        let dir = folder("spzloc", &["foto.png", "foto.png "]);
+        folder("spzloc/album", &["a.png"]);
+        folder("spzloc/album ", &["b.png"]);
+        let mut h = Harness::new(&folder("spzloc-start", &["z.png"]));
+        let ctx = h.ctx.clone();
+        let mut open = |address: &str| {
+            h.app.open_outside(&ctx, &format!("{}/{address}", dir.display()));
+            (h.app.dir.rsplit_once("/spzloc/").map(|(_, rest)| rest.to_string()), h.app.start.as_deref().map(|s| source::name(s).to_string()))
+        };
+        assert_eq!(open("album "), (Some("album /".into()), None));
+        assert_ne!(open("foto.png ").1.as_deref(), Some("foto.png"), "the photo beside it");
+        assert_eq!(open("album"), (Some("album/".into()), None));
+        assert_eq!(open("foto.png \n"), (Some(String::new()), Some("foto.png".into())), "blanks that are of no name");
+    }
+
     /// F5 reads again only the folder open (Piero, 26/11): it emptied every listing read, and the
     /// left panel read again each folder it shows open; on a phone busy with a big file all their
     /// rows spun.
