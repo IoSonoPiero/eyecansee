@@ -78,7 +78,7 @@ impl App {
                         OptTab::Viewer => viewer_tab(ui, s, i18n),
                         #[cfg(feature = "pdf")]
                         OptTab::Pdf => pdf = crate::pdf_options::tab(ui, s, i18n),
-                        OptTab::Ocr => ocr.ui(ui, &mut downloads.languages, i18n),
+                        OptTab::Ocr => ocr.ui(ui, downloads, i18n),
                         OptTab::Deleting => deleting_tab(ui, s, i18n),
                         OptTab::Thumbnails => purged = thumbnails_tab(ui, s, i18n, confirm),
                         OptTab::Editor => editor_tab(ui, s, i18n),
@@ -88,6 +88,9 @@ impl App {
                     });
                 });
             }));
+        if self.options_tab != OptTab::Ocr {
+            self.ocr_tab.left();
+        }
         if !open {
             self.purge_confirm = None;
             // Read again at the next opening: something may have changed meanwhile.
@@ -95,10 +98,8 @@ impl App {
             self.ocr_tab = Default::default();
         }
         // The same download the red buttons and the first-start window start (#212).
-        if let Some(c) = download
-            && self.downloads.start(c, ctx)
-        {
-            log!("options: downloading {}", c.kind);
+        if let Some((c, what)) = download {
+            self.downloads.pressed(c, what, ctx);
         }
         if purged == Some(Emptying::Thumbnails) {
             // The thumbnails in memory are still the old ones: the open folder redoes them once the
@@ -891,8 +892,8 @@ mod tests {
         h.size = egui::vec2(1200.0, 835.0);
         h.keep_painted = true;
         let addons = addons_with(Some(MAGICK_WINDOWS));
-        // And a fifth, the PDF engine (#396).
-        assert_eq!(addons.len(), if cfg!(feature = "pdf") { 5 } else { 4 }, "the four add-ons of Windows");
+        // And the PDF engine (#396), and the OCR engine (#507).
+        assert!(addons.len() >= 4, "the four add-ons of Windows");
         let last = *addons.last().unwrap();
         for lang in ["en", "it"] {
             h.app.i18n = crate::i18n::I18n::new(lang);

@@ -25,6 +25,37 @@ pub(crate) enum Control<'a> {
     Button,
 }
 
+/// What the button of a row asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pressed {
+    /// Download, or Update.
+    Download,
+    Cancel,
+}
+
+/// The Fluent id of Cancel, for a download.
+pub(crate) const CANCEL: &str = "convert-cancel";
+
+/// `r`, the button that now says `what` (a Fluent id), was pressed, and not by what goes on after a press
+/// that changed it, nor by a click meant for the button that was there until a moment ago: Download,
+/// Cancel and Remove take each other's place, also by themselves when a download ends. The second click
+/// of a double one, a key held down, and any press in the first moments of a button do nothing.
+pub(crate) fn on_purpose(r: &egui::Response, what: &'static str) -> bool {
+    use egui::{Event, Key};
+    let (id, now) = (r.id.with("what"), r.ctx.input(|i| i.time));
+    let since = r.ctx.data_mut(|d| {
+        let (was, since) = d.get_temp_mut_or_insert_with(id, || (what, f64::NEG_INFINITY));
+        if *was != what {
+            (*was, *since) = (what, now);
+        }
+        *since
+    });
+    let held = |e: &Event| matches!(e, Event::Key { key: Key::Enter | Key::Space, pressed: true, repeat: true, .. });
+    // As long as egui takes a second click for a double one.
+    let fresh = now - since < r.ctx.options(|o| o.input_options.max_double_click_delay);
+    r.clicked() && !fresh && !r.double_clicked() && !r.triple_clicked() && !r.ctx.input(|i| i.events.iter().any(held))
+}
+
 /// The add-ons of this system and where each one is.
 pub(crate) fn list() -> Vec<(Addon, Have)> {
     crate::component::addons().into_iter().map(|a| (a, crate::component::have(&a))).collect()
@@ -87,27 +118,29 @@ fn state(dl: &Slot) -> State {
 enum Right {
     /// A box to tick, ticked or not: the whole row is clicked.
     Tick(bool),
-    /// Download or Update: the Fluent id of its text.
+    /// Download, Update or Cancel: the Fluent id of its text.
     Button(&'static str),
     /// Nothing to download, it is here: the green mark.
     Here,
     Nothing,
 }
 
-/// The box or the button only where there is something to download and no download under way;
+/// The box or the button only where there is something to download and no download under way, and
+/// Cancel while it is;
 /// the green mark when it is here, downloaded or on the system.
 fn right(have: &Have, state: &State, control: &Control) -> Right {
     let can = offers(have) && state.idle();
     match control {
         Control::Tick(ticked) if can => Right::Tick(**ticked),
         Control::Button if can => Right::Button(if *have == Have::Older { "addon-update" } else { "addon-download" }),
+        Control::Button if matches!(state, State::Running(_)) => Right::Button(CANCEL),
         _ if matches!(state, State::Done) || matches!((state, have), (State::Idle, Have::Downloaded | Have::OnSystem(_))) => Right::Here,
         _ => Right::Nothing,
     }
 }
 
-/// One row; true when its button (Download or Update) was pressed.
-pub(crate) fn row(ui: &mut egui::Ui, (a, have): (&Addon, &Have), dl: &Slot, i18n: &I18n, control: Control) -> bool {
+/// One row; what its button asked, when it was pressed.
+pub(crate) fn row(ui: &mut egui::Ui, (a, have): (&Addon, &Have), dl: &Slot, i18n: &I18n, control: Control) -> Option<Pressed> {
     let state = state(dl);
     let right = right(have, &state, &control);
     let id = ui.scope_id().with(("addon", a.component.kind));
@@ -119,8 +152,8 @@ pub(crate) fn row(ui: &mut egui::Ui, (a, have): (&Addon, &Have), dl: &Slot, i18n
         _ if over => crate::theme::card(v).stroke(v.widgets.hovered.bg_stroke),
         _ => crate::theme::card(v),
     };
-    let button = if let Right::Button(text) = right { Some(i18n.t(text)) } else { None };
-    let room = button.as_ref().map_or(MARK, |text| crate::theme::hint_width(ui, text));
+    let button = if let Right::Button(id) = right { Some((id, i18n.t(id))) } else { None };
+    let room = button.as_ref().map_or(MARK, |(_, text)| crate::theme::hint_width(ui, text));
     let card = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.style_mut().interaction.selectable_labels = !matches!(right, Right::Tick(_));
@@ -151,14 +184,15 @@ pub(crate) fn row(ui: &mut egui::Ui, (a, have): (&Addon, &Have), dl: &Slot, i18n
     }
     match (right, button) {
         (Right::Here, _) => here(ui, at(egui::Vec2::splat(MARK)), frame.fill),
-        (_, Some(text)) => {
+        (_, Some((id, text))) => {
             // In a child of its own: the rows under this one stay where they are.
             let place = egui::UiBuilder::new().max_rect(at(egui::vec2(room, BUTTON))).layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight));
-            return ui.new_child(place).add(egui::Button::new(text)).clicked();
+            let button = ui.new_child(place).add(egui::Button::new(text));
+            return on_purpose(&button, id).then_some(if id == CANCEL { Pressed::Cancel } else { Pressed::Download });
         }
         _ => {}
     }
-    false
+    None
 }
 
 /// The add-on's name with the version people see (`Component::shown`): "Video engine 1.1",
@@ -254,7 +288,7 @@ fn failed_line(ui: &mut egui::Ui, e: &str, i18n: &I18n) {
     });
 }
 
-/// Options > Add-ons: the same rows, each with Download or Update. Where they are is read when
+/// Options > Add-ons: the same rows, each with Download, Update or Cancel. Where they are is read when
 /// the tab is first shown and again when one of their downloads ends.
 #[derive(Default)]
 pub(crate) struct Tab {
@@ -270,8 +304,8 @@ impl Tab {
         Tab { rows: Some(rows), running: Vec::new() }
     }
 
-    /// The tab; the add-on whose button was pressed.
-    pub(crate) fn ui(&mut self, ui: &mut egui::Ui, downloads: &crate::downloads::Downloads, i18n: &I18n) -> Option<crate::component::Component> {
+    /// The tab; the add-on whose button was pressed, and what it asked.
+    pub(crate) fn ui(&mut self, ui: &mut egui::Ui, downloads: &crate::downloads::Downloads, i18n: &I18n) -> Option<(crate::component::Component, Pressed)> {
         let running: Vec<_> = crate::component::addons().iter().map(|a| a.component.kind).filter(|k| crate::downloads::running(downloads.get(k))).collect();
         if running.len() < self.running.len() {
             self.rows = None;
@@ -294,8 +328,8 @@ impl Tab {
                 if i > 0 {
                     ui.add_space(8.0);
                 }
-                if row(ui, (a, have), downloads.get(a.component.kind), i18n, Control::Button) {
-                    pressed = Some(a.component);
+                if let Some(what) = row(ui, (a, have), downloads.get(a.component.kind), i18n, Control::Button) {
+                    pressed = Some((a.component, what));
                 }
             }
             crate::confirm::follow_focus(ui);
@@ -319,6 +353,10 @@ pub(crate) mod tests {
         // The PDF engine (#396): "1.0" in 0.79.0, the first version with the PDFs.
         if cfg!(feature = "pdf") {
             want.push("Motore PDF 1.1");
+        }
+        // The OCR engine (#507), on Linux only for now.
+        if cfg!(not(windows)) {
+            want.push("Motore OCR 1.0");
         }
         assert_eq!(titles, want);
     }
@@ -414,14 +452,64 @@ pub(crate) mod tests {
         let (i18n, at) = (I18n::new("en"), egui::pos2(area.right() - 40.0, area.top() + 33.0));
         let (mut pressed, mut under) = (false, 0.0);
         click(&ctx, at, |ui| {
-            pressed |= row(ui, (&a, &Have::Missing), &None, &i18n, Control::Button);
+            pressed |= row(ui, (&a, &Have::Missing), &None, &i18n, Control::Button).is_some();
             under = ui.cursor().top();
         });
         assert!(pressed);
         assert!(under > at.y + BUTTON / 2.0, "the next row starts under the card: {under}");
         pressed = false;
-        click(&ctx, at, |ui| pressed |= row(ui, (&a, &Have::Downloaded), &None, &i18n, Control::Button));
+        click(&ctx, at, |ui| pressed |= row(ui, (&a, &Have::Downloaded), &None, &i18n, Control::Button).is_some());
         assert!(!pressed, "nothing to download, no button");
+    }
+
+    /// Under way a row has Cancel, with the keyboard that pressed Download on it: pressed, the download
+    /// is stopped and forgotten, and Download is back. A press just after the button changed, the second
+    /// click of a double one and Enter held down do nothing.
+    #[test]
+    fn cancel_stops_a_download() {
+        use egui::{Event, Key, Modifiers};
+        let Some(a) = crate::component::addons().into_iter().next() else { return };
+        let (ctx, area) = headless();
+        let (i18n, kind) = (I18n::new("en"), a.component.kind);
+        let at = egui::pos2(area.right() - 40.0, area.top() + 33.0);
+        let key = |key, pressed, repeat| vec![Event::Key { key, physical_key: None, pressed, repeat, modifiers: Modifiers::NONE }];
+        let button = |pressed| vec![Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
+        let click = [vec![Event::PointerMoved(at)], button(true), button(false)];
+        let enter = [key(Key::Enter, true, false), key(Key::Enter, false, false)];
+        for presses in [&click[..], &enter[..]] {
+            let mut downloads = crate::downloads::Downloads::default();
+            // The frames of `events` at the time `now`; what was pressed.
+            let frames = |downloads: &mut crate::downloads::Downloads, now: f64, events: &[Vec<Event>]| {
+                let mut pressed = None;
+                for events in events.iter().cloned().chain([Vec::new()]) {
+                    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))), time: Some(now), events, ..Default::default() };
+                    let mut out = ctx.run_ui(input, |ui| pressed = pressed.or(row(ui, (&a, &Have::Missing), downloads.get(kind), &i18n, Control::Button)));
+                    out.textures_delta.clear();
+                    if pressed == Some(Pressed::Cancel) {
+                        downloads.cancel(kind);
+                    }
+                }
+                pressed
+            };
+            let start = ctx.input(|i| i.time) + 10.0;
+            // The keyboard on Download, or nowhere.
+            if presses.len() == 2 {
+                frames(&mut downloads, start, &[key(Key::Tab, true, false), key(Key::Tab, false, false)]);
+            }
+            assert_eq!(frames(&mut downloads, start + 1.0, presses), Some(Pressed::Download));
+            let d = std::sync::Arc::new(crate::component::Download::default());
+            *downloads.slot(kind).unwrap() = Some(d.clone());
+            assert_eq!(frames(&mut downloads, start + 2.0, &[]), None);
+            assert_eq!(frames(&mut downloads, start + 2.1, presses), None, "Cancel just there");
+            // egui itself tells a key held down, by its release that did not come.
+            frames(&mut downloads, start + 2.2, &[key(Key::Enter, true, false)]);
+            assert_eq!(frames(&mut downloads, start + 3.0, &[key(Key::Enter, true, true)]), None, "Enter held down");
+            frames(&mut downloads, start + 3.0, &[key(Key::Enter, false, false)]);
+            assert_eq!(frames(&mut downloads, start + 4.0, presses), Some(Pressed::Cancel));
+            assert!(downloads.get(kind).is_none() && d.place().is_err(), "not stopped");
+            assert_eq!(frames(&mut downloads, start + 4.1, presses), None, "Download just there");
+            assert_eq!(frames(&mut downloads, start + 5.0, presses), Some(Pressed::Download));
+        }
     }
 
     /// FQ1 (#398): Options > Add-ons read where FFmpeg is (`list`) by running `ffmpeg -decoders`

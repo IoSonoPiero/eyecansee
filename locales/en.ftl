@@ -810,7 +810,7 @@ quit-duplicates-ask = **A search for duplicates is still in progress.**
 quit-duplicates-no = Keep searching
 quit-download-ask = **A download is still in progress.**
 
-    If you close now, the download **is stopped**: the add-on **is not installed**, and you can download it again later.
+    If you close now, the download **stops**.
 quit-download-no = Keep downloading
 quit-restore-ask = **A restore from the trash is still in progress.**
 
@@ -1227,11 +1227,15 @@ opt-addons-text = Downloaded only if you want them.
 # Options > OCR: the heads of the columns of the languages, and a file already here.
 opt-ocr-search = Search for a language…
 opt-ocr-language = Language
+opt-ocr-alphabet = Alphabet
 opt-ocr-fast = Fast
 opt-ocr-best = Best
 opt-ocr-downloaded = downloaded
+# The two groups of the languages, when some are already here.
+opt-ocr-here = Downloaded
+opt-ocr-others = Other languages
 opt-ocr-alphabets = Can't find the language? Choose the alphabet
-opt-ocr-needed = Needed by: { $languages }
+opt-ocr-needed = Can't be removed: needed by { $languages }.
 # For a screen reader, a button and its row and column: "Download Italian, fast".
 opt-ocr-button = { $button } { $language }, { $quality }
 opt-under-thumbs = Under the thumbnails
@@ -1745,6 +1749,9 @@ addon-magick-about = Opens less common formats, such as PSB (Photoshop) and XCF 
 # PDF engine (#396, feature `pdf`).
 addon-pdf = PDF engine
 addon-pdf-about = Shows the pages of PDF documents.
+# OCR engine (#507).
+addon-ocr = OCR engine
+addon-ocr-about = Reads the text in images and scanned PDFs.
 # In the viewer, on a PDF without the PDF engine (pdf_view.rs): its download.
 pdf-engine-title = PDF engine
 pdf-engine-ask = Viewing PDF documents needs the PDF engine, downloaded once: { $size }.

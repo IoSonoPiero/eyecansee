@@ -78,6 +78,8 @@ type Served = (Vec<u8>, usize);
 pub(crate) struct Release {
     files: Arc<Mutex<HashMap<String, Served>>>,
     pub(crate) asked: Arc<Mutex<Vec<String>>>,
+    /// The files that stop after three bytes, the connection open.
+    silent: Arc<Mutex<Vec<String>>>,
 }
 
 impl Release {
@@ -94,6 +96,11 @@ impl Release {
         }
     }
 
+    /// From now on `names` stop half way, the connection open.
+    pub(crate) fn silence(&self, names: &[&str]) {
+        *self.silent.lock().unwrap() = names.iter().map(|n| n.to_string()).collect();
+    }
+
     /// The files of languages asked since last time, without the list.
     fn asked(&self) -> Vec<String> {
         let mut asked = std::mem::take(&mut *self.asked.lock().unwrap());
@@ -106,7 +113,13 @@ impl Release {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let release = self.clone();
-        std::thread::spawn(move || listener.incoming().flatten().for_each(|s| release.answer(s)));
+        // One thread each: a silent one does not hold back the others.
+        std::thread::spawn(move || {
+            listener.incoming().flatten().for_each(|s| {
+                let release = release.clone();
+                std::thread::spawn(move || release.answer(s));
+            })
+        });
         address
     }
 
@@ -115,12 +128,20 @@ impl Release {
         let n = s.read(&mut request).unwrap_or(0);
         let request = String::from_utf8_lossy(&request[..n]).into_owned();
         let name = request.split(' ').nth(1).unwrap_or_default().trim_start_matches('/').to_string();
-        let found = self.files.lock().unwrap().get(&name).cloned();
+        let mut found = self.files.lock().unwrap().get(&name).cloned();
+        let silent = self.silent.lock().unwrap().contains(&name);
+        if let (Some(f), true) = (&mut found, silent) {
+            f.1 = 3;
+        }
         self.asked.lock().unwrap().push(name);
         let (code, (body, sent)) = found.map_or(("404 Not Found", Default::default()), |f| ("200 OK", f));
         let head = format!("HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
         // The client may close first, at an error found early.
         let _ = s.write_all(head.as_bytes()).and_then(|()| s.write_all(&body[..sent.min(body.len())]));
+        if silent {
+            // Until the other end closes.
+            let _ = s.read(&mut [0]);
+        }
     }
 }
 
@@ -153,8 +174,8 @@ pub(crate) fn made_up(name: &str) -> (Languages, Release) {
 }
 
 fn install(l: &Languages, quality: Quality, code: &str) -> Result<u64, String> {
-    let done = AtomicU64::new(0);
-    l.install(quality, code, &done).map(|()| done.load(Ordering::Relaxed))
+    let on = Download::default();
+    l.install(quality, code, &on).map(|()| on.done.load(Ordering::Relaxed))
 }
 
 /// What is under the folder, sorted, with `/`; not the locks nor the list, which stay.
@@ -256,21 +277,21 @@ fn a_list_with_hostile_lines_refused() {
 fn an_older_list_refused() {
     let (l, release) = made_up("older-list");
     assert_eq!(l.saved(), None);
-    assert_eq!(l.refresh().unwrap().date, 20270101);
+    assert_eq!(l.refresh(&Download::default()).unwrap().date, 20270101);
     release.publish(&day_2(), SIGNED_2, 2);
-    assert_eq!(l.refresh().unwrap().date, 20270102);
+    assert_eq!(l.refresh(&Download::default()).unwrap().date, 20270102);
     // The same again is good.
-    assert_eq!(l.refresh().unwrap().date, 20270102);
+    assert_eq!(l.refresh(&Download::default()).unwrap().date, 20270102);
     release.publish(&day_1(), SIGNED_1, 1);
-    assert_eq!(l.refresh().map(|l| l.date).map_err(|e| said_it(&e)), Err(TRY_LATER.into()));
+    assert_eq!(l.refresh(&Download::default()).map(|l| l.date).map_err(|e| said_it(&e)), Err(TRY_LATER.into()));
     assert_eq!(l.saved().unwrap().date, 20270102);
     assert!(install(&l, Quality::Fast, "ita").is_err(), "installed from an older list");
     release.publish(&day_2(), OTHER_KEY, 2);
-    assert!(l.refresh().is_err());
+    assert!(l.refresh(&Download::default()).is_err());
     assert_eq!(l.saved().unwrap().date, 20270102);
     // One too long is not read whole.
     release.publish(&day_2(), &"x".repeat(5000), 2);
-    assert_eq!(l.refresh().map(|l| l.date).map_err(|e| said_it(&e)), Err(DAMAGED.into()));
+    assert_eq!(l.refresh(&Download::default()).map(|l| l.date).map_err(|e| said_it(&e)), Err(DAMAGED.into()));
     let kept = std::fs::read_to_string(l.saved_file()).unwrap();
     std::fs::write(l.saved_file(), kept.replace("eng\n", "-\n")).unwrap();
     assert_eq!(l.saved(), None, "a list changed on the disk");
@@ -283,7 +304,7 @@ fn an_older_list_refused() {
 #[test]
 fn a_language_downloaded_updated_removed() {
     let (l, release) = made_up("one");
-    let list = l.refresh().unwrap();
+    let list = l.refresh(&Download::default()).unwrap();
     assert_eq!(l.state(Some(&list), Quality::Fast, "ita"), State::Missing);
     let size = body("ita.fast", 1).len() as u64;
     assert_eq!(l.to_download(&list, Quality::Fast, "ita"), size);
@@ -299,7 +320,7 @@ fn a_language_downloaded_updated_removed() {
     assert_eq!((install(&l, Quality::Fast, "ita"), release.asked()), (Ok(0), vec![]));
 
     release.publish(&day_2(), SIGNED_2, 2);
-    let list = l.refresh().unwrap();
+    let list = l.refresh(&Download::default()).unwrap();
     assert_eq!((l.state(Some(&list), Quality::Fast, "ita"), l.state(None, Quality::Fast, "ita")), (State::Older, State::Ready));
     assert_eq!(l.state(Some(&list), Quality::Fast, "script-Latin"), State::Ready);
     install(&l, Quality::Fast, "ita").unwrap();
@@ -322,7 +343,7 @@ fn a_language_downloaded_updated_removed() {
 #[test]
 fn a_language_with_the_one_it_loads() {
     let (l, release) = made_up("links");
-    let list = l.refresh().unwrap();
+    let list = l.refresh(&Download::default()).unwrap();
     let size = |f: &str| body(f, 1).len() as u64;
     assert_eq!(l.to_download(&list, Quality::Best, "ben"), size("eng.best") + size("ben.best"));
     release.asked();
@@ -405,6 +426,53 @@ fn nothing_removed_during_a_download() {
     assert_eq!(l.remove(Quality::Fast, "ita"), Ok(Removal::Busy));
     drop(held);
     assert_eq!(l.remove(Quality::Fast, "ita"), Ok(Removal::Done));
+    let _ = std::fs::remove_dir_all(&l.dir);
+}
+
+/// Cancel half way: nothing of the download is left, and the older file is as it was, byte for byte, with
+/// its line; it is where the engine is told to look (`ocr_engine::Languages`), so it goes on working, and it
+/// can be removed. The other language one brings along stops with it, unless it was asked for by itself.
+#[test]
+fn a_cancelled_download_leaves_all_as_it_was() {
+    let wait = crate::test_wait::Wait::new();
+    let (l, release) = made_up("cancelled");
+    let l = Arc::new(l);
+    install(&l, Quality::Fast, "ita").unwrap();
+    let on_disk = |l: &Languages| ["ita.traineddata", "ita.txt"].map(|f| std::fs::read(l.folder(Quality::Fast).join(f)).unwrap());
+    let before = on_disk(&l);
+    release.publish(&day_2(), SIGNED_2, 2);
+    release.silence(&["ita.fast.traineddata", "ben.best.traineddata"]);
+    let half_way = |code: &str, quality, bytes: u64| {
+        let d = start(l.clone(), quality, code, || {});
+        wait.until("the first bytes", || d.done.load(Ordering::Relaxed) == bytes);
+        d
+    };
+    let ended = |d: &Download| d.result.lock().unwrap().clone();
+    let d = half_way("ita", Quality::Fast, 3);
+    assert!(component::staging(&l.dir, KIND).exists(), "nothing aside half way");
+    assert!(d.cancel());
+    wait.until("the end of the update", || ended(&d).is_some());
+    assert!(ended(&d).unwrap().is_err());
+    assert_eq!(files(&l), ["tessdata/fast/ita.traineddata", "tessdata/fast/ita.txt"]);
+    assert_eq!(on_disk(&l), before);
+    assert_eq!(l.state(l.known().as_ref(), Quality::Fast, "ita"), State::Older);
+    let engine = crate::ocr_engine::Languages { folder: &l.folder(Quality::Fast), names: &[tesseract_name("ita")] };
+    assert_eq!(std::fs::read(engine.folder.join(format!("{}.traineddata", engine.names[0]))).unwrap(), body("ita.fast", 1));
+    assert_eq!(l.remove(Quality::Fast, "ita"), Ok(Removal::Done));
+
+    // `ben` brings `eng` along: whole already, it is not kept.
+    let eng = body("eng.best", 2).len() as u64;
+    let d = half_way("ben", Quality::Best, eng + 3);
+    assert!(d.cancel());
+    wait.until("the end of the download", || ended(&d).is_some());
+    assert_eq!(files(&l), [""; 0]);
+    // Asked for by itself too, it arrives.
+    let d = half_way("ben", Quality::Best, eng + 3);
+    let other = start(l.clone(), Quality::Best, "eng", || {});
+    assert!(d.cancel());
+    wait.until("the end of the two", || ended(&d).is_some() && ended(&other).is_some());
+    assert_eq!(ended(&other), Some(Ok(())));
+    assert_eq!(files(&l), ["tessdata/best/eng.traineddata", "tessdata/best/eng.txt"]);
     let _ = std::fs::remove_dir_all(&l.dir);
 }
 
@@ -537,13 +605,13 @@ fn the_newest_list_counts() {
     l.included = of(20261231);
     assert_eq!(l.known().unwrap().date, 20261231);
     assert!(release.asked.lock().unwrap().is_empty(), "the network asked for what is in the program");
-    l.refresh().unwrap();
+    l.refresh(&Download::default()).unwrap();
     assert_eq!(l.known().unwrap().date, 20270101);
     l.included = of(20270102);
     assert_eq!(l.known().unwrap().date, 20270102);
-    assert_eq!(l.refresh().map_err(|e| said_it(&e)), Err(TRY_LATER.into()), "a list older than the one in the program");
+    assert_eq!(l.refresh(&Download::default()).map_err(|e| said_it(&e)), Err(TRY_LATER.into()), "a list older than the one in the program");
     release.publish(&day_2(), SIGNED_2, 2);
-    l.refresh().unwrap();
+    l.refresh(&Download::default()).unwrap();
     assert_eq!(l.known(), List::parse(&day_2()).ok());
     let _ = std::fs::remove_dir_all(&l.dir);
 }

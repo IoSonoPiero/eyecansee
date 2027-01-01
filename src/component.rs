@@ -3,12 +3,16 @@
 //! The file comes from a release of ours ("components"); its SHA-256 is written here, in the
 //! signed executable, so a different file is refused.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::download_fault as dl;
 use crate::fault::said;
+
+mod download;
+pub use download::Download;
+pub(crate) use download::{begin, fetch, stream};
 
 #[derive(Clone, Copy)]
 pub struct Component {
@@ -175,7 +179,7 @@ const PDF: Option<Component> = None;
 /// The OCR engine (#507, `ocr_engine.rs`): Tesseract 5.5.6 with Leptonica 1.87.0 inside, one program
 /// with `osd.traineddata`, which tells how a page is turned, and the licences next to it, built by
 /// `tools/build-tesseract-linux.sh` (Ubuntu 22.04: 16 MB, 7 MB compressed). The languages are
-/// downloaded apart. Not in `addons` yet: its row comes with the OCR's windows.
+/// downloaded apart.
 #[cfg(not(windows))]
 pub const OCR: Option<Component> = Some(Component {
     kind: "tesseract",
@@ -266,12 +270,12 @@ pub fn on_disk(c: &Component) -> Option<PathBuf> {
     known[i].1.get(|| p.is_file()).then_some(p)
 }
 
-/// Downloads, checks and unpacks `c`; `done` counts the bytes downloaded. Nothing is left in place
-/// of the file unless it is complete and its SHA-256 matches.
-pub fn install(c: &Component, done: &AtomicU64) -> Result<(), String> {
+/// Downloads, checks and unpacks `c`, followed by `on`. Nothing is left in place of the file unless it
+/// is complete and its SHA-256 matches; an older version stays until then.
+pub fn install(c: &Component, on: &Download) -> Result<(), String> {
     let dir = dir().ok_or_else(|| said("download-no-data-folder", ""))?;
     // Counted before the download is said to have ended: what is asked then looks again.
-    install_in(c, &dir, &crate::update::agent(), done).inspect(|()| {
+    install_in(c, &dir, &crate::update::agent(), on).inspect(|()| {
         INSTALLED.fetch_add(1, Ordering::SeqCst);
     })
 }
@@ -281,8 +285,8 @@ pub fn install(c: &Component, done: &AtomicU64) -> Result<(), String> {
 static INSTALLED: AtomicU64 = AtomicU64::new(0);
 
 /// `c` taken as downloaded, for the tests of the whole app: a file where its own goes (not a
-/// working one), and the disk looked at again, as after `install`. Used by the PDF pages' tests.
-#[cfg(all(test, feature = "pdf"))]
+/// working one), and the disk looked at again, as after `install`. Used by the tests of the PDF pages and of Options > OCR.
+#[cfg(all(test, any(feature = "pdf", not(windows))))]
 pub(crate) fn pretend_installed(c: &Component) {
     let p = path(c).unwrap();
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -334,13 +338,13 @@ impl Presence {
 }
 
 /// `install` into the components' folder `dir`, downloading with `agent` (the tests pass their own).
-fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) -> Result<(), String> {
+fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, on: &Download) -> Result<(), String> {
     let what = format!("component {}", c.kind);
     std::fs::create_dir_all(dir).map_err(|e| dl::local(&what, &e))?;
     // One window at a time (#130): two downloads of the same component would share the folder
     // aside. The one waiting finds it there once the other is done; one that did not load here
     // (`broken`) is downloaded again all the same.
-    let _lock = crate::proc_lock::hold(&lock(dir, c.kind));
+    let _lock = on.hold(&lock(dir, c.kind))?;
     if !broken(c.kind) && dir.join(folder(c)).join(c.file).is_file() {
         log!("component: {} already downloaded by another window", c.kind);
         return Ok(());
@@ -350,7 +354,7 @@ fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) 
     let gz = staging.with_extension("gz");
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).map_err(|e| dl::local(&what, &e))?;
-    let r = fetch(&what, c.url, (c.size, c.sha256), agent, &gz, done).and_then(|()| unpack(c, &gz, &staging)).and_then(|()| {
+    let r = fetch(&what, c.url, (c.size, c.sha256), agent, &gz, on).and_then(|()| unpack(c, &gz, &staging)).and_then(|()| on.place()).and_then(|()| {
         let target = dir.join(folder(c));
         let _ = std::fs::remove_dir_all(&target);
         crate::source::rename_patient(&staging, &target).map_err(|e| dl::local(&what, &e))?;
@@ -361,34 +365,6 @@ fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) 
     let _ = std::fs::remove_file(&gz);
     let _ = std::fs::remove_dir_all(&staging);
     r
-}
-
-/// The download of `url` into the file `to`, hashed and counted as it arrives. More bytes than
-/// `size` or another SHA-256 than `sha256` is an error, before anything is unpacked: a file that is
-/// not ours never expands on the disk. `what`: what it is, for the log.
-pub(crate) fn fetch(what: &str, url: &str, (size, sha256): (u64, &str), agent: &ureq::Agent, to: &Path, done: &AtomicU64) -> Result<(), String> {
-    let body = agent.get(url).call().map_err(|e| dl::request(what, url, &e))?.into_body().into_reader();
-    // One byte more than expected is enough to know it is too large.
-    let mut hashed = Hashed { inner: body.take(size + 1), ctx: ring::digest::Context::new(&ring::digest::SHA256), done };
-    let mut out = std::fs::File::create(to).map_err(|e| dl::local(what, &e))?;
-    let mut buf = vec![0; 1 << 16];
-    let mut total = 0;
-    loop {
-        let n = hashed.read(&mut buf).map_err(|e| dl::read(what, &e))?;
-        if n == 0 {
-            break;
-        }
-        total += n as u64;
-        if total > size {
-            return Err(dl::damaged(what, format_args!("larger than expected: more than {size} bytes")));
-        }
-        out.write_all(&buf[..n]).map_err(|e| dl::local(what, &e))?;
-    }
-    let got: String = hashed.ctx.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
-    if got != sha256 {
-        return Err(dl::damaged(what, format_args!("SHA-256 {got}, expected {sha256}")));
-    }
-    Ok(())
 }
 
 /// The checked download `gz` unpacked into `staging`.
@@ -485,79 +461,15 @@ fn untar(tar: &mut impl Read, into: &Path, what: &str) -> Result<(), String> {
     }
 }
 
-/// A download under way, followed by the interface.
-#[derive(Default)]
-pub struct Download {
-    pub done: AtomicU64,
-    /// Set at the end.
-    pub result: std::sync::Mutex<Option<Result<(), String>>>,
-}
-
 /// `install` in a thread of its own; `repaint` when it ends.
 pub fn start(c: Component, repaint: impl Fn() + Send + 'static) -> std::sync::Arc<Download> {
     // The tests that press a Download button never reach the network: the download fails at once
     // (the `*_live` tests call `install` directly).
     #[cfg(test)]
-    let work = |_: &AtomicU64| Err("no downloads in tests".to_string());
+    let work = |_: &Download| Err("no downloads in tests".to_string());
     #[cfg(not(test))]
-    let work = move |done: &AtomicU64| install(&c, done);
+    let work = move |on: &Download| install(&c, on);
     begin(c.kind, work, repaint)
-}
-
-/// The downloads started, by component: a second start of one under way gives it back (audit
-/// 2.9: a second `install` removed the folder the first one was unpacking into).
-static UNDER_WAY: std::sync::Mutex<Vec<(String, std::sync::Weak<Download>)>> = std::sync::Mutex::new(Vec::new());
-
-/// `work` (the download of the component `kind`) in a thread of its own, counting into `done`;
-/// `repaint` when it ends. The one of `kind` under way, if there is one: its own `repaint` stays.
-pub(crate) fn begin(kind: &str, work: impl FnOnce(&AtomicU64) -> Result<(), String> + Send + 'static, repaint: impl Fn() + Send + 'static) -> std::sync::Arc<Download> {
-    let mut under_way = UNDER_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    under_way.retain(|(_, d)| d.upgrade().is_some_and(|d| d.result.lock().unwrap().is_none()));
-    if let Some(d) = under_way.iter().filter(|(k, _)| *k == kind).find_map(|(_, d)| d.upgrade()) {
-        log!("component {kind}: already downloading, the same download given back");
-        return d;
-    }
-    let d = std::sync::Arc::new(Download::default());
-    under_way.push((kind.to_string(), std::sync::Arc::downgrade(&d)));
-    let (ends, kind) = (Ends(d.clone()), kind.to_string());
-    crate::logging::spawn_named("component-download", move || {
-        let r = work(&ends.0.done);
-        if let Err(e) = &r {
-            log!("component {kind}: not downloaded: {e:?}");
-        }
-        *ends.0.result.lock().unwrap() = Some(r);
-        repaint();
-    });
-    d
-}
-
-/// A download that stops without a result (its thread panicked) ends with an error: not under
-/// way for ever, so a new start can try again.
-struct Ends(std::sync::Arc<Download>);
-
-impl Drop for Ends {
-    fn drop(&mut self) {
-        let mut r = self.0.result.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if r.is_none() {
-            *r = Some(Err(said("download-stopped", "")));
-        }
-    }
-}
-
-/// The download, hashed and counted as it is read.
-struct Hashed<'a, R> {
-    inner: R,
-    ctx: ring::digest::Context,
-    done: &'a AtomicU64,
-}
-
-impl<R: Read> Read for Hashed<'_, R> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let n = self.inner.read(buf)?;
-        self.ctx.update(&buf[..n]);
-        self.done.fetch_add(n as u64, Ordering::Relaxed);
-        Ok(n)
-    }
 }
 
 /// What the first-start window and Options > Add-ons show of an add-on (#212). The list is here,
@@ -604,6 +516,7 @@ pub(crate) fn addons_with(magick: Option<Component>) -> Vec<Addon> {
         OCCT.map(|c| addon(c, "addon-cad", "addon-cad-about", Icon::Model, None)),
         magick.map(|c| addon(c, "addon-magick", "addon-magick-about", Icon::Picture, None)),
         PDF.map(|c| addon(c, "addon-pdf", "addon-pdf-about", Icon::Pdf, None)),
+        OCR.map(|c| addon(c, "addon-ocr", "addon-ocr-about", Icon::Ocr, None)),
     ]
     .into_iter()
     .flatten()
@@ -788,6 +701,9 @@ mod tests {
         if cfg!(feature = "pdf") {
             want.push("pdf-engine");
         }
+        if cfg!(not(windows)) {
+            want.push("tesseract");
+        }
         assert_eq!(kinds, want);
     }
 
@@ -907,12 +823,12 @@ mod tests {
         // Served once each: the download, and the one again.
         let serve = || served("broken-c6", "lib.bin", false, gzip(|gz| gz.write_all(&[1; 100]).unwrap()), usize::MAX, std::time::Duration::ZERO);
         let c = serve();
-        install_in(&c, &dir, &quick(), &AtomicU64::new(0)).unwrap();
+        install_in(&c, &dir, &quick(), &Download::default()).unwrap();
         assert_eq!(have_in(&dir, &c, None), Have::Downloaded);
         broke(c.kind);
         assert!(broken(c.kind));
         assert_eq!(have_in(&dir, &c, None), Have::Missing, "offered again");
-        install_in(&serve(), &dir, &quick(), &AtomicU64::new(0)).unwrap();
+        install_in(&serve(), &dir, &quick(), &Download::default()).unwrap();
         assert!(!broken(c.kind), "downloaded again: tried anew");
         assert_eq!(have_in(&dir, &c, None), Have::Downloaded);
         std::fs::remove_dir_all(dir).unwrap();
@@ -1056,11 +972,11 @@ mod tests {
     #[ignore = "downloads the real component"]
     fn component_live() {
         let Some(c) = VIDEO else { return };
-        let done = AtomicU64::new(0);
+        let done = Download::default();
         let t = std::time::Instant::now();
         install(&c, &done).unwrap();
-        println!("{} bytes in {:?} to {:?}", done.load(Ordering::Relaxed), t.elapsed(), path(&c));
-        assert_eq!(done.load(Ordering::Relaxed), c.size);
+        println!("{} bytes in {:?} to {:?}", done.done.load(Ordering::Relaxed), t.elapsed(), path(&c));
+        assert_eq!(done.done.load(Ordering::Relaxed), c.size);
         assert!(crate::mpv::available());
     }
 
@@ -1069,11 +985,11 @@ mod tests {
     #[ignore = "downloads the real component"]
     fn ffmpeg_component_live() {
         let Some(c) = FFMPEG else { return };
-        let done = AtomicU64::new(0);
+        let done = Download::default();
         install(&c, &done).unwrap();
         let p = path(&c).unwrap();
-        println!("{} bytes to {p:?}", done.load(Ordering::Relaxed));
-        assert_eq!(done.load(Ordering::Relaxed), c.size);
+        println!("{} bytes to {p:?}", done.done.load(Ordering::Relaxed));
+        assert_eq!(done.done.load(Ordering::Relaxed), c.size);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1102,11 +1018,11 @@ mod tests {
     }
 
     fn occt_installed(c: &Component) {
-        let done = AtomicU64::new(0);
+        let done = Download::default();
         let t = std::time::Instant::now();
         install(c, &done).unwrap();
-        println!("{} bytes in {:?} to {:?}", done.load(Ordering::Relaxed), t.elapsed(), path(c));
-        assert_eq!(done.load(Ordering::Relaxed), c.size);
+        println!("{} bytes in {:?} to {:?}", done.done.load(Ordering::Relaxed), t.elapsed(), path(c));
+        assert_eq!(done.done.load(Ordering::Relaxed), c.size);
         assert!(crate::occt::available());
         if let Ok(f) = std::env::var("EYECANSEE_STEP_FILE") {
             let m = crate::occt::read(&std::fs::read(&f).unwrap(), &f).unwrap();
@@ -1124,9 +1040,9 @@ mod tests {
     fn ocr_component_served_live() {
         let (c, gz) = (OCR.expect("no OCR engine for this system"), crate::test_skip::needed("EYECANSEE_OCR_COMPONENT"));
         let url = crate::update::tests::serve_once(std::fs::read(gz).unwrap(), usize::MAX, std::time::Duration::ZERO).leak();
-        let (c, dir, done) = (Component { url, ..c }, scratch("ocr-live"), AtomicU64::new(0));
+        let (c, dir, done) = (Component { url, ..c }, scratch("ocr-live"), Download::default());
         install_in(&c, &dir, &quick(), &done).unwrap();
-        assert_eq!(done.load(Ordering::Relaxed), c.size);
+        assert_eq!(done.done.load(Ordering::Relaxed), c.size);
         let into = dir.join(folder(&c));
         assert_eq!(listing(&into), ["LICENSES-TESSERACT.txt", "osd.traineddata", "pdf.ttf", "tesseract"]);
         let blank = dir.join("blank.pgm");
@@ -1150,9 +1066,9 @@ mod tests {
     #[ignore = "downloads the real component"]
     fn magick_component_unpacked_live() {
         let c = MAGICK_WINDOWS;
-        let (dir, done) = (scratch("magick-live"), AtomicU64::new(0));
+        let (dir, done) = (scratch("magick-live"), Download::default());
         install_in(&c, &dir, &crate::update::agent(), &done).unwrap();
-        assert_eq!(done.load(Ordering::Relaxed), c.size);
+        assert_eq!(done.done.load(Ordering::Relaxed), c.size);
         let into = dir.join(folder(&c));
         let count = std::fs::read_dir(&into).unwrap().count();
         println!("{count} files in {into:?}");
@@ -1197,7 +1113,7 @@ mod tests {
     #[ignore = "downloads the real component"]
     fn pdf_component_live() {
         let Some(c) = PDF else { return };
-        let (dir, done) = (dir().unwrap(), AtomicU64::new(0));
+        let (dir, done) = (dir().unwrap(), Download::default());
         if let Some(old) = std::env::var_os("EYECANSEE_PDF_ENGINE_FOLDER").map(PathBuf::from) {
             let to = dir.join(old.file_name().unwrap());
             std::fs::create_dir_all(&to).unwrap();
@@ -1210,8 +1126,8 @@ mod tests {
         let before = folders();
         assert_eq!(have_in(&dir, &c, None), if before.is_empty() { Have::Missing } else { Have::Older }, "{before:?}");
         install(&c, &done).unwrap();
-        println!("{} bytes, from {before:?} to {:?}", done.load(Ordering::Relaxed), folders());
-        assert_eq!(done.load(Ordering::Relaxed), c.size);
+        println!("{} bytes, from {before:?} to {:?}", done.done.load(Ordering::Relaxed), folders());
+        assert_eq!(done.done.load(Ordering::Relaxed), c.size);
         assert_eq!(have_in(&dir, &c, None), Have::Downloaded);
         assert_eq!(folders(), [folder(&c)], "the older engine left there");
         let pdf = scratch("pdf-live").join("three.pdf");
@@ -1234,9 +1150,9 @@ mod tests {
     #[ignore = "downloads the real component"]
     fn magick_component_live() {
         let Some(c) = MAGICK else { return };
-        let done = AtomicU64::new(0);
+        let done = Download::default();
         install(&c, &done).unwrap();
-        assert_eq!(done.load(Ordering::Relaxed), c.size);
+        assert_eq!(done.done.load(Ordering::Relaxed), c.size);
         assert!(crate::decode::magick_present(), "loaded from {:?}", path(&c));
         crate::decode::magick_init().unwrap();
         let mut png = Vec::new();
@@ -1298,9 +1214,9 @@ mod tests {
     fn installed_when_good() {
         let dir = scratch("good");
         let c = served("plain", "lib.bin", false, gzip(|gz| gz.write_all(&[3; 5000]).unwrap()), usize::MAX, std::time::Duration::ZERO);
-        let done = AtomicU64::new(0);
+        let done = Download::default();
         install_in(&c, &dir, &quick(), &done).unwrap();
-        assert_eq!(done.load(Ordering::Relaxed), c.size);
+        assert_eq!(done.done.load(Ordering::Relaxed), c.size);
         assert_eq!(std::fs::read(dir.join("plain-1/lib.bin")).unwrap(), vec![3; 5000]);
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/prog"), b"program").unwrap();
@@ -1308,7 +1224,7 @@ mod tests {
         let tar = std::process::Command::new("tar").args(["-C", "src", "-cf", "-", "prog", "libx.so"]).current_dir(&dir).output().unwrap().stdout;
         std::fs::remove_dir_all(dir.join("src")).unwrap();
         let c = served("tarred", "prog", true, gzip(|gz| gz.write_all(&tar).unwrap()), usize::MAX, std::time::Duration::ZERO);
-        install_in(&c, &dir, &quick(), &AtomicU64::new(0)).unwrap();
+        install_in(&c, &dir, &quick(), &Download::default()).unwrap();
         assert_eq!(listing(&dir), ["plain-1", "tarred-1"]);
         assert_eq!(listing(&dir.join("tarred-1")), ["libx.so", "prog"]);
         assert_eq!(std::fs::read(dir.join("tarred-1/prog")).unwrap(), b"program");
@@ -1328,9 +1244,85 @@ mod tests {
         let c = Component { kind: "plain", version: "1", file: "lib.bin", url: "http://127.0.0.1:9/nothing.gz", archive: false, sha256: "00", size: 1, shown: "1.0" };
         std::fs::create_dir_all(dir.join("plain-1")).unwrap();
         std::fs::write(dir.join("plain-1/lib.bin"), b"theirs").unwrap();
-        install_in(&c, &dir, &quick(), &AtomicU64::new(0)).unwrap();
+        install_in(&c, &dir, &quick(), &Download::default()).unwrap();
         assert_eq!(std::fs::read(dir.join("plain-1/lib.bin")).unwrap(), b"theirs");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Cancel half way: the download ends at once, also while the server is silent; nothing of it is left,
+    /// the older version is as it was, byte for byte, and the connection is closed, so that the rest is
+    /// not sent for nobody. A new try then goes well, and takes the older one's place.
+    #[test]
+    fn cancelled_half_way() {
+        let dir = scratch("cancelled");
+        let old = dir.join("thing-0/lib.bin");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, b"the version of before").unwrap();
+        // Long past what the two ends of a connection keep for each other.
+        let length = 64 << 20;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/thing.gz", listener.local_addr().unwrap()).leak();
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        let (told, closed) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.read(&mut [0; 4096]);
+            write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n").and_then(|()| s.write_all(&[7; 100_000])).unwrap();
+            gate.recv().unwrap();
+            let rest = vec![7; length - 100_000];
+            let _ = told.send(s.write_all(&rest).is_err());
+        });
+        let c = Component { kind: "thing", version: "1", file: "lib.bin", url, archive: false, sha256: "00", size: length as u64, shown: "1.0" };
+        let on = std::sync::Arc::new(Download::default());
+        let work = {
+            let (on, dir) = (on.clone(), dir.clone());
+            std::thread::spawn(move || install_in(&c, &dir, &quick(), &on))
+        };
+        let wait = crate::test_wait::Wait::new();
+        wait.until("the first bytes", || on.done.load(Ordering::Relaxed) == 100_000);
+        assert!(staging(&dir, "thing").exists(), "nothing aside half way");
+        assert!(on.cancel());
+        assert_eq!(work.join().unwrap(), Err(download::CANCELLED.to_string()));
+        assert_eq!(listing(&dir), ["thing-0"]);
+        assert_eq!(std::fs::read(&old).unwrap(), b"the version of before");
+        go.send(()).unwrap();
+        assert_eq!(closed.recv_timeout(crate::test_wait::limit(60)), Ok(true), "the rest was taken all the same");
+
+        let c = served("thing", "lib.bin", false, gzip(|gz| gz.write_all(b"the new one").unwrap()), usize::MAX, std::time::Duration::ZERO);
+        install_in(&c, &dir, &quick(), &Download::default()).unwrap();
+        assert_eq!((listing(&dir), std::fs::read(dir.join("thing-1/lib.bin")).unwrap()), (vec!["thing-1".to_string()], b"the new one".to_vec()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Cancel while it waits for another window's download: it ends without waiting for it.
+    #[test]
+    fn cancelled_while_it_waits() {
+        let dir = scratch("cancelled-waits");
+        let held = crate::proc_lock::hold(&lock(&dir, "thing")).unwrap();
+        let c = Component { kind: "thing", version: "1", file: "lib.bin", url: "http://127.0.0.1:9/nothing.gz", archive: false, sha256: "00", size: 1, shown: "1.0" };
+        let on = Download::default();
+        assert!(on.cancel());
+        assert_eq!(install_in(&c, &dir, &quick(), &on), Err(download::CANCELLED.to_string()));
+        drop(held);
+        assert!(listing(&dir).is_empty(), "{:?}", listing(&dir));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Cancel and the files going in their place are one or the other, never half: the first of the two
+    /// wins. One cancelled is not given back to who starts it again.
+    #[test]
+    fn cancelled_or_in_its_place() {
+        let (stopped, placed) = (Download::default(), Download::default());
+        assert!(stopped.cancel() && stopped.cancel() && stopped.place().is_err());
+        assert!(placed.place().is_ok() && !placed.cancel() && placed.place().is_ok());
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let first = begin("cancelled-again", move |_| wait.recv().map_err(|e| e.to_string()), || {});
+        assert!(first.cancel());
+        let again = begin("cancelled-again", |_| Ok(()), || {});
+        assert!(!std::sync::Arc::ptr_eq(&first, &again));
+        go.send(()).unwrap();
+        crate::test_wait::Wait::new().until("the end of both", || [&first, &again].iter().all(|d| d.result.lock().unwrap().is_some()));
     }
 
     /// A download longer than the size written for the component stops there, and nothing is left.
@@ -1339,7 +1331,7 @@ mod tests {
         let dir = scratch("larger");
         let mut c = served("larger", "lib.bin", false, gzip(|gz| gz.write_all(&[3; 5000]).unwrap()), usize::MAX, std::time::Duration::ZERO);
         c.size -= 1;
-        let r = install_in(&c, &dir, &quick(), &AtomicU64::new(0));
+        let r = install_in(&c, &dir, &quick(), &Download::default());
         // Said in the user's language (audit 2.30, Q30), as the windows show it.
         // The precise case in the log, "the file arrived damaged" for the user (componenti 14).
         assert_eq!(r.map_err(|e| crate::update::error_detail(&crate::i18n::I18n::new("it"), &e)), Err("il file è arrivato rovinato.".into()));
@@ -1366,7 +1358,7 @@ mod tests {
         let c = served("audit-stalled", "noise.bin", false, gzip(|gz| gz.write_all(&noise).unwrap()), 100_000, Duration::from_secs(3600));
         let (tx, rx) = std::sync::mpsc::channel();
         let (to, started) = (dir.clone(), std::time::Instant::now());
-        std::thread::spawn(move || tx.send(install_in(&c, &to, &crate::update::agent_with(Duration::from_secs(1)), &AtomicU64::new(0))));
+        std::thread::spawn(move || tx.send(install_in(&c, &to, &crate::update::agent_with(Duration::from_secs(1)), &Download::default())));
         // The server stays silent for an hour: whatever comes comes from the stall time.
         let r = rx.recv_timeout(crate::test_wait::limit(60));
         let elapsed = started.elapsed();
@@ -1398,7 +1390,7 @@ mod tests {
                 }
             })
         };
-        let r = install_in(&c, &dir, &quick(), &AtomicU64::new(0));
+        let r = install_in(&c, &dir, &quick(), &Download::default());
         stop.store(true, Ordering::Relaxed);
         watch.join().unwrap();
         let peak = peak.load(Ordering::Relaxed);
@@ -1427,7 +1419,7 @@ mod tests {
         for (name, tar) in [("empty", vec![0u8; 1024]), ("damaged", damaged), ("cut", cut)] {
             let dir = scratch(name);
             let c = served(name, "lib.bin", true, gzip(|gz| gz.write_all(&tar).unwrap()), usize::MAX, std::time::Duration::ZERO);
-            let r = install_in(&c, &dir, &quick(), &AtomicU64::new(0));
+            let r = install_in(&c, &dir, &quick(), &Download::default());
             std::fs::remove_dir_all(dir).unwrap();
             assert_eq!(r.map_err(|e| crate::update::error_detail(&it, &e)), Err("il file è arrivato rovinato.".to_string()), "{name}");
         }
@@ -1443,7 +1435,7 @@ mod tests {
         let (go, wait) = std::sync::mpsc::channel::<()>();
         let counted = |wait: Option<std::sync::mpsc::Receiver<()>>| {
             let runs = runs.clone();
-            move |_: &AtomicU64| {
+            move |_: &Download| {
                 runs.fetch_add(1, Ordering::SeqCst);
                 if let Some(w) = wait {
                     let _ = w.recv();

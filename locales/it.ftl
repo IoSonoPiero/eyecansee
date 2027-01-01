@@ -808,7 +808,7 @@ quit-duplicates-ask = **Una ricerca dei duplicati è ancora in corso.**
 quit-duplicates-no = Continua la ricerca
 quit-download-ask = **Uno scaricamento è ancora in corso.**
 
-    Se chiudi adesso, lo scaricamento **viene interrotto**: il componente **non viene installato**, e potrai scaricarlo di nuovo più tardi.
+    Se chiudi adesso, lo scaricamento **si ferma**.
 quit-download-no = Continua lo scaricamento
 quit-restore-ask = **Un ripristino dal cestino è ancora in corso.**
 
@@ -1222,11 +1222,15 @@ opt-addons-text = Si scaricano solo se li vuoi.
 # Options > OCR: the heads of the columns of the languages, and a file already here.
 opt-ocr-search = Cerca una lingua…
 opt-ocr-language = Lingua
+opt-ocr-alphabet = Alfabeto
 opt-ocr-fast = Veloce
 opt-ocr-best = Migliore
 opt-ocr-downloaded = scaricata
+# The two groups of the languages, when some are already here.
+opt-ocr-here = Scaricate
+opt-ocr-others = Altre lingue
 opt-ocr-alphabets = Non trovi la lingua? Scegli l'alfabeto
-opt-ocr-needed = Serve a: { $languages }
+opt-ocr-needed = Non si può togliere: serve a { $languages }.
 # For a screen reader, a button and its row and column: "Scarica Italiano, veloce".
 opt-ocr-button = { $button } { $language }, { $quality }
 opt-under-thumbs = Sotto le miniature
@@ -1755,6 +1759,9 @@ addon-magick-about = Apre formati meno comuni, come PSB (Photoshop) e XCF (GIMP)
 # PDF engine (#396, feature `pdf`).
 addon-pdf = Motore PDF
 addon-pdf-about = Mostra le pagine dei documenti PDF.
+# OCR engine (#507).
+addon-ocr = Motore OCR
+addon-ocr-about = Legge il testo nelle immagini e nei PDF scansionati.
 # In the viewer, on a PDF without the PDF engine (pdf_view.rs): its download.
 pdf-engine-title = Motore PDF
 pdf-engine-ask = Per vedere i documenti PDF serve il motore PDF, da scaricare una volta sola: { $size }.
