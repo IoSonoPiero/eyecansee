@@ -23,6 +23,8 @@ use image::DynamicImage;
 
 use crate::source::Error;
 
+mod faint;
+
 /// The error without the engine.
 pub(crate) const MISSING: &str = "ocr-engine-missing";
 /// The engine did not start, ended halfway or answered nonsense.
@@ -154,7 +156,7 @@ impl Engine {
         // Without it a space goes after each word found, also in Japanese, Chinese and Thai, which
         // have none; with it only where there is one.
         let count = |out: &[u8]| letters(String::from_utf8_lossy(out).split_whitespace());
-        let out = self.read(page, languages, &["preserve_interword_spaces=1"], count, cancel)?;
+        let out = self.read(page, languages, &["preserve_interword_spaces=1", "tessedit_create_txt=1"], count, faint::into_text, cancel)?;
         // Nothing marks the end of a text, and a page without text is nothing at all.
         let text = std::str::from_utf8(&out).map_err(failed)?;
         // On Windows its lines end as Windows' do.
@@ -165,17 +167,18 @@ impl Engine {
     /// picture: to lay over a page that is already there.
     pub(crate) fn text_layer(&self, page: Page, languages: Languages, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
         let count = |layer: &[u8]| letters(layer_words(layer).unwrap_or_default().iter().map(String::as_str));
-        whole_pdf(self.read(page, languages, &["tessedit_create_pdf=1", "textonly_pdf=1"], count, cancel)?)
+        whole_pdf(self.read(page, languages, &["tessedit_create_pdf=1", "textonly_pdf=1"], count, faint::into_layer, cancel)?)
     }
 
     /// What the engine answers, with the `settings`, for `page`: in shadow (`treated`), the one of its two
     /// answers with more letters (`count`), as on a page of pictures or on a coloured background the treatment
-    /// may lose the text.
-    fn read(&self, page: Page, languages: Languages, settings: &[&str], count: impl Fn(&[u8]) -> usize, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
+    /// may lose the text; not in shadow, with the lines it misses added by `add` (`faint`).
+    fn read(&self, page: Page, languages: Languages, settings: &[&str], count: impl Fn(&[u8]) -> usize, add: faint::Add, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
         checked(languages)?;
         let image = pixels(page, cancel)?;
-        let plain = self.answer(Page { image: &image, ..page }, languages, settings, &[], cancel)?;
-        let Some((image, dpi, threshold)) = Engine::treated(&image, page.dpi) else { return Ok(plain) };
+        let page = Page { image: &image, ..page };
+        let Some((image, dpi, threshold)) = Engine::treated(&image, page.dpi) else { return self.with_faint(page, languages, settings, add, cancel) };
+        let plain = self.answer(page, languages, settings, &[], cancel)?;
         let treated = self.answer(Page { image: &image, dpi }, languages, settings, &threshold, cancel)?;
         Ok(if count(&treated) >= count(&plain) { treated } else { plain })
     }
@@ -413,6 +416,22 @@ fn pixels<'a>(page: Page<'a>, cancel: &AtomicBool) -> Result<Cow<'a, DynamicImag
     Ok(if grey { Cow::Owned(DynamicImage::ImageLuma8(image.to_luma8())) } else { image })
 }
 
+/// How many blocks a picture of `w` × `h` is made of, across and down, and the middle one of the values of the
+/// pixels of each, row after row.
+fn middles(w: u32, h: u32, value: impl Fn(u32, u32) -> u8) -> (u32, u32, Vec<u8>) {
+    // A sixteenth of the longest side: some lines of text, and of a small picture not the inside of a letter.
+    let side = (w.max(h) / 16).max(64);
+    let (across, down) = ((w / side).max(1), (h / side).max(1));
+    let step = (side / 32).max(1) as usize;
+    let middle = |x: u32, y: u32| {
+        let rows = (h * y / down..h * (y + 1) / down).step_by(step);
+        let mut values: Vec<u8> = rows.flat_map(|y| (w * x / across..w * (x + 1) / across).step_by(step).map(move |x| (x, y))).map(|(x, y)| value(x, y)).collect();
+        let middle = values.len() / 2;
+        *values.select_nth_unstable(middle).1
+    };
+    (across, down, (0..down).flat_map(|y| (0..across).map(move |x| (x, y))).map(|(x, y)| middle(x, y)).collect())
+}
+
 /// Some of the page is in shadow: the paper of its darkest parts has less than three quarters of the light of
 /// the brightest. The paper of a part is the middle grey of a block, which has less ink than paper, whether
 /// the text is dark or light. The twentieth part of the blocks at either end is not looked at, as a stain or a
@@ -422,17 +441,7 @@ fn pixels<'a>(page: Page<'a>, cancel: &AtomicBool) -> Result<Cow<'a, DynamicImag
 fn in_shadow(image: &DynamicImage) -> bool {
     use image::{GenericImageView, Pixel};
     let (w, h) = image.dimensions();
-    // A sixteenth of the longest side: some lines of text, and of a small picture not the inside of a letter.
-    let side = (w.max(h) / 16).max(64);
-    let (across, down) = ((w / side).max(1), (h / side).max(1));
-    let step = (side / 32).max(1) as usize;
-    let paper = |x: u32, y: u32| {
-        let rows = (h * y / down..h * (y + 1) / down).step_by(step);
-        let mut greys: Vec<u8> = rows.flat_map(|y| (w * x / across..w * (x + 1) / across).step_by(step).map(move |x| image.get_pixel(x, y).to_luma().0[0])).collect();
-        let middle = greys.len() / 2;
-        *greys.select_nth_unstable(middle).1
-    };
-    let mut papers: Vec<u8> = (0..down).flat_map(|y| (0..across).map(move |x| (x, y))).map(|(x, y)| paper(x, y)).collect();
+    let (.., mut papers) = middles(w, h, |x, y| image.get_pixel(x, y).to_luma().0[0]);
     papers.sort_unstable();
     let light = u32::from(papers[papers.len() - 1 - papers.len() / 20]);
     papers.retain(|p| u32::from(*p) * 8 >= light);
@@ -499,14 +508,16 @@ fn signs(word: &str) -> bool {
     word.chars().any(|c| c >= '\u{2E80}')
 }
 
-/// The `letters` in the sure words of an answer as a table, and those of them in words taller than wide. In the
-/// row of a word the first of the twelve columns is 5, the last four its width, its height, how sure it is and
-/// the word.
+/// The words of an answer as a table, by the twelve columns of their rows: a 5, the numbers of the page, the
+/// block, the paragraph, the line and the word, its left, top, width and height, how sure it is and the word.
+fn words_of(table: &str) -> impl Iterator<Item = [&str; 12]> {
+    table.lines().filter_map(|row| row.split('\t').collect::<Vec<_>>().try_into().ok()).filter(|w: &[&str; 12]| w[0] == "5")
+}
+
+/// The `letters` in the sure words of an answer as a table, and those of them in words taller than wide.
 fn sure_letters(table: &[u8]) -> (usize, usize) {
     let (mut all, mut tall) = (0, 0);
-    for line in String::from_utf8_lossy(table).lines() {
-        let columns: Vec<&str> = line.split('\t').collect();
-        let &["5", .., width, height, sure, word] = &columns[..] else { continue };
+    for [.., width, height, sure, word] in words_of(&String::from_utf8_lossy(table)) {
         let [width, height, sure] = [width, height, sure].map(|n| n.parse().unwrap_or(0.0));
         if sure >= SURE_WORD {
             let letters = letters(std::iter::once(word));
@@ -523,25 +534,30 @@ pub(crate) fn has_words(layer: &[u8]) -> bool {
     layer_words(layer).is_none_or(|words| words.iter().any(|w| w.contains(|c| ![' ', '\u{A0}', '\0'].contains(&c))))
 }
 
-/// The words of the `layer` of a page: they are in its content, compressed, each as the codes of its letters
-/// with a space after (`[ <00740065006E0020> ] TJ`). `None`: no such content.
+/// The words of the `layer` of a page: in its content each is the codes of its letters with a space after
+/// (`[ <00740065006E0020> ] TJ`). `None`: no such content.
 fn layer_words(layer: &[u8]) -> Option<Vec<String>> {
+    let (_, content) = content(layer)?;
+    let codes = content.split(|b| *b == b'<').skip(1).filter_map(|c| c.split(|b| *b == b'>').next());
+    let code = |c: &[u8]| std::str::from_utf8(c).ok().and_then(|c| u16::from_str_radix(c, 16).ok()).unwrap_or(0xFFFD);
+    Some(codes.map(|c| String::from_utf16_lossy(&c.chunks(4).map(code).collect::<Vec<_>>())).collect())
+}
+
+/// The content of the page of a `layer`, which is compressed, and where it starts there: the last, as one given
+/// more words has the old one too (`faint`).
+fn content(layer: &[u8]) -> Option<(usize, Vec<u8>)> {
     const START: &[u8] = b"stream\n";
-    let (mut rest, mut words) = (layer, None);
-    while let Some(at) = crate::binary::find(rest, START) {
-        rest = &rest[at + START.len()..];
+    let (mut at, mut last) = (0, None);
+    while let Some(next) = crate::binary::find(&layer[at..], START) {
+        at += next + START.len();
         let mut content = Vec::new();
         // The other streams are the letters of the font, and its table.
-        let _ = flate2::read::ZlibDecoder::new(rest).take(MAX_ANSWER).read_to_end(&mut content);
-        if !content.starts_with(b"q ") {
-            continue;
+        let _ = flate2::read::ZlibDecoder::new(&layer[at..]).take(MAX_ANSWER).read_to_end(&mut content);
+        if content.starts_with(b"q ") {
+            last = Some((at, content));
         }
-        let codes = content.split(|b| *b == b'<').skip(1).filter_map(|c| c.split(|b| *b == b'>').next());
-        let code = |c: &[u8]| std::str::from_utf8(c).ok().and_then(|c| u16::from_str_radix(c, 16).ok()).unwrap_or(0xFFFD);
-        let word = |c: &[u8]| String::from_utf16_lossy(&c.chunks(4).map(code).collect::<Vec<_>>());
-        words.get_or_insert_with(Vec::new).extend(codes.map(word));
     }
-    words
+    last
 }
 
 /// `pdf`, if it is there from its start to its end.

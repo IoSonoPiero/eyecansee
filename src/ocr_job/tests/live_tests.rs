@@ -224,3 +224,34 @@ fn ocr_in_shadow_live() {
     let lost: Vec<_> = all.iter().filter(|w| !text.split_whitespace().any(|t| t.eq_ignore_ascii_case(w))).collect();
     assert!(lost.is_empty(), "{lost:?} lost of {}", all.len());
 }
+
+/// A blue page as large as a screen, every other line of it nearly of its colour and the others white: all are
+/// read, each in its place, as text and in the PDF, where a word of each faint line is over it.
+#[test]
+#[ignore = "needs the PDF engine 1.7 and the OCR engine: EYECANSEE_PDF_ENGINE, EYECANSEE_OCR_ENGINE, EYECANSEE_OCR_PAGES"]
+fn ocr_faint_lines_live() {
+    needed("EYECANSEE_PDF_ENGINE");
+    needed("EYECANSEE_OCR_ENGINE");
+    let reader = reader(std::path::PathBuf::from(needed("EYECANSEE_OCR_PAGES")).join("fast"));
+    let place = |n: usize| 120 + n * 100;
+    let colour = |n: usize| if n % 2 == 1 { "#4468a8" } else { "white" };
+    let lines: String = LINES.iter().enumerate().map(|(n, line)| format!(r#"<text x="90" y="{}" fill="{}">{line}</text>"#, place(n), colour(n))).collect();
+    let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900"><rect width="1600" height="900" fill="#204080"/><g font-family="sans-serif" font-size="28">{lines}</g></svg>"##);
+    let mut png = std::io::Cursor::new(Vec::new());
+    crate::decode::decode_full(svg.as_bytes(), "made-up.svg").unwrap().write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let photo = Picture::made_up(png.into_inner(), "made-up.png", Turn::default());
+    let text = photo.text(None, None, &reader, &Progress::default()).unwrap();
+    println!("{text}");
+    assert_eq!(text.lines().filter(|l| !l.is_empty()).collect::<Vec<_>>(), LINES);
+    let dir = Scratch::new("eyecansee-ocr-faint-live");
+    std::fs::write(dir.join("faint.pdf"), photo.searchable(&reader, &Progress::default()).unwrap().bytes).unwrap();
+    let pdf = OnDisk::local(dir.join("faint.pdf"));
+    let high = f64::from(OnDisk::local(dir.join("faint.pdf")).opened().unwrap().1.sizes[0][1]);
+    // The first line and the last, which are white, and the faint ones.
+    for (n, word) in [(0, "opens"), (1, "seven"), (3, "carries"), (5, "counts"), (7, "imaginary"), (6, "closing")] {
+        let TextAnswer::Found(Some(found)) = pdf.text(&TextAsk::Find { first: 0, count: 1, query: word.into() }).unwrap() else { panic!("no answer") };
+        let hits: Vec<_> = found.pages[0].hits.iter().map(|h| h.boxes[0].map(|v| f64::from(v) / high * 900.0)).collect();
+        println!("{word}: {hits:?}, its line at {}", place(n));
+        assert!(hits.len() == 1 && hits[0][1] < place(n) as f64 && hits[0][3] > place(n) as f64 - 20.0 && hits[0][3] < place(n) as f64 + 20.0, "{word}");
+    }
+}

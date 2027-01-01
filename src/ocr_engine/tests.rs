@@ -275,7 +275,7 @@ pub(crate) mod fake {
         let f = Fake::new("text", "echo \"$@\" > \"$D/args\"\n[ -s ita.traineddata ] && cat > \"$D/in\"\nprintf 'Una riga   finta\\n\\nè finta\\n'\n");
         let image = grey(8, 8);
         assert_eq!(f.text_in(&["ita", "script/Latin"], &image, &never()), Ok("Una riga finta\n\nè finta".into()));
-        assert_eq!(f.said("args"), "- - --tessdata-dir . --dpi 300 -l ita+script/Latin -c preserve_interword_spaces=1\n");
+        assert_eq!(f.said("args"), "- - --tessdata-dir . --dpi 300 -l ita+script/Latin -c preserve_interword_spaces=1 -c tessedit_create_txt=1 -c tessedit_create_tsv=1\n");
         assert_eq!(std::fs::read(f.dir.join("in")).unwrap(), sent(&image));
     }
 
@@ -293,7 +293,7 @@ pub(crate) mod fake {
         };
         let args = |f: &Fake, (w, h), dpi| shown(f, &lit_page(w, h, (20, 250), |_, y| if y > 0.5 { 0.4 } else { 1.0 }), dpi);
         let even = lit_page(700, 1000, (20, 250), |_, _| 1.0);
-        assert_eq!(shown(&f, &even, 300), ("300 -l ita -c tessedit_create_pdf=1 -c textonly_pdf=1".into(), "700 1000".into()));
+        assert_eq!(shown(&f, &even, 300), ("300 -l ita -c tessedit_create_pdf=1 -c textonly_pdf=1 -c tessedit_create_tsv=1".into(), "700 1000".into()));
         let expected = |dpi: &str, window: &str| format!("{dpi} -l ita -c tessedit_create_pdf=1 -c textonly_pdf=1 -c thresholding_method=2 -c thresholding_kfactor=0.2 -c thresholding_window_size={window}");
         // 1500 pixels / 35 / 450 dpi; 262 / 175 of 700 pixels; 2500 pixels / 35 / 300 dpi.
         assert_eq!(args(&f, (700, 1000), 300), (expected("450", "0.0952"), "1050 1500".into()));
@@ -450,7 +450,7 @@ pub(crate) mod fake {
         let layer = |f: &Fake| f.engine.text_layer(Page { image: &grey(8, 8), dpi: 300 }, Languages { folder: &f.dir, names: &["ita".into()] }, &never());
         let f = Fake::new("layer", "echo \"$@\" > \"$D/args\"\ncat > /dev/null\nprintf '%%PDF-1.5\\nmade up\\n%%%%EOF\\n'\n");
         assert_eq!(layer(&f).unwrap(), b"%PDF-1.5\nmade up\n%%EOF\n");
-        assert!(f.said("args").ends_with("-c tessedit_create_pdf=1 -c textonly_pdf=1\n"), "{}", f.said("args"));
+        assert!(f.said("args").ends_with("-c tessedit_create_pdf=1 -c textonly_pdf=1 -c tessedit_create_tsv=1\n"), "{}", f.said("args"));
         let f = Fake::new("layer-cut", "cat > /dev/null\nprintf '%%PDF-1.5\\nmade up'\n");
         assert_eq!(layer(&f).unwrap_err().0, FAILED);
     }

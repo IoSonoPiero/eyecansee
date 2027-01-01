@@ -70,7 +70,7 @@ case "$*" in *--psm*)
     printf 'Rotate: %s\nOrientation confidence: %s\n' "$DEGREES" "$SURE"
     exit;;
 esac
-case "$*" in *tsv*)
+case "$*" in *"ita -c tessedit_create_tsv"*)
     WIDE='30\t10'; [ -f "$D/tall.$R" ] && WIDE='10\t30'
     [ -f "$D/sure.$R" ] && printf "5\t1\t1\t1\t1\t1\t0\t0\t$WIDE\t95.5\t%s\n" $(cat "$D/sure.$R")
     exit 0;;
