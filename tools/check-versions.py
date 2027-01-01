@@ -11,8 +11,9 @@ MAGICK_WINDOWS: the same version and a build number of ours, "7.1.2-38-1"; COMPO
 is still to be made again). OCCT, the CAD engine, is built from the same archive on Linux and
 Windows. PDFium, in the PDF engine, is the same version on Linux and Windows (tools/build-pdf-engine-*)
 and in the two PDF components of src/component.rs ("8206-1": its version and a build number of ours;
-the SHA-256 of the two systems' files differ: not compared). Each file writes its own version and
-SHA-256: nothing else kept them the same (audit 7.14).
+the SHA-256 of the two systems' files differ: not compared). Tesseract, the OCR engine, and the
+libraries inside it are built from the same archives on Linux and Windows. Each file writes its own
+version and SHA-256: nothing else kept them the same (audit 7.14).
 Run by ci.yml at every push.
 """
 import os
@@ -30,6 +31,8 @@ OCCT_LINUX = "tools/build-occt-linux.sh"
 OCCT_WINDOWS = "tools/build-occt-windows.ps1"
 PDF_LINUX = "tools/build-pdf-engine-linux.sh"
 PDF_WINDOWS = "tools/build-pdf-engine-windows.ps1"
+OCR_LINUX = "tools/build-tesseract-linux.sh"
+OCR_WINDOWS = "tools/build-tesseract-windows.ps1"
 # The ImageMagick component for Windows is made on Windows and uploaded after the version goes up
 # everywhere else: until then, the (older version it may still have, new version it waits for). Only
 # this pair passes, with a warning; anything else, or the pair left here once the component is the
@@ -128,6 +131,15 @@ def main():
             f"{COMPONENT} (PDF, Linux)": (component_pdfium()[0], None),
             f"{COMPONENT} (PDF, Windows)": (component_pdfium()[1], None),
         },
+    }
+    for name in ("Tesseract", "Leptonica", "Zlib", "Libpng", "Libjpeg"):
+        libs[f"{name} (OCR)"] = {
+            OCR_LINUX: (shell(OCR_LINUX, name.upper()), shell(OCR_LINUX, f"{name.upper()}_SHA256")),
+            OCR_WINDOWS: (powershell(OCR_WINDOWS, name), powershell(OCR_WINDOWS, f"{name}Sha256")),
+        }
+    libs["osd.traineddata (OCR)"] = {
+        OCR_LINUX: (shell(OCR_LINUX, "TESSDATA_FAST"), shell(OCR_LINUX, "OSD_SHA256")),
+        OCR_WINDOWS: (powershell(OCR_WINDOWS, "TessdataFast"), powershell(OCR_WINDOWS, "OsdSha256")),
     }
     bad = 0
     built, component = shell(APPIMAGE, "IM"), component_im()
