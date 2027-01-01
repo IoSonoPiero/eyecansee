@@ -221,6 +221,9 @@ mod name_match;
 mod navigation;
 mod occt;
 mod occt_engine;
+// Until the section of the Options and the window of the OCR use it; the tests use all of it.
+#[cfg_attr(not(test), expect(dead_code, reason = "the OCR's windows come next"))]
+mod ocr_langs;
 mod other_windows;
 mod open_copy;
 mod opening;

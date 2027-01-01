@@ -320,17 +320,17 @@ fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) 
     // One window at a time (#130): two downloads of the same component would share the folder
     // aside. The one waiting finds it there once the other is done; one that did not load here
     // (`broken`) is downloaded again all the same.
-    let _lock = lock(dir, c);
+    let _lock = crate::proc_lock::hold(&lock(dir, c.kind));
     if !broken(c.kind) && dir.join(folder(c)).join(c.file).is_file() {
         log!("component: {} already downloaded by another window", c.kind);
         return Ok(());
     }
     // Downloaded and unpacked aside, moved in only once complete and matching its SHA-256.
-    let staging = staging(dir, c);
+    let staging = staging(dir, c.kind);
     let gz = staging.with_extension("gz");
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).map_err(|e| dl::local(&what, &e))?;
-    let r = fetch(c, agent, &gz, done).and_then(|()| unpack(c, &gz, &staging)).and_then(|()| {
+    let r = fetch(&what, c.url, (c.size, c.sha256), agent, &gz, done).and_then(|()| unpack(c, &gz, &staging)).and_then(|()| {
         let target = dir.join(folder(c));
         let _ = std::fs::remove_dir_all(&target);
         crate::source::rename_patient(&staging, &target).map_err(|e| dl::local(&what, &e))?;
@@ -343,31 +343,30 @@ fn install_in(c: &Component, dir: &Path, agent: &ureq::Agent, done: &AtomicU64) 
     r
 }
 
-/// The download of `c` into the file `to`, hashed and counted as it arrives. More bytes than
-/// `c.size` or another SHA-256 is an error, before anything is unpacked: a file that is not ours
-/// never expands on the disk.
-fn fetch(c: &Component, agent: &ureq::Agent, to: &Path, done: &AtomicU64) -> Result<(), String> {
-    let what = format!("component {}", c.kind);
-    let body = agent.get(c.url).call().map_err(|e| dl::request(&what, c.url, &e))?.into_body().into_reader();
+/// The download of `url` into the file `to`, hashed and counted as it arrives. More bytes than
+/// `size` or another SHA-256 than `sha256` is an error, before anything is unpacked: a file that is
+/// not ours never expands on the disk. `what`: what it is, for the log.
+pub(crate) fn fetch(what: &str, url: &str, (size, sha256): (u64, &str), agent: &ureq::Agent, to: &Path, done: &AtomicU64) -> Result<(), String> {
+    let body = agent.get(url).call().map_err(|e| dl::request(what, url, &e))?.into_body().into_reader();
     // One byte more than expected is enough to know it is too large.
-    let mut hashed = Hashed { inner: body.take(c.size + 1), ctx: ring::digest::Context::new(&ring::digest::SHA256), done };
-    let mut out = std::fs::File::create(to).map_err(|e| dl::local(&what, &e))?;
+    let mut hashed = Hashed { inner: body.take(size + 1), ctx: ring::digest::Context::new(&ring::digest::SHA256), done };
+    let mut out = std::fs::File::create(to).map_err(|e| dl::local(what, &e))?;
     let mut buf = vec![0; 1 << 16];
     let mut total = 0;
     loop {
-        let n = hashed.read(&mut buf).map_err(|e| dl::read(&what, &e))?;
+        let n = hashed.read(&mut buf).map_err(|e| dl::read(what, &e))?;
         if n == 0 {
             break;
         }
         total += n as u64;
-        if total > c.size {
-            return Err(dl::damaged(&what, format_args!("larger than expected: more than {} bytes", c.size)));
+        if total > size {
+            return Err(dl::damaged(what, format_args!("larger than expected: more than {size} bytes")));
         }
-        out.write_all(&buf[..n]).map_err(|e| dl::local(&what, &e))?;
+        out.write_all(&buf[..n]).map_err(|e| dl::local(what, &e))?;
     }
     let got: String = hashed.ctx.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
-    if got != c.sha256 {
-        return Err(dl::damaged(&what, format_args!("SHA-256 {got}, expected {}", c.sha256)));
+    if got != sha256 {
+        return Err(dl::damaged(what, format_args!("SHA-256 {got}, expected {sha256}")));
     }
     Ok(())
 }
@@ -395,16 +394,16 @@ fn unpack(c: &Component, gz: &Path, staging: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Where `c` is unpacked before being moved in, one folder per component: with a single `.part`
-/// the video engine and FFmpeg downloaded together emptied each other's folder (2026-10-29).
-/// `.lock-<kind>` in `dir`, held by one window at a time while it installs `c`; `None` when it
-/// cannot be made: the install goes on without it, as before #130.
-fn lock(dir: &Path, c: &Component) -> Option<crate::proc_lock::Held> {
-    crate::proc_lock::hold(&dir.join(format!(".lock-{}", c.kind)))
+/// The file held by one window at a time while it installs `kind` (`proc_lock`). When it cannot be
+/// made the install goes on without it, as before #130.
+pub(crate) fn lock(dir: &Path, kind: &str) -> PathBuf {
+    dir.join(format!(".lock-{kind}"))
 }
 
-fn staging(dir: &Path, c: &Component) -> PathBuf {
-    dir.join(format!(".part-{}", c.kind))
+/// Where `kind` is unpacked before being moved in, one folder per component: with a single `.part`
+/// the video engine and FFmpeg downloaded together emptied each other's folder (2026-10-29).
+pub(crate) fn staging(dir: &Path, kind: &str) -> PathBuf {
+    dir.join(format!(".part-{kind}"))
 }
 
 /// At start (`temp_file::remove_old_copies`, so no other copy of the app is downloading): what a
@@ -487,11 +486,11 @@ pub fn start(c: Component, repaint: impl Fn() + Send + 'static) -> std::sync::Ar
 
 /// The downloads started, by component: a second start of one under way gives it back (audit
 /// 2.9: a second `install` removed the folder the first one was unpacking into).
-static UNDER_WAY: std::sync::Mutex<Vec<(&'static str, std::sync::Weak<Download>)>> = std::sync::Mutex::new(Vec::new());
+static UNDER_WAY: std::sync::Mutex<Vec<(String, std::sync::Weak<Download>)>> = std::sync::Mutex::new(Vec::new());
 
 /// `work` (the download of the component `kind`) in a thread of its own, counting into `done`;
 /// `repaint` when it ends. The one of `kind` under way, if there is one: its own `repaint` stays.
-fn begin(kind: &'static str, work: impl FnOnce(&AtomicU64) -> Result<(), String> + Send + 'static, repaint: impl Fn() + Send + 'static) -> std::sync::Arc<Download> {
+pub(crate) fn begin(kind: &str, work: impl FnOnce(&AtomicU64) -> Result<(), String> + Send + 'static, repaint: impl Fn() + Send + 'static) -> std::sync::Arc<Download> {
     let mut under_way = UNDER_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     under_way.retain(|(_, d)| d.upgrade().is_some_and(|d| d.result.lock().unwrap().is_none()));
     if let Some(d) = under_way.iter().filter(|(k, _)| *k == kind).find_map(|(_, d)| d.upgrade()) {
@@ -499,8 +498,8 @@ fn begin(kind: &'static str, work: impl FnOnce(&AtomicU64) -> Result<(), String>
         return d;
     }
     let d = std::sync::Arc::new(Download::default());
-    under_way.push((kind, std::sync::Arc::downgrade(&d)));
-    let ends = Ends(d.clone());
+    under_way.push((kind.to_string(), std::sync::Arc::downgrade(&d)));
+    let (ends, kind) = (Ends(d.clone()), kind.to_string());
     crate::logging::spawn_named("component-download", move || {
         let r = work(&ends.0.done);
         if let Err(e) = &r {
@@ -928,10 +927,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("eyecansee-staging-{}", std::process::id()));
         let video = Component { kind: "libmpv", version: "2", file: "x", url: "", archive: false, sha256: "", size: 0, shown: "1.0" };
         let ffmpeg = Component { kind: "ffmpeg", ..video };
-        assert_ne!(staging(&dir, &video), staging(&dir, &ffmpeg));
-        std::fs::create_dir_all(staging(&dir, &ffmpeg)).unwrap();
+        assert_ne!(staging(&dir, video.kind), staging(&dir, ffmpeg.kind));
+        std::fs::create_dir_all(staging(&dir, ffmpeg.kind)).unwrap();
         remove_old(&dir, &video);
-        assert!(staging(&dir, &ffmpeg).is_dir());
+        assert!(staging(&dir, ffmpeg.kind).is_dir());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1345,7 +1344,7 @@ mod tests {
         let zeros = vec![0u8; 1 << 20];
         let body = gzip(|gz| (0..UNPACKED >> 20).for_each(|_| gz.write_all(&zeros).unwrap()));
         let c = Component { sha256: "00", ..served("audit-bomb", "zeros.bin", false, body, usize::MAX, std::time::Duration::ZERO) };
-        let unpacked = staging(&dir, &c).join(c.file);
+        let unpacked = staging(&dir, c.kind).join(c.file);
         let (stop, peak) = (std::sync::Arc::new(AtomicBool::new(false)), std::sync::Arc::new(AtomicU64::new(0)));
         let watch = {
             let (stop, peak) = (stop.clone(), peak.clone());

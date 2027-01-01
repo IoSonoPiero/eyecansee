@@ -24,7 +24,7 @@ const LATEST: &str = "https://api.github.com/repos/IoSonoPiero/eyecansee/release
 /// minisign public keys whose signatures an update must carry (`tools/sign-release.sh` signs the
 /// release files on the developer's PC; the private key never goes to GitHub). To rotate the key, one
 /// release accepts both the old and the new one.
-const PUBLIC_KEYS: &[&str] = &["RWRgiMFmEPRN5JASovMqT3NdY1Ui/mhebEzDTdsmKDiXno3K/9B4/biD"];
+pub(crate) const PUBLIC_KEYS: &[&str] = &["RWRgiMFmEPRN5JASovMqT3NdY1Ui/mhebEzDTdsmKDiXno3K/9B4/biD"];
 
 /// How this copy was installed.
 #[derive(Debug, Clone)]
@@ -497,6 +497,18 @@ fn signature_url<'a>(assets: &'a [serde_json::Value], name: &str, tag: &str) -> 
 /// trusted comment (signed as well): it must name this very file and version, so that a genuine
 /// signature of another file, or of an older release, cannot be passed off for this one.
 fn verify_signature(reader: &mut impl Read, minisig: &str, name: &str, version: &str, keys: &[&str]) -> Result<(), String> {
+    let comment = signed_comment(reader, minisig, name, keys)?;
+    let expected = format!("file:{name} version:{version}");
+    if comment != expected {
+        log!("update: signature of {name} is for \"{comment}\", expected \"{expected}\"");
+        return Err(said("update-signature-other", name));
+    }
+    Ok(())
+}
+
+/// Checks the minisign signature `minisig` of the file in `reader`, called `name` for the user, with
+/// any of `keys`: its trusted comment, signed as well. What it says is for the caller to check.
+pub(crate) fn signed_comment(reader: &mut impl Read, minisig: &str, name: &str, keys: &[&str]) -> Result<String, String> {
     use minisign_verify::{PublicKey, Signature};
     let bad = |e: minisign_verify::Error| {
         log!("update: signature of {name}: {e}");
@@ -518,12 +530,7 @@ fn verify_signature(reader: &mut impl Read, minisig: &str, name: &str, version: 
         verifier.update(&buf[..n]);
     }
     verifier.finalize().map_err(bad)?;
-    let expected = format!("file:{name} version:{version}");
-    if sig.trusted_comment() != expected {
-        log!("update: signature of {name} is for \"{}\", expected \"{expected}\"", sig.trusted_comment());
-        return Err(said("update-signature-other", name));
-    }
-    Ok(())
+    Ok(sig.trusted_comment().to_string())
 }
 
 fn sha256_of(reader: &mut impl Read) -> Result<String, String> {
