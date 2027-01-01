@@ -160,7 +160,7 @@ pub(crate) mod fake {
             for language in ["ita", "script/Latin"] {
                 std::fs::write(dir.join(format!("{language}.traineddata")), b"not a real one").unwrap();
             }
-            Fake { dir, engine: Engine { program, cap: MEMORY_CAP, wait } }
+            Fake { dir, engine: Engine { program, cap: MEMORY_CAP, wait, improve: false } }
         }
 
         fn text_in(&self, names: &[&str], image: &DynamicImage, cancel: &AtomicBool) -> Result<String, Error> {
@@ -195,6 +195,27 @@ pub(crate) mod fake {
         assert_eq!(f.text_in(&["ita", "script/Latin"], &image, &never()), Ok("Una riga finta\n\nè finta".into()));
         assert_eq!(f.said("args"), format!("- - --tessdata-dir {} --dpi 300 -l ita+script/Latin -c preserve_interword_spaces=1\n", f.dir.display()));
         assert_eq!(std::fs::read(f.dir.join("in")).unwrap(), sent(&image));
+    }
+
+    /// With photos improved: a small picture goes in one and a half times as large with its resolution, so
+    /// that its page is as large as it was; a large one goes as it is; both with a threshold in a window a
+    /// 35th of their longest side. How it is turned is asked as before.
+    #[test]
+    fn photos_improved() {
+        let mut f = Fake::new("improved", "echo \"$@\" > \"$D/args\"\nsed -n '2{p;q}' > \"$D/size\"\ncat > /dev/null\nprintf '%%PDF-1.5\\nmade up\\n%%%%EOF\\n'\n");
+        f.engine.improve = true;
+        let args = |f: &Fake, (w, h), dpi| {
+            f.engine.text_layer(Page { image: &grey(w, h), dpi }, Languages { folder: &f.dir, names: &["ita".into()] }, &never()).unwrap();
+            let args = f.said("args").split_once("--dpi ").unwrap().1.trim().to_string();
+            (args, f.said("size").trim().to_string())
+        };
+        let expected = |dpi: &str, window: &str| format!("{dpi} -l ita -c tessedit_create_pdf=1 -c textonly_pdf=1 -c thresholding_method=2 -c thresholding_kfactor=0.2 -c thresholding_window_size={window}");
+        // 1500 pixels / 35 / 450 dpi; 262 / 175 of 700 pixels; 2500 pixels / 35 / 300 dpi.
+        assert_eq!(args(&f, (700, 1000), 300), (expected("450", "0.0952"), "1050 1500".into()));
+        assert_eq!(args(&f, (700, 350), 175), (expected("262", "0.1143"), "1048 524".into()));
+        assert_eq!(args(&f, (10, 2500), 300), (expected("300", "0.2381"), "10 2500".into()));
+        let _ = f.turn();
+        assert!(f.said("args").ends_with("--dpi 300 --psm 0\n") && f.said("size") == "8 8\n", "{}", f.said("args"));
     }
 
     /// A page without text is nothing at all, not an error; half a letter is.

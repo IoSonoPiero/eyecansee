@@ -20,7 +20,7 @@ const PER_PAGE: u64 = 64 << 20;
 /// How often a page that waits for its place looks at Cancel.
 const TICK: Duration = Duration::from_millis(50);
 
-/// The memory that reading a picture of `pixels` takes.
+/// The memory that reading a picture takes, of which the engine is given `pixels` (`Reader::need`).
 pub(super) fn need(pixels: u64) -> u64 {
     pixels.saturating_mul(PER_PIXEL).saturating_add(PER_PAGE)
 }

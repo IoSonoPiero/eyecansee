@@ -118,18 +118,34 @@ struct Said {
     err: String,
 }
 
+/// A picture with its longest side under this is a photo or a small scan: it is read better larger
+/// (`larger`). An A4 page at 300 dpi has 3508.
+const SMALL: u32 = 2500;
+/// The parts of the longest side of a picture that the window of the local threshold is one of
+/// (`local_threshold`): a tenth of an inch on an A4 page.
+const WINDOWS: f64 = 35.0;
+
+/// The pixels the engine is given for a picture of `w` × `h` when photos are improved (`Engine::improve`).
+pub(crate) fn improved(w: u64, h: u64) -> u64 {
+    let pixels = w.saturating_mul(h);
+    if w.max(h) < u64::from(SMALL) { pixels * 9 / 4 } else { pixels }
+}
+
 /// The engine, found once for many pages (`ocr_job`).
 #[derive(Clone)]
 pub(crate) struct Engine {
     program: PathBuf,
     cap: u64,
     wait: fn(u64) -> Duration,
+    /// Photos and pages in shadow are read better: a small picture larger, and its black and white made
+    /// bit by bit, not with one threshold for the whole page. Not for `turn`.
+    pub(crate) improve: bool,
 }
 
 impl Engine {
     pub(crate) fn here() -> Result<Engine, Error> {
         let program = program().ok_or_else(|| (MISSING, String::new()))?;
-        Ok(Engine { program, cap: MEMORY_CAP, wait })
+        Ok(Engine { program, cap: MEMORY_CAP, wait, improve: false })
     }
 
     /// The text of `page`, its lines and paragraphs as the engine finds them; empty for a page without.
@@ -151,9 +167,14 @@ impl Engine {
     /// What the engine answers, with the `settings`, for `page`.
     fn read(&self, page: Page, languages: Languages, settings: &[&str], cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
         let names = checked(languages)?;
-        let image = pixels(page, cancel)?;
-        let more: Vec<&str> = ["-l", &names].into_iter().chain(settings.iter().flat_map(|s| ["-c", s])).collect();
-        self.good(self.run(&arguments(languages.folder, page.dpi, &more), pnm(&image), page, cancel)?)
+        let (mut image, mut dpi, mut threshold) = (pixels(page, cancel)?, page.dpi, Vec::new());
+        if self.improve {
+            (image, dpi) = larger(image, dpi);
+            threshold = local_threshold(&image, dpi);
+        }
+        let settings = settings.iter().copied().chain(threshold.iter().map(String::as_str));
+        let more: Vec<&str> = ["-l", &names].into_iter().chain(settings.flat_map(|s| ["-c", s])).collect();
+        self.good(self.run(&arguments(languages.folder, dpi, &more), pnm(&image), Page { image: &image, dpi }, cancel)?)
     }
 
     /// How `page` is turned, by quarters; `None` when it cannot be told: too little text, or too little
@@ -343,6 +364,25 @@ fn pixels<'a>(page: Page<'a>, cancel: &AtomicBool) -> Result<Cow<'a, DynamicImag
     let image = crate::encode::pixels(page.image, crate::encode::Format::Jpeg);
     let grey = image.as_rgb8().is_some_and(|i| i.as_raw().as_chunks::<3>().0.iter().all(|[r, g, b]| r == g && g == b));
     Ok(if grey { Cow::Owned(DynamicImage::ImageLuma8(image.to_luma8())) } else { image })
+}
+
+/// A small `image` one and a half times as large, and its resolution with it: the page stays as large as
+/// it was, and each word where it was.
+fn larger(image: Cow<DynamicImage>, dpi: u32) -> (Cow<DynamicImage>, u32) {
+    let more = dpi.saturating_add(dpi / 2);
+    if image.width().max(image.height()) >= SMALL || more == dpi {
+        return (image, dpi);
+    }
+    // By the resolutions, which are whole numbers: 175 dpi become 262.
+    let side = |v: u32| (f64::from(v) * f64::from(more) / f64::from(dpi)).round() as u32;
+    (Cow::Owned(image.resize_exact(side(image.width()), side(image.height()), image::imageops::FilterType::Lanczos3)), more)
+}
+
+/// The settings for a threshold of its own (Sauvola's) around each pixel of `image`, in a window the
+/// engine takes in inches.
+fn local_threshold(image: &DynamicImage, dpi: u32) -> Vec<String> {
+    let window = f64::from(image.width().max(image.height())) / WINDOWS / f64::from(dpi.max(1));
+    vec!["thresholding_method=2".into(), "thresholding_kfactor=0.2".into(), format!("thresholding_window_size={window:.4}")]
 }
 
 /// `image` (`pixels`) as a PNM: nothing to compress, and nothing copied.

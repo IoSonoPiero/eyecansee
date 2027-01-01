@@ -3752,6 +3752,7 @@ ocr-quality = Quality
 ocr-pages = Pages
 ocr-turn = Turn the rotated pages upright
 ocr-skip = Skip the pages that already have text
+ocr-improve = Read photos and pages in shadow better
 ocr-page-previous = Previous page
 ocr-page-next = Next page
 ocr-save = Save
@@ -3759,6 +3760,8 @@ ocr-save-beside = In a new file, next to it
 ocr-save-picture = In a new PDF, next to it
 ocr-save-replace = In place of the original (goes to the trash)
 ocr-save-replace-gone = In place of the original (deleted for good)
+# A line more in the question before the original is deleted for good.
+ocr-gone-instead = The PDF with the recognized text takes its place.
 ocr-start = Recognize
 # The button that downloads all that is missing: "Download (12 MB)".
 ocr-download = Download ({ $size })

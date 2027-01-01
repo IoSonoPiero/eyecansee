@@ -4,7 +4,7 @@
 
 use image::DynamicImage;
 
-use super::{NO_TEXT, Progress, Reader, reading};
+use super::{NO_TEXT, Progress, Reader};
 use crate::ocr_engine::{Page, TOO_LARGE};
 use crate::source::{self, Error, File, Store};
 use crate::transform::Turn;
@@ -48,6 +48,8 @@ impl Picture {
         self.turn.apply(&mut image);
         if let Some(area) = area {
             image = cut(&image, area).ok_or((NO_TEXT, String::new()))?;
+            // A small part of a large picture is made larger, and that picture is not.
+            reader.enough(reader.need(image.width().into(), image.height().into()))?;
         }
         let (image, _) = reader.upright(image, dpi, &p.cancel)?;
         let text = reader.engine.text(Page { image: &image, dpi }, reader.languages(), &p.cancel)?;
@@ -57,7 +59,7 @@ impl Picture {
     /// The picture upright as its file says, with its metadata, unless the memory is not enough for it
     /// and for its reading.
     fn decoded(&self, page: Option<usize>, reader: &Reader) -> Result<crate::encode::Original, Error> {
-        reader.enough(self.need(page))?;
+        reader.enough(self.need(page, reader))?;
         let alone = page.map(|n| crate::tiff_file::rewrite::alone(&self.bytes, n));
         let bytes = alone.as_deref().unwrap_or(&self.bytes);
         let image = crate::decode::decode_full(bytes, &self.name).map_err(|e| match () {
@@ -68,11 +70,11 @@ impl Picture {
     }
 
     /// The memory that decoding the picture and reading it take.
-    fn need(&self, page: Option<usize>) -> u64 {
+    fn need(&self, page: Option<usize>, reader: &Reader) -> u64 {
         let alone = page.filter(|n| *n > 0).map(|n| crate::tiff_file::rewrite::alone(&self.bytes, n));
         let bytes = alone.as_deref().unwrap_or(&self.bytes);
-        let pixels = crate::decode::header(bytes, &crate::inside::real_name(bytes, &self.name)).map_or(0, |h| h.size.iter().map(|v| *v as u64).product());
-        view_memory::estimate(bytes, bytes.len() as u64, &self.name, Use::Whole).need.saturating_add(reading::need(pixels))
+        let [w, h] = crate::decode::header(bytes, &crate::inside::real_name(bytes, &self.name)).map_or([0, 0], |h| h.size.map(|v| v as u64));
+        view_memory::estimate(bytes, bytes.len() as u64, &self.name, Use::Whole).need.saturating_add(reader.need(w, h))
     }
 }
 
@@ -87,7 +89,7 @@ fn cut(image: &DynamicImage, [left, top, right, bottom]: [f32; 4]) -> Option<Dyn
 
 #[cfg(feature = "pdf")]
 mod pdf {
-    use super::super::reading::Sheet;
+    use super::super::reading::{self, Sheet};
     use super::super::scan::{Made, NotMade, OLD_ENGINE, Unread, WRITING, fault, with_text};
     use super::*;
     use crate::encode::Format;
@@ -122,7 +124,7 @@ mod pdf {
             engine_reads()?;
             let wanted = self.pages()?;
             let (mut doc, mut broken) = (Document::new(), None);
-            let need = |n: &Option<usize>| self.need(*n);
+            let need = |n: &Option<usize>| self.need(*n, reader);
             let found = reading::pages(reader, p, &wanted, need, |&n| {
                 self.sheet(n, reader, &mut doc).map_err(|error| {
                     // The job ends: the page would be missing from the PDF.

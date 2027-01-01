@@ -3760,6 +3760,7 @@ ocr-quality = Qualità
 ocr-pages = Pagine
 ocr-turn = Ruota le pagine girate
 ocr-skip = Salta le pagine che hanno già testo
+ocr-improve = Leggi meglio foto e pagine in ombra
 ocr-page-previous = Pagina precedente
 ocr-page-next = Pagina seguente
 ocr-save = Salva
@@ -3767,6 +3768,8 @@ ocr-save-beside = In un file nuovo, accanto
 ocr-save-picture = In un PDF nuovo, accanto
 ocr-save-replace = Al posto dell'originale (va nel Cestino)
 ocr-save-replace-gone = Al posto dell'originale (viene eliminato per sempre)
+# A line more in the question before the original is deleted for good.
+ocr-gone-instead = Al suo posto resta il PDF con il testo riconosciuto.
 ocr-start = Riconosci
 # The button that downloads all that is missing: "Scarica (12 MB)".
 ocr-download = Scarica ({ $size })

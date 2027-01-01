@@ -220,7 +220,7 @@ impl App {
         let Some(from) = w.original() else { return };
         let i18n = &self.i18n;
         let (name, size) = (crate::save_dialogs::md(crate::source::name(from.path())), crate::human::size(i18n, from.seen.len()));
-        let text = i18n.t_args("delete-confirm-permanent", &[("name", &name), ("size", &size)]);
+        let text = i18n.t_args("delete-confirm-permanent", &[("name", &name), ("size", &size)]) + "\n\n" + &i18n.t("ocr-gone-instead");
         let esc = crate::confirm::answer(ctx, &mut self.key_answer, GONE_ID).and_then(|yes| (!yes).then_some(false));
         let ask = crate::confirm::Ask::warning(i18n.t("delete-title-permanent"), text).red();
         match crate::confirm::yes_no(ctx, GONE_ID, ask, i18n.t("delete-yes"), true, i18n.t("delete-no"), esc, true) {

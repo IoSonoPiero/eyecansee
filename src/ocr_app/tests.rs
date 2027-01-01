@@ -2,7 +2,7 @@
 //! clipboard, then what it says of each end. The engines are made up (`ocr_job::tests::fake`,
 //! `pdf::fake`), the languages are files of a few bytes, the downloads are those the test holds, and every
 //! file is of these tests only: a picture of one colour and PDFs whose pages have a colour each, which the
-//! engine says it reads as "red 40 of 60x80".
+//! engine says it reads as "red 40 of 90x120": small ones are read half as large again.
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
@@ -279,12 +279,12 @@ fn the_text_of_a_picture_from_nothing() {
     language("fast", "eng");
     came(&english);
     h.until(|a| a.ocr.window.is_none(), "the window gone by itself");
-    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 8x6"));
+    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 12x9"));
     assert_eq!(h.app.status.status_note.as_deref(), Some("Text copied (English)"));
 
     act(&mut h, Act::CopyText(None, false));
     assert!(h.app.ocr.window.is_none(), "asked again");
-    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 8x6"));
+    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 12x9"));
 
     // Without any text: said, and the clipboard is left alone.
     std::fs::write(script("blank.0"), "").unwrap();
@@ -306,7 +306,7 @@ fn never_in_a_language_not_seen() {
     settled(&mut h);
     assert!(h.app.ocr.job.is_none() && !script("read").exists());
     press(&mut h, "Copy the text");
-    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 8x6"));
+    assert_eq!(ended(&mut h).as_deref(), Some("red 0 of 12x9"));
     // One that was removed since is asked about too.
     std::fs::remove_dir_all(component::dir().unwrap().join("tessdata")).unwrap();
     act(&mut h, Act::CopyText(None, false));
@@ -348,7 +348,8 @@ fn the_text_of_an_area() {
     // The picture is drawn on whole pixels of the screen: a pixel more or less.
     let text = ended(&mut h).expect("nothing copied");
     let size: Vec<i32> = text.strip_prefix("red 0 of ").unwrap_or_else(|| panic!("{text}")).split('x').map(|n| n.parse().unwrap()).collect();
-    assert!((size[0] - 200).abs() <= 1 && (size[1] - 150).abs() <= 1, "{text}");
+    // Half as large again, as a small picture is read.
+    assert!((size[0] - 300).abs() <= 2 && (size[1] - 225).abs() <= 2, "{text}");
 }
 
 /// Where the picture of the viewer was drawn in the last frame.
@@ -448,12 +449,14 @@ fn over_the_original_in_the_viewer() {
     settled(&mut h);
     // The tests delete for good: said so.
     drawn(&h, "In place of the original (deleted for good)");
+    drawn(&h, "Read photos and pages in shadow better");
     h.app.ocr.window.as_mut().unwrap().choices.save = Save::Replace;
     // Asked first. Cancel and Esc: back to the window as it was, nothing begun, nothing touched.
     for esc in [false, true] {
         press(&mut h, "Recognize");
         at_rest(&mut h, window::GONE_ID);
         drawn(&h, "It cannot be undone.");
+        drawn(&h, "The PDF with the recognized text takes its place.");
         if esc { h.key(Key::Escape) } else { press(&mut h, "Cancel") }
         settled(&mut h);
         assert_eq!(window(&h).choices.save, Save::Replace);
@@ -486,6 +489,7 @@ fn a_picture_to_a_pdf() {
         assert!(!said(&h).contains(&no), "{no}");
     }
     drawn(&h, "In a new PDF, next to it");
+    drawn(&h, "Read photos and pages in shadow better");
     let before = std::fs::read(dir().join("photo.png")).unwrap();
     press(&mut h, "Recognize");
     ended(&mut h);

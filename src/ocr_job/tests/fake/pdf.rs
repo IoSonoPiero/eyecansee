@@ -297,7 +297,7 @@ fn the_disk_full() {
 /// A photo: its PDF has the JPEG byte for byte, and the text found in it as it is seen.
 #[test]
 fn a_photo() {
-    let (ocr, _pdf) = (Ocr::new("photo"), pretend_engine());
+    let (mut ocr, _pdf) = (Ocr::new("photo"), pretend_engine());
     // Read from its folder, with its sidecar.
     let f = Folder::new("photo", Vec::new());
     let bytes = picture("made-up.jpg", &flat(0, 90, 60), image::ImageFormat::Jpeg).bytes;
@@ -312,6 +312,11 @@ fn a_photo() {
     assert!(given.len() == 1 && given[0].starts_with("0r0:red_"), "{given:?}");
     assert!(ocr.read()[0].ends_with(" 90x60"));
     assert_eq!(Picture::pdf_name("made.up.jpeg"), "made.up.pdf");
+    // Read larger, and the same in its PDF.
+    ocr.reader.engine.improve = true;
+    let improved = photo.searchable(&ocr.reader, &Progress::default()).unwrap();
+    assert!(improved.bytes == made.bytes, "another PDF with photos improved");
+    assert_eq!(ocr.read().iter().filter(|r| r.ends_with(" 135x90")).count(), 1, "{:?}", ocr.read());
 }
 
 /// All the pages of a TIFF in one PDF, in their order, turned as the viewer shows them: one that could

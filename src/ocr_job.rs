@@ -57,6 +57,8 @@ pub(crate) struct Choices {
     pub(crate) turn: bool,
     /// Pages of a PDF that have their text already are left out.
     pub(crate) skip: bool,
+    /// Photos and pages in shadow are read better (`Engine::improve`).
+    pub(crate) improve: bool,
     pub(crate) save: Save,
     /// The user saw them in a window and went on: before that nothing is read with them, in a language
     /// never shown.
@@ -65,7 +67,7 @@ pub(crate) struct Choices {
 
 impl Default for Choices {
     fn default() -> Self {
-        Choices { languages: vec!["eng".to_string()], quality: Quality::Fast, turn: true, skip: true, save: Save::Beside, seen: false }
+        Choices { languages: vec!["eng".to_string()], quality: Quality::Fast, turn: true, skip: true, improve: true, save: Save::Beside, seen: false }
     }
 }
 
@@ -85,7 +87,8 @@ pub(crate) struct Reader {
 impl Reader {
     /// An error without the engine, or without one of the languages.
     pub(crate) fn of(choices: &Choices) -> Result<Reader, Error> {
-        let engine = Engine::here()?;
+        let mut engine = Engine::here()?;
+        engine.improve = choices.improve;
         let folder = ocr_langs::Languages::here().ok_or((ocr_engine::LANGUAGE, String::new()))?.folder(choices.quality);
         let names = choices.languages.iter().map(|code| ocr_langs::tesseract_name(code)).collect();
         // Half of them: the computer is still to be used meanwhile.
@@ -97,6 +100,11 @@ impl Reader {
 
     fn languages(&self) -> ocr_engine::Languages<'_> {
         ocr_engine::Languages { folder: &self.folder, names: &self.names }
+    }
+
+    /// The memory that reading a picture of `w` × `h` takes.
+    fn need(&self, w: u64, h: u64) -> u64 {
+        reading::need(if self.engine.improve { ocr_engine::improved(w, h) } else { w.saturating_mul(h) })
     }
 
     /// There are `need` bytes of free memory.

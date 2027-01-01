@@ -2,7 +2,7 @@
 //! others, and all the rest of the file, as they are. And what the new PDFs of the OCR have in common,
 //! also that of a picture (`picture`).
 
-use super::reading::{self, Found, Sheet, need};
+use super::reading::{self, Found, Sheet};
 use super::{NO_TEXT, Progress, Reader, Save};
 use crate::i18n::I18n;
 use crate::pdf::Writable;
@@ -148,7 +148,7 @@ impl Scan {
         if wanted.is_empty() {
             return Err((ALL_HAVE_TEXT, String::new()).into());
         }
-        let found = reading::pages(reader, p, &wanted, |&n| self.size(n).2, |&n| self.draw(n));
+        let found = reading::pages(reader, p, &wanted, |&n| self.need(n, reader), |&n| self.draw(n));
         // First: a file changed meanwhile is why a page could not be drawn.
         self.from.same().map_err(fault)?;
         let (texts, unread) = with_text(&wanted, found?)?;
@@ -181,18 +181,22 @@ impl Scan {
         Ok(wanted)
     }
 
-    /// The longest side to draw the page `n` at, its resolution then, and the memory that reading it
-    /// takes.
-    fn size(&self, n: u32) -> (u32, u32, u64) {
+    /// The longest side to draw the page `n` at, the other one, and its resolution then.
+    fn size(&self, n: u32) -> (u32, f64, u32) {
         let [w, h] = self.from.doc.sizes.get(n as usize).copied().unwrap_or([595.0, 842.0]);
         let long = w.max(h).max(1.0);
         let side = ((long / 72.0 * DPI).ceil() as u32).clamp(1, MAX_SIDE);
-        let pixels = f64::from(side) * f64::from(side) * f64::from(w.min(h).max(0.0) / long);
-        (side, ((side as f32 * 72.0 / long).round() as u32).max(1), need(pixels as u64))
+        (side, f64::from(side) * f64::from(w.min(h).max(0.0) / long), ((side as f32 * 72.0 / long).round() as u32).max(1))
+    }
+
+    /// The memory that reading the page `n` takes.
+    fn need(&self, n: u32, reader: &Reader) -> u64 {
+        let (side, other, _) = self.size(n);
+        reader.need(side.into(), other.ceil() as u64)
     }
 
     fn draw(&self, n: u32) -> Result<Sheet, Error> {
-        let (side, dpi, _) = self.size(n);
+        let (side, _, dpi) = self.size(n);
         // The viewer's requests first: the engine does one thing at a time.
         crate::pdf_engine::after_viewer();
         let image = self.from.doc.file.page(n, side).map_err(fault)?;
