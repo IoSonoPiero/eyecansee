@@ -43,6 +43,11 @@ pub(crate) struct Named {
     pub(crate) name: String,
 }
 
+/// Every language, then every alphabet.
+pub(crate) fn codes() -> impl Iterator<Item = &'static str> {
+    LANGUAGES.iter().chain(SCRIPTS).copied()
+}
+
 /// The languages by name, in alphabetical order.
 pub(crate) fn languages(i18n: &I18n) -> Vec<Named> {
     sorted(i18n, LANGUAGES)

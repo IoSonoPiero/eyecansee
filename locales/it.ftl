@@ -1206,6 +1206,7 @@ opt-tab-general = Generale
 opt-tab-look = Aspetto
 opt-tab-viewer = Visore
 opt-tab-pdf = PDF
+opt-tab-ocr = OCR
 opt-tab-deleting = Eliminazione
 opt-tab-thumbnails = Miniature
 opt-tab-addons = Componenti aggiuntivi
@@ -1218,6 +1219,16 @@ opt-log-now = Questa sessione scrive il registro in { $file }
 opt-log-folder = Apri la cartella dei registri
 opt-addons-text = Si scaricano solo se li vuoi.
     Ognuno ti viene proposto anche quando serve.
+# Options > OCR: the heads of the columns of the languages, and a file already here.
+opt-ocr-search = Cerca una lingua…
+opt-ocr-language = Lingua
+opt-ocr-fast = Veloce
+opt-ocr-best = Migliore
+opt-ocr-downloaded = scaricata
+opt-ocr-alphabets = Non trovi la lingua? Scegli l'alfabeto
+opt-ocr-needed = Serve a: { $languages }
+# For a screen reader, a button and its row and column: "Scarica Italiano, veloce".
+opt-ocr-button = { $button } { $language }, { $quality }
 opt-under-thumbs = Sotto le miniature
 opt-under-thumbs-hint = I dati scelti vanno su una riga sotto il nome. Con le miniature piccole resta solo il nome.
 opt-under-name = Nome

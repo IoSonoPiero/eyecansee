@@ -1211,6 +1211,7 @@ opt-tab-general = General
 opt-tab-look = Appearance
 opt-tab-viewer = Viewer
 opt-tab-pdf = PDF
+opt-tab-ocr = OCR
 opt-tab-deleting = Deleting
 opt-tab-thumbnails = Thumbnails
 opt-tab-addons = Add-ons
@@ -1223,6 +1224,16 @@ opt-log-now = This session writes its log to { $file }
 opt-log-folder = Open the logs folder
 opt-addons-text = Downloaded only if you want them.
     Each one is also offered when needed.
+# Options > OCR: the heads of the columns of the languages, and a file already here.
+opt-ocr-search = Search for a language…
+opt-ocr-language = Language
+opt-ocr-fast = Fast
+opt-ocr-best = Best
+opt-ocr-downloaded = downloaded
+opt-ocr-alphabets = Can't find the language? Choose the alphabet
+opt-ocr-needed = Needed by: { $languages }
+# For a screen reader, a button and its row and column: "Download Italian, fast".
+opt-ocr-button = { $button } { $language }, { $quality }
 opt-under-thumbs = Under the thumbnails
 opt-under-thumbs-hint = The details chosen go on one line under the name. With small thumbnails only the name stays.
 opt-under-name = Name
