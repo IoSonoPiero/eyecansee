@@ -150,10 +150,11 @@ fn a_layer_with_words() {
 fn the_letters_of_a_reading() {
     assert_eq!(letters("ten è 1,5 |. 1860".split(' ')), 7);
     assert_eq!(letters("東京 都".split(' ')), 3);
-    let row = |sure: &str, word: &str| format!("5\t1\t1\t1\t1\t1\t60\t40\t90\t20\t{sure}\t{word}");
-    let table = ["level\tpage_num\ttext".into(), "4\t1\t1\t1\t1\t0\t60\t40\t90\t20\t-1\t".into(), row("96.1", "ten"), row("79.9", "unsure"), row("80", "1860")];
-    assert_eq!(sure_letters(table.join("\r\n").as_bytes()), 7);
-    assert_eq!(sure_letters(b"made up\n5\t\n"), 0);
+    let row = |size: &str, sure: &str, word: &str| format!("5\t1\t1\t1\t1\t1\t60\t40\t{size}\t{sure}\t{word}");
+    let (wide, tall) = ("90\t20", "20\t90");
+    let table = ["level\tpage_num\ttext".into(), "4\t1\t1\t1\t1\t0\t60\t40\t20\t90\t-1\t".into(), row(wide, "96.1", "ten"), row(tall, "79.9", "unsure"), row(tall, "80", "1860"), row(tall, "99", "東京")];
+    assert_eq!(sure_letters(table.join("\r\n").as_bytes()), (9, 4));
+    assert_eq!(sure_letters(b"made up\n5\t\n"), (0, 0));
     let words = "q 595.2 0 0 841.92 0 0 cm Q\n[ <00740065006E0020> ] TJ [ <D840DC0B0020> ] TJ [ <zz> ] TJ\n";
     assert_eq!(layer_words(&layer(words)).unwrap(), ["ten ", "\u{2000B} ", "\u{FFFD}"]);
     assert_eq!(layer_words(b"made up"), None);

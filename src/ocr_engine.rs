@@ -52,7 +52,7 @@ const MAX_SAID: u64 = 1 << 20;
 const TICK: Duration = Duration::from_millis(50);
 
 /// Under this confidence how a page is turned is in doubt (`turn`), and for one said to be upside down under
-/// `SURE_DOWN`: then it is read both ways (`upside_down`). Measured on 1/1/2027 on the 1528 pages of the UNLV
+/// `SURE_DOWN`: then it is read both ways (`better_way`). Measured on 1/1/2027 on the 1528 pages of the UNLV
 /// series, which are upright, and on 600 turned on purpose: the engine takes an upright page, of numbers or
 /// badly printed, for one upside down (twice from 5 on, up to 9.8), and never for one on its side; a turned
 /// one for an upright one up to 2.5.
@@ -206,17 +206,24 @@ impl Engine {
         Some((image, dpi, threshold))
     }
 
-    /// Whether `page`, in doubt (`turn`), is upside down: read both ways, it has more than twice the letters in
-    /// sure words so. One on its side is read by the engine as it is when its top is on one side, and upside
-    /// down when it is on the other. Measured on 1/1/2027 on 500 pages in doubt: an upright page has at most
+    /// The degrees clockwise that put upright a `page` in doubt (`turn`), read as it is and upside down: it is
+    /// upside down when it has more than twice the letters in sure words so. One on its side is read by the
+    /// engine as it is when its top is on the right, and upside down when it is on the left: most of its words
+    /// are then taller than wide. Measured on 1/1/2027 on 500 pages in doubt: an upright page has at most
     /// 0.52 times as many letters upside down, one to be turned at least 4.6 times.
-    pub(crate) fn upside_down(&self, page: Page, languages: Languages, cancel: &AtomicBool) -> Result<bool, Error> {
+    pub(crate) fn better_way(&self, page: Page, languages: Languages, cancel: &AtomicBool) -> Result<u16, Error> {
         checked(languages)?;
         let image = pixels(page, cancel)?;
         let (image, dpi, threshold) = self.treated(&image, page.dpi).unwrap_or((Cow::Borrowed(&image), page.dpi, Vec::new()));
         let sure = |image: &DynamicImage| Ok(sure_letters(&self.answer(Page { image, dpi }, languages, &["tessedit_create_tsv=1"], &threshold, cancel)?));
-        let down = sure(&image.rotate180())?;
-        Ok(down >= SURE_LETTERS && down > 2 * sure(&image)?)
+        let (as_it_is, down) = (sure(&image)?, sure(&image.rotate180())?);
+        let on_its_side = |(all, tall): (usize, usize)| all >= SURE_LETTERS && tall * 2 > all;
+        Ok(match down.0 >= SURE_LETTERS && down.0 > 2 * as_it_is.0 {
+            true if on_its_side(down) => 90,
+            true => 180,
+            false if on_its_side(as_it_is) => 270,
+            false => 0,
+        })
     }
 
     /// How `page` is turned, by quarters; `None` when it is in doubt: too little text, or too little sure.
@@ -488,19 +495,30 @@ fn give(engine: &mut impl Write, image: &DynamicImage, bmp: bool) -> std::io::Re
 /// Japanese, where a word is often one sign, in all.
 fn letters<'a>(words: impl Iterator<Item = &'a str>) -> usize {
     let of = |word: &str| word.chars().filter(|c| c.is_alphanumeric()).count();
-    words.map(|w| if of(w) >= 3 || w.chars().any(|c| c >= '\u{2E80}') { of(w) } else { 0 }).sum()
+    words.map(|w| if of(w) >= 3 || signs(w) { of(w) } else { 0 }).sum()
 }
 
-/// The `letters` in the sure words of an answer as a table: in the row of a word the first column is 5, the
-/// last two how sure it is and the word.
-fn sure_letters(table: &[u8]) -> usize {
-    let table = String::from_utf8_lossy(table);
-    let words = table.lines().filter_map(|l| {
-        let (row, word) = l.strip_prefix("5\t")?.rsplit_once('\t')?;
-        let sure: f32 = row.rsplit('\t').next()?.parse().ok()?;
-        (sure >= SURE_WORD).then_some(word)
-    });
-    letters(words)
+/// A `word` of Chinese or Japanese, which are written also from top to bottom.
+fn signs(word: &str) -> bool {
+    word.chars().any(|c| c >= '\u{2E80}')
+}
+
+/// The `letters` in the sure words of an answer as a table, and those of them in words taller than wide. In the
+/// row of a word the first of the twelve columns is 5, the last four its width, its height, how sure it is and
+/// the word.
+fn sure_letters(table: &[u8]) -> (usize, usize) {
+    let (mut all, mut tall) = (0, 0);
+    for line in String::from_utf8_lossy(table).lines() {
+        let columns: Vec<&str> = line.split('\t').collect();
+        let &["5", .., width, height, sure, word] = &columns[..] else { continue };
+        let [width, height, sure] = [width, height, sure].map(|n| n.parse().unwrap_or(0.0));
+        if sure >= SURE_WORD {
+            let letters = letters(std::iter::once(word));
+            all += letters;
+            tall += if height > width && !signs(word) { letters } else { 0 };
+        }
+    }
+    (all, tall)
 }
 
 /// Whether the `layer` of a page (`text_layer`) has a text: one without is a PDF all the same. One not read

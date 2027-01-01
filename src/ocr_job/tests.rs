@@ -60,7 +60,7 @@ pub(crate) mod fake {
     /// in `$D` say what happens with it: `turn.40` what `--psm 0` says of it ("90 9.5"), `dies.40` the
     /// engine is killed, `blank.40` it has no text, `holds.40` it never answers, `appends.40` it adds
     /// to the file named in it, as another program would meanwhile, `sure.40` the sure words seen when it is
-    /// in doubt how it is turned. In `read`, what was read: `40 60x80`.
+    /// in doubt how it is turned, `tall.40` they are on their side. In `read`, what was read: `40 60x80`.
     pub(crate) const SCRIPT: &str = r#"
 export LC_ALL=C
 cat > "$D/in.$$"
@@ -74,7 +74,8 @@ case "$*" in *--psm*)
     exit;;
 esac
 case "$*" in *tsv*)
-    [ -f "$D/sure.$R" ] && printf '5\t1\t1\t1\t1\t1\t0\t0\t9\t9\t95.5\t%s\n' $(cat "$D/sure.$R")
+    WIDE='30\t10'; [ -f "$D/tall.$R" ] && WIDE='10\t30'
+    [ -f "$D/sure.$R" ] && printf "5\t1\t1\t1\t1\t1\t0\t0\t$WIDE\t95.5\t%s\n" $(cat "$D/sure.$R")
     exit 0;;
 esac
 echo "$R $SIZE" >> "$D/read"
@@ -175,24 +176,27 @@ esac
     }
 
     /// In doubt how it is turned, a picture is upside down if so it has more than twice the letters, and
-    /// enough; as it is when not asked to turn it.
+    /// enough, and on its side if most of them are in words taller than wide; as it is when not asked to turn
+    /// it. Each corner has its red, which tells how it was turned: 10 30 above, 40 20 below.
     #[test]
     fn a_picture_in_doubt() {
-        let long = "twentyletterstogether";
-        for (name, up, down, asked, red) in [
-            ("doubt-down", "", long, true, 20),
-            ("doubt-few", "", "nineteenletterstoge", true, 10),
-            ("doubt-same", long, long, true, 10),
-            ("doubt-as-it-is", "", long, false, 10),
+        let (long, as_it_is, down, right, left) = ("twentyletterstogether", "red 10 of 40x30", "red 20 of 40x30", "red 30 of 30x40", "red 40 of 30x40");
+        for (name, up, flipped, tall, asked, read) in [
+            ("doubt-down", "", long, "", true, down),
+            ("doubt-few", "", "nineteenletterstoge", "tall.20", true, as_it_is),
+            ("doubt-same", long, long, "", true, as_it_is),
+            ("doubt-right", long, "", "tall.10", true, right),
+            ("doubt-left", "", long, "tall.20", true, left),
+            ("doubt-nothing", "few", "few", "tall.10", true, as_it_is),
+            ("doubt-not-asked", "", long, "", false, as_it_is),
         ] {
             let mut ocr = Ocr::new(name);
             ocr.reader.turn = asked;
-            ocr.says("sure.10", up);
-            ocr.says("sure.20", down);
+            [("sure.10", up), ("sure.20", flipped), (tall, "")].iter().filter(|(n, _)| !n.is_empty()).for_each(|(n, text)| ocr.says(n, text));
             let mut image = RgbImage::from_pixel(40, 30, Rgb([10, 0, 0]));
-            image.put_pixel(39, 29, Rgb([20, 0, 0]));
+            [(39, 29, 20), (39, 0, 30), (0, 29, 40)].iter().for_each(|(x, y, red)| image.put_pixel(*x, *y, Rgb([*red, 0, 0])));
             let photo = picture("made-up.png", &image.into(), image::ImageFormat::Png);
-            assert_eq!(photo.text(None, None, &ocr.reader, &Progress::default()), Ok(format!("red {red} of 40x30")), "{name}");
+            assert_eq!(photo.text(None, None, &ocr.reader, &Progress::default()).as_deref(), Ok(read), "{name}");
         }
     }
 
