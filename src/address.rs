@@ -460,15 +460,57 @@ pub(crate) fn to_keep(address: &str) -> String {
         }
         Ok(u) if u.scheme() == "mtp" => address.to_string(),
         _ => match password_in(address) {
-            Some(p) if p.server && !p.port => without(address, &p),
+            Some(p) if p.server && (!p.port || no_port(address, &p)) => without(address, &p),
             _ => address.to_string(),
         },
     }
 }
 
+/// `p`, read as a port and a folder in the address `address`, saved by itself, is a password all the same
+/// (PWDRAR, "ftp://user:12/word@server/"): a number no server listens on, after a word that is no server
+/// with a domain, and an "@" inside the name of a folder.
+fn no_port(address: &str, p: &MayBe) -> bool {
+    let port = address[p.at.clone()].split('/').next().unwrap_or_default();
+    // Under 1024 those of the servers opened here, and of their like.
+    let used = !port.starts_with('0') && port.parse::<u16>().is_ok_and(|n| n >= 1024 || [20, 21, 22, 80, 115, 139, 443, 445, 989, 990].contains(&n));
+    !used && lone_word(server_before(address, p.at.start - 1)) && inside_a_name(address, p.at.end)
+}
+
+/// What is between the "//" of the scheme, or the "@" of a user, and `end`.
+fn server_before(address: &str, end: usize) -> &str {
+    let from = address.find("://").map_or(0, |at| at + 3).min(end);
+    &address[from..end]
+}
+
+/// Neither a server with a domain, an address in numbers, nor this computer: as likely a user, or a piece of
+/// a password, as the name of a server of the home network.
+fn lone_word(server: &str) -> bool {
+    !server.contains(['.', ':', '[', '@']) && !server.eq_ignore_ascii_case("localhost")
+}
+
+/// The "@" at `at` has something before and after it, in the same name: not "/@made-up/", nor "/made@/".
+fn inside_a_name(address: &str, at: usize) -> bool {
+    let end = |c: char| matches!(c, '/' | '\\');
+    !address[..at].ends_with(end) && address[at..].strip_prefix('@').is_some_and(|name| !name.is_empty() && !name.starts_with(end))
+}
+
+/// Where a password typed with an "@" and a "/" in it ends (PWDRAR, "ftp://user:pa@ro/la@server/"): read up
+/// to its first "@", its other pieces were kept as a server and a folder. Not where what is after that "@" is
+/// a server for sure: with a domain or a port, in numbers, or the one of `before`.
+fn password_beyond(typed: &str, before: &str) -> Option<MayBe> {
+    let (u, p) = (url::Url::parse(typed.trim()).ok().filter(|u| u.password().is_some())?, password_in(typed)?);
+    let server = typed[typed.find("://")? + 3..].split(['/', '\\', '?', '#']).next()?;
+    let beyond = p.at.end >= typed.find("://")? + 3 + server.len();
+    let known = url::Url::parse(before).is_ok_and(|b| b.host_str() == u.host_str());
+    (p.server && beyond && !known && lone_word(server.rsplit('@').next()?) && inside_a_name(typed, p.at.end)).then_some(p)
+}
+
 /// `to_keep` of an address just typed in place of `before`: "ftp://user:12/word@server/" is read as a
 /// port and a folder, and may hold a password. The port of `before`, or one after "user@server", is one.
 pub(crate) fn typed_to_keep(typed: &str, before: &str) -> String {
+    if let Some(p) = password_beyond(typed, before) {
+        return to_keep(&without(typed, &p));
+    }
     let kept = to_keep(typed);
     match password_in(&kept) {
         Some(p) if p.server && p.port && !kept[..p.at.start].contains('@') => {
@@ -792,6 +834,64 @@ mod tests {
         for whole in ["ftp://nas.invalid:2121/photo/@made-up/", "ftp://nas.invalid/12:30 a@b/", "mtp://MADEUP/a:b@c/"] {
             assert_eq!(super::to_keep(whole), whole);
         }
+    }
+
+    /// PWDRAR: a bookmark saved before with a password read as a port and a folder, when it can be no
+    /// port; a server with a folder that has an "@" in its name stays whole. All made up.
+    #[test]
+    fn a_password_saved_as_a_port() {
+        for (saved, kept) in [
+            ("ftp://u5er:12/w0rd@nas.invalid/", "ftp://u5er@nas.invalid/"),
+            ("sftp://u5er:007/w0rd@nas/a/", "sftp://u5er@nas/a/"),
+            ("ftp://u5er:/w0rd@nas.invalid/", "ftp://u5er@nas.invalid/"),
+        ] {
+            assert_eq!(super::to_keep(saved), kept, "{saved}");
+        }
+        for whole in [
+            "ftp://nas:2121/made@up/",
+            "ftp://nas:21/made@up/",
+            "sftp://nas:22/made@up/",
+            "ftp://nas.invalid:12/made@up/",
+            "ftp://127.0.0.1:12/made@up/",
+            "ftp://localhost:12/made@up/",
+            "ftp://[::1]:12/made@up/",
+            "ftp://u5er@nas:12/made@up/",
+            "ftp://nas:12/a/@made-up/",
+            "ftp://nas:12/made@/",
+            "ftp://nas:12/Foto/",
+        ] {
+            assert_eq!(super::to_keep(whole), whole);
+        }
+    }
+
+    /// PWDRAR: a password with both an "@" and a "/" in it, typed in an address: no piece of it is kept. A
+    /// folder with an "@" in its name stays, where what is before it is a server; always so without a
+    /// password typed. All made up.
+    #[test]
+    fn a_password_with_an_at_and_a_slash() {
+        let keep = |typed: &str| super::typed_to_keep(typed, "/a/");
+        for (typed, kept) in [
+            ("ftp://u5er:q7x@zk9w/w0rd@nas.invalid/", "ftp://u5er@nas.invalid/"),
+            ("sftp://u5er:q7x@zk9w/a/w0rd@nas/Foto/", "sftp://u5er@nas/Foto/"),
+            ("ftp://u5er:q7x@zk9w#w0rd@nas.invalid/", "ftp://u5er@nas.invalid/"),
+        ] {
+            assert_eq!(keep(typed), kept, "{typed}");
+        }
+        for (typed, kept) in [
+            ("ftp://u5er:q7x@nas.invalid/made@up/", "ftp://u5er@nas.invalid/made@up/"),
+            ("ftp://u5er:q7x@nas:2121/made@up/", "ftp://u5er@nas:2121/made@up/"),
+            ("ftp://u5er:q7x@127.0.0.1/made@up/", "ftp://u5er@127.0.0.1/made@up/"),
+            ("ftp://u5er:q7x@localhost/made@up/", "ftp://u5er@localhost/made@up/"),
+            ("ftp://u5er:q7x@[::1]/made@up/", "ftp://u5er@[::1]/made@up/"),
+            ("ftp://u5er:q7x@nas/a/@made-up/", "ftp://u5er@nas/a/@made-up/"),
+            ("ftp://u5er:q7x@nas/Foto/", "ftp://u5er@nas/Foto/"),
+            ("ftp://u5er:q7x@zk9w@nas/Foto/", "ftp://u5er@nas/Foto/"),
+            ("ftp://u5er@nas/made@up/", "ftp://u5er@nas/made@up/"),
+        ] {
+            assert_eq!(keep(typed), kept, "{typed}");
+        }
+        // The server of the address there before.
+        assert_eq!(super::typed_to_keep("ftp://u5er:q7x@nas/made@up/", "ftp://u5er@nas/b/"), "ftp://u5er@nas/made@up/");
     }
 
     #[test]
