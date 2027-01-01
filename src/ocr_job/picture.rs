@@ -4,6 +4,7 @@
 
 use image::DynamicImage;
 
+use super::reading::told;
 use super::{NO_TEXT, Progress, Reader};
 use crate::ocr_engine::{Page, TOO_LARGE};
 use crate::source::{self, Error, File, Store};
@@ -44,7 +45,9 @@ impl Picture {
     pub(crate) fn text(&self, page: Option<usize>, area: Option<[f32; 4]>, reader: &Reader, p: &Progress) -> Result<String, Error> {
         let page = crate::tiff_file::count(&self.bytes, &self.name).map(|n| page.unwrap_or(0).min(n.saturating_sub(1)));
         let original = self.decoded(page, reader)?;
-        let (dpi, mut image) = (original.scan_dpi(), original.image);
+        // Of the whole picture, not of the part.
+        let dpi = told(original.said_dpi(), original.image.width().max(original.image.height()));
+        let mut image = original.image;
         self.turn.apply(&mut image);
         if let Some(area) = area {
             image = cut(&image, area).ok_or((NO_TEXT, String::new()))?;
@@ -155,11 +158,11 @@ mod pdf {
         /// The page `n` put in `doc`, and as it is to be read.
         fn sheet(&self, n: Option<usize>, reader: &Reader, doc: &mut Document) -> Result<Sheet, Error> {
             let original = self.decoded(n, reader)?;
-            let dpi = original.scan_dpi();
+            let dpi = told(original.said_dpi(), original.image.width().max(original.image.height()));
             let turned = self.turn.turned(&original.image);
             let image = turned.as_ref().unwrap_or(&original.image);
             let file = n.is_none().then_some(&self.bytes[..]);
-            doc.add(original.scan_page(image, file, self.turn, dpi).map_err(|e| self.refused(e))?).map_err(|e| self.refused(e))?;
+            doc.add(original.scan_page(image, file, self.turn, original.scan_dpi()).map_err(|e| self.refused(e))?).map_err(|e| self.refused(e))?;
             Ok(Sheet { image: turned.unwrap_or(original.image), dpi })
         }
 

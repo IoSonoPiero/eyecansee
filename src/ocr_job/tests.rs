@@ -119,6 +119,15 @@ esac
         }
     }
 
+    /// A small picture is told to be of a low resolution, one as large as a scan not; a part of a page whose
+    /// file says 300 dpi half of it at the least.
+    #[test]
+    fn the_resolution_told() {
+        for (said, long, want) in [(None, 800, 70), (None, 300, 70), (None, 3508, 300), (None, 9000, 300), (Some(300), 800, 150), (Some(300), 2400, 205), (Some(300), 3508, 300), (Some(600), 7016, 600), (Some(150), 800, 150)] {
+            assert_eq!(reading::told(said, long), want, "{said:?} {long}");
+        }
+    }
+
     /// A picture of one colour, whose red is `red`.
     fn flat(red: u8, w: u32, h: u32) -> DynamicImage {
         RgbImage::from_pixel(w, h, Rgb([red, 100, 200])).into()

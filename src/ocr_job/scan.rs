@@ -200,6 +200,6 @@ impl Scan {
         // The viewer's requests first: the engine does one thing at a time.
         crate::pdf_engine::after_viewer();
         let image = self.from.doc.file.page(n, side).map_err(fault)?;
-        Ok(Sheet { image: image::DynamicImage::ImageRgba8(image).into_rgb8().into(), dpi })
+        Ok(Sheet { image: image::DynamicImage::ImageRgba8(image).into_rgb8().into(), dpi: reading::told(Some(dpi), side) })
     }
 }

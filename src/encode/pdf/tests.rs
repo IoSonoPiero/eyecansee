@@ -194,7 +194,8 @@ fn a_scan_without_loss() {
 #[test]
 fn the_resolution_of_a_scan() {
     for (density, want) in [(None, 300), (Some(dpi(72)), 300), (Some(dpi(149)), 300), (Some(dpi(150)), 150), (Some(dpi(600)), 600), (Some(dpi(2400)), 300)] {
-        assert_eq!(Original { density, ..plain(colours(4, 4)) }.scan_dpi(), want);
+        let scan = Original { density, ..plain(colours(4, 4)) };
+        assert_eq!((scan.scan_dpi(), scan.said_dpi()), (want, density.and(Some(want)).filter(|_| [150, 600].contains(&want))));
     }
 }
 

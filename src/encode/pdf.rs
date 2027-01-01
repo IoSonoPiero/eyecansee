@@ -326,7 +326,12 @@ impl Original {
     /// The resolution of a page of its own for a scan or a photo (Piero, 1/1/2027): what its file
     /// says, if it is one a scanner has, else 300 dpi.
     pub(crate) fn scan_dpi(&self) -> u32 {
-        self.density.as_ref().and_then(print_layout::dpi).map(|d| d.round() as u32).filter(|d| (150..=1200).contains(d)).unwrap_or(300)
+        self.said_dpi().unwrap_or(300)
+    }
+
+    /// What the file says of a scanner's resolution.
+    pub(crate) fn said_dpi(&self) -> Option<u32> {
+        self.density.as_ref().and_then(print_layout::dpi).map(|d| d.round() as u32).filter(|d| (150..=1200).contains(d))
     }
 
     /// A page as large as this picture at `dpi`, with nothing lost and all its metadata. `image`: its

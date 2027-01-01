@@ -317,7 +317,7 @@ fn a_photo() {
     let photo = picture("made-up.jpg", &half.into(), image::ImageFormat::Jpeg);
     let made = photo.searchable(&ocr.reader, &Progress::default()).unwrap();
     assert!(crate::binary::find(&made.bytes, &photo.bytes).is_some(), "not the JPEG as it is");
-    assert_eq!(ocr.read().iter().filter(|r| r.ends_with(" 1350x900")).count(), 1, "{:?}", ocr.read());
+    assert_eq!(ocr.read().iter().filter(|r| r.ends_with(" 1344x896")).count(), 1, "{:?}", ocr.read());
 }
 
 /// All the pages of a TIFF in one PDF, in their order, turned as the viewer shows them: one that could
