@@ -26,14 +26,17 @@ pub(super) fn need(pixels: u64) -> u64 {
 }
 
 /// The resolution to tell the engine of a picture whose longest side is `long` pixels and whose file says
-/// `said`: never more than if it were an A4 page, as the engine takes the letters of a small picture told to be
-/// at 300 dpi for stains. What a file says may be true, of a small paper or a part of a page: 150 at least
-/// then, otherwise 70, the least for the engine. The page of the PDF is as large as it was: the text goes over
-/// the whole of it. Measured on 1/1/2027: of pages of 800 pixels in 8 languages 27 letters in a hundred were
-/// read, now 75; parts of pages really at 300 dpi lose one in a hundred at most.
+/// `said`. What the file says, or 300, from 2000 pixels up; a smaller one is never told to be more than if it
+/// were an A4 page, as the engine takes its letters, told to be at 300 dpi, for stains. Even then what a file
+/// says may be true, of a small paper or a part of a page: 150 at least, otherwise 70, the least for the
+/// engine. The page of the PDF is as large as it was: the text goes over the whole of it.
 pub(super) fn told(said: Option<u32>, long: u32) -> u32 {
+    let dpi = said.unwrap_or(300);
+    if long >= 2000 {
+        return dpi;
+    }
     let a4 = (f64::from(long) / 11.69).round() as u32;
-    said.unwrap_or(300).min(a4.max(if said.is_some() { 150 } else { 70 }))
+    dpi.min(a4.max(if said.is_some() { 150 } else { 70 }))
 }
 
 /// A page to read, as it is seen.

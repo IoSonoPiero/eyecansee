@@ -325,6 +325,7 @@ impl Original {
 
     /// The resolution of a page of its own for a scan or a photo (Piero, 1/1/2027): what its file
     /// says, if it is one a scanner has, else 300 dpi.
+    #[cfg(feature = "pdf")]
     pub(crate) fn scan_dpi(&self) -> u32 {
         self.said_dpi().unwrap_or(300)
     }

@@ -191,6 +191,7 @@ fn a_scan_without_loss() {
 }
 
 /// The resolution of a scanner is the page's; that of a screen, of a phone, or none is not.
+#[cfg(feature = "pdf")]
 #[test]
 fn the_resolution_of_a_scan() {
     for (density, want) in [(None, 300), (Some(dpi(72)), 300), (Some(dpi(149)), 300), (Some(dpi(150)), 150), (Some(dpi(600)), 600), (Some(dpi(2400)), 300)] {

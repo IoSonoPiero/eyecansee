@@ -119,11 +119,11 @@ esac
         }
     }
 
-    /// A small picture is told to be of a low resolution, one as large as a scan not; a part of a page whose
-    /// file says 300 dpi half of it at the least.
+    /// A small picture is told to be of a low resolution, a part of a page whose file says 300 dpi half of it at
+    /// the least; one as large as a scan (an A5 or a US Letter at 300 dpi) what its file says.
     #[test]
     fn the_resolution_told() {
-        for (said, long, want) in [(None, 800, 70), (None, 300, 70), (None, 3508, 300), (None, 9000, 300), (Some(300), 800, 150), (Some(300), 2400, 205), (Some(300), 3508, 300), (Some(600), 7016, 600), (Some(150), 800, 150)] {
+        for (said, long, want) in [(None, 800, 70), (None, 300, 70), (None, 1600, 137), (None, 2000, 300), (None, 9000, 300), (Some(300), 800, 150), (Some(300), 1900, 163), (Some(300), 2480, 300), (Some(300), 3300, 300), (Some(600), 7016, 600), (Some(150), 800, 150)] {
             assert_eq!(reading::told(said, long), want, "{said:?} {long}");
         }
     }
