@@ -193,7 +193,9 @@ pub const OCR: Option<Component> = Some(Component {
     shown: "1.0",
 });
 
-/// None built for Windows yet: there the OCR is not available.
+/// The same on Windows, built by `tools/build-tesseract-windows.ps1` (static C runtime, only system
+/// DLLs), which says at its end the version, the address, the SHA-256 and the size to write here. Until
+/// then `None`: the OCR is not offered there.
 #[cfg(windows)]
 pub const OCR: Option<Component> = None;
 
@@ -702,7 +704,7 @@ mod tests {
         if cfg!(feature = "pdf") {
             want.push("pdf-engine");
         }
-        if cfg!(not(windows)) {
+        if OCR.is_some() {
             want.push("tesseract");
         }
         assert_eq!(kinds, want);
@@ -1032,10 +1034,9 @@ mod tests {
     }
 
     /// The OCR engine before it is in the release "components" (#507): its archive
-    /// `EYECANSEE_OCR_COMPONENT` (`tools/build-tesseract-linux.sh`'s), served from this computer, is the
+    /// `EYECANSEE_OCR_COMPONENT` (`tools/build-tesseract-*`'s), served from this computer, is the
     /// one `OCR` names, and unpacks into all it needs: it tells of a blank page, with its own
     /// `osd.traineddata`, that it has too little text.
-    #[cfg(unix)]
     #[test]
     #[ignore = "needs the archive of the OCR engine"]
     fn ocr_component_served_live() {
@@ -1045,7 +1046,7 @@ mod tests {
         install_in(&c, &dir, &quick(), &done).unwrap();
         assert_eq!(done.done.load(Ordering::Relaxed), c.size);
         let into = dir.join(folder(&c));
-        assert_eq!(listing(&into), ["LICENSES-TESSERACT.txt", "osd.traineddata", "pdf.ttf", "tesseract"]);
+        assert_eq!(listing(&into), ["LICENSES-TESSERACT.txt", "osd.traineddata", "pdf.ttf", c.file]);
         let blank = dir.join("blank.pgm");
         std::fs::write(&blank, [b"P5\n300 300\n255\n".as_slice(), &[255; 300 * 300]].concat()).unwrap();
         let run = std::process::Command::new(into.join(c.file)).args([&blank, Path::new("-"), Path::new("--tessdata-dir"), &into]).args(["--psm", "0"]).output().unwrap();

@@ -44,7 +44,6 @@ pub enum Icon {
     /// The PDF engine's row in the add-ons, and a PDF whose thumbnail waits for it (Piero, 12/12).
     Pdf,
     /// The OCR engine's row in the add-ons (#507).
-    #[cfg_attr(windows, allow(dead_code, reason = "no OCR engine for Windows yet"))]
     Ocr,
     /// A PDF whose thumbnail is not made: it asks a password to be opened (#425).
     #[cfg_attr(not(feature = "pdf"), allow(dead_code, reason = "the PDFs are behind the pdf feature"))]

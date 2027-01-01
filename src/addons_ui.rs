@@ -355,8 +355,8 @@ pub(crate) mod tests {
         if cfg!(feature = "pdf") {
             want.push(if cfg!(windows) { "Motore PDF 1.1" } else { "Motore PDF 1.2" });
         }
-        // The OCR engine (#507), on Linux only for now.
-        if cfg!(not(windows)) {
+        // The OCR engine (#507).
+        if crate::component::OCR.is_some() {
             want.push("Motore OCR 1.0");
         }
         assert_eq!(titles, want);

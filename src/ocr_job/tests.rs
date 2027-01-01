@@ -198,5 +198,5 @@ esac
     mod pdf;
 }
 
-#[cfg(all(feature = "pdf", target_os = "linux"))]
+#[cfg(all(feature = "pdf", any(target_os = "linux", windows)))]
 mod live_tests;

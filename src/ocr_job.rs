@@ -90,6 +90,8 @@ impl Reader {
         let mut engine = Engine::here()?;
         engine.improve = choices.improve;
         let folder = ocr_langs::Languages::here().ok_or((ocr_engine::LANGUAGE, String::new()))?.folder(choices.quality);
+        // The engine, started by the Microsoft Store copy, does not see that copy's folders.
+        let folder = crate::win_root::for_a_child(folder);
         let names = choices.languages.iter().map(|code| ocr_langs::tesseract_name(code)).collect();
         // Half of them: the computer is still to be used meanwhile.
         let at_once = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).max(1);

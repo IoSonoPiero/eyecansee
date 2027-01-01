@@ -1,7 +1,7 @@
-//! The real OCR engine (`#[ignore]`), on this computer only: `EYECANSEE_OCR_ENGINE` its program, with
-//! `osd.traineddata` next to it, and `EYECANSEE_OCR_PAGES` a folder of pages made for it: `fast/` and
-//! `best/` with the languages, and for each page `<languages>-<name>.png` at 300 dpi and the same
-//! `.txt` with its text.
+//! The real OCR engine (`#[ignore]`), on Linux and on Windows, on this computer only:
+//! `EYECANSEE_OCR_ENGINE` its program, with `osd.traineddata` next to it, and `EYECANSEE_OCR_PAGES` a
+//! folder of pages made for it: `fast/` and `best/` with the languages, and for each page
+//! `<languages>-<name>.png` at 300 dpi and the same `.txt` with its text.
 
 use super::*;
 use crate::test_skip::needed;
@@ -54,6 +54,41 @@ fn ocr_pages_read_live() {
             let size = format!("/MediaBox [0 0 {} {}]", size(made.image.width()), size(made.image.height()));
             assert!(crate::binary::find(&layer, size.as_bytes()).is_some(), "{}: not {size}", made.name);
         }
+    }
+}
+
+/// The picture given as on Windows and as elsewhere, with the engine and its languages in a folder whose name
+/// has a space and letters no code page has together: the same text, the same layer, the same turn.
+#[test]
+#[ignore = "needs the OCR engine and its languages: EYECANSEE_OCR_ENGINE, EYECANSEE_OCR_PAGES"]
+fn ocr_folder_with_any_name_live() {
+    let (pages_dir, never) = (PathBuf::from(needed("EYECANSEE_OCR_PAGES")), AtomicBool::new(false));
+    let program = PathBuf::from(needed("EYECANSEE_OCR_ENGINE"));
+    let scratch = crate::test_folders::Scratch::new("eyecansee-ocr-any-name");
+    let dir = scratch.join("made up \u{e8} \u{65e5}\u{672c}");
+    std::fs::create_dir(&dir).unwrap();
+    let made = pages(&pages_dir).remove(0);
+    let copy = |from: &Path| std::fs::copy(from, dir.join(from.file_name().unwrap())).unwrap();
+    copy(&program);
+    copy(&program.with_file_name("osd.traineddata"));
+    for l in &made.languages {
+        copy(&pages_dir.join("fast").join(format!("{l}.traineddata")));
+    }
+    let languages = Languages { folder: &dir, names: &made.languages };
+    // In colour too: a red no grey has.
+    let mut colour = made.image.to_rgb8();
+    colour.enumerate_pixels_mut().filter(|(x, ..)| *x < 20).for_each(|(.., p)| *p = image::Rgb([250, 90, 30]));
+    for image in [&made.image, &DynamicImage::ImageRgb8(colour)] {
+        let page = Page { image, dpi: 300 };
+        let [pnm, bmp] = [false, true].map(|bmp| {
+            let engine = Engine { program: dir.join(program.file_name().unwrap()), bmp, ..Engine::here().unwrap() };
+            let layer = engine.text_layer(page, languages, &never).unwrap();
+            assert!(has_words(&layer));
+            (engine.text(page, languages, &never).unwrap(), layer.len(), engine.turn(page, &never).unwrap())
+        });
+        assert!(lines(&pnm.0).len() >= lines(&made.text).len(), "{}", pnm.0);
+        assert_eq!(pnm, bmp);
+        assert_eq!(pnm.2.map(|t| t.clockwise), Some(0));
     }
 }
 

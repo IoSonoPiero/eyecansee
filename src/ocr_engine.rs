@@ -1,5 +1,5 @@
 //! The text of a picture (OCR, #507), without windows: Tesseract, a program of its own downloaded
-//! as an add-on (`component::OCR`, `tools/build-tesseract-linux.sh`), started for one page at a time
+//! as an add-on (`component::OCR`, `tools/build-tesseract-*`), started for one page at a time
 //! and given its pixels. An `Engine` gives back the text (`text`), the text as an invisible layer to lay
 //! over a page that is already there (`text_layer`), or how the page is turned (`turn`).
 //!
@@ -7,12 +7,11 @@
 //! engine works on one thread). Errors are `(Fluent id, detail)`, and `CANCELLED`.
 //!
 //! Tesseract reads what it does not know as a picture as a list of files to open: it is only given
-//! the pixels decoded here, as a PNM made here on its standard input. That it ended with 0 is not
-//! enough: it does so also without one of the languages. So the languages are looked for first, and
-//! what it said and the end of a PDF are looked at.
+//! the pixels decoded here, as a PNM or a BMP made here on its standard input (`give`). That it ended
+//! with 0 is not enough: it does so also without one of the languages. So the languages are looked for
+//! first, and what it said and the end of a PDF are looked at.
 
 use std::borrow::Cow;
-use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -108,9 +107,6 @@ fn failed(detail: impl std::fmt::Display) -> Error {
     (FAILED, detail.to_string())
 }
 
-/// What the engine is given to read: the header of a PNM and its pixels.
-type Pnm<'a> = (String, &'a [u8]);
-
 /// What an engine that ended by itself said.
 struct Said {
     status: ExitStatus,
@@ -144,12 +140,14 @@ pub(crate) struct Engine {
     /// writing, and both read Arabic worse, by one to four letters in a hundred; larger, a small Latin page
     /// would gain as much. Not for `turn`.
     pub(crate) improve: bool,
+    /// The picture goes as a BMP (`give`).
+    bmp: bool,
 }
 
 impl Engine {
     pub(crate) fn here() -> Result<Engine, Error> {
         let program = program().ok_or_else(|| (MISSING, String::new()))?;
-        Ok(Engine { program, cap: MEMORY_CAP, wait, improve: false })
+        Ok(Engine { program, cap: MEMORY_CAP, wait, improve: false, bmp: cfg!(windows) })
     }
 
     /// The text of `page`, its lines and paragraphs as the engine finds them; empty for a page without.
@@ -159,7 +157,8 @@ impl Engine {
         let out = self.read(page, languages, &["preserve_interword_spaces=1"], cancel)?;
         // Nothing marks the end of a text, and a page without text is nothing at all.
         let text = std::str::from_utf8(&out).map_err(failed)?;
-        Ok(one_space(text.trim_end()))
+        // On Windows its lines end as Windows' do.
+        Ok(one_space(&text.trim_end().replace("\r\n", "\n")))
     }
 
     /// A PDF of one page as large as `page`, with its text only, invisible, each word where it is in the
@@ -178,7 +177,7 @@ impl Engine {
         }
         let settings = settings.iter().copied().chain(threshold.iter().map(String::as_str));
         let more: Vec<&str> = ["-l", &names].into_iter().chain(settings.flat_map(|s| ["-c", s])).collect();
-        self.good(self.run(&arguments(languages.folder, dpi, &more), pnm(&image), Page { image: &image, dpi }, cancel)?)
+        self.good(self.run(languages.folder, &arguments(dpi, &more), Page { image: &image, dpi }, cancel)?)
     }
 
     /// How `page` is turned, by quarters; `None` when it cannot be told: too little text, or too little
@@ -187,7 +186,7 @@ impl Engine {
         // `osd.traineddata`, which is not a language, comes with the program.
         let folder = self.program.parent().unwrap_or(Path::new("."));
         let image = pixels(page, cancel)?;
-        let said = self.run(&arguments(folder, page.dpi, &["--psm", "0"]), pnm(&image), page, cancel)?;
+        let said = self.run(folder, &arguments(page.dpi, &["--psm", "0"]), Page { image: &image, dpi: page.dpi }, cancel)?;
         if !said.status.success() && said.err.contains("Too few characters") {
             return Ok(None);
         }
@@ -207,8 +206,8 @@ impl Engine {
             // `turn`'s own file, not one of the user's languages: the add-on is damaged.
             return Err(if name == "osd" { failed("osd.traineddata") } else { (LANGUAGE, name.to_string()) });
         }
-        // Tesseract's words, and Leptonica's (`malloc fail`, `calloc fail`).
-        if said.err.contains("bad_alloc") || said.err.contains("alloc fail") {
+        // Tesseract's words (the second as MSVC says them), and Leptonica's (`malloc fail`, `calloc fail`).
+        if ["bad_alloc", "bad allocation", "alloc fail"].iter().any(|w| said.err.contains(w)) {
             return Err((TOO_LARGE, String::new()));
         }
         if !said.status.success() {
@@ -217,12 +216,13 @@ impl Engine {
         Ok(said.out)
     }
 
-    /// The engine started with `args` on the picture, and waited for. Stopped when `cancel` says so, past
-    /// its time (`wait`), or past `MAX_ANSWER` bytes.
-    fn run(&self, args: &[OsString], (header, pixels): Pnm, page: Page, cancel: &AtomicBool) -> Result<Said, Error> {
+    /// The engine started in `folder`, where its languages are, with `args` on the picture of `page`
+    /// (`pixels`), and waited for. Stopped when `cancel` says so, past its time (`wait`), or past
+    /// `MAX_ANSWER` bytes.
+    fn run(&self, folder: &Path, args: &[String], page: Page, cancel: &AtomicBool) -> Result<Said, Error> {
         let mut cmd = Command::new(&self.program);
         // Where the system's Tesseract has its languages: not ours.
-        cmd.args(args).env_remove("TESSDATA_PREFIX").stdin(Stdio::piped()).stderr(Stdio::piped()).stdout(Stdio::piped());
+        cmd.args(args).current_dir(folder).env_remove("TESSDATA_PREFIX").stdin(Stdio::piped()).stderr(Stdio::piped()).stdout(Stdio::piped());
         // It dies with this thread, has no more memory than `cap`, leaves no core dump, opens no console.
         crate::occt_engine::held(&mut cmd, self.cap);
         let stop = Stop { cancel, start: Instant::now(), wait: (self.wait)(count(page.image)) };
@@ -238,7 +238,7 @@ impl Engine {
         // All three at once: one that waits for the other would stop them both.
         std::thread::scope(|s| {
             // An error is an engine that has ended: its end says why.
-            s.spawn(move || stdin.write_all(header.as_bytes()).and_then(|()| stdin.write_all(pixels)));
+            s.spawn(move || give(&mut stdin, page.image, self.bmp));
             let err = s.spawn(move || said_aside(stderr));
             let (tx, answer) = std::sync::mpsc::channel();
             s.spawn(move || tx.send(up_to(stdout, MAX_ANSWER)));
@@ -321,11 +321,12 @@ fn one_space(text: &str) -> String {
     one
 }
 
-/// The engine's arguments: its standard input read, the answer on its output, the languages in `folder`.
-fn arguments(folder: &Path, dpi: u32, more: &[&str]) -> Vec<OsString> {
+/// The engine's arguments: its standard input read, the answer on its output, the languages in the folder
+/// it is started in (`run`). Not by its path: on Windows the engine reads its arguments in the system's
+/// code page, which has not every letter a user's folder may have.
+fn arguments(dpi: u32, more: &[&str]) -> Vec<String> {
     let dpi = dpi.clamp(1, 1_000_000).to_string();
-    let first = [OsStr::new("-"), OsStr::new("-"), OsStr::new("--tessdata-dir"), folder.as_os_str(), OsStr::new("--dpi"), OsStr::new(&dpi)];
-    first.into_iter().chain(more.iter().map(OsStr::new)).map(OsStr::to_owned).collect()
+    ["-", "-", "--tessdata-dir", ".", "--dpi", &dpi].iter().chain(more).map(|a| a.to_string()).collect()
 }
 
 /// The names of the languages as the engine takes them together (`ita+eng`), each with its file
@@ -413,10 +414,33 @@ fn local_threshold(image: &DynamicImage, dpi: u32) -> Vec<String> {
     vec!["thresholding_method=2".into(), "thresholding_kfactor=0.2".into(), format!("thresholding_window_size={window:.4}")]
 }
 
-/// `image` (`pixels`) as a PNM: nothing to compress, and nothing copied.
-fn pnm(image: &DynamicImage) -> Pnm<'_> {
-    let kind = if image.color().has_color() { 6 } else { 5 };
-    (format!("P{kind}\n{} {}\n255\n", image.width(), image.height()), image.as_bytes())
+/// `image` (`pixels`) written to the engine as a PNM, with nothing to compress nor to copy, or as a
+/// `bmp`, row by row: on Windows Leptonica writes a PNM to a temporary file on the disk and reads it
+/// from there, and a BMP from the memory.
+fn give(engine: &mut impl Write, image: &DynamicImage, bmp: bool) -> std::io::Result<()> {
+    let (w, h, channels) = (image.width(), image.height(), if image.color().has_color() { 3 } else { 1 });
+    if !bmp {
+        engine.write_all(format!("P{}\n{w} {h}\n255\n", if channels == 3 { 6 } else { 5 }).as_bytes())?;
+        return engine.write_all(image.as_bytes());
+    }
+    // Each row ends at a multiple of 4 bytes.
+    let (row, head) = ((w * channels).next_multiple_of(4), 54);
+    engine.write_all(b"BM")?;
+    // The size of the file, where its pixels start, that of the rest of the header, one plane of so many
+    // bits; the rest (compression, resolution, colours) is 0: none.
+    for field in [head + row * h, 0, head, 40, w, h, 1 | (channels * 8) << 16, 0, 0, 0, 0, 0, 0] {
+        engine.write_all(&field.to_le_bytes())?;
+    }
+    // From the bottom up, blue first.
+    let mut line = vec![0; row as usize];
+    for pixels in image.as_bytes().chunks_exact((w * channels) as usize).rev() {
+        line[..pixels.len()].copy_from_slice(pixels);
+        if channels == 3 {
+            line[..pixels.len()].as_chunks_mut::<3>().0.iter_mut().for_each(|p| p.swap(0, 2));
+        }
+        engine.write_all(&line)?;
+    }
+    Ok(())
 }
 
 /// Whether the `layer` of a page (`text_layer`) has a text: one without is a PDF all the same. Its
@@ -458,5 +482,8 @@ fn turned(said: &str) -> Option<Turn> {
 #[cfg(test)]
 pub(crate) mod tests;
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, windows))]
+mod win_tests;
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
 mod live_tests;

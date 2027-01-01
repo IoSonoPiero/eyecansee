@@ -34,7 +34,7 @@ impl Picture {
     }
 
     /// A picture of the tests.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(test, any(target_os = "linux", all(windows, feature = "pdf"))))]
     pub(super) fn made_up(bytes: Vec<u8>, name: &str, turn: Turn) -> Picture {
         Picture { bytes, name: name.to_string(), sidecar: None, turn }
     }

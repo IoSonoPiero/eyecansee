@@ -1,6 +1,6 @@
 //! EyeCanSee's side of the OCR engine: what it is given and what is made of its answers. On Linux
-//! with a pretend engine (`fake`), a shell script of each test in the engine's place. The real
-//! engine: `live_tests`. Every text here is made up.
+//! with a pretend engine (`fake`), a shell script of each test in the engine's place; on Windows with
+//! another (`win_tests`). The real engine: `live_tests`. Every text here is made up.
 
 use super::*;
 use image::{GrayImage, Luma, Rgb, RgbImage, Rgba, RgbaImage};
@@ -13,11 +13,32 @@ fn never() -> AtomicBool {
     AtomicBool::new(false)
 }
 
-/// What goes on the engine's standard input for `image`.
+/// What goes on the engine's standard input for `image`, elsewhere than on Windows.
 fn sent(image: &DynamicImage) -> Vec<u8> {
-    let given = pixels(Page { image, dpi: 300 }, &never()).unwrap();
-    let (header, pixels) = pnm(&given);
-    [header.as_bytes(), pixels].concat()
+    sent_as(image, false)
+}
+
+fn sent_as(image: &DynamicImage, bmp: bool) -> Vec<u8> {
+    let mut sent = Vec::new();
+    give(&mut sent, &pixels(Page { image, dpi: 300 }, &never()).unwrap(), bmp).unwrap();
+    sent
+}
+
+/// On Windows, a BMP: the same pixels, as another reader of BMPs finds them, in rows of any length; of
+/// greys as Leptonica takes them, 8 bits without a list of colours and not a byte more.
+#[test]
+fn the_pixels_given_on_windows() {
+    for w in 1..=5 {
+        let colour = DynamicImage::ImageRgb8(RgbImage::from_fn(w, 3, |x, y| Rgb([(x * 40) as u8, (y * 90) as u8, 7])));
+        let read = image::load_from_memory_with_format(&sent_as(&colour, true), image::ImageFormat::Bmp).unwrap();
+        assert_eq!(read, colour, "{w}");
+    }
+    let sent = sent_as(&DynamicImage::ImageLuma8(GrayImage::from_vec(3, 2, vec![1, 2, 3, 4, 5, 6]).unwrap()), true);
+    let number = |at: usize| u32::from_le_bytes(sent[at..at + 4].try_into().unwrap());
+    assert_eq!((&sent[..2], number(2), number(10), number(14)), (&b"BM"[..], 62, 54, 40));
+    assert_eq!((number(18), number(22), number(26)), (3, 2, 1 | 8 << 16));
+    assert!(sent[30..54].iter().all(|b| *b == 0));
+    assert_eq!(sent[54..], [4, 5, 6, 0, 1, 2, 3, 0]);
 }
 
 /// Greys as greys, also those of a picture in colour that has none; the colours as they are, as a
@@ -203,7 +224,7 @@ pub(crate) mod fake {
             for language in ["ita", "script/Latin"] {
                 std::fs::write(dir.join(format!("{language}.traineddata")), b"not a real one").unwrap();
             }
-            Fake { dir, engine: Engine { program, cap: MEMORY_CAP, wait, improve: false } }
+            Fake { dir, engine: Engine { program, cap: MEMORY_CAP, wait, improve: false, bmp: false } }
         }
 
         fn text_in(&self, names: &[&str], image: &DynamicImage, cancel: &AtomicBool) -> Result<String, Error> {
@@ -229,14 +250,14 @@ pub(crate) mod fake {
         }
     }
 
-    /// The engine reads the pixels on its standard input, in the languages asked, the folder of
-    /// those given; its text comes back without its last line end, and with one space for a wide gap.
+    /// The engine reads the pixels on its standard input, in the languages asked, started in their
+    /// folder; its text comes back without its last line end, and with one space for a wide gap.
     #[test]
     fn a_text_comes_back() {
-        let f = Fake::new("text", "echo \"$@\" > \"$D/args\"\ncat > \"$D/in\"\nprintf 'Una riga   finta\\n\\nè finta\\n'\n");
+        let f = Fake::new("text", "echo \"$@\" > \"$D/args\"\n[ -s ita.traineddata ] && cat > \"$D/in\"\nprintf 'Una riga   finta\\n\\nè finta\\n'\n");
         let image = grey(8, 8);
         assert_eq!(f.text_in(&["ita", "script/Latin"], &image, &never()), Ok("Una riga finta\n\nè finta".into()));
-        assert_eq!(f.said("args"), format!("- - --tessdata-dir {} --dpi 300 -l ita+script/Latin -c preserve_interword_spaces=1\n", f.dir.display()));
+        assert_eq!(f.said("args"), "- - --tessdata-dir . --dpi 300 -l ita+script/Latin -c preserve_interword_spaces=1\n");
         assert_eq!(std::fs::read(f.dir.join("in")).unwrap(), sent(&image));
     }
 
@@ -263,6 +284,12 @@ pub(crate) mod fake {
         assert_eq!(args(&f, (10, 2500), 300), (expected("300", "0.2381"), "10 2500".into()));
         let _ = f.turn();
         assert!(f.said("args").ends_with("--dpi 300 --psm 0\n") && f.said("size") == "8 8\n", "{}", f.said("args"));
+    }
+
+    /// The lines of a text as the engine ends them on Windows.
+    #[test]
+    fn the_line_ends_of_windows() {
+        assert_eq!(Fake::new("windows", "cat > /dev/null\nprintf 'Una riga\\r\\n\\r\\nfinta\\r\\n'\n").text(), Ok("Una riga\n\nfinta".into()));
     }
 
     /// A page without text is nothing at all, not an error; half a letter is.
@@ -308,8 +335,9 @@ pub(crate) mod fake {
     /// Out of memory, in Tesseract's words and in Leptonica's, whatever it ends with.
     #[test]
     fn out_of_memory() {
-        for (name, script) in [("new", "echo 'exception: std::bad_alloc' >&2\nexit 1\n"), ("malloc", "echo 'Error in pixCreateNoInit: pixdata_malloc fail for data' >&2\n")] {
-            assert_eq!(Fake::new(name, script).text(), Err((TOO_LARGE, String::new())), "{name}");
+        let new = |words: &str| format!("echo 'exception: {words}' >&2\nexit 1\n");
+        for (name, script) in [("new", new("std::bad_alloc")), ("new-msvc", new("bad allocation")), ("malloc", "echo 'Error in pixCreateNoInit: pixdata_malloc fail for data' >&2\n".into())] {
+            assert_eq!(Fake::new(name, &script).text(), Err((TOO_LARGE, String::new())), "{name}");
         }
     }
 
@@ -397,7 +425,7 @@ pub(crate) mod fake {
         let says = |name: &str, sure: &str| Fake::new(name, &format!("echo \"$@\" > \"$D/args\"\ncat > /dev/null\nprintf 'Rotate: 90\\nOrientation confidence: {sure}\\n'\n"));
         let f = says("turned", "12.5");
         assert_eq!(f.turn(), Ok(Some(Turn { clockwise: 90, confidence: 12.5 })));
-        assert_eq!(f.said("args"), format!("- - --tessdata-dir {} --dpi 300 --psm 0\n", f.dir.display()));
+        assert_eq!(f.said("args"), "- - --tessdata-dir . --dpi 300 --psm 0\n");
         assert_eq!(says("unsure", "0.8").turn(), Ok(None));
         assert_eq!(Fake::new("few", "echo 'Too few characters. Skipping this page' >&2\nexit 1\n").turn(), Ok(None));
         assert_eq!(Fake::new("nonsense", "echo 'made up'\n").turn().unwrap_err().0, FAILED);
