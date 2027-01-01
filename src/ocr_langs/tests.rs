@@ -581,6 +581,14 @@ fn renamed_languages_found_by_their_old_words() {
     }
     let en = I18n::new("en");
     assert_eq!((name(&en, "enm"), name(&en, "frm")), ("Middle English".into(), "Middle French".into()));
+    // The same in English, in the place of its new name, between Cherokee and Cyrillic.
+    let alphabets = names::alphabets(&en);
+    let chinese = ["Chinese (Simplified)", "Chinese (Simplified, Vertical)", "Chinese (Traditional)", "Chinese (Traditional, Vertical)"];
+    assert_eq!(found(&alphabets, "chinese"), chinese);
+    assert_eq!(found(&alphabets, "Han"), [&chinese[..], &["Hangul", "Hangul (Vertical)"]].concat());
+    let at = alphabets.iter().position(|n| n.code == "script-HanS").unwrap();
+    assert_eq!((&*alphabets[at - 1].name, &*alphabets[at + 4].name), ("Cherokee", "Cyrillic"));
+    assert_eq!(name_anywhere(&en, "script-HanS"), "Alphabet: Chinese (Simplified)");
 }
 
 /// The list in the program can be read, and has every language and alphabet of this version in the two
