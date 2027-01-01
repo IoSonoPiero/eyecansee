@@ -31,7 +31,7 @@ fn page_of(rotate: u32, content: &str, scan: Option<&image::RgbaImage>) -> Vec<u
 fn read(data: &Path, picture: &image::RgbaImage) -> Vec<u8> {
     let page = crate::ocr_engine::Page { image: &picture.clone().into(), dpi: 300 };
     let languages = crate::ocr_engine::Languages { folder: data, names: &["eng".to_string()] };
-    crate::ocr_engine::text_layer(page, languages, &Default::default()).unwrap()
+    crate::ocr_engine::Engine::here().unwrap().text_layer(page, languages, &Default::default()).unwrap()
 }
 
 /// A scan with its page number alone is read, straightened when it lies on a side or upside down: its

@@ -32,11 +32,11 @@ pub(crate) fn new_private(path: &Path) -> std::io::Result<std::fs::File> {
 
 /// Whether `name`, in the temporary folder, is one of the app's temporary files: the copies of
 /// videos (`video_read`), of CAD models (`occt`) and of PDFs (`pdf`), FFmpeg's files (`ffmpeg_files::temp`, also
-/// for a turned video), the clip of the card's probe (`ffmpeg::try_card`), the sheets of a print
-/// on Linux (`print::linux`) and the pictures of a searchable PDF (`ocr_engine`). The test copy has its own names.
+/// for a turned video), the clip of the card's probe (`ffmpeg::try_card`) and the sheets of a print
+/// on Linux (`print::linux`). The test copy has its own names.
 fn old(name: &str) -> bool {
     let ffmpeg = ["in", "out", "turn", "card"].iter().any(|what| name.starts_with(&format!("{}-{what}-", crate::test_copy::NAME)));
-    ffmpeg || (name.starts_with(&crate::video_read::temp_prefix()) && name.ends_with(".tmp")) || name.starts_with(&crate::occt::temp_prefix()) || pdf_copy(name) || print_sheets(name) || name.starts_with(&crate::ocr_engine::temp_prefix())
+    ffmpeg || (name.starts_with(&crate::video_read::temp_prefix()) && name.ends_with(".tmp")) || name.starts_with(&crate::occt::temp_prefix()) || pdf_copy(name) || print_sheets(name)
 }
 
 /// The sheets of a print on Linux, a PDF (`print::linux`, audit 15/12, S.1): with `.pdf` at the end,

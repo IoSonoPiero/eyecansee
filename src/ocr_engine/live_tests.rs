@@ -34,31 +34,25 @@ fn lines(text: &str) -> Vec<&str> {
 }
 
 /// Every page read in both qualities, line by line as it was written, with the spaces there are and
-/// no others; its layer a whole PDF as large as the page; its searchable PDF with the JPEG in it
-/// byte for byte.
+/// no others; its layer a whole PDF as large as the page.
 #[test]
 #[ignore = "needs the OCR engine and its languages: EYECANSEE_OCR_ENGINE, EYECANSEE_OCR_PAGES"]
 fn ocr_pages_read_live() {
     let (dir, never) = (PathBuf::from(needed("EYECANSEE_OCR_PAGES")), AtomicBool::new(false));
     needed("EYECANSEE_OCR_ENGINE");
+    let engine = Engine::here().unwrap();
     for quality in ["fast", "best"] {
         for made in pages(&dir) {
             let (page, folder) = (Page { image: &made.image, dpi: 300 }, dir.join(quality));
             let languages = Languages { folder: &folder, names: &made.languages };
             let t = Instant::now();
-            let read = text(page, languages, &never).unwrap();
+            let read = engine.text(page, languages, &never).unwrap();
             println!("{quality} {}: {} characters in {:.1?}", made.name, read.chars().count(), t.elapsed());
             assert_eq!(lines(&read), lines(&made.text), "{quality} {}", made.name);
-            let layer = text_layer(page, languages, &never).unwrap();
+            let layer = engine.text_layer(page, languages, &never).unwrap();
             let size = |v: u32| format!("{:.2}", f64::from(v) * 72.0 / 300.0);
             let size = format!("/MediaBox [0 0 {} {}]", size(made.image.width()), size(made.image.height()));
             assert!(crate::binary::find(&layer, size.as_bytes()).is_some(), "{}: not {size}", made.name);
-            let mut jpeg = Vec::new();
-            made.image.to_rgb8().write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)).unwrap();
-            let pdf = searchable(page, Some(&jpeg), languages, &never).unwrap();
-            assert!(crate::binary::find(&pdf, &jpeg).is_some(), "{}: not the JPEG as it is", made.name);
-            let pdf = searchable(page, None, languages, &never).unwrap();
-            assert!(crate::binary::find(&pdf, b"/DCTDecode").is_none(), "{}: compressed with loss", made.name);
         }
     }
 }
@@ -69,16 +63,17 @@ fn ocr_pages_read_live() {
 fn ocr_pages_turned_live() {
     let (dir, never) = (PathBuf::from(needed("EYECANSEE_OCR_PAGES")), AtomicBool::new(false));
     needed("EYECANSEE_OCR_ENGINE");
+    let engine = Engine::here().unwrap();
     for made in pages(&dir) {
         let turned = [(0, made.image.clone()), (270, made.image.rotate90()), (180, made.image.rotate180()), (90, made.image.rotate270())];
         for (clockwise, image) in &turned {
-            let told = turn(Page { image, dpi: 300 }, &never).unwrap();
+            let told = engine.turn(Page { image, dpi: 300 }, &never).unwrap();
             println!("{} to turn by {clockwise}: {told:?}", made.name);
             assert_eq!(told.map(|t| t.clockwise), Some(*clockwise), "{}", made.name);
         }
     }
     let blank = DynamicImage::ImageLuma8(image::GrayImage::from_pixel(2480, 3508, image::Luma([255])));
-    assert_eq!(turn(Page { image: &blank, dpi: 300 }, &never), Ok(None), "a blank page");
+    assert_eq!(engine.turn(Page { image: &blank, dpi: 300 }, &never), Ok(None), "a blank page");
 }
 
 /// The real engine with little memory says so, whatever it was doing, and is stopped when asked.
@@ -110,6 +105,6 @@ fn ocr_engine_held_in_live() {
             cancel.store(true, Ordering::Relaxed);
         });
         let t = Instant::now();
-        println!("cancelled: {:?} in {:.1?}", text(page, languages, &cancel).map(|t| t.len()), t.elapsed());
+        println!("cancelled: {:?} in {:.1?}", Engine::here().unwrap().text(page, languages, &cancel).map(|t| t.len()), t.elapsed());
     });
 }

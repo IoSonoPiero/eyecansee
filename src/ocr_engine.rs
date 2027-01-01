@@ -1,16 +1,15 @@
 //! The text of a picture (OCR, #507), without windows: Tesseract, a program of its own downloaded
 //! as an add-on (`component::OCR`, `tools/build-tesseract-linux.sh`), started for one page at a time
-//! and given its pixels. It gives back the text (`text`), the text as an invisible layer to lay over
-//! a page that is already there (`text_layer`), the picture with its text in a new PDF
-//! (`searchable`), or how the page is turned (`turn`).
+//! and given its pixels. An `Engine` gives back the text (`text`), the text as an invisible layer to lay
+//! over a page that is already there (`text_layer`), or how the page is turned (`turn`).
 //!
 //! The functions block: one page each, on a thread of the caller, who decides how many at once (the
 //! engine works on one thread). Errors are `(Fluent id, detail)`, and `CANCELLED`.
 //!
 //! Tesseract reads what it does not know as a picture as a list of files to open: it is only given
-//! the pixels decoded here, as a PNM made here on its standard input, or a file made here
-//! (`Picture`). That it ended with 0 is not enough: it does so also without one of the languages. So
-//! the languages are looked for first, and what it said and the end of a PDF are looked at.
+//! the pixels decoded here, as a PNM made here on its standard input. That it ended with 0 is not
+//! enough: it does so also without one of the languages. So the languages are looked for first, and
+//! what it said and the end of a PDF are looked at.
 
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
@@ -46,7 +45,7 @@ const MAX_SIDE: u32 = 32_767;
 const MAX_PIXELS: u64 = 250_000_000;
 /// The most memory the engine may take, as the CAD engine.
 const MEMORY_CAP: u64 = crate::occt_engine::MEMORY_CAP;
-/// The most bytes of an answer besides the picture in it: the text of a page is some KB.
+/// The most bytes of an answer: the text of a page is some KB.
 const MAX_ANSWER: u64 = 64 << 20;
 /// The most that is kept of what it says on its standard error.
 const MAX_SAID: u64 = 1 << 20;
@@ -99,53 +98,18 @@ pub(crate) fn available() -> bool {
     THERE.get(|| program().is_some())
 }
 
-/// The text of `page`, its lines and paragraphs as the engine finds them; empty for a page without.
-pub(crate) fn text(page: Page, languages: Languages, cancel: &AtomicBool) -> Result<String, Error> {
-    Engine::here()?.text(page, languages, cancel)
-}
-
-/// A PDF of one page as large as `page`, with its text only, invisible, each word where it is in the
-/// picture: to lay over a page that is already there.
-pub(crate) fn text_layer(page: Page, languages: Languages, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
-    Engine::here()?.text_layer(page, languages, cancel)
-}
-
-/// A PDF of one page: `page` with its text over it, invisible. `jpeg`: the file it was decoded from,
-/// if it is a JPEG, which goes into the PDF as it is, its metadata too, when a PDF shows it as the
-/// picture is seen (`goes_as_it_is`); otherwise the pixels, without loss.
-pub(crate) fn searchable(page: Page, jpeg: Option<&[u8]>, languages: Languages, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
-    Engine::here()?.searchable(page, jpeg, languages, cancel)
-}
-
-/// How `page` is turned, by quarters; `None` when it cannot be told: too little text, or too little
-/// sure. Needs no language.
-pub(crate) fn turn(page: Page, cancel: &AtomicBool) -> Result<Option<Turn>, Error> {
-    Engine::here()?.turn(page, cancel)
-}
-
 /// How long a page of `pixels` may take: a safety net for an engine that never ends. An A4 page at
 /// 300 dpi (9 million) full of the smallest text took 30 s on a fast computer, and has 5 minutes.
 fn wait(pixels: u64) -> Duration {
     Duration::from_secs((60 + pixels * 30 / 1_000_000).min(1800))
 }
 
-/// The start of the names of the files made for the engine, by which those left by a copy of the app
-/// closed by force are found again (`temp_file::remove_old_copies`).
-pub(crate) fn temp_prefix() -> String {
-    format!("{}-ocr-", crate::test_copy::NAME)
-}
-
 fn failed(detail: impl std::fmt::Display) -> Error {
     (FAILED, detail.to_string())
 }
 
-/// What the engine is given to read.
-enum Input<'a> {
-    /// The header of a PNM and its pixels, on the standard input.
-    Pixels(String, &'a [u8]),
-    /// A file made here.
-    File(&'a Path),
-}
+/// What the engine is given to read: the header of a PNM and its pixels.
+type Pnm<'a> = (String, &'a [u8]);
 
 /// What an engine that ended by itself said.
 struct Said {
@@ -154,7 +118,7 @@ struct Said {
     err: String,
 }
 
-/// The engine found once for many pages (`ocr_job`), its functions those of this module.
+/// The engine, found once for many pages (`ocr_job`).
 #[derive(Clone)]
 pub(crate) struct Engine {
     program: PathBuf,
@@ -168,6 +132,7 @@ impl Engine {
         Ok(Engine { program, cap: MEMORY_CAP, wait })
     }
 
+    /// The text of `page`, its lines and paragraphs as the engine finds them; empty for a page without.
     pub(crate) fn text(&self, page: Page, languages: Languages, cancel: &AtomicBool) -> Result<String, Error> {
         // Without it a space goes after each word found, also in Japanese, Chinese and Thai, which
         // have none; with it only where there is one.
@@ -177,54 +142,33 @@ impl Engine {
         Ok(one_space(text.trim_end()))
     }
 
+    /// A PDF of one page as large as `page`, with its text only, invisible, each word where it is in the
+    /// picture: to lay over a page that is already there.
     pub(crate) fn text_layer(&self, page: Page, languages: Languages, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
         whole_pdf(self.read(page, languages, &["tessedit_create_pdf=1", "textonly_pdf=1"], cancel)?)
     }
 
-    /// What the engine answers, with the `settings`, for `page` on its standard input.
+    /// What the engine answers, with the `settings`, for `page`.
     fn read(&self, page: Page, languages: Languages, settings: &[&str], cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
         let names = checked(languages)?;
         let image = pixels(page, cancel)?;
-        self.answer(pnm(&image), page, (languages.folder, &names), settings, MAX_ANSWER, cancel)
+        let more: Vec<&str> = ["-l", &names].into_iter().chain(settings.iter().flat_map(|s| ["-c", s])).collect();
+        self.good(self.run(&arguments(languages.folder, page.dpi, &more), pnm(&image), page, cancel)?)
     }
 
-    fn searchable(&self, page: Page, jpeg: Option<&[u8]>, languages: Languages, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
-        let names = checked(languages)?;
-        fits(page)?;
-        // In a file, not on the standard input: a picture that comes from there is compressed again,
-        // with loss. A file's JPEG, or the pixels of its PNG, go into the PDF as they are.
-        let picture = match jpeg.filter(|j| goes_as_it_is(j, page.image)) {
-            Some(jpeg) => Picture::new("jpg", jpeg)?,
-            None => {
-                let image = pixels(page, cancel)?;
-                Picture::new("png", &png(&image)?)?
-            }
-        };
-        let most = picture.len + MAX_ANSWER;
-        whole_pdf(self.answer(Input::File(&picture.path), page, (languages.folder, &names), &["tessedit_create_pdf=1"], most, cancel)?)
-    }
-
+    /// How `page` is turned, by quarters; `None` when it cannot be told: too little text, or too little
+    /// sure. Needs no language.
     pub(crate) fn turn(&self, page: Page, cancel: &AtomicBool) -> Result<Option<Turn>, Error> {
         // `osd.traineddata`, which is not a language, comes with the program.
         let folder = self.program.parent().unwrap_or(Path::new("."));
         let image = pixels(page, cancel)?;
-        let said = self.run(&arguments(OsStr::new("-"), folder, page.dpi, &["--psm", "0"]), pnm(&image), page, MAX_ANSWER, cancel)?;
+        let said = self.run(&arguments(folder, page.dpi, &["--psm", "0"]), pnm(&image), page, cancel)?;
         if !said.status.success() && said.err.contains("Too few characters") {
             return Ok(None);
         }
         let turn = turned(&String::from_utf8_lossy(&self.good(said)?)).ok_or_else(|| failed("not how a page is turned"))?;
         log!("ocr engine: {turn:?}");
         Ok((turn.confidence >= SURE).then_some(turn))
-    }
-
-    /// `run` for the text of a page, its answer good (`good`).
-    fn answer(&self, input: Input, page: Page, (folder, names): (&Path, &str), settings: &[&str], most: u64, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
-        let file = match input {
-            Input::Pixels(..) => OsStr::new("-"),
-            Input::File(path) => path.as_os_str(),
-        };
-        let more: Vec<&str> = ["-l", names].into_iter().chain(settings.iter().flat_map(|s| ["-c", s])).collect();
-        self.good(self.run(&arguments(file, folder, page.dpi, &more), input, page, most, cancel)?)
     }
 
     /// The answer of an engine that did all it was asked, by all it says.
@@ -248,13 +192,12 @@ impl Engine {
         Ok(said.out)
     }
 
-    /// The engine started with `args` on `input`, and waited for. Stopped when `cancel` says so, past
-    /// its time (`wait`), or past `most` bytes of answer.
-    fn run(&self, args: &[OsString], input: Input, page: Page, most: u64, cancel: &AtomicBool) -> Result<Said, Error> {
+    /// The engine started with `args` on the picture, and waited for. Stopped when `cancel` says so, past
+    /// its time (`wait`), or past `MAX_ANSWER` bytes.
+    fn run(&self, args: &[OsString], (header, pixels): Pnm, page: Page, cancel: &AtomicBool) -> Result<Said, Error> {
         let mut cmd = Command::new(&self.program);
         // Where the system's Tesseract has its languages: not ours.
-        cmd.args(args).env_remove("TESSDATA_PREFIX").stderr(Stdio::piped()).stdout(Stdio::piped());
-        cmd.stdin(if matches!(input, Input::Pixels(..)) { Stdio::piped() } else { Stdio::null() });
+        cmd.args(args).env_remove("TESSDATA_PREFIX").stdin(Stdio::piped()).stderr(Stdio::piped()).stdout(Stdio::piped());
         // It dies with this thread, has no more memory than `cap`, leaves no core dump, opens no console.
         crate::occt_engine::held(&mut cmd, self.cap);
         let stop = Stop { cancel, start: Instant::now(), wait: (self.wait)(count(page.image)) };
@@ -266,16 +209,14 @@ impl Engine {
             #[cfg(windows)]
             job,
         };
-        let (stdin, stdout, stderr) = (engine.child.stdin.take(), engine.child.stdout.take().expect("piped"), engine.child.stderr.take().expect("piped"));
+        let (mut stdin, stdout, stderr) = (engine.child.stdin.take().expect("piped"), engine.child.stdout.take().expect("piped"), engine.child.stderr.take().expect("piped"));
         // All three at once: one that waits for the other would stop them both.
         std::thread::scope(|s| {
-            if let (Some(mut to), Input::Pixels(header, pixels)) = (stdin, input) {
-                // An error is an engine that has ended: its end says why.
-                s.spawn(move || to.write_all(header.as_bytes()).and_then(|()| to.write_all(pixels)));
-            }
+            // An error is an engine that has ended: its end says why.
+            s.spawn(move || stdin.write_all(header.as_bytes()).and_then(|()| stdin.write_all(pixels)));
             let err = s.spawn(move || said_aside(stderr));
             let (tx, answer) = std::sync::mpsc::channel();
-            s.spawn(move || tx.send(up_to(stdout, most)));
+            s.spawn(move || tx.send(up_to(stdout, MAX_ANSWER)));
             let ended = until_its_end(&mut engine, &answer, &stop);
             if ended.is_err() {
                 // Now, not once the threads have ended: they read until it does.
@@ -355,10 +296,10 @@ fn one_space(text: &str) -> String {
     one
 }
 
-/// The engine's arguments: `input` read, the answer on its standard output, the languages in `folder`.
-fn arguments(input: &OsStr, folder: &Path, dpi: u32, more: &[&str]) -> Vec<OsString> {
+/// The engine's arguments: its standard input read, the answer on its output, the languages in `folder`.
+fn arguments(folder: &Path, dpi: u32, more: &[&str]) -> Vec<OsString> {
     let dpi = dpi.clamp(1, 1_000_000).to_string();
-    let first = [input, OsStr::new("-"), OsStr::new("--tessdata-dir"), folder.as_os_str(), OsStr::new("--dpi"), OsStr::new(&dpi)];
+    let first = [OsStr::new("-"), OsStr::new("-"), OsStr::new("--tessdata-dir"), folder.as_os_str(), OsStr::new("--dpi"), OsStr::new(&dpi)];
     first.into_iter().chain(more.iter().map(OsStr::new)).map(OsStr::to_owned).collect()
 }
 
@@ -405,25 +346,9 @@ fn pixels<'a>(page: Page<'a>, cancel: &AtomicBool) -> Result<Cow<'a, DynamicImag
 }
 
 /// `image` (`pixels`) as a PNM: nothing to compress, and nothing copied.
-fn pnm(image: &DynamicImage) -> Input<'_> {
+fn pnm(image: &DynamicImage) -> Pnm<'_> {
     let kind = if image.color().has_color() { 6 } else { 5 };
-    Input::Pixels(format!("P{kind}\n{} {}\n255\n", image.width(), image.height()), image.as_bytes())
-}
-
-/// `image` (`pixels`) as a PNG, whose compressed pixels the PDF takes as they are: compressed as the
-/// pictures saved as PDF.
-fn png(image: &DynamicImage) -> Result<Vec<u8>, Error> {
-    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-    let mut file = Vec::new();
-    image.write_with_encoder(PngEncoder::new_with_quality(&mut file, CompressionType::Level(6), FilterType::Adaptive)).map_err(failed)?;
-    Ok(file)
-}
-
-/// Whether the file `jpeg` shows in a PDF what `image`, decoded from it, is: as large, not turned by
-/// its EXIF, which a PDF does not read, and of a kind every reader has (`plain_jpeg`: the engine makes
-/// no PDF of a CMYK one).
-fn goes_as_it_is(jpeg: &[u8], image: &DynamicImage) -> bool {
-    crate::encode::pdf::plain_jpeg(jpeg).is_some_and(|(size, _)| size == [image.width(), image.height()]) && crate::transform::exif_turn(jpeg).is_none()
+    (format!("P{kind}\n{} {}\n255\n", image.width(), image.height()), image.as_bytes())
 }
 
 /// Whether the `layer` of a page (`text_layer`) has a text: one without is a PDF all the same. Its
@@ -447,28 +372,6 @@ pub(crate) fn has_words(layer: &[u8]) -> bool {
         }
     }
     !known
-}
-
-/// A picture in a file of its own for the engine, only the user's, gone when dropped.
-struct Picture {
-    path: PathBuf,
-    len: u64,
-}
-
-impl Picture {
-    fn new(ext: &str, bytes: &[u8]) -> Result<Picture, Error> {
-        let local = |e: std::io::Error| ("error-detail", e.to_string());
-        let (path, mut file) = crate::temp_file::create(&temp_prefix(), ext).map_err(local)?;
-        let picture = Picture { path, len: bytes.len() as u64 };
-        file.write_all(bytes).map_err(local)?;
-        Ok(picture)
-    }
-}
-
-impl Drop for Picture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
 }
 
 /// `pdf`, if it is there from its start to its end.

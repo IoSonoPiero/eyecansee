@@ -16,7 +16,7 @@ fn never() -> AtomicBool {
 /// What goes on the engine's standard input for `image`.
 fn sent(image: &DynamicImage) -> Vec<u8> {
     let given = pixels(Page { image, dpi: 300 }, &never()).unwrap();
-    let Input::Pixels(header, pixels) = pnm(&given) else { unreachable!() };
+    let (header, pixels) = pnm(&given);
     [header.as_bytes(), pixels].concat()
 }
 
@@ -78,43 +78,6 @@ fn a_layer_with_words() {
     assert!(has_words(b"%PDF-1.5\nmade up\n%%EOF\n") && has_words(&layer("another content")));
 }
 
-/// The JPEG of `image` by our own encoder, with the EXIF orientation `turned`.
-pub(crate) fn jpeg(image: &DynamicImage, turned: Option<u16>) -> Vec<u8> {
-    use image::ImageEncoder;
-    let mut file = Vec::new();
-    let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut file);
-    if let Some(o) = turned {
-        // A TIFF of one entry: Orientation, SHORT, 1.
-        let mut exif = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".to_vec();
-        exif.extend(o.to_be_bytes());
-        exif.extend([0; 6]);
-        encoder.set_exif_metadata(exif).unwrap();
-    }
-    image.write_with_encoder(encoder).unwrap();
-    file
-}
-
-/// A JPEG goes into the PDF as it is only when a PDF shows it as it is seen: not one turned by its
-/// EXIF (also by half a turn, which leaves the size), of another size, CMYK, or not a JPEG.
-#[test]
-fn which_jpeg_goes_as_it_is() {
-    for image in [grey(40, 24), DynamicImage::ImageRgb8(grey(40, 24).to_rgb8())] {
-        assert!(goes_as_it_is(&jpeg(&image, None), &image));
-        assert!(goes_as_it_is(&jpeg(&image, Some(1)), &image));
-        for turned in [2, 3, 6, 8] {
-            assert!(!goes_as_it_is(&jpeg(&image, Some(turned)), &image), "turned {turned}");
-        }
-        assert!(!goes_as_it_is(&jpeg(&image, None), &grey(24, 40)));
-    }
-    let image = DynamicImage::ImageRgb8(grey(40, 24).to_rgb8());
-    let mut four = jpeg(&image, None);
-    let (_, at, _) = crate::jpeg_segments::segments(&four).into_iter().find(|s| s.0 == 0xC0).unwrap();
-    four[at + 9] = 4;
-    assert!(!goes_as_it_is(&four, &image), "four colours");
-    assert!(!goes_as_it_is(b"/home/somebody/list.txt\n", &image));
-    assert!(!goes_as_it_is(&[], &image));
-}
-
 /// What `--psm 0` says, as Tesseract 5.5.6 writes it.
 #[test]
 fn how_a_page_is_turned_read() {
@@ -133,17 +96,6 @@ fn a_pdf_cut_short() {
     }
 }
 
-/// What a copy of the app closed by force left goes at the next start.
-#[test]
-fn the_pictures_have_their_names() {
-    let picture = Picture::new("png", b"made up").unwrap();
-    let path = picture.path.clone();
-    assert!(path.file_name().unwrap().to_string_lossy().starts_with(&temp_prefix()));
-    assert_eq!(std::fs::read(&path).unwrap(), b"made up");
-    drop(picture);
-    assert!(!path.exists());
-}
-
 /// Without the engine, which the tests never have: said as such.
 #[test]
 fn no_engine() {
@@ -151,8 +103,7 @@ fn no_engine() {
         return;
     }
     assert!(!available());
-    let image = grey(8, 8);
-    assert_eq!(turn(Page { image: &image, dpi: 300 }, &never()), Err((MISSING, String::new())));
+    assert_eq!(Engine::here().map(drop), Err((MISSING, String::new())));
 }
 
 /// With the pretend engine, on Linux, where it is held in with `pre_exec`.
@@ -169,24 +120,29 @@ pub(crate) mod fake {
         pub(crate) engine: Engine,
     }
 
+    /// `program` is now the pretend engine that runs `script`, whose `$D` is `dir`.
+    pub(crate) fn put(program: &Path, dir: &Path, script: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(program, format!("#!/bin/sh\n[ \"$1\" = ready ] && exit\nD='{}'\n{script}", dir.display())).unwrap();
+        std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // A program just written can be "busy" (ETXTBSY) for a moment while another test's
+        // thread starts a program: wait until it runs.
+        let busy = Wait::new();
+        while let Err(e) = Command::new(program).arg("ready").status() {
+            assert_eq!(e.raw_os_error(), Some(libc::ETXTBSY), "{e}");
+            busy.check(|| format!("{} not busy any more", program.display()));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     impl Fake {
         pub(crate) fn new(name: &str, script: &str) -> Fake {
-            use std::os::unix::fs::PermissionsExt;
             let dir = Scratch::new(&format!("eyecansee-ocr-engine-{name}"));
             let program = dir.join("tesseract");
-            std::fs::write(&program, format!("#!/bin/sh\n[ \"$1\" = ready ] && exit\nD='{}'\n{script}", dir.display())).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            put(&program, &dir, script);
             std::fs::create_dir(dir.join("script")).unwrap();
             for language in ["ita", "script/Latin"] {
                 std::fs::write(dir.join(format!("{language}.traineddata")), b"not a real one").unwrap();
-            }
-            // A program just written can be "busy" (ETXTBSY) for a moment while another test's
-            // thread starts a program: wait until it runs.
-            let busy = Wait::new();
-            while let Err(e) = Command::new(&program).arg("ready").status() {
-                assert_eq!(e.raw_os_error(), Some(libc::ETXTBSY), "{e}");
-                busy.check(|| format!("{} not busy any more", program.display()));
-                std::thread::sleep(Duration::from_millis(10));
             }
             Fake { dir, engine: Engine { program, cap: MEMORY_CAP, wait } }
         }
@@ -198,10 +154,6 @@ pub(crate) mod fake {
 
         fn text(&self) -> Result<String, Error> {
             self.text_in(&["ita"], &grey(8, 8), &never())
-        }
-
-        fn searchable(&self, image: &DynamicImage, jpeg: Option<&[u8]>) -> Result<Vec<u8>, Error> {
-            self.engine.searchable(Page { image, dpi: 150 }, jpeg, Languages { folder: &self.dir, names: &["ita".into()] }, &never())
         }
 
         fn turn(&self) -> Result<Option<Turn>, Error> {
@@ -352,26 +304,6 @@ pub(crate) mod fake {
         assert!(f.said("args").ends_with("-c tessedit_create_pdf=1 -c textonly_pdf=1\n"), "{}", f.said("args"));
         let f = Fake::new("layer-cut", "cat > /dev/null\nprintf '%%PDF-1.5\\nmade up'\n");
         assert_eq!(layer(&f).unwrap_err().0, FAILED);
-    }
-
-    /// The picture goes to the engine in a file of ours, gone afterwards: the JPEG as it is, or the
-    /// pixels in a PNG, when there is none or it is turned.
-    #[test]
-    fn a_searchable_pdf() {
-        let f = Fake::new("searchable", "echo \"$1\" > \"$D/path\"\ncp \"$1\" \"$D/picture\"\nprintf '%%PDF-1.5\\n%%%%EOF\\n'\n");
-        let image = grey(40, 24);
-        let given = |with: Option<&[u8]>| {
-            f.searchable(&image, with).unwrap();
-            assert!(!Path::new(f.said("path").trim()).exists(), "left: {}", f.said("path"));
-            std::fs::read(f.dir.join("picture")).unwrap()
-        };
-        let as_it_is = jpeg(&image, None);
-        assert_eq!(given(Some(&as_it_is)), as_it_is);
-        for with in [None, Some(&jpeg(&image, Some(3))[..])] {
-            let png = given(with);
-            assert_eq!(image::guess_format(&png).unwrap(), image::ImageFormat::Png);
-            assert_eq!(image::load_from_memory(&png).unwrap(), image);
-        }
     }
 
     /// Turned, sure enough or not, and too little text to say; the file that tells it is next to
