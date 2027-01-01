@@ -120,8 +120,8 @@ async fn left_out(from: &Store, src: &str, e: Error, p: &Progress) -> Result<(),
 /// on; an error when it stops there.
 pub(super) async fn not_copied(op: &Store, from: &str, (to, dest): (&Store, &str), fail: Fail, p: &Progress) -> Result<(), Error> {
     match fail {
-        // The trash refused the file it would replace (#377).
-        Fail::Stop(e) if e.0 == crate::fault::REPLACED_TRASH => p.not_replaced.lock().unwrap().push((from.to_string(), dest.to_string(), e)),
+        // The trash refused the file it would replace (#377), or that one changed meanwhile (INCSOS).
+        Fail::Stop(e) if [crate::fault::REPLACED_TRASH, crate::replace::seen::CHANGED].contains(&e.0) => p.not_replaced.lock().unwrap().push((from.to_string(), dest.to_string(), e)),
         Fail::Stop(e) if left_to_say((from, dest), &e, p) => {}
         // Told before a byte (`fat::fits`): the other files are copied; alone, the copy stops, as when
         // the disk refused it.

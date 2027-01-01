@@ -239,7 +239,14 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
     let named = |paths: &[String]| paths.iter().map(|path| Entry::below(from, path)).collect::<Vec<_>>();
     let failing = |top: &str, path: &str, why: String, (id, detail): &source::Error| Entry { why, whole: Some(format!("{path}: {}", past_name(source::name(path), &i18n.error(id, detail)).replace('\n', " "))), ..Entry::below(top, path) };
     // Not replaced (#377): the file there, and why; the whole sentence in Copy.
+    let (changed, kept): (Vec<_>, Vec<_>) = kept.iter().partition(|(_, _, e)| e.0 == crate::replace::seen::CHANGED);
     let kept = kept.iter().map(|(_, dest, e)| failing(into, dest, i18n.why_under(e.0, e.1.split_once('\u{1}').map_or(e.1.as_str(), |(_, raw)| raw)), e));
+    // Changed since the answer (INCSOS): the sentence of a save, from after the name it begins with.
+    let after_name = |(id, name): &source::Error| {
+        let said = i18n.error(id, name);
+        said.split_once(name.as_str()).map_or(said.as_str(), |(_, rest)| rest).trim_start_matches(|c: char| !c.is_alphanumeric()).trim_end_matches('.').to_string()
+    };
+    let changed = changed.iter().map(|(_, dest, e)| failing(into, dest, after_name(e), e)).collect();
     let folder = failed.iter().any(|(path, _)| path.ends_with('/'));
     // No original stayed where it was when all of them went away (D437); `count` says it already.
     let failed_why = if count.is_some() || failed.iter().all(|(_, e)| source::is_gone(e)) { "" } else { "copy-failed-why" };
@@ -263,6 +270,7 @@ pub(crate) fn transfer_notice(i18n: &crate::i18n::I18n, cut: bool, to: [&str; 2]
     ];
     // The one count follows what was done; the files not replaced come last.
     parts.insert(if listed { 0 } else { parts.len() - 1 }, failed);
+    parts.push(Part::of(i18n, "not-replaced-heading", "copy-failed-why", changed));
     // On top what the copy says without a list: done (#356), or stopped (audit F.6 (b)).
     let to = in_folder(to, |dir| match r {
         Ok(()) => ended_lines(i18n, &done, dir),
@@ -622,6 +630,30 @@ mod tests {
             let text = plain(&n.text);
             assert!(n.warning && text.contains(heading) && text.contains("- b/x.jpg: Permission denied"), "{text}");
             assert!(n.copy.unwrap().contains("b/x.jpg: \"x.jpg\""), "the whole sentence in Copy");
+        }
+    }
+
+    /// INCSOS: a file there changed after the answer, and not replaced: under the same heading, never
+    /// with the words of the trash, which has nothing to do with it; beside one the trash refused,
+    /// each with its own sentence.
+    #[test]
+    fn files_changed_and_not_replaced_told() {
+        for (lang, why, stayed, trash) in [
+            ("en", "- b/x.jpg: has changed in the meantime: nothing was saved", "The original stayed where it was.", "trash"),
+            ("it", "- b/x.jpg: nel frattempo è cambiato: non è stato salvato niente", "L'originale è rimasto dov'era.", "cestino"),
+        ] {
+            let p = crate::transfer::Progress::default();
+            p.not_replaced.lock().unwrap().push(("a/x.jpg".into(), "b/x.jpg".into(), ("save-changed-meanwhile", "x.jpg".into())));
+            let told = || super::transfer_notice(&crate::i18n::I18n::new(lang), false, ["/b/"; 2], &Ok(()), &p).unwrap();
+            // In Copy the whole sentence, which begins with the name.
+            let (text, copy) = (plain(&told().text), told().copy.unwrap());
+            assert!(copy.contains("b/x.jpg: x.jpg "), "{copy}");
+            for said in [&text, &copy.replace("b/x.jpg: x.jpg ", "b/x.jpg: ")] {
+                assert!(said.contains(why) && said.contains(stayed) && !said.contains(trash), "{said}");
+            }
+            p.not_replaced.lock().unwrap().push(("a/y.jpg".into(), "b/y.jpg".into(), (crate::fault::REPLACED_TRASH, "y.jpg\u{1}Permission denied".into())));
+            let text = plain(&told().text);
+            assert!(text.contains(why) && text.contains("- b/y.jpg: Permission denied") && text.matches(trash).count() == 1, "{text}");
         }
     }
 

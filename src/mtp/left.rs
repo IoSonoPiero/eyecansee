@@ -335,7 +335,20 @@ impl Phone {
     pub(crate) async fn size_and_date_of(&self, path: &str) -> Result<(u64, String), Error> {
         let (storage, handle) = self.locate(path).await?;
         let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
-        let info = self.queued_on("size", path, handle, storage.get_object_info(handle)).await.map_err(error)?;
+        let info = match self.queued_on("size", path, handle, storage.get_object_info(handle)).await {
+            // Another object has its name by now: looked for again once, as when a file is read
+            // (`read_with`), or it would pass for gone.
+            Err(e) if e.is_stale_handle() => {
+                if !self.dead(path, handle) {
+                    self.forget_all();
+                }
+                let (storage, handle) = self.locate(path).await?;
+                let handle = handle.ok_or((NOT_FOUND, path.to_string()))?;
+                self.queued_on("size", path, handle, storage.get_object_info(handle)).await
+            }
+            info => info,
+        };
+        let info = info.map_err(error)?;
         Ok((info.size, info.modified.map(phone_modified).unwrap_or_default()))
     }
 

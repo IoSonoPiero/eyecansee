@@ -223,6 +223,11 @@ async fn no_link(op: &Store, new: &str) -> Result<(), source::Error> {
 ///   the hidden name of a save's original: one left by a save cut short may be the only copy of
 ///   the image as it was, and a paste never touches it (issue #91).
 async fn put_in_place(op: &Store, new: &str, path: &str, old: &str) -> Result<(), source::Error> {
+    // Of a paste: changed since the answer, `path` stays (INCSOS).
+    if let Err(e) = seen::asked().still(path, op.stamp(path)).await {
+        let _ = op.delete(new, source::Deletion::Permanent).await;
+        return Err(e);
+    }
     let r = match op {
         Store::Sftp(server) => server.rename_over(new, path).await,
         Store::Ftp(server) => server.rename_over(new, path).await,

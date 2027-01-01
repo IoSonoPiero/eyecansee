@@ -717,6 +717,12 @@ impl Phone {
         }
         // Cancelled: the copy went with the hidden folder, and the item stays.
         self.copy_aside(path, &new, cancel).await?;
+        // Changed since the answer, the item stays (INCSOS).
+        let now = async { self.size_and_date_of(dest).await.map(|(size, modified)| source::stamp::Stamp { size: Some(size), modified }) };
+        if let Err(e) = crate::replace::seen::asked().still(dest, now).await {
+            let _ = self.delete(&new).await;
+            return Err(e);
+        }
         self.put_in_place(&new, dest).await
     }
 

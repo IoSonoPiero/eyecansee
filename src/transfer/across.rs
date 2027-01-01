@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use super::item::{copy_until, original_date, outcome};
 use super::left_out::Fail;
 use super::through_pc::{BIG, storage};
-use super::{Clip, List, Planned, Progress};
+use super::{Clip, List, Planned, Progress, asked};
+use crate::replace::seen::given;
 use crate::replaced::Renamed;
 use crate::source::arrived::NOT_WHOLE;
 use crate::source::{Deletion, Store, name, parent};
@@ -168,7 +169,7 @@ fn after_their_photos(list: List, together: bool) -> (List, HashMap<String, Vec<
 }
 
 /// Whether a photo of the sidecar `src` was left out of the move: the sidecar stays with it, told
-/// for the same reason.
+/// for the same reason; one of a photo not replaced (INCSOS) is not told, as in `copy_item`.
 fn photo_stayed(src: &str, p: &Progress) -> bool {
     let its = |photo: &str| parent(photo) == parent(src) && crate::sidecar::names(photo).iter().any(|n| n == src);
     let why = p.failed.lock().unwrap().iter().find(|(photo, _)| its(photo)).map(|(_, e)| e.clone());
@@ -176,7 +177,7 @@ fn photo_stayed(src: &str, p: &Progress) -> bool {
         p.failed.lock().unwrap().push((src.to_string(), e));
     } else if p.refused.lock().unwrap().iter().any(|photo| its(photo)) {
         p.refused.lock().unwrap().push(src.to_string());
-    } else {
+    } else if !p.not_replaced.lock().unwrap().iter().any(|(photo, _, _)| its(photo)) {
         return false;
     }
     log!("move: {src:?} stays with its photo");
@@ -188,6 +189,8 @@ fn photo_stayed(src: &str, p: &Progress) -> bool {
 /// gone, only `Way::in_place`, where the file it replaces goes once it has its name
 /// (`renames::renamed_over`); one the phone does not move is copied.
 pub(super) async fn file(clip: &Clip, src: &str, (to, dest, mut existed): (&Store, &str, Option<bool>), size: u64, way: Way, p: &Progress) -> Result<Went, Fail> {
+    #[cfg(test)]
+    asked::turn(dest);
     if way.in_place {
         let there = match existed {
             Some(there) => there,
@@ -204,11 +207,18 @@ pub(super) async fn file(clip: &Clip, src: &str, (to, dest, mut existed): (&Stor
     let dated = clip.cut && same_phone(clip, to) && p.dates.of(src).is_some();
     let never = Arc::new(AtomicBool::new(false));
     let cancel = if way.follows { &never } else { &p.cancel };
-    match dated {
-        true if size < BIG => copy(to, src, (dest, existed), size, cancel, p).await.map(|()| Went::Copied),
-        true => super::through_pc::copy(&clip.op, src, (to, dest, existed), size, cancel, p).await,
-        false => copy_until(&clip.op, src, (to, dest, existed), size, cancel, p).await,
+    let went = async {
+        match dated {
+            true if size < BIG => copy(to, src, (dest, existed), size, cancel, p).await.map(|()| Went::Copied),
+            true => super::through_pc::copy(&clip.op, src, (to, dest, existed), size, cancel, p).await,
+            false => copy_until(&clip.op, src, (to, dest, existed), size, cancel, p).await,
+        }
+    };
+    let went = Box::pin(given(asked::of(dest, p).0, went)).await;
+    if went.is_ok() {
+        asked::replaced(dest, p);
     }
+    went
 }
 
 /// `src` of a phone to `dest` of the same phone (`existed`: whether something is there), its `size`
