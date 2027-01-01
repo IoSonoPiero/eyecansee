@@ -428,13 +428,14 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
             }
         };
         let (src, dest, ..) = item;
-        if !src.is_empty() && copied.contains(src) {
+        if !src.is_empty() && copied.iter().any(|(from, _)| from == src) {
             p.made.lock().unwrap().push(dest.clone());
-            // A folder merged into one there: its files and folders made were told one by one.
-            if !(item.2 && src.ends_with('/')) {
-                p.arrived(src, dest);
+            // The files, and a folder merged into one there, were told as they arrived.
+            if src.ends_with('/') && !item.2 {
+                p.folder_arrived((src, dest), clip.cut, &copied);
             }
         }
+        let copied: Vec<String> = copied.into_iter().map(|(from, _)| from).collect();
         // Moved between devices: the original goes only once all of it has been copied, its
         // sidecars after it (`originals::Sides`: a photo that stays keeps them); of a folder only
         // what was copied (`originals`). A folder with an item left out because of its name stays
@@ -442,7 +443,6 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
         // A photo not copied (`failed`) stays, with its sidecars.
         let photo_failed = !src.is_empty() && !src.ends_with('/') && !copied.contains(src);
         if clip.cut && left_below(src, p) {
-            p.stayed(src);
             p.only_copied(true, before);
         }
         if clip.cut && !left_below(src, p) && !photo_failed {

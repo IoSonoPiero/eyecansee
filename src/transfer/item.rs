@@ -14,8 +14,9 @@ use crate::thumbcache;
 
 /// Copies one item of the plan, `list`: everything of it (`paste`), the photo's sidecars last.
 /// Returns what of it was copied, its sidecars apart: the item, and below a folder each folder and
-/// file found, as `originals::delete` wants them; not the files the phone moved (`across::file`).
-pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec<(String, String, u64)>, there: &mut Present, p: &Progress) -> Result<Vec<String>, Error> {
+/// file found, as `originals::delete` wants them, with where to; not the files the phone moved
+/// (`across::file`).
+pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec<(String, String, u64)>, there: &mut Present, p: &Progress) -> Result<Vec<(String, String)>, Error> {
     let (src, _, exists, sides) = item;
     let merging = src.ends_with('/') && *exists;
     let (mut couples, list) = across::Couples::new(clip, to, item, list);
@@ -81,7 +82,8 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec
             };
             stopping |= went == Went::Last;
             couples.arrived(&from);
-            arrived(clip, to, (&from, &dest, size), (existed, went == Went::Moved), (merging, i >= photos), p);
+            let alone = merging || !src.ends_with('/') && went != Went::Moved;
+            arrived(clip, to, (&from, &dest, size), (existed, went == Went::Moved), (alone, i >= photos), p);
             went == Went::Moved
         };
         p.touched.lock().unwrap().push(parent(&dest));
@@ -89,7 +91,7 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec
         if moved {
             p.in_place.lock().unwrap().insert(from);
         } else if i < photos {
-            copied.push(from);
+            copied.push((from, dest));
         }
     }
     if stopping { Err(CANCELLED) } else { Ok(copied) }
@@ -98,14 +100,15 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec
 /// The file `from` of `size` bytes is whole as `dest` (`existed`: whether something may have been
 /// there), copied or `moved` by the phone: told to the counts, to what deletes the originals and to
 /// Undo. `side`: a sidecar of the photo of the plan.
-fn arrived(clip: &Clip, to: &Store, (from, dest, size): (&str, &str, u64), (existed, moved): (Option<bool>, bool), (merging, side): (bool, bool), p: &Progress) {
+fn arrived(clip: &Clip, to: &Store, (from, dest, size): (&str, &str, u64), (existed, moved): (Option<bool>, bool), (alone, side): (bool, bool), p: &Progress) {
     p.cut_in_a_row.store(0, Ordering::Relaxed);
     if clip.cut && !moved {
         p.last.sent(from, size, (to, dest, existed != Some(false)));
     }
     keep_thumbnail(thumbcache::stored(&clip.base, from), dest, Some(size));
-    // Undo (#377): the files of a merge one by one, the sidecars of a photo after it.
-    if merging || side {
+    // Undo (#377): the files of a merge one by one, and a photo before its sidecars: stopped between them, it
+    // goes back all the same (SPANN).
+    if alone || side {
         p.arrived(from, dest);
     }
     if !side {

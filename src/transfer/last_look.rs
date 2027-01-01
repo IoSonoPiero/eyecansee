@@ -8,14 +8,14 @@
 //! nothing here. The originals of this computer: `originals::remove_file`, by their size and by the date
 //! they had before they were read (`Last::read_now`).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
 use super::{Clip, Progress, originals, parent};
 use crate::fault::{FILE_CHANGED, FILE_GREW, FILE_SHRANK};
-use crate::file_undo::Did;
+use crate::file_undo::{Did, Originals};
 use crate::replaced::{Away, Trash};
 use crate::source::{Deletion, Error, NO_TRUE_SIZE, NOT_FOUND, Store, name};
 
@@ -47,6 +47,8 @@ pub struct Last {
     listed: Mutex<Option<(String, HashMap<String, u64>)>>,
     /// The originals found changed, not handled yet (`changed`).
     changed: Mutex<Vec<(String, Error)>>,
+    /// The originals that went, files and folders, for Undo.
+    gone: Mutex<HashSet<String>>,
 }
 
 /// What an original is like since it was copied.
@@ -85,6 +87,16 @@ impl Last {
         let was = self.here.lock().unwrap().get(path).copied();
         let (Some(was), Some(file)) = (was, from.local_file(path)) else { return false };
         date_of(file).await.is_some_and(|now| now != was)
+    }
+
+    /// The original `path`, a file or a folder, was deleted by the move.
+    pub(super) fn gone(&self, path: &str) {
+        self.gone.lock().unwrap().insert(path.to_string());
+    }
+
+    /// What Undo is told of the originals.
+    pub(crate) fn originals(&self) -> Originals {
+        Originals { copied: self.sent.lock().unwrap().keys().cloned().collect(), gone: self.gone.lock().unwrap().clone() }
     }
 
     /// The bytes that arrived of `path`.
@@ -324,7 +336,7 @@ pub(super) async fn take_back(to: &Store, path: &str, p: &Progress) -> bool {
         None => true,
     };
     p.did.lock().unwrap().retain(|d| match d {
-        Did::Item { from, to } => from != path || to != dest,
+        Did::Item { from, to } | Did::Part { from, to } => from != path || to != dest,
         // Still in the trash: Undo brings it back.
         Did::Replaced { to, .. } => !back || to != dest,
         _ => true,

@@ -4,7 +4,7 @@
 //! computer, the server a made-up name.
 
 use super::*;
-use crate::file_undo::{Last, Undoing, Why, seal, undo};
+use crate::file_undo::{Last, Report, Undoing, seal, undo};
 use crate::source::Deletion;
 use crate::source::arrived::{LATE, NOT_WHOLE};
 
@@ -198,8 +198,58 @@ fn half_moved_then_moved_again_into_gvfs_goes_beside() {
     assert_eq!(d.names(&format!("{to}/f/a")), ["0.jpg", "1.jpg"], "copied by the first");
 }
 
+/// The undo of the move of `paths` that ended with `p`, the copies deleted.
+fn undone(d: &Folders, paths: &[&str], p: &Progress) -> Report {
+    let clip = Clip { op: d.store("from"), base: "test-spg-a://".into(), paths: paths.iter().map(|p| p.to_string()).collect(), cut: true, text: String::new() };
+    rt().block_on(async {
+        seal(&clip, &d.store("to"), "test-spg-b://", p).await;
+        let Some(Last::Local(rec)) = p.undo.get().cloned() else { panic!("no undo") };
+        undo(rec, Some(Deletion::Permanent), Arc::new(Undoing::default())).await
+    })
+}
+
+/// SPANN: a photo copied over one there, stopped at its `.xmp`, whose name is taken meanwhile: Undo takes the
+/// copy away and the photo replaced comes back. It was neither put back nor named.
+#[test]
+fn spann_a_photo_stopped_at_its_xmp_gives_back_the_one_it_replaced() {
+    let d = made("undo-xmp");
+    d.write("from/y.jpg", b"made up y");
+    d.write("from/y.jpg.xmp", &vec![7; BIG]);
+    d.write("to/y.jpg", b"theirs");
+    let begun = |p: &Progress| p.files.load(Ordering::Relaxed) == 1;
+    let replaced = crate::replaced::Replaced::Into(Deletion::TrashFolder);
+    let (_, r, p) = rt().block_on(pasted_as(d.store("from"), &d.store("to"), (&["y.jpg"], true, replaced), begun, || d.write("to/y.jpg.xmp", b"another's")));
+    assert_eq!((r.unwrap_err().0, d.text("to/y.jpg").as_deref()), ("error-exists", Some("made up y")));
+    let report = undone(&d, &["y.jpg"], &p);
+    assert_eq!((report.left.len(), report.trashed), (0, 1), "{report:?}");
+    assert_eq!(["from/y.jpg", "to/y.jpg", "to/y.jpg.xmp"].map(|f| d.text(f)), ["made up y", "theirs", "another's"].map(|t| Some(t.to_string())));
+}
+
+/// SPANN: Cancel while the originals of a new folder go, some gone and the others not: Undo gives the
+/// folder back whole, each file once.
+#[test]
+fn spann_cancelled_while_the_originals_go_all_come_back() {
+    let d = Folders::new("undo-going");
+    let names: Vec<String> = (0..300).map(|i| format!("{i:03}.jpg")).collect();
+    names.iter().for_each(|n| d.write(&format!("from/f/{n}"), n.as_bytes()));
+    let begun = |p: &Progress| {
+        let some = p.removed.load(Ordering::Relaxed) > 0;
+        p.cancel.store(some, Ordering::Relaxed);
+        some
+    };
+    let (_, r, p) = rt().block_on(pasted(d.store("from"), &d.store("to"), &["f/"], true, begun, || {}));
+    assert_eq!(r.unwrap_err().0, "error-cancelled");
+    let stayed = d.names("from/f").len();
+    assert!(stayed > 0 && stayed < names.len(), "{stayed} stayed");
+    let report = undone(&d, &["f/"], &p);
+    assert_eq!((report.left.len(), report.done, report.trashed), (0, names.len(), stayed));
+    assert_eq!((d.names("from/f"), d.names("to")), (names.clone(), Vec::new()));
+    assert!(names.iter().all(|n| d.text(&format!("from/f/{n}")).as_ref() == Some(n)));
+}
+
 /// The move stopped, then undone: what had gone is back, no original of the folder is touched, and
-/// what was copied of it stays where it arrived; merged into a folder there, it is named.
+/// what was copied of it stays where it arrived; merged into a folder there, the copies go and the file
+/// they replaced comes back (SPANN).
 #[test]
 fn half_moved_then_undone_loses_nothing() {
     for merged in [false, true] {
@@ -209,19 +259,11 @@ fn half_moved_then_undone_loses_nothing() {
             d.write("to/f/a/0.jpg", b"theirs");
         }
         let (_, _, p) = stopped_at_the_video(&d, false);
-        let clip = Clip { op: d.store("from"), base: "test-spg-a://".into(), paths: PASTED.map(String::from).to_vec(), cut: true, text: String::new() };
-        let report = rt().block_on(async {
-            seal(&clip, &d.store("to"), "test-spg-b://", &p).await;
-            let Some(Last::Local(rec)) = p.undo.get().cloned() else { panic!("no undo") };
-            undo(rec, Some(Deletion::Permanent), Arc::new(Undoing::default())).await
-        });
+        let report = undone(&d, &PASTED, &p);
         all_there(&d, "from");
         assert_eq!(d.read("to/x.jpg"), None, "back, not twice");
-        assert_eq!(d.read("to/f/a/0.jpg"), Some(content("f/a/0.jpg")), "the copy is not lost either");
-        let why: Vec<&Why> = report.left.iter().map(|(_, w)| w).collect();
-        assert_eq!(why, if merged { vec![&Why::Taken, &Why::InTrash, &Why::Taken] } else { vec![] }, "{:?}", report.left);
-        if merged {
-            assert_eq!(d.text(&format!("to/f/a/{}/0.jpg", crate::source::TRASH_DIR)).as_deref(), Some("theirs"), "the file replaced");
-        }
+        assert_eq!((report.left.len(), report.trashed), (0, if merged { 2 } else { 0 }), "{report:?}");
+        assert_eq!(d.read("to/f/a/0.jpg"), Some(if merged { b"theirs".to_vec() } else { content("f/a/0.jpg") }));
+        assert_eq!(d.read("to/f/a/1.jpg").is_some(), !merged);
     }
 }

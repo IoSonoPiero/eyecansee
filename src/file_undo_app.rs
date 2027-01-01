@@ -233,7 +233,8 @@ impl App {
             return;
         }
         let (u, title) = (run.u.clone(), if run.rec.saved { "undo-saving-title" } else if run.rec.cut { "undo-moving-title" } else { "undo-copying-title" });
-        let (done, total) = (u.items.load(Ordering::Relaxed), u.total);
+        // A folder undone file by file (`in_part::split`) was counted as one.
+        let (done, total) = (u.items.load(Ordering::Relaxed).min(u.total), u.total);
         let (bytes, size) = (u.bytes.load(Ordering::Relaxed), u.size.load(Ordering::Relaxed));
         let fraction = if size > 0 { bytes as f32 / size as f32 } else { done as f32 / total.max(1) as f32 };
         let counts = self.i18n.t_args("undo-counts", &[("n", &done.to_string()), ("total", &total.to_string())]);

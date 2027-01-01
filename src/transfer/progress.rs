@@ -172,13 +172,12 @@ impl Progress {
         }
     }
 
-    /// The originals of the folder `from` left where they are by a move that copied it
-    /// (`file_undo::Did::Stayed`); nothing when the paste did nothing yet: there is nothing to undo.
-    pub(super) fn stayed(&self, from: &str) {
-        let mut did = self.did.lock().unwrap();
-        if !did.is_empty() {
-            did.push(crate::file_undo::Did::Stayed { from: from.to_string() });
-        }
+    /// The folder `from` arrived whole as `to`, a new one; `parts`: what a move (`cut`) copied of it, itself
+    /// first (`file_undo::Did::Part`).
+    pub(super) fn folder_arrived(&self, (from, to): (&str, &str), cut: bool, parts: &[(String, String)]) {
+        self.arrived(from, to);
+        let parts = parts.iter().filter(|_| cut).cloned();
+        self.did.lock().unwrap().extend(parts.map(|(from, to)| crate::file_undo::Did::Part { from, to }));
     }
 }
 

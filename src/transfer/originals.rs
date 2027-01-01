@@ -294,9 +294,17 @@ async fn remove_file(from: &Store, path: &str, p: &Progress) -> Result<bool, Err
         None => last_look::delete(from, path, p).await,
     };
     let e = match gone {
-        Ok(went) => return Ok(went),
+        Ok(went) => {
+            if went {
+                p.last.gone(path);
+            }
+            return Ok(went);
+        }
         Err(e) if e.0 == "error-cancelled" => return Err(e),
-        Err((NOT_FOUND, _)) if !from.there(path).await => return Ok(true),
+        Err((NOT_FOUND, _)) if !from.there(path).await => {
+            p.last.gone(path);
+            return Ok(true);
+        }
         Err(e) => e,
     };
     if source_gone(&e) {
@@ -416,6 +424,9 @@ async fn delete_folder(from: &Store, src: &str, copied: &[String], p: &Progress)
             let here: Vec<&str> = files.iter().filter(|f| parent(f) == *dir).map(|f| f.as_str()).collect();
             remove_folder(from, dir, &here, &walked, p).await?
         };
+        if gone {
+            p.last.gone(dir);
+        }
         went |= gone && dir == src;
     }
     Ok(went)
