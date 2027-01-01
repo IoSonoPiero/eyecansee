@@ -4058,6 +4058,10 @@ crypt-left-stopped = you cancelled: it is untouched
 crypt-left-not-empty = it still holds something
 crypt-left-refused = it is untouched, the system did not let it be destroyed: { $reason }
 crypt-left-ruined = it was already overwritten, but not deleted ({ $reason }): **use only the one in the encrypted file**, this one can be deleted.
+# The same, of one under its hidden name: it may be partly overwritten.
+crypt-hidden-changed = it changed in the meantime
+crypt-hidden-no-copy = the encrypted file is gone, or it changed
+crypt-hidden-refused = the system did not let it be destroyed: { $reason }
 # At a start, the originals of a destruction cut short that are still there (src/crypt_left.rs);
 # their paths come under it.
 crypt-start-title = { $n ->
@@ -4076,6 +4080,11 @@ crypt-start-left = { $n ->
 crypt-start-half = { $n ->
     [one] It may already be partly overwritten: trust only the encrypted file.
    *[other] They may already be partly overwritten: trust only the encrypted file.
+}
+# The same, when the encrypted file is not there or not whole.
+crypt-start-half-alone = { $n ->
+    [one] It may already be partly overwritten.
+   *[other] They may already be partly overwritten.
 }
 # When the encrypted file is not there or not whole: before the reason, and alone in the question
 # before deleting for good.

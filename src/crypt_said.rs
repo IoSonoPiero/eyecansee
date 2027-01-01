@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::crypt::{Decrypted, Error, Left, Phase, Promise, Skip, Why};
+use crate::crypt::{Decrypted, Error, Left, Phase, Promise, Remaining, Skip, Why};
 use crate::crypt_job::Done;
 use crate::i18n::I18n;
 use crate::notice_list::{Entry, Part, common_folder, told, with_guide};
@@ -164,8 +164,9 @@ fn skip(i18n: &I18n, why: &Skip) -> String {
 
 /// The originals of a destruction cut short that the user chose to delete, and are still there: with
 /// their whole paths, as in the window that asked. A hidden name alone tells nobody which file it is.
-pub(crate) fn still_there(i18n: &I18n, kept: &[(std::path::PathBuf, Left)]) -> Notice {
-    let part = Part::of(i18n, "crypt-left", "", kept.iter().map(|(p, why)| entry("", &p.to_string_lossy(), &left_why(i18n, why))).collect());
+pub(crate) fn still_there(i18n: &I18n, kept: &[(Remaining, Left)]) -> Notice {
+    let why = |f: &Remaining, why| if f.unreached() { left_why(i18n, why) } else { hidden_why(i18n, why) };
+    let part = Part::of(i18n, "crypt-left", "", kept.iter().map(|(f, left)| entry("", &f.path.to_string_lossy(), &why(f, left))).collect());
     with_guide(i18n, told(i18n, crate::crypt_left::title(i18n, kept.len()), ["", ""], vec![part]), HELP)
 }
 
@@ -187,6 +188,17 @@ fn left_why(i18n: &I18n, why: &Left) -> String {
         Left::NotEmpty => i18n.t("crypt-left-not-empty"),
         Left::Refused(e) => i18n.t_args("crypt-left-refused", &[("reason", &reason(i18n, e))]),
         Left::Ruined(e) => plain(&i18n.t_args("crypt-left-ruined", &[("reason", &md(&reason(i18n, e)))])),
+    }
+}
+
+/// `left_why` of one under its hidden name: it may be written over in part, so it is not said untouched,
+/// nor as the user left it (audit 30/12 R16.3).
+fn hidden_why(i18n: &I18n, why: &Left) -> String {
+    match why {
+        Left::Changed => i18n.t("crypt-hidden-changed"),
+        Left::NoCopy => i18n.t("crypt-hidden-no-copy"),
+        Left::Refused(e) => i18n.t_args("crypt-hidden-refused", &[("reason", &reason(i18n, e))]),
+        _ => left_why(i18n, why),
     }
 }
 

@@ -4066,6 +4066,10 @@ crypt-left-stopped = hai annullato: è intatto
 crypt-left-not-empty = contiene ancora qualcosa
 crypt-left-refused = è intatto, il sistema non l'ha lasciato distruggere: { $reason }
 crypt-left-ruined = è già stato sovrascritto, ma non cancellato ({ $reason }): **usa solo quello nel file cifrato**, questo si può eliminare.
+# The same, of one under its hidden name: it may be partly overwritten.
+crypt-hidden-changed = nel frattempo è cambiato
+crypt-hidden-no-copy = il file cifrato non c'è più, o è cambiato
+crypt-hidden-refused = il sistema non l'ha lasciato distruggere: { $reason }
 # At a start, the originals of a destruction cut short that are still there (src/crypt_left.rs);
 # their paths come under it.
 crypt-start-title = { $n ->
@@ -4084,6 +4088,11 @@ crypt-start-left = { $n ->
 crypt-start-half = { $n ->
     [one] Può essere già sovrascritto in parte: fidati solo del file cifrato.
    *[other] Possono essere già sovrascritti in parte: fidati solo del file cifrato.
+}
+# The same, when the encrypted file is not there or not whole.
+crypt-start-half-alone = { $n ->
+    [one] Può essere già sovrascritto in parte.
+   *[other] Possono essere già sovrascritti in parte.
 }
 # When the encrypted file is not there or not whole: before the reason, and alone in the question
 # before deleting for good.

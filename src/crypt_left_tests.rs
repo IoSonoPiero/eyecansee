@@ -197,7 +197,8 @@ fn the_only_copy_is_told_apart() {
     h.until(|a| a.notice.is_some(), "what was not deleted");
     assert_eq!(h.app.notice.as_ref().unwrap().title, title(&h.app.i18n, 2));
     let told = h.app.notice.as_ref().map(|n| (n.warning, crate::save_dialogs::plain(&n.text))).unwrap();
-    assert!(told.0 && told.1.contains("2 originals not destroyed") && told.1.contains(&h.app.i18n.t("crypt-left-no-copy")), "{}", told.1);
+    // Not said untouched: the window had just said that they may be overwritten (audit 30/12 R16.3).
+    assert!(told.0 && told.1.contains("2 originals not destroyed") && told.1.contains("the encrypted file is gone, or it changed") && !told.1.contains("untouched"), "{}", told.1);
     assert!(HIDDEN.iter().all(|n| dir.join(n).exists() && told.1.contains(&dir.join(n).display().to_string())), "{}", told.1);
     h.key(egui::Key::Escape);
     h.until(|a| a.crypt_left_asking(), "the window of the only copy");
@@ -205,7 +206,9 @@ fn the_only_copy_is_told_apart() {
     for (lang, one, alone) in [("en", "It is still on the disk, not encrypted, under a hidden name:", "It may be the only copy left:"), ("it", "È ancora sul disco, non cifrato, con un nome nascosto:", "Potrebbe essere l'unica copia rimasta:")] {
         let text = text(&h, lang);
         assert!(text.contains(one) && text.contains(alone), "{text}");
-        // No encrypted file to trust there.
+        // It may be written over in part here too, with no encrypted file to trust (audit 30/12 R15.3).
+        let half = if lang == "en" { "It may already be partly overwritten.\n" } else { "Può essere già sovrascritto in parte.\n" };
+        assert!(text.find(half).is_some_and(|at| at < text.find(one).unwrap()), "{text}");
         assert!(!text.contains("trust only") && !text.contains("fidati"), "{text}");
         let asked = crate::save_dialogs::plain(&asked(&I18n::new(lang), &h.app.crypt.left.windows[0]));
         assert!(asked.contains(&alone.replace(':', ".")), "{asked}");
