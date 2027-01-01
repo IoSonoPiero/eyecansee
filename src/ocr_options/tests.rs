@@ -55,6 +55,7 @@ impl Screen {
             if let egui::Shape::Text(t) = &c.shape
                 && c.clip_rect.intersects(t.visual_bounding_rect())
             {
+                assert!(!t.galley.elided, "cut: {:?}", t.galley.text());
                 self.texts.push(t.galley.text().to_string());
             }
         }
@@ -135,7 +136,11 @@ impl Screen {
     /// A click on the button `name` right after the last: of one in the same place, the second of a
     /// double click.
     fn again(&mut self, name: &str) {
-        let pos = self.center(name);
+        self.press(self.center(name));
+    }
+
+    /// A click on `pos`, a tenth of a second after what was before.
+    fn press(&mut self, pos: egui::Pos2) {
         let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
         self.now += 0.1;
         self.frame(vec![egui::Event::PointerMoved(pos)]);
@@ -159,6 +164,19 @@ impl Screen {
             self.key(egui::Key::Tab, false, false);
         }
         panic!("Tab does not reach {name:?}");
+    }
+
+    /// The names of the buttons in the order a screen reader goes through them.
+    fn read_out(&self) -> Vec<&str> {
+        let children: Vec<_> = self.nodes.iter().flat_map(|(_, n)| n.children()).collect();
+        let mut next: Vec<_> = self.nodes.iter().map(|(id, _)| id).filter(|id| !children.contains(id)).collect();
+        let mut names = Vec::new();
+        while let Some(id) = next.pop() {
+            let Some((_, n)) = self.nodes.iter().find(|(i, _)| i == id) else { continue };
+            names.extend(n.label().filter(|_| n.role() == accesskit::Role::Button));
+            next.extend(n.children().iter().rev());
+        }
+        names
     }
 
     fn says(&self, text: &str) -> bool {
@@ -237,7 +255,7 @@ fn a_language_comes_and_goes() {
     assert!(!s.says("Non si può togliere: serve a Bengalese."));
     // That download brought the new list: the English on the disk is now the older one.
     s.filter("inglese");
-    assert_eq!(s.buttons(), ["Togli Inglese, migliore", "Aggiorna Inglese, migliore"]);
+    assert_eq!(s.buttons(), ["Aggiorna Inglese, migliore", "Togli Inglese, migliore"]);
     s.click("Aggiorna Inglese, migliore");
     s.settle();
     assert_eq!(s.buttons(), ["Togli Inglese, migliore"]);
@@ -333,9 +351,17 @@ fn cancel_stops_a_language() {
     s.click("Scarica Alfabeto: Latino, veloce");
     s.settle();
     s.filter("ital");
-    assert_eq!(s.buttons(), [remove, update]);
+    assert_eq!(s.buttons(), [update, remove]);
     release.silence(&[file]);
-    let id = s.focus(update);
+    // From Update Tab goes to Remove, as a screen reader does.
+    assert_eq!(s.read_out(), [update, remove]);
+    s.focus(update);
+    s.key(egui::Key::Tab, true, false);
+    s.key(egui::Key::Tab, false, false);
+    let id = s.focus;
+    assert!(s.nodes.iter().any(|(i, n)| *i == id && n.label() == Some(remove)));
+    // Update gone, the keyboard is on Cancel.
+    s.focus(update);
     s.now += 1.0;
     s.key(egui::Key::Enter, true, false);
     s.key(egui::Key::Enter, false, false);
@@ -347,12 +373,41 @@ fn cancel_stops_a_language() {
         s.now += 0.1;
         s.key(egui::Key::Enter, true, true);
     }
-    assert_eq!((s.buttons(), s.focus, s.downloads.languages.len()), (vec![remove.to_string(), update.to_string()], id, 0));
+    assert_eq!((s.buttons(), s.focus, s.downloads.languages.len()), (vec![update.to_string(), remove.to_string()], id, 0));
     gone(&part);
     s.key(egui::Key::Enter, false, false);
     s.click(remove);
     s.settle();
     assert_eq!(s.buttons(), [download]);
+}
+
+/// A second click after Update, on it or on the place of Remove, neither cancels the download nor removes
+/// the older version; nor does one right after Cancel, where Remove is back.
+#[test]
+fn a_click_after_update_removes_nothing() {
+    let (l, release) = made_up("tab-update");
+    let mut s = Screen::open(l.including_day_1());
+    let (cancel, update, remove) = ("Annulla Italiano, veloce", "Aggiorna Italiano, veloce", "Togli Italiano, veloce");
+    s.filter("ital");
+    s.click("Scarica Italiano, veloce");
+    s.settle();
+    release.publish(&day_2(), SIGNED_2, 2);
+    // The new list arrives with another language.
+    s.filter("latin");
+    s.click("Scarica Alfabeto: Latino, veloce");
+    s.settle();
+    s.filter("ital");
+    release.silence(&["ita.fast.traineddata"]);
+    let places = [update, remove].map(|name| s.center(name));
+    for second in places {
+        s.click(update);
+        s.press(second);
+        assert_eq!((s.buttons(), s.downloads.languages.len()), (vec![cancel.to_string()], 1));
+        s.click(cancel);
+        s.press(places[1]);
+        s.settle();
+        assert_eq!((s.buttons(), s.downloads.languages.len()), (vec![update.to_string(), remove.to_string()], 0));
+    }
 }
 
 /// A click meant for Cancel that comes just as the download ends does not remove what has arrived.
@@ -473,6 +528,26 @@ fn the_engine_is_offered_while_it_is_missing() {
     assert!(h.visible("Cerca una lingua…"));
 }
 
+/// The longest names are whole, on two lines where one has no room for them, in their column and apart from
+/// each other; also as alphabets among the languages already here.
+#[test]
+fn long_names_are_whole() {
+    let (l, _release) = made_up("tab-long");
+    let mut s = Screen::open(l.including_day_1());
+    s.i18n = I18n::new("en");
+    for here in [false, true] {
+        s.tab.here = here.then(|| vec!["script-HanS_vert", "script-HanT_vert"]);
+        s.filter("vertical");
+        let bounds = |text: &str| s.nodes.iter().find(|(_, n)| n.value() == Some(text)).and_then(|(_, n)| n.bounds()).unwrap_or_else(|| panic!("no {text:?} in {:?}", s.texts));
+        let fast = bounds("Fast");
+        let names = ["Chinese (Simplified, Vertical)", "Chinese (Traditional, Vertical)"].map(|n| bounds(&if here { format!("Alphabet: {n}") } else { n.into() }));
+        assert!(names.iter().all(|b| b.x1 < fast.x0), "{names:?} over {fast:?}");
+        assert!(names[0].y1 <= names[1].y0, "{names:?}");
+        // In this window one line has room for them without "Alphabet".
+        assert_eq!(names[0].y1 - names[0].y0 > 1.5 * (fast.y1 - fast.y0), here, "{names:?}");
+    }
+}
+
 /// A download that fails says why under its language, as the add-ons do, and can be tried again; it is
 /// still said after the Options were closed and opened.
 #[test]
@@ -531,7 +606,7 @@ fn the_disk_is_not_read_at_every_frame() {
     assert_eq!(s.buttons(), ["Scarica Italiano, veloce"]);
     s.tab.again = true;
     s.settle();
-    assert_eq!(s.buttons(), ["Togli Italiano, veloce", "Aggiorna Italiano, veloce"]);
+    assert_eq!(s.buttons(), ["Aggiorna Italiano, veloce", "Togli Italiano, veloce"]);
 }
 
 /// A removal while a download goes on, here or in another window, is refused and says so.
