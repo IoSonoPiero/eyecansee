@@ -256,6 +256,31 @@ fn the_traces_of_those_gone_are_erased() {
     }
 }
 
+/// CACRET: also what the cache has of one gone from before its last change, seen through a share of the
+/// network, whose folder leads nowhere else: no file of that name is there any more. Not of a folder of this
+/// computer, nor of a file still there.
+#[test]
+fn the_traces_seen_through_a_share_are_erased() {
+    use crate::thumbcache::{load_meta, save_meta, written};
+    for share in [true, false] {
+        let d = Dir::new(&format!("traces-share-{share}"));
+        let (.., note) = five(&d);
+        // So that the folders are there; and one of the same name as the one gone, not the same.
+        d.put("share/1.jpg", b"made-up photo, another");
+        d.put("other/0.jpg", b"made-up photo, one more");
+        let source = format!("{}/", crate::source::shown_path(&d.0.display().to_string()));
+        let all = ["share/0.jpg", "other/0.jpg", "share/1.jpg", "share/never encrypted.jpg"].map(|path| crate::source::File { path: path.into(), size: 7, modified: "m".into() });
+        all.iter().for_each(|file| save_meta(&source, file, "{}".into()));
+        assert!(written(Duration::from_secs(60)));
+        // In this thread, not `tidy_in`'s own: `AS_NETWORK` is of each thread.
+        crate::watch::AS_NETWORK.set(share);
+        unfinished::finish(&note, &mut Vec::new());
+        crate::watch::AS_NETWORK.set(false);
+        assert!(written(Duration::from_secs(60)));
+        assert_eq!(all.map(|file| load_meta(&source, &file).is_some()), [!share, true, true, true], "a share: {share}");
+    }
+}
+
 /// Kept or deleted, each is asked about once: the note forgets it, and goes with the last.
 #[test]
 fn answered_once() {

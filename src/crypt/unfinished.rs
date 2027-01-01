@@ -403,7 +403,8 @@ fn settle(note: &Path, followed: Option<(i64, u32)>, wait: impl Fn(&One) -> bool
 /// The thumbnails and the data of those of `over` that are gone, out of the cache: the job that was to
 /// do it at its end (`crypt_job`) was cut short. By the names the cache has: the note has none, and on
 /// Windows its folders have the "\\?\" that those of the cache have not. In their folder, or in another that
-/// led there, with the size and the date they had.
+/// led there, with the size and the date they had; or in a share of the network, whose folders lead nowhere
+/// else (CACRET), with any: no file is there any more.
 fn erase_traces(print: &str, over: &[One]) {
     if over.is_empty() {
         return;
@@ -419,13 +420,22 @@ fn erase_traces(print: &str, over: &[One]) {
         let Some(name) = path.file_name().map(|name| name_print(print, name)) else { return false };
         let date = || f.modified.parse::<jiff::Timestamp>().map(|at| at.as_nanosecond().to_string()).unwrap_or_default();
         let there = |dir: &Path| folders.contains(dir) || dir.canonicalize().is_ok_and(|dir| real.contains(&dir));
-        names.contains(&name) && (path.parent().is_some_and(there) || as_they_were.contains(&(&name, f.size, &date()))) && part::gone(path)
+        names.contains(&name) && (path.parent().is_some_and(|dir| there(dir) || shared(dir)) || as_they_were.contains(&(&name, f.size, &date()))) && part::gone(path)
     };
     let paths: Vec<String> = crate::thumbcache::kept().into_iter().filter(ours).map(|f| f.path).collect();
     if !paths.is_empty() {
         let n = paths.len();
         crate::thumbcache::erase("", paths, Vec::new(), move |ok| log!("crypt: the thumbnails and data of {n} originals of a destruction cut short erased: {ok}"));
     }
+}
+
+/// Whether the folder `dir` is of a share of the network.
+fn shared(dir: &Path) -> bool {
+    #[cfg(test)]
+    if crate::watch::AS_NETWORK.get() {
+        return true;
+    }
+    crate::devices::on_network(dir)
 }
 
 /// The user keeps `files`: they are not asked about any more.
