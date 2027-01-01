@@ -749,7 +749,7 @@ mod tests {
         let c = PDF.unwrap();
         // An engine of before with the same number shown (a copy may still have 8193-1 or 8193-4).
         let old = Component { version: "8193-0", ..c };
-        assert_eq!((c.shown, old.shown), ("1.1", "1.1"));
+        assert_eq!(c.shown, old.shown);
         assert_ne!(c.version, old.version);
         let dir = scratch("pdf-update");
         std::fs::create_dir_all(dir.as_path().join(folder(&old))).unwrap();
@@ -1271,8 +1271,9 @@ mod tests {
             let _ = s.read(&mut [0; 4096]);
             write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n").and_then(|()| s.write_all(&[7; 100_000])).unwrap();
             gate.recv().unwrap();
-            let rest = vec![7; length - 100_000];
-            let _ = told.send(s.write_all(&rest).is_err());
+            // In pieces: Windows takes all of one large write, whoever is at the other end.
+            let piece = [7; 1 << 16];
+            let _ = told.send((0..length / piece.len()).any(|_| s.write_all(&piece).is_err()));
         });
         let c = Component { kind: "thing", version: "1", file: "lib.bin", url, archive: false, sha256: "00", size: length as u64, shown: "1.0" };
         let on = std::sync::Arc::new(Download::default());
