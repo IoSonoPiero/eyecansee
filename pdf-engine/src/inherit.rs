@@ -83,6 +83,15 @@ pub fn pages(pdf: &Pdf) -> Option<Vec<(ObjRef, Dict<'_>)>> {
     Some(tree.pages.into_iter().map(|(at, dict, _)| (at, dict)).collect())
 }
 
+/// A page, its dictionary, and the `/Resources` the groups above it give, as written there.
+pub type GivenPage<'a> = (ObjRef, Dict<'a>, Option<Rc<[u8]>>);
+
+/// `pages`, each with what its groups give.
+pub fn pages_given(pdf: &Pdf) -> Option<Vec<GivenPage<'_>>> {
+    let tree = Tree::of(pdf).filter(|t| t.counted)?;
+    Some(tree.pages.into_iter().map(|(at, dict, [resources, ..])| (at, dict, resources)).collect())
+}
+
 /// `data`, a PDF that `password` opens, with every page holding all it takes from the groups above
 /// it: `Ok(None)` when its pages can be moved as they are; an error when they cannot, and the file
 /// cannot be changed (encrypted, or its structure not followed).

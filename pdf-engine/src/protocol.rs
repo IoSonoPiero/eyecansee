@@ -122,7 +122,7 @@
 //! it cannot read the user's files (Windows' AppContainer). EyeCanSee opens and reads each file and
 //! hands its bytes over; the requests above stay as they are, their path naming the file given.
 //! - `protocol <n> 0\n`: the highest version of this protocol EyeCanSee speaks, asked once after the
-//!   hello. Answered by `protocol <m> <p>\n`: `m` the highest both speak (3 here), `p` 1 when PDFium
+//!   hello. Answered by `protocol <m> <p>\n`: `m` the highest both speak (4 here), `p` 1 when PDFium
 //!   is loaded and 0 when it is not (on Windows an engine in its box whose PDFium would not start
 //!   there: EyeCanSee starts it again outside the box, REC). From 2 on the engine opens
 //!   no file by itself: a request about a path it was not given is answered `error absent`. An
@@ -139,6 +139,30 @@
 //! Protocol 3 (engine 1.6) is protocol 2 with `rebuild` saying of the words too: an EyeCanSee that
 //! asks for 2 takes no more than 0 and 1 there, and is told of the fields alone, as before.
 //!
+//! Protocol 4 (engine 1.7), the text OCR found in the pages of a PDF (`ocr`, `letters`):
+//! - `letters <first_page> <count> <len>\n<path>`: how much text `count` pages from `first_page`
+//!   already have. Answered by `letters <n> <pages>\n` (`pages`: of the whole document) and a line
+//!   `<letters> <hidden> <images>\n` for each of n pages from `first_page` on: `letters` how many
+//!   letters and digits are on it, whatever the script, up to `letters::MOST`; `hidden` how many of
+//!   those are drawn invisible, as OCR leaves them; `images` how much of the page its images cover,
+//!   from 0 to 100 (0, not looked at, when `letters` is `MOST`). n is less than asked when the
+//!   document ends or the engine stopped to answer (`BLOCK`): ask again from `first_page + n`. An
+//!   engine before 1.7 answers `error request unknown request …`.
+//! - `searchable <pages> <bytes> <len>\n<path>` and then `bytes` bytes, at most `MAX_FOUND`: the file
+//!   with the text found in its pages, invisible, to be searched, selected and copied; the pages look
+//!   as they did. `pages` as `rebuild`. The bytes are, one after the other, for each page with
+//!   something to do, each at most once, `<page> <turn> <n>\n` and n bytes: the page, from 0; the
+//!   quarters clockwise (0 to 3) it is turned more than its /Rotate, as the `r1` of `rebuild`; a PDF
+//!   of one page made by Tesseract with `textonly_pdf=1`, or nothing (n 0), and the page is only
+//!   turned. That PDF covers the whole page **as the new file shows it**: Tesseract is given the page
+//!   as `render` draws it, turned by `turn` quarters clockwise, and where a word is in that picture,
+//!   as a part of its width and its height, there it is on the page; the pixels of the picture and
+//!   the `--dpi` Tesseract was told do not matter. A word that falls on text the page has already (a
+//!   page number, a stamp, what an OCR before found) is left out. Answered as `rebuild`,
+//!   `pdf <pages> <bytes> 0\n`: all the pages stay, and nothing else of the file changes.
+//!   `error write …` also when a text is not Tesseract's, with invisible text alone. Not to be sent
+//!   to an engine that speaks a protocol before 4: it would take the bytes for requests.
+//!
 //! Any request may be answered by `error <code> <detail>\n` instead, the detail on one line
 //! (`Code`). The engine ends when its input ends.
 //!
@@ -151,10 +175,12 @@
 //! it would be taken for requests, hence the limits of `find`.
 
 use std::fmt::Write as _;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
 
 use crate::fold::{Ch, Options};
+use crate::letters::Look;
+use crate::ocr::Found;
 use crate::pages::{MAX_FILE, Password};
 use crate::rewrite::Run;
 
@@ -171,7 +197,11 @@ pub const MAX_PASSWORD: usize = 1024;
 /// The most matches of `find` on one page, and in one answer before it stops.
 pub const MAX_HITS: usize = 10_000;
 /// The highest version of this protocol the engine speaks (`protocol`).
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
+/// The most bytes of `searchable`, all its pages together: Tesseract's are about 5 KB each.
+pub const MAX_FOUND: u64 = 256 << 20;
+/// The requests followed by bytes that `<len>` does not count.
+const WITH_BYTES: [&str; 2] = ["file", "searchable"];
 
 #[derive(Debug, PartialEq)]
 pub enum Request {
@@ -188,6 +218,10 @@ pub enum Request {
     Writable(PathBuf),
     /// The file, of `pages` pages, written anew as `plan` says (engine 1.5).
     Rebuild { path: PathBuf, pages: u32, plan: Vec<Run> },
+    /// How much text `count` pages from `first` have (engine 1.7).
+    Letters { path: PathBuf, first: u32, count: u32 },
+    /// The file, of `pages` pages, with the text OCR found in them (engine 1.7).
+    Searchable { path: PathBuf, pages: u32, found: Vec<Found> },
     Chars { path: PathBuf, page: u32 },
     /// From character `from.1` of page `from.0` up to character `to.1` of page `to.0`.
     Text { path: PathBuf, from: (u32, u32), to: (u32, u32) },
@@ -267,6 +301,8 @@ pub enum Answer {
     /// A new PDF, its pages, and whether it still has the fields of pages left out (engine 1.5), or
     /// may have the words of the tags for them (engine 1.6, protocol 3).
     Pdf { pages: u32, bytes: Vec<u8>, stuck: bool, words: bool },
+    /// How much text each page has, from the first asked, and the pages of the document (engine 1.7).
+    Letters { pages: Vec<Look>, total: u32 },
     /// The version of the protocol spoken from now on, and whether PDFium is loaded.
     Protocol(u32, bool),
     /// A file given (protocol 2), of so many bytes.
@@ -303,7 +339,7 @@ pub fn read_request(input: &mut impl BufRead) -> Option<Result<Request, String>>
     let Some((len, args)) = words.split_last() else { return Some(Err("empty request".into())) };
     let Some(len) = len.parse::<usize>().ok().filter(|l| *l <= MAX_PATH) else {
         // A file's path and bytes, not read, would be taken for requests: the engine ends.
-        if words.first() == Some(&"file") {
+        if words.first().is_some_and(|w| WITH_BYTES.contains(w)) {
             return None;
         }
         return Some(Err(format!("bad path length in {line:?}")));
@@ -311,9 +347,12 @@ pub fn read_request(input: &mut impl BufRead) -> Option<Result<Request, String>>
     let mut raw = vec![0; len];
     // Bytes cut short are the end of the input: nothing sensible can follow.
     input.read_exact(&mut raw).ok()?;
+    if let ["searchable", pages, bytes] = args {
+        return searchable(pages, bytes, raw, input);
+    }
     let parsed = request(args, raw);
     // A file whose length is wrong: its bytes cannot be told from the requests after them.
-    if args.first() == Some(&"file") && parsed.is_err() {
+    if args.first().is_some_and(|w| WITH_BYTES.contains(w)) && parsed.is_err() {
         return None;
     }
     Some(parsed.map_err(|e| if e.is_empty() { format!("unknown request {line:?}") } else { e }))
@@ -369,6 +408,7 @@ fn request(args: &[&str], mut raw: Vec<u8>) -> Result<Request, String> {
             let rest = raw.split_off(plen);
             Ok(Request::Rebuild { pages, plan: crate::rewrite::plan(&raw)?, path: path_from(rest)? })
         }
+        ["letters", first, count] => Ok(Request::Letters { first: num(first)?, count: num(count)?, path: path_from(raw)? }),
         ["protocol", n] if raw.is_empty() => Ok(Request::Protocol(num(n)?)),
         ["file", len] => match len.parse::<u64>() {
             Ok(len) if len <= MAX_FILE => Ok(Request::File { len, path: path_from(raw)? }),
@@ -376,6 +416,37 @@ fn request(args: &[&str], mut raw: Vec<u8>) -> Result<Request, String> {
         },
         _ => Err(String::new()),
     }
+}
+
+/// The request `searchable` for the file named `raw`, its `bytes` bytes read from `input`; `None`
+/// when they are not there, or not as many as can be: what follows cannot be told from requests.
+fn searchable(pages: &str, bytes: &str, raw: Vec<u8>, input: &mut impl BufRead) -> Option<Result<Request, String>> {
+    let bytes = bytes.parse::<u64>().ok().filter(|b| *b <= MAX_FOUND)?;
+    let mut body = Vec::new();
+    input.take(bytes).read_to_end(&mut body).ok().filter(|n| *n as u64 == bytes)?;
+    let request = || {
+        let pages = pages.parse().map_err(|_| format!("bad number {pages:?}"))?;
+        Ok(Request::Searchable { path: path_from(raw)?, pages, found: found(&body).ok_or("bad text of the pages")? })
+    };
+    Some(request())
+}
+
+/// What `searchable` has for each page; `None` when `body` is not written as it says.
+fn found(mut body: &[u8]) -> Option<Vec<Found>> {
+    let mut all = Vec::new();
+    while !body.is_empty() {
+        let end = body.iter().take(40).position(|b| *b == b'\n')?;
+        let mut words = std::str::from_utf8(&body[..end]).ok()?.split(' ');
+        let mut number = || words.next()?.parse::<u32>().ok();
+        let (page, turn, len) = (number()?, number().filter(|t| *t < 4)?, number()? as usize);
+        if words.next().is_some() {
+            return None;
+        }
+        let pdf = body[end + 1..].get(..len)?;
+        all.push(Found { page, turn: turn as u8, pdf: pdf.to_vec() });
+        body = &body[end + 1 + len..];
+    }
+    Some(all)
 }
 
 #[cfg(unix)]
@@ -422,6 +493,13 @@ pub fn write_answer(out: &mut impl Write, answer: &Answer) -> std::io::Result<()
         Answer::Pdf { pages, bytes, stuck, words } => {
             writeln!(out, "pdf {pages} {} {}", bytes.len(), u8::from(*stuck) + 2 * u8::from(*words))?;
             out.write_all(bytes)?;
+        }
+        Answer::Letters { pages, total } => {
+            let mut t = format!("letters {} {total}\n", pages.len());
+            for Look { letters, hidden, images } in pages {
+                let _ = writeln!(t, "{letters} {hidden} {images}");
+            }
+            out.write_all(t.as_bytes())?;
         }
         Answer::Protocol(n, pdfium) => writeln!(out, "protocol {n} {}", u8::from(*pdfium))?,
         Answer::Given(n) => writeln!(out, "given {n}")?,

@@ -1,7 +1,7 @@
 //! EyeCanSee's PDF engine (#396): counts the pages of a PDF, tells their sizes and draws them, for
 //! the grid's thumbnails and the viewer; from 1.2 it gives their text, to select, copy and search
-//! (`text`); from 1.5 it writes them anew with other pages, for EyeCanSee to save (`rewrite`). A
-//! program of its own, downloaded as an add-on, so that a
+//! (`text`); from 1.5 it writes them anew with other pages, for EyeCanSee to save (`rewrite`), from 1.7
+//! with the text OCR found in them (`ocr`). A program of its own, downloaded as an add-on, so that a
 //! file that crashes it does not bring EyeCanSee down: EyeCanSee starts it, keeps it open while it
 //! shows PDFs and starts it again if it ends. It reads requests on its input and answers on its
 //! output (`protocol`); no network, no files written: before it reads a PDF it takes the right to them
@@ -40,10 +40,13 @@ mod fonts_windows;
 mod forms;
 mod inherit;
 mod layers;
+mod letters;
 mod lex;
+mod ocr;
 mod pages;
 mod protocol;
 mod rewrite;
+mod sheet;
 mod tags;
 mod text;
 
@@ -57,7 +60,7 @@ use protocol::{Answer, Code, Request};
 
 /// The longest a request may take. EyeCanSee waits a little longer before it ends the engine.
 const LIMIT: Duration = Duration::from_secs(20);
-/// The longest `rebuild` may take: it goes through the whole file and writes it.
+/// The longest `rebuild` and `searchable` may take: they go through the whole file and write it.
 const REBUILD_LIMIT: Duration = Duration::from_secs(120);
 
 /// How the engine ends, before its hello, when its fence does not go up: EyeCanSee tells it from an
@@ -112,7 +115,7 @@ fn answer(pages: &mut Pages, request: Result<Request, String>) -> Answer {
 
 fn respond(pages: &mut Pages, request: &Request) -> Answer {
     // No text without PDFium: said, so that EyeCanSee does not take every PDF for a scan (PM.1).
-    if pages.pdfium.is_none() && matches!(request, Request::Chars { .. } | Request::Text { .. } | Request::Find { .. }) {
+    if pages.pdfium.is_none() && matches!(request, Request::Chars { .. } | Request::Text { .. } | Request::Find { .. } | Request::Letters { .. }) {
         return Answer::Error(Code::Pdfium, "PDFium did not load".into());
     }
     match request {
@@ -127,6 +130,8 @@ fn respond(pages: &mut Pages, request: &Request) -> Answer {
         Request::Find { path, first, count, options, query } => pages.find(path, *first, *count, *options, query),
         Request::Writable(path) => pages.writable(path),
         Request::Rebuild { path, pages: n, plan } => pages.rebuild(path, *n, plan),
+        Request::Letters { path, first, count } => pages.letters(path, *first, *count),
+        Request::Searchable { path, pages: n, found } => pages.searchable(path, *n, found),
         Request::Protocol(n) => pages.speak(*n),
         // Answered by `main` (`Pages::give`), which reads its bytes.
         Request::File { .. } => Answer::Error(Code::Request, "a file without its bytes".into()),
@@ -154,7 +159,7 @@ fn say<W: Write>(out: &Mutex<W>, f: impl FnOnce(&mut W) -> std::io::Result<()>) 
 
 /// How long `request` may take.
 fn limit(request: &Result<Request, String>) -> Duration {
-    if matches!(request, Ok(Request::Rebuild { .. })) { REBUILD_LIMIT } else { LIMIT }
+    if matches!(request, Ok(Request::Rebuild { .. } | Request::Searchable { .. })) { REBUILD_LIMIT } else { LIMIT }
 }
 
 /// While a request has been running for longer than its limit (`busy`: since when, and the limit),
@@ -175,6 +180,9 @@ fn watchdog<W: Write>(busy: &Mutex<Option<(Instant, Duration)>>, out: &Mutex<W>,
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod ocr_tests;
 
 #[cfg(test)]
 mod password_tests;
