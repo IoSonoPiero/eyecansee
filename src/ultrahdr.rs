@@ -252,12 +252,20 @@ pub struct Source {
     size: Option<(u32, u32)>,
     sidecar: Option<Vec<u8>>,
     edited: bool,
+    /// The memory `write` needs, when it is to be asked about before it (`needing`).
+    pub large: Option<u64>,
 }
 
 impl Source {
     /// `None` if `file` is not an Ultra HDR JPEG. `edits` and `holes` as `edited` takes them.
     pub fn of(file: std::sync::Arc<Vec<u8>>, edits: Vec<Edit>, holes: Vec<[f32; 4]>) -> Option<Source> {
-        is(&file).then_some(Source { file, edits, holes, size: None, sidecar: None, edited: false })
+        is(&file).then_some(Source { file, edits, holes, size: None, sidecar: None, edited: false, large: None })
+    }
+
+    /// `large`: the memory `write` needs, its gain map decoded too, when that is too much to start without
+    /// asking (`save_back::edit_too_large`). Not for the editor, which asked as it opened.
+    pub fn needing(self, large: Option<u64>) -> Source {
+        Source { large, ..self }
     }
 
     /// The photo resized in the editor before the edits, as `edited` takes it.

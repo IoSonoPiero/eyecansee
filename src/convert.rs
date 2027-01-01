@@ -98,6 +98,10 @@ pub struct Window {
     /// Raised when the preview under way is no longer wanted: the page closed, or the options
     /// changed while it was made (#416).
     preview_stop: crate::heic_write::Stop,
+    /// Open anyway chosen for a JPEG with a gain map too large for the memory (`Window::large`).
+    large_anyway: bool,
+    /// The options before the ones that ask it: Cancel goes back to them.
+    large_from: Option<Options>,
 }
 
 /// A number for a picture asked for a page (the editor, Save as…), sent back with it in
@@ -163,6 +167,8 @@ impl Window {
             place_seen: Default::default(),
             heic_later: None,
             preview_stop: Default::default(),
+            large_anyway: false,
+            large_from: None,
         }
     }
 
@@ -176,6 +182,13 @@ impl Window {
     /// shown (not one being asked again).
     pub(crate) fn result_ready(&self) -> bool {
         matches!(self.result, Some(Ok(_))) && !self.busy && !self.grabbing && self.encoded_with == Some(self.options)
+    }
+
+    /// The memory the new file needs with these options, its gain map decoded too, when it is to be asked
+    /// about before it is made: only for a JPEG still Ultra HDR, the other formats do without.
+    fn large(&self) -> Option<u64> {
+        let Some(Ok((original, ..))) = &self.original else { return None };
+        original.hdr.as_ref().filter(|_| keeps_hdr(&self.options) && !self.large_anyway)?.large
     }
 
     /// The new file being written is `path` of the place `base`.
@@ -436,7 +449,7 @@ impl crate::App {
         let dir = w.dest_dir();
         let mut open = page_header(ui, &self.i18n.t("convert-title"));
         let shown = crate::navigation::shown(w.dest_base(&self.base), &dir);
-        let (subtitles, format) = (w.subtitles, w.options.format);
+        let (subtitles, format, before) = (w.subtitles, w.options.format, Some(w.options).filter(|_| w.original.is_some() && w.large().is_none()));
         let press = self.convert_body(ui, &mut w, &shown);
         if self.heic_needs_ffmpeg(Some(format), Some(w.options.format)) {
             w.choose(format);
@@ -457,6 +470,10 @@ impl crate::App {
         }
         self.convert_pick(ctx, &mut w);
         open &= self.big_picture_page(ctx, &mut w.original, (&w.path, w.asked, w.at), false);
+        if w.large().is_some() {
+            w.large_from = before.or(w.large_from);
+            open &= self.convert_large(ctx, &mut w);
+        }
         // Taken out while drawn (it needs the rest of the app), put back unless closed.
         if open {
             self.convert = Some(w);
@@ -551,6 +568,25 @@ impl crate::App {
         true
     }
 
+    /// Over the page, the question on a gain map too large for the memory, before the JPEG is made
+    /// (`Window::large`). Open anyway makes it; Cancel goes back to the options before it, or closes the
+    /// page (`false`) without any, as for a picture too large (`big_picture_page`).
+    fn convert_large(&mut self, ctx: &egui::Context, w: &mut Window) -> bool {
+        let Some(need) = w.large() else { return true };
+        match self.big_picture_ask(ctx, need) {
+            Some(true) => w.large_anyway = crate::view_memory::anyway(&self.base, &w.path, true),
+            Some(false) => match w.large_from.take() {
+                Some(before) => {
+                    w.choose(before.format);
+                    w.options = before;
+                }
+                None => return false,
+            },
+            None => {}
+        }
+        true
+    }
+
     /// One encoding at a time (AVIF takes seconds): a change made meanwhile starts when it ends.
     fn start_encoding(&self, w: &mut Window, ctx: &egui::Context) {
         if w.busy && w.encoded_with != Some(w.options) {
@@ -558,6 +594,7 @@ impl crate::App {
         }
         if !w.busy
             && w.encoded_with != Some(w.options)
+            && w.large().is_none()
             && let Some(Ok((original, _, _))) = &w.original
         {
             // Never the number of another page's preview, which may still come (`ask`).
@@ -877,6 +914,63 @@ mod tests {
         assert!(!crate::ultrahdr::is(&bare) && bare.starts_with(&[0xFF, 0xD8]));
         let png = encoded(&original, &Options { format: Format::Png, ..Options::default() }).unwrap();
         assert!(png.starts_with(b"\x89PNG"));
+    }
+
+    /// HDRJPG: a photo whose gain map needs too much memory (here only said so): asked about before its
+    /// JPEG is made, not for another format nor without the metadata. Cancel goes back to what was chosen
+    /// before, or closes the page; Open anyway makes it, and is not asked again. Made up.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_large_gain_map_is_asked_about() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        if own_folder("convert::tests::a_large_gain_map_is_asked_about") {
+            return;
+        }
+        let dir = folder("large-gain-map", &[]);
+        let file = crate::ultrahdr::tests::sample(64, 32);
+        std::fs::write(dir.join("a.jpg"), &file).unwrap();
+        let mut h = Harness::new(&dir);
+        h.keep_painted = true;
+        let path = h.app.files()[0].path.clone();
+        let page = |h: &mut Harness, format| {
+            let image = crate::decode::decode_full(&file, "a.jpg").unwrap();
+            let preview = Halved::of(crate::decode::preview(&image));
+            let mut original = Original::with_meta(image, &file).alone();
+            let source = crate::ultrahdr::Source::of(Arc::new(file.clone()), Vec::new(), Vec::new()).unwrap();
+            original.hdr = Some(Arc::new(source.needing(Some(1 << 40))));
+            h.app.save_as_format = Some(format);
+            h.app.convert = Some(Window::new(path.clone()));
+            h.app.convert_original(&h.ctx.clone(), Ok((Arc::new(original), preview, file.len() as u64)));
+            for _ in 0..4 {
+                h.frame(Vec::new());
+            }
+        };
+        let asked = |h: &Harness| h.app.asking() && h.visible(&h.app.i18n.t("view-too-large-title"));
+        let ready = |a: &crate::App| a.convert.as_ref().is_some_and(Window::result_ready);
+        let made = |h: &Harness| h.app.convert.as_ref().and_then(|w| w.result.as_ref()?.as_ref().ok()).map(|(b, _)| (b.to_vec(), crate::ultrahdr::is(b)));
+        page(&mut h, Format::Jpeg);
+        assert!(asked(&h) && made(&h).is_none(), "made without asking: {:?}", h.painted);
+        h.key(egui::Key::Escape);
+        h.frame(Vec::new());
+        assert!(h.app.convert.is_none(), "Cancel of the first one leaves the page");
+        page(&mut h, Format::Png);
+        h.until(ready, "the PNG");
+        assert!(!asked(&h), "asked for a PNG");
+        let w = h.app.convert.as_mut().unwrap();
+        w.options.meta = crate::meta_strip::Keep::Nothing;
+        w.choose(Format::Jpeg);
+        h.until(ready, "the JPEG without metadata");
+        assert!(!asked(&h) && made(&h).is_some_and(|(_, hdr)| !hdr), "asked for a JPEG without the gain map");
+        h.app.convert.as_mut().unwrap().options.meta = Options::default().meta;
+        for _ in 0..4 {
+            h.frame(Vec::new());
+        }
+        assert!(asked(&h), "not asked for the JPEG with it: {:?}", h.painted);
+        let yes = h.app.i18n.t("view-open-anyway");
+        let at = h.painted.iter().rev().find(|(t, _)| *t == yes).unwrap().1.center();
+        h.click(at);
+        h.until(ready, "the JPEG opened anyway");
+        assert!(!asked(&h) && made(&h).is_some_and(|(_, hdr)| hdr), "no longer Ultra HDR");
     }
 
     /// Save as… of a plain Samsung photo as JPEG keeps its trailer (SEF: the time, the country)

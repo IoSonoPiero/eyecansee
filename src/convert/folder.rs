@@ -81,7 +81,7 @@ impl Window {
     /// The folder chooser, or the question on a picture too large for the memory, is open over
     /// the page: Enter and Esc answer it.
     pub fn asking(&self) -> bool {
-        self.picker.is_some() || crate::view_memory::asked(self.original.as_ref()).is_some()
+        self.picker.is_some() || crate::view_memory::asked(self.original.as_ref()).is_some() || self.large().is_some()
     }
 
     /// The folder chooser is open, with no name typed over it: Tab and the arrows go through it

@@ -19,6 +19,13 @@ fn tell(tx: &std::sync::mpsc::Sender<Msg>, asked: u64, make: impl FnOnce() -> Pi
     let _ = tx.send(Msg::Original(asked, made.unwrap_or_else(|p| Err(crate::edit_page::fault_text(p.as_ref())))));
 }
 
+/// The Ultra HDR photo `bytes` as Save as… writes it, with the memory it needs when that is over half of
+/// `ram`: only the page asks, and only for a JPEG that keeps the gain map. `ram` `None`: opened anyway.
+fn hdr_source(bytes: Vec<u8>, sidecar: Option<Vec<u8>>, ram: Option<u64>) -> Option<Arc<crate::ultrahdr::Source>> {
+    let large = ram.and_then(|ram| crate::save_back::edit_too_large(&bytes, ram));
+    Some(Arc::new(crate::ultrahdr::Source::of(Arc::new(bytes), Vec::new(), Vec::new())?.beside(sidecar).needing(large)))
+}
+
 impl Loader {
     /// Original for "Save in another format": decoded in full, with a preview no larger than a texture.
     /// `edit`: for the editor, which does not take animations (`edit_page::ANIMATED`), and of a
@@ -85,7 +92,7 @@ impl Loader {
                         let _ = told.send(Msg::EditRead(asked, Arc::new(bytes), seen));
                     } else if !edit {
                         // An Ultra HDR photo saved as JPEG stays one (#66).
-                        original.hdr = crate::ultrahdr::Source::of(Arc::new(bytes), Vec::new(), Vec::new()).map(|s| Arc::new(s.beside(original.sidecar.clone())));
+                        original.hdr = hdr_source(bytes, original.sidecar.clone(), (!anyway).then(crate::thumb_memory::ram));
                     }
                     let preview = crate::mipmap::Halved::of(decode::preview(&original.image));
                     Ok((Arc::new(original), preview, size))
@@ -157,5 +164,16 @@ mod tests {
         let made = std::thread::spawn(move || tell(&tx, 7, || panic!("made up by the test"))).join();
         assert!(matches!(rx.try_recv(), Ok(Msg::Original(7, Err(e))) if e == "made up by the test"), "nothing told");
         assert!(made.is_ok());
+    }
+
+    /// HDRJPG: a photo with a gain map larger than itself (made up, small) is counted with it, and its size
+    /// asked about, not refused; not once opened anyway.
+    #[test]
+    fn the_gain_map_counted_for_save_as() {
+        let gain = crate::ultrahdr::tests::sample(640, 480);
+        let hdr = crate::ultrahdr::tests::with_gain(&crate::ultrahdr::tests::sample(64, 48), &gain);
+        let need = crate::save_back::edit_too_large(&hdr, 0).unwrap();
+        let large = |ram| super::hdr_source(hdr.clone(), None, ram).unwrap().large;
+        assert_eq!((large(Some(2 * need - 2)), large(Some(2 * need)), large(None)), (Some(need), None, None));
     }
 }
