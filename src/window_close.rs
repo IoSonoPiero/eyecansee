@@ -357,7 +357,8 @@ impl crate::App {
 /// How long what is dropped after `at_exit` may hold the process: mtp-rs waits there for the call a
 /// phone is answering, which on Windows may take minutes (WPD's stall, #437). With a save too:
 /// `waits_for_saves` comes before, and one still under way is past its limit or given up.
-const END_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// In the tests only a safety net: a busy computer took longer, and the test ended half way.
+const END_LIMIT: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 600 } else { 5 });
 
 #[cfg(test)]
 pub(crate) mod tests {
