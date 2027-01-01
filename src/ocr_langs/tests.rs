@@ -471,6 +471,25 @@ fn languages_filtered() {
     assert_eq!(found(&en, "maori"), ["mri"]);
     assert_eq!(found(&it, "german"), [""; 0]);
     assert_eq!((found(&it, "").len(), found(&it, "zzz").len()), (123, 0));
-    assert_eq!(found(&alphabets(&I18n::new("it")), "latin"), ["script-Latin", "script-Fraktur"]);
+    assert_eq!(found(&alphabets(&I18n::new("it")), "latin"), ["script-Latin"]);
     assert_eq!(found(&alphabets(&I18n::new("it")), "cyr"), ["script-Cyrillic"]);
+}
+
+/// The names Piero chose for the Italian list (1/1/2027), each found also by the words it had before.
+#[test]
+fn renamed_languages_found_by_their_old_words() {
+    let it = I18n::new("it");
+    let (languages, alphabets) = (languages(&it), alphabets(&it));
+    let found = |names: &[names::Named], text: &str| filtered(names, text).iter().map(|n| n.name.clone()).collect::<Vec<_>>();
+    for word in ["medio", "Medievale", "mediev"] {
+        assert_eq!(found(&languages, word), ["Francese (1400-1600)", "Inglese (1100-1500)"], "{word}");
+    }
+    let chinese = ["Cinese (semplificato)", "Cinese (semplificato, verticale)", "Cinese (tradizionale)", "Cinese (tradizionale, verticale)"];
+    assert_eq!(found(&alphabets, "cinese"), chinese);
+    assert_eq!(found(&alphabets, "Han"), [&chinese[..], &["Hangul", "Hangul (verticale)"]].concat());
+    for (word, name) in [("gotico", "Gotico"), ("Fraktur", "Gotico"), ("odia", "Odia"), ("Oriya", "Odia")] {
+        assert_eq!(found(&alphabets, word), [name], "{word}");
+    }
+    let en = I18n::new("en");
+    assert_eq!((name(&en, "enm"), name(&en, "frm")), ("Middle English".into(), "Middle French".into()));
 }
