@@ -224,6 +224,9 @@ mod occt_engine;
 // Until the section of the Options and the window of the OCR use it; the tests use all of it.
 #[cfg_attr(not(test), expect(dead_code, reason = "the OCR's windows come next"))]
 mod ocr_langs;
+// Until the OCR's windows use it; the tests use all of it.
+#[cfg_attr(not(test), expect(dead_code, reason = "the OCR's windows come next"))]
+mod ocr_engine;
 mod other_windows;
 mod open_copy;
 mod opening;

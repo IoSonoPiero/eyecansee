@@ -172,6 +172,26 @@ pub const PDF: Option<Component> = Some(Component {
 #[cfg(not(feature = "pdf"))]
 const PDF: Option<Component> = None;
 
+/// The OCR engine (#507, `ocr_engine.rs`): Tesseract 5.5.6 with Leptonica 1.87.0 inside, one program
+/// with `osd.traineddata`, which tells how a page is turned, and the licences next to it, built by
+/// `tools/build-tesseract-linux.sh` (Ubuntu 22.04: 16 MB, 7 MB compressed). The languages are
+/// downloaded apart. Not in `addons` yet: its row comes with the OCR's windows.
+#[cfg(not(windows))]
+pub const OCR: Option<Component> = Some(Component {
+    kind: "tesseract",
+    version: "5.5.6-1",
+    file: "tesseract",
+    url: "https://github.com/IoSonoPiero/eyecansee/releases/download/components/tesseract-linux-x64-5.5.6-1.tar.gz",
+    archive: true,
+    sha256: "955a953d5c759b51440d1140d2b39d18dec20a4ea7d847870dacb509e2a68523",
+    size: 6_651_929,
+    shown: "1.0",
+});
+
+/// None built for Windows yet: there the OCR is not available.
+#[cfg(windows)]
+pub const OCR: Option<Component> = None;
+
 /// The additional formats: ImageMagick, on Windows only (`magick_win.rs`, #389); elsewhere it
 /// comes with the program.
 #[cfg(not(all(windows, feature = "magick")))]
@@ -798,7 +818,7 @@ mod tests {
     /// left to be filled in would be found out by the user.
     #[test]
     fn every_archive_has_its_size_and_sha256() {
-        for c in addons_with(Some(MAGICK_WINDOWS)).iter().map(|a| a.component) {
+        for c in addons_with(Some(MAGICK_WINDOWS)).iter().map(|a| a.component).chain(OCR) {
             assert!(c.size > 0 && c.sha256.len() == 64 && c.sha256.bytes().all(|b| b.is_ascii_hexdigit()), "{}: {} bytes, SHA-256 {:?}", folder(&c), c.size, c.sha256);
             assert!(c.url.contains(c.version), "{}: {}", folder(&c), c.url);
         }
@@ -1092,6 +1112,29 @@ mod tests {
             let m = crate::occt::read(&std::fs::read(&f).unwrap(), &f).unwrap();
             println!("{f}: {} triangles", m.tris.len());
         }
+    }
+
+    /// The OCR engine before it is in the release "components" (#507): its archive
+    /// `EYECANSEE_OCR_COMPONENT` (`tools/build-tesseract-linux.sh`'s), served from this computer, is the
+    /// one `OCR` names, and unpacks into all it needs: it tells of a blank page, with its own
+    /// `osd.traineddata`, that it has too little text.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "needs the archive of the OCR engine"]
+    fn ocr_component_served_live() {
+        let (c, gz) = (OCR.expect("no OCR engine for this system"), crate::test_skip::needed("EYECANSEE_OCR_COMPONENT"));
+        let url = crate::update::tests::serve_once(std::fs::read(gz).unwrap(), usize::MAX, std::time::Duration::ZERO).leak();
+        let (c, dir, done) = (Component { url, ..c }, scratch("ocr-live"), AtomicU64::new(0));
+        install_in(&c, &dir, &quick(), &done).unwrap();
+        assert_eq!(done.load(Ordering::Relaxed), c.size);
+        let into = dir.join(folder(&c));
+        assert_eq!(listing(&into), ["LICENSES-TESSERACT.txt", "osd.traineddata", "pdf.ttf", "tesseract"]);
+        let blank = dir.join("blank.pgm");
+        std::fs::write(&blank, [b"P5\n300 300\n255\n".as_slice(), &[255; 300 * 300]].concat()).unwrap();
+        let run = std::process::Command::new(into.join(c.file)).args([&blank, Path::new("-"), Path::new("--tessdata-dir"), &into]).args(["--psm", "0"]).output().unwrap();
+        let said = String::from_utf8_lossy(&run.stderr);
+        assert!(said.contains("Too few characters"), "{said}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // `notes/test-files` is the developer's private collection: the tests that read it are left out on

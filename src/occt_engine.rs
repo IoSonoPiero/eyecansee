@@ -101,12 +101,13 @@ enum Said {
     NotOurs(String),
 }
 
-/// The engine's process: stopped and waited for when dropped, whatever happened.
-struct Running {
-    child: Child,
+/// The engine's process: stopped and waited for when dropped, whatever happened. Also the OCR
+/// engine's (`ocr_engine`), as `held`.
+pub(crate) struct Running {
+    pub(crate) child: Child,
     /// What holds it in: its memory, and its end when EyeCanSee ends.
     #[cfg(windows)]
-    job: Option<crate::win_job::Job>,
+    pub(crate) job: Option<crate::win_job::Job>,
 }
 
 impl Drop for Running {
@@ -307,7 +308,7 @@ fn crash_of_memory(status: ExitStatus, peak: Option<u64>, cap: u64) -> bool {
 /// `read`), may take at most `cap`, leaves no core dump and gets none of our files open. On Windows, no
 /// console; the rest is its job object's (`start_held`).
 #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
-fn held(cmd: &mut Command, cap: u64) {
+pub(crate) fn held(cmd: &mut Command, cap: u64) {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
