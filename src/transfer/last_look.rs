@@ -221,6 +221,45 @@ async fn look(from: &Store, path: &str, p: &Progress) -> Result<Look, Error> {
     Ok(Look::Changed((if now > size { FILE_GREW } else { FILE_SHRANK }, format!("{}\u{1}", name(path)))))
 }
 
+/// Why the file `path` of this computer, of `now` bytes, is no longer the one that was copied: another program
+/// wrote in it since.
+pub(super) async fn written_since(from: &Store, path: &str, now: u64, p: &Progress) -> Option<&'static str> {
+    match p.last.size(path) {
+        Some(sent) if now > sent => Some(FILE_GREW),
+        Some(sent) if now < sent => Some(FILE_SHRANK),
+        _ => p.last.rewritten(from, path).await.then_some(FILE_CHANGED),
+    }
+}
+
+/// The original `path` was found changed (`why`): named, and its copy taken back, by `changed`.
+pub(super) fn found_changed(path: &str, why: &'static str, p: &Progress) {
+    p.last.changed.lock().unwrap().push((path.to_string(), (why, format!("{}\u{1}", name(path)))));
+}
+
+/// Whether the sidecar `side`, copied, is to stay: written in since, or nobody can tell. Asked before its photo
+/// goes, which stays with it (R06.1: the `.xmp` was left there alone). The error is the source gone.
+pub(super) async fn sidecar_stays(from: &Store, side: &str, p: &Progress) -> Result<bool, Error> {
+    let looked = if from.local_file(side).is_some() {
+        match from.size_now(side).await {
+            Ok(now) => Ok(written_since(from, side, now, p).await.map_or(Look::Same, |why| Look::Changed((why, String::new())))),
+            Err((NOT_FOUND, _)) => Ok(Look::Gone),
+            Err(e) => Err(e),
+        }
+    } else {
+        look(from, side, p).await
+    };
+    match looked {
+        Ok(Look::Same | Look::Gone) => Ok(false),
+        Ok(Look::Changed((why, _))) => {
+            log!("move: {side:?} copied, but it stays with its photo, changed since: {why}");
+            found_changed(side, why, p);
+            Ok(true)
+        }
+        Err(e) if originals::source_gone(&e) => Err(e),
+        Ok(Look::Unsure) | Err(_) => Ok(true),
+    }
+}
+
 /// The size of `path` in the listing of its folder on an FTP server, read once for the originals
 /// that go together. ponytail: in a long folder the last ones are told by a listing that old.
 async fn listed(from: &Store, path: &str, p: &Progress) -> Result<Option<u64>, Error> {

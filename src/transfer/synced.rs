@@ -79,6 +79,12 @@ impl<'a> Leaving<'a> {
     async fn one(&mut self, (clip, to): (&Clip, &Store), (src, _, _, sides): &'a Planned, copied: &[String], p: &Progress, gone: &mut Vec<String>) -> Result<(), Error> {
         sides.iter().filter(|(s, _, _)| !failed(s, p)).for_each(|(s, _, _)| self.sides.copied(s));
         if !src.is_empty() {
+            let again = self.sides.written_again(&clip.op, src, p).await;
+            if !matches!(again, Ok(false)) {
+                p.kept.fetch_add(1, Ordering::Relaxed);
+                last_look::changed(to, p).await;
+                return again.map(|_| ());
+            }
             let went = originals::delete(&clip.op, src, copied, p).await;
             let taken_back = last_look::changed(to, p).await;
             if !went? {

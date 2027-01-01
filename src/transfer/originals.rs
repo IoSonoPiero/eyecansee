@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
-use super::{Clip, List, Planned, Progress, vanished};
+use super::{Clip, List, Planned, Progress, last_look, vanished};
 use crate::source::{Deletion, Error, NOT_FOUND, SILENT, Store, given_back, name, parent};
 
 /// Before a move writes over an item there or into a folder there (`super::checked`, before
@@ -269,7 +269,6 @@ async fn remove_file(from: &Store, path: &str, p: &Progress) -> Result<bool, Err
     // on a disk taken out, still there with it (D16D). Its folder tells the two apart; the delete is
     // asked all the same, for a link that leads nowhere.
     if from.local_file(path).is_some() {
-        let sent = p.last.size(path);
         match from.size_now(path).await {
             Err((NOT_FOUND, _)) => {
                 if let Err(gone) = from.check_dir(&parent(path)).await {
@@ -277,20 +276,22 @@ async fn remove_file(from: &Store, path: &str, p: &Progress) -> Result<bool, Err
                     return Err(gone);
                 }
             }
-            Ok(now) if sent.is_some_and(|sent| sent != now) => {
-                log!("move: {path:?} copied, but it stays: {now} bytes now, {sent:?} copied");
-                return Ok(false);
+            Ok(now) => {
+                if let Some(why) = last_look::written_since(from, path, now, p).await {
+                    log!("move: {path:?} copied, but it stays: {why}, {now} bytes now, {:?} copied", p.last.size(path));
+                    // A sidecar whose photo has just gone: named, or nobody would know it is there alone (R06.1).
+                    if is_xmp(path) {
+                        last_look::found_changed(path, why, p);
+                    }
+                    return Ok(false);
+                }
             }
-            Ok(_) if p.last.rewritten(from, path).await => {
-                log!("move: {path:?} copied, but it stays: written again since");
-                return Ok(false);
-            }
-            _ => {}
+            Err(_) => {}
         }
     }
     let gone = match from.local_file(path) {
         Some(_) => from.delete(path, Deletion::Permanent).await.map(|()| true),
-        None => super::last_look::delete(from, path, p).await,
+        None => last_look::delete(from, path, p).await,
     };
     let e = match gone {
         Ok(went) => return Ok(went),
@@ -310,6 +311,10 @@ async fn remove_file(from: &Store, path: &str, p: &Progress) -> Result<bool, Err
     Ok(false)
 }
 
+fn is_xmp(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".xmp")
+}
+
 /// Whether `e` says the source is gone or answers nothing: nothing more is asked of it, each call
 /// would wait again (a phone, 30 s). Told by the error, not by `check_dir`: a phone's answers from
 /// what is remembered of it (`mtp::Phone::check_dir`), as if it were still there.
@@ -324,6 +329,8 @@ pub(super) struct Sides<'a> {
     /// The photos still there, by sidecar.
     photos: HashMap<&'a str, usize>,
     copied: Vec<&'a str>,
+    /// Those written in since they were copied (`written_again`).
+    again: HashSet<&'a str>,
 }
 
 impl<'a> Sides<'a> {
@@ -333,7 +340,26 @@ impl<'a> Sides<'a> {
         for side in copies.iter().filter_map(|c| of.get(&c.0)).flatten() {
             *photos.entry(side.as_str()).or_insert(0) += 1;
         }
-        Sides { of, photos, copied: Vec::new() }
+        Sides { of, photos, copied: Vec::new(), again: HashSet::new() }
+    }
+
+    /// Whether a sidecar of the photo `src`, about to go, was written in since it was copied
+    /// (`last_look::sidecar_stays`): the photo stays with it. Counted as in `photo_went`.
+    pub(super) async fn written_again(&mut self, from: &Store, src: &str, p: &Progress) -> Result<bool, Error> {
+        let mut stays = false;
+        for side in self.of.get(src).into_iter().flatten().map(String::as_str) {
+            if !self.again.contains(side) {
+                if !self.copied.contains(&side) || !last_look::sidecar_stays(from, side, p).await? {
+                    continue;
+                }
+                self.again.insert(side);
+                for n in [&p.files, &p.files_total, &p.kept] {
+                    n.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            stays = true;
+        }
+        Ok(stays)
     }
 
     /// Whether the sidecar `side` is of one photo only.
@@ -417,16 +443,24 @@ impl Drop for Removing<'_> {
 /// files. Never the folder whole with its files: on a phone that took the files written into it
 /// shortly before the request too (POCO X6 Pro, 2026-11-21: 300 files went in 1.9 s instead of
 /// 5.4 s, but files written in the 0.4 s before went with them). MTP does one request at a time.
-/// A file that cannot go stays (`remove_file`), and a photo keeps its sidecars, which go last.
+/// A file that cannot go stays (`remove_file`), and a photo keeps its sidecars, which go last; one written in
+/// since it was copied keeps its photos there (R06.1).
 async fn remove_folder(from: &Store, dir: &str, here: &[&str], walked: &HashSet<&str>, p: &Progress) -> Result<bool, Error> {
-    let (sides, others): (Vec<&str>, Vec<&str>) = here.iter().partition(|f| f.to_ascii_lowercase().ends_with(".xmp"));
-    let mut stay = HashSet::new();
+    let (sides, others): (Vec<&str>, Vec<&str>) = here.iter().partition(|f| is_xmp(f));
+    let copied: HashSet<&str> = sides.iter().copied().collect();
+    let (mut stay, mut again) = (HashSet::new(), HashSet::new());
     // A photo left out of the copy stays: its sidecars with it (SPX, 24/12).
     let mut held: HashSet<String> = left_out(dir, p).iter().flat_map(|photo| crate::sidecar::names(photo)).collect();
     p.last.going(others.iter().chain(&sides).copied());
     for file in others.into_iter().chain(sides) {
         if p.cancel.load(Ordering::Relaxed) {
             return Err(("error-cancelled", String::new()));
+        }
+        for side in crate::sidecar::names(file).into_iter().filter(|s| copied.contains(s.as_str())) {
+            if again.contains(&side) || !held.contains(&side) && last_look::sidecar_stays(from, &side, p).await? {
+                held.insert(file.to_string());
+                again.insert(side);
+            }
         }
         if held.contains(file) {
             log!("move: {file:?} stays with its photo");

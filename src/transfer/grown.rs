@@ -213,25 +213,55 @@ fn spg_grown_after_its_copy_stays() {
 }
 
 /// Audit 30/12 F30b.1: written again with as many bytes once copied, before the originals go (the stars of a
-/// photo in its `.xmp`, by another program): the original stays, told as one that grew.
+/// photo in its `.xmp`, by another program): the original stays. Its photo stays with it (R06.1: it was
+/// left there alone), and it is named, its copy gone, as on a server (`before_going`).
 #[test]
 fn written_again_as_long_after_its_copy_stays() {
-    let d = Folders::new("again");
-    for (path, data) in [("from/f/a.jpg", "photo"), ("from/f/a.jpg.xmp", "stars 3"), ("from/f/c.jpg", "other")] {
-        d.write(path, data.as_bytes());
+    for now in ["stars 4", "stars 4, more"] {
+        let d = Folders::new("again");
+        for (path, data) in [("from/f/a.jpg", "photo"), ("from/f/a.jpg.xmp", "stars 3"), ("from/f/c.jpg", "other")] {
+            d.write(path, data.as_bytes());
+        }
+        d.write("from/f/z.mp4", &vec![7; BIG]);
+        let half = |p: &Progress| p.done.load(Ordering::Relaxed) >= 2 << 20;
+        let (_, r, p) = rt().block_on(pasted(d.store("from"), &d.store("to"), &["f/"], true, half, || rewrite(&d.0.join("from/f/a.jpg.xmp"), now)));
+        let why = if now.len() > 7 { GREW } else { "error-file-changed" };
+        assert_eq!((r, not_read(&p)), (Ok(()), vec![("f/a.jpg.xmp".to_string(), why)]));
+        assert_eq!(d.text("from/f/a.jpg.xmp").as_deref(), Some(now), "what was written since is lost");
+        assert_eq!(d.names("from/f"), ["a.jpg", "a.jpg.xmp"], "the others went");
+        assert_eq!(d.names("to/f"), ["a.jpg", "c.jpg", "z.mp4"], "the copy it no longer is");
+        assert_eq!(p.kept.load(Ordering::Relaxed), 1, "the photo, copied and not moved");
     }
-    d.write("from/f/z.mp4", &vec![7; BIG]);
-    let half = |p: &Progress| p.done.load(Ordering::Relaxed) >= 2 << 20;
-    let again = || {
-        d.write("from/f/a.jpg.xmp", b"stars 4");
-        // Whatever the clock of the disk tells apart.
-        crate::source::set_modified(&d.0.join("from/f/a.jpg.xmp"), std::time::SystemTime::now() + std::time::Duration::from_secs(60)).unwrap();
-    };
-    let (_, r, p) = rt().block_on(pasted(d.store("from"), &d.store("to"), &["f/"], true, half, again));
-    assert_eq!((r, not_read(&p)), (Ok(()), vec![]));
-    assert_eq!(d.text("from/f/a.jpg.xmp").as_deref(), Some("stars 4"), "what was written since is lost");
-    assert_eq!(d.names("from/f"), ["a.jpg.xmp"], "the others went");
-    assert_eq!(p.kept.load(Ordering::Relaxed), 1);
+}
+
+/// `file` written again by another program, with another date whatever the clock of the disk tells apart.
+fn rewrite(file: &Path, now: &str) {
+    std::fs::write(file, now).unwrap();
+    crate::source::set_modified(file, std::time::SystemTime::now() + std::time::Duration::from_secs(60)).unwrap();
+}
+
+/// R06.1 with photos chosen in the grid: the `.xmp` written again as soon as it was copied stays with its
+/// photo; one of two photos with both (TD13); the photo beside goes with its own.
+#[test]
+fn r06_1_a_sidecar_written_again_keeps_its_photo() {
+    let cases: [(&str, &[&str], &[&str]); 2] = [("r061-a.jpg.xmp", &["r061-a.jpg"], &["r061-a.jpg"]), ("r061-b.xmp", &["r061-b.CR2", "r061-b.NEF"], &["r061-b.CR2", "r061-b.NEF"])];
+    for (side, photos, stay) in cases {
+        let d = Folders::new(&format!("r061-{}", photos.len()));
+        for name in photos.iter().chain(&[side, "r061-z.jpg", "r061-z.jpg.xmp"]) {
+            d.write(&format!("from/{name}"), b"made up");
+        }
+        let file = d.0.join("from").join(side);
+        crate::source::arrived::LATE.lock().unwrap().push((Path::new(side).join("arrived"), Box::new(move || rewrite(&file, "MADE UP"))));
+        let paths = [photos, &["r061-z.jpg"]].concat();
+        let (gone, r, p) = rt().block_on(pasted(d.store("from"), &d.store("to"), &paths, true, listed, || {}));
+        assert_eq!((r, not_read(&p), gone), (Ok(()), vec![(side.to_string(), "error-file-changed")], vec!["r061-z.jpg".to_string()]));
+        let from = ["f"].iter().chain(stay).chain(&[side]).map(|n| n.to_string()).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(d.names("from"), Vec::from_iter(from));
+        assert_eq!(d.text(&format!("from/{side}")).as_deref(), Some("MADE UP"));
+        assert_eq!(d.names("to"), [stay, &["r061-z.jpg", "r061-z.jpg.xmp"]].concat());
+        // The photos moved and those only copied add up to the photos.
+        assert_eq!((p.files.load(Ordering::Relaxed), p.kept.load(Ordering::Relaxed)), (stay.len() + 1, stay.len()));
+    }
 }
 
 /// On an SFTP server; then the same file, no longer written, moves with no word.

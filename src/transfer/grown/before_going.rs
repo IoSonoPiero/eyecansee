@@ -145,7 +145,7 @@ fn spb_a_server_without_size_is_asked_its_listing() {
 }
 
 /// Written in after its copy and as long as before, as an `.xmp` whose stars went from 3 to 4: its
-/// date tells it (D334), in a folder and chosen alone, and it stays, named.
+/// date tells it (D334), in a folder and chosen alone, and it stays, named, with its photo.
 #[test]
 fn spd_a_file_of_the_same_size_changed_stays_on_sftp() {
     for whole in [true, false] {
@@ -162,7 +162,9 @@ fn spd_a_file_of_the_same_size_changed_stays_on_sftp() {
             assert_eq!(world.wrote("aa.jpg.xmp").as_deref(), Some(&b"stars 4"[..]));
             let there = d.names(if whole { "to/up" } else { "to" });
             assert!(there.contains(&"aa.jpg".to_string()) && !there.contains(&"aa.jpg.xmp".to_string()), "{there:?}");
-            assert!(world.wrote("aa.jpg").is_none() && world.wrote("bb.jpg").is_none());
+            // Its photo stays with it, copied (R06.1: the `.xmp` was left there alone).
+            assert_eq!((world.wrote("aa.jpg").as_deref(), p.kept.load(Ordering::Relaxed)), (Some(&b"photo"[..]), 1));
+            assert!(world.wrote("bb.jpg").is_none());
         });
     }
 }
