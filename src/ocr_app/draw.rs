@@ -7,9 +7,10 @@ use super::languages::Said;
 use super::missing::State;
 use super::window::{Answer, ID, Off, Window};
 use crate::ask_look;
+use crate::confirm::FollowList;
 use crate::downloads::Downloads;
 use crate::i18n::I18n;
-use crate::ocr_langs::Quality;
+use crate::ocr_langs::{Quality, names};
 use crate::theme::{card_gap, titled_card};
 
 /// What is above and under the cards: the title, the line of why or the bar, the buttons.
@@ -86,6 +87,7 @@ fn language_choices(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, width: f32) 
             w.failed = None;
             w.list.tick(&mut w.choices, code, on);
         }
+        main_language(ui, w, i18n);
         ui.add_space(2.0);
         if ui.button(i18n.t("ocr-add")).clicked() {
             asked = Some(Answer::Add);
@@ -99,6 +101,23 @@ fn language_choices(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, width: f32) 
         });
     });
     asked
+}
+
+/// With more languages ticked, which one the engine has first: a letter that two alphabets have is its.
+fn main_language(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
+    let [main, _, ..] = w.choices.languages.as_slice() else { return };
+    let (mut chosen, name) = (main.clone(), |code: &str| names::name_anywhere(i18n, code));
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        let label = ui.label(i18n.t("ocr-main-language"));
+        let list = egui::ComboBox::from_id_salt("ocr-main-language").selected_text(name(main)).show_list(ui, |ui| {
+            for code in &w.choices.languages {
+                crate::confirm::choice(ui, &mut chosen, code.clone(), name(code));
+            }
+        });
+        list.response.labelled_by(label.id);
+    });
+    w.choices.languages.sort_by_key(|code| *code != chosen);
 }
 
 /// Under the choices: the bar of the download, why it failed, or why the first button is off.

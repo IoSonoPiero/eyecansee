@@ -3745,6 +3745,7 @@ ocr-win-title = Recognize text: { $name }
 ocr-copy-title = Copy the text: { $name }
 ocr-engines = Engines
 ocr-languages = Languages of the document
+ocr-main-language = Main language:
 ocr-add = Add languages…
 ocr-to-download = to download, { $size }
 ocr-coming = downloading…

@@ -3753,6 +3753,7 @@ ocr-win-title = Riconosci il testo: { $name }
 ocr-copy-title = Copia il testo: { $name }
 ocr-engines = Motori
 ocr-languages = Lingue del documento
+ocr-main-language = Lingua principale:
 ocr-add = Aggiungi lingue…
 ocr-to-download = da scaricare, { $size }
 ocr-coming = in scaricamento…

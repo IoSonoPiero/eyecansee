@@ -133,6 +133,13 @@ pub(super) fn press(h: &mut Harness, text: &str) {
     h.click(at);
 }
 
+/// A click on the row of the language `name`: the first thing drawn that says it, before the main language.
+#[track_caller]
+fn tick(h: &mut Harness, name: &str) {
+    let at = h.painted.iter().find(|(t, _)| t == name).unwrap_or_else(|| panic!("no {name:?} in {:?}", said(h))).1.center();
+    h.click(at);
+}
+
 fn said(h: &Harness) -> Vec<&str> {
     h.painted.iter().map(|(t, _)| t.as_str()).collect()
 }
@@ -229,7 +236,7 @@ fn a_pdf_from_nothing() {
     h.until(|a| a.ocr.window.as_ref().is_some_and(|w| w.choices.languages.contains(&"ita".to_string())), "Italian ticked");
     settled(&mut h);
     assert_eq!(rows(&h), [("eng", true, languages::Said::ToDownload(ENGLISH)), ("ita", true, languages::Said::Here)]);
-    press(&mut h, "English");
+    tick(&mut h, "English");
     assert!(!rows(&h)[0].1, "English cannot be left out");
 
     // The engines come: the pages are shown, and nothing is read yet.
@@ -658,4 +665,35 @@ fn a_language_in_the_other_quality() {
     ended(&mut h);
     assert_eq!(names(), ["photo.png", "scan (with text).pdf", "scan.pdf"]);
     assert_eq!(h.app.settings.ocr.quality, Quality::Best);
+}
+
+/// The main language is asked with two ticked, not with one: the first ticked, or the one chosen, which the
+/// engine has first. Left out, the next one is.
+#[test]
+fn the_main_language() {
+    if own("the_main_language", false) {
+        return;
+    }
+    let mut h = on(PICTURE, &scan());
+    ready(&mut h);
+    language("fast", "ita");
+    language("fast", "grc");
+    act(&mut h, Act::Ocr(None));
+    settled(&mut h);
+    let asked = |h: &Harness| said(h).contains(&"Main language:");
+    assert!(!asked(&h), "asked with one language");
+    tick(&mut h, "Italian");
+    tick(&mut h, "Greek (Ancient)");
+    settled(&mut h);
+    assert!(asked(&h));
+    assert_eq!(window(&h).choices.languages, ["eng", "ita", "grc"]);
+    press(&mut h, "English");
+    press(&mut h, "Italian");
+    settled(&mut h);
+    assert_eq!(window(&h).choices.languages, ["ita", "eng", "grc"]);
+    tick(&mut h, "Italian");
+    assert_eq!(window(&h).choices.languages, ["eng", "grc"]);
+    tick(&mut h, "English");
+    settled(&mut h);
+    assert!(!asked(&h) && window(&h).choices.languages == ["grc"]);
 }

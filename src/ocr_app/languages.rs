@@ -135,7 +135,7 @@ impl List {
         }
     }
 
-    /// The first one ticked is the main language of the document.
+    /// The first one ticked is the main language of the document, until another is chosen (`draw::main_language`).
     pub(super) fn tick(&mut self, choices: &mut Choices, code: &'static str, on: bool) {
         choices.languages.retain(|c| c != code);
         if on {
