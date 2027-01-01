@@ -45,7 +45,7 @@ impl App {
         if w.tool != Tool::Crop {
             let (screen, here) = ctx.input_mut(|i| (i.consume_key(M::SHIFT, Key::I), i.consume_key(M::NONE, Key::I)));
             if screen || here {
-                w.ask_pick = Some(screen);
+                w.ask_pick = Some((screen, super::picked::Target::Line));
             }
         }
         let tool = ctx.input_mut(|i| tools::TOOLS.iter().find(|t| i.consume_key(M::NONE, t.3)).map(|t| t.0));

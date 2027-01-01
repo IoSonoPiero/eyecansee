@@ -110,7 +110,7 @@ impl App {
                 Msg::EditRead(asked, bytes, seen) => self.on_edit_read(asked, bytes, seen),
                 Msg::EditCopy(asked, r) => self.on_edit_copy(ctx, asked, r),
                 Msg::EditOffered(n, r) => self.on_edit_offered(n, r),
-                Msg::EditPicked(r) => self.on_edit_picked(ctx, r),
+                Msg::EditPicked(asked, r) => self.on_edit_picked(ctx, asked, r),
                 Msg::ClipImage(r) => self.on_clip_image(ctx, r),
                 Msg::ImageCopied(copied) => self.on_image_copied(ctx, copied),
                 Msg::Animated(path) => _ = self.animated.insert(path),

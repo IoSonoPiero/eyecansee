@@ -16,9 +16,10 @@ EyeCanSee ricorda l'ultimo stile di ogni tipo di oggetto, anche dopo la chiusura
 ## Colori
 
 - Otto colori pronti: rosso, arancione, giallo, verde, blu, viola, nero e bianco. Quello in uso è cerchiato.
-- **Altro colore**: il pulsante dopo di loro apre un selettore di colore.
+- **Altro colore**: il pulsante dopo di loro apre un selettore di colore. È cerchiato quando il colore in uso non è uno degli otto.
 - Rettangoli, ellissi e fumetti hanno due righe: **Bordo:** e **Riempimento:**. Il riempimento può anche mancare (il quadratino bianco barrato di rosso).
 - Un fumetto ha anche il colore delle sue **Lettere:**.
+- Accanto a ogni colore c'è il suo contagocce.
 
 ## Spessore, dimensione e opacità
 
@@ -33,18 +34,18 @@ Linee, frecce, tratti a mano libera, rettangoli ed ellissi possono essere ![Cont
 
 ## Il contagocce
 
-![Contagocce](icon://pipette) prende un colore dall'immagine, compreso ciò che ci è disegnato sopra.
+![Contagocce](icon://pipette) prende un colore dall'immagine, compreso ciò che ci è disegnato sopra. Il colore preso va a quello che il contagocce ha accanto: il bordo, il riempimento, le lettere di un fumetto, il contorno o lo sfondo di un testo. Se il riempimento manca, il suo contagocce lo accende.
 
-1. Premi **I**, o fai clic sul contagocce nella barra.
+1. Fai clic sul contagocce accanto al colore da cambiare, o premi **I** per il primo della barra.
 2. Muoviti sopra l'immagine. Un riquadro accanto al puntatore mostra una lente con i pixel intorno (quello preso è incorniciato), il colore nuovo sopra quello in uso, e i suoi codici esadecimale, RGB e HSL.
 3. Scegli **1 px**, **3×3** o **5×5**: un pixel, o la media dei pixel intorno.
-4. Fai clic. Il colore va allo stile nella barra, il suo codice esadecimale va negli appunti, e la barra di stato mostra i codici per qualche secondo.
+4. Fai clic. Il colore va accanto al contagocce acceso, il suo codice esadecimale va negli appunti, e la barra di stato mostra i codici per qualche secondo.
 
-Esc annulla. Con uno strumento di disegno, **Alt + clic** prende subito un colore e lo strumento resta.
+Esc annulla. Con uno strumento di disegno, **Alt + clic** prende subito un colore, per il primo della barra, e lo strumento resta.
 
 ## Colori da qualsiasi punto dello schermo
 
-- **Linux**: il pulsante del contagocce e **Maiusc + I** aprono il selettore di colore del sistema, per prendere un colore da qualsiasi punto dello schermo. **I** lo prende sull'immagine, con il riquadro.
+- **Linux**: il pulsante di un contagocce apre il selettore di colore del sistema, per prendere un colore da qualsiasi punto dello schermo; **Maiusc + I** fa lo stesso per il primo colore della barra. **I** lo prende sull'immagine, con il riquadro.
 - **Windows**: il contagocce prende un colore dall'immagine. Per prenderne uno altrove sullo schermo, premi il pulsante del mouse sull'immagine e rilascialo dove c'è il colore; il riquadro mostra il colore sotto il puntatore.
 
 Il contagocce è nella barra solo dove c'è un colore da scegliere: non con Seleziona quando non c'è niente di selezionato, non per un riflettore, un filtro o una zona incollata, non con Ruota e ritaglia.

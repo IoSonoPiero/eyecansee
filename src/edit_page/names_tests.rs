@@ -29,7 +29,7 @@ fn named(h: &mut Harness, what: &str) {
 }
 
 /// An object of `kind`, with every part its bar has controls for.
-fn object(w: &Window, kind: Kind) -> Obj {
+pub(super) fn object(w: &Window, kind: Kind) -> Obj {
     let (from, to, style) = (Pt::new(-60.0, -40.0), Pt::new(60.0, 40.0), w.style(kind));
     let area = Area { centre: Pt::new(0.0, 0.0), w: 40.0, h: 40.0, rot: 0.0 };
     match kind {

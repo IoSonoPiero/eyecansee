@@ -1,21 +1,22 @@
 //! The controls of the properties bar for the kinds of object with more than colour, width and
 //! opacity: the bubble's shape and letters, the lens's shape and zoom, the stamp's icon, the
-//! outline and the box of a text. And how a label with its slider stays whole on the bar.
+//! outline and the box of a text. And how a label with its slider or colours stays whole on the bar.
 
 use eframe::egui;
 
-use super::style_bar::colours;
+use super::Window;
+use super::picked::{Target, row};
 use crate::edit::doc::{Back, Stamp, Style};
+use crate::edit::geom::Kind;
 use crate::i18n::I18n;
 use crate::icons::{self, Line};
 
-/// A label and its slider on a wrapped bar, kept together on one row: a slider is a group of its
-/// own, which the row does not move to the next line, so at the end of a narrow row it was cut at
-/// the right edge ("Opacity 100 %" of a text in a 900 px window). The group goes to the next row
-/// when the width it had in the last pass does not fit; measured for the first time, the pass is
-/// drawn again, so it is never shown cut. `salt`: which slider of the bar it is; `label` may be
-/// empty. With its `marks` under the rail (`ticked`).
-pub(super) fn slider(ui: &mut egui::Ui, salt: &str, label: String, slider: egui::Slider, marks: &crate::ticked::Marks) -> egui::Response {
+/// What `add` draws on a wrapped bar kept together on one row (a label with its slider, or with its
+/// colours): a group of its own is not moved by the row to the next line, so at the end of a narrow
+/// row it was cut at the right edge ("Opacity 100 %" of a text in a 900 px window). The group goes
+/// to the next row when the width it had in the last pass does not fit; measured for the first time,
+/// the pass is drawn again, so it is never shown cut. `salt`: which group of the bar it is.
+pub(super) fn whole<R>(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let id = ui.scope_id().with(("bar-slider", salt));
     let last = ui.data(|d| d.get_temp::<f32>(id));
     let row_start = ui.cursor().min.x <= ui.max_rect().min.x + 0.5;
@@ -25,7 +26,19 @@ pub(super) fn slider(ui: &mut egui::Ui, salt: &str, label: String, slider: egui:
     {
         ui.end_row();
     }
-    let r = ui.horizontal(|ui| {
+    let r = ui.horizontal(add);
+    let width = r.response.rect.width();
+    ui.data_mut(|d| d.insert_temp(id, width));
+    if last.is_none() {
+        ui.ctx().request_discard("a group of the bar measured");
+    }
+    r.inner
+}
+
+/// A label and its slider, `whole`; `salt`: which slider of the bar it is; `label` may be empty.
+/// With its `marks` under the rail (`ticked`).
+pub(super) fn slider(ui: &mut egui::Ui, salt: &str, label: String, slider: egui::Slider, marks: &crate::ticked::Marks) -> egui::Response {
+    whole(ui, salt, |ui| {
         let label = (!label.is_empty()).then(|| ui.label(label));
         // Clamped only when the user changes it: by default egui rounds and clamps the value
         // each time it is drawn, so a width or angle with a fraction changed by itself.
@@ -35,13 +48,7 @@ pub(super) fn slider(ui: &mut egui::Ui, salt: &str, label: String, slider: egui:
             Some(label) => r.labelled_by(label.id),
             None => r,
         }
-    });
-    let width = r.response.rect.width();
-    ui.data_mut(|d| d.insert_temp(id, width));
-    if last.is_none() {
-        ui.ctx().request_discard("a slider of the bar measured");
-    }
-    r.inner
+    })
 }
 
 /// A lens: round or square, how many times it magnifies.
@@ -66,7 +73,7 @@ pub(super) fn lens(ui: &mut egui::Ui, style: &mut Style, i18n: &I18n) {
 /// (`style.width` for a text), so they grow with them. Written back only when a slider is moved:
 /// `frac * size / size` is not always `frac` in f32, and each Undo made a step of its own (219
 /// with the outline, audit 5.7).
-pub(super) fn text_look(ui: &mut egui::Ui, style: &mut Style, i18n: &I18n) {
+pub(super) fn text_look(ui: &mut egui::Ui, w: &mut Window, style: &mut Style, i18n: &I18n) {
     let size = style.width.max(1.0);
     let px = |ui: &mut egui::Ui, (salt, label): (&str, &str), frac: &mut f32, lo: f32, hi: f32| {
         let mut v = *frac * size;
@@ -79,16 +86,20 @@ pub(super) fn text_look(ui: &mut egui::Ui, style: &mut Style, i18n: &I18n) {
     if ui.add(egui::Button::new(i18n.t("edit-outline")).selected(style.outline.is_some())).on_hover_text(i18n.t("edit-outline-hint")).clicked() {
         style.outline = if style.outline.is_some() { None } else { Some(([255, 255, 255], 0.08)) };
     }
-    if let Some((colour, width)) = &mut style.outline {
-        colours(ui, colour, i18n);
+    if style.outline.is_some() {
+        row(ui, w, style, (Kind::Text, Target::Outline), i18n);
+    }
+    if let Some((_, width)) = &mut style.outline {
         px(ui, ("edit-outline", "edit-width"), width, 1.0, size / 3.0);
     }
     ui.separator();
     if ui.add(egui::Button::new(i18n.t("edit-text-back")).selected(style.back.is_some())).on_hover_text(i18n.t("edit-text-back-hint")).clicked() {
         style.back = if style.back.is_some() { None } else { Some(Back::default()) };
     }
+    if style.back.is_some() {
+        row(ui, w, style, (Kind::Text, Target::Back), i18n);
+    }
     if let Some(back) = &mut style.back {
-        colours(ui, &mut back.color, i18n);
         let mut pct = back.opacity * 100.0;
         if slider(ui, "edit-text-back", i18n.t("edit-opacity"), egui::Slider::new(&mut pct, 5.0..=100.0).integer().suffix(crate::human::suffix(i18n, "unit-percent")), &crate::ticked::Marks::whole(&(5.0..=100.0))).changed() {
             back.opacity = pct / 100.0;
@@ -134,9 +145,8 @@ pub(super) fn round_or_square(ui: &mut egui::Ui, style: &mut Style, i18n: &I18n)
     }
 }
 
-/// A bubble: rounded or oval, the colour and size of its letters (`long`: the long side of the
-/// image, for the largest size).
-pub(super) fn bubble(ui: &mut egui::Ui, style: &mut Style, long: f32, i18n: &I18n) {
+/// A bubble: rounded or oval, the colour and size of its letters.
+pub(super) fn bubble(ui: &mut egui::Ui, w: &mut Window, style: &mut Style, i18n: &I18n) {
     ui.separator();
     use crate::edit::bubble::Balloon;
     for (balloon, id) in Balloon::ALL.into_iter().zip(["edit-bubble-rounded", "edit-bubble-oval", "edit-bubble-square", "edit-bubble-cloud", "edit-bubble-shout"]) {
@@ -145,10 +155,12 @@ pub(super) fn bubble(ui: &mut egui::Ui, style: &mut Style, long: f32, i18n: &I18
         }
     }
     ui.separator();
-    let letters = ui.label(i18n.t("edit-letters"));
-    colours(ui, &mut style.ink, i18n);
-    let range = 4.0..=(long / 4.0).max(100.0);
-    slider(ui, "edit-letters", String::new(), egui::Slider::new(&mut style.letters, range.clone()).integer().suffix(crate::human::suffix(i18n, "unit-px")), &crate::ticked::Marks::whole(&range)).labelled_by(letters.id);
+    let letters = row(ui, w, style, (Kind::Bubble, Target::Letters), i18n);
+    let range = 4.0..=(w.long() / 4.0).max(100.0);
+    let r = slider(ui, "edit-letters", String::new(), egui::Slider::new(&mut style.letters, range.clone()).integer().suffix(crate::human::suffix(i18n, "unit-px")), &crate::ticked::Marks::whole(&range));
+    if let Some(letters) = letters {
+        r.labelled_by(letters.id);
+    }
 }
 
 #[cfg(test)]
@@ -184,8 +196,9 @@ mod tests {
             let back = Back { margin, radius: 0.25, opacity, ..Back::default() };
             let mut style = Style { width: size, outline: Some(([255, 255, 255], outline)), back: Some(back), ..Style::default() };
             let before = style;
+            let mut w = super::Window::new("p/a.png".into(), Default::default(), super::super::Tool::Draw(super::Kind::Text));
             for _ in 0..3 {
-                ctx.run_ui(Default::default(), |ui| super::text_look(ui, &mut style, &i18n)).textures_delta.clear();
+                ctx.run_ui(Default::default(), |ui| super::text_look(ui, &mut w, &mut style, &i18n)).textures_delta.clear();
             }
             assert_eq!(style, before, "size {size}");
         }

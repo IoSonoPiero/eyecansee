@@ -39,7 +39,7 @@ impl Window {
     /// What F1 needs to choose the editor's page of the guide.
     pub(crate) fn help_view(&self) -> crate::help_spot::EditView {
         let selected = self.selected.and_then(|i| self.doc.objects.get(i)).map(Kind::of);
-        crate::help_spot::EditView { tool: self.tool, selected, saving: self.ready.is_some() || self.leaving, picking: self.picking || self.screen_picking }
+        crate::help_spot::EditView { tool: self.tool, selected, saving: self.ready.is_some() || self.leaving, picking: self.picking.is_some() || self.screen_picking.is_some() }
     }
 }
 
@@ -178,14 +178,14 @@ impl App {
             if let Some(act) = marquee_bar(ui, w, i18n, self.edit_held.is_some()) {
                 self.act = Some(act);
             }
-        } else if super::style_bar::style_bar(ui, w, i18n) && !w.screen_picking {
+        } else if let Some(target) = super::style_bar::style_bar(ui, w, i18n) {
             // The desktop's picker, in the background: its answer comes as `Msg::EditPicked`.
-            w.screen_picking = true;
-            let (tx, ctx) = (self.tx.clone(), ui.ctx().clone());
+            w.screen_picking = w.aim(target);
+            let (tx, ctx, asked) = (self.tx.clone(), ui.ctx().clone(), w.asked);
             self.rt.spawn(async move {
                 let r = crate::eyedropper::pick().await;
                 log!("eyedropper: {r:?}");
-                let _ = tx.send(crate::loader::Msg::EditPicked(r));
+                let _ = tx.send(crate::loader::Msg::EditPicked(asked, r));
                 ctx.request_repaint();
             });
         }
@@ -249,7 +249,7 @@ impl App {
                     None => {}
                 }
                 ui.separator();
-                ui.add(egui::Label::new(i18n.t(status_hint(w.picking, w.tool))).truncate());
+                ui.add(egui::Label::new(i18n.t(status_hint(w.picking.is_some(), w.tool))).truncate());
                 keys
             })
             .inner

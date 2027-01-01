@@ -239,7 +239,7 @@ fn checker(painter: &egui::Painter, area: Rect) {
 fn objects_mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, view: &View, rect: Rect) {
     // Alt with a drawing tool: the eyedropper for a click, the tool stays (as in Photoshop). Not
     // with one without colours (the Spotlight), whose bar has no eyedropper (#344).
-    if w.picking || (matches!(w.tool, Tool::Draw(kind) if super::style_bar::coloured(kind)) && ui.input(at_release).alt) {
+    if w.picking.is_some() || (matches!(w.tool, Tool::Draw(kind) if super::style_bar::coloured(kind)) && ui.input(at_release).alt) {
         return super::pick::mouse(ui, w, response, view);
     }
     let angle = w.doc.angle;
@@ -1047,7 +1047,7 @@ mod keys {
         h.app.open_editor(Some(a), Tool::Select);
         h.until(|a| a.editor.as_ref().is_some_and(crate::edit_page::Window::read), "the editor's picture read");
         (0..3).for_each(|_| h.frame(Vec::new()));
-        h.app.editor.as_mut().unwrap().picking = true;
+        h.app.editor.as_mut().unwrap().picking = Some(super::super::picked::Target::Line);
         let c = middle(&h);
         let (red, blue) = (c - vec2(60.0, 0.0), c + vec2(60.0, 0.0));
         let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
@@ -1055,7 +1055,7 @@ mod keys {
             h.frame(vec![e]);
         }
         h.frame(vec![egui::Event::PointerMoved(red), button(red, false), egui::Event::PointerMoved(blue), button(blue, true), button(blue, false)]);
-        assert_eq!(h.app.editor.as_ref().unwrap().picked, Some([255, 0, 0]));
+        assert_eq!(h.app.editor.as_ref().unwrap().just_picked, Some([255, 0, 0]));
     }
 
     /// A line by hand goes through every place the pointer went, also when a slow frame brings many

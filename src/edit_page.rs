@@ -52,6 +52,9 @@ mod pages;
 mod phone_tests;
 mod patch;
 mod pick;
+mod picked;
+#[cfg(test)]
+mod picked_tests;
 mod previews;
 mod props;
 mod resize;
@@ -206,21 +209,19 @@ pub struct Window {
     /// The list of fonts is open: the text shows the font pointed at; its own font, to put back
     /// if none is chosen.
     font_preview: Option<(usize, Option<String>)>,
-    /// The eyedropper is on: a click on the image takes its colour.
-    picking: bool,
-    /// The screen's eyedropper is open (the desktop's picker).
-    screen_picking: bool,
-    /// A colour taken, for the style shown in the properties bar.
-    picked: Option<[u8; 3]>,
+    /// An eyedropper is on, that of this colour: a click on the image takes it.
+    picking: Option<picked::Target>,
+    /// The screen's eyedropper is open (the desktop's picker), and where its colour goes.
+    screen_picking: Option<picked::Aim>,
     /// The colour just taken, for its codes in the status bar.
     just_picked: Option<[u8; 3]>,
     /// The eyedropper takes one pixel, or the average of 3 × 3 or 5 × 5.
     pick_size: u8,
     /// Where the eyedropper's box was last, inside the window.
     pick_box: Option<Pos2>,
-    /// I or Shift+I pressed: the eyedropper as if its button were clicked; `Some(true)` for the
-    /// desktop's picker on the whole screen (Shift+I, Linux).
-    ask_pick: Option<bool>,
+    /// The button of an eyedropper clicked, or I or Shift+I pressed: `true` for the desktop's picker
+    /// on the whole screen (the button and Shift+I, Linux), and the colour it is for.
+    ask_pick: Option<(bool, picked::Target)>,
     /// The part of the image chosen with Selection (upright on the screen when drawn).
     marquee: Option<crate::edit::doc::Area>,
     /// A part copied or cut: Paste puts it back as a patch where it was (a little aside).
@@ -345,9 +346,8 @@ impl Window {
             focus_text: false,
             text_font: None,
             font_preview: None,
-            picking: false,
-            screen_picking: false,
-            picked: None,
+            picking: None,
+            screen_picking: None,
             just_picked: None,
             pick_size: 1,
             pick_box: None,
@@ -536,7 +536,7 @@ impl Window {
     /// eyedropper or a drag stops (`cancel_drag`), a text being typed or just placed is done (and goes if empty),
     /// the selection goes. `false` when there was nothing of it: Esc closes the page then.
     pub(crate) fn escape(&mut self) -> bool {
-        if std::mem::take(&mut self.picking) {
+        if self.picking.take().is_some() {
             return true;
         }
         // Only what the drag did goes back (audit 5.6).
@@ -670,7 +670,7 @@ impl App {
         if std::mem::take(&mut w.saving_as) {
             log!("edit: back from Save as…, the changes kept");
         }
-        let busy = ui.ctx().egui_wants_keyboard_input() || w.hold.is_some() || w.picking;
+        let busy = ui.ctx().egui_wants_keyboard_input() || w.hold.is_some() || w.picking.is_some();
         let mut open = !crate::theme::close_asked(ui);
         // The window's ✕ during a drag or while typing: it stops only that.
         if !open && busy {

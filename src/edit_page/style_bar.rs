@@ -1,11 +1,12 @@
 //! The properties bar of the editor (`tools::props_bar`): the style of the selected object, or of
 //! the next one the tool draws (colours, width, opacity, dashes, the font and the letters of a
-//! text), the eyedroppers, a filter's amount. Moved from `tools.rs` on 2026-11-14.
+//! text; each colour with its eyedropper, `picked`), a filter's amount. Moved from `tools.rs` on 2026-11-14.
 
 use std::ops::RangeInclusive;
 
 use eframe::egui::{self, Color32};
 
+use super::picked::{self, Target};
 use super::{Tool, Window};
 use crate::edit::doc::{Dash, Head, Pt, Shape, Style};
 use crate::edit::geom::Kind;
@@ -13,8 +14,12 @@ use crate::edit::layers;
 use crate::edit::turn;
 use crate::i18n::I18n;
 use crate::icons::{self, Line};
-use crate::page_bar::{bar_button, tip};
+use crate::page_bar::bar_button;
 use crate::confirm::FollowList;
+
+/// The edge of a swatch, and how thick the ring of the one in use is.
+const EDGE: Color32 = Color32::from_gray(120);
+pub(super) const RING: f32 = 2.0;
 
 /// Ready-made colours: red, orange, yellow, green, blue, purple, black, white.
 const COLOURS: [([u8; 3], &str); 8] = [
@@ -56,20 +61,20 @@ fn filter_bar(ui: &mut egui::Ui, w: &mut Window, i: usize, i18n: &I18n) {
 }
 
 /// The style of the selected object, or of the next one the tool draws; the last one used for
-/// each kind is kept. `true` when the screen's eyedropper is asked for.
-pub(super) fn style_bar(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> bool {
+/// each kind is kept. The colour the screen's eyedropper is asked for, if it is.
+pub(super) fn style_bar(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> Option<Target> {
     let selected = w.selected.filter(|&i| i < w.doc.objects.len());
     let kind = match (selected, w.tool) {
         (Some(i), _) => Kind::of(&w.doc.objects[i]),
         (None, Tool::Draw(kind)) => kind,
         _ => {
             ui.weak(i18n.t("edit-select-hint"));
-            return false;
+            return None;
         }
     };
     if let (Kind::Filter, Some(i)) = (kind, selected) {
         filter_bar(ui, w, i, i18n);
-        return false;
+        return None;
     }
     let mut style = match selected {
         Some(i) => w.doc.objects[i].style,
@@ -81,29 +86,18 @@ pub(super) fn style_bar(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> bool 
         Some(Shape::Step { area, .. } | Shape::Stamp(area)) => style.width = area.w,
         _ => {}
     }
-    if let Some(c) = w.picked.take() {
-        style.color = c;
-    }
+    // On for a colour this object does not have (another tool chosen meanwhile): for the first.
+    w.picking = w.picking.map(|t| if Target::all(kind, &style).contains(&t) { t } else { Target::Line });
     // What the controls change: the object selected, or the next one drawn
     // ("what is the opacity for, if nothing is selected?").
     let whose = if selected.is_some() { ("edit-props-selected", "edit-props-selected-hint") } else { ("edit-props-next", "edit-props-next-hint") };
     ui.weak(i18n.t(whose.0)).on_hover_text(i18n.t(whose.1));
-    let boxed = boxed(kind);
-    if boxed {
-        ui.label(i18n.t("edit-border"));
+    if coloured(kind) {
+        picked::row(ui, w, &mut style, (kind, Target::Line), i18n);
     }
-    let screen = coloured(kind) && {
-        colours(ui, &mut style.color, i18n);
-        let screen = eyedroppers(ui, w, i18n);
-        if w.picking {
-            pick_sizes(ui, w, i18n);
-        }
-        screen
-    };
-    if boxed {
+    if boxed(kind) {
         ui.separator();
-        ui.label(i18n.t("edit-fill"));
-        fill_colours(ui, &mut style.fill, i18n);
+        picked::row(ui, w, &mut style, (kind, Target::Fill), i18n);
     }
     style_controls(ui, &mut style, kind, w.long(), i18n);
     kind_controls(ui, w, &mut style, (kind, selected), i18n);
@@ -124,7 +118,7 @@ pub(super) fn style_bar(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> bool 
         ends(ui, w, i, i18n);
     }
     w.remember(kind, style);
-    screen
+    if coloured(kind) { w.pick_asked() } else { None }
 }
 
 /// The end of the bar of the selected object `i`: Bring to front and Send to back for those
@@ -158,10 +152,10 @@ fn ends(ui: &mut egui::Ui, w: &mut Window, mut i: usize, i18n: &I18n) {
 /// shape, the font and the letters of a text or a bubble.
 fn kind_controls(ui: &mut egui::Ui, w: &mut Window, style: &mut Style, (kind, selected): (Kind, Option<usize>), i18n: &I18n) {
     match kind {
-        Kind::Bubble => super::props::bubble(ui, style, w.long(), i18n),
+        Kind::Bubble => super::props::bubble(ui, w, style, i18n),
         Kind::Lens => super::props::lens(ui, style, i18n),
         Kind::Stamp => super::props::stamp(ui, style, i18n),
-        Kind::Text => super::props::text_look(ui, style, i18n),
+        Kind::Text => super::props::text_look(ui, w, style, i18n),
         Kind::Spotlight => {
             ui.separator();
             super::props::round_or_square(ui, style, i18n);
@@ -187,30 +181,8 @@ fn kind_controls(ui: &mut egui::Ui, w: &mut Window, style: &mut Style, (kind, se
     }
 }
 
-/// One eyedropper ("only the one that takes any colour"), its button or I:
-/// anywhere on the screen where the system allows it, `true` then; elsewhere a click on the image.
-/// I picks on the image (what is drawn on it too, with a live box of the colour); the button,
-/// and Shift+I, the desktop's picker on the whole screen where there is one (Linux: user,
-/// 2026-11-06, the picker shows no codes).
-fn eyedroppers(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) -> bool {
-    let screen = crate::eyedropper::on_screen();
-    let (id, keys) = if screen { ("edit-pick", "key-pick-screen") } else { ("edit-pick-image", "key-pick") };
-    let off = w.screen_picking.then(|| i18n.t("edit-pick-screen-busy"));
-    let clicked = bar_button(ui, icons::toggle(ui, w.picking || w.screen_picking, Line::Pipette), tip(i18n, id, &i18n.t(keys)), off);
-    let whole = match (clicked, w.ask_pick.take()) {
-        (true, _) => true,
-        (false, Some(whole)) => whole,
-        (false, None) => return false,
-    };
-    if whole && screen {
-        return true;
-    }
-    w.picking = !w.picking;
-    false
-}
-
 /// While picking: one pixel, or the average of 3 × 3 or 5 × 5 (as in the photo editors).
-fn pick_sizes(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
+pub(super) fn pick_sizes(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n) {
     for (size, label) in [(1, "edit-pick-one"), (3, "edit-pick-three"), (5, "edit-pick-five")] {
         if ui.add(egui::Button::new(i18n.t(label)).selected(w.pick_size == size)).on_hover_text(i18n.t("edit-pick-size")).clicked() {
             w.pick_size = size;
@@ -254,7 +226,7 @@ fn style_controls(ui: &mut egui::Ui, style: &mut Style, kind: Kind, long: f32, i
 }
 
 /// A border and a fill, each with its colours: rectangles, ellipses, bubbles.
-fn boxed(kind: Kind) -> bool {
+pub(super) fn boxed(kind: Kind) -> bool {
     matches!(kind, Kind::Rect | Kind::Ellipse | Kind::Bubble)
 }
 
@@ -300,29 +272,57 @@ fn curve_line(at: Pt, text: &str, size: f32, rot: f32, font: Option<&str>) -> (P
     (Pt::new(at.x - c * half, at.y - s * half), Pt::new(at.x + c * half, at.y + s * half))
 }
 
-/// The ready-made colours as swatches, the one in use ringed, then any other colour; `true` when
-/// one is chosen.
-pub(super) fn colours(ui: &mut egui::Ui, color: &mut [u8; 3], i18n: &I18n) -> bool {
-    let mut chosen = false;
+/// The colours of a row: for the fill none, the ready-made ones, any other. The one in use is
+/// ringed, one mark a row: also any other colour, which was lost on the dark bar.
+pub(super) fn colours(ui: &mut egui::Ui, style: &mut Style, (kind, target): (Kind, Target), i18n: &I18n) {
+    let of = target.label(kind, i18n);
+    // For a screen reader with its row: "Fill: Red".
+    let said = |name: &str| of.as_ref().map_or_else(|| name.to_string(), |of| format!("{of}: {name}"));
+    let used = target.get(style);
     ui.spacing_mut().item_spacing.x = 4.0;
-    let ring = ui.visuals().selection.stroke.color;
-    for (c, id) in COLOURS {
-        let (rect, r) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
-        let fill = Color32::from_rgb(c[0], c[1], c[2]);
-        let p = ui.painter();
-        p.rect_filled(rect.shrink(2.0), 3.0, fill);
-        p.rect_stroke(rect.shrink(2.0), 3.0, egui::Stroke::new(1.0, Color32::from_gray(120)), egui::StrokeKind::Inside);
-        if *color == c {
-            p.rect_stroke(rect, 4.0, egui::Stroke::new(2.0, ring), egui::StrokeKind::Inside);
-        }
-        if r.on_hover_text(i18n.t(id)).clicked() {
-            *color = c;
-            chosen = true;
+    if target == Target::Fill {
+        let none = i18n.t("edit-fill-none");
+        let r = swatch(ui, 20.0, [255, 255, 255], used.is_none(), &none);
+        let inner = r.rect.shrink(2.0);
+        ui.painter().line_segment([inner.left_bottom(), inner.right_top()], egui::Stroke::new(2.0, Color32::from_rgb(220, 30, 30)));
+        if r.on_hover_text(none).clicked() {
+            style.fill = None;
         }
     }
-    chosen |= egui::color_picker::color_edit_button_srgb(ui, color).on_hover_text(i18n.t("edit-col-other")).changed();
+    for (c, id) in COLOURS {
+        let name = i18n.t(id);
+        if swatch(ui, 20.0, c, used == Some(c), &said(&name)).on_hover_text(name).clicked() {
+            target.set(style, c);
+        }
+    }
+    let other = used.is_some_and(|u| COLOURS.iter().all(|(c, _)| *c != u));
+    let name = i18n.t("edit-col-other");
+    // With no fill it only shows white.
+    let [r, g, b] = used.unwrap_or([255, 255, 255]);
+    let button = swatch(ui, 40.0, [r, g, b], other, &said(&name)).on_hover_text(name);
+    egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        ui.spacing_mut().slider_width = 275.0;
+        let mut colour = Color32::from_rgb(r, g, b);
+        if egui::color_picker::color_picker_color32(ui, &mut colour, egui::color_picker::Alpha::Opaque) {
+            target.set(style, [colour.r(), colour.g(), colour.b()]);
+        }
+    });
     ui.spacing_mut().item_spacing.x = 8.0;
-    chosen
+}
+
+/// A colour to click, called `name`: a grey edge, strong with the keyboard on it; ringed when it
+/// is the one in use.
+fn swatch(ui: &mut egui::Ui, width: f32, [r, g, b]: [u8; 3], ringed: bool, name: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 20.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), ringed, name));
+    let edge = if response.has_focus() { egui::Stroke::new(2.0, ui.visuals().strong_text_color()) } else { egui::Stroke::new(1.0, EDGE) };
+    let p = ui.painter();
+    p.rect_filled(rect.shrink(2.0), 3.0, Color32::from_rgb(r, g, b));
+    p.rect_stroke(rect.shrink(2.0), 3.0, edge, egui::StrokeKind::Inside);
+    if ringed {
+        p.rect_stroke(rect, 4.0, egui::Stroke::new(RING, ui.visuals().selection.stroke.color), egui::StrokeKind::Inside);
+    }
+    response
 }
 
 /// The font of the selected text: pointing at one in the list shows the text in it, choosing one
@@ -412,41 +412,6 @@ pub(super) fn angle(ui: &mut egui::Ui, w: &mut Window, i: usize, i18n: &I18n) {
     let slider = egui::Slider::new(&mut shown, -180.0..=180.0).integer().suffix(i18n.t("unit-degrees"));
     if super::props::slider(ui, "rc-rotation", i18n.t("rc-rotation"), slider, &crate::ticked::Marks::whole(&(-180.0..=180.0)).every(45.0)).on_hover_text(i18n.t("edit-turn-hint")).changed() && shown != before {
         turn::set_rot(shape, turn::rot_for(shown, angle));
-    }
-}
-
-/// `colours` with none ringed (a colour no swatch has).
-fn colours_unringed(ui: &mut egui::Ui, colour: &mut [u8; 3], i18n: &I18n) -> bool {
-    // ponytail: almost white, no swatch has it, and the button of any other colour looks empty.
-    let mut probe = [254, 254, 254];
-    let chosen = colours(ui, &mut probe, i18n);
-    if chosen {
-        *colour = probe;
-    }
-    chosen
-}
-
-/// The inside of a rectangle: none (a white square crossed in red), the ready-made colours, any
-/// other colour.
-fn fill_colours(ui: &mut egui::Ui, fill: &mut Option<[u8; 3]>, i18n: &I18n) {
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
-    let p = ui.painter();
-    let inner = rect.shrink(2.0);
-    p.rect_filled(inner, 3.0, Color32::WHITE);
-    p.rect_stroke(inner, 3.0, egui::Stroke::new(1.0, Color32::from_gray(120)), egui::StrokeKind::Inside);
-    p.line_segment([inner.left_bottom(), inner.right_top()], egui::Stroke::new(2.0, Color32::from_rgb(220, 30, 30)));
-    if fill.is_none() {
-        p.rect_stroke(rect, 4.0, egui::Stroke::new(2.0, ui.visuals().selection.stroke.color), egui::StrokeKind::Inside);
-    }
-    if r.on_hover_text(i18n.t("edit-fill-none")).clicked() {
-        *fill = None;
-    }
-    // With no fill no swatch is ringed: the colours only show what a click would give.
-    let mut colour = fill.unwrap_or([255, 255, 255]);
-    let none = fill.is_none();
-    let chosen = if none { colours_unringed(ui, &mut colour, i18n) } else { colours(ui, &mut colour, i18n) };
-    if chosen || !none {
-        *fill = Some(colour);
     }
 }
 

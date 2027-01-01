@@ -448,7 +448,7 @@ fn the_session_ends_over_the_editor() {
         editor(&mut h, "a.png");
         let mut w = h.app.editor.take().unwrap();
         w.doc.objects.push(cover(0.0, [255, 0, 0]));
-        w.picking = how == "picking";
+        w.picking = (how == "picking").then_some(crate::edit_page::picked::Target::Line);
         w.saving_as = how == "save-as" && h.app.rotate_save_as(&h.ctx.clone(), &w);
         h.app.editor = Some(w);
         if how == "save-as" {

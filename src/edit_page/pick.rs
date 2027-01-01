@@ -8,6 +8,7 @@
 use eframe::egui::{self, Color32, CursorIcon, Pos2};
 
 use super::canvas::View;
+use super::picked::Target;
 use super::{Tool, Window};
 use crate::edit::doc::Pt;
 use crate::edit::{geom, render};
@@ -45,21 +46,26 @@ pub(super) fn mouse(ui: &egui::Ui, w: &mut Window, response: &egui::Response, vi
         && let Some((s, _)) = crate::input_hook::drag_at(ui, response)
     {
         if let Some(c) = around(w, view, Some(s)).and_then(|g| average(&g, w.pick_size)) {
-            w.picked = Some(c);
-            w.just_picked = Some(c);
-            ui.ctx().copy_text(format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]));
+            let aim = w.aim(target(w));
+            w.take_colour(ui.ctx(), c, aim);
         }
-        w.picking = false;
+        w.picking = None;
     }
 }
 
-/// The colour the style shown has now (of the object selected, or of the next one drawn).
+/// Which colour is being taken: the first with Alt + click.
+fn target(w: &Window) -> Target {
+    w.picking.unwrap_or(Target::Line)
+}
+
+/// That colour as it is now (of the object selected, or of the next one drawn).
 fn current(w: &Window) -> Option<[u8; 3]> {
-    match (w.selected.and_then(|i| w.doc.objects.get(i)), w.tool) {
-        (Some(o), _) => Some(o.style.color),
-        (None, Tool::Draw(kind)) => Some(w.style(kind).color),
-        _ => None,
-    }
+    let style = match (w.selected.and_then(|i| w.doc.objects.get(i)), w.tool) {
+        (Some(o), _) => o.style,
+        (None, Tool::Draw(kind)) => w.style(kind),
+        _ => return None,
+    };
+    target(w).get(&style)
 }
 
 /// The `GRID` × `GRID` pixels around the pointer, row by row (`None` past the image): on Windows

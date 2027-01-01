@@ -74,8 +74,9 @@ pub enum Msg {
     EditCopy(u64, Result<ColorImage, String>),
     /// The editor's copy of this number offered to the compositor, or why not (`edit_page::own_source`).
     EditOffered(u64, Result<(), String>),
-    /// The colour the editor's eyedropper took from the screen (`eyedropper::pick`).
-    EditPicked(Result<[u8; 3], String>),
+    /// The colour the editor's eyedropper took from the screen (`eyedropper::pick`), with the number
+    /// of the page that asked for it.
+    EditPicked(u64, Result<[u8; 3], String>),
     /// The viewer's image put on the clipboard, offered to the compositor, or why not (#430).
     ImageCopied(crate::copy_image::Copied),
     /// File > Open from clipboard: the image read, or why there is none (`clip_open`).

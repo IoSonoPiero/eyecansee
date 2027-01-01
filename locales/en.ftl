@@ -2142,8 +2142,16 @@ edit-head-dot = Dot
 edit-font = Font
 edit-font-default = Default
 edit-font-hint = Point at a font in the list to see the text in it; click one to choose it.
-edit-pick = Eyedropper: takes a colour from anywhere on the screen, with the system's picker (this button or Shift + I). The I key takes it from the image, drawings included
-edit-pick-image = Eyedropper: take a colour from the image
+# The eyedroppers, one for each colour: { $name } is one of the names below.
+edit-pick = { $name }: takes a colour from anywhere on the screen, with the system's picker (this button or Shift + I). The I key takes it from the image, drawings included
+edit-pick-other = { $name }: takes a colour from anywhere on the screen, with the system's picker
+edit-pick-image = { $name }: take a colour from the image
+edit-pick-name = Eyedropper
+edit-pick-border = Border eyedropper
+edit-pick-fill = Fill eyedropper
+edit-pick-letters = Letters eyedropper
+edit-pick-outline = Outline eyedropper
+edit-pick-back = Background eyedropper
 edit-picked = Colour taken: { $codes } (code copied to the clipboard)
 edit-pick-size = One pixel, or the average of the pixels around it
 # The same in every language today (audit 5.16): the key of Close, the sizes of the eyedropper, the zoom of a magnifier.

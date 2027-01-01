@@ -48,23 +48,20 @@ impl App {
         });
     }
 
-    /// The screen's eyedropper answered: the colour goes to the style shown, or why not.
-    pub(crate) fn on_edit_picked(&mut self, ctx: &egui::Context, r: Result<[u8; 3], String>) {
-        let Some(w) = &mut self.editor else { return };
-        w.screen_picking = false;
-        match r {
-            Ok(c) => {
-                w.picked = Some(c);
-                w.just_picked = Some(c);
-                ctx.copy_text(format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]));
-            }
-            Err(e) if e == "cancelled" => {}
-            // In the error bar, to close and to copy, as every error: it was a note in the status
-            // bar that went after six seconds.
-            Err(e) => {
+    /// The screen's eyedropper answered the page `asked`: the colour goes to where it was asked for
+    /// (`Window::take_colour`), nowhere when that page is closed; or why there is none.
+    pub(crate) fn on_edit_picked(&mut self, ctx: &egui::Context, asked: u64, r: Result<[u8; 3], String>) {
+        let aim = self.editor.as_mut().filter(|w| w.asked == asked).and_then(|w| w.screen_picking.take());
+        match (r, &mut self.editor) {
+            (Ok(c), Some(w)) => w.take_colour(ctx, c, aim),
+            (Ok(c), None) => super::picked::copy_hex(ctx, c),
+            (Err(e), Some(_)) if e != "cancelled" => {
+                // In the error bar, to close and to copy, as every error: it was a note in the status
+                // bar that went after six seconds.
                 log!("eyedropper: ERROR {e}");
                 self.error = Some(self.i18n.told_inside("edit-pick-failed", &e));
             }
+            (Err(_), _) => {}
         }
     }
 

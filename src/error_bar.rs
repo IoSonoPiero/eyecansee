@@ -554,8 +554,8 @@ mod tests {
         let a = h.app.files()[0].path.clone();
         h.app.open_editor(Some(a), crate::edit_page::Tool::Select);
         h.frame(Vec::new());
-        assert!(h.app.editor.is_some(), "the editor did not open");
-        h.app.tx.send(Msg::EditPicked(Err("no portal".into()))).unwrap();
+        let asked = h.app.editor.as_ref().expect("the editor did not open").asked;
+        h.app.tx.send(Msg::EditPicked(asked, Err("no portal".into()))).unwrap();
         h.frame(Vec::new());
         assert_eq!(h.app.error, Some(h.app.i18n.t_args("edit-pick-failed", &[("detail", "no portal")])));
         h.frame(Vec::new());

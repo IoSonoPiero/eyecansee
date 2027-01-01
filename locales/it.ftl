@@ -2150,8 +2150,16 @@ edit-head-dot = Pallino
 edit-font = Carattere
 edit-font-default = Predefinito
 edit-font-hint = Passa sopra un font nell'elenco per vederlo sul testo; scegline uno con un clic.
-edit-pick = Contagocce: prende un colore da qualsiasi punto dello schermo, con il selettore del sistema (questo pulsante o Maiusc + I). Il tasto I lo prende dall'immagine, disegni compresi
-edit-pick-image = Contagocce: prendi un colore dall'immagine
+# I contagocce, uno per colore: { $name } è uno dei nomi qui sotto.
+edit-pick = { $name }: prende un colore da qualsiasi punto dello schermo, con il selettore del sistema (questo pulsante o Maiusc + I). Il tasto I lo prende dall'immagine, disegni compresi
+edit-pick-other = { $name }: prende un colore da qualsiasi punto dello schermo, con il selettore del sistema
+edit-pick-image = { $name }: prendi un colore dall'immagine
+edit-pick-name = Contagocce
+edit-pick-border = Contagocce del bordo
+edit-pick-fill = Contagocce del riempimento
+edit-pick-letters = Contagocce delle lettere
+edit-pick-outline = Contagocce del contorno
+edit-pick-back = Contagocce dello sfondo
 edit-picked = Colore preso: { $codes } (codice copiato negli appunti)
 edit-pick-size = Un pixel, o la media dei pixel intorno
 # Uguali in ogni lingua oggi (audit 5.16): il tasto di Chiudi, le misure del contagocce, l'ingrandimento della lente.
