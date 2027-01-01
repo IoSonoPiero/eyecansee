@@ -223,7 +223,7 @@ impl App {
     /// the pages of a PDF have their own.
     pub(crate) fn on_extracted(&mut self, ctx: &egui::Context, base: &str, asked: &str, r: &Result<String, Error>) -> bool {
         #[cfg(feature = "pdf")]
-        if self.on_pdf_saved(ctx, base, asked, r) {
+        if self.on_pdf_saved(ctx, base, asked, r) || self.on_ocr_saved(ctx, base, asked, r) {
             return true;
         }
         let Some(job) = self.page_choice.writing.take_if(|j| j.asked == asked && same_place(&j.base, base)) else { return false };

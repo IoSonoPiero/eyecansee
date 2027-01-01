@@ -10,10 +10,10 @@ use super::*;
 fn the_choices() {
     let first: Choices = serde_json::from_str("{}").unwrap();
     assert_eq!(first, Choices::default());
-    assert_eq!(first, Choices { languages: vec!["eng".into()], quality: Quality::Fast, turn: true, skip: true, save: Save::Beside });
-    let other = Choices { languages: vec!["ita".into(), "script-Latin".into()], quality: Quality::Best, turn: false, skip: false, save: Save::Replace };
+    assert_eq!(first, Choices { languages: vec!["eng".into()], quality: Quality::Fast, turn: true, skip: true, save: Save::Beside, seen: false });
+    let other = Choices { languages: vec!["ita".into(), "script-Latin".into()], quality: Quality::Best, turn: false, skip: false, save: Save::Replace, seen: true };
     let text = serde_json::to_string(&other).unwrap();
-    assert_eq!(text, r#"{"languages":["ita","script-Latin"],"quality":"best","turn":false,"skip":false,"save":"replace"}"#);
+    assert_eq!(text, r#"{"languages":["ita","script-Latin"],"quality":"best","turn":false,"skip":false,"save":"replace","seen":true}"#);
     assert_eq!(serde_json::from_str::<Choices>(&text).unwrap(), other);
 }
 
@@ -46,7 +46,7 @@ fn which_errors_are_not_said() {
 }
 
 #[cfg(target_os = "linux")]
-mod fake {
+pub(crate) mod fake {
     use image::{DynamicImage, Rgb, RgbImage};
 
     use super::*;
@@ -57,7 +57,7 @@ mod fake {
     /// in `$D` say what happens with it: `turn.40` what `--psm 0` says of it ("90 9.5"), `dies.40` the
     /// engine is killed, `blank.40` it has no text, `holds.40` it never answers, `appends.40` it adds
     /// to the file named in it, as another program would meanwhile. In `read`, what was read: `40 60x80`.
-    const SCRIPT: &str = r#"
+    pub(crate) const SCRIPT: &str = r#"
 export LC_ALL=C
 cat > "$D/in.$$"
 R=$(tail -n +4 "$D/in.$$" | od -An -tu1 -N1 | tr -d ' ')

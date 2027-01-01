@@ -348,6 +348,10 @@ impl App {
             crate::actions::Act::Page(mv) => self.pdf_move(ctx, vec![mv]),
             crate::actions::Act::PdfStrip => self.pdf_strip_toggle(ctx),
             crate::actions::Act::PdfPages(path) => self.open_pdf_pages(ctx, path),
+            crate::actions::Act::PdfSelectAll => {
+                self.pdf_select_all();
+                crate::pdf_select_view::keys_to_the_page(ctx);
+            }
             _ => {}
         }
     }

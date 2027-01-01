@@ -47,6 +47,9 @@ pub(crate) enum Job {
     /// with other pages, the editor's file, one kept sent again. Never stopped, waited for to the end.
     Write,
     SaveAs,
+    /// The text of a picture or of a PDF being read (`ocr_app`): cancelled, and waited for, as its engine
+    /// ends with it. Its file being written is a `SaveAs` or a `Write`.
+    Ocr,
     /// A picture turned, Save chosen on leaving it or with Ctrl+S, its file still being prepared or
     /// asked about: nothing of it written yet, so it stops with EyeCanSee. Once written, `Write`.
     Save,
@@ -69,7 +72,7 @@ pub(crate) enum Job {
 impl Job {
     /// EyeCanSee waits for its end after "Close EyeCanSee": it would leave a file half written.
     fn waited(self) -> bool {
-        matches!(self, Job::Export | Job::Encrypt | Job::Destroy | Job::Decrypt | Job::Write | Job::SaveAs)
+        matches!(self, Job::Export | Job::Encrypt | Job::Destroy | Job::Decrypt | Job::Write | Job::SaveAs | Job::Ocr)
     }
 
     /// A file being saved: the question goes on to close by itself once it is written (`Quit::of_saves`).
@@ -86,6 +89,7 @@ impl Job {
             Job::Decrypt => ("quit-decrypt-ask", "quit-decrypt-no", crate::crypt_said::HELP),
             Job::Write => ("quit-save-as-ask", "quit-save-as-no", "help:rotate"),
             Job::SaveAs => ("quit-save-as-ask", "quit-save-as-no", "help:save-as"),
+            Job::Ocr => ("quit-ocr-ask", "quit-ocr-no", "help:pdf"),
             Job::Save => ("quit-save-as-ask", "quit-save-as-no", "help:rotate"),
             Job::Delete => ("quit-delete-ask", "quit-delete-no", "help:delete"),
             Job::Empty => ("quit-empty-ask", "quit-empty-no", "help:delete"),
@@ -190,6 +194,7 @@ impl App {
             (Job::Decrypt, crypt == Some(Phase::Decrypting)),
             (Job::Write, self.saves_being_written() > 0),
             (Job::SaveAs, !self.ending.quit_jobs.saves.is_empty()),
+            (Job::Ocr, self.ocr_reading()),
             (Job::Save, self.save_being_prepared()),
             (Job::Empty, self.deleting.left > 0 && emptying),
             (Job::Delete, self.deleting.left > 0 && !emptying),
@@ -524,6 +529,7 @@ impl App {
         if let Some(job) = &self.crypt.job {
             job.cancel();
         }
+        self.ocr_cancel_for_close();
         for save in self.ending.quit_jobs.saves.iter().filter(|s| !s.phone) {
             save.stop.raise();
         }

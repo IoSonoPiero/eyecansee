@@ -36,7 +36,7 @@ const REMOVE: &str = "opt-resize-remove";
 const WARNING: f32 = 14.0;
 
 /// A file of a language: its version and its code.
-type Key = (Quality, &'static str);
+pub(crate) type Key = (Quality, &'static str);
 
 /// A download of a language, under way or ended: in `App::downloads`, as it goes on after the Options
 /// close.
@@ -50,8 +50,29 @@ pub(crate) struct Flight {
 }
 
 impl Flight {
+    /// The download of `key`, `total` bytes, started.
+    pub(crate) fn start(ctx: &egui::Context, languages: &Arc<Languages>, key: Key, total: u64) -> Flight {
+        log!("ocr: downloading the language {key:?}");
+        let repaint = ctx.clone();
+        Flight { key, total, download: crate::ocr_langs::start(languages.clone(), key.0, key.1, move || repaint.request_repaint()), seen: false }
+    }
+
+    pub(crate) fn key(&self) -> Key {
+        self.key
+    }
+
     pub(crate) fn running(&self) -> bool {
         self.download.result.lock().unwrap().is_none()
+    }
+
+    /// The bytes that came, and all of them.
+    pub(crate) fn bytes(&self) -> (u64, u64) {
+        (self.download.done.load(Ordering::Relaxed), self.total)
+    }
+
+    /// The user's Cancel (`Download::cancel`).
+    pub(crate) fn cancel(&self) -> bool {
+        self.download.cancel()
     }
 
     /// Made up: one that never ends, no network reached.
@@ -60,7 +81,13 @@ impl Flight {
         Flight { key: (Quality::Fast, "ita"), total: 1, download: Arc::default(), seen: false }
     }
 
-    fn error(&self) -> Option<String> {
+    /// Made up, of `key`: the test that holds `download` says how it goes.
+    #[cfg(all(test, feature = "pdf", target_os = "linux"))]
+    pub(crate) fn made_up(key: Key, total: u64, download: Arc<Download>) -> Flight {
+        Flight { key, total, download, seen: false }
+    }
+
+    pub(crate) fn error(&self) -> Option<String> {
         self.download.result.lock().unwrap().clone()?.err()
     }
 }
@@ -191,10 +218,8 @@ impl Tab {
         match press {
             Press::Download(key, total) => {
                 self.kept.clear();
-                let repaint = ctx.clone();
                 flights.retain(|f| f.key != key);
-                log!("options: downloading the language {key:?}");
-                flights.push(Flight { key, total, download: crate::ocr_langs::start(languages.clone(), key.0, key.1, move || repaint.request_repaint()), seen: false });
+                flights.push(Flight::start(ctx, languages, key, total));
             }
             Press::Remove(key) => {
                 self.kept.clear();

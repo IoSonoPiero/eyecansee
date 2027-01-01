@@ -382,7 +382,7 @@ impl App {
 
     /// The file `path` of the place `base` is no longer the one of the page: the page closes, and the
     /// viewer reads it again, if it shows that place.
-    fn pdf_pages_stale(&mut self, base: &str, path: &str) {
+    pub(crate) fn pdf_pages_stale(&mut self, base: &str, path: &str) {
         if self.pdf_pages_of(base, path) {
             self.close_pdf_pages();
         }

@@ -3738,9 +3738,62 @@ ocr-timeout = La lettura del testo di questa pagina ci ha messo troppo.
 ocr-no-memory = Non c'è abbastanza memoria libera: chiudi qualche programma e riprova.
 ocr-no-text = Non è stato trovato nessun testo.
 ocr-all-have-text = Tutte le pagine hanno già il testo.
-ocr-pdf-engine-old = Il motore PDF che hai non sa aggiungere il testo: aggiornalo da Strumenti > Opzioni… > Componenti aggiuntivi.
+ocr-pdf-engine-old = Per l'OCR serve il motore PDF nuovo: aggiornalo da Opzioni > Componenti aggiuntivi.
 # In the name of the new PDF: "scansione (con testo).pdf".
 ocr-name-word = con testo
+# The OCR in the menus, its window and the box in the corner (ocr_app.rs, #507).
+menu-ocr = Riconosci il testo…
+menu-copy-text = Copia il testo
+menu-copy-text-area = Copia il testo di un riquadro
+letter-menu-ocr = T
+letter-menu-copy-text = L
+letter-menu-copy-text-area = R
+ocr-title = Riconosci il testo
+ocr-win-title = Riconosci il testo: { $name }
+ocr-copy-title = Copia il testo: { $name }
+ocr-engines = Motori
+ocr-languages = Lingue del documento
+ocr-add = Aggiungi lingue…
+ocr-to-download = da scaricare, { $size }
+ocr-coming = in scaricamento…
+ocr-quality = Qualità
+ocr-pages = Pagine
+ocr-turn = Ruota le pagine girate
+ocr-skip = Salta le pagine che hanno già testo
+ocr-page-previous = Pagina precedente
+ocr-page-next = Pagina seguente
+ocr-save = Salva
+ocr-save-beside = In un file nuovo, accanto
+ocr-save-picture = In un PDF nuovo, accanto
+ocr-save-replace = Al posto dell'originale (va nel Cestino)
+ocr-save-replace-gone = Al posto dell'originale (viene eliminato per sempre)
+ocr-start = Riconosci
+# The button that downloads all that is missing: "Scarica (12 MB)".
+ocr-download = Scarica ({ $size })
+ocr-off-language = Spunta almeno una lingua.
+ocr-off-one = Seleziona un solo file.
+ocr-off-kind = Solo su un PDF o un'immagine.
+ocr-at-page = Pagina { $n } di { $total }
+ocr-at-reading = Lettura del testo…
+ocr-at-making = Creazione del PDF…
+ocr-made = Testo riconosciuto: salvato in { $name }
+ocr-copied = Testo copiato ({ $languages })
+ocr-failed =
+    Il testo di { $name } non è stato riconosciuto.
+    { $detail }
+# At the end, with the list of the pages not read under it, and why.
+ocr-unread = { $n ->
+    [one] **{ $name }** è salvato. Una pagina non è stata letta ed è rimasta com'era:
+   *[other] **{ $name }** è salvato. { $n } pagine non sono state lette e sono rimaste com'erano:
+}
+ocr-not-read = **{ $n } pagine non sono state lette** e non è stato salvato niente:
+ocr-unread-page = Pagina { $n }: { $detail }
+# Under the picture, while the area is drawn.
+ocr-area-hint = Trascina un riquadro intorno al testo · Esc per annullare
+quit-ocr-ask = **Un riconoscimento del testo è ancora in corso.**
+
+    Se chiudi adesso, il riconoscimento **viene annullato**. Nessun file viene toccato.
+quit-ocr-no = Continua il riconoscimento
 pdf-find-hint = Cerca nel documento
 pdf-find-count = { $n } di { $total }
 pdf-find-searching = Cerco… pagina { $page } di { $pages }

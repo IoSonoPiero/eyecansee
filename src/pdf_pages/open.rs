@@ -7,7 +7,9 @@ use eframe::egui;
 
 use super::Page;
 use crate::App;
+use crate::pdf::Doc;
 use crate::pdf_password::locked;
+use crate::source::{File, Store};
 
 /// A PDF being read for the page.
 pub(super) struct Opening {
@@ -22,6 +24,16 @@ pub(super) struct Opening {
 /// Without the engine this EyeCanSee uses: none downloaded, or an older one, to update (a Fluent id).
 fn no_engine() -> &'static str {
     crate::component::PDF.map_or("pdf-engine-missing", |c| crate::component::button_id(&c, "pdf-engine-missing", "pdfpages-old-engine"))
+}
+
+/// The PDF `path` of `store`, whose place is `base`, opened with the password given for it: on a thread
+/// of its own, never the interface's. An error as `I18n::load_error` has it.
+pub(crate) fn read_doc(rt: &tokio::runtime::Handle, store: &Store, (base, path): (&str, &str), listed: Option<&File>) -> Result<Arc<Doc>, String> {
+    let file = crate::loader::pdf_on_disk(rt, store, path, listed, |_| {})?;
+    crate::pdf_engine::for_viewer(|| {
+        crate::pdf_password::open(&file, &(base.to_string(), path.to_string()))?;
+        file.opened().map(|(_, doc)| Arc::new(doc))
+    })
 }
 
 impl App {
@@ -49,8 +61,8 @@ impl App {
         self.off(id)
     }
 
-    /// Why the pages of the PDF `path` cannot be opened (a Fluent id).
-    fn pdf_file_off(&self, path: &str) -> Option<&'static str> {
+    /// Why the pages of the PDF `path` cannot be opened (a Fluent id): also for the OCR.
+    pub(crate) fn pdf_file_off(&self, path: &str) -> Option<&'static str> {
         let temp = || self.loader.as_ref().and_then(|l| l.no_overwrite(path)) == Some("save-temp-copy");
         match () {
             _ if crate::source::in_trash(path) => Some("off-trash-change"),
@@ -59,6 +71,8 @@ impl App {
             // A new file next to a temporary copy of Windows would be lost with it.
             _ if temp() => Some("pages-off-temp"),
             _ if self.pdf_password_wanted(path) => Some("pdfpages-password"),
+            // Written over soon: what was changed in its pages meanwhile would be lost.
+            _ if self.ocr_replaces(path) => Some("tb-off-busy"),
             _ => None,
         }
     }
@@ -94,16 +108,7 @@ impl App {
         let (ctx, at) = (ctx.clone(), path.clone());
         crate::logging::spawn_named("pdf-pages-open", move || {
             let read = || {
-                let doc = match doc {
-                    Some(doc) => doc,
-                    None => {
-                        let file = crate::loader::pdf_on_disk(&rt, &store, &at, listed.as_ref(), |_| {})?;
-                        crate::pdf_engine::for_viewer(|| {
-                            crate::pdf_password::open(&file, &(base, at.clone()))?;
-                            file.opened().map(|(_, doc)| Arc::new(doc))
-                        })?
-                    }
-                };
+                let doc = doc.map_or_else(|| read_doc(&rt, &store, (&base, &at), listed.as_ref()), Ok)?;
                 Ok(crate::pdf_engine::for_viewer(|| Page::read(at, doc)))
             };
             let _ = tx.send(read());

@@ -294,6 +294,9 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
             // In the viewer Copy image (Copy frame on a video), then Copy file (#430).
             &["menu-copy", "menu-copy-image", "menu-copy-frame"],
             &["menu-copy-file"],
+            // On one picture (#507), and of an area only in the viewer.
+            &["menu-copy-text"],
+            &["menu-copy-text-area"],
             &["menu-paste"],
             &["menu-take-out-chosen"],
             &["menu-take-out-all"],
@@ -349,6 +352,7 @@ pub(crate) const MENUS: &[(&str, &[&[&str]])] = &[
             &["menu-duplicates"],
             &["menu-encrypt"],
             &["menu-decrypt"],
+            &["menu-ocr"],
             &["menu-desktop-icon"],
             &["menu-options"],
         ],
@@ -365,6 +369,11 @@ pub(crate) const NOW_AND_THEN: &[&str] = &[
     "menu-desktop-icon",
     // Copy file: only in the viewer (#430).
     "menu-copy-file",
+    // On one picture only (#507).
+    "menu-copy-text",
+    "menu-copy-text-area",
+    #[cfg(any(windows, not(feature = "pdf")))]
+    "menu-ocr",
     #[cfg(not(feature = "print"))]
     "menu-print",
 ];

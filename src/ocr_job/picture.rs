@@ -34,7 +34,7 @@ impl Picture {
     }
 
     /// A picture of the tests.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn made_up(bytes: Vec<u8>, name: &str, turn: Turn) -> Picture {
         Picture { bytes, name: name.to_string(), sidecar: None, turn }
     }
@@ -97,6 +97,19 @@ mod pdf {
     use crate::pdf_engine::ocr::OcrPage;
 
     impl Picture {
+        /// How many pages it has: those of a TIFF, or one.
+        pub(crate) fn count(&self) -> usize {
+            crate::tiff_file::count(&self.bytes, &self.name).unwrap_or(1).max(1)
+        }
+
+        /// The page `n` (from 0) as it is seen, `side` pixels at most on its longest side.
+        pub(crate) fn drawn(&self, n: usize, side: u32) -> Result<image::RgbaImage, String> {
+            let alone = (self.count() > 1).then(|| crate::tiff_file::rewrite::alone(&self.bytes, n));
+            let mut image = crate::decode::decode_full(alone.as_deref().unwrap_or(&self.bytes), &self.name)?;
+            self.turn.apply(&mut image);
+            if image.width().max(image.height()) <= side { Ok(image.into_rgba8()) } else { Ok(crate::reduce::fit(&image, side)) }
+        }
+
         /// The name of its PDF: "photo.pdf". `remade::write_new` gives it a number if it is taken.
         pub(crate) fn pdf_name(name: &str) -> String {
             crate::batch::with_ext(name, Format::Pdf)

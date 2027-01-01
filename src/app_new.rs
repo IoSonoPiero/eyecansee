@@ -168,6 +168,7 @@ impl App {
             batch: None,
             batch_form: None,
             crypt: Default::default(),
+            ocr: Default::default(),
             show: None,
             maintained: HashSet::new(),
             delete_restore: Default::default(),

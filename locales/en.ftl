@@ -3730,9 +3730,62 @@ ocr-timeout = Reading the text of this page took too long.
 ocr-no-memory = There is not enough free memory for this: close some programs and try again.
 ocr-no-text = No text was found.
 ocr-all-have-text = All the pages already have their text.
-ocr-pdf-engine-old = The PDF engine you have cannot add the text: update it from Tools > Options… > Add-ons.
+ocr-pdf-engine-old = OCR needs the new PDF engine: update it from Options > Add-ons.
 # In the name of the new PDF: "scan (with text).pdf".
 ocr-name-word = with text
+# The OCR in the menus, its window and the box in the corner (ocr_app.rs, #507).
+menu-ocr = Recognize text…
+menu-copy-text = Copy the text
+menu-copy-text-area = Copy the text of an area
+letter-menu-ocr = T
+letter-menu-copy-text = H
+letter-menu-copy-text-area = R
+ocr-title = Recognize text
+ocr-win-title = Recognize text: { $name }
+ocr-copy-title = Copy the text: { $name }
+ocr-engines = Engines
+ocr-languages = Languages of the document
+ocr-add = Add languages…
+ocr-to-download = to download, { $size }
+ocr-coming = downloading…
+ocr-quality = Quality
+ocr-pages = Pages
+ocr-turn = Turn the rotated pages upright
+ocr-skip = Skip the pages that already have text
+ocr-page-previous = Previous page
+ocr-page-next = Next page
+ocr-save = Save
+ocr-save-beside = In a new file, next to it
+ocr-save-picture = In a new PDF, next to it
+ocr-save-replace = In place of the original (goes to the trash)
+ocr-save-replace-gone = In place of the original (deleted for good)
+ocr-start = Recognize
+# The button that downloads all that is missing: "Download (12 MB)".
+ocr-download = Download ({ $size })
+ocr-off-language = Tick at least one language.
+ocr-off-one = Select a single file.
+ocr-off-kind = Only on a PDF or an image.
+ocr-at-page = Page { $n } of { $total }
+ocr-at-reading = Reading the text…
+ocr-at-making = Making the PDF…
+ocr-made = Text recognized: saved in { $name }
+ocr-copied = Text copied ({ $languages })
+ocr-failed =
+    The text of { $name } was not recognized.
+    { $detail }
+# At the end, with the list of the pages not read under it, and why.
+ocr-unread = { $n ->
+    [one] **{ $name }** is saved. One page was not read and stayed as it was:
+   *[other] **{ $name }** is saved. { $n } pages were not read and stayed as they were:
+}
+ocr-not-read = **{ $n } pages were not read** and nothing was saved:
+ocr-unread-page = Page { $n }: { $detail }
+# Under the picture, while the area is drawn.
+ocr-area-hint = Drag a box around the text · Esc to cancel
+quit-ocr-ask = **A text recognition is still in progress.**
+
+    If you close now, the recognition **is cancelled**. No file is touched.
+quit-ocr-no = Keep recognizing
 pdf-find-hint = Search the document
 pdf-find-count = { $n } of { $total }
 pdf-find-searching = Searching… page { $page } of { $pages }

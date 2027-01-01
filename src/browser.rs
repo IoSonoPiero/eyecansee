@@ -258,6 +258,8 @@ impl App {
                 items.push(Some((t(label), String::new(), self.pages_off(op, path.clone()).map_or(Act::Pages(op, path.clone()), Act::Off))));
             }
         }
+        #[cfg(feature = "pdf")]
+        items.extend(self.ocr_entry(path.clone()));
         if !in_viewer {
             items.extend(self.tool_items(path.clone(), self.tools_off(), &partial));
             items.extend(self.crypt_entries(path.clone()));
@@ -271,6 +273,7 @@ impl App {
         } else {
             items.push(Some((t("menu-copy"), self.copy_key(), Act::Copy(path.clone()))));
         }
+        items.extend(self.copy_text_entries(path.clone()));
         // Only in the grid, where the marks of the copy are (#384).
         if let Some(clicked) = path.as_deref().filter(|_| !in_viewer) {
             items.extend(self.take_out_items(path.clone(), clicked));

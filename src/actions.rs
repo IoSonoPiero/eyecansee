@@ -81,6 +81,11 @@ pub(crate) enum Act {
     /// Encrypt with a password… and Decrypt… (#19), their windows (same `None`).
     Encrypt(Option<String>),
     Decrypt(Option<String>),
+    /// Recognize text…: the OCR's window on a PDF or a picture (#507, same `None`).
+    #[cfg(feature = "pdf")]
+    Ocr(Option<String>),
+    /// Copy the text of a picture, or of an area of it (`true`), by the OCR (same `None`).
+    CopyText(Option<String>, bool),
     /// Slideshow of the marked images, or of the folder from this one (`None` = the selected one
     /// or the one in the viewer).
     Slideshow(Option<String>),
@@ -215,7 +220,7 @@ impl Act {
             Act::Edit(_) => Line::Edit,
             #[cfg(feature = "pdf")]
             Act::PdfPages(_) => Line::Edit,
-            Act::EditCopy | Act::EditCopyKey | Act::Copy(_) | Act::CopyImage => Line::Copy,
+            Act::EditCopy | Act::EditCopyKey | Act::Copy(_) | Act::CopyImage | Act::CopyText(..) => Line::Copy,
             #[cfg(feature = "pdf")]
             Act::PdfCopyText => Line::Copy,
             Act::EditCut => Line::Cut,
@@ -424,6 +429,9 @@ impl App {
             Act::Audio(job, path) => self.open_audio(job, path),
             Act::Encrypt(path) => self.open_encrypt(path),
             Act::Decrypt(path) => self.open_decrypt(path),
+            #[cfg(feature = "pdf")]
+            Act::Ocr(path) => self.open_ocr(path),
+            Act::CopyText(path, area) => self.copy_text(ctx, path, area),
             Act::Slideshow(path) => self.start_show(ctx, path),
             Act::RedoThumbs(path) => self.redo_thumbs(ctx, self.chosen(path)),
             Act::RedoAllThumbs => self.redo_all_thumbs(ctx),
@@ -444,11 +452,6 @@ impl App {
             Act::CopyImage => self.copy_image(ctx),
             #[cfg(feature = "pdf")]
             Act::PdfCopyText => self.pdf_copy_text(ctx),
-            #[cfg(feature = "pdf")]
-            Act::PdfSelectAll => {
-                self.pdf_select_all();
-                crate::pdf_select_view::keys_to_the_page(ctx);
-            }
             Act::Cut(path) => self.clip(ctx, path, true),
             Act::Paste(dir) => self.ask_paste(ctx, dir),
             Act::PasteNow(dir) => self.paste(dir),
@@ -464,7 +467,7 @@ impl App {
             Act::Refresh => self.refresh(),
             Act::Go(to) => self.go(to),
             #[cfg(feature = "pdf")]
-            Act::Page(_) | Act::PdfStrip | Act::PdfPages(_) => self.pdf_act(ctx, act),
+            Act::Page(_) | Act::PdfStrip | Act::PdfPages(_) | Act::PdfSelectAll => self.pdf_act(ctx, act),
             Act::Up => self.go_up(),
             Act::Manual => self.open_help("index"),
             Act::About => self.about = true,

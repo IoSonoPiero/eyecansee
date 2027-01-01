@@ -26,7 +26,7 @@ pub(crate) fn pdf_name(name: &str) -> bool {
 pub(crate) fn engine_there() -> bool {
     #[cfg(test)]
     if fake::on() {
-        return true;
+        return fake::there();
     }
     crate::pdf_engine::available()
 }
@@ -438,6 +438,13 @@ pub(crate) mod fake {
     /// The stand-in is the engine: on this thread (`pretend_engine`), or in this process (`VAR`).
     pub(crate) fn on() -> bool {
         super::FAKE.get() || std::env::var_os(VAR).is_some()
+    }
+
+    /// `VAR` for an engine still to be downloaded: there once `component::pretend_installed` put it.
+    pub(crate) const LATER: &str = "later";
+
+    pub(crate) fn there() -> bool {
+        std::env::var_os(VAR).is_none_or(|v| v != LATER) || crate::component::PDF.is_some_and(|c| crate::component::on_disk(&c).is_some())
     }
 
     /// The bytes of a fake PDF of `pages` pages, page `broken` not drawn.

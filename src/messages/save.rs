@@ -93,7 +93,10 @@ impl App {
         let of_batch = self.grid_save.batch.iter().position(|(b, p)| *p == path && same_place(b, base));
         self.saving.end(base, &path);
         #[cfg(feature = "pdf")]
-        self.on_pdf_replaced(ctx, base, &path, &r);
+        {
+            self.on_pdf_replaced(ctx, base, &path, &r);
+            self.on_ocr_replaced(ctx, base, &path, &r);
+        }
         self.edit_saved(base, &path, r.is_ok());
         if here {
             self.save_ended_here(ctx, &path, r.is_ok());

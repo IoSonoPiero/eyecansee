@@ -80,8 +80,10 @@ pub(crate) fn f6(ctx: &egui::Context, raw_input: &mut egui::RawInput) {
 }
 
 /// The box `name` of a work under way, in the corner, titled `title`: the item it is on, the counts, the bar at
-/// `fraction` and Cancel, grey once pressed (`cancelling`). Whether Cancel was pressed now.
-pub(crate) fn work_box(ctx: &egui::Context, i18n: &crate::i18n::I18n, (name, title): (&'static str, &str), (current, counts): (&str, &str), fraction: f32, cancelling: bool) -> bool {
+/// `fraction` (`None`: not known, a wheel that turns) and Cancel, grey once pressed (`cancelling`). Whether
+/// Cancel was pressed now.
+pub(crate) fn work_box(ctx: &egui::Context, i18n: &crate::i18n::I18n, (name, title): (&'static str, &str), (current, counts): (&str, &str), fraction: impl Into<Option<f32>>, cancelling: bool) -> bool {
+    let fraction = fraction.into();
     let shown = egui::Window::new(i18n.t(title))
         .collapsible(false)
         .resizable(false)
@@ -93,7 +95,10 @@ pub(crate) fn work_box(ctx: &egui::Context, i18n: &crate::i18n::I18n, (name, tit
             ui.scope(|ui| {
                 ui.visuals_mut().extreme_bg_color = ui.visuals().widgets.inactive.bg_fill;
                 let fill = crate::theme::accent(ui.visuals());
-                ui.add(egui::ProgressBar::new(fraction).fill(fill).desired_height(16.0).show_percentage());
+                match fraction {
+                    Some(fraction) => ui.add(egui::ProgressBar::new(fraction).fill(fill).desired_height(16.0).show_percentage()),
+                    None => ui.add(egui::Spinner::new().size(16.0)),
+                }
             });
             let cancel = ui.add_enabled(!cancelling, egui::Button::new(i18n.t("delete-no")));
             mark(&cancel);

@@ -144,6 +144,7 @@ impl App {
         if ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.top_modal_layer().is_some()) {
             return;
         }
+        self.ocr_area_keys(ctx);
         // M, and while measuring Esc, Enter, Backspace and D, A, G: taken before the keys below.
         self.measure_keys(ctx);
         // Space on an animation, Page Up and Down on pages: theirs, taken before the keys below.
@@ -624,7 +625,8 @@ impl App {
             })
         };
         let pointer = response.hover_pos().map(|p| ((p - rect.center()) * ppp).into());
-        let drag = crate::input_hook::drag_moved(ui, response).map(|d| (d * ppp).into());
+        // Not while an area is drawn to copy its text (`ocr_app::area`).
+        let drag = crate::input_hook::drag_moved(ui, response).filter(|_| !self.ocr_area_on()).map(|d| (d * ppp).into());
         let input = zoom::Input { wheel, pinch, zoom_in, zoom_out, fitted, actual, ask, pointer, drag };
         let view = zoom::step(zoom::View { zoom: self.zoom, pan: self.pan.into() }, input, t.into(), per, bounds);
         (self.zoom, self.pan) = (view.zoom, view.pan.into());
@@ -655,6 +657,7 @@ impl App {
         // A CAD drawing: drawn again sharp once the view stops.
         self.cad_sharpen(ui, current, tex.resolution_vec2(), dest, uv);
         self.cad_measure(ui, response, current, dest, uv);
+        self.ocr_area(ui, response, current, dest, uv);
         if cad && turn.is_none() {
             crate::cad_view::ucs_corner(&painter, rect);
         }

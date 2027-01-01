@@ -14,7 +14,7 @@ mod reading;
 #[cfg(feature = "pdf")]
 mod scan;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -26,12 +26,9 @@ use crate::ocr_langs::{self, Quality};
 use crate::save_stop::Stop;
 use crate::source::Error;
 
-// For the OCR's windows, which come next.
-#[allow(unused_imports)]
 pub(crate) use picture::Picture;
 #[cfg(feature = "pdf")]
-#[allow(unused_imports)]
-pub(crate) use scan::{Made, NotMade, Scan, Unread, beside, off};
+pub(crate) use scan::{ALL_HAVE_TEXT, Made, NotMade, Scan, Unread, beside, off};
 
 /// The free memory is not enough, and nothing was touched.
 pub(crate) const NO_MEMORY: &str = "ocr-no-memory";
@@ -61,11 +58,14 @@ pub(crate) struct Choices {
     /// Pages of a PDF that have their text already are left out.
     pub(crate) skip: bool,
     pub(crate) save: Save,
+    /// The user saw them in a window and went on: before that nothing is read with them, in a language
+    /// never shown.
+    pub(crate) seen: bool,
 }
 
 impl Default for Choices {
     fn default() -> Self {
-        Choices { languages: vec!["eng".to_string()], quality: Quality::Fast, turn: true, skip: true, save: Save::Beside }
+        Choices { languages: vec!["eng".to_string()], quality: Quality::Fast, turn: true, skip: true, save: Save::Beside, seen: false }
     }
 }
 

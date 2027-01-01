@@ -22,6 +22,7 @@ use crate::pages_jobs::Choice;
 use crate::pdf::{Doc, Seen, Writable};
 use crate::save_dialogs::After;
 
+pub(crate) use open::read_doc;
 use order::Order;
 use save::Ask;
 

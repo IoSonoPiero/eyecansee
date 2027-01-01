@@ -22,7 +22,7 @@ impl Act {
             return true;
         }
         #[cfg(feature = "pdf")]
-        if matches!(self, Act::PdfPages(_)) {
+        if matches!(self, Act::PdfPages(_) | Act::Ocr(_)) {
             return true;
         }
         matches!(
@@ -47,6 +47,7 @@ impl Act {
                 | Act::RotateCrop(_)
                 | Act::Edit(_)
                 | Act::Duplicates(_)
+                | Act::CopyText(..)
         )
     }
 }

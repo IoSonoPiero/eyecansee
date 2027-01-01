@@ -222,11 +222,8 @@ mod navigation;
 mod occt;
 mod occt_engine;
 mod ocr_langs;
-// Until the OCR's windows use them; the tests use all of them.
-#[cfg_attr(not(test), expect(dead_code, reason = "the OCR's windows come next"))]
+mod ocr_app;
 mod ocr_engine;
-// Without `pdf` only the text of one picture is left.
-#[cfg_attr(not(all(test, feature = "pdf")), expect(dead_code, reason = "the OCR's windows come next"))]
 mod ocr_job;
 mod ocr_options;
 mod other_windows;
@@ -695,6 +692,8 @@ struct App {
     batch: Option<batch_page::Window>,
     /// Encrypting and decrypting with a password: the windows and the job (#19).
     crypt: crypt_app::State,
+    /// The text recognition: its window, the area being drawn and the job (#507).
+    ocr: ocr_app::State,
     /// The choices of the last one, kept while the program is open.
     batch_form: Option<batch_page::Form>,
     /// The slideshow under way, at full screen.

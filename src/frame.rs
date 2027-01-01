@@ -341,6 +341,7 @@ impl App {
         self.kiod_window(ctx);
         #[cfg(feature = "print")]
         self.print_window(ctx);
+        self.ocr_windows(ctx);
         self.host_window(ctx);
         self.address_window(ctx);
         self.server_manager_window(ctx);

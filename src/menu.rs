@@ -149,6 +149,9 @@ impl App {
         for (label, keys, off, a) in self.copy_entries() {
             self.entry(ui, act, off, item(label, keys), a);
         }
+        for (label, off, a) in self.copy_text_items(None) {
+            self.entry(ui, act, off, item(label, String::new()), a);
+        }
         self.entry(ui, act, self.paste_off(), item(t("menu-paste"), t("key-paste")), Act::Paste(None));
         // #384: out of the copy, the selected ones or everything (Esc in the grid).
         self.entry(ui, act, self.take_out_chosen_off(), item(self.clip_text("menu-take-out-chosen", &[]), t("key-take-out-chosen")), Act::TakeOutChosen(None));
@@ -287,6 +290,10 @@ impl App {
         }
         self.entry(ui, act, self.duplicates_off(), item(t("menu-duplicates"), t("key-duplicates")), Act::Duplicates(None));
         for (label, off, a) in self.crypt_items(None) {
+            self.entry(ui, act, off, item(label, String::new()), a);
+        }
+        #[cfg(feature = "pdf")]
+        if let Some((label, off, a)) = self.ocr_item(None) {
             self.entry(ui, act, off, item(label, String::new()), a);
         }
         partial_note(ui, partial.get(), &self.i18n);
