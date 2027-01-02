@@ -582,6 +582,29 @@ mod tests {
         h.until(|a| page(a, 1).is_some_and(|(drawn, _, _)| drawn), "page 2 drawn again");
     }
 
+    /// PDFZOOM (2/1): a PDF zoomed in and deleted, and a new one saved with its name: this opens at the zoom
+    /// a PDF opens at, not at the one of the other.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_new_pdf_does_not_take_the_zoom_of_an_old_one() {
+        if own_folder_with("pdf_view::tests::a_new_pdf_does_not_take_the_zoom_of_an_old_one", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        let dir = folder("pdf-same-name", &["a.png"]);
+        std::fs::write(dir.join("b.pdf"), fake::file(1, None)).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.activate(1);
+        h.until(|a| a.zoom_of == a.viewing && at(a, "b.pdf").is_some(), "the PDF shown");
+        let b = h.app.files()[1].path.clone();
+        h.app.pdf.places.get_mut(&b).unwrap().zoom = Some(4.0);
+        h.app.close_viewer();
+        h.app.tx.send(crate::loader::Msg::Saved(h.app.base.clone(), b.clone(), Ok(b.clone()))).unwrap();
+        h.until(|a| a.listing_pending.is_empty() && !a.pdf.places.contains_key(&b), "the new file listed");
+        h.app.activate(1);
+        h.until(|a| a.zoom_of == a.viewing && a.pdf.places.contains_key(&b), "the new PDF shown");
+        assert_eq!(h.app.pdf.places[&b].zoom, None);
+    }
+
     /// Audit 30/12 E.25: from a PDF to the photo before it, the pages drawn go, as they do going to
     /// another PDF: they stayed in memory for as long as the PDF was near. Back on it they are drawn again.
     #[test]

@@ -78,6 +78,11 @@ impl App {
             if !keeps_deletions(self, &msg) {
                 self.on_deleted_ok(std::mem::take(&mut deleted));
             }
+            // A new PDF opens as any other, not where and as large as one deleted that had its name (PDFZOOM).
+            #[cfg(feature = "pdf")]
+            if let Msg::Saved(_, _, Ok(path)) = &msg {
+                self.pdf.places.remove(path);
+            }
             match msg {
                 Msg::Listed(base, dir, r) => self.on_listed(ctx, &base, dir, r),
                 Msg::At(..) => {}
