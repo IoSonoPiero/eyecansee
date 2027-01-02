@@ -1,7 +1,7 @@
-//! Why a picture was not decoded, for the works on many files (Convert…, Resize…, one PDF): a file
-//! damaged for certain is said in the user's language (`fault::JOB_UNREADABLE`), as a video FFmpeg
-//! cannot read, not with the library's text ("Format error decoding Jpeg: I/O errors Not enough
-//! bytes…"). Judged once, on the error of whichever reader gave it, not reader by reader.
+//! Why a picture was not decoded, for the works on many files (Convert…, Resize…, one PDF), the viewer
+//! and Save as…: a file damaged for certain is said in the user's language (`fault::JOB_UNREADABLE`),
+//! as a video FFmpeg cannot read, not with the library's text ("Format error decoding Jpeg: I/O errors
+//! Not enough bytes…"). Judged once, on the error of whichever reader gave it, not reader by reader.
 
 use std::error::Error;
 
@@ -35,6 +35,17 @@ impl From<Failed> for String {
 const BROKEN_DATA: [&str; 6] = ["Not enough bytes", "Exhausted data", "Error decoding huffman values", "Error in decoding MCU", "compressed data is corrupt", "Corrupt bitstream"];
 
 impl Failed {
+    /// For the viewer and Save as… (VISROV): of a damaged file our words in place of the library's, which
+    /// go to the log.
+    pub(super) fn said(self) -> String {
+        let words = crate::fault::said(crate::fault::JOB_UNREADABLE, "");
+        if !self.damaged || self.text == words {
+            return self.text;
+        }
+        log!("damaged: {}", self.text);
+        words
+    }
+
     /// The error `e` of the file `bytes`. When in doubt it is not said damaged.
     pub(super) fn of(e: &(dyn Error + Send + Sync + 'static), bytes: &[u8]) -> Self {
         // Not known by its first bytes: it may be a format nobody here reads, under another name.
@@ -123,6 +134,37 @@ pub(crate) mod tests {
         assert!(failed(&png, "a.png").damaged);
         // Known by its content: under another name too.
         assert!(failed(&png[..half], "a.jpg").damaged);
+    }
+
+    /// VISROV: the viewer and Save as…, of a page of a TIFF too, say a damaged photo in the user's
+    /// language, without the library's English; of the others the reader's own text, as before.
+    #[test]
+    fn said_in_the_users_language() {
+        use crate::decode::{decode, decode_full, decode_full_noted};
+        use crate::i18n::I18n;
+        let png = made_up(ImageFormat::Png);
+        // Two pages, the first with more rows than it has.
+        let mut pages = std::io::Cursor::new(Vec::new());
+        let mut encoder = tiff::encoder::TiffEncoder::new(&mut pages).unwrap();
+        for _ in 0..2 {
+            encoder.write_image::<tiff::encoder::colortype::RGB8>(160, 120, &[90; 160 * 120 * 3]).unwrap();
+        }
+        let pages = taller(pages.get_ref(), &[ROWS, ROWS_PER_STRIP]);
+        let mut errors = vec![("a page", crate::frames::picture(&pages, "a.tif", 0, false).map(|_| ()).unwrap_err())];
+        for (name, bytes) in [("a.jpg", cut_header(&made_up(ImageFormat::Jpeg))), ("a.png", png[..png.len() / 2].to_vec())] {
+            errors.push((name, decode(&bytes, name).map(|_| ()).unwrap_err()));
+            errors.push((name, decode_full_noted(&bytes, name, &|_| None).map(|_| ()).unwrap_err()));
+        }
+        for (name, e) in errors {
+            assert_eq!(I18n::new("en").cannot_load("x", &e), "Cannot open x\nthe file is damaged or cannot be read", "{name}: {e:?}");
+            assert_eq!(I18n::new("it").load_error(&e), "il file è rovinato o non si legge", "{name}");
+        }
+        let _missing = crate::decode::pretend_magick_missing();
+        for (name, bytes) in [("a.jpg", twelve_bits()), ("a.tif", unknown_compression()), ("a.jpg", b"made up".to_vec())] {
+            let raw = decode_full(&bytes, name).unwrap_err();
+            assert!(!raw.contains('\u{1}'), "{raw}");
+            assert_eq!([decode(&bytes, name).map(|_| ()), decode_full_noted(&bytes, name, &|_| None).map(|_| ())], [Err(raw.clone()), Err(raw)]);
+        }
     }
 
     const ROWS: u16 = 257;

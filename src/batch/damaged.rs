@@ -46,7 +46,7 @@ fn said_in_the_users_language() {
 }
 
 /// The whole work on a folder: the damaged ones left out, the others saved. A JPEG cut in the middle
-/// of its picture opens in part, as in the viewer, and is converted as it is.
+/// of its picture opens in part, as in the viewer, is converted as it is, and is named (VISROV).
 #[test]
 fn left_out_of_a_folder() {
     let dir = std::env::temp_dir().join(format!("eyecansee-batch-damaged-{}", std::process::id()));
@@ -65,6 +65,7 @@ fn left_out_of_a_folder() {
     tokio::runtime::Runtime::new().unwrap().block_on(run(&op, paths, dest, to(Format::Webp), p.clone()));
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(*p.saved.lock().unwrap(), ["new/d.webp", "new/e.webp"]);
+    assert_eq!(*p.left_out_meta.lock().unwrap(), [(END_MISSING, "d.jpg".to_string())]);
     let s = told(&p.failed.lock().unwrap(), "it");
     let lines: Vec<_> = s.copy.lines().filter(|l| l.starts_with("- ")).collect();
     assert_eq!(lines, ["a.jpg", "b.png", "c.tif"].map(|name| format!("- {name}: il file è rovinato o non si legge")));

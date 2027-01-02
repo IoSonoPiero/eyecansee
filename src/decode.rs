@@ -237,7 +237,7 @@ pub fn decode_full_noted(bytes: &[u8], name: &str, sibling: crate::model::Siblin
         let mesh = crate::model::parse_with(bytes, name, sibling)?;
         return Ok((mesh_picture(&mesh, 1920, 1440), mesh.warnings));
     }
-    Ok((decode_full_with(bytes, name, sibling)?, Vec::new()))
+    Ok((decode_full_with(bytes, name, sibling).map_err(Failed::said)?, Vec::new()))
 }
 
 /// As `decode_full`, reading through `sibling` the files next to a 3D model (a glTF's `.bin`,
@@ -318,9 +318,9 @@ pub fn decode(bytes: &[u8], name: &str) -> std::result::Result<ColorImage, Strin
         // Its own size from the reading that draws it, not from another one.
         None if is_svg(name) => match svg(bytes) {
             Ok((img, own)) => (img, Some(own)),
-            Err(e) => (otherwise(Kind::Svg, Err(e), bytes, name)?, None),
+            Err(e) => (otherwise(Kind::Svg, Err(e), bytes, name).map_err(Failed::said)?, None),
         },
-        None => (decode_any(bytes, name)?, None),
+        None => (decode_any(bytes, name).map_err(Failed::said)?, None),
     };
     let [w, h] = own.unwrap_or([img.width(), img.height()]);
     Ok(to_color_image(fit_texture(img)).with_source_size(eframe::egui::vec2(w as f32, h as f32)))
