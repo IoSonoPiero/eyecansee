@@ -75,7 +75,7 @@ Chiudi, la ✕ della finestra o Esc chiedono prima cosa fare:
 - **Non salvare**: chiude e dimentica le modifiche.
 - **Annulla**: torna alla pagina.
 
-Salva anche prima di uscire dalla sessione o di spegnere il computer: GNOME ti dice nella sua finestra che ci sono modifiche non salvate, KDE con X11 chiude EyeCanSee senza lasciargli il tempo di chiedere (vedi [Ruotare e riflettere](rotate.md)).
+Salva anche prima di uscire dalla sessione o di spegnere il computer: GNOME, e KDE con X11, chiudono EyeCanSee senza lasciargli il tempo di chiedere (vedi [Ruotare e riflettere](rotate.md)).
 
 ## Copiare negli appunti
 
