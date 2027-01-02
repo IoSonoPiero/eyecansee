@@ -23,6 +23,10 @@
 //! and the next copy of the file answered "already exists". Removed the same way, only while a
 //! file of no bytes is at that name; nothing is said of it.
 //!
+//! So is the hidden file (`part`) of a file cancelled once whole and not seen to go (`Phone::unwanted`):
+//! otherwise it would have its name at the next listing, as one left whole by a program closed
+//! (MTPINTANN). Its hidden name is of no other file: it goes however long after.
+//!
 //! A place that cannot be read (the phone busy, its memory card out) keeps the record for the
 //! next time; only a reading that works without the file forgets it, never for a copy Windows
 //! lost (`Left::lost`), which its listings show only once the phone is plugged in again.
@@ -77,7 +81,7 @@ impl Left {
         Left::new(serial, path.to_string(), ("", 0, String::new()))
     }
 
-    /// Whether it is the empty file of a name asked (`asked`), not a copy.
+    /// Whether it is the empty file of a name asked (`asked`) or a hidden one (`Phone::unwanted`), not a copy.
     fn is_asked(&self) -> bool {
         self.original.is_empty()
     }
@@ -110,14 +114,15 @@ pub(super) enum Verdict {
 /// What becomes of the copy `l` with `copy` at its place and `original` at the original's, at
 /// `now` (Unix seconds). See the module's notes.
 pub(super) fn verdict(l: &Left, copy: &Seen, original: &Seen, now: u64) -> Verdict {
-    if now.saturating_sub(l.began) > MAX_AGE {
+    let hidden = l.is_asked() && l.size > 0;
+    if now.saturating_sub(l.began) > MAX_AGE && !hidden {
         return Verdict::Forget;
     }
-    // Ours only while it is empty: a file with bytes at that name is someone's.
+    // Ours only while it is empty, or as big as the hidden one: another file at that name is someone's.
     if l.is_asked() {
         return match copy {
             Seen::Unread => Verdict::Keep,
-            Seen::There(0, _) => Verdict::Remove,
+            Seen::There(size, _) if *size == l.size => Verdict::Remove,
             _ => Verdict::Forget,
         };
     }
@@ -258,6 +263,14 @@ fn taken_in(file: &Path, serial: &str, path: &str) {
     }
 }
 
+/// Whether the hidden file `path` of the phone `serial` is written down to be deleted (`Phone::unwanted`).
+pub(super) fn is_unwanted(serial: &str, path: &str) -> bool {
+    file().is_some_and(|file| {
+        let _one = FILE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        read(&file).iter().any(|l| l.serial == serial && l.copy == path)
+    })
+}
+
 /// The copies under way that would be left if the program closed now, by number.
 static FLYING: Mutex<Vec<(u64, Left)>> = Mutex::new(Vec::new());
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -370,6 +383,21 @@ impl Phone {
             remember_in(&file, Left::asked(&self.serial, path.trim_end_matches('/')));
             *self.tidy_at.lock().unwrap() = Some(std::time::Instant::now() + AGAIN);
         }
+    }
+
+    /// The hidden file `path`, as big as the whole file of `size` bytes it was for, which was cancelled,
+    /// deleted by its handle `h`. Not seen to go, it is written down as `asked_left` does, and given back.
+    pub(super) async fn unwanted(&self, storage: &Storage, h: Option<ObjectHandle>, path: &str, size: u64) -> Option<ObjectHandle> {
+        if let Some(h) = h
+            && self.queued("delete", path, storage.delete(h)).await.is_ok()
+        {
+            return None;
+        }
+        if let Some(file) = file() {
+            remember_in(&file, Left { size, ..Left::asked(&self.serial, path) });
+            *self.tidy_at.lock().unwrap() = Some(std::time::Instant::now() + AGAIN);
+        }
+        h
     }
 
     /// After a listing of this phone: its copies left looked at, when it is time (`tidy_at`), and
