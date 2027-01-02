@@ -562,7 +562,7 @@ impl Engine {
             if let Some(files) = &mut r.given {
                 given::give(&mut r.input, &r.said, files, path, &raw_path, again, self.wait)?;
             }
-            r.input.allow(self.wait + given::time_to_read(body.len() as u64));
+            r.input.allow(self.wait);
             send(&mut r.input, words, raw, body).map_err(|e| given::NotGiven::sent(e, |_| given::NotGiven::Gone))?;
             let said = r.said.recv_timeout(self.wait_for(words));
             if again || r.given.is_none() || !matches!(&said, Ok(Said::Error(code, _)) if code == given::ABSENT) {

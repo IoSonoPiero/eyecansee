@@ -126,8 +126,8 @@ fn an_engine_that_does_not_read_is_not_waited_for_without_end() {
             libc::kill(pid as i32, libc::SIGKILL)
         };
     }
-    // A second, and one more for the MB to read (R23.1).
-    assert_eq!(count.expect("still writing"), Err(("pdf-error-timeout".to_string(), "2".to_string())));
+    // A second, and none for the MB that it does not read (PDFLEN).
+    assert_eq!(count.expect("still writing"), Err(("pdf-error-timeout".to_string(), "1".to_string())));
     assert!(soon(|| ended(pid)), "the engine left there");
 }
 

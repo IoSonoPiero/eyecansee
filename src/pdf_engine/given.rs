@@ -76,7 +76,7 @@ pub(super) fn give(input: &mut Feed, said: &Receiver<Said>, given: &mut Given, p
         return Ok(());
     }
     given.remove(path);
-    input.allow(wait + time_to_read(stamp.len));
+    input.allow(wait);
     send(input, file, stamp.len, raw)?;
     match said.recv_timeout(wait) {
         Ok(Said::Answer(Answer::Given(n))) if n == stamp.len => {
@@ -86,12 +86,6 @@ pub(super) fn give(input: &mut Feed, said: &Receiver<Said>, given: &mut Given, p
         Ok(Said::Error(code, detail)) => Err(NotGiven::OutOfStep(failed(format!("file: {code} {detail}")))),
         _ => Err(NotGiven::OutOfStep(failed("not an answer to file"))),
     }
-}
-
-/// How long an engine may take to read `len` bytes from its pipe, beyond the wait of any request: a
-/// second for each MB, far more than it takes, so that none is given up on a slow or busy PC.
-pub(super) fn time_to_read(len: u64) -> Duration {
-    Duration::from_secs(len >> 20)
 }
 
 /// The file at `path`, open, and what it is like. What is not a file (a device, a FIFO, also through
@@ -141,6 +135,39 @@ fn send(input: &mut Feed, file: File, len: u64, raw: &[u8]) -> Result<(), NotGiv
 mod tests {
     use super::*;
 
+    /// The end of the pipe an engine reads from, and its `Feed`.
+    fn fed(wait: Duration) -> (std::io::PipeReader, Feed) {
+        let (engine, input) = std::io::pipe().unwrap();
+        #[cfg(unix)]
+        let input = File::from(std::os::fd::OwnedFd::from(input));
+        #[cfg(windows)]
+        let input = File::from(std::os::windows::io::OwnedHandle::from(input));
+        (engine, Feed::new(input, wait).unwrap())
+    }
+
+    /// PDFLEN: an engine that no longer reads is given up after the wait of any request, whatever the size of the
+    /// file and however much of it was read at once: it held every PDF a second for each MB (17 minutes with
+    /// 1 GB). Here a wait of 1 s, as the error says, and a made-up file of 20 MB, 21 s before.
+    #[test]
+    fn an_engine_that_stops_reading_is_not_waited_for_by_the_size_of_the_file() {
+        let dir = crate::test_folders::Scratch::new("pdf-given-stopped");
+        let path = dir.join("a.pdf");
+        File::create(&path).unwrap().set_len(20 << 20).unwrap();
+        for read in [0, 10 << 20] {
+            let wait = Duration::from_secs(1);
+            let (mut engine, mut feed) = fed(wait);
+            // It reads `read` bytes, then holds the pipe without reading.
+            let reader = std::thread::spawn(move || {
+                std::io::copy(&mut (&mut engine).take(read), &mut std::io::sink()).unwrap();
+                engine
+            });
+            let (_said, listened) = std::sync::mpsc::channel();
+            let sent = give(&mut feed, &listened, &mut Given::new(), &path, b"a.pdf", false, wait);
+            drop(reader.join().unwrap());
+            assert!(matches!(&sent, Err(NotGiven::OutOfStep((id, secs))) if id == "pdf-error-timeout" && secs == "1"), "{read} bytes read: {sent:?}");
+        }
+    }
+
     /// R23.1: an engine that reads each piece just within the limit (one tampered with) held every PDF
     /// for hours: the limit is of the whole file. Here one that takes 200 ms for each of the 32
     /// pieces of made-up bytes, 6 s and more in all however fast the computer is, with 1 s and what 2 MB may take.
@@ -149,13 +176,8 @@ mod tests {
         let dir = crate::test_folders::Scratch::new("pdf-given-slowly");
         let path = dir.join("a.pdf");
         std::fs::write(&path, vec![b'1'; 2 << 20]).unwrap();
-        let (mut engine, input) = std::io::pipe().unwrap();
-        #[cfg(unix)]
-        let input = File::from(std::os::fd::OwnedFd::from(input));
-        #[cfg(windows)]
-        let input = File::from(std::os::windows::io::OwnedHandle::from(input));
         let wait = Duration::from_secs(1);
-        let mut feed = Feed::new(input, wait).unwrap();
+        let (mut engine, mut feed) = fed(wait);
         // It ends when `feed` goes, with the pipe.
         let reader = std::thread::spawn(move || {
             let mut piece = vec![0; 64 * 1024];
