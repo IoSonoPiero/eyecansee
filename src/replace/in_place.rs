@@ -32,13 +32,14 @@ fn hidden(real: &Path) -> PathBuf {
 }
 
 /// The file of `chunks`, of `size` bytes, written into `real` in place. `cancel` is heeded until it
-/// is whole on this computer, not while it takes the place of the other.
-pub(super) fn write(real: &Path, (size, chunks, cancel): (u64, &mut Chunks, &Cancel)) -> Result<(), Error> {
+/// is whole on this computer, not while it takes the place of the other, `still` the one it was.
+pub(super) fn write(real: &Path, (size, chunks, cancel): (u64, &mut Chunks, &Cancel), still: &dyn Fn() -> Result<(), Error>) -> Result<(), Error> {
     let old = real.metadata().map_err(at(real, "stat"))?.len();
     let hidden = hidden(real);
     let here = at(&hidden, "write");
     let mut new = Held::new(size.saturating_add(old)).map_err(&here)?;
     fill(&mut new.file, &new.path, (chunks, cancel), &here)?;
+    still()?;
     over(&new.path, real).map_err(|(e, _)| e)
 }
 
@@ -142,7 +143,7 @@ pub(crate) mod tests {
 
     /// `data` written in place into `real`, said to be of `size` bytes.
     fn written(real: &Path, size: u64, data: &[u8]) -> Result<(), crate::source::Error> {
-        super::write(real, (size, &mut super::super::whole(data.to_vec()), &crate::paste_stop::here()))
+        super::write(real, (size, &mut super::super::whole(data.to_vec()), &crate::paste_stop::here()), &|| Ok(()))
     }
 
     /// SOSCHI (Piero, 25/12): the disk refuses the new bytes once they are written, more or fewer

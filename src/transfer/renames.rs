@@ -4,7 +4,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use super::{Clip, Planned, Progress, across, keep_thumbnail, last_look, through_pc};
+use super::{Clip, Planned, Progress, across, asked, keep_thumbnail, last_look, through_pc};
 use crate::replaced::Renamed;
 use crate::source::{Deletion, Error, Store, aside_name, given_back, name};
 use crate::thumbcache;
@@ -83,7 +83,9 @@ pub(super) async fn renamed_on_device(clip: &Clip, (to, to_dir): (&Store, &str),
         return Err(("error-exists", name(&dest).to_string()));
     }
     let thumb = (!src.ends_with('/')).then(|| thumbcache::stored(&clip.base, &src)).flatten();
-    let (renamed, exists) = renamed_over(clip, &src, (to, to_dir, &dest), exists, p).await?;
+    #[cfg(test)]
+    asked::turn(&dest);
+    let (renamed, exists) = renamed_or_kept(clip, &src, (to, to_dir, &dest), exists, p).await?;
     match renamed {
         Renamed::Moved => {}
         Renamed::Copy => return Ok(Some((src, dest, exists, sides))),
@@ -95,7 +97,7 @@ pub(super) async fn renamed_on_device(clip: &Clip, (to, to_dir): (&Store, &str),
     p.arrived(&src, &dest);
     let mut left = Vec::new();
     for (s, d, there) in sides {
-        let (renamed, there) = renamed_over(clip, &s, (to, to_dir, &d), there, p).await?;
+        let (renamed, there) = renamed_or_kept(clip, &s, (to, to_dir, &d), there, p).await?;
         match renamed {
             Renamed::Moved => p.arrived(&s, &d),
             Renamed::Copy => left.push((s, d, there)),
@@ -106,20 +108,40 @@ pub(super) async fn renamed_on_device(clip: &Clip, (to, to_dir): (&Store, &str),
     Ok((!left.is_empty()).then(|| (String::new(), String::new(), false, left)))
 }
 
+/// `renamed_over`; over a file changed since the answer (INCSOS) `src` stays where it is, said at the end.
+async fn renamed_or_kept(clip: &Clip, src: &str, at: (&Store, &str, &str), there: bool, p: &Progress) -> Result<(Renamed, bool), Error> {
+    match renamed_over(clip, src, at, there, p).await {
+        Err(e) if e.0 == crate::replace::seen::CHANGED => {
+            p.not_replaced.lock().unwrap().push((src.to_string(), at.2.to_string(), e));
+            Ok((Renamed::Kept, true))
+        }
+        r => r,
+    }
+}
+
 /// `src` renamed `dest` (`replaced::renamed`); `there`: an item is at `dest`. Phones, servers and
 /// gvfs rename only onto a free name: there the item steps aside under its hidden name
 /// (`source::aside_name`) and is deleted only once `src` has its name; a rename that fails gives
 /// it its name back (TFD, Piero, 16/12: it was deleted first, and lost when the rename failed).
-/// With whether an item is at `dest` now, for the copy of what the rename did not move.
+/// With whether an item is at `dest` now, for the copy of what the rename did not move. An item that
+/// would go for good stays when it changed since the answer: an error (`replace::seen::CHANGED`).
 pub(super) async fn renamed_over(clip: &Clip, src: &str, (to, to_dir, dest): (&Store, &str, &str), there: bool, p: &Progress) -> Result<(Renamed, bool), Error> {
     // Not over a file being saved, in any window: as a copy over it (`replace::write_here`, audit 30/12 E.29).
     let _alone = if there { crate::save_lock::alone(to, dest)? } else { None };
-    if !there || (to.local_file(dest).is_some() && !to.gvfs(dest)) {
-        return Ok((crate::replaced::renamed(&clip.op, src, (to, to_dir, dest), there, p).await?, there));
+    if there && p.replaced.how(to, dest).is_none() {
+        asked::of(dest, p).still(dest, to.stamp(dest)).await?;
     }
-    // `Store::recover`, at a listing of the folder meanwhile, would give the item aside its name back.
-    let _saving = crate::save_lock::saving(to, vec![dest.to_string()]);
-    renamed_aside(clip, src, (to, to_dir, dest), p).await
+    let renamed = if !there || (to.local_file(dest).is_some() && !to.gvfs(dest)) {
+        (crate::replaced::renamed(&clip.op, src, (to, to_dir, dest), there, p).await?, there)
+    } else {
+        // `Store::recover`, at a listing of the folder meanwhile, would give the item aside its name back.
+        let _saving = crate::save_lock::saving(to, vec![dest.to_string()]);
+        renamed_aside(clip, src, (to, to_dir, dest), p).await?
+    };
+    if renamed.0 == Renamed::Moved {
+        asked::replaced(dest, p);
+    }
+    Ok(renamed)
 }
 
 /// `renamed_over` with the item at `dest` put aside first.

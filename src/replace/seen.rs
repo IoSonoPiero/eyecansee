@@ -67,14 +67,55 @@ impl Seen {
                 made == Some(&read[..]) || tokio::task::spawn_blocking(move || sha256(&read) == sha).await.map_err(|e| ("error-detail", e.to_string()))?
             }
             // Nothing to compare but the size, where the place gives no date.
-            None => match (&self.stamp, now) {
-                (Some(before), Some(now)) => before.size == now.size && (before.modified.is_empty() || now.modified.is_empty()),
-                _ => true,
-            },
+            None => self.stamp.as_ref().zip(now).is_none_or(|(before, now)| alike(before, now)),
         };
         let name = source::name(path);
         log!("save {path:?}: {:?} seen, {now:?} now, the same file: {same}", self.stamp);
         if same { Ok(()) } else { Err((crate::save_back::pages::changed(made.is_some_and(|m| crate::tiff_file::is_paged(m, name))), name.to_string())) }
+    }
+}
+
+/// Whether `before` and `now` may be of the same file: its date counts where the place gives one.
+fn alike(before: &Stamp, now: &Stamp) -> bool {
+    before.size == now.size && (before.modified == now.modified || before.modified.is_empty() || now.modified.is_empty())
+}
+
+/// Said of a file a paste does not replace, no longer the one it was after the answer Replace.
+pub(crate) const CHANGED: &str = "save-changed-meanwhile";
+
+tokio::task_local! {
+    /// The file that the paste under way in this task replaces (`given`).
+    static ASKED: Option<Stamp>;
+}
+
+/// `write`, which replaces a file that was `asked` once the user had answered Replace (INCSOS);
+/// `None`: not known, and it is replaced as it is.
+pub(crate) fn given<F: Future>(asked: Option<Stamp>, write: F) -> impl Future<Output = F::Output> {
+    ASKED.scope(asked, write)
+}
+
+/// The file replaced here as it was after the answer, for who is about to delete it for good; of a
+/// save, which looks at it by itself (`Seen`), nothing.
+pub(crate) fn asked() -> Asked {
+    Asked(ASKED.try_with(Clone::clone).ok().flatten())
+}
+
+pub(crate) struct Asked(pub(crate) Option<Stamp>);
+
+impl Asked {
+    /// The file `path`, as its place gives it `now`, is still that one, or is gone: nothing is lost.
+    /// `CHANGED` when it is not. One that cannot be asked about is not deleted either.
+    pub(crate) async fn still(&self, path: &str, now: impl Future<Output = Result<Stamp, source::Error>>) -> Result<(), source::Error> {
+        let Some(before) = &self.0 else { return Ok(()) };
+        let now = match now.await {
+            Err(e) if source::is_gone(&e) => return Ok(()),
+            now => now?,
+        };
+        if alike(before, &now) {
+            return Ok(());
+        }
+        log!("paste: {path:?} not replaced, changed since the answer: {before:?}, {now:?} now");
+        Err((CHANGED, source::name(path).to_string()))
     }
 }
 

@@ -11,6 +11,7 @@ use crate::source::{Error, Store, name, parent};
 use crate::thumbcache;
 
 mod across;
+mod asked;
 mod by_phone;
 #[cfg(test)]
 mod cancel_server;
@@ -392,6 +393,7 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     // Before anything is made; a rename (`std::fs`) keeps any name, asked below if it cannot be made.
     plan.retain(|e| renames::renamed(clip, same, e) || exact::item(clip, to, e, p));
     p.skipped.store(skips(clip, &here, choices), Ordering::Relaxed);
+    Box::pin(asked::plan(to, &plan, p)).await;
 
     // Everything to copy, with sizes for the progress bar; a photo's sidecars after it. What is
     // copied for sure first, then every check, before anything is renamed, deleted or made.
@@ -411,12 +413,13 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     let (copies, lists) = lists_after(clip, (to, to_base), copies, sure, !stops, (p, &mut vanished)).await?;
     vanished.tell(copies.is_empty() && gone.is_empty(), p)?;
     last_look::dates_agree(clip, &lists, p).await;
+    // The names in each destination folder of a merge, read once (`Present`).
+    let mut there = Present::new(to_dir, present);
+    Box::pin(asked::merged(to, &mut there, &copies, &lists, p)).await;
     count(&copies, &lists, p);
     *p.looked.lock().unwrap() = (looked + start.elapsed()).as_secs_f64();
     let _ = p.started.set(Instant::now());
 
-    // The names in each destination folder of a merge, read once (`Present`).
-    let mut there = Present::new(to_dir, present);
     let mut leaving = synced::Leaving::new(originals::Sides::new(&sides_of, &copies));
     for (item, list) in copies.iter().zip(lists) {
         let size = list.iter().map(|(_, _, size)| size).sum();

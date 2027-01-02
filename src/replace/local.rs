@@ -50,7 +50,9 @@ pub(super) async fn write_over(op: &Store, path: &str, file: PathBuf, (size, chu
     let saving: Vec<String> = [Some(path.to_string()), there].into_iter().flatten().collect();
     let saving = crate::save_lock::saving(op, saving);
     let cancel = crate::paste_stop::here();
-    let r = tokio::task::spawn_blocking(move || replace(&file, &real, (size, chunks, cancel), away)).await;
+    let (asked, rt, store, own) = (super::seen::asked(), tokio::runtime::Handle::current(), op.clone(), path.to_string());
+    let still = move || rt.block_on(asked.still(&own, store.stamp(&own)));
+    let r = tokio::task::spawn_blocking(move || replace(&file, &real, (size, chunks, cancel), away, &still)).await;
     drop(saving);
     r.map_err(|e| ("error-detail", e.to_string()))?
 }
@@ -115,8 +117,9 @@ fn worded(file: &Path, what: &str, e: &std::io::Error) -> String {
 
 /// The work of `write_over`, in a thread where waiting on the disk is fine. `file` is the path
 /// asked for, `real` the file it leads to. A file reached through a link, one with more than one
-/// name, or one written in place is not sent `away`: it is replaced as before (#377).
-fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, Cancel), away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
+/// name, or one written in place is not sent `away`: it is replaced as before (#377), only `still` the
+/// one it was after the answer of a paste (INCSOS).
+fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, Cancel), away: Option<source::Deletion>, still: &dyn Fn() -> Result<(), Error>) -> Result<Option<Away>, Error> {
     if leads_out(file) {
         return over_link(file, (&mut chunks, &cancel), away);
     }
@@ -141,13 +144,19 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
         // The file opened for writing above: it can take the new content in place.
         Err(e) if closed_folder(&e) => {
             log!("replace {real:?}: no hidden file next to it ({e}), written in place");
-            return super::in_place::write(real, (size, &mut chunks, &cancel)).map(|()| None);
+            return super::in_place::write(real, (size, &mut chunks, &cancel), still).map(|()| None);
         }
         Err(e) => return Err(at(&temp, "write")(e)),
     };
     write_new(f, &temp, (&mut chunks, &cancel), Some((real, &meta)))?;
     // The new file whole: the one it replaces goes to the trash, then the new one takes its name.
     let away = away.filter(|_| !shared && real == file);
+    if away.is_none()
+        && let Err(e) = still()
+    {
+        let _ = source::fat_names::remove(&temp);
+        return Err(e);
+    }
     // Windows: what is not content of the old file, kept for the new one (`ReplaceFileW` did it).
     let like = away.map(|_| super::like::take(real, &temp));
     let gone = match away.map(|how| crate::replaced::put_away(real, how)) {

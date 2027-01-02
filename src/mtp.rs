@@ -361,8 +361,8 @@ impl Phone {
             let r = self.delete(&tmp).await;
             log!("phone {}: {tmp:?} left by a copy broken off, deleted: {r:?}", self.serial);
         }
-        self.tidy_parts(&storage, parts, ended).await;
-        if self.put_right(dir, &set_aside).await {
+        let named = self.tidy_parts(&storage, parts, ended).await;
+        if self.put_right(dir, &set_aside).await || named {
             return Box::pin(self.list(dir)).await;
         }
         listing.sort();
@@ -717,6 +717,12 @@ impl Phone {
         }
         // Cancelled: the copy went with the hidden folder, and the item stays.
         self.copy_aside(path, &new, cancel).await?;
+        // Changed since the answer, the item stays (INCSOS).
+        let now = async { self.size_and_date_of(dest).await.map(|(size, modified)| source::stamp::Stamp { size: Some(size), modified }) };
+        if let Err(e) = crate::replace::seen::asked().still(dest, now).await {
+            let _ = self.delete(&new).await;
+            return Err(e);
+        }
         self.put_in_place(&new, dest).await
     }
 

@@ -44,9 +44,9 @@ impl Phone {
         Err(("error-detail", format!("{dir}: not empty")))
     }
 
-    /// The folder `aside` back at `name`, or at "name (2)"… if that was taken meanwhile; whether
-    /// it moved.
-    async fn put_back(&self, aside: &str, name: &str) -> Result<(), Error> {
+    /// The folder `aside`, or a hidden file (`tidy_parts`), at `name`, or at "name (2)"… if that is
+    /// taken; whether it moved.
+    pub(super) async fn put_back(&self, aside: &str, name: &str) -> Result<(), Error> {
         let taken = self.names(&source::parent(aside)).await?;
         let free = crate::trash::free_name_by(crate::trash::Count::Phone, |n| crate::trash::is_taken(&taken, n), name);
         self.rename(aside, &free).await.inspect_err(|e| log!("phone {}: {aside:?} stays aside: {e:?}", self.serial))

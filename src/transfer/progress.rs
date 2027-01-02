@@ -1,7 +1,7 @@
 //! What a paste tells the UI while it runs (`Progress`): counts, bytes, the file under way, what
 //! was left out, and the phase the copy box shows.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -132,10 +132,12 @@ pub struct Progress {
     pub undo: OnceLock<crate::file_undo::Last>,
     /// What becomes of a file of this computer the paste replaces (#377): the app's go to the trash.
     pub replaced: crate::replaced::Replaced,
-    /// Files not replaced because the trash refused the file there (#377, Piero, 30/11): source,
-    /// destination and why. The rest is pasted; a message at the end names them, and a move keeps
-    /// them where they were.
+    /// Files not replaced because the trash refused the file there (#377, Piero, 30/11), or because it
+    /// changed after the answer (INCSOS): source, destination and why. The rest is pasted; a message
+    /// at the end names them, and a move keeps them where they were.
     pub not_replaced: Mutex<Vec<(String, String, Error)>>,
+    /// The files there that the paste replaces, as they were as it started (`asked`).
+    pub(crate) asked: Mutex<HashMap<String, crate::source::stamp::Stamp>>,
 }
 
 impl Progress {
