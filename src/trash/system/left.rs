@@ -6,7 +6,9 @@
 //! empty one goes, the folder has an empty photo and the trash the real one. It goes when the folder is
 //! opened, if it is surely ours: it has the date of the photo, which `fat` gives it, and the trash of that
 //! disk has a file with something in it, of that date, whose note says that very place. Any doubt: it stays,
-//! as when the photo went within 2 seconds of its date: an empty one made then would have the same.
+//! as when the photo went within 2 seconds of its date: an empty one made then would have the same. Not so with the
+//! new file of a save or a paste next to it, whole before the photo went (`new_beside`), which then takes the name
+//! (FATVUOTO).
 //! A photo with two names is never touched: neither of them is empty.
 //!
 //! And the copy of a file not yet under its name in the trash, with its note (`copied`, D462): the file is whole in its
@@ -52,7 +54,8 @@ fn one(item: &Path) -> Option<Result<()>> {
     let was = date()?;
     let disk = file.metadata().ok()?.dev();
     let top = PathBuf::from(crate::devices::mount_of(&item.parent()?.to_string_lossy())?);
-    let (photo, held) = bins(&item).iter().filter(|bin| real_bin(bin).is_ok()).find_map(|bin| in_trash(bin, &item, &top, (was, disk)))?;
+    let new = new_beside(&item);
+    let (photo, held) = bins(&item).iter().filter(|bin| real_bin(bin).is_ok()).find_map(|bin| in_trash(bin, &item, &top, (was, disk), new))?;
     // The deletion may be on its way in this moment: the photo is on the disk under its new name first.
     let safe = fat_names::written(&photo, &held).and_then(|()| folder_on_disk(held.parent().unwrap_or(&held)).map(drop));
     if let Err(e) = safe {
@@ -65,9 +68,16 @@ fn one(item: &Path) -> Option<Result<()>> {
     Some(remove_empty(&file, &item).and_then(|()| folder_on_disk(item.parent().unwrap_or(&item)).map(drop)))
 }
 
+/// When the hidden new file of a save or a paste over `item` was last written, if it is next to it.
+fn new_beside(item: &Path) -> Option<SystemTime> {
+    let new = item.with_file_name(crate::source::save_names(item.file_name()?.to_str()?).0);
+    new.symlink_metadata().ok().filter(|m| m.is_file() && m.len() > 0)?.modified().ok()
+}
+
 /// The file of the trash `bin` that was `item`, of the disk mounted at `top`: with something in it, of the
-/// date and on the disk given.
-fn in_trash(bin: &Path, item: &Path, top: &Path, (date, disk): (SystemTime, u64)) -> Option<(File, PathBuf)> {
+/// date and on the disk given. With a `new` file next to `item`: sent there by what wrote that one, whole first. One
+/// written after that may be half of another; a date still to come is that of a file pasted with its own, once whole.
+fn in_trash(bin: &Path, item: &Path, top: &Path, (date, disk): (SystemTime, u64), new: Option<SystemTime>) -> Option<(File, PathBuf)> {
     let whole = |m: &Metadata| m.is_file() && m.len() > 0 && m.dev() == disk && m.modified().is_ok_and(|d| same_date(d, date));
     std::fs::read_dir(bin.join("info")).ok()?.flatten().find_map(|note| {
         let name = note.file_name();
@@ -81,7 +91,11 @@ fn in_trash(bin: &Path, item: &Path, top: &Path, (date, disk): (SystemTime, u64)
         let (text, paper) = read(&note.path())?;
         let place = place(&text)?;
         let sent = paper.modified().ok()?;
-        if sent.duration_since(date).ok()? < DATES {
+        let ours = match new {
+            Some(new) => new <= sent || new > SystemTime::now(),
+            None => sent.duration_since(date).ok()? >= DATES,
+        };
+        if !ours {
             return None;
         }
         (top.join(place) == item && whole(&photo.metadata().ok()?) && is(&photo, &held)).then_some((photo, held))
