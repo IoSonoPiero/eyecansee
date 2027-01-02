@@ -38,7 +38,7 @@ pub(crate) use pdf_load::LAYERS_ASKED;
 
 pub(crate) use msg::replaced;
 pub(crate) use siblings::{siblings, siblings_told};
-pub use msg::Msg;
+pub use msg::{Msg, PasteTaken};
 pub use turn::Made;
 
 /// Error id of an image left out of "Save": animated, several pages, a Motion Photo (`save_back::can_turn_in_place`).

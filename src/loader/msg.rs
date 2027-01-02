@@ -6,6 +6,10 @@ use eframe::egui::ColorImage;
 
 use crate::source::{self, File, Listing};
 
+/// What `Msg::PasteCheck` found: the folder, the items whose name is taken there with the name of the one there, and the
+/// files there.
+pub type PasteTaken = (String, Vec<(String, String)>, crate::transfer::AsListed);
+
 // `Listed` is over twice the others: a few hundred bytes for each message on its way, soon taken.
 #[allow(clippy::large_enum_variant)]
 pub enum Msg {
@@ -55,7 +59,7 @@ pub enum Msg {
     /// The folder of the paste destination (`Dest::home` asked) and the items whose name is
     /// already there (to ask about), each with the name of the item there, and those files as they are
     /// now (`transfer::question`), or an error, for the check numbered so (`file_dialogs::PASTE_CHECK`).
-    PasteCheck(u64, Result<(String, Vec<(String, String)>, crate::transfer::AsListed), source::Error>),
+    PasteCheck(u64, Result<PasteTaken, source::Error>),
     /// End of a copy or move: source items that went away, outcome.
     Pasted(Vec<String>, Result<(), source::Error>),
     /// Copies left to the phone after Cancel, removed or found cut short when the phone was
