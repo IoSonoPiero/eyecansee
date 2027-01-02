@@ -76,21 +76,29 @@ impl Seen {
 }
 
 /// Whether `before` and `now` may be of the same file: its date counts where the place gives one.
-fn alike(before: &Stamp, now: &Stamp) -> bool {
+pub(crate) fn alike(before: &Stamp, now: &Stamp) -> bool {
     before.size == now.size && (before.modified == now.modified || before.modified.is_empty() || now.modified.is_empty())
 }
 
-/// Said of a file a paste does not replace, no longer the one it was after the answer Replace.
+/// Said of a file a paste does not replace, no longer the one the question Replace was about.
 pub(crate) const CHANGED: &str = "save-changed-meanwhile";
+
+/// What a paste knows of a file it replaces.
+#[derive(Clone, Debug)]
+pub(crate) enum There {
+    /// As it was once the user had answered Replace (INCSOS).
+    As(Stamp),
+    /// Another one already by then than when the question opened (INCSOSDOM).
+    Changed,
+}
 
 tokio::task_local! {
     /// The file that the paste under way in this task replaces (`given`).
-    static ASKED: Option<Stamp>;
+    static ASKED: Option<There>;
 }
 
-/// `write`, which replaces a file that was `asked` once the user had answered Replace (INCSOS);
-/// `None`: not known, and it is replaced as it is.
-pub(crate) fn given<F: Future>(asked: Option<Stamp>, write: F) -> impl Future<Output = F::Output> {
+/// `write`, which replaces a file the user was `asked` about; `None`: not known, and it is replaced as it is.
+pub(crate) fn given<F: Future>(asked: Option<There>, write: F) -> impl Future<Output = F::Output> {
     ASKED.scope(asked, write)
 }
 
@@ -100,9 +108,14 @@ pub(crate) fn asked() -> Asked {
     Asked(ASKED.try_with(Clone::clone).ok().flatten())
 }
 
-pub(crate) struct Asked(pub(crate) Option<Stamp>);
+pub(crate) struct Asked(pub(crate) Option<There>);
 
 impl Asked {
+    /// Known to be another one before anything is written.
+    pub(crate) fn changed(&self) -> bool {
+        matches!(self.0, Some(There::Changed))
+    }
+
     /// The file `path`, as its place gives it `now`, is still that one, or is gone: nothing is lost.
     /// `CHANGED` when it is not. One that cannot be asked about is not deleted either.
     pub(crate) async fn still(&self, path: &str, now: impl Future<Output = Result<Stamp, source::Error>>) -> Result<(), source::Error> {
@@ -111,10 +124,10 @@ impl Asked {
             Err(e) if source::is_gone(&e) => return Ok(()),
             now => now?,
         };
-        if alike(before, &now) {
+        if matches!(before, There::As(before) if alike(before, &now)) {
             return Ok(());
         }
-        log!("paste: {path:?} not replaced, changed since the answer: {before:?}, {now:?} now");
+        log!("paste: {path:?} not replaced, changed since the question: {before:?}, {now:?} now");
         Err((CHANGED, source::name(path).to_string()))
     }
 }

@@ -38,7 +38,7 @@ pub(crate) use pdf_load::LAYERS_ASKED;
 
 pub(crate) use msg::replaced;
 pub(crate) use siblings::{siblings, siblings_told};
-pub use msg::Msg;
+pub use msg::{Msg, PasteTaken};
 pub use turn::Made;
 
 /// Error id of an image left out of "Save": animated, several pages, a Motion Photo (`save_back::can_turn_in_place`).
@@ -255,7 +255,7 @@ impl Loader {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         self.rt.spawn(async move {
             let r = match transfer::dest_dir(&to).await {
-                Ok(dir) => crate::stick::undone(&to.op, &dir, transfer::conflicts(&clip, &to.op, &to.base, &dir).await).await.map(|found| (dir, found)),
+                Ok(dir) => crate::stick::undone(&to.op, &dir, transfer::question(&clip, &to.op, &to.base, &dir).await).await.map(|(found, files)| (dir, found, files)),
                 Err(e) => Err(e),
             };
             let _ = tx.send(Msg::PasteCheck(check, r));

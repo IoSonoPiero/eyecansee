@@ -938,7 +938,14 @@ mod tests {
         assert_eq!((r.clone().map_err(|e| e.0), gone, still(&tree)), (Err("error-permission"), paths[..50].to_vec(), names[50..].to_vec()));
         assert!(there.len() > 50 && there[..] == names[..there.len()] && kept(&p) == there.len() - 50, "{there:?}, kept {}", kept(&p));
         assert_eq!(tree.lock().unwrap().log.iter().filter(|l| l.starts_with("DELE")).count(), 51);
-        assert_eq!(told(&r, &p), ("Move stopped".into(), "50 of 60 files moved to /to/ before it stopped.".into()));
+        // The copies go on meanwhile: those it had not come to yet are listed under their count.
+        if there.len() == names.len() {
+            assert_eq!(told(&r, &p), ("Move stopped".into(), "50 of 60 files moved to /to/ before it stopped.".into()));
+        } else {
+            let notice = crate::transfer_end::transfer_notice(&crate::i18n::I18n::new("en"), true, ["/to/"; 2], &r, &p).expect("the files not copied yet are not listed");
+            let listed = notice.copy.unwrap_or(notice.text);
+            assert!(listed.contains("f59.jpg"), "{listed}");
+        }
     }
 
     /// Cancelled while the originals go: those still there are not said moved ("3 of 3 files moved").

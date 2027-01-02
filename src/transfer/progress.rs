@@ -140,7 +140,10 @@ pub struct Progress {
     /// at the end names them, and a move keeps them where they were.
     pub not_replaced: Mutex<Vec<(String, String, Error)>>,
     /// The files there that the paste replaces, as they were as it started (`asked`).
-    pub(crate) asked: Mutex<HashMap<String, crate::source::stamp::Stamp>>,
+    pub(crate) asked: Mutex<HashMap<String, crate::replace::seen::There>>,
+    /// The files the question of the paste was about, by their names there, as they were when it opened
+    /// (`transfer::question`).
+    pub(crate) question: super::AsListed,
 }
 
 impl Progress {
