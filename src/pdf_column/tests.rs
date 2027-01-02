@@ -149,9 +149,7 @@ fn the_zoom_it_opens_at() {
     }
     assert_eq!(column(&[[30.0, 20.0]]).start(WINDOW), MOST_START, "a page as small as a stamp");
     let narrow = c.start([600.0, 800.0]);
-    assert!((narrow - (600.0 - 2.0 * GAP) / (595.0 * REAL)).abs() < 1e-5);
-    let l = c.layout(narrow);
-    assert!((l.sizes[0][0] + 2.0 * GAP - 600.0).abs() < 1e-3, "the page as wide as the window");
+    assert!((narrow - (800.0 - 2.0 * GAP) / (842.0 * REAL)).abs() < 1e-5, "as high as the window, and not as wide");
     let fold = column(&[A4, A4, [1684.0, 595.0], A4]);
     assert_eq!(fold.start([600.0, 800.0]), narrow);
     let b = c.bounds([600.0, 800.0], 2000);

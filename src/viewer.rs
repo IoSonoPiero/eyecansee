@@ -139,7 +139,8 @@ impl App {
 
     /// Ctrl with +, − and 0 is the zoom of what is open, a picture, a PDF, a drawing, a 3D model or the
     /// editor's picture, as Ctrl and the wheel (Piero, 2/1: they made the interface larger); egui keeps them,
-    /// for the size of the interface, in the grid, under a window and on what has no zoom (a video).
+    /// for the size of the interface, in the grid, under a window and on what has no zoom (a video). A window
+    /// that keeps the keys to itself (`asking_keys`) keeps these from egui too, as before: nothing changes.
     pub(crate) fn ctrl_plus_of(&self, ctx: &egui::Context) {
         let open = self.editor.is_some() || self.viewing.is_some() && !self.viewing_video() && !self.playing_motion();
         let window = self.asking() || self.window_opened().is_some() || ctx.memory(|m| m.top_modal_layer().is_some());

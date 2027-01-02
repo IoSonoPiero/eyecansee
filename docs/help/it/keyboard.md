@@ -11,7 +11,7 @@ Tutti i tasti di EyeCanSee, divisi per dove si usano. I menu mostrano il tasto a
 | Tab, **Maiusc + Tab** (con questa guida aperta) | Passano tra il campo di ricerca, l'indice e la pagina di questa guida; non arrivano alla griglia o al visore sotto |
 | F6 | Porta la tastiera su **Annulla** di un lavoro in corso: una copia o il suo annullamento, una conversione, un'esportazione di modelli 3D, una cifratura o una decifratura, su Linux un'eliminazione su una chiavetta USB o una scheda di memoria FAT32 o exFAT (con più lavori, F6 di nuovo passa al successivo); **Invio** o **Spazio** lo fermano. Quando una copia passa dal computer, F6 di nuovo va anche su **Perché passa dal computer?**, e **Invio** o **Spazio** aprono la spiegazione. Porta anche su **Chiudi** del riquadro di una copia annullata tolta dal telefono |
 
-**Ctrl + +** e **Ctrl + -** ingrandiscono e rimpiccioliscono l'immagine, il PDF, il disegno o il modello 3D aperto, anche nell'editor; **Ctrl + 0** lo mostra di nuovo intero. Nella griglia e nelle finestre ingrandiscono e rimpiccioliscono tutta l'interfaccia, e **Ctrl + 0** la rimette com'era.
+**Ctrl + +** e **Ctrl + -** ingrandiscono e rimpiccioliscono l'immagine, il PDF, il disegno o il modello 3D aperto, anche nell'editor; **Ctrl + 0** lo mostra di nuovo intero. Nella griglia ingrandiscono e rimpiccioliscono tutta l'interfaccia, e **Ctrl + 0** la rimette com'era.
 
 ## La barra dei menu
 

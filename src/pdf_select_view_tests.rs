@@ -355,6 +355,8 @@ fn ctrl_c_after_selecting_with_the_search_open() {
     let focused = |h: &Harness| h.ctx.memory(|m| m.has_focus(crate::pdf_find_view::field_id()));
     for (i, allowed) in [(0, true), (1, false)] {
         let p = open_pdf(&mut h, i);
+        // At 100%: with the whole page as high as the window, the box covers the word clicked below.
+        h.key(Key::Num1);
         h.key_with(Key::F, Modifiers::COMMAND);
         h.frame(vec![Event::Text("fake".into())]);
         h.until(|a| matches!(a.pdf.find.said(), crate::pdf_find::Said::Count { searching: false, .. }), "«fake» found");

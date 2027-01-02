@@ -815,7 +815,10 @@ mod tests {
         let mut h = Harness::new(&dir);
         h.app.activate(0);
         let a = h.app.files()[0].path.clone();
-        h.until(|app| app.pdf.docs.get(&a).is_some_and(|o| o.text.pages.contains_key(&0) && o.text.pages.contains_key(&1)), "the text of pages 1 and 2");
+        h.until(|app| app.pdf.docs.get(&a).is_some_and(|o| o.text.pages.contains_key(&0)), "the text of page 1");
+        // It opens with one whole page: smaller, page 2 is on screen too.
+        h.key(Key::Minus);
+        h.until(|app| app.pdf.docs[&a].text.pages.contains_key(&1), "the text of page 2");
         let open = &h.app.pdf.docs[&a];
         let first = &open.text.pages[&0];
         assert_eq!(first.text(0..first.chars.len()), "Page 1 of a fake international text\nSecond line, café");
