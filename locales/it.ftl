@@ -3167,7 +3167,10 @@ summary-not-done = { $n ->
    *[other] { $n } file non fatti: il lavoro è stato fermato.
 }
 summary-nothing = Nessun file è stato salvato.
-summary-took = Ci sono voluti { $time }.
+summary-took = { $n ->
+    [one] Ci è voluto { $time }.
+   *[other] Ci sono voluti { $time }.
+}
 summary-took-moment = Ci è voluto meno di un secondo.
 summary-sizes = Peso dei file: { $before } prima, { $after } dopo ({ $percent }%).
 summary-kind = { $n ->
