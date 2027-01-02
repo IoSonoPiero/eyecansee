@@ -5,6 +5,7 @@ use eframe::egui;
 
 use crate::App;
 use crate::batch_summary::{Group, Summary, group_ui};
+use crate::notice_list::{self, Entry, common_folder};
 use crate::save_dialogs::{Head, Notice, copy_button, ended_text, md, notice_text, plain};
 
 /// What a job said at its end, as a part of the report: its title in bold, its text and its
@@ -154,10 +155,29 @@ impl App {
     /// Convert, a copy, an export (#312) or an encryption. Also at the end of one that says nothing
     /// itself, cancelled: they would come up in the report of another job later (audit 30/12 N23.1).
     pub(crate) fn quiet_dropped(&mut self) {
-        let running = self.batch.as_ref().is_some_and(crate::batch_page::Window::running) || self.transfer.is_some() || self.export_said.running() || self.crypt.job.is_some();
-        if !running {
+        if !self.job_running() {
             self.jobs_quiet.clear();
         }
+    }
+
+    fn job_running(&self) -> bool {
+        self.batch.as_ref().is_some_and(crate::batch_page::Window::running) || self.transfer.is_some() || self.export_said.running() || self.crypt.job.is_some()
+    }
+
+    /// The files encrypted by Windows that what was being written (a save, a paste, the settings) left in clear
+    /// (`in_clear`), told once nothing is any more: in the report of the copy when it has one.
+    pub(crate) fn tell_in_clear(&mut self) {
+        if !crate::replace::in_clear::any() || self.job_running() || !self.saving.is_empty() {
+            return;
+        }
+        let paths: Vec<String> = crate::replace::in_clear::take().iter().map(|p| crate::source::shown_path(&p.to_string_lossy()).into_owned()).collect();
+        if paths.is_empty() {
+            return;
+        }
+        let top = common_folder(paths.iter().map(String::as_str));
+        let part = notice_list::Part::of(&self.i18n, "in-clear-heading", "in-clear-why", paths.iter().map(|p| Entry::below(top, p)).collect());
+        let notice = Notice { job: true, ..notice_list::told(&self.i18n, self.i18n.t("in-clear-title"), ["", ""], vec![part]) };
+        self.job_ended(Part::of_notice(&notice), None, Waiting::Notice(notice));
     }
 
     /// `part` added to the job report open (or to a job's report open, which becomes one), or
@@ -356,6 +376,35 @@ pub(crate) mod tests {
             let open = [h.app.notice.is_some(), h.app.batch_summary.is_some()];
             assert_eq!(open, [false, false], "convert first {convert_first}: a window of one of the two alone");
             assert!(h.app.jobs_report.as_ref().is_some_and(|r| r.parts.len() == 2) && h.app.waiting.is_empty(), "convert first {convert_first}: not one window with both");
+        }
+    }
+
+    /// EFSDIR: the files that Windows encrypted and whose new version it refused to encrypt are told once,
+    /// all together, when nothing is being written any more: in the window of the copy when it has one, else
+    /// in their own. Not one that is no longer there.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn files_left_in_clear_are_told_once_at_the_end() {
+        if own_folder("jobs_report::tests::files_left_in_clear_are_told_once_at_the_end") {
+            return;
+        }
+        for say in [false, true] {
+            let dir = folder(if say { "in-clear-beside" } else { "in-clear-alone" }, &["a.png", "b.png"]);
+            let mut h = Harness::new(&dir);
+            h.app.transfer = Some((Arc::default(), false, h.app.base.clone(), h.app.dir.clone()));
+            ["a.png", "gone.png", "b.png"].iter().for_each(|name| crate::replace::in_clear::left(&dir.join(name)));
+            h.frame(Vec::new());
+            assert!(h.app.notice.is_none() && h.app.jobs_report.is_none(), "told before the copy ended");
+            copy_ends(&mut h, say, Ok(()));
+            let text = match (&h.app.notice, &h.app.jobs_report) {
+                (Some(n), None) if !say => n.copy.clone().unwrap_or_default(),
+                (None, Some(r)) if say => r.copied(),
+                (n, r) => panic!("say {say}: {:?}, {:?}", n.as_ref().map(|n| &n.text), r.as_ref().map(|r| r.copied())),
+            };
+            assert!(["a.png", "b.png"].iter().all(|name| text.contains(&*dir.join(name).to_string_lossy())) && !text.contains("gone.png"), "{text}");
+            (h.app.notice, h.app.jobs_report) = (None, None);
+            h.frame(Vec::new());
+            assert!(h.app.notice.is_none() && h.app.waiting.is_empty(), "told again");
         }
     }
 

@@ -333,6 +333,7 @@ impl App {
         self.ffmpeg_window(ctx);
         self.batch_turn_window(ctx);
         self.rewritten_servers_notice();
+        self.tell_in_clear();
         self.notice_window(ctx);
         self.batch_summary_window(ctx);
         self.jobs_report_window(ctx);

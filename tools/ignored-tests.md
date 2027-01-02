@@ -128,6 +128,7 @@ In the Windows test machine, with the test executable built there (`--no-default
 - `crypt_read_only_live` (src/crypt/tests/win.rs): changes attributes of files
 - `crypt_name_refused_live` (src/crypt/tests/win.rs): icacls
 - `an_encrypted_file_replaced_stays_encrypted` (src/replace/local.rs): Windows Pro, a disk with EFS (`cipher`), which makes a certificate of the user if there is none: a file encrypted by Windows and replaced by a paste, the old one to the trash, stays encrypted
+- `an_encrypted_file_left_in_clear_is_written_down` (src/replace/local.rs): the same needs, in a folder where a `Desktop.ini` then refuses the encryption: the new file is in clear, and that is to be told
 - `crypt_compressed_live` (src/crypt/tests/win.rs): compact
 - `crypt_holes_live` (src/crypt/tests/win.rs): fsutil
 - `crypt_encrypted_by_windows_live` (src/crypt/tests/win.rs): cipher (EFS, not in Windows Home), in the session: through SSH Windows may not open the user's key, and the test says SKIPPED

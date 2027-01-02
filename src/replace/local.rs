@@ -275,7 +275,7 @@ pub(crate) fn new_hidden(to: &Path, old: Option<&Path>) -> std::io::Result<File>
     no_link(to)?;
     #[cfg(windows)]
     if let Some(old) = old {
-        return super::like::new_as(to, old);
+        return super::like::new_as(to, old).inspect(|_| super::in_clear::made(to, old));
     }
     let mut o = OpenOptions::new();
     unlinked(o.write(true).create(true).truncate(true));
@@ -756,6 +756,25 @@ mod tests {
         rt.block_on(super::super::write_replacing(&op, "a.jpg", 3, super::super::whole(b"new".to_vec()), Some(true), Some(crate::source::Deletion::TrashFolder), None)).unwrap();
         assert_eq!((std::fs::read(&file).unwrap(), encrypted(&file)), (b"new".to_vec(), true));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// EFSDIR: a file that Windows encrypts, in a folder whose `Desktop.ini` then refuses the encryption: pasted over, the new
+    /// one is there in clear, and written down to be told.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "Windows Pro, a disk with EFS: makes a certificate of the user if there is none"]
+    fn an_encrypted_file_left_in_clear_is_written_down() {
+        let (dir, op, rt) = setup("efs-refused");
+        let file = dir.join("a.jpg");
+        std::fs::write(&file, b"old").unwrap();
+        assert!(std::process::Command::new("cipher").arg("/e").arg("/a").arg(&file).status().unwrap().success());
+        std::fs::write(dir.join("Desktop.ini"), "[Encryption]\r\nDisable=1\r\n").unwrap();
+        rt.block_on(super::super::write_replacing(&op, "a.jpg", 3, super::super::whole(b"new".to_vec()), Some(true), Some(crate::source::Deletion::TrashFolder), None)).unwrap();
+        let told = crate::replace::in_clear::take();
+        let now = std::fs::read(&file).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(now, b"new");
+        assert!(told.len() == 1 && told[0].ends_with("a.jpg"), "{told:?}");
     }
 
     /// A link stays a link and the file it leads to gets the new content; a file with two names
