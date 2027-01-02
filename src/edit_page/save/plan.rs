@@ -113,7 +113,8 @@ pub(crate) async fn prepare(store: &crate::source::Store, (path, at): (&str, usi
     if !over {
         plan.name = source::name(&target).to_string();
     }
-    let place = doc.has_cover() && original.has_place(plan.format);
+    // The gain map of an Ultra HDR photo has metadata of its own.
+    let place = doc.has_cover() && (original.has_place(plan.format) || crate::ultrahdr::gain_has_place(&bytes, true));
     Ok(Prepared { plan, doc: doc.clone(), original, word, taken, target, send, over, gone, bytes, keep, place, part, at, seen, there, becomes })
 }
 

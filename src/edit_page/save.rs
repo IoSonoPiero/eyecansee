@@ -725,6 +725,25 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// LUOGOHDR: the same with the place only in the metadata of an Ultra HDR photo's gain map, which the
+    /// save keeps.
+    #[test]
+    fn covered_photo_with_the_place_in_its_gain_map() {
+        let (dir, store, _) = place("cover-place-gain");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for (bytes, said) in [(crate::ultrahdr::tests::placed_gain(64, 32), true), (crate::ultrahdr::tests::sample(64, 32), false)] {
+            let original = Arc::new(Original::with_meta(crate::decode::decode_full(&bytes, "a.jpg").unwrap(), &bytes));
+            let plain = Doc::new(64, 32, None);
+            let mut covered = plain.clone();
+            covered.objects.push(cover(0.0));
+            for (doc, said) in [(&covered, said), (&plain, false)] {
+                let p = rt.block_on(prepare(&store, ("p/a.jpg", 0), (doc, original.clone()), (Some(Arc::new(bytes.clone())), None), ("edited".into(), false, None, Keep::All))).unwrap();
+                assert_eq!((p.place, p.offers_keep()), (said, true));
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// The metadata chosen again in the confirmation of a photo only turned: its file made again
     /// aside, never in the frame (seconds on a large PNG), the confirmation open meanwhile; Yes
     /// waits for the plan of the choice shown, and after No a late plan does not open the

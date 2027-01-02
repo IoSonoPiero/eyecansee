@@ -475,8 +475,10 @@ impl Original {
         // Not whether the EXIF, the XMP or the block change: the copies of metadata in them, and the
         // comments of the XMP, go also without a place.
         all.exif.is_some() != other.exif.is_some()
+            || all.exif.as_deref().is_some_and(crate::meta_strip::exif_copies_have_place)
             || all.xmp.as_deref().is_some_and(crate::xmp::has_place)
             || all.irb.as_deref().is_some_and(crate::meta_write::irb_has_place)
+            || (format == Format::Jpeg && self.hdr.as_ref().is_some_and(|hdr| hdr.gain_has_place()))
     }
 
     /// "Keep the metadata" for a `format` file: whether it can be changed (something of this

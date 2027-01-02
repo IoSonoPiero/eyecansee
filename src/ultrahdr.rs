@@ -284,6 +284,11 @@ impl Source {
         Source { edited, ..self }
     }
 
+    /// `gain_has_place` of this photo.
+    pub fn gain_has_place(&self) -> bool {
+        gain_has_place(&self.file, self.edited)
+    }
+
     /// `image` (the original decoded upright, or the editor's result) written as JPEG with `o`,
     /// turned by `o.turn` (the viewer's; the editor's turn is in its edits), with the gain map
     /// done the same way.
@@ -298,6 +303,12 @@ impl Source {
             edited_with(&self.file, image, &self.edits, &self.holes, &plain, self.size, (sidecar, self.edited))
         }
     }
+}
+
+/// Whether the metadata of the gain map of the Ultra HDR JPEG `file`, which are kept with it, say where
+/// the photo was taken (`Original::has_place`); of a picture `edited`, those that stay.
+pub fn gain_has_place(file: &[u8], edited: bool) -> bool {
+    split(file).is_some_and(|(_, gain)| Original::with_meta(DynamicImage::new_rgb8(1, 1), gain).changed(edited).has_place(Format::Jpeg))
 }
 
 /// The size of the gain map, now `from`, for a photo resized to `w` × `h`: `k` times it. Refused over
@@ -683,14 +694,7 @@ pub(crate) mod tests {
     #[test]
     fn place_out_of_the_gain_map() {
         use crate::meta_strip::Keep;
-        use crate::meta_write::{JPEG_PHOTOSHOP, JPEG_XMP, resource};
-        // Made-up position, in the open sea.
-        let place = "<exif:GPSLatitude>12,20.0N</exif:GPSLatitude><exif:GPSLongitude>67,52.0E</exif:GPSLongitude>";
-        let file = sample_with(64, 32, |len| phone_xmp(len, ""));
-        let gain = split(&file).unwrap().1.to_vec();
-        let (xmp, irb) = (phone_xmp(1, place), resource(1060, phone_xmp(1, place).as_bytes()));
-        let gain = [&gain[..2], &segment(0xE1, &[JPEG_XMP, xmp.as_bytes()].concat()), &segment(0xED, &[JPEG_PHOTOSHOP, &irb].concat()), &gain[2..]].concat();
-        let file = with_gain(&file, &gain);
+        let file = placed_gain(64, 32);
         let image = crate::decode::decode_full(&file, "a.jpg").unwrap();
         let edit = Edit { turn: Turn::default(), angle: 0.0, crop: Crop::centred(64.0, 32.0), fill: None };
         for (keep, left) in [(Keep::All, 2), (Keep::NoPlace, 0)] {
@@ -705,6 +709,35 @@ pub(crate) mod tests {
                 let text = String::from_utf8_lossy(gain);
                 assert_eq!(text.matches("12,20.0N").count(), left, "{what}, {keep:?}: {text}");
                 assert!(xmp_of(gain).contains("hdrgm:Version=\"1.0\""), "{what}, {keep:?}");
+            }
+        }
+    }
+
+    /// An Ultra HDR photo with a place only in the metadata of its gain map: its XMP and its Photoshop
+    /// block.
+    pub(crate) fn placed_gain(w: u32, h: u32) -> Vec<u8> {
+        use crate::meta_write::{JPEG_PHOTOSHOP, JPEG_XMP, resource};
+        // Made-up position, in the open sea.
+        let place = "<exif:GPSLatitude>12,20.0N</exif:GPSLatitude><exif:GPSLongitude>67,52.0E</exif:GPSLongitude>";
+        let file = sample_with(w, h, |len| phone_xmp(len, ""));
+        let gain = split(&file).unwrap().1.to_vec();
+        let (xmp, irb) = (phone_xmp(1, place), resource(1060, phone_xmp(1, place).as_bytes()));
+        let gain = [&gain[..2], &segment(0xE1, &[JPEG_XMP, xmp.as_bytes()].concat()), &segment(0xED, &[JPEG_PHOTOSHOP, &irb].concat()), &gain[2..]].concat();
+        with_gain(&file, &gain)
+    }
+
+    /// LUOGOHDR: a place only in the metadata of the gain map is said by the yellow line of Save as…,
+    /// for a JPEG, which has the gain map, and not for another format, which has only the photo.
+    #[test]
+    fn place_of_the_gain_map_is_said() {
+        for (file, place) in [(placed_gain(64, 32), true), (sample_with(64, 32, |len| phone_xmp(len, "")), false)] {
+            let image = crate::decode::decode_full(&file, "a.jpg").unwrap();
+            let mut original = Original::with_meta(image, &file).alone();
+            assert!(!original.has_place(Format::Jpeg), "the photo alone has none");
+            for edited in [false, true] {
+                original.hdr = Source::of(std::sync::Arc::new(file.clone()), Vec::new(), Vec::new()).map(|s| std::sync::Arc::new(s.changed(edited)));
+                assert!(original.hdr.is_some());
+                assert_eq!((original.has_place(Format::Jpeg), original.has_place(Format::Png)), (place, false), "edited {edited}");
             }
         }
     }

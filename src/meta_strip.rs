@@ -53,6 +53,21 @@ const IIM_PLACE: [u8; 7] = [26, 27, 90, 92, 95, 100, 101];
 /// JPEG, PNG or WebP too, where the format has its own places for them.
 const IFD0_COPIES: [u16; 3] = [0x02BC, 0x83BB, 0x8649];
 
+/// Whether one of the `IFD0_COPIES` of the EXIF (a TIFF structure) says the place: the first of each,
+/// as readers take it.
+pub fn exif_copies_have_place(t: &[u8]) -> bool {
+    let copy = |tag: u16| {
+        let little = crate::binary::tiff_order(t)?;
+        let ifd0 = crate::binary::u32_at(t, 4, little)? as usize;
+        let n = crate::binary::u16_at(t, ifd0, little).map(usize::from)?;
+        let e = (0..n).map(|k| ifd0 + 2 + 12 * k).find(|e| crate::binary::u16_at(t, *e, little) == Some(tag))?;
+        let at = value_at(t, e, little)?;
+        t.get(at.start..at.end.min(t.len()))
+    };
+    let [xmp, iptc, irb] = IFD0_COPIES.map(copy);
+    xmp.is_some_and(crate::xmp::has_place) || iptc.is_some_and(iim_has_place) || irb.is_some_and(crate::meta_write::irb_has_place)
+}
+
 /// The EXIF (a TIFF structure) without its GPS directory: every pointer to one taken out of the first
 /// directory, the directory and the values it points to zeroed; and without its `IFD0_COPIES`.
 /// Nothing moves, so every other offset stays right. `false` when it cannot be walked (not a TIFF
@@ -365,6 +380,32 @@ mod tests {
         let mut t = [1; 20];
         assert_eq!(blank(&mut t, vec![14..16, 10..12, 11..13]), 5);
         assert_eq!(t, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1]);
+    }
+
+    /// LUOGOHDR: the place only in a copy of the XMP, of the IPTC or of the Photoshop block inside the
+    /// EXIF is said by the yellow line; copies without one are not, nor those of a picture changed,
+    /// whose EXIF is written again without them. A made-up place.
+    #[test]
+    fn place_in_the_copies_inside_the_exif() {
+        use crate::encode::{Format, Original};
+        use crate::meta_write::resource;
+        use crate::xmp::tests::{SAMPLE, iim};
+        let asked = |exif: &[u8], edited: bool| {
+            let original = Original::with_exif(image::DynamicImage::new_rgb8(2, 2), Some(exif.to_vec())).changed(edited);
+            [Format::Jpeg, Format::Png, Format::Webp].map(|f| original.has_place(f))
+        };
+        let (placed, plain) = (iim(&[(80, "Ann"), (90, "Sampletown")]), iim(&[(80, "Ann")]));
+        for big in [false, true] {
+            for (tag, with, without) in [(0x02BC, PLACED_XMP.as_bytes().to_vec(), SAMPLE.as_bytes().to_vec()), (0x83BB, placed.clone(), plain.clone()), (0x8649, resource(1028, &placed), resource(1028, &plain))] {
+                for (copy, said) in [(with, true), (without, false)] {
+                    // The first directory from 8 to 38, the copy after it.
+                    let at = if big { 38u32.to_be_bytes() } else { 38u32.to_le_bytes() };
+                    let exif = exif_of(big, &[(0x010F, 2, 4, *b"Abc\0"), (tag, 7, copy.len() as u32, at)], &copy);
+                    assert_eq!(asked(&exif, false), [said; 3], "{tag:#x}, big endian {big}");
+                    assert_eq!(asked(&exif, true), [false; 3], "{tag:#x}, big endian {big}, a picture changed");
+                }
+            }
+        }
     }
 
     /// The metadata of a TIFF copied whole into the EXIF, as `exiftool -tagsfromfile` does: XMP, IPTC
