@@ -1904,6 +1904,7 @@ edit-place-kept =
     Scegli "Tutti tranne il luogo" per toglierlo.
 convert-keep-density = Mantieni i metadati (solo la risoluzione)
 convert-ultra-hdr-lost = Questa foto è Ultra HDR: resta HDR solo se la salvi in JPEG e mantieni i metadati.
+convert-over-white = Ciò che nell'originale è **più luminoso del bianco** viene reso meno luminoso.
 convert-first-only = Questa immagine è animata: viene salvato solo il fotogramma mostrato.
 convert-one-page = Questo file ha { $total } pagine: viene salvata solo la pagina { $n }.
 convert-all-pages = Tutte le pagine ({ $total })

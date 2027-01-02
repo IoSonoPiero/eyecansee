@@ -94,6 +94,7 @@ Ogni volta che la pagina si apre, la scelta riparte da **Tutti**.
 - Una foto modificata nell'editor, o ritagliata da Converti, conserva i metadati elencati in [Salvare un'immagine modificata](editor-save.md).
 - Un JPEG contiene al massimo 64 KB di EXIF e 64 KB di IPTC, e un XMP più grande solo se si può dividere: un EXIF troppo grande perde prima la miniatura dell'originale e poi, se serve, la nota del produttore, così la fotocamera, la data e il luogo restano. Ciò che non ci sta nemmeno così resta fuori, e una riga gialla sotto le opzioni dice quale parte.
 - Una foto **Ultra HDR** del telefono resta HDR se la salvi in JPEG con i metadati, anche dall'editor: la sua parte HDR viene ruotata, ritagliata e coperta insieme alla foto. Anche senza il luogo resta HDR. In un altro formato, o con **Nessuno**, perde l'HDR, e la pagina te lo dice prima di salvare.
+- Un'immagine **OpenEXR**, **Radiance HDR** o **PFM** conserva ciò che è più luminoso del bianco se la salvi in OpenEXR o Radiance HDR, anche ruotata. In un altro formato, o modificata nell'editor, ciò che è più luminoso del bianco viene reso meno luminoso, e la pagina te lo dice prima di salvare.
 
 ## Da sapere
 

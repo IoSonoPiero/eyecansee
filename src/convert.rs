@@ -184,6 +184,12 @@ impl Window {
         matches!(self.result, Some(Ok(_))) && !self.busy && !self.grabbing && self.encoded_with == Some(self.options)
     }
 
+    /// Tests: the new file made.
+    #[cfg(test)]
+    pub(crate) fn made(&self) -> Option<&[u8]> {
+        self.result.as_ref()?.as_ref().ok().map(|(file, _)| &file[..])
+    }
+
     /// The memory the new file needs with these options, its gain map decoded too, when it is to be asked
     /// about before it is made: only for a JPEG still Ultra HDR, the other formats do without.
     fn large(&self) -> Option<u64> {

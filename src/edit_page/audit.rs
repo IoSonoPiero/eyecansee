@@ -476,3 +476,50 @@ fn the_session_ends_over_the_editor() {
         assert!(h.app.editor.is_none() && h.commands.contains(&egui::ViewportCommand::Close) && h.close(), "{how}: still open after Don't save");
     }
 }
+
+/// LN-C5: an OpenEXR picture changed in the editor: that what is over white gets less bright is said
+/// before the copy is written by Save, and in Save as… in every format, EXR and HDR too. Only turned, an
+/// EXR or HDR keeps it, and nothing is said. Made up: a sun of 50 times white.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn over_white_said_before_saving() {
+    use crate::encode::Format;
+    if crate::audit_family_1::own_folder("edit_page::save::audit::over_white_said_before_saving") {
+        return;
+    }
+    let dir = folder("edit-over-white", &[]);
+    let picture = image::Rgb32FImage::from_fn(8, 6, |x, _| image::Rgb([if x == 0 { 50.0 } else { 0.18 }; 3]));
+    image::DynamicImage::ImageRgb32F(picture).save_with_format(dir.join("a.exr"), image::ImageFormat::OpenExr).unwrap();
+    let mut h = Harness::new(&dir);
+    h.keep_painted = true;
+    let said = |h: &Harness, id| {
+        let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+        let painted = words(&h.painted.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(" "));
+        painted.contains(&words(&h.app.i18n.t_plain(id, &[])))
+    };
+    editor(&mut h, "a.exr");
+    h.app.editor.as_mut().unwrap().doc.objects.push(cover(3.0, [255, 0, 0]));
+    h.key_with(egui::Key::S, egui::Modifiers::COMMAND);
+    h.until(|app| app.editor.as_ref().is_some_and(|w| w.ready.is_some()), "the confirmation");
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    assert!(said(&h, "edit-loss-hdr"), "Save: {:?}", h.painted);
+    h.key(egui::Key::Escape);
+    for (changed, format, less) in [(true, Format::Exr, true), (true, Format::Hdr, true), (true, Format::Png, true), (false, Format::Exr, false), (false, Format::Hdr, false), (false, Format::Png, true)] {
+        h.app.save_as_format = Some(format);
+        let mut w = h.app.editor.take().unwrap();
+        w.doc.objects.truncate(usize::from(changed));
+        w.doc.turn = crate::transform::Turn::default().then(crate::transform::Op::Half);
+        w.saving_as = h.app.rotate_save_as(&h.ctx.clone(), &w);
+        h.app.editor = Some(w);
+        h.until(|a| a.convert.as_ref().is_some_and(crate::convert::Window::result_ready), "Save as… over the editor");
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        assert_eq!(said(&h, "convert-over-white"), less, "{format:?}, changed {changed}: {:?}", h.painted);
+        assert_eq!(said(&h, "convert-lossless"), format == Format::Exr && !less, "{format:?}, changed {changed}: {:?}", h.painted);
+        let file = h.app.convert.as_ref().and_then(crate::convert::Window::made).unwrap().to_vec();
+        let most = crate::decode::light::scene(&file).map(|s| s.to_rgb32f().iter().copied().fold(0.0, f32::max));
+        assert_eq!(most.is_some_and(|m| m > 40.0), !less, "{format:?}, changed {changed}: {most:?}");
+        h.app.convert = None;
+        h.app.editor.as_mut().unwrap().saving_as = false;
+        h.frame(Vec::new());
+    }
+}

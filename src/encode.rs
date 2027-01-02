@@ -606,6 +606,12 @@ impl Original {
         self.lacks.unread || exif_goes || xmp_goes
     }
 
+    /// Whether what is over white in the file of this picture is less bright in the new one in `format`
+    /// (LN-C5): made of the picture as shown, and not of the values of the file (`scene`).
+    pub(crate) fn dims(&self, format: Format) -> bool {
+        self.scene.as_ref().is_some_and(|(_, turn)| turn.is_none() || !light::holds(format))
+    }
+
     /// The file as it would be saved.
     pub fn encode(&self, o: &Options) -> Result<Vec<u8>, String> {
         if let Some((file, Some(turn))) = self.scene.as_ref().filter(|_| light::holds(o.format))

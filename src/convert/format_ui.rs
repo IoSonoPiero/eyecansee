@@ -380,6 +380,8 @@ pub(super) fn loss_note(o: &Options, original: &Original, i18n: &I18n) -> Option
     };
     match o.format {
         _ if lossless => match crate::encode::fewer_bits(&original.image, o.format) {
+            // `meta_alerts` says what changes.
+            None if original.dims(o.format) => None,
             None => Some(i18n.t("convert-lossless")),
             Some(8) => Some(i18n.t_plain("edit-loss-8bit", &[])),
             Some(_) => None,
@@ -390,7 +392,8 @@ pub(super) fn loss_note(o: &Options, original: &Original, i18n: &I18n) -> Option
 }
 
 /// What of the original's metadata the user may not expect: the place still in the new file of a
-/// picture with something covered (`covered`), an Ultra HDR photo that loses its HDR.
+/// picture with something covered (`covered`), an Ultra HDR photo that loses its HDR. Of an OpenEXR, HDR
+/// or PFM file, that what is over white is made less bright.
 pub(super) fn meta_alerts(o: &Options, original: &Original, w: &Window, i18n: &I18n) -> Vec<String> {
     let mut out = Vec::new();
     let has_place = || match w.place_seen.get() {
@@ -407,6 +410,9 @@ pub(super) fn meta_alerts(o: &Options, original: &Original, w: &Window, i18n: &I
     }
     if original.hdr.is_some() && !keeps_hdr(o) {
         out.push(i18n.t("convert-ultra-hdr-lost"));
+    }
+    if original.dims(o.format) {
+        out.push(i18n.t_plain("convert-over-white", &[]));
     }
     out
 }
