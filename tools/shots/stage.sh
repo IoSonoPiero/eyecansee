@@ -59,6 +59,40 @@ out="$(realpath "$D/Documents")/Travel notes.pdf"
 (cd "$WORK/travel" && gs -q -sDEVICE=pdfwrite -sPAPERSIZE=a4 --permit-file-read=Quebec_City.jpg \
     --permit-file-read=Iceberg.jpg --permit-file-read=Denali.jpg --permit-file-read=Lake_Sherburne.jpg \
     -o "$out" "$ps")
+# A scanned PDF for the scene ocr (#507), in English and in Italian, each scene opens its own: three
+# sheets of made-up notes of a made-up garden club, a little crooked as on a scanner, and no text in
+# the PDF. Made with ImageMagick at 150 dpi.
+mkdir -p "$WORK/scan"
+sheet() {  # <picture> <title> <text>
+    magick -size 1240x1754 xc:'#fbfaf5' -fill '#26231f' -background none -gravity north \
+        \( -font Liberation-Serif-Bold -pointsize 54 -size 940x -gravity west caption:"$2" \) -gravity north -geometry +0+150 -composite \
+        \( -font Liberation-Serif -pointsize 34 -interline-spacing 12 -size 940x -gravity west caption:"$3" \) -gravity north -geometry +0+270 -composite \
+        -background '#fbfaf5' -rotate 0.7 -gravity center -crop 1240x1754+0+0 +repage -blur 0x0.5 -quality 85 "$1"
+}
+sheet "$WORK/scan/en1.jpg" "The Green Bench garden club" "Notes of the spring meeting
+
+The tulips along the north wall came out two weeks early. We agreed to move the compost away from the gate, and to paint the bench again before the summer.
+
+Seeds to order: basil, parsley, sunflowers and sweet peas. The watering cans are in the shed, on the second shelf.
+
+The next walk goes up to the lake and back. Bring a hat, a bottle of water and something to share for lunch.
+
+If it rains we meet in the greenhouse, and sort the pots by size."
+sheet "$WORK/scan/en2.jpg" "Work for the summer" "Water the beds early in the morning, or after sunset. The tomatoes need a stake each, and the lavender is cut when its flowers fade."
+sheet "$WORK/scan/en3.jpg" "Work for the autumn" "Collect the leaves for the compost, and plant the bulbs before the first frost."
+sheet "$WORK/scan/it1.jpg" "Il club della Panchina Verde" "Appunti della riunione di primavera
+
+I tulipani lungo il muro a nord sono fioriti con due settimane di anticipo. Abbiamo deciso di spostare il compost lontano dal cancello, e di ridipingere la panchina prima dell'estate.
+
+Semi da ordinare: basilico, prezzemolo, girasoli e piselli odorosi. Gli annaffiatoi sono nel capanno, sul secondo ripiano.
+
+La prossima passeggiata arriva al lago e torna indietro. Portate un cappello, una bottiglia d'acqua e qualcosa da dividere per pranzo.
+
+Se piove ci troviamo nella serra, a mettere in ordine i vasi."
+sheet "$WORK/scan/it2.jpg" "Lavori per l'estate" "Annaffiare le aiuole la mattina presto, o dopo il tramonto. Ogni pomodoro ha bisogno di un sostegno, e la lavanda si taglia quando i fiori sbiadiscono."
+sheet "$WORK/scan/it3.jpg" "Lavori per l'autunno" "Raccogliere le foglie per il compost, e piantare i bulbi prima della prima gelata."
+magick "$WORK"/scan/en{1,2,3}.jpg -units PixelsPerInch -density 150 "$D/Downloads/Scan.pdf"
+magick "$WORK"/scan/it{1,2,3}.jpg -units PixelsPerInch -density 150 "$D/Downloads/Scansione.pdf"
 # A photo with its real place for the metadata panel: a phone's raw file from raw.pixls.us (CC0),
 # above Lake Garda, with the GPS position, altitude and date the phone wrote.
 cp "$FILES/formati/RAW/Google - Pixel 6 Pro - 16bit (4-3).dng" "$H/Lake Garda.dng"

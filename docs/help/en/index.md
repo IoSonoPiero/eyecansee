@@ -44,6 +44,7 @@
 - [Save as](save-as.md)
 - [Converting and resizing images](convert.md)
 - [Converting videos](convert-video.md)
+- [Recognizing text (OCR)](ocr.md)
 - [Printing](print.md)
 
 ## Files

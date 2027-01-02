@@ -4,7 +4,7 @@ The options change how EyeCanSee starts, looks, moves between images, deletes, s
 
 ## Opening the options
 
-Choose **Tools > Options…** (![Options…](icon://settings)); in the editor, which has no menu bar, **Options…** is at the bottom of the menu of the arrow next to Save copy ([Saving an edited image](editor-save.md)). The window is divided into tabs: **General**, **Appearance**, **Viewer**, **Slideshow**, **Video**, **PDF**, **Editor**, **Resize**, **Deleting**, **Thumbnails**, **Diagnostics** and **Add-ons**, in a column on the left. Pointing at many options shows a short explanation. **Esc** or the window's ✕ closes it.
+Choose **Tools > Options…** (![Options…](icon://settings)); in the editor, which has no menu bar, **Options…** is at the bottom of the menu of the arrow next to Save copy ([Saving an edited image](editor-save.md)). The window is divided into tabs: **General**, **Appearance**, **Viewer**, **Slideshow**, **Video**, **PDF**, **OCR**, **Editor**, **Resize**, **Deleting**, **Thumbnails**, **Diagnostics** and **Add-ons**, in a column on the left. Pointing at many options shows a short explanation. **Esc** or the window's ✕ closes it.
 
 Every change is saved at once in `settings.json`: in `~/.config/eyecansee` on Linux and in `%APPDATA%\eyecansee` on Windows. It is a text file you can also edit by hand. If EyeCanSee cannot read it (for example because it was saved as UTF-16 or is not valid JSON), the file is set aside as `settings.json.bad` and EyeCanSee starts with the default settings. If the file cannot be set aside, or is there but cannot be opened (for example while another program holds it), EyeCanSee starts with the default settings, leaves the file as it is and tells you so at the bottom of the window: the changes you make last until you close it, then they are lost. If it can read the file but does not know one of the values, that setting takes its default and the others are kept; a copy of the file as it was goes to `settings.json.bad`.
 
@@ -77,6 +77,10 @@ The tab also shows which ones are in use now, with their versions. A change appl
 
 How the pages go on the paper is chosen in the Print window: see [Printing](print.md).
 
+## OCR
+
+The languages for recognizing the text in images and scanned PDFs: here they are downloaded, updated and removed, each in two versions, **Fast** and **Best**. **Search for a language…** shows only the ones that match what you type. See [Recognizing text (OCR)](ocr.md).
+
 ## Editor
 
 - **Main save button (also Ctrl + S)**: **Save copy** (the default) or **Overwrite the original**. The other one stays in the menu of the arrow next to it; **Save** in the question on closing follows the same choice. Where the original cannot be overwritten (HEIC, RAW…) the main button is Save copy.
@@ -116,4 +120,4 @@ Two more environment variables help when the graphics card draws badly, from the
 
 ## Add-ons
 
-The add-ons of EyeCanSee that are downloaded only if you want them (the video engine, FFmpeg, the CAD engine, the PDF engine and, on Windows, the additional formats), one card each, with what it is for, its size and where it is: **Downloaded**, **Already on this computer** (the system's, when it fits), an older version downloaded, which is not used until it is updated, or the progress while it downloads. **Download** or **Update** starts the same download the red buttons start, and EyeCanSee uses the add-on as soon as it arrives. See [Add-ons](components.md).
+The add-ons of EyeCanSee that are downloaded only if you want them (the video engine, FFmpeg, the CAD engine, the PDF engine, the OCR engine and, on Windows, the additional formats), one card each, with what it is for, its size and where it is: **Downloaded**, **Already on this computer** (the system's, when it fits), an older version downloaded, which is not used until it is updated, or the progress while it downloads. **Download** or **Update** starts the same download the red buttons start, and EyeCanSee uses the add-on as soon as it arrives. See [Add-ons](components.md).

@@ -5,6 +5,6 @@ width 640
 3 mark Quebec City.jpg
 3.2 mark Iceberg.jpg
 4 rclick 525 380
-4.6 move 625 463 0.1
-5.5 shot encrypt 320 133 864 486
+4.6 move 625 475 0.1
+5.5 shot encrypt 320 121 864 486
 6 end

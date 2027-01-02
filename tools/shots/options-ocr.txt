@@ -1,0 +1,12 @@
+# Options > OCR (#507): three languages on this computer, English in both versions, then the others.
+# The engine and the languages are only taken as downloaded. Crop: the Options window.
+open /home/demo/Pictures/Holiday
+data-file eyecansee/components/tesseract-5.5.6-1/tesseract
+ocr-language fast eng
+ocr-language best eng
+ocr-language fast ita
+ocr-language fast deu
+3 act options
+4 click 291 405
+6 shot options-ocr 233 170 734 461
+6.5 end

@@ -71,6 +71,8 @@ Una foto si apre adattata alla finestra, e una foto piccola alla sua grandezza v
 
 **Ctrl + C** (anche **Modifica > Copia l'immagine** e il menu del tasto destro) mette negli appunti l'immagine intera, nelle sue dimensioni reali e ruotata come la vedi, per incollarla in un altro programma; il file non viene segnato per la copia. Su un'animazione o un TIFF a pagine copia il fotogramma o la pagina mostrati, su un panorama a 360° la foto piatta, su un modello 3D o un disegno CAD l'immagine che farebbe **Salva come…**. Aspetta **Immagine copiata** nella barra di stato prima di passare all'altro programma; su Linux incolla prima di chiudere EyeCanSee. Per copiare il file stesso, da incollare in una cartella, usa **Modifica > Copia il file**. Su X11 un'immagine oltre 16 MB non può andare negli appunti: salvala con **Salva come…**.
 
+Per copiare solo le parole scritte nell'immagine c'è **Modifica > Copia il testo**: vedi [Riconoscere il testo (OCR)](ocr.md).
+
 ## La barra di stato del visore
 
 In fondo: il nome del file, la sua posizione tra i file mostrati (per esempio 12 / 51), le dimensioni in pixel (le sue, come nel pannello dei metadati, anche quando è mostrata ridotta, e per un disegno SVG quelle che dichiara), il peso su disco e la sua data: quella dello scatto se i metadati sono già stati letti nella griglia, altrimenti quella di modifica del file. Dopo una rotazione non ancora salvata dice anche **Modificata, non salvata**; mentre il file si salva, anche dalla griglia, **Salvataggio in corso…**. A destra, su una foto, lo zoom con i suoi pulsanti e il cursore (vedi Ingrandire, sopra).

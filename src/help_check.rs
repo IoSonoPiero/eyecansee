@@ -47,7 +47,7 @@ const CONTRACT: &[Area] = &[
             "rotate",
         ],
     },
-    Area { names: ["Saving and converting", "Salvare e convertire"], ids: &["save-as", "convert", "convert-video", "print"] },
+    Area { names: ["Saving and converting", "Salvare e convertire"], ids: &["save-as", "convert", "convert-video", "ocr", "print"] },
     Area { names: ["Files", "File"], ids: &["copy-move", "rename", "delete", "new-image", "duplicates", "encrypt"] },
     Area {
         names: ["Devices and servers", "Dispositivi e server"],

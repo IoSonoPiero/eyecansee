@@ -71,6 +71,8 @@ A photo opens fitted to the window, and a small photo at its real size, not enla
 
 **Ctrl + C** (also **Edit > Copy image** and the right-click menu) puts the whole image on the clipboard, at its own size and turned as you see it, to paste it into another program; the file is not marked for a copy. On an animation or a TIFF with pages it copies the frame or page shown, on a 360° panorama the flat photo, on a 3D model or a CAD drawing the image **Save as…** would make. Wait for **Image copied** in the status bar before going to the other program; on Linux, paste before closing EyeCanSee. To copy the file itself, to paste it in a folder, use **Edit > Copy file**. On X11 an image larger than 16 MB cannot go on the clipboard: save it with **Save as…** instead.
 
+To copy only the words written in the image there is **Edit > Copy the text**: see [Recognizing text (OCR)](ocr.md).
+
 ## The status bar of the viewer
 
 At the bottom: the file name, its position among the files shown (for example 12 / 51), its size in pixels (its own, as in the metadata panel, even when it is shown reduced, and for an SVG drawing the size it declares), its size on disk, and its date: the date taken when its metadata were already read in the grid, otherwise the date the file was modified. After a rotation not yet saved it also says **Changed, not saved**; while the file is being saved, also from the grid, **Saving…**. On the right, on a photo, the zoom with its buttons and slider (see Zooming, above).
