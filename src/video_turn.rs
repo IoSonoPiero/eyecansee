@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use crate::engine::Source;
 use crate::settings::EngineChoice;
 
+mod holes;
+
 /// The containers that hold a rotation, by the file's extension: the display matrix of MP4 and
 /// MOV, the projection of Matroska and WebM (written by FFmpeg 8.1, 2026-11-14; `write` checks it
 /// on each file, an older FFmpeg may not write it).
@@ -156,7 +158,8 @@ fn read_rotation(program: &Path, file: &Path) -> Result<f64, String> {
 
 /// The local `input` written into `output` by FFmpeg turned by `quarters` clockwise quarter
 /// turns: its rotation read first, then copied with the new one, which the new file must have. In
-/// the container of the name `real`: that of `output` may say nothing of it (a hidden file).
+/// the container of the name `real`: that of `output` may say nothing of it (a hidden file). A damaged
+/// Matroska or WebM with more video after the damage is an error: FFmpeg may write it shorter.
 pub fn write(program: &Path, input: &Path, (output, real): (&Path, &str), quarters: u8, cancel: &std::sync::atomic::AtomicBool, progress: impl Fn(f32)) -> Result<(), String> {
     crate::ffmpeg::playlist::refused(input)?;
     let rotation = turned(read_rotation(program, input)?, quarters);
@@ -164,6 +167,14 @@ pub fn write(program: &Path, input: &Path, (output, real): (&Path, &str), quarte
     let muxer = crate::audio_job::muxer_of(real);
     a.pop();
     a.extend(["-f", muxer, &output.to_string_lossy()].map(String::from));
+    if needs_display_rotation(real) {
+        // Before FFmpeg, which finds then what was read in memory: together they took no longer (VIDPEZ).
+        let hole = holes::video_after_one(input);
+        if !matches!(hole, Ok(None)) {
+            log!("{input:?} not turned, damaged and with video after it: {hole:?}");
+            return Err(crate::fault::said(crate::fault::JOB_UNREADABLE, ""));
+        }
+    }
     log!("ffmpeg {a:?}");
     crate::ffmpeg::run_over(program, &a, &progress, cancel)?;
     let got = read_rotation(program, output)?;
@@ -547,6 +558,41 @@ esac"#;
             assert_eq!((written, streams(&dir.join("b.mkv"))), (Ok(()), before));
         } else {
             assert!(written.is_err());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// VIDPEZ: of an MKV or a WebM with a piece of 0xFF in the middle, as an erased sector of a stick gives,
+    /// FFmpeg says nothing and writes a shorter one, which took the original's place. Now Save refuses it,
+    /// the original as it was and nothing else left. The control: the sound one is saved.
+    #[test]
+    fn a_video_with_a_hole_is_not_saved_shorter() {
+        if crate::test_skip::run_with_recent_ffmpeg("video_turn::tests::a_video_with_a_hole_is_not_saved_shorter") {
+            return;
+        }
+        if let Some(why) = crate::test_skip::ffmpeg_lacks(&["libvpx"]) {
+            crate::test_skip::skip(&why);
+            return;
+        }
+        let Some((dir, op)) = clip("plain.mkv", &[]) else { return };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let save = |name: &str| rt.block_on(replace(&op, name, 1, crate::source::Deletion::Permanent));
+        for (name, how) in [("a.mkv", "-c copy -cluster_time_limit 200"), ("live.mkv", "-c copy -cluster_time_limit 200 -live 1"), ("a.webm", "-c:v libvpx -cluster_time_limit 200")] {
+            let file = dir.join(name);
+            let made = std::process::Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(dir.join("plain.mkv")).args(how.split(' ')).arg(&file).status();
+            assert!(made.unwrap().success(), "{name}");
+            let sound = std::fs::read(&file).unwrap();
+            let mut damaged = sound.clone();
+            damaged[sound.len() / 2..sound.len() * 5 / 8].fill(0xFF);
+            std::fs::write(&file, &damaged).unwrap();
+            let files = || std::fs::read_dir(&dir).unwrap().count();
+            let before = files();
+            let saved = save(name);
+            assert_eq!(saved, Err(("batch-failed", format!("{name}: batch-failed-unreadable\u{1}"))));
+            assert!(std::fs::read(&file).unwrap() == damaged, "{name}: the original changed");
+            assert_eq!(files(), before, "{name}: something else left");
+            std::fs::write(&file, &sound).unwrap();
+            assert_eq!(save(name), Ok(()), "{name}, sound");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1084,9 +1130,9 @@ esac"#;
             let sound = std::fs::read(&file).unwrap();
             assert_eq!(save(name), Ok(()), "{name}, sound");
             let (size, hole) = (sound.len(), sound.len() / 8);
-            let zeros = [&sound[..size / 2], &vec![0; hole], &sound[size / 2 + hole..]].concat();
-            // Cut half way, and with a hole.
-            for damaged in [&sound[..size / 2], &zeros] {
+            let holed = |with: u8| [&sound[..size / 2], &vec![with; hole], &sound[size / 2 + hole..]].concat();
+            // Cut half way, and with a hole: of 0xFF FFmpeg says nothing (VIDPEZ).
+            for damaged in [&sound[..size / 2], &holed(0), &holed(0xFF)] {
                 std::fs::write(&file, damaged).unwrap();
                 let r = save(name);
                 assert!(r.as_ref().is_err_and(|e| format!("{e:?}").contains(crate::fault::JOB_UNREADABLE)), "{name}, {} bytes of {size}: {r:?}", damaged.len());
