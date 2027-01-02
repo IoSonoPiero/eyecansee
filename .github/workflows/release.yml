@@ -180,12 +180,15 @@ jobs:
           function LockedFiles($dir) { foreach ($f in "eyecansee.exe", "LICENSE.txt", "THIRD-PARTY-LICENSES.txt", "unins000.exe", "unins000.dat") { Locked "$dir\$f" $true } }
           # As the installer of 0.78.0 left a folder: ImageMagick next to the exe, the uninstall key (all users).
           $magick = "CORE_RL_MagickCore_.dll", "vcruntime140_1.dll", "colors.xml", "modules\coders\IM_MOD_RL_png_.dll", "modules\filters\FILTER_analyze_.dll"
-          function Old($dir) {
-            foreach ($f in @("eyecansee.exe") + $magick) { New-Item -Force -ItemType File "$dir\$f" -Value "0.78.0" | Out-Null }
+          function Key($dir, $version) {
             $k = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{26C8D984-C1DA-4C83-BE57-0DACFF7F2232}_is1"
             New-Item -Force $k | Out-Null
             New-ItemProperty -Force -LiteralPath $k -Name "Inno Setup: App Path" -Value $dir | Out-Null
-            New-ItemProperty -Force -LiteralPath $k -Name DisplayVersion -Value "0.78.0" | Out-Null
+            New-ItemProperty -Force -LiteralPath $k -Name DisplayVersion -Value $version | Out-Null
+          }
+          function Old($dir) {
+            foreach ($f in @("eyecansee.exe") + $magick) { New-Item -Force -ItemType File "$dir\$f" -Value "0.78.0" | Out-Null }
+            Key $dir "0.78.0"
           }
           function MagickGone($dir) { foreach ($f in $magick) { if (Test-Path "$dir\$f") { "::error::$dir\$f of 0.78.0 not removed"; exit 1 } } }
 
@@ -196,10 +199,19 @@ jobs:
           Kept $tools $theirs
           Uninstall $tools; Kept $tools $theirs
 
-          # For all users, installed twice: the others' files and the folder keep their rights.
+          # For all users, the first time: not installed there (ISCALT), exit code 7, nothing touched.
           $tools = "C:\ToolsIN1"
           Fill $tools $theirs
           $before = AllRules $tools $theirs
+          $p = Start-Process -Wait -PassThru -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLUSERS /DIR=$tools"
+          if ($p.ExitCode -ne 7 -or (Test-Path "$tools\eyecansee.exe")) { "::error::installed for all users in $tools, or exit code $($p.ExitCode)"; exit 1 }
+          Kept $tools $theirs
+          $after = AllRules $tools $theirs
+          if ($before -ne $after) { "::error::rights changed in $tools"; $before; "---"; $after; exit 1 }
+
+          # Where 0.80.0 installed it, updated twice: it goes on, the others' files and the folder keep their rights.
+          New-Item -Force -ItemType File "$tools\eyecansee.exe" -Value "0.80.0" | Out-Null
+          Key $tools "0.80.0"
           Install $tools ALLUSERS; Install $tools ALLUSERS
           Kept $tools $theirs
           $after = AllRules $tools $theirs
