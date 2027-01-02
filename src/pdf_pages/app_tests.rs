@@ -134,6 +134,13 @@ fn from_the_viewer_the_page_shown_is_ticked() {
     assert_eq!(rows.iter().filter(|r| **r == ("Ctrl + E".into(), "edit pages".into())).count(), 1, "{rows:?}");
     open(&mut h);
     assert_eq!(state(&h), ("0-4".into(), vec![2], 2));
+    // The pages have no zoom: Ctrl with + and 0 is the size of the interface, as over the grid (CTRLPIU).
+    let sizes = [Key::Plus, Key::Num0].map(|key| {
+        h.key_with(key, CTRL);
+        h.frame(Vec::new());
+        h.ctx.zoom_factor()
+    });
+    assert_eq!(sizes, [1.1, 1.0]);
     h.key(Key::Escape);
     h.frame(Vec::new());
     assert!(!h.app.pdf_pages_shown() && h.app.viewing == Some(1), "Esc: not back in the viewer");
