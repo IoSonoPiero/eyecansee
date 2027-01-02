@@ -320,6 +320,41 @@ fn unico2_cancel_never_parts_a_photo_from_its_xmp_from_ftp() {
     cancelled_everywhere(Ftp);
 }
 
+/// UNICO3: a folder merged into one of the same storage, one photo of two kept by the phone. The `.xmp` of a
+/// RAW photo goes or stays with it, whatever the JPEG beside does; one shared by two photos (TD13) stays with the one
+/// that stays. What is left is told.
+#[cfg(unix)]
+#[test]
+fn unico3_the_xmp_goes_with_its_raw_when_the_phone_keeps_the_jpeg() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut wrong = Vec::new();
+    for (files, kept, went) in [
+        (["u-p.JPG", "u-p.NEF", "u-p.xmp"], "u-p.JPG", &["u-p.NEF", "u-p.xmp"][..]),
+        (["u-p.JPG", "u-p.NEF", "u-p.xmp"], "u-p.NEF", &["u-p.JPG"]),
+        (["u-q.jpg", "u-q.png", "u-q.xmp"], "u-q.jpg", &["u-q.png"]),
+    ] {
+        rt().block_on(async {
+            let two = Two::new("unico3", (Phone, Inside), &files.map(|f| (f, 300)), &[&format!("album/{THEIRS}")]).await;
+            // The phone does not move it, nor can it be read to be copied.
+            std::fs::set_permissions(two._d.root.join("a/album").join(kept), std::fs::Permissions::from_mode(0o000)).unwrap();
+            crate::mtp::NOT_MOVED.set(Some(kept));
+            let p = Progress::default();
+            let (_, r) = two.paste(&[&two.at], true, Choice::Replace, &p).await;
+            crate::mtp::NOT_MOVED.set(None);
+            let mut there = two.there("Storage 0/there/album/").await;
+            there.retain(|f| f != THEIRS);
+            let mut here: Vec<String> = two.from.names(&two.at).await.unwrap().into_iter().collect();
+            here.sort();
+            let told = p.failed.lock().unwrap().len();
+            let stay: Vec<&str> = files.into_iter().filter(|f| !went.contains(f)).collect();
+            if there != went || here != stay || told != stay.len() {
+                wrong.push(format!("{kept} kept: there {there:?}, here {here:?}, {told} told, {r:?}"));
+            }
+        });
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// A photo of 33 MB, which goes through this computer to the other storage: Cancel while it is read
 /// leaves nothing of it there, and while it is written its `.xmp` goes after it; the photo after them
 /// stays. A folder, new there and merged.

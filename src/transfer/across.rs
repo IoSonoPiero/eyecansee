@@ -85,12 +85,16 @@ impl Couples {
         if !self.in_place {
             return Some(Way { in_place: false, follows });
         }
-        if is_sidecar(src) && photo_stayed(src, p) {
+        // That of a RAW photo is not of the JPEG beside it, which may stay alone (UNICO3).
+        let photos = self.photos.get(src).map_or(&[][..], Vec::as_slice);
+        let raw = photos.iter().any(|photo| crate::decode::is_raw(photo));
+        let its = |photo: &str| crate::sidecar::belongs(photo, src, None, raw);
+        if is_sidecar(src) && photo_stayed(src, its, p) {
             return None;
         }
         // A photo only copied (`file`) is still there until the whole folder is: so is its sidecar.
         let gone = p.in_place.lock().unwrap();
-        let in_place = self.photos.get(src).is_none_or(|photos| photos.iter().all(|photo| gone.contains(photo)));
+        let in_place = photos.iter().filter(|photo| its(photo)).all(|photo| gone.contains(photo));
         Some(Way { in_place, follows })
     }
 
@@ -168,10 +172,10 @@ fn after_their_photos(list: List, together: bool) -> (List, HashMap<String, Vec<
     (order.into_iter().filter_map(|i| list[i].take()).collect(), photos)
 }
 
-/// Whether a photo of the sidecar `src` was left out of the move: the sidecar stays with it, told
-/// for the same reason; one of a photo not replaced (INCSOS) is not told, as in `copy_item`.
-fn photo_stayed(src: &str, p: &Progress) -> bool {
-    let its = |photo: &str| parent(photo) == parent(src) && crate::sidecar::names(photo).iter().any(|n| n == src);
+/// Whether a photo of the sidecar `src`, `of` those that may share its name, was left out of the move: the sidecar stays
+/// with it, told for the same reason; one of a photo not replaced (INCSOS) is not told, as in `copy_item`.
+fn photo_stayed(src: &str, of: impl Fn(&str) -> bool, p: &Progress) -> bool {
+    let its = |photo: &str| parent(photo) == parent(src) && crate::sidecar::names(photo).iter().any(|n| n == src) && of(photo);
     let why = p.failed.lock().unwrap().iter().find(|(photo, _)| its(photo)).map(|(_, e)| e.clone());
     if let Some(e) = why {
         p.failed.lock().unwrap().push((src.to_string(), e));
