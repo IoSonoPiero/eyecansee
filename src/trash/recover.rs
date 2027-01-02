@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::names::{copy_end, copy_of, hidden_there, inner, kept_name};
+use super::names::{copy_end, copy_name, copy_of, hidden_there, inner, kept_name};
 use super::{ASIDE, Deletion, INPLACE, MOVING, NEW, OLD};
 use crate::source::{name, parent, Error, File, Store};
 
@@ -261,22 +261,47 @@ impl Store {
 
     /// The new file `path` of `original`, which is there or waits for its name: it goes, and `original` is
     /// added to `cut_short` when it is surely as it was before (`as_it_was`). `None`: left.
+    ///
+    /// Where it may have the bytes of another name (`untold`) it is never deleted, not even when it is surely not
+    /// the photo (`save_left::another_file`): the photo it became may have been renamed since, or be in a trash,
+    /// with another one under its name. Then the change is said, and it gets a hidden name that nothing is said
+    /// of (`copy_left`), so that it is said once.
     async fn new_left(&self, dir: &str, path: &str, original: &str, names: &HashSet<String>, cut_short: &mut Vec<String>) -> Option<Result<(), Error>> {
         let photo = format!("{dir}{original}");
-        if self.shared(path, &photo) || self.untold(path) {
+        let untold = self.untold(path);
+        if self.shared(path, &photo) || untold && !self.as_it_was(dir, path, original, names) {
             return None;
         }
         if Box::pin(self.save_in_doubt(dir, original, names)).await {
             log!("recover {path:?}: its original there too, next to a photo that may be another: left");
             return None;
         }
+        if untold {
+            let (new, photo) = (self.local_file(path)?, self.local_file(&photo)?);
+            if !Box::pin(crate::save_left::another_file(&new, &photo)).await {
+                return None;
+            }
+            // The photo it became, renamed since in this folder: the change is there.
+            let others: Vec<_> = names.iter().map(|n| photo.with_file_name(n)).collect();
+            let renamed = move || crate::source::fat_names::shared_with(&new, others.iter().map(|p| p.as_path()));
+            if tokio::task::spawn_blocking(renamed).await.unwrap_or(true) {
+                return None;
+            }
+        }
+        // After the reading: the photo may have been written meanwhile.
         let tell = self.as_it_was(dir, path, original, names);
+        if untold && !tell {
+            return None;
+        }
         // Asked again: what is above may take a while, and a save started since has its new file there.
         if crate::save_lock::saving_now(self, &photo) || crate::save_lock::being_saved_at(self, &photo) {
             log!("recover {path:?}: its photo is being saved now: left");
             return None;
         }
-        let r = self.delete(path, Deletion::Permanent).await;
+        let r = match untold {
+            true => self.rename(path, name(&copy_name(&photo))).await.map(drop),
+            false => self.delete(path, Deletion::Permanent).await,
+        };
         if tell && r.is_ok() && !cut_short.iter().any(|n| n == original) {
             cut_short.push(original.to_string());
         }

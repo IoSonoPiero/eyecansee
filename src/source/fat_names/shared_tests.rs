@@ -88,7 +88,8 @@ fn it_stays_when_the_folder_is_opened() {
 }
 
 /// DUENOMIREC: Windows does not say whether a hidden file of a FAT or exFAT disk has the bytes of another name,
-/// which may have been changed or renamed since: opening the folder deletes none there. On NTFS they go.
+/// which may have been changed or renamed since: opening the folder deletes none there, and the photo is as it was.
+/// On NTFS they go.
 #[test]
 fn on_windows_opening_the_folder_deletes_none() {
     if own_folder("source::fat_names::shared_tests::on_windows_opening_the_folder_deletes_none") {
@@ -109,9 +110,64 @@ fn on_windows_opening_the_folder_deletes_none() {
                 p.rt.block_on(crate::save_lock::over(&p.op, "p/a.jpg", &format!("p/{old}"))).unwrap();
             }
             for when in ["opened", "opened again"] {
-                assert_eq!(p.opened(), owned(if stays { &files } else { &files[1..] }), "{kind}, {hidden}, {text}, {when}");
+                let mut all = p.opened();
+                // The new file of a change that is said has another hidden name (`a_change_given_up_is_said_once`).
+                if stays && hidden == new && all[0].0 != new {
+                    assert!(crate::trash::leftover(&all[0].0), "{kind}, {text}, {when}: {all:?}");
+                    all[0].0 = new.into();
+                }
+                assert_eq!(all, owned(if stays { &files } else { &files[1..] }), "{kind}, {hidden}, {text}, {when}");
             }
         }
+    }
+}
+
+/// DUENOMIREC: on such a disk the new file of a save cut short is not deleted, but the change given up is said as on
+/// any other, once, when it is sure: that file has another byte than the photo in the same place, or none at all.
+/// With the same bytes as far as both go they may be one file, and the change is there: nothing is said.
+#[test]
+fn on_windows_a_change_given_up_is_said_once() {
+    if own_folder("source::fat_names::shared_tests::on_windows_a_change_given_up_is_said_once") {
+        return;
+    }
+    set(Goes::Into(Deletion::Permanent));
+    let new = ".a.jpg.eyecansee-new";
+    let long = "x".repeat(3 << 20);
+    let late = format!("{}y and more", &long[1..]);
+    for kind in ["exfat", "vfat", "ntfs"] {
+        let p = Place::windows(kind);
+        let said = || p.rt.block_on(p.op.list("p/")).unwrap().cut_short;
+        let cases = [("half", "a photo", true), ("", "a photo", true), ("the changed photo", "a photo", true), (&late, &long, true), ("a pho", "a photo", false), ("a photo and more", "a photo", false), ("half", "", false)];
+        for (text, photo, sure) in cases {
+            // Without these two files on NTFS: there nothing is in doubt.
+            let what = format!("{kind}, {} bytes over {}", text.len(), photo.len());
+            let sure = sure || kind == "ntfs";
+            p.put(&[(new, text), ("a.jpg", photo)]);
+            assert_eq!(said(), if sure { vec!["a.jpg"] } else { vec![] }, "{what}");
+            assert!(said().is_empty() && said().is_empty(), "{what}, said again");
+            let all = p.files();
+            assert!(all.contains(&("a.jpg".into(), photo.into())), "{what}: the photo touched");
+            let hidden: Vec<_> = all.iter().filter(|(n, _)| n != "a.jpg").map(|(n, t)| (crate::trash::leftover(n), *t == text, n == new)).collect();
+            assert_eq!(hidden, if kind == "ntfs" { vec![] } else { vec![(true, true, !sure)] }, "{what}");
+        }
+        // The save had worked, and its photo was renamed since, another one being a.jpg: not said of that one, and
+        // the hidden file, which may have the bytes of b.jpg, is there as it was.
+        if kind != "ntfs" {
+            let files = [(new, "the saved"), ("a.jpg", "another"), ("b.jpg", "the saved")];
+            p.put(&files);
+            assert!(said().is_empty(), "{kind}, renamed since");
+            assert_eq!(p.files(), owned(&files), "{kind}, renamed since");
+        }
+        // Written since its new file was: nobody knows by what.
+        p.put(&[(new, "half"), ("a.jpg", "a photo")]);
+        std::fs::File::options().write(true).open(p.dir.join("a.jpg")).unwrap().set_modified(SystemTime::now()).unwrap();
+        assert!(said().is_empty(), "{kind}, written since");
+        // Being saved in another window.
+        p.put(&[(new, "half"), ("a.jpg", "a photo")]);
+        let window = crate::save_lock::take(&p.dir.join("a.jpg")).unwrap();
+        assert!(said().is_empty() && p.dir.join(new).exists(), "{kind}, being saved");
+        drop(window);
+        assert_eq!(said(), ["a.jpg"], "{kind}, no longer being saved");
     }
 }
 
