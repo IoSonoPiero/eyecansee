@@ -763,6 +763,7 @@ pub fn first(t: &str) -> &str {
 
 /// ISO 6709 as phones write it: "+12.3000+067.8000/", with the altitude "+12.3000+067.8000+123.5/".
 pub(crate) fn iso6709(s: &str) -> Option<(f64, f64, Option<f64>)> {
+    use crate::gps_track::on_earth;
     let s = s.trim().trim_end_matches('/');
     let mut parts = Vec::new();
     let mut start = 0;
@@ -775,8 +776,8 @@ pub(crate) fn iso6709(s: &str) -> Option<(f64, f64, Option<f64>)> {
     parts.push(&s[start..]);
     let n: Vec<f64> = parts.iter().map(|p| p.parse()).collect::<Result<_, _>>().ok()?;
     match n[..] {
-        [lat, lon] => Some((lat, lon, None)),
-        [lat, lon, alt] => Some((lat, lon, Some(alt))),
+        [lat, lon] if on_earth(lat, lon) => Some((lat, lon, None)),
+        [lat, lon, alt] if on_earth(lat, lon) => Some((lat, lon, Some(alt).filter(|a| a.is_finite()))),
         _ => None,
     }
 }
@@ -974,6 +975,15 @@ mod tests {
         assert_eq!(iso6709("+12.3000+067.8000/"), Some((12.3, 67.8, None)));
         assert_eq!(iso6709("-12.3000+167.8000+012.500/"), Some((-12.3, 167.8, Some(12.5))));
         assert_eq!(iso6709("nonsense"), None);
+        // R35.2: not a place on Earth.
+        for s in ["+inf+inf/", "+nan+010.0/", "+10.0+nan/", "+95.0+010.0/", "-10.0-200.0/", "+95.0+200.0+12.0/"] {
+            assert_eq!(iso6709(s), None, "{s}");
+        }
+        assert_eq!(iso6709("+90.0-180.0/"), Some((90.0, -180.0, None)));
+        assert_eq!(iso6709("+10.0+020.0+inf/"), Some((10.0, 20.0, None)), "the place without its altitude");
+        let lost = crate::mpv::Info { tags: vec![("location", "+inf+inf/".into())], duration: None, video: None, audio: None };
+        let m = from_video(&lost, 1);
+        assert!(m.gps.is_none() && super::Meta::from_json(&m.to_json()).is_some(), "shown, or read again from the file each time");
         assert_eq!(local_time("1904-01-01T00:00:00.000000Z"), None);
         // Written twice by FFmpeg 9 in a converted MP4.
         assert!(local_time("2026-10-21T09:04:07.000000Z;2026-10-21T09:04:07Z").is_some());

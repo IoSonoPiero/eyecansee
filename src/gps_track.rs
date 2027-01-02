@@ -73,7 +73,12 @@ fn read(db: &Path, start: i64, end: i64) -> rusqlite::Result<Vec<Point>> {
     let rows = q.query_map([start, end, MOST as i64], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)? as f64 / 1e6, r.get::<_, i64>(2)? as f64 / 1e6, r.get::<_, i64>(3)? as f64 / 10.0))
     })?;
-    rows.collect()
+    rows.filter(|p| !matches!(p, Ok((_, lat, lon, _)) if !on_earth(*lat, *lon))).collect()
+}
+
+/// Whether the position is one on Earth (R35.2): a file can say any number, infinity and NaN included.
+pub(crate) fn on_earth(lat: f64, lon: f64) -> bool {
+    (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)
 }
 
 /// Average and highest speed in km/h between consecutive points.
@@ -111,8 +116,7 @@ pub fn srt_start(text: &str) -> Option<(f64, f64)> {
         rest[..rest.find(']')?].trim().parse().ok()
     };
     let (lat, lon) = (number("[latitude:")?, number("[longitude:")?);
-    let valid = (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) && (lat, lon) != (0.0, 0.0);
-    valid.then_some((lat, lon))
+    (on_earth(lat, lon) && (lat, lon) != (0.0, 0.0)).then_some((lat, lon))
 }
 
 /// Great-circle distance (haversine).
@@ -163,12 +167,13 @@ mod tests {
         let conn = Connection::open(root.join("gps.sqlite")).unwrap();
         conn.execute_batch(
             "CREATE TABLE gps_track (timestamp_s INTEGER PRIMARY KEY,latitude_e6 INTEGER NOT NULL,longitude_e6 INTEGER NOT NULL,altitude_dm INTEGER NOT NULL);
-             INSERT INTO gps_track VALUES (100, 12345600, 67890100, 1220), (103, 12345780, 67890180, 1222), (106, 12345960, 67890300, 1225), (500, 1, 1, 1);",
+             INSERT INTO gps_track VALUES (100, 12345600, 67890100, 1220), (103, 12345780, 67890180, 1222), (106, 12345960, 67890300, 1225), (500, 1, 1, 1),
+             (99, 95000000, 67890100, 1220), (108, 12345960, 200000000, 1225);",
         )
         .unwrap();
         drop(conn);
-        let p = points(&dir.join("a.mp4"), 100, 110);
-        assert_eq!(p.len(), 3);
+        let p = points(&dir.join("a.mp4"), 99, 110);
+        assert_eq!(p.len(), 3, "with the places that are not on Earth (R35.2)");
         assert_eq!(p[0], (100, 12.3456, 67.8901, 122.0));
         let (avg, top) = speeds(&p).unwrap();
         // ~21 m in 3 s each, in the open sea (made-up points).
