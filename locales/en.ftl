@@ -564,6 +564,11 @@ copy-failed-why = { $n ->
     [one] The original stayed where it was.
    *[other] The originals stayed where they were.
 }
+# The same when others in the list are no longer there; $n: without them.
+copy-failed-others-why = { $n ->
+    [one] The other original stayed where it was.
+   *[other] The other originals stayed where they were.
+}
 # After it, when three files in a row that did not arrive whole stopped the paste: those not even tried.
 copy-stopped-not-whole = { $n ->
     [one] The copy stopped after three files in a row did not arrive whole: one more file was not copied.

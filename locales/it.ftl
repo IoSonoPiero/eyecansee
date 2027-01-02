@@ -558,6 +558,11 @@ copy-failed-why = { $n ->
     [one] L'originale è rimasto dov'era.
    *[other] Gli originali sono rimasti dov'erano.
 }
+# Lo stesso quando altri dell'elenco non ci sono più; $n: senza di loro.
+copy-failed-others-why = { $n ->
+    [one] L'altro originale è rimasto dov'era.
+   *[other] Gli altri originali sono rimasti dov'erano.
+}
 # Dopo, quando tre file di fila non arrivati interi hanno fermato tutto: quelli nemmeno tentati.
 copy-stopped-not-whole = { $n ->
     [one] La copia si è fermata dopo tre file di fila non arrivati interi: un altro file non è stato copiato.
