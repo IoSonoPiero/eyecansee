@@ -75,7 +75,7 @@ Close, the window's ✕ or Esc first ask what to do:
 - **Don't save**: closes and forgets the changes.
 - **Cancel**: back to the page.
 
-Save also before you log out or shut down the computer: GNOME, and KDE with X11, close EyeCanSee without letting it ask (see [Rotating and flipping](rotate.md)).
+Save also before you log out or shut down the computer: GNOME tells you in its own window that there are unsaved changes, KDE with X11 closes EyeCanSee without letting it ask (see [Rotating and flipping](rotate.md)).
 
 ## Copy to the clipboard
 

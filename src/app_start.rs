@@ -117,10 +117,14 @@ pub(crate) fn run() -> eframe::Result {
 }
 
 impl App {
-    /// On Linux, SIGTERM (the desktop's session ends) lets the phones go before it ends the process.
+    /// On Linux, the desktop's session does not end over changes not saved without a word, and SIGTERM
+    /// (it ends) lets the phones go before it ends the process.
     fn with_term(self) -> Self {
         #[cfg(target_os = "linux")]
-        crate::mtp::Phone::close_all_at_term(&self.rt);
+        {
+            crate::window_close::log_out::start(&self.rt);
+            crate::mtp::Phone::close_all_at_term(&self.rt);
+        }
         self
     }
 }

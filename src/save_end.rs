@@ -38,14 +38,19 @@ impl Drop for One {
     fn drop(&mut self) {
         saves().under_way -= 1;
         ENDED.notify_all();
+        #[cfg(target_os = "linux")]
+        crate::window_close::log_out::saves_changed();
     }
 }
 
 /// The task `save`, counted from now, before it is begun, to its end. While it runs, a shutdown is held
-/// back for a moment (`hold`), and EyeCanSee's own code is kept in memory (`code`).
+/// back for a moment (`hold`), the desktop is asked not to log out (`window_close::log_out`), and
+/// EyeCanSee's own code is kept in memory (`code`).
 pub(crate) fn under_way<F: Future>(save: F) -> impl Future<Output = F::Output> {
     saves().under_way += 1;
     let one = One;
+    #[cfg(target_os = "linux")]
+    crate::window_close::log_out::saves_changed();
     async move {
         let _one = one;
         #[cfg(target_os = "linux")]

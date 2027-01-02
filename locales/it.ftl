@@ -748,6 +748,9 @@ quit-convert-ask-copy = **Una copia è ancora in corso.**
     Se chiudi adesso, la copia **viene interrotta**:
     - i file già copiati **restano**
     - il file a metà **viene tolto**
+# Under EyeCanSee's name in the desktop's own window, when the user logs out or shuts down: why it asks to wait.
+log-out-unsaved = Modifiche non salvate
+log-out-saving = Salvataggio di un file in corso
 quit-convert-no = Continua la conversione
 quit-convert-no-copy = Continua la copia
 quit-undo-ask = **Un annullamento è ancora in corso.**

@@ -504,7 +504,7 @@ impl Window {
     }
 
     /// Anything not saved yet.
-    fn changed(&self) -> bool {
+    pub(crate) fn changed(&self) -> bool {
         self.history.as_ref().is_some_and(|h| h.changed() || self.doc != *h.doc())
     }
 

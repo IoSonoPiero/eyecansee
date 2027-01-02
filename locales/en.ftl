@@ -750,6 +750,9 @@ quit-convert-ask-copy = **A copy is still in progress.**
     If you close now, the copy **is cancelled**:
     - the files already copied **stay**
     - the file cut short **is removed**
+# Under EyeCanSee's name in the desktop's own window, when the user logs out or shuts down: why it asks to wait.
+log-out-unsaved = Unsaved changes
+log-out-saving = Saving a file
 quit-convert-no = Keep converting
 quit-convert-no-copy = Keep copying
 quit-undo-ask = **An undo is still in progress.**
