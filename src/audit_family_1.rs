@@ -79,6 +79,51 @@ fn esc_on_a_message_leaves_the_deletion_asked() {
     assert!(h.app.delete_restore.delete_confirm.is_none() && dir.join("a.jpg").exists(), "Esc on the deletion should cancel it");
 }
 
+/// FINTAS: a key pressed as soon as a message is drawn over a window is the message's, never of the window
+/// under it: Delete highlighted in the deletion, a new name being typed in Rename. In the second frame of
+/// the message, when egui has the window under it on top still, and in the two after it.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_key_as_a_message_opens_is_not_of_the_window_under_it() {
+    if own_folder("audit_family_1::a_key_as_a_message_opens_is_not_of_the_window_under_it") {
+        return;
+    }
+    let dir = folder("key-as-it-opens", &["a.jpg", "b.jpg"]);
+    let mut h = Harness::new(&dir);
+    let a = h.app.files().iter().find(|f| f.path.ends_with("a.jpg")).unwrap().path.clone();
+    let mut wrong = Vec::new();
+    for (key, drawn) in [enter(), egui::Key::Escape, egui::Key::Space].into_iter().flat_map(|key| (1..=3).map(move |drawn| (key, drawn))) {
+        let mut press = |h: &mut Harness, what: &str, asked: fn(&crate::App) -> bool| {
+            assert!(asked(&h.app), "{what}: not asked");
+            h.app.tell("notice-close", "Made up: something finished in the background.".into());
+            (0..drawn).for_each(|_| h.frame(Vec::new()));
+            h.key(key);
+            settle(h);
+            if h.app.notice.is_some() || !asked(&h.app) || !dir.join("a.jpg").exists() {
+                wrong.push(format!("{what}, {key:?} after {drawn} frames: the message still open {}, {what} still asked {}, a.jpg there {}", h.app.notice.is_some(), asked(&h.app), dir.join("a.jpg").exists()));
+            }
+            (h.app.notice, h.app.rename, h.app.delete_restore.delete_confirm) = (None, None, None);
+            settle(h);
+            if !dir.join("a.jpg").exists() {
+                folder("key-as-it-opens", &["a.jpg", "b.jpg"]);
+                h.app.refresh();
+                h.until(|app| app.files().iter().any(|f| f.path.ends_with("a.jpg")), "a.jpg listed again");
+            }
+        };
+        h.app.ask_delete_paths(vec![a.clone()], false, None);
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        // Deleting for good opens on Cancel.
+        h.key(egui::Key::Tab);
+        press(&mut h, "the deletion", |a| a.delete_restore.delete_confirm.is_some());
+        h.app.ask_rename(Some(a.clone()));
+        (0..3).for_each(|_| h.frame(Vec::new()));
+        h.frame(vec![egui::Event::Text("made-up".into())]);
+        assert!(h.ctx.text_edit_focused(), "the name is not being typed");
+        press(&mut h, "the new name", |a| a.rename.is_some());
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// A deletion of a.jpg asked (as Del), then a message on top of it, as from the background.
 fn deletion_under_a_message(name: &str) -> (PathBuf, Harness) {
     let dir = folder(name, &["a.jpg", "b.jpg"]);
