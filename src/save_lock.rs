@@ -25,6 +25,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::proc_lock::Held;
@@ -36,15 +37,36 @@ pub(crate) struct Saving {
     locks: Vec<Held>,
     keys: Vec<Key>,
     marks: Vec<PathBuf>,
+    /// The lines of `job_log`, for the start after a close by force.
+    lines: Vec<u64>,
+}
+
+/// EyeCanSee is closing: a job that ends from now on may be cut short (`closing`).
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
+/// The window is closed: what its jobs still on their way have put aside is looked for at the next start,
+/// also where they are let go of halfway.
+pub(crate) fn closing() {
+    CLOSING.store(true, Ordering::Relaxed);
+}
+
+/// `key` of `path` for `job_log`; `None` under gvfs, where a rename can lose a file (#45), and in a place
+/// of the tests.
+pub(crate) fn told(op: &Store, path: &str) -> Option<Key> {
+    let here = !matches!(op, Store::Dal(_)) || op.local_file(path).is_some() && !op.gvfs(path);
+    here.then(|| key(op, path))
 }
 
 /// `paths` of `op` being saved over, until the returned value is dropped.
 pub(crate) fn saving(op: &Store, paths: Vec<String>) -> Saving {
+    // Before anything is put aside.
+    let lines = paths.iter().filter_map(|p| told(op, p)).filter_map(|(place, path)| crate::job_log::job(&place, &path)).collect();
     let keys = paths.iter().map(|p| key(op, p)).collect();
     let locks = paths.iter().filter_map(|p| lock_at(op, p)).filter_map(|l| hold(&l)).collect();
     let marks = paths.iter().filter_map(|p| first_mark(mark_at(op, p)?, p, op.aside_key(p).is_some())).collect();
     let mut saving = start(locks, keys);
     saving.marks = marks;
+    saving.lines = lines;
     saving
 }
 
@@ -74,6 +96,7 @@ fn mark(at: PathBuf, path: &str) -> Option<PathBuf> {
 pub(crate) fn saving_on_phone(phone: &crate::mtp::Phone, path: &str) -> Saving {
     let mut saving = start(Vec::new(), vec![(phone_place(phone), path.to_string())]);
     saving.marks = on_phone(phone, path).and_then(|at| first_mark(at, path, false)).into_iter().collect();
+    saving.lines = crate::job_log::job(&phone_place(phone), path).into_iter().collect();
     saving
 }
 
@@ -134,7 +157,7 @@ fn start(locks: Vec<Held>, keys: Vec<Key>) -> Saving {
         seen.extend(keys.iter().cloned());
     }
     saves.now.extend(keys.iter().cloned());
-    Saving { locks, keys, marks: Vec::new() }
+    Saving { locks, keys, marks: Vec::new(), lines: Vec::new() }
 }
 
 #[cfg(test)]
@@ -149,6 +172,9 @@ impl Drop for Saving {
     fn drop(&mut self) {
         for m in &self.marks {
             let _ = std::fs::remove_file(m);
+        }
+        if !CLOSING.load(Ordering::Relaxed) {
+            crate::job_log::jobs_over(&self.lines);
         }
         // Let go (`Held`); the files stay for the next save of the same image, in any window.
         self.locks.clear();

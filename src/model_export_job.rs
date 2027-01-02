@@ -182,6 +182,11 @@ impl Pieces<'_> {
     /// Each file given its name, the model last: its path. Cancel is seen before each.
     async fn name(&mut self, p: &Arc<Progress>) -> Result<String, String> {
         let last = self.all.len() - 1;
+        // All whole, and nothing one without the other: closed by force from here on, some have their names
+        // and the others are not to go.
+        for hidden in self.all.iter().filter(|_| last > 0).filter_map(|(_, hidden)| hidden.as_ref()) {
+            crate::job_log::over(self.op, hidden);
+        }
         for i in 0..=last {
             #[cfg(test)]
             if let Some(f) = &*p.on_name.lock().unwrap() {
@@ -211,6 +216,9 @@ impl Pieces<'_> {
         for (path, hidden) in self.all {
             let gone = self.op.delete(hidden.as_ref().unwrap_or(&path), crate::source::Deletion::Permanent).await;
             log!("export: {path:?} removed after {e:?}: {gone:?}");
+            if let Some(hidden) = hidden {
+                crate::job_log::ended(self.op, &hidden).await;
+            }
         }
         e
     }

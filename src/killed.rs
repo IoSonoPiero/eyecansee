@@ -7,8 +7,9 @@
 //! 1. nothing is gone from where it was unless it arrived whole;
 //! 2. nothing is replaced but by something whole;
 //! 3. a file cut short never has a real name;
-//! 4. what was left, a file or a folder, is found again, or tidied up; but the hidden piece of a
-//!    paste, or of a copy back of an Undo (Piero, 19/12), which stays;
+//! 4. what was left, a file or a folder, is found again, or tidied up, already at the start, with no
+//!    folder opened (D16E, NASRIP); but the hidden piece of a copy back of an Undo (Piero, 19/12), and
+//!    of files that are nothing without another, whole and being named, which stay;
 //! 5. files that are nothing without another (`Op::main`) are not there before that one is whole.
 //!
 //! With `EYECANSEE_KILLED_SAY` set each kill is said, with what it left: of a test that passes too.
@@ -93,6 +94,7 @@ impl Op {
     /// The test: the work killed at each of its moments.
     pub(crate) fn killed_at_each_moment(&self) {
         if let Some(dir) = std::env::var_os(DIR) {
+            on_a_disk(Path::new(&dir));
             (self.work)(Path::new(&dir));
             crate::process_end::now(0);
         }
@@ -102,6 +104,7 @@ impl Op {
         let dir = crate::audit_family_1::guard().join("work");
         // Now, not after a kill: the first time it is asked for, the caches of processes gone go.
         crate::thumbcache::cache_dir();
+        on_a_disk(&dir);
         self.begin(&dir);
         let before = tree(&dir);
         let whole = self.run(&dir, None);
@@ -120,11 +123,15 @@ impl Op {
                 std::fs::create_dir_all(&notes).unwrap();
                 std::fs::remove_dir_all(notes).unwrap();
             }
-            open_again(&dir, self.left);
+            start_again(self.left);
+            let started = tree(&dir);
+            list_all(&dir);
             let opened = tree(&dir);
-            let bad: Vec<_> = self.look(&before, &done, &left, false).into_iter().chain(self.look(&before, &done, &opened, true)).collect();
+            let mut bad = self.look(&before, &done, &left, false);
+            bad.extend(self.look(&before, &done, &started, true).into_iter().map(|b| format!("started: {b}")));
+            bad.extend(self.look(&before, &done, &opened, true));
             let shown = |t: &Tree| t.iter().map(|(p, c)| format!("{p} ({})", c.len())).collect::<Vec<_>>().join(", ");
-            let said = format!("killed before {:?} (moment {stop}):\n  {}\n  there: {}\n  opened again: {}", whole.moments.get(*stop), bad.join("\n  "), shown(&left), shown(&opened));
+            let said = format!("killed before {:?} (moment {stop}):\n  {}\n  there: {}\n  started again: {}\n  opened again: {}", whole.moments.get(*stop), bad.join("\n  "), shown(&left), shown(&started), shown(&opened));
             // Each kill said, also of a test that passes: what was there, and after the start.
             if std::env::var_os(SAY).is_some() {
                 println!("{}{said}", if ran.killed { "" } else { "not " });
@@ -185,6 +192,11 @@ impl Op {
         cfg!(windows) && opened && for_good && trashed(path) && now.keys().filter(|p| trashed(p)).count() == 1 && before.values().any(|c| Some(c) == now.get(path))
     }
 
+    /// Whether `content`, hidden, is that of a whole file that is something only with the others (`main`).
+    fn being_named(&self, done: &Tree, content: &[u8]) -> bool {
+        self.main.is_some() && done.values().any(|c| c == content)
+    }
+
     /// What is wrong in `now`, after a kill; `opened`: once EyeCanSee has been opened again.
     fn look(&self, before: &Tree, done: &Tree, now: &Tree, opened: bool) -> Vec<String> {
         let mut wrong = Vec::new();
@@ -206,8 +218,8 @@ impl Op {
             wrong.extend(alone.map(|p| format!("{when}{p} is there without {main}")));
         }
         // A folder too: an empty one left hidden is found again as little as a file.
-        let stays = |p: &String| crate::trash::is_paste(crate::source::name(p)) || p.contains(".eyecansee-back");
-        for path in now.keys().filter(|p| opened && hidden(p) && !stays(p)) {
+        let stays = |p: &str, c: &[u8]| piece(p) && self.being_named(done, c) || p.contains(".eyecansee-back");
+        for (path, _) in now.iter().filter(|(p, c)| opened && hidden(p) && !stays(p, c)) {
             wrong.push(format!("{when}{path} is left hidden"));
         }
         for (path, content) in before.iter().filter(|(p, _)| !p.ends_with('/')) {
@@ -311,9 +323,21 @@ fn hidden(path: &str) -> bool {
     path.split('/').any(|n| n.starts_with('.') && n != crate::source::TRASH_DIR)
 }
 
-/// EyeCanSee opened again: what a job cut short left tidied up as at the start, then each folder
-/// listed.
-fn open_again(dir: &Path, left: Option<crate::save_left::Goes>) {
+/// Whether `path` is the hidden piece of a new file.
+fn piece(path: &str) -> bool {
+    crate::trash::is_paste(crate::source::name(path))
+}
+
+/// `dir` is on a disk that says which one it is, made up: that of a runner, or in memory, may not.
+/// With `EYECANSEE_KILLED_REAL` set, what the disk really says (a stick in `TMPDIR`).
+fn on_a_disk(dir: &Path) {
+    if std::env::var_os("EYECANSEE_KILLED_REAL").is_none() {
+        crate::crypt::pretend::connect(dir, Some("made-up"));
+    }
+}
+
+/// EyeCanSee opened again, no folder yet: what a job cut short left tidied up as at the start.
+fn start_again(left: Option<crate::save_left::Goes>) {
     if let Some(how) = left {
         crate::save_left::set(how);
     }
@@ -321,6 +345,13 @@ fn open_again(dir: &Path, left: Option<crate::save_left::Goes>) {
     if let Some(work) = crate::crypt::tidying() {
         work.join().unwrap();
     }
+    if let Some(work) = crate::job_log::at_start(|_| {}) {
+        work.join().unwrap();
+    }
+}
+
+/// Each folder opened.
+fn list_all(dir: &Path) {
     let op = store(dir);
     let mut folders = vec![String::new()];
     folders.extend(tree(dir).into_keys().filter(|p| p.ends_with('/') && !hidden(p) && !p.starts_with(IN_TRASH)));

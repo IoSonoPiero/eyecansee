@@ -61,7 +61,7 @@ static SERVERS: Mutex<Vec<Weak<Server>>> = Mutex::new(Vec::new());
 
 /// Whether a connection to this server is open (a busy one counts as open).
 pub fn connected(host: &str, port: Option<u16>, user: &str) -> bool {
-    Server::at(host, port, user).iter().any(|s| s.conn.try_lock().map_or(true, |c| c.as_ref().is_some_and(|c| !c.handle.is_closed())))
+    Server::at(host, port, user).iter().any(|s| s.is_connected())
 }
 
 /// Closes the connections to this server ("Close connection"); a later request opens a new one.

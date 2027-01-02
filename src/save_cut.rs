@@ -10,9 +10,18 @@ impl App {
     /// reading that finds them takes their rest away. Never over an error already there, nor of a folder
     /// that is not the one open: a name alone would be taken for a file of this one.
     pub(crate) fn save_cut_said(&mut self, dir: &str, names: &[String]) {
+        if dir == self.dir || names.is_empty() {
+            self.save_cut_told(names);
+        } else {
+            log!("cut short in {dir:?}, as before their last change: {names:?}");
+        }
+    }
+
+    /// `save_cut_said` of what was tidied up by itself, with no folder opened (`job_log`): in any of them.
+    pub(crate) fn save_cut_told(&mut self, names: &[String]) {
         let Some(name) = names.first() else { return };
-        log!("cut short in {dir:?}, as before their last change: {names:?}");
-        if self.error.is_none() && dir == self.dir {
+        log!("cut short, as before their last change: {names:?}");
+        if self.error.is_none() {
             self.error = Some(self.i18n.t_plain("save-cut-short", &[("n", &names.len().to_string()), ("name", name)]));
         }
     }
@@ -49,5 +58,8 @@ mod tests {
         h.app.error = None;
         h.app.save_cut_said(&format!("{dir}elsewhere/"), &names);
         assert_eq!(h.app.error, None, "of a folder that is not the open one");
+        h.app.tx.send(crate::loader::Msg::CutShort(names.to_vec())).unwrap();
+        h.app.receive(&h.ctx.clone());
+        assert!(h.app.error.as_deref().is_some_and(|e| e.contains("3 file")), "found at the start, with no folder opened: {:?}", h.app.error);
     }
 }

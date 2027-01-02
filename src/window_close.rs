@@ -337,6 +337,7 @@ impl crate::App {
     /// and the process ends in `END_LIMIT` at most.
     pub(crate) fn closed(&mut self) {
         log!("the window is closed");
+        crate::save_lock::closing();
         self.first_at_exit();
         self.waits_for_saves();
         self.start_once_closed();
