@@ -79,6 +79,7 @@ impl App {
         let (choices, rt, of) = (self.settings.ocr.clone(), self.rt.handle().clone(), target.clone());
         let (named, progress) = (languages::named(&choices, &self.i18n), Arc::new(Progress::default()));
         log!("ocr: the text of {:?}, {:?} {:?}, area {:?}", target.path, choices.languages, choices.quality, target.area);
+        self.ocr.last = Some(target.clone());
         let p = progress.clone();
         let come = ocr_job::start(ctx, move || {
             let reader = Reader::of(&choices)?;

@@ -39,7 +39,7 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre legge, prima chiede. **Contin
 
 **Salva**
 
-- **In un file nuovo, accanto**: da `scansione.pdf` nasce `scansione (con testo).pdf`, nella stessa cartella. L'originale non cambia.
+- **In un file nuovo, accanto**: da `scansione.pdf` nasce `scansione (con testo).pdf`, nella stessa cartella. L'originale non cambia. Se alla fine è ancora aperto nel visore, al suo posto si apre il file nuovo, alla stessa pagina e con lo stesso zoom.
 - **Al posto dell'originale (va nel Cestino)**: il PDF con il testo prende il nome e il posto dell'originale. **Ctrl + Z** subito dopo, nella griglia o con quel PDF aperto, riporta l'originale, come dopo il **Salva** di **Modifica pagine…** (vedi [Documenti PDF](pdf.md)). Se nelle [Opzioni](options.md) hai scelto di eliminare definitivamente, qui c'è scritto **Al posto dell'originale (viene eliminato per sempre)**, e prima di cominciare EyeCanSee chiede conferma.
 
 ## Salvare un'immagine come PDF con il testo
@@ -54,6 +54,8 @@ Un file nuovo non prende mai il posto di uno già presente: se il nome è già p
 - **Di una parte**: nel visore scegli **Copia il testo di un riquadro**, negli stessi menu, e trascina un riquadro intorno al testo. **Esc** annulla.
 
 Il testo va negli appunti, e la barra di stato dice **Testo copiato**, con le lingue usate. Sono le lingue e la qualità scelte l'ultima volta; la prima volta una piccola finestra te le chiede.
+
+Per cambiarle c'è **Copia il testo in altre lingue…**, negli stessi menu: la piccola finestra si apre con le lingue usate già spuntate, e **Copia il testo** rilegge la stessa immagine. Nel visore, dopo **Copia il testo di un riquadro**, rilegge lo stesso riquadro.
 
 Di un TIFF con più pagine il visore copia il testo della pagina mostrata, la griglia quello della prima.
 

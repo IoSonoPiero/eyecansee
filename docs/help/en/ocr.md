@@ -39,7 +39,7 @@ If you close EyeCanSee (the window's ✕) while it reads, it asks first. **Keep 
 
 **Save**
 
-- **In a new file, next to it**: `scan.pdf` gives `scan (with text).pdf`, in the same folder. The original does not change.
+- **In a new file, next to it**: `scan.pdf` gives `scan (with text).pdf`, in the same folder. The original does not change. If it is still open in the viewer at the end, the new file opens in its place, on the same page and at the same zoom.
 - **In place of the original (goes to the trash)**: the PDF with the text takes the name and the place of the original. **Ctrl + Z** right after, in the grid or with that PDF open, brings the original back, as after **Save** in **Edit pages…** (see [PDF documents](pdf.md)). If you chose permanent deletion in the [Options](options.md), this says **In place of the original (deleted for good)**, and EyeCanSee asks you to confirm before it starts.
 
 ## Saving an image as a PDF with its text
@@ -54,6 +54,8 @@ A new file never takes the place of one already there: if the name is taken, " (
 - **Of a part of it**: in the viewer choose **Copy the text of an area**, in the same menus, and drag a box around the text. **Esc** cancels.
 
 The text goes on the clipboard, and the status bar says **Text copied**, with the languages used. They are the languages and the quality chosen the last time; the first time, a small window asks you for them.
+
+To change them there is **Copy the text in other languages…**, in the same menus: the small window opens with the languages used already ticked, and **Copy the text** reads the same image again. In the viewer, after **Copy the text of an area**, it reads the same area again.
 
 Of a TIFF with several pages, the viewer copies the text of the page shown, the grid that of the first one.
 

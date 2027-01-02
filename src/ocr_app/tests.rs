@@ -4,6 +4,9 @@
 //! file is of these tests only: a picture of one colour and PDFs whose pages have a colour each, which the
 //! engine says it reads as "red 40 of 90x120", larger (`ocr_engine::small`).
 
+mod new_file;
+mod other_languages;
+
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -637,7 +640,7 @@ fn for_which_files() {
     assert_eq!(off(&["a.png", "b.png"]), Some("ocr-off-one"));
     // The text of a PDF is selected in it; the area is of the viewer.
     assert!(h.app.copy_text_items(Some("a.pdf".into())).is_empty());
-    assert_eq!(h.app.copy_text_items(Some("a.png".into())).len(), 1);
+    assert_eq!(h.app.copy_text_items(Some("a.png".into())).len(), 2);
     assert!(h.app.ocr_entry(Some("a.pdf".into())).is_some());
 }
 

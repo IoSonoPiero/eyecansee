@@ -302,6 +302,10 @@ impl App {
         if self.network_folders.waiting.as_ref().is_some_and(|w| w.dir == dir) {
             self.network_folders.waiting = None;
         }
+        #[cfg(feature = "pdf")]
+        if dir == self.dir {
+            self.ocr_new_listed();
+        }
     }
 
     /// A listing `r` of `dir` came, an error, for the folder moved to waited for (P89 step 4,
