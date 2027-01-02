@@ -17,6 +17,8 @@
 //!   file is copied as it cannot be renamed, the hidden one may be the only one whole.
 //!
 //! The date of a line serves to forget it, never to let a file go.
+//!
+//! The originals a job put aside are in the same log, and nothing here touches them: `aside`.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -30,6 +32,11 @@ use serde::{Deserialize, Serialize};
 use crate::proc_lock::Held;
 use crate::source::{self, Store};
 use crate::trash::QUIET;
+
+mod aside;
+
+use aside::Aside;
+pub(crate) use aside::{job, jobs_over, left};
 
 /// A new file from this size on has its line written to the disk before it is made: for each of many
 /// small ones the paste would wait for the disk.
@@ -67,6 +74,7 @@ struct Piece {
 #[serde(rename_all = "lowercase")]
 enum Line {
     Piece(Piece),
+    Aside(Aside),
     /// That of this number is over.
     Done(u64),
 }
@@ -87,6 +95,10 @@ struct Log {
     live: Vec<Piece>,
     /// Those left, of this window or of others, that wait for their place.
     waiting: Vec<Piece>,
+    /// The jobs of this window on their way, by the number of their line.
+    jobs: Vec<u64>,
+    /// What jobs that are no more may have left aside, of this window or of others.
+    asides: Vec<Aside>,
     /// For `trash::settled`.
     seen: BTreeMap<String, (u64, String, Instant)>,
 }
@@ -120,7 +132,7 @@ fn now() -> u64 {
 impl Log {
     fn new(dir: PathBuf) -> Self {
         let refused = dir.as_os_str().is_empty();
-        Log { dir, file: None, refused, new: true, unsynced: false, len: 0, next: 0, live: Vec::new(), waiting: Vec::new(), seen: BTreeMap::new() }
+        Log { dir, file: None, refused, new: true, unsynced: false, len: 0, next: 0, live: Vec::new(), waiting: Vec::new(), jobs: Vec::new(), asides: Vec::new(), seen: BTreeMap::new() }
     }
 
     /// The file made and locked, unless it is already; `false` where it cannot be.
@@ -174,21 +186,26 @@ impl Log {
         true
     }
 
+    /// The number of the next line; `None` where nothing can be written down.
+    fn number(&mut self) -> Option<u64> {
+        let n = self.open().then_some(self.next)?;
+        self.next += 1;
+        Some(n)
+    }
+
     /// `piece` written down, with a number of this log.
     fn add(&mut self, mut piece: Piece) -> Option<Piece> {
-        if !self.open() {
-            return None;
-        }
-        piece.n = self.next;
-        self.next += 1;
+        piece.n = self.number()?;
         self.write(&Line::Piece(piece.clone())).then_some(piece)
     }
 
-    /// The piece `n` is over.
+    /// The line `n` is over.
     fn done(&mut self, n: u64) {
         self.live.retain(|p| p.n != n);
         self.waiting.retain(|p| p.n != n);
-        if self.live.is_empty() && self.waiting.is_empty() && self.len >= LONG
+        self.jobs.retain(|j| *j != n);
+        self.asides.retain(|a| a.n != n);
+        if self.live.is_empty() && self.waiting.is_empty() && self.jobs.is_empty() && self.asides.is_empty() && self.len >= LONG
             && let Some((held, _)) = &self.file
         {
             let mut file: &File = held;
@@ -290,7 +307,7 @@ pub(crate) async fn ended(op: &Store, hidden: &str) {
 /// `ended`, of the file `hidden` of this computer.
 pub(crate) fn ended_here(hidden: &Path) {
     let Some(piece) = here(hidden).and_then(|key| lock(&LOG).live(&key)) else { return };
-    let gone = on_its_disk(&piece) && there(hidden).is_ok_and(|file| file.is_none());
+    let gone = on_its_disk(&piece.path, piece.share, piece.disk.as_ref()) && there(hidden).is_ok_and(|file| file.is_none());
     let mut log = lock(&LOG);
     if gone { log.done(piece.n) } else { log.left(piece) }
 }
@@ -320,15 +337,15 @@ fn asked_disk(dir: &Path) -> (bool, Option<String>) {
     (share, if share { None } else { crate::crypt::volume(dir) })
 }
 
-/// Whether the disk, or the share, `piece` was written on is at its path now. An automount is not looked
+/// Whether the `disk`, or the `share`, `path` was written on is there now. An automount is not looked
 /// into: that would connect it.
-fn on_its_disk(piece: &Piece) -> bool {
-    let Some(dir) = Path::new(&piece.path).parent() else { return false };
+fn on_its_disk(path: &str, share: bool, disk: Option<&String>) -> bool {
+    let Some(dir) = Path::new(path).parent() else { return false };
     if crate::devices::not_mounted_yet(dir) {
         return false;
     }
-    let (share, disk) = asked_disk(dir);
-    share == piece.share && (share || disk.is_some() && disk == piece.disk) && dir.is_dir()
+    let (now_share, now_disk) = asked_disk(dir);
+    share == now_share && (share || disk.is_some() && disk == now_disk.as_ref()) && dir.is_dir()
 }
 
 /// What is at `path`, itself and not what it leads to; nothing there is no error.
@@ -353,30 +370,37 @@ fn ours(piece: &Piece) -> bool {
     dir && crate::trash::is_paste(name)
 }
 
-/// The pieces the log at `path` of a window that is no more tells of, and its lock; `None`: of a window
-/// that runs, or not known.
-fn dead(path: &Path) -> Option<(Held, Vec<Piece>)> {
+/// The pieces and the originals aside the log at `path` of a window that is no more tells of, and its
+/// lock; `None`: of a window that runs, or not known.
+fn dead(path: &Path) -> Option<(Held, Vec<Piece>, Vec<Aside>)> {
     let file = File::options().read(true).write(true).open(path).ok()?;
     let held = crate::proc_lock::take(file).ok().flatten()?;
     let mut text = Vec::new();
     (&*held).read_to_end(&mut text).ok()?;
-    let mut pieces = BTreeMap::new();
+    let (mut pieces, mut asides) = (BTreeMap::new(), BTreeMap::new());
     // One cut short, or spoiled by a power cut, is none.
     for line in text.split(|b| *b == b'\n').filter_map(|line| serde_json::from_slice(line).ok()) {
         match line {
             Line::Piece(piece) => _ = pieces.insert(piece.n, piece),
-            Line::Done(n) => _ = pieces.remove(&n),
+            Line::Aside(aside) => _ = asides.insert(aside.n, aside),
+            Line::Done(n) => _ = (pieces.remove(&n), asides.remove(&n)),
         }
     }
     let recent = |p: &Piece| now().saturating_sub(p.at) <= MAX_AGE;
-    Some((held, pieces.into_values().filter(|p| ours(p) && recent(p)).collect()))
+    Some((held, pieces.into_values().filter(|p| ours(p) && recent(p)).collect(), asides.into_values().filter(Aside::ours).collect()))
 }
 
 /// What the log at `path` of a window that is no more tells of waits in `log` from now on, and that file goes.
 fn adopt(log: &Mutex<Log>, path: &Path) {
-    let Some((held, pieces)) = dead(path) else { return };
-    if !pieces.is_empty() {
+    let Some((held, pieces, asides)) = dead(path) else { return };
+    if !pieces.is_empty() || !asides.is_empty() {
         let mut own = lock(log);
+        for aside in asides {
+            log!("job log: {:?} {:?}, its original left aside by a window that is no more", aside.place, aside.path);
+            if !own.add_aside(aside) {
+                return;
+            }
+        }
         for piece in pieces {
             log!("job log: {:?} {:?}, left by a window that is no more", piece.place, piece.path);
             let Some(piece) = own.add(piece) else { return };
@@ -396,53 +420,108 @@ fn logs(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// At the start of a window: what those that are no more left on the disks of this computer goes, on a
-/// thread of its own; the shares come last, as one may not answer. `None`: there was nothing to look at.
-pub(crate) fn at_start() -> Option<std::thread::JoinHandle<()>> {
+/// thread of its own; the shares come last, as one may not answer. `said` is given the files that are as
+/// before their last change, cut short (`Listing::cut_short`). `None`: there was nothing to look at.
+pub(crate) fn at_start(said: impl Fn(Vec<String>) + Send + 'static) -> Option<std::thread::JoinHandle<()>> {
     let found = logs(&folder()?);
     (!found.is_empty()).then(|| {
         crate::logging::spawn_named("left-tidy", move || {
             found.iter().for_each(|path| adopt(&LOG, path));
-            look_here(&LOG, |p| !p.share, Instant::now());
-            if look_here(&LOG, |p| p.share, Instant::now()) {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+            look_all(&rt, false, &said);
+            if look_all(&rt, true, &said) {
                 std::thread::sleep(QUIET);
-                look_here(&LOG, |p| p.share, Instant::now());
+                look_all(&rt, true, &said);
             }
         })
     })
 }
 
-/// The folder `dir` of `op` was read: its server, its disk or its share is there, and what was left on it goes.
-pub(crate) async fn reached(op: Store, dir: String) {
-    let place = match &op {
-        Store::Sftp(server) => server.place(),
-        Store::Dal(_) => String::new(),
-        _ => return,
-    };
-    if !lock(&LOG).waiting.iter().any(|p| p.place == place && !p.refused) {
-        return;
+/// All that waits on the shares of the network mounted here, or else on the disks, looked at.
+fn look_all(rt: &tokio::runtime::Runtime, share: bool, said: &impl Fn(Vec<String>)) -> bool {
+    let mut names = Vec::new();
+    let pieces = look_here(&LOG, |p| p.share == share, Instant::now());
+    let asides = rt.block_on(aside::look(&LOG, None, |a| a.share == share, Instant::now(), &mut names));
+    if !names.is_empty() {
+        said(names);
     }
-    if let Store::Sftp(server) = op {
-        // Not kept connected for this, nor connected again.
-        let weak = Arc::downgrade(&server);
-        let later = look_there(&LOG, &server, Instant::now()).await;
-        drop(server);
-        if later {
-            tokio::time::sleep(QUIET).await;
-            if let Some(server) = weak.upgrade().filter(|s| s.is_connected()) {
-                look_there(&LOG, &server, Instant::now()).await;
+    pieces || asides
+}
+
+/// The folder `dir` of `op` was read: its server, its phone, its disk or its share is there, and what was
+/// left on it is looked at. `said`: as `at_start`.
+pub(crate) async fn reached(op: Store, dir: String, said: impl Fn(Vec<String>)) {
+    let place = match &op {
+        Store::Dal(_) => String::new(),
+        _ => crate::save_lock::key(&op, "").0,
+    };
+    {
+        let log = lock(&LOG);
+        if !log.waiting.iter().any(|p| p.place == place && !p.refused) && !log.asides.iter().any(|a| a.place == place) {
+            return;
+        }
+    }
+    let mut names = Vec::new();
+    match op {
+        Store::Dal(_) => {
+            let Some(dir) = op.local_file(&dir) else { return };
+            if reached_here(&dir, &mut names).await {
+                tokio::time::sleep(QUIET).await;
+                reached_here(&dir, &mut names).await;
             }
         }
-    } else if let Some(dir) = op.local_file(&dir) {
-        let look = move || {
-            let (share, disk) = asked_disk(&dir);
-            let top = top(&dir);
-            look_here(&LOG, |p| p.share == share && (if share { self::top(Path::new(&p.path)) == top } else { p.disk == disk }), Instant::now())
-        };
-        if tokio::task::spawn_blocking(look.clone()).await.unwrap_or(false) {
-            tokio::time::sleep(QUIET).await;
-            let _ = tokio::task::spawn_blocking(look).await;
+        Store::Sftp(server) => {
+            // Not kept connected for this, nor connected again.
+            let weak = Arc::downgrade(&server);
+            let later = reached_there(Store::Sftp(server), &mut names).await;
+            if later {
+                tokio::time::sleep(QUIET).await;
+                if let Some(server) = weak.upgrade().filter(|s| s.is_connected()) {
+                    reached_there(Store::Sftp(server), &mut names).await;
+                }
+            }
         }
+        Store::Ftp(server) => {
+            let weak = Arc::downgrade(&server);
+            let later = reached_there(Store::Ftp(server), &mut names).await;
+            if later {
+                tokio::time::sleep(QUIET).await;
+                // Still the place of a window.
+                if let Some(server) = weak.upgrade() {
+                    reached_there(Store::Ftp(server), &mut names).await;
+                }
+            }
+        }
+        Store::Mtp(_) => _ = reached_there(op, &mut names).await,
     }
+    if !names.is_empty() {
+        said(names);
+    }
+}
+
+/// `reached`, of the disk or the share of `dir`: whether it is to be looked at again after `QUIET`.
+async fn reached_here(dir: &Path, names: &mut Vec<String>) -> bool {
+    let of = dir.to_path_buf();
+    let look = move || {
+        let (share, disk) = asked_disk(&of);
+        let top = top(&of);
+        let same = |path: &str, its_share: bool, its: &Option<String>| its_share == share && if share { self::top(Path::new(path)) == top } else { *its == disk };
+        let later = look_here(&LOG, |p| same(&p.path, p.share, &p.disk), Instant::now());
+        let asides: Vec<u64> = lock(&LOG).asides.iter().filter(|a| a.place.is_empty() && same(&a.path, a.share, &a.disk)).map(|a| a.n).collect();
+        (later, asides)
+    };
+    let (later, asides) = tokio::task::spawn_blocking(look).await.unwrap_or_default();
+    aside::look(&LOG, None, |a| asides.contains(&a.n), Instant::now(), names).await || later
+}
+
+/// `reached`, of the server or the phone `op`.
+async fn reached_there(op: Store, names: &mut Vec<String>) -> bool {
+    let place = crate::save_lock::key(&op, "").0;
+    let later = match &op {
+        Store::Sftp(server) => look_there(&LOG, server, Instant::now()).await,
+        _ => false,
+    };
+    aside::look(&LOG, Some(&op), |a| a.place == place, Instant::now(), names).await || later
 }
 
 /// Where the share that holds `path` is mounted, or its drive.
@@ -493,7 +572,7 @@ const REMOVED: Fate = Fate::Over("removed");
 /// `piece`, on this computer, deleted if it may be (see the top).
 fn fate_here(log: &Mutex<Log>, piece: &Piece, now: Instant) -> Fate {
     let (path, wanted) = (Path::new(&piece.path), Path::new(&piece.wanted));
-    if !on_its_disk(piece) {
+    if !on_its_disk(&piece.path, piece.share, piece.disk.as_ref()) {
         return Fate::Wait;
     }
     let (hidden, named) = match (there(path), there(wanted)) {

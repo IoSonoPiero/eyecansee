@@ -176,6 +176,16 @@ pub(crate) fn hidden_there<'a>(names: &'a HashSet<String>, own: &str, end: &str)
     names.iter().find(|n| n.ends_with(end) && is_hidden(n, own, end)).map(String::as_str)
 }
 
+/// Whether a job on `own` has something of it hidden among `names`.
+pub(crate) fn any_hidden(names: &HashSet<String>, own: &str) -> bool {
+    ENDS.iter().any(|end| hidden_there(names, own, end).is_some())
+}
+
+/// The names an original called `own` may be hidden under.
+pub(crate) fn hidden_names(own: &str) -> Vec<String> {
+    [OLD, ASIDE, MOVING].into_iter().map(|end| hidden(own, end)).collect()
+}
+
 /// `hidden` as it was, never with an extension: up to 0.79.0 of `NAME_MAX` bytes at most, then of
 /// `HIDDEN_MAX`.
 pub(crate) fn hidden_in(max: usize, own: &str, end: &str) -> String {

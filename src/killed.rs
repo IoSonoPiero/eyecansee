@@ -7,9 +7,9 @@
 //! 1. nothing is gone from where it was unless it arrived whole;
 //! 2. nothing is replaced but by something whole;
 //! 3. a file cut short never has a real name;
-//! 4. what was left, a file or a folder, is found again, or tidied up, the hidden piece of a new file
-//!    already at the start, with no folder opened (D16E); but that of a copy back of an Undo (Piero,
-//!    19/12), and of files that are nothing without another, whole and being named, which stay;
+//! 4. what was left, a file or a folder, is found again, or tidied up, already at the start, with no
+//!    folder opened (D16E, NASRIP); but the hidden piece of a copy back of an Undo (Piero, 19/12), and
+//!    of files that are nothing without another, whole and being named, which stay;
 //! 5. files that are nothing without another (`Op::main`) are not there before that one is whole.
 //!
 //! With `EYECANSEE_KILLED_SAY` set each kill is said, with what it left: of a test that passes too.
@@ -128,7 +128,7 @@ impl Op {
             list_all(&dir);
             let opened = tree(&dir);
             let mut bad = self.look(&before, &done, &left, false);
-            bad.extend(started.iter().filter(|(p, c)| piece(p) && !self.being_named(&done, c)).map(|(p, _)| format!("started again: {p} is left hidden")));
+            bad.extend(self.look(&before, &done, &started, true).into_iter().map(|b| format!("started: {b}")));
             bad.extend(self.look(&before, &done, &opened, true));
             let shown = |t: &Tree| t.iter().map(|(p, c)| format!("{p} ({})", c.len())).collect::<Vec<_>>().join(", ");
             let said = format!("killed before {:?} (moment {stop}):\n  {}\n  there: {}\n  started again: {}\n  opened again: {}", whole.moments.get(*stop), bad.join("\n  "), shown(&left), shown(&started), shown(&opened));
@@ -342,7 +342,7 @@ fn start_again(left: Option<crate::save_left::Goes>) {
     if let Some(work) = crate::crypt::tidying() {
         work.join().unwrap();
     }
-    if let Some(work) = crate::job_log::at_start() {
+    if let Some(work) = crate::job_log::at_start(|_| {}) {
         work.join().unwrap();
     }
 }

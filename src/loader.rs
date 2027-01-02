@@ -159,12 +159,18 @@ impl Loader {
             let listed = r.is_ok();
             let _ = tx.send(Msg::Listed(base.clone(), dir.clone(), r));
             ctx.request_repaint();
-            match op {
-                _ if !listed => {}
-                // The phone answers: the copies left to it after Cancel (#354).
-                Store::Mtp(phone) => crate::phone_left::tidy(&phone, &base, &tx, &ctx).await,
-                op => crate::job_log::reached(op, dir).await,
+            if !listed {
+                return;
             }
+            // The phone answers: the copies left to it after Cancel (#354).
+            if let Store::Mtp(phone) = &op {
+                crate::phone_left::tidy(phone, &base, &tx, &ctx).await;
+            }
+            let said = |names| {
+                let _ = tx.send(Msg::CutShort(names));
+                ctx.request_repaint();
+            };
+            crate::job_log::reached(op, dir, said).await;
         });
     }
 

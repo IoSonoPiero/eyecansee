@@ -301,7 +301,7 @@ fn a_line_lasts_as_long_as_its_piece() {
         w.put(HIDDEN, "half");
         ended(&op, HIDDEN).await;
         assert_eq!(told(), (0, 1, 6));
-        reached(op.clone(), String::new()).await;
+        reached(op.clone(), String::new(), |_| {}).await;
         assert_eq!((told(), w.names()), ((0, 0, 6), ["a.jpg", "m.obj", "v.mp4"].map(String::from).to_vec()));
 
         let (server, world) = crate::sftp::tests::fake::start(&[]).await;
@@ -311,9 +311,130 @@ fn a_line_lasts_as_long_as_its_piece() {
         }
         assert!(world.wrote("new.jpg").is_some());
         assert_eq!(told().0, 0, "none still being written");
-        reached(far, "up/".into()).await;
+        reached(far, "up/".into(), |_| {}).await;
         assert_eq!(told(), (0, 0, 8), "nothing is there");
     });
+}
+
+const OLD: &str = ".a.jpg.eyecansee-old";
+
+/// The folders where something was left aside read, those of this computer or of `op`: whether one is to
+/// be read again, and the files said to be as before.
+async fn read(window: &Mutex<Log>, op: Option<&Store>, at: Instant) -> (bool, Vec<String>) {
+    let mut said = Vec::new();
+    (aside::look(window, op, |_| true, at, &mut said).await, said)
+}
+
+/// An original a job of a window that is no more left aside is seen again with no folder opened, and a
+/// change cut short is told; one of a window that runs, and one no line tells of, are left. On another disk,
+/// or one that does not say which it is, its folder is not even read.
+#[test]
+fn an_original_left_aside_is_seen_again_on_its_disk() {
+    let w = World::new("aside");
+    let job = |window: &Mutex<Log>, name: &str| aside::write_down(window, "", w.file(name).to_str().unwrap(), true).unwrap();
+    let (window, lives) = (w.window(), w.window());
+    job(&window, "a.jpg");
+    job(&window, "b.jpg");
+    std::fs::create_dir(w.file("other")).unwrap();
+    job(&lives, "other/c.jpg");
+    for (name, content) in [(OLD, "the original"), ("b.jpg", "as before"), (".b.jpg.eyecansee-new", "half"), ("other/.c.jpg.eyecansee-old", "theirs")] {
+        w.put(name, content);
+    }
+    let there = w.names();
+    drop(window);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    for id in [Some("made-up-2"), None] {
+        crate::crypt::pretend::connect(&w.disk, id);
+        let window = w.started();
+        assert_eq!(rt.block_on(read(&window, None, Instant::now())), (false, Vec::new()));
+        assert_eq!((w.names(), lock(&window).asides.len()), (there.clone(), 2), "{id:?}");
+    }
+    crate::crypt::pretend::connect(&w.disk, Some("made-up-1"));
+    let window = w.started();
+    assert_eq!(rt.block_on(read(&window, None, Instant::now())), (false, vec!["b.jpg".to_string()]));
+    assert_eq!((w.names(), lock(&window).asides.len()), (["a.jpg", "b.jpg", "other"].map(String::from).to_vec(), 0));
+    assert_eq!(std::fs::read(w.file("a.jpg")).unwrap(), b"the original");
+    assert!(w.file("other/.c.jpg.eyecansee-old").exists(), "of a window that runs");
+}
+
+/// SRVNAS: an FTP server whose listings leave out the names that begin with a dot is asked for the hidden
+/// names of the job itself; on an SFTP server the listing shows them.
+#[test]
+fn an_original_left_on_a_server_is_seen_again_after_a_start() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (ftp, _seen) = crate::ftp::tests::names_told::server(crate::ftp::tests::names_told::VSFTPD);
+        let (sftp, _world) = crate::sftp::tests::fake::start(&[]).await;
+        for (what, op, path) in [("ftp", Store::Ftp(ftp), "hname-undo/a.jpg"), ("sftp", Store::Sftp(sftp), "up/made-up.jpg")] {
+            let w = World::new(&format!("aside-{what}"));
+            let old = crate::trash::save_names(path).1;
+            if what == "sftp" {
+                op.write_chunks(&old, 4, crate::replace::whole(b"ours".to_vec())).await.unwrap();
+            } else {
+                assert_eq!(crate::replace::aside(&op, path, &old).await, Ok(true));
+            }
+            let window = w.window();
+            aside::write_down(&window, &crate::save_lock::key(&op, path).0, path, true).unwrap();
+            drop(window);
+            let window = w.started();
+            assert_eq!(read(&window, None, Instant::now()).await, (false, Vec::new()), "{what}: no server is this computer");
+            assert_eq!(lock(&window).asides.len(), 1, "{what}");
+            assert_eq!(read(&window, Some(&op), Instant::now()).await, (false, Vec::new()), "{what}");
+            assert!(op.exists(path).await && !op.exists(&old).await, "{what}: still hidden");
+            assert_eq!(lock(&window).asides.len(), 0, "{what}");
+        }
+    });
+}
+
+/// A line only says where to look: the hidden original next to its photo, which another computer may be
+/// saving, waits its 5 minutes as if the user had opened the folder.
+#[test]
+fn a_line_does_not_shorten_the_wait_for_another_computer() {
+    // Where the originals go is told to the whole program.
+    if crate::audit_family_1::own_folder("job_log::tests::a_line_does_not_shorten_the_wait_for_another_computer") {
+        return;
+    }
+    crate::save_left::set(crate::save_left::Goes::Into(crate::source::Deletion::TrashFolder));
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (server, seen) = crate::ftp::tests::names_told::server(crate::ftp::tests::names_told::VSFTPD);
+        let op = Store::Ftp(server);
+        let w = World::new("aside-waits");
+        let window = w.window();
+        aside::write_down(&window, &crate::save_lock::key(&op, "").0, "hname-save/a.jpg", true).unwrap();
+        drop(window);
+        let (window, start) = (w.started(), Instant::now());
+        assert_eq!(read(&window, Some(&op), start).await, (true, Vec::new()), "to be read again");
+        assert!(!seen.deleted("hname-save", OLD), "taken from under its name");
+        assert_eq!(read(&window, Some(&op), start + QUIET - Duration::from_secs(1)).await, (false, Vec::new()), "not before");
+        assert_eq!(lock(&window).asides.len(), 1);
+    });
+}
+
+/// A job that ends leaves no line; one let go of halfway as EyeCanSee closes ("Close anyway") leaves its own,
+/// for the next start. So does an original that could not have its name back.
+#[test]
+fn a_job_let_go_of_as_the_window_closes_keeps_its_line() {
+    if crate::audit_family_1::own_folder("job_log::tests::a_job_let_go_of_as_the_window_closes_keeps_its_line") {
+        return;
+    }
+    let w = World::new("closing");
+    let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(w.disk.to_str().unwrap())).unwrap());
+    // As a window that starts would read it: what is not over.
+    let lines = || {
+        let text = std::fs::read(&lock(&LOG).file.as_ref().unwrap().1).unwrap();
+        text.split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice(l).ok()).map(|l| if let Line::Done(_) = l { -1 } else { 1 }).sum::<i32>()
+    };
+    let save = || crate::save_lock::saving(&op, vec!["a.jpg".into()]);
+    let first = save();
+    assert_eq!(lines(), 1);
+    drop(first);
+    assert_eq!(lines(), 0);
+    op.left_aside(OLD);
+    op.left_aside(OLD);
+    assert_eq!(lines(), 1, "once");
+    let second = save();
+    crate::save_lock::closing();
+    drop(second);
+    assert_eq!(lines(), 2);
 }
 
 /// With nothing left to tell a long log begins anew; with something, it goes on.

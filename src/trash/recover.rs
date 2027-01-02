@@ -30,7 +30,27 @@ static SEEN_NEW: Mutex<BTreeMap<String, (u64, String, Instant)>> = Mutex::new(BT
 /// its folder does not show it and, asked itself, it is not there either (`Store::unlisted_aside`:
 /// its name given back, or the rename never made): remembered for ever, the original of another
 /// computer's move with that name would have been given its name back at once, halfway through.
-static LEFT_ASIDE: Mutex<BTreeMap<String, (String, String)>> = Mutex::new(BTreeMap::new());
+static LEFT_ASIDE: Mutex<BTreeMap<String, LeftAside>> = Mutex::new(BTreeMap::new());
+
+struct LeftAside {
+    folder: String,
+    path: String,
+    /// Of a window that is no more (`ask_by_name`): only asked for, and `Store::quiet` waits as for any other.
+    by_name: bool,
+}
+
+/// What a job of a window that is no more may have left hidden of the item `path` of the FTP server `place`
+/// (`ftp::Server::place`), or as `path` itself: to be asked for where the listing of its folder leaves it out
+/// (`Store::unlisted_aside`). Not its new file, whose size would tell whether it is still being written.
+pub(crate) fn ask_by_name(place: &str, path: &str) {
+    let (dir, own) = (parent(path), name(path));
+    let asked = if super::leftover(own) { vec![own.to_string()] } else { super::hidden_names(own) };
+    let mut left = LEFT_ASIDE.lock().unwrap();
+    for own in asked {
+        let (path, folder) = (format!("{dir}{own}"), format!("{place} {}", dir.trim_end_matches('/')));
+        left.entry(format!("{place} {path}")).or_insert(LeftAside { folder, path, by_name: true });
+    }
+}
 
 /// Whether `file` (`key`: its server and path) was seen with the same size and date at least
 /// `QUIET` before `now`, by this computer's clock; a file seen for the first time, or changed
@@ -276,11 +296,14 @@ impl Store {
 
     /// The original of a move this process put aside at `path` (`moving_name`), or of a save or a
     /// paste (`save_names`, `aside_name`; #459), that may not have its name back: remembered for
-    /// `quiet` and `unlisted_aside` (`LEFT_ASIDE`).
+    /// `quiet` and `unlisted_aside` (`LEFT_ASIDE`), and written down for the next start.
     pub(crate) fn left_aside(&self, path: &str) {
         if let (Some(key), Some(folder)) = (self.aside_key(path), self.aside_key(&parent(path))) {
             log!("aside: {path:?} may be left hidden, its name given back at the next listing");
-            LEFT_ASIDE.lock().unwrap().insert(key, (folder, path.to_string()));
+            LEFT_ASIDE.lock().unwrap().insert(key, LeftAside { folder, path: path.to_string(), by_name: false });
+        }
+        if let Some((place, path)) = crate::save_lock::told(self, path) {
+            crate::job_log::left(&place, &path);
         }
     }
 
@@ -299,7 +322,7 @@ impl Store {
         }
         let Some(folder) = self.aside_key(dir) else { return };
         let shown: HashSet<String> = leftovers.iter().filter_map(|f| self.aside_key(&f.path)).collect();
-        LEFT_ASIDE.lock().unwrap().retain(|key, (f, _)| *f != folder || shown.contains(key));
+        LEFT_ASIDE.lock().unwrap().retain(|key, left| left.folder != folder || shown.contains(key));
     }
 
     /// The originals `left_aside` in `dir` that its listing (`leftovers`, its hidden files) does
@@ -310,10 +333,16 @@ impl Store {
     pub(crate) async fn unlisted_aside(&self, dir: &str, leftovers: &[File]) -> Vec<File> {
         let Some(folder) = self.aside_key(dir).filter(|_| !LEFT_ASIDE.lock().unwrap().is_empty()) else { return Vec::new() };
         let shown: HashSet<String> = leftovers.iter().filter_map(|f| self.aside_key(&f.path)).collect();
-        let asked: Vec<String> = LEFT_ASIDE.lock().unwrap().iter().filter(|(key, (f, _))| *f == folder && !shown.contains(*key)).map(|(_, (_, path))| path.clone()).collect();
+        let asked: Vec<(String, bool)> = LEFT_ASIDE.lock().unwrap().iter().filter(|(key, left)| left.folder == folder && !shown.contains(*key)).map(|(_, left)| (left.path.clone(), left.by_name)).collect();
         let mut there = Vec::new();
-        for path in asked {
-            if self.there(&path).await {
+        // A line does not say whether it was a folder.
+        let asked = asked.into_iter().flat_map(|(path, by_name)| [by_name.then(|| (format!("{path}/"), false)), Some((path, by_name))]).flatten();
+        for (path, by_name) in asked {
+            // As a listing would tell it, for `quiet`.
+            if by_name && let Ok(stamp) = self.stamp(&path).await {
+                log!("aside: {path:?} of a window that is no more, not listed but there");
+                there.push(File { path, size: stamp.size.unwrap_or(0), modified: stamp.modified });
+            } else if self.there(&path).await {
                 log!("move: {path:?} left aside, not listed but there");
                 there.push(File { path, size: 0, modified: String::new() });
             }
@@ -333,7 +362,7 @@ impl Store {
     /// (`settled`), or at once for an original this process left aside (`LEFT_ASIDE`).
     pub(crate) fn quiet(&self, file: &File, now: Instant) -> bool {
         let Some(key) = self.shared_key(file, on_share) else { return true };
-        if self.aside_key(&file.path).is_some_and(|k| LEFT_ASIDE.lock().unwrap().contains_key(&k)) {
+        if self.aside_key(&file.path).is_some_and(|k| LEFT_ASIDE.lock().unwrap().get(&k).is_some_and(|left| !left.by_name)) {
             return true;
         }
         let mut seen = SEEN_NEW.lock().unwrap();

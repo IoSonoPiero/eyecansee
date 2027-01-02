@@ -61,6 +61,8 @@ pub enum Msg {
     /// Copies left to the phone after Cancel, removed or found cut short when the phone was
     /// listed again (`phone_left::tidy`, #354).
     PhoneLeft(Vec<crate::mtp::Tidied>),
+    /// Files as they were before their last change, cut short, found so with no folder opened (`job_log`).
+    CutShort(Vec<String>),
     /// Outcome of `update::check`: a newer version downloaded and checked, up to date, or an error.
     Update(Result<Option<crate::update::Ready>, String>),
     /// The picture of a page (Save in another format, the editor), with the number it was asked

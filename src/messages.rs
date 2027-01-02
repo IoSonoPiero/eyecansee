@@ -148,6 +148,7 @@ impl App {
                 Msg::NoNewWindow => self.error = Some(self.i18n.t("new-window-failed")),
                 Msg::Purged(purged) => self.on_purged(&purged),
                 Msg::PhoneLeft(said) => self.on_phone_left(ctx, &said),
+                Msg::CutShort(names) => self.save_cut_told(&names),
                 Msg::Update(r) => self.on_update(r),
                 Msg::Devices(d) => self.on_devices(ctx, d),
                 Msg::Network(shares) => self.on_network(shares),
