@@ -68,7 +68,7 @@ struct Seen {
     packaged: bool,
     /// Running from inside its AppImage (`update::appimage`).
     appimage: bool,
-    /// Run from a folder `target`: built here, not installed.
+    /// Run from where a build puts it (`desktop_icon::dev_build`): built here, not installed.
     target: bool,
     /// Installed by Scoop (`update::scoop`), which unpacks the zip and updates it.
     scoop: bool,
@@ -117,7 +117,7 @@ fn this_copy() -> Option<Kind> {
             rpm: update::RPM,
             packaged: update::packaged(),
             appimage: update::appimage().is_some(),
-            target: std::env::current_exe().is_ok_and(|exe| exe.components().any(|c| c.as_os_str() == "target")),
+            target: std::env::current_exe().is_ok_and(|exe| crate::desktop_icon::dev_build(&exe)),
             scoop: update::scoop(),
         };
         kind_of(seen, update::Kind::detect().as_ref())
@@ -322,6 +322,14 @@ pub(crate) mod tests {
         assert_eq!(kind_of(windows, None), None);
         for seen in [Seen { rpm: true, ..linux }, Seen { packaged: true, ..linux }, Seen { appimage: true, ..linux }, windows] {
             assert_eq!(kind_of(Seen { target: true, ..seen }, Some(&update::Kind::Zip)), None);
+        }
+        // R18.1: a zip unpacked in a folder that happens to be named "target" is one of our packages; a build is not, nor
+        // the test copy, which does not update itself (`test_copy`).
+        let at = |exe: &str, updates| kind_of(Seen { target: crate::desktop_icon::dev_build(Path::new(exe)), ..windows }, updates);
+        assert_eq!(at("D:/target/EyeCanSee/eyecansee.exe", Some(&update::Kind::Zip)), Some(Kind::Zip));
+        assert_eq!(at("D:/target/EyeCanSee-prova/eyecansee.exe", None), None);
+        for built in ["target/release", "target/debug", "target/debug/deps", "target/dist", "target/prova", "target/x86_64-pc-windows-msvc/release"] {
+            assert_eq!(at(&format!("C:/dev/eyecansee/{built}/eyecansee.exe"), Some(&update::Kind::Zip)), None, "{built}");
         }
     }
 
