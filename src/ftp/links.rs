@@ -1,16 +1,23 @@
 //! What a folder holds, each link with what it leads to: the listings. Split from `ftp.rs` on
 //! 2027-01-02.
 
+use std::collections::HashMap;
+
 use suppaftp::{FtpError, Status};
 
 use super::listing::Item;
-use super::{Conn, Server, abs, after, error, waited};
+use super::{Conn, Server, abs, after, error, stopped, waited};
 use crate::source::{Error, Listing};
 
 /// Whether `e` is the server's own no, not an answer that never came: 421 is a connection closing, as
 /// for `broken`.
 fn refused(e: &FtpError) -> bool {
     matches!(e, FtpError::UnexpectedResponse(r) if r.status != Status::NotAvailable)
+}
+
+/// Whether `path` is an item of the folder `dir`, not one further down.
+fn directly_in(dir: &str, path: &str) -> bool {
+    path.strip_prefix(dir).is_some_and(|name| !name.trim_end_matches('/').contains('/'))
 }
 
 impl Server {
@@ -75,8 +82,23 @@ impl Server {
     /// The links the listing of `dir` showed, in place of those it showed before.
     fn saw_links(&self, dir: &str, links: Vec<String>) {
         let mut known = self.links.lock().unwrap();
-        known.retain(|l| l.strip_prefix(dir).is_none_or(|name| name.trim_end_matches('/').contains('/')));
+        known.retain(|l| !directly_in(dir, l));
         known.extend(links);
+    }
+
+    /// The paths that the listing of `dir` (`items`) gave to a link and to another item, in place of those
+    /// it gave before: the name of one of the two was not read whole (LISTLN). Each with the name to be
+    /// said (`stopped::odd_name`). Not the same name given twice to files alone: that path is theirs.
+    pub(super) fn saw_twice(&self, dir: &str, items: &[Item]) {
+        let mut named: HashMap<&str, Vec<&Item>> = HashMap::new();
+        for f in items.iter().filter(|f| !f.sure) {
+            named.entry(&f.name).or_default().push(f);
+        }
+        let mut twice = self.twice.lock().unwrap();
+        twice.retain(|path, _| !directly_in(dir, path));
+        for (name, same) in named.into_iter().filter(|(_, same)| same.len() > 1 && same.iter().any(|f| f.link)) {
+            twice.insert(format!("{dir}{name}"), stopped::odd_name(same.into_iter()).unwrap_or_else(|| name.to_string()));
+        }
     }
 
     /// Whether the folder or file `path` is a link, as the last listing of its folder showed:

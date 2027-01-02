@@ -47,6 +47,48 @@ fn an_arrow_is_named() {
     }
 }
 
+/// LISTLN: the file `x.jpg` beside the link `x.jpg -> y.jpg`, whose size does not tell its name: the
+/// folder shows two `x.jpg`, and a deletion for good of either, which deleted the file, stops and names
+/// the link. Not one of a file shown once, nor once the folder shows them apart. A move leaves it and says why.
+#[test]
+fn a_file_beside_a_link_read_as_it_stays() {
+    let (s, seen) = server(VSFTPD);
+    let (rt, op) = (tokio::runtime::Runtime::new().unwrap(), Store::Ftp(s));
+    let delete = |path: &str| rt.block_on(op.delete(path, crate::source::Deletion::Permanent));
+    let shown = || rt.block_on(op.list("arr-file/")).unwrap().files.into_iter().map(|f| f.path).collect::<Vec<_>>();
+    assert_eq!(shown(), ["arr-file/x.jpg", "arr-file/x.jpg"]);
+    let r = delete("arr-file/x.jpg");
+    println!("delete {r:?}; DELE {:?}", seen.deles.lock().unwrap());
+    assert!(!seen.deleted("arr-file", "x.jpg"), "the file was deleted, maybe in place of the link");
+    let e = r.unwrap_err();
+    assert!(seen.deles.lock().unwrap().is_empty());
+    assert_eq!(bar("it", &e), "Eliminazione fermata: in arr-file c'è «x.jpg -> y.jpg».\nSu questo server il nome si può confondere con un altro: c'è il rischio di eliminare qualcos'altro.");
+    assert_eq!(bar("en", &e), "Deletion stopped: arr-file contains “x.jpg -> y.jpg”.\nOn this server the name could be mistaken for another, and the wrong item could be deleted.");
+    // Another folder read meanwhile changes nothing; this one read again, the link renamed, does.
+    rt.block_on(op.list("lf-real/")).unwrap();
+    assert_eq!(delete("arr-file/x.jpg").unwrap_err(), e);
+    assert_eq!(delete("lf-real/long.jpg"), Ok(()));
+    rt.block_on(op.rename("arr-file/x.jpg -> y.jpg", "z.jpg")).unwrap();
+    assert_eq!(shown(), ["arr-file/x.jpg", "arr-file/z.jpg"]);
+    assert_eq!(delete("arr-file/x.jpg"), Ok(()));
+
+
+    // Cut in that folder, then pasted on this computer.
+    let (s, seen) = server(VSFTPD);
+    rt.block_on(s.list("arr-file/")).unwrap();
+    let dir = std::env::temp_dir().join(format!("eyecansee-why-arrow-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let local = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(dir.to_str().unwrap())).unwrap());
+    let clip = crate::transfer::Clip { op: Store::Ftp(s), base: "ftp://test-why-arrow/".into(), paths: vec!["arr-file/x.jpg".into()], cut: true, text: String::new() };
+    let p = Progress::default();
+    let (_, r) = rt.block_on(crate::transfer::run(&clip, &local, "test-local://", "", &std::collections::HashMap::new(), &p));
+    let (arrived, kept) = (dir.join("x.jpg").exists(), p.kept.load(std::sync::atomic::Ordering::Relaxed));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!((r, arrived, kept, p.kept_why.get()), (Ok(()), true, 1, Some(&e)));
+    assert!(seen.deles.lock().unwrap().is_empty(), "the original was deleted");
+}
+
 /// A folder that the listings do not tell from a link: its name, not that of the folder chosen.
 #[test]
 fn a_folder_or_link_is_named() {

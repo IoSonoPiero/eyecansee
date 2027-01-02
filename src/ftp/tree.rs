@@ -219,9 +219,14 @@ fn stayed(top: &str, dir: &str) -> Error {
 }
 
 impl Server {
-    /// Deletes a file, or a folder with everything inside it.
+    /// Deletes a file, or a folder with everything inside it. Not a file whose name the last listing of
+    /// its folder gave to a link too (`saw_twice`): which of the two was chosen cannot be told.
     pub async fn delete(&self, path: &str) -> Result<(), Error> {
         if !path.ends_with('/') {
+            let odd = self.twice.lock().unwrap().get(path).cloned();
+            if let Some(odd) = odd {
+                return Err(stopped::by_name(&parent(path), &odd));
+            }
             return self.remove(path, false).await;
         }
         self.delete_but(path, &[]).await.map(|_| ())
