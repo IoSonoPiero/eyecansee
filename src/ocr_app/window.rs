@@ -15,6 +15,7 @@ use super::{Target, draw};
 use crate::App;
 use crate::component::Addon;
 use crate::ocr_job::Choices;
+use crate::ocr_langs::Quality;
 #[cfg(feature = "pdf")]
 use crate::{ocr_job::Save, source::Deletion};
 
@@ -30,6 +31,8 @@ pub(super) struct Window {
     pub(super) pdf: bool,
     /// The settings' ones, kept there once the first button is pressed.
     pub(super) choices: Choices,
+    /// The quality it opened with; `None` once one is chosen by hand, which then stays.
+    pub(super) opened_with: Option<Quality>,
     pub(super) list: List,
     /// The engines missing.
     pub(super) engines: Vec<Addon>,
@@ -75,6 +78,7 @@ impl Window {
             target,
             pdf,
             list: List::new(&mut choices),
+            opened_with: Some(choices.quality),
             choices,
             engines: missing::engines(pdf),
             #[cfg(feature = "pdf")]
@@ -87,6 +91,18 @@ impl Window {
             to_trash: true,
             #[cfg(feature = "pdf")]
             asking: false,
+        }
+    }
+
+    /// On the only quality all the languages ticked are here in, or else on the one it opened with, until one is
+    /// chosen by hand. Not while a download of the window or a reading of the disk goes on: what is known
+    /// of the files is of before.
+    fn quality_there_is(&mut self) {
+        if let Some(quality) = self.opened_with
+            && self.going.is_none()
+            && !self.list.reads()
+        {
+            self.choices.quality = self.list.only_quality(&self.choices).unwrap_or(quality);
         }
     }
 
@@ -124,6 +140,7 @@ impl App {
             w.list.back();
         }
         w.list.follow(ctx, &self.downloads.languages, &mut w.choices, &self.i18n);
+        w.quality_there_is();
         let came = self.ocr_window_downloads(&mut w);
         #[cfg(feature = "pdf")]
         if !self.ocr_window_document(ctx, &mut w, back) {
