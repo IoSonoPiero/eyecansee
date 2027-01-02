@@ -246,6 +246,10 @@ pub(crate) struct Reading {
 
 const PANEL: Reading = Reading { fill: 0, head: HEAD, cost: READ_COST, rounds: ROUNDS };
 
+/// The same on this computer's disks and on a phone, where a read costs little: as a server's, it joined
+/// what is at the two ends of a page, and read the page (R35.1).
+const NEAR: Reading = Reading { cost: MIN_READ as u64, rounds: ROUNDS_NEAR, ..PANEL };
+
 /// The bytes the metadata panel reads of `path` (`size` bytes, from the listing): the parts its
 /// readers need, or the whole file when it is small, of a format without a plan, or on a phone
 /// that reads only from the start (`video_read::whole_only`).
@@ -266,7 +270,7 @@ pub(crate) async fn read_for(op: &Store, path: &str, size: u64, ram: u64) -> Res
         return op.read(path).await;
     }
     let near = matches!(op, Store::Mtp(_)) || (op.local_file(path).is_some() && !op.gvfs(path));
-    match pieces(op, path, size, Reading { rounds: if near { ROUNDS_NEAR } else { ROUNDS }, ..PANEL }).await {
+    match pieces(op, path, size, if near { NEAR } else { PANEL }).await {
         Some(bytes) => Ok(bytes),
         None => op.read(path).await,
     }
