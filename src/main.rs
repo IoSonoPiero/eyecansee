@@ -406,6 +406,7 @@ mod video_read;
 mod video_subs;
 mod video_tracks;
 mod viewer;
+mod viewer_input;
 mod watch;
 mod window_close;
 mod window_options;
