@@ -75,6 +75,8 @@ impl App {
         for item in items {
             let (path, to_trash) = (&item.0, item.1);
             self.marked.remove(path);
+            #[cfg(feature = "pdf")]
+            self.pdf.forget_place(path);
             let trash = format!("{}{}/", source::parent(path), source::TRASH_DIR);
             let dir = source::listed_in(path);
             self.listings.retain(|k, _| !(path.ends_with('/') && k.starts_with(path.as_str())) && !(to_trash && *k == trash));
@@ -252,6 +254,13 @@ impl App {
         // Its own size follows it too: the zoom's percentages count it (D11 of 16/12).
         if let Some(size) = self.own_sizes.remove(old) {
             self.own_sizes.insert(new.to_string(), size);
+        }
+        // A PDF stays where it was read, not where another one with that name was.
+        #[cfg(feature = "pdf")]
+        {
+            let place = self.pdf.places.remove(old);
+            [old, new].iter().for_each(|p| self.pdf.forget_place(p));
+            self.pdf.places.extend(place.map(|p| (new.to_string(), p)));
         }
         if old.ends_with('/') {
             self.listings.retain(|k, _| !k.starts_with(old));

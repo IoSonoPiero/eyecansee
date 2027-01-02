@@ -288,8 +288,13 @@ impl App {
         }
         // Before the folders: the viewer finds its file by the list there is now.
         #[cfg(feature = "pdf")]
-        if rec.saved {
-            rec.entries.iter().for_each(|e| self.pdf_pages_stale(&rec.to_base, &e.to_path));
+        for e in &rec.entries {
+            if rec.saved {
+                self.pdf_pages_stale(&rec.to_base, &e.to_path);
+            } else {
+                // What was pasted is gone, and what it had replaced may be back.
+                self.pdf.forget_place(&e.to_path);
+            }
         }
         self.reread_undone(&rec);
         if rec.saved {
@@ -650,12 +655,17 @@ pub(crate) mod tests {
         h.key_with(Key::Z, Modifiers::COMMAND);
         assert!(!h.app.undoing_files() && matches!(h.app.files_undo.last, Last::Local(_)), "undone behind a message");
         h.app.notice = None;
+        // As if the copy were a PDF zoomed in (PDFZOOM): gone with the undo, its zoom is for no other.
+        #[cfg(feature = "pdf")]
+        h.app.pdf.places.insert(format!("{here}dest/a.png"), Default::default());
         // Audit 30/12 N51.d1 (D530): Ctrl + Shift + Z is Redo elsewhere: in the grid it undoes nothing.
         h.key_with(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
         assert!(!h.app.undoing_files() && matches!(h.app.files_undo.last, Last::Local(_)) && h.app.status.status_note.is_none(), "undone with Ctrl + Shift + Z");
         h.key_with(Key::Z, Modifiers::COMMAND);
         h.until(|app| !app.undoing_files() && app.status.status_note.is_some(), "the undo done");
         assert!(!dir.join("dest/a.png").exists() && dir.join("a.png").exists());
+        #[cfg(feature = "pdf")]
+        assert!(h.app.pdf.places.is_empty(), "the zoom of the copy kept for another file");
         let data = std::path::PathBuf::from(std::env::var("XDG_DATA_HOME").unwrap());
         assert!(data.join("Trash/files/a.png").exists(), "the copy in the trash of the run");
     }

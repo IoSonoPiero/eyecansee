@@ -232,6 +232,8 @@ impl App {
         self.motion.read.clear();
         (self.pano.view, self.pano.read) = Default::default();
         self.frames.place_left();
+        #[cfg(feature = "pdf")]
+        self.pdf.places.clear();
     }
 
     pub(crate) fn maintain(&mut self) {

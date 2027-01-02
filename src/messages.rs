@@ -529,6 +529,9 @@ impl App {
                 self.delete_restore.restore_busy = false;
                 self.listings.retain(|k, _| !(to.ends_with('/') && k.starts_with(&to)));
                 self.remove_item(&path, false);
+                // Maybe in place of another.
+                #[cfg(feature = "pdf")]
+                self.pdf.forget_place(&to);
                 self.relist(source::parent(&to));
             }
             (path, Err(("error-exists", there))) => {
@@ -598,6 +601,8 @@ impl App {
         let to = crate::navigation::shown(&base, &dir);
         self.undo_after_paste(&p);
         self.moved_away(&base, &gone);
+        #[cfg(feature = "pdf")]
+        self.pdf.pasted(&p.made.lock().unwrap(), r.is_err().then_some(&*dir));
         if base == self.base {
             self.remove_items(&gone.iter().map(|path| (path.clone(), false)).collect::<Vec<_>>());
             // The open folder, if inside the destination, is read again instead of dropped: dropped,

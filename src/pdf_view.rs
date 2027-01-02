@@ -55,6 +55,18 @@ impl State {
     pub(crate) fn clear(&mut self) {
         self.docs.clear();
     }
+
+    /// The item at `path` is there no more, or is another one: a PDF there, or in it if a folder, opens
+    /// as any other, not where the viewer was in the old one (PDFZOOM).
+    pub(crate) fn forget_place(&mut self, path: &str) {
+        self.places.retain(|p, _| p != path && !(path.ends_with('/') && p.starts_with(path)));
+    }
+
+    /// `forget_place` of what a paste `made`, maybe in place of others; one `stopped` in a folder does
+    /// not say which files it had replaced there.
+    pub(crate) fn pasted(&mut self, made: &[String], stopped: Option<&str>) {
+        made.iter().map(String::as_str).chain(stopped).for_each(|p| self.forget_place(p));
+    }
 }
 
 /// A PDF read for the viewer: its file and pages, the pages drawn and what the column asks.
@@ -603,6 +615,65 @@ mod tests {
         h.app.activate(1);
         h.until(|a| a.zoom_of == a.viewing && a.pdf.places.contains_key(&b), "the new PDF shown");
         assert_eq!(h.app.pdf.places[&b].zoom, None);
+    }
+
+    /// PDFZOOM: the same when the new PDF comes by a paste or a rename, and when its folder was deleted,
+    /// the trash gave it back or another place has the same path. A PDF renamed keeps its own zoom.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_pdf_gone_leaves_its_zoom_to_no_other() {
+        if own_folder("pdf_view::tests::a_pdf_gone_leaves_its_zoom_to_no_other") {
+            return;
+        }
+        let mut h = Harness::new(&folder("pdf-gone", &["a.png"]));
+        h.until(|a| a.files().len() == 1, "the folder listed");
+        let path = |h: &Harness, name: &str| format!("{}{name}", h.app.dir);
+        let (b, c, sub) = (path(&h, "b.pdf"), path(&h, "c.pdf"), path(&h, "sub/"));
+        let inside = format!("{sub}b.pdf");
+        let zoomed = |h: &mut Harness, paths: &[&String]| {
+            h.app.pdf.places.clear();
+            for p in paths {
+                h.app.pdf.places.insert(p.to_string(), crate::pdf_column::Place { zoom: Some(4.0), ..Default::default() });
+            }
+        };
+        let kept = |h: &Harness| {
+            let mut kept: Vec<String> = h.app.pdf.places.keys().cloned().collect();
+            kept.sort();
+            kept
+        };
+
+        zoomed(&mut h, &[&b, &c, &inside]);
+        h.app.remove_item(&b, true);
+        assert_eq!(kept(&h), [c.clone(), inside.clone()], "deleted or moved away");
+        h.app.remove_item(&sub, true);
+        assert_eq!(kept(&h), [c.as_str()], "its folder deleted");
+
+        zoomed(&mut h, &[&b, &inside]);
+        h.app.renamed(&b, &c);
+        assert_eq!(kept(&h), [c.clone(), inside.clone()], "renamed: with its zoom");
+        h.app.renamed(&b, &c);
+        assert_eq!(kept(&h), [inside.as_str()], "another one renamed to that name");
+        h.app.renamed(&sub, &path(&h, "other/"));
+        assert!(kept(&h).is_empty(), "its folder renamed: {:?}", kept(&h));
+
+        for (made, r, left) in [(&b, Ok(()), vec![c.clone(), inside.clone()]), (&sub, Ok(()), vec![b.clone(), c.clone()]), (&b, Err(("error-cancelled", String::new())), vec![])] {
+            zoomed(&mut h, &[&b, &c, &inside]);
+            let p = std::sync::Arc::new(crate::transfer::Progress::default());
+            p.made.lock().unwrap().push(made.clone());
+            h.app.transfer = Some((p, false, h.app.base.clone(), h.app.dir.clone()));
+            h.app.tx.send(crate::loader::Msg::Pasted(Vec::new(), r)).unwrap();
+            h.until(|a| a.transfer.is_none(), "the paste ended");
+            assert_eq!(kept(&h), left, "pasted: {made}");
+        }
+
+        zoomed(&mut h, &[&b, &c]);
+        h.app.tx.send(crate::loader::Msg::Restored(format!("{}b.pdf", path(&h, ".EyeCanSee-trash/")), Ok(b.clone()))).unwrap();
+        h.until(|a| a.pdf.places.len() < 2, "put back from the trash");
+        assert_eq!(kept(&h), [c.as_str()]);
+
+        h.app.open_source(&h.ctx.clone(), "ftp://127.0.0.1:1/made-up/");
+        h.until(|a| a.base.starts_with("ftp://"), "another place");
+        assert!(kept(&h).is_empty(), "another place, with the same paths");
     }
 
     /// Audit 30/12 E.25: from a PDF to the photo before it, the pages drawn go, as they do going to
