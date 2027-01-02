@@ -1,4 +1,4 @@
-# Tip "Add-ons": Tools > Options… > Add-ons, the four add-ons offered for download: the engines are
+# Tip "Add-ons": Tools > Options… > Add-ons, the five add-ons offered for download: the engines are
 # set to the downloaded ones and the demo home has none, so the picture does not show what the
 # computer it is taken on has. Over a photo opened and made small, that the window hides: only the
 # plain background of the viewer around it.
@@ -10,6 +10,6 @@ width 640
 2.8 key Minus
 3 key Minus
 3.5 act options
-4 click 292 579
+4 click 292 597
 6 shot addons 173 160 853 480
 6.5 end
