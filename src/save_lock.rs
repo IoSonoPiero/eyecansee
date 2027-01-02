@@ -7,6 +7,8 @@
 //! left is tidied up at the next listing, as before. The lock files stay when a save is done:
 //! removed, a window starting to save the same image in that moment locked a file of no name, and
 //! its save was not told (audit 8/12 R2.2). They are emptied at the start of a window alone (`tidy`).
+//! The private test copy may run beside the published app, each with a cache folder of its own: these
+//! locks are in that of the published app for both (`dir`, DUECOPIE).
 //!
 //! On a server, and on a share of the network, the lock is held too, with a mark beside it that a job
 //! ended takes away: a mark no window holds the lock of is of a job of this computer cut short, and
@@ -329,10 +331,11 @@ pub(crate) fn waited_for(dir: &str) -> bool {
 }
 
 /// At the start of a window alone (`temp_file::remove_old_copies`): the lock files of the saves
-/// made so far. The folder stays: a window starting meanwhile would make it again.
+/// made so far. The folder stays: a window starting meanwhile would make it again. Not one held: the other
+/// copy of the app may be saving (`dir`).
 pub(crate) fn tidy() {
-    if let Some(dir) = crate::thumbcache::cache_dir() {
-        tidy_in(&dir.join("saving"));
+    if let Some(dir) = dir() {
+        tidy_in(&dir);
     }
 }
 
@@ -340,8 +343,18 @@ fn tidy_in(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     // The marks stay (`cut_short`): a folder is listed after this.
     for entry in entries.flatten().filter(|e| e.path().extension().is_none_or(|e| e == ALONE)) {
-        let _ = std::fs::remove_file(entry.path());
+        // ponytail: one that the other copy has opened and not locked yet, a matter of microseconds, is removed all the same
+        // (R2.2): `proc_lock` would have to ask, once it has the lock, whether the file still has its name.
+        let held = crate::proc_lock::hold_alone(&entry.path());
+        if held.is_ok() {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
+}
+
+/// The folder of the locks and of the marks, the same for the published app and for the test copy.
+fn dir() -> Option<PathBuf> {
+    Some(crate::thumbcache::common_dir()?.join("saving"))
 }
 
 /// Whether a window is saving `file`, an image of this computer (`saving`, this window's too).
@@ -436,7 +449,7 @@ fn on_phone(phone: &crate::mtp::Phone, path: &str) -> Option<PathBuf> {
 /// The name of an item of `dir` of `op` that a job of this computer cut short left under a hidden
 /// name: the one, among those the marks hold, that `is` it.
 pub(crate) fn left_name(op: &Store, dir: &str, is: impl Fn(&str) -> bool) -> Option<String> {
-    let marks = std::fs::read_dir(crate::thumbcache::cache_dir()?.join("saving")).ok()?;
+    let marks = std::fs::read_dir(self::dir()?).ok()?;
     marks.flatten().map(|e| e.path()).filter(|m| m.extension().is_some_and(|e| e == "aside")).find_map(|m| {
         // No name has a "/": after it, what `over` says.
         let own = std::fs::read_to_string(&m).ok()?.split('/').next()?.to_string();
@@ -444,11 +457,11 @@ pub(crate) fn left_name(op: &Store, dir: &str, is: impl Fn(&str) -> bool) -> Opt
     })
 }
 
-/// `saving/<digest of the path>` in the cache folder, the same for every window.
+/// `saving/<digest of the path>` in the cache folder (`dir`), the same for every window.
 fn lock_path(file: &Path) -> Option<PathBuf> {
     let digest = ring::digest::digest(&ring::digest::SHA256, file.to_string_lossy().as_bytes());
     let name: String = digest.as_ref()[..16].iter().map(|b| format!("{b:02x}")).collect();
-    Some(crate::thumbcache::cache_dir()?.join("saving").join(name))
+    Some(dir()?.join(name))
 }
 
 #[cfg(test)]
@@ -646,6 +659,41 @@ mod tests {
         assert_eq!(names(), ["a.jpg", "b.jpg"], "tidied up once it is done");
         drop(copies);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// DUECOPIE: the published app saves a photo while the test copy, which has a cache folder of its own, starts
+    /// and opens its folder: the new file being written stays. It goes once that save is no more.
+    #[test]
+    fn a_save_of_the_other_copy_left_alone() {
+        if let Some(root) = std::env::var_os(crate::thumbcache::TEST_OTHER_COPY) {
+            let op = Store::Dal(Operator::new(services::Fs::default().root(&root.to_string_lossy())).unwrap());
+            tidy();
+            tokio::runtime::Runtime::new().unwrap().block_on(op.list("p/")).unwrap();
+            return;
+        }
+        let (root, op) = disk("two-copies", "p");
+        let new = root.join("p/.a.jpg.eyecansee-new");
+        std::fs::write(root.join("p/a.jpg"), b"a").unwrap();
+        std::fs::write(&new, b"made up, half of it").unwrap();
+        let save = saving(&op, vec!["p/a.jpg".into()]);
+        let one = alone(&op, "p/a.jpg").unwrap();
+        let other_opened = || {
+            let mut copy = std::process::Command::new(std::env::current_exe().unwrap());
+            copy.args(["--exact", "save_lock::tests::a_save_of_the_other_copy_left_alone", "--test-threads=1"]);
+            copy.env(crate::thumbcache::TEST_CACHE, crate::thumbcache::cache_dir().unwrap().parent().unwrap());
+            let ran = copy.env(crate::thumbcache::TEST_OTHER_COPY, &root).output().unwrap();
+            assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stdout));
+        };
+        other_opened();
+        let left = new.exists();
+        // The second time its locks are not taken away by the start of the other one.
+        other_opened();
+        let again = new.exists();
+        drop((save, one));
+        other_opened();
+        let after = new.exists();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!((left, again, after), (true, true, false));
     }
 
     /// Audit 8/12 R2.2: a window starts saving an image (its lock file opened, not yet locked) just

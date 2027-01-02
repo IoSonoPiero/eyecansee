@@ -32,6 +32,11 @@ pub(crate) fn dir_in(base: &std::path::Path) -> PathBuf {
 #[cfg(test)]
 pub(crate) const TEST_CACHE: &str = "EYECANSEE_TEST_CACHE";
 
+/// Tests: set on a copy of the test program that stands for the private test copy (`test_copy`), whose cache is another
+/// folder beside the one of the published app.
+#[cfg(test)]
+pub(crate) const TEST_OTHER_COPY: &str = "EYECANSEE_TEST_OTHER_COPY";
+
 /// The app's cache folder (`~/.cache/eyecansee`, `%LOCALAPPDATA%\eyecansee`, the test copy's own),
 /// made if missing: the thumbnails, and the copies of the files opened from phones and servers
 /// (`open_copy`).
@@ -53,15 +58,24 @@ pub(crate) fn cache_dir() -> Option<&'static PathBuf> {
                 .map(PathBuf::from)
                 .or_else(|| std::env::home_dir().map(|h| h.join(".cache")))
         };
-        made_in(&base?)
+        #[cfg(test)]
+        if std::env::var_os(TEST_OTHER_COPY).is_some() {
+            return made(base?.join("the other copy"));
+        }
+        made(dir_in(&base?))
     })
     .as_ref()
 }
 
-/// `dir_in`, made if missing, for the user only (audit 30/12 N43.2): on Linux the folder that holds it may be
+/// `cache_dir` of the published app, for its test copy too, which may run beside it: what both must see (DUECOPIE).
+pub(crate) fn common_dir() -> Option<&'static PathBuf> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| made(cache_dir()?.with_file_name("eyecansee"))).as_ref()
+}
+
+/// `dir`, made if missing, for the user only (audit 30/12 N43.2): on Linux the folder that holds it may be
 /// open to all.
-fn made_in(base: &std::path::Path) -> Option<PathBuf> {
-    let dir = dir_in(base);
+fn made(dir: PathBuf) -> Option<PathBuf> {
     let mut new = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
@@ -935,7 +949,7 @@ mod tests {
                 files.iter().for_each(|f| set(&dir_in(&base).join(f), 0o644));
                 set(&dir_in(&base), 0o755);
             }
-            let dir = made_in(&base).unwrap();
+            let dir = made(dir_in(&base)).unwrap();
             let conn = open_at(&dir.join("thumbs.db")).unwrap();
             let modes = files.map(|f| mode(&dir.join(f)));
             assert_eq!((mode(&base), mode(&dir), modes), (0o755, 0o700, [0o600; 3]), "there before: {before}");

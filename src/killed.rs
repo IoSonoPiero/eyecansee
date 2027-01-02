@@ -119,7 +119,7 @@ impl Op {
             assert!(ran.killed || ran.ok, "{}: neither killed nor done at {stop}", self.test);
             let left = tree(&dir);
             if self.untold.is_some() {
-                let notes = crate::thumbcache::cache_dir().unwrap().join("saving");
+                let notes = crate::thumbcache::common_dir().unwrap().join("saving");
                 std::fs::create_dir_all(&notes).unwrap();
                 std::fs::remove_dir_all(notes).unwrap();
             }
