@@ -153,8 +153,8 @@ fn the_whole_new_file_takes_the_name() {
         ("just made", "b.jpg", true, date(), date(), "new"),
         ("a sidecar", "c.jpg.xmp", true, date() + secs(60), date() + secs(50), "new"),
         ("a sidecar just made", "d.jpg.xmp", true, date(), date(), "new"),
-        ("pasted with its date, later than now", "e.jpg", true, date() + secs(60), ahead, "new"),
         ("a new file written later", "f.jpg", true, date() + secs(60), date() + secs(90), ""),
+        ("written later, by a clock that was ahead", "e.jpg", true, date() + secs(60), ahead, ""),
         ("of the user", "g.jpg", false, date() + secs(60), date() + secs(50), ""),
     ];
     for (what, own, trashed, sent, written, then) in cases {
@@ -171,6 +171,79 @@ fn the_whole_new_file_takes_the_name() {
         assert!(!trashed || std::fs::read(&held).unwrap() == b"made up", "{what}");
         assert!(!run.join(format!("work/.{own}.eyecansee-new")).exists(), "{what}: left hidden");
     }
+}
+
+/// GARAVUOTO: the empty file is taken away by another hand in the moment a save, a paste or a deletion removes it: gone
+/// is gone, and each goes on.
+#[test]
+fn an_empty_file_gone_meanwhile_stops_nothing() {
+    if own_folder("trash::system::left_tests::an_empty_file_gone_meanwhile_stops_nothing") {
+        return;
+    }
+    let (run, op, rt) = disk("vfat");
+    // A file is exchanged when it cannot be copied.
+    steps::never(&run, "copied", libc::ENOSPC);
+    let mut wrong = Vec::new();
+    for (own, then) in [("save.jpg", Some("new")), ("paste.jpg", Some("new")), ("deletion.jpg", None)] {
+        let item = run.join("work").join(own);
+        dated(&item, "made up", date());
+        let there = item.clone();
+        steps::then(&item, "removed", move || std::fs::remove_file(&there).unwrap());
+        let done = rt.block_on(async {
+            match own {
+                "save.jpg" => crate::replace::replace(&op, own, b"new".to_vec(), Deletion::SystemTrash).await.map(drop),
+                "paste.jpg" => crate::replace::write_replacing(&op, own, 3, crate::replace::whole(b"new".to_vec()), Some(true), Some(Deletion::SystemTrash), None).await.map(drop),
+                _ => op.delete(own, Deletion::SystemTrash).await,
+            }
+        });
+        let now = std::fs::read_to_string(&item).ok();
+        if done != Ok(()) || now.as_deref() != then {
+            wrong.push(format!("{own}: {done:?}, there {now:?}"));
+        }
+        assert_eq!(std::fs::read(run.join("data/Trash/files").join(own)).unwrap(), b"made up", "{own}");
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// GARAVUOTO: another reading of the folder found the empty file, and takes it away only once the paste has given the
+/// name to the new one: that one stays.
+#[test]
+fn a_reading_of_the_folder_never_takes_the_new_file() {
+    if own_folder("trash::system::left_tests::a_reading_of_the_folder_never_takes_the_new_file") {
+        return;
+    }
+    use std::sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}, mpsc::channel};
+    const LONG: Duration = Duration::from_secs(60);
+    let (run, op, rt) = disk("vfat");
+    steps::never(&run, "copied", libc::ENOSPC);
+    let item = run.join("work/x.jpg");
+    dated(&item, "made up", date());
+    let (reading, here) = channel();
+    let (pasted, over) = channel();
+    let (here, over, reader) = (Mutex::new(here), Mutex::new(over), Arc::new(Mutex::new(None)));
+    let (there, thread, turn) = (item.clone(), reader.clone(), AtomicUsize::new(0));
+    steps::then(&item, "removed", move || match turn.fetch_add(1, Ordering::SeqCst) {
+        // The paste: the folder is read now, up to where it removes the empty one, or to its end.
+        0 => {
+            let (there, reading) = (there.clone(), reading.clone());
+            *thread.lock().unwrap() = Some(std::thread::spawn(move || {
+                super::left::clear(&[there]);
+                let _ = reading.send(());
+            }));
+            here.lock().unwrap().recv_timeout(LONG).expect("the folder is still being read");
+        }
+        // The reading: the paste ends first.
+        1 => {
+            reading.send(()).unwrap();
+            over.lock().unwrap().recv_timeout(LONG).expect("the paste does not end");
+        }
+        _ => {}
+    });
+    let done = rt.block_on(crate::replace::write_replacing(&op, "x.jpg", 3, crate::replace::whole(b"new".to_vec()), Some(true), Some(Deletion::SystemTrash), None));
+    let _ = pasted.send(());
+    reader.lock().unwrap().take().expect("the folder was not read").join().unwrap();
+    assert!(done.is_ok(), "{:?}", done.err());
+    assert_eq!(std::fs::read_to_string(&item).ok().as_deref(), Some("new"));
 }
 
 /// On a disk that is not FAT nothing goes, and nothing is written.
