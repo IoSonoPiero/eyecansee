@@ -383,10 +383,11 @@ impl Server {
     /// (ProFTPD never has one in MLSD; one put in the trash with its folder, relative, breaks
     /// there). Those that LIST shows go (DELE takes the link, never what it leads to) and it is
     /// tried again. Still refused (with `ShowSymlinks off` no listing shows them), it stays, the
-    /// first of them in `stays`, and the deletion goes on.
+    /// first of them in `stays`, and the deletion goes on. Refused because it is no longer there, it went.
     async fn remove_emptied(&self, path: &str, stays: &Stays) -> Result<bool, Error> {
         match self.remove_dir(path).await {
             Ok(()) => return Ok(true),
+            Err((NOT_FOUND, _)) if !self.still_there(path).await? => return Ok(true),
             Err((NOT_FOUND, _)) => {}
             Err(e) => return Err(e),
         }
@@ -400,6 +401,7 @@ impl Server {
         }
         match self.remove_dir(path).await {
             Ok(()) => Ok(true),
+            Err((NOT_FOUND, _)) if !self.still_there(path).await? => Ok(true),
             Err((NOT_FOUND, _)) => {
                 log!("ftp: {path:?} stays: not empty, and no listing shows what it holds");
                 stays.lock().unwrap().get_or_insert_with(|| path.to_string());
@@ -407,6 +409,11 @@ impl Server {
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// Whether the folder `path` is there: the server enters it, or the folder holding it lists its name.
+    async fn still_there(&self, path: &str) -> Result<bool, Error> {
+        Ok(self.told_dir(path).await? || self.names(&parent(path)).await?.contains(name(path)))
     }
 
     /// The links of `dir` that LIST shows, hidden ones too where it has `-a`, and that lead

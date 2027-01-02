@@ -87,6 +87,19 @@ fn ftpdel_a_folder_stays_with_a_link_no_listing_shows() {
     assert_eq!(one_folder("rb-off"), [(out, vec!["o.jpg"]), (tr, vec!["t.jpg", "live"])]);
 }
 
+/// FTPDEL: a folder that the server refuses to remove, and that is no longer there, is not said to stay,
+/// whether it held a broken link or not.
+#[test]
+fn ftpdel_a_folder_gone_is_not_said_to_stay() {
+    let (target, seen) = fake::start();
+    let op = Store::Ftp(Server::shared(target));
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    for folder in ["told-no", "told-no-link"] {
+        assert_eq!(rt.block_on(op.delete(&format!("rb/{folder}/"), Deletion::Permanent)), Ok(()), "{folder}");
+        assert!(seen.deleted("rb", folder), "{folder} is there");
+    }
+}
+
 /// What the bar says of a folder that stays, and of the trash itself with nothing else in it.
 #[test]
 fn ftprb_what_stays_is_said() {

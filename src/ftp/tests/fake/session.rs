@@ -368,6 +368,11 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
             // Done, and the connection closed instead of the answer.
             "DELE" | "RMD" if path.starts_with("/unsaid") && seen.delete(path, command.eq_ignore_ascii_case("RMD")) => return Ok(()),
             "DELE" => say(dele(seen, path))?,
+            // Done, and refused all the same.
+            "RMD" if path.starts_with("/rb/told-no") => {
+                seen.delete(path, true);
+                say("550 No such directory")?;
+            }
             "RMD" => say(if seen.delete(path, true) { "250 deleted" } else { "550 Directory not empty" })?,
             _ => say("500 unknown command")?,
         }
