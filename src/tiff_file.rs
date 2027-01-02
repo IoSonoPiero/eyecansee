@@ -201,6 +201,35 @@ pub(crate) fn without_orientation(bytes: &[u8]) -> Option<(Vec<u8>, Orientation)
     Some((flat, own))
 }
 
+/// The TIFF `bytes`, when the picture its header points at is in one strip said to be of 0 bytes, as some old programs
+/// wrote it, with that strip up to the end of the file, as libtiff takes it.
+pub(crate) fn strip_to_the_end(bytes: &[u8]) -> Option<Vec<u8>> {
+    const SHORT: u64 = 3;
+    const LONG: u64 = 4;
+    let kind = Kind::of(bytes)?;
+    let table = usize::try_from(kind.number(bytes.get(kind.first())?)).ok()?;
+    let entries = table.checked_add(kind.count_size())?;
+    let n = kind.number(bytes.get(table..entries)?).min(MOST_ENTRIES) as usize;
+    // Where the entry of a tag of one number is, where that number, and the number.
+    let one = |tag: u16| {
+        let e = (0..n).map(|e| entries + e * kind.entry_size()).find(|e| bytes.get(*e..e + 2).is_some_and(|b| kind.number(b) == u64::from(tag)))?;
+        let value = e + 4 + kind.offset_size();
+        let size = match kind.number(bytes.get(e + 2..e + 4)?) {
+            SHORT => 2,
+            LONG => 4,
+            _ => kind.offset_size(),
+        };
+        (kind.number(bytes.get(e + 4..value)?) == 1).then_some((e, value, kind.number(bytes.get(value..value + size)?)))
+    };
+    let (_, _, start) = one(rewrite::STRIP_OFFSETS)?;
+    let (entry, value, _) = one(rewrite::STRIP_COUNTS).filter(|(.., count)| *count == 0)?;
+    let left = kind.bytes((bytes.len() as u64).checked_sub(start)?, 4)?;
+    let mut file = bytes.to_vec();
+    file[entry + 2..entry + 4].copy_from_slice(&kind.bytes(LONG, 2)?);
+    file.get_mut(value..value + 4)?.copy_from_slice(&left);
+    Some(file)
+}
+
 /// How the numbers of a TIFF are written: its byte order, and a BigTIFF or not.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Kind {
