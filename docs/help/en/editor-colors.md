@@ -52,6 +52,7 @@ The button after the colours shows the last colour taken. Open it for the list o
 - Click a value to copy it as it is written: hex, RGB or HSL.
 - **Border**, **Fill**, **Letters**: use the colour there. With a single colour there is **Use**.
 - **Clear** takes all the colours off the list.
+- With the keyboard: **Enter** on the button opens the list, **Tab** and **Shift + Tab** go through it, **Enter** copies the value or uses the colour, **Esc** closes the list.
 
 ## Colours from anywhere on the screen
 

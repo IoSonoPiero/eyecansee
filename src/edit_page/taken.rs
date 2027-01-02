@@ -78,7 +78,9 @@ fn list(ui: &mut egui::Ui, w: &mut Window, style: &mut Style, kind: Kind, i18n: 
                         Some(label) => (label, i18n.t(use_name(kind, target))),
                         None => (i18n.t("edit-use"), i18n.t("edit-use")),
                     };
-                    if ui.button(label).accessible_name(&name).on_hover_text(name).clicked() {
+                    // The eyes have the colour beside it; a screen reader is told which it is.
+                    let said = format!("{name}, {}", crate::eyedropper::codes(colour).lines().next().unwrap_or_default());
+                    if ui.button(label).accessible_name(said).on_hover_text(name).clicked() {
                         used = Some((target, colour));
                     }
                 }

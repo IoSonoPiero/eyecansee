@@ -334,8 +334,10 @@ const MENU_BAR: &str = "menu-bar-rect";
 /// it only closes it, as with the menus of GTK (Nautilus): it used to reach what was under the
 /// pointer too, and a click on a file to close the menu left that file alone selected (L26 of
 /// 2026-11-21). A right click outside it too: it no longer opens the menu of what is under it. On the raw input, before egui sees
-/// it: the press is dropped with its release, and the menus are closed here. Tab is dropped
-/// too: it would have moved the selection between the tree and the grid under the menu.
+/// it: the press is dropped with its release, and the menus are closed here. Tab and Shift+Tab are
+/// the arrows down and up of a menu opened from a button that has the keyboard, which go through its items
+/// and round: they did nothing, and the list of the colours taken seemed out of reach (COLTAS). With nothing
+/// that has it they are dropped: they would move the selection between the tree and the grid under the menu.
 pub(crate) fn menu_clicks(ctx: &egui::Context, raw: &mut egui::RawInput) {
     let id = egui::Id::unique("menu-clicks-dropped");
     let mut dropped: Vec<egui::PointerButton> = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
@@ -343,7 +345,8 @@ pub(crate) fn menu_clicks(ctx: &egui::Context, raw: &mut egui::RawInput) {
     // Taken away: the editor and the full screen have no bar.
     let bar = ctx.data_mut(|d| d.remove_temp::<Option<egui::Rect>>(egui::Id::unique(MENU_BAR))).flatten();
     let mut close = false;
-    raw.events.retain(|e| match e {
+    let item = open && ctx.egui_wants_keyboard_input() && !ctx.text_edit_focused();
+    raw.events.retain_mut(|e| match e {
         egui::Event::PointerButton { pos, button, pressed: true, .. } => {
             // A press let through: an earlier release lost (outside the window) no longer counts.
             dropped.retain(|b| b != button);
@@ -358,6 +361,11 @@ pub(crate) fn menu_clicks(ctx: &egui::Context, raw: &mut egui::RawInput) {
         egui::Event::PointerButton { button, pressed: false, .. } if dropped.contains(button) => {
             dropped.retain(|b| b != button);
             false
+        }
+        egui::Event::Key { key: key @ egui::Key::Tab, modifiers, .. } if item && (modifiers.is_none() || modifiers.shift_only()) => {
+            *key = if modifiers.shift { egui::Key::ArrowUp } else { egui::Key::ArrowDown };
+            *modifiers = egui::Modifiers::NONE;
+            true
         }
         egui::Event::Key { key: egui::Key::Tab, .. } => !open,
         _ => true,
