@@ -16,6 +16,7 @@ use crate::thumb_queue::{ThumbQueue, maintain, thumb_worker};
 use crate::{decode, thumbcache, transfer};
 use crate::video_read::{slow_video, video_input_copied, video_still, SLOW};
 
+mod cad_stop;
 mod delete;
 mod delete_together;
 mod delete_told;
@@ -86,6 +87,7 @@ pub struct Loader {
     /// One for all the loaders (`GENERATION`).
     generation: Arc<AtomicU64>,
     full: Arc<Semaphore>,
+    cad: cad_stop::Reads,
     queue: Arc<Mutex<ThumbQueue>>,
     wake: Arc<Notify>,
     /// The folders a Restore all read, from one item to the next (`trash_folders::Run`).
@@ -113,6 +115,7 @@ impl Loader {
             ctx,
             generation: GENERATION.clone(),
             full: Arc::new(Semaphore::new(FULL_AT_ONCE)),
+            cad: Arc::default(),
             queue: Arc::default(),
             wake: Arc::default(),
             restoring: Arc::default(),
@@ -399,11 +402,12 @@ impl Loader {
     pub fn load_full(&self, generation: u64, index: usize, path: String, listed: Option<File>, wanted: crate::view_memory::Wanted) {
         let (op, tx, ctx, anyway) = (self.op.clone(), self.tx.clone(), self.ctx.clone(), crate::view_memory::opens(&self.base, &path, wanted));
         let base = self.base.clone();
-        let current = self.generation.clone();
+        let (current, stop) = (self.generation.clone(), self.stop_of(index, &path));
+        let left = move || stop.load(Ordering::Relaxed) || current.load(Ordering::Relaxed) != generation;
         let permits = self.full.clone();
         self.rt.spawn(async move {
             let _permit = permits.acquire_owned().await;
-            if current.load(Ordering::Relaxed) != generation {
+            if left() {
                 return;
             }
             // A video is not read whole: libmpv opens it.
@@ -419,7 +423,7 @@ impl Loader {
                 #[cfg(feature = "pdf")]
                 _ if decode::is_pdf(&path) => pdf_load::first_page(&op, &base, &path, listed.as_ref(), &tx, &ctx).await,
                 _ => {
-                    let (tx, ctx) = (tx.clone(), ctx.clone());
+                    let (tx, ctx, left) = (tx.clone(), ctx.clone(), left.clone());
                     let (sibling, local) = (siblings(op.clone(), path.clone()), crate::occt::local(&op, &path));
                     match crate::view_memory::read(&op, &path, listed.as_ref(), crate::view_memory::Use::View, anyway).await {
                         Ok(bytes) => tokio::task::spawn_blocking(move || {
@@ -450,7 +454,8 @@ impl Loader {
                                 let _ = tx.send(Msg::Pano(path.clone(), crate::pano::detect(&bytes)));
                                 return paged(&base, &path, bytes, (wanted, anyway), &tx);
                             }
-                            let mesh = Arc::new(crate::occt::from_file(local, || crate::model::parse_with(&bytes, &path, &sibling))?);
+                            let parse = || crate::occt::from_file(local, || crate::model::parse_with(&bytes, &path, &sibling));
+                            let mesh = Arc::new(crate::occt_engine::stopping_when(left, parse)?);
                             // Shown only until the viewer's graphics card takes over (and in the slideshow):
                             // small, so that preparing the neighbours does not take every core while turning.
                             let image = crate::render3d::render(&mesh, &Default::default(), 960, 720, 2);
@@ -464,6 +469,10 @@ impl Loader {
                     }
                 }
             };
+            // A CAD model stopped (`cad_stop`): no error of it is shown.
+            if image.is_err() && left() {
+                return;
+            }
             // Its halved copies made here, not on the window's thread (`mipmap`).
             let (image, halves) = tokio::task::spawn_blocking(move || {
                 let halves = image.as_ref().map(crate::mipmap::picture_halves).unwrap_or_default();

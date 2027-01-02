@@ -17,7 +17,7 @@
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
@@ -120,6 +120,49 @@ impl Drop for Running {
     }
 }
 
+/// How often a read that may be stopped is asked about (`stopping_when`).
+const TICK: Duration = Duration::from_millis(50);
+/// The error of a model no longer wanted: never shown, whoever stopped it knows (`loader::cad_stop`).
+const STOPPED: &str = "the model is no longer wanted";
+
+thread_local! {
+    /// What says the model read on this thread is no longer wanted (`stopping_when`).
+    static STOP: std::cell::RefCell<Option<Box<dyn Fn() -> bool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `f` run with `stop` asked while the engine reads a model on this thread, or waits for its lane: once it
+/// says yes the engine is stopped (CADX). Without it, as for an export or a thumbnail, nothing stops it.
+pub(crate) fn stopping_when<T>(stop: impl Fn() -> bool + 'static, f: impl FnOnce() -> T) -> T {
+    /// Puts back what was there, also when `f` panics: the thread may read another model next.
+    struct Back(Option<Box<dyn Fn() -> bool>>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            STOP.set(self.0.take());
+        }
+    }
+    let _back = Back(STOP.replace(Some(Box::new(stop))));
+    f()
+}
+
+fn stop_asked() -> bool {
+    STOP.with_borrow(|s| s.as_ref().is_some_and(|f| f()))
+}
+
+/// The lane of `use_`, once it is free; an error for a model no longer wanted meanwhile.
+fn lane_of(use_: Use) -> Result<MutexGuard<'static, ()>, String> {
+    if STOP.with_borrow(Option::is_none) {
+        return Ok(use_.lane().lock().unwrap_or_else(PoisonError::into_inner));
+    }
+    while !stop_asked() {
+        match use_.lane().try_lock() {
+            Ok(lane) => return Ok(lane),
+            Err(TryLockError::Poisoned(e)) => return Ok(e.into_inner()),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(TICK),
+        }
+    }
+    Err(STOPPED.into())
+}
+
 /// The model in the file at `path` (`kind` 0 STEP, 1 IGES, 2 BREP), read by the engine
 /// `program` within `wait`, in the lane of `use_`.
 pub(crate) fn read(program: &Path, path: &Path, kind: u8, use_: Use, wait: Duration) -> Result<Raw, String> {
@@ -128,7 +171,7 @@ pub(crate) fn read(program: &Path, path: &Path, kind: u8, use_: Use, wait: Durat
 
 /// `read`, with `cap` bytes of memory at most for the engine.
 fn read_capped(program: &Path, path: &Path, kind: u8, use_: Use, wait: Duration, cap: u64) -> Result<Raw, String> {
-    let _lane = use_.lane().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _lane = lane_of(use_)?;
     let mut cmd = Command::new(program);
     cmd.arg(kind.to_string()).arg(path).stdin(if cfg!(windows) { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::null());
     held(&mut cmd, cap);
@@ -142,7 +185,17 @@ fn read_capped(program: &Path, path: &Path, kind: u8, use_: Use, wait: Duration,
     std::thread::Builder::new().name("occt-engine-reader".into()).spawn(move || tx.send(listen(BufReader::new(output)))).map_err(|e| not_working(&e.to_string()))?;
     #[cfg(test)]
     let start = working(start);
-    let answer = said.recv_timeout(wait.saturating_sub(start.elapsed()));
+    let answer = loop {
+        let left = wait.saturating_sub(start.elapsed());
+        match said.recv_timeout(left.min(TICK)) {
+            Err(RecvTimeoutError::Timeout) if stop_asked() => {
+                log!("occt engine: stopped after {:.1?}, no longer wanted: {}", start.elapsed(), path.display());
+                return Err(STOPPED.into());
+            }
+            Err(RecvTimeoutError::Timeout) if left > TICK => {}
+            answer => break answer,
+        }
+    };
     match answer {
         Ok(Said::Model(raw)) => Ok(raw),
         Ok(Said::Error(text)) => Err(engine_error(&text)),
