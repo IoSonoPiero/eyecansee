@@ -47,6 +47,8 @@ mod on_stick;
 mod originals;
 pub(crate) mod other_disk;
 mod progress;
+#[cfg(all(test, target_os = "linux"))]
+mod refused_names;
 mod renames;
 #[cfg(test)]
 mod replaced_moved;
@@ -361,11 +363,12 @@ fn to_windows(to: &Store) -> bool {
 }
 
 /// Whether `e` is a phone refusing the name of a file or a folder, before any of it is sent (asked
-/// first, `mtp::NAME_REFUSED`, or longer than MTP holds): it is left out as the names of `allowed`
+/// first, `mtp::NAME_REFUSED`, or longer than MTP holds), or a disk of this computer (`source::refused`):
+/// it is left out as the names of `allowed`
 /// are (`left_out::left_to_say`), a folder with all it holds, its original stays, and the paste goes on
 /// with the others.
 fn name_refused(e: &Error) -> bool {
-    matches!(e.0, crate::mtp::NAME_REFUSED | "error-name-too-long")
+    matches!(e.0, crate::mtp::NAME_REFUSED | "error-name-too-long" | crate::fault::NAME_NOT_HERE)
 }
 
 /// Whether something below the folder `src` was left out (`allowed`), or a folder there, or itself,
@@ -649,15 +652,18 @@ async fn folder_items(clip: &Clip, to: &Store, (src, dest, make): (&str, &str, b
 /// A new file of this computer takes its name only while it is free, as the disk tells names
 /// (`create_new`): a file there that the folder's names did not show, as one with other capitals
 /// where they do not count, is never written over (#204). Not under gvfs. Never one that would then
-/// be written under another (`Store::exact`): the empty file made here would stay.
+/// be written under another (`Store::exact`): the empty file made here would stay. A name the disk does
+/// not take is told from any other error (`source::refused`).
 pub(crate) async fn claim(to: &Store, dest: &str) -> Result<(), Error> {
     to.exact(dest)?;
     let Some(file) = to.local_file(dest).filter(|_| !to.gvfs(dest)) else { return Ok(()) };
     let like = crate::replace::rights::here();
-    match crate::source::off(move || crate::replace::rights::file(&file, like.as_deref()).map(drop)).await? {
+    let take = move || crate::replace::rights::file(&file, like.as_deref()).map(drop).map_err(|e| (crate::source::refused::refuses(&file), e));
+    match crate::source::off(take).await? {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(("error-exists", name(dest).to_string())),
-        Err(e) => Err(("error-detail", e.to_string())),
+        Err((true, _)) => Err(crate::source::refused::error(dest)),
+        Err((_, e)) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(("error-exists", name(dest).to_string())),
+        Err((_, e)) => Err(("error-detail", e.to_string())),
     }
 }
 

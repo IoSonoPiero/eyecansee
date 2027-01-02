@@ -135,10 +135,15 @@ async fn begin(op: &Store, path: &str, hidden: &str) -> Result<bool, Error> {
     // Before it is made: stopped meanwhile, a save would leave it.
     crate::save_stop::opened(hidden);
     let like = super::rights::here();
+    // What the disk may refuse in the name, and the hidden one does not have: the end of one cut to
+    // fit, a blank at the end, a name Windows keeps. Seen only at the end of the file otherwise.
+    let own = source::name(path);
+    let untold = !source::name(hidden).contains(own) || !source::windows_name(own);
     let free = off(move || match to.symlink_metadata() {
-        Ok(_) => Ok(false),
-        // Never seen before the end otherwise: a name too long, as the hidden one is cut to fit.
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        // Also one the disk says is there, of another item (`refused::another`).
+        _ if untold && source::refused::refuses(&to) => Err(std::io::ErrorKind::InvalidFilename.into()),
+        Ok(_) => Ok(false),
         Err(_) => super::rights::file(&new, like.as_deref()).map(|_| true),
     });
     match free.await {
@@ -336,7 +341,7 @@ async fn copy(op: &Store, path: &str, hidden: &str, e: Error) -> Result<(), Erro
     }
     .await;
     match r {
-        Err(other) if other.0 != "error-exists" && other != crate::paste_stop::CANCELLED => {
+        Err(other) if !["error-exists", crate::fault::NAME_NOT_HERE].contains(&other.0) && other != crate::paste_stop::CANCELLED => {
             log!("new file {path:?}: not copied either: {other:?}");
             Err(e)
         }

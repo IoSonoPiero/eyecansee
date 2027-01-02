@@ -204,10 +204,27 @@ pub(crate) async fn is_folder(op: &Operator, path: &str) -> Result<bool, Error> 
     found.map(|m| m.is_dir()).map_err(|e| (if e.kind() == std::io::ErrorKind::NotFound { NOT_FOUND } else { "error-detail" }, e.to_string()))
 }
 
+/// The folder `dir` made, with those above it; one whose name its disk refuses says so (`refused`): asked
+/// first of a name that may be another folder there (`refused::another`), which would be "made" already.
 pub(super) async fn create_dir(op: &Operator, dir: &str) -> Result<(), Error> {
+    let disk = op.info().scheme() == "fs" && !super::fs_gvfs(op, dir);
+    let refused = || {
+        let full = local_path(op, dir);
+        async move { tokio::task::spawn_blocking(move || super::refused::refuses(&full)).await.unwrap_or(false) }
+    };
+    if disk && !super::windows_name(name(dir)) && refused().await {
+        return Err(super::refused::error(dir));
+    }
+    let made = new_dir(op, dir).await;
+    if disk && made.is_err() && refused().await { Err(super::refused::error(dir)) } else { made }
+}
+
+async fn new_dir(op: &Operator, dir: &str) -> Result<(), Error> {
     let by_hand = by_hand(op, dir)?;
     if op.info().scheme() == "fs" && !super::fs_gvfs(op, dir) {
         let full = local_path(op, dir);
+        #[cfg(all(test, target_os = "linux"))]
+        super::refused::pretend::ask(&full).map_err(|e| dal_error(opendal::raw::new_std_io_error(e)))?;
         let made = tokio::task::spawn_blocking(move || super::fat_names::stick_dirs(&full)).await.map_err(|e| ("error-detail", e.to_string()))?;
         // One that fails is asked for again below, which says why as on any other disk.
         match made {
