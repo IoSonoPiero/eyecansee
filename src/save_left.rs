@@ -101,7 +101,7 @@ impl Store {
         // The save was stopped before the original went: the photo is the original, and this another
         // name or a copy of it. Asked again whether one is on its way: reading them may take a while.
         if self.same_as(old, &photo).await {
-            if saving() {
+            if saving() || self.untold(old) {
                 return None;
             }
             return Some(self.delete(old, Deletion::Permanent).await.inspect(|()| crate::save_lock::settled(self, &photo)));
@@ -123,7 +123,7 @@ impl Store {
         }
         let in_trash = how == Deletion::SystemTrash && self.in_system_trash(old, &photo).await;
         // Asked again: what is above may have taken a while.
-        if saving() {
+        if saving() || (in_trash || how == Deletion::Permanent) && self.untold(old) {
             return None;
         }
         let r = match in_trash {
