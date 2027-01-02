@@ -2492,7 +2492,7 @@ pdfpages-words = This PDF is built in a way that EyeCanSee cannot clean up. The 
 pdfpages-copy-word = edited
 # In the status bar.
 pdfpages-saved = { $name } saved.
-pdfpages-saved-undo = { $name } saved. In the grid, Ctrl + Z undoes it.
+pdfpages-saved-undo = { $name } saved. Ctrl + Z undoes it.
 # Why Save and Save as are off.
 pdfpages-nothing = Nothing has been changed.
 pdfpages-too-large = This PDF is too large for this computer's memory: changes to its pages cannot be saved here, and pages cannot be extracted.

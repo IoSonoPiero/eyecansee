@@ -45,7 +45,8 @@ struct Running {
     since: f64,
 }
 
-/// Why Undo of files is off (Fluent id): in the viewer Ctrl+Z undoes the turns; nothing to undo;
+/// Why Undo of files is off (Fluent id): in the viewer (`viewing`, but for the file just saved:
+/// `App::save_in_view`) Ctrl+Z undoes the turns; nothing to undo;
 /// the last move or copy had a phone or a server; a copy, a move or an undo under way.
 pub(crate) fn undo_id(viewing: bool, busy: bool, last: &Last) -> Option<&'static str> {
     match last {
@@ -95,7 +96,21 @@ impl App {
 
     pub(crate) fn undo_files_off(&self) -> Option<String> {
         let busy = self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.files_undo.sealing.is_some();
-        undo_id(self.viewing.is_some(), busy, &self.files_undo.last).map(|id| self.i18n.t(id))
+        undo_id(self.viewing.is_some() && !self.save_in_view(), busy, &self.files_undo.last).map(|id| self.i18n.t(id))
+    }
+
+    /// The viewer shows the file of the last save, with no turn of its own to take back: Undo takes
+    /// the save back from there too (ANNVIS; Piero, 2/1).
+    fn save_in_view(&self) -> bool {
+        let (Last::Local(rec), Some(shown)) = (&self.files_undo.last, self.viewing.and_then(|i| self.files().get(i))) else { return false };
+        rec.saved && self.turn.is_none() && self.place_open(&rec.to_base) && rec.entries.first().is_some_and(|e| e.to_path == shown.path)
+    }
+
+    /// Ctrl+Z in the viewer, with no turn to take back.
+    pub(crate) fn undo_save_in_view(&mut self, ctx: &egui::Context) {
+        if self.save_in_view() && self.waits(&crate::Act::UndoFiles).is_none() {
+            self.undo_files(ctx);
+        }
     }
 
     /// Edit > Undo, with the shortcut.
@@ -103,7 +118,8 @@ impl App {
         (self.i18n.t(undo_label(&self.files_undo.last)), self.i18n.t("key-undo"))
     }
 
-    /// Ctrl+Z over the grid (in the viewer it undoes the turns, `turn_undo`), whichever has the
+    /// Ctrl+Z over the grid (in the viewer it undoes the turns, `turn_undo`, then the save of the file
+    /// shown, `undo_save_in_view`), whichever has the
     /// keyboard, the grid or a block of the panel on the left: a click there to open the folder of
     /// a paste left Ctrl+Z without effect (CZPAN). Not from a field, nor while the grid turns
     /// (`list_hidden`). When there is nothing it can undo, the status bar says why, as the tip of
@@ -260,6 +276,11 @@ impl App {
         let again: Vec<_> = report.kept.iter().chain(&report.rest).cloned().collect();
         if !again.is_empty() {
             self.files_undo.last = Last::Local(Record { entries: again, ..rec.clone() });
+        }
+        // Before the folders: the viewer finds its file by the list there is now.
+        #[cfg(feature = "pdf")]
+        if rec.saved {
+            rec.entries.iter().for_each(|e| self.pdf_pages_stale(&rec.to_base, &e.to_path));
         }
         self.reread_undone(&rec);
         if rec.saved {

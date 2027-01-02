@@ -133,6 +133,8 @@ impl App {
         if let Some(t) = turned {
             log!("viewer: turn {} to {t:?}", if redo { "redone" } else { "undone" });
             self.turn = t;
+        } else if undo {
+            self.undo_save_in_view(ctx);
         }
     }
 }

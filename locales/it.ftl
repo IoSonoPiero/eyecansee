@@ -2500,7 +2500,7 @@ pdfpages-words = Questo PDF è fatto in un modo che EyeCanSee non riesce a ripul
 pdfpages-copy-word = modificato
 # Nella barra di stato.
 pdfpages-saved = { $name } salvato.
-pdfpages-saved-undo = { $name } salvato. Nella griglia, Ctrl + Z annulla il salvataggio.
+pdfpages-saved-undo = { $name } salvato. Ctrl + Z annulla il salvataggio.
 # Perché Salva e Salva come sono spenti.
 pdfpages-nothing = Non è cambiato niente.
 pdfpages-too-large = Questo PDF è troppo grande per la memoria di questo computer: qui non si possono salvare le modifiche alle pagine né estrarre pagine.
