@@ -4,6 +4,7 @@
 //! `fit_exif` makes it fit the pixels written (sizes, no old thumbnail).
 
 use std::io::Cursor;
+use std::ops::Range;
 
 use exif::{Exif, In, Reader, Tag, Value};
 
@@ -329,9 +330,9 @@ pub fn write_exif(fields: &[exif::Field], little: bool) -> Option<Vec<u8>> {
 
 /// The EXIF (TIFF data, as `exif_chunk`) of a file being written, made to fit its pixels: the
 /// sizes (ImageWidth/Length, PixelX/YDimension) set to `w` × `h` and the thumbnail taken out,
-/// with its bytes zeroed: it showed the original, the part cropped away included (only a JPEG or
-/// a single strip, outside the directories). In place, so the offsets of everything else (the
-/// MakerNote too) stay right. A broken EXIF is left as it is.
+/// with its bytes zeroed: it showed the original (only a JPEG or a single strip, all in the block and
+/// where nothing else is: said wrong, it took the position or the maker note with it, RILDUB R35.1). In
+/// place, so the offsets of everything else (the MakerNote too) stay right. A broken EXIF is left as it is.
 pub fn fit_exif(t: &mut [u8], w: u32, h: u32) {
     let Some(little) = crate::binary::tiff_order(t) else { return };
     let u16_at = |t: &[u8], i: usize| crate::binary::u16_at(t, i, little);
@@ -358,15 +359,12 @@ pub fn fit_exif(t: &mut [u8], w: u32, h: u32) {
     };
     let Some(ifd0) = u32_at(t, 4) else { return };
     let Some((tags, next)) = entries(t, ifd0) else { return };
-    // The directories read: a thumbnail's bytes are blanked only outside them.
-    let mut dirs = vec![(ifd0, next + 4)];
     for (tag, e) in tags {
         match tag {
             0x0100 => set(t, e, w),
             0x0101 => set(t, e, h),
             0x8769 => {
-                let Some((at, (exif, end))) = u32_at(t, e + 8).and_then(|at| Some((at, entries(t, at)?))) else { continue };
-                dirs.push((at, end + 4));
+                let Some((exif, _)) = u32_at(t, e + 8).and_then(|at| entries(t, at)) else { continue };
                 for (tag, e) in exif {
                     match tag {
                         0xA002 => set(t, e, w),
@@ -380,8 +378,16 @@ pub fn fit_exif(t: &mut [u8], w: u32, h: u32) {
     }
     // IFD1, the thumbnail: its picture (JPEG, or one strip) and the directory zeroed, unlinked.
     let Some(ifd1) = u32_at(t, next).filter(|&at| at != 0) else { return };
+    let mut used = used(t);
+    // A value that starts there: the directory was written without the place of the next one.
+    if used.as_ref().is_some_and(|u| u.iter().skip(1).any(|r| (next..next + 4).contains(&r.start))) {
+        return;
+    }
+    let free = |used: &Option<Vec<Range<usize>>>, part: &Range<usize>, len: usize| part.start >= 8 && part.end <= len && used.as_ref().is_some_and(|u| !u.iter().any(|r| r.start < part.end && part.start < r.end));
     if let Some((tags, end)) = entries(t, ifd1) {
-        dirs.push((ifd1, end + 4));
+        let dir = ifd1..end + 4;
+        let alone = free(&used, &dir, t.len());
+        used.iter_mut().for_each(|u| u.push(dir.clone()));
         // A single value, SHORT or LONG (strips can be either). With several strips the value is
         // the place of a table, not a strip: nothing is blanked (#219).
         let value = |t: &[u8], tag| {
@@ -393,16 +399,15 @@ pub fn fit_exif(t: &mut [u8], w: u32, h: u32) {
         };
         for (start, len) in [(0x0201, 0x0202), (0x0111, 0x0117)] {
             if let (Some(s), Some(l)) = (value(t, start), value(t, len)) {
-                // One said longer than the block: up to its end (audit N15.d1).
-                let e = s.saturating_add(l).min(t.len());
-                if !dirs.iter().any(|&(start, end)| s < end && start < e)
-                    && let Some(d) = t.get_mut(s..e)
-                {
-                    d.fill(0);
+                let picture = s..s.saturating_add(l);
+                if free(&used, &picture, t.len()) {
+                    t[picture].fill(0);
                 }
             }
         }
-        t[ifd1..end + 4].fill(0);
+        if alone {
+            t[dir].fill(0);
+        }
     }
     put(t, next, [0; 4]);
 }
@@ -436,14 +441,25 @@ pub fn without_tail(t: Vec<u8>) -> Vec<u8> {
     }
 }
 
-/// Where the data of an EXIF end: its directories (main, EXIF, GPS, interoperability) and their
-/// values. `None` when it cannot be told, or a thumbnail is still linked (its data are not values).
+/// Where the data of an EXIF end (`used`). `None` when it cannot be told, or a thumbnail is still linked
+/// (its data are not values).
 fn used_end(t: &[u8]) -> Option<usize> {
+    let used = used(t)?;
+    let next = used.first()?.end - 4;
+    if t.get(next..next + 4)? != [0; 4] {
+        return None;
+    }
+    used.iter().map(|r| r.end).max().filter(|&end| end <= t.len())
+}
+
+/// Where the data of an EXIF are: its directories (the main one first, EXIF, GPS, interoperability) and
+/// their values, which can be said to go past its end; not the thumbnail. `None` when it cannot be told.
+fn used(t: &[u8]) -> Option<Vec<Range<usize>>> {
     let little = crate::binary::tiff_order(t)?;
     let u16_at = |i: usize| crate::binary::u16_at(t, i, little);
     let u32_at = |i: usize| crate::binary::u32_at(t, i, little).map(|v| v as usize);
     let ifd0 = u32_at(4)?;
-    let (mut end, mut todo, mut seen) = (8, vec![ifd0], Vec::new());
+    let (mut used, mut todo, mut seen) = (Vec::new(), vec![ifd0], Vec::new());
     while let Some(at) = todo.pop() {
         // A directory named twice (a loop) or too many: not an EXIF to cut.
         if seen.contains(&at) || seen.len() > 8 {
@@ -451,29 +467,22 @@ fn used_end(t: &[u8]) -> Option<usize> {
         }
         seen.push(at);
         let n = u16_at(at)? as usize;
-        let next = at + 2 + 12 * n;
-        if at == ifd0 && u32_at(next)? != 0 {
-            return None;
-        }
-        end = end.max(next + 4);
+        used.push(at..at + 6 + 12 * n);
         for e in (0..n).map(|k| at + 2 + 12 * k) {
-            let size: usize = match u16_at(e + 2)? {
-                1 | 2 | 6 | 7 => 1,
-                3 | 8 => 2,
-                4 | 9 | 11 | 13 => 4,
-                5 | 10 | 12 => 8,
-                _ => return None,
-            };
-            let len = size.checked_mul(u32_at(e + 4)?)?;
+            let len = crate::binary::type_size(u16_at(e + 2)?)?.checked_mul(u32_at(e + 4)?)?;
             if len > 4 {
-                end = end.max(u32_at(e + 8)?.checked_add(len)?);
+                let value = u32_at(e + 8)?;
+                used.push(value..value.checked_add(len)?);
             }
-            if matches!(u16_at(e)?, 0x8769 | 0x8825 | 0xA005) {
-                todo.push(u32_at(e + 8)?);
+            match u16_at(e)? {
+                0x8769 | 0x8825 | 0xA005 => todo.push(u32_at(e + 8)?),
+                // Directories of pictures inside, not followed here.
+                0x014A => return None,
+                _ => {}
             }
         }
     }
-    (end <= t.len()).then_some(end)
+    Some(used)
 }
 
 /// The panel for an image: its EXIF if any, and always what the header says (format, size,
@@ -1283,19 +1292,72 @@ mod tests {
         assert!(exif.fields().all(|f| f.ifd_num != In::THUMBNAIL));
     }
 
-    /// Audit N15.d1: a thumbnail said longer than the block is zeroed up to its end: it stayed in the
-    /// file, where nothing named it any more.
-    #[test]
-    fn a_thumbnail_said_too_long_is_blanked() {
-        // Big-endian TIFF: an empty first directory at 8, the thumbnail's at 14 (its JPEG at 44, said
-        // of 1000 bytes and having 20).
-        let entry = |tag: u16, value: u32| [&tag.to_be_bytes()[..], &4u16.to_be_bytes(), &1u32.to_be_bytes(), &value.to_be_bytes()].concat();
-        let mut t = [&b"MM\0*"[..], &8u32.to_be_bytes(), &0u16.to_be_bytes(), &14u32.to_be_bytes()].concat();
-        t.extend([&2u16.to_be_bytes()[..], &entry(0x0201, 44), &entry(0x0202, 1000), &0u32.to_be_bytes()].concat());
-        assert_eq!(t.len(), 44);
+    /// An entry of a big-endian directory: tag, type, count, value.
+    fn entry(tag: u16, kind: u16, count: u32, value: u32) -> Vec<u8> {
+        [&tag.to_be_bytes()[..], &kind.to_be_bytes(), &count.to_be_bytes(), &value.to_be_bytes()].concat()
+    }
+
+    /// RILDUB R35.1: an EXIF made up, with a thumbnail of 20 bytes at 80 before everything else, and said
+    /// to be `len` bytes at `start`.
+    fn thumbnail_first(start: u32, len: u32) -> Vec<u8> {
+        // The first directory at 8, the thumbnail's at 50; then the make at 100, the EXIF directory at
+        // 112, the maker note at 130, the GPS directory at 140, the latitude at 158.
+        let mut t = [&b"MM\0*"[..], &8u32.to_be_bytes(), &3u16.to_be_bytes()].concat();
+        t.extend([entry(0x010F, 2, 12, 100), entry(0x8769, 4, 1, 112), entry(0x8825, 4, 1, 140), 50u32.to_be_bytes().to_vec()].concat());
+        t.extend([&2u16.to_be_bytes()[..], &entry(0x0201, 4, 1, start), &entry(0x0202, 4, 1, len), &0u32.to_be_bytes()].concat());
         t.extend([7; 20]);
+        t.extend(b"Made-up mak\0");
+        t.extend([&1u16.to_be_bytes()[..], &entry(0x927C, 7, 10, 130), &0u32.to_be_bytes(), b"a made-up!"].concat());
+        t.extend([&1u16.to_be_bytes()[..], &entry(2, 5, 3, 158), &0u32.to_be_bytes()].concat());
+        t.extend([10u32, 1, 30, 1, 7, 1].iter().flat_map(|v| v.to_be_bytes()));
+        assert_eq!(t.len(), 182);
+        t
+    }
+
+    /// RILDUB R35.1: a thumbnail said longer than it is, or to be where something else is, takes nothing
+    /// with it: what comes after it (the make, the maker note, the position) went to zero too, in the
+    /// user's own file, turned without loss.
+    #[test]
+    fn a_thumbnail_said_wrong_takes_nothing_with_it() {
+        let fields = |t: &[u8]| {
+            let exif = exif::Reader::new().read_raw(t.to_vec()).unwrap();
+            exif.fields().filter(|f| f.ifd_num == In::PRIMARY).map(|f| format!("{} {:?}", f.tag, f.value)).collect::<Vec<_>>()
+        };
+        let whole = thumbnail_first(80, 20);
+        let all = fields(&whole);
+        assert_eq!(all.len(), 3, "{all:?}");
+        // As long as it is: its bytes go, and nothing else.
+        let mut t = whole.clone();
         super::fit_exif(&mut t, 10, 10);
-        assert_eq!((t.len(), &t[44..]), (64, &[0; 20][..]));
+        assert_eq!((&t[80..100], &t[100..], fields(&t)), (&[0; 20][..], &whole[100..], all.clone()));
+        // One byte more; past the end; the make, the EXIF directory, the maker note, the GPS directory, the
+        // latitude; the first directory; all of it.
+        for (start, len) in [(80, 21), (80, 1000), (80, u32::MAX), (105, 2), (112, 2), (135, 2), (150, 2), (170, 2), (20, 4), (0, 182)] {
+            let mut t = thumbnail_first(start, len);
+            super::fit_exif(&mut t, 10, 10);
+            assert_eq!((&t[80..], fields(&t)), (&whole[80..], all.clone()), "{len} bytes at {start}");
+            assert_eq!(t[46..50], [0; 4], "{len} bytes at {start}: no thumbnail any more");
+        }
+        // In the file: a JPEG whose size allows a turn without decoding it.
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(32, 16, image::Rgb([90; 3])));
+        let plain = crate::encode::Original::with_meta(img, &[]).encode(&Default::default()).unwrap();
+        for len in [20, 21, 1000] {
+            let app1 = [&[0xFF, 0xE1][..], &190u16.to_be_bytes(), b"Exif\0\0", &thumbnail_first(80, len)].concat();
+            let jpeg = [&plain[..2], &app1, &plain[2..]].concat();
+            let turned = crate::transform::jpeg_lossless(&jpeg, crate::transform::Turn::default().then(crate::transform::Op::Cw)).unwrap();
+            let exif = crate::jpeg_segments::segments(&turned).into_iter().find(|&(m, s, _)| m == 0xE1 && turned[s + 4..].starts_with(b"Exif\0\0")).map(|(_, s, e)| &turned[s + 10..e]).unwrap();
+            assert_eq!(fields(exif), all, "turned, {len} bytes");
+        }
+    }
+
+    /// RILDUB R35.1: where the first directory is not followed by the place of the next one, as the standard
+    /// asks, the four bytes there are the start of its first value, and stay.
+    #[test]
+    fn a_value_where_the_next_directory_is_told_stays() {
+        let mut t = [&b"MM\0*"[..], &8u32.to_be_bytes(), &1u16.to_be_bytes(), &entry(0x010F, 2, 12, 22), b"Made-up mak\0"].concat();
+        let before = t.clone();
+        super::fit_exif(&mut t, 10, 10);
+        assert_eq!(t, before);
     }
 
     /// Audit N15.d4: a position that is not a number, or not on the Earth, is none: its details could
