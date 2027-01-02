@@ -101,9 +101,14 @@ impl Run<'_> {
 }
 
 /// What is done before, and the command.
+/// A name of many entries: a folder soon grows.
+fn long(n: usize) -> String {
+    format!("a made up name as long as it takes for a folder to grow {n:02}.jpg")
+}
+
 type Way = (&'static str, fn(&Run), fn(&Run));
 
-const WAYS: [Way; 36] = [
+const WAYS: [Way; 41] = [
     ("a file deleted for good", |r| r.photos(1), |r| r.for_good(&r.photo(0))),
     ("a folder deleted for good", |r| _ = Run::album(&r.dir), |r| r.for_good(&r.dir.join("album"))),
     ("40 files deleted for good", |r| r.photos(40), |r| r.disk.deleted_each(&(0..40).map(|n| r.photo(n)).collect::<Vec<_>>(), Deletion::Permanent)),
@@ -228,6 +233,19 @@ const WAYS: [Way; 36] = [
         let report = r.disk.rt.block_on(crate::file_undo::undo(rec, None, Arc::default()));
         assert!(report.left.is_empty() && r.dir.join("album/in/c.jpg").exists() && !r.dir.join("there/album/in").exists());
     }),
+    // In 20 runs the folders of the trash grow a few times: the new part of each is never there with what was in it before.
+    ("40 files of long names moved on the disk", |r| {
+        std::fs::create_dir(r.dir.join("to")).unwrap();
+        (0..40).for_each(|n| std::fs::write(r.dir.join(long(n)), made(n, 3_001)).unwrap());
+    }, |r| _ = r.pasted_from("made up", &(0..40).map(|n| r.dir.join(long(n))).collect::<Vec<_>>(), &r.dir.join("to"), true)),
+    ("40 new folders of long names", |_| {}, |r| (0..40).for_each(|n| super::make_dir(&r.dir.join(long(n))).unwrap())),
+    ("10 files sent to the trash, one at a time", |r| r.photos(10), |r| (0..10).for_each(|n| r.disk.deleted(&r.photo(n)))),
+    ("10 files over the size sent to the trash, one at a time", |r| r.photos(10), |r| {
+        let most = crate::trash::system::MOST_HERE.swap(1, std::sync::atomic::Ordering::Relaxed);
+        (0..10).for_each(|n| r.disk.deleted(&r.photo(n)));
+        crate::trash::system::MOST_HERE.store(most, std::sync::atomic::Ordering::Relaxed);
+    }),
+    ("40 files sent to the trash together", |r| r.photos(40), |r| r.disk.deleted_each(&(0..40).map(|n| r.photo(n)).collect::<Vec<_>>(), Deletion::SystemTrash)),
     ("a save, the original to the trash", |r| r.photos(1), |r| r.disk.saved_to_the_trash(&r.photo(0), &made(5, 120_001))),
     // The step is refused from here on.
     ("a deletion to the trash that fails", |r| {

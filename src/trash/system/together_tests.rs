@@ -102,6 +102,8 @@ fn all_steps() -> Vec<String> {
         hidden("item"),
         one(&["folder data/Trash/info", "disk data/Trash/info", "folder data/Trash/info"]),
         each("item data/Trash/info/", ".trashinfo"),
+        // Room for the names.
+        one(&["folder data/Trash/files"]),
         each("named data/Trash/files/", ""),
         one(&["folder data/Trash", "disk data/Trash/files", "folder data/Trash/files"]),
         each("item data/Trash/files/", ""),

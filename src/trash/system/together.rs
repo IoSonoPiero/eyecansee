@@ -15,7 +15,7 @@ use std::sync::atomic::AtomicBool;
 use super::copied::{Copy, name_free, removed};
 use super::fat::{bin_of, make, mark_to_copy, not_here, parent, seen};
 use super::linux::opened;
-use crate::source::fat_names::{hidden_in, names_on_disk, shared_with, table_first, written};
+use crate::source::fat_names::{hidden_in, names_on_disk, room, shared_with, table_first, written};
 use crate::source::folder_on_disk;
 
 /// A file on its way.
@@ -97,6 +97,7 @@ fn in_trash<'a>(bin: &Path, all: &mut Vec<One<'a>>, failed: &mut Failed<'a>) -> 
     // The same for the notes; the table with it.
     folder_on_disk(&info)?;
     on_disk(&info, all, failed)?;
+    room(&files, all.iter().map(|one| one.held.as_path()))?;
     each(all, failed, One::named);
     // The hidden names go from the disk before the others are written: never two of the same bytes.
     folder_on_disk(bin)?;
