@@ -42,6 +42,17 @@ fn a_file_cut_by_the_server_is_not_copied() {
     }
 }
 
+/// RILDUB R08.3: a file saved, or written over another, goes under a hidden name first: cut by the server, it is
+/// said with its own name.
+#[test]
+fn a_save_cut_by_the_server_says_the_name_of_the_file() {
+    let (target, _seen) = fake::start();
+    let (rt, op) = (tokio::runtime::Runtime::new().unwrap(), Store::Ftp(crate::ftp::Server::shared(target)));
+    let said = |id| Err((id, "cut-up.jpg".to_string()));
+    assert_eq!(rt.block_on(crate::replace::replace(&op, "loop/cut-up.jpg", PHOTO.to_vec(), crate::source::Deletion::TrashFolder)), said("error-save-not-whole"), "Save");
+    assert_eq!(rt.block_on(crate::replace::write_file(&op, "loop/cut-up.jpg", PHOTO.len() as u64, crate::replace::whole(PHOTO), Some(true))), said(NOT_WHOLE), "written over");
+}
+
 /// A file that arrives whole goes with no word, and so to a server without SIZE, which cannot be asked.
 #[test]
 fn a_file_whole_goes_as_before() {

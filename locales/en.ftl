@@ -605,6 +605,7 @@ error-phone-copy-lost = It is not known whether the copy of **{ $detail }** work
     Wait a few minutes, unplug the phone and plug it in again, then check whether the copy is there: if it is missing, copy it again.
 error-copy-not-made = The phone did not make the copy of **{ $detail }**: the original was left as it was.
 error-copy-not-whole = The copy of **{ $detail }** did not arrive whole: the original was left as it was.
+error-save-not-whole = The saved version of **{ $detail }** did not arrive whole: the original was not touched.
 error-pc-space = Not enough free space on this computer for **{ $detail }**: a big file copied inside the phone goes through this computer.
     Free some space and try again.
 error-phone-full = The phone did not take the file: its storage is full, or the file is too big for it (on a FAT32 memory card a file must stay under 4 GB).

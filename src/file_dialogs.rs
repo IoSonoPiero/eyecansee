@@ -560,22 +560,23 @@ impl App {
     pub(crate) fn rename_window(&mut self, ctx: &egui::Context) {
         let Some((mut name, path, first)) = self.rename.clone() else { return };
         let old = source::name(&path).to_string();
-        let trimmed = name.trim().to_string();
         self.ask_folds(ctx, &source::parent(&path), first);
-        let line = match self.name_problem(&source::parent(&path), &trimmed, Some(&old)) {
+        let line = |name: &str| match self.name_problem(&source::parent(&path), name, Some(&old)) {
             Some(problem) => Some(NameLine::Problem(problem)),
-            None => crate::name_case::out_of_the_grid(&old, &trimmed, path.ends_with('/')).map(|id| NameLine::Warning(self.i18n.t(id))),
+            None => crate::name_case::out_of_the_grid(&old, name, path.ends_with('/')).map(|id| NameLine::Warning(self.i18n.t(id))),
         };
         // The name selected without the extension, as file managers do.
         let end = if path.ends_with('/') { old.chars().count() } else { old.rfind('.').map_or(old.chars().count(), |i| old[..i].chars().count()) };
         let texts = (self.i18n.t("rename-title"), self.i18n.t("rename-ok"), self.i18n.t("delete-no"));
-        let answer = name_window(ctx, "rename", texts, &mut name, first.then_some(end), line, &mut self.key_answer);
+        let mut key = self.key_answer;
+        let answer = name_window(ctx, "rename", texts, &mut name, first.then_some(end), line, &mut key);
+        self.key_answer = key;
         match answer {
             Some(true) => {
-                if trimmed != old
+                if name.trim() != old
                     && let Some(loader) = &self.loader
                 {
-                    loader.rename(path, trimmed);
+                    loader.rename(path, name.trim().to_string());
                 }
                 self.rename = None;
             }
@@ -678,12 +679,9 @@ pub(crate) enum NameLine {
 /// field takes the focus with the first characters selected. Enter in the field confirms (when
 /// there is no problem); OK and Cancel as every question's buttons (#311), OK highlighted (greyed
 /// out with the problem over it); Esc cancels, also as `key` (`App::key_answer`, nothing
-/// focused). The `line` under the field. `Some(true)` OK, `Some(false)` cancelled.
-pub(crate) fn name_window(ctx: &egui::Context, id: &str, (title, ok, cancel): (String, String, String), name: &mut String, select: Option<usize>, line: Option<NameLine>, key: &mut Option<bool>) -> Option<bool> {
-    let problem = match &line {
-        Some(NameLine::Problem(p)) => Some(p.clone()),
-        _ => None,
-    };
+/// focused). The `line` under the field, of the name (trimmed) as it is after the field: a character and
+/// Enter can come in one frame (RILDUB R04.1). `Some(true)` OK, `Some(false)` cancelled.
+pub(crate) fn name_window(ctx: &egui::Context, id: &str, (title, ok, cancel): (String, String, String), name: &mut String, select: Option<usize>, line: impl Fn(&str) -> Option<NameLine>, key: &mut Option<bool>) -> Option<bool> {
     let esc = crate::confirm::answer(ctx, key, id) == Some(false) || ctx.input(|i| i.key_pressed(Key::Escape));
     let mut answer = esc.then_some(false);
     egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
@@ -698,6 +696,11 @@ pub(crate) fn name_window(ctx: &egui::Context, id: &str, (title, ok, cancel): (S
             out.state.cursor.set_char_range(Some(range));
             out.state.store(ui.ctx(), out.response.id);
         }
+        let line = line(name.trim());
+        let problem = match &line {
+            Some(NameLine::Problem(p)) => Some(p.clone()),
+            _ => None,
+        };
         let enter = out.response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         if enter && problem.is_some() {
             // The field keeps the keyboard: without it Cancel took the highlight (OK is greyed out).
@@ -945,6 +948,45 @@ mod tests {
         h.blur();
         h.key(Key::Escape);
         assert!(h.app.new_folder.is_none(), "Esc did not close New folder");
+    }
+
+    /// RILDUB R04.1: the last character and Enter in one frame, as a slow PC gives them: the name is the one
+    /// in the field, and is looked at as it is there. It was the one before that character.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_character_and_enter_in_one_frame() {
+        use crate::audit_family_1::{Harness, folder, own_folder};
+        use eframe::egui::{Event, Key, Modifiers};
+        if own_folder("file_dialogs::tests::a_character_and_enter_in_one_frame") {
+            return;
+        }
+        let dir = folder("name-at-once", &["a.png", "b.png"]);
+        let mut h = Harness::new(&dir);
+        let type_and_enter = |h: &mut Harness, text: &str| {
+            let enter = |pressed| Event::Key { key: Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+            h.frame(vec![Event::Text(text.to_string()), enter(true), enter(false)]);
+        };
+        (h.app.cursor, h.app.selected, h.app.focus) = (true, 0, crate::Focus::Grid);
+        h.app.ask_rename(None);
+        h.frame(Vec::new());
+        // Over the "a" selected: the name of the other file.
+        type_and_enter(&mut h, "b");
+        assert_eq!(h.app.rename.as_ref().map(|r| r.0.as_str()), Some("b.png"), "a name taken, not looked at");
+        h.frame(Vec::new());
+        type_and_enter(&mut h, "c");
+        assert!(h.app.rename.is_none(), "a name that goes");
+        h.until(|_| dir.join("bc.png").exists(), "the file renamed");
+        assert!(dir.join("b.png").exists() && !dir.join("a.png").exists());
+        h.app.ask_new_folder(None);
+        h.frame(Vec::new());
+        type_and_enter(&mut h, "x/");
+        assert_eq!(h.app.new_folder.as_ref().map(|n| n.0.as_str()), Some("x/"), "not a name, not looked at");
+        h.app.new_folder = None;
+        h.app.ask_new_folder(None);
+        h.frame(Vec::new());
+        type_and_enter(&mut h, "album");
+        assert!(h.app.new_folder.is_none(), "a name that goes");
+        h.until(|_| dir.join("album").is_dir(), "the folder made");
     }
 
     /// Piero 11/12 (#435): Rename to a name the grid does not show ("b.jgp", "b", "b.jpg.", or

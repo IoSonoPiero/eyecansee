@@ -531,7 +531,12 @@ pub(crate) fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Pa
     let mut made = Vec::new();
     *u.half.lock().unwrap() = Some(hidden.clone());
     let copied = copy_all(to, &hidden, u, &mut made);
-    let named = matches!(copied, Ok(true)).then(|| rename_free(&hidden, from).and_then(|()| crate::source::fat_names::tree_on_disk(from)));
+    let named = matches!(copied, Ok(true)).then(|| {
+        rename_free(&hidden, from)?;
+        // Not on the disk: back under its hidden name, where `take_back` finds it, or the item would be
+        // in both places (RILDUB R01.1).
+        crate::source::fat_names::tree_on_disk(from).inspect_err(|_| _ = rename_free(from, &hidden))
+    });
     if !matches!(named, Some(Ok(()))) {
         take_back(&made, u);
     }
@@ -1414,6 +1419,29 @@ mod tests {
         // Its place taken meanwhile: left, said.
         std::fs::create_dir_all(dir.join("b/sub")).unwrap();
         assert_eq!(back_with(&dir.join("c/sub"), &dir.join("b/sub"), &Undoing::default(), other), Err(Some(Why::Taken)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// RILDUB R01.1: the disk fails once the copy back has the item's name: the copy goes, and the item stays
+    /// only where it was put. It stayed in both places, and a second undo found the place taken.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn back_under_its_name_and_not_on_the_disk() {
+        let dir = folder("back-not-written");
+        let other = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
+        std::fs::create_dir_all(dir.join("c")).unwrap();
+        std::fs::create_dir_all(dir.join("b/sub")).unwrap();
+        for file in ["b/sub/z.bin", "b/one.bin"] {
+            std::fs::write(dir.join(file), b"made up").unwrap();
+        }
+        crate::source::fat_names::steps::never(&dir.join("c"), "folder", libc::EIO);
+        for (item, file) in [("sub", "b/sub/z.bin"), ("one.bin", "b/one.bin")] {
+            let r = back_with(&dir.join("c").join(item), &dir.join("b").join(item), &Undoing::default(), other);
+            assert!(matches!(r, Err(Some(Why::Failed(_)))), "{item}: {r:?}");
+            let back: Vec<_> = std::fs::read_dir(dir.join("c")).unwrap().map(|f| f.unwrap().file_name()).collect();
+            assert!(back.is_empty(), "{item}: in both places: {back:?}");
+            assert_eq!(std::fs::read(dir.join(file)).unwrap(), b"made up");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

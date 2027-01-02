@@ -290,7 +290,7 @@ pub fn for_save_as(doc: &Doc, original: &Original, file: Option<std::sync::Arc<V
     let (image, holes) = result_with_holes(doc, original, options);
     let mut o = Original::clone(original);
     o.image = image;
-    let mut o = o.alone().changed(edited).upside(doc.turn).part(doc.edit().cuts(photo_size(doc, original)));
+    let mut o = o.alone().changed(edited).turned(doc.turn).part(doc.edit().cuts(photo_size(doc, original)));
     if edited {
         o.samsung_tail = None;
     }

@@ -156,7 +156,7 @@ pub fn encoded_beside(bytes: &[u8], name: &str, image: DynamicImage, sidecar: Op
     let o = if format == Format::Jpeg { crate::encode::jpeg_quality::like(bytes, o) } else { o };
     // GIF too: its colours are chosen again (at most 256).
     let lossy = matches!(format, Format::Jpeg | Format::Avif | Format::Gif) || (format == Format::Webp && !webp_lossless);
-    let out = Original::with_meta_beside(image, bytes, name, sidecar).changed(cut).part(cut).upside(turn).encode(&o)?;
+    let out = Original::with_meta_beside(image, bytes, name, sidecar).changed(cut).part(cut).turned(turn).encode(&o)?;
     Ok((if format == Format::Jpeg && !cut { with_samsung_tail(out, bytes) } else { out }, lossy))
 }
 

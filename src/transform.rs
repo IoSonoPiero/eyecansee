@@ -217,6 +217,9 @@ fn jpeg_lossless_with(bytes: &[u8], total: Turn, upside: bool) -> Option<Vec<u8>
     let mut out = turbojpeg::transform(&t, bytes).ok()?.to_vec();
     let h = turbojpeg::read_header(&out).ok()?;
     upright_exif(&mut out, h.width as u32, h.height as u32);
+    if total.sideways() {
+        exchange_density(&mut out);
+    }
     Some(crate::meta_write::fit_jpeg_segments(&out, h.width as u32, h.height as u32, upside))
 }
 
@@ -228,6 +231,29 @@ fn upright_exif(jpeg: &mut [u8], w: u32, h: u32) {
         let tiff = &mut jpeg[s + 10..e];
         let _ = Orientation::remove_from_exif_chunk(tiff);
         crate::meta::fit_exif(tiff, w, h);
+    }
+}
+
+/// The density across and the one down of a JPEG exchanged, where its JFIF header and its EXIF say them: a fax turned a
+/// quarter (RILDUB R34.2). In place: nothing else moves.
+// ponytail: not in a Photoshop block, which is read only when neither of the two is there.
+fn exchange_density(jpeg: &mut [u8]) {
+    for (marker, s, e) in crate::jpeg_segments::segments(jpeg) {
+        let Some(own) = jpeg.get_mut(s + 4..e) else { continue };
+        if marker == 0xE0 && own.starts_with(b"JFIF\0") && own.len() >= 12 {
+            let (x, y) = own[8..12].split_at_mut(2);
+            x.swap_with_slice(y);
+        } else if marker == 0xE1 && own.starts_with(b"Exif\0\0") {
+            let tiff = &mut own[6..];
+            let Some(little) = crate::binary::tiff_order(tiff) else { continue };
+            let Some(main) = crate::binary::u32_at(tiff, 4, little).map(|at| at as usize) else { continue };
+            let n = crate::binary::u16_at(tiff, main, little).unwrap_or(0) as usize;
+            let of = |tag| (0..n).map(|k| main + 2 + 12 * k).find(|&at| at + 12 <= tiff.len() && crate::binary::u16_at(tiff, at, little) == Some(tag));
+            if let (Some(x), Some(y)) = (of(282), of(283)) {
+                // Type, count and value, or its place.
+                (2..12).for_each(|i| tiff.swap(x + i, y + i));
+            }
+        }
     }
 }
 

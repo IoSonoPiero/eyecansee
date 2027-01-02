@@ -301,6 +301,39 @@ fn turns_alone_and_animations() {
     assert!(save(&Doc::new(64, 32, None), &original, &apng, "a.png", "edited", &[], &options()).is_err());
 }
 
+/// RILDUB R34.2: turned a quarter, alone or with something drawn, a picture with another density across than
+/// down (a fax) has the two exchanged, in Save as… too; a half turn leaves them as they are.
+#[test]
+fn a_quarter_turn_exchanges_the_density() {
+    use crate::encode::density::{Density, Unit, read, set_png};
+    // Made up.
+    let fax = Density::new(Unit::Inch, (200, 1), (100, 1)).unwrap();
+    let scan = Original::with_meta(motif(), &set_png(file(&motif(), Format::Png, false), fax));
+    for (format, name) in [(Format::Png, "a.png"), (Format::Tiff, "a.tif"), (Format::Jpeg, "a.jpg")] {
+        let bytes = scan.encode(&Options { format, ..Options::default() }).unwrap();
+        let original = Original::with_meta_of(crate::decode::decode_full(&bytes, name).unwrap(), &bytes, name);
+        // As shown: a TIFF turned by its Orientation keeps the density of its rows.
+        let of = |out: &[u8]| {
+            let exif = crate::meta::exif_chunk(out);
+            let side = exif.as_deref().and_then(image::metadata::Orientation::from_exif_chunk).is_some_and(|o| crate::transform::Turn::from_orientation(o).sideways());
+            let d = read(out, exif.as_deref(), None).map(|d| if side { d.swapped() } else { d })?;
+            Some((f64::from(d.x.0) / f64::from(d.x.1) / (f64::from(d.y.0) / f64::from(d.y.1)) * 100.0).round())
+        };
+        assert_eq!(of(&bytes), Some(200.0), "{name}: made for the test");
+        for (op, drawn, across) in [(Op::Cw, false, 50.0), (Op::Cw, true, 50.0), (Op::Half, false, 200.0)] {
+            let mut doc = Doc::new(64, 48, None);
+            doc.turned(op);
+            if drawn {
+                doc.objects.push(cover_at(0.0, 0.0, 8.0, 8.0));
+            }
+            let save = save_keeping(&doc, &original, &bytes, name, &options(), Keep::All).unwrap();
+            let save_as = for_save_as(&doc, &original, None, &options()).encode(&Options { format, ..Options::default() }).unwrap();
+            assert_eq!(of(&save_as), Some(across), "{name}, {op:?}, drawn {drawn}: Save as…");
+            assert_eq!(of(&save), Some(across), "{name}, {op:?}, drawn {drawn}: Save");
+        }
+    }
+}
+
 /// A grey photo gets colours for a red line; the line at half opacity is half red over the grey.
 #[test]
 fn grey_photo_and_opacity() {

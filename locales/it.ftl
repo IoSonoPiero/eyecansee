@@ -598,6 +598,7 @@ error-phone-copy-lost = Non si sa se la copia di **{ $detail }** è riuscita: il
     Aspetta qualche minuto, scollega e ricollega il telefono, poi controlla se la copia c'è: se manca, rifalla.
 error-copy-not-made = Il telefono non ha fatto la copia di **{ $detail }**: l'originale non è stato toccato.
 error-copy-not-whole = La copia di **{ $detail }** non è arrivata intera: l'originale non è stato toccato.
+error-save-not-whole = Il salvataggio di **{ $detail }** non è arrivato intero: l'originale non è stato toccato.
 error-pc-space = Non c'è abbastanza spazio libero su questo computer per **{ $detail }**: un file grande, per essere copiato dentro il telefono, passa da questo computer.
     Libera un po' di spazio e riprova.
 error-phone-full = Il telefono non ha accettato il file: la memoria è piena, oppure il file è troppo grande per quella memoria (su una scheda di memoria FAT32 un file deve restare sotto i 4 GB).
@@ -3167,7 +3168,10 @@ summary-not-done = { $n ->
    *[other] { $n } file non fatti: il lavoro è stato fermato.
 }
 summary-nothing = Nessun file è stato salvato.
-summary-took = Ci sono voluti { $time }.
+summary-took = { $n ->
+    [one] Ci è voluto { $time }.
+   *[other] Ci sono voluti { $time }.
+}
 summary-took-moment = Ci è voluto meno di un secondo.
 summary-sizes = Peso dei file: { $before } prima, { $after } dopo ({ $percent }%).
 summary-kind = { $n ->
