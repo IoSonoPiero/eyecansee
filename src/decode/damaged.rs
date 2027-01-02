@@ -237,6 +237,25 @@ pub(crate) mod tests {
         assert_eq!(all, [0; 5], "given to ImageMagick");
     }
 
+    /// TIFFRAW: ImageMagick shows nothing of a TIFF one of whose tiles says it has no bytes, so nothing is lost by not
+    /// giving it one (`rows_outside`): an ImageMagick that shows the other tiles fails here.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn a_tile_of_no_bytes_is_an_error_for_imagemagick_too() {
+        let whole = two_tiles(32);
+        assert!(crate::decode::magick::magick(&whole, None).is_ok());
+        // The two lengths are at 142 and 146, the addresses 8 bytes before.
+        for (tile, nowhere) in [(0, false), (0, true), (1, false), (1, true)] {
+            let mut file = whole.clone();
+            file[142 + 4 * tile..][..4].fill(0);
+            if nowhere {
+                file[134 + 4 * tile..][..4].fill(0);
+            }
+            assert!(crate::tiff_file::rewrite::rows_outside(&file));
+            assert!(crate::decode::magick::magick(&file, None).is_err(), "tile {tile}, no address {nowhere}: opened");
+        }
+    }
+
     /// TIFFRAW: the first reader does not ask for the memory of a picture whose rows are not in the file:
     /// here 9.6 MB, for 20000 rows said by a file of 58 KB.
     #[test]
