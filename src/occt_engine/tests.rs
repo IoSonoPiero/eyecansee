@@ -103,6 +103,26 @@ fn stopped_after_its_time() {
     assert!(gone(pid), "the engine {pid} is still there");
 }
 
+/// CADX: a model no longer wanted does not wait for the lane another holds (an export of two minutes), and
+/// starts no engine; read on the same thread after it, one is read as always.
+#[test]
+fn one_no_longer_wanted_leaves_the_lane() {
+    let dir = Scratch::new("eyecansee-occt-engine-unwanted");
+    let model = dir.join("model.step");
+    std::fs::write(&model, format!("{HELLO_SH}{TRIANGLE}")).unwrap();
+    let program = fake(&dir);
+    let read = || read(&program, &model, 0, Use::Viewer, LONG);
+    let held = Use::Viewer.lane().lock().unwrap_or_else(PoisonError::into_inner);
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let times = asked.clone();
+    let stop = move || times.replace(times.get() + 1) == 2;
+    assert_eq!(stopping_when(stop, read), Err(STOPPED.to_string()));
+    assert_eq!(asked.get(), 3);
+    drop(held);
+    assert_eq!(read(), Ok(triangle()));
+    assert_eq!(stopping_when(|| false, read), Ok(triangle()));
+}
+
 /// An answer cut short, or a line without its end, is an engine that answered wrong, not a model:
 /// said as a file that cannot be read, why in the log only.
 #[test]

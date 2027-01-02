@@ -442,3 +442,59 @@ fn an_empty_file_left_by_a_name_asked_goes_when_the_phone_is_seen_again() {
     assert_eq!(read(&file), Vec::new(), "no record left");
     assert_eq!((again, std::fs::read(on_disk(first)).ok().as_deref()), (Ok(()), Some(&b"made up"[..])), "the name is free again");
 }
+
+/// MTPINTANN: a file cancelled once all its bytes were on the phone, which goes before the hidden file is
+/// deleted: seen again, however long after, it never has the name of the file, and goes; nothing is said of it. With
+/// the phone there nothing is left, no record either. Made-up names and bytes, in a process of its own
+/// (`TEST_FILE`).
+#[test]
+fn a_whole_file_cancelled_does_not_come_back() {
+    use super::super::unplugged::Plugged;
+    if crate::audit_family_1::own_folder("mtp::left::tests::a_whole_file_cancelled_does_not_come_back") {
+        return;
+    }
+    // Sent in windows, under a hidden name.
+    const SIZE: u64 = 48 * MB;
+    let plugged = Plugged::new("whole-cancelled", &[("DCIM/a.jpg", vec![1; 10])]);
+    let file = crate::audit_family_1::guard().join(FILE_NAME);
+    *TEST_FILE.lock().unwrap() = Some(file.clone());
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let names = || {
+        let mut names: Vec<_> = std::fs::read_dir(plugged.file("DCIM")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
+    let phone = |store: &source::Store| match store {
+        source::Store::Mtp(phone) => phone.clone(),
+        _ => unreachable!("a phone"),
+    };
+    // Cancel after the last byte; with `cable`, the phone goes at the deletion that follows.
+    let cancelled = |name: &str, cable: bool| {
+        let given = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let all = given.clone();
+        plugged.goes_when(move |what, _| cable && what == "delete" && all.load(Ordering::SeqCst));
+        let chunk = bytes::Bytes::from(vec![7u8; MB as usize]);
+        let data = futures_util::stream::iter((0..=SIZE / MB).map(move |i| {
+            if i < SIZE / MB {
+                return Ok(chunk.clone());
+            }
+            given.store(true, Ordering::SeqCst);
+            Err(std::io::Error::from(std::io::ErrorKind::Interrupted))
+        }));
+        let sent = rt.block_on(phone(&plugged.store).upload(&plugged.path(&format!("DCIM/{name}")), SIZE, None, data));
+        assert!(sent.is_err(), "{name}: {sent:?}");
+    };
+    cancelled("b.mp4", false);
+    assert_eq!((names(), read(&file)), (vec!["a.jpg".to_string()], Vec::new()), "cancelled with the phone there");
+    cancelled("c.mp4", true);
+    let left = names();
+    assert!(left.len() == 2 && super::super::part::is_part(&left[0]), "{left:?}");
+    assert_eq!(std::fs::metadata(plugged.file("DCIM").join(&left[0])).unwrap().len(), SIZE, "not whole: the test tries nothing");
+    let again = plugged.plugged_again();
+    let listed: Vec<_> = rt.block_on(again.list(&plugged.path("DCIM/"))).unwrap().files.into_iter().map(|f| f.path).collect();
+    assert!(!listed.iter().any(|p| p.ends_with("/c.mp4")) && !names().contains(&"c.mp4".to_string()), "back with its name: {listed:?}");
+    let late = now() + 2 * MAX_AGE;
+    assert_eq!(rt.block_on(phone(&again).tidy_in(&file, late)), (Vec::new(), false), "(said, kept)");
+    assert_eq!((names(), read(&file)), (vec!["a.jpg".to_string()], Vec::new()), "seen again");
+    *TEST_FILE.lock().unwrap() = None;
+}

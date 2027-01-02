@@ -13,7 +13,7 @@
 //! under a hidden name (`part`) until it is whole; a phone that does not rename gets it in one
 //! piece under its own name.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 
 use futures_util::{Stream, StreamExt};
 use mtp_rs::mtp::{FileUpload, NewObjectInfo, ObjectHandle, Storage, UploadPacing};
@@ -167,14 +167,28 @@ impl Phone {
         if part::asked_first(path) {
             self.takes_name((storage, parent), path).await?;
         }
-        let sent = match self.begin((storage, parent), info, path).await {
-            Ok((upload, part)) => self.feed(upload, path, data).await.map(|h| (h, part)),
-            Err(e) => Err(e),
+        let (size, given, given_up) = (info.size, AtomicU64::new(0), AtomicBool::new(false));
+        let data = data.inspect(|piece| match piece {
+            Ok(piece) => _ = given.fetch_add(piece.len() as u64, Ordering::Relaxed),
+            Err(_) => given_up.store(true, Ordering::Relaxed),
+        });
+        let (sent, part) = match self.begin((storage, parent), info, path).await {
+            Ok((upload, part)) => (self.feed(upload, path, data).await, part),
+            Err(e) => (Err(e), None),
         };
         drop(sending);
-        let (h, part) = match sent {
-            Ok(sent) => sent,
-            Err((cause, partial)) => return Err(self.not_uploaded(storage, path, cause, partial).await),
+        let h = match sent {
+            Ok(h) => h,
+            Err((cause, mut partial)) => {
+                // Cancelled with all its bytes there: whole, a listing would give it its name (`tidy_parts`).
+                if let Some(part) = &part
+                    && given_up.load(Ordering::Relaxed)
+                    && given.load(Ordering::Relaxed) >= size
+                {
+                    partial = self.unwanted(storage, partial, &format!("{}{}", source::parent(path), part.name()), size).await;
+                }
+                return Err(self.not_uploaded(storage, path, cause, partial).await);
+            }
         };
         if let Some(part) = part {
             self.name_whole(storage, h, &part, path).await?;
@@ -328,13 +342,17 @@ impl Phone {
     /// and only once the phone says it still has that hidden name and is still smaller than the
     /// whole file: one named since, or whole by now, stays. One left whole, EyeCanSee closed before it
     /// was named, has the name of its file (MTPINT, `part::left_whole`), asked again in the same way;
-    /// never in place of another (`put_back`). Whether any was named: the listing is then old.
+    /// never in place of another (`put_back`). One that was cancelled is left to `tidy_left`, which deletes
+    /// it (`left::is_unwanted`). Whether any was named: the listing is then old.
     pub(super) async fn tidy_parts(&self, storage: &Storage, parts: Vec<(source::File, ObjectHandle)>, ended: u64) -> bool {
         let alone = self.open.get().is_some_and(|(device, _)| device.capabilities().supports_windowed_upload);
         let mut named = false;
         for (file, h) in parts {
             let whole = part::left_whole(&self.serial, &file, (ended, alone), part::now());
             if whole.is_none() && !part::left_behind(&self.serial, &file, (ended, alone), part::now()) {
+                continue;
+            }
+            if whole.is_some() && left::is_unwanted(&self.serial, &file.path) {
                 continue;
             }
             let now = self.queued_on("info", &file.path, h, storage.get_object_info(h)).await.map(|o| (o.filename, o.size));

@@ -61,6 +61,7 @@ impl Loader {
             ctx: self.ctx.clone(),
             generation: self.generation.clone(),
             full: self.full.clone(),
+            cad: Arc::default(),
             queue: Arc::default(),
             wake: Arc::default(),
             restoring: Arc::default(),

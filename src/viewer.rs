@@ -331,6 +331,7 @@ impl App {
     /// unplugged): a model, a drawing and what Measure made of them stayed in memory until a file
     /// was opened again (audit 16/12, D6).
     pub(crate) fn let_viewed_go(&mut self) {
+        self.stop_cad_but(None);
         self.full.clear();
         #[cfg(feature = "pdf")]
         self.pdf.clear();
@@ -396,6 +397,7 @@ impl App {
     /// Requests the open image and its neighbours (among those it moves through), frees the
     /// distant ones.
     pub(crate) fn prefetch_full(&mut self, current: usize) {
+        self.stop_cad_but(Some(current));
         let set = self.viewer_set();
         let Some(at) = set.find(current) else { return };
         let open = self.files().get(current).map(|f| f.path.clone()).unwrap_or_default();

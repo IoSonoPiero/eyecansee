@@ -316,11 +316,15 @@ pub(crate) fn over(temp: &Path, real: &Path, rename: impl FnOnce() -> std::io::R
 /// written over, the other is lost: it stays as it is, hidden (28/12/2026). A copy has a date of its own,
 /// and what the disk itself knows for one file with two names is no such thing.
 pub(crate) fn shared(file: &Path, photo: Option<&Path>) -> bool {
-    let fat = if on_windows(file) { untold(file) } else { late(parent(file)) };
-    fat && {
+    on_fat(file) && {
         let hidden = hidden_in(parent(file));
         shared_with(file, hidden.iter().map(PathBuf::as_path).chain(photo))
     }
+}
+
+/// Whether `file` is on a disk where a rename cut short leaves two names, or none (`shared`).
+pub(crate) fn on_fat(file: &Path) -> bool {
+    if on_windows(file) { untold(file) } else { late(parent(file)) }
 }
 
 /// Whether the hidden `file`, left by a command cut short, may have the bytes of another name that Windows does not

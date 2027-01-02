@@ -18,12 +18,16 @@
 //! the place of a file aside before its name is seen free, and the file aside is deleted only once
 //! the item is seen in its place and no longer in the trash; until then it is kept, and looked at
 //! again at the next listing.
+//!
+//! On a FAT disk pulled out within a rename two names may have the same bytes (`fat_names::shared`): a
+//! file aside that may be the one that came back, or another left hidden, is shown under a free name, not
+//! deleted; so is one that could not be deleted at once, as what came back may not be on the disk.
 
 use std::collections::HashSet;
 use std::sync::Mutex;
 
 use crate::replace::aside;
-use crate::source::{Deletion, Error, Store, aside_name, name, parent};
+use crate::source::{Deletion, Error, Store, aside_name, fat_names, name, off, parent};
 
 /// Something in the way of a restore, by its path, not ending in "/".
 #[derive(Clone, Debug)]
@@ -167,7 +171,8 @@ pub(crate) async fn put(op: &Store, dest: &str, in_way: Vec<String>, moves: &[(&
                 }
                 tokio::time::sleep(PAUSE).await;
             }
-            finish(op, dest, items, Todo::Delete(sent)).await;
+            let todo = if same_bytes(op, &items, &done).await { Todo::Show } else { Todo::Delete(sent) };
+            finish(op, dest, items, todo).await;
             Ok(done)
         }
         Err(e) => {
@@ -176,6 +181,14 @@ pub(crate) async fn put(op: &Store, dest: &str, in_way: Vec<String>, moves: &[(&
             Err(e)
         }
     }
+}
+
+/// Whether one of `items`, aside, may be a second name of the bytes of one that came back (`done`) or of a
+/// file hidden next to it (`fat_names::shared`).
+async fn same_bytes(op: &Store, items: &[Item], done: &[String]) -> bool {
+    let old: Vec<_> = items.iter().filter_map(|i| op.local_file(&i.old())).collect();
+    let new: Vec<_> = done.iter().filter_map(|to| op.local_file(to)).collect();
+    !old.is_empty() && off(move || old.iter().any(|o| new.iter().any(|n| fat_names::shared(o, Some(n))))).await.unwrap_or(true)
 }
 
 /// `items` aside; then `moves` in their places, into `done`.
@@ -322,7 +335,9 @@ pub(crate) async fn settle(op: &Store, dir: &str) -> bool {
     let todo: Vec<Left> = LEFT.lock().unwrap().extract_if(.., |l| l.dir == dir && l.place == here).collect();
     let mut changed = false;
     for l in todo {
-        changed |= finish(op, dir, l.items, l.todo).await;
+        // A stick pulled out may have neither what came back nor another name of these bytes.
+        let fat = l.items.iter().any(|i| op.local_file(&i.old()).is_some_and(|f| fat_names::on_fat(&f)));
+        changed |= finish(op, dir, l.items, if fat { Todo::Show } else { l.todo }).await;
     }
     changed
 }
@@ -369,6 +384,8 @@ fn place(op: &Store, dir: &str) -> String {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod fat_tests;
 #[cfg(test)]
 mod live;
 #[cfg(test)]

@@ -51,30 +51,46 @@ fn many_pages_are_all_counted() {
 }
 
 /// Audit N15.2: a TIFF of more pages than sub-directories are followed (256) is not read whole for
-/// its details where a read costs little (a disk, a phone).
+/// its details where a read costs little (a disk, a phone). R35.1: nor one whose pages have the tables of
+/// their strips before their directory.
 #[test]
 fn many_pages_do_not_read_the_whole_file() {
-    // Made by hand: each page one strip of zeros, then its directory.
+    // Made by hand: each page its strips of zeros, the tables of their addresses and lengths when
+    // there are more than one, then its directory.
     const STRIP: usize = 150_000;
-    let mut bytes = b"II*\0".to_vec();
-    bytes.extend((8 + STRIP as u32).to_le_bytes());
-    for n in 0..300u32 {
-        let strip = bytes.len() as u32;
-        bytes.resize(bytes.len() + STRIP, 0);
-        bytes.extend(4u16.to_le_bytes());
-        for (tag, value) in [(256u16, 500), (257, 300), (273, strip), (279, STRIP as u32)] {
-            bytes.extend([&tag.to_le_bytes()[..], &4u16.to_le_bytes(), &1u32.to_le_bytes(), &value.to_le_bytes()].concat());
+    for strips in [1, 2] {
+        let tables = if strips == 1 { 0 } else { 2 * 4 * strips };
+        let mut bytes = b"II*\0".to_vec();
+        bytes.extend((8 + (STRIP * strips + tables) as u32).to_le_bytes());
+        for n in 0..300u32 {
+            let strip = bytes.len() as u32;
+            bytes.resize(bytes.len() + STRIP * strips, 0);
+            let table = bytes.len() as u32;
+            if strips > 1 {
+                (0..strips as u32).for_each(|s| bytes.extend((strip + s * STRIP as u32).to_le_bytes()));
+                (0..strips).for_each(|_| bytes.extend((STRIP as u32).to_le_bytes()));
+            }
+            let (at, lengths) = if strips == 1 { (strip, STRIP as u32) } else { (table, table + 4 * strips as u32) };
+            bytes.extend(4u16.to_le_bytes());
+            for (tag, count, value) in [(256u16, 1, 500), (257, 1, 300 * strips as u32), (273, strips as u32, at), (279, strips as u32, lengths)] {
+                bytes.extend([&tag.to_le_bytes()[..], &4u16.to_le_bytes(), &count.to_le_bytes(), &value.to_le_bytes()].concat());
+            }
+            let next = if n == 299 { 0 } else { bytes.len() + 4 + STRIP * strips + tables };
+            bytes.extend((next as u32).to_le_bytes());
         }
-        let next = if n == 299 { 0 } else { bytes.len() + 4 + STRIP };
-        bytes.extend((next as u32).to_le_bytes());
+        read_in_pieces(&bytes, &format!("{strips} strips a page"));
     }
+}
+
+/// The details of the TIFF `bytes`, of 300 pages, read from a disk: less than half of it, all of it from a server.
+fn read_in_pieces(bytes: &[u8], what: &str) {
     let dir = std::env::temp_dir().join(format!("eyecansee-many-pages-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("a.tif"), &bytes).unwrap();
+    std::fs::write(dir.join("a.tif"), bytes).unwrap();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let store = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
     let far = opendal::Operator::new(opendal::services::Memory::default()).unwrap();
-    rt.block_on(far.write("a.tif", bytes.clone())).unwrap();
+    rt.block_on(far.write("a.tif", bytes.to_vec())).unwrap();
     let far = Store::Dal(far);
     let asked = |store: &Store| {
         crate::source::BYTES_READ.with(|n| n.set(0));
@@ -85,9 +101,10 @@ fn many_pages_do_not_read_the_whole_file() {
     let (near, far) = (asked(&store), asked(&far));
     std::fs::remove_dir_all(&dir).unwrap();
     let len = bytes.len() as u64;
-    assert!(near < len / 2, "{near} bytes read of {len}");
+    println!("{what}: {near} bytes read of {len} on a disk, {far} on a server");
+    assert!(near < len / 2, "{what}: {near} bytes read of {len}");
     // On a server so many reads, one after the other, take longer than the file whole.
-    assert!(far >= len, "{far} bytes read of {len}");
+    assert!(far >= len, "{what}: {far} bytes read of {len}");
 }
 
 /// The TIFF `bytes` with the directory of its second page moved further than the start read.
