@@ -7,13 +7,33 @@ use std::path::{Path, PathBuf};
 /// it, its name nobody can work out beforehand, never written through a link or over a file
 /// already there (`create_new`).
 pub(crate) fn create(prefix: &str, ext: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
+    unnamed(prefix, ext, new_private)
+}
+
+/// The end of the name of a folder of `create_folder`.
+const FOLDER: &str = "parts";
+
+/// As `create`, a new folder that only the user can open: whoever asks for it removes it with what is in it.
+pub(crate) fn create_folder(prefix: &str) -> std::io::Result<PathBuf> {
+    let new = |path: &Path| {
+        #[allow(unused_mut, reason = "on Windows the temporary folder is the user's own")]
+        let mut dir = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
+        dir.create(path)
+    };
+    unnamed(prefix, FOLDER, new).map(|(path, ())| path)
+}
+
+/// What `new` makes in the temporary folder, under a name as `create` says.
+fn unnamed<T>(prefix: &str, ext: &str, new: impl Fn(&Path) -> std::io::Result<T>) -> std::io::Result<(PathBuf, T)> {
     use std::hash::{BuildHasher, Hasher};
     for _ in 0..8 {
         // Keys seeded from the system's random source, new for each `RandomState`.
         let n = std::hash::RandomState::new().build_hasher().finish();
         let path = std::env::temp_dir().join(format!("{prefix}{}-{n:016x}.{ext}", std::process::id()));
-        match new_private(&path) {
-            Ok(f) => return Ok((path, f)),
+        match new(&path) {
+            Ok(made) => return Ok((path, made)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }
@@ -94,7 +114,9 @@ pub(crate) fn remove_in(dir: &Path, what: &str, ours: impl Fn(&str) -> bool) -> 
         if !ours(&name) {
             continue;
         }
-        match std::fs::remove_file(entry.path()) {
+        // Of folders only those of `create_folder`; what a link in them leads to stays.
+        let folder = name.starts_with(&crate::occt::temp_prefix()) && name.ends_with(&format!(".{FOLDER}"));
+        match if folder { std::fs::remove_dir_all(entry.path()) } else { std::fs::remove_file(entry.path()) } {
             Ok(()) => gone += 1,
             Err(e) => left.entry(e.to_string()).or_default().push(name),
         }
@@ -144,6 +166,24 @@ mod tests {
         let (gone, kept) = (old.iter().all(|f| !f.exists()), others.iter().all(|f| f.exists()));
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(gone && kept);
+    }
+
+    /// STEPPEZZI: the folder of an assembly and its parts left by a run closed by force goes at start, with
+    /// what is in it; not what a link in it leads to, nor a folder with another name.
+    #[test]
+    fn old_folders_of_parts_removed() {
+        let dir = crate::test_folders::Scratch::new("eyecansee-temp-parts");
+        let folder = |name: &str| {
+            std::fs::create_dir(dir.join(name)).unwrap();
+            std::fs::write(dir.join(name).join("made-up.step"), b"x").unwrap();
+            dir.join(name)
+        };
+        let old = folder(&format!("{}123-00ff.{FOLDER}", crate::occt::temp_prefix()));
+        let others = [folder("made-up.parts"), folder("mine")];
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&others[1], old.join("link")).unwrap();
+        assert_eq!(remove_old_in(&dir).as_deref(), Some("old temporary copies: 1 removed, 0 not removed"));
+        assert!(!old.exists() && others.iter().all(|f| f.join("made-up.step").exists()));
     }
 
     /// The log says how many went and how many did not, with why: a folder with the name of a copy

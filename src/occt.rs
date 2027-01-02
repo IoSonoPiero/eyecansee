@@ -1,15 +1,15 @@
 //! STEP, IGES and BREP models through the CAD engine: Open CASCADE Technology with our small
 //! program (`tools/occt/`), downloaded when needed (`component::OCCT`) and started for each file
 //! (`occt_engine`, #175). The engine reads paths: a local file is given as it is, one from a phone
-//! or a server goes to a temporary copy. Its surfaces come back as triangles with their colours
-//! and become a `model::Mesh` for the 3D viewer.
+//! or a server goes to a temporary copy, an assembly with its parts. Its surfaces come back as
+//! triangles with their colours and become a `model::Mesh` for the 3D viewer.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-use crate::model::{Builder, Mesh};
+use crate::model::{Builder, Mesh, Sibling};
 use crate::occt_engine::{Raw, Use, no_copy};
 
 // The parts of a STEP assembly that are in other files (STEPAVV): in `occt/parts.rs`.
@@ -67,12 +67,12 @@ pub fn available() -> bool {
     !broken() && THERE.get(|| program().is_some())
 }
 
-/// A temporary copy of the file, deleted when dropped.
+/// A temporary copy of the file, or the folder of one with its parts (`parts::gather`), deleted when dropped.
 struct Temp(PathBuf);
 
 impl Drop for Temp {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(&self.0).or_else(|_| std::fs::remove_dir_all(&self.0));
     }
 }
 
@@ -136,18 +136,26 @@ fn endless(bytes: &[u8]) -> bool {
 }
 
 /// The file the engine reads: the local file as it is, when it is the one read (a drawing's
-/// picture is read in the same `from_file` as the drawing); a copy for the others, kept with it.
-fn engine_file(bytes: &[u8], ext: &str) -> Result<(PathBuf, Option<Temp>), String> {
+/// picture is read in the same `from_file` as the drawing); a copy for the others, kept with it. The copy
+/// of a STEP assembly is in a folder with its parts, read by `beside` (`parts::gather`).
+fn engine_file(bytes: &[u8], name: &str, beside: Option<Sibling>) -> Result<(PathBuf, Option<Temp>), String> {
     let local = FILE.with_borrow(Clone::clone).filter(|f| std::fs::metadata(f).is_ok_and(|m| m.len() == bytes.len() as u64));
-    match local {
-        Some(file) => Ok((file, None)),
-        None => temp_copy(bytes, ext).map(|copy| (copy.0.clone(), Some(copy))),
+    if let Some(file) = local {
+        return Ok((file, None));
+    }
+    match beside.map(|sibling| (parts::outside(bytes), sibling)) {
+        Some((parts, sibling)) if !parts.is_empty() => parts::gather(bytes, name, parts, sibling).map(|(file, folder)| (file, Some(folder))),
+        _ => {
+            let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
+            temp_copy(bytes, &ext).map(|copy| (copy.0.clone(), Some(copy)))
+        }
     }
 }
 
-pub fn read(bytes: &[u8], name: &str) -> Result<Mesh, String> {
+/// The model `bytes` of the file `name`; `sibling` reads the parts of an assembly from a phone or a server.
+pub fn read(bytes: &[u8], name: &str, sibling: Sibling) -> Result<Mesh, String> {
     let use_ = USE.get();
-    read_with(program(), use_, use_.wait(), bytes, name).map_err(|e| match crate::component::OCCT {
+    read_with(program(), use_, use_.wait(), bytes, name, sibling).map_err(|e| match crate::component::OCCT {
         _ if e != crate::occt_engine::NOT_STARTED => e,
         // Downloaded, and it does not run here: offered again, as if missing (MOTPARTE).
         Some(c) if std::env::var_os("EYECANSEE_OCCT").is_none() => {
@@ -171,8 +179,7 @@ pub(crate) fn kind_of(bytes: &[u8], name: &str) -> u8 {
 }
 
 /// `read` with the engine `program`, for `use_`, within `wait`.
-fn read_with(program: Option<PathBuf>, use_: Use, wait: Duration, bytes: &[u8], name: &str) -> Result<Mesh, String> {
-    let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
+fn read_with(program: Option<PathBuf>, use_: Use, wait: Duration, bytes: &[u8], name: &str, sibling: Sibling) -> Result<Mesh, String> {
     let kind = kind_of(bytes, name);
     if kind == 2 && endless(bytes) {
         log!("occt engine: not asked, the BREP has geometry running to infinity: {name}");
@@ -184,14 +191,17 @@ fn read_with(program: Option<PathBuf>, use_: Use, wait: Duration, bytes: &[u8], 
         log!("occt engine: not asked, no thumbnail in time before: {name}");
         return Err(crate::occt_engine::timeout(wait));
     }
-    let (path, copy) = engine_file(bytes, &ext)?;
+    // ponytail: a thumbnail of one from a phone or a server is made without its parts
+    let beside = (kind == 0 && use_ != Use::Thumbnail).then_some(sibling);
+    let (path, copy) = engine_file(bytes, name, beside)?;
     let read = crate::occt_engine::read(&program, &path, kind, use_, wait);
     if let Some(key) = slow.filter(|_| read.as_ref().is_err_and(|e| *e == crate::occt_engine::timeout(wait))) {
         too_slow().insert(key);
     }
     let mut mesh = mesh(read?)?;
-    // The thumbnails say nothing.
-    if kind == 0 && use_ != Use::Thumbnail && parts::missing(bytes, copy.is_none().then_some(&*path)) {
+    // The thumbnails say nothing; a copy alone is of a model that names no parts (`engine_file`).
+    let alone = copy.as_ref().is_some_and(|copy| copy.0 == path);
+    if kind == 0 && use_ != Use::Thumbnail && !alone && parts::missing(bytes, &path) {
         mesh.warnings.push(parts::MISSING);
     }
     Ok(mesh)
@@ -253,10 +263,10 @@ pub(crate) mod tests {
             }
         }
         assert!(available() && !needs_engine("made-up.step"));
-        let read = read(b"ISO-10303-21; made up", "made-up.step").map(|m| m.tris.len());
+        let read = read(b"ISO-10303-21; made up", "made-up.step", &|_| None).map(|m| m.tris.len());
         assert_eq!(read, Err(MISSING.to_string()));
         assert!(!available() && needs_engine("made-up.step") && crate::component::broken(c.kind));
-        assert_eq!(super::read(b"ISO-10303-21; made up", "made-up.step").map(|m| m.tris.len()), Err(MISSING.to_string()));
+        assert_eq!(super::read(b"ISO-10303-21; made up", "made-up.step", &|_| None).map(|m| m.tris.len()), Err(MISSING.to_string()));
     }
 
     /// Every STEP, IGES and BREP under `EYECANSEE_STEP` read with the engine in `EYECANSEE_OCCT`
@@ -273,7 +283,7 @@ pub(crate) mod tests {
             }
             let bytes = std::fs::read(f.path()).unwrap();
             let t = std::time::Instant::now();
-            match read(&bytes, &name) {
+            match read(&bytes, &name, &|_| None) {
                 Ok(m) => {
                     let read = t.elapsed();
                     let img = crate::render3d::render(&m, &Default::default(), 800, 600, 2);
@@ -324,7 +334,7 @@ pub(crate) mod tests {
         let bytes = std::fs::read(dir.join("model.step")).unwrap();
         let file = local_of(&top, &format!("{}/model.step", folders.join("/"))).unwrap();
         let plain = dir.join("model.step");
-        let read_as = |f: &PathBuf| from_file(Some(f.clone()), || read(&bytes, "model.step").map(|m| m.tris.len()));
+        let read_as = |f: &PathBuf| from_file(Some(f.clone()), || read(&bytes, "model.step", &|_| None).map(|m| m.tris.len()));
         let (read, read_plain) = (read_as(&file), read_as(&plain));
         std::fs::remove_dir_all(&top).unwrap();
         println!("{} characters: {read:?}; plain {}: {read_plain:?}", file.as_os_str().len(), plain.as_os_str().len());
@@ -387,7 +397,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("model.step");
         std::fs::write(&file, b"ISO-10303-21;").unwrap();
-        let given = |bytes: &[u8]| engine_file(bytes, "step").map(|(p, copy)| (p == file, copy.is_some())).unwrap();
+        let given = |bytes: &[u8]| engine_file(bytes, "model.step", None).map(|(p, copy)| (p == file, copy.is_some())).unwrap();
         let inside = from_file(Some(file.clone()), || [given(b"ISO-10303-21;"), given(b"another picture")]);
         let after = given(b"ISO-10303-21;");
         let _ = std::panic::catch_unwind(|| from_file(Some(file.clone()), || panic!("broken model")));
@@ -428,7 +438,7 @@ pub(crate) mod tests {
             printf '\\000\\000\\200\\077\\000\\000\\000\\000\\000\\000\\000\\000'\n\
             printf '\\000\\000\\000\\000\\000\\000\\200\\077\\000\\000\\000\\000'\n\
             printf '\\000\\000\\000\\000\\001\\000\\000\\000\\002\\000\\000\\000\\377\\000\\000'\n";
-        let m = read_with(Some(fake(&dir)), Use::Viewer, Duration::from_secs(60), script.as_bytes(), "part.step").unwrap();
+        let m = read_with(Some(fake(&dir)), Use::Viewer, Duration::from_secs(60), script.as_bytes(), "part.step", &|_| None).unwrap();
         assert_eq!((m.tris.len(), m.colors.len()), (1, 1));
         assert_eq!(m.colors[0], [255, 0, 0]);
     }
@@ -439,7 +449,7 @@ pub(crate) mod tests {
     fn nothing_to_draw() {
         use crate::occt_engine::{endless, no_surfaces};
         let huge = format!("\nCASCADE Topology V1\n1 0 -{}.0\n", "2".repeat(104));
-        assert_eq!(read_with(None, Use::Viewer, Duration::from_secs(1), huge.as_bytes(), "a.brep").err(), Some(endless()));
+        assert_eq!(read_with(None, Use::Viewer, Duration::from_secs(1), huge.as_bytes(), "a.brep", &|_| None).err(), Some(endless()));
         assert_eq!(mesh(Raw::default()).err(), Some(no_surfaces()));
         let far = Raw { pos: vec![[-3e38, 0.0, 0.0], [3e38, 0.0, 0.0], [0.0, 3e38, 0.0]], tris: vec![[0, 1, 2]], colors: None };
         assert_eq!(mesh(far).err(), Some(endless()));
@@ -448,7 +458,7 @@ pub(crate) mod tests {
     /// Without the engine, the error the grid and the viewer know (`MISSING`), as with the library.
     #[test]
     fn without_the_engine() {
-        assert_eq!(read_with(None, Use::Viewer, Duration::from_secs(1), b"ISO-10303-21;", "a.step").err().as_deref(), Some(MISSING));
+        assert_eq!(read_with(None, Use::Viewer, Duration::from_secs(1), b"ISO-10303-21;", "a.step", &|_| None).err().as_deref(), Some(MISSING));
     }
 
     /// The time of the pretend engine begins once `file` has `lines` lines (`occt_engine::WORKING`).
@@ -469,7 +479,7 @@ pub(crate) mod tests {
         let seen = dir.join("seen");
         let script = format!("echo 'eyecansee-occt-engine 1'\necho \"$2\" > '{}'\nexec sleep 600\n", seen.display());
         from_line(&seen, 1);
-        let e = read_with(Some(fake(&dir)), Use::Thumbnail, Duration::from_millis(500), script.as_bytes(), "part.step");
+        let e = read_with(Some(fake(&dir)), Use::Thumbnail, Duration::from_millis(500), script.as_bytes(), "part.step", &|_| None);
         crate::occt_engine::WORKING.set(None);
         assert_eq!(e.err(), Some(crate::occt_engine::timeout(Duration::from_millis(500))));
         let copy = PathBuf::from(std::fs::read_to_string(&seen).unwrap().trim_end());
@@ -492,7 +502,7 @@ pub(crate) mod tests {
         let started = |use_: Use, script: &str| {
             // One that is not started again is not waited for either.
             from_line(&seen, lines() + 1);
-            assert_eq!(read_with(Some(engine.clone()), use_, wait, script.as_bytes(), "part.step").err(), Some(crate::occt_engine::timeout(wait)));
+            assert_eq!(read_with(Some(engine.clone()), use_, wait, script.as_bytes(), "part.step", &|_| None).err(), Some(crate::occt_engine::timeout(wait)));
             crate::occt_engine::WORKING.set(None);
             lines()
         };

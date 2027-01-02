@@ -18,6 +18,38 @@ fn there(pid: i32) -> bool {
     Path::new(&format!("/proc/{pid}")).exists()
 }
 
+/// STEPPEZZI: Cancel of an export while a CAD model is read, its parts on their way or the engine at work,
+/// ends it at once, said as cancelled.
+#[test]
+fn cancel_of_an_export_stops_the_engine() {
+    use std::sync::atomic::Ordering;
+    let scratch = crate::test_folders::Scratch::new("eyecansee-cad-export-stop");
+    let engine = crate::occt::tests::fake(&scratch);
+    if own_folder_with("loader::cad_stop::tests::cancel_of_an_export_stops_the_engine", &[("EYECANSEE_OCCT", engine.as_os_str())]) {
+        return;
+    }
+    let model = scratch.join("b.step");
+    std::fs::write(&model, "echo $$ >> \"$2.seen\"\necho 'eyecansee-occt-engine 1'\nexec sleep 600\n").unwrap();
+    let op = crate::source::Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&scratch.to_string_lossy())).unwrap());
+    let progress = std::sync::Arc::new(crate::model_export_job::Progress::default());
+    let (p, (tx, ended)) = (progress.clone(), std::sync::mpsc::channel());
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.spawn(async move {
+        let jobs = vec![("b.step".to_string(), "b.obj".to_string())];
+        crate::model_export_job::run(op, jobs, crate::model_export::Kind::Obj, p, move |r| _ = tx.send(r)).await;
+    });
+    let pid = engines(&model, 1)[0];
+    progress.cancel.store(true, Ordering::Relaxed);
+    let said = ended.recv_timeout(crate::test_wait::limit(60));
+    if there(pid) {
+        // SAFETY: a process started here, by its thread, which waits for it.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        panic!("the engine goes on: {said:?}");
+    }
+    assert_eq!(said.unwrap().unwrap_err().1, crate::model_export_job::CANCELLED);
+    assert!(!scratch.join("b.obj").exists());
+}
+
 /// CADX: the engine at work on a slow model is stopped, and its place among the pictures read given back,
 /// when another file is shown, the viewer is closed or the folder is read again; no error is shown,
 /// and the model is read anew when it is opened again. One reading the same model for something else goes on.
@@ -41,7 +73,7 @@ fn the_engine_of_a_model_left_is_stopped() {
     h.app.pending.clear();
     // A conversion of a folder that holds it, at work on the same model.
     let converted = model.clone();
-    let conversion = std::thread::spawn(move || crate::occt::from_file_as(Some(converted), crate::occt_engine::Use::Batch, || crate::occt::read(script.as_bytes(), "b.step").map(drop)));
+    let conversion = std::thread::spawn(move || crate::occt::from_file_as(Some(converted), crate::occt_engine::Use::Batch, || crate::occt::read(script.as_bytes(), "b.step", &|_| None).map(drop)));
     let other = engines(&model, 1)[0];
     for (n, left) in ["another file", "closed", "read again"].into_iter().enumerate() {
         h.app.viewing = Some(1);

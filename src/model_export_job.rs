@@ -117,9 +117,12 @@ async fn one(op: &Store, path: &str, to: &str, kind: Kind, p: &Arc<Progress>) ->
             !q.stopped()
         };
         let beside = crate::model_export::Beside { stem: &stem, free: &free };
-        crate::occt::from_file(local, || crate::model_export::export_file(&bytes, &name, &sibling, kind, &tick, &beside))
+        // A CAD model's parts and its engine too: Cancel does not wait for them.
+        let stopped = q.clone();
+        let made = || crate::model_export::export_file(&bytes, &name, &sibling, kind, &tick, &beside);
+        crate::occt_engine::stopping_when(move || stopped.stopped(), || crate::occt::from_file(local, made))
     });
-    let (made, notes) = made.await.unwrap_or_else(|e| Err(e.to_string()))?;
+    let (made, notes) = made.await.unwrap_or_else(|e| Err(e.to_string())).map_err(|e| if p.stopped() { CANCELLED.to_string() } else { e })?;
     let total = (made.beside.iter().map(|(_, d)| d.len()).sum::<usize>() + made.main.len()).max(1) as f32;
     let span = |at: usize, len: usize| (BUILT + (1.0 - BUILT) * at as f32 / total, BUILT + (1.0 - BUILT) * (at + len) as f32 / total);
     let (mut at, mut pieces) = (0, Pieces { op, dir: crate::source::parent(to), all: Vec::new() });
