@@ -359,14 +359,18 @@ impl Store {
         let shown: HashSet<String> = leftovers.iter().filter_map(|f| self.aside_key(&f.path)).collect();
         let asked: Vec<(String, bool)> = LEFT_ASIDE.lock().unwrap().iter().filter(|(key, left)| left.folder == folder && !shown.contains(*key)).map(|(_, left)| (left.path.clone(), left.by_name)).collect();
         let mut there = Vec::new();
-        // A line does not say whether it was a folder.
-        let asked = asked.into_iter().flat_map(|(path, by_name)| [by_name.then(|| (format!("{path}/"), false)), Some((path, by_name))]).flatten();
-        for (path, by_name) in asked {
+        for (mut path, by_name) in asked {
+            // A line does not say whether it was a folder. One is not asked for as a file too: a server may
+            // answer for its size and date as well, and it was told twice.
+            let folder = by_name && self.there(&format!("{path}/")).await;
+            if folder {
+                path.push('/');
+            }
             // As a listing would tell it, for `quiet`.
-            if by_name && let Ok(stamp) = self.stamp(&path).await {
+            if by_name && !folder && let Ok(stamp) = self.stamp(&path).await {
                 log!("aside: {path:?} of a window that is no more, not listed but there");
                 there.push(File { path, size: stamp.size.unwrap_or(0), modified: stamp.modified });
-            } else if self.there(&path).await {
+            } else if folder || self.there(&path).await {
                 log!("move: {path:?} left aside, not listed but there");
                 there.push(File { path, size: 0, modified: String::new() });
             }
