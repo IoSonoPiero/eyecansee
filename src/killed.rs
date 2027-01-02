@@ -329,8 +329,11 @@ fn piece(path: &str) -> bool {
 }
 
 /// `dir` is on a disk that says which one it is, made up: that of a runner, or in memory, may not.
+/// With `EYECANSEE_KILLED_REAL` set, what the disk really says (a stick in `TMPDIR`).
 fn on_a_disk(dir: &Path) {
-    crate::crypt::pretend::connect(dir, Some("made-up"));
+    if std::env::var_os("EYECANSEE_KILLED_REAL").is_none() {
+        crate::crypt::pretend::connect(dir, Some("made-up"));
+    }
 }
 
 /// EyeCanSee opened again, no folder yet: what a job cut short left tidied up as at the start.
