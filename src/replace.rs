@@ -191,12 +191,22 @@ async fn write_here(op: &Store, path: &str, size: u64, chunks: Chunks, existed: 
     no_link(op, &new).await?;
     let r = match op.write_chunks_as(&new, size, chunks, false, modified).await {
         Ok(()) => put_in_place(op, &new, path, &old).await,
-        Err(e) => Err(e),
+        Err(e) => Err(of_the_file(path, e)),
     };
     // The file there may be another one now: the copy kept of the one opened is no longer it
     // (#357; audit 6/12 T.4). After the change, so that no read meanwhile keeps the old one again.
     crate::open_copy::forget(op, path);
     r.map(|()| None)
+}
+
+/// `arrived::NOT_WHOLE` of a save: what did not arrive is no copy, and the original is still there.
+const SAVE_NOT_WHOLE: &str = "error-save-not-whole";
+
+/// The error `e` of the new file of `path`, written under its hidden name: where it says a name, that of
+/// `path` (a phone that refuses it, 24/12; a server that cut it, RILDUB R08.3).
+fn of_the_file(path: &str, e: source::Error) -> source::Error {
+    let named = [crate::mtp::NAME_REFUSED, crate::mtp::UNEXPLAINED, source::arrived::NOT_WHOLE].contains(&e.0);
+    if named { (e.0, source::name(path).to_string()) } else { e }
 }
 
 /// A link under the hidden name `new` goes before the new file is written there, and not where it leads (`local::no_link`).
@@ -575,8 +585,10 @@ async fn swap<W: Future<Output = Result<(), source::Error>>>(op: &Store, path: &
     };
     no_link(op, &new).await?;
     // A failed write leaves nothing (`Store::write_chunks`), the original untouched.
-    // A phone that refuses the name (24/12): that of the file saved, not the hidden one.
-    local::write_hidden(op, path, &new, write).await.map_err(|e| if [crate::mtp::NAME_REFUSED, crate::mtp::UNEXPLAINED].contains(&e.0) { (e.0, own.to_string()) } else { e })?;
+    local::write_hidden(op, path, &new, write).await.map_err(|e| match of_the_file(path, e) {
+        (source::arrived::NOT_WHOLE, name) => (SAVE_NOT_WHOLE, name),
+        e => e,
+    })?;
     #[cfg(test)]
     seen::meanwhile::run(path);
     if let Some(reread) = &reread

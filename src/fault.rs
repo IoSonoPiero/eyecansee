@@ -1327,7 +1327,7 @@ pub(crate) mod tests {
             for id in ["error-path", NOT_FOUND, "error-exists", "error-paste-inside", "error-too-deep", "error-ftp-listing-too-big", "error-move-not-told", "error-no-host", "error-unsupported"] {
                 bold(id, "a/al*bum_1/", "a/al*bum_1/");
             }
-            for id in ["error-phone-left", "error-phone-copy-unseen", "error-phone-copy-lost", "error-copy-not-made", "error-copy-not-whole", "error-pc-space", "error-phone-space", crate::model_gltf::MISSING_BIN, crate::model_gltf::OUTSIDE_BIN] {
+            for id in ["error-phone-left", "error-phone-copy-unseen", "error-phone-copy-lost", "error-copy-not-made", "error-copy-not-whole", "error-save-not-whole", "error-pc-space", "error-phone-space", crate::model_gltf::MISSING_BIN, crate::model_gltf::OUTSIDE_BIN] {
                 bold(id, "v*d_1.mp4", "v*d_1.mp4");
             }
             quoted(source::BAD_NAME, "x_y*.jpg", "x_y*.jpg");
