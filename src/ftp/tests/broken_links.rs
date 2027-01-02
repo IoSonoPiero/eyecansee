@@ -97,6 +97,20 @@ fn ftpdel_a_folder_that_stays_deeper_is_named() {
     assert!(seen.deleted("rb-off/deep", "d.jpg") && !seen.deleted("rb-off", "deep"));
 }
 
+/// FTPDETTO: a refusal that does not say that the folder holds something is not said so: permission denied, as where the
+/// server says that. The rest goes all the same.
+#[test]
+fn ftpdetto_a_folder_refused_with_no_reason_is_not_said_to_hold_something() {
+    let (target, seen) = fake::start();
+    *seen.greeting.lock().unwrap() = Some(fake::NO_REASON);
+    let (op, rt) = (Store::Ftp(Server::shared(target)), tokio::runtime::Runtime::new().unwrap());
+    let said = |path: &str| Err(("error-permission", path.to_string()));
+    assert_eq!(rt.block_on(op.delete("rb-off/out/", Deletion::Permanent)), said("rb-off/out/"));
+    assert_eq!(rt.block_on(op.delete("rb-off/.EyeCanSee-trash/", Deletion::Permanent)), said("rb-off/.EyeCanSee-trash/tr/"));
+    assert_eq!(went(&seen, "rb-off"), ["t.jpg", "live", "zz.jpg"]);
+    assert!(seen.deleted("rb-off/out", "o.jpg") && !seen.deleted("rb-off", "out") && !seen.deleted("rb-off/keep", "k.jpg"));
+}
+
 /// FTPDEL: a folder that the server refuses to remove, and that is no longer there, is not said to stay,
 /// whether it held a broken link or not.
 #[test]

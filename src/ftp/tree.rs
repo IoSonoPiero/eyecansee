@@ -26,9 +26,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
+use suppaftp::types::Response;
+use suppaftp::{FtpError, Status};
+
 use super::asked::alone;
 use super::listing::{self, Dots, Item};
-use super::{Conn, Server, after, error, stopped};
+use super::{Conn, Server, abs, after, error, stopped, waited};
 use crate::source::{Error, NOT_FOUND, name, parent};
 
 /// A folder of a listing told by `unique` (`by_unique`): a link for sure, or one that cannot be
@@ -192,8 +195,9 @@ enum Step {
     Folder(String),
 }
 
-/// The first folder of a deletion that could not go (`Server::remove_emptied`).
-type Stays = std::sync::Mutex<Option<String>>;
+/// The first folder of a deletion that could not go (`Server::remove_emptied`), and whether the server says that it
+/// holds something.
+type Stays = std::sync::Mutex<Option<(String, bool)>>;
 
 /// A folder that stays in a trash, holding what the server does not show: its path in it.
 const STAYS: &str = "error-trash-folder-stays";
@@ -204,9 +208,18 @@ const TRASH_STAYS: &str = "error-trash-stays";
 /// So a folder that is not in a trash, the rest of it deleted: its path from the folder chosen.
 const FOLDER_STAYS: &str = "error-folder-stays";
 
+/// Whether a folder is refused because it is not empty, in the words of the system that the servers pass on. vsftpd gives no
+/// reason at all.
+fn not_empty(r: &Response) -> bool {
+    String::from_utf8_lossy(&r.body).to_lowercase().contains("not empty")
+}
+
 /// The error of the folder `dir` that stays (`Server::remove_emptied`) of the deletion of `top`, in a
-/// trash or not.
-fn stayed(top: &str, dir: &str) -> Error {
+/// trash or not; not said to hold something (`full`), it is refused (FTPDETTO).
+fn stayed(top: &str, (dir, full): (&str, bool)) -> Error {
+    if !full {
+        return ("error-permission", dir.to_string());
+    }
     let dir = dir.trim_end_matches('/');
     let mut parts = dir.split('/');
     if !parts.any(|name| name == crate::source::TRASH_DIR) {
@@ -243,7 +256,7 @@ impl Server {
         let found = self.told(&items, &dots, path).await;
         let stays = Stays::default();
         let went = self.delete_below(path, kept, dots.here.as_deref(), found, &stays).await?;
-        stays.into_inner().unwrap().map_or(Ok(went), |dir| Err(stayed(path, &dir)))
+        stays.into_inner().unwrap().map_or(Ok(went), |(dir, full)| Err(stayed(path, (&dir, full))))
     }
 
     /// What the listing of the folder holding `dir` (`items`, `dots`) tells of it (`told_in`). A
@@ -409,16 +422,22 @@ impl Server {
                 Err(e) => return Err(e),
             }
         }
-        match self.remove_dir(path).await {
-            Ok(()) => Ok(true),
-            Err((NOT_FOUND, _)) if !self.still_there(path).await? => Ok(true),
-            Err((NOT_FOUND, _)) => {
-                log!("ftp: {path:?} stays: not empty, and no listing shows what it holds");
-                stays.lock().unwrap().get_or_insert_with(|| path.to_string());
-                Ok(false)
-            }
-            Err(e) => Err(e),
+        let refused = with!(self, path, |c| match c.s.rmdir(abs(path)).await {
+            Err(FtpError::UnexpectedResponse(r)) if r.status == Status::FileUnavailable && not_empty(&r) => Ok(true),
+            r => r.map(|()| false),
+        });
+        let full = match refused {
+            Ok(false) => return Ok(true),
+            Ok(true) => true,
+            Err((NOT_FOUND, _)) => false,
+            Err(e) => return Err(e),
+        };
+        if !self.still_there(path).await? {
+            return Ok(true);
         }
+        log!("ftp: {path:?} stays: {}", if full { "not empty, and no listing shows what it holds" } else { "refused, with no reason" });
+        stays.lock().unwrap().get_or_insert_with(|| (path.to_string(), full));
+        Ok(false)
     }
 
     /// Whether the folder `path` is there: the server enters it, or the folder holding it lists its name.
