@@ -95,8 +95,11 @@ impl App {
     }
 
     pub(crate) fn undo_files_off(&self) -> Option<String> {
-        let busy = self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.files_undo.sealing.is_some();
-        undo_id(self.viewing.is_some() && !self.save_in_view(), busy, &self.files_undo.last).map(|id| self.i18n.t(id))
+        undo_id(self.viewing.is_some() && !self.save_in_view(), self.undo_busy(), &self.files_undo.last).map(|id| self.i18n.t(id))
+    }
+
+    fn undo_busy(&self) -> bool {
+        self.transfer.is_some() || self.paste_ask.is_some() || self.undoing_files() || self.files_undo.sealing.is_some()
     }
 
     /// The viewer shows the file of the last save, with no turn of its own to take back: Undo takes
@@ -106,10 +109,26 @@ impl App {
         rec.saved && self.turn.is_none() && self.place_open(&rec.to_base) && rec.entries.first().is_some_and(|e| e.to_path == shown.path)
     }
 
-    /// Ctrl+Z in the viewer, with no turn to take back.
+    /// Ctrl+Z in the viewer, with no turn to take back: the save of the file shown, or the status bar says
+    /// why not: nothing to undo anywhere, or something of another file, which the grid undoes.
     pub(crate) fn undo_save_in_view(&mut self, ctx: &egui::Context) {
-        if self.save_in_view() && self.waits(&crate::Act::UndoFiles).is_none() {
-            self.undo_files(ctx);
+        let why = if self.save_in_view() {
+            self.undo_files_off().or_else(|| self.waits(&crate::Act::UndoFiles))
+        } else {
+            Some(self.i18n.t(undo_id(false, self.undo_busy(), &self.files_undo.last).unwrap_or("tb-off-viewer")))
+        };
+        self.undo_files_or_say(ctx, why);
+    }
+
+    /// Undoes, or says in the status bar `why` not.
+    fn undo_files_or_say(&mut self, ctx: &egui::Context, why: Option<String>) {
+        match why {
+            Some(why) => {
+                // One line: the status bar keeps its height.
+                self.status.status_note = Some(crate::save_dialogs::plain(&why).replace('\n', " "));
+                self.status.note_until = Some(ctx.input(|i| i.time) + 6.0);
+            }
+            None => self.undo_files(ctx),
         }
     }
 
@@ -133,14 +152,8 @@ impl App {
         if elsewhere || ctx.input(|i| i.events.iter().any(other)) || !ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
             return;
         }
-        match self.undo_files_off().or_else(|| self.waits(&crate::Act::UndoFiles)) {
-            Some(why) => {
-                // One line: the status bar keeps its height.
-                self.status.status_note = Some(crate::save_dialogs::plain(&why).replace('\n', " "));
-                self.status.note_until = Some(ctx.input(|i| i.time) + 6.0);
-            }
-            None => self.undo_files(ctx),
-        }
+        let why = self.undo_files_off().or_else(|| self.waits(&crate::Act::UndoFiles));
+        self.undo_files_or_say(ctx, why);
     }
 
     /// The end of a paste: its undo, if it did something, takes the place of the one before. It is

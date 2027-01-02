@@ -36,7 +36,7 @@ Finché la barra dei menu ha la tastiera, i suoi tasti non arrivano a nient'altr
 | F11 | Schermo intero e ritorno; nel visore si vede solo l'immagine, senza menu né barre |
 | Esc (mentre si prepara una stampa, su Linux) | Annulla la stampa; alla stampante non arriva niente (vedi [Stampare](print.md)) |
 | **Ctrl + R**, **Ctrl + Maiusc + R** | Ruota la foto di 90° in senso orario, antiorario: nel visore la vedi prima di salvarla, nella griglia le foto selezionate vengono salvate dopo la conferma (vedi [Ruotare e riflettere](rotate.md)) |
-| **Ctrl + Z**, **Ctrl + Y** (o **Ctrl + Maiusc + Z**) | Nel visore: annulla, ripete una rotazione o riflessione non salvata. Nella griglia **Ctrl + Z** annulla l'ultimo spostamento o copia di file, o l'ultimo **Salva** delle pagine di un PDF |
+| **Ctrl + Z**, **Ctrl + Y** (o **Ctrl + Maiusc + Z**) | Nel visore: annulla, ripete una rotazione o riflessione non salvata; **Ctrl + Z** annulla anche l'ultimo **Salva** del PDF aperto. Nella griglia **Ctrl + Z** annulla l'ultimo spostamento o copia di file, o l'ultimo **Salva** di un PDF |
 | **Ctrl + Maiusc + D** | Segnalibri: si apre l'elenco; ↓ ci entra, Invio apre il segnalibro scelto (vedi [Segnalibri](bookmarks.md)) |
 | Tab (nella barra degli indirizzi, con il nome di una cartella in grigio) | Scrive la cartella proposta, con il separatore dopo; subito è proposta la prima cartella al suo interno, così un altro **Tab** scende di un'altra cartella (vedi [Barra degli indirizzi e Apri indirizzo](address.md)) |
 | Esc (nella barra degli indirizzi, con il nome di una cartella in grigio) | Toglie la proposta; ciò che hai scritto resta. Un secondo **Esc** esce dalla barra |
@@ -208,7 +208,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 | Pag↓, Pag↑ | L'inizio della pagina successiva, della precedente |
 | Inizio, Fine | La prima, l'ultima pagina |
 | **Ctrl** + rotellina, + e − | Ingrandire e rimpicciolire; trascina fuori dal testo per spostare |
-| 0 | Larga come la finestra (al massimo 100%) |
+| 0 | La pagina intera nella finestra |
 | 1 | 100% |
 | →, Spazio | File successivo |
 | ←, Backspace | File precedente |

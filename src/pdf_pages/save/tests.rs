@@ -203,7 +203,8 @@ fn save_then_undo() {
 }
 
 /// ANNVIS (2/1): with the file just saved open in the viewer, Ctrl + Z undoes the save there too, and the
-/// viewer shows the pages come back; with another file open it does nothing, and the save can still be undone.
+/// viewer shows the pages come back; with another file open it says to go back to the grid, and the save can
+/// still be undone. Once more: there is nothing to undo, and it is said.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
 fn a_save_undone_from_the_viewer() {
@@ -224,6 +225,7 @@ fn a_save_undone_from_the_viewer() {
     h.key_with(Key::Z, Modifiers::COMMAND);
     h.frame(Vec::new());
     assert!(!h.app.undoing_files() && matches!(h.app.files_undo.last, Last::Local(_)), "undone over another file");
+    assert_eq!(h.app.status.status_note.as_deref(), Some("Not in the viewer: go back to the grid."));
     h.app.close_viewer();
     h.app.activate(1);
     h.until(|a| pages(a) == Some(3), "the PDF saved shown");
@@ -233,6 +235,8 @@ fn a_save_undone_from_the_viewer() {
     assert_eq!(trashed(), [saved]);
     h.until(|a| pages(a) == Some(4), "the pages come back shown");
     assert_eq!(h.app.viewing, Some(1));
+    h.key_with(Key::Z, Modifiers::COMMAND);
+    assert_eq!(h.app.status.status_note.as_deref(), Some("Nothing to undo."));
 }
 
 /// A save whose file was changed after it is not undone: it is said, and both files stay.

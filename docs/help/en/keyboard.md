@@ -36,7 +36,7 @@ While the menu bar has the keyboard, its keys reach nothing else: Esc does not c
 | F11 | Full screen and back; in the viewer only the image is shown, without menus or bars |
 | Esc (while a print is being prepared, on Linux) | Cancel the print; nothing reaches the printer (see [Printing](print.md)) |
 | **Ctrl + R**, **Ctrl + Shift + R** | Turn the photo 90° clockwise, anticlockwise: in the viewer you see it before saving, in the grid the selected photos are saved after asking (see [Rotating and flipping](rotate.md)) |
-| **Ctrl + Z**, **Ctrl + Y** (or **Ctrl + Shift + Z**) | In the viewer: undo, redo an unsaved turn or flip. In the grid **Ctrl + Z** undoes the last move or copy of files, or the last **Save** of the pages of a PDF |
+| **Ctrl + Z**, **Ctrl + Y** (or **Ctrl + Shift + Z**) | In the viewer: undo, redo an unsaved turn or flip; **Ctrl + Z** also undoes the last **Save** of the PDF open. In the grid **Ctrl + Z** undoes the last move or copy of files, or the last **Save** of a PDF |
 | **Ctrl + Shift + D** | Bookmarks: the list opens; ↓ enters it, Enter opens the bookmark chosen (see [Bookmarks](bookmarks.md)) |
 | Tab (in the address bar, with a folder name in grey) | Write the folder proposed, with the separator after it; the first folder inside it is proposed at once, so **Tab** again goes one folder deeper (see [Address bar and Open address](address.md)) |
 | Esc (in the address bar, with a folder name in grey) | Take the proposal away; what you typed stays. A second **Esc** leaves the bar |
@@ -208,7 +208,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 | Page Down, Page Up | The start of the next, the previous page |
 | Home, End | The first, the last page |
 | **Ctrl** + mouse wheel, + and − | Zoom in and out; drag outside the text to move |
-| 0 | As wide as the window (100% at most) |
+| 0 | The whole page in the window |
 | 1 | 100% |
 | →, Space | Next file |
 | ←, Backspace | Previous file |
