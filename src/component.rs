@@ -1042,7 +1042,7 @@ mod tests {
         assert_eq!(done.done.load(Ordering::Relaxed), c.size);
         assert!(crate::occt::available());
         if let Ok(f) = std::env::var("EYECANSEE_STEP_FILE") {
-            let m = crate::occt::read(&std::fs::read(&f).unwrap(), &f).unwrap();
+            let m = crate::occt::read(&std::fs::read(&f).unwrap(), &f, &|_| None).unwrap();
             println!("{f}: {} triangles", m.tris.len());
         }
     }

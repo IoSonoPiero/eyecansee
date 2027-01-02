@@ -1619,7 +1619,7 @@ model-export-none-title = No model exported
 model-export-cancelled = Export cancelled
 # Of a drawing too. Stopped because the phone was unplugged or does not answer, as transfer-copy-stopped.
 model-export-stopped = Export stopped
-# A STEP assembly: some of its parts are in files of their own, missing or on a phone or a server.
+# A STEP assembly: some of its parts are in files of their own, missing or not read.
 model-export-parts-heading = { $n ->
     [one] 1 model exported without some of its parts
    *[other] { $n } models exported without some of their parts

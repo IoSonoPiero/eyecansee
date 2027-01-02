@@ -125,13 +125,18 @@ pub(super) async fn read_picture(op: &Store, path: &str, name: &str, job: &Arc<J
 
 /// `work` on the picture at `path`, away from the runtime's threads: given `job` with the layers
 /// shown of a drawing and whether it was opened anyway, and what reads the files beside it. Cancel
-/// (`p`) also stops a HEIC encoded (#416).
+/// (`p`) also stops a HEIC encoded (#416) and a CAD model read, with its parts.
 pub(super) async fn away<T: Send + 'static>(op: &Store, path: &str, job: &Job, p: &Arc<Progress>, work: impl FnOnce(&Job, crate::model::Sibling) -> Result<T, source::Error> + Send + 'static) -> Result<T, source::Error> {
     let mut j = job.clone();
     (j.shown, j.anyway) = (j.layers.get(path).cloned(), crate::view_memory::anyway(&j.base, path, false));
     let (sibling, local) = (crate::loader::siblings(op.clone(), path.to_string()), crate::occt::local(op, path));
-    let q = p.clone();
-    let done = tokio::task::spawn_blocking(move || crate::heic_write::stopping_when(move || q.cancel.load(Ordering::Relaxed), || crate::occt::from_file_as(local, crate::occt_engine::Use::Batch, || work(&j, &sibling)))).await;
+    let (heic, cad) = (p.clone(), p.clone());
+    let done = tokio::task::spawn_blocking(move || {
+        let work = || crate::occt::from_file_as(local, crate::occt_engine::Use::Batch, || work(&j, &sibling));
+        let work = || crate::occt_engine::stopping_when(move || cad.cancel.load(Ordering::Relaxed), work);
+        crate::heic_write::stopping_when(move || heic.cancel.load(Ordering::Relaxed), work)
+    })
+    .await;
     done.unwrap_or_else(|e| Err(crate::ffmpeg_files::failed(source::name(path), e.to_string())))
 }
 

@@ -1626,7 +1626,7 @@ model-export-none-title = Nessun modello esportato
 model-export-cancelled = Esportazione annullata
 # Anche di un disegno. Fermata perché il telefono è stato scollegato o non risponde, come transfer-copy-stopped.
 model-export-stopped = Esportazione interrotta
-# A STEP assembly: some of its parts are in files of their own, missing or on a phone or a server.
+# A STEP assembly: some of its parts are in files of their own, missing or not read.
 model-export-parts-heading = { $n ->
     [one] 1 modello esportato senza alcuni dei suoi pezzi
    *[other] { $n } modelli esportati senza alcuni dei loro pezzi

@@ -123,15 +123,16 @@ impl Drop for Running {
 /// How often a read that may be stopped is asked about (`stopping_when`).
 const TICK: Duration = Duration::from_millis(50);
 /// The error of a model no longer wanted: never shown, whoever stopped it knows (`loader::cad_stop`).
-const STOPPED: &str = "the model is no longer wanted";
+pub(crate) const STOPPED: &str = "the model is no longer wanted";
 
 thread_local! {
     /// What says the model read on this thread is no longer wanted (`stopping_when`).
     static STOP: std::cell::RefCell<Option<Box<dyn Fn() -> bool>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// `f` run with `stop` asked while the engine reads a model on this thread, or waits for its lane: once it
-/// says yes the engine is stopped (CADX). Without it, as for an export or a thumbnail, nothing stops it.
+/// `f` run with `stop` asked while the engine reads a model on this thread, or waits for its lane, or the
+/// parts of one come from a phone or a server (`occt::parts::gather`): once it says yes they are
+/// stopped (CADX). Without it, as for a thumbnail, nothing stops them.
 pub(crate) fn stopping_when<T>(stop: impl Fn() -> bool + 'static, f: impl FnOnce() -> T) -> T {
     /// Puts back what was there, also when `f` panics: the thread may read another model next.
     struct Back(Option<Box<dyn Fn() -> bool>>);
@@ -144,7 +145,8 @@ pub(crate) fn stopping_when<T>(stop: impl Fn() -> bool + 'static, f: impl FnOnce
     f()
 }
 
-fn stop_asked() -> bool {
+/// Whether the model read on this thread is no longer wanted (`stopping_when`).
+pub(crate) fn stop_asked() -> bool {
     STOP.with_borrow(|s| s.as_ref().is_some_and(|f| f()))
 }
 

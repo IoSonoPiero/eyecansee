@@ -14,17 +14,24 @@ pub(crate) fn siblings(op: Store, model: String) -> impl Fn(&str) -> Option<Vec<
 
 /// `siblings`, with `before` told the size of each file before it is read.
 pub(crate) fn siblings_told<F: Fn(u64)>(op: Store, model: String, before: F) -> impl Fn(&str) -> Option<Vec<u8>> + use<F> {
-    siblings_within(op, model, MOST.min(crate::thumb_memory::ram() / 2), before)
+    let most = if crate::occt::occt_name(&model) { MOST_PARTS } else { MOST };
+    siblings_within(op, model, most.min(crate::thumb_memory::ram() / 2), before)
 }
+
+/// `MOST` of the parts of a STEP assembly, copied for the CAD engine, which may take four times as much
+/// memory (`occt_engine::MEMORY_CAP`) and needs more than their files.
+const MOST_PARTS: u64 = 1 << 30;
 
 /// The most bytes the files next to one model may have in all, or half of the computer's memory: a
 /// GLB, which holds them inside, has no more.
 const MOST: u64 = 4 << 30;
 
 /// `siblings_told`, at most `most` bytes in all. Not a file of more, nor a link that leads out of
-/// the model's folder (audit 30/12, L30.8): why is in `UNREAD`.
+/// the model's folder (audit 30/12, L30.8): why is in `UNREAD`. Nor, for a CAD model, any link: its engine
+/// takes none for a part on this computer (`occt::parts`).
 fn siblings_within<F: Fn(u64)>(op: Store, model: String, most: u64, before: F) -> impl Fn(&str) -> Option<Vec<u8>> + use<F> {
     let rt = Handle::current();
+    let cad = crate::occt::occt_name(&model);
     let windows = crate::source::windows_folder(cfg!(windows), &op);
     let left = std::cell::Cell::new(most);
     let folders = std::cell::OnceCell::new();
@@ -42,16 +49,28 @@ fn siblings_within<F: Fn(u64)>(op: Store, model: String, most: u64, before: F) -
             UNREAD.set(Some(Unread::TooLarge(most)));
             return None;
         }
-        if !rt.block_on(stays(&op, &path, folders.get_or_init(|| rt.block_on(real_folders(&op, &model))))) {
-            log!("{model}: {path} not read, a link out of its folder");
+        // The name of a part has no folders (`occt::parts::gather`): no link, it is in the model's.
+        let stays = match cad {
+            true => !op.is_known_link(&path) && rt.block_on(op.is_link(&path)).is_ok_and(|link| !link),
+            false => rt.block_on(stays(&op, &path, folders.get_or_init(|| rt.block_on(real_folders(&op, &model))))),
+        };
+        if !stays {
+            log!("{model}: {path} not read, a link{}", if cad { "" } else { " out of its folder" });
             UNREAD.set(Some(Unread::Outside));
             return None;
         }
         before(size);
-        let bytes = rt.block_on(op.read(&path)).ok()?;
+        let bytes = if cad { rt.block_on(part(&op, &path)).ok() } else { rt.block_on(op.read(&path)).ok() }?;
         left.set(left.get().saturating_sub(bytes.len() as u64));
         Some(bytes)
     }
+}
+
+/// The part `path` of an assembly, let go once the model read on this thread is no longer wanted
+/// (`occt_engine::stopping_when`); from a phone read to its end (`unless_unwanted`).
+async fn part(op: &Store, path: &str) -> Result<Vec<u8>, String> {
+    let read = async { op.read(path).await.map_err(|(_, detail)| detail) };
+    crate::thumb_queue::unless_unwanted(op, read, &|| !crate::occt_engine::stop_asked()).await
 }
 
 /// Where the folder of `model` really is, and that of its file when the model is a link.
@@ -105,6 +124,40 @@ mod tests {
         assert_eq!(*told.borrow(), [200], "the size told before each read");
         assert!(next("d.bin").is_none());
         assert_eq!(crate::model_gltf::unread_file("d.bin"), format!("{}\u{1}d.bin", crate::model_gltf::MISSING_BIN));
+    }
+
+    /// STEPPEZZI: a part of a STEP assembly that is a link is not read, wherever it leads, as the CAD engine
+    /// does not on this computer; the same link next to another model is.
+    #[cfg(unix)]
+    #[test]
+    fn a_part_that_is_a_link_is_not_read() {
+        let dir = Scratch::new("eyecansee-siblings-part-link");
+        std::fs::write(dir.join("part.step"), b"made up").unwrap();
+        std::os::unix::fs::symlink("part.step", dir.join("link.step")).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _rt = rt.enter();
+        let read = |model: &str, rel: &str| siblings(store(&dir), model.into())(rel).is_some();
+        assert_eq!([read("a.step", "part.step"), read("a.step", "link.step"), read("a.gltf", "link.step")], [true, false, true]);
+    }
+
+    /// STEPPEZZI: a part of an assembly half way from a server is let go once the assembly is no longer
+    /// wanted. The pretend server sends one piece of this file and no other.
+    #[test]
+    fn a_part_no_longer_wanted_is_left() {
+        let (target, seen) = crate::ftp::tests::fake::start();
+        let op = Store::Ftp(crate::ftp::Server::shared(target));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        seen.steps.give();
+        let (tx, left) = std::sync::mpsc::channel();
+        let (handle, steps) = (rt.handle().clone(), seen.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::occt_engine::stopping_when(move || steps.steps.held(), || handle.block_on(part(&op, "slow/a.png"))));
+        });
+        let left = left.recv_timeout(crate::test_wait::limit(60));
+        assert!(seen.steps.held(), "not half way");
+        seen.steps.open();
+        // Not the error of a server silent for too long, which ends the read too.
+        assert_eq!(left.unwrap().unwrap_err(), crate::thumb_queue::NOT_WANTED, "the part read on after it was no longer wanted");
     }
 
     /// Audit 30/12, L30.8: a link next to a model that leads out of its folder is not followed: a

@@ -731,8 +731,9 @@ fn missed(base: &str) -> Arc<crate::cad_text::Missed> {
 
 /// `read`, left as soon as the thumbnail is no longer wanted (`wanted`, looked at every 100 ms):
 /// a big file of a disk or a server is not read to its end for nothing (audit 27/11 V.7). Never
-/// on a phone: a read let go half way left it answering nothing (26/11; V.1).
-async fn unless_unwanted<T>(op: &Store, read: impl Future<Output = Result<T, String>>, wanted: &impl Fn() -> bool) -> Result<T, String> {
+/// on a phone: a read let go half way left it answering nothing (26/11; V.1). Also the parts of a STEP
+/// assembly (`loader::siblings`).
+pub(crate) async fn unless_unwanted<T>(op: &Store, read: impl Future<Output = Result<T, String>>, wanted: &impl Fn() -> bool) -> Result<T, String> {
     if matches!(op, Store::Mtp(_)) {
         return read.await;
     }

@@ -4,18 +4,88 @@
 //! (`tools/occt/ecs_step_pieces.hpp`): in the folder of the file opened. In doubt nothing is said.
 
 use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+
+use super::Temp;
+use crate::model::Sibling;
+use crate::occt_engine::{STOPPED, no_copy, stop_asked};
 
 /// Said of an assembly opened without some of its parts (`Mesh::warnings`), and of a file made from it.
 pub(crate) const MISSING: &str = "model-parts-missing";
 pub(crate) const MISSING_SAVED: &str = "model-parts-missing-saved";
 
-/// Whether the engine opens the STEP file `bytes` without some of its parts, or of the parts of these.
-/// `file`: where it is on this computer; `None` for the copy of one from a phone or a server, with
-/// nothing beside it.
-pub(super) fn missing(bytes: &[u8], file: Option<&Path>) -> bool {
+/// The most names of parts asked of a phone or a server for one assembly, and how deep its parts may
+/// have parts of their own: past them it opens with those it has. Their weight: `loader::siblings`.
+const PARTS: usize = 1000;
+const LEVELS: usize = 32;
+
+/// The assembly `bytes` of a phone or a server, the file `name`, whose `parts` are in other files
+/// (`outside`): copied in a new folder with them, and with the parts of these, as `sibling` reads them from
+/// its folder. Where the copy is, and the folder. A part that is not read is missing there too.
+pub(super) fn gather(bytes: &[u8], name: &str, parts: Vec<Vec<String>>, sibling: Sibling) -> Result<(PathBuf, Temp), String> {
+    let folder = Temp(crate::temp_file::create_folder(&super::temp_prefix()).map_err(|e| no_copy(&e))?);
+    // Its own name, for a part that names it.
+    let own = Some(crate::source::name(name)).filter(|own| can_be_written(own)).unwrap_or("model.step");
+    let file = folder.0.join(own);
+    copied(&file, bytes).map_err(|e| no_copy(&e))?;
+    let mut there = HashMap::from([(own.to_string(), true)]);
+    let mut level = parts;
+    for _ in 0..LEVELS {
+        let mut inside = Vec::new();
+        for names in &level {
+            for name in names.iter().filter_map(|name| alone(name)).filter(|name| can_be_written(name)) {
+                if !there.contains_key(name) {
+                    if stop_asked() {
+                        return Err(STOPPED.into());
+                    }
+                    if there.len() > PARTS {
+                        log!("occt engine: more than {PARTS} parts, the others not read: {own}");
+                        return Ok((file, folder));
+                    }
+                    // `sibling` takes a name as a glTF writes it.
+                    let part = sibling(&name.replace('%', "%25"));
+                    let written = part.as_ref().map(|part| copied(&folder.0.join(name), part));
+                    if let Some(Err(e)) = &written {
+                        log!("occt engine: no copy of a part: {e}");
+                        if matches!(e.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded) {
+                            return Ok((file, folder));
+                        }
+                    }
+                    let written = written.is_some_and(|w| w.is_ok());
+                    inside.extend(part.filter(|_| written).map(|part| outside(&part)).unwrap_or_default());
+                    there.insert(name.to_string(), written);
+                }
+                if there[name] {
+                    break;
+                }
+            }
+        }
+        if inside.is_empty() {
+            break;
+        }
+        level = inside;
+    }
+    Ok((file, folder))
+}
+
+/// Whether a name read in a file can be that of a new file here, in the folder it is joined to.
+fn can_be_written(name: &str) -> bool {
+    crate::source::safe_name(name) && crate::source::new_name_fits(cfg!(windows), name)
+}
+
+/// The new file `path` with `bytes`, which only the user can read; nothing of one not written whole, which
+/// the engine would take for the part.
+fn copied(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = crate::temp_file::new_private(path)?;
+    std::io::Write::write_all(&mut file, bytes).inspect_err(|_| _ = std::fs::remove_file(path))
+}
+
+/// Whether the engine opens the STEP file `bytes`, which is `file` on this computer, without some of its
+/// parts, or of the parts of these.
+pub(super) fn missing(bytes: &[u8], file: &Path) -> bool {
     let mut waiting = outside(bytes);
-    let Some(folder) = file.and_then(Path::parent) else { return !waiting.is_empty() };
+    let folder = file.parent().unwrap_or(Path::new(""));
     let mut read = HashSet::new();
     while let Some(names) = waiting.pop() {
         let Some(part) = names.iter().find_map(|name| beside(folder, name)) else { return true };
@@ -31,9 +101,14 @@ pub(super) fn missing(bytes: &[u8], file: Option<&Path>) -> bool {
 
 /// The file of `folder` that `name` says, as `EcsFolder::find` of the engine: not a link.
 fn beside(folder: &Path, name: &str) -> Option<PathBuf> {
+    let file = folder.join(alone(name)?);
+    std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()).then_some(file)
+}
+
+/// The name, in the folder of the assembly, that `name` says, as written in it: itself, or from a path.
+fn alone(name: &str) -> Option<&str> {
     let name = if name.contains(['/', '\\', ':']) { name_in(name)? } else { name };
-    let file = folder.join(name);
-    (!matches!(name, "." | "..") && std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file())).then_some(file)
+    (!matches!(name, "." | "..")).then_some(name)
 }
 
 /// The name a path gives, as `ecs_name_in` of the engine: the last one of a whole path, of Linux or of
@@ -58,7 +133,7 @@ fn name_in(path: &str) -> Option<&str> {
 /// The names of each part that the STEP file `bytes` says is in another file: a `DOCUMENT_FILE` whose
 /// type is `geometry`, with the names it has in the four places the engine takes them from. Without any
 /// name it is no part.
-fn outside(bytes: &[u8]) -> Vec<Vec<String>> {
+pub(super) fn outside(bytes: &[u8]) -> Vec<Vec<String>> {
     const DOCUMENT: &[u8] = b"DOCUMENT_FILE";
     if !bytes.windows(DOCUMENT.len()).any(|w| w == DOCUMENT) {
         return Vec::new();
@@ -191,7 +266,102 @@ mod tests {
 
     fn said(dir: &Path, parts: &[&str]) -> bool {
         let text = assembly(&parts.iter().map(|p| (*p, "geometry")).collect::<Vec<_>>());
-        missing(text.as_bytes(), Some(&dir.join("model.stp")))
+        missing(text.as_bytes(), &dir.join("model.stp"))
+    }
+
+    /// `assembly` of parts of the model, the texts of a pretend phone's or server's files.
+    fn of(parts: &[&str]) -> String {
+        assembly(&parts.iter().map(|p| (*p, "geometry")).collect::<Vec<_>>())
+    }
+
+    /// The names in a folder, in order.
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    /// STEPPEZZI: the parts of an assembly from a phone or a server, and the parts of these, are beside its
+    /// copy, each read once, also where one names another that names it back; the names as a
+    /// glTF writes them for what reads them. Only the user can read them, and they go with the copy.
+    #[test]
+    fn the_parts_come_with_the_copy() {
+        let files = HashMap::from([("a 50%.stp", of(&["b.stp", "model.stp"])), ("b.stp", of(&["a 50%.stp", "gone.stp"]))]);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let sibling = |name: &str| {
+            asked.borrow_mut().push(name.to_string());
+            files.get(crate::model::percent_decoded(name)?.as_str()).map(|text| text.clone().into_bytes())
+        };
+        let model = of(&["a 50%.stp", "b.stp"]);
+        let (file, folder) = gather(model.as_bytes(), "made/up/model.stp", outside(model.as_bytes()), &sibling).unwrap();
+        assert_eq!(*asked.borrow(), ["a 50%25.stp", "b.stp", "gone.stp"]);
+        assert_eq!(file, folder.0.join("model.stp"));
+        assert_eq!(names_in(&folder.0), ["a 50%.stp", "b.stp", "model.stp"]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), model);
+        assert_eq!(std::fs::read_to_string(folder.0.join("b.stp")).unwrap(), files["b.stp"]);
+        assert!(missing(model.as_bytes(), &file), "gone.stp is not there");
+        #[cfg(unix)]
+        for path in [&folder.0, &file, &folder.0.join("b.stp")] {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o077, 0, "{}", path.display());
+        }
+        let at = folder.0.clone();
+        drop(folder);
+        assert!(!at.exists());
+    }
+
+    /// STEPPEZZI: a name written in the file never leads out of the folder of the assembly, where it is asked
+    /// for, nor out of that of the copy: a path gives its last name, as on this computer, or nothing.
+    #[test]
+    fn no_name_leads_out_of_the_folder() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let sibling = |name: &str| {
+            asked.borrow_mut().push(name.to_string());
+            Some(b"made up".to_vec())
+        };
+        let model = of(&["../up.stp", "inner/in.stp", "..", ".", "a/..", "/", "C:drive.stp", "https://made.up/net.stp", "/whole/linux.stp", "C:\\\\whole\\\\windows.stp", "a\\X\\0Ab.stp", "./here.stp"]);
+        let (_, folder) = gather(model.as_bytes(), "..", outside(model.as_bytes()), &sibling).unwrap();
+        assert_eq!(*asked.borrow(), ["linux.stp", "windows.stp", "here.stp"]);
+        assert_eq!(names_in(&folder.0), ["here.stp", "linux.stp", "model.step", "windows.stp"]);
+    }
+
+    /// STEPPEZZI: no more than `PARTS` names are asked for, and parts of parts no deeper than `LEVELS`: the
+    /// model opens with those it has, and the rest is missing.
+    #[test]
+    fn parts_without_end() {
+        let asked = std::cell::Cell::new(0);
+        // Each part has one more of its own, for ever.
+        let next = |_: &str| {
+            asked.set(asked.get() + 1);
+            Some(of(&[&format!("{}.stp", asked.get())]).into_bytes())
+        };
+        let gathered = |model: String, sibling: Sibling| {
+            asked.set(0);
+            let (file, _folder) = gather(model.as_bytes(), "model.stp", outside(model.as_bytes()), sibling).unwrap();
+            (asked.get(), missing(model.as_bytes(), &file))
+        };
+        assert_eq!(gathered(of(&["0.stp"]), &next), (LEVELS, true));
+        let many: Vec<String> = (0..PARTS + 5).map(|n| format!("{n}.stp")).collect();
+        let empty = |_: &str| {
+            asked.set(asked.get() + 1);
+            Some(Vec::new())
+        };
+        assert_eq!(gathered(of(&many.iter().map(String::as_str).collect::<Vec<_>>()), &empty), (PARTS, true));
+    }
+
+    /// STEPPEZZI: a file closed, or Cancel, while its parts are read: no other is asked for.
+    #[test]
+    fn no_more_parts_once_left() {
+        let left = std::rc::Rc::new(std::cell::Cell::new(false));
+        let (stop, asked) = (left.clone(), std::cell::Cell::new(0));
+        let sibling = |_: &str| {
+            asked.set(asked.get() + 1);
+            left.set(true);
+            None
+        };
+        let model = of(&["a.stp", "b.stp"]);
+        let gathered = crate::occt_engine::stopping_when(move || stop.get(), || gather(model.as_bytes(), "model.stp", outside(model.as_bytes()), &sibling).map(drop));
+        assert_eq!((gathered, asked.get()), (Err(STOPPED.to_string()), 1));
     }
 
     /// A part beside the file opened, by any name the engine finds it by, is not missing; one that is
@@ -211,9 +381,6 @@ mod tests {
             assert!(said(&dir, &[name]), "{name}");
         }
         assert!(said(&dir, &["beside.stp", "gone.stp"]), "one of two");
-        // A copy, with nothing beside it.
-        let text = assembly(&[("beside.stp", "geometry")]);
-        assert!(missing(text.as_bytes(), None));
     }
 
     /// The name in any of its places is enough, as for the engine.
@@ -228,20 +395,19 @@ mod tests {
             )
         };
         for (i, [id, source, a, b]) in [["beside.stp", "", "", ""], ["", "beside.stp", "", ""], ["", "", "beside.stp", ""], ["gone.stp", "", "", "beside.stp"]].into_iter().enumerate() {
-            assert!(!missing(text(id, source, [a, b]).as_bytes(), Some(&dir.join("model.stp"))), "{i}");
+            assert!(!missing(text(id, source, [a, b]).as_bytes(), &dir.join("model.stp")), "{i}");
         }
-        assert!(missing(text("gone.stp", "", ["", "gone.stp"]).as_bytes(), Some(&dir.join("model.stp"))));
+        assert!(missing(text("gone.stp", "", ["", "gone.stp"]).as_bytes(), &dir.join("model.stp")));
     }
 
     /// The part of a part: looked for in the same folder. A file among its own parts ends.
     #[test]
     fn the_parts_of_a_part() {
         let dir = Scratch::new("eyecansee-step-parts-inside");
-        let parts = |names: &[&str]| assembly(&names.iter().map(|n| (*n, "geometry")).collect::<Vec<_>>());
-        std::fs::write(dir.join("model.stp"), parts(&["a.stp"])).unwrap();
-        std::fs::write(dir.join("a.stp"), parts(&["b.stp", "model.stp"])).unwrap();
+        std::fs::write(dir.join("model.stp"), of(&["a.stp"])).unwrap();
+        std::fs::write(dir.join("a.stp"), of(&["b.stp", "model.stp"])).unwrap();
         assert!(said(&dir, &["a.stp"]), "b.stp is not there");
-        std::fs::write(dir.join("b.stp"), parts(&["a.stp"])).unwrap();
+        std::fs::write(dir.join("b.stp"), of(&["a.stp"])).unwrap();
         assert!(!said(&dir, &["a.stp"]));
     }
 
@@ -249,11 +415,49 @@ mod tests {
     /// standard), of one with no name, of a text that is no STEP file or is cut.
     #[test]
     fn nothing_else_is_missing() {
-        let of = |text: &str| missing(text.as_bytes(), None);
+        let of = |text: &str| missing(text.as_bytes(), Path::new("made-up/model.stp"));
         assert!(!of(&assembly(&[])));
         assert!(!of(&assembly(&[("made-up.pdf", "configuration controlled document version")])));
         assert!(!of(&assembly(&[("", "geometry"), (" ", "geometry")])));
         assert!(!of("DOCUMENT_FILE") && !of("DATA;#1=DOCUMENT_FILE('a.stp") && !of("DATA;#=DOCUMENT_FILE(;#x=DOCUMENT_TYPE('geometry');'"));
+    }
+
+    /// What the pretend engine (`occt::tests::fake`) runs at the start of a model: one triangle, for any.
+    #[cfg(target_os = "linux")]
+    const TRIANGLE: &str = "echo 'eyecansee-occt-engine 1'\nprintf 'ok 3 1 0\\n'\n\
+        printf '\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000'\n\
+        printf '\\000\\000\\200\\077\\000\\000\\000\\000\\000\\000\\000\\000'\n\
+        printf '\\000\\000\\000\\000\\000\\000\\200\\077\\000\\000\\000\\000'\n\
+        printf '\\000\\000\\000\\000\\001\\000\\000\\000\\002\\000\\000\\000'\nexit 0\n";
+
+    /// STEPPEZZI: the engine finds the parts of an assembly from a phone or a server beside the file it
+    /// is given; one that is not read does not stop the rest, and is said. A model with no parts
+    /// elsewhere, and a thumbnail, ask for nothing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_engine_finds_the_parts_of_a_remote_one() {
+        use crate::occt_engine::Use;
+        let dir = Scratch::new("eyecansee-step-parts-remote");
+        let (program, seen) = (crate::occt::tests::fake(&dir), dir.join("seen"));
+        let asked = std::cell::Cell::new(0);
+        let sibling = |name: &str| {
+            asked.set(asked.get() + 1);
+            (name == "beside.stp").then(|| of(&[]).into_bytes())
+        };
+        // What was beside the file given, what was asked for, what was said.
+        let read = |use_, parts: &[&str]| {
+            let text = format!("echo \"$2\" > '{0}'\ntest -f \"${{2%/*}}/beside.stp\" && echo found >> '{0}'\n{TRIANGLE}{1}", seen.display(), of(parts));
+            asked.set(0);
+            let mesh = crate::occt::read_with(Some(program.clone()), use_, std::time::Duration::from_secs(60), text.as_bytes(), "DCIM/model.stp", &sibling).unwrap();
+            let seen = std::fs::read_to_string(&seen).unwrap();
+            let given = Path::new(seen.lines().next().unwrap());
+            assert!(!given.exists() && !given.parent().unwrap().join("beside.stp").exists(), "{seen} left");
+            (seen.lines().count() == 2, asked.get(), mesh.warnings)
+        };
+        assert_eq!(read(Use::Viewer, &["beside.stp"]), (true, 1, vec![]));
+        assert_eq!(read(Use::Batch, &["gone.stp", "beside.stp"]), (true, 2, vec![MISSING]));
+        assert_eq!(read(Use::Viewer, &[]), (false, 0, vec![]));
+        assert_eq!(read(Use::Thumbnail, &["beside.stp"]), (false, 0, vec![]));
     }
 
     /// The viewer says it of the assembly, Save as… and Export of the new file, in both languages;
@@ -264,18 +468,11 @@ mod tests {
         use crate::i18n::I18n;
         use crate::occt_engine::Use;
         let dir = Scratch::new("eyecansee-step-parts-said");
-        // The pretend engine gives one triangle for any model (as `the_engines_model_is_the_viewers`),
-        // from a shell script beside it: the model itself is the STEP file.
         let program = crate::occt::tests::fake(&dir);
-        let triangle = "echo 'eyecansee-occt-engine 1'\nprintf 'ok 3 1 0\\n'\n\
-            printf '\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000\\000'\n\
-            printf '\\000\\000\\200\\077\\000\\000\\000\\000\\000\\000\\000\\000'\n\
-            printf '\\000\\000\\000\\000\\000\\000\\200\\077\\000\\000\\000\\000'\n\
-            printf '\\000\\000\\000\\000\\001\\000\\000\\000\\002\\000\\000\\000'\nexit 0\n";
         let read = |use_, part: &str| {
-            let text = format!("{triangle}{}", assembly(&[(part, "geometry")]));
+            let text = format!("{TRIANGLE}{}", of(&[part]));
             std::fs::write(dir.join("model.stp"), &text).unwrap();
-            crate::occt::from_file_as(Some(dir.join("model.stp")), use_, || crate::occt::read_with(Some(program.clone()), use_, std::time::Duration::from_secs(60), text.as_bytes(), "model.stp")).unwrap().warnings
+            crate::occt::from_file_as(Some(dir.join("model.stp")), use_, || crate::occt::read_with(Some(program.clone()), use_, std::time::Duration::from_secs(60), text.as_bytes(), "model.stp", &|_| panic!("a file of this computer asked for"))).unwrap().warnings
         };
         std::fs::write(dir.join("beside.stp"), assembly(&[])).unwrap();
         assert_eq!(read(Use::Viewer, "beside.stp"), Vec::<&str>::new());
