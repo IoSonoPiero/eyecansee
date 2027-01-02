@@ -512,7 +512,13 @@ pub(crate) mod tests {
             h.until(|a| a.error.is_some(), work);
             let failed = h.app.error.clone().unwrap();
             if work.starts_with("save") {
-                assert_eq!(failed, h.app.i18n.save_failed(&eio()), "{work}");
+                // Named, but for the one the viewer shows (SALNOM).
+                let name = match work {
+                    "save" => Some("a.png"),
+                    "save as" => Some("b.png"),
+                    _ => None,
+                };
+                assert_eq!(failed, h.app.i18n.save_failed_of(name, &eio()), "{work}");
             }
             let said = unplugged(&mut h, &dir, without);
             assert_eq!(said, Some(format!("{failed}\n{}", home_said(&h))), "{work}");
@@ -534,7 +540,7 @@ pub(crate) mod tests {
         assert_eq!(unplugged(&mut h, &dir, without), Some(home.clone()));
         h.app.tx.send(Msg::Replaced(base, path.clone(), Err(eio()))).unwrap();
         h.until(|a| a.error.as_ref() != Some(&home), "the save said");
-        assert_eq!(h.app.error, Some(format!("{}\n{home}", h.app.i18n.save_failed(&eio()))));
+        assert_eq!(h.app.error, Some(format!("{}\n{home}", h.app.i18n.save_failed_of(Some("a.png"), &eio()))));
         let first = h.app.error.clone();
         h.app.tx.send(Msg::Renamed(path, Err(eio()))).unwrap();
         h.until(|a| a.error != first, "the rename said");
@@ -755,7 +761,7 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         h.until(|a| a.dir == dir_of(&std::env::home_dir().unwrap()), "the home folder");
         let home = h.app.i18n.t_plain("place-unreached-home", &[("place", "MADE-UP-DISK")]);
-        assert_eq!(h.app.error, Some(format!("{}\n{home}", h.app.i18n.save_failed(&eio()))));
+        assert_eq!(h.app.error, Some(format!("{}\n{home}", h.app.i18n.save_failed_of(Some("a.png"), &eio()))));
     }
 
     /// The folder of a share, gone or the share out of reach: the rule of the places

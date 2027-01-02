@@ -2410,6 +2410,9 @@ save-confirm-permanent = Salvare le modifiche sopra **{ $name }**?
 save-yes = Salva
 save-failed = Impossibile salvare.
     { $detail }
+# The same, once the picture is no longer on the screen.
+save-failed-name = Impossibile salvare { $name }.
+    { $detail }
 ## Estrai pagine… e Togli pagine… di un TIFF (src/pages_page.rs, #439)
 menu-pages-extract = Estrai pagine…
 menu-pages-remove = Togli pagine…
@@ -2532,6 +2535,7 @@ undo-save-gone = **{ $name }** è rimasto com'è: l'originale non è più nel ce
 undo-save-failed = Il salvataggio di **{ $name }** non è stato annullato: il file è come l'hai salvato.
 undo-save-not-back = **"{ $name }"** non si è potuto rimettere al suo posto: l'originale e la versione salvata sono nel cestino.
 undo-save-one-left = **"{ $name }"** non si è potuto rimettere al suo posto: nel cestino c'è solo una delle due versioni.
+undo-save-none-left = **"{ $name }"** non si è potuto rimettere al suo posto: nel cestino non c'è nessuna delle due versioni.
 
 ## Pagine di un PDF: errori del motore (src/pdf_engine/write.rs)
 pdf-error-write = Il motore PDF non è riuscito a fare il PDF nuovo. L'originale è rimasto com'era.
@@ -4067,6 +4071,10 @@ crypt-left-stopped = hai annullato: è intatto
 crypt-left-not-empty = contiene ancora qualcosa
 crypt-left-refused = è intatto, il sistema non l'ha lasciato distruggere: { $reason }
 crypt-left-ruined = è già stato sovrascritto, ma non cancellato ({ $reason }): **usa solo quello nel file cifrato**, questo si può eliminare.
+# The same, of one under its hidden name: it may be partly overwritten.
+crypt-hidden-changed = nel frattempo è cambiato
+crypt-hidden-no-copy = il file cifrato non c'è più, o è cambiato
+crypt-hidden-refused = il sistema non l'ha lasciato distruggere: { $reason }
 # At a start, the originals of a destruction cut short that are still there (src/crypt_left.rs);
 # their paths come under it.
 crypt-start-title = { $n ->
@@ -4085,6 +4093,11 @@ crypt-start-left = { $n ->
 crypt-start-half = { $n ->
     [one] Può essere già sovrascritto in parte: fidati solo del file cifrato.
    *[other] Possono essere già sovrascritti in parte: fidati solo del file cifrato.
+}
+# The same, when the encrypted file is not there or not whole.
+crypt-start-half-alone = { $n ->
+    [one] Può essere già sovrascritto in parte.
+   *[other] Possono essere già sovrascritti in parte.
 }
 # When the encrypted file is not there or not whole: before the reason, and alone in the question
 # before deleting for good.

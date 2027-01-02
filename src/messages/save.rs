@@ -7,7 +7,20 @@ use eframe::egui;
 use crate::save_dialogs::saving::same_place;
 use crate::save_dialogs::{Notice, md};
 use crate::actions::Act;
+use crate::i18n::I18n;
 use crate::{App, encode, loader, source, transform};
+
+impl I18n {
+    /// `save_failed` of the picture `name`, when it is not on the screen: "Cannot save a.png.". Not when the
+    /// reason names it already.
+    pub(crate) fn save_failed_of(&self, name: Option<&str>, e: &source::Error) -> String {
+        let why = self.error(e.0, &e.1);
+        match name {
+            Some(name) if !why.contains(name) => self.t_args("save-failed-name", &[("name", name), ("detail", &crate::fault::apart(why, &e.1, &e.1))]),
+            _ => self.save_failed(e),
+        }
+    }
+}
 
 impl App {
     pub(super) fn on_prepared(&mut self, base: &str, path: String, (turn, page): (transform::Turn, usize), r: Result<loader::Made, source::Error>) {
@@ -37,9 +50,20 @@ impl App {
             Err(e) => {
                 // Not under the name of a video, whose Save as… saves its frame (#16).
                 let save_as = (self.viewed(&path) && !self.viewing_video()).then_some(Act::Convert(None));
-                self.save_failed(crate::navigation::shown(base, &path), e, save_as);
+                // As `save_failed`, naming it if it is no longer shown.
+                self.after_save = None;
+                self.tell_save_failed(crate::navigation::shown(base, &path), e, save_as, self.off_screen(base, &path));
             }
         }
+    }
+
+    /// The name of the file `path` of the place `base`, for a message about it once it is no longer on the
+    /// screen: not in the viewer, in the editor nor in the page of a PDF (SALNOM).
+    pub(crate) fn off_screen<'a>(&self, base: &str, path: &'a str) -> Option<&'a str> {
+        let edited = self.editor.as_ref().is_some_and(|w| w.saves(base, path) || w.path == path && w.placed_in(base));
+        #[cfg(feature = "pdf")]
+        let edited = edited || self.pdf_pages_of(base, path);
+        (!edited && !(self.place_open(base) && self.viewed(path))).then(|| source::name(path))
     }
 
     /// Why the image at the address `at` could not be prepared for saving over itself: what would be
@@ -47,11 +71,12 @@ impl App {
     pub(crate) fn save_failed(&mut self, at: String, e: source::Error, save_as: Option<Act>) {
         // Save chosen on the way out of the image and not possible: the image stays.
         self.after_save = None;
-        self.tell_save_failed(at, e, save_as);
+        self.tell_save_failed(at, e, save_as, None);
     }
 
-    /// The message of `save_failed`, also for a picture left (`save_dialogs::left`).
-    pub(crate) fn tell_save_failed(&mut self, at: String, e: source::Error, save_as: Option<Act>) {
+    /// The message of `save_failed`, also for a picture left (`save_dialogs::left`). `name`: of one no
+    /// longer on the screen (`off_screen`).
+    pub(crate) fn tell_save_failed(&mut self, at: String, e: source::Error, save_as: Option<Act>, name: Option<&str>) {
         self.save_not_made();
         match e {
             (loader::SKIPPED, detail) => {
@@ -76,7 +101,7 @@ impl App {
                 // A PSD saved over itself without the additional formats (`psd::encode` says so
                 // while the picture is prepared): the menu bar offers them.
                 self.downloads.magick_wanted |= detail == crate::decode::MAGICK_MISSING;
-                self.say_failed(&[at], self.i18n.save_failed(&(id, detail)));
+                self.say_failed(&[at], self.i18n.save_failed_of(name, &(id, detail)));
             }
         }
     }
@@ -86,6 +111,8 @@ impl App {
     /// is another one, and nothing of it changes.
     pub(crate) fn on_replaced(&mut self, ctx: &egui::Context, base: &str, path: String, r: Result<(), source::Error>) {
         let here = self.place_open(base);
+        // Before what follows, which may close its page.
+        let name = self.off_screen(base, &path);
         let left = self.left_written(base, &path);
         // With the image kept, its own window says what happened.
         let kept = self.kept.iter().any(|k| k.path == path && same_place(&k.base, base));
@@ -119,7 +146,7 @@ impl App {
             // Not of the grid's save, which may be under way too.
             Err(e) if left => {
                 if !kept {
-                    self.tell_save_failed(crate::navigation::shown(base, &path), e, None);
+                    self.tell_save_failed(crate::navigation::shown(base, &path), e, None, name);
                 }
             }
             Err((loader::SKIPPED, detail)) => self.grid_save.skipped.push(detail),
@@ -127,7 +154,7 @@ impl App {
             // As the editor was writing it.
             Err(e) if e.0 == crate::save_back::pages::changed(false) && self.editor.as_ref().is_some_and(|w| w.path == path && w.placed_in(base)) => {
                 if !kept {
-                    self.tell_save_failed(crate::navigation::shown(base, &path), e, Some(Act::RotateSaveAs));
+                    self.tell_save_failed(crate::navigation::shown(base, &path), e, Some(Act::RotateSaveAs), None);
                 }
             }
             Err((id, detail)) => {
@@ -138,7 +165,7 @@ impl App {
                 } else if of_batch.is_some() {
                     self.grid_save.not_turned.push((source::name(&path).to_string(), (id, detail)));
                 } else {
-                    self.say_failed(&[crate::navigation::shown(base, &path)], self.i18n.save_failed(&(id, detail)));
+                    self.say_failed(&[crate::navigation::shown(base, &path)], self.i18n.save_failed_of(name, &(id, detail)));
                 }
             }
         }

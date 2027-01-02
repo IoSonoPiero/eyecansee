@@ -247,10 +247,10 @@ impl App {
                 // After "Close EyeCanSee": it stays open, the error to be read, as after any Save as…
                 // that failed.
                 self.a_save_failed();
-                let text = self.i18n.save_failed(&(id, detail.clone()));
+                let e = (*id, detail.clone());
                 match &mut self.page_choice.window {
-                    Some(w) => w.error = Some(text),
-                    None => self.say_failed(&[crate::navigation::shown(base, asked)], text),
+                    Some(w) => w.error = Some(self.i18n.save_failed(&e)),
+                    None => self.say_failed(&[crate::navigation::shown(base, asked)], self.i18n.save_failed_of(Some(crate::source::name(asked)), &e)),
                 }
             }
         }

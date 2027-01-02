@@ -177,9 +177,50 @@ fn an_error_after_it_was_left_is_said() {
     drop(answers);
     h.app.tx.send(Msg::Prepared(base, path, (turn, 0), Err(("error-detail", "made up".into())))).unwrap();
     h.frame(Vec::new());
-    assert!(h.app.error.is_some() && h.app.left_saves.is_empty() && h.app.saving.is_empty());
+    assert!(h.app.left_saves.is_empty() && h.app.saving.is_empty());
+    // Of which picture: another one is shown (SALNOM).
+    assert_eq!(h.app.error.as_deref(), Some(not_saved(&h, "a.png").as_str()));
     assert!(viewed(&h).as_deref() == Some("b.png") && h.app.turn_unsaved(), "the turn of b.png lost");
     assert_eq!(size(&dir.join("a.png")), (8, 6));
+}
+
+/// What is said of the picture `name`, not saved by the made-up error "made up", once it is not shown.
+fn not_saved(h: &Harness, name: &str) -> String {
+    format!("{} {name}.\n(made up)", if h.app.i18n.t("save-yes") == "Save" { "Cannot save" } else { "Impossibile salvare" })
+}
+
+/// SALNOM: the error of a save names its picture when another one is shown, the grid, or another place, not
+/// while it is still the one shown, nor when the reason names it already.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_save_failed_names_the_picture_no_longer_shown() {
+    if own_folder("save_dialogs::left_tests::a_save_failed_names_the_picture_no_longer_shown") {
+        return;
+    }
+    let (_, mut h) = turned("save-failed-name");
+    let (base, path) = (h.app.base.clone(), h.app.files()[0].path.clone());
+    let fails = |h: &mut Harness, base: &str, e: (&'static str, String)| {
+        h.app.tx.send(Msg::Replaced(base.to_string(), path.clone(), Err(e))).unwrap();
+        h.frame(Vec::new());
+        h.app.error.take().expect("not said")
+    };
+    let e = || ("error-detail", "made up".to_string());
+    for lang in ["en", "it"] {
+        h.app.i18n = crate::i18n::I18n::new(lang);
+        h.app.viewing = Some(0);
+        assert_eq!(fails(&mut h, &base, e()), h.app.i18n.save_failed(&e()), "{lang}: shown");
+        assert_eq!(fails(&mut h, "sftp://made-up.example/", e()), not_saved(&h, "a.png"), "{lang}: of another place");
+        for viewing in [Some(1), None] {
+            h.app.viewing = viewing;
+            assert_eq!(fails(&mut h, &base, e()), not_saved(&h, "a.png"), "{lang}: {viewing:?}");
+            let named = ("save-changed-meanwhile", "a.png".to_string());
+            assert_eq!(fails(&mut h, &base, named), photo_changed(&h, "a.png"), "{lang}: {viewing:?}");
+        }
+        // Save as…, its page closed before the end.
+        h.app.tx.send(Msg::Saved(base.clone(), format!("{}new.png", h.app.dir), Err(e()))).unwrap();
+        h.frame(Vec::new());
+        assert_eq!(h.app.error.take(), Some(not_saved(&h, "new.png")), "{lang}: a new file");
+    }
 }
 
 /// Turned again after Save, then left: what is prepared is not what is shown, so it asks again.

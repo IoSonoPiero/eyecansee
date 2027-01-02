@@ -65,14 +65,13 @@ fn said(i18n: &I18n, files: &[Remaining]) -> String {
     let paths = if let [one] = paths.as_slice() { one.clone() } else { paths.iter().map(|p| format!("- {p}")).collect::<Vec<_>>().join("\n") };
     let left = t(if unreached(files) { "crypt-start-unreached" } else { "crypt-start-left" });
     let (what, still) = crate::ask_look::lead(&left);
-    let alone = if files.iter().any(Remaining::alone) {
-        format!("{}\n\n", t("crypt-start-alone"))
-    } else if unreached(files) {
-        String::new()
-    } else {
-        // Cut short while it was written over it is no whole file any more (D501); without its encrypted
-        // file there is none to trust.
-        format!("{}\n\n", t("crypt-start-half"))
+    // Cut short while it was written over it is no whole file any more (D501): said also of the only copy,
+    // without an encrypted file to trust (audit 30/12 R15.3).
+    let alone = match (files.iter().any(Remaining::alone), unreached(files)) {
+        (true, true) => format!("{}\n\n", t("crypt-start-alone")),
+        (true, false) => format!("{}\n\n{}\n\n", t("crypt-start-alone"), t("crypt-start-half-alone")),
+        (false, true) => String::new(),
+        (false, false) => format!("{}\n\n", t("crypt-start-half")),
     };
     format!("{what}\n\n{alone}{still}\n\n{paths}")
 }
@@ -173,7 +172,7 @@ impl App {
         let files = self.crypt.left.windows.remove(0);
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         crate::logging::spawn_named("crypt-left", move || {
-            let kept: Vec<_> = files.iter().filter_map(|f| f.delete().err().map(|why| (f.path.clone(), why))).collect();
+            let kept: Vec<_> = files.iter().filter_map(|f| f.delete().err().map(|why| (f.clone(), why))).collect();
             if !kept.is_empty() {
                 let _ = tx.send(Msg::OriginalsKept(kept));
                 ctx.request_repaint();
@@ -182,7 +181,7 @@ impl App {
     }
 
     /// Some of those to delete are still there: told, with their note for the next start.
-    pub(crate) fn on_originals_kept(&mut self, kept: &[(std::path::PathBuf, Left)]) {
+    pub(crate) fn on_originals_kept(&mut self, kept: &[(Remaining, Left)]) {
         // Without their own names, which the note does not have either.
         log!("crypt: originals not deleted: {:?}", kept.iter().map(|(_, why)| why).collect::<Vec<_>>());
         self.tell_notice(crate::crypt_said::still_there(&self.i18n, kept));

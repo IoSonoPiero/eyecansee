@@ -237,6 +237,8 @@ pub enum Why {
     BothInTrash,
     /// The same, with only one of the two in the trash.
     OneInTrash,
+    /// The same, with neither in the trash.
+    NoneInTrash,
     /// The copy's deletion cancelled in Windows' own question (No on a file too big for the
     /// Recycle Bin, #432): the copy stays, nothing said.
     Cancelled,
@@ -254,7 +256,7 @@ pub struct Report {
     pub left: Vec<(PathBuf, Why)>,
     pub rest: Vec<Entry>,
     /// The copies kept by a No to Windows' own question (`Why::Cancelled`): nothing is said of them, and they can
-    /// still be undone (audit 30/12 N51.2).
+    /// still be undone (audit 30/12 N51.2), with the folders of the merge that hold them.
     pub kept: Vec<Entry>,
 }
 
@@ -360,6 +362,9 @@ async fn undo_all(rec: Record, how: Option<Deletion>, u: &Arc<Undoing>) -> Repor
         u.items.fetch_add(1, Ordering::Relaxed);
     }
     dirs.sort_by_key(|e| std::cmp::Reverse(e.to.components().count()));
+    // The next Undo takes away the folders of what was kept too, else left there empty (audit 30/12 R04.1).
+    let held: Vec<Entry> = dirs.iter().filter(|d| report.kept.iter().any(|k| k.to.starts_with(&d.to))).cloned().collect();
+    report.kept.extend(held);
     let (cut, going) = (rec.cut, u.going());
     let folders = move || {
         for e in dirs {
@@ -431,10 +436,19 @@ async fn original_there(e: &Entry) -> bool {
     tokio::task::spawn_blocking(move || stamp(&from) == Some(was)).await.unwrap_or(false)
 }
 
+/// Tests: the copies that the user keeps with a No to Windows' own question (`Why::Cancelled`), which
+/// only Windows asks.
+#[cfg(test)]
+static NO: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
 /// A copy to the trash (`how`, or as Delete does there).
 async fn trash_copy(to: &Store, e: &Entry, how: Option<Deletion>) -> Result<(), Option<Why>> {
     if !as_stamped(e).await {
         return Err(Some(Why::Changed));
+    }
+    #[cfg(test)]
+    if NO.lock().unwrap().contains(&e.to) {
+        return Err(Some(Why::Cancelled));
     }
     let how = how.unwrap_or_else(|| to.deletion(&e.to_path, false, crate::settings::RemoteDelete::default(), crate::recycle_bin::Check::Keep));
     to.delete(&e.to_path, how).await.map_err(|e| Some(trash_failed(e)))
@@ -1212,6 +1226,38 @@ mod tests {
             assert!(dir.join("a/sub/y.mp4").exists());
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// Audit 30/12 R04.1: a file kept by a No to Windows' own question in a folder that a merge made: the folders
+    /// that hold it can still be undone with it, and the next Undo takes them away too; not what was there
+    /// before, and not one that holds nothing kept, gone at once.
+    #[test]
+    fn the_folders_of_a_copy_kept_by_a_no_go_with_it() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let dir = folder("merge-no");
+        for d in ["a/sub/new/deep", "a/sub/other", "b/sub"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        for (path, text) in [("a/sub/new/deep/z.png", "made up z"), ("a/sub/other/w.png", "made up w"), ("b/sub/mine.txt", "mine")] {
+            std::fs::write(dir.join(path), text).unwrap();
+        }
+        let last = paste(&rt, &store(&dir), &["a/sub/"], false, replace(&["a/sub/"]));
+        let Last::Local(rec) = last else { panic!("no undo of a local paste") };
+        let big = rec.entries.iter().find(|e| e.to.ends_with("z.png")).unwrap().to.clone();
+        NO.lock().unwrap().push(big.clone());
+        let report = run(&rt, Last::Local(rec.clone()));
+        NO.lock().unwrap().retain(|p| *p != big);
+        assert_eq!((report.done, report.left.len(), report.rest.len()), (2, 0, 0), "{report:?}");
+        assert!(read(&dir, "b/sub/new/deep/z.png") == "made up z" && !dir.join("b/sub/other").exists());
+        // As `App::undo_files_ended` puts them back in Undo.
+        let again = Record { entries: report.kept.into_iter().chain(report.rest).collect(), ..rec };
+        assert_eq!(again.items(), 1);
+        let report = run(&rt, Last::Local(again));
+        assert_eq!((report.done, report.left.len(), report.kept.len()), (1, 0, 0), "{report:?}");
+        assert!(!dir.join("b/sub/new").exists(), "the folders that the paste made are still there, empty");
+        assert_eq!(read(&dir, "b/sub/mine.txt"), "mine");
+        assert_eq!(read(&dir, "a/sub/new/deep/z.png"), "made up z");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Changed, renamed, removed since, or a move whose place is taken: left as it is, listed;

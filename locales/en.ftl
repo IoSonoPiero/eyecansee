@@ -2402,6 +2402,9 @@ save-confirm-permanent = Save the changes over **{ $name }**?
 save-yes = Save
 save-failed = Cannot save.
     { $detail }
+# The same, once the picture is no longer on the screen.
+save-failed-name = Cannot save { $name }.
+    { $detail }
 ## Extract pages… and Remove pages… of a TIFF (src/pages_page.rs, #439)
 menu-pages-extract = Extract pages…
 menu-pages-remove = Remove pages…
@@ -2524,6 +2527,7 @@ undo-save-gone = **{ $name }** was left as it is: the original is no longer in t
 undo-save-failed = The save of **{ $name }** was not undone: the file is as it was saved.
 undo-save-not-back = **"{ $name }"** could not be put back in its place: the original and the saved version are in the trash.
 undo-save-one-left = **"{ $name }"** could not be put back in its place: only one of the two versions is in the trash.
+undo-save-none-left = **"{ $name }"** could not be put back in its place: neither of the two versions is in the trash.
 
 ## Pages of a PDF: errors of the engine (src/pdf_engine/write.rs)
 pdf-error-write = The PDF engine could not make the new PDF. The original is as it was.
@@ -4059,6 +4063,10 @@ crypt-left-stopped = you cancelled: it is untouched
 crypt-left-not-empty = it still holds something
 crypt-left-refused = it is untouched, the system did not let it be destroyed: { $reason }
 crypt-left-ruined = it was already overwritten, but not deleted ({ $reason }): **use only the one in the encrypted file**, this one can be deleted.
+# The same, of one under its hidden name: it may be partly overwritten.
+crypt-hidden-changed = it changed in the meantime
+crypt-hidden-no-copy = the encrypted file is gone, or it changed
+crypt-hidden-refused = the system did not let it be destroyed: { $reason }
 # At a start, the originals of a destruction cut short that are still there (src/crypt_left.rs);
 # their paths come under it.
 crypt-start-title = { $n ->
@@ -4077,6 +4085,11 @@ crypt-start-left = { $n ->
 crypt-start-half = { $n ->
     [one] It may already be partly overwritten: trust only the encrypted file.
    *[other] They may already be partly overwritten: trust only the encrypted file.
+}
+# The same, when the encrypted file is not there or not whole.
+crypt-start-half-alone = { $n ->
+    [one] It may already be partly overwritten.
+   *[other] They may already be partly overwritten.
 }
 # When the encrypted file is not there or not whole: before the reason, and alone in the question
 # before deleting for good.
