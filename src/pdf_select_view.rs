@@ -22,6 +22,8 @@ use crate::pdf_text::{TextAnswer, TextAsk, to_screen};
 pub(crate) const NO_TEXT: &str = "pdf-no-text";
 pub(crate) const COPY_DENIED: &str = "pdf-copy-denied";
 pub(crate) const COPIED: &str = "pdf-copied";
+/// Too much text for one copy: up to which page it goes (PDFTAG).
+pub(crate) const COPIED_TO: &str = "pdf-copied-to";
 /// An engine that cannot read the text (before 1.2, or without PDFium), for selecting and finding
 /// (PM.1, audit 8/12).
 pub(crate) const OLD_ENGINE: &str = "pdf-text-old-engine";
@@ -158,9 +160,9 @@ impl App {
                     secs = COPIED_SECS;
                     self.i18n.t(COPIED)
                 }
-                Tell::CopiedTo(text, _) => {
+                Tell::CopiedTo(text, page) => {
                     ctx.copy_text(text);
-                    self.i18n.t(COPIED)
+                    self.i18n.t_args(COPIED_TO, &[("page", &page.to_string())])
                 }
                 Tell::Denied => self.i18n.t(COPY_DENIED),
                 Tell::NotCopied => self.i18n.t(NOT_COPIED),
