@@ -181,11 +181,6 @@ const WAYS: [Way; 36] = [
         r.disk.rt.block_on(async { r.disk.op.deletions_left(&dir, &r.disk.op.list(&dir).await.unwrap().files).await });
         assert!(!r.disk.trash.join("info/photo-00.jpg.trashinfo").exists());
     }),
-    // The step is refused from here on.
-    ("a deletion to the trash that fails", |r| {
-        r.photos(1);
-        super::steps::never(&r.disk.trash, "named", libc::EIO);
-    }, |r| _ = r.disk.rt.block_on(r.disk.op.delete(&Disk::path(&r.photo(0)), Deletion::SystemTrash))),
     ("a folder sent to the trash", |r| _ = Run::album(&r.dir), |r| r.disk.deleted(&r.dir.join("album"))),
     ("a file over the size sent to the trash", |r| r.photos(1), |r| {
         let most = crate::trash::system::MOST_HERE.swap(1, std::sync::atomic::Ordering::Relaxed);
@@ -234,6 +229,11 @@ const WAYS: [Way; 36] = [
         assert!(report.left.is_empty() && r.dir.join("album/in/c.jpg").exists() && !r.dir.join("there/album/in").exists());
     }),
     ("a save, the original to the trash", |r| r.photos(1), |r| r.disk.saved_to_the_trash(&r.photo(0), &made(5, 120_001))),
+    // The step is refused from here on.
+    ("a deletion to the trash that fails", |r| {
+        r.photos(1);
+        super::steps::never(&r.disk.trash, "named", libc::EIO);
+    }, |r| _ = r.disk.rt.block_on(r.disk.op.delete(&Disk::path(&r.photo(0)), Deletion::SystemTrash))),
     ("a plain deletion", |r| r.photos(40), |r| (0..40).for_each(|n| std::fs::remove_file(r.photo(n)).unwrap())),
 ];
 

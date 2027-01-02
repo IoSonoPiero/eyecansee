@@ -715,6 +715,7 @@ fn named_in(what: &str, cut: bool, r: &Result<(), Error>, p: &Progress) -> [Vec<
 #[cfg(unix)]
 fn conti3_every_file_not_copied_is_named() {
     use std::os::unix::fs::PermissionsExt;
+    crate::test_skip::as_a_user();
     let (pc, (_, r, p)) = disk_out("named", false, ("to", "b.jpg"));
     drop(pc);
     for lines in named_in("named", false, &r, &p) {
@@ -748,6 +749,7 @@ fn conti3_every_file_not_copied_is_named() {
 #[cfg(unix)]
 fn conti3_another_error_has_the_count_too() {
     use std::os::unix::fs::PermissionsExt;
+    crate::test_skip::as_a_user();
     let (pc, from, to) = (Pc::new("refused"), "from-refused/", "to-refused/");
     std::fs::create_dir_all(pc.0.join(from).join("DCIM")).unwrap();
     std::fs::create_dir_all(pc.0.join(to)).unwrap();

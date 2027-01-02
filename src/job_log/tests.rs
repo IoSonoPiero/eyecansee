@@ -444,7 +444,11 @@ fn a_job_let_go_of_as_the_window_closes_keeps_its_line() {
     let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(w.disk.to_str().unwrap())).unwrap());
     // As a window that starts would read it: what is not over.
     let lines = || {
-        let text = std::fs::read(&lock(&LOG).file.as_ref().unwrap().1).unwrap();
+        // Through the file held open: on Windows its lock keeps any other from reading it. At its end again after.
+        let (log, mut text) = (lock(&LOG), Vec::new());
+        let mut file: &File = &log.file.as_ref().unwrap().0;
+        file.seek(SeekFrom::Start(0)).unwrap();
+        file.read_to_end(&mut text).unwrap();
         text.split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice(l).ok()).map(|l| if let Line::Done(_) = l { -1 } else { 1 }).sum::<i32>()
     };
     let save = || crate::save_lock::saving(&op, vec!["a.jpg".into()]);

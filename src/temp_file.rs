@@ -24,7 +24,7 @@ pub(crate) fn create(prefix: &str, ext: &str) -> std::io::Result<(PathBuf, std::
 /// A new file only the user can read; an error when the name is taken, even by a link.
 pub(crate) fn new_private(path: &Path) -> std::io::Result<std::fs::File> {
     let mut open = std::fs::OpenOptions::new();
-    open.write(true).create_new(true);
+    open.read(true).write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
     open.open(path)

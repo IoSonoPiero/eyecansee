@@ -327,6 +327,7 @@ fn unico2_cancel_never_parts_a_photo_from_its_xmp_from_ftp() {
 #[test]
 fn unico3_the_xmp_goes_with_its_raw_when_the_phone_keeps_the_jpeg() {
     use std::os::unix::fs::PermissionsExt;
+    crate::test_skip::as_a_user();
     let mut wrong = Vec::new();
     for (files, kept, went) in [
         (["u-p.JPG", "u-p.NEF", "u-p.xmp"], "u-p.JPG", &["u-p.NEF", "u-p.xmp"][..]),
