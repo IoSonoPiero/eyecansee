@@ -5,11 +5,24 @@ use tokio::runtime::Handle;
 
 use super::{said, video_input};
 use crate::decode;
-use crate::source::{File, Store};
+use crate::source::{Error, File, Store, parent};
+
+/// The size of the video `path`. On an FTP server without SIZE the one that the listing of its folder gives, as for the
+/// viewer (VIDFTP); not of a link, where that is the length of the path it holds.
+pub(crate) async fn video_size(op: &Store, path: &str) -> Result<u64, Error> {
+    let refused = match op.size(path).await {
+        Err(e) if e.0 == "error-detail" => e,
+        size => return size,
+    };
+    let Store::Ftp(server) = op else { return Err(refused) };
+    let listing = server.list(&parent(path)).await?;
+    let listed = listing.files.into_iter().find(|f| f.path == path && !server.is_known_link(path));
+    listed.map(|f| f.size).ok_or(refused)
+}
 
 /// The metadata panel for a video: container tags and tracks (`mpv::info`), the file not read whole.
 pub(crate) async fn video_meta(op: &Store, path: &str) -> Result<Option<crate::meta::Meta>, String> {
-    let size = op.size(path).await.map_err(said)?;
+    let size = video_size(op, path).await.map_err(said)?;
     let input = video_input(Handle::current(), op, path, size);
     let file = op.local_file(path);
     let srt = drone_start(op, path).await;

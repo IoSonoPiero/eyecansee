@@ -16,7 +16,7 @@ use crate::thumbcache;
 use crate::loader::THUMB_SIDE;
 
 mod details;
-pub(crate) use details::{drone_start, meta_key, track_tags, video_meta};
+pub(crate) use details::{drone_start, meta_key, track_tags, video_meta, video_size};
 
 /// The videos found without a preview this session: source, path, size and modification time.
 /// Each rewrite of the thumbnail queue put them back and the preview was searched again, up to

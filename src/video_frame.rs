@@ -103,7 +103,7 @@ fn dms(v: f64) -> Value {
 /// The frame `image` (sent by the player) with the metadata of the video `path`, as Save as…
 /// takes an original: the image, its preview and the video's size.
 pub(crate) async fn original(op: &Store, path: &str, at: f64, image: Receiver<RgbaImage>) -> Result<(Arc<crate::encode::Original>, crate::mipmap::Halved, u64), String> {
-    let size = op.size(path).await.map_err(|(_, detail)| detail)?;
+    let size = crate::video_read::video_size(op, path).await.map_err(|(_, detail)| detail)?;
     let input = crate::video_read::video_input(tokio::runtime::Handle::current(), op, path, size);
     let file = op.local_file(path);
     let srt = crate::video_read::drone_start(op, path).await;
