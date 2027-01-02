@@ -461,24 +461,111 @@ fn a_job_let_go_of_as_the_window_closes_keeps_its_line() {
     assert_eq!(lines(), 2);
 }
 
-/// With nothing left to tell a long log begins anew; with something, it goes on.
+/// REGCRESCE: a long log begins anew, also while something waits, which it still tells after a start.
 #[test]
 fn a_long_log_begins_anew() {
     let w = World::new("long");
     let window = w.window();
+    let path = |name: &str| w.file(name).to_str().unwrap().to_string();
     w.making(&window, HIDDEN, "a.jpg");
-    while lock(&window).len < LONG {
-        w.making(&window, ".b.jpg.eyecansee-paste-0123abcd", "b.jpg");
+    aside::write_down(&window, "", &path("b.jpg"), true).unwrap();
+    let mut written = 0;
+    while written < 4 * LONG {
+        let before = lock(&window).len;
+        write_down(&window, String::new(), path(".c.jpg.eyecansee-paste-0123abcd"), path("c.jpg"), Some(4));
+        written += lock(&window).len - before;
         let n = lock(&window).live[1].n;
         lock(&window).done(n);
     }
-    let path = lock(&window).file.as_ref().unwrap().1.clone();
-    assert!(path.metadata().unwrap().len() >= LONG);
-    lock(&window).done(0);
-    assert_eq!((path.metadata().unwrap().len(), lock(&window).len), (0, 0));
-    w.making(&window, HIDDEN, "a.jpg");
+    let log = lock(&window).file.as_ref().unwrap().1.clone();
+    let len = log.metadata().unwrap().len();
+    assert!(len < 2 * LONG, "{len} bytes");
+    assert_eq!(len, lock(&window).len);
     drop(window);
-    std::fs::remove_file(w.file(".b.jpg.eyecansee-paste-0123abcd")).unwrap();
-    w.started_and_looked();
+    let window = w.started();
+    assert_eq!((waiting(&window), lock(&window).asides.len()), (1, 1));
+    look_here(&window, |_| true, Instant::now());
     assert_eq!(w.names(), [""; 0]);
+}
+
+/// REGDISCO: the line of a file that has its name cannot be told over (the disk of the log writes no more),
+/// and the originals are about to go. After a power cut that lost the name too, the hidden file is the only
+/// copy: no line may be left to take it away.
+#[cfg(unix)]
+#[test]
+fn a_log_that_cannot_be_written_goes_before_the_originals() {
+    let w = World::new("not-written");
+    let window = w.window();
+    w.making(&window, HIDDEN, "a.jpg");
+    // Open to be read alone from now on: each write is refused.
+    let path = lock(&window).file.take().unwrap().1;
+    let held = crate::proc_lock::take(File::open(&path).unwrap()).unwrap().unwrap();
+    lock(&window).file = Some((held, path));
+    lock(&window).done(0);
+    true_on_disk(&window);
+    drop(window);
+    w.started_and_looked();
+    assert_eq!(w.names(), [HIDDEN], "the only copy taken away");
+}
+
+/// REGDISCO: the disk of the log refuses once to write it: it is asked again, and the log goes on. Always:
+/// the log goes, and this window writes none any more.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_log_the_disk_refuses_goes_before_the_originals() {
+    for (always, left) in [(false, 1), (true, 0)] {
+        let w = World::new(&format!("refused-{always}"));
+        let window = w.window();
+        w.making(&window, HIDDEN, "a.jpg");
+        source::fat_names::steps::fail(&w.logs(), 0, always);
+        true_on_disk(&window);
+        assert_eq!(logs(&w.logs()).len(), left, "always {always}");
+        assert!(!lock(&window).unsynced, "always {always}");
+        drop(window);
+        w.started_and_looked();
+        assert_eq!(w.names().len(), 1 - left, "always {always}");
+    }
+}
+
+/// Closed by force as it begins anew, the old lines not cut off yet: what was over does not come back, and what
+/// waits is still told, once.
+#[test]
+fn a_log_begun_anew_halfway_tells_the_same() {
+    let w = World::new("halfway");
+    let window = w.window();
+    let over = ".b.jpg.eyecansee-paste-0123abcd";
+    w.making(&window, over, "b.jpg");
+    w.making(&window, HIDDEN, "a.jpg");
+    lock(&window).done(0);
+    let path = lock(&window).file.as_ref().unwrap().1.clone();
+    let before = std::fs::read(&path).unwrap();
+    assert!(lock(&window).anew());
+    let after = std::fs::read(&path).unwrap();
+    assert!(!after.is_empty() && after.len() < before.len());
+    drop(window);
+    std::fs::write(&path, [&after[..], &before[after.len()..]].concat()).unwrap();
+    let window = w.started();
+    assert_eq!(waiting(&window), 1);
+    look_here(&window, |_| true, Instant::now());
+    assert_eq!(w.names(), [over]);
+}
+
+/// DUENOMIWIN: on a FAT or exFAT disk Windows does not say whether two names are of the same bytes, as a disk
+/// pulled out within a rename has them: the hidden one stays, whatever has its name. It goes on NTFS.
+#[test]
+fn on_windows_the_piece_stays_on_a_disk_that_may_have_two_names() {
+    for (kind, named, stays) in [("exfat", true, true), ("fat32", true, true), ("exfat", false, true), ("ntfs", true, false), ("ntfs", false, false)] {
+        let w = World::new(&format!("windows-{kind}-{named}"));
+        crate::crypt::pretend::mount(&w.disk, kind);
+        source::fat_names::AS_WINDOWS.lock().unwrap().push(w.disk.clone());
+        w.killed();
+        if named {
+            w.put("a.jpg", "half");
+            // Of another date, for `fat_names::shared` of Linux.
+            let date = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+            File::options().write(true).open(w.file("a.jpg")).unwrap().set_modified(date).unwrap();
+        }
+        let window = w.started_and_looked();
+        assert_eq!((w.file(HIDDEN).exists(), waiting(&window)), (stays, 0), "{kind}, its name there: {named}");
+    }
 }

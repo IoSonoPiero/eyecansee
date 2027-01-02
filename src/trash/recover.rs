@@ -234,7 +234,7 @@ impl Store {
             let r = self.shown_again(dir, path, &shown).await;
             log!("recover {path:?}, its image unknown, seen again: {r:?}");
             r.is_ok()
-        } else if own.ends_with(NEW) && inner(own).is_some() && !matches!(self, Store::Mtp(_)) {
+        } else if own.ends_with(NEW) && inner(own).is_some() && !matches!(self, Store::Mtp(_)) && !self.untold(path) {
             let r = self.delete(path, Deletion::Permanent).await;
             log!("recover {path:?}, its image unknown: {r:?}");
             true
@@ -248,11 +248,21 @@ impl Store {
         self.local_file(path).zip(self.local_file(photo)).is_some_and(|(file, photo)| crate::source::fat_names::shared(&file, Some(&photo)))
     }
 
+    /// `fat_names::untold` of the hidden `path`: it is not deleted. To be seen again or sent to a trash folder, a
+    /// rename, it may go.
+    pub(crate) fn untold(&self, path: &str) -> bool {
+        let stays = self.local_file(path).is_some_and(|file| crate::source::fat_names::untold(&file));
+        if stays {
+            log!("{path:?}: on this disk Windows does not say whether another name has its bytes: not deleted");
+        }
+        stays
+    }
+
     /// The new file `path` of `original`, which is there or waits for its name: it goes, and `original` is
     /// added to `cut_short` when it is surely as it was before (`as_it_was`). `None`: left.
     async fn new_left(&self, dir: &str, path: &str, original: &str, names: &HashSet<String>, cut_short: &mut Vec<String>) -> Option<Result<(), Error>> {
         let photo = format!("{dir}{original}");
-        if self.shared(path, &photo) {
+        if self.shared(path, &photo) || self.untold(path) {
             return None;
         }
         if Box::pin(self.save_in_doubt(dir, original, names)).await {
@@ -304,7 +314,7 @@ impl Store {
         if !made_here || self.gvfs(&file.path) || !self.quiet(file, now) || self.shared(&file.path, &photo) || !self.has_content(&photo).await {
             return false;
         }
-        if crate::save_lock::saving_now(self, &photo) || crate::save_lock::being_saved_at(self, &photo) {
+        if self.untold(&file.path) || crate::save_lock::saving_now(self, &photo) || crate::save_lock::being_saved_at(self, &photo) {
             return false;
         }
         let r = self.delete(&file.path, Deletion::Permanent).await;
@@ -359,14 +369,18 @@ impl Store {
         let shown: HashSet<String> = leftovers.iter().filter_map(|f| self.aside_key(&f.path)).collect();
         let asked: Vec<(String, bool)> = LEFT_ASIDE.lock().unwrap().iter().filter(|(key, left)| left.folder == folder && !shown.contains(*key)).map(|(_, left)| (left.path.clone(), left.by_name)).collect();
         let mut there = Vec::new();
-        // A line does not say whether it was a folder.
-        let asked = asked.into_iter().flat_map(|(path, by_name)| [by_name.then(|| (format!("{path}/"), false)), Some((path, by_name))]).flatten();
-        for (path, by_name) in asked {
+        for (mut path, by_name) in asked {
+            // A line does not say whether it was a folder. One is not asked for as a file too: a server may
+            // answer for its size and date as well, and it was told twice.
+            let folder = by_name && self.there(&format!("{path}/")).await;
+            if folder {
+                path.push('/');
+            }
             // As a listing would tell it, for `quiet`.
-            if by_name && let Ok(stamp) = self.stamp(&path).await {
+            if by_name && !folder && let Ok(stamp) = self.stamp(&path).await {
                 log!("aside: {path:?} of a window that is no more, not listed but there");
                 there.push(File { path, size: stamp.size.unwrap_or(0), modified: stamp.modified });
-            } else if self.there(&path).await {
+            } else if folder || self.there(&path).await {
                 log!("move: {path:?} left aside, not listed but there");
                 there.push(File { path, size: 0, modified: String::new() });
             }

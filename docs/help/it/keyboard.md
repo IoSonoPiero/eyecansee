@@ -238,7 +238,7 @@ La rotellina ingrandisce attorno al puntatore, + e − attorno al centro della f
 
 | Tasto | Azione |
 |---|---|
-| Tab, **Maiusc + Tab** | Passano tra i pulsanti delle barre, degli strumenti e l'immagine; sul cursore dello zoom ← e → cambiano lo zoom |
+| Tab, **Maiusc + Tab** | Passano tra i pulsanti delle barre, degli strumenti e l'immagine; in un elenco aperto da un pulsante, tra le voci dell'elenco; sul cursore dello zoom ← e → cambiano lo zoom |
 | V | Seleziona |
 | M | Zona (una parte dell'immagine) |
 | A, L, P | Freccia, Linea, Mano libera |

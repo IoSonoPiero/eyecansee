@@ -14,7 +14,8 @@
 //! - on a server, or a share of the network, it has stayed as it is for 5 minutes (`trash::settled`),
 //!   by the clock of this process: another computer with a copy of this cache may be writing it;
 //! - what has its true name, if anything, is not shorter: where a rename takes two steps, or the hidden
-//!   file is copied as it cannot be renamed, the hidden one may be the only one whole.
+//!   file is copied as it cannot be renamed, the hidden one may be the only one whole;
+//! - no other name may have its bytes: on Windows never on FAT and exFAT, which do not say (`fat_names::untold`).
 //!
 //! The date of a line serves to forget it, never to let a file go.
 //!
@@ -43,7 +44,7 @@ pub(crate) use aside::{job, jobs_over, left};
 const LARGE: u64 = 8 << 20;
 /// A line older than this is forgotten, in seconds.
 const MAX_AGE: u64 = 30 * 24 * 3600;
-/// With nothing left to tell, a log longer than this begins anew.
+/// A log longer than this, and twice what it was then, begins anew with what it still has to tell.
 const LONG: u64 = 64 << 10;
 /// How long the disk of a folder is taken for the one just asked (`disk_of`). A stick changed meanwhile:
 /// its line tells the other one, and nothing goes.
@@ -84,19 +85,23 @@ struct Log {
     dir: PathBuf,
     /// Made at its first line.
     file: Option<(Held, PathBuf)>,
-    /// It could not be made, or locked: nothing is written down, nor tidied up.
+    /// It could not be made, or locked, or the disk takes it no more: nothing is written down, nor tidied up.
     refused: bool,
     /// Its name is not on the disk yet; nor are its last lines.
     new: bool,
     unsynced: bool,
+    /// It tells of something that is over, which could not be written in it.
+    behind: bool,
     len: u64,
+    /// As long as it was when it last began anew.
+    short: u64,
     next: u64,
     /// Those this window is writing.
     live: Vec<Piece>,
     /// Those left, of this window or of others, that wait for their place.
     waiting: Vec<Piece>,
-    /// The jobs of this window on their way, by the number of their line.
-    jobs: Vec<u64>,
+    /// The jobs of this window on their way.
+    jobs: Vec<Aside>,
     /// What jobs that are no more may have left aside, of this window or of others.
     asides: Vec<Aside>,
     /// For `trash::settled`.
@@ -132,7 +137,7 @@ fn now() -> u64 {
 impl Log {
     fn new(dir: PathBuf) -> Self {
         let refused = dir.as_os_str().is_empty();
-        Log { dir, file: None, refused, new: true, unsynced: false, len: 0, next: 0, live: Vec::new(), waiting: Vec::new(), jobs: Vec::new(), asides: Vec::new(), seen: BTreeMap::new() }
+        Log { dir, file: None, refused, new: true, unsynced: false, behind: false, len: 0, short: 0, next: 0, live: Vec::new(), waiting: Vec::new(), jobs: Vec::new(), asides: Vec::new(), seen: BTreeMap::new() }
     }
 
     /// The file made and locked, unless it is already; `false` where it cannot be.
@@ -203,19 +208,43 @@ impl Log {
     fn done(&mut self, n: u64) {
         self.live.retain(|p| p.n != n);
         self.waiting.retain(|p| p.n != n);
-        self.jobs.retain(|j| *j != n);
+        self.jobs.retain(|j| j.n != n);
         self.asides.retain(|a| a.n != n);
-        if self.live.is_empty() && self.waiting.is_empty() && self.jobs.is_empty() && self.asides.is_empty() && self.len >= LONG
-            && let Some((held, _)) = &self.file
-        {
-            let mut file: &File = held;
-            if file.set_len(0).and_then(|()| file.seek(SeekFrom::Start(0))).is_ok() {
-                self.len = 0;
-                self.unsynced = true;
-                return;
-            }
+        if self.len >= LONG.max(2 * self.short) && self.anew() {
+            return;
         }
-        self.write(&Line::Done(n));
+        self.behind |= !self.write(&Line::Done(n)) && !self.anew();
+    }
+
+    /// The log written again from its start, with what it still has to tell alone; `false`: it could not be.
+    /// The lines are those of before, in their order, over the old ones, and the rest is cut off only then:
+    /// closed by force in between, what was over still is, as no line is left without the one after it that
+    /// says so, and what was not is still told.
+    fn anew(&mut self) -> bool {
+        let pieces = self.live.iter().chain(&self.waiting).map(|p| (p.n, serde_json::to_vec(&Line::Piece(p.clone()))));
+        let asides = self.jobs.iter().chain(&self.asides).map(|a| (a.n, serde_json::to_vec(&Line::Aside(a.clone()))));
+        let mut lines: Vec<(u64, Vec<u8>)> = pieces.chain(asides).filter_map(|(n, line)| Some((n, line.ok()?))).collect();
+        lines.sort_unstable_by_key(|(n, _)| *n);
+        let text: Vec<u8> = lines.into_iter().flat_map(|(_, line)| line.into_iter().chain(*b"\n")).collect();
+        let Some((held, _)) = &self.file else { return false };
+        let (mut file, len): (&File, _) = (held, text.len() as u64);
+        let written = file.seek(SeekFrom::Start(0)).and_then(|_| file.write_all(&text)).and_then(|()| file.set_len(len));
+        if let Err(e) = written {
+            log!("job log: not written anew: {e}");
+            let _ = file.seek(SeekFrom::Start(self.len));
+            return false;
+        }
+        (self.len, self.short, self.unsynced, self.behind) = (len, len, true, false);
+        true
+    }
+
+    /// The log goes, and this window has none any more.
+    fn give_up(&mut self) {
+        if let Some((held, path)) = self.file.take() {
+            let gone = (held.set_len(0), std::fs::remove_file(&path));
+            log!("job log: the disk does not take it, so it goes: {gone:?}");
+        }
+        (self.refused, self.unsynced, self.behind) = (true, false, false);
     }
 
     fn live(&self, (place, path): &(String, String)) -> Option<Piece> {
@@ -229,18 +258,26 @@ impl Log {
     }
 }
 
-/// What was written so far, on the disk when this returns. Not under the lock: a slow disk holds only who asks.
-fn sync(log: &Mutex<Log>) {
+/// What was written so far, on the disk when this returns; `false`: the disk refused it. Not under the lock: a
+/// slow disk holds only who asks.
+fn sync(log: &Mutex<Log>) -> bool {
+    /// One at a time: what another thread is writing to the disk is not there yet.
+    static ASKING: Mutex<()> = Mutex::new(());
+    let _one = ASKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut now = lock(log);
-    let Some(file) = now.file.as_ref().filter(|_| now.unsynced).and_then(|(held, _)| held.try_clone().ok()) else { return };
-    let dir = std::mem::take(&mut now.new).then(|| now.dir.clone());
+    let Some((held, _)) = now.file.as_ref().filter(|_| now.unsynced) else { return true };
+    let Ok(file) = held.try_clone() else { return false };
+    let new = std::mem::take(&mut now.new);
+    let dir = new.then(|| now.dir.clone());
     now.unsynced = false;
     drop(now);
     let done = file.sync_all().and_then(|()| dir.map_or(Ok(true), |dir| source::folder_on_disk(&dir)));
-    if let Err(e) = done {
+    if let Err(e) = &done {
         log!("job log: not written to the disk: {e}");
-        lock(log).unsynced = true;
+        let mut now = lock(log);
+        (now.unsynced, now.new) = (true, now.new || new);
     }
+    done.is_ok()
 }
 
 /// What a line tells the file `path` of `op` by; `None` where no new file is hidden.
@@ -315,7 +352,20 @@ pub(crate) fn ended_here(hidden: &Path) {
 /// Before the originals of a move go: what was written so far is on the disk. The power cut after that, a
 /// disk that lost the last renames may have the only copy under its hidden name, and no line of it must be left.
 pub(crate) async fn on_disk() {
-    let _ = tokio::task::spawn_blocking(|| sync(&LOG)).await;
+    let _ = tokio::task::spawn_blocking(|| true_on_disk(&LOG)).await;
+}
+
+/// A disk that refuses it is asked once more, for the log written anew: after an error the system may take for
+/// written what was not. Refused again the log goes: with none, what is hidden stays hidden. The move goes on
+/// in any case: a cache full or read-only keeps nobody from moving files.
+fn true_on_disk(log: &Mutex<Log>) {
+    if !lock(log).behind && sync(log) {
+        return;
+    }
+    let written = lock(log).anew();
+    if !written || !sync(log) {
+        lock(log).give_up();
+    }
 }
 
 /// Whether the file `path` of this computer is on a share of the network, and, if not, its disk.
@@ -567,6 +617,7 @@ fn settle(log: &Mutex<Log>, piece: &Piece, fate: Fate) -> bool {
 const NOTHING: Fate = Fate::Over("nothing there");
 const NOT_A_FILE: Fate = Fate::Over("not a file: left");
 const MAY_BE_WHOLE: Fate = Fate::Over("its name is on something else, and it may be whole: left");
+const MAY_BE_SHARED: Fate = Fate::Over("a disk where another name may have its bytes: left");
 const REMOVED: Fate = Fate::Over("removed");
 
 /// `piece`, on this computer, deleted if it may be (see the top).
@@ -583,6 +634,9 @@ fn fate_here(log: &Mutex<Log>, piece: &Piece, now: Instant) -> Fate {
     };
     if named.is_some_and(|named| !named.is_file() || named.len() < hidden.len() || source::fat_names::shared(path, Some(wanted))) {
         return MAY_BE_WHOLE;
+    }
+    if !piece.share && source::fat_names::untold(path) {
+        return MAY_BE_SHARED;
     }
     if piece.share && !settled(log, piece, hidden.len(), format!("{:?}", hidden.modified().ok()), now) {
         return Fate::Later;

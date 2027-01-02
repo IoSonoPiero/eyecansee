@@ -153,3 +153,15 @@ fn a_replace_cut_short_gives_the_name_back_at_the_next_listing() {
     assert_eq!(shown(&rt, &op, "hname-aside/"), ["x.jpg"], "still hidden");
     assert!(!seen.deleted("hname-aside", "x.jpg"));
 }
+
+/// FTPDUEVOLTE: a folder a window that is no more left aside, asked for by name on a server that does not
+/// refuse the size of a folder (here it knows no SIZE): told once, as a folder, and not as a file too.
+#[test]
+fn a_hidden_folder_asked_by_name_is_told_once() {
+    let (rt, op, _seen) = start();
+    let Store::Ftp(server) = &op else { unreachable!() };
+    assert_eq!(rt.block_on(op.rename("nosize/two/", ".two.eyecansee-moving")), Ok("nosize/.two.eyecansee-moving/".to_string()));
+    crate::trash::ask_by_name(&server.place(), "nosize/.two.eyecansee-moving");
+    let there = rt.block_on(op.unlisted_aside("nosize/", &[]));
+    assert_eq!(there.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["nosize/.two.eyecansee-moving/"]);
+}

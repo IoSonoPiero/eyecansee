@@ -52,6 +52,7 @@ Il pulsante dopo i colori mostra l'ultimo colore preso. Aprilo per l'elenco degl
 - Clic su un valore: lo copia così com'è scritto, esadecimale, RGB o HSL.
 - **Bordo**, **Riempimento**, **Lettere**: usano lì il colore. Con un colore solo c'è **Usa**.
 - **Svuota** toglie tutti i colori dall'elenco.
+- Con la tastiera: **Invio** sul pulsante apre l'elenco, **Tab** e **Maiusc + Tab** passano da una voce all'altra, **Invio** copia il valore o usa il colore, **Esc** chiude l'elenco.
 
 ## Colori da qualsiasi punto dello schermo
 

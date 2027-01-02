@@ -238,7 +238,7 @@ The mouse wheel zooms around the pointer, + and − around the middle of the win
 
 | Key | Action |
 |---|---|
-| Tab, **Shift + Tab** | Go through the buttons of the bars, of the tools and the image; on the zoom slider ← and → change the zoom |
+| Tab, **Shift + Tab** | Go through the buttons of the bars, of the tools and the image; in a list opened from a button, through the list; on the zoom slider ← and → change the zoom |
 | V | Select |
 | M | Area (a part of the image) |
 | A, L, P | Arrow, Line, Freehand |

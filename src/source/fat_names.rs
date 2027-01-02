@@ -316,10 +316,31 @@ pub(crate) fn over(temp: &Path, real: &Path, rename: impl FnOnce() -> std::io::R
 /// written over, the other is lost: it stays as it is, hidden (28/12/2026). A copy has a date of its own,
 /// and what the disk itself knows for one file with two names is no such thing.
 pub(crate) fn shared(file: &Path, photo: Option<&Path>) -> bool {
-    late(parent(file)) && {
+    let fat = if on_windows(file) { untold(file) } else { late(parent(file)) };
+    fat && {
         let hidden = hidden_in(parent(file));
         shared_with(file, hidden.iter().map(PathBuf::as_path).chain(photo))
     }
+}
+
+/// Whether the hidden `file`, left by a command cut short, may have the bytes of another name that Windows does not
+/// tell of: on any disk of this computer but NTFS and ReFS, which write a rename whole or not at all. It is not
+/// deleted there, whatever its size and date: the other may have been changed since, or have another name (DUENOMIREC).
+pub(crate) fn untold(file: &Path) -> bool {
+    on_windows(file) && !crate::trash::on_share(file) && !matches!(crate::crypt::file_system(parent(file)).as_deref(), Some("ntfs" | "refs"))
+}
+
+/// The tests: the folders in which files are treated as on Windows.
+#[cfg(test)]
+pub(crate) static AS_WINDOWS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+fn on_windows(file: &Path) -> bool {
+    #[cfg(test)]
+    if AS_WINDOWS.lock().unwrap().iter().any(|dir| file.starts_with(dir)) {
+        return true;
+    }
+    let _ = file;
+    cfg!(windows)
 }
 
 /// The files hidden in `dir` that a command of EyeCanSee left, or is making.
@@ -338,12 +359,13 @@ thread_local! {
 /// `shared` on a FAT disk, `others` being the files that may have the bytes of `file`: those `hidden_in` its folder.
 pub(crate) fn shared_with<'a>(file: &Path, others: impl IntoIterator<Item = &'a Path>) -> bool {
     #[cfg(unix)]
-    let number = |m: &std::fs::Metadata| std::os::unix::fs::MetadataExt::ino(m);
+    let number = |m: &std::fs::Metadata| Some(std::os::unix::fs::MetadataExt::ino(m));
+    // Not told there: `file` itself is known by its path.
     #[cfg(not(unix))]
-    let number = |_: &std::fs::Metadata| 0;
+    let number = |_: &std::fs::Metadata| None::<u64>;
     let what = |p: &Path| p.symlink_metadata().ok().filter(|m| m.is_file() && m.len() > 0).map(|m| (m.len(), m.modified().ok(), number(&m)));
     let Some(own) = what(file) else { return false };
-    let twin = others.into_iter().find(|p| what(p).is_some_and(|w| (w.0, w.1) == (own.0, own.1) && w.2 != own.2));
+    let twin = others.into_iter().find(|p| *p != file && what(p).is_some_and(|w| (w.0, w.1) == (own.0, own.1) && (w.2.is_none() || w.2 != own.2)));
     if let Some(twin) = &twin {
         log!("{file:?} has the size and date of {twin:?}: maybe the same bytes on the disk, left hidden");
     }

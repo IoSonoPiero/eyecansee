@@ -80,8 +80,9 @@ fn the_list_copies_uses_and_clears() {
         assert_eq!(editor(&mut h).note.as_ref().map(|n| &n.0), Some(&note));
         assert_eq!(places(&mut h, &name).len(), 1, "the list closed by a copy");
     }
-    let (fill, border, only) = (t(&h, "edit-use-fill"), t(&h, "edit-use-border"), t(&h, "edit-use"));
-    assert_eq!((places(&mut h, &fill).len(), places(&mut h, &border).len(), places(&mut h, &only).len()), (2, 2, 0));
+    // Each says the colour it uses.
+    let (fill, border, only) = (t(&h, "edit-use-fill") + ", #1A2B3C", t(&h, "edit-use-border") + ", #1A2B3C", t(&h, "edit-use") + ", #1A2B3C");
+    assert_eq!((places(&mut h, &fill).len(), places(&mut h, &border).len(), places(&mut h, &only).len()), (1, 1, 0));
     let before = editor(&mut h).doc.objects[0].style;
     press(&mut h, &fill);
     let now = editor(&mut h).doc.objects[0].style;
@@ -91,7 +92,7 @@ fn the_list_copies_uses_and_clears() {
     assert_eq!(editor(&mut h).doc.objects[0].style, before, "one step of Undo");
     // An only colour: one button. Esc closes the list alone.
     listed(&mut h, Kind::Arrow);
-    assert_eq!((places(&mut h, &only).len(), places(&mut h, &border).len()), (2, 0));
+    assert_eq!((places(&mut h, &only).len(), places(&mut h, &border).len()), (1, 0));
     h.key(Key::Escape);
     h.frame(Vec::new());
     assert!(places(&mut h, &only).is_empty() && editor(&mut h).selected == Some(0), "Esc");
@@ -104,4 +105,64 @@ fn the_list_copies_uses_and_clears() {
     assert!(editor(&mut h).taken.is_empty() && h.app.settings.edit_colours.is_empty(), "emptied");
     press(&mut h, &button);
     assert!(places(&mut h, &clear).is_empty(), "nothing to open");
+}
+
+/// The control called `name` given the keyboard, as a screen reader does.
+fn focus(h: &mut Harness, name: &str) {
+    use eframe::egui::accesskit::{Action, ActionRequest, TreeId};
+    let target_node = h.names().into_iter().find(|(_, n)| n == name).unwrap_or_else(|| panic!("no {name:?}")).0;
+    h.frame(vec![eframe::egui::Event::AccessKitActionRequest(ActionRequest { action: Action::Focus, target_tree: TreeId::ROOT, target_node, data: None })]);
+    h.frame(Vec::new());
+    assert_eq!(h.heard().as_deref(), Some(name));
+}
+
+/// COLTAS: without the mouse. Enter opens the list, Tab and the arrows go through it and round, Shift+Tab
+/// back, Enter copies a value; each control says the colour it is of. The stamps behind "…" too.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn the_list_is_used_with_the_keys() {
+    if own_folder("edit_page::taken_tests::the_list_is_used_with_the_keys") {
+        return;
+    }
+    let mut h = Harness::new(&super::defects::white("taken-keys"));
+    super::defects::editor(&mut h, "a.png", Tool::Select);
+    h.ctx.enable_accesskit();
+    let w = editor(&mut h);
+    w.doc.objects = vec![object(w, Kind::Arrow)];
+    (w.selected, w.taken) = (Some(0), vec![NEW, OLD]);
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    let button = h.app.i18n.t("edit-taken");
+    let copy = |h: &Harness, code: &str| h.app.i18n.t_args("edit-taken-copy", &[("value", code)]);
+    let hex = copy(&h, "#1A2B3C");
+    focus(&mut h, &button);
+    h.key(Key::Enter);
+    (0..2).for_each(|_| h.frame(Vec::new()));
+    assert_eq!(places(&mut h, &hex).len(), 1, "not open");
+    h.key(Key::ArrowDown);
+    h.frame(Vec::new());
+    assert_eq!(h.heard(), Some(hex.clone()), "the arrow");
+    h.key(Key::ArrowLeft);
+    h.frame(Vec::new());
+    assert_eq!(h.heard(), Some(button), "back on the button");
+    let only = h.app.i18n.t("edit-use");
+    let all = [copy(&h, "#1A2B3C"), copy(&h, "RGB 26, 43, 60"), copy(&h, "HSL 210°, 40%, 17%"), format!("{only}, #1A2B3C"), copy(&h, "#C86432"), copy(&h, "RGB 200, 100, 50"), copy(&h, "HSL 20°, 60%, 49%"), format!("{only}, #C86432"), h.app.i18n.t("edit-taken-clear"), hex];
+    for name in &all {
+        h.tab(false);
+        assert_eq!(h.heard().as_ref(), Some(name), "Tab");
+    }
+    h.tab(true);
+    assert_eq!(h.heard().as_ref(), Some(&all[8]), "Shift+Tab");
+    (0..2).for_each(|_| h.tab(false));
+    h.key(Key::Enter);
+    assert_eq!(h.copied.as_deref(), Some("RGB 26, 43, 60"));
+    assert!(editor(&mut h).selected == Some(0) && places(&mut h, &all[0]).len() == 1, "the list closed, or the object let go");
+    h.key(Key::Escape);
+    editor(&mut h).choose(Tool::Draw(Kind::Stamp));
+    (0..3).for_each(|_| h.frame(Vec::new()));
+    let more = h.app.i18n.t("edit-stamp-more");
+    focus(&mut h, &more);
+    h.key(Key::Enter);
+    (0..2).for_each(|_| h.frame(Vec::new()));
+    h.tab(false);
+    assert_eq!(h.heard(), Some(h.app.i18n.t(crate::edit::doc::Stamp::ALL[crate::edit::doc::Stamp::SHOWN].label())));
 }
