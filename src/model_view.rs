@@ -406,6 +406,8 @@ pub(crate) struct Said {
     pub(crate) left_out: Vec<String>,
     /// With their points and lines as small solids (`Mesh::solids`, audit 27/11, D.8).
     pub(crate) solids: Vec<String>,
+    /// STEP assemblies without some of their parts (`occt::parts`, STEPAVV).
+    pub(crate) parts: Vec<String>,
 }
 
 impl ExportSaid {
@@ -455,12 +457,12 @@ impl ExportSaid {
     }
 
     /// The model `from` exported without what its new format cannot hold (`notes`,
-    /// `model_export::lost`): said at the end.
+    /// `model_export::lost`), or without parts that were not read: said at the end.
     pub(crate) fn lost(&mut self, from: &str, notes: &[&'static str]) {
         let name = crate::source::name(from).to_string();
         use crate::model_export::{LOST_LEFT_OUT, LOST_PICTURES, LOST_SMALLER, LOST_SOLIDS, LOST_SURFACES};
         let said = &mut self.said;
-        for (id, names) in [(LOST_PICTURES, &mut said.pictures), (LOST_SURFACES, &mut said.surfaces), (LOST_SMALLER, &mut said.smaller), (LOST_LEFT_OUT, &mut said.left_out), (LOST_SOLIDS, &mut said.solids)] {
+        for (id, names) in [(LOST_PICTURES, &mut said.pictures), (LOST_SURFACES, &mut said.surfaces), (LOST_SMALLER, &mut said.smaller), (LOST_LEFT_OUT, &mut said.left_out), (LOST_SOLIDS, &mut said.solids), (crate::occt::parts::MISSING, &mut said.parts)] {
             if notes.contains(&id) {
                 names.push(name.clone());
             }
@@ -497,6 +499,7 @@ pub(crate) fn export_notice(i18n: &crate::i18n::I18n, said: &Said, exported: usi
     let parts = vec![
         Part::of(i18n, "model-export-failed-heading", "", failed.collect()),
         Part::named(i18n, "model-export-again-heading", "model-export-again-why", &said.again),
+        Part::named(i18n, "model-export-parts-heading", "model-export-parts-why", &said.parts),
         Part::of(i18n, "model-export-beyond-heading", "model-export-beyond-why", beyond.collect()),
         Part::named(i18n, "model-export-pictures-heading", "model-export-pictures-why", &said.pictures),
         Part::named(i18n, "model-export-surfaces-heading", "model-export-surfaces-why", &said.surfaces),

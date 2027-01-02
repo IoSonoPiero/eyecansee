@@ -1355,6 +1355,8 @@ convert-turned = { $turn ->
 model-triangles = { $n } triangles
 model-node-again = A part of the model is shown only once: the file repeats it in a way glTF does not allow
 model-node-again-saved = { $name }: a part of the model was repeated in a way glTF does not allow; the new file has it only once
+model-parts-missing = Some parts of the assembly are missing: they are in other files, which could not be opened
+model-parts-missing-saved = { $name }: some parts of the assembly are in other files, which could not be opened; the new file does not have them
 error-gltf-bin-missing = The file with the model's data is missing: **{ $detail }**
 error-gltf-bin-outside = The file with the model's data is not read: EyeCanSee does not read files outside the model's folder or from the internet.
     { "**" }{ $detail }**
@@ -1603,6 +1605,12 @@ model-export-none-title = No model exported
 model-export-cancelled = Export cancelled
 # Of a drawing too. Stopped because the phone was unplugged or does not answer, as transfer-copy-stopped.
 model-export-stopped = Export stopped
+# A STEP assembly: some of its parts are in files of their own, missing or on a phone or a server.
+model-export-parts-heading = { $n ->
+    [one] 1 model exported without some of its parts
+   *[other] { $n } models exported without some of their parts
+}
+model-export-parts-why = They are in other files, which could not be opened.
 model-export-pictures-heading = { $n ->
     [one] 1 model exported without its images
    *[other] { $n } models exported without their images

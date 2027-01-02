@@ -1,10 +1,65 @@
 //! A picture file whose end is missing and that opens all the same, with the part there is: a JPEG XL
-//! (JXLTRONCO). The others written here (HEIC, AVIF, TIFF, PNG) do not open.
+//! (JXLTRONCO) or a JPEG (VISROV). The others written here (HEIC, AVIF, TIFF, PNG) do not open.
 
-/// Whether the end of the picture is missing from the JPEG XL `bytes`: of an animation the first image,
-/// the one that is read. What follows the picture does not count, missing or added. `false` for the
-/// other formats and for a file that does not open.
+/// Whether the end of the picture is missing from `bytes`, a JPEG XL or a JPEG: of an animation the first
+/// image, the one that is read. What follows the picture does not count, missing or added. `false` for
+/// the other formats and for a file that does not open.
 pub(crate) fn end_missing(bytes: &[u8]) -> bool {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) { jpeg(bytes) } else { jpeg_xl(bytes) }
+}
+
+/// `end_missing` of a JPEG. One that gets to the mark of its end is whole; of one without it, which some
+/// cameras leave out, libjpeg-turbo says whether the picture ends before its last row. In doubt, whole.
+fn jpeg(bytes: &[u8]) -> bool {
+    if jpeg_mark(bytes) {
+        return false;
+    }
+    // The zeros of a copy that stopped are not the picture's; the last byte of it may be one.
+    let end = bytes.iter().rposition(|b| *b != 0).map_or(0, |last| last + 1);
+    let mut file = bytes[..end].to_vec();
+    if file.ends_with(&[0xFF]) {
+        file.push(0);
+    }
+    file.extend([0xFF, 0xD9]);
+    let mut passes = false;
+    let mut read = || {
+        let mut reader = turbojpeg::Decompressor::new()?;
+        // As `jpeg_scaled_sized`: against passes without end.
+        reader.set_scan_limit(500)?;
+        let header = reader.read_header(&file)?;
+        passes = header.is_progressive;
+        let eighth = turbojpeg::ScalingFactor::ONE_EIGHTH;
+        reader.set_scaling_factor(if header.is_lossless { turbojpeg::ScalingFactor::ONE } else { eighth })?;
+        let size = header.scaled(reader.scaling_factor());
+        let inks = matches!(header.colorspace, turbojpeg::Colorspace::CMYK | turbojpeg::Colorspace::YCCK);
+        let format = if inks { turbojpeg::PixelFormat::CMYK } else { turbojpeg::PixelFormat::RGB };
+        let pitch = size.width * format.size();
+        reader.decompress(&file, turbojpeg::Image { pixels: &mut vec![0; pitch * size.height][..], width: size.width, pitch, height: size.height, format })
+    };
+    let Err(e) = read() else { return false };
+    let says = |why: &str| e.to_string().contains(why);
+    // Its words when it runs out of data, and then at each restart mark it does not find. One in passes may
+    // end in what comes between two of them, which it then says in many ways: all but that of bytes after
+    // the picture. Where a pass has just ended nothing tells.
+    says("premature end of data segment") || says("instead of RST") || passes && !says("extraneous bytes")
+}
+
+/// Whether the JPEG `bytes` gets to the mark of its end (FF D9): not that of a thumbnail, inside a segment.
+fn jpeg_mark(bytes: &[u8]) -> bool {
+    let mut at = 2;
+    while let Some(next) = bytes.get(at..).and_then(|rest| rest.windows(2).position(|w| w[0] == 0xFF && !matches!(w[1], 0 | 1 | 0xD0..=0xD8 | 0xFF))) {
+        let mark = at + next + 1;
+        if bytes[mark] == 0xD9 {
+            return true;
+        }
+        let Some(&[high, low]) = bytes.get(mark + 1..mark + 3) else { return false };
+        at = mark + 1 + usize::from(u16::from_be_bytes([high, low]));
+    }
+    false
+}
+
+/// `end_missing` of a JPEG XL.
+fn jpeg_xl(bytes: &[u8]) -> bool {
     use jxl_oxide::{InitializeResult, JxlImage};
     if !(bytes.starts_with(b"\0\0\0\x0CJXL ") || bytes.starts_with(&[0xFF, 0x0A])) {
         return false;
@@ -54,6 +109,66 @@ pub(crate) mod tests {
     /// An ISO box of `kind` around `content`.
     fn boxed(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
         [&((content.len() + 8) as u32).to_be_bytes()[..], kind, content].concat()
+    }
+
+    /// The made-up picture of `damaged` as a JPEG of each kind: plain, in several passes (progressive), in
+    /// the four colours of a print.
+    fn jpegs() -> [(&'static str, Vec<u8>); 3] {
+        let plain = crate::decode::damaged::tests::made_up(image::ImageFormat::Jpeg);
+        let picture = image::load_from_memory(&plain).unwrap();
+        let inks = picture.to_rgba8();
+        let o = crate::encode::Options { format: crate::encode::Format::Jpeg, progressive: true, ..Default::default() };
+        let passes = crate::encode::Original::with_meta(picture, &[]).encode(&o).unwrap();
+        assert!(turbojpeg::read_header(&passes).unwrap().is_progressive);
+        let inks = turbojpeg::Image { pixels: inks.as_raw().as_slice(), width: 160, pitch: 640, height: 120, format: turbojpeg::PixelFormat::CMYK };
+        [("plain", plain), ("in passes", passes), ("four colours", turbojpeg::Compressor::new().unwrap().compress_to_vec(inks).unwrap())]
+    }
+
+    /// VISROV: cut anywhere, a JPEG that still opens is told; also with a whole thumbnail in it, or with
+    /// zeros where the rest was to go.
+    #[test]
+    fn a_jpeg_without_its_end_is_told() {
+        for (what, file) in jpegs() {
+            let opens = |b: &[u8]| crate::decode::decode_full(b, "a.jpg").is_ok();
+            // Not where a pass has just ended, which nothing tells.
+            let between = |n: usize| file[n - 4..n + 4].windows(2).any(|w| w[0] == 0xFF && w[1] >= 0xC0);
+            let cut: Vec<&[u8]> = (1..40).map(|n| (file.len() - 8) * n / 39).filter(|n| !between(*n)).map(|n| &file[..n]).filter(|b| opens(b)).collect();
+            assert!(cut.len() > 10, "{what}: {} open", cut.len());
+            for b in &cut {
+                assert!(end_missing(b), "{what}: {} bytes of {}", b.len(), file.len());
+            }
+            let half = cut[cut.len() / 2];
+            let thumb = &file[..];
+            let holding = [&half[..2], &[0xFF, 0xE1], &(thumb.len() as u16 + 2).to_be_bytes(), thumb, &half[2..]].concat();
+            let zeros = [half, &[0; 4096]].concat();
+            for b in [holding, zeros] {
+                assert!(opens(&b) && end_missing(&b), "{what}: {} bytes", b.len());
+            }
+        }
+    }
+
+    /// VISROV: nothing is told of a whole JPEG: without the mark of its end, which some cameras leave out,
+    /// or with zeros or other bytes after it or in its place, nor of one followed by another that is cut.
+    #[test]
+    fn a_whole_jpeg_is_not_told() {
+        for (what, file) in jpegs() {
+            let bare = &file[..file.len() - 2];
+            let after = |start: &[u8], more: &[u8]| [start, more].concat();
+            let all = [
+                ("whole", file.clone()),
+                ("no mark", bare.to_vec()),
+                ("half a mark", file[..file.len() - 1].to_vec()),
+                ("zeros for the mark", after(bare, &[0; 300])),
+                ("zeros after", after(&file, &[0; 300])),
+                ("bytes after", after(&file, b"made up, \xFF\xE1\xFF\xFF")),
+                ("bytes for the mark", after(bare, b"made-up bytes of a camera")),
+                ("another, cut", after(&file, &file[..file.len() / 2])),
+            ];
+            for (how, b) in all {
+                assert!(!end_missing(&b), "{what}, {how}");
+            }
+        }
+        assert!(!end_missing(b"\xFF\xD8\xFF") && !end_missing(b"\xFF\xD8\xFF\xE0 made up, not a picture"));
     }
 
     /// JXLTRONCO: cut anywhere, a JPEG XL that still opens is told; whole, it is not: bare or in its

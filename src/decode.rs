@@ -39,6 +39,9 @@ mod jp2;
 
 // The colours of a TIFF already multiplied by its transparency (TIFALF): in `decode/tiff_alpha.rs`.
 pub(crate) mod tiff_alpha;
+// The TIFFs that say more rows than they have (TIFFRAW): in `decode/tiff_rows.rs`.
+mod tiff_rows;
+use tiff_rows::rows_missing;
 
 // Why a picture was not decoded, a damaged file apart (D436): in `decode/damaged.rs`.
 pub(crate) mod damaged;
@@ -234,7 +237,7 @@ pub fn decode_full_noted(bytes: &[u8], name: &str, sibling: crate::model::Siblin
         let mesh = crate::model::parse_with(bytes, name, sibling)?;
         return Ok((mesh_picture(&mesh, 1920, 1440), mesh.warnings));
     }
-    Ok((decode_full_with(bytes, name, sibling)?, Vec::new()))
+    Ok((decode_full_with(bytes, name, sibling).map_err(Failed::said)?, Vec::new()))
 }
 
 /// As `decode_full`, reading through `sibling` the files next to a 3D model (a glTF's `.bin`,
@@ -315,9 +318,9 @@ pub fn decode(bytes: &[u8], name: &str) -> std::result::Result<ColorImage, Strin
         // Its own size from the reading that draws it, not from another one.
         None if is_svg(name) => match svg(bytes) {
             Ok((img, own)) => (img, Some(own)),
-            Err(e) => (otherwise(Kind::Svg, Err(e), bytes, name)?, None),
+            Err(e) => (otherwise(Kind::Svg, Err(e), bytes, name).map_err(Failed::said)?, None),
         },
-        None => (decode_any(bytes, name)?, None),
+        None => (decode_any(bytes, name).map_err(Failed::said)?, None),
     };
     let [w, h] = own.unwrap_or([img.width(), img.height()]);
     Ok(to_color_image(fit_texture(img)).with_source_size(eframe::egui::vec2(w as f32, h as f32)))
@@ -420,13 +423,6 @@ fn otherwise(kind: Kind, first: Result<DynamicImage>, bytes: &[u8], name: &str) 
         .or_else(|e| if rows_missing(kind, bytes) { Err(e) } else { magick_after(e, bytes, None, false) })
         .map_err(|e| Failed::of(&*e, bytes))?;
     Ok(img)
-}
-
-/// Is `bytes`, read as the `kind` its name says, a TIFF whose rows are not in the file? ImageMagick
-/// asks for the memory of the whole picture before it says so. Not a camera's RAW photo: its first
-/// picture is only a small one.
-fn rows_missing(kind: Kind, bytes: &[u8]) -> bool {
-    crate::tiff_file::rewrite::rows_outside(bytes) && (kind != Kind::Raw || !crate::inside::raw_tiff(bytes))
 }
 
 /// An error after which no other reader is tried: a picture too large, or a RAW refused for what it

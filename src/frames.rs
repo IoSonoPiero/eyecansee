@@ -129,7 +129,7 @@ pub fn picture<'a>(bytes: &'a [u8], name: &str, at: usize, anyway: bool) -> Resu
             if !anyway && let Some(need) = pages::too_large(&page, name, crate::view_memory::Use::Whole) {
                 return Err(crate::view_memory::error(need));
             }
-            Ok((crate::decode::decode_full(&page, name)?, Cow::Owned(page)))
+            Ok((crate::decode::decode_full_noted(&page, name, &|_| None)?.0, Cow::Owned(page)))
         }
     }
 }

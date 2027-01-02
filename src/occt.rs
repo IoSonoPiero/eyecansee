@@ -12,6 +12,9 @@ use std::time::Duration;
 use crate::model::{Builder, Mesh};
 use crate::occt_engine::{Raw, Use, no_copy};
 
+// The parts of a STEP assembly that are in other files (STEPAVV): in `occt/parts.rs`.
+pub(crate) mod parts;
+
 pub(crate) const OCCT: &[&str] = &["step", "stp", "iges", "igs", "brep", "brp"];
 
 /// A STEP, IGES or BREP file, when the engine is there or can be downloaded: without it the
@@ -181,12 +184,17 @@ fn read_with(program: Option<PathBuf>, use_: Use, wait: Duration, bytes: &[u8], 
         log!("occt engine: not asked, no thumbnail in time before: {name}");
         return Err(crate::occt_engine::timeout(wait));
     }
-    let (path, _copy) = engine_file(bytes, &ext)?;
+    let (path, copy) = engine_file(bytes, &ext)?;
     let read = crate::occt_engine::read(&program, &path, kind, use_, wait);
     if let Some(key) = slow.filter(|_| read.as_ref().is_err_and(|e| *e == crate::occt_engine::timeout(wait))) {
         too_slow().insert(key);
     }
-    mesh(read?)
+    let mut mesh = mesh(read?)?;
+    // The thumbnails say nothing.
+    if kind == 0 && use_ != Use::Thumbnail && parts::missing(bytes, copy.is_none().then_some(&*path)) {
+        mesh.warnings.push(parts::MISSING);
+    }
+    Ok(mesh)
 }
 
 /// The models whose thumbnail took longer than its time, until EyeCanSee closes: every visit of

@@ -405,6 +405,7 @@ fn pad<T: Default + PartialEq + Clone>(list: &mut Vec<T>, k: usize, v: T) {
 pub fn saved_warning(id: &'static str) -> &'static str {
     match id {
         crate::model_gltf::NODE_AGAIN => crate::model_gltf::NODE_AGAIN_SAVED,
+        crate::occt::parts::MISSING => crate::occt::parts::MISSING_SAVED,
         other => other,
     }
 }

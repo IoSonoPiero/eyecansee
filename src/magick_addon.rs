@@ -50,11 +50,13 @@ pub(crate) fn may_help(name: &str, e: &str) -> bool {
 
 /// `e` said by the reader of picture `name`, not by the way to it: a file that could not be read
 /// (gone, refused, a phone or a server lost) comes as `id\u{1}detail` (`loader::with_id`), and
-/// ImageMagick would not help there.
+/// ImageMagick would not help there. A photo said damaged comes so too (VISROV), and is still tried; not
+/// a RAW refused (D532).
 fn reader_failed(name: &str, e: &str) -> bool {
+    let damaged = e == crate::fault::said(crate::fault::JOB_UNREADABLE, "") && !crate::decode::is_raw(name);
     e != MAGICK_MISSING
         && e != crate::occt::MISSING
-        && !e.contains('\u{1}')
+        && (damaged || !e.contains('\u{1}'))
         && !crate::pixel_limit::is_too_large(e)
         && crate::view_memory::need_of(e).is_none()
         && crate::decode::is_image(name)
@@ -289,6 +291,9 @@ mod tests {
         assert!(!may_help("a.xcf", MAGICK_MISSING), "the offer's card instead");
         assert!(!may_help("a.jpg", &crate::pixel_limit::check(60000, 60000).unwrap_err()));
         assert!(!may_help("a.stl", "broken") && !may_help("a.dxf", "broken") && !may_help("a.mp4", "broken"));
+        // A photo said damaged (VISROV), as before it was; not a RAW refused (D532).
+        let damaged = crate::fault::said(crate::fault::JOB_UNREADABLE, "");
+        assert!(may_help("a.jpg", &damaged) && !may_help("a.nef", &damaged) && !may_help("a.step", &damaged));
         // Not read at all: gone, refused, a server lost.
         assert!(!may_help("a.jpg", "error-not-found\u{1}a.jpg") && !may_help("a.jpg", "error-detail\u{1}connection reset"));
     }
