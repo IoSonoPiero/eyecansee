@@ -919,6 +919,7 @@ mod tests {
     #[cfg(unix)]
     fn save_live_readonly() {
         use std::os::unix::fs::PermissionsExt;
+        crate::test_skip::as_a_user();
         let (dir, op) = live_dir(None, "save-readonly");
         fixtures(&dir);
         let before = std::fs::read(dir.join("even.jpg")).unwrap();

@@ -715,6 +715,7 @@ fn named_in(what: &str, cut: bool, r: &Result<(), Error>, p: &Progress) -> [Vec<
 #[cfg(unix)]
 fn conti3_every_file_not_copied_is_named() {
     use std::os::unix::fs::PermissionsExt;
+    crate::test_skip::as_a_user();
     let (pc, (_, r, p)) = disk_out("named", false, ("to", "b.jpg"));
     drop(pc);
     for lines in named_in("named", false, &r, &p) {
