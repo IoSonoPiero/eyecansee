@@ -258,11 +258,12 @@ fn each_button_asks_for_its_colour() {
             let screen = crate::eyedropper::on_screen();
             assert_eq!((bar.asked, bar.w.picking), if screen { (Some(target), None) } else { (None, Some(target)) }, "{kind:?}: {name}");
         }
-        // Waiting for the desktop's picker: no other is asked for.
+        // Waiting for the desktop's picker: no other is asked for, nor turned on (where there is none, ours stays).
+        let on = bar.w.picking;
         bar.w.screen_picking = bar.w.aim(Target::Line);
         bar.w.ask_pick = Some((true, Target::Line));
         bar.pass(Vec::new());
-        assert_eq!((bar.asked, bar.w.picking), (None, None), "{kind:?}: a second one");
+        assert_eq!((bar.asked, bar.w.picking), (None, on), "{kind:?}: a second one");
     }
 }
 
