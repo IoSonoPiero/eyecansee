@@ -147,7 +147,7 @@ pub fn encoded_beside(bytes: &[u8], name: &str, image: DynamicImage, sidecar: Op
     let name = &*crate::inside::real_name(bytes, name);
     // A PSD comes back flattened: "lossy" when there was more than one plain layer.
     if crate::psd::is_psd(name) {
-        return Ok((crate::psd::encode(&image, bytes, cut)?, !crate::psd::simple(bytes)));
+        return Ok((crate::psd::encode_turned(&image, bytes, turn, cut)?, !crate::psd::simple(bytes)));
     }
     let format = Format::of_file(name).filter(|_| can_turn_in_place(bytes, name)).ok_or_else(|| name.to_string())?;
     let webp_lossless = format == Format::Webp && lossless_webp(bytes);

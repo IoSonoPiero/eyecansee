@@ -98,7 +98,7 @@ impl App {
             }
             (id, detail) => {
                 log!("save: ERROR {id} {detail}");
-                // A PSD saved over itself without the additional formats (`psd::encode` says so
+                // A PSD saved over itself without the additional formats (`psd::encode_turned` says so
                 // while the picture is prepared): the menu bar offers them.
                 self.downloads.magick_wanted |= detail == crate::decode::MAGICK_MISSING;
                 self.say_failed(&[at], self.i18n.save_failed_of(name, &(id, detail)));

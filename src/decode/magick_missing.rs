@@ -197,8 +197,8 @@ fn every_call_passes_the_door() {
             if !name.ends_with("magick_init") && !started(f) {
                 wrong.push(format!("{rel}: fn {name}"));
             }
-            // `psd::encode` hands over a PNG it has just made, not the file.
-            if hands_a_file_unseen(f) && (rel.as_str(), name) != ("src/psd.rs", "encode") {
+            // `psd::encode_turned` hands over a PNG it has just made, not the file.
+            if hands_a_file_unseen(f) && (rel.as_str(), name) != ("src/psd.rs", "encode_turned") {
                 wrong.push(format!("{rel}: fn {name}, a file's bytes without `magick_door`"));
             }
         }

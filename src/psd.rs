@@ -255,9 +255,10 @@ fn layer_simple(c: &mut Cur) -> Option<bool> {
 /// `img` as a PSD, with the resolution, colour profile (an RGB one), EXIF (now upright, sizes of `img`, no thumbnail), XMP
 /// (made to fit, `xmp::fit`) and IPTC of `original`. The result is checked to be a PSD
 /// (ImageMagick may write another format without saying so). `cut`: `img` is a part of the original,
-/// and no picture of the whole goes with it (`Original::edited`).
+/// and no picture of the whole goes with it (`Original::edited`). `turn`: how `img` was turned from it
+/// (upside down, the Photo Sphere tags go, #188).
 #[cfg(feature = "magick")]
-pub fn encode(img: &DynamicImage, original: &[u8], cut: bool) -> Result<Vec<u8>, String> {
+pub fn encode_turned(img: &DynamicImage, original: &[u8], turn: crate::transform::Turn, cut: bool) -> Result<Vec<u8>, String> {
     // The door to ImageMagick first: without it nothing to prepare.
     crate::decode::magick_init()?;
     let info = read(original).unwrap_or_default();
@@ -298,8 +299,9 @@ pub fn encode(img: &DynamicImage, original: &[u8], cut: bool) -> Result<Vec<u8>,
         crate::meta::fit_exif(&mut exif, img.width(), img.height());
         resources.extend(crate::meta_write::resource(1058, &exif));
     }
-    let (own, w, h) = (info.xmp.as_deref(), img.width(), img.height());
-    if let Some(xmp) = if cut { crate::xmp::fit_edited(own.map(crate::xmp::without_pano).as_deref(), w, h, (None, &[]), None, false) } else { crate::xmp::fit(own, w, h, None) } {
+    let (w, h) = (img.width(), img.height());
+    let own = if cut || turn.upside_down() { info.xmp.as_deref().map(crate::xmp::without_pano) } else { info.xmp };
+    if let Some(xmp) = if cut { crate::xmp::fit_edited(own.as_deref(), w, h, (None, &[]), None, false) } else { crate::xmp::fit(own.as_deref(), w, h, None) } {
         resources.extend(crate::meta_write::resource(1060, &xmp));
     }
     if !resources.is_empty() {
@@ -315,8 +317,14 @@ pub fn encode(img: &DynamicImage, original: &[u8], cut: bool) -> Result<Vec<u8>,
 }
 
 #[cfg(not(feature = "magick"))]
-pub fn encode(_: &DynamicImage, _: &[u8], _: bool) -> Result<Vec<u8>, String> {
+pub fn encode_turned(_: &DynamicImage, _: &[u8], _: crate::transform::Turn, _: bool) -> Result<Vec<u8>, String> {
     Err("ImageMagick: not included in this build".into())
+}
+
+/// `encode_turned` of a picture not turned.
+#[cfg(test)]
+pub fn encode(img: &DynamicImage, original: &[u8], cut: bool) -> Result<Vec<u8>, String> {
+    encode_turned(img, original, Default::default(), cut)
 }
 
 #[cfg(test)]
@@ -516,6 +524,27 @@ mod tests {
             let xmp = String::from_utf8(metadata(&out).unwrap().xmp.expect("no XMP")).unwrap();
             assert!(xmp.contains("made:up=\"kept\""), "{xmp}");
             assert_eq!(xmp.contains("ProjectionType"), !cut, "{xmp}");
+        }
+    }
+
+    /// Reading again after the audit 0.80.0, R37.2: a panorama saved upside down is not one any more, as in
+    /// the other formats (#188): its sky is below. Mirrored it still is.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn a_panorama_upside_down_is_not_one() {
+        use crate::transform::{Op, Turn};
+        // A made-up address.
+        let xmp = format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:GPano="{}" GPano:ProjectionType="equirectangular" xmlns:made="http://made-up.invalid/" made:up="kept"/></rdf:RDF></x:xmpmeta>"#,
+            crate::pano::GPANO
+        );
+        let picture = DynamicImage::ImageRgb8(image::RgbImage::new(40, 20));
+        let file = encode(&picture, &with_resources(&crate::meta_write::resource(1060, xmp.as_bytes())), false).unwrap();
+        for (op, kept) in [(Op::FlipH, true), (Op::FlipV, false), (Op::Half, false)] {
+            let (out, _) = crate::save_back::turned_file(&file, "a.psd", Turn::default().then(op)).unwrap();
+            let xmp = String::from_utf8(metadata(&out).unwrap().xmp.expect("no XMP")).unwrap();
+            assert!(xmp.contains("made:up=\"kept\""), "{op:?}: {xmp}");
+            assert_eq!(xmp.contains("ProjectionType"), kept, "{op:?}: {xmp}");
         }
     }
 
