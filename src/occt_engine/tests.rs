@@ -137,11 +137,14 @@ fn counts_past_the_caps() {
 /// answer about the model is.
 #[test]
 fn no_answer() {
-    assert_eq!(said_by("hello", "echo 'eyecansee-occt-engine 2'\n", LONG), Err(not_working("")));
-    assert_eq!(said_by("silent", "exit 0\n", LONG), Err(not_working("")));
+    assert_eq!(said_by("hello", "echo 'eyecansee-occt-engine 2'\n", LONG), Err(not_started("")));
+    assert_eq!(said_by("silent", "exit 0\n", LONG), Err(not_started("")));
     assert_eq!(said_by("ended", &format!("{HELLO_SH}exit 0\n"), LONG), Err(unreadable()));
     let dir = Scratch::new("eyecansee-occt-engine-absent");
-    assert_eq!(read(&dir.join(PROGRAM), &dir.join("model.step"), 0, Use::Viewer, LONG), Err(not_working("")));
+    assert_eq!(read(&dir.join(PROGRAM), &dir.join("model.step"), 0, Use::Viewer, LONG), Err(not_started("")));
+    // Not for good: no more processes, or no memory, now.
+    let now = [libc::EAGAIN, libc::ENOMEM, libc::ENOEXEC, libc::ENOENT, libc::EACCES];
+    assert_eq!(now.map(|code| for_good(&std::io::Error::from_raw_os_error(code))), [false, false, true, true, true]);
 }
 
 /// Out of memory, as the engine says it or as the system ends it (Piero, 21/12: its own message).

@@ -44,6 +44,8 @@ const VERSION: &str = "error-model-version";
 const EMPTY_DRAWING: &str = "error-drawing-empty";
 /// The error of a DWG protected by a password (`cad::not_read`), sent as `id\u{1}`.
 const PROTECTED_DRAWING: &str = "error-drawing-protected";
+/// The engine does not run here: never shown (`occt::read`).
+pub(crate) const NOT_STARTED: &str = "the CAD engine does not start";
 /// How the engine says its memory ran out.
 const OUT_OF_MEMORY: &str = "out of memory";
 /// The most memory the engine may take (Piero, 21/12): `RLIMIT_AS` on Linux, the memory its job
@@ -131,7 +133,10 @@ fn read_capped(program: &Path, path: &Path, kind: u8, use_: Use, wait: Duration,
     cmd.arg(kind.to_string()).arg(path).stdin(if cfg!(windows) { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::null());
     held(&mut cmd, cap);
     let start = Instant::now();
-    let mut child = start_held(cmd, cap).map_err(|e| not_working(&format!("{} did not start: {e}", program.display())))?;
+    let mut child = start_held(cmd, cap).map_err(|e| {
+        let why = format!("{} did not start: {e}", program.display());
+        if for_good(&e) { not_started(&why) } else { not_working(&why) }
+    })?;
     let output = child.child.stdout.take().expect("piped");
     let (tx, said) = std::sync::mpsc::channel();
     std::thread::Builder::new().name("occt-engine-reader".into()).spawn(move || tx.send(listen(BufReader::new(output)))).map_err(|e| not_working(&e.to_string()))?;
@@ -143,7 +148,7 @@ fn read_capped(program: &Path, path: &Path, kind: u8, use_: Use, wait: Duration,
         Ok(Said::Error(text)) => Err(engine_error(&text)),
         Ok(Said::TooMany(e)) => Err(e),
         Ok(Said::Wrong(why)) => Err(if ran_out_of_memory(&mut child, &why, cap) { memory() } else { unreadable() }),
-        Ok(Said::NotOurs(why)) => Err(if ran_out_of_memory(&mut child, &why, cap) { memory() } else { not_working("no hello") }),
+        Ok(Said::NotOurs(why)) => Err(if ran_out_of_memory(&mut child, &why, cap) { memory() } else { not_started("no hello") }),
         Err(RecvTimeoutError::Timeout) => {
             log!("occt engine: stopped after {:.1?}: {}", start.elapsed(), path.display());
             Err(timeout(wait))
@@ -256,9 +261,24 @@ pub(crate) fn unreadable() -> String {
 
 /// The error of an engine that did not get to the model (`why`, for the log), which is not the file's
 /// fault: unexpected, in words every language has.
-fn not_working(why: &str) -> String {
+pub(crate) fn not_working(why: &str) -> String {
     log!("occt engine: not working: {why}");
     fault::said(fault::JOB_FAILED_OTHER, "")
+}
+
+/// The error of an engine that does not run here (`why`, for the log): `occt::read` offers its download
+/// again (MOTPARTE).
+fn not_started(why: &str) -> String {
+    log!("occt engine: not started: {why}");
+    NOT_STARTED.to_string()
+}
+
+/// Whether the engine, not started for `e`, will not start the next time either: its program is not
+/// there, is refused, or is not one this system runs; not a system short of memory or of processes.
+fn for_good(e: &std::io::Error) -> bool {
+    // Windows: not a program, of another processor, found to be a virus, without a library it is built with.
+    let system: &[i32] = if cfg!(windows) { &[193, 216, 225, 14001] } else { &[8] }; // ENOEXEC
+    matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) || e.raw_os_error().is_some_and(|code| system.contains(&code))
 }
 
 /// Whether an engine that gave no answer (`why`, for the log) ran out of memory: it crashed as it does

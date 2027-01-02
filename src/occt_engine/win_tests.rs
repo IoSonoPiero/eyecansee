@@ -73,10 +73,10 @@ fn out_of_memory() {
 /// Not our engine, one that ends before its hello, and one that does not start: not the file's fault.
 #[test]
 fn an_engine_that_does_not_work() {
-    assert_eq!(said_by("other", b"eyecansee-occt-engine 2\n", "", LONG), Err(not_working("")));
-    assert_eq!(said_by("silent", b"", "exit 1", LONG), Err(not_working("")));
+    assert_eq!(said_by("other", b"eyecansee-occt-engine 2\n", "", LONG), Err(not_started("")));
+    assert_eq!(said_by("silent", b"", "exit 1", LONG), Err(not_started("")));
     let dir = Scratch::new("eyecansee-occt-engine-win-absent");
-    assert_eq!(read(&dir.join("engine.exe"), &dir.join("model.step"), 0, Use::Viewer, LONG), Err(not_working("")));
+    assert_eq!(read(&dir.join("engine.exe"), &dir.join("model.step"), 0, Use::Viewer, LONG), Err(not_started("")));
 }
 
 /// A crash is memory that ran out only for an engine that had had half of what it may.
