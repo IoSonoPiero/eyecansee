@@ -46,6 +46,31 @@ fn a_sidecar_is_read_without_size() {
     assert_eq!(key("nosize-xmp/big.jpg"), "");
 }
 
+/// SRTFTP: so there the position in the `.SRT` beside a drone's video is read, from its start alone, and what
+/// is kept of the video is read again when a `.SRT` comes; a video without one has none.
+#[test]
+fn a_drone_s_srt_is_read_without_size() {
+    use crate::video_read::{drone_start, meta_key};
+    let (s, seen) = server(VSFTPD);
+    let (rt, op) = (tokio::runtime::Runtime::new().unwrap(), Store::Ftp(s));
+    let send = |name: &str, srt: Vec<u8>| seen.stored.lock().unwrap().insert(format!("/nosize/{name}"), srt);
+    let start = |video: &str| rt.block_on(drone_start(&op, video));
+    let key = |video: &str| rt.block_on(meta_key(&op, &crate::source::File { path: video.into(), size: 5, modified: "m".into() })).modified;
+    let alone = key("nosize/v.mp4");
+    assert_eq!(start("nosize/v.mp4"), None);
+    // Made up.
+    let place = b"[latitude: 12.3] [longitude: 67.8]";
+    send("v.SRT", place.to_vec());
+    assert_eq!(start("nosize/v.mp4"), Some((12.3, 67.8)));
+    assert_ne!(key("nosize/v.mp4"), alone);
+    // The extension in small letters, and longer than what is read of it.
+    let head = crate::gps_track::SRT_HEAD as usize;
+    send("w.srt", [&place[..], &vec![b' '; head]].concat());
+    assert_eq!(start("nosize/w.mp4"), Some((12.3, 67.8)));
+    send("far.SRT", [&vec![b' '; head][..], place].concat());
+    assert_eq!(start("nosize/far.mp4"), None, "read past its start");
+}
+
 #[test]
 fn a_file_asked_without_its_folder() {
     let (s, seen) = server(VSFTPD);

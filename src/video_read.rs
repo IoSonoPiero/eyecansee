@@ -227,7 +227,8 @@ pub(crate) async fn meta_key(op: &Store, file: &File) -> File {
 
 /// The size of `beside`, a file next to `video`, if it is there. On a phone the last reading of
 /// their folder says that it is not: asked for, the whole folder was listed again, twice for each
-/// video without a `.SRT`.
+/// video without a `.SRT`. On an FTP server without SIZE (SRTFTP, as `sidecar::contents`) the size of
+/// what is read of its start, no more than `SRT_HEAD`.
 async fn size_beside(op: &Store, video: &str, beside: &str) -> Option<u64> {
     if let Store::Mtp(phone) = op
         && phone.known(video)
@@ -235,7 +236,10 @@ async fn size_beside(op: &Store, video: &str, beside: &str) -> Option<u64> {
     {
         return None;
     }
-    op.size(beside).await.ok()
+    match op.size(beside).await {
+        Err(e) if matches!(op, Store::Ftp(_)) && e.0 == "error-detail" => Some(op.read_range(beside, 0, crate::gps_track::SRT_HEAD).await.ok()?.len() as u64),
+        size => size.ok(),
+    }
 }
 
 /// A drone's position when the video started, from the first frame of the `.SRT` with the same
