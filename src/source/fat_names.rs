@@ -66,20 +66,31 @@ pub(crate) fn remove(path: &Path) -> std::io::Result<()> {
     going().delete(path, false).unwrap_or_else(|| std::fs::remove_file(path))
 }
 
-/// `from`, just renamed `to` by us, written to the disk under its new name, with the two folders of a
+/// `from` renamed `to` by `rename`, then written to the disk under its new name, with the two folders of a
 /// move. `alone`: with its folder too when it stays in it; otherwise the caller writes that one, once for all
-/// the files that came into it (`transfer::synced`). An error: `to` has the name, but the disk may
+/// the files that came into it (`transfer::synced`). An error when `to` has the name: the disk may
 /// not have what is in it.
+/// The item is open before its rename: another program that writes to the stick between the two has the old name erased
+/// there before the new one is whole, so nothing else is done in between (SPOFAT, 2/1/2027). With eight threads that write
+/// without a pause 16 runs of 600 had such a moment on a FAT32, and 170 when it was opened after. Exchanged with an empty
+/// file (`swap`) none had, but for half the time of a move that one is in the place of a photo, and stays there if the
+/// program is killed.
 #[cfg(target_os = "linux")]
-pub(crate) fn on_disk(from: &Path, to: &Path, alone: bool) -> std::io::Result<()> {
+pub(crate) fn renamed(from: &Path, to: &Path, alone: bool, rename: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
     let (old, new) = (parent(from), parent(to));
     if !late(new) {
-        return Ok(());
+        return rename();
     }
+    // A link or a pipe is not opened (`item`).
+    let file = from.symlink_metadata().ok().filter(|m| m.is_file() || m.is_dir()).and_then(|_| opened(from).ok());
+    rename()?;
     #[cfg(test)]
     let _ = steps::note("renamed", to);
     let written = || {
-        item(to)?;
+        match &file {
+            Some(file) => written(file, to)?,
+            None => item(to)?,
+        }
         if alone || old != new {
             super::folder_on_disk(new)?;
         }
@@ -93,8 +104,8 @@ pub(crate) fn on_disk(from: &Path, to: &Path, alone: bool) -> std::io::Result<()
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn on_disk(_: &Path, _: &Path, _: bool) -> std::io::Result<()> {
-    Ok(())
+pub(crate) fn renamed(_: &Path, _: &Path, _: bool, rename: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+    rename()
 }
 
 /// The file or folder `path` of a FAT disk written to it. One that can be neither read nor written by
@@ -589,6 +600,8 @@ pub(crate) mod steps {
 
 #[cfg(all(test, target_os = "linux"))]
 mod live;
+#[cfg(all(test, target_os = "linux"))]
+mod live_beside;
 #[cfg(all(test, target_os = "linux"))]
 mod live_ex;
 #[cfg(all(test, target_os = "linux"))]
