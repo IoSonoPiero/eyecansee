@@ -216,29 +216,27 @@ pub async fn read(op: &Store, path: &str) -> Option<Sidecar> {
     None
 }
 
-/// What the metadata saved for `path` depend on beside it: its sidecar's name, size and, for a
-/// file on this computer, date ("" without one). A rating changed from 3 to 4 stars keeps the
+/// What the metadata saved for `path` depend on beside it: name, size and, for a file on this
+/// computer, date of each file that can be its sidecar ("" without one): the first may not be the one
+/// `read` takes, which only reading them tells (RILDUB R16.1). A rating changed from 3 to 4 stars keeps the
 /// size: on phones and servers it is seen when the folder is read again. Where the server does not
 /// tell the size, it is that of what is read (`contents`).
 pub async fn key(op: &Store, path: &str) -> String {
-    let mut sized = None;
+    let mut keys = Vec::new();
     for name in found(op, path).await {
         let size = match op.size(&name).await {
             Ok(size) => Some(size),
             Err(_) => contents(op, &name).await.ok().flatten().map(|xmp| xmp.len() as u64),
         };
-        if let Some(size) = size {
-            sized = Some((name, size));
-            break;
-        }
+        let Some(size) = size else { continue };
+        let date = op
+            .local_file(&name)
+            .and_then(|f| std::fs::metadata(f).ok()?.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        keys.push(format!("xmp {} {size} {date}", crate::source::name(&name)));
     }
-    let Some((name, size)) = sized else { return String::new() };
-    let date = op
-        .local_file(&name)
-        .and_then(|f| std::fs::metadata(f).ok()?.modified().ok())
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_nanos());
-    format!("xmp {} {size} {date}", crate::source::name(&name))
+    keys.join(" ")
 }
 
 #[cfg(test)]
@@ -335,6 +333,25 @@ mod tests {
         let named = |name: &str, len: usize| format!("xmp {name} {len} ");
         assert!(lightroom.starts_with(&named("a.xmp", EMPTY.len())) && darktable.starts_with(&named("a.NEF.xmp", EMPTY.len() + 1)), "{lightroom} {darktable}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// RILDUB R16.1: beside an `a.jpg.xmp` that is not XMP the sidecar is `a.xmp`, and its change is seen: the
+    /// key followed the other alone, and the details stayed those of before.
+    #[test]
+    fn the_key_follows_the_sidecar_read() {
+        let dir = std::env::temp_dir().join(format!("eyecansee-sidecar-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        std::fs::write(dir.join("a.jpg.xmp"), b"made-up text, not XML").unwrap();
+        std::fs::write(dir.join("a.xmp"), EMPTY).unwrap();
+        let (read, before) = (rt.block_on(read(&op, "a.jpg")).map(|s| s.name), rt.block_on(key(&op, "a.jpg")));
+        std::fs::write(dir.join("a.xmp"), format!("{EMPTY} ")).unwrap();
+        let after = rt.block_on(key(&op, "a.jpg"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(read.as_deref(), Some("a.xmp"));
+        assert_ne!(before, after);
     }
 
     /// Audit L30.3: a file beside a photo that is not XMP is not its sidecar, whatever its name, nor
