@@ -329,10 +329,7 @@ fn a_quarter_turn_exchanges_the_density() {
             let save = save_keeping(&doc, &original, &bytes, name, &options(), Keep::All).unwrap();
             let save_as = for_save_as(&doc, &original, None, &options()).encode(&Options { format, ..Options::default() }).unwrap();
             assert_eq!(of(&save_as), Some(across), "{name}, {op:?}, drawn {drawn}: Save as…");
-            // Not of a JPEG turned without encoding it again: its header is copied as it was.
-            if format != Format::Jpeg || drawn {
-                assert_eq!(of(&save), Some(across), "{name}, {op:?}, drawn {drawn}: Save");
-            }
+            assert_eq!(of(&save), Some(across), "{name}, {op:?}, drawn {drawn}: Save");
         }
     }
 }
