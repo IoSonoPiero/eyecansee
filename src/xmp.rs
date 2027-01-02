@@ -55,7 +55,7 @@ struct How {
     video: bool,
     /// Without the place (#55): GPS, city, state, country, the IPTC locations (`place`).
     no_place: bool,
-    /// Without its comments and the text outside the packet, which may say anything (`stray`).
+    /// Without its comments, its instructions, its DOCTYPE and the text outside the packet, which may say anything (`stray`).
     bare: bool,
     /// The XMP of a RAW file or of its sidecar (#24): its Camera Raw settings and darktable's
     /// history go (`without_camera_raw`).
@@ -394,13 +394,17 @@ fn rewrite(xmp: &[u8], w: u32, h: u32, props: &[Prop], how: How) -> Option<Vec<u
     Some(out.into_inner())
 }
 
-/// Whether `event` is no part of what an XMP says: a comment or, `outside` the packet, a text that is
-/// more than blanks.
+/// Whether `event` is no part of what an XMP says: a comment, an instruction to a program but those around the
+/// packet, a DOCTYPE, with the names it gives to texts (LUOGOISTR), or, `outside` the packet, a text that is more than
+/// blanks.
 fn stray(event: &Event, outside: bool) -> bool {
     match event {
-        Event::Comment(_) => true,
+        Event::Comment(_) | Event::DocType(_) => true,
+        Event::PI(pi) => pi.target() != "xpacket",
         Event::Text(t) => outside && !t.trim().is_empty(),
-        Event::CData(_) | Event::GeneralRef(_) => outside,
+        // `&amp;`, `&#38;`: of every XML. Any other is of a DOCTYPE, and without it no program reads the packet.
+        Event::GeneralRef(r) => outside || !r.is_char_ref() && quick_xml::escape::resolve_xml_entity(r).is_none(),
+        Event::CData(_) => outside,
         _ => false,
     }
 }
@@ -754,7 +758,8 @@ pub(crate) mod tests {
     }
 
     /// LUOGOBYTE: what no program reads as metadata, and can be a place written by hand, goes without the
-    /// place: the comments of the packet and the text before and after it. All that is a property stays,
+    /// place: the comments of the packet and the text before and after it, the instructions to a program and the
+    /// DOCTYPE, with what is written by its names (LUOGOISTR). All that is a property stays,
     /// and so does everything with everything kept. A comment alone is not said to be a place.
     #[test]
     fn comments_and_text_around_go_without_the_place() {
@@ -764,8 +769,12 @@ pub(crate) mod tests {
         let comment = format!("<!-- {place} -->");
         let clean = fit_without_place(Some(SAMPLE.as_bytes()), 1, 1, None, None, &[]).unwrap();
         assert_eq!(Some(&clean), fit(Some(SAMPLE.as_bytes()), 1, 1, None).as_ref(), "nothing of a place in the sample");
+        let doctype = |xmp: &str| xmp.replace("<x:xmpmeta", &format!("<!DOCTYPE x:xmpmeta [<!ENTITY made-up \"{place}\">]><x:xmpmeta"));
         for (what, xmp) in [
             ("comments", inside(&comment)),
+            ("instructions", inside(&format!("<?made-up {place}?>"))),
+            ("a DOCTYPE", doctype(SAMPLE)),
+            ("a DOCTYPE whose name is used", doctype(&SAMPLE.replace("&lt;Author&gt;", "&lt;Author&gt;&made-up;"))),
             ("text after", format!("{SAMPLE}{place}")),
             ("text after, in pieces", format!("{SAMPLE}Sampletown &amp; <![CDATA[{place}]]>{comment}")),
             ("text before", format!("{place}{SAMPLE}")),

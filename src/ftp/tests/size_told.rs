@@ -71,6 +71,25 @@ fn a_drone_s_srt_is_read_without_size() {
     assert_eq!(start("nosize/far.mp4"), None, "read past its start");
 }
 
+/// VIDFTP: so there a video's details and a frame of it are read too, with the size that its folder's listing gives.
+/// Not of a link, which the listing gives the length of its path. Without a real video, which the details need: the
+/// error is not the server's.
+#[test]
+fn a_video_is_read_without_size() {
+    let (s, _seen) = server(VSFTPD);
+    let (rt, op) = (tokio::runtime::Runtime::new().unwrap(), Store::Ftp(s));
+    let frame = |path: &str| {
+        let (send, image) = std::sync::mpsc::channel();
+        send.send(image::RgbaImage::new(2, 2)).unwrap();
+        rt.block_on(crate::video_frame::original(&op, path, 0.0, image)).map(|(_, _, size)| size)
+    };
+    assert_eq!(frame("nosize/b.jpg"), Ok(b"not a jpeg".len() as u64));
+    let refused = |said: &str| said.contains("SIZE not implemented");
+    let meta = rt.block_on(crate::video_read::video_meta(&op, "nosize/b.jpg"));
+    assert!(!meta.as_ref().is_err_and(|e| refused(e)), "{meta:?}");
+    assert!(frame("nosize/lk/l.jpg").is_err_and(|e| refused(&e)));
+}
+
 #[test]
 fn a_file_asked_without_its_folder() {
     let (s, seen) = server(VSFTPD);

@@ -135,6 +135,44 @@ fn in_any_doubt_it_stays() {
     assert!(item.symlink_metadata().is_ok() && run.join("work/empty").exists());
 }
 
+/// FATVUOTO: a save or a paste over `name` closed by force while the one there goes to the trash: the new file, whole,
+/// waits next to the empty one, and takes the name. Also of a photo just made, and of a file the folder does not show (a
+/// sidecar). Not a new file written after that deletion, which may be half of one; and an empty file that is
+/// of the user, with nothing of that place in the trash, stays.
+#[test]
+fn the_whole_new_file_takes_the_name() {
+    if own_folder("trash::system::left_tests::the_whole_new_file_takes_the_name") {
+        return;
+    }
+    let (run, op, rt) = disk("vfat");
+    let secs = Duration::from_secs;
+    let ahead = SystemTime::now() + secs(24 * 3600);
+    // What; the name; whether the trash has it; the dates of its note and of the new file; what has the name once opened.
+    let cases = [
+        ("taken long before", "a.jpg", true, date() + secs(60), date() + secs(50), "new"),
+        ("just made", "b.jpg", true, date(), date(), "new"),
+        ("a sidecar", "c.jpg.xmp", true, date() + secs(60), date() + secs(50), "new"),
+        ("a sidecar just made", "d.jpg.xmp", true, date(), date(), "new"),
+        ("pasted with its date, later than now", "e.jpg", true, date() + secs(60), ahead, "new"),
+        ("a new file written later", "f.jpg", true, date() + secs(60), date() + secs(90), ""),
+        ("of the user", "g.jpg", false, date() + secs(60), date() + secs(50), ""),
+    ];
+    for (what, own, trashed, sent, written, then) in cases {
+        let (item, held) = (run.join("work").join(own), run.join("data/Trash/files").join(own));
+        dated(&item, "", date());
+        if trashed {
+            dated(&held, "made up", date());
+            let note = format!("[Trash Info]\nPath={}\nDeletionDate=2023-11-15T00:00:00\n", item.display());
+            dated(&run.join(format!("data/Trash/info/{own}.trashinfo")), &note, sent);
+        }
+        dated(&run.join(format!("work/.{own}.eyecansee-new")), "new", written);
+        opened(&rt, &op);
+        assert_eq!(std::fs::read_to_string(&item).unwrap(), then, "{what}");
+        assert!(!trashed || std::fs::read(&held).unwrap() == b"made up", "{what}");
+        assert!(!run.join(format!("work/.{own}.eyecansee-new")).exists(), "{what}: left hidden");
+    }
+}
+
 /// On a disk that is not FAT nothing goes, and nothing is written.
 #[test]
 fn on_another_disk_nothing_goes() {

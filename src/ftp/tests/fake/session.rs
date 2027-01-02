@@ -296,11 +296,13 @@ fn stops(seen: &Seen, command: &str, path: &str) -> bool {
     matches!(stop, Some((_, Stop::Gone)))
 }
 
-/// RMD `path`: in `/rb/told-no…` done, and refused all the same.
+/// RMD `path`: in `/rb/told-no…` done, and refused all the same. With the greeting `NO_REASON` a refusal is said as
+/// vsftpd says every one, whatever it is for.
 fn rmd(seen: &Seen, path: &str) -> &'static str {
     match seen.delete(path, true) {
         _ if path.starts_with("/rb/told-no") => "550 No such directory",
         true => "250 deleted",
+        false if *seen.greeting.lock().unwrap() == Some(super::NO_REASON) => "550 Remove directory operation failed.",
         false => "550 Directory not empty",
     }
 }

@@ -121,7 +121,7 @@ fn worded(file: &Path, what: &str, e: &std::io::Error) -> String {
 /// one it was after the answer of a paste (INCSOS).
 fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, Cancel), away: Option<source::Deletion>, still: &dyn Fn() -> Result<(), Error>) -> Result<Option<Away>, Error> {
     if leads_out(file) {
-        return over_link(file, (&mut chunks, &cancel), away);
+        return over_link(file, (&mut chunks, &cancel), away, still);
     }
     let original = match OpenOptions::new().write(true).open(real) {
         Ok(f) => f,
@@ -191,11 +191,15 @@ fn replace(file: &Path, real: &Path, (size, mut chunks, cancel): (u64, Chunks, C
 
 /// The new file in place of the link `file` itself, which is sent `away` as a file is (D527). It takes nothing of what
 /// the link leads to, which is not even opened; where no hidden file can be made there is no other way, and it is refused.
-fn over_link(file: &Path, new: (&mut Chunks, &Cancel), away: Option<source::Deletion>) -> Result<Option<Away>, Error> {
+/// Not sent away, only `still` what was there after the answer of a paste, by the file it leads to (INCSOSLNK).
+fn over_link(file: &Path, new: (&mut Chunks, &Cancel), away: Option<source::Deletion>, still: &dyn Fn() -> Result<(), Error>) -> Result<Option<Away>, Error> {
     let own = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = file.with_file_name(source::fat_names::new_name(file, &own));
     write_new(new_hidden(&temp, None).map_err(at(&temp, "write"))?, &temp, new, None)?;
     let undone = || _ = source::fat_names::remove(&temp);
+    if away.is_none() {
+        still().inspect_err(|_| undone())?;
+    }
     let gone = away.map(|how| crate::replaced::put_away(file, how)).transpose().inspect_err(|_| undone())?;
     if let Err(e) = source::rename_patient(&temp, file) {
         undone();

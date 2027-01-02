@@ -119,7 +119,7 @@ impl Op {
             assert!(ran.killed || ran.ok, "{}: neither killed nor done at {stop}", self.test);
             let left = tree(&dir);
             if self.untold.is_some() {
-                let notes = crate::thumbcache::cache_dir().unwrap().join("saving");
+                let notes = crate::thumbcache::common_dir().unwrap().join("saving");
                 std::fs::create_dir_all(&notes).unwrap();
                 std::fs::remove_dir_all(notes).unwrap();
             }
@@ -209,6 +209,10 @@ impl Op {
             // The trash takes the name with an empty file first, then renames the item onto it. Not that
             // of an original left by a save, sent there once opened again.
             let taking = path.starts_with(IN_TRASH) && content.is_empty() && !path.contains(" (2)");
+            // On FAT the two names are exchanged: for a moment the empty file has that of the item, whole in the
+            // trash (`trash::system::fat`). Never once opened again.
+            let in_trash = |c: &Vec<u8>| !c.is_empty() && now.iter().any(|(p, n)| p.starts_with(IN_TRASH) && n == c);
+            let taking = taking || !opened && content.is_empty() && before.get(path).is_some_and(in_trash);
             if !hidden(path) && !taking && !(self.part)(path) && !as_known && !(self.whole)(path, content) {
                 wrong.push(format!("{when}{path} is cut short under a real name ({} bytes)", content.len()));
             }

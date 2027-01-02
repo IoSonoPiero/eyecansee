@@ -109,8 +109,13 @@ impl Store {
     pub(crate) async fn recover_told(&self, dir: &str, leftovers: &[File], now: Instant, cut_short: &mut Vec<String>) -> bool {
         // What a Restore with Replace of this process left aside (D320).
         let settled = crate::restore_over::settle(self, dir).await;
-        let Ok(names) = self.names(dir).await else { return settled };
-        let (mut touched, mut asides) = (settled, Vec::new());
+        let Ok(mut names) = self.names(dir).await else { return settled };
+        let emptied = self.emptied_left(dir, leftovers, &names).await;
+        if emptied {
+            let Ok(now_there) = self.names(dir).await else { return true };
+            names = now_there;
+        }
+        let (mut touched, mut asides) = (settled || emptied, Vec::new());
         for file in leftovers {
             let (path, own) = (&file.path, name(&file.path));
             if settled && !names.contains(own) {
@@ -193,6 +198,25 @@ impl Store {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = (dir, files);
+            false
+        }
+    }
+
+    /// `deletions_left` of the files whose new one is among `leftovers`, also of those the folder does not show (a
+    /// sidecar): the new one then takes the name, where with the empty one there it went (FATVUOTO).
+    async fn emptied_left(&self, dir: &str, leftovers: &[File], names: &HashSet<String>) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            let owners = leftovers.iter().map(|f| name(&f.path)).filter(|own| own.ends_with(NEW)).filter_map(|own| self.owner(dir, own, names));
+            let there: Vec<_> = owners.filter(|own| names.contains(own)).filter_map(|own| self.local_file(&format!("{dir}{own}"))).collect();
+            if there.is_empty() || self.gvfs(dir) {
+                return false;
+            }
+            tokio::task::spawn_blocking(move || super::system::left::clear(&there)).await.unwrap_or(false)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (dir, leftovers, names);
             false
         }
     }

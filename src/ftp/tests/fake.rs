@@ -710,6 +710,9 @@ pub(crate) fn deeper(dir: &str) -> bool {
 /// The folder where a move from elsewhere and a file sent are refused (TFD).
 pub const IN_REFUSED: &str = "in-refused";
 
+/// The greeting of a server that refuses an RMD without saying why, as vsftpd (FTPDETTO).
+pub const NO_REASON: &str = "made-up server of few words";
+
 /// The folders whose names are found with other capitals too (#433).
 const CAPS: &[&str] = &["caps", "caps-dirs", "caps-odd", "caps-ren", "caps-stuck", "caps-stuck-back", "caps-stuck-dir"];
 

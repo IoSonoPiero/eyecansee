@@ -291,6 +291,53 @@ fn incsos_on_this_computer() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// INCSOSLNK: a link that leads out of the folder is replaced itself. One made meanwhile to lead to another file, or in
+/// place of a file, stays where the paste deletes for good, and goes to the trash elsewhere; what it leads to is never touched.
+#[cfg(unix)]
+#[test]
+fn incsos_over_a_link_that_leads_out() {
+    use std::os::unix::fs::symlink;
+    let dir = folder("link");
+    let op = disk(&dir);
+    write(dir.join("out/a.jpg"), BEFORE);
+    write(dir.join("out/b.jpg"), AFTER);
+    write(dir.join("from/a.jpg"), OURS);
+    for (how, stays) in [(Replaced::Deleted, true), (Replaced::Into(Deletion::TrashFolder), false)] {
+        for (link, changed) in [(true, false), (true, true), (false, true)] {
+            let case = format!("{how:?}, a link {link}, changed {changed}");
+            let _ = std::fs::remove_dir_all(dir.join("to"));
+            let file = dir.join("to/a.jpg");
+            write(file.clone(), BEFORE);
+            if link {
+                std::fs::remove_file(&file).unwrap();
+                symlink("../out/a.jpg", &file).unwrap();
+            }
+            let there = file.clone();
+            let change = move |_: &str| {
+                if changed {
+                    std::fs::remove_file(&there).unwrap();
+                    symlink("../out/b.jpg", &there).unwrap();
+                }
+            };
+            let kept = rt().block_on(pasted((&op, "x", "from/a.jpg", false), (&op, "x", "to/"), how, change));
+            let leads = |at: &Path| std::fs::read_link(at).ok();
+            if changed && stays {
+                assert_eq!((kept, leads(&file)), (vec![("to/a.jpg".to_string(), CHANGED)], Some("../out/b.jpg".into())), "{case}");
+                assert_eq!(std::fs::read_dir(dir.join("to")).unwrap().count(), 1, "{case}: something left");
+            } else {
+                assert_eq!((kept, leads(&file), std::fs::read(&file).unwrap()), (Vec::new(), None, OURS.to_vec()), "{case}");
+            }
+            if !stays {
+                let gone = leads(&dir.join("to").join(TRASH_DIR).join("a.jpg"));
+                assert_eq!(gone, Some(if changed { "../out/b.jpg" } else { "../out/a.jpg" }.into()), "{case}: in the trash");
+            }
+            let out = ["a.jpg", "b.jpg"].map(|n| std::fs::read(dir.join("out").join(n)).unwrap());
+            assert_eq!(out, [BEFORE, AFTER], "{case}: where the links lead");
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Two files of the same name from two folders, both with Replace: the second takes the place of the
 /// first, as ever, which no one else changed; after a file left where it is for the first, the second
 /// does not take its place either.

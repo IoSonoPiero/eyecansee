@@ -11,8 +11,12 @@ fn block_on<T>(work: impl Future<Output = T>) -> T {
     tokio::runtime::Runtime::new().unwrap().block_on(work)
 }
 
+/// Taken an hour ago. On FAT one saved within 2 seconds of its date has that of the copy made of it, which then may be a
+/// second name of its bytes, and stays hidden (`fat_names::shared`).
 fn photo(dir: &Path) {
     put(dir, &[("p/a.jpg", 1, 900_000)]);
+    let taken = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    crate::source::set_modified(&dir.join("p/a.jpg"), taken).unwrap();
 }
 
 /// What the Options say for `how`; `TrashFolder` itself, which on a disk of Linux no Option gives, and
@@ -38,16 +42,17 @@ fn save_with_the_original_to_the_trash_folder() {
 
 /// NOMTAG: a photo of 245 bytes, whose name the hidden ones hold only the beginning of, and no note of
 /// it left: with neither the photo nor its name there, the original is seen again by what its hidden
-/// name holds, its extension too.
+/// name holds, its extension too. In letters that every disk takes: a FAT one mounted without `utf8` refuses
+/// "é" (that no letter is cut in two: `trash::tests::a_cut_original_keeps_its_extension`).
 #[test]
 fn save_of_a_long_name_with_no_note_left() {
     fn long() -> String {
-        format!("p/a{}.jpg", "é".repeat(120))
+        format!("p/a{}.jpg", "bc".repeat(120))
     }
     let photo = |dir: &Path| put(dir, &[(long().as_str(), 1, 900_000)]);
     let work = |dir: &Path| block_on(crate::replace::replace_seen(&store(dir), &long(), made_up(2, BIG), Deletion::TrashFolder, false, None)).unwrap();
-    // The beginning at a whole letter, the hash of the whole name, the extension.
-    let untold = Some(format!("p/a{}~2d6d7b41.jpg", "é".repeat(110)));
+    // The beginning, the hash of the whole name, the extension.
+    let untold = Some(format!("p/a{}b~b9bc0731.jpg", "bc".repeat(110)));
     Op { untold, ..Op::new("killed::saved::save_of_a_long_name_with_no_note_left", photo, work) }.sent(options(Deletion::TrashFolder)).killed_at_each_moment();
 }
 
