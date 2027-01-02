@@ -321,16 +321,32 @@ fn drive_share(letter: char) -> Option<String> {
     })
 }
 
+/// Off Windows no letter is a drive.
+#[cfg(not(any(windows, test)))]
+fn drive_share(_: char) -> Option<String> {
+    None
+}
+
+#[cfg(all(test, not(windows)))]
+fn drive_share(letter: char) -> Option<String> {
+    DRIVES.lock().unwrap().iter().find(|(l, _)| *l == letter).map(|(_, share)| share.to_string())
+}
+
+/// Tests, not on Windows: made-up drives of the network and their shares, for a test in a process of its own.
+#[cfg(test)]
+pub(crate) static DRIVES: std::sync::Mutex<Vec<(char, &str)>> = std::sync::Mutex::new(Vec::new());
+
 /// Whether a drive letter is one of the network, also a drive not connected now (`drive_share`:
 /// the drive is not read); never off Windows.
 pub fn network_letter(letter: char) -> bool {
-    #[cfg(windows)]
-    return drive_share(letter).is_some();
-    #[cfg(not(windows))]
-    {
-        let _ = letter;
-        false
-    }
+    drive_share(letter).is_some()
+}
+
+/// Whether the drive letters `a` and `b` are of the network and lead to one share (`drive_share`: neither is
+/// read). One that leads to a folder of the share of the other is not told.
+pub(crate) fn one_share(a: char, b: char) -> bool {
+    let share = |letter: char| drive_share(letter.to_ascii_uppercase()).filter(|s| !s.is_empty()).map(|s| s.trim_end_matches('\\').to_lowercase());
+    share(a).is_some_and(|a| share(b) == Some(a))
 }
 
 /// Checks every 2 s, as `devices::watch`, in a thread of its own (a share that does not answer

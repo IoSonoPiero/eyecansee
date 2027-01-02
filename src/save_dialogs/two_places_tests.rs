@@ -411,6 +411,8 @@ fn one_file_by_two_addresses_is_held_back() {
     for (host, peer) in [("name.test", "192.0.2.1"), ("Alias.test", "::ffff:192.0.2.1"), ("other.test", "192.0.2.2"), ("six.test", "2001:db8::1")] {
         super::saving::reached(host, peer.parse().unwrap());
     }
+    // Made-up drives: two letters of one share, and one of another.
+    crate::network::DRIVES.lock().unwrap().extend([('M', r"\\made-up\photos"), ('N', r"\\MADE-UP\Photos"), ('O', r"\\made-up\films")]);
     for (first, second, held) in [
         ("sftp://tester@name.test/", "sftp://tester@192.0.2.1/", true),
         ("ftp://192.0.2.1/", "sftp://tester@NAME.test:2222/", true),
@@ -434,6 +436,9 @@ fn one_file_by_two_addresses_is_held_back() {
         ("mtp://made-up-1/", "mtp://made-up-2/", false),
         ("mtp://one.invalid/", one, false),
         (r"Y:\", r"Z:\", false),
+        (r"M:\", r"n:\", true),
+        (r"M:\", r"O:\", false),
+        (r"M:\", r"Z:\", false),
         (r"\\made-up\photos\", r"\\made-up\films\", false),
     ] {
         h.app.saving.clear();
