@@ -29,7 +29,7 @@ use std::time::SystemTime;
 use super::asked::alone;
 use super::listing::{self, Dots, Item};
 use super::{Conn, Server, after, error, stopped};
-use crate::source::{Error, NOT_FOUND, SILENT, name, parent};
+use crate::source::{Error, NOT_FOUND, name, parent};
 
 /// A folder of a listing told by `unique` (`by_unique`): a link for sure, or one that cannot be
 /// told from a link; or by LIST, on a server that lists every link as one (`told_by`): a folder.
@@ -192,50 +192,53 @@ enum Step {
     Folder(String),
 }
 
-/// The first folder of a trash being emptied that could not go (`Server::remove_emptied`).
+/// The first folder of a deletion that could not go (`Server::remove_emptied`).
 type Stays = std::sync::Mutex<Option<String>>;
 
-/// A folder that stays in a trash emptied, holding what the server does not show: its path in it.
+/// A folder that stays in a trash, holding what the server does not show: its path in it.
 const STAYS: &str = "error-trash-folder-stays";
 
 /// So the trash itself, with nothing else left in it.
 const TRASH_STAYS: &str = "error-trash-stays";
 
+/// So a folder that is not in a trash, the rest of it deleted: its path from the folder chosen.
+const FOLDER_STAYS: &str = "error-folder-stays";
+
+/// The error of the folder `dir` that stays (`Server::remove_emptied`) of the deletion of `top`, in a
+/// trash or not.
+fn stayed(top: &str, dir: &str) -> Error {
+    let dir = dir.trim_end_matches('/');
+    let mut parts = dir.split('/');
+    if !parts.any(|name| name == crate::source::TRASH_DIR) {
+        return (FOLDER_STAYS, dir.strip_prefix(&parent(top)).unwrap_or(dir).to_string());
+    }
+    match parts.collect::<Vec<_>>().join("/") {
+        below if below.is_empty() => (TRASH_STAYS, below),
+        below => (STAYS, below),
+    }
+}
+
 impl Server {
-    /// Deletes a file, or a folder with everything inside it; a trash as `empty_trash`.
+    /// Deletes a file, or a folder with everything inside it.
     pub async fn delete(&self, path: &str) -> Result<(), Error> {
         if !path.ends_with('/') {
             return self.remove(path, false).await;
         }
-        if crate::trash::is_trash(path) {
-            return self.empty_trash(path).await;
-        }
         self.delete_but(path, &[]).await.map(|_| ())
-    }
-
-    /// Deletes the trash `trash` with everything inside it, the links that lead nowhere too
-    /// (`remove_emptied`; FTPRB, 23/12). A folder that cannot go because it holds what no listing
-    /// shows stays, the rest goes, and the first such folder is the error: `STAYS`.
-    async fn empty_trash(&self, trash: &str) -> Result<(), Error> {
-        let (items, dots) = self.entries_below(&parent(trash)).await?;
-        let found = self.told(&items, &dots, trash).await;
-        let stays = Stays::default();
-        self.delete_below(trash, &[], dots.here.as_deref(), found, Some(&stays)).await?;
-        let Some(dir) = stays.into_inner().unwrap() else { return Ok(()) };
-        Err(match dir.strip_prefix(trash).unwrap_or(&dir).trim_end_matches('/') {
-            "" => (TRASH_STAYS, String::new()),
-            below => (STAYS, below.to_string()),
-        })
     }
 
     /// Deletes a folder with everything inside it but the items `kept` (paths as `walk` gives
     /// them: the links to folders a move left out, #183) and the folders that hold one; whether
     /// the folder went. A link to a folder the server shows as a folder: only the link goes. The
-    /// folder holding `path` listed first, to tell it (`told_in`).
+    /// folder holding `path` listed first, to tell it (`told_in`). The links that lead nowhere go too
+    /// (`remove_emptied`; FTPRB, 23/12, FTPDEL). A folder that cannot go because it holds what no
+    /// listing shows stays, the rest goes, and the first such folder is the error (`stayed`).
     pub async fn delete_but(&self, path: &str, kept: &[String]) -> Result<bool, Error> {
         let (items, dots) = self.entries_below(&parent(path)).await?;
         let found = self.told(&items, &dots, path).await;
-        self.delete_below(path, kept, dots.here.as_deref(), found, None).await
+        let stays = Stays::default();
+        let went = self.delete_below(path, kept, dots.here.as_deref(), found, &stays).await?;
+        stays.into_inner().unwrap().map_or(Ok(went), |dir| Err(stayed(path, &dir)))
     }
 
     /// What the listing of the folder holding `dir` (`items`, `dots`) tells of it (`told_in`). A
@@ -297,10 +300,10 @@ impl Server {
     }
 
     /// `delete_but` of `top`, found in the folder whose `unique` is `above`; `found`: what the
-    /// listing of that folder told of it (`told`); `stays`: a trash is being emptied (`empty_trash`).
+    /// listing of that folder told of it (`told`); `stays`: the first folder that stayed.
     /// Everything is listed before anything goes: what stops the listing (too deep, a name not sure, no
     /// answer) leaves the folder whole, not half deleted (reading again of 30/12, R09.1).
-    async fn delete_below(&self, top: &str, kept: &[String], above: Option<&str>, found: Found, stays: Option<&Stays>) -> Result<bool, Error> {
+    async fn delete_below(&self, top: &str, kept: &[String], above: Option<&str>, found: Found, stays: &Stays) -> Result<bool, Error> {
         let (steps, mut holding) = self.steps(top, kept, above, found).await?;
         for step in steps {
             let path = match step {
@@ -314,12 +317,7 @@ impl Server {
                 }
                 Step::Folder(path) => path,
             };
-            let went = match stays {
-                _ if holding.contains(&path) => false,
-                Some(stays) => self.remove_emptied(&path, stays).await?,
-                None => self.remove_dir(&path).await.map(|()| true)?,
-            };
-            if !went {
+            if holding.contains(&path) || !self.remove_emptied(&path, stays).await? {
                 if path == top {
                     return Ok(false);
                 }
@@ -385,31 +383,42 @@ impl Server {
         Ok(Some(Level { path, here, left: left.into_iter() }))
     }
 
-    /// The folder `path` of a trash being emptied, everything its listing showed gone, removed;
+    /// The folder `path` of a deletion, everything its listing showed gone, removed;
     /// whether it went. Refused, it holds what that listing left out: a link that leads nowhere
     /// (ProFTPD never has one in MLSD; one put in the trash with its folder, relative, breaks
     /// there). Those that LIST shows go (DELE takes the link, never what it leads to) and it is
     /// tried again. Still refused (with `ShowSymlinks off` no listing shows them), it stays, the
-    /// first of them in `stays`, and the emptying goes on.
+    /// first of them in `stays`, and the deletion goes on. Refused because it is no longer there, it went.
     async fn remove_emptied(&self, path: &str, stays: &Stays) -> Result<bool, Error> {
         match self.remove_dir(path).await {
             Ok(()) => return Ok(true),
+            Err((NOT_FOUND, _)) if !self.still_there(path).await? => return Ok(true),
             Err((NOT_FOUND, _)) => {}
             Err(e) => return Err(e),
         }
         for link in self.links_to_nothing(path).await? {
-            log!("ftp: {link:?}, a link that leads nowhere, in a trash being emptied: removed");
-            self.remove(&link, false).await?;
+            log!("ftp: {link:?}, a link that leads nowhere, in a folder being deleted: removed");
+            match self.remove(&link, false).await {
+                // Not in `path`: ProFTPD reads its name as a pattern ("Foto [2024]"), and lists others.
+                Ok(()) | Err((NOT_FOUND, _)) => {}
+                Err(e) => return Err(e),
+            }
         }
         match self.remove_dir(path).await {
             Ok(()) => Ok(true),
+            Err((NOT_FOUND, _)) if !self.still_there(path).await? => Ok(true),
             Err((NOT_FOUND, _)) => {
-                log!("ftp: {path:?} stays in the trash: not empty, and no listing shows what it holds");
+                log!("ftp: {path:?} stays: not empty, and no listing shows what it holds");
                 stays.lock().unwrap().get_or_insert_with(|| path.to_string());
                 Ok(false)
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// Whether the folder `path` is there: the server enters it, or the folder holding it lists its name.
+    async fn still_there(&self, path: &str) -> Result<bool, Error> {
+        Ok(self.told_dir(path).await? || self.names(&parent(path)).await?.contains(name(path)))
     }
 
     /// The links of `dir` that LIST shows, hidden ones too where it has `-a`, and that lead
@@ -449,7 +458,7 @@ impl Server {
         let mut links = Vec::new();
         for f in self.entries(dir).await?.into_iter().filter(|f| f.link) {
             let path = format!("{dir}{}", f.name);
-            if self.entry_is_dir(&path, &f).await {
+            if self.entry_is_dir(&path, &f).await? {
                 links.push(format!("{path}/"));
             }
         }
@@ -464,12 +473,12 @@ impl Server {
     /// The size of a file to copy whole: of a link the size of the file it leads to, asked (SIZE),
     /// an error where the server does not say it. Asked too for one so small that it could be a
     /// link and that LIST did not show (a hidden name): there an answer refused leaves the size
-    /// of the listing.
-    async fn whole_size(&self, path: &str, f: &Item) -> Result<u64, Error> {
+    /// of the listing. The error outside: no answer came (`told_dir`).
+    async fn whole_size(&self, path: &str, f: &Item) -> Result<Result<u64, Error>, Error> {
         if !f.link && (f.listed || f.size > listing::LINK_SIZE) {
-            return Ok(f.size);
+            return Ok(Ok(f.size));
         }
-        self.size(path).await.or_else(|e| if f.link { Err(e) } else { Ok(f.size) })
+        Ok(self.told_size(path).await?.or_else(|e| if f.link { Err(e) } else { Ok(f.size) }))
     }
 
     /// Everything below a folder, hidden items and EyeCanSee's trash folders too
@@ -505,7 +514,7 @@ impl Server {
             let told = by_unique(&items, &seen);
             for f in &items {
                 let path = format!("{d}{}", f.name);
-                if self.entry_is_dir(&path, f).await {
+                if self.entry_is_dir(&path, f).await? {
                     if f.link || told.contains_key(f.name.as_str()) {
                         left_out(p, &path);
                     } else {
@@ -519,9 +528,8 @@ impl Server {
                             p.last.dated(&path, date);
                         }
                     }
-                    match self.whole_size(&path, f).await {
+                    match self.whole_size(&path, f).await? {
                         Ok(size) => found.push((path, size)),
-                        Err(e) if e.0 == SILENT => return Err(e),
                         // Never copied by the size of the link: it could be cut there without a
                         // word, and a move would then delete the link (23/12, FTPLF).
                         Err(e) => {

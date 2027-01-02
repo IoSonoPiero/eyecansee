@@ -132,7 +132,9 @@
 //!   `/down/`, in `/bin-gone/`, nor is that of a sidecar in `/bin-pair/` (`r.CR2`, `r.CR2.xmp`);
 //!   in `/bin-link/` (refused as in `/bin-no/`; `DOTLESS`) and `/bin-link-ok/` `x.jpg` is a link to a folder;
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
-//!   implemented"; it lists `b.jpg` and `two/`;
+//!   implemented"; it lists `b.jpg` and `two/`. So in `/nosize-xmp/` (SIDFTP): `s.jpg` and `big.jpg`,
+//!   each with its `.xmp`, whose contents a test sends;
+//! - whatever the folder, a server that stops at a command (`Seen::stops`, FTPCOL);
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
 //!   server closes the connection, as one closes an idle connection after its time; the SIZE of
 //!   `/mute.jpg` closes it without an answer; the SIZE of `/meet.jpg` is answered only once the
@@ -480,12 +482,21 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("rb/.EyeCanSee-trash/tr", "live", Kind::Link("rb/keep")),
     ("rb/.EyeCanSee-trash", "dead.jpg", Kind::FileLink("nowhere", "x.jpg")),
     ("rb/.EyeCanSee-trash", "zz.jpg", Kind::File(PHOTO)),
+    ("rb", "told-no", Kind::Dir),
+    ("rb/told-no", "n.jpg", Kind::File(PHOTO)),
+    ("rb", "told-no-link", Kind::Dir),
+    ("rb/told-no-link", "n.jpg", Kind::File(PHOTO)),
+    ("rb/told-no-link", "gone", Kind::Link("nowhere")),
     ("", "rb-off", Kind::Dir),
     ("rb-off", "keep", Kind::Dir),
     ("rb-off/keep", "k.jpg", Kind::File(PHOTO)),
     ("rb-off", "out", Kind::Dir),
     ("rb-off/out", "gone", Kind::Link("nowhere")),
     ("rb-off/out", "o.jpg", Kind::File(PHOTO)),
+    ("rb-off", "deep", Kind::Dir),
+    ("rb-off/deep", "d.jpg", Kind::File(PHOTO)),
+    ("rb-off/deep", "sub", Kind::Dir),
+    ("rb-off/deep/sub", "gone", Kind::Link("nowhere")),
     ("rb-off", ".EyeCanSee-trash", Kind::Dir),
     ("rb-off/.EyeCanSee-trash", "tr", Kind::Dir),
     ("rb-off/.EyeCanSee-trash/tr", "t.jpg", Kind::File(PHOTO)),
@@ -494,6 +505,11 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("rb-off/.EyeCanSee-trash", "zz.jpg", Kind::File(PHOTO)),
     ("", "nosize", Kind::Dir),
     ("nosize", "b.jpg", Kind::File(PHOTO)),
+    ("", "nosize-xmp", Kind::Dir),
+    ("nosize-xmp", "s.jpg", Kind::File(PHOTO)),
+    ("nosize-xmp", "s.jpg.xmp", Kind::File(b"")),
+    ("nosize-xmp", "big.jpg", Kind::File(PHOTO)),
+    ("nosize-xmp", "big.jpg.xmp", Kind::File(b"")),
     ("", "syn", Kind::Dir),
     ("syn", "keep", Kind::Dir),
     ("syn/keep", "target", Kind::Dir),
@@ -691,6 +707,15 @@ enum Fault {
     Gone,
 }
 
+/// What a server does in place of an answer (`Seen::stops`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stop {
+    /// Nothing, the connection left open.
+    Silent,
+    /// It closes the connection, and lets no new one in (`Seen::gone`).
+    Gone,
+}
+
 /// An item as `ITEMS` has it: its real folder and its name.
 type Key = (String, String);
 
@@ -741,6 +766,8 @@ pub struct Seen {
     pub deles: Mutex<Vec<String>>,
     /// QUIT is never answered.
     pub no_bye: std::sync::atomic::AtomicBool,
+    /// The command (SIZE or CWD) that is not answered, and what happens instead (FTPCOL).
+    pub stops: Mutex<Option<(&'static str, Stop)>>,
     /// Every folder listed as ProFTPD lists it, "." and ".." too (`fake/proftpd.rs`), as a server
     /// whose listings tell a link from a folder (B2C, 19/12).
     pub tells: std::sync::atomic::AtomicBool,

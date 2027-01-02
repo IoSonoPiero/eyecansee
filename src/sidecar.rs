@@ -175,31 +175,36 @@ pub(crate) async fn leads_out(op: &Store, side: &str) -> bool {
     out
 }
 
-/// The sidecars of `path` there are (`names`), with their size, links out of the folder aside
-/// (`leads_out`). Asked with `exists` first: on a
-/// phone it answers from the folder's listing (the size of a missing file would list the folder
-/// again, each time), on a server it is one request.
-async fn found(op: &Store, path: &str) -> Vec<(String, u64)> {
+/// The sidecars of `path` there are (`names`), links out of the folder aside (`leads_out`). Asked with
+/// `exists`: on a phone it answers from the folder's listing (the size of a missing file would list
+/// the folder again, each time), on a server it is one request.
+async fn found(op: &Store, path: &str) -> Vec<String> {
     let mut out = Vec::new();
     for name in names(path) {
-        if op.exists(&name).await
-            && !leads_out(op, &name).await
-            && let Ok(size) = op.size(&name).await
-        {
-            out.push((name, size));
+        if op.exists(&name).await && !leads_out(op, &name).await {
+            out.push(name);
         }
     }
     out
 }
 
+/// What the sidecar `side` holds; `None`: larger than any sidecar, and not read to know it (audit
+/// L30.5). On an FTP server without SIZE (R16.1, SIDFTP) read no further than what tells that.
+pub(crate) async fn contents(op: &Store, side: &str) -> Result<Option<Vec<u8>>, crate::source::Error> {
+    let xmp = match op.size(side).await {
+        Ok(size) if size > MAX => return Ok(None),
+        Ok(_) => op.read(side).await?,
+        Err(e) if matches!(op, Store::Ftp(_)) && e.0 == "error-detail" => op.read_range(side, 0, MAX + 1).await?,
+        Err(e) => return Err(e),
+    };
+    Ok(Some(xmp).filter(|xmp| xmp.len() as u64 <= MAX))
+}
+
 /// The sidecar of `path`, if it has one that is its own (`is_its`). A file that is not well-formed
 /// XML is not one: whatever it holds would go into the copies of the photo as it is (audit L30.3).
 pub async fn read(op: &Store, path: &str) -> Option<Sidecar> {
-    for (name, size) in found(op, path).await {
-        if size > MAX {
-            continue;
-        }
-        let Ok(xmp) = op.read(&name).await else { continue };
+    for name in found(op, path).await {
+        let Ok(Some(xmp)) = contents(op, &name).await else { continue };
         if roxmltree::Document::parse(&xml(&xmp)).is_err() {
             log!("{name:?} is not XMP: not taken as a sidecar");
             continue;
@@ -213,9 +218,21 @@ pub async fn read(op: &Store, path: &str) -> Option<Sidecar> {
 
 /// What the metadata saved for `path` depend on beside it: its sidecar's name, size and, for a
 /// file on this computer, date ("" without one). A rating changed from 3 to 4 stars keeps the
-/// size: on phones and servers it is seen when the folder is read again.
+/// size: on phones and servers it is seen when the folder is read again. Where the server does not
+/// tell the size, it is that of what is read (`contents`).
 pub async fn key(op: &Store, path: &str) -> String {
-    let Some((name, size)) = found(op, path).await.into_iter().next() else { return String::new() };
+    let mut sized = None;
+    for name in found(op, path).await {
+        let size = match op.size(&name).await {
+            Ok(size) => Some(size),
+            Err(_) => contents(op, &name).await.ok().flatten().map(|xmp| xmp.len() as u64),
+        };
+        if let Some(size) = size {
+            sized = Some((name, size));
+            break;
+        }
+    }
+    let Some((name, size)) = sized else { return String::new() };
     let date = op
         .local_file(&name)
         .and_then(|f| std::fs::metadata(f).ok()?.modified().ok())

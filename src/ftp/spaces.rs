@@ -13,7 +13,7 @@ use std::collections::HashSet;
 
 use super::listing::{self, Item};
 use super::Server;
-use crate::source::{BAD_NAME, Error, SILENT};
+use crate::source::{BAD_NAME, Error};
 
 /// The spaces of a line of LIST before the name, until it is told whose they are.
 #[derive(Clone, Debug, PartialEq)]
@@ -151,18 +151,12 @@ impl Server {
     }
 
     /// Whether the server finds the item `f` of `dir`, `pad` of its spaces taken for the server's.
+    /// An error where it did not answer (`told_dir`): no answer is not its no.
     async fn is_there(&self, dir: &str, f: &Item, pad: usize) -> Result<bool, Error> {
         let path = format!("{dir}{}", named(f, pad));
-        let mut asked = Err(("", String::new()));
-        if f.dir || f.link {
-            asked = self.check_dir(&path).await;
+        if (f.dir || f.link) && self.told_dir(&path).await? {
+            return Ok(true);
         }
-        if asked.is_err() && !f.dir {
-            asked = self.size(&path).await.map(|_| ());
-        }
-        match asked {
-            Err(e) if e.0 == SILENT => Err(e),
-            r => Ok(r.is_ok()),
-        }
+        Ok(!f.dir && self.told_size(&path).await?.is_ok())
     }
 }

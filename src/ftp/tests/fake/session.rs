@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::Ordering;
 
-use super::{Fault, PHOTO, REFUSED, Seen};
+use super::{Fault, PHOTO, REFUSED, Seen, Stop};
 
 /// A sender of the data of a transfer, between "150" and "226".
 type Sender = fn(&mut dyn FnMut(&str) -> std::io::Result<()>, TcpListener, &Seen) -> std::io::Result<()>;
@@ -280,6 +280,31 @@ fn logged_in(password: &str) -> String {
     if password.starts_with("aloud-") { format!("421 no room for {password} now") } else { "230 logged in".into() }
 }
 
+/// `command` written in `Seen::asked` when it is SIZE or CWD; whether the connection closes at it
+/// (`Seen::stops`), or nothing more comes from it.
+fn stops(seen: &Seen, command: &str, path: &str) -> bool {
+    let command = command.to_ascii_uppercase();
+    if ["SIZE", "CWD"].contains(&command.as_str()) {
+        seen.asked.lock().unwrap().push(format!("{command} {path}"));
+    }
+    let stop = seen.stops.lock().unwrap().filter(|(at, _)| command.eq_ignore_ascii_case(at));
+    match stop {
+        Some((_, Stop::Silent)) => silence(),
+        Some((_, Stop::Gone)) => seen.gone.store(true, Ordering::SeqCst),
+        None => {}
+    }
+    matches!(stop, Some((_, Stop::Gone)))
+}
+
+/// RMD `path`: in `/rb/told-no…` done, and refused all the same.
+fn rmd(seen: &Seen, path: &str) -> &'static str {
+    match seen.delete(path, true) {
+        _ if path.starts_with("/rb/told-no") => "550 No such directory",
+        true => "250 deleted",
+        false => "550 Directory not empty",
+    }
+}
+
 pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
     if seen.mute.load(Ordering::SeqCst) {
         silence();
@@ -304,8 +329,8 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
         let bare = command.eq_ignore_ascii_case("LIST") && path.is_empty();
         let path = if bare { cwd.clone() } else { path.to_string() };
         let path = path.as_str();
-        if ["SIZE", "CWD"].contains(&command.to_ascii_uppercase().as_str()) {
-            seen.asked.lock().unwrap().push(format!("{} {path}", command.to_ascii_uppercase()));
+        if stops(seen, command, path) {
+            return Ok(());
         }
         if paced(command, path, &mut rest, &mut data, &mut say, seen)? {
             continue;
@@ -350,7 +375,7 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
             "SIZE" if path.trim_matches('/') == "hang-up.jpg" => return say(&format!("213 {}", PHOTO.len())),
             "SIZE" if path.trim_matches('/') == "mute.jpg" => return Ok(()),
             "SIZE" if path.trim_matches('/') == "meet.jpg" => say(if met(seen) { "213 10" } else { "550 the other connection never came" })?,
-            "SIZE" if path.trim_start_matches('/').starts_with("nosize/") => say("502 SIZE not implemented")?,
+            "SIZE" if path.trim_start_matches('/').starts_with("nosize") => say("502 SIZE not implemented")?,
             "SIZE" => match seen.bytes(path).map(|b| b.len()).or_else(|| seen.broken(path)).or_else(|| (path.trim_matches('/') == LONG).then_some(DECLARED)) {
                 Some(size) => say(&format!("213 {size}"))?,
                 None => say("550 no such file")?,
@@ -359,7 +384,7 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
             // Done, and the connection closed instead of the answer.
             "DELE" | "RMD" if path.starts_with("/unsaid") && seen.delete(path, command.eq_ignore_ascii_case("RMD")) => return Ok(()),
             "DELE" => say(dele(seen, path))?,
-            "RMD" => say(if seen.delete(path, true) { "250 deleted" } else { "550 Directory not empty" })?,
+            "RMD" => say(rmd(seen, path))?,
             _ => say("500 unknown command")?,
         }
     }

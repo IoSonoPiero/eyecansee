@@ -142,6 +142,15 @@ fn alone_the_server_is_asked() {
     });
 }
 
+/// The connection lost as the server is asked (FTPCOL): said, not taken for its no, which gave the photo
+/// another name.
+#[test]
+fn alone_and_the_server_gone() {
+    let (s, seen) = server(VSFTPD);
+    *seen.stops.lock().unwrap() = Some(("SIZE", fake::Stop::Gone));
+    assert_eq!(run(grid(&s, "fsp-alone/")), Err("error-detail"));
+}
+
 /// A server that puts spaces of its own before the names: they are no part of them, after a time
 /// and after a year; a name with a space of its own beside them keeps it.
 #[test]
