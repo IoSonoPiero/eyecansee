@@ -72,7 +72,7 @@ pub(crate) fn remove(path: &Path) -> std::io::Result<()> {
 /// not have what is in it.
 /// The item is open before its rename: another program that writes to the stick between the two has the old name erased
 /// there before the new one is whole, so nothing else is done in between (SPOFAT, 2/1/2027). With eight threads that write
-/// without a pause 16 runs of 600 had such a moment on a FAT32, and 170 when it was opened after. Exchanged with an empty
+/// without a pause 15 runs of 600 had such a moment on a FAT32, and 170 when it was opened after. Exchanged with an empty
 /// file (`swap`) none had, but for half the time of a move that one is in the place of a photo, and stays there if the
 /// program is killed.
 #[cfg(target_os = "linux")]
