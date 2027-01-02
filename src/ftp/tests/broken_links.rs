@@ -78,13 +78,23 @@ fn ftpdel_a_folder_goes_with_its_broken_link() {
     assert_eq!(one_folder("rb"), [(Ok(()), vec!["o.jpg", "gone", "out"]), (Ok(()), vec!["t.jpg", "gone", "live", "tr"])]);
 }
 
-/// FTPDEL: where no listing gives the name of that link the folder stays, and the trash is not said to
-/// be without it.
+/// FTPDEL: where no listing gives the name of that link the folder stays, and the error says so, not
+/// "Not found".
 #[test]
 fn ftpdel_a_folder_stays_with_a_link_no_listing_shows() {
-    let out = Err((crate::source::NOT_FOUND, "rb-off/out/".to_string()));
+    let out = Err(("error-folder-stays", "out".to_string()));
     let tr = Err(("error-trash-folder-stays", "tr".to_string()));
     assert_eq!(one_folder("rb-off"), [(out, vec!["o.jpg"]), (tr, vec!["t.jpg", "live"])]);
+}
+
+/// FTPDEL: a folder that stays inside the one chosen is said with its path from that one.
+#[test]
+fn ftpdel_a_folder_that_stays_deeper_is_named() {
+    let (target, seen) = fake::start();
+    let op = Store::Ftp(Server::shared(target));
+    let r = tokio::runtime::Runtime::new().unwrap().block_on(op.delete("rb-off/deep/", Deletion::Permanent));
+    assert_eq!(r, Err(("error-folder-stays", "deep/sub".to_string())));
+    assert!(seen.deleted("rb-off/deep", "d.jpg") && !seen.deleted("rb-off", "deep"));
 }
 
 /// FTPDEL: a folder that the server refuses to remove, and that is no longer there, is not said to stay,
@@ -106,7 +116,9 @@ fn ftprb_what_stays_is_said() {
     let i18n = crate::i18n::I18n::new("it");
     assert_eq!(i18n.error("error-trash-folder-stays", "tr"), "tr è rimasta nel cestino: contiene qualcosa che il server non mostra, forse un collegamento rotto.");
     assert_eq!(i18n.error("error-trash-stays", ""), "Il cestino contiene ancora qualcosa che il server non mostra, forse un collegamento rotto.");
+    assert_eq!(i18n.error("error-folder-stays", "deep/sub"), "deep/sub non è stata eliminata del tutto: è rimasta la cartella, con dentro qualcosa che il server non mostra, forse un collegamento rotto.");
     let i18n = crate::i18n::I18n::new("en");
+    assert_eq!(i18n.error("error-folder-stays", "deep/sub"), "deep/sub was not completely deleted: the folder stayed, with something in it that the server does not show, perhaps a broken link.");
     assert_eq!(i18n.error("error-trash-folder-stays", "tr"), "tr stayed in the trash: it holds something the server does not show, perhaps a broken link.");
 }
 

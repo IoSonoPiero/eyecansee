@@ -9,6 +9,7 @@
 //! `dead.jpg`, a link to a file that is not there (in `/rb/` only), and `zz.jpg`; beside the
 //! trash the folder `out/`, with `gone`, a link to nothing, and `o.jpg`. In `/rb/` only, `told-no/` and
 //! `told-no-link/`, the second with a link to nothing too: RMD takes them, when empty, and answers 550.
+//! In `/rb-off/` only, `deep/`, with `d.jpg` and `sub/`, which holds a link to nothing.
 
 use super::{Kind, Seen};
 

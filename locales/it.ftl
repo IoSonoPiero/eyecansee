@@ -171,6 +171,8 @@ trash-emptying-stopped = Lo svuotamento del cestino si è fermato: i file non el
 # Svuota il cestino su FTP: una cartella che il server non lascia togliere, o solo il cestino stesso.
 error-trash-folder-stays = **{ $detail }** è rimasta nel cestino: contiene qualcosa che il server non mostra, forse un collegamento rotto.
 error-trash-stays = Il cestino contiene ancora qualcosa che il server non mostra, forse un collegamento rotto.
+# Lo stesso di una cartella fuori dal cestino, eliminata definitivamente: ciò che il server mostrava è stato eliminato.
+error-folder-stays = **{ $detail }** non è stata eliminata del tutto: è rimasta la cartella, con dentro qualcosa che il server non mostra, forse un collegamento rotto.
 error-replaced-trash = **"{ $name }"** c'era già e non si è potuto spostare nel cestino: non è stato sostituito ed è intatto.
 error-replaced-not-back = **"{ $name }"** non si è potuto né sostituire né rimettere al suo posto: è nel cestino.
 error-not-found = Non trovato: **{ $detail }**

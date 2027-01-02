@@ -201,11 +201,16 @@ const STAYS: &str = "error-trash-folder-stays";
 /// So the trash itself, with nothing else left in it.
 const TRASH_STAYS: &str = "error-trash-stays";
 
-/// The error of the folder `dir` that stays (`Server::remove_emptied`), in a trash or not.
-fn stayed(dir: &str) -> Error {
-    let mut parts = dir.trim_end_matches('/').split('/');
+/// So a folder that is not in a trash, the rest of it deleted: its path from the folder chosen.
+const FOLDER_STAYS: &str = "error-folder-stays";
+
+/// The error of the folder `dir` that stays (`Server::remove_emptied`) of the deletion of `top`, in a
+/// trash or not.
+fn stayed(top: &str, dir: &str) -> Error {
+    let dir = dir.trim_end_matches('/');
+    let mut parts = dir.split('/');
     if !parts.any(|name| name == crate::source::TRASH_DIR) {
-        return (NOT_FOUND, dir.to_string());
+        return (FOLDER_STAYS, dir.strip_prefix(&parent(top)).unwrap_or(dir).to_string());
     }
     match parts.collect::<Vec<_>>().join("/") {
         below if below.is_empty() => (TRASH_STAYS, below),
@@ -233,7 +238,7 @@ impl Server {
         let found = self.told(&items, &dots, path).await;
         let stays = Stays::default();
         let went = self.delete_below(path, kept, dots.here.as_deref(), found, &stays).await?;
-        stays.into_inner().unwrap().map_or(Ok(went), |dir| Err(stayed(&dir)))
+        stays.into_inner().unwrap().map_or(Ok(went), |dir| Err(stayed(path, &dir)))
     }
 
     /// What the listing of the folder holding `dir` (`items`, `dots`) tells of it (`told_in`). A
