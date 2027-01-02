@@ -86,13 +86,15 @@ impl Seat {
         for n in 1.. {
             let name = numbered(item, n);
             let (note, held) = (note(bin, &name), files.join(&name));
+            let was_long = (fat_names::size(&info), fat_names::size(&files));
             let mut paper = match File::options().write(true).create_new(true).open(&note) {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
                 made => made?,
             };
             // What it says before the name is there: GNOME reads it once, as it sees the name, and has no place to
             // put the item back to if it is still empty.
-            let file = match paper.write_all(text(place).as_bytes()).and_then(|()| empty(&held, was.is_dir())) {
+            let text = fat_names::grown(&info, was_long.0).and_then(|()| paper.write_all(text(place).as_bytes()));
+            let file = match text.and_then(|()| empty(&held, was.is_dir())) {
                 Err(e) => {
                     let _ = fat_names::remove(&note);
                     if e.kind() == ErrorKind::AlreadyExists {
@@ -116,7 +118,7 @@ impl Seat {
             let seat = Self { note, file, held };
             let above = if new { vec![bin, parent(bin)] } else { Vec::new() };
             let folders = || [files.as_path(), &info].into_iter().chain(above).try_for_each(|d| folder_on_disk(d).map(drop));
-            return match seat.on_disk(&paper).and_then(|()| folders()) {
+            return match fat_names::grown(&files, was_long.1).and_then(|()| seat.on_disk(&paper)).and_then(|()| folders()) {
                 Ok(()) => Ok(seat),
                 Err(e) => {
                     seat.clear();

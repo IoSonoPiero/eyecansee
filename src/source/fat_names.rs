@@ -159,6 +159,38 @@ pub(crate) fn table_first(dir: &Path) -> std::io::Result<()> {
     if goes(dir) { super::folder_on_disk(dir).map(drop) } else { Ok(()) }
 }
 
+/// The size of the folder `dir`, for `grown`.
+#[cfg(target_os = "linux")]
+pub(crate) fn size(dir: &Path) -> u64 {
+    dir.metadata().map_or(0, |m| m.len())
+}
+
+/// `dir` written to its disk if it has grown from `was` for a name just made in it, one with no clusters yet (CESTCRE). Its
+/// new cluster is in the table with the first thing written to the disk, and has in it what was there before until the
+/// folder itself is written: names of nothing, if the stick is pulled out between the two. So this comes before
+/// anything else is written, and before another folder can grow.
+#[cfg(target_os = "linux")]
+pub(crate) fn grown(dir: &Path, was: u64) -> std::io::Result<()> {
+    // By a cluster; the disks of the tests by some bytes for each name.
+    if size(dir) >= was + 512 { table_first(dir) } else { Ok(()) }
+}
+
+/// `table_first` by way of `dir`, with room in it for the new names `paths` of files that have their clusters already: for
+/// them it would grow too late (`grown`). Made for empty ones, which go: a folder never gets shorter.
+#[cfg(target_os = "linux")]
+pub(crate) fn room<'a>(dir: &Path, paths: impl IntoIterator<Item = &'a Path>) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if !goes(dir) {
+        return Ok(());
+    }
+    // To read alone: closed after writing, a disk mounted with `flush` waits 100 ms.
+    let empty = |path: &&Path| std::fs::File::options().read(true).custom_flags(libc::O_CREAT | libc::O_EXCL).open(path).is_ok();
+    // One that cannot be made is said by who makes it for good.
+    let made: Vec<_> = paths.into_iter().filter(empty).collect();
+    made.into_iter().try_for_each(std::fs::remove_file)?;
+    table_first(dir)
+}
+
 /// `file`, just written whole as the new `path`, on the disk: its clusters as taken first (`table_first`).
 pub(crate) fn new_on_disk(file: &std::fs::File, path: &Path) -> std::io::Result<()> {
     table_first(parent(path))?;

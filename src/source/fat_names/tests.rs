@@ -646,3 +646,15 @@ fn new_folders_are_whole_before_their_names() {
     create_dirs(&s.dir.join("stick/b/one/two")).unwrap();
     assert_eq!(s.steps(), ["folder stick/b", "folder stick/b/one"]);
 }
+
+/// Room made for a name leaves none, and one that is there stays as it is (CESTCRE). That the folder is written as it grows
+/// is seen on a real disk alone (`live_ways`).
+#[test]
+fn room_for_a_name_leaves_nothing() {
+    let s = stick("room");
+    let (dir, new, there) = (s.dir.join("stick/a"), s.dir.join("stick/a/new.jpg"), s.dir.join("stick/a/x.jpg"));
+    super::room(&dir, [new.as_path(), &there]).unwrap();
+    assert_eq!(steps::taken(&s.dir), ["folder stick/a"]);
+    assert!(new.symlink_metadata().is_err());
+    assert_eq!(s.holds("stick/a/x.jpg").as_deref(), Some("stick/a/x.jpg"));
+}

@@ -161,7 +161,7 @@ impl<'a> Copy<'a> {
         let mut n = 1;
         loop {
             let (paper, note, held) = self.noted((item, was), place, &mut n)?;
-            fat_names::table_first(&files)?;
+            fat_names::room(&files, [held.as_path()])?;
             fat_names::written(&paper, &note)?;
             drop(paper);
             folder_on_disk(&info)?;
@@ -193,11 +193,13 @@ impl<'a> Copy<'a> {
             if held.symlink_metadata().is_ok() {
                 continue;
             }
+            let was_long = fat_names::size(parent(&note));
             let mut paper = match File::options().write(true).create_new(true).open(&note) {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
                 made => made?,
             };
             self.note = Some(note.clone());
+            fat_names::grown(parent(&note), was_long)?;
             paper.write_all(text(place).as_bytes())?;
             // The date of the file: a note of ours left with no file is told by that (`left`).
             if let Err(e) = was.modified().and_then(|date| paper.set_modified(date)) {

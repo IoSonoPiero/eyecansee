@@ -25,6 +25,8 @@ struct Image {
 /// An entry of a folder: where it is, and its 32 bytes.
 type Entry = (u64, [u8; 32]);
 
+/// A folder that has just grown may have in its new cluster what was there before (CESTCRE): names that lead past the end
+/// of the disk, where nothing is read, and which are said as of a file that is not whole.
 impl Image {
     fn open(path: &Path) -> Self {
         let file = File::open(path).unwrap();
@@ -47,7 +49,7 @@ impl Image {
             let mut next = [0u8; 4];
             match near.get(at..at.saturating_add(4)) {
                 Some(b) if now >= start => next.copy_from_slice(b),
-                _ => self.file.read_exact_at(&mut next, self.fat + u64::from(now) * 4).unwrap(),
+                _ => _ = self.file.read_exact_at(&mut next, self.fat + u64::from(now) * 4),
             }
             now = u32::from_le_bytes(next) & 0x0FFF_FFFF;
             if now == 0 {
@@ -61,7 +63,7 @@ impl Image {
     fn read(&self, chain: &[u32], len: usize) -> Vec<u8> {
         let mut all = vec![0u8; chain.len() * self.cluster as usize];
         for (c, b) in chain.iter().zip(all.chunks_mut(self.cluster as usize)) {
-            self.file.read_exact_at(b, self.data + u64::from(c - 2) * self.cluster).unwrap();
+            let _ = self.file.read_exact_at(b, self.data + u64::from(c - 2) * self.cluster);
         }
         all.truncate(len);
         all
@@ -69,7 +71,7 @@ impl Image {
 
     fn entry(&self, at: u64) -> [u8; 32] {
         let mut e = [0u8; 32];
-        self.file.read_exact_at(&mut e, at).unwrap();
+        let _ = self.file.read_exact_at(&mut e, at);
         e
     }
 
@@ -79,7 +81,7 @@ impl Image {
         for c in self.chain(start, 64) {
             let at = self.data + u64::from(c - 2) * self.cluster;
             let mut b = vec![0u8; self.cluster as usize];
-            self.file.read_exact_at(&mut b, at).unwrap();
+            let _ = self.file.read_exact_at(&mut b, at);
             for (i, e) in b.as_chunks::<32>().0.iter().enumerate() {
                 if e[0] == 0 {
                     return all;
