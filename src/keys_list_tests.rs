@@ -568,6 +568,19 @@ fn viewer_and_editor_keys_inside_the_window() {
     }
 }
 
+/// TASZ: Ctrl+Z in the grid and in the panel on the left undoes the save of the pages of a PDF too, and their lists say so,
+/// in the words of the guide.
+#[test]
+fn ctrl_z_of_the_grid_names_the_pdf() {
+    for (lang, keys, guide) in [("en", "Ctrl + Z: ", include_str!("../docs/help/en/keyboard.md")), ("it", "Ctrl + Z: ", include_str!("../docs/help/it/keyboard.md"))] {
+        for id in ["hint-grid-files", "hint-grid-panel-files"] {
+            let text = crate::i18n::I18n::new(lang).t(id);
+            let said = text.split(" | ").find_map(|row| row.strip_prefix(keys)).expect("no Ctrl + Z").to_lowercase();
+            assert!(said.contains("pdf") && guide.replace("**", "").to_lowercase().contains(&said), "{lang}, {id}: {said:?}");
+        }
+    }
+}
+
 /// The grid's lists (Piero, 5/12): five groups, each with its title in both languages; the
 /// keys of the box of the letters only while it is open, in the group of selecting; with the
 /// keyboard in the panel on the left its own lists; dragging only in the guide.

@@ -34,6 +34,9 @@ pub(crate) struct Deleting {
     pub(crate) late: crate::share_wait::Late,
     /// Items deleted while a reading of their folder was on its way (`App::deleted_while_read`).
     pub(crate) read_before: crate::listing::ReadBefore,
+    /// Where the last deletion started, and the name of that place then (D458): with the disk pulled out the left
+    /// panel has it no more. Kept as the place is left.
+    pub(crate) place: Option<(String, String)>,
 }
 
 /// A deletion done goes into `deleted`, out of the listings with those after it (audit 1.8);
@@ -212,9 +215,19 @@ impl App {
         }
         log!("{path:?} of the place left: ERROR {id} {detail}");
         let gone = matches!(m, Msg::Deleted(..)) && crate::fault::gone(detail);
-        let failed = if gone { self.i18n.fault(crate::fault::Kind::NotFound, Some(source::shown(path))) } else { self.i18n.deletion_failed(path, id, detail) };
+        let failed = if gone { self.i18n.fault(crate::fault::Kind::NotFound, Some(source::shown(path))) } else { self.deletion_said(&at[0], path, id, detail) };
         self.say_failed(&at, failed);
         true
+    }
+
+    /// Why `path`, of the address `at`, was not deleted (`deletion_failed`), and with the disk pulled out during the
+    /// deletion of many files how many of them were not (D458).
+    fn deletion_said(&self, at: &str, path: &str, id: &str, detail: &str) -> String {
+        let why = self.i18n.deletion_failed(path, id, detail);
+        let Some(n) = crate::stick::how_many(detail) else { return why };
+        let place = self.deleting.place.as_ref().filter(|(root, _)| crate::place_watch::under(root, at));
+        let folder = place.map_or_else(|| self.folder_called(&source::parent(at)), |(_, name)| name.clone());
+        format!("{why}\n{}", self.i18n.t_plain("delete-not-done-unreached", &[("n", &n.to_string()), ("name", source::name(path)), ("folder", &folder)]))
     }
 
     /// What an error of the listing of `dir` asks for: a confirmation, a password, another
@@ -495,7 +508,9 @@ impl App {
                     self.relist(source::listed_in(&path));
                     return;
                 }
-                self.say_failed(&[self.display(&path)], self.i18n.deletion_failed(&path, id, &detail));
+                let at = self.display(&path);
+                let said = self.deletion_said(&at, &path, id, &detail);
+                self.say_failed(&[at], said);
             }
         }
     }

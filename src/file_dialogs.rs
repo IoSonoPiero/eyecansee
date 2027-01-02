@@ -486,6 +486,7 @@ impl App {
         let shown = crate::deletion_box::DeletionBox::of(&loader.store(), &items);
         loader.delete_each(items, shown.as_ref().map(|b| b.stop.clone()).unwrap_or_default());
         self.deleting.shown = shown;
+        self.deleting.place = Some((self.place_root(), self.place_name()));
         self.wait_for_deletion(paths);
     }
 

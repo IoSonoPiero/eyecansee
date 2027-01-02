@@ -18,6 +18,7 @@ use crate::video_read::{slow_video, video_input_copied, video_still, SLOW};
 
 mod delete;
 mod delete_together;
+mod delete_told;
 mod meta;
 mod pixels;
 mod msg;

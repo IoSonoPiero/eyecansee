@@ -44,8 +44,13 @@ fn program() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("EYECANSEE_OCCT") {
         return Some(PathBuf::from(p));
     }
-    let c = crate::component::OCCT?;
+    let c = crate::component::OCCT.filter(|_| !broken())?;
     crate::component::path(&c).filter(|p| p.is_file()).map(crate::win_root::for_a_child)
+}
+
+/// The engine downloaded did not start (`read`): missing until it is downloaded again.
+fn broken() -> bool {
+    std::env::var_os("EYECANSEE_OCCT").is_none() && crate::component::OCCT.is_some_and(|c| crate::component::broken(c.kind))
 }
 
 /// The error without the engine: the grid shows the model's sign waiting for the download.
@@ -56,7 +61,7 @@ pub const MISSING: &str = "the CAD engine is missing";
 /// download (`component::Presence`).
 pub fn available() -> bool {
     static THERE: crate::component::Presence = crate::component::Presence::new();
-    THERE.get(|| program().is_some())
+    !broken() && THERE.get(|| program().is_some())
 }
 
 /// A temporary copy of the file, deleted when dropped.
@@ -139,7 +144,15 @@ fn engine_file(bytes: &[u8], ext: &str) -> Result<(PathBuf, Option<Temp>), Strin
 
 pub fn read(bytes: &[u8], name: &str) -> Result<Mesh, String> {
     let use_ = USE.get();
-    read_with(program(), use_, use_.wait(), bytes, name)
+    read_with(program(), use_, use_.wait(), bytes, name).map_err(|e| match crate::component::OCCT {
+        _ if e != crate::occt_engine::NOT_STARTED => e,
+        // Downloaded, and it does not run here: offered again, as if missing (MOTPARTE).
+        Some(c) if std::env::var_os("EYECANSEE_OCCT").is_none() => {
+            crate::component::broke(c.kind);
+            MISSING.to_string()
+        }
+        _ => crate::occt_engine::not_working("not one to download again"),
+    })
 }
 
 /// The kind of model the engine is told: 0 STEP, 1 IGES, 2 BREP.
@@ -210,6 +223,32 @@ pub(crate) mod tests {
         let huge = format!("\nCASCADE Topology V1\n1 0 -{}.0 {}.0\n", "2".repeat(104), "2".repeat(104));
         assert!(endless(huge.as_bytes()) && !endless(b"\nCASCADE Topology V1\n1 0 -1000.0 1000.0\n"));
         assert!(occt_name("a.STEP") && occt_name("b.stp") && occt_name("c.igs") && occt_name("d.brep") && !occt_name("e.stl"));
+    }
+
+    /// MOTPARTE (D533): an engine that was downloaded and does not start, damaged or not one that runs here, counts as
+    /// missing: its models offer the download again, and it is not taken as already there.
+    #[test]
+    fn an_engine_that_does_not_start_is_offered_again() {
+        use crate::audit_family_1::{own_folder_phases, phase};
+        if own_folder_phases("occt::tests::an_engine_that_does_not_start_is_offered_again", &[], &["refused", "silent"]) {
+            return;
+        }
+        let Some(c) = crate::component::OCCT else { return };
+        crate::component::pretend_installed(&c);
+        if phase() == "silent" {
+            // Ends without a word of the engine's, as one that lacks a library of the system.
+            #[cfg(unix)]
+            {
+                let program = crate::component::path(&c).unwrap();
+                std::fs::write(&program, "#!/bin/sh\nexit 127\n").unwrap();
+                std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            }
+        }
+        assert!(available() && !needs_engine("made-up.step"));
+        let read = read(b"ISO-10303-21; made up", "made-up.step").map(|m| m.tris.len());
+        assert_eq!(read, Err(MISSING.to_string()));
+        assert!(!available() && needs_engine("made-up.step") && crate::component::broken(c.kind));
+        assert_eq!(super::read(b"ISO-10303-21; made up", "made-up.step").map(|m| m.tris.len()), Err(MISSING.to_string()));
     }
 
     /// Every STEP, IGES and BREP under `EYECANSEE_STEP` read with the engine in `EYECANSEE_OCCT`

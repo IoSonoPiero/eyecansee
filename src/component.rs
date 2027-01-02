@@ -556,7 +556,6 @@ pub enum Have {
 static BROKEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
 
 /// The add-on `kind`, downloaded, did not load: missing until it is downloaded again.
-#[cfg_attr(not(any(test, all(windows, feature = "magick"))), expect(dead_code, reason = "the additional formats of Windows only"))]
 pub(crate) fn broke(kind: &'static str) {
     let mut broken = BROKEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if !broken.contains(&kind) {

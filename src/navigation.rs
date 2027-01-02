@@ -191,9 +191,9 @@ impl App {
         // else would end them here, and Delete and Restore would wait for them. Those given up, and
         // the one under way on a share, are kept to say their files not deleted (WIN2A, `share_wait`).
         self.drop_deletion_wait();
-        let late = std::mem::take(&mut self.deleting.late);
+        let (late, place) = (std::mem::take(&mut self.deleting.late), self.deleting.place.take());
         (self.deleting, self.delete_restore.restore_busy) = (Default::default(), false);
-        self.deleting.late = late;
+        (self.deleting.late, self.deleting.place) = (late, place);
         self.paste_ask = None;
         (self.batch_turn, self.turn_look) = (None, None);
         self.rename = None;

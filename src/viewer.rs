@@ -223,7 +223,12 @@ impl App {
             return;
         }
         if model {
-            return self.model_keys(ctx);
+            self.model_keys(ctx);
+            // It has no turns, but Ctrl+Z says why it undoes nothing (ANNMUT).
+            if let Some(current) = self.viewing {
+                self.turn_undo_keys(ctx, current);
+            }
+            return;
         }
         if let Some(current) = self.viewing {
             self.cad_keys(ctx, current);

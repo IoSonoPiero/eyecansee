@@ -210,7 +210,7 @@ impl Kind {
             return None;
         }
         let exe = std::env::current_exe().ok()?;
-        if exe.components().any(|c| c.as_os_str() == "target") {
+        if crate::desktop_icon::dev_build(&exe) {
             return None;
         }
         Self::in_folder(exe.parent()?)

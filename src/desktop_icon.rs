@@ -35,12 +35,19 @@ pub(crate) fn copy_kind(windows: bool, packaged: bool, test_copy: bool, exe: &Pa
     if packaged {
         return Some(Copy::Store);
     }
-    // Where a build puts it: the folder of its profile in `target`, or in that of its system there.
-    let named = |dir: Option<&Path>, names: &[&str]| dir.and_then(Path::file_name).is_some_and(|n| names.iter().any(|name| n == *name));
-    if named(Some(dir), &["debug", "release", "dist", "prova"]) && dir.ancestors().skip(1).take(2).any(|d| named(Some(d), &["target"])) {
+    if dev_build(exe) {
         return None;
     }
     Some(if exists(&dir.join("unins000.exe")) { Copy::Installer } else { Copy::Zip })
+}
+
+/// Whether `exe` is where a build of ours puts it: below the folder of a profile of `Cargo.toml` in
+/// `target`, or in the folder of a system in there (`target/x86_64-pc-windows-msvc/release`). A copy in
+/// any other folder of somebody, one called `target` too, is not (R18.1).
+pub(crate) fn dev_build(exe: &Path) -> bool {
+    let dirs: Vec<&str> = exe.parent().into_iter().flat_map(Path::components).map(|c| c.as_os_str().to_str().unwrap_or_default()).collect();
+    let profile = |dir: &str| ["debug", "release", "dist", "prova"].contains(&dir);
+    dirs.windows(2).any(|d| d[0] == "target" && profile(d[1])) || dirs.windows(3).any(|d| d[0] == "target" && d[1].matches('-').count() >= 2 && profile(d[2]))
 }
 
 /// Whether the first-start window asks for the icon: the installer's copy never (its installer
@@ -390,6 +397,22 @@ mod tests {
         assert_eq!(kind(false, false, "C:/dev/eyecansee/target/x86_64-pc-windows-msvc/release/eyecansee.exe", &[]), None);
         assert_eq!(kind(false, false, "D:/target/EyeCanSee/app/bin/eyecansee.exe", &[]), Some(Copy::Zip));
         assert_eq!(kind(false, false, "D:/target/EyeCanSee/eyecansee.exe", &[]), Some(Copy::Zip));
+        // R18.1: the same for the updates and for the count, with what the build makes below its folder (the tests).
+        let built = [
+            "C:/dev/eyecansee/target/release/eyecansee.exe",
+            "C:/dev/eyecansee/target/debug/eyecansee.exe",
+            "C:/dev/eyecansee/target/dist/eyecansee.exe",
+            "C:/dev/eyecansee/target/prova/eyecansee.exe",
+            "C:/dev/eyecansee/target/x86_64-pc-windows-msvc/release/eyecansee.exe",
+            "C:/dev/eyecansee/target/debug/deps/eyecansee-0123.exe",
+            "/home/a/target/debug/build/eyecansee/0123/out/eyecansee-0123",
+        ];
+        for exe in built {
+            assert!(dev_build(Path::new(exe)), "{exe}");
+        }
+        for exe in ["D:/target/EyeCanSee/eyecansee.exe", "D:/target/eyecansee.exe", "C:/Tools/release/eyecansee.exe", "D:/target/EyeCanSee/app/bin/eyecansee.exe"] {
+            assert!(!dev_build(Path::new(exe)), "{exe}");
+        }
         for c in [zip, store, test] {
             assert!(asks(c, false), "{c:?}");
             assert!(!asks(c, true), "{c:?} with an icon");

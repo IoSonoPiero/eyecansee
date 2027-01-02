@@ -558,6 +558,11 @@ copy-failed-why = { $n ->
     [one] L'originale è rimasto dov'era.
    *[other] Gli originali sono rimasti dov'erano.
 }
+# Lo stesso quando altri dell'elenco non ci sono più; $n: senza di loro.
+copy-failed-others-why = { $n ->
+    [one] L'altro originale è rimasto dov'era.
+   *[other] Gli altri originali sono rimasti dov'erano.
+}
 # Dopo, quando tre file di fila non arrivati interi hanno fermato tutto: quelli nemmeno tentati.
 copy-stopped-not-whole = { $n ->
     [one] La copia si è fermata dopo tre file di fila non arrivati interi: un altro file non è stato copiato.
@@ -1712,7 +1717,7 @@ hint-grid-move = Frecce: sposta | Inizio, Fine: primo, ultimo | Invio: apre | Ba
 hint-grid-tab = Tab, Maiusc + Tab: elemento successivo, precedente, poi i segnalibri, i dispositivi, le cartelle di rete e le cartelle a sinistra
 hint-grid-select = Maiusc + frecce, Maiusc + Inizio, Maiusc + Fine: allarga la selezione | Ctrl + A: seleziona tutto | Lettere: va al nome che comincia così (* per lettere qualsiasi) | Ctrl + I: filtro, solo i nomi che corrispondono | Esc: chiude la casella "Vai a", poi il filtro, poi non copia più niente
 hint-grid-letters = ↓ ↑ con la casella "Vai a" aperta: nome successivo, precedente che corrisponde | Backspace con la casella aperta: toglie una lettera
-hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Ctrl + Maiusc + C: non copia più i selezionati | Ctrl + Z: annulla l'ultimo spostamento o copia di file | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente
+hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copia, taglia, incolla | Ctrl + Maiusc + C: non copia più i selezionati | Ctrl + Z: annulla l'ultimo spostamento o copia di file, o l'ultimo Salva delle pagine di un PDF | F2: rinomina | Ctrl + Maiusc + N: nuova cartella | Canc: elimina | Maiusc + Canc: elimina definitivamente
 hint-grid-images = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + Maiusc + S: salva come | Ctrl + B: converti | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
 # With printing built in (#385, feature `print`): the lists above with Ctrl + P.
 hint-grid-images-print = Ctrl + R, Ctrl + Maiusc + R: ruota a destra, a sinistra | Ctrl + E: modifica immagine | Ctrl + Maiusc + S: salva come | Ctrl + B: converti | Ctrl + P: stampa | Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
@@ -1723,7 +1728,7 @@ hint-grid-bookmarks = ↓ ↑: segnalibro successivo, precedente | Invio: apre
 hint-grid-devices = ↓ ↑: dispositivo successivo, precedente | → ←: mostra, nasconde le sue cartelle | Invio: apre
 hint-grid-network = ↓ ↑: cartella di rete successiva, precedente | Invio: apre
 hint-grid-panel-find = Ctrl + I: filtro, solo i nomi che corrispondono | Esc: chiude il filtro, poi non copia più niente
-hint-grid-panel-files = Ctrl + V: incolla | Ctrl + Z: annulla l'ultimo spostamento o copia di file | Ctrl + Maiusc + N: nuova cartella
+hint-grid-panel-files = Ctrl + V: incolla | Ctrl + Z: annulla l'ultimo spostamento o copia di file, o l'ultimo Salva delle pagine di un PDF | Ctrl + Maiusc + N: nuova cartella
 hint-grid-panel-images = Ctrl + D: trova duplicati | Ctrl + N: nuova immagine
 hint-dup-copies = ↑ ↓: passa da una copia all'altra | Spazio: spunta o toglie la spunta | Clic su un'immagine: la apre nel visore (Esc torna qui, con le spunte)
 hint-dup-other = Tab, Maiusc + Tab: i pulsanti della pagina | F1: guida | Esc: chiude (Invio non elimina)

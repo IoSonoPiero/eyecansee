@@ -21,6 +21,7 @@ pub(super) async fn copy_item(clip: &Clip, to: &Store, item: &Planned, list: Vec
     let merging = src.ends_with('/') && *exists;
     let (mut couples, list) = across::Couples::new(clip, to, item, list);
     let photos = list.len() - sides.len();
+    p.in_order(&list[..photos]);
     let mut copied = Vec::new();
     // The folders whose name the phone does not take: nothing below them is copied.
     let mut without: Vec<String> = Vec::new();

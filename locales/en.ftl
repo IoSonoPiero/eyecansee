@@ -564,6 +564,11 @@ copy-failed-why = { $n ->
     [one] The original stayed where it was.
    *[other] The originals stayed where they were.
 }
+# The same when others in the list are no longer there; $n: without them.
+copy-failed-others-why = { $n ->
+    [one] The other original stayed where it was.
+   *[other] The other originals stayed where they were.
+}
 # After it, when three files in a row that did not arrive whole stopped the paste: those not even tried.
 copy-stopped-not-whole = { $n ->
     [one] The copy stopped after three files in a row did not arrive whole: one more file was not copied.
@@ -1702,7 +1707,7 @@ hint-grid-move = Arrows: move | Home, End: first, last | Enter: open | Backspace
 hint-grid-tab = Tab, Shift + Tab: next, previous item, then the bookmarks, the devices, the network folders and the folders on the left
 hint-grid-select = Shift + arrows, Shift + Home, Shift + End: extend the selection | Ctrl + A: select all | Letters: go to the name that starts with them (* for any letters) | Ctrl + I: filter, only the names that match | Esc: close the "Go to" box, then the filter, then stop copying everything
 hint-grid-letters = ↓ ↑ with the "Go to" box open: next, previous name that matches | Backspace with the box open: take back a letter
-hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Ctrl + Shift + C: stop copying the selected | Ctrl + Z: undo the last move or copy of files | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good
+hint-grid-files = Ctrl + C, Ctrl + X, Ctrl + V: copy, cut, paste | Ctrl + Shift + C: stop copying the selected | Ctrl + Z: undo the last move or copy of files, or the last Save of the pages of a PDF | F2: rename | Ctrl + Shift + N: new folder | Del: delete | Shift + Del: delete for good
 hint-grid-images = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + Shift + S: save as | Ctrl + B: convert | Ctrl + D: find duplicates | Ctrl + N: new image
 # With printing built in (#385, feature `print`): the lists above with Ctrl + P.
 hint-grid-images-print = Ctrl + R, Ctrl + Shift + R: rotate right, left | Ctrl + E: edit image | Ctrl + Shift + S: save as | Ctrl + B: convert | Ctrl + P: print | Ctrl + D: find duplicates | Ctrl + N: new image
@@ -1713,7 +1718,7 @@ hint-grid-bookmarks = ↓ ↑: next, previous bookmark | Enter: open
 hint-grid-devices = ↓ ↑: next, previous device | → ←: show, hide its folders | Enter: open
 hint-grid-network = ↓ ↑: next, previous network folder | Enter: open
 hint-grid-panel-find = Ctrl + I: filter, only the names that match | Esc: close the filter, then stop copying everything
-hint-grid-panel-files = Ctrl + V: paste | Ctrl + Z: undo the last move or copy of files | Ctrl + Shift + N: new folder
+hint-grid-panel-files = Ctrl + V: paste | Ctrl + Z: undo the last move or copy of files, or the last Save of the pages of a PDF | Ctrl + Shift + N: new folder
 hint-grid-panel-images = Ctrl + D: find duplicates | Ctrl + N: new image
 hint-dup-copies = ↑ ↓: move between the copies | Space: tick or untick the copy | Click on an image: open it in the viewer (Esc comes back here, with the ticks)
 hint-dup-other = Tab, Shift + Tab: the buttons of the page | F1: guide | Esc: close (Enter does not delete)

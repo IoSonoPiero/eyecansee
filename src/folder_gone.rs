@@ -604,6 +604,52 @@ pub(crate) mod tests {
         }
     }
 
+    /// D458: of many files being deleted as the stick goes, the same message also says how many were not deleted, with
+    /// the stick's name, whichever comes first, the error or the home folder.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_deletion_on_a_stick_pulled_out_says_how_many_are_left() {
+        use crate::stick::pretend;
+        if own_folder("folder_gone::tests::a_deletion_on_a_stick_pulled_out_says_how_many_are_left") {
+            return;
+        }
+        let texts = [
+            ("en", "The disk was disconnected.\n3 files were not deleted: Made-up stick could not be reached. Try again."),
+            ("it", "Il disco è stato scollegato.\n3 file non sono stati eliminati: Made-up stick non si raggiungeva. Riprova."),
+        ];
+        // One for all the turns: the first disk of a folder is the one looked at (`on_disk`).
+        let go = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        for (lang, said) in texts {
+            for home_first in [false, true] {
+                let (mut h, dir, without) = on_a_stick();
+                h.app.i18n = I18n::new(lang);
+                go.store(false, std::sync::atomic::Ordering::SeqCst);
+                let told = go.clone();
+                // The disk goes only when told: the error waits for it.
+                pretend::on_disk(dir.parent().unwrap(), move |sys| {
+                    crate::test_wait::Wait::within(60).until("the disk told to go", || told.load(std::sync::atomic::Ordering::SeqCst));
+                    pretend::gone_from(sys);
+                });
+                let go = || go.store(true, std::sync::atomic::Ordering::SeqCst);
+                // Below a file, so the system refuses the first.
+                let under = format!("{}/", h.app.files()[0].path);
+                h.app.start_delete(["b.png", "c.png", "d.png"].map(|n| format!("{under}{n}")).to_vec(), Deletion::Permanent);
+                let home = home_said(&h);
+                if home_first {
+                    assert_eq!(unplugged(&mut h, &dir, without), Some(home.clone()));
+                    go();
+                    h.until(|a| a.error.as_ref() != Some(&home), "the error of the deletion");
+                } else {
+                    go();
+                    h.until(|a| a.error.is_some(), "the error of the deletion");
+                    assert_eq!(h.app.error.as_deref(), Some(said));
+                    unplugged(&mut h, &dir, without);
+                }
+                assert_eq!(h.app.error, Some(format!("{said}\n{home}")), "{lang}, home first: {home_first}");
+            }
+        }
+    }
+
     /// The same on a phone and on a server, whose answers come with their place (`Msg::At`) and, once
     /// it was left, were dropped without a word. Still dropped: what is no error or asks a question,
     /// what is of another place left, and all of them once the bar no longer shows that sentence.

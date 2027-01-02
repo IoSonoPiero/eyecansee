@@ -85,6 +85,9 @@ pub struct Progress {
     /// not arrive whole, one after the other, stopped the paste: never tried (D347).
     pub to_come: AtomicUsize,
     pub never_tried: AtomicUsize,
+    /// The files to copy by their paths, in the order they go (`in_order`): those a paste stopped by an
+    /// error did not come to are the last of them, named at the end (`transfer_end::one_count`, CONTI3).
+    pub planned: Mutex<Vec<String>>,
     /// Items answered Skip, their name already there (`skips`): said at the end (#356).
     pub skipped: AtomicUsize,
     /// Folders a move took whole, as a change of place (`renames`): among the files in the copy
@@ -141,6 +144,16 @@ pub struct Progress {
 }
 
 impl Progress {
+    /// The next files to go are those of `list`, in its order: a folder puts each sidecar after its photo
+    /// (`across::Couples`), and `planned` had them as they were read.
+    pub(super) fn in_order(&self, list: &[(String, String, u64)]) {
+        let mut planned = self.planned.lock().unwrap();
+        let next = planned.len().saturating_sub(self.to_come.load(Ordering::Relaxed));
+        for (file, (from, _, _)) in planned[next..].iter_mut().zip(list.iter().filter(|(from, _, _)| !from.ends_with('/'))) {
+            file.clone_from(from);
+        }
+    }
+
     /// Nothing more is written in the `folders`.
     pub(super) async fn folders_done(&self) {
         let folders = std::mem::take(&mut *self.folders.lock().unwrap());

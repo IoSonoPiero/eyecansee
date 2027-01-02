@@ -465,9 +465,10 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
 /// What is to be copied (`lists`, of the items `copies`), added to the renames counted before it, if
 /// any. Counted as the files chosen: a photo with its sidecars is one.
 fn count(copies: &[Planned], lists: &[List], p: &Progress) {
-    let files = lists.iter().zip(copies).flat_map(|(l, c)| &l[..l.len() - c.3.len()]).filter(|(s, _, _)| !s.ends_with('/')).count();
-    p.files_total.fetch_add(files, Ordering::Relaxed);
-    p.to_come.store(files, Ordering::Relaxed);
+    let files: Vec<String> = lists.iter().zip(copies).flat_map(|(l, c)| &l[..l.len() - c.3.len()]).filter(|(s, _, _)| !s.ends_with('/')).map(|(s, _, _)| s.clone()).collect();
+    p.files_total.fetch_add(files.len(), Ordering::Relaxed);
+    p.to_come.store(files.len(), Ordering::Relaxed);
+    *p.planned.lock().unwrap() = files;
     p.total.fetch_add(lists.iter().flatten().filter(|(s, _, _)| !s.ends_with('/')).map(|(_, _, size)| size).sum(), Ordering::Relaxed);
 }
 
