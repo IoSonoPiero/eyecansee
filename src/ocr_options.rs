@@ -180,7 +180,7 @@ impl Tab {
             return warning(ui, &crate::addons_ui::failed_text(i18n, &crate::fault::said("download-no-data-folder", "")));
         };
         if let Some((a, have)) = self.engine.get_or_insert_with(engine_missing) {
-            if let Some(what) = crate::addons_ui::row(ui, (a, have), downloads.get(a.component.kind), i18n, crate::addons_ui::Control::Button) {
+            if let Some(what) = crate::addons_ui::row(ui, (a, have), downloads.get(a.component.kind), i18n, crate::addons_ui::Control::Steady) {
                 downloads.pressed(a.component, what, ui.ctx());
             }
             ui.add_space(8.0);

@@ -19,10 +19,16 @@ const MARK: f32 = 20.0;
 /// Height of the button at the right of a row.
 const BUTTON: f32 = 28.0;
 
+/// Side of the triangle of a download that failed.
+const WARNING: f32 = 14.0;
+
 /// What the right of a row holds: a box to tick (the first-start window) or a button (Options).
 pub(crate) enum Control<'a> {
     Tick(&'a mut bool),
     Button,
+    /// The button, in a card as tall before a download as during and after it: what is under it does not
+    /// move (Options > OCR).
+    Steady,
 }
 
 /// What the button of a row asks.
@@ -132,8 +138,8 @@ fn right(have: &Have, state: &State, control: &Control) -> Right {
     let can = offers(have) && state.idle();
     match control {
         Control::Tick(ticked) if can => Right::Tick(**ticked),
-        Control::Button if can => Right::Button(if *have == Have::Older { "addon-update" } else { "addon-download" }),
-        Control::Button if matches!(state, State::Running(_)) => Right::Button(CANCEL),
+        Control::Button | Control::Steady if can => Right::Button(if *have == Have::Older { "addon-update" } else { "addon-download" }),
+        Control::Button | Control::Steady if matches!(state, State::Running(_)) => Right::Button(CANCEL),
         _ if matches!(state, State::Done) || matches!((state, have), (State::Idle, Have::Downloaded | Have::OnSystem(_))) => Right::Here,
         _ => Right::Nothing,
     }
@@ -153,7 +159,13 @@ pub(crate) fn row(ui: &mut egui::Ui, (a, have): (&Addon, &Have), dl: &Slot, i18n
         _ => crate::theme::card(v),
     };
     let button = if let Right::Button(id) = right { Some((id, i18n.t(id))) } else { None };
-    let room = button.as_ref().map_or(MARK, |(_, text)| crate::theme::hint_width(ui, text));
+    let steady = matches!(control, Control::Steady);
+    let room = if steady {
+        // The widest it can have: the texts at its left wrap in the same way with each.
+        ["addon-download", "addon-update", CANCEL].map(|id| crate::theme::hint_width(ui, &i18n.t(id))).into_iter().fold(MARK, f32::max)
+    } else {
+        button.as_ref().map_or(MARK, |(_, text)| crate::theme::hint_width(ui, text))
+    };
     let card = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.style_mut().interaction.selectable_labels = !matches!(right, Right::Tick(_));
@@ -162,7 +174,7 @@ pub(crate) fn row(ui: &mut egui::Ui, (a, have): (&Addon, &Have), dl: &Slot, i18n
             ui.add_space(4.0);
             ui.vertical(|ui| {
                 ui.set_width(ui.available_width() - room - 12.0);
-                texts(ui, (a, have), &state, i18n);
+                texts(ui, (a, have), &state, i18n, steady);
             });
         });
     });
@@ -201,8 +213,8 @@ fn title(i18n: &I18n, a: &Addon) -> String {
     format!("{} {}", i18n.t(a.name), a.component.shown)
 }
 
-/// Name and size, the line about it, and where it is.
-fn texts(ui: &mut egui::Ui, (a, have): (&Addon, &Have), state: &State, i18n: &I18n) {
+/// Name and size, the line about it, and where it is; `steady`: as tall in every state (`Control::Steady`).
+fn texts(ui: &mut egui::Ui, (a, have): (&Addon, &Have), state: &State, i18n: &I18n, steady: bool) {
     ui.spacing_mut().item_spacing.y = 3.0;
     ui.horizontal(|ui| {
         let bold = egui::FontId::new(14.5, egui::FontFamily::Name(crate::BOLD.into()));
@@ -211,7 +223,20 @@ fn texts(ui: &mut egui::Ui, (a, have): (&Addon, &Have), state: &State, i18n: &I1
         ui.weak(crate::human::size(i18n, a.component.size));
     });
     ui.add(egui::Label::new(i18n.t(a.about)).wrap());
-    status_line(ui, have, state, a.component.size, i18n);
+    if !steady {
+        return status_line(ui, have, state, a.component.size, i18n);
+    }
+    // The room of what it says with no download, which may take two lines, and at least that of a line with
+    // the triangle: all the others are on one.
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let before = idle_text(have, i18n).unwrap_or_else(|| " ".into());
+    let least = ui.painter().layout(before, font, egui::Color32::WHITE, ui.available_width()).size().y.max(WARNING);
+    ui.vertical(|ui| {
+        ui.set_min_height(least);
+        // Else a row with the triangle is as tall as one of buttons.
+        ui.spacing_mut().interact_size.y = 0.0;
+        status_line(ui, have, state, a.component.size, i18n);
+    });
 }
 
 /// The box to tick: the accent with a white check when ticked.
@@ -250,16 +275,26 @@ pub(crate) fn failed_text(i18n: &I18n, e: &str) -> String {
 
 /// Under the line about it: the progress, the error of the last try, or where it is.
 fn status_line(ui: &mut egui::Ui, have: &Have, state: &State, total: u64, i18n: &I18n) {
-    let text = match (state, have) {
-        (State::Running(done), _) => return progress_line(ui, *done, total, i18n),
-        (State::Failed(e), _) => return failed_line(ui, e, i18n),
-        (State::Done, _) | (State::Idle, Have::Downloaded) => i18n.t("addon-downloaded"),
-        (State::Idle, Have::Missing) => return,
-        (State::Idle, Have::Older) => i18n.t("addon-older"),
-        (State::Idle, Have::OnSystem(version)) => i18n.t_args("addon-on-system", &[("version", version)]),
-        (State::Idle, Have::SystemOnly) => i18n.t("addon-system-only"),
+    let text = match state {
+        State::Running(done) => return progress_line(ui, *done, total, i18n),
+        State::Failed(e) => return failed_line(ui, e, i18n),
+        State::Done => idle_text(&Have::Downloaded, i18n),
+        State::Idle => idle_text(have, i18n),
     };
-    ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
+    if let Some(text) = text {
+        ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
+    }
+}
+
+/// Where it is, with no download; `None`: nowhere.
+fn idle_text(have: &Have, i18n: &I18n) -> Option<String> {
+    Some(match have {
+        Have::Missing => return None,
+        Have::Downloaded => i18n.t("addon-downloaded"),
+        Have::Older => i18n.t("addon-older"),
+        Have::OnSystem(version) => i18n.t_args("addon-on-system", &[("version", version)]),
+        Have::SystemOnly => i18n.t("addon-system-only"),
+    })
 }
 
 /// A download under way: the bar and how far it is, on one line (the row as tall as one that is
@@ -283,7 +318,7 @@ fn failed_line(ui: &mut egui::Ui, e: &str, i18n: &I18n) {
     // As every message inside a window: the bar's small triangle and the theme's text, never
     // red (Piero, 20/11).
     ui.horizontal(|ui| {
-        crate::theme::warning_icon(ui, 14.0);
+        crate::theme::warning_icon(ui, WARNING);
         crate::theme::one_line(ui, &text, &text);
     });
 }

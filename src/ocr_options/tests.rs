@@ -545,6 +545,36 @@ fn the_engine_is_offered_while_it_is_missing() {
     assert!(h.visible("Cerca una lingua…"));
 }
 
+/// The row of the engine is as tall before, during and after its download, and when it fails: the list under
+/// it stays where it is, with a click on its way to it. None on a system that has no engine yet.
+#[test]
+fn the_list_stays_under_the_engine() {
+    let Some(c) = crate::component::OCR else { return };
+    let a = crate::component::addons().into_iter().find(|a| a.component.kind == c.kind).unwrap();
+    let (l, _release) = made_up("tab-still");
+    let mut s = Screen::open(l.including_day_1());
+    let download = |done, result| {
+        let d = Download::default();
+        d.done.store(done, Ordering::Relaxed);
+        *d.result.lock().unwrap() = result;
+        Some(Arc::new(d))
+    };
+    for (have, lang, width) in [Have::Missing, Have::Older].into_iter().flat_map(|h| ["it", "en"].map(|l| (h.clone(), l))).flat_map(|(h, l)| [572.0, 520.0].map(|w| (h.clone(), l, w))) {
+        s.i18n = I18n::new(lang);
+        s.width = width;
+        s.tab.engine = Some(Some((a, have.clone())));
+        // Made up: not begun, at its first byte, nearly all, here, failed.
+        let states = [None, download(0, None), download(c.size - 1, None), download(c.size, Some(Ok(()))), download(1, Some(Err("made up".into())))];
+        let tops = states.map(|slot| {
+            s.downloads.ocr = slot;
+            s.frame(Vec::new());
+            s.frame(Vec::new());
+            s.center(&s.i18n.t("opt-ocr-search")).y
+        });
+        assert!(tops.iter().all(|top| *top == tops[0]), "{have:?}, {lang}, {width}: the list moved, {tops:?}");
+    }
+}
+
 /// The longest names are whole, on more lines in a page too narrow for them, in their column and apart
 /// from each other; also as alphabets among the languages already here.
 #[test]
