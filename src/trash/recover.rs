@@ -153,7 +153,8 @@ impl Store {
             // A file a paste put aside is the newer original: it takes the name before a save's.
             let there = |end| hidden_there(&names, original, end).is_some();
             let aside = there(ASIDE);
-            let waiting = aside || there(OLD);
+            // Whichever of them the disk lists first.
+            let waiting = aside || there(OLD) || there(MOVING);
             let r = if own.ends_with(INPLACE) && names.contains(original) {
                 let Some(r) = self.copy_again(path, &format!("{dir}{original}")).await else { continue };
                 r
