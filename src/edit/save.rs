@@ -24,8 +24,10 @@ pub enum Depth {
     Kept,
     /// 16 bits per colour (a RAW, a 16-bit TIFF…) in a format of 8 (JPEG…).
     To8Bits,
-    /// Floating point (OpenEXR, Radiance HDR) in 16 bits: what is brighter than white is cut.
+    /// Floating point (a TIFF, a JPEG XL) in 16 bits: what is brighter than white is cut.
     HdrCut,
+    /// OpenEXR, Radiance HDR and PFM in 16 bits: what is brighter than white is made less bright (LN-C5).
+    HdrDimmed,
 }
 
 /// A save as the tests look at it: the file made (`save_keeping`) and what the Save window said
@@ -144,7 +146,11 @@ pub fn plan_keeping(doc: &Doc, original: &Original, bytes: &[u8], name: &str, wo
     let lossy = matches!(format, Format::Jpeg | Format::Avif | Format::Gif) || (format == Format::Webp && !crate::save_back::lossless_webp(bytes));
     let ext = if same.is_some() { None } else { Some(format.ext()) };
     let meta_left_out = left_out(doc, original, format, keep);
-    Ok(Plan { name: copy_name(name, ext, word, taken), format, lossy, depth: depth(float, deep, format), data: None, hdr_lost: hdr, beyond: Beyond::of(bytes, name, false), meta_left_out })
+    let depth = match depth(float, deep, format) {
+        Depth::HdrCut if crate::decode::light::is(bytes) => Depth::HdrDimmed,
+        depth => depth,
+    };
+    Ok(Plan { name: copy_name(name, ext, word, taken), format, lossy, depth, data: None, hdr_lost: hdr, beyond: Beyond::of(bytes, name, false), meta_left_out })
 }
 
 /// What the `format` file of `doc` goes without of the original (`Original::left_out`): of its metadata
@@ -288,6 +294,8 @@ pub fn for_save_as(doc: &Doc, original: &Original, file: Option<std::sync::Arc<V
     if edited {
         o.samsung_tail = None;
     }
+    // Only turned, the values over white of its file go into another that holds them (LN-C5).
+    o.scene = original.scene.clone().map(|(file, _)| (file, (!edited).then_some(doc.turn)));
     let source = file.and_then(|f| crate::ultrahdr::Source::of(f, vec![doc.edit()], holes));
     o.hdr = source.map(|s| std::sync::Arc::new(s.sized(doc.scale.map(|s| (s.w, s.h))).beside(o.sidecar.clone()).changed(edited)));
     o

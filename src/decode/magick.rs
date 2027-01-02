@@ -204,8 +204,13 @@ pub(super) fn magick_reads() -> Vec<String> {
 
 /// Universal fallback. Recognises the format from the content: formats without a signature
 /// (e.g. TGA) only get here if their dedicated decoder already exists.
-#[cfg(feature = "magick")]
 pub(super) fn magick(bytes: &[u8], format: Option<&str>) -> Result<DynamicImage> {
+    values(bytes, format).map(|(img, light)| if light { super::light::shown(img) } else { img })
+}
+
+/// The picture of `magick`, and whether its values are amounts of light, not yet as shown (`light`).
+#[cfg(feature = "magick")]
+pub(super) fn values(bytes: &[u8], format: Option<&str>) -> Result<(DynamicImage, bool)> {
     magick_door(bytes)?;
     if format.is_none() && !MAGICK_POLICY.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("ImageMagick: not used by the content without its policy".into());
@@ -213,7 +218,7 @@ pub(super) fn magick(bytes: &[u8], format: Option<&str>) -> Result<DynamicImage>
     if let Some((flat, orientation)) = crate::tiff_file::without_orientation(bytes) {
         let mut img = magick(&flat, format)?;
         img.apply_orientation(orientation);
-        return Ok(img);
+        return Ok((img, false));
     }
     let mut wand = magick_read(bytes, format)?;
     // Files with several images (GIF, MNG, layered PSD): the first is shown. An XCF gives one
@@ -227,8 +232,17 @@ pub(super) fn magick(bytes: &[u8], format: Option<&str>) -> Result<DynamicImage>
     }
     wand.auto_orient();
     let (w, h) = (wand.get_image_width(), wand.get_image_height());
+    // Of these its 8 bits, cut at white, are not what is shown; a row at a time, in numbers twice as long.
+    if wand.get_image_format().is_ok_and(|f| matches!(&*f, "EXR" | "HDR" | "PFM")) {
+        let mut data = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            let row = wand.export_image_pixels_double(0, y as isize, w, 1, "RGBA").ok_or("ImageMagick: pixel export failed")?;
+            data.extend(row.iter().map(|v| *v as f32));
+        }
+        return Ok((DynamicImage::ImageRgba32F(image::ImageBuffer::from_raw(w as u32, h as u32, data).ok_or("ImageMagick: buffer")?), true));
+    }
     let data = wand.export_image_pixels(0, 0, w, h, "RGBA").ok_or("ImageMagick: pixel export failed")?;
-    Ok(DynamicImage::ImageRgba8(RgbaImage::from_raw(w as u32, h as u32, data).ok_or("ImageMagick: buffer")?))
+    Ok((DynamicImage::ImageRgba8(RgbaImage::from_raw(w as u32, h as u32, data).ok_or("ImageMagick: buffer")?), false))
 }
 
 /// The pictures of the file as ImageMagick reads them, after their size is checked (`magick_size`).
@@ -333,6 +347,6 @@ pub fn magick_meta(_: &[u8]) -> crate::meta_write::Extra {
 
 // Builds without ImageMagick (feature `magick`): a file recognised from its content gives this error.
 #[cfg(not(feature = "magick"))]
-pub(super) fn magick(_: &[u8], _: Option<&str>) -> Result<DynamicImage> {
+pub(super) fn values(_: &[u8], _: Option<&str>) -> Result<(DynamicImage, bool)> {
     Err("ImageMagick: not included in this build".into())
 }

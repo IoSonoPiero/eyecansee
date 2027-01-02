@@ -8,6 +8,7 @@
 //! Reads: one connection per thread (WAL, in parallel). Writes: a single thread, in batches.
 
 mod here;
+mod redone;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -196,7 +197,8 @@ fn create(conn: &Connection) -> rusqlite::Result<()> {
             id INTEGER PRIMARY KEY CHECK (id = 0),
             bytes INTEGER NOT NULL
         );",
-    )
+    )?;
+    redone::redone(conn)
 }
 
 /// Keeps the most recently used thumbnails as long as the total fits in `limit` bytes.
@@ -963,6 +965,24 @@ mod tests {
         // And again: nothing changes.
         create(&conn).unwrap();
         assert_eq!((count("thumbs"), count("info")), (1, 0));
+    }
+
+    /// LN-C5: the thumbnails of OpenEXR, Radiance HDR and PFM pictures an older version made, too dark, go
+    /// at the first opening, and no other; those made since stay.
+    #[test]
+    fn thumbnails_of_formats_now_shown_otherwise_are_made_again() {
+        let conn = Connection::open_in_memory().unwrap();
+        create(&conn).unwrap();
+        // As an older version left it.
+        conn.pragma_update(None, "user_version", 0).unwrap();
+        let add = |path: &str| conn.execute("INSERT OR REPLACE INTO thumbs VALUES ('made up://', ?1, 10, 'm', 0, x'00')", [path]).unwrap();
+        let paths = || conn.prepare("SELECT path FROM thumbs ORDER BY path").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<Vec<String>, _>>().unwrap();
+        ["a.exr", "b/C.EXR", "d.hdr", "e.PFM", "f.jpg", "g.exr.png", "hdr", "i.xexr"].into_iter().for_each(|p| assert_eq!(add(p), 1));
+        create(&conn).unwrap();
+        assert_eq!(paths(), ["f.jpg", "g.exr.png", "hdr", "i.xexr"]);
+        add("a.exr");
+        create(&conn).unwrap();
+        assert!(paths().contains(&"a.exr".to_string()), "gone again at each opening");
     }
 
     /// The details of a file kept with its thumbnail: read back for that version of the file only,

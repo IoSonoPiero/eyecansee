@@ -225,7 +225,10 @@ impl App {
         }
         match s.depth {
             Depth::To8Bits => ids.push(if over { "edit-over-loss-8bit" } else { "edit-loss-8bit" }),
-            Depth::HdrCut => ids.push(if over { "edit-over-loss-hdr" } else { "edit-loss-hdr" }),
+            // Words true of a copy too, whatever its format.
+            Depth::HdrCut => ids.push("edit-over-loss-hdr"),
+            // Never over the original, which is none of the formats written back: a copy in PNG.
+            Depth::HdrDimmed => ids.push("edit-loss-hdr"),
             Depth::Kept => {}
         }
         if s.hdr_lost {

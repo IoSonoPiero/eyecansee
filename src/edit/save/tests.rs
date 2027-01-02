@@ -225,6 +225,7 @@ fn format_and_name() {
         ("a.psd", false, true, Format::Png),
         ("a.exr", true, false, Format::Png),
         ("a.hdr", true, false, Format::Png),
+        ("a.pfm", true, false, Format::Png),
         ("a.tga", false, true, Format::Png),
     ] {
         assert_eq!(target(Format::of_file(name), float, transparent), format, "{name} {float} {transparent}");
@@ -264,17 +265,25 @@ fn sixteen_bits_kept() {
     }
 }
 
-/// OpenEXR becomes PNG at 16 bits, and the Save window will say that above white is cut.
+/// OpenEXR becomes PNG at 16 bits, as it is seen, and the Save window will say that above white is made
+/// less bright; of another picture in floats (a TIFF) that it is cut.
 #[test]
 fn exr_to_png_16() {
-    let img = DynamicImage::ImageRgb32F(image::ImageBuffer::from_pixel(20, 10, Rgb([0.5f32, 0.25, 2.0])));
+    let img = DynamicImage::ImageRgb32F(image::ImageBuffer::from_fn(20, 10, |x, _| Rgb([if x < 10 { 0.5f32 } else { 2.0 }; 3])));
+    let mut exr = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut exr, image::ImageFormat::OpenExr).unwrap();
+    let mut tiff = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut tiff, image::ImageFormat::Tiff).unwrap();
     let mut doc = Doc::new(20, 10, None);
     doc.objects.push(obj(Shape::Line(Pt::new(-5.0, 0.0), Pt::new(5.0, 0.0), None), Style::default()));
-    let out = saved(&file(&img, Format::Exr, false), "a.exr", &doc);
-    assert_eq!((out.name.as_str(), out.depth), ("a (edited).png", Depth::HdrCut));
+    let out = saved(tiff.get_ref(), "a.tif", &doc);
+    assert_eq!((out.name.as_str(), out.depth), ("a (edited).tif", Depth::HdrCut));
+    let out = saved(exr.get_ref(), "a.exr", &doc);
+    assert_eq!((out.name.as_str(), out.depth), ("a (edited).png", Depth::HdrDimmed));
     let back = crate::decode::decode_full(&out.data, &out.name).unwrap();
     let DynamicImage::ImageRgb16(b) = &back else { panic!("{:?}", back.color()) };
-    assert_eq!(b.get_pixel(1, 1).0, [32768, 16384, 65535]);
+    // The greys 188 and 255 of 8 bits.
+    assert_eq!([b.get_pixel(1, 1).0, b.get_pixel(18, 1).0].map(|p| p.map(|v| (f32::from(v) / 257.0).round())), [[188.0; 3], [255.0; 3]]);
 }
 
 /// Only quarter turns: the viewer's Save, a JPEG without re-encoding. Animations are refused.
