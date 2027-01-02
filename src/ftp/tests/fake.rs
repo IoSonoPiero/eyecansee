@@ -132,7 +132,8 @@
 //!   `/down/`, in `/bin-gone/`, nor is that of a sidecar in `/bin-pair/` (`r.CR2`, `r.CR2.xmp`);
 //!   in `/bin-link/` (refused as in `/bin-no/`; `DOTLESS`) and `/bin-link-ok/` `x.jpg` is a link to a folder;
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
-//!   implemented"; it lists `b.jpg` and `two/`;
+//!   implemented"; it lists `b.jpg` and `two/`. So in `/nosize-xmp/` (SIDFTP): `s.jpg` and `big.jpg`,
+//!   each with its `.xmp`, whose contents a test sends;
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
 //!   server closes the connection, as one closes an idle connection after its time; the SIZE of
 //!   `/mute.jpg` closes it without an answer; the SIZE of `/meet.jpg` is answered only once the
@@ -494,6 +495,11 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("rb-off/.EyeCanSee-trash", "zz.jpg", Kind::File(PHOTO)),
     ("", "nosize", Kind::Dir),
     ("nosize", "b.jpg", Kind::File(PHOTO)),
+    ("", "nosize-xmp", Kind::Dir),
+    ("nosize-xmp", "s.jpg", Kind::File(PHOTO)),
+    ("nosize-xmp", "s.jpg.xmp", Kind::File(b"")),
+    ("nosize-xmp", "big.jpg", Kind::File(PHOTO)),
+    ("nosize-xmp", "big.jpg.xmp", Kind::File(b"")),
     ("", "syn", Kind::Dir),
     ("syn", "keep", Kind::Dir),
     ("syn/keep", "target", Kind::Dir),

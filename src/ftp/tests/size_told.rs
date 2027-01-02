@@ -21,6 +21,31 @@ fn a_sidecar_follows_its_photo_without_size() {
     assert!(following(vec![b' '; crate::sidecar::MAX as usize + 2]).is_empty());
 }
 
+/// SIDFTP: so there the stars and the development of a photo's `.xmp` are read, and what is kept of the
+/// photo is read again when the `.xmp` changes; one larger than any sidecar is none.
+#[test]
+fn a_sidecar_is_read_without_size() {
+    let (s, seen) = server(VSFTPD);
+    let (rt, op) = (tokio::runtime::Runtime::new().unwrap(), Store::Ftp(s));
+    // Made up.
+    let send = |name: &str, xmp: Vec<u8>| seen.stored.lock().unwrap().insert(format!("/nosize-xmp/{name}"), xmp);
+    let xmp = |stars: &str| format!(r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><made-up stars="{stars}"/></x:xmpmeta>"#).into_bytes();
+    send("s.jpg.xmp", xmp("3"));
+    let found = rt.block_on(crate::sidecar::read(&op, "nosize-xmp/s.jpg")).map(|s| (s.name, s.xmp));
+    assert_eq!(found, Some(("s.jpg.xmp".to_string(), xmp("3"))));
+    let key = |photo: &str| rt.block_on(crate::sidecar::key(&op, photo));
+    let before = key("nosize-xmp/s.jpg");
+    assert!(before.starts_with(&format!("xmp s.jpg.xmp {} ", xmp("3").len())), "{before}");
+    send("s.jpg.xmp", xmp("three"));
+    assert_ne!(key("nosize-xmp/s.jpg"), before);
+
+    let mut big = xmp("3");
+    big.resize(crate::sidecar::MAX as usize + 2, b' ');
+    send("big.jpg.xmp", big);
+    assert!(rt.block_on(crate::sidecar::read(&op, "nosize-xmp/big.jpg")).is_none());
+    assert_eq!(key("nosize-xmp/big.jpg"), "");
+}
+
 #[test]
 fn a_file_asked_without_its_folder() {
     let (s, seen) = server(VSFTPD);
