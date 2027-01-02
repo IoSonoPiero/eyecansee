@@ -572,7 +572,7 @@ impl App {
     /// The address the place shown starts with (`under`): the server's or the phone's, the top of the
     /// share, or where the disk was mounted when its folder opened (a drive on Windows). Nothing is
     /// asked of the place, which may be gone.
-    fn place_root(&self) -> String {
+    pub(crate) fn place_root(&self) -> String {
         if self.base.contains("://") {
             return self.base.clone();
         }

@@ -99,7 +99,7 @@ impl Sent {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
+pub(super) mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
@@ -124,15 +124,17 @@ mod tests {
     }
 
     /// "work/", its trash next to it, on a disk of `kind`.
-    struct Disk {
-        run: PathBuf,
+    pub(in crate::loader) struct Disk {
+        pub(in crate::loader) run: PathBuf,
         op: Store,
         rt: tokio::runtime::Runtime,
     }
 
     impl Disk {
-        fn of(kind: &'static str, stick: bool) -> Self {
+        pub(in crate::loader) fn of(kind: &'static str, stick: bool) -> Self {
             let run = guard();
+            // What a stick pulled out in the phase before left (`stick::pretend::pull`).
+            let _ = (std::fs::remove_file(run.join("work")), std::fs::remove_dir_all(run.join("work.away")));
             crate::crypt::pretend::mount(&run, kind);
             if stick {
                 crate::stick::pretend::plug(&run);
@@ -146,7 +148,7 @@ mod tests {
         }
 
         /// `names` made anew, and an empty trash.
-        fn with(&self, names: &[&str]) {
+        pub(in crate::loader) fn with(&self, names: &[&str]) {
             for d in ["files", "info"] {
                 std::fs::remove_dir_all(self.run.join("data/Trash").join(d)).unwrap();
                 std::fs::create_dir(self.run.join("data/Trash").join(d)).unwrap();
@@ -157,11 +159,16 @@ mod tests {
 
         /// `names` deleted by the loader: what is told of each, in order, "" for one deleted.
         fn deleted(&self, names: &[&str], stop: &Arc<AtomicBool>) -> Vec<(String, String)> {
+            self.deleted_as(names, Deletion::SystemTrash, stop)
+        }
+
+        /// `deleted`, as `how` says.
+        pub(in crate::loader) fn deleted_as(&self, names: &[&str], how: Deletion, stop: &Arc<AtomicBool>) -> Vec<(String, String)> {
             let (tx, rx) = channel();
-            let items = names.iter().map(|n| (n.to_string(), Deletion::SystemTrash)).collect();
+            let items = names.iter().map(|n| (n.to_string(), how)).collect();
             let (ctx, run) = (eframe::egui::Context::default(), Run::default());
             let work = super::super::delete::delete_items(&self.op, "test://", items, &tx, &ctx, &run);
-            self.rt.block_on(system::stopped_by(stop.clone(), work));
+            self.rt.block_on(system::stopped_by(stop.clone(), crate::source::fat_names::together(work)));
             drop(tx);
             let told = |m| match m {
                 Msg::At(_, m) => match *m {
@@ -208,7 +215,7 @@ mod tests {
     }
 
     /// The same steps as one after the other on an internal FAT32 or exFAT, on any other internal disk, and on a stick
-    /// that is neither, or is reached through FUSE.
+    /// that is neither, or is reached through FUSE; on a stick that is neither the disk is written once after them (D458).
     #[test]
     fn on_other_disks_nothing_changes() {
         const DISKS: [(&str, bool); 6] = [("vfat", false), ("exfat", false), ("ext4", false), ("btrfs", false), ("ext4", true), ("fuseblk", true)];
@@ -216,7 +223,10 @@ mod tests {
             return;
         }
         let (kind, stick) = DISKS[crate::audit_family_1::phase().parse::<usize>().unwrap()];
-        let (ours, each) = Disk::of(kind, stick).both(&["a.jpg", "b.jpg", "c.jpg"]);
+        let (mut ours, each) = Disk::of(kind, stick).both(&["a.jpg", "b.jpg", "c.jpg"]);
+        if (kind, stick) == ("ext4", true) {
+            assert_eq!(ours.pop().as_deref(), Some("left work"), "{ours:?}");
+        }
         assert_eq!(ours, each, "{kind}, a stick: {stick}");
         assert!(ours.iter().any(|s| s.contains("c.jpg")), "{kind}, a stick: {stick}: {ours:?}");
     }

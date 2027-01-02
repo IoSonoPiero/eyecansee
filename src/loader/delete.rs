@@ -1,16 +1,20 @@
 //! The loader's deletions: the check of folders about to be deleted for what the grid does not
 //! show, and the items deleted one after the other, each its own way.
 
+use std::collections::VecDeque;
+use std::iter::{empty, once};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
 
 use eframe::egui::Context;
 
+use super::delete_together::Sent;
+use super::delete_told::{Told, file};
 use super::trash_folders::{self, drop_left_trash, trash_contents};
 use super::{Loader, Msg, at};
+use crate::sidecar_follow::Folders;
 use crate::source::{self, Store};
-use crate::thumbcache;
 use crate::trash::system;
 
 impl Loader {
@@ -44,86 +48,105 @@ impl Loader {
 }
 
 /// The work of `Loader::delete`, item after item. A trash left empty goes; asked once when its
-/// items end, not after each, which was a listing of the trash for each (audit 28/11, R9).
+/// items end, not after each, which was a listing of the trash for each (audit 28/11, R9). On a disk that
+/// is pulled out the items are told a little later (`delete_told`).
 pub(super) async fn delete_items(op: &Store, base: &str, items: Vec<(String, source::Deletion)>, tx: &Sender<Msg>, ctx: &Context, run: &trash_folders::Run) {
-    let mut folders = crate::sidecar_follow::Folders::new();
-    let (mut left, mut items, mut sent) = (None, std::collections::VecDeque::from(items), super::delete_together::Sent::default());
+    let mut told = Told::new(op, base, tx, items.len() > 1);
+    let (mut folders, mut left, mut items, mut sent) = (Folders::new(), None, VecDeque::from(items), Sent::default());
     'all: loop {
         sent.next(op, &mut items, &mut folders, run).await;
         let Some((path, how)) = items.pop_front() else { break };
-        // Emptying a trash: the folder, if it is there at all, before Android's trashed files of its
-        // folder, as something put in the trash meanwhile would go with it. Told after them
-        // (`last`): the window leaves the trash then and reads the folder, which between two
-        // deletions blocked a phone on Windows for minutes (#437).
         let emptying = source::is_trash(&path);
-        let mut missing = false;
-        let mut items = vec![path];
-        if emptying {
-            let (exists, android) = trash_contents(op, &items[0]).await;
-            // Counted before any is told: the folder is read again once all are told (AE).
-            if !android.is_empty() {
-                let _ = tx.send(at(base, Msg::Deleting(android.len())));
-            }
-            // The names `sidecar_follow` asks for, read now: not after the folder is deleted (#437).
-            let parent = source::parent(&items[0]);
-            if exists && android.iter().any(|p| !crate::sidecar::names(p).is_empty()) && let Ok(names) = op.names(&parent).await {
-                folders.insert(parent, names);
-            }
-            missing = !exists;
-            items.splice(if exists { 1..1 } else { 0..0 }, android);
-        }
-        let (n, mut last) = (items.len(), None);
-        for (i, path) in items.into_iter().enumerate() {
+        let (own, missing) = if emptying { emptied(op, base, path, tx, &mut folders).await } else { (vec![path], false) };
+        let (n, mut last) = (own.len(), None);
+        for (i, path) in own.into_iter().enumerate() {
             let trash = source::trash_of(&path);
+            let rest = items.iter().map(|(p, _)| file(p));
             if left.as_ref().is_some_and(|t| *t != trash) {
+                if !told.now(once(file(&path)).chain(rest.clone())).await {
+                    break 'all;
+                }
                 drop_left_trash(op, base, &mut left, tx).await;
             }
-            // What a Restore all read is no longer true (`trash_folders::Run`).
-            let mut restoring = run.lock().await;
-            let r = if let Some(r) = sent.take(&path) {
-                r
-            } else if system::stop().load(Ordering::Relaxed) {
-                Err(("error-detail", system::STOPPED.to_string()))
-            } else if missing && source::is_trash(&path) {
-                Ok(())
-            } else {
-                crate::sidecar_follow::delete(op, &path, how, &mut folders).await
-            };
-            restoring.clear();
-            drop(restoring);
+            let (waits, r) = deleted(op, (&path, how, missing), &mut told, &mut sent, &mut folders, run).await;
             // The end of an emptying has its own words, as they were (D440).
-            let r = if emptying { r } else { crate::stick::undone(op, &path, r).await };
-            let (failed, stop) = (r.is_err(), !goes_on(&r));
-            if failed {
-                // Before the error, as when it was asked after each item.
-                drop_left_trash(op, base, &mut left, tx).await;
-            } else {
-                thumbcache::delete(base, &path);
-            }
-            let wait = !failed && i + 1 < n && source::is_trash(&path);
-            if wait {
-                let _ = tx.send(at(base, Msg::Emptied(path.clone())));
-            }
-            let m = at(base, Msg::Deleted(path, how, r));
-            if wait {
-                last = Some(m);
-            } else {
-                let _ = tx.send(m);
-            }
-            if !failed && !emptying && source::is_trash(&trash) {
+            let r = match r {
+                Ok(()) if emptying && waits && i + 1 == n => told.on_disk().await,
+                r if emptying => r,
+                r => crate::stick::undone(op, &path, r).await,
+            };
+            if r.is_ok() && !emptying && source::is_trash(&trash) {
                 left = Some(trash);
             }
-            ctx.request_repaint();
-            if stop {
-                break 'all;
+            if r.is_ok() && !emptying && waits {
+                if told.later(path, how) && !told.now(rest).await {
+                    break 'all;
+                }
+            } else if r.is_ok() && i + 1 < n && source::is_trash(&path) {
+                let _ = tx.send(at(base, Msg::Emptied(path.clone())));
+                last = Some(path);
+            } else {
+                let stop = !goes_on(&r);
+                if r.is_err() {
+                    // Before the error, as when it was asked after each item.
+                    if !told.now(once(file(&path)).chain(rest.clone())).await {
+                        break 'all;
+                    }
+                    drop_left_trash(op, base, &mut left, tx).await;
+                }
+                told.tell(path, how, r, rest);
+                if stop {
+                    break 'all;
+                }
             }
+            ctx.request_repaint();
         }
-        if let Some(m) = last {
-            let _ = tx.send(m);
+        if let Some(path) = last {
+            told.tell(path, how, Ok(()), empty());
         }
     }
+    told.now(empty()).await;
     drop_left_trash(op, base, &mut left, tx).await;
     ctx.request_repaint();
+}
+
+/// What goes with the emptying of `trash`, and whether that folder is not there. The folder, if it is there at
+/// all, before Android's trashed files of its folder, as something put in the trash meanwhile would go with it. Told
+/// after them (`last` of `delete_items`): the window leaves the trash then and reads the folder, which between two
+/// deletions blocked a phone on Windows for minutes (#437).
+async fn emptied(op: &Store, base: &str, trash: String, tx: &Sender<Msg>, folders: &mut Folders) -> (Vec<String>, bool) {
+    let (exists, android) = trash_contents(op, &trash).await;
+    // Counted before any is told: the folder is read again once all are told (AE).
+    if !android.is_empty() {
+        let _ = tx.send(at(base, Msg::Deleting(android.len())));
+    }
+    // The names `sidecar_follow` asks for, read now: not after the folder is deleted (#437).
+    let parent = source::parent(&trash);
+    if exists && android.iter().any(|p| !crate::sidecar::names(p).is_empty()) && let Ok(names) = op.names(&parent).await {
+        folders.insert(parent, names);
+    }
+    let mut own = vec![trash];
+    own.splice(if exists { 1..1 } else { 0..0 }, android);
+    (own, !exists)
+}
+
+/// The item `path` deleted as `how` says, or with others before (`sent`); `missing`: the trash emptied is not there.
+/// With it, whether it waits for its disk to be told (`Told::waits`).
+async fn deleted(op: &Store, (path, how, missing): (&str, source::Deletion, bool), told: &mut Told<'_>, sent: &mut Sent, folders: &mut Folders, run: &trash_folders::Run) -> (bool, Result<(), source::Error>) {
+    // What a Restore all read is no longer true (`trash_folders::Run`).
+    let mut restoring = run.lock().await;
+    let waits = told.waits(path, how).await;
+    let r = if let Some(r) = sent.take(path) {
+        r
+    } else if system::stop().load(Ordering::Relaxed) {
+        Err(("error-detail", system::STOPPED.to_string()))
+    } else if missing && source::is_trash(path) {
+        Ok(())
+    } else {
+        crate::sidecar_follow::delete(op, path, how, folders).await
+    };
+    restoring.clear();
+    (waits, r)
 }
 
 /// Whether a deletion goes on after an item's result `r`: done, or cancelled in Windows' own

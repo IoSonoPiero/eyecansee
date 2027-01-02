@@ -70,6 +70,16 @@ impl Steps {
 /// After the raw text of an error whose disk is no longer there (`told`), for `fault::recognise`.
 pub(crate) const GONE: &str = " [its disk is no longer there]";
 
+/// `GONE` of a deletion of many files, with how many of them were not deleted (`how_many`).
+pub(crate) fn not_deleted(files: usize) -> String {
+    format!("{files} not deleted{GONE}")
+}
+
+/// The number in a text of `not_deleted`.
+pub(crate) fn how_many(e: &str) -> Option<usize> {
+    e.strip_suffix(GONE)?.strip_suffix(" not deleted")?.parse().ok()
+}
+
 /// The text `e` of a write of `file` that failed, with `GONE` after it when the disk was unplugged.
 /// Linux says only "input/output error" of a stick pulled out (EIO, a real one on Fedora 45, 27/12),
 /// the same as of a disk that fails (`unsure`): asked here, where the whole path is known, for as long

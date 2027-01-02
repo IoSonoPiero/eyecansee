@@ -517,6 +517,23 @@ fn many_deleted_for_good_are_written_off_together() {
     assert!((2..names.len()).contains(&written), "written {written} times");
 }
 
+/// D458: names that could not be written off the disk are said to who asks, also of the items let go before, and once.
+#[test]
+fn names_not_written_off_are_said() {
+    let s = stick("for-good-refused");
+    for n in 0..super::going::MOST {
+        std::fs::write(s.dir.join(format!("stick/b/{n:03}.jpg")), "made up").unwrap();
+    }
+    steps::never(&s.dir, "disk", libc::EIO);
+    let asked = s.rt.block_on(super::together(async {
+        for n in 0..super::going::MOST {
+            s.op.delete(&format!("stick/b/{n:03}.jpg"), Deletion::Permanent).await.unwrap();
+        }
+        [(); 2].map(|()| super::going().flush().map_err(|e| e.raw_os_error()))
+    }));
+    assert_eq!(asked, [Err(Some(libc::EIO)), Ok(())]);
+}
+
 /// The clusters of a new file are all taken before its name has them: when the table is written the file has its whole
 /// size, also in one piece, which its writer keeps until the end. Its bytes are the ones given.
 #[test]

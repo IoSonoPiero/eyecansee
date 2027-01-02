@@ -22,9 +22,9 @@ use std::path::{Path, PathBuf};
 mod going;
 #[cfg(target_os = "linux")]
 pub(crate) use going::held;
-pub(crate) use going::{Going, going, together};
+pub(crate) use going::{Going, Left, going, together};
 
-/// Elsewhere than on Linux nothing is held as it is deleted.
+/// Elsewhere than on Linux nothing is held as it is deleted, nor waited for.
 #[cfg(not(target_os = "linux"))]
 mod going {
     #[derive(Default)]
@@ -33,6 +33,22 @@ mod going {
     impl Going {
         pub(crate) fn delete(&self, _: &std::path::Path, _: bool) -> Option<std::io::Result<()>> {
             None
+        }
+
+        pub(crate) fn flush(&self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    pub(crate) struct Left;
+
+    impl Left {
+        pub(crate) fn of(_: &std::path::Path, _: bool) -> Option<Self> {
+            None
+        }
+
+        pub(crate) fn off(&self) -> std::io::Result<()> {
+            Ok(())
         }
     }
 
@@ -197,14 +213,7 @@ pub(crate) fn names_on_disk(dir: &Path) -> std::io::Result<()> {
     #[cfg(test)]
     let all = all && crate::crypt::pretend::said(dir).is_none();
     if all {
-        let folder = std::fs::File::open(dir)?;
-        // SAFETY: a folder open for the call.
-        if unsafe { libc::syncfs(std::os::fd::AsRawFd::as_raw_fd(&folder)) } != 0 {
-            let e = std::io::Error::last_os_error();
-            if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS)) {
-                return Err(e);
-            }
-        }
+        going::whole_disk(&std::fs::File::open(dir)?)?;
     }
     super::folder_on_disk(dir).map(drop)
 }
