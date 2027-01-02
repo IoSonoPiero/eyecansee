@@ -103,6 +103,17 @@ fn lines_and_words_in_step() {
     assert_eq!(into_layer(&base, &reading(b"%PDF-1.5\ncut", vec![b()]), &[true]), None);
 }
 
+/// Each matrix of a layer is made as large, turned text too, and nothing else of it changes.
+#[test]
+fn a_layer_resized() {
+    let resized = |content: &str| resized(content.as_bytes(), [0.5, 0.25]).map(|c| String::from_utf8(c).unwrap());
+    let all = "q 8 0 0 4 0 0 cm Q\nBT\n3 Tr 1 0 0 1 20.5 8 Tm /f-0-0 6 Tf [ <0041> ] TJ 2 0 Td [ <0042> ] TJ \nET\nBT\n3 Tr 0 -1 1 0 2 4 Tm [ <0043> ] TJ \nET\n";
+    let half = all.replace("1 0 0 1 20.5 8 Tm", "0.500000 0.000000 0.000000 0.250000 10.250000 2.000000 Tm").replace("0 -1 1 0 2 4 Tm", "0.000000 -0.250000 0.500000 0.000000 1.000000 1.000000 Tm");
+    assert_eq!(resized(all).unwrap(), half);
+    assert_eq!(resized("BT\n3 Tr 2 0 Td [ <0042> ] TJ \nET\n"), None);
+    assert_eq!(resized("BT\n1 0 x 1 0 0 Tm [ <0042> ] TJ \nET\n"), None);
+}
+
 /// A page of 400 × 200 on a background that goes from blue to violet, in `colour`, with letters as ink at the
 /// heights `rows`, each so far from the background.
 fn page(colour: bool, rows: &[(u32, u8)]) -> DynamicImage {
@@ -238,8 +249,8 @@ exec cat "$D/$N.txt"
     }
 
     /// Told to be at 300 dpi, the second picture is one and a half times as large, or a large one is told to
-    /// be at 200: the line found there is where it is in the page, in the text and, by a matrix, in the
-    /// layer. Told 225 or less it is as the page.
+    /// be at 200: the line found there is where it is in the page, in the text and, by its matrix, in the
+    /// layer, with no text in a `q … Q`, which the PDF engine refuses. Told 225 or less it is as the page.
     #[test]
     fn the_second_picture_larger() {
         let read = |f: &Fake, image: &DynamicImage, dpi| {
@@ -255,9 +266,9 @@ exec cat "$D/$N.txt"
         // As it is found there, where it would touch the last line of the page; how large the layer of the
         // second is, and the matrix.
         for (name, image, dpi, found, size, matrix, told, given) in [
-            ("larger", faint_page(), 300, [0, 150, 600, 168], [600, 300], "0.666667 0 0 0.666667", "300", "P5\n600 300"),
-            ("large", wide, 300, [0, 100, 400, 112], [600, 300], "0.666667 0 0 0.666667", "200", "P5\n3600 200"),
-            ("plain", faint_page(), 225, [0, 100, 400, 112], [400, 200], "1.000000 0 0 1.000000", "225", "P5\n400 200"),
+            ("larger", faint_page(), 300, [0, 150, 600, 168], [600, 300], "0.666667 0.000000 0.000000 0.666667", "300", "P5\n600 300"),
+            ("large", wide, 300, [0, 100, 400, 112], [600, 300], "0.666667 0.000000 0.000000 0.666667", "200", "P5\n3600 200"),
+            ("plain", faint_page(), 225, [0, 100, 400, 112], [400, 200], "1.000000 0.000000 0.000000 1.000000", "225", "P5\n400 200"),
         ] {
             let faint = [line(found, 90.0, "a faint line")];
             let f = fake(name, &base(), &faint);
@@ -266,8 +277,9 @@ exec cat "$D/$N.txt"
             let (text, content, dpi, picture) = read(&f, &image, dpi);
             assert_eq!(text, "The first line\na faint line\n\nThe last one", "{name}");
             assert_eq!((dpi.as_str(), &picture[..given.len()]), (told, given), "{name}");
-            let (page, added) = content.split_once("\nq ").unwrap();
-            assert!(page.ends_with("\nET\n") && added.starts_with(&format!("{matrix} 0 0 cm\nq {} 0 0 {} 0 0 cm Q\nBT\n", size[0], size[1])) && added.ends_with("\nET\n\nQ\n"), "{name}: {content}");
+            let (page, added) = content.split_once("\nET\n").unwrap();
+            let start = format!("\nq {} 0 0 {} 0 0 cm Q\nBT\n3 Tr {matrix} 0.000000 0.000000 Tm /f-0-0 10 Tf ", size[0], size[1]);
+            assert!(page.ends_with(" ] TJ ") && added.starts_with(&start) && added.ends_with("\nET\n") && content.matches('q').count() == 2, "{name}: {content}");
         }
     }
 
