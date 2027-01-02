@@ -31,6 +31,7 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre legge, prima chiede. **Contin
 
 - **Veloce**, la scelta di partenza: file piccoli da scaricare, lettura più rapida.
 - **Migliore**: file più grandi, lettura più lunga.
+- Se hai tutte le lingue spuntate in una sola delle due qualità, la finestra passa da sola a quella. Se la qualità la scegli tu, resta la tua.
 
 **Pagine**
 

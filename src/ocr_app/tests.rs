@@ -6,6 +6,7 @@
 
 mod new_file;
 mod other_languages;
+mod quality;
 
 use std::ffi::OsStr;
 use std::path::PathBuf;

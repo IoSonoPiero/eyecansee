@@ -152,6 +152,22 @@ impl List {
         ticked.filter_map(|r| matches!(of(&r.files, choices.quality), (State::Missing, _)).then_some(((choices.quality, r.code), of(&r.files, choices.quality).1))).collect()
     }
 
+    /// The only quality all the languages ticked are here in, or coming; `None`: both, or neither.
+    pub(super) fn only_quality(&self, choices: &Choices) -> Option<Quality> {
+        let there = |r: &Row, quality| of(&r.files, quality).0 != State::Missing || self.coming.contains(&(quality, r.code));
+        let all = |quality| self.rows.iter().filter(|r| ticked(choices, r.code)).all(|r| there(r, quality));
+        match (all(Quality::Fast), all(Quality::Best)) {
+            (true, false) => Some(Quality::Fast),
+            (false, true) => Some(Quality::Best),
+            _ => None,
+        }
+    }
+
+    /// The disk is being read, or is to be: what is known of it is of before.
+    pub(super) fn reads(&self) -> bool {
+        self.again || self.reading.is_some()
+    }
+
     /// The download of `missing` started, but of those already coming. One that failed before starts again.
     pub(super) fn download(&self, ctx: &egui::Context, missing: &[(Key, u64)], flights: &mut Vec<Flight>) {
         let Some(languages) = &self.languages else { return };
@@ -199,12 +215,4 @@ pub(super) fn named(choices: &Choices, i18n: &I18n) -> String {
 /// The user's Cancel on the downloads of `keys`: forgotten, as if never started.
 pub(super) fn cancel(keys: &[Key], flights: &mut Vec<Flight>) {
     flights.retain(|f| !keys.contains(&f.key()) || !f.cancel());
-}
-
-#[cfg(all(test, feature = "pdf", target_os = "linux"))]
-impl List {
-    /// The disk is being read, or is to be.
-    pub(super) fn reads(&self) -> bool {
-        self.again || self.reading.is_some()
-    }
 }

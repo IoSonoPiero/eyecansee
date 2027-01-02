@@ -31,6 +31,7 @@ If you close EyeCanSee (the window's ✕) while it reads, it asks first. **Keep 
 
 - **Fast**, the one chosen at first: small files to download, quicker reading.
 - **Best**: larger files, longer reading.
+- If you have all the ticked languages in only one of the two qualities, the window switches to that one by itself. If you choose the quality yourself, your choice stays.
 
 **Pages**
 

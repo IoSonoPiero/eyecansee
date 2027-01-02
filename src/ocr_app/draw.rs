@@ -96,8 +96,12 @@ fn language_choices(ui: &mut egui::Ui, w: &mut Window, i18n: &I18n, width: f32) 
     card_gap(ui);
     titled_card(ui, width, &i18n.t("ocr-quality"), |ui| {
         ui.horizontal(|ui| {
-            ui.radio_value(&mut w.choices.quality, Quality::Fast, i18n.t("opt-ocr-fast"));
-            ui.radio_value(&mut w.choices.quality, Quality::Best, i18n.t("opt-ocr-best"));
+            for (quality, name) in [(Quality::Fast, "opt-ocr-fast"), (Quality::Best, "opt-ocr-best")] {
+                // Also on the one it was on already: chosen by hand, it stays.
+                if ui.radio_value(&mut w.choices.quality, quality, i18n.t(name)).clicked() {
+                    w.opened_with = None;
+                }
+            }
         });
     });
     asked
