@@ -56,6 +56,56 @@ fn tab_goes_through_the_windows_with_fields() {
     assert!(!resizing(&h.app) && h.app.editor.is_some(), "Esc did not close Resize only");
 }
 
+/// A message or a question that comes by itself over a window with fields (the answer on the
+/// updates, a phone that KDE holds: both made up here) has the keys from the first frame after it
+/// is drawn: Esc closes it and leaves the window under it, whether the keyboard was on nothing
+/// there, in its field or on one of its controls. With the keyboard on its own button, the message
+/// left Esc to the window with fields: FFmpeg needed stayed, and Convert under it closed.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn esc_over_a_window_with_fields_closes_what_is_on_top() {
+    if own_folder("window_keys::dialogs::esc_over_a_window_with_fields_closes_what_is_on_top") {
+        return;
+    }
+    let mut h = on_grid("keys-over-fields");
+    let a = h.app.files()[0].path.clone();
+    // A window: its name, what opens and closes it, whether it is open.
+    type Shown = fn(&App) -> bool;
+    type Form<'a> = (&'a str, &'a dyn Fn(&mut App, bool), Shown);
+    type Question = (&'static str, fn(&mut App, bool), Shown);
+    let convert = |app: &mut App, open: bool| if open { app.open_batch(Some(a.clone())) } else { app.batch = None };
+    let rename = |app: &mut App, open: bool| if open { app.ask_rename(Some(a.clone())) } else { app.rename = None };
+    let forms: [Form; 3] = [("Convert", &convert, |app| app.batch.is_some()), ("the Options", &|app, open| app.options = open, |app| app.options), ("Rename", &rename, |app| app.rename.is_some())];
+    let questions: [Question; 2] =
+        [("the answer on the updates", |app, open| app.update_note = open.then(|| "Made up: nothing new.".to_string().into()), |app| app.update_note.is_some()), ("the phone KDE holds", |app, open| app.kiod_ask = open, |app| app.kiod_ask)];
+    let mut wrong = Vec::new();
+    for (form, set_form, form_open) in forms {
+        for (question, set_question, asked) in questions {
+            for (tab, drawn) in [false, true].into_iter().flat_map(|tab| (1..=4).map(move |drawn| (tab, drawn))) {
+                set_form(&mut h.app, true);
+                (0..3).for_each(|_| h.frame(Vec::new()));
+                assert!(form_open(&h.app), "{form} did not open");
+                if tab {
+                    h.key(Key::Tab);
+                    h.frame(Vec::new());
+                }
+                set_question(&mut h.app, true);
+                (0..drawn).for_each(|_| h.frame(Vec::new()));
+                h.key(Key::Escape);
+                h.frame(Vec::new());
+                if asked(&h.app) || !form_open(&h.app) {
+                    wrong.push(format!("{question} over {form}, Tab pressed there {tab}, Esc after {drawn} frames: {question} still there {}, {form} still open {}", asked(&h.app), form_open(&h.app)));
+                }
+                set_question(&mut h.app, false);
+                set_form(&mut h.app, false);
+                h.blur();
+                (0..3).for_each(|_| h.frame(Vec::new()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// Audit 30/12 A30b.d1: a password typed is a password for a screen reader too: its field says that it is one, and
 /// what was typed is told by nothing in the window.
 #[test]
