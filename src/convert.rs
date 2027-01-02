@@ -749,7 +749,7 @@ fn saved_size((w, h): (u32, u32), o: &Options) -> (u32, u32) {
 /// nothing for an Ultra HDR photo kept so, which gets back the original's own segments.
 fn left_out(original: &Original, o: &Options) -> crate::encoders::LeftOut {
     match &original.hdr {
-        Some(_) if keeps_hdr(o) => Default::default(),
+        Some(_) if keeps_hdr(o) => crate::encoders::LeftOut { unread: original.left_out(o).unread, ..Default::default() },
         _ => original.left_out(o),
     }
 }

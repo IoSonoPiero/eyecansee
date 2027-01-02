@@ -184,11 +184,19 @@ pub fn movable_maker_note(f: &exif::Field) -> bool {
 /// The EXIF of a JPEG XL file, from its "Exif" box (a 4-byte offset, then TIFF data), as
 /// `exif_chunk` gives it. `None` for a bare codestream, which has no place for it.
 pub fn jxl_exif(bytes: &[u8]) -> Option<Vec<u8>> {
+    with_maker_note(&jxl_exif_read(bytes)?)
+}
+
+/// Whether the "Exif" box of a JPEG XL can be read, though it may hold no field a copy keeps.
+pub(crate) fn jxl_exif_reads(bytes: &[u8]) -> bool {
+    jxl_exif_read(bytes).is_some()
+}
+
+fn jxl_exif_read(bytes: &[u8]) -> Option<Exif> {
     let data = jxl_box(bytes, b"Exif")?;
     let at = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as usize;
     let tiff = data.get(4usize.checked_add(at)?..)?;
-    let exif = lenient(|r| r.read_raw(tiff.to_vec()))?;
-    with_maker_note(&exif)
+    lenient(|r| r.read_raw(tiff.to_vec()))
 }
 
 /// The XMP of a JPEG XL file, from its "xml " box.

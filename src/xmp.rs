@@ -92,6 +92,12 @@ fn place(ns: &str, local: &str) -> bool {
     }
 }
 
+/// Whether the packet can be read: one that cannot goes whole from a file without the place, or of a
+/// picture the editor changed (`fit_how`).
+pub fn readable(xmp: &[u8]) -> bool {
+    rewrite(xmp, 1, 1, &[], How::default()).is_some()
+}
+
 /// Whether the packet says where the photo was taken: `fit_without_place` would take something out
 /// of it, or leave it out whole because it cannot be read. Not for the comments that go with it.
 pub fn has_place(xmp: &[u8]) -> bool {

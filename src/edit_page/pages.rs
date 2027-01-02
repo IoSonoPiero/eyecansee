@@ -76,7 +76,9 @@ impl Page {
         let turned = keep == Keep::All && original.sidecar.is_none() && save::turned_only(doc, original);
         let data = if turned { Some(rewrite::turn(bytes, doc.turn, Some(self.at)).map_err(|e| e.source())?) } else { None };
         let depth = if turned { Depth::Kept } else { save::tiff_depth(original) };
-        Ok(Plan { name: save::copy_name(name, None, word, taken), format: Format::Tiff, lossy: false, depth, data, hdr_lost: false, beyond: Default::default(), meta_left_out: Default::default() })
+        // A page only turned keeps its blocks as they are.
+        let meta_left_out = if turned { Default::default() } else { save::left_out(doc, original, Format::Tiff, keep) };
+        Ok(Plan { name: save::copy_name(name, None, word, taken), format: Format::Tiff, lossy: false, depth, data, hdr_lost: false, beyond: Default::default(), meta_left_out })
     }
 
     /// The whole file with this page edited (`edit::save::save_keeping`). The page is written in

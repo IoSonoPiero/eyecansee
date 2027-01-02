@@ -315,7 +315,7 @@ pub struct Original {
     /// and cannot be told: what a cover box hides, or a crop leaves out, could be seen there.
     pub edited: bool,
     /// What the file itself lacks, whatever is made from it: the end of its picture (`cut`,
-    /// JXLTRONCO).
+    /// JXLTRONCO), metadata not read from it (`unread`, METMUTI).
     lacks: encoders::LeftOut,
 }
 
@@ -384,7 +384,9 @@ impl Original {
             (e, _) => e,
         };
         let xmp_ext = x.xmp.as_deref().map_or_else(Vec::new, |m| crate::meta_write::jpeg_xmp_ext(bytes, m));
-        let lacks = encoders::LeftOut { cut: crate::decode::cut::end_missing(bytes), ..Default::default() };
+        // With a sidecar, an XMP that cannot be read is not joined to it.
+        let unread = crate::meta_unread::in_file(bytes, (exif.is_some(), x.xmp.is_some())) || sidecar.is_some() && !x.xmp.as_deref().is_none_or(crate::xmp::readable);
+        let lacks = encoders::LeftOut { cut: crate::decode::cut::end_missing(bytes), unread, ..Default::default() };
         // The sidecar's development settings (darktable's history) are not in these pixels either.
         if let Some(side) = sidecar {
             x.xmp = Some(crate::xmp::joined(x.xmp.as_deref(), side, image.width(), image.height()));
@@ -406,6 +408,11 @@ impl Original {
             let _ = Orientation::remove_from_exif_chunk(chunk);
         }
         Original { image, exif, icc, xmp, irb, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false, lacks: Default::default() }
+    }
+
+    #[cfg(test)]
+    pub fn with_xmp(self, xmp: &[u8]) -> Original {
+        Original { xmp: Some(xmp.to_vec()), ..self }
     }
 
     /// For a picture written without what followed it in the file (Motion Photo video, Ultra HDR
@@ -563,19 +570,36 @@ impl Original {
     }
 
     /// What a file written with `o` leaves out of this original's metadata, too large for a
-    /// JPEG's segments (#217), and whether the picture itself is not whole (`cut`).
-    /// Known before encoding: the metadata do not need the pixels.
+    /// JPEG's segments (#217), or not read (`unread`), and whether the picture itself is not whole
+    /// (`cut`). Known before encoding: the metadata do not need the pixels.
     pub fn left_out(&self, o: &Options) -> encoders::LeftOut {
-        let cut = self.lacks.cut;
+        let (cut, unread) = (self.lacks.cut, self.unread(o));
         // The pictures of a PDF with a quality are JPEG files; their XMP and profile are whole beside them.
         let pdf = o.format == Format::Pdf && !o.pdf_lossless;
         if !(o.format == Format::Jpeg || pdf) || o.meta == Keep::Nothing {
-            return encoders::LeftOut { cut, ..Default::default() };
+            return encoders::LeftOut { cut, unread, ..Default::default() };
         }
         let (w, h) = (self.image.width(), self.image.height());
         let (w, h) = if o.turn.sideways() { (h, w) } else { (w, h) };
         let left = encoders::jpeg_left_out(&self.blocks_turned(Format::Jpeg, w, h, o));
-        encoders::LeftOut { xmp: left.xmp && !pdf, icc: left.icc && !pdf, cut, ..left }
+        encoders::LeftOut { xmp: left.xmp && !pdf, icc: left.icc && !pdf, cut, unread, ..left }
+    }
+
+    /// Whether a file written with `o` goes without metadata the original has and that cannot be read
+    /// (METMUTI): not found in it (`meta_unread`), or a block that `blocks` leaves out because it cannot
+    /// tell what it holds. One copied as it was is not said, nor anything with nothing kept.
+    fn unread(&self, o: &Options) -> bool {
+        if o.meta == Keep::Nothing || !o.format.holds_meta() {
+            return false;
+        }
+        let no_place = o.meta == Keep::NoPlace;
+        let not_read = |e: &[u8]| crate::meta::lenient(|r| r.read_raw(e.to_vec())).is_none();
+        // Written field by field: of an edited picture, in a TIFF, and as XMP in a PDF without loss.
+        let by_field = self.edited || o.format == Format::Tiff || (o.format == Format::Pdf && o.pdf_lossless);
+        let exif = self.exif.as_deref().filter(|e| !e.is_empty());
+        let exif_goes = exif.is_some_and(|e| by_field && not_read(e) || no_place && !self.edited && !crate::meta_strip::exif_without_gps(&mut e.to_vec()));
+        let xmp_goes = (self.edited || no_place) && !self.xmp.as_deref().is_none_or(crate::xmp::readable);
+        self.lacks.unread || exif_goes || xmp_goes
     }
 
     /// The file as it would be saved.

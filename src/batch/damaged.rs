@@ -70,6 +70,43 @@ fn left_out_of_a_folder() {
     assert_eq!(lines, ["a.jpg", "b.png", "c.tif"].map(|name| format!("- {name}: il file è rovinato o non si legge")));
 }
 
+/// JXLTRONCO, METMUTI: a JPEG XL without its end is converted with the part there is, and named in the
+/// summary; so is a picture whose metadata cannot be read, where the new file goes without. Alone or in
+/// one PDF; the whole ones are not named.
+#[test]
+fn saved_not_whole_and_named() {
+    use crate::decode::cut::tests::{GRADIENT, opens_cut};
+    let dir = std::env::temp_dir().join(format!("eyecansee-batch-not-whole-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // A PNG with an EXIF that is not one.
+    let mut png = std::io::Cursor::new(Vec::new());
+    let mut e = image::codecs::png::PngEncoder::new(&mut png);
+    image::ImageEncoder::set_exif_metadata(&mut e, b"made up, no EXIF at all".to_vec()).unwrap();
+    image::DynamicImage::new_rgb8(8, 6).write_with_encoder(e).unwrap();
+    for (name, bytes) in [("a.jxl", &GRADIENT[..opens_cut()]), ("b.jxl", &GRADIENT[..]), ("c.png", png.get_ref())] {
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
+    let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&dir.to_string_lossy())).unwrap());
+    let no_place = Options { meta: Keep::NoPlace, ..Options::default() };
+    for one_pdf in [None, Some("all.pdf".to_string())] {
+        let format = if one_pdf.is_some() { Format::Pdf } else { Format::Png };
+        let job = Job { format: Some(format), options: no_place, one_pdf: one_pdf.clone(), ..Default::default() };
+        let p = Arc::new(Progress::default());
+        let dest = Dest { op: op.clone(), dir: "new/".into(), create: true, home: false };
+        let paths = ["a.jxl", "b.jxl", "c.png"].map(String::from).to_vec();
+        tokio::runtime::Runtime::new().unwrap().block_on(run(&op, paths, dest, job, p.clone()));
+        assert!(p.failed.lock().unwrap().is_empty(), "{one_pdf:?}: {:?}", p.failed.lock().unwrap());
+        let left = p.left_out_meta.lock().unwrap().clone();
+        assert_eq!(left, [(END_MISSING, "a.jxl".to_string()), (META_UNREAD, "c.png".to_string())], "{one_pdf:?}");
+        let s = summary(&I18n::new("it"), "batch-title", &crate::batch_summary::Outcome { left_out_meta: &left, ..outcome(&[], 3, 3, 3) }, String::new());
+        let said: Vec<_> = s.groups.iter().map(|g| (g.heading.as_str(), g.copied.len())).collect();
+        assert_eq!(said, [("1 file salvato con una parte dell'immagine: all'originale manca la fine", 1), ("1 file salvato senza una parte dei metadati, che non si legge", 1)]);
+        assert!(s.warning && !s.text.contains("JPEG"), "{}", s.text);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A format not supported, ImageMagick missing, a file that is no picture: "Cannot open x", with the
 /// reader's own text for Copy, as before.
 #[test]
