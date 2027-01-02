@@ -29,13 +29,14 @@ fn number(host: &str) -> Option<IpAddr> {
 }
 
 /// `a` and `b` may lead to the same files: the same place, or one server or network share by two
-/// addresses (a server's name and its number, or two names of it, once connected to by each name).
+/// addresses (a server's name and its number, or two names of it, once connected to by each name; two
+/// drive letters of one share, DUEVIC).
 /// Only to hold a second save of a file back (both would write the same hidden file): the end of a
 /// save goes by `same_place`. Two accounts of one server are held back too.
 fn may_be_same_place(a: &str, b: &str) -> bool {
-    // ponytail: two numbers of one server (IPv4 and IPv6, a VPN), and two drive letters of one share,
-    // are not seen; a letter counts as any share, and two servers behind one number as one. The
-    // identity of the server or of the volume would tell.
+    // ponytail: two numbers of one server (IPv4 and IPv6, a VPN), and a drive letter of a folder in the
+    // share of another, are not seen; a letter counts as any share, and two servers behind one number as
+    // one. The identity of the server or of the volume would tell.
     let server = |base: &str| {
         let url = url::Url::parse(base).ok().filter(|u| matches!(u.scheme(), "ftp" | "ftps" | "sftp"))?;
         url.host_str().map(str::to_ascii_lowercase)
@@ -47,6 +48,7 @@ fn may_be_same_place(a: &str, b: &str) -> bool {
         || (share(a) && letter(b))
         || (letter(a) && share(b))
         || (share(a) && a.eq_ignore_ascii_case(b))
+        || (letter(a) && letter(b) && a[2..].eq_ignore_ascii_case(&b[2..]) && crate::network::one_share(char::from(a.as_bytes()[0]), char::from(b.as_bytes()[0])))
 }
 
 /// Each with whether it is a new file, under a name nothing has: the editor's first copy.

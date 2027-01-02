@@ -49,14 +49,15 @@ pub(crate) fn clear(empty: &[PathBuf]) -> bool {
 fn one(item: &Path) -> Option<Result<()>> {
     // As its note says it.
     let item = item.parent()?.canonicalize().ok()?.join(item.file_name()?);
-    let file = opened(&item)?;
+    // Held by a deletion on its way, which takes it away itself (`fat::Seat`, GARAVUOTO).
+    let file = opened(&item).filter(|f| f.try_lock().is_ok())?;
     let date = || file.metadata().ok().filter(|m| m.is_file() && m.len() == 0 && is(&file, &item))?.modified().ok();
     let was = date()?;
     let disk = file.metadata().ok()?.dev();
     let top = PathBuf::from(crate::devices::mount_of(&item.parent()?.to_string_lossy())?);
     let new = new_beside(&item);
     let (photo, held) = bins(&item).iter().filter(|bin| real_bin(bin).is_ok()).find_map(|bin| in_trash(bin, &item, &top, (was, disk), new))?;
-    // The deletion may be on its way in this moment: the photo is on the disk under its new name first.
+    // The deletion may have been cut short just now: the photo is on the disk under its new name first.
     let safe = fat_names::written(&photo, &held).and_then(|()| folder_on_disk(held.parent().unwrap_or(&held)).map(drop));
     if let Err(e) = safe {
         return Some(Err(e));
@@ -76,7 +77,8 @@ fn new_beside(item: &Path) -> Option<SystemTime> {
 
 /// The file of the trash `bin` that was `item`, of the disk mounted at `top`: with something in it, of the
 /// date and on the disk given. With a `new` file next to `item`: sent there by what wrote that one, whole first. One
-/// written after that may be half of another; a date still to come is that of a file pasted with its own, once whole.
+/// written after that may be half of another, whatever the clock says now: a paste gives its file the date of the original
+/// only once it has its name.
 fn in_trash(bin: &Path, item: &Path, top: &Path, (date, disk): (SystemTime, u64), new: Option<SystemTime>) -> Option<(File, PathBuf)> {
     let whole = |m: &Metadata| m.is_file() && m.len() > 0 && m.dev() == disk && m.modified().is_ok_and(|d| same_date(d, date));
     std::fs::read_dir(bin.join("info")).ok()?.flatten().find_map(|note| {
@@ -92,7 +94,7 @@ fn in_trash(bin: &Path, item: &Path, top: &Path, (date, disk): (SystemTime, u64)
         let place = place(&text)?;
         let sent = paper.modified().ok()?;
         let ours = match new {
-            Some(new) => new <= sent || new > SystemTime::now(),
+            Some(new) => new <= sent,
             None => sent.duration_since(date).ok()? >= DATES,
         };
         if !ours {

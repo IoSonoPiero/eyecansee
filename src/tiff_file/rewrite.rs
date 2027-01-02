@@ -222,8 +222,8 @@ const TILE_WIDTH: u16 = 322;
 const TILE_HEIGHT: u16 = 323;
 /// Of a YCbCr picture: how many pixels each of its colours is for, across and down.
 const SUBSAMPLING: u16 = 530;
-const STRIP_OFFSETS: u16 = 273;
-const STRIP_COUNTS: u16 = 279;
+pub(super) const STRIP_OFFSETS: u16 = 273;
+pub(super) const STRIP_COUNTS: u16 = 279;
 const TILE_OFFSETS: u16 = 324;
 const TILE_COUNTS: u16 = 325;
 pub(super) const ORIENTATION: u16 = 274;

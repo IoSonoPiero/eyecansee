@@ -72,7 +72,7 @@ pub(super) fn mark_to_copy(item: &Path, meta: &Metadata, shared: impl FnOnce(&Pa
 /// A name taken in the trash.
 struct Seat {
     note: PathBuf,
-    /// The empty file, or folder for a folder, and its name.
+    /// The empty file, or folder for a folder, held (`flock`), and its name.
     file: File,
     held: PathBuf,
 }
@@ -102,6 +102,11 @@ impl Seat {
                 }
                 Ok(file) => file,
             };
+            // Held until the deletion is over: the folder read meanwhile leaves the empty one alone (`left`), which could
+            // take away in its place the new file of a paste (GARAVUOTO).
+            if let Err(e) = file.try_lock() {
+                log!("{held:?}, taken in the trash, not held: {e}");
+            }
             // The date of the photo: left in its place by a deletion cut short, it is told by that (`left`).
             if was.is_file()
                 && let Err(e) = was.modified().and_then(|date| file.set_modified(date))
@@ -251,19 +256,18 @@ pub(super) fn empty(path: &Path, folder: bool) -> Result<File> {
     File::open(path).inspect_err(|_| _ = std::fs::remove_dir(path))
 }
 
-/// Our empty `file` removed from `path`: not what another program put there meanwhile, or in it.
+/// Our empty `file` removed from `path`: not what another program put there meanwhile, or in it. Gone already is as good
+/// (GARAVUOTO).
 pub(super) fn remove_empty(file: &File, path: &Path) -> Result<()> {
-    #[cfg(test)]
-    fat_names::steps::note("removed", path)?;
     let meta = file.metadata()?;
     if !is(file, path) || meta.is_file() && meta.len() > 0 {
         log!("{path:?} is no longer the empty one made for the trash: left");
         return Ok(());
     }
-    if !meta.is_dir() {
-        return std::fs::remove_file(path);
-    }
-    std::fs::remove_dir(path).or_else(|e| if e.kind() == ErrorKind::DirectoryNotEmpty { Ok(()) } else { Err(e) })
+    #[cfg(test)]
+    fat_names::steps::note("removed", path)?;
+    let gone = if meta.is_dir() { std::fs::remove_dir(path) } else { std::fs::remove_file(path) };
+    gone.or_else(|e| if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty) { Ok(()) } else { Err(e) })
 }
 
 /// Where the disk of `path` is mounted.
