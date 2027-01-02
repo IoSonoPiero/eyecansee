@@ -198,7 +198,7 @@ impl App {
 
     /// Save as, Convert or Resize, or the Options, open over the grid or the viewer: the title it is
     /// drawn with. The editor has its picture in the name of the window.
-    fn window_opened(&self) -> Option<&'static str> {
+    pub(crate) fn window_opened(&self) -> Option<&'static str> {
         if self.options {
             Some("options-title")
         } else if self.convert.is_some() {
@@ -225,7 +225,7 @@ impl App {
         let (wheel, key) = ctx.input(|i| {
             // Enter and Space: the zoom typed in the status bar, its − and +.
             let keys = [Key::Plus, Key::Equals, Key::Minus, Key::Num0, Key::Num1, Key::Enter, Key::Space];
-            (i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. })), keys.iter().any(|k| crate::viewer::plain_press(i, *k)))
+            (i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. })), keys.iter().any(|k| crate::viewer::presses(i, *k).next().is_some()))
         });
         match &said.seen {
             Some((p, z)) if *p == path => {

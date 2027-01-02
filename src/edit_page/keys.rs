@@ -11,10 +11,22 @@ impl App {
     /// (duplicate), the tools' letters, the quarter turns, Ctrl+Alt+I (Resize), zoom, Ctrl+S (the main save: Save
     /// copy, or Overwrite as chosen in the Options) and Ctrl+Shift+S (Save as…).
     pub(super) fn edit_keys(&self, ctx: &egui::Context, w: &mut Window) -> Option<Ask> {
-        if ctx.egui_wants_keyboard_input() || w.hold.is_some() || w.drag.is_some() {
+        if w.hold.is_some() || w.drag.is_some() {
             return None;
         }
         use egui::{Key, Modifiers as M};
+        // With Ctrl also while a field has the keyboard.
+        let key = |k| crate::viewer::zoom_press(ctx, k);
+        if key(Key::Plus) || key(Key::Equals) {
+            w.zoom(1.25);
+        } else if key(Key::Minus) {
+            w.zoom(0.8);
+        } else if key(Key::Num0) {
+            w.view = None;
+        }
+        if ctx.egui_wants_keyboard_input() {
+            return None;
+        }
         let cmd_shift = M::COMMAND | M::SHIFT;
         let (redo, undo, delete) = ctx.input_mut(|i| {
             let redo = i.consume_key(cmd_shift, Key::Z) || i.consume_key(M::COMMAND, Key::Y);
@@ -58,18 +70,6 @@ impl App {
         } else if cw {
             w.turn(crate::transform::Op::Cw);
         }
-        // Not with Ctrl: that is the size of the whole interface (egui), here as in the viewer.
-        let (zoom_in, zoom_out, fit) = ctx.input_mut(|i| {
-            let mut key = |k| i.consume_key(M::NONE, k);
-            (key(Key::Plus) || key(Key::Equals), key(Key::Minus), key(Key::Num0))
-        });
-        if zoom_in {
-            w.zoom(1.25);
-        } else if zoom_out {
-            w.zoom(0.8);
-        } else if fit {
-            w.view = None;
-        }
         let (save_as, save) = ctx.input_mut(|i| (i.consume_key(cmd_shift, Key::S), i.consume_key(M::COMMAND, Key::S)));
         match () {
             _ if (save_as || save && w.new) && !w.preparing => Some(Ask::SaveAs),
@@ -87,8 +87,8 @@ mod tests {
     use super::super::{Tool, defects};
     use crate::audit_family_1::{Harness, own_folder};
 
-    /// Ctrl with +, - and 0 makes the interface larger, smaller and as it was in the grid and in the
-    /// editor, whose picture stays as it is; without Ctrl they are of the picture alone.
+    /// Ctrl with +, - and 0 makes the interface larger, smaller and as it was in the grid; in the editor they are
+    /// of the picture, as without Ctrl.
     #[test]
     #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
     fn ctrl_plus_is_of_the_interface() {
@@ -110,8 +110,11 @@ mod tests {
             press(&mut h, Key::Plus, M::NONE);
             let zoomed = view(&h);
             assert!(zoomed.is_some() && h.ctx.zoom_factor() == 1.0, "{tool:?}");
-            let done = [Key::Plus, Key::Plus, Key::Minus, Key::Num0].map(|k| (press(&mut h, k, M::COMMAND), view(&h)));
-            assert_eq!(done, [1.1, 1.2, 1.1, 1.0].map(|z| (z, zoomed)), "{tool:?}");
+            assert_eq!(press(&mut h, Key::Plus, M::COMMAND), 1.0, "{tool:?}");
+            assert!(view(&h) > zoomed, "{tool:?}: Ctrl and +");
+            assert_eq!(press(&mut h, Key::Num0, M::COMMAND), 1.0, "{tool:?}");
+            assert_eq!(view(&h), None, "{tool:?}: Ctrl and 0");
+            press(&mut h, Key::Plus, M::NONE);
             press(&mut h, Key::Minus, M::NONE);
             assert!(view(&h) < zoomed, "{tool:?}");
             press(&mut h, Key::Num0, M::NONE);

@@ -137,11 +137,24 @@ impl App {
         }
     }
 
+    /// Ctrl with +, − and 0 is the zoom of what is open, a picture, a PDF, a drawing, a 3D model or the
+    /// editor's picture, as Ctrl and the wheel (Piero, 2/1: they made the interface larger); egui keeps them,
+    /// for the size of the interface, in the grid, under a window and on what has no zoom (a video).
+    pub(crate) fn ctrl_plus_of(&self, ctx: &egui::Context) {
+        let open = self.editor.is_some() || self.viewing.is_some() && !self.viewing_video() && !self.playing_motion();
+        let window = self.asking() || self.window_opened().is_some() || ctx.memory(|m| m.top_modal_layer().is_some());
+        ctx.options_mut(|o| o.zoom_with_keyboard = !open || window);
+    }
+
     pub(crate) fn viewer_keys(&mut self, ctx: &egui::Context) {
         // A modal window (Rename, Delete…) has the keys: its Esc closed the viewer and was taken,
         // the window stayed open over the grid (Piero, 17/11). Egui drops the text field's focus
         // on Esc before we read it, so the focus alone does not say it.
-        if ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.top_modal_layer().is_some()) {
+        if ctx.memory(|m| m.top_modal_layer().is_some()) {
+            return;
+        }
+        self.model_zoom_keys(ctx);
+        if ctx.egui_wants_keyboard_input() {
             return;
         }
         self.ocr_area_keys(ctx);
@@ -616,14 +629,9 @@ impl App {
         let (wheel, next, pinch) = wheel_input(ui, response, self.settings.wheel_zoom);
         self.wheel_go(next);
         let ask = self.zoom_bar.ask.take();
-        let (zoom_in, zoom_out, fitted, actual) = if ui.ctx().egui_wants_keyboard_input() {
-            (false, false, false, false)
-        } else {
-            ui.input(|i| {
-                let key = |k| plain_press(i, k);
-                (key(Key::Plus) || key(Key::Equals), key(Key::Minus), key(Key::Num0), key(Key::Num1))
-            })
-        };
+        let key = |k| zoom_press(ui.ctx(), k);
+        let (zoom_in, zoom_out, fitted) = (key(Key::Plus) || key(Key::Equals), key(Key::Minus), key(Key::Num0));
+        let actual = !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| plain_press(i, Key::Num1));
         let pointer = response.hover_pos().map(|p| ((p - rect.center()) * ppp).into());
         // Not while an area is drawn to copy its text (`ocr_app::area`).
         let drag = crate::input_hook::drag_moved(ui, response).filter(|_| !self.ocr_area_on()).map(|d| (d * ppp).into());
@@ -744,7 +752,14 @@ pub(crate) fn presses(i: &egui::InputState, key: Key) -> impl Iterator<Item = eg
     })
 }
 
-/// `key` pressed in this pass without Ctrl, which with +, − and 0 is the size of the interface.
+/// `key` of the zoom (+, −, 0) pressed in this pass: with Ctrl, when the file takes it
+/// (`App::ctrl_plus_of`); without, when no control has the keyboard. Not inside `ctx.input`.
+pub(crate) fn zoom_press(ctx: &egui::Context, key: Key) -> bool {
+    let (file, typing) = (!ctx.options(|o| o.zoom_with_keyboard), ctx.egui_wants_keyboard_input());
+    ctx.input(|i| presses(i, key).any(|m| if m.command { file } else { !typing }))
+}
+
+/// `key` pressed in this pass without Ctrl, which with +, − and 0 may be the size of the interface.
 pub(crate) fn plain_press(i: &egui::InputState, key: Key) -> bool {
     presses(i, key).any(|m| !m.command)
 }

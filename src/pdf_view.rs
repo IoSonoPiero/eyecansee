@@ -439,22 +439,17 @@ mod tests {
         }
     }
 
-    /// On the PDF `b.pdf`: Ctrl with +, - and 0 changes the size of the interface alone, and leaves the
-    /// zoom of the pages as it was.
-    fn ctrl_plus_leaves_the_zoom(h: &mut Harness) {
-        // Zoomed in, or Ctrl + 0 would have nothing to undo.
-        h.key(Key::Plus);
-        h.frame(Vec::new());
-        let zoomed = at(&h.app, "b.pdf").unwrap().1.zoom;
-        assert!(zoomed.is_some_and(|z| z > 1.0), "+: {zoomed:?}");
-        for (key, size) in [(Key::Plus, 1.1), (Key::Plus, 1.2), (Key::Minus, 1.1), (Key::Num0, 1.0)] {
+    /// On the PDF `b.pdf`: Ctrl with +, - and 0 zooms the pages, and leaves the size of the interface as it was.
+    fn ctrl_plus_zooms_the_pages(h: &mut Harness) {
+        let mut shown = vec![h.app.zoom_shown];
+        for key in [Key::Plus, Key::Plus, Key::Minus, Key::Num0] {
             h.key_with(key, Modifiers::COMMAND);
             (0..2).for_each(|_| h.frame(Vec::new()));
-            assert_eq!((h.ctx.zoom_factor(), at(&h.app, "b.pdf").unwrap().1.zoom), (size, zoomed), "Ctrl and {key:?}: the size of the interface alone");
+            assert_eq!(h.ctx.zoom_factor(), 1.0, "Ctrl and {key:?}: the size of the interface");
+            shown.push(h.app.zoom_shown);
         }
-        h.key(Key::Num0);
-        h.frame(Vec::new());
-        assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "0 after them");
+        assert!(shown[1] > shown[0] && shown[2] > shown[1] && shown[3] < shown[2] && shown[4] == shown[0], "{shown:?}");
+        assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "Ctrl and 0");
     }
 
     fn wheel(h: &mut Harness, y: f32, modifiers: Modifiers) {
@@ -531,7 +526,7 @@ mod tests {
         assert_eq!((at(&h.app, "b.pdf").unwrap().1.zoom, h.app.zoom_shown), (Some(1.0), 1.0), "1: 100%");
         h.key(Key::Num0);
         assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "0 after it");
-        ctrl_plus_leaves_the_zoom(&mut h);
+        ctrl_plus_zooms_the_pages(&mut h);
 
         h.key(Key::PageDown);
         h.frame(Vec::new());
