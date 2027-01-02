@@ -265,7 +265,8 @@ pub(super) fn into_layer(base: &Reading, more: &Reading, new: &[bool]) -> Option
     let (_, more_content) = content(&more.answer)?;
     // The second picture may be larger than the page, or told another resolution: as large as the page.
     let ([w, h], [more_w, more_h]) = (size(&all)?, size(&more_content)?);
-    write!(all, "\nq {:.6} 0 0 {:.6} 0 0 cm\n", w / more_w, h / more_h).ok()?;
+    let more_content = resized(&more_content, [w / more_w, h / more_h])?;
+    all.push(b'\n');
     let mut kept = more.lines.iter().zip(new).flat_map(|(line, new)| line.words.iter().map(move |_| *new));
     // Where a word is, which comes before it, stays: the next one is so far from there.
     let mut rest = &more_content[..];
@@ -275,8 +276,34 @@ pub(super) fn into_layer(base: &Reading, more: &Reading, new: &[bool]) -> Option
         rest = &rest[word.len()..];
     }
     all.extend_from_slice(rest);
-    all.extend_from_slice(b"\nQ\n");
     if kept.next().is_some() { None } else { with_content(&base.answer, at, &all) }
+}
+
+/// `content` with its text `across` and `down` times as large: in the matrix each block starts with (`Tm`),
+/// from which the rest goes on (`Td`). Not with a `q … cm … Q` around it: the PDF engine takes no text in one,
+/// for what comes after it could be seen.
+fn resized(content: &[u8], [across, down]: [f64; 2]) -> Option<Vec<u8>> {
+    const MATRIX: &str = " Tm ";
+    let content = std::str::from_utf8(content).ok()?;
+    let mut all = String::with_capacity(content.len());
+    for part in content.split_inclusive(MATRIX) {
+        let Some(before) = part.strip_suffix(MATRIX) else {
+            // Without a matrix before its words they would be where they are not.
+            if all.is_empty() {
+                return None;
+            }
+            all += part;
+            continue;
+        };
+        let (rest, matrix) = before.rmatch_indices(' ').nth(5).map(|(at, _)| before.split_at(at))?;
+        all += rest;
+        for (n, v) in matrix.split_whitespace().enumerate() {
+            let v = v.parse::<f64>().ok()? * if n % 2 == 0 { across } else { down };
+            all += &format!(" {v:.6}");
+        }
+        all += MATRIX;
+    }
+    Some(all.into_bytes())
 }
 
 /// The width and the height of a page, in points, by its `content`, which starts with them:
