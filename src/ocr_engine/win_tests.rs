@@ -44,13 +44,14 @@ impl Fake {
     }
 }
 
-/// Started in the folder of its languages, whatever its name; the lines of its text end as elsewhere.
+/// Started in the folder of its languages, whatever its name; the lines of its text end as elsewhere. A small
+/// even page is read one and a half times as large.
 #[test]
 fn a_text_comes_back() {
     let f = Fake::new("text", "if not exist ita.traineddata exit 9\r\n>args echo %*\r\necho One line\r\necho(\r\necho made   up");
     assert_eq!(f.text(8, &AtomicBool::new(false)), Ok("One line\n\nmade up".into()));
     let args = std::fs::read_to_string(f.dir.join("args")).unwrap().replace('"', "");
-    assert_eq!(args.trim(), "- - --tessdata-dir . --dpi 300 -l ita -c preserve_interword_spaces=1");
+    assert_eq!(args.trim(), "- - --tessdata-dir . --dpi 450 -l ita -c preserve_interword_spaces=1 -c tessedit_create_txt=1 -c tessedit_create_tsv=1");
 }
 
 /// What it says when it goes wrong, out of memory as a program made with MSVC says it.
