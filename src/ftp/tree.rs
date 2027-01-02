@@ -18,7 +18,7 @@
 //! nothing is deleted (`Folder`). vsftpd with its
 //! default leaves the names that begin with a dot out of LIST, `.EyeCanSee-trash` too: such a
 //! folder is told by `LIST -a` of the folder holding it (`Server::told`). A name not read for sure
-//! (`Item::sure`: a space in front, " -> ", twice in a listing) is never told: a
+//! (`Item::sure`: a space in front, a " -> " its size does not tell, twice in a listing) is never told: a
 //! deletion that meets one stops (third round of the review of 19/12: a folder " x" beside a link
 //! "x", read as a second "x", sent the deletion down the link).
 
@@ -219,9 +219,14 @@ fn stayed(top: &str, dir: &str) -> Error {
 }
 
 impl Server {
-    /// Deletes a file, or a folder with everything inside it.
+    /// Deletes a file, or a folder with everything inside it. Not a file whose name the last listing of
+    /// its folder gave to a link too (`saw_twice`): which of the two was chosen cannot be told.
     pub async fn delete(&self, path: &str) -> Result<(), Error> {
         if !path.ends_with('/') {
+            let odd = self.twice.lock().unwrap().get(path).cloned();
+            if let Some(odd) = odd {
+                return Err(stopped::by_name(&parent(path), &odd));
+            }
             return self.remove(path, false).await;
         }
         self.delete_but(path, &[]).await.map(|_| ())

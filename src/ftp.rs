@@ -6,7 +6,7 @@
 //!
 //! Paths as for the other sources, relative to the server's "/" (folders end in "/").
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -100,6 +100,8 @@ pub struct Server {
     no_mlst: AtomicBool,
     /// The links the listings showed, to folders and to files (`is_known_link`).
     links: Mutex<HashSet<String>>,
+    /// The paths the listings gave to a link and to another item, each with the name to be said (`saw_twice`).
+    twice: Mutex<HashMap<String, String>>,
     /// The dates in the last folders listed (`listed_date`).
     dates: Mutex<stamp::Dates>,
     /// Its greeting names a server whose LIST writes every link as one (`tree::lists_links`).
@@ -348,7 +350,7 @@ impl Server {
         }
         let key = format!("{}:{}", target.host, target.port);
         let tls = target.secure.then(|| tls::connector(&target.host, &key));
-        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), dates: Mutex::default(), lists_links: AtomicBool::new(false), up_by_text: Default::default(), home: Default::default() });
+        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), twice: Mutex::default(), dates: Mutex::default(), lists_links: AtomicBool::new(false), up_by_text: Default::default(), home: Default::default() });
         servers.push(Arc::downgrade(&s));
         s
     }
@@ -436,6 +438,7 @@ impl Server {
                 }
             }
         }
+        self.saw_twice(dir, &items);
         Ok((items, dots))
     }
 
@@ -736,6 +739,7 @@ impl Server {
 pub(crate) mod tests {
     pub(crate) mod fake;
     mod aborts;
+    mod arrow_names;
     mod not_ours;
     mod broken_links;
     mod file_links;

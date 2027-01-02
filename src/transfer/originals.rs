@@ -316,6 +316,10 @@ async fn remove_file(from: &Store, path: &str, p: &Progress) -> Result<bool, Err
         return Err(e);
     }
     log!("move: {path:?} copied, but it stays: {e:?}");
+    // Its name given to a link too (`ftp::Server::delete`, LISTLN): the end of the move says so.
+    if crate::ftp::stopped::ours(&e) {
+        let _ = p.kept_why.set(e);
+    }
     Ok(false)
 }
 

@@ -8,7 +8,8 @@
 //! shows a small file, one LIST of the same folder tells which items are links (`mark_links`).
 //!
 //! The parser of `suppaftp` may read two names alike: it drops the spaces before a name of LIST
-//! (given back to it since SPX and SPC, `spaces.rs`) and cuts the name of a link at its first " -> " (up to suppaftp 10, also one of MLSD at its
+//! (given back to it since SPX and SPC, `spaces.rs`) and cuts the name of a link at its first " -> "
+//! (given back to it where its size tells it: `link_name`, LISTLN; up to suppaftp 10, also one of MLSD at its
 //! last ";" and without its spaces in front; since 13 MLSD names are read whole). On vsftpd a
 //! folder " x" beside a link "x" was read as a second "x", and a deletion went down the link
 //! (third round of the review of 19/12). So each name is checked against its line (`Item::sure`).
@@ -54,7 +55,7 @@ pub(super) struct Item {
     /// is never gone down nor deleted (`tree.rs`): its path may be another item's.
     pub sure: bool,
     /// Its name as LIST writes it, where the one read is another: with the space in front, or of
-    /// a link all that comes before its last " -> " (`written_other`); of MLSD, that of the line
+    /// a link whose size does not tell it all that comes before its last " -> " (`written_other`); of MLSD, that of the line
     /// of LIST read as this name (`mark_links`). Only to be said (`stopped::odd_name`).
     pub written: Option<String>,
     /// Of LIST, the spaces before the name, until it is told whose they are (`spaces.rs`).
@@ -120,9 +121,17 @@ pub(super) fn parse(line: &str, mlsd: bool) -> Option<Item> {
     f
 }
 
-/// `parse` of a line of LIST, nothing written in the log.
+/// `parse` of a line of LIST, nothing written in the log. The name of a link as its size tells it
+/// (`link_name`), where it does.
 fn parse_list(line: &str) -> Option<Item> {
-    ListParser::parse_posix(&usual(line)).or_else(|_| ListParser::parse_dos(line)).ok().map(Item::from)
+    let mut f = ListParser::parse_posix(&usual(line)).or_else(|_| ListParser::parse_dos(line)).ok().map(Item::from)?;
+    // Only "l": a file or a folder may have " -> " in its name, and Go's "L" has no "-> where".
+    if line.starts_with('l')
+        && let Some(name) = written_name(line).and_then(|written| link_name(written.trim_start(), f.size))
+    {
+        f.name = name.to_string();
+    }
+    Some(f)
 }
 
 /// The `unique` fact of a line of MLST or MLSD (its facts end at the first "; ", before the name).
@@ -178,7 +187,7 @@ pub(super) fn without_dots(mut items: Vec<Item>) -> Vec<Item> {
     items
 }
 
-/// The items of a listing's text, "." and ".." too, those of LIST with the names as `suppaftp`
+/// The items of a listing's text, "." and ".." too, those of LIST with the names as `parse_list`
 /// reads them (`Item::front`), and whether a line was not understood ("total 12", which LIST of
 /// `ls -l` starts with, is no item, and is understood). Two names that differ in the spaces in
 /// front alone are not `sure`, as two alike.
@@ -187,7 +196,7 @@ pub(super) fn read(text: &str, mlsd: bool) -> (Vec<Item>, bool) {
     for l in text.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.is_empty()) {
         match parse(l, mlsd) {
             Some(f) if mlsd => found.push(Item { unique: unique(l), sized: fact(l, "size").is_some(), sure: sure_mlsd(l, &f.name), ..f }),
-            Some(f) => found.push(Item { listed: true, sure: sure_list(l, &f.name), written: written_other(l, &f.name), front: Front::of(l, &f), ..f }),
+            Some(f) => found.push(Item { listed: true, sure: sure_list(l, &f), written: written_other(l, &f), front: Front::of(l, &f), ..f }),
             None => unread |= !l.strip_prefix("total ").is_some_and(|n| n.trim().parse::<u64>().is_ok()),
         }
     }
@@ -201,19 +210,31 @@ pub(super) fn read(text: &str, mlsd: bool) -> (Vec<Item>, bool) {
     (found, unread)
 }
 
-/// Whether the name `name` that `suppaftp` read from a line of LIST is the line's: what follows
-/// the date and one space, whole, with no space in front (`readable`); of a link ("l") up to its
-/// only " -> ", of a link of Go ("L", no "-> where") with no " -> ". A line of DOS never.
-fn sure_list(line: &str, name: &str) -> bool {
+/// Whether the name of `f`, read from a line of LIST (`parse_list`), is the line's: what follows
+/// the date and one space, whole, with no space in front (`readable`); of a link ("l") up to the
+/// " -> " its size tells (`link_name`), or its only one, of a link of Go ("L", no "-> where") with no
+/// " -> ". A line of DOS never.
+fn sure_list(line: &str, f: &Item) -> bool {
     let Some(written) = written_name(line) else { return false };
-    let arrows = written.matches(" -> ").count();
+    // Looked for from both ends: in "a -> -> b" there are two, which share a space.
+    let only = || written.split_once(" -> ").filter(|(name, _)| written.rfind(" -> ") == Some(name.len())).map(|(name, _)| name);
     let whole = match line.chars().next() {
-        Some('l') if arrows == 1 => written.split_once(" -> ").map(|(n, _)| n),
-        Some('L') if arrows == 0 => Some(written),
+        Some('l') => link_name(written, f.size).or_else(only),
+        Some('L') if !written.contains(" -> ") => Some(written),
         Some('-' | 'd') => Some(written),
         _ => None,
     };
-    whole == Some(name) && readable(name)
+    whole == Some(f.name.as_str()) && readable(&f.name)
+}
+
+/// The name of a link in `text`, "<name> -> <where>", told by `size`, which servers give a link: the
+/// length in bytes of <where>. So also where the name or <where> holds " -> " (LISTLN: the link
+/// `x.jpg -> y.jpg` was read as a second `x.jpg`, and a deletion of it deleted the file beside it).
+/// `None` where no " -> " is at that place (a server that gives another size), or a letter was not
+/// UTF-8: its bytes are not those counted.
+fn link_name(text: &str, size: u64) -> Option<&str> {
+    let at = text.len().checked_sub(4)?.checked_sub(usize::try_from(size).ok()?)?;
+    (at > 0 && text.as_bytes()[at..].starts_with(b" -> ") && !text.contains('\u{FFFD}')).then(|| &text[..at])
 }
 
 /// The text of a line of LIST after its eighth field (`ls -l`: type and permissions, links,
@@ -227,12 +248,13 @@ pub(super) fn written_name(line: &str) -> Option<&str> {
     rest.strip_prefix(' ')
 }
 
-/// The name a line of LIST writes, where it is not the one read (`Item::written`); `None` too where
-/// the line has other columns, so that what is after the eighth is not it.
-fn written_other(line: &str, name: &str) -> Option<String> {
+/// The name a line of LIST writes, where it is not the one read, that of `f` (`Item::written`); `None`
+/// too where the line has other columns, so that what is after the eighth is not it.
+fn written_other(line: &str, f: &Item) -> Option<String> {
     let written = written_name(line)?;
-    let written = if line.starts_with('l') { written.rsplit_once(" -> ").map_or(written, |(n, _)| n) } else { written };
-    (written != name && written.trim_start().starts_with(name)).then(|| written.to_string())
+    let last = || written.rsplit_once(" -> ").map_or(written, |(n, _)| n);
+    let written = if line.starts_with('l') { link_name(written, f.size).unwrap_or_else(last) } else { written };
+    (written != f.name && written.trim_start().starts_with(&f.name)).then(|| written.to_string())
 }
 
 /// Whether the name `name` that `suppaftp` read from a line of MLSD is the line's: all that
@@ -407,6 +429,53 @@ mod tests {
             let found = items(line, true);
             assert_eq!(found.iter().map(|f| (f.name.as_str(), f.sure)).collect::<Vec<_>>(), [(name, sure)], "{line:?}");
         }
+    }
+
+    /// LISTLN: a name or a path with " -> " in it: the size of the link, the length in bytes of where it
+    /// leads, tells which " -> " ends the name; where it tells none the name stays cut at the first, and
+    /// not for sure. Only of a link: a file or a folder has its name whole, whatever its size. Made-up lines.
+    #[test]
+    fn a_link_name_told_by_its_size() {
+        let at = |size: usize, text: &str| format!("    1 me       users {size:>11} Oct 30 09:10 {text}");
+        for (text, size, name, sure) in [
+            ("a -> b -> /target", 7, "a -> b", true),
+            ("a -> b -> /target", 12, "a", true),
+            ("a -> b -> /target", 1, "a", false),
+            ("a -> b -> /target", 0, "a", false),
+            ("a -> b -> /target", 4096, "a", false),
+            ("a -> b -> c -> /t", 2, "a -> b -> c", true),
+            ("a -> b -> c -> /t", 7, "a -> b", true),
+            ("a -> -> b", 1, "a ->", true),
+            ("a -> -> b", 4, "a", true),
+            ("a -> -> b", 4096, "a", false),
+            ("a -> b -> /però", 6, "a -> b", true),
+            ("a -> b -> /però", 5, "a", false),
+            (" a -> b -> /target", 7, "a -> b", false),
+            // A letter that is not UTF-8, read as another: its bytes are not those counted.
+            ("a -> b -> /x\u{FFFD}", 5, "a", false),
+            ("x -> /target", 4096, "x", true),
+        ] {
+            for mode in ["lrwxrwxrwx", "lrwxrwxrwx+"] {
+                let found = items(&format!("{mode}{}", at(size, text)), false);
+                assert_eq!(found.iter().map(|f| (f.name.as_str(), f.link, f.sure)).collect::<Vec<_>>(), [(name, true, sure)], "{mode} {text:?}, {size}");
+            }
+        }
+        for (mode, text, size) in [("-rw-r--r--", "a -> b", 1), ("-rw-r--r--", "a -> b -> target", 6), ("drwxr-xr-x", "a -> b -> target", 6)] {
+            let found = items(&format!("{mode}{}", at(size, text)), false);
+            assert!(matches!(&found[..], [f] if f.name == text && !f.link && f.sure), "{mode} {text}: {found:?}");
+        }
+        // The name to be said where it is not told (`Item::written`).
+        let written = |size| items(&format!("lrwxrwxrwx{}", at(size, "a -> b -> /target")), false)[0].written.clone();
+        assert_eq!((written(7), written(12), written(1)), (None, None, Some("a -> b".into())));
+        // Beside the file `a`, by LIST alone and with MLSD.
+        let both = |size| format!("-rw-r--r--{}\r\nlrwxrwxrwx{}\r\n", at(10, "a"), at(size, "a -> b -> /target"));
+        let read = |size| items(&both(size), false).into_iter().map(|f| (f.name, f.sure)).collect::<Vec<_>>();
+        assert_eq!(read(7), [("a".to_string(), true), ("a -> b".to_string(), true)]);
+        assert_eq!(read(1), [("a".to_string(), false), ("a".to_string(), false)]);
+        let mut found = items("type=file;size=10; a\r\ntype=OS.unix=symlink;size=7; a -> b\r\n", true);
+        mark_links(&mut found, &both(7), false);
+        let marked: Vec<_> = found.iter().map(|f| (f.name.as_str(), f.link, f.sure, f.listed)).collect();
+        assert_eq!(marked, [("a", false, true, true), ("a -> b", true, true, false)]);
     }
 
     /// Two items read with one name are neither for sure; names that differ in capitals only are
