@@ -305,6 +305,17 @@ pub(super) fn whole_now(path: &Path, (len, print): (u64, &str), stop: impl Fn() 
     if hex(sum) == print && Stamp::of(&file).is_ok_and(|now| now == stamp) { Ok(stamp) } else { Err(changed()) }
 }
 
+/// `sealed` (`whole_now`), when it tells whether the encrypted file is whole. An error: another program has it
+/// open now (`windows`: on Windows, ERROR_SHARING_VIOLATION or ERROR_LOCK_VIOLATION): it is there, and it can
+/// be read at another start (R15.2: the user was told that the original may be the only copy).
+pub(super) fn known<T>(windows: bool, sealed: Result<T, String>) -> std::io::Result<Result<T, String>> {
+    let code = sealed.as_ref().err().and_then(|why| crate::fault::os_code(why));
+    match code {
+        Some(code @ (32 | 33)) if windows => Err(std::io::Error::from_raw_os_error(code)),
+        _ => Ok(sealed),
+    }
+}
+
 /// What a folder holds, by the `name_print` of each name; `None`: it cannot be read.
 type Names = Option<HashMap<Print, PathBuf>>;
 
@@ -498,9 +509,12 @@ impl One {
         {
             return no("another file");
         }
-        let sealed = sealed().map_err(|why| log!("crypt: the original of {:?} may be the only copy: {why}", self.path)).ok();
+        let sealed = known(cfg!(windows), sealed()).inspect_err(|why| log!("crypt: the original of {:?} not asked about now: {why}", self.path))?;
+        if let Err(why) = &sealed {
+            log!("crypt: the original of {:?} may be the only copy: {why}", self.path);
+        }
         let disk = disk::volume(path.parent().unwrap_or(Path::new("")));
-        Ok(Some(Remaining { path: path.into(), len: self.len, note: note.into(), hidden: self.path.clone(), stamp, disk, sealed }))
+        Ok(Some(Remaining { path: path.into(), len: self.len, note: note.into(), hidden: self.path.clone(), stamp, disk, sealed: sealed.ok() }))
     }
 }
 

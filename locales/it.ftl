@@ -494,6 +494,15 @@ not-replaced-why = { $n ->
    *[other] I file già presenti non si sono potuti spostare nel cestino: sono intatti.
         I file da incollare sono rimasti dov'erano.
 }
+in-clear-title = Cifratura di Windows non mantenuta
+in-clear-heading = { $n ->
+    [one] 1 file non più cifrato da Windows
+   *[other] { $n } file non più cifrati da Windows
+}
+in-clear-why = { $n ->
+    [one] Il file sostituito era cifrato, ma Windows ha rifiutato di cifrare quello nuovo.
+   *[other] I file sostituiti erano cifrati, ma Windows ha rifiutato di cifrare quelli nuovi.
+}
 transfer-copy-stopped = Copia interrotta
 transfer-move-stopped = Spostamento interrotto
 transfer-links-heading = { $n ->

@@ -864,7 +864,8 @@ Root: HKCU; Subkey: "Software\Classes\Local Settings\Software\Microsoft\Windows\
 [UninstallDelete]
 ; Components the app downloaded on request (the video engine): gone with the program. Settings
 ; (%APPDATA%\EyeCanSee) and the thumbnail cache (%LOCALAPPDATA%\EyeCanSee\thumbs.db) stay. Those of
-; the user who uninstalls: the profiles of the other users of the computer are not touched.
+; the user who uninstalls: the profiles of the other users of the computer are not touched. Not those
+; that another copy of EyeCanSee uses (SetComponentsAside).
 Type: filesandordirs; Name: "{localappdata}\EyeCanSee\components"
 
 [Run]
@@ -890,6 +891,8 @@ var
   OldMagickHere, Own, SetRights, Cleared, HadDesktopIcon, BoxCleared, WasHere: Boolean;
   // The types registered, with their dot: read by the uninstaller before their key goes.
   Types: TArrayOfString;
+  // Where the uninstaller keeps the components another copy uses ('': none does).
+  Aside: String;
 
 // Check of [InstallDelete].
 function OldMagick: Boolean;
@@ -1340,11 +1343,14 @@ function DeleteAppContainerProfile(Name: String): Integer;
 // The box's profile of the user who uninstalls, theirs as their HKCU is: installed for all users
 // and uninstalled by another account (an administrator's), that account's, and the profile of
 // whoever opened the PDFs stays; so do those of the other users of the computer. Not there (no PDF
-// opened) or not taken away: only logged, uninstalling goes on.
+// opened) or not taken away: only logged, uninstalling goes on. Not with the components left to
+// another copy, whose box it is too.
 procedure RemovePdfBox;
 var
   Code: Integer;
 begin
+  if Aside <> '' then
+    Exit;
   try
     Code := DeleteAppContainerProfile('EyeCanSee.PdfEngine');
     Log('DeleteAppContainerProfile(EyeCanSee.PdfEngine): 0x' + Format('%.8x', [Code]));
@@ -1386,12 +1392,71 @@ begin
       Abort;
 end;
 
+// COMDIS (D551): whether a copy of EyeCanSee that no uninstaller goes with, the zip or Scoop's, may use the
+// components in Dir: it left a mark there with the path of its exe (src/component/copies.rs). In doubt it
+// does: a mark that cannot be read or is empty, or a drive that is not connected now.
+function ComponentsShared(Dir: String): Boolean;
+var
+  Find: TFindRec;
+  Lines: TArrayOfString;
+  Exe: String;
+begin
+  Result := False;
+  if FindFirst(Dir + '\.copy-*', Find) then
+  try
+    repeat
+      Exe := '';
+      if LoadStringsFromFile(Dir + '\' + Find.Name, Lines) then
+        if GetArrayLength(Lines) > 0 then
+          Exe := Trim(Lines[0]);
+      Result := (Exe = '') or FileExists(Exe) or not DirExists(AddBackslash(ExtractFileDrive(Exe)));
+      if Result then
+        Log('Components also used by: ' + Exe);
+    until Result or not FindNext(Find);
+  finally
+    FindClose(Find);
+  end;
+end;
+
+function Components: String;
+begin
+  Result := ExpandConstant('{localappdata}\EyeCanSee\components');
+end;
+
+// Used by another copy, the components are set aside under another name before anything is deleted:
+// [UninstallDelete] deletes their folder whole, also as the older versions installed here before wrote
+// it in the uninstall log, which no check added now can change. Refused while that copy has them open:
+// it is asked to close, as in CloseFirst. Cut short before PutComponentsBack, EyeCanSee puts them back
+// when it starts.
+procedure SetComponentsAside;
+begin
+  if not ComponentsShared(Components) then
+    Exit;
+  Aside := Components + '-kept';
+  while DirExists(Aside) do
+    Aside := Aside + '-kept';
+  while not RenameFile(Components, Aside) do
+    if SuppressibleMsgBox(FmtMessage(SetupMessage(msgUninstallAppRunningError), ['EyeCanSee']), mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then
+      Abort;
+end;
+
+procedure PutComponentsBack;
+begin
+  if Aside = '' then
+    Exit;
+  if RenameFile(Aside, Components) then
+    Log('Components left to another copy')
+  else
+    Log('Components still in ' + Aside);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usAppMutexCheck then
     CloseFirst
   else if CurUninstallStep = usUninstall then
   begin
+    SetComponentsAside;
     RegGetValueNames(HKA, 'Software\EyeCanSee\Capabilities\FileAssociations', Types);
     RemoveOwnIcons(ExpandConstant('{userdesktop}'));
     // The public desktop only when installed for all users: it needs the rights it had.
@@ -1402,6 +1467,7 @@ begin
   else if CurUninstallStep = usPostUninstall then
   begin
     RemovePdfBox;
+    PutComponentsBack;
     RemoveEmptyKeys;
   end;
 end;

@@ -26,6 +26,12 @@ pub(super) async fn undo(op: &Store, e: &Entry, trash: &Arc<Trash>, how: Option<
     tokio::task::spawn_blocking(move || swap_back(&e, &trash, how)).await.unwrap_or_else(|e| Err(Why::Failed(e.to_string())))
 }
 
+/// `trash_failed`, of an error of `put_away`, whose detail is "name\u{1}error".
+pub(super) fn refused((id, detail): crate::source::Error) -> Why {
+    let why = detail.split_once('\u{1}').map_or(detail.as_str(), |d| d.1).to_string();
+    trash_failed((id, why))
+}
+
 fn swap_back(e: &Entry, trash: &Trash, how: Deletion) -> Result<(), Why> {
     let Some(original) = &e.replaced else { return Err(Why::Gone) };
     if !unchanged(e) {
@@ -38,8 +44,7 @@ fn swap_back(e: &Entry, trash: &Trash, how: Deletion) -> Result<(), Why> {
     if how == Deletion::Permanent {
         return Err(Why::Failed(String::new()));
     }
-    // The detail of `put_away` is "name\u{1}error".
-    let saved = put_away(&e.to, how).map_err(|(id, detail)| trash_failed((id, detail.split_once('\u{1}').map_or(detail.clone(), |d| d.1.to_string()))))?;
+    let saved = put_away(&e.to, how).map_err(refused)?;
     bring_back(original, trash).map_err(|why| {
         let back = back_now(&saved);
         log!("undo of a save: {:?}: the original does not come back ({why:?}); the version saved: {back:?}", e.to);

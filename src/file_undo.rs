@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use crate::replace::rights::Rights;
+use crate::replaced::{Away, Trash};
 use crate::source::fat_names::{Going, create_dirs};
 use crate::source::{Deletion, Store, parent, rename_free};
 use crate::transfer::{Clip, Progress, other_disk};
@@ -336,18 +337,17 @@ async fn undo_all(rec: Record, how: Option<Deletion>, u: &Arc<Undoing>) -> Repor
             }
         }
         let back = rec.cut && !stayed;
-        let r = if back { put_back(&e, u).await } else { trash_copy(&rec.to, &e, how).await };
+        let r = if back { put_back(&e, u).await.map(|()| None) } else { trash_copy(&rec.to, &e, how).await };
         report.left.append(&mut u.stayed.lock().unwrap());
         match r {
-            Ok(()) => {
-                report.done += 1;
-                report.trashed += usize::from(stayed);
-                if let Some(a) = &e.replaced
-                    && let Err(why) = crate::replaced::back_from_trash(a, &trash, &u.half).await
-                {
-                    report.left.push((a.place().to_path_buf(), unplugged(why, vec![a.place().to_path_buf()]).await));
+            Ok(copy) => match old_back(&e, (copy, back), &trash, u).await {
+                Err((why, true)) => left(&mut report, &e, why),
+                old => {
+                    report.done += 1;
+                    report.trashed += usize::from(stayed);
+                    report.left.extend(old.err().zip(e.replaced.as_ref()).map(|((why, _), a)| (a.place().to_path_buf(), why)));
                 }
-            }
+            },
             Err(Some(why)) => {
                 // An error of the way back may be of either disk.
                 let from = (back && matches!(why, Why::Failed(_))).then(|| e.from.clone());
@@ -441,8 +441,28 @@ async fn original_there(e: &Entry) -> bool {
 #[cfg(test)]
 static NO: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-/// A copy to the trash (`how`, or as Delete does there).
-async fn trash_copy(to: &Store, e: &Entry, how: Option<Deletion>) -> Result<(), Option<Why>> {
+/// The file that `e`, undone, had replaced back at its place. When the system refuses it that, it is still in
+/// the trash, and `e` goes again where it had been pasted, or nothing would be there (LUNANN): from where
+/// it was moved back to (`moved`), or out of the trash (`copy`, `trash_copy`). The error: why, and
+/// whether `e` is there again.
+async fn old_back(e: &Entry, (copy, moved): (Option<Away>, bool), trash: &Arc<Trash>, u: &Arc<Undoing>) -> Result<(), (Why, bool)> {
+    let Some(old) = &e.replaced else { return Ok(()) };
+    let Err(why) = crate::replaced::back_from_trash(old, trash, &u.half).await else { return Ok(()) };
+    let mut again = false;
+    if matches!(why, Why::Failed(_)) {
+        let (from, to, u) = (e.from.clone(), e.to.clone(), u.clone());
+        let new = move || match copy {
+            Some(copy) => crate::replaced::back_now(&copy).is_ok(),
+            None => moved && back(&to, &from, &u).is_ok(),
+        };
+        again = tokio::task::spawn_blocking(new).await.unwrap_or(false);
+        log!("undo: {:?}: the file it replaced does not come back; itself there again: {again}", e.to);
+    }
+    Err((unplugged(why, vec![old.place().to_path_buf()]).await, again))
+}
+
+/// A copy to the trash (`how`, or as Delete does there); where it went, when it replaced a file (`old_back`).
+async fn trash_copy(to: &Store, e: &Entry, how: Option<Deletion>) -> Result<Option<Away>, Option<Why>> {
     if !as_stamped(e).await {
         return Err(Some(Why::Changed));
     }
@@ -451,7 +471,12 @@ async fn trash_copy(to: &Store, e: &Entry, how: Option<Deletion>) -> Result<(), 
         return Err(Some(Why::Cancelled));
     }
     let how = how.unwrap_or_else(|| to.deletion(&e.to_path, false, crate::settings::RemoteDelete::default(), crate::recycle_bin::Check::Keep));
-    to.delete(&e.to_path, how).await.map_err(|e| Some(trash_failed(e)))
+    if e.replaced.is_some() && how != Deletion::Permanent {
+        let file = e.to.clone();
+        let sent = tokio::task::spawn_blocking(move || crate::replaced::put_away(&file, how)).await;
+        return sent.map_err(|e| Some(Why::Failed(e.to_string())))?.map(Some).map_err(|e| Some(saved::refused(e)));
+    }
+    to.delete(&e.to_path, how).await.map(|()| None).map_err(|e| Some(trash_failed(e)))
 }
 
 /// A moved item back to its place, under its own name, never over another item: a rename, or on
@@ -833,6 +858,33 @@ mod tests {
         assert_eq!((read(&dir, "b/x.jpg"), read(&dir, &format!("b/{TRASH_DIR}/x.jpg"))), ("photo, edited".into(), "old x".into()));
         assert!(!dir.join("b/w.jpg").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// LUNANN: a file replaced that does not come back from the trash (Windows, a path past 260 characters):
+    /// what replaced it is put back in its place, not left away with nothing there; both are said, and the
+    /// rest is undone. A copy, and a move, whose file is not where it came from either.
+    #[test]
+    fn a_new_file_stays_when_the_old_one_does_not_come_back() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for cut in [false, true] {
+            let dir = folder(if cut { "stuck-move" } else { "stuck-copy" });
+            std::fs::write(dir.join("b/x.jpg"), b"old").unwrap();
+            let last = paste_as(&rt, &store(&dir), (&["a/x.jpg"], cut, replace(&["a/x.jpg"])), TO_TRASH).unwrap();
+            let Last::Local(mut rec) = last else { panic!("no undo of a local paste") };
+            // The place of the old file is in a folder that is not there: the rename back fails.
+            for e in &mut rec.entries {
+                if let Some(crate::replaced::Away::Folder { place, .. }) = &mut e.replaced {
+                    *place = dir.join("not-there/x.jpg");
+                }
+            }
+            let report = run_how(&rt, Last::Local(rec), Deletion::TrashFolder);
+            let left: Vec<(String, bool)> = report.left.iter().map(|(p, why)| (last_two(p), *why == Why::InTrash)).collect();
+            let now = [read(&dir, "b/x.jpg"), read(&dir, &format!("b/{TRASH_DIR}/x.jpg"))];
+            let moved_back = dir.join("a/x.jpg").exists();
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(now, ["photo", "old"], "cut {cut}: {left:?}");
+            assert_eq!((left, report.done, moved_back), (vec![("b/x.jpg".into(), false), ("not-there/x.jpg".into(), true)], 1, !cut), "cut {cut}: the sidecar alone undone");
+        }
     }
 
     /// A trash that refuses the file to replace (its trash folder cannot be made): that file is not

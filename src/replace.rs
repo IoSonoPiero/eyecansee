@@ -8,6 +8,7 @@ use crate::tiff_file;
 use seen::Seen;
 
 mod fresh;
+pub(crate) mod in_clear;
 mod in_place;
 #[cfg(windows)]
 mod like;

@@ -1,7 +1,7 @@
 //! D231: paths past the 260 characters of Windows' old limit in Delete and in the Undo of a paste
 //! that replaced a file. Questions more than checks: each case prints one line ("D231: …") and
-//! fails only if a file is LOST, neither at its place nor whole in the trash. On Windows they use
-//! the real Recycle Bin, so by hand and on a test machine; on Linux the trash of the test's own
+//! fails only if a file is LOST, neither at its place nor whole in the trash, or if the Undo leaves it
+//! in the trash. On Windows they use the real Recycle Bin, so by hand and on a test machine; on Linux the trash of the test's own
 //! folder. Every file is made up, with a name of its own (process and case); only those are taken
 //! out of the trash at the end. A case is a process: one that hangs or ends badly is seen as such.
 
@@ -135,7 +135,7 @@ fn delete_past_260_characters_live() {
 }
 
 /// A paste (a copy, then a move) that replaces a file, as the app does it, then its Undo: the file
-/// replaced must be at its place again, or whole in the trash. In "straight…" the last step alone:
+/// replaced must be at its place again (LUNANN). In "straight…" the last step alone:
 /// a file that went to the trash from a short path put back at a long one, also for when Windows
 /// takes no long path into the trash and the paste stops before.
 #[test]
@@ -149,10 +149,10 @@ fn undo_of_a_replace_past_260_characters_live() {
         return straight(&phase);
     }
     let lost: Vec<&str> = [("copy", false), ("move", true)].into_iter().filter(|(what, cut)| !replaced_and_undone(&phase, what, *cut)).map(|(what, _)| what).collect();
-    assert!(lost.is_empty(), "the file replaced is lost: {lost:?}");
+    assert!(lost.is_empty(), "the file replaced is not at its place: {lost:?}");
 }
 
-/// One paste over a file and its Undo; whether the file replaced is still somewhere.
+/// One paste over a file and its Undo; whether the file replaced is at its place again.
 fn replaced_and_undone(phase: &str, what: &str, cut: bool) -> bool {
     let name = own_name(&format!("-{what}"));
     let dir = folder_of_length(&guard().join(what), dir_length(phase));
@@ -187,8 +187,10 @@ fn replaced_and_undone(phase: &str, what: &str, cut: bool) -> bool {
     // In the trash there may be the copy undone too, under the same name.
     let whole = holds(&old, OLD) || in_trash(&name).into_iter().any(|i| whole_elsewhere(i, Path::new(""), OLD));
     println!("D231: undo {phase}, {what}: {}", verdict(whole));
+    // LUNANN: whole in the trash was not enough, with nothing at its place.
+    let back = whole && holds(&old, OLD);
     clear(&name);
-    whole
+    back
 }
 
 /// A file sent to the trash from a short path, put back at a place past the limit by the call the

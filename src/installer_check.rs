@@ -230,6 +230,40 @@ fn rec_the_pdf_engine_box_goes_with_the_program() {
     assert!(step.find("RemoveOwnIcons").is_some_and(|i| i < post), "{step}");
 }
 
+/// COMDIS (D551): uninstalled, the components went also to the zip copy that uses them. With the mark of
+/// one that may still be there (`component::copies`), or in doubt, their folder is set aside before
+/// anything is deleted, as the uninstaller of an older version deletes it whole, and put back at the end;
+/// the box of the PDF engine, which that copy uses too, stays. One that has them open is asked to close.
+#[test]
+fn the_components_of_another_copy_stay() {
+    let copies = include_str!("component/copies.rs");
+    for (name, is) in [("MARK", ".copy-"), ("ASIDE", "-kept")] {
+        assert!(copies.contains(&format!("const {name}: &str = \"{is}\";")), "{name}");
+    }
+    in_order(code_of("function ComponentsShared(Dir: String): Boolean;"), &[
+        "Result := False;",
+        r"FindFirst(Dir + '\.copy-*', Find)",
+        "Exe := '';",
+        "LoadStringsFromFile(",
+        "Result := (Exe = '') or FileExists(Exe) or not DirExists(AddBackslash(ExtractFileDrive(Exe)));",
+        "until Result or not FindNext(Find);",
+        "FindClose(Find);",
+    ]);
+    in_order(code_of("procedure SetComponentsAside;"), &[
+        "if not ComponentsShared(Components) then\n    Exit;",
+        "while DirExists(Aside) do\n    Aside := Aside + '-kept';",
+        "while not RenameFile(Components, Aside) do",
+        "SetupMessage(msgUninstallAppRunningError), ['EyeCanSee']), mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then\n      Abort;",
+    ]);
+    in_order(code_of("procedure PutComponentsBack;"), &["if Aside = '' then\n    Exit;", "RenameFile(Aside, Components)"]);
+    in_order(code_of("procedure RemovePdfBox;"), &["if Aside <> '' then\n    Exit;", "DeleteAppContainerProfile("]);
+    in_order(code_of("procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);"), &[
+        "CurUninstallStep = usUninstall then\n  begin\n    SetComponentsAside;",
+        "CurUninstallStep = usPostUninstall then",
+        "PutComponentsBack;",
+    ]);
+}
+
 /// Uninstalled with the program open, eyecansee.exe stayed, with exit code 0 (Windows 11, 21/12): the
 /// uninstaller asks first to close it, with Inno Setup's own check and words, before it removes
 /// anything. In the uninstaller only: `AppMutex` stops the installer too, which asks on its own.

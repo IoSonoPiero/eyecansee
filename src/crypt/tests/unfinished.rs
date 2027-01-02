@@ -137,6 +137,19 @@ fn kept_when_anything_is_in_doubt() {
     }
 }
 
+/// R15.2: an encrypted file that another program has open (Windows, 32 and 33) is there: whether it is whole is
+/// known at another start, and nobody is told that the original may be the only copy. Any other error, or
+/// the same numbers on Linux (a broken pipe), is as before. In Windows, whole: `win::`.
+#[test]
+fn an_encrypted_file_in_use_is_not_known_yet() {
+    let said = |code| Err::<(), _>(format!("the encrypted file \"/made-up (os error 7)\" cannot be read: made up (os error {code})"));
+    for (windows, code, waits) in [(true, 32, true), (true, 33, true), (true, 2, false), (true, 5, false), (false, 32, false), (false, 13, false)] {
+        assert_eq!(unfinished::known(windows, said(code)).is_err(), waits, "windows {windows}, {code}");
+    }
+    assert!(matches!(unfinished::known(true, Ok(7)), Ok(Ok(7))));
+    assert!(matches!(unfinished::known(true, Err::<(), _>("not as it was".into())), Ok(Err(_))));
+}
+
 /// `cut` of one file on a disk that does not tell its files: the start asks about it.
 fn asked_about(d: &Dir) -> (Remaining, PathBuf) {
     let (hidden, note) = cut(d, &[d.put("in/a.jpg", b"a made-up photo")], "a.jpg.age", false);
