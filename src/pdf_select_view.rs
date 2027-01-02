@@ -158,6 +158,10 @@ impl App {
                     secs = COPIED_SECS;
                     self.i18n.t(COPIED)
                 }
+                Tell::CopiedTo(text, _) => {
+                    ctx.copy_text(text);
+                    self.i18n.t(COPIED)
+                }
                 Tell::Denied => self.i18n.t(COPY_DENIED),
                 Tell::NotCopied => self.i18n.t(NOT_COPIED),
                 Tell::NoText => self.i18n.t(NO_TEXT),
