@@ -21,9 +21,9 @@ fn tell(tx: &std::sync::mpsc::Sender<Msg>, asked: u64, make: impl FnOnce() -> Pi
 
 /// The Ultra HDR photo `bytes` as Save as… writes it, with the memory it needs when that is over half of
 /// `ram`: only the page asks, and only for a JPEG that keeps the gain map. `ram` `None`: opened anyway.
-fn hdr_source(bytes: Vec<u8>, sidecar: Option<Vec<u8>>, ram: Option<u64>) -> Option<Arc<crate::ultrahdr::Source>> {
+fn hdr_source(bytes: Arc<Vec<u8>>, sidecar: Option<Vec<u8>>, ram: Option<u64>) -> Option<Arc<crate::ultrahdr::Source>> {
     let large = ram.and_then(|ram| crate::save_back::edit_too_large(&bytes, ram));
-    Some(Arc::new(crate::ultrahdr::Source::of(Arc::new(bytes), Vec::new(), Vec::new())?.beside(sidecar).needing(large)))
+    Some(Arc::new(crate::ultrahdr::Source::of(bytes, Vec::new(), Vec::new())?.beside(sidecar).needing(large)))
 }
 
 impl Loader {
@@ -87,9 +87,11 @@ impl Loader {
                     let size = bytes.len() as u64;
                     // A page of several is looked for in the file as it is at each save (`edit_page::pages`).
                     let several = original.mark.is_some_and(|m| m.several);
+                    let bytes = Arc::new(bytes);
+                    original.scene = decode::light::is(&bytes).then(|| (bytes.clone(), Some(crate::transform::Turn::default())));
                     if let Some(seen) = seen.filter(|_| !several) {
                         let seen = seen.with(crate::tiff_file::mark::sha256(&bytes));
-                        let _ = told.send(Msg::EditRead(asked, Arc::new(bytes), seen));
+                        let _ = told.send(Msg::EditRead(asked, bytes, seen));
                     } else if !edit {
                         // An Ultra HDR photo saved as JPEG stays one (#66).
                         original.hdr = hdr_source(bytes, original.sidecar.clone(), (!anyway).then(crate::thumb_memory::ram));
@@ -173,7 +175,7 @@ mod tests {
         let gain = crate::ultrahdr::tests::sample(640, 480);
         let hdr = crate::ultrahdr::tests::with_gain(&crate::ultrahdr::tests::sample(64, 48), &gain);
         let need = crate::save_back::edit_too_large(&hdr, 0).unwrap();
-        let large = |ram| super::hdr_source(hdr.clone(), None, ram).unwrap().large;
+        let large = |ram| super::hdr_source(std::sync::Arc::new(hdr.clone()), None, ram).unwrap().large;
         assert_eq!((large(Some(2 * need - 2)), large(Some(2 * need)), large(None)), (Some(need), None, None));
     }
 }

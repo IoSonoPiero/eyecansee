@@ -1903,6 +1903,7 @@ edit-place-kept =
     Choose "All but the place" to leave it out.
 convert-keep-density = Keep the metadata (resolution only)
 convert-ultra-hdr-lost = This photo is Ultra HDR: it stays HDR only if you save it as JPEG and keep the metadata.
+convert-over-white = What is **brighter than white** in the original is made less bright.
 convert-first-only = This image is animated: only the frame shown is saved.
 convert-one-page = This file has { $total } pages: only page { $n } is saved.
 convert-all-pages = All the pages ({ $total })
@@ -2361,7 +2362,7 @@ edit-save-confirm = A copy of **{ $name }** is saved next to it as **{ $copy }**
     The original stays as it is.
 edit-loss-lossy = The copy is **compressed again** and may lose a little quality.
 edit-loss-8bit = The copy has **8 bits per colour**, fewer than the original: the finest shades stay only in the original.
-edit-loss-hdr = The copy is a 16-bit PNG: what is **brighter than white** in the original is cut.
+edit-loss-hdr = The copy is a 16-bit PNG: what is **brighter than white** in the original is made less bright.
 edit-loss-ultra-hdr = The copy is no longer **Ultra HDR**: the HDR part stays only in the original.
 edit-loss-video = The copy has no **video**: the motion photo stays only in the original.
 edit-loss-pictures = The copy is the photo alone: the **depth map** or the other images the original carries stay only in the original.

@@ -121,8 +121,9 @@ pub(crate) fn picture(bytes: &[u8]) -> Option<Picture> {
     let mut limits = image::Limits::default();
     (limits.max_image_width, limits.max_image_height) = (Some(PICTURE_SIDE), Some(PICTURE_SIDE));
     reader.limits(limits);
+    let format = reader.format();
     let img = match reader.decode() {
-        Ok(img) => crate::decode::tiff_alpha::apart(img, bytes),
+        Ok(img) => crate::decode::light::of(crate::decode::tiff_alpha::apart(img, bytes), format),
         Err(image::ImageError::Limits(_)) => return Some((image::DynamicImage::new_rgba8(0, 0), Some(LOST_LEFT_OUT))),
         Err(_) => return None,
     };

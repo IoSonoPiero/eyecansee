@@ -42,7 +42,7 @@ Che cosa apre EyeCanSee, e che cosa sa salvare. Tutto funziona allo stesso modo 
 | MNG, JNG | mng, jng | ImageMagick |
 | DPX, Cineon | dpx, cin | ImageMagick |
 | FITS | fits | ImageMagick |
-| PFM | pfm | ImageMagick |
+| PFM | pfm | EyeCanSee |
 | PGX, WPG, VIFF, VICAR | pgx, wpg, viff, vicar | ImageMagick |
 | XWD (solo col pacchetto per Fedora, non nell'AppImage, nel Flatpak né su Windows) | xwd | ImageMagick |
 

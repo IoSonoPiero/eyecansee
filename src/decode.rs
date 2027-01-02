@@ -37,6 +37,9 @@ pub(crate) mod desktop_types;
 // JPEG 2000, its colour profile applied (hayro-jpeg2000 0.5 and later): in `decode/jp2.rs`.
 mod jp2;
 
+// Pictures in linear light (OpenEXR, Radiance HDR, PFM; LN-C5): in `decode/light.rs`.
+pub(crate) mod light;
+
 // The colours of a TIFF already multiplied by its transparency (TIFALF): in `decode/tiff_alpha.rs`.
 pub(crate) mod tiff_alpha;
 // The TIFFs that say more rows than they have (TIFFRAW): in `decode/tiff_rows.rs`.
@@ -86,11 +89,11 @@ pub(crate) const SVG_SIDE: f32 = 2048.0;
 const HEIF: &[&str] = &["heic", "heif", "hif", "avif"];
 const SVG: &[&str] = &["svg", "svgz"];
 
-/// Rare formats with a decoder written in Rust (`image-extras`, `psd`, `hayro-jpeg2000`): they
-/// come before ImageMagick, which stays the fallback.
+/// Rare formats with a decoder written in Rust (`image-extras`, `psd`, `hayro-jpeg2000`, ours in
+/// `light`): they come before ImageMagick, which stays the fallback.
 const EXTRA: &[&str] = &[
     "psd", "ora", "pcx", "sgi", "rgb", "rgba", "bw", "wbmp", "xbm", "xpm", "otb", "dds", "icns",
-    "jp2", "j2k", "j2c", "jpf", "jpx",
+    "jp2", "j2k", "j2c", "jpf", "jpx", "pfm",
 ];
 const JPEG2000: &[&str] = &["jp2", "j2k", "j2c", "jpf", "jpx"];
 
@@ -109,7 +112,7 @@ pub(crate) fn image_alias(ext: &str) -> &str {
 /// (ImageMagick 7.1.2, 2026-10-19). Documents (PDF, EPS) and non-photographic formats excluded.
 const MAGICK: &[&str] = &[
     "psb", "xcf", "ras", "sun", "pict", "pct", "miff", "mng", "jng", "dpx", "cin", "fits", "xwd",
-    "pfm", "pgx", "wpg", "viff", "vicar",
+    "pgx", "wpg", "viff", "vicar",
 ];
 
 /// Sony RAW files that rawler reads (its ARW decoder: DSC-F828, DSC-R1) but leaves out of
@@ -476,15 +479,15 @@ fn with_image(bytes: &[u8], name: &str) -> Result<DynamicImage> {
     {
         reader.set_format(f);
     }
-    let tiff = reader.format() == Some(image::ImageFormat::Tiff);
+    let format = reader.format();
     let mut decoder = reader.into_decoder()?;
-    if tiff && crate::tiff_file::rewrite::rows_outside(bytes) {
+    if format == Some(image::ImageFormat::Tiff) && crate::tiff_file::rewrite::rows_outside(bytes) {
         // What the reader says at the first row that is not there, before the memory of the whole
         // picture is asked for.
         crate::pixel_limit::checked(&mut decoder)?;
         return Err(image::ImageError::IoError(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "failed to fill whole buffer")).into());
     }
-    Ok(tiff_alpha::apart(oriented(decoder)?, bytes))
+    Ok(light::of(tiff_alpha::apart(oriented(decoder)?, bytes), format))
 }
 
 /// JPEG decoded with libjpeg-turbo at the smallest scale (from 1/8 up) whose long side is
@@ -840,6 +843,7 @@ fn extra(bytes: &[u8], name: &str) -> Result<DynamicImage> {
             DynamicImage::ImageRgba8(RgbaImage::from_raw(w, h, rgba).ok_or("PSD: buffer")?)
         }
         e if JPEG2000.contains(&e) => jp2::decode(bytes)?,
+        "pfm" => light::of_pfm(bytes)?,
         // These limits bound only the PNG's own buffers, a row at a time: the picture is `whole`'s.
         "ora" => whole(ora::OpenRasterDecoder::with_limits(r, image::Limits::default())?)?,
         "pcx" => whole(pcx::PCXDecoder::new(r)?)?,

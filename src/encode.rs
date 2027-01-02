@@ -16,6 +16,7 @@ use image::codecs::{bmp, farbfeld, gif, hdr, ico, openexr, png, pnm, qoi, tga};
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader};
 
+use crate::decode::light;
 use crate::encoders;
 use crate::meta_strip::Keep;
 use crate::transform::Turn;
@@ -296,6 +297,9 @@ pub struct Original {
     /// An Ultra HDR photo opened in Save in another format: what writes it as JPEG still Ultra
     /// HDR (#66). Not used by `encode`, which writes the picture alone.
     pub hdr: Option<std::sync::Arc<crate::ultrahdr::Source>>,
+    /// The OpenEXR, Radiance HDR or PFM file this picture is from, and how it was turned since: an EXR or
+    /// HDR is made of its own values, over white too (LN-C5). Changed otherwise (`None`), of `image`.
+    pub scene: Option<(std::sync::Arc<Vec<u8>>, Option<Turn>)>,
     /// The XMP of the sidecar of a photo that is not RAW (#24), as read: for the copies written
     /// from the file itself rather than from these blocks (an Ultra HDR photo, a lossless turn),
     /// which join it to the file's XMP (`xmp::joined`).
@@ -407,7 +411,7 @@ impl Original {
         if let Some(chunk) = &mut exif {
             let _ = Orientation::remove_from_exif_chunk(chunk);
         }
-        Original { image, exif, icc, xmp, irb, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false, lacks: Default::default() }
+        Original { image, exif, icc, xmp, irb, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, scene: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false, lacks: Default::default() }
     }
 
     #[cfg(test)]
@@ -427,7 +431,7 @@ impl Original {
     pub fn with_image(&self, image: DynamicImage) -> Original {
         let (exif, icc, xmp, irb, xmp_ext) = (self.exif.clone(), self.icc.clone(), self.xmp.clone(), self.irb.clone(), self.xmp_ext.clone());
         let texts = self.texts.clone();
-        Original { image, exif, icc, xmp, irb, xmp_ext, jpeg: self.jpeg, density: self.density, hdr: self.hdr.clone(), sidecar: self.sidecar.clone(), notes: self.notes.clone(), texts, samsung_tail: self.samsung_tail.clone(), mark: self.mark, edited: self.edited, lacks: self.lacks }
+        Original { image, exif, icc, xmp, irb, xmp_ext, jpeg: self.jpeg, density: self.density, hdr: self.hdr.clone(), scene: None, sidecar: self.sidecar.clone(), notes: self.notes.clone(), texts, samsung_tail: self.samsung_tail.clone(), mark: self.mark, edited: self.edited, lacks: self.lacks }
     }
 
     /// Changed by the editor, or cut by Convert, or not (`edited`).
@@ -602,8 +606,21 @@ impl Original {
         self.lacks.unread || exif_goes || xmp_goes
     }
 
+    /// Whether what is over white in the file of this picture is less bright in the new one in `format`
+    /// (LN-C5): made of the picture as shown, and not of the values of the file (`scene`).
+    pub(crate) fn dims(&self, format: Format) -> bool {
+        self.scene.as_ref().is_some_and(|(_, turn)| turn.is_none() || !light::holds(format))
+    }
+
     /// The file as it would be saved.
     pub fn encode(&self, o: &Options) -> Result<Vec<u8>, String> {
+        if let Some((file, Some(turn))) = self.scene.as_ref().filter(|_| light::holds(o.format))
+            && let Some(mut scene) = light::scene(file)
+        {
+            turn.apply(&mut scene);
+            o.turn.apply(&mut scene);
+            return light::written(scene, o.format);
+        }
         // Turned from the picture itself, not from a copy of it (audit 3.11).
         let turned = o.turn.turned(&self.image);
         let image = turned.as_ref().unwrap_or(&self.image);
@@ -722,10 +739,11 @@ pub(crate) fn pixels(img: &DynamicImage, format: Format) -> Cow<'_, DynamicImage
         Format::Ico if img.width().max(img.height()) > ICO_SIDE => Cow::Owned(pixels(&img.resize(ICO_SIDE, ICO_SIDE, image::imageops::FilterType::Lanczos3), format).into_owned()),
         // Always RGBA: readers of icons (`image` too) expect the PNG inside in RGBA.
         Format::Ico => made(matches!(img, ImageRgba8(_)), &|| ImageRgba8(img.to_rgba8())),
-        Format::Exr if alpha => made(matches!(img, ImageRgba32F(_)), &|| ImageRgba32F(img.to_rgba32f())),
-        Format::Exr => made(matches!(img, ImageRgb32F(_)), &|| ImageRgb32F(img.to_rgb32f())),
+        // In linear light, as these two hold it.
+        Format::Exr if alpha => Cow::Owned(light::linear(ImageRgba32F(img.to_rgba32f()))),
+        Format::Exr => Cow::Owned(light::linear(ImageRgb32F(img.to_rgb32f()))),
         // No transparency in HDR: on white, as JPEG.
-        Format::Hdr => Cow::Owned(ImageRgb32F(pixels(img, Format::Jpeg).to_rgb32f())),
+        Format::Hdr => Cow::Owned(light::linear(ImageRgb32F(pixels(img, Format::Jpeg).to_rgb32f()))),
         Format::Farbfeld => made(matches!(img, ImageRgba16(_)), &|| ImageRgba16(img.to_rgba16())),
         Format::Pnm if deep && alpha => made(matches!(img, ImageRgba16(_)), &|| ImageRgba16(img.to_rgba16())),
         Format::Pnm if deep => made(matches!(img, ImageRgb16(_)), &|| ImageRgb16(img.to_rgb16())),
@@ -939,7 +957,7 @@ pub(crate) mod tests {
         let xmp = crate::xmp::tests::SAMPLE.as_bytes().to_vec();
         let iim = crate::xmp::tests::iim(&[(80, "Ann"), (90, "Madeüp")]);
         let irb = [crate::meta_write::resource(1036, &[1; 9]), crate::meta_write::irb_of_iim(&iim)].concat();
-        let original = Original { image: DynamicImage::ImageRgba8(img), exif: Some(exif.clone()), icc: Some(icc.clone()), xmp: Some(xmp), irb: Some(irb), xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false, lacks: Default::default() };
+        let original = Original { image: DynamicImage::ImageRgba8(img), exif: Some(exif.clone()), icc: Some(icc.clone()), xmp: Some(xmp), irb: Some(irb), xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, scene: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false, lacks: Default::default() };
         let d = Options::default();
         let variants = [
             Options { format: Format::Jpeg, ..d },
@@ -1022,7 +1040,7 @@ pub(crate) mod tests {
         use DynamicImage::*;
         // Every value apart from the ones 8 bits hold; opaque or not.
         let deep = |x: u32, y: u32| (x * 997 + y * 4001 + 13) as u16;
-        let float = |x: u32, y: u32| (x * 7 + y * 11 + 1) as f32 / 97.3;
+        let float = |x: u32, y: u32| (x * 7 + y * 11 + 1) as f32 / 130.3;
         let pictures = [
             ImageRgb8(image::RgbImage::from_fn(9, 7, |x, y| image::Rgb([x as u8, y as u8, 77]))),
             ImageRgb16(image::ImageBuffer::from_fn(9, 7, |x, y| image::Rgb([deep(x, y), 5, 60_001]))),
@@ -1037,7 +1055,9 @@ pub(crate) mod tests {
             let before = image.to_rgba32f();
             for (format, reads) in formats {
                 let file = Original::with_meta(image.clone(), &[]).encode(&Options { format, webp_lossless: true, ..Options::default() }).unwrap();
-                let back = image::load_from_memory_with_format(&file, reads).unwrap().to_rgba32f();
+                // An EXR is in linear light (LN-C5): as the program reads it.
+                let back = if format == Format::Exr { crate::decode::decode_full(&file, "a.exr").unwrap() } else { image::load_from_memory_with_format(&file, reads).unwrap() };
+                let back = back.to_rgba32f();
                 let same = before.as_raw().iter().zip(back.as_raw()).all(|(a, b)| (a - b).abs() < 1e-6);
                 assert_eq!(fewer_bits(&image, format).is_none(), same, "{:?} in {format:?}", image.color());
             }
@@ -1180,7 +1200,7 @@ pub(crate) mod tests {
         for little in [false, true] {
             let mut exif = Cursor::new(Vec::new());
             w.write(&mut exif, little).unwrap();
-            let original = Original { image: DynamicImage::new_rgb8(8, 6), exif: Some(exif.into_inner()), icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false, lacks: Default::default() };
+            let original = Original { image: DynamicImage::new_rgb8(8, 6), exif: Some(exif.into_inner()), icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, scene: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false, lacks: Default::default() };
             let bytes = original.encode(&Options { format: Format::Tiff, ..Default::default() }).unwrap();
             let back = exif::Reader::new().read_from_container(&mut Cursor::new(&bytes)).unwrap();
             for f in &fields {
@@ -1195,7 +1215,7 @@ pub(crate) mod tests {
     /// formats only "Save as…" writes are not saved back over an original.
     #[test]
     fn ico_and_save_back() {
-        let original = Original { image: DynamicImage::ImageRgb8(image::RgbImage::new(600, 300)), exif: None, icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false, lacks: Default::default() };
+        let original = Original { image: DynamicImage::ImageRgb8(image::RgbImage::new(600, 300)), exif: None, icc: None, xmp: None, irb: None, xmp_ext: Vec::new(), jpeg: None, density: None, hdr: None, scene: None, sidecar: None, notes: Vec::new(), texts: texts::Texts::default(), samsung_tail: None, mark: None, edited: false, lacks: Default::default() };
         let bytes = original.encode(&Options { format: Format::Ico, ..Default::default() }).unwrap();
         let back = crate::decode::decode_full(&bytes, "x.ico").unwrap();
         assert_eq!((back.width(), back.height()), (256, 128));

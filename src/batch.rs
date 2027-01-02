@@ -319,7 +319,11 @@ fn picture_made(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibl
     {
         return Ok(((name.to_string(), data, LeftOut::default()), false));
     }
-    let Prepared { image, cut, resized } = prepared(bytes, name, job, sibling, page)?;
+    let Prepared { image, cut, resized, light } = prepared(bytes, name, job, sibling, page)?;
+    if let Some(format) = job.format.filter(|_| light) {
+        let data = crate::decode::light::written(image, format).map_err(|e| crate::ffmpeg_files::failed(name, e))?;
+        return Ok(((with_ext(name, format), data, LeftOut::default()), resized));
+    }
     encoded(bytes, name, job, image, cut, sidecar).map(|made| (made, resized))
 }
 
@@ -329,13 +333,17 @@ struct Prepared {
     /// What was cut of it (`crop`).
     cut: Option<(u32, u32, u32, u32)>,
     resized: bool,
+    /// The values of the file, not those shown, for another that holds them too (`light::scene`).
+    light: bool,
 }
 
 /// The picture `bytes` (named `name`) decoded, turned, cut and resized as `job` asks, or why it is
 /// left out. `page`: as in `picture_made`.
 fn prepared(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling, page: bool) -> Result<Prepared, (&'static str, String)> {
     let real = &*crate::inside::real_name(bytes, name);
-    let mut image = crate::decode::decode_full_with(bytes, name, sibling).map_err(|crate::decode::Failed { text: e, damaged }| match e.split_once('\u{1}') {
+    let scene = job.format.filter(|f| crate::decode::light::holds(*f)).and_then(|_| crate::decode::light::scene(bytes));
+    let light = scene.is_some();
+    let mut image = scene.map_or_else(|| crate::decode::decode_full_with(bytes, name, sibling), Ok).map_err(|crate::decode::Failed { text: e, damaged }| match e.split_once('\u{1}') {
         // As a video FFmpeg cannot read, the library's text only in the log (D436).
         _ if damaged => {
             log!("job: {name} is damaged: {e}");
@@ -373,7 +381,7 @@ fn prepared(bytes: &[u8], name: &str, job: &Job, sibling: crate::model::Sibling,
         grown::can_be_made(&image, (w, h), name, crate::thumb_memory::ram(), job.anyway)?;
         image = image.resize_exact(w, h, job.filter.kind());
     }
-    Ok(Prepared { image, cut, resized })
+    Ok(Prepared { image, cut, resized, light })
 }
 
 /// The picture `image` made from `bytes` (named `name`, cut by `cut`, with the XMP of the RAW
