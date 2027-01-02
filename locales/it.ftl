@@ -3580,7 +3580,7 @@ tip-slideshow-text =
     { "**" }Spazio** mette in pausa, le frecce passano alla foto successiva o alla precedente, **Esc** chiude il carosello. Il tempo e il passaggio tra le immagini si scelgono in **Strumenti > Opzioni… > Carosello**.
 tip-addons-title = Componenti aggiuntivi
 tip-addons-text =
-    { "**" }Strumenti > Opzioni… > Componenti aggiuntivi** elenca le parti di EyeCanSee che si scaricano solo se le vuoi: il motore video, FFmpeg per convertire i video e salvare le foto in HEIC, il motore CAD, il motore PDF e, su Windows, i formati aggiuntivi.
+    { "**" }Strumenti > Opzioni… > Componenti aggiuntivi** elenca le parti di EyeCanSee che si scaricano solo se le vuoi: il motore video, FFmpeg per convertire i video e salvare le foto in HEIC, il motore CAD, il motore PDF, il motore OCR per riconoscere il testo e, su Windows, i formati aggiuntivi.
 
     Ognuna dice a cosa serve, quanto pesa e se è già su questo computer; **Scarica** o **Aggiorna** la prende.
 pano-flat = Foto piatta

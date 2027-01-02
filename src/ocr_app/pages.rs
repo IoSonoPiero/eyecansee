@@ -101,7 +101,7 @@ impl App {
 fn read(rt: &tokio::runtime::Handle, target: Target, doc: Option<Arc<crate::pdf::Doc>>, rule: bool) -> Result<Document, String> {
     let (at, listed) = ((target.base.as_str(), target.path.as_str()), target.listed.as_ref());
     if !crate::decode::is_pdf(&target.path) {
-        let picture = rt.block_on(Picture::read(&target.store, at, listed, target.turn)).map_err(|(id, detail)| format!("{id}\u{1}{detail}"))?;
+        let picture = rt.block_on(Picture::read(&target.store, at, listed, (target.turn, target.page))).map_err(|(id, detail)| format!("{id}\u{1}{detail}"))?;
         return Ok(Document { pages: picture.count(), open: Open::Picture(picture) });
     }
     let doc = doc.map_or_else(|| crate::pdf_pages::read_doc(rt, &target.store, at, listed), Ok)?;

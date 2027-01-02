@@ -82,7 +82,7 @@ impl App {
         let p = progress.clone();
         let come = ocr_job::start(ctx, move || {
             let reader = Reader::of(&choices)?;
-            let picture = rt.block_on(Picture::read(&of.store, (&of.base, &of.path), of.listed.as_ref(), of.turn))?;
+            let picture = rt.block_on(Picture::read(&of.store, (&of.base, &of.path), of.listed.as_ref(), (of.turn, of.page)))?;
             picture.text(of.page, of.area, &reader, &p)
         });
         self.ocr.job = Some(Job { target, progress, cancelled: false, step: Step::Text(come, named) });

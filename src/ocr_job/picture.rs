@@ -17,27 +17,33 @@ pub(crate) struct Picture {
     name: String,
     /// The XMP of its sidecar.
     pub(super) sidecar: Option<Vec<u8>>,
-    /// How the viewer shows it turned, not saved in the file.
+    /// How the viewer shows it turned, not saved in the file: of a TIFF of several pages, its page `shown`.
     pub(super) turn: Turn,
+    pub(super) shown: Option<usize>,
 }
 
 impl Picture {
-    /// The file `path` of `store`, whose place is `base`: `listed` and `turn` as the viewer has them.
+    /// How its page `n` is seen: only the one the viewer shows is turned there.
+    fn turn_of(&self, n: Option<usize>) -> Turn {
+        if n.is_some() && self.shown.is_some() && n != self.shown { Turn::default() } else { self.turn }
+    }
+
+    /// The file `path` of `store`, whose place is `base`: `listed`, `turn` and the page `shown` as the viewer has them.
     /// One the user opened although too large for the memory is read all the same.
-    pub(crate) async fn read(store: &Store, (base, path): (&str, &str), listed: Option<&File>, turn: Turn) -> Result<Picture, Error> {
+    pub(crate) async fn read(store: &Store, (base, path): (&str, &str), listed: Option<&File>, (turn, shown): (Turn, Option<usize>)) -> Result<Picture, Error> {
         let bytes = match view_memory::read(store, path, listed, Use::Whole, view_memory::anyway(base, path, false)).await {
             Ok(bytes) => bytes,
             Err(NotRead::TooLarge(need)) => return Err((TOO_LARGE, format!("{need} bytes"))),
             Err(NotRead::Failed(e)) => return Err(store.told(e).await),
         };
         let sidecar = crate::sidecar::read(store, path).await.map(|s| s.xmp);
-        Ok(Picture { bytes, name: source::name(path).to_string(), sidecar, turn })
+        Ok(Picture { bytes, name: source::name(path).to_string(), sidecar, turn, shown })
     }
 
     /// A picture of the tests.
     #[cfg(all(test, any(target_os = "linux", all(windows, feature = "pdf"))))]
     pub(super) fn made_up(bytes: Vec<u8>, name: &str, turn: Turn) -> Picture {
-        Picture { bytes, name: name.to_string(), sidecar: None, turn }
+        Picture { bytes, name: name.to_string(), sidecar: None, turn, shown: None }
     }
 
     /// The text of the picture, or of `area` of it: left, top, right and bottom as it is seen, from 0
@@ -48,7 +54,7 @@ impl Picture {
         // Of the whole picture, not of the part.
         let dpi = told(original.said_dpi(), original.image.width().max(original.image.height()));
         let mut image = original.image;
-        self.turn.apply(&mut image);
+        self.turn_of(page).apply(&mut image);
         if let Some(area) = area {
             image = cut(&image, area).ok_or((NO_TEXT, String::new()))?;
             // A small part of a large picture is made larger, and that picture is not.
@@ -111,7 +117,7 @@ mod pdf {
         pub(crate) fn drawn(&self, n: usize, side: u32) -> Result<image::RgbaImage, String> {
             let alone = (self.count() > 1).then(|| crate::tiff_file::rewrite::alone(&self.bytes, n));
             let mut image = crate::decode::decode_full(alone.as_deref().unwrap_or(&self.bytes), &self.name)?;
-            self.turn.apply(&mut image);
+            self.turn_of(Some(n)).apply(&mut image);
             if image.width().max(image.height()) <= side { Ok(image.into_rgba8()) } else { Ok(crate::reduce::fit(&image, side)) }
         }
 
@@ -159,10 +165,11 @@ mod pdf {
         fn sheet(&self, n: Option<usize>, reader: &Reader, doc: &mut Document) -> Result<Sheet, Error> {
             let original = self.decoded(n, reader)?;
             let dpi = told(original.said_dpi(), original.image.width().max(original.image.height()));
-            let turned = self.turn.turned(&original.image);
+            let turn = self.turn_of(n);
+            let turned = turn.turned(&original.image);
             let image = turned.as_ref().unwrap_or(&original.image);
             let file = n.is_none().then_some(&self.bytes[..]);
-            doc.add(original.scan_page(image, file, self.turn, original.scan_dpi()).map_err(|e| self.refused(e))?).map_err(|e| self.refused(e))?;
+            doc.add(original.scan_page(image, file, turn, original.scan_dpi()).map_err(|e| self.refused(e))?).map_err(|e| self.refused(e))?;
             Ok(Sheet { image: turned.unwrap_or(original.image), dpi })
         }
 

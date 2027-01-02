@@ -3572,7 +3572,7 @@ tip-slideshow-text =
     { "**" }Space** pauses, the arrows go to the next or the previous one, **Esc** ends the slideshow. The time and the transition between images are in **Tools > Options… > Slideshow**.
 tip-addons-title = Add-ons
 tip-addons-text =
-    { "**" }Tools > Options… > Add-ons** lists the parts of EyeCanSee that are downloaded only if you want them: the video engine, FFmpeg to convert videos and save photos as HEIC, the CAD engine, the PDF engine and, on Windows, the additional formats.
+    { "**" }Tools > Options… > Add-ons** lists the parts of EyeCanSee that are downloaded only if you want them: the video engine, FFmpeg to convert videos and save photos as HEIC, the CAD engine, the PDF engine, the OCR engine to recognize text and, on Windows, the additional formats.
 
     Each one says what it is for, its size and whether it is already on this computer; **Download** or **Update** gets it.
 pano-flat = Flat photo

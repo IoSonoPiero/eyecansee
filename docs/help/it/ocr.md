@@ -40,7 +40,7 @@ Se chiudi EyeCanSee (la ✕ della finestra) mentre legge, prima chiede. **Contin
 **Salva**
 
 - **In un file nuovo, accanto**: da `scansione.pdf` nasce `scansione (con testo).pdf`, nella stessa cartella. L'originale non cambia.
-- **Al posto dell'originale (va nel Cestino)**: il PDF con il testo prende il nome e il posto dell'originale. Nella griglia, **Ctrl + Z** subito dopo riporta l'originale, come dopo il **Salva** di **Modifica pagine…** (vedi [Documenti PDF](pdf.md)). Se nelle [Opzioni](options.md) hai scelto di eliminare definitivamente, qui c'è scritto **Al posto dell'originale (viene eliminato per sempre)**, e prima di cominciare EyeCanSee chiede conferma.
+- **Al posto dell'originale (va nel Cestino)**: il PDF con il testo prende il nome e il posto dell'originale. **Ctrl + Z** subito dopo, nella griglia o con quel PDF aperto, riporta l'originale, come dopo il **Salva** di **Modifica pagine…** (vedi [Documenti PDF](pdf.md)). Se nelle [Opzioni](options.md) hai scelto di eliminare definitivamente, qui c'è scritto **Al posto dell'originale (viene eliminato per sempre)**, e prima di cominciare EyeCanSee chiede conferma.
 
 ## Salvare un'immagine come PDF con il testo
 

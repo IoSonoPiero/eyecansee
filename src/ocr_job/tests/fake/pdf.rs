@@ -304,7 +304,7 @@ fn a_photo() {
     std::fs::write(f.dir.join("made-up.jpg"), &bytes).unwrap();
     std::fs::write(f.dir.join("made-up.xmp"), r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"/>"#).unwrap();
     let place = f.place("made-up.jpg");
-    let photo = rt().block_on(Picture::read(&place.store, (&place.base, &place.path), None, Turn::default())).unwrap();
+    let photo = rt().block_on(Picture::read(&place.store, (&place.base, &place.path), None, (Turn::default(), None))).unwrap();
     assert!(photo.bytes == bytes && photo.sidecar.is_some());
     let made = photo.searchable(&ocr.reader, &Progress::default()).unwrap();
     assert!(crate::binary::find(&made.bytes, &photo.bytes).is_some(), "not the JPEG as it is");
@@ -320,19 +320,20 @@ fn a_photo() {
     assert_eq!(ocr.read().iter().filter(|r| r.ends_with(" 1344x896")).count(), 1, "{:?}", ocr.read());
 }
 
-/// All the pages of a TIFF in one PDF, in their order, turned as the viewer shows them: one that could
-/// not be read is there all the same, and told. None is made without any text.
+/// All the pages of a TIFF in one PDF, in their order, the one the viewer shows turned as it shows it and the
+/// others as they are: one that could not be read is there all the same, and told. None is made without any text.
 #[test]
 fn the_pages_of_a_tiff() {
     let (ocr, _pdf, p) = (Ocr::new("tiff"), pretend_engine(), Progress::default());
     let turn = Turn::default().then(crate::transform::Op::Cw);
-    let scan = Picture::made_up(tiff(&[10, 20, 30, 40]), "made-up.tif", turn);
+    let mut scan = Picture::made_up(tiff(&[10, 20, 30, 40]), "made-up.tif", turn);
+    scan.shown = Some(1);
     ocr.says("dies.20", "");
     ocr.says("blank.30", "");
     ocr.says("turn.40", "270 9.0\n");
     let made = scan.searchable(&ocr.reader, &p).unwrap();
     assert_eq!(given(&made.bytes), ["0r0:red_10", "3r3:red_40"]);
-    assert_eq!(ocr.read(), ["10 30x40", "20 30x40", "30 30x40", "40 40x30"]);
+    assert_eq!(ocr.read(), ["10 40x30", "20 30x40", "30 40x30", "40 30x40"]);
     assert_eq!((made.read, made.turned, unread(&made.unread)), (2, 1, vec![(2, ocr_engine::FAILED)]));
     assert_eq!((p.pages(), pdf_fake::real_pages(&made.bytes)), ((4, 4), Some(4)));
     ["blank.10", "blank.20", "blank.40"].iter().for_each(|n| ocr.says(n, ""));
