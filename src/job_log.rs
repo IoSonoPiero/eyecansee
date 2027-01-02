@@ -14,7 +14,8 @@
 //! - on a server, or a share of the network, it has stayed as it is for 5 minutes (`trash::settled`),
 //!   by the clock of this process: another computer with a copy of this cache may be writing it;
 //! - what has its true name, if anything, is not shorter: where a rename takes two steps, or the hidden
-//!   file is copied as it cannot be renamed, the hidden one may be the only one whole.
+//!   file is copied as it cannot be renamed, the hidden one may be the only one whole;
+//! - no other name may have its bytes: on Windows never on FAT and exFAT, which do not say (`untold_names`).
 //!
 //! The date of a line serves to forget it, never to let a file go.
 //!
@@ -318,6 +319,23 @@ pub(crate) async fn on_disk() {
     let _ = tokio::task::spawn_blocking(|| sync(&LOG)).await;
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The tests: this thread tidies up as on Windows.
+    static AS_WINDOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether a file of this computer in `dir` may share its bytes with another name, and Windows, which does not
+/// say, runs here: a disk pulled out within a rename may have both, and with one deleted the other is lost. All
+/// but the disks that write a rename whole or not at all; on Linux `fat_names::shared` tells by size and date.
+fn untold_names(dir: &Path) -> bool {
+    #[cfg(test)]
+    let windows = cfg!(windows) || AS_WINDOWS.get();
+    #[cfg(not(test))]
+    let windows = cfg!(windows);
+    windows && !matches!(crate::crypt::file_system(dir).as_deref(), Some("ntfs" | "refs"))
+}
+
 /// Whether the file `path` of this computer is on a share of the network, and, if not, its disk.
 fn disk_of(path: &Path) -> (bool, Option<String>) {
     type Last = Option<(PathBuf, (bool, Option<String>), Instant)>;
@@ -567,6 +585,7 @@ fn settle(log: &Mutex<Log>, piece: &Piece, fate: Fate) -> bool {
 const NOTHING: Fate = Fate::Over("nothing there");
 const NOT_A_FILE: Fate = Fate::Over("not a file: left");
 const MAY_BE_WHOLE: Fate = Fate::Over("its name is on something else, and it may be whole: left");
+const MAY_BE_SHARED: Fate = Fate::Over("a disk where another name may have its bytes: left");
 const REMOVED: Fate = Fate::Over("removed");
 
 /// `piece`, on this computer, deleted if it may be (see the top).
@@ -583,6 +602,9 @@ fn fate_here(log: &Mutex<Log>, piece: &Piece, now: Instant) -> Fate {
     };
     if named.is_some_and(|named| !named.is_file() || named.len() < hidden.len() || source::fat_names::shared(path, Some(wanted))) {
         return MAY_BE_WHOLE;
+    }
+    if !piece.share && untold_names(path.parent().unwrap_or(path)) {
+        return MAY_BE_SHARED;
     }
     if piece.share && !settled(log, piece, hidden.len(), format!("{:?}", hidden.modified().ok()), now) {
         return Fate::Later;

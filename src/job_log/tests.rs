@@ -482,3 +482,23 @@ fn a_long_log_begins_anew() {
     w.started_and_looked();
     assert_eq!(w.names(), [""; 0]);
 }
+
+/// DUENOMIWIN: on a FAT or exFAT disk Windows does not say whether two names are of the same bytes, as a disk
+/// pulled out within a rename has them: the hidden one stays, whatever has its name. It goes on NTFS.
+#[test]
+fn on_windows_the_piece_stays_on_a_disk_that_may_have_two_names() {
+    AS_WINDOWS.set(true);
+    for (kind, named, stays) in [("exfat", true, true), ("fat32", true, true), ("exfat", false, true), ("ntfs", true, false), ("ntfs", false, false)] {
+        let w = World::new(&format!("windows-{kind}-{named}"));
+        crate::crypt::pretend::mount(&w.disk, kind);
+        w.killed();
+        if named {
+            w.put("a.jpg", "half");
+            // Of another date, for `fat_names::shared` of Linux.
+            let date = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+            File::options().write(true).open(w.file("a.jpg")).unwrap().set_modified(date).unwrap();
+        }
+        let window = w.started_and_looked();
+        assert_eq!((w.file(HIDDEN).exists(), waiting(&window)), (stays, 0), "{kind}, its name there: {named}");
+    }
+}
