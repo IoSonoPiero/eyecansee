@@ -286,7 +286,7 @@ fn run(kind: Kind, bytes: &[u8], name: &str) -> Result<DynamicImage> {
         // Not a Canon CR3 (`magick_door`), for which it is not said to be missing either.
         Kind::Raw => raw(bytes).or_else(|e| {
             let crop = e.to_string() == crate::raw_meta::RAF_CROP;
-            let magick = magick_after(e, bytes, ext(name).as_deref(), !is_cr3_name(name));
+            let magick = if rows_missing(kind, bytes) { Err(e) } else { magick_after(e, bytes, ext(name).as_deref(), !is_cr3_name(name)) };
             magick.or_else(|e| crop.then(|| crate::raw_meta::preview(bytes)).flatten().ok_or(e))
         }),
         Kind::Extra => extra(bytes, name),
@@ -415,11 +415,16 @@ fn otherwise(kind: Kind, first: Result<DynamicImage>, bytes: &[u8], name: &str) 
             k if k != kind => run(k, bytes, name).map_err(|_| e),
             _ => Err(e),
         })
-        // Nor a TIFF whose rows are not in the file: ImageMagick asks for the memory of the whole
-        // picture before it says so.
-        .or_else(|e| if kind != Kind::Raw && crate::tiff_file::rewrite::rows_outside(bytes) { Err(e) } else { magick_after(e, bytes, None, false) })
+        .or_else(|e| if rows_missing(kind, bytes) { Err(e) } else { magick_after(e, bytes, None, false) })
         .map_err(|e| Failed::of(&*e, bytes))?;
     Ok(img)
+}
+
+/// Is `bytes`, read as the `kind` its name says, a TIFF whose rows are not in the file? ImageMagick
+/// asks for the memory of the whole picture before it says so. Not a camera's RAW photo: its first
+/// picture is only a small one.
+fn rows_missing(kind: Kind, bytes: &[u8]) -> bool {
+    crate::tiff_file::rewrite::rows_outside(bytes) && (kind != Kind::Raw || !crate::inside::raw_tiff(bytes))
 }
 
 /// An error after which no other reader is tried: a picture too large, or a RAW refused for what it

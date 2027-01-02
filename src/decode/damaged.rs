@@ -125,25 +125,31 @@ pub(crate) mod tests {
         assert!(failed(&png[..half], "a.jpg").damaged);
     }
 
+    const ROWS: u16 = 257;
+    const ROWS_PER_STRIP: u16 = 278;
+
+    /// The made-up TIFF `file` with 20000 in each of `tags`.
+    fn taller(file: &[u8], tags: &[u16]) -> Vec<u8> {
+        let mut file = file.to_vec();
+        for tag in tags {
+            let head = [&tag.to_le_bytes()[..], &[4, 0, 1, 0, 0, 0]].concat();
+            let at = file.windows(8).position(|w| w == head).expect("the tag");
+            file[at + 8..at + 12].copy_from_slice(&20_000u32.to_le_bytes());
+        }
+        file
+    }
+
     /// A TIFF that says many more rows than the file has: the error of its own reader, and the file
     /// never goes to ImageMagick, which asks for the memory of the whole picture first. A TIFF that
     /// the first reader does not know still goes there.
     #[cfg(feature = "magick")]
     #[test]
     fn a_tiff_with_rows_outside_the_file_goes_to_no_other_reader() {
-        const ROWS: u16 = 257;
-        const ROWS_PER_STRIP: u16 = 278;
-        let set = |file: &mut [u8], tag: u16, v: u32| {
-            let head = [&tag.to_le_bytes()[..], &[4, 0, 1, 0, 0, 0]].concat();
-            let at = file.windows(8).position(|w| w == head).expect("the tag");
-            file[at + 8..at + 12].copy_from_slice(&v.to_le_bytes());
-        };
         let let_in = || crate::decode::magick::LET_IN.get();
         let good = made_up(ImageFormat::Tiff);
         let before = let_in();
         for (tags, says, damaged) in [(&[ROWS][..], "nconsistent", false), (&[ROWS, ROWS_PER_STRIP], "failed to fill whole buffer", true)] {
-            let mut file = good.clone();
-            tags.iter().for_each(|tag| set(&mut file, *tag, 20_000));
+            let file = taller(&good, tags);
             for name in ["a.tif", "a.jpg"] {
                 let e = failed(&file, name);
                 assert!(e.text.contains(says) && e.damaged == damaged, "{name}: {}, {}", e.text, e.damaged);
@@ -152,6 +158,50 @@ pub(crate) mod tests {
         assert_eq!(let_in(), before, "given to ImageMagick");
         failed(&unknown_compression(), "a.tif");
         assert!(let_in() > before);
+    }
+
+    /// A grey TIFF made up, 16 pixels wide and of `rows` rows, with two tiles of 16 × 16 in it and
+    /// nothing said of the others.
+    #[cfg(feature = "magick")]
+    fn two_tiles(rows: u32) -> Vec<u8> {
+        const SHORT: u16 = 3;
+        const LONG: u16 = 4;
+        // The directory from 8 to 134, the addresses and the lengths of the tiles, the tiles.
+        let entries = [(256, LONG, 1, 16), (257, LONG, 1, rows), (258, SHORT, 1, 8), (259, SHORT, 1, 1), (262, SHORT, 1, 1), (277, SHORT, 1, 1), (322, LONG, 1, 16), (323, LONG, 1, 16), (324, LONG, 2, 134), (325, LONG, 2, 142)];
+        let entries: Vec<u8> = entries.iter().flat_map(|&(tag, kind, count, v): &(u16, u16, u32, u32)| [&tag.to_le_bytes()[..], &kind.to_le_bytes(), &count.to_le_bytes(), &v.to_le_bytes()].concat()).collect();
+        let tiles: Vec<u8> = [150u32, 406, 256, 256].iter().flat_map(|v| v.to_le_bytes()).collect();
+        [&b"II*\0\x08\0\0\0\x0A\0"[..], &entries, &[0; 4], &tiles, &[90; 512]].concat()
+    }
+
+    /// TIFFRAW: the same for one in tiles, and under the name of a RAW photo; a whole one opens there.
+    #[cfg(feature = "magick")]
+    #[test]
+    fn a_damaged_tiff_named_as_a_raw_or_in_tiles_goes_to_no_other_reader() {
+        let strips = made_up(ImageFormat::Tiff);
+        let taller = taller(&strips, &[ROWS, ROWS_PER_STRIP]);
+        for (whole, size) in [(strips, (160, 120)), (two_tiles(32), (16, 32))] {
+            for name in ["a.tif", "a.dng", "a.nef"] {
+                let picture = decode_full_with(&whole, name, &|_| None).unwrap_or_else(|e| panic!("{name}: {}", e.text));
+                assert_eq!((picture.width(), picture.height()), size, "{name}");
+            }
+        }
+        let given = |file: &[u8], name: &str| {
+            let before = crate::decode::magick::LET_IN.get();
+            failed(file, name);
+            crate::decode::magick::LET_IN.get() - before
+        };
+        let tiles = two_tiles(8000);
+        let all = [(&taller, "a.dng"), (&taller, "a.nef"), (&tiles, "a.tif"), (&tiles, "a.dng"), (&tiles, "a.nef")].map(|(file, name)| given(file, name));
+        assert_eq!(all, [0; 5], "given to ImageMagick");
+    }
+
+    /// TIFFRAW: the first reader does not ask for the memory of a picture whose rows are not in the file:
+    /// here 9.6 MB, for 20000 rows said by a file of 58 KB.
+    #[test]
+    fn a_tiff_with_rows_outside_the_file_takes_no_memory() {
+        let file = taller(&made_up(ImageFormat::Tiff), &[ROWS, ROWS_PER_STRIP]);
+        let (read, most) = crate::test_alloc::peak(|| crate::decode::with_image(&file, "a.tif").is_ok());
+        assert!(!read && most < 1 << 20, "{most} bytes held, read {read}");
     }
 
     #[cfg(feature = "heif")]

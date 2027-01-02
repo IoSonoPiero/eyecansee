@@ -95,11 +95,13 @@ fn data(r: &[u8]) -> Option<&[u8]> {
 /// without IPTC.
 pub fn tiff_iptc(irb: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let old = iim(irb)?;
-    let padded = [old, &[0; 3][..(4 - old.len() % 4) % 4]].concat();
+    let pad = |iim: &[u8]| [iim, &[0; 3][..(4 - iim.len() % 4) % 4]].concat();
+    let padded = pad(old);
     let block = resources(irb)
         .into_iter()
         .flat_map(|(id, r)| match id {
-            IPTC => resource(IPTC, &padded),
+            // Each with its own fields: a block may have two.
+            IPTC => data(r).map_or_else(|| r.to_vec(), |iim| resource(IPTC, &pad(iim))),
             IPTC_DIGEST if data(r).is_some_and(|d| digest_current(old, d)) => resource(IPTC_DIGEST, &md5::compute(&padded).0),
             _ => r.to_vec(),
         })
@@ -620,6 +622,29 @@ pub(crate) mod tests {
         let (_, block) = tiff_iptc(&[resource(IPTC, &old), resource(IPTC_DIGEST, &[9; 16])].concat()).unwrap();
         assert_eq!(digest(&block), Some(vec![9; 16]));
         assert!(tiff_iptc(&resource(1036, &[1; 4])).is_none());
+    }
+
+    /// IPTCDUE: a Photoshop block with two IPTC, written in a TIFF with everything kept, has both, each
+    /// padded; the tag has the first, which programs read, and the digest is of that one.
+    #[test]
+    fn tiff_keeps_every_iptc_of_a_block() {
+        use crate::encode::{Format, Options, Original};
+        // Made up, of a length that needs padding and of one that does not.
+        let (first, second) = (crate::xmp::tests::iim(&[(80, "Anna")]), crate::xmp::tests::iim(&[(80, "Bob")]));
+        let irb = [resource(IPTC, &first), resource(IPTC_DIGEST, &md5::compute(&first).0), resource(IPTC, &second), resource(1034, &[1])].concat();
+        let padded = [&first[..], &[0; 3]].concat();
+        let whole = [resource(IPTC, &padded), resource(IPTC_DIGEST, &md5::compute(&padded).0), resource(IPTC, &second), resource(1034, &[1])].concat();
+        assert_eq!(tiff_iptc(&irb), Some((padded, whole.clone())));
+        // From a JPEG with that block to a TIFF, and from that TIFF to another.
+        let image = image::DynamicImage::new_rgb8(2, 2);
+        let mut jpeg = Vec::new();
+        image.write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        let body = [JPEG_PHOTOSHOP, &irb].concat();
+        let mut file = [&jpeg[..2], &[0xFF, 0xED], &((body.len() + 2) as u16).to_be_bytes(), &body, &jpeg[2..]].concat();
+        for from in ["a.jpg", "a.tif"] {
+            file = Original::with_meta_of(image.clone(), &file, from).encode(&Options { format: Format::Tiff, ..Options::default() }).unwrap();
+            assert_eq!(tiff_irb(&file).as_ref(), Some(&whole), "from {from}");
+        }
     }
 
     /// exiftool writes the digest of a TIFF's IPTC before padding it (#48): the IIM read from the

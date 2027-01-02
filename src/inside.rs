@@ -73,7 +73,7 @@ fn heif(bytes: &[u8]) -> Option<(&'static str, &'static [&'static str])> {
 /// A TIFF that is a camera's RAW photo: its maker's mark after the header, or in one of its
 /// directories the version of a DNG or the pixels of a sensor. Not the make of a camera alone,
 /// which a developed TIFF has too (#215).
-fn raw_tiff(bytes: &[u8]) -> bool {
+pub(crate) fn raw_tiff(bytes: &[u8]) -> bool {
     const PHOTOMETRIC: u16 = 262;
     const SUB_DIRECTORIES: u16 = 330;
     const DNG_VERSION: u16 = 50706;

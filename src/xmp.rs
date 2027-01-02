@@ -55,6 +55,8 @@ struct How {
     video: bool,
     /// Without the place (#55): GPS, city, state, country, the IPTC locations (`place`).
     no_place: bool,
+    /// Without its comments and the text outside the packet, which may say anything (`stray`).
+    bare: bool,
     /// The XMP of a RAW file or of its sidecar (#24): its Camera Raw settings and darktable's
     /// history go (`without_camera_raw`).
     raw: bool,
@@ -91,9 +93,10 @@ fn place(ns: &str, local: &str) -> bool {
 }
 
 /// Whether the packet says where the photo was taken: `fit_without_place` would take something out
-/// of it, or leave it out whole because it cannot be read.
+/// of it, or leave it out whole because it cannot be read. Not for the comments that go with it.
 pub fn has_place(xmp: &[u8]) -> bool {
-    fit_without_place(Some(xmp), 1, 1, None, None, &[]) != fit_with(Some(xmp), 1, 1, None, None, &[])
+    let bare = |no_place| fit_how(Some(xmp), 1, 1, (None, &[]), None, How { no_place, bare: true, ..How::default() });
+    bare(true) != bare(false)
 }
 
 /// `merged`: the extended XMP is in the packet, the GUID that pointed to it goes. The video of a
@@ -160,9 +163,9 @@ pub fn fit_with(xmp: Option<&[u8]>, w: u32, h: u32, iim: Option<&[u8]>, ext: Opt
 }
 
 /// As `fit_with`, without the place (#55): a packet that is not well-formed XML goes whole, since
-/// what it holds cannot be told.
+/// what it holds cannot be told, and so do the comments and the text outside the packet.
 pub fn fit_without_place(xmp: Option<&[u8]>, w: u32, h: u32, iim: Option<&[u8]>, ext: Option<&[u8]>, texts: &[(Field, String)]) -> Option<Vec<u8>> {
-    fit_how(xmp, w, h, (iim, texts), ext, How { no_place: true, ..How::default() })
+    fit_how(xmp, w, h, (iim, texts), ext, How { no_place: true, bare: true, ..How::default() })
 }
 
 /// As `fit_with`, or `fit_without_place` with `no_place`, for a picture the editor changed: without
@@ -170,7 +173,7 @@ pub fn fit_without_place(xmp: Option<&[u8]>, w: u32, h: u32, iim: Option<&[u8]>,
 /// pages) and any value that holds data (`texts::holds_data`). A packet that is not well-formed XML
 /// goes whole, as there.
 pub fn fit_edited(xmp: Option<&[u8]>, w: u32, h: u32, fields: (Option<&[u8]>, &[(Field, String)]), ext: Option<&[u8]>, no_place: bool) -> Option<Vec<u8>> {
-    fit_how(xmp, w, h, fields, ext, How { no_place, edited: true, ..How::default() })
+    fit_how(xmp, w, h, fields, ext, How { no_place, bare: no_place, edited: true, ..How::default() })
 }
 
 fn fit_how(xmp: Option<&[u8]>, w: u32, h: u32, (iim, texts): (Option<&[u8]>, &[(Field, String)]), ext: Option<&[u8]>, how: How) -> Option<Vec<u8>> {
@@ -188,6 +191,8 @@ fn fit_how(xmp: Option<&[u8]>, w: u32, h: u32, (iim, texts): (Option<&[u8]>, &[(
         return Some(out);
     }
     match rewrite(xmp, w, h, &props, how) {
+        // Nothing but text that went.
+        Some(out) if how.no_place && out.is_empty() && !xmp.is_empty() => None,
         Some(out) => Some(out),
         None if how.no_place || how.edited => None,
         None => Some(xmp.to_vec()),
@@ -326,13 +331,20 @@ fn rewrite(xmp: &[u8], w: u32, h: u32, props: &[Prop], how: How) -> Option<Vec<u
             out.get_mut().truncate(text);
         }
     };
+    // How many elements are open: outside them all is outside the packet.
+    let mut open = 0usize;
     loop {
         let (ns, event) = r.read_resolved_event().ok()?;
         let ns = bound(&ns);
         match event {
+            Event::Start(_) => open += 1,
+            Event::End(_) => open = open.saturating_sub(1),
+            _ => {}
+        }
+        match event {
             Event::Start(_) | Event::Empty(_) if skip > 0 => skip += matches!(event, Event::Start(_)) as usize,
             Event::End(_) if skip > 0 => skip -= 1,
-            _ if skip > 0 => {}
+            _ if skip > 0 || (how.bare && stray(&event, open == 0)) => {}
             Event::Start(ref e) | Event::Empty(ref e) if matches!(fix(&ns, e.local_name().as_ref(), w, h, how), Some(Fix::Drop)) => {
                 skip = matches!(event, Event::Start(_)) as usize;
             }
@@ -374,6 +386,17 @@ fn rewrite(xmp: &[u8], w: u32, h: u32, props: &[Prop], how: How) -> Option<Vec<u
         }
     }
     Some(out.into_inner())
+}
+
+/// Whether `event` is no part of what an XMP says: a comment or, `outside` the packet, a text that is
+/// more than blanks.
+fn stray(event: &Event, outside: bool) -> bool {
+    match event {
+        Event::Comment(_) => true,
+        Event::Text(t) => outside && !t.trim().is_empty(),
+        Event::CData(_) | Event::GeneralRef(_) => outside,
+        _ => false,
+    }
 }
 
 /// The attributes of an element, with the sizes and orientation set, `crs:AlreadyApplied` added
@@ -722,6 +745,53 @@ pub(crate) mod tests {
             }
         }
         assert!(!has_place(xmp(&right, "").as_bytes()), "nothing but what is not a place");
+    }
+
+    /// LUOGOBYTE: what no program reads as metadata, and can be a place written by hand, goes without the
+    /// place: the comments of the packet and the text before and after it. All that is a property stays,
+    /// and so does everything with everything kept. A comment alone is not said to be a place.
+    #[test]
+    fn comments_and_text_around_go_without_the_place() {
+        // A made-up place.
+        let place = "Sampletown 12,20.74N";
+        let inside = |comment: &str| SAMPLE.replace("<crs:Exposure2012/>", &format!("{comment}<crs:Exposure2012/>")).replace("<?xpacket end", &format!("{comment}<?xpacket end"));
+        let comment = format!("<!-- {place} -->");
+        let clean = fit_without_place(Some(SAMPLE.as_bytes()), 1, 1, None, None, &[]).unwrap();
+        assert_eq!(Some(&clean), fit(Some(SAMPLE.as_bytes()), 1, 1, None).as_ref(), "nothing of a place in the sample");
+        for (what, xmp) in [
+            ("comments", inside(&comment)),
+            ("text after", format!("{SAMPLE}{place}")),
+            ("text after, in pieces", format!("{SAMPLE}Sampletown &amp; <![CDATA[{place}]]>{comment}")),
+            ("text before", format!("{place}{SAMPLE}")),
+            ("text between the packet and its end", SAMPLE.replace("</x:xmpmeta>\n", &format!("</x:xmpmeta>{place}"))),
+        ] {
+            for out in [fit_without_place(Some(xmp.as_bytes()), 1, 1, None, None, &[]), fit_edited(Some(xmp.as_bytes()), 1, 1, (None, &[]), None, true)] {
+                let out = String::from_utf8(out.unwrap()).unwrap();
+                assert!(!out.contains("Sampletown") && !out.contains("12,20"), "{what}: {out}");
+                // The packet whole, its start and its end too.
+                let squeezed = |s: &str| s.split_whitespace().collect::<String>();
+                assert_eq!(squeezed(&out), squeezed(std::str::from_utf8(&clean).unwrap()), "{what}");
+            }
+            let all = String::from_utf8(fit(Some(xmp.as_bytes()), 1, 1, None).unwrap()).unwrap();
+            assert!(all.contains(place), "{what}: everything kept");
+            assert!(!has_place(xmp.as_bytes()), "{what}: said to be a place");
+            let original = crate::encode::Original::with_meta(image::DynamicImage::new_rgb8(2, 2), &jpeg_with(xmp.as_bytes()));
+            assert!(!original.has_place(crate::encode::Format::Jpeg), "{what}: said to be a place");
+        }
+        // Nothing but text: none of it stays. An empty packet does.
+        assert_eq!(fit_without_place(Some(place.as_bytes()), 1, 1, None, None, &[]), None);
+        for empty in ["", "  \n", "<?xpacket begin=\"\"?> <?xpacket end=\"w\"?>"] {
+            assert_eq!(fit_without_place(Some(empty.as_bytes()), 1, 1, None, None, &[]).as_deref(), Some(empty.as_bytes()));
+            assert!(!has_place(empty.as_bytes()));
+        }
+    }
+
+    /// A small JPEG with `xmp` in it.
+    fn jpeg_with(xmp: &[u8]) -> Vec<u8> {
+        let mut jpeg = Vec::new();
+        image::DynamicImage::new_rgb8(2, 2).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        let body = [crate::meta_write::JPEG_XMP, xmp].concat();
+        [&jpeg[..2], &[0xFF, 0xE1], &((body.len() + 2) as u16).to_be_bytes(), &body, &jpeg[2..]].concat()
     }
 
     /// IPTC fields go into the XMP when it lacks them, into a new packet when there is none.

@@ -207,7 +207,8 @@ impl Store {
     /// The new file `path` of `original`, which is there or waits for its name: it goes, and `original` is
     /// added to `cut_short` when it is surely as it was before (`as_it_was`). `None`: left.
     async fn new_left(&self, dir: &str, path: &str, original: &str, names: &HashSet<String>, cut_short: &mut Vec<String>) -> Option<Result<(), Error>> {
-        if self.shared(path, &format!("{dir}{original}")) {
+        let photo = format!("{dir}{original}");
+        if self.shared(path, &photo) {
             return None;
         }
         if Box::pin(self.save_in_doubt(dir, original, names)).await {
@@ -215,6 +216,11 @@ impl Store {
             return None;
         }
         let tell = self.as_it_was(dir, path, original, names);
+        // Asked again: what is above may take a while, and a save started since has its new file there.
+        if crate::save_lock::saving_now(self, &photo) || crate::save_lock::being_saved_at(self, &photo) {
+            log!("recover {path:?}: its photo is being saved now: left");
+            return None;
+        }
         let r = self.delete(path, Deletion::Permanent).await;
         if tell && r.is_ok() && !cut_short.iter().any(|n| n == original) {
             cut_short.push(original.to_string());
@@ -370,5 +376,51 @@ impl Store {
         };
         let detail = |e: &dyn std::fmt::Display| ("error-detail", e.to_string());
         Some(tokio::task::spawn_blocking(move || crate::replace::copy_in_place(&temp, &real)).await.map_err(|e| detail(&e)).and_then(|r| r.map_err(|e| detail(&e))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audit_family_1::{guard, own_folder};
+    use crate::save_left::Goes;
+
+    /// NLRACE: another save of the photo that starts while what the earlier one left is being read, its
+    /// new file under the same hidden name: that file stays. In a process of its own, as where the
+    /// originals go is told to the whole program.
+    #[test]
+    fn a_new_file_stays_when_a_save_starts_meanwhile() {
+        if own_folder("trash::recover::tests::a_new_file_stays_when_a_save_starts_meanwhile") {
+            return;
+        }
+        let root = guard().join("work");
+        let (new, old) = (".a.jpg.eyecansee-new", ".a.jpg.eyecansee-old");
+        std::fs::create_dir_all(root.join("p")).unwrap();
+        // Made up: the photo is still its original, so nothing is in doubt.
+        for (name, content) in [("a.jpg", "a"), (old, "a"), (new, "writing")] {
+            std::fs::write(root.join("p").join(name), content).unwrap();
+        }
+        crate::save_left::set(Goes::Into(Deletion::Permanent));
+        let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(&root.to_string_lossy())).unwrap());
+        let names = HashSet::from(["a.jpg", old, new].map(String::from));
+        // One thread for the work on the files, kept busy until the other save has started.
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(1).build().unwrap();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        rt.spawn_blocking(move || wait.recv());
+        let gone = rt.block_on(async {
+            let (path, mut cut_short) = (format!("p/{new}"), Vec::new());
+            let mut left = Box::pin(op.new_left("p/", &path, "a.jpg", &names, &mut cut_short));
+            assert!(futures_util::poll!(left.as_mut()).is_pending(), "nothing read before it goes");
+            let save = crate::save_lock::saving(&op, vec!["p/a.jpg".into()]);
+            drop(go);
+            let gone = left.await;
+            drop(save);
+            gone
+        });
+        assert!(root.join("p").join(new).exists(), "the new file of the other save taken away: {gone:?}");
+        assert_eq!(gone, None);
+        // That save over, or closed by force: it goes, as before.
+        assert_eq!(rt.block_on(op.new_left("p/", &format!("p/{new}"), "a.jpg", &names, &mut Vec::new())), Some(Ok(())));
+        assert!(!root.join("p").join(new).exists());
     }
 }
