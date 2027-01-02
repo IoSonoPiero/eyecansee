@@ -52,7 +52,50 @@ pub fn missing(text: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    /// A bus of the test's own, which starts no service; one a process. It ends when dropped.
+    #[cfg(target_os = "linux")]
+    pub(crate) struct Bus {
+        pub(crate) address: String,
+        daemon: std::process::Child,
+        dir: std::path::PathBuf,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Bus {
+        /// `None`: no `dbus-daemon` here, and the test is skipped.
+        pub(crate) fn start() -> Option<Bus> {
+            use std::io::BufRead;
+            use std::process::{Command, Stdio};
+
+            let dir = std::env::temp_dir().join(format!("eyecansee-bus-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let config = dir.join("bus.conf");
+            let policy = "<policy context=\"default\"><allow send_destination=\"*\"/><allow receive_sender=\"*\"/><allow own=\"*\"/></policy>";
+            std::fs::write(&config, format!("<busconfig><listen>unix:abstract=eyecansee-made-up-bus-{}</listen><auth>EXTERNAL</auth>{policy}</busconfig>", std::process::id())).unwrap();
+            let daemon = Command::new("dbus-daemon").arg("--nofork").arg("--print-address=1").arg("--config-file").arg(&config).stdin(Stdio::null()).stdout(Stdio::piped()).spawn();
+            let mut daemon = match daemon {
+                Ok(daemon) => daemon,
+                Err(e) => {
+                    crate::test_skip::skip(&format!("no dbus-daemon: {e}"));
+                    return None;
+                }
+            };
+            let mut address = String::new();
+            std::io::BufReader::new(daemon.stdout.take().unwrap()).read_line(&mut address).unwrap();
+            Some(Bus { address: address.trim().to_string(), daemon, dir })
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for Bus {
+        fn drop(&mut self) {
+            let _ = self.daemon.kill();
+            let _ = self.daemon.wait();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
     #[test]
     fn tokens_differ() {
         assert_ne!(super::token(), super::token());
@@ -72,28 +115,11 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_portal_that_ends_is_no_answer() {
-        use std::io::BufRead;
-        use std::process::{Command, Stdio};
-
-        let dir = std::env::temp_dir().join(format!("eyecansee-bus-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let config = dir.join("bus.conf");
-        let policy = "<policy context=\"default\"><allow send_destination=\"*\"/><allow receive_sender=\"*\"/><allow own=\"*\"/></policy>";
-        std::fs::write(&config, format!("<busconfig><listen>unix:abstract=eyecansee-made-up-bus-{}</listen><auth>EXTERNAL</auth>{policy}</busconfig>", std::process::id())).unwrap();
-        let bus = Command::new("dbus-daemon").arg("--nofork").arg("--print-address=1").arg("--config-file").arg(&config).stdin(Stdio::null()).stdout(Stdio::piped()).spawn();
-        let mut bus = match bus {
-            Ok(bus) => bus,
-            Err(e) => return crate::test_skip::skip(&format!("no dbus-daemon: {e}")),
-        };
-        let mut address = String::new();
-        std::io::BufReader::new(bus.stdout.take().unwrap()).read_line(&mut address).unwrap();
+        let Some(bus) = Bus::start() else { return };
         let rt = tokio::runtime::Runtime::new().unwrap();
         let within = crate::test_wait::limit(crate::test_wait::SECS);
-        let ended = rt.block_on(async { tokio::time::timeout(within, asked_of_a_made_up_portal(address.trim(), false)).await });
-        let answered = rt.block_on(async { tokio::time::timeout(within, asked_of_a_made_up_portal(address.trim(), true)).await });
-        bus.kill().unwrap();
-        bus.wait().unwrap();
-        std::fs::remove_dir_all(&dir).unwrap();
+        let ended = rt.block_on(async { tokio::time::timeout(within, asked_of_a_made_up_portal(&bus.address, false)).await });
+        let answered = rt.block_on(async { tokio::time::timeout(within, asked_of_a_made_up_portal(&bus.address, true)).await });
         assert_eq!(answered.expect("the answer not heard"), Some(1), "the answer of a portal that stays");
         assert_eq!(ended.expect("still waiting for a portal that is gone"), None);
     }

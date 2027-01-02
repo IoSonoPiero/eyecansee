@@ -8,6 +8,8 @@ use eframe::egui;
 use crate::App;
 
 pub(crate) mod hidden;
+#[cfg(target_os = "linux")]
+pub(crate) mod log_out;
 mod session;
 
 /// The ✕ and the closes held back by a copy, a phone, a conversion or the editor: part of `App`
@@ -296,6 +298,8 @@ impl App {
     pub(crate) fn first_at_exit(&mut self) {
         // First: a start from now on must not hand its address to a copy closing (#192).
         self.single = Default::default();
+        #[cfg(target_os = "linux")]
+        log_out::closing();
         // Always saved, so if "remember" is chosen later there is already a folder.
         self.settings.last_location = self.last_place();
         self.end_configure();

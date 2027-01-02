@@ -1,7 +1,8 @@
 //! While a Save is written, logind is asked to hold back a shutdown or a restart for a moment (its
 //! "delay" lock, 5 s at most unless the computer says otherwise), so that the Save may end: the one from
-//! before stayed otherwise. Nothing is shown, but in `systemd-inhibit --list`. A log out is not held back,
-//! nor anything in a Flatpak, which may not talk to logind: there only the wait of `save_end` is left.
+//! before stayed otherwise. Nothing is shown, but in `systemd-inhibit --list`. A log out is not held back
+//! here (`window_close::log_out`), nor anything in a Flatpak, which may not talk to logind: there only
+//! that and the wait of `save_end` are left.
 //! The save never waits for logind: with no answer, or a no, it goes on the same.
 
 use std::sync::Once;

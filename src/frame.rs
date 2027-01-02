@@ -383,6 +383,9 @@ impl App {
         // answer the window under it once that one is on top (#196).
         self.key_answer = None;
         crate::confirm::drop_nav(ctx);
+        // Once all that changes or saves something has run.
+        #[cfg(target_os = "linux")]
+        self.hold_log_out();
     }
 }
 

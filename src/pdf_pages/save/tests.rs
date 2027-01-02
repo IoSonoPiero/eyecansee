@@ -239,6 +239,27 @@ fn a_save_undone_from_the_viewer() {
     assert_eq!(h.app.status.status_note.as_deref(), Some("Nothing to undo."));
 }
 
+/// X11PER: the changes to the pages hold the session back, until they are saved.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_changes_hold_the_session() {
+    if own("the_changes_hold_the_session") {
+        return;
+    }
+    let (mut h, _) = opened("pages-log-out", &fake::file(3, None));
+    let why = crate::window_close::log_out::why;
+    h.frame(Vec::new());
+    assert_eq!(why(), None);
+    without_2(&mut h);
+    h.frame(Vec::new());
+    assert_eq!(why().as_deref(), Some("Unsaved changes"));
+    ask(&mut h, Ask::Save);
+    h.key(Key::Enter);
+    ended(&mut h);
+    h.frame(Vec::new());
+    assert_eq!(why(), None, "saved");
+}
+
 /// A save whose file was changed after it is not undone: it is said, and both files stay.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]

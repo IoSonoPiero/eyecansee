@@ -453,11 +453,9 @@ mod tests {
         std::fs::write(root.join("x.jpg"), "x").unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let ctx = egui::Context::default();
-        let wait = |p: &Picker| loop {
-            if let Some(r) = p.dirs.lock().unwrap().clone() {
-                break r.unwrap();
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        let wait = |p: &Picker| {
+            crate::test_wait::Wait::new().until("the folders listed", || p.dirs.lock().unwrap().is_some());
+            p.dirs.lock().unwrap().clone().unwrap().unwrap()
         };
         let mut p = Picker::open(&root.to_string_lossy(), rt.handle(), &ctx);
         let dirs = wait(&p);

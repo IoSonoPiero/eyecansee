@@ -205,6 +205,15 @@ impl App {
             }
     }
 
+    /// The page has changes that closing EyeCanSee would lose: not those given up, nor those being
+    /// written over the original, which `save_end` counts.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn pdf_pages_unsaved(&self) -> bool {
+        let save = &self.pdf_pages.save;
+        let written = matches!(&save.step, Step::Writing(job, _) if job.what == What::Save);
+        !written && !save.dropped && self.pdf_pages.page.as_ref().is_some_and(|p| p.order.changed())
+    }
+
     /// The file is being written over the original, and the page closes after it: a ✕ came already, or
     /// Save was chosen on leaving.
     pub(crate) fn pdf_pages_close_after(&self) -> bool {
