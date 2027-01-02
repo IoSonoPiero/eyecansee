@@ -106,7 +106,10 @@ fn ftl_proftpd_live() {
         for (path, how) in deletions.into_iter().chain([(trash.as_str(), Deletion::Permanent)]) {
             let r = op.delete(path, how).await;
             println!("{path} ({how:?}): {r:?}; still there: {}", server.exists(path.trim_end_matches('/')).await);
-            if r.is_err() {
+            // The link of `tr/`, a relative one, leads nowhere in the trash: with `ShowSymlinks off` no
+            // listing shows it, and its folder stays (FTPDEL).
+            let stays = path == trash && r == Err(("error-trash-folder-stays", "tr".to_string()));
+            if r.is_err() && !stays {
                 lost.push(format!("{path}: {r:?}"));
             }
         }
