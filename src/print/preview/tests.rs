@@ -151,9 +151,10 @@ fn laid_out_as_the_print() {
     job.parts = vec![Part::Image(0), Part::Page(1, 0), Part::Page(1, 1), Part::Page(2, 0), Part::Page(2, 1), Part::Page(2, 2), Part::Unreadable(3)];
     let (store, rt) = (h.app.loader.as_ref().unwrap().store(), h.app.rt.handle().clone());
     let listed = vec![None; 4];
-    let made: Vec<Option<Preview>> = (0..job.parts.len()).map(|i| preview(&rt, &store, &job, &listed, i)).collect();
+    let mut open = None;
+    let made: Vec<Option<Preview>> = (0..job.parts.len()).map(|i| preview(&rt, &store, &job, &listed, i, &mut open)).collect();
     assert_eq!(made.iter().map(|p| p.as_ref().map(|p| p.pdf)).collect::<Vec<_>>(), [Some(false), Some(false), Some(false), Some(true), Some(true), None, None]);
-    assert!(preview(&rt, &store, &job, &listed, 7).is_none(), "past the last");
+    assert!(preview(&rt, &store, &job, &listed, 7, &mut None).is_none(), "past the last");
     let shown = made[0].as_ref().unwrap();
     assert_eq!((shown.thumb.resolution(), shown.item.width), ([1400, 700], 3000), "the small picture, and the size of the file");
     assert_eq!(made[4].as_ref().unwrap().thumb.pixels()[0], egui::Color32::from_rgb(fake::colour(1)[0], fake::colour(1)[1], fake::colour(1)[2]));

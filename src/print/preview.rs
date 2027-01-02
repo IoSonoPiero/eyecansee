@@ -12,6 +12,7 @@ use image::{DynamicImage, RgbaImage};
 use tokio::runtime::Handle;
 
 use super::app::Job;
+use super::tiff_pages::Open;
 use crate::print_layout;
 use crate::source::{File, Store};
 
@@ -52,16 +53,21 @@ fn small(pixels: RgbaImage) -> egui::ColorImage {
 /// Sheet `sheet` (from 0) of `job` for the print window; `None` when it cannot be read, or is too
 /// large for the memory, as in the print. An image is read and decoded as the print does
 /// (`app::sheet`), then only the small picture stays; a PDF's page is drawn small. On a thread of
-/// its own, blocking.
-pub(super) fn preview(rt: &Handle, store: &Store, job: &Job, listed: &[Option<File>], sheet: usize) -> Option<Preview> {
+/// its own, blocking. `open`: the TIFF of the sheet made before, read once for all its pages
+/// (TIFAN); gone after a sheet that could not be read, so that the file is tried again.
+pub(super) fn preview(rt: &Handle, store: &Store, job: &Job, listed: &[Option<File>], sheet: usize, open: &mut Open) -> Option<Preview> {
     #[cfg(feature = "pdf")]
     if let super::sheets::Part::Page(file, page) = *job.parts.get(sheet)?
         && let Some(Some(Ok(doc))) = job.docs.get(file)
     {
+        *open = None;
         let (pixels, item) = super::pdf_pages::shown(doc, page, job.hidden.as_deref(), shown_side)?;
         return Some(Preview { thumb: small(pixels), item, pdf: true });
     }
-    let picture = super::app::sheet(rt, store, job, listed, sheet, &mut None)?;
+    let Some(picture) = super::app::sheet(rt, store, job, listed, sheet, open) else {
+        *open = None;
+        return None;
+    };
     let (width, height) = picture.pixels.dimensions();
     let item = print_layout::Item { width, height, density: picture.density };
     Some(Preview { thumb: small(picture.pixels), item, pdf: false })
@@ -94,8 +100,9 @@ impl Maker {
     /// Of `job`, its files `listed` as their folders list them; `ready` is called on the thread
     /// when a sheet can be taken (`take`): to repaint the window.
     pub(super) fn new(rt: &Handle, store: Store, job: Job, listed: Vec<Option<File>>, ready: impl Fn() + Send + Sync + 'static) -> Maker {
-        let handle = rt.clone();
-        Maker::with(rt, move |sheet| preview(&handle, &store, &job, &listed, sheet), ready)
+        // One sheet is made at a time (`work`): the lock never waits. It goes with the window.
+        let (handle, open) = (rt.clone(), Mutex::new(Open::None));
+        Maker::with(rt, move |sheet| preview(&handle, &store, &job, &listed, sheet, &mut locked(&open)), ready)
     }
 
     fn with(rt: &Handle, make: impl Fn(usize) -> Option<Preview> + Send + Sync + 'static, ready: impl Fn() + Send + Sync + 'static) -> Maker {
@@ -126,8 +133,8 @@ impl Drop for Maker {
     }
 }
 
-fn locked(state: &Mutex<State>) -> MutexGuard<'_, State> {
-    state.lock().unwrap_or_else(PoisonError::into_inner)
+fn locked<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
+    it.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Makes the sheet wanted, then the one asked for meanwhile, until there is none.

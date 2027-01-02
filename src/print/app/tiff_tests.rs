@@ -285,6 +285,40 @@ fn print_the_pages_of_a_tiff_of_a_server() {
     assert_eq!(read() - before - counting, 2 * photo.len(), "a TIFF read again");
 }
 
+/// TIFAN: the sheets of the preview, one after the other, read a TIFF once, not whole at each page; back on
+/// it after another file, once more, as only one is in memory. The window closed, it goes.
+#[test]
+fn the_preview_reads_a_tiff_once() {
+    use crate::print::preview::{Maker, preview};
+    let pages: Vec<_> = (0..12).map(|n| page(10 * n + 5)).collect();
+    let scan = tiff(&pages);
+    let f = Folder::new("preview-once", &[("a.tif", scan.clone()), ("b.jpg", jpeg())]);
+    let (job, listed) = (f.counted(), vec![None; 2]);
+    let read = || crate::source::BYTES_READ.with(std::cell::Cell::get) as usize;
+    let mut open = None;
+    let mut sheet = |n: usize| preview(f.rt.handle(), &f.store, &job, &listed, n, &mut open).map(|p| p.thumb.pixels()[0].r());
+    let before = read();
+    let greys: Vec<_> = (0..12).map(&mut sheet).collect();
+    let bytes = read() - before;
+    println!("12 sheets of a TIFF of {} bytes: {bytes} bytes read", scan.len());
+    assert_eq!(greys, (0..12).map(|n| Some(10 * n + 5)).collect::<Vec<Option<u8>>>());
+    assert_eq!(bytes, scan.len(), "a TIFF read again at each sheet");
+    assert_eq!((sheet(12), sheet(3)), (Some(200), Some(35)), "a photo, then back");
+    assert_eq!(read() - before, 2 * scan.len() + jpeg().len());
+
+    // The window's own: the second sheet comes from what the first one read, the file gone meanwhile.
+    let (ready, is_ready) = std::sync::mpsc::channel();
+    let maker = Maker::new(f.rt.handle(), f.store.clone(), job.clone(), listed.clone(), move || ready.send(()).unwrap());
+    let shown = |n: usize| {
+        maker.show(n);
+        is_ready.recv_timeout(std::time::Duration::from_secs(60)).expect("no sheet made");
+        maker.take().unwrap().1.is_some()
+    };
+    assert!(shown(0));
+    std::fs::remove_file(f.dir.join("a.tif")).unwrap();
+    assert!(shown(1), "the file read again");
+}
+
 /// From the viewer, a TIFF not known to have more pages: what is shown, nothing counted.
 #[test]
 fn print_from_the_viewer_the_page_shown_alone() {
