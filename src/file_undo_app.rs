@@ -45,16 +45,16 @@ struct Running {
     since: f64,
 }
 
-/// Why Undo of files is off (Fluent id): in the viewer (`viewing`, but for the file just saved:
-/// `App::save_in_view`) Ctrl+Z undoes the turns; nothing to undo;
-/// the last move or copy had a phone or a server; a copy, a move or an undo under way.
+/// Why Undo of files is off (Fluent id), for the key and for the menu (ANNMUT): a copy, a move or an undo
+/// under way; nothing to undo; the last move or copy had a phone or a server; in the viewer (`viewing`, but
+/// for the file just saved: `App::save_in_view`) something of other files, which the grid undoes.
 pub(crate) fn undo_id(viewing: bool, busy: bool, last: &Last) -> Option<&'static str> {
     match last {
-        _ if viewing => Some("tb-off-viewer"),
         _ if busy => Some("off-undo-busy"),
         Last::Nothing => Some("edit-off-undo"),
         Last::Remote => Some("off-undo-remote"),
         Last::Saved(why) => Some(why),
+        Last::Local(_) if viewing => Some("tb-off-viewer"),
         Last::Local(_) => None,
     }
 }
@@ -112,11 +112,7 @@ impl App {
     /// Ctrl+Z in the viewer, with no turn to take back: the save of the file shown, or the status bar says
     /// why not: nothing to undo anywhere, or something of another file, which the grid undoes.
     pub(crate) fn undo_save_in_view(&mut self, ctx: &egui::Context) {
-        let why = if self.save_in_view() {
-            self.undo_files_off().or_else(|| self.waits(&crate::Act::UndoFiles))
-        } else {
-            Some(self.i18n.t(undo_id(false, self.undo_busy(), &self.files_undo.last).unwrap_or("tb-off-viewer")))
-        };
+        let why = self.undo_files_off().or_else(|| self.waits(&crate::Act::UndoFiles));
         self.undo_files_or_say(ctx, why);
     }
 
@@ -455,6 +451,7 @@ pub(crate) mod tests {
     #[test]
     fn when_undo_is_off() {
         assert_eq!(undo_id(true, false, &record(true)), Some("tb-off-viewer"));
+        assert_eq!([&Last::Nothing, &Last::Remote].map(|last| undo_id(true, false, last)), [Some("edit-off-undo"), Some("off-undo-remote")]);
         assert_eq!(undo_id(false, false, &Last::Nothing), Some("edit-off-undo"));
         assert_eq!(undo_id(false, false, &Last::Remote), Some("off-undo-remote"));
         assert_eq!(undo_id(false, true, &record(true)), Some("off-undo-busy"));
@@ -511,6 +508,36 @@ pub(crate) mod tests {
             h.app.notice = None;
             h.app.undone_save(&ctx, rec, &Report { left: vec![(PathBuf::from("a.png"), why)], ..Report::default() });
             assert!(h.app.notice.as_ref().is_some_and(|n| n.warning && plain(&n.text).ends_with(sentence)), "{lang}");
+        }
+    }
+
+    /// ANNMUT: in the viewer, on a picture and on a 3D model, Ctrl+Z says in the status bar why it undoes nothing, in the
+    /// words of Edit > Undo, greyed there: nothing to undo, or something of other files, which the grid undoes.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn the_key_and_the_menu_say_the_same_in_the_viewer() {
+        if crate::audit_family_1::own_folder("file_undo_app::tests::the_key_and_the_menu_say_the_same_in_the_viewer") {
+            return;
+        }
+        for (name, lang) in [("a.png", "en"), ("a.png", "it"), ("a.stl", "en"), ("a.stl", "it")] {
+            let mut h = crate::audit_family_1::Harness::new(&crate::audit_family_1::folder(&format!("undo-said-{lang}-{name}"), &[name]));
+            h.app.i18n = I18n::new(lang);
+            let model = name.ends_with(".stl");
+            if model {
+                let path = h.app.files()[0].path.clone();
+                h.app.model.meshes.insert(path, Arc::new(crate::model_measure::hills(2)));
+                h.app.viewing = Some(0);
+            } else {
+                h.app.activate(0);
+                h.until(|a| a.zoom_of == Some(0), "the picture shown");
+            }
+            for (last, why) in [(Last::Nothing, "edit-off-undo"), (Last::Remote, "off-undo-remote"), (record(true), "tb-off-viewer")] {
+                h.app.files_undo.last = last;
+                h.app.status.status_note = None;
+                h.key_with(Key::Z, Modifiers::COMMAND);
+                let why = Some(h.app.i18n.t(why));
+                assert_eq!((&h.app.status.status_note, &h.app.undo_files_off()), (&why, &why), "{name}, {lang}");
+            }
         }
     }
 
