@@ -204,6 +204,20 @@ fn an_encrypted_file_in_use_is_not_said_gone() {
     drop(other);
 }
 
+/// R15.2: the same at the start after a destruction cut short: nothing is asked and nothing deleted, as
+/// the encrypted file is there; once that program closes it, the next start ends the work.
+#[test]
+fn an_encrypted_file_in_use_at_the_start_waits() {
+    let d = Dir::new("win-sealed-in-use");
+    let (hidden, note) = super::unfinished::cut(&d, &[d.put("in/a.jpg", b"a made-up photo")], "a.jpg.age", false);
+    let other = std::fs::File::options().append(true).open(d.at("a.jpg.age")).unwrap();
+    let left = tidy_in(&d.at("notes"));
+    assert!(left.is_empty(), "asked, alone {}: {left:?}", left[0].alone());
+    assert!(hidden.exists() && note.exists());
+    drop(other);
+    assert!(tidy_in(&d.at("notes")).is_empty() && !hidden.exists() && !note.exists());
+}
+
 /// Links put in place of the originals once they were checked: a link to a file, a junction in place
 /// of a folder; and a second name given to a file, by then (which changes it) or before. What is outside
 /// stays.
