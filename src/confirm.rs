@@ -174,7 +174,10 @@ pub(crate) fn keys(ui: &egui::Ui, id: &str, rows: &[egui::Response], default: us
     // the keys go through them too; what they do when pressed is theirs.
     let n = rows.len();
     let rows: Vec<egui::Response> = rows.iter().cloned().chain(joined(ui.ctx(), id).into_iter().filter_map(|j| ui.ctx().read_response(j))).collect();
+    // What the keys go through here, for the frame after (`only_buttons`).
+    let ring: Ring = (ui.layer_id(), ui.ctx().cumulative_frame_nr(), rows.iter().map(|r| r.id).collect());
     let nav = ui.ctx().data_mut(|d| {
+        d.insert_temp(ring_id(), ring);
         let n = d.get_temp::<Nav>(nav_id());
         d.remove::<Nav>(nav_id());
         n
@@ -205,7 +208,11 @@ pub(crate) fn keys(ui: &egui::Ui, id: &str, rows: &[egui::Response], default: us
     if focused != Some(to) && take {
         rows[to].request_focus();
     }
-    clicked.or(pressed.filter(|&p| p < n))
+    let pressed = clicked.or(pressed.filter(|&p| p < n));
+    if pressed.is_some() {
+        answered(ui.ctx());
+    }
+    pressed
 }
 
 /// The keyboard leaves the button of a window that has it: one closed keeps it for the frame after,
@@ -340,6 +347,43 @@ fn covered(ctx: &egui::Context) -> bool {
     layer != top && ctx.memory(|m| m.layer_ids().find(|l| *l == layer || *l == top)) == Some(layer)
 }
 
+/// The controls the keys of a row of buttons go through (`keys`), of the window on top: its layer,
+/// the frame they were drawn in, the buttons and what is joined to them.
+type Ring = (egui::LayerId, u64, Vec<egui::Id>);
+
+fn ring_id() -> egui::Id {
+    egui::Id::unique("confirm-ring")
+}
+
+/// Where the frame of the last answer to the window on top is kept (`answered`).
+fn answered_id() -> egui::Id {
+    egui::Id::unique("confirm-answered")
+}
+
+/// The window on top was answered in this frame, by Enter, Esc or one of its buttons: it is likely
+/// closed, and in the next frame egui has it on top still.
+fn answered(ctx: &egui::Context) {
+    let now = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(answered_id(), now));
+}
+
+/// The modal on top has the keyboard only on its row of buttons and on what is joined to it
+/// (`keys`), with no field and no control of its own: its keys are those of a question, also over a
+/// window with fields. With the keyboard on its button they were left to that window: Esc closed
+/// Convert under FFmpeg needed, which stayed. Not in the frame after it was answered (`answered`):
+/// a key then is for the window with fields under it, as the next Esc is for Convert.
+fn only_buttons(ctx: &egui::Context) -> bool {
+    let now = ctx.cumulative_frame_nr();
+    let (Some(top), Some((layer, frame, ring))) = (top(ctx), ctx.data(|d| d.get_temp::<Ring>(ring_id()))) else { return false };
+    if layer != top || frame + 1 < now || ctx.data(|d| d.get_temp::<u64>(answered_id())).is_some_and(|frame| frame + 1 >= now) {
+        return false;
+    }
+    // What is joined after the row is drawn (the small Copy) is known to the row only a frame later.
+    let joined = ctx.data(|d| d.get_temp::<std::collections::HashMap<egui::Id, (egui::Id, u64)>>(joined_id())).unwrap_or_default();
+    // Greyed out too: nothing can be used in the frame a window is first drawn in.
+    ctx.viewport(|v| v.prev_pass.widgets.get_layer(top).all(|w| !w.sense.is_focusable() || ring.contains(&w.id) || joined.contains_key(&w.id)))
+}
+
 /// Enter (`Some(true)`) or Esc (`Some(false)`) pressed while a window asks (`App::key_answer`,
 /// from `raw_input_hook`), for the window whose modal is `id`: only the window on top takes it,
 /// the others under it wait. One answer for all of them went to the first one drawn: Enter on a
@@ -348,7 +392,11 @@ fn covered(ctx: &egui::Context) -> bool {
 /// window just opened over another takes it in its second frame too (`top`): there the key was
 /// lost (the folder chooser over Save as… of the pages of a PDF, #453).
 pub(crate) fn answer(ctx: &egui::Context, key: &mut Option<bool>, id: &str) -> Option<bool> {
-    if on_top(ctx, id) { key.take() } else { None }
+    let taken = if on_top(ctx, id) { key.take() } else { None };
+    if taken.is_some() {
+        answered(ctx);
+    }
+    taken
 }
 
 impl App {
@@ -370,7 +418,8 @@ impl App {
         let told = self.notice.is_some() && on_top(ctx, "notice");
         // And so has any window just opened over one with the keyboard in it, in a text field too.
         let covered = !self.help.open && covered(ctx);
-        let fields = fields && !covered && !((self.form_asks() || told) && !ctx.text_edit_focused());
+        // And any window with buttons only that is on top of one with fields (`only_buttons`).
+        let fields = fields && !covered && !((self.form_asks() || told || only_buttons(ctx)) && !ctx.text_edit_focused());
         // An open drop-down list (Language, Unit) has its own keys too (`browser::menu_keys`). Under
         // the guide only a text field keeps them: Enter on a highlighted button answered the window.
         let own = ctx.text_edit_focused() || (!self.help.open && (ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx)));
