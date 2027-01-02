@@ -532,10 +532,13 @@ pub(crate) fn back_with(from: &Path, to: &Path, u: &Undoing, rename: impl Fn(&Pa
     *u.half.lock().unwrap() = Some(hidden.clone());
     let copied = copy_all(to, &hidden, u, &mut made);
     let named = matches!(copied, Ok(true)).then(|| {
-        rename_free(&hidden, from)?;
+        use std::io::ErrorKind::{AlreadyExists, NotFound};
         // Not on the disk: back under its hidden name, where `take_back` finds it, or the item would be
-        // in both places (RILDUB R01.1).
-        crate::source::fat_names::tree_on_disk(from).inspect_err(|_| _ = rename_free(from, &hidden))
+        // in both places (RILDUB R01.1). Never what another program has there.
+        let back = |_: &std::io::Error| _ = rename_free(from, &hidden);
+        let renamed = |e: &std::io::Error| !matches!(e.kind(), AlreadyExists | NotFound) && hidden.symlink_metadata().is_err();
+        rename_free(&hidden, from).inspect_err(|e| if renamed(e) { back(e) })?;
+        crate::source::fat_names::tree_on_disk(from).inspect_err(back)
     });
     if !matches!(named, Some(Ok(()))) {
         take_back(&made, u);
@@ -1429,18 +1432,25 @@ mod tests {
     fn back_under_its_name_and_not_on_the_disk() {
         let dir = folder("back-not-written");
         let other = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
-        std::fs::create_dir_all(dir.join("c")).unwrap();
         std::fs::create_dir_all(dir.join("b/sub")).unwrap();
         for file in ["b/sub/z.bin", "b/one.bin"] {
             std::fs::write(dir.join(file), b"made up").unwrap();
         }
-        crate::source::fat_names::steps::never(&dir.join("c"), "folder", libc::EIO);
-        for (item, file) in [("sub", "b/sub/z.bin"), ("one.bin", "b/one.bin")] {
-            let r = back_with(&dir.join("c").join(item), &dir.join("b").join(item), &Undoing::default(), other);
-            assert!(matches!(r, Err(Some(Why::Failed(_)))), "{item}: {r:?}");
-            let back: Vec<_> = std::fs::read_dir(dir.join("c")).unwrap().map(|f| f.unwrap().file_name()).collect();
-            assert!(back.is_empty(), "{item}: in both places: {back:?}");
-            assert_eq!(std::fs::read(dir.join(file)).unwrap(), b"made up");
+        // Its folder, or on a stick the item itself as it takes its name, not written.
+        for step in ["folder", "item"] {
+            let c = dir.join(step);
+            std::fs::create_dir(&c).unwrap();
+            if step == "item" {
+                crate::crypt::pretend::mount(&c.canonicalize().unwrap(), "vfat");
+            }
+            for (item, file) in [("sub", "b/sub/z.bin"), ("one.bin", "b/one.bin")] {
+                crate::source::fat_names::steps::never(&if step == "item" { c.join(item) } else { c.clone() }, step, libc::EIO);
+                let r = back_with(&c.join(item), &dir.join("b").join(item), &Undoing::default(), other);
+                assert!(matches!(r, Err(Some(Why::Failed(_)))), "{step}, {item}: {r:?}");
+                let back: Vec<_> = std::fs::read_dir(&c).unwrap().map(|f| f.unwrap().file_name()).collect();
+                assert!(back.is_empty(), "{step}, {item}: in both places: {back:?}");
+                assert_eq!(std::fs::read(dir.join(file)).unwrap(), b"made up");
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

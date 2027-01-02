@@ -438,9 +438,16 @@ pub fn without_tail(t: Vec<u8>) -> Vec<u8> {
     }
 }
 
-/// What of `part` is in the EXIF `t` and of no data `used` there, zeroed. Nothing when those cannot be told.
+/// What of `part` is in the EXIF `t` and of no data `used` there, zeroed. When those cannot be told (a value of a
+/// kind not known), only a JPEG whole from its first byte to its last, which is nothing else.
 fn blank(t: &mut [u8], part: Range<usize>, used: Option<&[Range<usize>]>) {
-    let Some(used) = used else { return };
+    let Some(used) = used else {
+        let end = |p: &[u8]| p.iter().rposition(|&b| b != 0).map_or(0, |last| last + 1);
+        if let Some(p) = t.get_mut(part).filter(|p| p.starts_with(&[0xFF, 0xD8]) && p[..end(p)].ends_with(&[0xFF, 0xD9])) {
+            p.fill(0);
+        }
+        return;
+    };
     let (mut at, end, mut used) = (part.start.max(8), part.end.min(t.len()), used.to_vec());
     used.sort_unstable_by_key(|r| r.start);
     for r in used {
@@ -1352,6 +1359,15 @@ mod tests {
             assert_eq!((t[80..100] == [0; 20], t[80..100] == whole[80..100]), (gone == 20, gone == 0), "{len} bytes at {start}");
             assert_eq!((&t[100..], fields(&t)), (&whole[100..], all.clone()), "{len} bytes at {start}");
             assert_eq!(t[46..50], [0; 4], "{len} bytes at {start}: no thumbnail any more");
+        }
+        // With a value of a kind not known, where the others are cannot be told: a whole JPEG goes, nothing else.
+        for (start, len, gone) in [(80, 20, true), (80, 21, false), (81, 19, false), (80, 1000, false)] {
+            let mut t = thumbnail_first(start, len);
+            (t[13], t[80], t[81], t[98], t[99]) = (129, 0xFF, 0xD8, 0xFF, 0xD9);
+            let whole = t.clone();
+            super::fit_exif(&mut t, 10, 10);
+            assert_eq!((t[80..100] == [0; 20], t[80..100] == whole[80..100]), (gone, !gone), "a kind not known, {len} bytes at {start}");
+            assert_eq!(t[100..], whole[100..], "a kind not known, {len} bytes at {start}");
         }
         // In the file: a JPEG whose size allows a turn without decoding it.
         let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(32, 16, image::Rgb([90; 3])));
