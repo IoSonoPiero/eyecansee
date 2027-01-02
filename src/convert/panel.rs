@@ -289,6 +289,8 @@ impl App {
         yellow.extend(self.pages_note(w));
         // A 3D model read otherwise than its file says (#179): the new file has it so.
         yellow.extend(crate::model::saved_lines(i18n, crate::source::name(&w.path), &original.notes));
+        // The original without its end, or with metadata that cannot be read, known as what follows.
+        yellow.extend(w.left_out.not_whole().map(|id| i18n.t(id)));
         // Metadata too large for a JPEG (#217), for the file shown: kept, as its preview, while the
         // next one is made (the line came and went, SL2).
         if w.left_out.any() {

@@ -240,6 +240,7 @@ impl App {
         if s.beyond.other {
             ids.push(if over { "edit-over-loss-other" } else { "edit-loss-other" });
         }
+        ids.extend(s.meta_left_out.not_whole());
         let mut text: String = ids.iter().map(|id| format!("\n\n{}", self.i18n.t(id))).collect();
         // Metadata too large for a JPEG (#217).
         if s.meta_left_out.any() {

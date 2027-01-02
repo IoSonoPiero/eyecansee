@@ -700,8 +700,8 @@ impl App {
             log!("batch: saved without the camera's preview: {name}");
         }
         let left_out_meta = std::mem::take(&mut *p.left_out_meta.lock().unwrap());
-        for (_, detail) in &left_out_meta {
-            log!("batch: saved without metadata too large for a JPEG: {detail}");
+        for (id, detail) in &left_out_meta {
+            log!("batch: saved, not whole: {id} {detail}");
         }
         let no_audio_tracks = std::mem::take(&mut *p.no_audio_tracks.lock().unwrap());
         for name in &no_audio_tracks {

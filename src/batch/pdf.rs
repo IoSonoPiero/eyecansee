@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use super::{Job, Progress, away, meta_too_large, prepared, read_picture};
+use super::{Job, Progress, away, prepared, read_picture, without};
 use crate::encode::pdf::{self, Document, Page};
 use crate::encode::{Format, Options, Original};
 use crate::encoders::LeftOut;
@@ -117,7 +117,7 @@ impl One {
         };
         self.images += 1;
         self.before += before;
-        self.left_out_meta.extend(meta_too_large(name, left));
+        self.left_out_meta.extend(without(name, left));
         Ok(())
     }
 
