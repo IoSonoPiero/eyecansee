@@ -297,8 +297,7 @@ fn rename_waiting(from: &Path, to: &Path, always: bool) -> std::io::Result<()> {
         let _ = always;
         #[cfg(all(test, target_os = "linux"))]
         super::refused::pretend::ask_rename(to)?;
-        std::fs::rename(from, to)?;
-        super::fat_names::on_disk(from, to, true)
+        super::fat_names::renamed(from, to, true, || std::fs::rename(from, to))
     }
 }
 
@@ -367,11 +366,10 @@ pub(super) fn rename_by_step(from: &Path, to: &Path, back: bool) -> std::io::Res
 pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(test)]
     super::refused::pretend::ask_rename(to)?;
-    match rename_flagged(from, to, libc::RENAME_NOREPLACE) {
-        Err(e) if flag_refused(&e) => rename_unflagged(from, to)?,
-        done => done?,
-    }
-    super::fat_names::on_disk(from, to, false)
+    super::fat_names::renamed(from, to, false, || match rename_flagged(from, to, libc::RENAME_NOREPLACE) {
+        Err(e) if flag_refused(&e) => rename_unflagged(from, to),
+        done => done,
+    })
 }
 
 /// `renameat2` with `flags`, and nothing more.

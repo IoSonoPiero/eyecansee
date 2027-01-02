@@ -130,6 +130,25 @@ fn rename_delete_and_restore_write_the_item() {
     assert_eq!(s.steps()[..4], ["renamed stick/a/z.jpg".to_string(), "item stick/a/z.jpg".into(), "folder stick/a".into(), format!("folder {held}")]);
 }
 
+/// What another program writes to the stick right after a rename takes the old name off the disk before the new one is whole
+/// there (SPOFAT): by then the item is open already, and nothing but its writing is left to do. A move, a rename, an
+/// undo, of a file and of a folder.
+#[test]
+fn an_item_is_open_before_it_is_renamed() {
+    let s = stick("ready");
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    for name in ["stick/b/x.jpg", "stick/b/z.jpg", "stick/a/x.jpg", "stick/b/sub"] {
+        let (path, saw) = (s.dir.join(name), seen.clone());
+        let open = move || std::fs::read_dir("/proc/self/fd").unwrap().flatten().any(|fd| std::fs::read_link(fd.path()).is_ok_and(|at| at == path));
+        steps::then(&s.dir.join(name), "renamed", move || saw.lock().unwrap().push((name, open())));
+    }
+    s.paste("stick/a/x.jpg", "stick/b/", true, true).1.unwrap();
+    s.rt.block_on(s.op.rename("stick/b/x.jpg", "z.jpg")).unwrap();
+    assert!(crate::file_undo::back_with(&s.dir.join("stick/a/x.jpg"), &s.dir.join("stick/b/z.jpg"), &Arc::default(), crate::source::rename_free).is_ok());
+    s.paste("stick/a/sub/", "stick/b/", true, true).1.unwrap();
+    assert_eq!(*seen.lock().unwrap(), ["stick/b/x.jpg", "stick/b/z.jpg", "stick/a/x.jpg", "stick/b/sub"].map(|name| (name, true)));
+}
+
 /// Save, the original to the trash folder or for good: the new file is written under the photo's name
 /// before the original goes. And a new file: Save as…, a photo converted or resized, a video converted.
 #[test]

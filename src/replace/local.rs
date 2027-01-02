@@ -526,7 +526,7 @@ pub(crate) fn copy_in_place(temp: &Path, real: &Path) -> std::io::Result<()> {
         Ok(()) => std::fs::remove_file(temp),
         Err(e) => {
             log!("replace {real:?} in place: {e}, the new file takes the name");
-            std::fs::rename(temp, real).and_then(|()| source::fat_names::on_disk(temp, real, true)).and(Err(e))
+            source::fat_names::renamed(temp, real, true, || std::fs::rename(temp, real)).and(Err(e))
         }
     }
 }
