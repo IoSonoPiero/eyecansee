@@ -41,6 +41,14 @@ pub(crate) fn give(place: Place, password: Password) {
     given().insert(place, (password, false));
 }
 
+/// The password typed for the PDF at `from` is that of `made` too, a new PDF made of it.
+pub(crate) fn give_same(from: &Place, made: Place) {
+    let mut g = given();
+    if let Some(password) = g.get(from).cloned() {
+        g.insert(made, password);
+    }
+}
+
 /// Whether `e`, an error as the loader sends it, is that of a PDF that asks a password: `LOCKED`,
 /// `ASK`, `WRONG`, or the engine's own with its detail. By its id, never by the words said.
 pub(crate) fn locked(e: &str) -> bool {
@@ -128,6 +136,9 @@ mod tests {
         let elsewhere = copy(&bytes);
         assert_eq!(open(&elsewhere, &place("other.pdf")), Err(ASK.to_string()));
         assert!(!elsewhere.unlocked());
+        // A new PDF made of it: its password is known.
+        give_same(&here, place("made.pdf"));
+        assert_eq!(open(&elsewhere, &place("made.pdf")), Ok(()));
     }
 
     /// N09.3 (audit 30/12): a PDF opened with its password, then written again with another one:

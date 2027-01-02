@@ -4,6 +4,8 @@
 //! file is of these tests only: a picture of one colour and PDFs whose pages have a colour each, which the
 //! engine says it reads as "red 40 of 90x120", larger (`ocr_engine::small`).
 
+mod new_file;
+
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::Arc;

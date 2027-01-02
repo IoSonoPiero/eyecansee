@@ -145,25 +145,31 @@ impl App {
     }
 
     /// The job that wrote the file `at` of the place `base`, over the original or not: ended.
-    fn ocr_written(&mut self, base: &str, at: &str, over: bool) -> Option<Writing> {
+    fn ocr_written(&mut self, base: &str, at: &str, over: bool) -> Option<(Target, Writing)> {
         let ours = |j: &mut Job| matches!(&j.step, Step::Writing(w) if w.at == at && w.over.is_some() == over) && same_place(&j.target.base, base);
-        match self.ocr.job.take_if(ours)?.step {
-            Step::Writing(writing) => Some(writing),
+        let job = self.ocr.job.take_if(ours)?;
+        match job.step {
+            Step::Writing(writing) => Some((job.target, writing)),
             _ => None,
         }
     }
 
-    /// The end of a new file `asked` for in the place `base`: `true` when it was this one. In the grid it is
-    /// selected.
+    /// The end of a new file `asked` for in the place `base`: `true` when it was this one. Asked from the
+    /// grid it is selected there; of a PDF still in the viewer, it is shown in its place.
     pub(crate) fn on_ocr_saved(&mut self, ctx: &egui::Context, base: &str, asked: &str, r: &Result<String, Error>) -> bool {
-        let Some(writing) = self.ocr_written(base, asked, false) else { return false };
+        let Some((target, writing)) = self.ocr_written(base, asked, false) else { return false };
         self.ending.quit_jobs.saved(base, asked);
         match r {
             Ok(path) => {
                 log!("ocr: saved {path:?}");
                 if self.place_open(base) {
-                    if self.viewing.is_none() && source::parent(path) == self.dir {
-                        self.select_after = Some(path.clone());
+                    if source::parent(path) == self.dir {
+                        let pdf = crate::decode::is_pdf(&target.path);
+                        if pdf && self.viewing.is_some() {
+                            self.ocr_show_new(target.path, path);
+                        } else if self.viewing.is_none() && !(pdf && target.viewed) {
+                            self.select_after = Some(path.clone());
+                        }
                     }
                     self.relist(source::parent(path));
                 }
@@ -180,10 +186,52 @@ impl App {
         true
     }
 
+    /// The viewer goes from the PDF `original` to `new`, just made of it, as after Save as…: only while the
+    /// original is what it shows.
+    pub(super) fn ocr_show_new(&mut self, original: String, new: &str) {
+        if !self.ocr_in_sight(&original) {
+            return;
+        }
+        self.ocr_same_view(&original, new);
+        self.saved_as_beside(new, None);
+        self.ocr.opens = Some([original, new.to_string()]);
+    }
+
+    /// The viewer shows `path`, with no page of its own (the editor, "Edit pages…") over it.
+    fn ocr_in_sight(&self, path: &str) -> bool {
+        let covered = self.show.is_some() || self.convert.is_some() || self.editor.is_some() || self.pdf_pages_shown();
+        self.viewed(path) && !covered
+    }
+
+    /// `new` opens on the page of `original`, as large, and with its password.
+    fn ocr_same_view(&mut self, original: &str, new: &str) {
+        if let Some(place) = self.pdf.places.get(original).copied() {
+            self.pdf.places.insert(new.to_string(), place);
+        }
+        crate::pdf_password::give_same(&(self.base.clone(), original.to_string()), (self.base.clone(), new.to_string()));
+    }
+
+    /// The folder open was read, and may have the new file the viewer waits for: not gone to when the
+    /// original was left meanwhile; otherwise where the original is now.
+    pub(crate) fn ocr_new_listed(&mut self) {
+        let Some([original, new]) = self.ocr.opens.take() else { return };
+        // Shown already, or another file is waited for.
+        if self.select_after.as_deref() != Some(new.as_str()) {
+            return;
+        }
+        if !self.ocr_in_sight(&original) {
+            log!("ocr: {original:?} left meanwhile, {new:?} not shown");
+            self.select_after = None;
+            return;
+        }
+        self.ocr_same_view(&original, &new);
+        self.ocr.opens = Some([original, new]);
+    }
+
     /// The end of the file `path` of the place `base` saved over itself (`on_replaced`, which says an
     /// error): what Undo has, and the viewer reads it again.
     pub(crate) fn on_ocr_replaced(&mut self, ctx: &egui::Context, base: &str, path: &str, r: &Result<(), Error>) {
-        let Some(writing) = self.ocr_written(base, path, true) else { return };
+        let Some((_, writing)) = self.ocr_written(base, path, true) else { return };
         if r.is_ok() {
             self.files_undo.last = writing.over.and_then(|undo| undo.get().cloned()).unwrap_or(Last::Nothing);
             let undo = matches!(self.files_undo.last, Last::Local(_));

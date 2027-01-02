@@ -31,6 +31,9 @@ pub(crate) struct State {
     window: Option<window::Window>,
     area: Option<area::Area>,
     job: Option<job::Job>,
+    /// A PDF and the new one just made of it, which the viewer shows once listed (`written`).
+    #[cfg(feature = "pdf")]
+    opens: Option<[String; 2]>,
 }
 
 /// The file to read, as it was when asked: a phone unplugged meanwhile takes the window elsewhere.
@@ -40,6 +43,9 @@ struct Target {
     path: String,
     store: Store,
     listed: Option<File>,
+    /// It was asked from the viewer.
+    #[cfg(feature = "pdf")]
+    viewed: bool,
     /// How the viewer shows it turned, not saved.
     turn: Turn,
     /// The page of a TIFF the viewer shows, from 0.
@@ -152,7 +158,17 @@ impl App {
         let (store, viewed) = (self.loader.as_ref()?.store(), self.viewed(&path));
         let turn = if viewed { self.turn } else { Turn::default() };
         let page = (viewed && self.has_pages(&path)).then(|| self.page_on_screen(&path));
-        Some(Target { base: self.base.clone(), listed: self.listed(&path), store, turn, page, area: None, path })
+        Some(Target {
+            base: self.base.clone(),
+            listed: self.listed(&path),
+            store,
+            #[cfg(feature = "pdf")]
+            viewed,
+            turn,
+            page,
+            area: None,
+            path,
+        })
     }
 
     /// "Recognize text…", from the menus.
