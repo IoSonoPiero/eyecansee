@@ -54,11 +54,17 @@ impl Saved {
         if !self.user.trim().is_empty() {
             u.set_username(self.user.trim()).ok()?;
         }
-        // As typed: `set_path` leaves a "%" as it is and takes a "\" for a "/" (audit 30/12 E.14).
-        let folder = self.folder.trim().trim_matches('/').replace('%', "%25").replace('\\', "%5C");
-        u.set_path(&if folder.is_empty() { "/".to_string() } else { format!("/{folder}/") });
+        u.set_path(&folder_path(&self.folder));
         Some(u.to_string())
     }
+}
+
+/// The path of an address for the `folder` typed in a field, for `Url::set_path`: as typed, since that
+/// leaves a "%" as it is and takes a "\" for a "/" (audit 30/12 E.14, R08.1). With "/" at the end, or
+/// its last part would be taken for a file.
+pub(crate) fn folder_path(folder: &str) -> String {
+    let folder = folder.trim().trim_matches('/').replace('%', "%25").replace('\\', "%5C");
+    if folder.is_empty() { "/".to_string() } else { format!("/{folder}/") }
 }
 
 /// Where the saved servers are, as shown in the server manager.
