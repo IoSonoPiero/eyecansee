@@ -1096,7 +1096,7 @@ mod tests {
     #[test]
     #[ignore = "needs the archive of the PDF engine"]
     fn pdf_component_unpacked_live() {
-        let (Some(c), Some(gz)) = (PDF, std::env::var_os("EYECANSEE_PDF_COMPONENT")) else { return };
+        let (c, gz) = (PDF.expect("no PDF engine on this system"), crate::test_skip::needed("EYECANSEE_PDF_COMPONENT"));
         let bytes = std::fs::read(&gz).unwrap();
         assert_eq!(bytes.len() as u64, c.size);
         let sha: String = ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect();
