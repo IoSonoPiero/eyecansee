@@ -86,6 +86,8 @@ impl Rights {
 
 /// The new empty file `to`, never over an item there: with the rights `like`, or as any other.
 pub(crate) fn file(to: &Path, like: Option<&Rights>) -> std::io::Result<File> {
+    #[cfg(all(test, target_os = "linux"))]
+    crate::source::refused::pretend::ask(to)?;
     let Some(like) = like else { return File::create_new(to) };
     let mut open = File::options();
     open.read(true).write(true).create_new(true);

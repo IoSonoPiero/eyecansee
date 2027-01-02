@@ -77,8 +77,10 @@ pub(super) async fn renames(clip: &Clip, (to, to_dir, same): (&Store, &str, bool
 /// (`originals::not_onto_itself`).
 pub(super) async fn renamed_on_device(clip: &Clip, (to, to_dir): (&Store, &str), (src, dest, exists, sides): Planned, (gone, p): (&mut Vec<String>, &Progress)) -> Result<Option<Planned>, Error> {
     // On this computer a rename replaces a file: one not seen as there, as one with other capitals
-    // where they do not count, is never renamed over (#204).
-    let unseen = |d: &str, there: bool| !there && to.local_file(d).is_some_and(|f| f.symlink_metadata().is_ok());
+    // where they do not count, is never renamed over (#204). Not one the disk refuses the name of, and
+    // takes for another item: the copy says so.
+    let refused = |d: &str, f: &std::path::Path| !to.gvfs(d) && crate::source::refused::refuses(f);
+    let unseen = |d: &str, there: bool| !there && to.local_file(d).is_some_and(|f| f.symlink_metadata().is_ok() && !refused(d, &f));
     if unseen(&dest, exists) || sides.iter().any(|(_, d, there)| unseen(d, *there)) {
         return Err(("error-exists", name(&dest).to_string()));
     }

@@ -83,6 +83,16 @@ impl Couples {
     pub(super) fn way(&self, src: &str, side: bool, p: &Progress) -> Option<Way> {
         let follows = self.follows(src, side);
         if !self.in_place {
+            // One whose photo was refused for its name stays with it, and is named too (NOMDISCO).
+            let alone = self.photos.get(src).is_some_and(|photos| {
+                let refused = p.refused.lock().unwrap();
+                !photos.is_empty() && photos.iter().all(|photo| refused.contains(photo))
+            });
+            if alone {
+                log!("paste: {src:?} stays with its photo");
+                p.refused.lock().unwrap().push(src.to_string());
+                return None;
+            }
             return Some(Way { in_place: false, follows });
         }
         // That of a RAW photo is not of the JPEG beside it, which may stay alone (UNICO3).

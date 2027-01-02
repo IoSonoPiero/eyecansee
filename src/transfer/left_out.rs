@@ -1,5 +1,5 @@
-//! What a paste leaves out and goes on (`not_copied`): a file not read, one whose name a phone does
-//! not take (`name_refused`), a folder with all it holds; and the folders it makes (`make_folder`).
+//! What a paste leaves out and goes on (`not_copied`): a file not read, one whose name a phone or a disk
+//! does not take (`name_refused`), a folder with all it holds; and the folders it makes (`make_folder`).
 
 use std::sync::atomic::Ordering;
 
@@ -7,7 +7,7 @@ use super::item::Present;
 use super::{Error, Progress, Store, name, name_refused, parent};
 
 /// Whether the item `from`, not made as `dest` for `e`, is left out of the paste, said at the end: a
-/// phone that does not take its name (`name_refused`), or named no reason (`mtp::UNEXPLAINED`),
+/// phone or a disk that does not take its name (`name_refused`), or a phone that named no reason (`mtp::UNEXPLAINED`),
 /// which goes with the files not copied, each with why.
 fn left_to_say((from, dest): (&str, &str), e: &Error, p: &Progress) -> bool {
     let unexplained = e.0 == crate::mtp::UNEXPLAINED;
@@ -18,7 +18,7 @@ fn left_to_say((from, dest): (&str, &str), e: &Error, p: &Progress) -> bool {
     } else {
         return false;
     }
-    log!("paste: {from:?} left out, not made by the phone: {e:?}");
+    log!("paste: {from:?} left out, not made there: {e:?}");
     true
 }
 

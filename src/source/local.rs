@@ -295,6 +295,8 @@ fn rename_waiting(from: &Path, to: &Path, always: bool) -> std::io::Result<()> {
     #[cfg(not(windows))]
     {
         let _ = always;
+        #[cfg(all(test, target_os = "linux"))]
+        super::refused::pretend::ask_rename(to)?;
         std::fs::rename(from, to)?;
         super::fat_names::on_disk(from, to, true)
     }
@@ -320,15 +322,23 @@ pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
 /// finds the item itself: renamed anyway, through a free name, since Linux's FAT, asked directly,
 /// does nothing and says it did (seen on a vfat image, 22/11). `back`: as `rename_back`.
 pub(super) fn rename_new(from: &Path, to: &Path, back: bool) -> Result<(), Error> {
-    let detail = |e: std::io::Error| ("error-detail", e.to_string());
     let exists = || ("error-exists", to.display().to_string());
-    // Taken while it was waited for.
-    let not_named = |e: std::io::Error| if e.kind() == std::io::ErrorKind::AlreadyExists { exists() } else { detail(e) };
+    let not_named = |e: std::io::Error| match e.kind() {
+        _ if !in_gvfs("", &to.to_string_lossy()) && super::refused::refuses(to) => super::refused::error(&to.file_name().unwrap_or_default().to_string_lossy()),
+        // Taken while it was waited for.
+        std::io::ErrorKind::AlreadyExists => exists(),
+        _ => ("error-detail", e.to_string()),
+    };
+    // Asked before: NTFS of Linux renames to "c:d.jpg" as "c", over a file "c", and says it did (2/1/2027).
+    let own = to.file_name().unwrap_or_default().to_string_lossy();
+    if !super::windows_name(&own) && !in_gvfs("", &to.to_string_lossy()) && super::refused::not_made(to) {
+        return Err(super::refused::error(&own));
+    }
     if to.symlink_metadata().is_err() {
         return rename_waiting(from, to, back).map_err(not_named);
     }
     if !only_case(from, to) {
-        return Err(exists());
+        return Err(not_named(std::io::ErrorKind::AlreadyExists.into()));
     }
     rename_by_step(from, to, back).map_err(not_named)
 }
@@ -355,6 +365,8 @@ pub(super) fn rename_by_step(from: &Path, to: &Path, back: bool) -> std::io::Res
 /// its new name (`fat_names`); its folder is by the caller (`folder_on_disk`).
 #[cfg(target_os = "linux")]
 pub(crate) fn rename_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    super::refused::pretend::ask_rename(to)?;
     match rename_flagged(from, to, libc::RENAME_NOREPLACE) {
         Err(e) if flag_refused(&e) => rename_unflagged(from, to)?,
         done => done?,
