@@ -9,7 +9,7 @@ use eframe::egui;
 use super::Window;
 use crate::App;
 use crate::batch::Filter;
-use crate::edit::resize::{self, Form, MAX_PERCENT, MAX_SIDE};
+use crate::edit::resize::{self, Form, MAX_PERCENT};
 use crate::i18n::I18n;
 use crate::confirm::FollowList;
 
@@ -153,7 +153,7 @@ fn resize_form(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n, keys: Option<bool>)
     match why {
         Some("resize-too-big") => {
             let most = f.most_megapixels().to_string();
-            crate::error_bar::hint(ui, &i18n.t_args("resize-too-big", &[("max", &MAX_SIDE.to_string()), ("mp", &most)]))
+            crate::error_bar::hint(ui, &i18n.t_args("resize-too-big", &[("max", &f.most_side().to_string()), ("mp", &most)]))
         }
         Some(id) => ui.weak(t(id)),
         None => ui.weak(format!("{} {}", t("resize-result"), pixels(f.size))),
@@ -191,11 +191,11 @@ fn size_rows(ui: &mut egui::Ui, f: &mut Form, i18n: &I18n) {
             }
         } else {
             let (mut w, mut h) = f.size;
-            if ui.add(egui::DragValue::new(&mut w).range(1..=MAX_SIDE)).accessible_name(t("batch-size-width")).changed() {
+            if ui.add(egui::DragValue::new(&mut w).range(1..=f.most_side())).accessible_name(t("batch-size-width")).changed() {
                 f.set_width(w);
             }
             ui.label("×");
-            if ui.add(egui::DragValue::new(&mut h).range(1..=MAX_SIDE)).accessible_name(t("batch-size-height")).changed() {
+            if ui.add(egui::DragValue::new(&mut h).range(1..=f.most_side())).accessible_name(t("batch-size-height")).changed() {
                 f.set_height(h);
             }
         }

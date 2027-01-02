@@ -121,20 +121,28 @@ pub struct Form {
     per_pixel: (f32, f32),
     /// The most pixels the result and the photo may have (`crop_most`).
     most: f64,
+    /// The longest side they may have: `MAX_SIDE`, or that of a longer photo.
+    side: u32,
 }
 
 impl Form {
     /// On a result of `from` pixels; the photo, after the flips and turns, `photo` pixels; `angle`
     /// the free angle.
     pub fn new(from: (u32, u32), crop: &Crop, photo: (f32, f32), angle: f32) -> Form {
-        Form { from, size: from, locked: true, unlockable: angle == 0.0, percent: false, chosen: None, per_pixel: (photo.0 / crop.w, photo.1 / crop.h), most: crop_most(photo.0, photo.1).pixels.into() }
+        let most = crop_most(photo.0, photo.1);
+        Form { from, size: from, locked: true, unlockable: angle == 0.0, percent: false, chosen: None, per_pixel: (photo.0 / crop.w, photo.1 / crop.h), most: most.pixels.into(), side: most.w.max(most.h) as u32 }
     }
 
-    /// The same, of a photo whose original has `own` pixels: larger than the limit and made smaller, it
-    /// goes back to its size.
+    /// The same, of a photo whose original has `own` pixels: larger than the limit, or longer, and made
+    /// smaller, it goes back to its size.
     pub fn of_original(self, own: (u32, u32)) -> Form {
         // An odd side halved and doubled is a pixel longer.
-        Form { most: self.most.max((f64::from(own.0) + 1.0) * (f64::from(own.1) + 1.0)), ..self }
+        Form { most: self.most.max((f64::from(own.0) + 1.0) * (f64::from(own.1) + 1.0)), side: self.side.max(own.0).max(own.1), ..self }
+    }
+
+    /// The longest side the result may have.
+    pub fn most_side(&self) -> u32 {
+        self.side
     }
 
     /// The most megapixels in all, as the window says them.
@@ -143,14 +151,14 @@ impl Form {
     }
 
     pub fn set_width(&mut self, w: u32) {
-        self.size.0 = w.clamp(1, MAX_SIDE * 4);
+        self.size.0 = w.clamp(1, self.side * 4);
         if self.locked {
             self.size.1 = batch::target(self.from.0, self.from.1, Size::Fit(self.size.0, u32::MAX), true).1;
         }
     }
 
     pub fn set_height(&mut self, h: u32) {
-        self.size.1 = h.clamp(1, MAX_SIDE * 4);
+        self.size.1 = h.clamp(1, self.side * 4);
         if self.locked {
             self.size.0 = batch::target(self.from.0, self.from.1, Size::Fit(u32::MAX, self.size.1), true).0;
         }
@@ -191,7 +199,9 @@ impl Form {
     pub fn why_not(&self) -> Option<&'static str> {
         let result = (self.size.0 as f32, self.size.1 as f32);
         let photo = ((result.0 * self.per_pixel.0).round(), (result.1 * self.per_pixel.1).round());
-        let too_big = |(w, h): (f32, f32)| w.max(h) > MAX_SIDE as f32 || f64::from(w) * f64::from(h) > self.most;
+        // A pixel more as in `of_original`.
+        let side = self.side + u32::from(self.side > MAX_SIDE);
+        let too_big = |(w, h): (f32, f32)| w.max(h) > side as f32 || f64::from(w) * f64::from(h) > self.most;
         match () {
             _ if self.size == self.from => Some("resize-same"),
             _ if too_big(result) || too_big(photo) => Some("resize-too-big"),
@@ -386,6 +396,31 @@ mod tests {
         }
         let small = Form::new((400, 300), &Crop::centred(400.0, 300.0), (400.0, 300.0), 0.0).of_original((800, 600));
         assert_eq!(small.most_megapixels(), 200);
+    }
+
+    /// LATO20: a photo with a side over `MAX_SIDE` (a panorama, a scanned strip) is made smaller, and
+    /// goes back to its size, turned on its side too; no further.
+    #[test]
+    fn a_long_photo_goes_back_to_its_size() {
+        for own in [(25_000, 4000), (4000, 25_000), (100_000, 1000)] {
+            let form = |now: (u32, u32)| Form::new(now, &Crop::centred(now.0 as f32, now.1 as f32), (now.0 as f32, now.1 as f32), 0.0).of_original(own);
+            let mut f = form(own);
+            assert_eq!(f.most_side(), own.0.max(own.1), "what the window says");
+            f.set_percent(true, 90);
+            assert_eq!(f.why_not(), None, "{own:?} made a little smaller");
+            for half in [(own.0 / 2, own.1 / 2), (own.1 / 2, own.0 / 2)] {
+                let mut f = form(half);
+                f.set_percent(true, 200);
+                assert_eq!((f.size, f.why_not()), ((half.0 * 2, half.1 * 2), None), "{own:?}");
+                f.set_width(half.0 * 2);
+                assert_eq!((f.size, f.why_not()), ((half.0 * 2, half.1 * 2), None), "{own:?}, typed in pixels");
+                f.set_percent(true, 201);
+                assert_eq!(f.why_not(), Some("resize-too-big"), "{own:?}");
+            }
+        }
+        let odd = Form::new((12_501, 2001), &Crop::centred(12_501.0, 2001.0), (12_501.0, 2001.0), 0.0).of_original((25_001, 4001));
+        let odd = Form { size: (25_002, 4002), ..odd };
+        assert_eq!(odd.why_not(), None, "an odd side halved and doubled");
     }
 
     /// Steps and stamps stay square, and as large as the bar says, with the proportions not kept.
