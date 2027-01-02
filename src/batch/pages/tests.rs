@@ -65,7 +65,7 @@ fn of(side: u32, grey: u8) -> (u32, u8, String) {
 }
 
 fn half(format: Option<Format>) -> Job {
-    Job { format, size: Size::Percent(50), filter: Filter::Nearest, page: "pagina".into(), ..Job::default() }
+    Job { format, size: Size::Percent(50), filter: Filter::Nearest, page: "sheet".into(), ..Job::default() }
 }
 
 /// Into a format of one picture: a file for each page, its number in the name, with its own
@@ -75,10 +75,10 @@ fn a_file_for_each_page() {
     let bytes = tiff(&[(40, 10), (60, 20), (80, 30)]);
     let made = all(&bytes, "scan.tif", &Job { tag: " (50%)".into(), ..half(Some(Format::Png)) }).unwrap();
     let names: Vec<_> = made.iter().map(|m| m.0.as_str()).collect();
-    assert_eq!(names, ["scan (pagina 1) (50%).png", "scan (pagina 2) (50%).png", "scan (pagina 3) (50%).png"]);
+    assert_eq!(names, ["scan (sheet 1) (50%).png", "scan (sheet 2) (50%).png", "scan (sheet 3) (50%).png"]);
     assert_eq!(made.iter().map(|(name, data)| seen(data, name)).collect::<Vec<_>>(), [of(20, 10), of(30, 20), of(40, 30)]);
     // Under the name of another format too (#440).
-    assert_eq!(all(&bytes, "scan.jpg", &half(Some(Format::Jpeg))).unwrap()[1].0, "scan (pagina 2).jpg");
+    assert_eq!(all(&bytes, "scan.jpg", &half(Some(Format::Jpeg))).unwrap()[1].0, "scan (sheet 2).jpg");
 }
 
 /// Into a TIFF, asked or in its own format: one file with all the pages, each with its metadata.
@@ -207,9 +207,9 @@ fn old_jpegs_are_converted() {
 #[test]
 fn only_turned_nothing_is_encoded_again() {
     let bytes = tiff(&[(40, 10), (60, 20)]);
-    let job = Job { size: Size::Same, turn: Turn::default().then(Op::Cw), tag_turned: " (ruotata)".into(), ..half(None) };
+    let job = Job { size: Size::Same, turn: Turn::default().then(Op::Cw), tag_turned: " (turned)".into(), ..half(None) };
     let (name, made) = all(&bytes, "scan.tif", &job).unwrap().remove(0);
-    assert_eq!((name.as_str(), &made), ("scan (ruotata).tif", &rewrite::turn(&bytes, job.turn, None).unwrap()));
+    assert_eq!((name.as_str(), &made), ("scan (turned).tif", &rewrite::turn(&bytes, job.turn, None).unwrap()));
     let upright = crate::decode::decode_full(&rewrite::one(&made, 1).unwrap(), "a.tif").unwrap();
     assert_eq!((upright.width(), upright.height()), (30, 60));
 }
@@ -219,7 +219,7 @@ fn only_turned_nothing_is_encoded_again() {
 fn no_tiff_with_a_page_less() {
     let bytes = tiff(&[(40, 10), (60, 20), (80, 30)]);
     for format in [Some(Format::Tiff), None] {
-        assert_eq!(all(&broken(bytes.clone(), 1), "scan.tif", &half(format)).unwrap_err(), (PAGE_NOT_MADE, "scan (pagina 2).tif".to_string()));
+        assert_eq!(all(&broken(bytes.clone(), 1), "scan.tif", &half(format)).unwrap_err(), (PAGE_NOT_MADE, "scan (sheet 2).tif".to_string()));
         let last = tiff_file::pages(&mut Cursor::new(&bytes)).unwrap().list[2].at as usize;
         assert_eq!(all(&bytes[..last + 5], "scan.tif", &half(format)).unwrap_err(), (PAGES_CUT, "scan.tif".to_string()));
         // Stopped by Cancel at the second page: nothing to write.
@@ -283,11 +283,11 @@ fn worked(name: &str, files: &[(&str, Vec<u8>)], job: Job, cancel: bool) -> (Arc
 #[test]
 fn pages_saved_and_counted() {
     let bytes = broken(tiff(&[(40, 10), (60, 20), (80, 30)]), 1);
-    let files = [("scan.tif", bytes.clone()), ("scan (pagina 3).png", b"another file".to_vec())];
+    let files = [("scan.tif", bytes.clone()), ("scan (sheet 3).png", b"another file".to_vec())];
     let (p, saved) = worked("counted", &files, half(Some(Format::Png)), false);
-    assert_eq!(saved, ["scan (pagina 1).png", "scan (pagina 3) (2).png"]);
+    assert_eq!(saved, ["scan (sheet 1).png", "scan (sheet 3) (2).png"]);
     let left_out = p.pages_left_out.lock().unwrap().clone();
-    assert!(matches!(&left_out[..], [(crate::fault::NOT_OPENED, d)] if d.starts_with("scan (pagina 2).tif\u{1}")), "{left_out:?}");
+    assert!(matches!(&left_out[..], [(crate::fault::NOT_OPENED, d)] if d.starts_with("scan (sheet 2).tif\u{1}")), "{left_out:?}");
     assert_eq!((p.page_files.load(Ordering::Relaxed), p.paged.load(Ordering::Relaxed), p.done.load(Ordering::Relaxed)), (2, 1, 1));
     assert!(p.failed.lock().unwrap().is_empty());
     assert_eq!(p.sizes().unwrap().0, bytes.len() as u64, "the original's size once");
@@ -302,7 +302,7 @@ fn pages_saved_and_counted() {
     assert_eq!((saved.len(), p.pages_left_out.lock().unwrap().clone()), (2, vec![(PAGES_CUT_SOME, "scan.tif".to_string())]));
     // In one TIFF: refused whole, nothing written.
     let (p, saved) = worked("refused", &[("scan.tif", bytes)], half(None), false);
-    assert_eq!((saved.len(), p.failed.lock().unwrap().clone()), (0, vec![(PAGE_NOT_MADE, "scan (pagina 2).tif".to_string())]));
+    assert_eq!((saved.len(), p.failed.lock().unwrap().clone()), (0, vec![(PAGE_NOT_MADE, "scan (sheet 2).tif".to_string())]));
 }
 
 /// The pages are too many to be decoded all at once: each is looked at alone, and one too large
@@ -318,7 +318,7 @@ fn each_page_within_the_memory() {
     assert!(need(0) < need(1), "{} {}", need(0), need(1));
     paged.ram = need(0);
     assert!(paged.file_of(0, &job).is_ok());
-    assert_eq!(paged.file_of(1, &job).unwrap_err(), (SKIP_TOO_LARGE, "scan (pagina 2).tif".to_string()));
+    assert_eq!(paged.file_of(1, &job).unwrap_err(), (SKIP_TOO_LARGE, "scan (sheet 2).tif".to_string()));
     paged.anyway = true;
     assert!(paged.file_of(1, &job).is_ok());
 }

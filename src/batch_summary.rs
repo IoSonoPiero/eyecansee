@@ -394,24 +394,24 @@ pub(crate) mod tests {
     #[test]
     fn the_one_pdf() {
         let (en, it) = (I18n::new("en"), I18n::new("it"));
-        let made = Ok("Fiori (2).pdf".to_string());
+        let made = Ok("Flowers (2).pdf".to_string());
         let left = [(NOT_OPENED, "a.png\u{1}made up".to_string())];
         let o = Outcome { one_pdf: Some(&made), in_pdf: 12, pdf_pages: 12, ..outcome(&left, 0, 13, 13) };
         let s = summary(&en, "batch-title", &o, "/p/converted".into());
-        assert!(s.text.starts_with("12 images in the PDF **Fiori \\(2\\)\\.pdf**, saved in **converted**.\n\nIt took"), "{}", s.text);
+        assert!(s.text.starts_with("12 images in the PDF **Flowers \\(2\\)\\.pdf**, saved in **converted**.\n\nIt took"), "{}", s.text);
         assert!(s.open.is_some() && s.text.contains("File size:") && s.copy.contains("a.png"), "{}", s.copy);
         // A video beside it.
         let s = summary(&it, "batch-title", &Outcome { one_pdf: Some(&made), in_pdf: 1, pdf_pages: 1, ..outcome(&[], 1, 2, 2) }, String::new());
-        assert!(s.text.starts_with("1 immagine nel PDF **Fiori \\(2\\)\\.pdf**, salvato in **converted**.\n1 file salvato in **converted**.\n\nCi sono voluti") && !s.warning, "{}", s.text);
+        assert!(s.text.starts_with("1 immagine nel PDF **Flowers \\(2\\)\\.pdf**, salvato in **converted**.\n1 file salvato in **converted**.\n\nCi sono voluti") && !s.warning, "{}", s.text);
         // Not made: why, in both languages, never an id nor the library's text.
         #[cfg(unix)]
-        let full = ("error-detail", "Unexpected (permanent) at write, context: { path: Fiori.pdf } => No space left on device (os error 28)".to_string());
+        let full = ("error-detail", "Unexpected (permanent) at write, context: { path: Flowers.pdf } => No space left on device (os error 28)".to_string());
         let cases = [
-            ((crate::batch::pdf::TOO_LARGE, "Fiori.pdf".to_string()), ["1 GB", "Fiori"]),
-            ((crate::batch::pdf::NOTHING, "Fiori.pdf".to_string()), ["PDF", "Fiori"]),
+            ((crate::batch::pdf::TOO_LARGE, "Flowers.pdf".to_string()), ["1 GB", "Flowers"]),
+            ((crate::batch::pdf::NOTHING, "Flowers.pdf".to_string()), ["PDF", "Flowers"]),
             ((crate::fault::NAME_NOT_HERE, "a:b.pdf".to_string()), ["PDF", "a:b"]),
             #[cfg(unix)]
-            (full, ["PDF", "Fiori"]),
+            (full, ["PDF", "Flowers"]),
         ];
         for i18n in [&en, &it] {
             for (e, words) in &cases {

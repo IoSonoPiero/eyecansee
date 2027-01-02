@@ -838,18 +838,18 @@ mod tests {
         let of = |f: &Form| f.job().one_pdf;
         let mut f = Form::new("converted".into());
         f.files(&["p/a.jpg".into(), "p/b.tif".into(), "p/c.mp4".into()], false);
-        f.pdf_name = "Fiori 12.30".into();
+        f.pdf_name = "Flowers 12.30".into();
         f.format = Some(Format::Pdf);
         assert!(f.joins() && !f.one_pdf && of(&f).is_none());
         f.one_pdf = true;
-        assert_eq!(of(&f).as_deref(), Some("Fiori 12.30.pdf"));
+        assert_eq!(of(&f).as_deref(), Some("Flowers 12.30.pdf"));
         f.format = Some(Format::Png);
         assert!(!f.joins() && of(&f).is_none(), "in another format");
         f.format = Some(Format::Pdf);
         f.files(&["p/a.jpg".into(), "p/c.mp4".into(), "p/d.mp3".into()], false);
         assert!(!f.joins() && of(&f).is_none(), "one picture alone");
         f.files(&["p/a.jpg".into(), "p/b.tif".into()], false);
-        for (name, refused) in [("", [true; 3]), (" .pdf", [true; 3]), ("a/b", [true; 3]), ("a\\b", [true; 3]), ("12:30", [false, true, false]), ("Fiori", [false; 3])] {
+        for (name, refused) in [("", [true; 3]), (" .pdf", [true; 3]), ("a/b", [true; 3]), ("a\\b", [true; 3]), ("12:30", [false, true, false]), ("Flowers", [false; 3])] {
             f.pdf_name = name.into();
             for ((windows, place), refused) in [(false, Place::Next), (true, Place::Next), (true, Place::Other)].into_iter().zip(refused) {
                 (f.place, f.other) = (place, "/tmp".into());
@@ -867,22 +867,22 @@ mod tests {
         let mut f = Form::new("converted".into());
         f.files(&["p/a.jpg".into(), "p/b.jpg".into()], false);
         f.open_on(Part::Convert);
-        (f.format, f.one_pdf, f.pdf_name) = (Some(Format::Pdf), true, "Fiori".into());
+        (f.format, f.one_pdf, f.pdf_name) = (Some(Format::Pdf), true, "Flowers".into());
         f.files(&["p/a.dxf".into(), "p/b.dwg".into()], true);
         f.open_on(Part::Convert);
         let job = f.job();
         assert_eq!((job.format, job.one_pdf), (Some(Format::Png), None));
         f.files(&["p/a.jpg".into(), "p/b.jpg".into()], false);
         f.open_on(Part::Convert);
-        assert_eq!((f.job().format, f.job().one_pdf.as_deref()), (Some(Format::Pdf), Some("Fiori.pdf")));
+        assert_eq!((f.job().format, f.job().one_pdf.as_deref()), (Some(Format::Pdf), Some("Flowers.pdf")));
     }
 
     /// The name of the PDF at first: the folder's, or what a root can give.
     #[test]
     fn the_pdf_is_named_as_its_folder() {
         let cases = [
-            ("home/someone/Fiori/", "/home/someone/Fiori/", "Fiori"),
-            ("DCIM/Mare 12:30/", "Phone", "Mare 12:30"),
+            ("home/someone/Flowers/", "/home/someone/Flowers/", "Flowers"),
+            ("DCIM/Sea 12:30/", "Phone", "Sea 12:30"),
             ("", "Made-up phone", "Made-up phone"),
             ("", "sftp://made-up.example/", "made-up.example"),
             ("", "D:\\", "D"),
@@ -902,7 +902,7 @@ mod tests {
         if own_folder("batch_page::tests::one_pdf_from_the_window") {
             return;
         }
-        let dir = folder("Fiori", &["a.png", "b.png"]);
+        let dir = folder("Flowers", &["a.png", "b.png"]);
         let mut h = Harness::new(&dir);
         h.keep_painted = true;
         let paths: Vec<_> = h.app.files().iter().map(|f| f.path.clone()).collect();
@@ -919,17 +919,17 @@ mod tests {
         h.app.batch_form.as_mut().unwrap().format = Some(Format::Pdf);
         h.frame(Vec::new());
         let form = h.app.batch_form.as_mut().unwrap();
-        assert!(!form.one_pdf && form.pdf_name == "Fiori", "{:?}", form.pdf_name);
+        assert!(!form.one_pdf && form.pdf_name == "Flowers", "{:?}", form.pdf_name);
         form.one_pdf = true;
         form.place = Place::Next;
         assert!(h.visible(&all));
         h.frame(Vec::new());
-        assert!(h.visible(&h.app.i18n.t("batch-one-pdf-name")) && h.visible("Fiori"));
+        assert!(h.visible(&h.app.i18n.t("batch-one-pdf-name")) && h.visible("Flowers"));
         h.key(egui::Key::Enter);
         h.until(|a| a.batch.is_none(), "the end of the work");
-        assert!(dir.join("Fiori.pdf").is_file());
+        assert!(dir.join("Flowers.pdf").is_file());
         let s = h.app.batch_summary.as_ref().unwrap();
-        assert!(s.copy.starts_with("2 ") && s.copy.contains("Fiori.pdf") && s.groups.is_empty(), "{}", s.copy);
+        assert!(s.copy.starts_with("2 ") && s.copy.contains("Flowers.pdf") && s.groups.is_empty(), "{}", s.copy);
     }
 
     /// The other folder is read as in the address bar, as its hint says: `~`, quotes around it.
