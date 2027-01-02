@@ -27,6 +27,8 @@ pub(crate) const BAR: f32 = 14.0;
 pub(crate) const LINE: f32 = 50.0;
 /// The share of the window an arrow key scrolls (choice 7).
 pub(crate) const ARROW: f32 = 0.1;
+/// The largest zoom a PDF opens at, 400%: a page as small as a stamp does not fill the window.
+const MOST_START: f32 = 4.0;
 /// The smallest zoom, 10%, or the zoom a PDF opens at when smaller (a poster).
 pub(crate) const LEAST: f32 = 0.1;
 /// The long side of a page drawn for the viewer is a multiple of this, so that a zoom that
@@ -70,10 +72,9 @@ pub(crate) struct Column {
     /// Pages whose size the engine did not say (an engine before 1.1, `0 0`): as large as the first
     /// page until drawn (`drawn`).
     pub(crate) guessed: Vec<bool>,
-    /// The width the zoom a PDF opens at fits to (`usual_width`), found once: `drawn` changes only
-    /// the heights (PV.7, audit 8/12: sorting every page's width at each layout made a PDF of many
-    /// pages slow).
-    usual: f32,
+    /// The size of page the zoom a PDF opens at fits to (`usual`), found once (PV.7, audit 8/12: sorting
+    /// every page's width at each layout made a PDF of many pages slow).
+    usual: [f32; 2],
     /// The last layout and its zoom: a pass of the viewer asks for it about ten times (PV.7).
     last: RefCell<Option<(f32, Arc<Layout>)>>,
 }
@@ -91,7 +92,7 @@ impl Column {
             sizes.push([612.0, 792.0]);
         }
         guessed.resize(sizes.len(), false);
-        let usual = usual_width(&sizes);
+        let usual = [0, 1].map(|side| usual(&sizes, side));
         Column { sizes, guessed, usual, last: RefCell::new(None) }
     }
 
@@ -106,12 +107,12 @@ impl Column {
     }
 
     /// The zoom a PDF opens at in a window of `window` screen points (the column's part, without
-    /// the scroll bar): its pages as wide as the window, never larger than their real size (choice
-    /// 2, as Firefox: on a wide screen margins stay at the sides).
+    /// the scroll bar): a whole page in it, as a picture (Piero, 2/1: as wide as the window and at most at
+    /// its real size, an A4 page on its side took less than half of a wide screen). At most `MOST_START`.
     pub(crate) fn start(&self, window: [f32; 2]) -> f32 {
-        let room = (window[0] - 2.0 * GAP).max(1.0);
-        // Not over `usual * REAL`, infinite for a width near the largest number: a zoom of 0.
-        (room / self.usual / REAL).min(1.0)
+        // Not over `usual * REAL`, infinite for a side near the largest number: a zoom of 0.
+        let fit = |side: usize| (window[side] - 2.0 * GAP).max(1.0) / self.usual[side] / REAL;
+        fit(0).min(fit(1)).min(MOST_START)
     }
 
     /// The zoom's limits, as zooms of the real size (1 = 100%): `fit` is the zoom a PDF opens at
@@ -174,12 +175,12 @@ fn on_screen(size: [f32; 2], scale: f32) -> [f32; 2] {
     size.map(|side| (f64::from(side) * f64::from(scale) * (LONGEST / longest)) as f32)
 }
 
-/// The width the zoom a PDF opens at fits to the window: the middle one of the pages', so that one
-/// wide page (a fold-out) does not make all the others small.
-fn usual_width(sizes: &[[f32; 2]]) -> f32 {
-    let mut widths: Vec<f32> = sizes.iter().map(|s| s[0]).filter(|w| *w > 0.0).collect();
-    widths.sort_by(f32::total_cmp);
-    widths.get(widths.len() / 2).copied().unwrap_or(1.0)
+/// The width (`side` 0) or the height (1) the zoom a PDF opens at fits to the window: the middle one of the
+/// pages', so that one wide page (a fold-out) does not make all the others small.
+fn usual(sizes: &[[f32; 2]], side: usize) -> f32 {
+    let mut all: Vec<f32> = sizes.iter().map(|s| s[side]).filter(|v| *v > 0.0).collect();
+    all.sort_by(f32::total_cmp);
+    all.get(all.len() / 2).copied().unwrap_or(1.0)
 }
 
 /// The pages of a column at a zoom, in screen points from the top left of the column.
@@ -501,6 +502,8 @@ impl Place {
                 anchor = middle;
                 zoom::reach(asked, b)
             }
+            // Straight there: 100% may be under the zoom it opens at, where `settle` stops.
+            None if z.actual => b.actual,
             _ => zoom::settle(scale, target, b),
         };
         let start = z.start || target == b.fit;

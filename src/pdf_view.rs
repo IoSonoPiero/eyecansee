@@ -496,7 +496,7 @@ mod tests {
         assert!(h.app.save_as_off().is_some() && h.app.edit_off(None).is_some(), "Save as… or the editor on a PDF");
         assert!(h.app.turn_fits(crate::transform::Op::Cw).is_none(), "Ctrl + R on a PDF");
         assert_eq!(h.app.keys_hint(1), Some("hint-pdf"));
-        assert_eq!(h.app.zoom_shown, 1.0, "300 points wide at the real size in 1280 points");
+        assert!(h.app.zoom_shown > 1.0, "a whole page of 300 × 400 points in the window: {}", h.app.zoom_shown);
         h.until(|a| a.pdf.docs[&b].pages.get(&1).is_some_and(|d| d.picture.is_some()), "page 2 drawn, on screen");
         status_and_view_menu(&mut h, &b);
 
@@ -511,7 +511,8 @@ mod tests {
         // The window's top in the column, at the zoom it opens at (the fake pages: 300 × 400 points).
         let y = |a: &App| {
             let p = at(a, "b.pdf").unwrap().1;
-            crate::pdf_column::GAP + p.page as f32 * (400.0 * crate::pdf_column::REAL + crate::pdf_column::GAP) + p.into * crate::pdf_column::REAL
+            let scale = a.zoom_shown * crate::pdf_column::REAL;
+            crate::pdf_column::GAP + p.page as f32 * (400.0 * scale + crate::pdf_column::GAP) + p.into * scale
         };
         let before = y(&h.app);
         h.key(Key::ArrowDown);
@@ -526,6 +527,10 @@ mod tests {
         h.key(Key::Num0);
         h.frame(Vec::new());
         assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "0: the zoom it opens at");
+        h.key(Key::Num1);
+        assert_eq!((at(&h.app, "b.pdf").unwrap().1.zoom, h.app.zoom_shown), (Some(1.0), 1.0), "1: 100%");
+        h.key(Key::Num0);
+        assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "0 after it");
         ctrl_plus_leaves_the_zoom(&mut h);
 
         h.key(Key::PageDown);
