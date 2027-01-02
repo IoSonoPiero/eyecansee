@@ -534,7 +534,7 @@ impl Original {
         let density = self.density.map(|d| if sideways { d.swapped() } else { d });
         if let Some(d) = density {
             let with = density::set_exif(exif.clone(), d, format.iptc_in_xmp());
-            // A JPEG's EXIF that its new directory makes too large (#217): first without the
+            // A JPEG's EXIF that its new directory makes too large: first without the
             // thumbnail's bytes at its end, which the directory would follow (`meta::without_tail`).
             exif = match with {
                 Some(e) if format == Format::Jpeg && e.len() > crate::meta::JPEG_EXIF_MAX => density::set_exif(exif.map(crate::meta::without_tail), d, false),
@@ -570,7 +570,7 @@ impl Original {
     }
 
     /// What a file written with `o` leaves out of this original's metadata, too large for a
-    /// JPEG's segments (#217), or not read (`unread`), and whether the picture itself is not whole
+    /// JPEG's segments, or not read (`unread`), and whether the picture itself is not whole
     /// (`cut`). Known before encoding: the metadata do not need the pixels.
     pub fn left_out(&self, o: &Options) -> encoders::LeftOut {
         let (cut, unread) = (self.lacks.cut, self.unread(o));
@@ -1444,7 +1444,7 @@ pub(crate) mod tests {
         out.into_inner()
     }
 
-    /// An EXIF too large for a JPEG segment (64 KB) is made smaller, not left out (#217): first
+    /// An EXIF too large for a JPEG segment (64 KB) is made smaller, not left out: first
     /// without its thumbnail, then without the maker note; the camera, the date and the GPS
     /// stay, and without the place the GPS goes as ever. So for an EXIF at the limit that the
     /// pixel density makes larger.
@@ -1512,7 +1512,7 @@ pub(crate) mod tests {
         assert!(!small.left_out(&jpeg).any());
     }
     /// A maker note that cannot move (Canon's and most others count from the start of the EXIF)
-    /// stays when the thumbnail's bytes at the end are enough (#217): left out, not moved, also
+    /// stays when the thumbnail's bytes at the end are enough: left out, not moved, also
     /// when the pixel density adds its directory to an EXIF at the limit.
     #[test]
     fn fixed_maker_note_kept_in_a_jpeg() {

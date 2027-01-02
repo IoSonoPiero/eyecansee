@@ -113,14 +113,14 @@ pub(super) async fn delete_items(op: &Store, base: &str, items: Vec<(String, sou
 /// What goes with the emptying of `trash`, and whether that folder is not there. The folder, if it is there at
 /// all, before Android's trashed files of its folder, as something put in the trash meanwhile would go with it. Told
 /// after them (`last` of `delete_items`): the window leaves the trash then and reads the folder, which between two
-/// deletions blocked a phone on Windows for minutes (#437).
+/// deletions blocked a phone on Windows for minutes.
 async fn emptied(op: &Store, base: &str, trash: String, tx: &Sender<Msg>, folders: &mut Folders) -> (Vec<String>, bool) {
     let (exists, android) = trash_contents(op, &trash).await;
     // Counted before any is told: the folder is read again once all are told (AE).
     if !android.is_empty() {
         let _ = tx.send(at(base, Msg::Deleting(android.len())));
     }
-    // The names `sidecar_follow` asks for, read now: not after the folder is deleted (#437).
+    // The names `sidecar_follow` asks for, read now: not after the folder is deleted.
     let parent = source::parent(&trash);
     if exists && android.iter().any(|p| !crate::sidecar::names(p).is_empty()) && let Ok(names) = op.names(&parent).await {
         folders.insert(parent, names);

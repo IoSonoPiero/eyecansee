@@ -11,7 +11,7 @@ use crate::encode::Format;
 use crate::encoders::LeftOut;
 use crate::source::{self, Store};
 
-/// `left` of the picture `name`, saved without its end, without what a JPEG has no room for (#217) or
+/// `left` of the picture `name`, saved without its end, without what a JPEG has no room for or
 /// without metadata that cannot be read, as the summary says it (`Progress::left_out_meta`).
 pub(super) fn without(name: &str, left: LeftOut) -> impl Iterator<Item = (&'static str, String)> {
     let too_large = left.any().then(|| (META_TOO_LARGE, format!("{name} ({})", left.parts(crate::encoders::AND))));

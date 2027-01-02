@@ -56,7 +56,7 @@ pub struct Plan {
     pub hdr_lost: bool,
     /// What the original carries besides its picture that the file made does not keep (#201).
     pub beyond: Beyond,
-    /// The metadata of the original a JPEG has no room for (#217) or that cannot be read, and whether
+    /// The metadata of the original a JPEG has no room for or that cannot be read, and whether
     /// the original is without its end.
     pub meta_left_out: LeftOut,
 }

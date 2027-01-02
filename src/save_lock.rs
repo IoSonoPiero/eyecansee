@@ -52,7 +52,7 @@ pub(crate) fn closing() {
     CLOSING.store(true, Ordering::Relaxed);
 }
 
-/// `key` of `path` for `job_log`; `None` under gvfs, where a rename can lose a file (#45), and in a place
+/// `key` of `path` for `job_log`; `None` under gvfs, where a rename can lose a file, and in a place
 /// of the tests.
 pub(crate) fn told(op: &Store, path: &str) -> Option<Key> {
     let here = !matches!(op, Store::Dal(_)) || op.local_file(path).is_some() && !op.gvfs(path);
