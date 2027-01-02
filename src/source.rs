@@ -320,7 +320,7 @@ pub struct Source {
     pub base: String,
     /// Initial folder.
     pub dir: String,
-    /// Image to open straight away, if the address pointed to a file.
+    /// The file the address pointed to, if it is one: an image opens straight away.
     pub start: Option<String>,
     /// A server address without a folder: it opens in the folder the server starts in
     /// (`Loader::home`), which is known only once connected.

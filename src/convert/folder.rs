@@ -287,12 +287,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("there")).unwrap();
         std::fs::write(root.join("a.jpg"), b"x").unwrap();
+        std::fs::write(root.join("a.txt"), b"x").unwrap();
         let here = source::open(&root.to_string_lossy()).unwrap();
         let other = |p: &str| other_folder(found(&root.join(p)), &here.base, &here.dir);
         assert!(other("").unwrap().is_none());
         let there = other("there").unwrap().unwrap();
         assert_eq!(there.dir, format!("{}there/", here.dir));
         assert_eq!(other("a.jpg").err().map(|e| e.0), Some("batch-not-folder"));
+        assert_eq!(other("a.txt").err().map(|e| e.0), Some("batch-not-folder"));
         assert!(other("gone").is_err());
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -237,9 +237,11 @@ fn local(path: &Path) -> Result<Source, Error> {
     };
     // A folder is a folder, also with the name of an image: the disk says.
     let slash = if real.is_dir() { "/" } else { "" };
-    let (mut dir, start) = split(&format!("{}{slash}", rel.join("/")));
-    // A file that is no picture nor video opens its folder: it was told as a folder that is no longer there.
+    let (mut dir, mut start) = split(&format!("{}{slash}", rel.join("/")));
+    // A file that is no picture nor video is a file all the same: the window opens its folder
+    // (`App::opened`), and where a folder is asked for it is refused as a photo is.
     if start.is_none() && real.is_file() {
+        start = Some(rel.join("/"));
         dir = parent(&dir);
     }
     let op = Operator::new(services::Fs::default().root(&root)).map_err(|e| ("error-source", e.to_string()))?;
@@ -372,13 +374,14 @@ mod tests {
         }
     }
 
-    /// A file that is no picture nor video, opened from another program, opens its folder, with nothing chosen:
-    /// it was told as a folder no longer there. A path that is not there stays an error.
+    /// A file that is no picture nor video is told as a file, in its folder: it was told as a folder no
+    /// longer there. A path that is not there stays an error.
     #[test]
-    fn a_file_of_another_kind_opens_its_folder() {
+    fn a_file_of_another_kind_is_a_file_in_its_folder() {
         let folder = open(env!("CARGO_MANIFEST_DIR")).unwrap();
         let file = open(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
-        assert_eq!((file.base, file.dir, file.start), (folder.base, folder.dir, None));
+        assert_eq!(file.start, Some(format!("{}Cargo.toml", folder.dir)));
+        assert_eq!((file.base, file.dir), (folder.base, folder.dir));
         assert!(open(concat!(env!("CARGO_MANIFEST_DIR"), "/made-up-and-missing.toml")).is_err());
     }
 

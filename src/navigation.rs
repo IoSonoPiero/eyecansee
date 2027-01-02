@@ -106,6 +106,8 @@ impl App {
     pub(crate) fn opened(&mut self, ctx: &egui::Context, address: &str, back: bool, opened: crate::opening::Opened) {
         match opened {
             Ok(mut s) => {
+                // A file that is no picture nor video: its folder, with nothing to open.
+                s.start = s.start.filter(|f| crate::decode::is_media(f));
                 // The files it prints are no longer those shown.
                 #[cfg(feature = "print")]
                 self.close_print();
