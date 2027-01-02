@@ -330,9 +330,9 @@ pub fn write_exif(fields: &[exif::Field], little: bool) -> Option<Vec<u8>> {
 
 /// The EXIF (TIFF data, as `exif_chunk`) of a file being written, made to fit its pixels: the
 /// sizes (ImageWidth/Length, PixelX/YDimension) set to `w` × `h` and the thumbnail taken out,
-/// with its bytes zeroed: it showed the original (only a JPEG or a single strip, all in the block and
-/// where nothing else is: said wrong, it took the position or the maker note with it, RILDUB R35.1). In
-/// place, so the offsets of everything else (the MakerNote too) stay right. A broken EXIF is left as it is.
+/// with its bytes zeroed: it showed the original, the part cropped away included (only a JPEG or a single
+/// strip, and not what is of something else there: said wrong, it took the position or the maker note with
+/// it, RILDUB R35.1). In place, so the offsets of everything else (the MakerNote too) stay right. A broken EXIF is left as it is.
 pub fn fit_exif(t: &mut [u8], w: u32, h: u32) {
     let Some(little) = crate::binary::tiff_order(t) else { return };
     let u16_at = |t: &[u8], i: usize| crate::binary::u16_at(t, i, little);
@@ -399,10 +399,7 @@ pub fn fit_exif(t: &mut [u8], w: u32, h: u32) {
         };
         for (start, len) in [(0x0201, 0x0202), (0x0111, 0x0117)] {
             if let (Some(s), Some(l)) = (value(t, start), value(t, len)) {
-                let picture = s..s.saturating_add(l);
-                if free(&used, &picture, t.len()) {
-                    t[picture].fill(0);
-                }
+                blank(t, s..s.saturating_add(l), used.as_deref());
             }
         }
         if alone {
@@ -438,6 +435,22 @@ pub fn without_tail(t: Vec<u8>) -> Vec<u8> {
     match (read(&t), read(&t[..end])) {
         (Some(before), Some(after)) if fields(&after) == fields(&before) => t[..end].to_vec(),
         _ => t,
+    }
+}
+
+/// What of `part` is in the EXIF `t` and of no data `used` there, zeroed. Nothing when those cannot be told.
+fn blank(t: &mut [u8], part: Range<usize>, used: Option<&[Range<usize>]>) {
+    let Some(used) = used else { return };
+    let (mut at, end, mut used) = (part.start.max(8), part.end.min(t.len()), used.to_vec());
+    used.sort_unstable_by_key(|r| r.start);
+    for r in used {
+        if at < r.start.min(end) {
+            t[at..r.start.min(end)].fill(0);
+        }
+        at = at.max(r.end);
+    }
+    if at < end {
+        t[at..end].fill(0);
     }
 }
 
@@ -1332,10 +1345,12 @@ mod tests {
         assert_eq!((&t[80..100], &t[100..], fields(&t)), (&[0; 20][..], &whole[100..], all.clone()));
         // One byte more; past the end; the make, the EXIF directory, the maker note, the GPS directory, the
         // latitude; the first directory; all of it.
-        for (start, len) in [(80, 21), (80, 1000), (80, u32::MAX), (105, 2), (112, 2), (135, 2), (150, 2), (170, 2), (20, 4), (0, 182)] {
+        for (start, len, gone) in [(80, 21, 20), (80, 1000, 20), (80, u32::MAX, 20), (105, 2, 0), (112, 2, 0), (135, 2, 0), (150, 2, 0), (170, 2, 0), (20, 4, 0), (0, 182, 20)] {
             let mut t = thumbnail_first(start, len);
             super::fit_exif(&mut t, 10, 10);
-            assert_eq!((&t[80..], fields(&t)), (&whole[80..], all.clone()), "{len} bytes at {start}");
+            // What is of the thumbnail alone goes: it shows what was cropped away.
+            assert_eq!((t[80..100] == [0; 20], t[80..100] == whole[80..100]), (gone == 20, gone == 0), "{len} bytes at {start}");
+            assert_eq!((&t[100..], fields(&t)), (&whole[100..], all.clone()), "{len} bytes at {start}");
             assert_eq!(t[46..50], [0; 4], "{len} bytes at {start}: no thumbnail any more");
         }
         // In the file: a JPEG whose size allows a turn without decoding it.
