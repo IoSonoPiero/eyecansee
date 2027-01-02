@@ -658,8 +658,14 @@ fn told_only_when_surely_as_it_was() {
         std::fs::remove_dir_all(&p.dir).unwrap();
         std::fs::create_dir_all(&p.dir).unwrap();
         p.put(files);
+        // The photos were there before the save: written in the same moment as its new file, a disk that rounds
+        // its dates up may say them later than one with nothing in it, which has the date it was made (EXFATDETTO).
+        for (name, _) in files.iter().filter(|(name, _)| !name.starts_with('.')) {
+            let file = std::fs::File::options().write(true).open(p.dir.join(name)).unwrap();
+            file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60)).unwrap();
+        }
         check(what, told(&p), said);
-        assert!(!has(NEW_A) && std::fs::read_to_string(p.dir.join("a.jpg")).unwrap() == photo, "{what}: {:?}", p.files());
+        assert!(!has(NEW_A) &&std::fs::read_to_string(p.dir.join("a.jpg")).unwrap() == photo, "{what}: {:?}", p.files());
         check(&format!("{what}, again"), told(&p), &[]);
     }
 
