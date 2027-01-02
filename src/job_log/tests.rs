@@ -71,6 +71,16 @@ impl World {
     }
 }
 
+/// What is in the log of `window`, by the file held open: on Windows its lock keeps any other from reading it. At its
+/// end again after.
+fn written(window: &Mutex<Log>) -> Vec<u8> {
+    let (log, mut text) = (lock(window), Vec::new());
+    let mut file: &File = &log.file.as_ref().unwrap().0;
+    file.seek(SeekFrom::Start(0)).unwrap();
+    file.read_to_end(&mut text).unwrap();
+    text
+}
+
 fn waiting(window: &Mutex<Log>) -> usize {
     lock(window).waiting.len()
 }
@@ -443,14 +453,7 @@ fn a_job_let_go_of_as_the_window_closes_keeps_its_line() {
     let w = World::new("closing");
     let op = Store::Dal(opendal::Operator::new(opendal::services::Fs::default().root(w.disk.to_str().unwrap())).unwrap());
     // As a window that starts would read it: what is not over.
-    let lines = || {
-        // Through the file held open: on Windows its lock keeps any other from reading it. At its end again after.
-        let (log, mut text) = (lock(&LOG), Vec::new());
-        let mut file: &File = &log.file.as_ref().unwrap().0;
-        file.seek(SeekFrom::Start(0)).unwrap();
-        file.read_to_end(&mut text).unwrap();
-        text.split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice(l).ok()).map(|l| if let Line::Done(_) = l { -1 } else { 1 }).sum::<i32>()
-    };
+    let lines = || written(&LOG).split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice(l).ok()).map(|l| if let Line::Done(_) = l { -1 } else { 1 }).sum::<i32>();
     let save = || crate::save_lock::saving(&op, vec!["a.jpg".into()]);
     let first = save();
     assert_eq!(lines(), 1);
@@ -542,9 +545,9 @@ fn a_log_begun_anew_halfway_tells_the_same() {
     w.making(&window, HIDDEN, "a.jpg");
     lock(&window).done(0);
     let path = lock(&window).file.as_ref().unwrap().1.clone();
-    let before = std::fs::read(&path).unwrap();
+    let before = written(&window);
     assert!(lock(&window).anew());
-    let after = std::fs::read(&path).unwrap();
+    let after = written(&window);
     assert!(!after.is_empty() && after.len() < before.len());
     drop(window);
     std::fs::write(&path, [&after[..], &before[after.len()..]].concat()).unwrap();
