@@ -203,6 +203,7 @@ fn receive(say: &mut impl FnMut(&str) -> std::io::Result<()>, listener: TcpListe
         got.truncate(got.len() / 2);
     }
     seen.stored.lock().unwrap().insert(path.to_string(), got);
+    seen.arrived_now(path);
     if path.contains("answered-late") {
         seen.steps.take_blocking();
     }
@@ -387,7 +388,7 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
             "DELE" | "RMD" if path.starts_with("/unsaid") && seen.delete(path, command.eq_ignore_ascii_case("RMD")) => return Ok(()),
             "DELE" => say(dele(seen, path))?,
             "RMD" => say(rmd(seen, path))?,
-            _ => say("500 unknown command")?,
+            other => say(&seen.dates(other, path))?,
         }
     }
     Ok(())

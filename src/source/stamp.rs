@@ -17,6 +17,12 @@ pub(crate) struct Stamp {
 /// An item of a folder as its listing has it: its name, whether it is a folder, its size and date.
 pub(crate) type Listed = (String, bool, Stamp);
 
+/// `t` in Unix seconds, for the date a server is asked to give a file (DATSRV): SFTP v3 has 32 bits for it.
+/// `None`, and the file has the date of its copy, for one before 1970 or after 2106.
+pub(crate) fn server_seconds(t: std::time::SystemTime) -> Option<u32> {
+    u32::try_from(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()).ok()
+}
+
 impl Store {
     /// `names`, each file with the size and the date the same listing gives, and nothing more asked: to be
     /// compared with another listing of that folder, never with `stamp`, which may write them otherwise. `None`: a

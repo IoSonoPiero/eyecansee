@@ -21,6 +21,7 @@
 use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::time::SystemTime;
 
 use crate::job_log;
 use crate::source::{self, ChunksIn, Deletion, Error, Store};
@@ -69,8 +70,9 @@ fn folder(op: &Store, path: &str) -> String {
 }
 
 /// The new file `path`, of `size` bytes, from `chunks`: never half written under its name, and never
-/// over an item that took the name, before or meanwhile ("already exists").
-pub(super) async fn write(op: &Store, path: &str, size: u64, chunks: ChunksIn) -> Result<(), Error> {
+/// over an item that took the name, before or meanwhile ("already exists"). `modified`: the date a server
+/// gives it (`Store::write_chunks_as`).
+pub(super) async fn write(op: &Store, path: &str, size: u64, chunks: ChunksIn, modified: Option<SystemTime>) -> Result<(), Error> {
     // Asked of its own name: the hidden one has no blank at its ends.
     op.exact(path)?;
     let hidden = crate::trash::paste_name(path);
@@ -79,7 +81,7 @@ pub(super) async fn write(op: &Store, path: &str, size: u64, chunks: ChunksIn) -
         // Written down before it is made, for a start after a close by force.
         job_log::piece(op, path, &hidden, Some(size)).await;
         let made = match op {
-            Store::Sftp(server) => crate::place_watch::writing(op.place(path), server.write_hidden(path, &hidden, chunks)).await,
+            Store::Sftp(server) => crate::place_watch::writing(op.place(path), server.write_hidden(path, &hidden, chunks, modified)).await,
             _ => local(op, path, &hidden, size, chunks).await,
         };
         match &made {
@@ -89,8 +91,8 @@ pub(super) async fn write(op: &Store, path: &str, size: u64, chunks: ChunksIn) -
         }
         match made? {
             Made::Named => Ok(()),
-            Made::Hidden(e) => copied(op, path, &hidden, e).await,
-            Made::Not(chunks) => named_first(op, path, size, chunks).await,
+            Made::Hidden(e) => copied(op, path, &hidden, e, modified).await,
+            Made::Not(chunks) => named_first(op, path, size, chunks, modified).await,
         }
     };
     // Refused before the end, the rest is not waited for: the reader finds nobody and stops.
@@ -106,9 +108,9 @@ pub(super) async fn write(op: &Store, path: &str, size: u64, chunks: ChunksIn) -
 }
 
 /// The file written under its own name from the start, taken while free, as before D16D.
-async fn named_first(op: &Store, path: &str, size: u64, chunks: ChunksIn) -> Result<(), Error> {
+async fn named_first(op: &Store, path: &str, size: u64, chunks: ChunksIn, modified: Option<SystemTime>) -> Result<(), Error> {
     super::take_name(op, path).await?;
-    op.write_chunks_as(path, size, chunks, true, None).await
+    op.write_chunks_as(path, size, chunks, true, modified).await
 }
 
 /// `write` on this computer.
@@ -212,7 +214,7 @@ pub(crate) async fn stage(op: &Store, path: &str, size: u64, chunks: ChunksIn) -
                 Ok(true) => {}
                 Ok(false) => {
                     job_log::over(op, &hidden);
-                    return named_first(op, path, size, chunks).await.map(|()| None);
+                    return named_first(op, path, size, chunks, None).await.map(|()| None);
                 }
                 Err(e) => {
                     job_log::ended(op, &hidden).await;
@@ -227,7 +229,7 @@ pub(crate) async fn stage(op: &Store, path: &str, size: u64, chunks: ChunksIn) -
             }
             return Ok(Some(hidden.clone()));
         }
-        named_first(op, path, size, chunks).await.map(|()| None)
+        named_first(op, path, size, chunks, None).await.map(|()| None)
     };
     // As in `write`: refused before the end, the rest is not waited for.
     let (mut written, mut relay) = (std::pin::pin!(written), std::pin::pin!(relay));
@@ -242,7 +244,7 @@ pub(crate) async fn stage(op: &Store, path: &str, size: u64, chunks: ChunksIn) -
 /// cannot be.
 async fn staged(op: &Store, path: &str, hidden: &str, chunks: &mut ChunksIn) -> Result<bool, Error> {
     let Store::Sftp(server) = op else { return begin(op, path, hidden).await };
-    match crate::place_watch::writing(op.place(path), server.hide(path, hidden, chunks)).await? {
+    match crate::place_watch::writing(op.place(path), server.hide(path, hidden, chunks, None)).await? {
         Some(false) => {
             cleared(op, path, hidden).await;
             Err(taken(path))
@@ -271,7 +273,7 @@ pub(crate) async fn give(op: &Store, path: &str, hidden: &str) -> Result<(), Err
 pub(crate) async fn call(op: &Store, path: &str, hidden: &str) -> Result<(), Error> {
     let done = async {
         match named(op, path, hidden).await? {
-            Some(e) => copy(op, path, hidden, e).await.map(|()| true),
+            Some(e) => copy(op, path, hidden, e, None).await.map(|()| true),
             None => Ok(false),
         }
     };
@@ -311,8 +313,8 @@ async fn off<T: Send + 'static>(f: impl FnOnce() -> std::io::Result<T> + Send + 
 
 /// The file whole as `hidden`, which could not be renamed (`e`), copied as `path`, and `hidden`
 /// deleted. Its size is asked: a phone does not always tell the true one.
-async fn copied(op: &Store, path: &str, hidden: &str, e: Error) -> Result<(), Error> {
-    let r = copy(op, path, hidden, e).await;
+async fn copied(op: &Store, path: &str, hidden: &str, e: Error, modified: Option<SystemTime>) -> Result<(), Error> {
+    let r = copy(op, path, hidden, e, modified).await;
     cleared(op, path, hidden).await;
     r
 }
@@ -330,13 +332,13 @@ async fn cleared(op: &Store, path: &str, hidden: &str) {
 }
 
 /// `copied`, `hidden` left where it is.
-async fn copy(op: &Store, path: &str, hidden: &str, e: Error) -> Result<(), Error> {
+async fn copy(op: &Store, path: &str, hidden: &str, e: Error, modified: Option<SystemTime>) -> Result<(), Error> {
     log!("new file {path:?}: the hidden file cannot be renamed, copied: {e:?}");
     let r = async {
         let size = op.size(hidden).await?;
         let (tx, rx) = tokio::sync::mpsc::channel(4);
         let (done, cancel) = (AtomicU64::new(0), AtomicBool::new(false));
-        let (read, written) = tokio::join!(op.send_chunks(hidden, size, tx, &done, &cancel), named_first(op, path, size, rx));
+        let (read, written) = tokio::join!(op.send_chunks(hidden, size, tx, &done, &cancel), named_first(op, path, size, rx, modified));
         written.and(read)
     }
     .await;

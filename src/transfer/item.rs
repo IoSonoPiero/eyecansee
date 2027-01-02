@@ -200,8 +200,8 @@ pub(super) async fn copy_until(from: &Store, src: &str, (to, dest, existed): (&S
     let writing = writing_guard(to, dest);
     // A file replaced on this computer goes to the trash (#377, `crate::replaced`).
     let away = p.replaced.how(to, dest).filter(|_| existed != Some(false));
-    // A phone takes the date only with the file, never after it (`keep_date`).
-    let dated = if to_phone { original_date(from, src, p).await } else { None };
+    // A phone takes the date only with the file, a server before it has its name; here after it (`keep_date`).
+    let dated = if matches!(to, Store::Dal(_)) { None } else { original_date(from, src, p).await };
     let rights = rights(from, src, (to, dest)).await;
     let write = crate::paste_stop::heeded(cancel, given(rights, crate::replace::write_replacing(to, dest, size, rx, existed, away, dated)));
     let (read, write) = futures_util::future::join(from.send_whole(src, size, tx, &p.done, reading), write).await;
@@ -237,7 +237,8 @@ pub(super) async fn copy_file(from: &Store, src: &str, to: (&Store, &str, Option
 /// The copy `dest` of `to`, on this computer's disks, gets the modification date of `src` of
 /// `from` (`original_date`), as File Explorer and GNOME Files do; set while the copy is still hidden
 /// from the listing (`writing_guard`), which so reads its own date. A copy whose date cannot be set
-/// stays whole: the log says it. Under gvfs and on a server the date is that of the copy.
+/// stays whole: the log says it. Under gvfs the date is that of the copy; a phone and a server are given
+/// it while the file is written (`Store::write_chunks_as`).
 async fn keep_date(from: &Store, src: &str, (to, dest): (&Store, &str), p: &Progress) {
     let Some(b) = to.local_file(dest).filter(|_| !to.gvfs(dest)) else { return };
     let Some(t) = original_date(from, src, p).await else { return };

@@ -754,7 +754,8 @@ impl Store {
     /// `write_chunks`; `new`: under a name the caller saw free (a paste, `replace::write_replacing`),
     /// so an item that took it meanwhile is never replaced: "already exists" (Q42), as on this
     /// computer, where `transfer::claim` takes the name first. On phones, SFTP and FTP servers.
-    /// `modified`: the date a phone gives the file (`Phone::upload`); elsewhere not used.
+    /// `modified`: the date a phone (`Phone::upload`) or a server that takes one gives the file, whole by then;
+    /// not used on this computer.
     /// What a server takes meanwhile is an answer of its place (`place_watch::writing`, 16/12 D2).
     pub(crate) async fn write_chunks_as(&self, path: &str, size: u64, chunks: tokio::sync::mpsc::Receiver<std::io::Result<Bytes>>, new: bool, modified: Option<std::time::SystemTime>) -> Result<(), Error> {
         crate::open_copy::forget(self, path);
@@ -767,11 +768,15 @@ impl Store {
                 }
                 Store::Sftp(server) => {
                     let (chunks, relay) = counted(chunks);
-                    tokio::join!(server.write_chunks(path, chunks, new), relay).0
+                    tokio::join!(server.write_chunks(path, chunks, new, modified), relay).0
                 }
                 Store::Ftp(server) => {
                     let (chunks, relay) = counted(chunks);
-                    tokio::join!(server.write_chunks(path, chunks, new), relay).0
+                    tokio::join!(server.write_chunks(path, chunks, new), relay).0?;
+                    if let Some(date) = modified {
+                        server.set_date(path, date).await;
+                    }
+                    Ok(())
                 }
                 Store::Mtp(phone) => {
                     let stream = Box::pin(futures_util::stream::unfold(chunks, |mut c| async { c.recv().await.map(|x| (x, c)) }));

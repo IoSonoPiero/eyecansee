@@ -160,15 +160,15 @@ pub(super) async fn delete(from: &Store, path: &str, p: &Progress) -> Result<boo
     gone.map(|()| true)
 }
 
-/// The size of the file `path`, about to be copied to `to`, its date noted for the copy
+/// The size of the file `path`, about to be copied, its date noted for the copy
 /// (`Progress::dates`) and, in a move, for the last look (`Last::dated`). An FTP server is asked
-/// the date of a file to copy only when it listed none, and never for a copy to a server.
-pub(super) async fn size(clip: &Clip, path: &str, to: &Store, p: &Progress) -> Result<u64, Error> {
+/// the date of a file to copy only when it listed none.
+pub(super) async fn size(clip: &Clip, path: &str, p: &Progress) -> Result<u64, Error> {
     let (from, looked) = (&clip.op, clip.cut && !no_dates());
     let listed = from.listed_date(path);
     let ask = match from {
         Store::Sftp(_) => looked,
-        Store::Ftp(_) => looked || listed.is_none() && !matches!(to, Store::Sftp(_) | Store::Ftp(_)),
+        Store::Ftp(_) => looked || listed.is_none(),
         _ => false,
     };
     if !ask {

@@ -97,7 +97,7 @@ fn a_long_chunk_goes_out_a_few_pieces_at_a_time() {
         let (tx, rx) = tokio::sync::mpsc::channel(1);
         tx.try_send(Ok(bytes::Bytes::from(data.clone()))).unwrap();
         drop(tx);
-        assert_eq!(server.write_chunks("up/many.bin", rx, true).await, Ok(()));
+        assert_eq!(server.write_chunks("up/many.bin", rx, true, None).await, Ok(()));
         assert!(world.wrote("many.bin") == Some(data), "the file not there whole");
         let most = server.conn.lock().await.as_ref().unwrap().watch.waiting.lock().unwrap().1;
         assert!((2..=crate::sftp::IN_FLIGHT).contains(&most), "{most} pieces together");

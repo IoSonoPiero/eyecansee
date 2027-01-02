@@ -2,10 +2,11 @@
 //! when one drops. Split from `sftp.rs` on 2026-12-24.
 
 use std::collections::BTreeMap;
+use std::time::SystemTime;
 
 use bytes::Bytes;
 use russh_sftp::client::error::Error as SftpError;
-use russh_sftp::protocol::OpenFlags;
+use russh_sftp::protocol::{FileAttributes, OpenFlags};
 
 use super::{IN_FLIGHT, Opened, Server, error};
 use crate::replace::{Made, taken};
@@ -17,8 +18,8 @@ impl Server {
     /// piece of progress: the pieces it had not confirmed go again on the new one (`Pending`).
     /// `new`: a name the caller saw free, created only if still free (`EXCLUDE`); an item there
     /// stays and the answer is "already exists" (Q42). Servers say only "failure" (SFTP v3):
-    /// asked then whether the name is there.
-    pub async fn write_chunks(&self, path: &str, mut chunks: ChunksIn, new: bool) -> Result<(), Error> {
+    /// asked then whether the name is there. `modified`: the date of the file (`fill`).
+    pub async fn write_chunks(&self, path: &str, mut chunks: ChunksIn, new: bool, modified: Option<SystemTime>) -> Result<(), Error> {
         let only = if new { OpenFlags::EXCLUDE } else { OpenFlags::TRUNCATE };
         let mut asked = 0;
         let f = match self.open_counted(path, OpenFlags::WRITE | OpenFlags::CREATE | only, &mut asked).await {
@@ -30,15 +31,15 @@ impl Server {
             Err(e) => return Err(e),
         };
         crate::save_stop::opened(path);
-        self.fill(f, path, &mut chunks, None).await.map(drop)
+        self.fill(f, path, &mut chunks, None, modified).await.map(drop)
     }
 
     /// A new file pasted as `path`, a name seen free, written as `hidden` and renamed once whole
     /// (D16D, `replace::fresh`); an item that took the name stays, "already exists". The name is
     /// asked with the opening and with the closing, so that it costs no time: SFTP v3 says that a
     /// rename does not replace, and OpenSSH does not, but some servers do.
-    pub(crate) async fn write_hidden(&self, path: &str, hidden: &str, mut chunks: ChunksIn) -> Result<Made, Error> {
-        let Some(free) = self.hide(path, hidden, &mut chunks).await? else { return Ok(Made::Not(chunks)) };
+    pub(crate) async fn write_hidden(&self, path: &str, hidden: &str, mut chunks: ChunksIn, modified: Option<SystemTime>) -> Result<Made, Error> {
+        let Some(free) = self.hide(path, hidden, &mut chunks, modified).await? else { return Ok(Made::Not(chunks)) };
         match self.name_hidden(path, hidden, free).await {
             Ok(None) => Ok(Made::Named),
             Ok(Some(e)) => Ok(Made::Hidden(e)),
@@ -52,7 +53,7 @@ impl Server {
 
     /// The first half of `write_hidden`: `hidden` written whole for `path`, and whether that name was
     /// still free at the end; `None` when it could not be made, nothing read of the chunks.
-    pub(crate) async fn hide(&self, path: &str, hidden: &str, chunks: &mut ChunksIn) -> Result<Option<bool>, Error> {
+    pub(crate) async fn hide(&self, path: &str, hidden: &str, chunks: &mut ChunksIn, modified: Option<SystemTime>) -> Result<Option<bool>, Error> {
         let flags = OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE;
         let (there, mut opened) = tokio::join!(self.lstat(path), self.open_file(hidden, flags));
         // Made, and the answer lost with the connection: asked again, its name was taken, by itself.
@@ -75,7 +76,7 @@ impl Server {
                 return if there.is_ok() { Err(taken(path)) } else { Ok(None) };
             }
         };
-        self.fill(f, hidden, chunks, Some(path)).await.map(Some)
+        self.fill(f, hidden, chunks, Some(path), modified).await.map(Some)
     }
 
     /// The other half: `hidden` renamed `path`, a name just seen `free`; or why it could not be, though
@@ -95,8 +96,10 @@ impl Server {
     }
 
     /// The chunks written in `f`, just opened as `path`, and `f` closed; deleted at any failure.
-    /// Whether nothing is at `asked`, as the server says, asked with the closing.
-    async fn fill(&self, mut f: Opened, path: &str, chunks: &mut ChunksIn, asked: Option<&str>) -> Result<bool, Error> {
+    /// Whether nothing is at `asked`, as the server says, asked with the closing. Just before it, in the
+    /// same trip, the file, whole by then, is given the date `modified` (DATSRV): on the open file, so
+    /// never through a link. A server that refuses it changes nothing: the date is that of the copy.
+    async fn fill(&self, mut f: Opened, path: &str, chunks: &mut ChunksIn, asked: Option<&str>, modified: Option<SystemTime>) -> Result<bool, Error> {
         let mut w = Pending::default();
         let failed = loop {
             match write_all(&f, chunks, &mut w).await {
@@ -123,7 +126,17 @@ impl Server {
                         None => true,
                     }
                 };
-                let (closed, free) = tokio::join!(f.conn.ask(f.conn.raw.close(handle)), look);
+                let date = modified.and_then(crate::source::stamp::server_seconds).map(|t| (handle.clone(), t));
+                let dated = async {
+                    let Some((handle, t)) = date else { return };
+                    // SFTP v3 writes the two dates together.
+                    let dates = FileAttributes { atime: Some(t), mtime: Some(t), ..Default::default() };
+                    if let Err(e) = f.conn.ask(f.conn.raw.fsetstat(handle, dates)).await {
+                        log!("sftp: a file keeps the date of its copy: {e}");
+                    }
+                };
+                // Each sends at its first poll, in this order: the date before the closing.
+                let ((), closed, free) = futures_util::future::join3(dated, f.conn.ask(f.conn.raw.close(handle)), look).await;
                 self.checked(&f.conn, closed, path).await.map(|_| free)
             }
         };

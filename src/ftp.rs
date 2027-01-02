@@ -108,6 +108,8 @@ pub struct Server {
     lists_links: AtomicBool,
     /// It takes ".." off a path as text (`asked.rs`), once known.
     up_by_text: std::sync::OnceLock<bool>,
+    /// The files sent are given their dates (`set_date`), once known.
+    takes_dates: std::sync::OnceLock<bool>,
     /// The folder it starts in, as told to the first connection.
     home: std::sync::OnceLock<String>,
 }
@@ -350,7 +352,7 @@ impl Server {
         }
         let key = format!("{}:{}", target.host, target.port);
         let tls = target.secure.then(|| tls::connector(&target.host, &key));
-        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), twice: Mutex::default(), dates: Mutex::default(), lists_links: AtomicBool::new(false), up_by_text: Default::default(), home: Default::default() });
+        let s = Arc::new(Server { target, idle: Mutex::new(Vec::new()), permits: tokio::sync::Semaphore::new(POOL), tls, over: AtomicU8::new(UNKNOWN), no_mlst: AtomicBool::new(false), links: Mutex::default(), twice: Mutex::default(), dates: Mutex::default(), lists_links: AtomicBool::new(false), up_by_text: Default::default(), takes_dates: Default::default(), home: Default::default() });
         servers.push(Arc::downgrade(&s));
         s
     }

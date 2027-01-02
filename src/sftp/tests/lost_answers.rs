@@ -44,7 +44,7 @@ fn a_rename_whose_answer_was_lost_is_done_only_when_sure() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (server, world) = fake::start(&[]).await;
         for (name, data) in [("r1.jpg", &b"ours"[..]), ("v1.jpg", b"ours"), ("v2.jpg", b"another file")] {
-            server.write_chunks(&format!("up/{name}"), chunks(data), true).await.unwrap();
+            server.write_chunks(&format!("up/{name}"), chunks(data), true, None).await.unwrap();
         }
         *world.renames.lock().unwrap() = Renames::Unanswered;
         assert_eq!(server.rename("up/r1.jpg", "up/r2.jpg").await, Ok(()));
@@ -69,7 +69,7 @@ fn the_log_says_what_was_taken_as_done() {
     }
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (server, world) = fake::start(&[("unsaid-a.bin", 4, b"data")]).await;
-        server.write_chunks("up/r1.jpg", chunks(b"ours"), true).await.unwrap();
+        server.write_chunks("up/r1.jpg", chunks(b"ours"), true, None).await.unwrap();
         assert_eq!(server.delete("nothing.bin").await.map_err(|e| e.0), Err(NOT_FOUND));
         assert_eq!(server.delete("unsaid-a.bin").await, Ok(()));
         *world.renames.lock().unwrap() = Renames::Unanswered;
@@ -91,12 +91,12 @@ fn a_new_file_whose_answer_was_lost_is_written() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (server, world) = fake::start(&[]).await;
         world.lose_open.store(true, Ordering::SeqCst);
-        assert_eq!(server.write_chunks("up/new.jpg", chunks(b"ours"), true).await, Ok(()));
+        assert_eq!(server.write_chunks("up/new.jpg", chunks(b"ours"), true, None).await, Ok(()));
         assert_eq!((world.wrote("new.jpg"), world.connections.load(Ordering::SeqCst)), (Some(b"ours".to_vec()), 2));
         let (tx, none) = tokio::sync::mpsc::channel(1);
         drop(tx);
-        server.write_chunks("up/empty.jpg", none, true).await.unwrap();
-        assert_eq!(server.write_chunks("up/empty.jpg", chunks(b"ours"), true).await.map_err(|e| e.0), Err("error-exists"));
+        server.write_chunks("up/empty.jpg", none, true, None).await.unwrap();
+        assert_eq!(server.write_chunks("up/empty.jpg", chunks(b"ours"), true, None).await.map_err(|e| e.0), Err("error-exists"));
         assert_eq!(world.wrote("empty.jpg"), Some(Vec::new()), "written over an item there");
     });
 }

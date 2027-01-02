@@ -158,6 +158,7 @@
 //! The commands of a connection and the transfers they send: `fake/session.rs`.
 
 mod broken;
+mod dated;
 mod followed;
 mod glob;
 mod odd;
@@ -797,6 +798,12 @@ pub struct Seen {
     pub syn: Mutex<synology::Syn>,
     /// The pieces of `/slow/a.png`, `/slow-list/` and `/mute-list/`, given by the test.
     pub steps: crate::test_wait::Steps,
+    /// The lines of FEAT; none, the server does not know it (`fake/dated.rs`).
+    pub features: Mutex<&'static [&'static str]>,
+    /// The date MFMT gave to each file sent, as it was written, by path.
+    pub dated: Mutex<HashMap<String, String>>,
+    /// Every FEAT and MFMT asked, in order.
+    pub date_asks: Mutex<Vec<String>>,
 }
 
 impl Seen {
@@ -1138,6 +1145,7 @@ impl Seen {
                 self.removed.lock().unwrap().insert(original);
             }
             self.stored.lock().unwrap().insert(to.to_string(), data);
+            self.date_follows(from, to);
             return true;
         }
         let (Some((from_dir, from_name)), Some((to_dir, to_name))) = (self.split(from), self.split(to)) else { return false };
