@@ -3887,6 +3887,7 @@ pdf-no-text = In questo documento non c'è testo da selezionare o cercare: forse
 pdf-text-old-engine = Il motore PDF che hai non sa leggere il testo: aggiornalo da Strumenti > Opzioni… > Componenti aggiuntivi.
 pdf-copy-denied = Chi ha fatto questo documento non permette di copiarne il testo. Per farlo lo stesso: Strumenti > Opzioni… > PDF.
 pdf-copied = Testo copiato
+pdf-copied-to = Testo copiato fino a pagina { $page }: tutto intero è troppo lungo da copiare in una volta.
 pdf-copy-failed = Testo non copiato: il motore PDF non ha risposto.
 pdf-ctx-copy-text = Copia il testo
 pdf-ctx-select-all = Seleziona tutto il testo

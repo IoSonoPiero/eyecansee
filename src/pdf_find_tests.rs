@@ -344,6 +344,46 @@ fn the_list_fills_from_the_top() {
     assert_eq!(g.list_ready(), 2);
 }
 
+/// R23.2: with very many results the list reads the sentences of the rows in sight and of some after them,
+/// not of them all; scrolled down it goes on from there, and the row of a result far down that Enter goes to
+/// still comes into it.
+#[test]
+fn the_list_reads_ahead_only_so_far() {
+    let t = crate::pdf_text::PageText { copy: true, size: [300.0, 400.0], chars: vec![crate::pdf_text::TextChar { code: 'x' as u32, flags: 0, rect: [0.0, 0.0, 10.0, 16.0] }; 100] };
+    let mut f = Find::default();
+    f.open_on("a.pdf", 1000);
+    f.typed("x", 0);
+    run(&mut f, 1000, 100, |_| 50);
+    assert_eq!(f.results().0.len(), 50_000);
+    assert_eq!(f.take_follow(), None);
+    // The passes of the interface with the rows `sight` on screen, until nothing more is asked: the pages read.
+    let passes = |f: &mut Find, sight: std::ops::Range<usize>| {
+        let mut read = 0;
+        loop {
+            let pages = f.list_wanted(f.list_ask(sight.clone()));
+            if pages.is_empty() {
+                return read;
+            }
+            read += pages.len();
+            pages.into_iter().for_each(|p| f.chars_read(p, Some(&t)));
+        }
+    };
+    let (read, held) = crate::test_alloc::peak(|| passes(&mut f, 0..40));
+    println!("40 rows in sight of 50000: {read} pages read of 1000, {held} bytes at most");
+    assert!((340..=450).contains(&f.list_ready()) && read < 10, "{} rows ready, {read} pages read", f.list_ready());
+    assert!(f.list_waiting(), "nothing more to come");
+    // The first result, shown from the start, is followed; then the rows after the last in sight.
+    assert_eq!(f.take_follow(), Some(0));
+    let end = f.list_ready();
+    passes(&mut f, end - 39..end + 1);
+    assert!((end + 300..end + 450).contains(&f.list_ready()), "scrolled to the end: {}", f.list_ready());
+    // Shift+Enter a few times from the first: a result of page 990.
+    f.choose(49_540);
+    f.step(1);
+    passes(&mut f, 0..40);
+    assert_eq!(f.take_follow(), Some(49_541), "its row never comes");
+}
+
 /// P.1 (audit 15/12): the results kept have a ceiling on the whole document (`MAX_FOUND`, here
 /// smaller), not only on a page: a PDF made on purpose, thousands of pages of the same letter, no
 /// longer fills the memory. Past it the search stops with the results up to there, in the order of

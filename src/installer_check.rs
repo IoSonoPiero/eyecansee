@@ -206,6 +206,28 @@ fn not_for_all_users_in_a_folder_that_is_a_link() {
     }
 }
 
+/// ISCALT (D602, Piero, 31/12): for all users, not in a folder with files already in it, whose libraries Windows could
+/// load into EyeCanSee: another folder is asked for where it is chosen; silent, no window of the installer's own, the
+/// reason in its log and exit code 7 (`PrepareToInstall`). Never where EyeCanSee is installed already, whatever is there:
+/// an update goes on without a question. Under Program Files, where only administrators write, EyeCanSee's own files
+/// left there (a copy of the zip) are no reason.
+#[test]
+fn not_for_all_users_in_a_folder_with_other_files() {
+    let others = code_of("function HasOtherFiles(App: String): Boolean;");
+    in_order(others, &[
+        "Result := IsAdminInstallMode and (CountIn(App, '*') > 0) and",
+        "(InstalledVersionIn(HKLM, App) = '') and (InstalledVersionIn(HKCU, App) = '') and",
+        "not (UnderProgramFiles(App) and HoldsOnly(App, OurNames + '|*.old'));",
+    ]);
+    let next = code_of("function NextButtonClick(CurPageID: Integer): Boolean;");
+    in_order(next, &["Result := True;", "if (CurPageID = wpSelectDir) and not WizardSilent and HasOtherFiles(App) then", "MsgBox(FmtMessage(CustomMessage('FolderNotEmpty'), [App]), mbError, MB_OK);", "Result := False;"]);
+    let ask = code_of("function PrepareToInstall(var NeedsRestart: Boolean): String;");
+    in_order(ask, &["IsLink(App) then", "if HasOtherFiles(App) then\n  begin\n    Result := FmtMessage(CustomMessage('FolderNotEmpty'), [App]);\n    Log(Result);\n    Exit;\n  end;", "StillInUse("]);
+    for lang in ["en", "it"] {
+        assert!(section("CustomMessages").iter().any(|l| l.starts_with(&format!("{lang}.FolderNotEmpty=")) && l.contains("%1")), "{lang}");
+    }
+}
+
 /// REC (#396; the chat, 21/12, on w80rec's proposal): the uninstaller takes away the profile of the
 /// PDF engine's box (an AppContainer: a folder in `%LOCALAPPDATA%\Packages` and a key in HKCU),
 /// with `DeleteAppContainerProfile` and the box's name in `src/pdf_engine/appcontainer.rs`, after

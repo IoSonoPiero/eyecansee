@@ -3879,6 +3879,7 @@ pdf-no-text = This document has no text to select or search: it may be a scan.
 pdf-text-old-engine = The PDF engine you have cannot read the text: update it from Tools > Options… > Add-ons.
 pdf-copy-denied = The author of this document does not allow copying its text. To change this: Tools > Options… > PDF.
 pdf-copied = Text copied
+pdf-copied-to = Text copied up to page { $page }: all of it is too long to copy at once.
 pdf-copy-failed = Text not copied: the PDF engine did not answer.
 pdf-ctx-copy-text = Copy the text
 pdf-ctx-select-all = Select all the text

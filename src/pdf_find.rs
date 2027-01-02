@@ -23,6 +23,10 @@ pub(crate) const BLOCK: u32 = 40;
 /// same page of one letter thousands of times, small on the disk) would fill the memory with them.
 /// Real PDFs are far below it: the most found in the collection is about 574,000 (8/12).
 const MAX_FOUND: usize = 1_000_000;
+/// Rows of the list whose sentences are read past those in sight: several screens of them, ready
+/// before the list is scrolled there. All of them were read and kept (R23.2), the whole document for
+/// a word that is on every page.
+const AHEAD: usize = 300;
 
 /// What the box says next to it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -307,6 +311,15 @@ impl Find {
             Some(t) => list.page_read(page, t, on_page.iter().map(|(_, h)| h)),
             None => list.failed(page),
         }
+    }
+
+    /// The rows whose sentences to ask for, with the rows `sight` in sight in the list: those, and as
+    /// many after the last one ready, up to `AHEAD` past those in sight (R23.2), or past the row to
+    /// bring into sight (`take_follow`): the rows come from the top, each with its sentence (P72).
+    pub(crate) fn list_ask(&self, sight: std::ops::Range<usize>) -> std::ops::Range<usize> {
+        let follow = self.search.as_ref().filter(|s| s.follow).and_then(|s| s.current).map_or(0, |c| c + 1);
+        let most = sight.end.max(follow) + AHEAD;
+        sight.start..sight.end.max((self.list_ready() + sight.len().max(1)).min(most))
     }
 
     /// The pages to read for the pieces of sentence of the results `rows` (in sight in the list),

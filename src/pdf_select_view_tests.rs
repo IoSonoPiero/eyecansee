@@ -460,6 +460,11 @@ fn text_copied_goes_after_two_seconds() {
             assert_eq!(h.app.status.status_note == wanted, after < secs, "{note} after {after} s");
         }
         h.clock = None;
+        // PDFTAG: too much text for one copy, the page it goes up to is said.
+        h.app.pdf.docs.get_mut(&p).unwrap().select.tell(crate::pdf_select::Tell::CopiedTo("made up".into(), 7));
+        h.frame(Vec::new());
+        let said = h.app.status.status_note.clone().unwrap();
+        assert!(said == h.app.i18n.t_args(super::COPIED_TO, &[("page", "7")]) && said.contains('7'), "{said}");
         h.app.close_viewer();
         h.frame(Vec::new());
     }

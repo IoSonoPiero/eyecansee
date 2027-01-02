@@ -113,8 +113,7 @@ impl App {
             in_sight = range;
         });
         ui.data_mut(|d| d.insert_temp(sight_id(), in_sight.clone()));
-        let ask = in_sight.start..in_sight.end.max(ready + in_sight.len().max(1));
-        (clicked, ask)
+        (clicked, find.list_ask(in_sight))
     }
 
     /// The sentences of the rows `in_sight`: from the characters kept of their pages, or asked of

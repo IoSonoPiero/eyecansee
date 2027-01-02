@@ -46,9 +46,11 @@ en.OpenWithEyeCanSee=Open with EyeCanSee
 it.OpenWithEyeCanSee=Apri con EyeCanSee
 en.AppDescription=One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are.
 it.AppDescription=Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano.
-; PrepareToInstall: %1 the folder chosen.
+; PrepareToInstall, and NextButtonClick for the last two: %1 the folder chosen.
 en.FolderIsALink=The folder %1 is a link to another folder. To install EyeCanSee for all users, run Setup again and choose a folder that is not a link.
 it.FolderIsALink=La cartella %1 è un collegamento a un'altra cartella. Per installare EyeCanSee per tutti gli utenti, riavvia l'installazione e scegli una cartella che non sia un collegamento.
+en.FolderNotEmpty=The folder %1 already has other files in it. To install EyeCanSee for all users, choose an empty folder or a new one.
+it.FolderNotEmpty=Nella cartella %1 ci sono già altri file. Per installare EyeCanSee per tutti gli utenti, scegli una cartella vuota o una nuova.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -1017,7 +1019,8 @@ end;
 //   if it holds nothing but what those installers put there;
 // - a folder already there but empty (made beforehand, by hand or with "Make New Folder"): nothing
 //   of other programs is in it, and left as it is anyone could write in it.
-// A folder found with anything else in it is not: one of other programs.
+// A folder found with anything else in it is not: one of other programs, where an EyeCanSee of 0.80.0 or
+// before, or one for the current user, was installed (for all users, no new one is: HasOtherFiles).
 function FolderIsOurs(App: String): Boolean;
 var
   Root: Integer;
@@ -1045,6 +1048,18 @@ begin
     Result := True
   else
     Result := False;
+end;
+
+// ISCALT (D602, Piero, 31/12/2026): whether EyeCanSee must not be installed for all users in App, where
+// there are files already, of other programs or of a user: Windows could load their libraries into
+// EyeCanSee. Never where EyeCanSee is installed already (its uninstall key says so), whatever else is
+// there: an update goes on. Under Program Files, where only administrators write, EyeCanSee's own files
+// are no reason either: a copy of the zip, or the libraries set aside (SetLibrariesAside) and left behind.
+function HasOtherFiles(App: String): Boolean;
+begin
+  Result := IsAdminInstallMode and (CountIn(App, '*') > 0) and
+    (InstalledVersionIn(HKLM, App) = '') and (InstalledVersionIn(HKCU, App) = '') and
+    not (UnderProgramFiles(App) and HoldsOnly(App, OurNames + '|*.old'));
 end;
 
 // icacls on Target alone, never /T: a folder that another user made may hold a link to a folder
@@ -1198,6 +1213,20 @@ begin
   end;
 end;
 
+// Another folder asked for where it is chosen (HasOtherFiles); silent, in PrepareToInstall.
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  App: String;
+begin
+  Result := True;
+  App := RemoveBackslashUnlessRoot(WizardDirValue);
+  if (CurPageID = wpSelectDir) and not WizardSilent and HasOtherFiles(App) then
+  begin
+    MsgBox(FmtMessage(CustomMessage('FolderNotEmpty'), [App]), mbError, MB_OK);
+    Result := False;
+  end;
+end;
+
 // Installed over an open EyeCanSee, nothing was installed: CloseApplications did not manage to close
 // it (exit code 5; Windows 11, 21/12). The installer asks to close it, as the uninstaller does (CloseFirst),
 // with Inno Setup's own words: closed by the user, EyeCanSee asks about its jobs and changes. Seen
@@ -1253,6 +1282,8 @@ end;
 // made it, who can lead it elsewhere afterwards: icacls and the files go to where it leads, and the program
 // opened from it by everyone would be another. Silent, the reason is said here, once.
 //
+// Then a folder with files already in it (HasOtherFiles): silent, no window of ours, the reason in the log.
+//
 // Before anything is touched. Cancel, or the message suppressed (winget, Chocolatey, the updates of
 // 0.79.0 and before): not installed, exit code 7. Silent, it waits first: an update starts the
 // installer as EyeCanSee closes. Silent, the message also goes above every window ($40000,
@@ -1274,6 +1305,12 @@ begin
       SuppressibleMsgBox(Result, mbError, MB_OK or $40000, IDOK);
       Result := SetupMessage(msgSetupAborted);
     end;
+    Exit;
+  end;
+  if HasOtherFiles(App) then
+  begin
+    Result := FmtMessage(CustomMessage('FolderNotEmpty'), [App]);
+    Log(Result);
     Exit;
   end;
   Exe := ExpandConstant('{app}\eyecansee.exe');

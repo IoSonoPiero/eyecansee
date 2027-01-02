@@ -45,7 +45,7 @@ fn of(side: u32, grey: u8) -> (u32, String) {
 }
 
 fn one(name: &str) -> Job {
-    Job { format: Some(Format::Pdf), one_pdf: Some(name.into()), page: "pagina".into(), ..Job::default() }
+    Job { format: Some(Format::Pdf), one_pdf: Some(name.into()), page: "sheet".into(), ..Job::default() }
 }
 
 /// A folder of the test with `files` in it, and its store.
@@ -129,7 +129,7 @@ fn what_does_not_go_in_is_said() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(pages(&pdf), [of(40, 40), of(100, 100)]);
     let failed: Vec<_> = p.failed.lock().unwrap().iter().map(|(id, d)| (*id, d.split('\u{1}').next().unwrap().to_string())).collect();
-    let said = [(crate::fault::NOT_OPENED, "b.png"), (SKIP_INSIDE, "c.gif"), (PAGE_NOT_IN_PDF, "d (pagina 2).tif"), (PAGES_CUT_PDF, "e.tif"), (SKIP_VIDEO, "f.mp4")];
+    let said = [(crate::fault::NOT_OPENED, "b.png"), (SKIP_INSIDE, "c.gif"), (PAGE_NOT_IN_PDF, "d (sheet 2).tif"), (PAGES_CUT_PDF, "e.tif"), (SKIP_VIDEO, "f.mp4")];
     assert_eq!(failed, said.map(|(id, name)| (id, name.to_string())));
     assert_eq!((count(&p.in_pdf), count(&p.pdf_pages), count(&p.done), p.pages_left_out.lock().unwrap().len()), (2, 2, 7, 0));
 }
@@ -340,7 +340,7 @@ fn a_pdf_for_each_file() {
     assert_eq!((read("a (50%).pdf"), read("scan (50%).pdf")), (vec![of(20, 40)], vec![of(30, 60), of(40, 80), of(50, 100)]));
     assert_eq!(names(&dir).len(), 5);
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(p.failed.lock().unwrap().clone(), [(PAGE_NOT_IN_PDF, "bad (pagina 3).tif".to_string())]);
+    assert_eq!(p.failed.lock().unwrap().clone(), [(PAGE_NOT_IN_PDF, "bad (sheet 3).tif".to_string())]);
     assert!(p.one_pdf.lock().unwrap().is_none());
 }
 
