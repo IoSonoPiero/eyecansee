@@ -1486,7 +1486,7 @@ hint-audio-play = Spazio, clic: mette in pausa e riprende | Ctrl + ← →: 5 se
 hint-audio-volume = ↑ ↓, rotellina: volume | M: toglie e rimette l'audio
 hint-pdf-pages = Rotellina, due dita sul touchpad: scorrere | ↓, ↑: scorrere di poco | Pag↓, Pag↑: pagina successiva, precedente | Inizio, Fine: prima, ultima pagina
 hint-pdf-pages-print = Rotellina, due dita sul touchpad: scorrere | ↓, ↑: scorrere di poco | Pag↓, Pag↑: pagina successiva, precedente | Inizio, Fine: prima, ultima pagina | Ctrl + P: stampa
-hint-pdf-zoom = Ctrl + rotellina, + e −: zoom | Trascinare fuori dal testo: spostare | 0: larga come la finestra (al massimo 100%) | 1: 100%
+hint-pdf-zoom = Ctrl + rotellina, + e −: zoom | Trascinare fuori dal testo: spostare | 0: pagina intera | 1: 100%
 hint-pdf-text = Trascinare sul testo: selezionare | Doppio clic su una parola: selezionarla | Ctrl + A: tutto il testo | Ctrl + C: copia il testo selezionato | Ctrl + F: cerca
 hint-pdf-view = F9: mostra o nasconde le miniature delle pagine | Ctrl + L: livelli | F11: schermo intero | F1: guida | Doppio clic fuori dal testo: { $double } | Invio: torna alla griglia | Esc: indietro, o chiude EyeCanSee come la ✕ della finestra
 hint-pdf-files = →, Spazio: file successivo | ←, Backspace: file precedente | Ctrl + Inizio, Ctrl + Fine: primo, ultimo file
@@ -2500,7 +2500,7 @@ pdfpages-words = Questo PDF è fatto in un modo che EyeCanSee non riesce a ripul
 pdfpages-copy-word = modificato
 # Nella barra di stato.
 pdfpages-saved = { $name } salvato.
-pdfpages-saved-undo = { $name } salvato. Nella griglia, Ctrl + Z annulla il salvataggio.
+pdfpages-saved-undo = { $name } salvato. Ctrl + Z annulla il salvataggio.
 # Perché Salva e Salva come sono spenti.
 pdfpages-nothing = Non è cambiato niente.
 pdfpages-too-large = Questo PDF è troppo grande per la memoria di questo computer: qui non si possono salvare le modifiche alle pagine né estrarre pagine.

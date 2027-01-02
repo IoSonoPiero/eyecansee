@@ -1479,7 +1479,7 @@ hint-audio-play = Space, click: pause and play | Ctrl + ← →: 5 seconds back,
 hint-audio-volume = ↑ ↓, wheel: volume | M: audio on and off
 hint-pdf-pages = Wheel, two fingers on the touchpad: scroll | ↓, ↑: scroll a little | Page Down, Page Up: next, previous page | Home, End: first, last page
 hint-pdf-pages-print = Wheel, two fingers on the touchpad: scroll | ↓, ↑: scroll a little | Page Down, Page Up: next, previous page | Home, End: first, last page | Ctrl + P: print
-hint-pdf-zoom = Ctrl + wheel, + and −: zoom | Drag outside the text: move | 0: as wide as the window (100% at most) | 1: 100%
+hint-pdf-zoom = Ctrl + wheel, + and −: zoom | Drag outside the text: move | 0: the whole page | 1: 100%
 hint-pdf-text = Drag over the text: select | Double click on a word: select it | Ctrl + A: all the text | Ctrl + C: copy the selected text | Ctrl + F: search
 hint-pdf-view = F9: show or hide the page thumbnails | Ctrl + L: layers | F11: full screen | F1: guide | Double click outside the text: { $double } | Enter: back to the grid | Esc: back, or close EyeCanSee like the window's ✕
 hint-pdf-files = →, Space: next file | ←, Backspace: previous file | Ctrl + Home, Ctrl + End: first, last file
@@ -2492,7 +2492,7 @@ pdfpages-words = This PDF is built in a way that EyeCanSee cannot clean up. The 
 pdfpages-copy-word = edited
 # In the status bar.
 pdfpages-saved = { $name } saved.
-pdfpages-saved-undo = { $name } saved. In the grid, Ctrl + Z undoes it.
+pdfpages-saved-undo = { $name } saved. Ctrl + Z undoes it.
 # Why Save and Save as are off.
 pdfpages-nothing = Nothing has been changed.
 pdfpages-too-large = This PDF is too large for this computer's memory: changes to its pages cannot be saved here, and pages cannot be extracted.

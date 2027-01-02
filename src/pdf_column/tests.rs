@@ -39,6 +39,28 @@ fn page_down_goes_through_every_page_once() {
     assert_eq!(pages_down(&column(&[A4, A4, A4, [595.0, 200.0]]), None), all(4), "a short last page");
 }
 
+/// PDFALTO (2/1): a PDF just opened stands where Home and the wheel bring it, the strip above its
+/// first page in sight; and with the page shown taken out, the last one left is shown from its start,
+/// not what is past the end of the pages.
+#[test]
+fn opened_at_the_start_and_the_last_page_taken_out() {
+    for zoom in [None, Some(0.2), Some(4.0)] {
+        let (six, five) = (column(&[A4; 6]), column(&[A4; 5]));
+        let (before, after) = (frame(&six), frame(&five));
+        let mut p = Place { zoom, ..Place::default() };
+        assert_eq!(p.top(&p.layout(&before)), 0.0, "{zoom:?}");
+        p.go(&before, Move::Last);
+        p.seen = p.shown(&p.layout(&before), WINDOW[1]);
+        assert_eq!((p.seen, p.lost(6)), (5, None));
+        let gone = p.lost(5).expect("the page shown is no longer there");
+        p = p.within(5);
+        p.go(&after, gone);
+        let l = p.layout(&after);
+        assert_eq!(p.shown(&l, WINDOW[1]), 4, "{zoom:?}");
+        assert_eq!(p.top(&l), l.start_of(4).min(l.max_top(WINDOW[1])), "{zoom:?}");
+    }
+}
+
 /// Page Up comes back the same way; the status bar's arrows are Page Down and Page Up; past the
 /// first page the start of the column.
 #[test]
@@ -112,16 +134,22 @@ fn the_arrows_scroll_a_little() {
     assert_eq!(p.shown(&l, 800.0), 1, "most of the window is still page 2");
 }
 
-/// The zoom a PDF opens at: as wide as the window, never larger than the real size (choice 2);
-/// the middle width of the pages, so that a fold-out does not shrink the others.
+/// The zoom a PDF opens at: a whole page in the window, larger than its real size too, up to 400% (PDFZOOM);
+/// the middle sides of the pages, so that a fold-out does not shrink the others.
 #[test]
 fn the_zoom_it_opens_at() {
     let c = column(&[A4; 3]);
-    assert_eq!(c.start(WINDOW), 1.0, "a wide window: real size, margins at the sides");
+    // On a wide screen, on its side and upright: no side of the page past the window, one of them at its edges.
+    for page in [A4, A4_WIDE] {
+        let window = [2560.0, 1300.0];
+        let c = column(&[page; 3]);
+        let l = c.layout(c.start(window));
+        let left = [0, 1].map(|side| window[side] - l.sizes[0][side] - 2.0 * GAP);
+        assert!(c.start(window) > 1.0 && left.iter().all(|v| *v > -1e-2) && left.iter().any(|v| *v < 1e-2), "{page:?}: {left:?}");
+    }
+    assert_eq!(column(&[[30.0, 20.0]]).start(WINDOW), MOST_START, "a page as small as a stamp");
     let narrow = c.start([600.0, 800.0]);
-    assert!((narrow - (600.0 - 2.0 * GAP) / (595.0 * REAL)).abs() < 1e-5);
-    let l = c.layout(narrow);
-    assert!((l.sizes[0][0] + 2.0 * GAP - 600.0).abs() < 1e-3, "the page as wide as the window");
+    assert!((narrow - (800.0 - 2.0 * GAP) / (842.0 * REAL)).abs() < 1e-5, "as high as the window, and not as wide");
     let fold = column(&[A4, A4, [1684.0, 595.0], A4]);
     assert_eq!(fold.start([600.0, 800.0]), narrow);
     let b = c.bounds([600.0, 800.0], 2000);
@@ -167,6 +195,24 @@ fn the_zoom_keeps_the_point_under_the_pointer() {
     assert_eq!(p.zoom, Some(20.0), "the status bar's zoom within the Options' largest");
 }
 
+/// 1 is 100% and 0 the whole page from any zoom, at the first press, also where the whole page is larger than
+/// 100% (PDFZOOM): 1 from a zoom above it stopped at the whole page.
+#[test]
+fn one_is_the_real_size_and_zero_the_whole_page() {
+    for (c, larger) in [(column(&[A4_WIDE; 2]), true), (column(&[A3; 2]), false)] {
+        let f = Frame { column: &c, window: if larger { [2560.0, 1300.0] } else { [1280.0, 800.0] }, max_zoom: 2000 };
+        assert_eq!(c.start(f.window) > 1.0, larger);
+        for from in [None, Some(0.3), Some(6.0)] {
+            let mut p = Place { zoom: from, ..Place::default() };
+            p.zoom_by(&f, Zooming { actual: true, ..Zooming::default() });
+            assert_eq!(p.zoom, Some(1.0), "1 from {from:?}");
+            p.zoom = from;
+            p.zoom_by(&f, Zooming { start: true, ..Zooming::default() });
+            assert_eq!(p.zoom, None, "0 from {from:?}");
+        }
+    }
+}
+
 /// Zoomed past the window's width a page moves sideways (the wheel with Shift, the touchpad,
 /// dragging, the bar at the bottom), never past its edges; narrower, it stays in the middle.
 #[test]
@@ -206,7 +252,7 @@ fn most_shown_and_guessed_sizes() {
 /// Back on a PDF: the place within its pages.
 #[test]
 fn a_place_within_the_pages() {
-    let p = Place { zoom: Some(2.0), page: 7, into: 30.0, x: 4.0, aim: Some(7) };
+    let p = Place { zoom: Some(2.0), page: 7, into: 30.0, seen: 7, x: 4.0, aim: Some(7) };
     assert_eq!(p.within(10), p);
     assert_eq!(p.within(5), Place { zoom: Some(2.0), ..Place::default() });
 }

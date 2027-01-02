@@ -185,7 +185,7 @@ fn save_then_undo() {
     assert_eq!(plan(&file).as_deref(), Some("0 2r1 3"));
     assert_eq!(trashed(), std::slice::from_ref(&before));
     assert!(!h.app.pdf_pages_shown() && h.app.error.is_none(), "{:?}", h.app.error);
-    assert_eq!(h.app.status.status_note.as_deref(), Some("doc.pdf saved. In the grid, Ctrl + Z undoes it."));
+    assert_eq!(h.app.status.status_note.as_deref(), Some("doc.pdf saved. Ctrl + Z undoes it."));
     assert_eq!(names(file.parent().unwrap()), ["a.png", "doc.pdf"]);
 
     let saved = std::fs::read(&file).unwrap();
@@ -200,6 +200,39 @@ fn save_then_undo() {
     // Again: nothing to undo, and nothing said of moves or copies, never made here.
     h.key_with(Key::Z, Modifiers::COMMAND);
     assert_eq!(h.app.status.status_note.as_deref(), Some("Nothing to undo."));
+}
+
+/// ANNVIS (2/1): with the file just saved open in the viewer, Ctrl + Z undoes the save there too, and the
+/// viewer shows the pages come back; with another file open it does nothing, and the save can still be undone.
+#[test]
+#[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+fn a_save_undone_from_the_viewer() {
+    if own("a_save_undone_from_the_viewer") {
+        return;
+    }
+    let before = fake::file(4, None);
+    let (mut h, file) = opened("pages-undo-viewer", &before);
+    without_2(&mut h);
+    ask(&mut h, Ask::Save);
+    h.key(Key::Enter);
+    ended(&mut h);
+    let saved = std::fs::read(&file).unwrap();
+    let pages = |a: &App| a.pdf_open().and_then(|p| a.pdf.docs.get(&p)).map(|o| o.column.pages());
+    h.until(|a| a.listing_pending.is_empty(), "the folder read");
+    h.app.activate(0);
+    h.until(|a| a.viewing == Some(0), "the picture shown");
+    h.key_with(Key::Z, Modifiers::COMMAND);
+    h.frame(Vec::new());
+    assert!(!h.app.undoing_files() && matches!(h.app.files_undo.last, Last::Local(_)), "undone over another file");
+    h.app.close_viewer();
+    h.app.activate(1);
+    h.until(|a| pages(a) == Some(3), "the PDF saved shown");
+    h.key_with(Key::Z, Modifiers::COMMAND);
+    h.until(|a| !a.undoing_files() && matches!(a.files_undo.last, Last::Nothing), "the save undone");
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    assert_eq!(trashed(), [saved]);
+    h.until(|a| pages(a) == Some(4), "the pages come back shown");
+    assert_eq!(h.app.viewing, Some(1));
 }
 
 /// A save whose file was changed after it is not undone: it is said, and both files stay.

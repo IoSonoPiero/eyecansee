@@ -131,9 +131,10 @@ fn select_and_copy_the_text_of_a_pdf() {
     let a = open_pdf(&mut h, 0);
     // "Page 1 of a fake inter-" on the first line: from the left of "P" to the right of "fake".
     let (from, to) = (on_char(&h.app, &a, 0, 0, false), on_char(&h.app, &a, 0, 15, true));
+    let place = h.app.pdf.places.get(&a).copied();
     drag(&mut h, from, to);
     assert_eq!(selected(&h.app, &a).as_deref(), Some("Page 1 of a fake"));
-    assert!(h.app.pdf.places.get(&a).copied().unwrap_or_default().into.abs() < 0.01, "the page moved while selecting");
+    assert_eq!(h.app.pdf.places.get(&a).copied(), place, "the page moved while selecting");
     copy(&mut h);
     assert_eq!(h.copied.as_deref(), Some("Page 1 of a fake"));
     assert!(h.app.clip.is_none(), "the file copied as well");
@@ -354,6 +355,8 @@ fn ctrl_c_after_selecting_with_the_search_open() {
     let focused = |h: &Harness| h.ctx.memory(|m| m.has_focus(crate::pdf_find_view::field_id()));
     for (i, allowed) in [(0, true), (1, false)] {
         let p = open_pdf(&mut h, i);
+        // At 100%: with the whole page as high as the window, the box covers the word clicked below.
+        h.key(Key::Num1);
         h.key_with(Key::F, Modifiers::COMMAND);
         h.frame(vec![Event::Text("fake".into())]);
         h.until(|a| matches!(a.pdf.find.said(), crate::pdf_find::Said::Count { searching: false, .. }), "«fake» found");

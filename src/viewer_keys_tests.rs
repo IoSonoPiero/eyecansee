@@ -194,17 +194,18 @@ fn audio_keys_say_no_video() {
     }
 }
 
-/// Ctrl with +, - and 0 changes the size of the interface alone, also when Ctrl is up again before
-/// the frame ends (a slow frame, as `Harness::key_with` makes it): a picture, a 360° panorama, a 3D
-/// model and a drawing stay at their zoom. Without Ctrl they are zoomed.
+/// Ctrl with +, - and 0 zooms what is open as without it, also when Ctrl is up again before the frame ends (a
+/// slow frame, as `Harness::key_with` makes it) and with the keyboard on a control: a picture, a 360° panorama,
+/// a 3D model and a drawing. The interface stays as it is. Under the Options nothing changes, as before: they
+/// keep the keys from what is under them, and from egui (`App::asking_keys`); with the keyboard on one of their
+/// controls, which has the keys, and in the grid, it is the size of the interface.
 #[test]
 #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
-fn ctrl_plus_leaves_the_zoom_of_the_viewer() {
-    if own_folder("viewer_keys_tests::ctrl_plus_leaves_the_zoom_of_the_viewer") {
+fn ctrl_plus_zooms_the_file() {
+    if own_folder("viewer_keys_tests::ctrl_plus_zooms_the_file") {
         return;
     }
     let mut h = showing("keys-ctrl-plus", "a.obj");
-    const PANORAMA: &str = "the panorama";
     let mut wrong = Vec::new();
     let mut check = |h: &mut Harness, name: &str| {
         let press = |h: &mut Harness, key, modifiers| {
@@ -215,15 +216,42 @@ fn ctrl_plus_leaves_the_zoom_of_the_viewer() {
         let start = h.app.zoom_shown;
         let zoomed = press(h, Key::Plus, Modifiers::NONE);
         assert!(zoomed.0 == 1.0 && zoomed.1 > start * 1.1, "{name}: + from {start} to {zoomed:?}");
-        for (key, size) in [(Key::Plus, 1.1), (Key::Plus, 1.2), (Key::Minus, 1.1), (Key::Num0, 1.0)] {
+        let mut before = zoomed.1;
+        for (key, larger) in [(Key::Plus, true), (Key::Plus, true), (Key::Minus, false), (Key::Num0, false)] {
             let now = press(h, key, Modifiers::COMMAND);
-            // A panorama keeps its angle of view: its zoom follows the pixels of the window, which here
-            // is as many points at any size of the interface.
-            let same = if name == PANORAMA { zoomed.1 * size } else { zoomed.1 };
-            if now.0 != size || (now.1 / same - 1.0).abs() > 0.01 {
-                wrong.push(format!("{name}, Ctrl and {key:?}: interface {}, zoom {} from {}", now.0, now.1, zoomed.1));
+            if now.0 != 1.0 || now.1 == before || (now.1 > before) != larger {
+                wrong.push(format!("{name}, Ctrl and {key:?}: interface {}, zoom {} from {before}", now.0, now.1));
+            }
+            before = now.1;
+        }
+        h.ctx.memory_mut(|m| m.request_focus(eframe::egui::Id::unique("a control")));
+        if press(h, Key::Plus, Modifiers::COMMAND).1 <= before {
+            wrong.push(format!("{name}: Ctrl and + with the keyboard on a control"));
+        }
+        h.ctx.memory_mut(|m| m.surrender_focus(eframe::egui::Id::unique("a control")));
+        press(h, Key::Num0, Modifiers::COMMAND);
+        h.app.options = true;
+        h.frame(Vec::new());
+        let under = (h.ctx.zoom_factor(), h.app.zoom_shown);
+        for key in [Key::Plus, Key::Minus, Key::Num0] {
+            let now = press(h, key, Modifiers::COMMAND);
+            if now != under {
+                wrong.push(format!("{name}, Ctrl and {key:?} under the Options: {now:?} from {under:?}"));
             }
         }
+        // The keyboard on a control of the Options, for the frame of the key: egui has it, not the file.
+        let on_control = |h: &mut Harness, key| {
+            h.ctx.memory_mut(|m| m.request_focus(eframe::egui::Id::unique("a control")));
+            press(h, key, Modifiers::COMMAND).0
+        };
+        let interface = [on_control(h, Key::Plus), on_control(h, Key::Num0)];
+        let after = (h.ctx.zoom_factor(), h.app.zoom_shown);
+        if interface != [1.1, 1.0] || after != under {
+            wrong.push(format!("{name}, on a control of the Options: interface {interface:?}, {after:?} from {under:?}"));
+        }
+        h.app.options = false;
+        h.frame(Vec::new());
+        press(h, Key::Plus, Modifiers::NONE);
         let back = press(h, Key::Num0, Modifiers::NONE);
         assert!(back.0 == 1.0 && back.1 < zoomed.1, "{name}: 0 to {back:?}");
     };
@@ -232,8 +260,18 @@ fn ctrl_plus_leaves_the_zoom_of_the_viewer() {
         open(&mut h, name);
         check(&mut h, name);
     }
+    // No file open: the size of the interface.
+    h.app.close_viewer();
+    h.frame(Vec::new());
+    let mut grid = Vec::new();
+    for key in [Key::Plus, Key::Plus, Key::Minus, Key::Num0] {
+        h.key_with(key, Modifiers::COMMAND);
+        h.frame(Vec::new());
+        grid.push(h.ctx.zoom_factor());
+    }
+    assert_eq!(grid, [1.1, 1.2, 1.1, 1.0], "Ctrl with +, +, - and 0 in the grid");
     let mut h = panorama("keys-ctrl-plus-pano");
-    check(&mut h, PANORAMA);
+    check(&mut h, "the panorama");
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 

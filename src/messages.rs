@@ -133,8 +133,7 @@ impl App {
                 Msg::EditWritten(asked, mark, over) => self.on_edit_written(asked, mark, over),
                 Msg::Held(base, path, halved) => self.on_held(ctx, &base, path, halved),
                 Msg::Encoded(generation, r) => self.convert_encoded(ctx, generation, r),
-                Msg::Saved(base, asked, r) if self.on_extracted(ctx, &base, &asked, &r) => {}
-                Msg::Saved(base, asked, r) => self.convert_saved(&base, &asked, r),
+                Msg::Saved(base, asked, r) => self.on_saved(ctx, &base, &asked, r),
                 Msg::Exported(r) => self.on_exported(ctx, r),
                 Msg::Crypt(ended) => self.on_crypt(*ended),
                 Msg::OriginalsLeft(left) => self.crypt.left.found(left),
@@ -155,6 +154,20 @@ impl App {
             }
         }
         self.on_deleted_ok(deleted);
+    }
+
+    /// A new file written, `asked` for in the place `base`, or not: by Extract, the pages of a PDF or
+    /// the OCR (`on_extracted`), or else by Save as… (`convert_saved`).
+    fn on_saved(&mut self, ctx: &egui::Context, base: &str, asked: &str, r: Result<String, source::Error>) {
+        // A new PDF opens as any other, not where and as large as one deleted that had its name
+        // (PDFZOOM): here, before either of the two, so that no way of writing a file is left out.
+        #[cfg(feature = "pdf")]
+        if let Ok(path) = &r {
+            self.pdf.places.remove(path);
+        }
+        if !self.on_extracted(ctx, base, asked, &r) {
+            self.convert_saved(base, asked, r);
+        }
     }
 
     /// The thumbnail cache emptied: the folder open is read again.

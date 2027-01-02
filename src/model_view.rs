@@ -118,13 +118,27 @@ impl App {
         self.viewing.and_then(|v| self.files().get(v)).is_none_or(|f| !self.model.meshes.contains_key(&f.path))
     }
 
-    /// Keys of the viewer on a model: arrows turn it (held: it keeps turning), + − and 0 zoom,
+    /// + − and 0 on a 3D model, with Ctrl too: zoom, and the starting view.
+    pub(crate) fn model_zoom_keys(&mut self, ctx: &egui::Context) {
+        if self.viewed_mesh().is_none() {
+            return;
+        }
+        let key = |k| crate::viewer::zoom_press(ctx, k);
+        let zoom = if key(Key::Plus) || key(Key::Equals) { 1.25 } else if key(Key::Minus) { 0.8 } else { 1.0 };
+        self.model.view.zoom_by(zoom);
+        if key(Key::Num0) {
+            // The starting view, the section kept.
+            self.model.view = View { cut: self.model.view.cut, ..View::default() };
+        }
+    }
+
+    /// Keys of the viewer on a model: arrows turn it (held: it keeps turning),
     /// Ctrl+Shift+S saves the picture. The other keys move among the files as for images.
     pub(crate) fn model_keys(&mut self, ctx: &egui::Context) {
         if let Some((_, mesh)) = self.viewed_mesh() {
             self.section_keys(ctx, mesh.z_up);
         }
-        let (dx, dy, zoom, reset) = ctx.input(|i| {
+        let (dx, dy) = ctx.input(|i| {
             // Pressed without Ctrl and let go, or Ctrl down after it, within a slow frame: that press
             // still turns the model, as in the frames of a tap.
             let tapped = |k: Key| i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } if *key == k && !modifiers.command));
@@ -134,20 +148,13 @@ impl App {
             let arrows = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown];
             let pressed = i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, repeat: false, .. } if arrows.contains(key)));
             let dt = if pressed { i.predicted_dt } else { i.unstable_dt.min(0.1) } * TURN_SPEED;
-            let key = |k| crate::viewer::plain_press(i, k);
-            let zoom = if key(Key::Plus) || key(Key::Equals) { 1.25 } else if key(Key::Minus) { 0.8 } else { 1.0 };
-            ((held(Key::ArrowRight) - held(Key::ArrowLeft)) * dt, (held(Key::ArrowUp) - held(Key::ArrowDown)) * dt, zoom, key(Key::Num0))
+            ((held(Key::ArrowRight) - held(Key::ArrowLeft)) * dt, (held(Key::ArrowUp) - held(Key::ArrowDown)) * dt)
         });
         // Ctrl+S is "over the original", which a model is not (File > Save says why): Ctrl+Shift+S only.
         let save = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::S));
         if dx != 0.0 || dy != 0.0 {
             self.model.view.turn(dx, dy);
             ctx.request_repaint();
-        }
-        self.model.view.zoom_by(zoom);
-        if reset {
-            // The starting view, the section kept.
-            self.model.view = View { cut: self.model.view.cut, ..View::default() };
         }
         if save {
             self.act = Some(crate::actions::Act::Convert(None));

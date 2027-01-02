@@ -439,22 +439,17 @@ mod tests {
         }
     }
 
-    /// On the PDF `b.pdf`: Ctrl with +, - and 0 changes the size of the interface alone, and leaves the
-    /// zoom of the pages as it was.
-    fn ctrl_plus_leaves_the_zoom(h: &mut Harness) {
-        // Zoomed in, or Ctrl + 0 would have nothing to undo.
-        h.key(Key::Plus);
-        h.frame(Vec::new());
-        let zoomed = at(&h.app, "b.pdf").unwrap().1.zoom;
-        assert!(zoomed.is_some_and(|z| z > 1.0), "+: {zoomed:?}");
-        for (key, size) in [(Key::Plus, 1.1), (Key::Plus, 1.2), (Key::Minus, 1.1), (Key::Num0, 1.0)] {
+    /// On the PDF `b.pdf`: Ctrl with +, - and 0 zooms the pages, and leaves the size of the interface as it was.
+    fn ctrl_plus_zooms_the_pages(h: &mut Harness) {
+        let mut shown = vec![h.app.zoom_shown];
+        for key in [Key::Plus, Key::Plus, Key::Minus, Key::Num0] {
             h.key_with(key, Modifiers::COMMAND);
             (0..2).for_each(|_| h.frame(Vec::new()));
-            assert_eq!((h.ctx.zoom_factor(), at(&h.app, "b.pdf").unwrap().1.zoom), (size, zoomed), "Ctrl and {key:?}: the size of the interface alone");
+            assert_eq!(h.ctx.zoom_factor(), 1.0, "Ctrl and {key:?}: the size of the interface");
+            shown.push(h.app.zoom_shown);
         }
-        h.key(Key::Num0);
-        h.frame(Vec::new());
-        assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "0 after them");
+        assert!(shown[1] > shown[0] && shown[2] > shown[1] && shown[3] < shown[2] && shown[4] == shown[0], "{shown:?}");
+        assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "Ctrl and 0");
     }
 
     fn wheel(h: &mut Harness, y: f32, modifiers: Modifiers) {
@@ -496,7 +491,7 @@ mod tests {
         assert!(h.app.save_as_off().is_some() && h.app.edit_off(None).is_some(), "Save as… or the editor on a PDF");
         assert!(h.app.turn_fits(crate::transform::Op::Cw).is_none(), "Ctrl + R on a PDF");
         assert_eq!(h.app.keys_hint(1), Some("hint-pdf"));
-        assert_eq!(h.app.zoom_shown, 1.0, "300 points wide at the real size in 1280 points");
+        assert!(h.app.zoom_shown > 1.0, "a whole page of 300 × 400 points in the window: {}", h.app.zoom_shown);
         h.until(|a| a.pdf.docs[&b].pages.get(&1).is_some_and(|d| d.picture.is_some()), "page 2 drawn, on screen");
         status_and_view_menu(&mut h, &b);
 
@@ -511,7 +506,8 @@ mod tests {
         // The window's top in the column, at the zoom it opens at (the fake pages: 300 × 400 points).
         let y = |a: &App| {
             let p = at(a, "b.pdf").unwrap().1;
-            crate::pdf_column::GAP + p.page as f32 * (400.0 * crate::pdf_column::REAL + crate::pdf_column::GAP) + p.into * crate::pdf_column::REAL
+            let scale = a.zoom_shown * crate::pdf_column::REAL;
+            crate::pdf_column::GAP + p.page as f32 * (400.0 * scale + crate::pdf_column::GAP) + p.into * scale
         };
         let before = y(&h.app);
         h.key(Key::ArrowDown);
@@ -526,7 +522,11 @@ mod tests {
         h.key(Key::Num0);
         h.frame(Vec::new());
         assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "0: the zoom it opens at");
-        ctrl_plus_leaves_the_zoom(&mut h);
+        h.key(Key::Num1);
+        assert_eq!((at(&h.app, "b.pdf").unwrap().1.zoom, h.app.zoom_shown), (Some(1.0), 1.0), "1: 100%");
+        h.key(Key::Num0);
+        assert_eq!(at(&h.app, "b.pdf").unwrap().1.zoom, None, "0 after it");
+        ctrl_plus_zooms_the_pages(&mut h);
 
         h.key(Key::PageDown);
         h.frame(Vec::new());
@@ -580,6 +580,29 @@ mod tests {
         h.frame(Vec::new());
         assert!(page(&h.app, 1).is_some_and(|(_, small, _)| small), "back on page 2: its small copy");
         h.until(|a| page(a, 1).is_some_and(|(drawn, _, _)| drawn), "page 2 drawn again");
+    }
+
+    /// PDFZOOM (2/1): a PDF zoomed in and deleted, and a new one saved with its name: this opens at the zoom
+    /// a PDF opens at, not at the one of the other.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn a_new_pdf_does_not_take_the_zoom_of_an_old_one() {
+        if own_folder_with("pdf_view::tests::a_new_pdf_does_not_take_the_zoom_of_an_old_one", &[(fake::VAR, std::ffi::OsStr::new("1"))]) {
+            return;
+        }
+        let dir = folder("pdf-same-name", &["a.png"]);
+        std::fs::write(dir.join("b.pdf"), fake::file(1, None)).unwrap();
+        let mut h = Harness::new(&dir);
+        h.app.activate(1);
+        h.until(|a| a.zoom_of == a.viewing && at(a, "b.pdf").is_some(), "the PDF shown");
+        let b = h.app.files()[1].path.clone();
+        h.app.pdf.places.get_mut(&b).unwrap().zoom = Some(4.0);
+        h.app.close_viewer();
+        h.app.tx.send(crate::loader::Msg::Saved(h.app.base.clone(), b.clone(), Ok(b.clone()))).unwrap();
+        h.until(|a| a.listing_pending.is_empty() && !a.pdf.places.contains_key(&b), "the new file listed");
+        h.app.activate(1);
+        h.until(|a| a.zoom_of == a.viewing && a.pdf.places.contains_key(&b), "the new PDF shown");
+        assert_eq!(h.app.pdf.places[&b].zoom, None);
     }
 
     /// Audit 30/12 E.25: from a PDF to the photo before it, the pages drawn go, as they do going to
@@ -792,7 +815,10 @@ mod tests {
         let mut h = Harness::new(&dir);
         h.app.activate(0);
         let a = h.app.files()[0].path.clone();
-        h.until(|app| app.pdf.docs.get(&a).is_some_and(|o| o.text.pages.contains_key(&0) && o.text.pages.contains_key(&1)), "the text of pages 1 and 2");
+        h.until(|app| app.pdf.docs.get(&a).is_some_and(|o| o.text.pages.contains_key(&0)), "the text of page 1");
+        // It opens with one whole page: smaller, page 2 is on screen too.
+        h.key(Key::Minus);
+        h.until(|app| app.pdf.docs[&a].text.pages.contains_key(&1), "the text of page 2");
         let open = &h.app.pdf.docs[&a];
         let first = &open.text.pages[&0];
         assert_eq!(first.text(0..first.chars.len()), "Page 1 of a fake international text\nSecond line, café");

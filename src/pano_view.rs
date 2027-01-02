@@ -92,8 +92,7 @@ impl App {
         let (wheel, next, pinch) = crate::viewer::wheel_input(ui, response, self.settings.wheel_zoom);
         self.wheel_go(next);
         view = view.zoomed(1.3f32.powf(wheel) * pinch);
-        let keys = !ui.ctx().egui_wants_keyboard_input();
-        let key = |k| keys && ui.input(|i| crate::viewer::plain_press(i, k));
+        let key = |k| crate::viewer::zoom_press(ui.ctx(), k);
         let asked = self.zoom_bar.ask.take();
         if key(Key::Plus) || key(Key::Equals) || asked == Some(crate::zoom::Ask::In) {
             view = view.zoomed(1.5);
@@ -104,7 +103,7 @@ impl App {
         if key(Key::Num0) {
             view = pano.first;
         }
-        if key(Key::Num1) {
+        if !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| crate::viewer::plain_press(i, Key::Num1)) {
             view.fov = pano.fov_for(per, size, width);
         }
         if let Some(crate::zoom::Ask::To(z)) = asked {
