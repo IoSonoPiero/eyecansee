@@ -4,6 +4,7 @@
 //! place: the GPS directory of the EXIF, the GPS and place properties of the XMP and the place
 //! fields of the IPTC, as Lightroom's "Remove Location Info" with its saved locations.
 
+use std::ops::Range;
 
 /// What a new file keeps of the original's metadata.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -55,54 +56,80 @@ const IFD0_COPIES: [u16; 3] = [0x02BC, 0x83BB, 0x8649];
 /// The EXIF (a TIFF structure) without its GPS directory: every pointer to one taken out of the first
 /// directory, the directory and the values it points to zeroed; and without its `IFD0_COPIES`.
 /// Nothing moves, so every other offset stays right. `false` when it cannot be walked (not a TIFF
-/// structure, a directory past the end of the block): a place may be left in it.
+/// structure, a directory past the end of the block, more GPS fields than any file has): a place may
+/// be left in it.
 #[must_use]
 pub fn exif_without_gps(t: &mut [u8]) -> bool {
-    let Some(little) = crate::binary::tiff_order(t) else { return false };
-    let u16_at = |t: &[u8], i: usize| crate::binary::u16_at(t, i, little);
-    let u32_at = |t: &[u8], i: usize| crate::binary::u32_at(t, i, little).map(|v| v as usize);
-    let Some(ifd0) = u32_at(t, 4) else { return false };
-    let entry = |k: usize| ifd0 + 2 + 12 * k;
-    loop {
-        let Some(n) = u16_at(t, ifd0).map(usize::from).filter(|&n| t.len() >= entry(n)) else { return false };
-        let out = |k: &usize| u16_at(t, entry(*k)).is_some_and(|tag| tag == 0x8825 || IFD0_COPIES.contains(&tag));
-        let Some(k) = (0..n).find(out) else { return true };
-        if u16_at(t, entry(k)) == Some(0x8825) {
-            // The GPS directory: each value longer than 4 bytes, then the directory itself, with its
-            // "next" offset if the block goes on so far. One all past the end tells not where its values
-            // are, which may be in the block (E.59).
-            let Some(gps) = u32_at(t, entry(k) + 8) else { return false };
-            let Some(m) = u16_at(t, gps).map(usize::from) else { return false };
-            let end = gps + 2 + 12 * m;
-            if t.len() < end {
-                return false;
-            }
-            (0..m).for_each(|j| zero_value(t, gps + 2 + 12 * j, little));
-            let end = (end + 4).min(t.len());
-            t[gps..end].fill(0);
-        } else {
-            zero_value(t, entry(k), little);
-        }
-        // The pointer out: the entries after it move up by one, the count and the "next" offset follow.
-        let end = (entry(n) + 4).min(t.len());
-        t.copy_within(entry(k + 1)..end, entry(k));
-        t[end - 12..end].fill(0);
-        let count = if little { ((n - 1) as u16).to_le_bytes() } else { ((n - 1) as u16).to_be_bytes() };
-        t[ifd0..ifd0 + 2].copy_from_slice(&count);
-    }
+    let Some((ifd0, first, gone)) = without_gps(t) else { return false };
+    blank(t, gone);
+    t[ifd0..ifd0 + first.len()].copy_from_slice(&first);
+    true
 }
 
-/// The value of the directory entry at `e` zeroed, when it is elsewhere in the block: longer than 4 bytes.
-fn zero_value(t: &mut [u8], e: usize, little: bool) {
+/// What `exif_without_gps` writes: where the first directory is and its new bytes, as many as before, and
+/// the parts to zero. All read before any is zeroed: a part may cover what says where another is.
+fn without_gps(t: &[u8]) -> Option<(usize, Vec<u8>, Vec<Range<usize>>)> {
+    /// The GPS fields looked at, those of every directory: a real file has one, of about thirty.
+    const MOST: usize = 1 << 16;
+    let little = crate::binary::tiff_order(t)?;
+    let u16_at = |i: usize| crate::binary::u16_at(t, i, little);
     let u32_at = |i: usize| crate::binary::u32_at(t, i, little).map(|v| v as usize);
-    let size = crate::binary::u16_at(t, e + 2, little).and_then(crate::binary::type_size).unwrap_or(0);
-    let len = size.saturating_mul(u32_at(e + 4).unwrap_or(0));
-    if len > 4 && let Some(at) = u32_at(e + 8) {
-        let end = at.saturating_add(len).min(t.len());
-        if let Some(d) = t.get_mut(at..end) {
-            d.fill(0);
+    let ifd0 = u32_at(4)?;
+    let n = u16_at(ifd0).map(usize::from)?;
+    let end = ifd0 + 2 + 12 * n;
+    let (mut kept, mut gone, mut walked) = (Vec::new(), Vec::new(), 0);
+    for e in (ifd0 + 2..end).step_by(12) {
+        let whole = t.get(e..e + 12)?;
+        match u16_at(e)? {
+            0x8825 => {
+                // The GPS directory: each value longer than 4 bytes and the directory itself, with its
+                // "next" offset if the block goes on so far. One all past the end tells not where its
+                // values are, which may be in the block (E.59).
+                let gps = u32_at(e + 8)?;
+                let m = u16_at(gps).map(usize::from)?;
+                let after = gps + 2 + 12 * m;
+                walked += m;
+                if t.len() < after || walked > MOST {
+                    return None;
+                }
+                gone.extend((gps + 2..after).step_by(12).filter_map(|f| value_at(t, f, little)));
+                gone.push(gps..after + 4);
+            }
+            tag if IFD0_COPIES.contains(&tag) => gone.extend(value_at(t, e, little)),
+            _ => kept.extend_from_slice(whole),
         }
     }
+    let count = (kept.len() / 12) as u16;
+    let count = if little { count.to_le_bytes() } else { count.to_be_bytes() };
+    // The "next" offset follows the fields that stay, then zeros where the last ones were.
+    let next = (end + 4).min(t.len());
+    let mut first = [&count[..], &kept, &t[end..next]].concat();
+    first.resize(next - ifd0, 0);
+    Some((ifd0, first, gone))
+}
+
+/// Where the value of the directory entry at `e` is, when it is elsewhere in the block: longer than 4 bytes.
+fn value_at(t: &[u8], e: usize, little: bool) -> Option<Range<usize>> {
+    let u32_at = |i: usize| crate::binary::u32_at(t, i, little).map(|v| v as usize);
+    let size = crate::binary::u16_at(t, e + 2, little).and_then(crate::binary::type_size)?;
+    let len = size.saturating_mul(u32_at(e + 4)?);
+    let at = u32_at(e + 8)?;
+    (len > 4).then(|| at..at.saturating_add(len))
+}
+
+/// The `parts` of `t` zeroed, each byte once however many say it, but for the header of the block. How
+/// many bytes that is.
+fn blank(t: &mut [u8], mut parts: Vec<Range<usize>>) -> usize {
+    parts.sort_unstable_by_key(|p| p.start);
+    let (mut from, mut zeroed) = (8, 0);
+    for p in parts {
+        let part = p.start.max(from)..p.end.min(t.len());
+        if let Some(d) = t.get_mut(part.clone()).filter(|d| !d.is_empty()) {
+            d.fill(0);
+            (from, zeroed) = (part.end, zeroed + part.len());
+        }
+    }
+    zeroed
 }
 
 /// IPTC-IIM without the datasets of the place; the others as they were. What cannot be read
@@ -273,6 +300,71 @@ mod tests {
         let mut junk = b"nothing here".to_vec();
         assert!(!exif_without_gps(&mut junk));
         assert_eq!(junk, b"nothing here");
+    }
+
+    /// A TIFF structure made up, in the byte order `big`: its first directory with `entries` (tag, type,
+    /// count, value), none after it, then `rest`.
+    fn exif_of(big: bool, entries: &[(u16, u16, u32, [u8; 4])], rest: &[u8]) -> Vec<u8> {
+        let short = |v: u16| if big { v.to_be_bytes() } else { v.to_le_bytes() };
+        let long = |v: u32| if big { v.to_be_bytes() } else { v.to_le_bytes() };
+        let entries: Vec<u8> = entries.iter().flat_map(|(tag, kind, count, value)| [&short(*tag)[..], &short(*kind), &long(*count), value].concat()).collect();
+        [if big { &b"MM\0*"[..] } else { b"II*\0" }, &long(8), &short((entries.len() / 12) as u16), &entries, &long(0), rest].concat()
+    }
+
+    /// EXIFAPPOSTA: an EXIF made by hand so that what goes covers what says where the position is: a copy
+    /// of the XMP "in" the GPS pointer, in the GPS directory or in all the start of the block, or the
+    /// value of a first GPS directory in a second one. The position goes from the bytes all the same,
+    /// and the rest is read. A made-up place.
+    #[test]
+    fn place_out_of_an_exif_that_covers_its_own_parts() {
+        for big in [false, true] {
+            let long = |v: u32| if big { v.to_be_bytes() } else { v.to_le_bytes() };
+            let short = |v: u16| if big { v.to_be_bytes() } else { v.to_le_bytes() };
+            let latitude = [10, 1, 30, 1, 7, 1].map(long).concat();
+            // A directory of one value, three fractions at `at`, and none after it.
+            let gps = |at: u32| [&short(1)[..], &short(2), &short(5), &long(3), &long(at), &long(0)].concat();
+            let make = (0x010F, 2, 4, *b"Abc\0");
+            let check = |what: &str, mut t: Vec<u8>| {
+                let len = t.len();
+                assert!(crate::binary::find(&t, &latitude).is_some());
+                assert!(exif_without_gps(&mut t), "{what}, big endian {big}");
+                assert_eq!(t.len(), len);
+                assert!(!t.windows(12).any(|w| w == &latitude[..12] || w == &latitude[12..]), "{what}, big endian {big}: the position is in the bytes: {t:?}");
+                let read = crate::meta::lenient(|r| r.read_raw(t.clone())).map(|e| e.fields().map(|f| f.tag).collect::<Vec<_>>());
+                assert_eq!(read, Some(vec![Tag::Make]), "{what}, big endian {big}");
+            };
+            // The first directory from 8 to 50, its third entry at 34; the GPS one from 50 to 68.
+            for (what, at, len) in [("the pointer", 34, 12), ("the directory", 50, 18), ("the start", 0, 50)] {
+                check(what, exif_of(big, &[make, (0x02BC, 7, len, long(at)), (0x8825, 4, 1, long(50))], &[gps(68), latitude.clone()].concat()));
+            }
+            // A second GPS directory from 68 to 86, all in the value of the first (up to 92).
+            check("a second directory", exif_of(big, &[make, (0x8825, 4, 1, long(50)), (0x8825, 4, 1, long(68))], &[gps(68), gps(92), vec![0; 6], latitude.clone()].concat()));
+        }
+    }
+
+    /// EXIFAPPOSTA: pointers by the thousand to GPS directories of thousands of fields are more than any
+    /// file has: not walked to the end, and the block goes whole. Here two, of 40000 fields made up.
+    #[test]
+    fn an_exif_with_too_many_gps_fields_is_not_walked() {
+        let fields = [&40_000u16.to_le_bytes()[..], &[0; 12].repeat(40_000), &[0; 4]].concat();
+        let pointer = |at: u32| (0x8825, 4, 1, at.to_le_bytes());
+        let mut one = exif_of(false, &[pointer(26)], &fields);
+        assert!(exif_without_gps(&mut one));
+        let mut two = exif_of(false, &[pointer(38), pointer(38)], &fields);
+        assert!(!exif_without_gps(&mut two));
+    }
+
+    /// EXIFAPPOSTA: fields by the thousand whose value is the whole block zero each byte once, not the
+    /// block again for each; the header stays, and what is past the end is not touched.
+    #[test]
+    fn parts_zeroed_once() {
+        let mut t = [1; 100];
+        let parts = [vec![0..100; 1000], vec![50..usize::MAX, 200..300, 99..99]].concat();
+        assert_eq!(blank(&mut t, parts), 92);
+        assert!(t[..8] == [1; 8] && t[8..] == [0; 92]);
+        let mut t = [1; 20];
+        assert_eq!(blank(&mut t, vec![14..16, 10..12, 11..13]), 5);
+        assert_eq!(t, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1]);
     }
 
     /// The metadata of a TIFF copied whole into the EXIF, as `exiftool -tagsfromfile` does: XMP, IPTC
