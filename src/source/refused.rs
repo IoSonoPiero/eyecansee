@@ -17,20 +17,25 @@ pub(crate) fn error(path: &str) -> Error {
 /// Whether the disk of `path`, where nothing is, refuses its name and not the item: an empty file cannot
 /// be made under it, while one with a plain name can, in the same folder. Both go at once. The system
 /// gives the same error for other reasons (EINVAL), and those are never said of the name.
-/// Nothing is tried on Windows with a name it writes as another file (`windows_name`).
 pub(crate) fn refuses(path: &Path) -> bool {
+    not_made(path) && made(&path.with_file_name(crate::trash::paste_name("name"))).is_ok()
+}
+
+/// The first half of `refuses`: an empty file cannot be made as `path`, and the error may be of its name. On a
+/// full disk too, where no file can be made with a plain one.
+/// Nothing is tried on Windows with a name it writes as another file (`windows_name`).
+pub(crate) fn not_made(path: &Path) -> bool {
     let Some(own) = path.file_name() else { return false };
     if cfg!(windows) && !super::windows_name(&own.to_string_lossy()) {
         return false;
     }
     // Without the "/" a folder has at its end.
     let path = path.with_file_name(own);
-    let refused = made(&path).is_err_and(|e| match e.kind() {
+    made(&path).is_err_and(|e| match e.kind() {
         ErrorKind::InvalidInput | ErrorKind::InvalidFilename => true,
         ErrorKind::AlreadyExists => another(&path),
         _ => false,
-    });
-    refused && made(&path.with_file_name(crate::trash::paste_name("name"))).is_ok()
+    })
 }
 
 /// Whether what is at `path` is an item with another name, as the names of its folder tell: on NTFS of Linux
@@ -44,10 +49,12 @@ fn another(path: &Path) -> bool {
     !super::windows_name(&own.to_string_lossy()) && std::fs::read_dir(dir).is_ok_and(|names| !there(names))
 }
 
-/// An empty file made as `path`, never over an item there, and deleted.
+/// An empty file made as `path`, never over an item there, and deleted if it is still empty.
 fn made(path: &Path) -> std::io::Result<()> {
     crate::replace::rights::file(path, None)?;
-    if let Err(e) = std::fs::remove_file(path) {
+    if path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0)
+        && let Err(e) = std::fs::remove_file(path)
+    {
         log!("{path:?}, made to ask its disk for the name, left: {e}");
     }
     Ok(())
@@ -62,11 +69,18 @@ pub(crate) mod pretend {
     /// The error of the system for a name, if it is refused.
     type Rule = fn(&str) -> Option<i32>;
 
-    static DISKS: Mutex<Vec<(PathBuf, Rule)>> = Mutex::new(Vec::new());
+    /// The last: whether a rename is refused too.
+    static DISKS: Mutex<Vec<(PathBuf, Rule, bool)>> = Mutex::new(Vec::new());
 
     /// The items below `dir`, a real path, are on a disk with this `rule`.
     pub(crate) fn disk(dir: &Path, rule: Rule) {
-        DISKS.lock().unwrap().push((dir.to_path_buf(), rule));
+        DISKS.lock().unwrap().push((dir.to_path_buf(), rule, true));
+    }
+
+    /// As NTFS of Linux: a name with ":" cannot be made, and a rename to it is done, to another name. Instead of
+    /// the rule `dir` has.
+    pub(crate) fn ntfs(dir: &Path) {
+        DISKS.lock().unwrap().insert(0, (dir.to_path_buf(), |name| name.contains(':').then_some(libc::EINVAL), false));
     }
 
     /// As the FAT of Linux answers (measured on a FAT32 image, 2/1/2027).
@@ -79,9 +93,18 @@ pub(crate) mod pretend {
 
     /// An item is about to be made as `path`.
     pub(crate) fn ask(path: &Path) -> std::io::Result<()> {
+        asked(path, false)
+    }
+
+    /// An item is about to be renamed to `path`.
+    pub(crate) fn ask_rename(path: &Path) -> std::io::Result<()> {
+        asked(path, true)
+    }
+
+    fn asked(path: &Path, rename: bool) -> std::io::Result<()> {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let disks = DISKS.lock().unwrap();
-        match disks.iter().find(|(dir, _)| path != dir && path.starts_with(dir)).and_then(|(_, rule)| rule(&name)) {
+        match disks.iter().find(|(dir, _, renames)| path != dir && path.starts_with(dir) && (*renames || !rename)).and_then(|(_, rule, _)| rule(&name)) {
             Some(code) => Err(std::io::Error::from_raw_os_error(code)),
             None => Ok(()),
         }

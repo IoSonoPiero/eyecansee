@@ -217,6 +217,27 @@ fn new_folder_and_rename_say_that_the_name_is_refused() {
     assert_eq!(there, ["a.jpg"]);
 }
 
+/// On an NTFS disk of Linux a rename to "c:d.jpg" says it is done and makes "c", over a file "c" there: that file
+/// was lost, and the photo under its own sidecar (measured, 2/1/2027). It is refused before, and nothing changes.
+#[test]
+fn a_rename_that_would_go_to_another_name_is_refused_before() {
+    let (dir, op) = folders("ntfs", &[], |_| None);
+    let stick = dir.join("stick");
+    pretend::ntfs(&stick);
+    let files = ["c", "z.jpg", "z.xmp"];
+    files.iter().for_each(|f| std::fs::write(stick.join(f), f).unwrap());
+    let rt = rt();
+    let with_sidecar = rt.block_on(crate::sidecar_follow::rename(&op, "stick/z.jpg", "c:d.jpg"));
+    let alone = rt.block_on(op.rename("stick/c", "e:f"));
+    let after: Vec<_> = below(&stick).into_iter().map(|f| (std::fs::read_to_string(stick.join(&f)).unwrap(), f)).collect();
+    let good = rt.block_on(op.rename("stick/c", "e"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let said = |n: &str| Err((NAME_NOT_HERE, n.to_string()));
+    assert_eq!((with_sidecar, alone), (said("c:d.jpg"), said("e:f")));
+    assert_eq!(after, files.map(|f| (f.to_string(), f.to_string())));
+    assert!(good.is_ok(), "{good:?}");
+}
+
 /// By hand, on real disks: each name pasted with another file, as a file and as a folder, and written
 /// where this computer cannot hold it. What the disk answers is in the table printed.
 #[ignore = "needs folders of FAT32, exFAT and NTFS disks: EYECANSEE_NAMES_DIRS=<folder>:<folder>"]
@@ -275,40 +296,54 @@ fn names_refused_by_real_disks_live() {
                 wrong.push(format!("{kind} beside {}", items.len()));
             }
         }
-        let typed = rt.block_on(async { [op.create_dir("c:d/").await, op.create_dir("D:x/").await, op.rename("z.jpg", "c:d.jpg").await.map(drop), op.rename("z.jpg", "a:b.jpg").await.map(drop)] });
-        let there = below(&disk.join("to"));
-        println!("{kind} | New folder \"c:d\", \"D:x\", Rename \"c:d.jpg\", \"a:b.jpg\": {typed:?} | there {there:?}");
-        if typed != ["c:d", "D:x", "c:d.jpg", "a:b.jpg"].map(|n| Err((NAME_NOT_HERE, n.to_string()))) || there != ["D/", "D/in.jpg", "a", "z.jpg"] {
-            wrong.push(format!("{kind} typed"));
-        }
+        typed_live(&rt, &op, &disk, &kind, &mut wrong);
         let _ = (std::fs::remove_dir_all(&local), std::fs::remove_dir_all(disk.join("to")));
         std::fs::create_dir_all(disk.join("to")).unwrap();
-        for (what, name) in [("255 x", "x".repeat(251)), ("256 x", "x".repeat(252)), ("255 è", "è".repeat(251)), ("256 è", "è".repeat(252))] {
-            let name = format!("{name}.jpg");
-            let (given, r) = rt.block_on(async {
-                let (tx, rx) = tokio::sync::mpsc::channel(1);
-                let give = async {
-                    let mut given = 0;
-                    while given < 16 && tx.send(Ok(vec![7; 1 << 20].into())).await.is_ok() {
-                        given += 1;
-                    }
-                    drop(tx);
-                    given
-                };
-                tokio::join!(give, crate::replace::write_replacing(&op, &name, 16 << 20, rx, Some(false), None, None))
-            });
-            let there = below(&disk.join("to"));
-            println!("{kind} | {what} | {given} MB of 16 read | {:?} | there {}", r.as_ref().map(drop).map_err(|e| e.0), there.len());
-            let good = match &r {
-                Ok(_) => there == [name.clone()],
-                Err((id, _)) => *id == NAME_NOT_HERE && there.is_empty() && given < 8,
-            };
-            if !good {
-                wrong.push(format!("{kind} {what}"));
-            }
-            let _ = std::fs::remove_file(disk.join("to").join(&name));
-        }
+        long_live(&rt, &op, &disk, &kind, &mut wrong);
         let _ = std::fs::remove_dir_all(disk.join("to"));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// New folder and Rename, with a sidecar too, in "to/" as `names_refused_by_real_disks_live` leaves it.
+fn typed_live(rt: &tokio::runtime::Runtime, op: &Store, disk: &Path, kind: &str, wrong: &mut Vec<String>) {
+    std::fs::write(disk.join("to/z.xmp"), "z.xmp").unwrap();
+    let typed = rt.block_on(async {
+        let renamed = |to: &'static str| async move { crate::sidecar_follow::rename(op, "z.jpg", to).await.map(drop) };
+        [op.create_dir("c:d/").await, op.create_dir("D:x/").await, renamed("c:d.jpg").await, renamed("a:b.jpg").await]
+    });
+    let there = below(&disk.join("to"));
+    println!("{kind} | New folder \"c:d\", \"D:x\", Rename \"c:d.jpg\", \"a:b.jpg\": {typed:?} | there {there:?}");
+    if typed != ["c:d", "D:x", "c:d.jpg", "a:b.jpg"].map(|n| Err((NAME_NOT_HERE, n.to_string()))) || there != ["D/", "D/in.jpg", "a", "z.jpg", "z.xmp"] {
+        wrong.push(format!("{kind} typed"));
+    }
+}
+
+/// Names as long as a disk takes and one letter longer, written in "to/", empty.
+fn long_live(rt: &tokio::runtime::Runtime, op: &Store, disk: &Path, kind: &str, wrong: &mut Vec<String>) {
+    for (what, name) in [("255 x", "x".repeat(251)), ("256 x", "x".repeat(252)), ("255 è", "è".repeat(251)), ("256 è", "è".repeat(252))] {
+        let name = format!("{name}.jpg");
+        let (given, r) = rt.block_on(async {
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let give = async {
+                let mut given = 0;
+                while given < 16 && tx.send(Ok(vec![7; 1 << 20].into())).await.is_ok() {
+                    given += 1;
+                }
+                drop(tx);
+                given
+            };
+            tokio::join!(give, crate::replace::write_replacing(op, &name, 16 << 20, rx, Some(false), None, None))
+        });
+        let there = below(&disk.join("to"));
+        println!("{kind} | {what} | {given} MB of 16 read | {:?} | there {}", r.as_ref().map(drop).map_err(|e| e.0), there.len());
+        let good = match &r {
+            Ok(_) => there == [name.clone()],
+            Err((id, _)) => *id == NAME_NOT_HERE && there.is_empty() && given < 8,
+        };
+        if !good {
+            wrong.push(format!("{kind} {what}"));
+        }
+        let _ = std::fs::remove_file(disk.join("to").join(&name));
+    }
 }
