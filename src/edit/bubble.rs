@@ -45,19 +45,24 @@ const PAD: f32 = 0.4;
 /// The lines of `text` (its own lines broken where a word would go past `width`), in `font`
 /// at `size`, measured with the fonts of `options`.
 pub fn lines(text: &str, size: f32, font: Option<&str>, width: f32, options: &usvg::Options) -> Vec<String> {
+    // Each of its own lines kept by itself (FUMMIS): a letter typed measures the one it is in, not the whole text.
+    static KEPT: Kept = Kept::new(8192);
+    text.lines().flat_map(|own| KEPT.get((own, size, font, width), options, || broken(own, size, font, width, options)).to_vec()).collect()
+}
+
+/// One line of the text typed, broken where a word would go past `width`.
+fn broken(own: &str, size: f32, font: Option<&str>, width: f32, options: &usvg::Options) -> Vec<String> {
     let mut out = Vec::new();
-    for own in text.lines() {
-        let mut line = String::new();
-        for word in own.split_whitespace() {
-            let longer = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
-            if !line.is_empty() && measure(&longer, size, font, options) > width {
-                out.push(std::mem::replace(&mut line, word.to_string()));
-            } else {
-                line = longer;
-            }
+    let mut line = String::new();
+    for word in own.split_whitespace() {
+        let longer = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+        if !line.is_empty() && measure(&longer, size, font, options) > width {
+            out.push(std::mem::replace(&mut line, word.to_string()));
+        } else {
+            line = longer;
         }
-        out.push(line);
     }
+    out.push(line);
     out
 }
 
@@ -67,32 +72,46 @@ thread_local! {
     pub static MEASURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The lines of bubbles kept at most: past them, all go (a text typed adds one a letter).
-const MOST: usize = 512;
+/// Texts already broken into lines, by text, size, font, width and the fonts they are measured with.
+struct Kept {
+    /// How many at most: past them, all go (a text typed adds one a letter).
+    most: usize,
+    lines: OnceLock<Mutex<HashMap<u64, Arc<[String]>>>>,
+}
+
+impl Kept {
+    const fn new(most: usize) -> Kept {
+        Kept { most, lines: OnceLock::new() }
+    }
+
+    /// The lines kept, or those of `make`; never locked while it measures.
+    fn get(&self, (text, size, font, width): (&str, f32, Option<&str>, f32), options: &usvg::Options, make: impl FnOnce() -> Vec<String>) -> Arc<[String]> {
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::hash::DefaultHasher::new();
+            (text, size.to_bits(), font, width.to_bits(), Arc::as_ptr(&options.fontdb) as usize).hash(&mut h);
+            h.finish()
+        };
+        let kept = self.lines.get_or_init(Default::default);
+        if let Some(l) = kept.lock().ok().and_then(|k| k.get(&key).cloned()) {
+            return l;
+        }
+        let l: Arc<[String]> = make().into();
+        if let Ok(mut k) = kept.lock() {
+            if k.len() >= self.most {
+                k.clear();
+            }
+            k.insert(key, l.clone());
+        }
+        l
+    }
+}
 
 /// `lines`, kept for the next frames: `fit` asks for them in every frame and the drawing at every
-/// redraw, and each word is an SVG read by `usvg` (audit 5.13). By text, size, font, width and the
-/// fonts they are measured with.
+/// redraw, and each word is an SVG read by `usvg` (audit 5.13).
 fn lines_kept(text: &str, size: f32, font: Option<&str>, width: f32, options: &usvg::Options) -> Arc<[String]> {
-    static KEPT: OnceLock<Mutex<HashMap<u64, Arc<[String]>>>> = OnceLock::new();
-    let key = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::hash::DefaultHasher::new();
-        (text, size.to_bits(), font, width.to_bits(), Arc::as_ptr(&options.fontdb) as usize).hash(&mut h);
-        h.finish()
-    };
-    let kept = KEPT.get_or_init(Default::default);
-    if let Some(l) = kept.lock().ok().and_then(|k| k.get(&key).cloned()) {
-        return l;
-    }
-    let l: Arc<[String]> = lines(text, size, font, width, options).into();
-    if let Ok(mut k) = kept.lock() {
-        if k.len() >= MOST {
-            k.clear();
-        }
-        k.insert(key, l.clone());
-    }
-    l
+    static KEPT: Kept = Kept::new(512);
+    KEPT.get((text, size, font, width), options, || lines(text, size, font, width, options))
 }
 
 /// How wide a line is drawn.
@@ -278,6 +297,55 @@ mod tests {
             change(&mut b);
             fit(&mut b, &o);
             assert!(measures() > before, "change {i} not measured");
+        }
+    }
+
+    /// FUMMIS: a letter typed measures again the paragraph it is in, not the whole text; the lines are those
+    /// of every paragraph measured anew, and the drawing the same.
+    #[test]
+    fn a_letter_measures_its_paragraph_alone() {
+        let o = options();
+        let measures = || MEASURES.with(|n| n.get());
+        let anew = |text: &str, width: f32| {
+            let mut out = Vec::new();
+            for own in text.lines() {
+                let mut line = String::new();
+                for word in own.split_whitespace() {
+                    let longer = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+                    if !line.is_empty() && measure(&longer, 20.0, None, &o) > width {
+                        out.push(std::mem::replace(&mut line, word.to_string()));
+                    } else {
+                        line = longer;
+                    }
+                }
+                out.push(line);
+            }
+            out
+        };
+        // Made up: 60 paragraphs, one of them empty, one of spaces, some the same.
+        let mut text = (0..60).map(|i| match i {
+            7 => String::new(),
+            8 => "  ".into(),
+            _ => format!("paragraph {} of a text made up", i.max(10)),
+        }).collect::<Vec<_>>().join("\n");
+        let mut b = bubble(150.0, &text, Balloon::Rounded);
+        fit(&mut b, &o);
+        for letter in ["s", "\n", "x", " ", "y"] {
+            text.push_str(letter);
+            b.shape.text_mut().unwrap().push_str(letter);
+            let before = measures();
+            fit(&mut b, &o);
+            let new = measures() - before;
+            assert!(new <= 8, "{letter:?}: {new} lines measured");
+            let width = text_width(150.0, &b.style);
+            let want = anew(&text, width);
+            assert_eq!(lines(&text, 20.0, None, width, &o), want, "{letter:?}");
+            let Shape::Bubble { area, tail, text, font } = &b.shape else { unreachable!() };
+            let (mut drawn, mut plain) = (String::new(), String::new());
+            svg(&mut drawn, (area, *tail), (text, font.as_deref()), &b.style, &o).unwrap();
+            let [r, g, b] = b.style.ink;
+            super::super::render::text(&mut plain, (area.centre, 20.0, area.rot), &want.join("\n"), None, &format!(r#"fill="rgb({r},{g},{b})""#)).unwrap();
+            assert!(drawn.ends_with(&plain), "{letter:?}: drawn otherwise");
         }
     }
 
