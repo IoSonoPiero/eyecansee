@@ -495,6 +495,15 @@ not-replaced-why = { $n ->
    *[other] The files already there could not be moved to the trash: they are unchanged.
         The files to paste stayed where they were.
 }
+in-clear-title = Encryption by Windows not kept
+in-clear-heading = { $n ->
+    [one] 1 file no longer encrypted by Windows
+   *[other] { $n } files no longer encrypted by Windows
+}
+in-clear-why = { $n ->
+    [one] The file it replaced was encrypted, but Windows refused to encrypt the new one.
+   *[other] The files they replaced were encrypted, but Windows refused to encrypt the new ones.
+}
 transfer-copy-stopped = Copy stopped
 transfer-move-stopped = Move stopped
 transfer-links-heading = { $n ->
