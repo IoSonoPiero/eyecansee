@@ -209,10 +209,21 @@ fn bring_back_told(away: &Away, trash: &Trash, half: &Half, rename: fn(&Path, &P
     }
 }
 
+/// `item` to put back at `place`, the path of the file as the app has it (`as_kept`). The Recycle Bin says a
+/// long one with "\\?\", and the call of the `trash` crate that opens its folder takes no such path ("the
+/// parameter is incorrect", Windows 11, 23/12); the same place without it does (LUNANN).
+#[cfg(any(windows, test))]
+fn item_at(item: ::trash::TrashItem, place: &Path) -> ::trash::TrashItem {
+    match (place.parent(), place.file_name()) {
+        (Some(dir), Some(name)) => ::trash::TrashItem { original_parent: dir.into(), name: name.into(), ..item },
+        _ => item,
+    }
+}
+
 /// Windows puts back what its Recycle Bin has.
 #[cfg(windows)]
-fn restore(item: ::trash::TrashItem, _: &Path, _: &Half) -> Result<(), Why> {
-    match ::trash::os_limited::restore_all([item]) {
+fn restore(item: ::trash::TrashItem, place: &Path, _: &Half) -> Result<(), Why> {
+    match ::trash::os_limited::restore_all([item_at(item, place)]) {
         Ok(()) => Ok(()),
         Err(::trash::Error::RestoreCollision { .. }) => Err(Why::Taken),
         Err(e) => Err(Why::Failed(e.to_string())),
@@ -370,6 +381,15 @@ fn same_disk(src: &Path, dest: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// LUNANN: the Recycle Bin says the folder of a file with a long path with "\\?\", which the call that
+    /// puts it back refuses: it is given the place as the app has it. Made-up paths.
+    #[test]
+    fn put_back_at_a_place_without_its_prefix() {
+        let item = ::trash::TrashItem { id: "made-up".into(), name: "x.jpg".into(), original_parent: r"\\?\C:\made-up".into(), time_deleted: 7 };
+        let back = item_at(item, Path::new("made-up-folder/x.jpg"));
+        assert_eq!((back.id, back.name, back.original_parent, back.time_deleted), ("made-up".into(), "x.jpg".into(), PathBuf::from("made-up-folder"), 7));
+    }
 
     /// A file in the `.EyeCanSee-trash` of its folder comes back only to a free place: with an item
     /// there, `Taken` and it stays in the trash; once the place is free, back, and the trash goes.
