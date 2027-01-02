@@ -44,7 +44,7 @@ pub(crate) use aside::{job, jobs_over, left};
 const LARGE: u64 = 8 << 20;
 /// A line older than this is forgotten, in seconds.
 const MAX_AGE: u64 = 30 * 24 * 3600;
-/// With nothing left to tell, a log longer than this begins anew.
+/// A log longer than this, and twice what it was then, begins anew with what it still has to tell.
 const LONG: u64 = 64 << 10;
 /// How long the disk of a folder is taken for the one just asked (`disk_of`). A stick changed meanwhile:
 /// its line tells the other one, and nothing goes.
@@ -91,13 +91,15 @@ struct Log {
     new: bool,
     unsynced: bool,
     len: u64,
+    /// As long as it was when it last began anew.
+    short: u64,
     next: u64,
     /// Those this window is writing.
     live: Vec<Piece>,
     /// Those left, of this window or of others, that wait for their place.
     waiting: Vec<Piece>,
-    /// The jobs of this window on their way, by the number of their line.
-    jobs: Vec<u64>,
+    /// The jobs of this window on their way.
+    jobs: Vec<Aside>,
     /// What jobs that are no more may have left aside, of this window or of others.
     asides: Vec<Aside>,
     /// For `trash::settled`.
@@ -133,7 +135,7 @@ fn now() -> u64 {
 impl Log {
     fn new(dir: PathBuf) -> Self {
         let refused = dir.as_os_str().is_empty();
-        Log { dir, file: None, refused, new: true, unsynced: false, len: 0, next: 0, live: Vec::new(), waiting: Vec::new(), jobs: Vec::new(), asides: Vec::new(), seen: BTreeMap::new() }
+        Log { dir, file: None, refused, new: true, unsynced: false, len: 0, short: 0, next: 0, live: Vec::new(), waiting: Vec::new(), jobs: Vec::new(), asides: Vec::new(), seen: BTreeMap::new() }
     }
 
     /// The file made and locked, unless it is already; `false` where it cannot be.
@@ -204,19 +206,34 @@ impl Log {
     fn done(&mut self, n: u64) {
         self.live.retain(|p| p.n != n);
         self.waiting.retain(|p| p.n != n);
-        self.jobs.retain(|j| *j != n);
+        self.jobs.retain(|j| j.n != n);
         self.asides.retain(|a| a.n != n);
-        if self.live.is_empty() && self.waiting.is_empty() && self.jobs.is_empty() && self.asides.is_empty() && self.len >= LONG
-            && let Some((held, _)) = &self.file
-        {
-            let mut file: &File = held;
-            if file.set_len(0).and_then(|()| file.seek(SeekFrom::Start(0))).is_ok() {
-                self.len = 0;
-                self.unsynced = true;
-                return;
-            }
+        if self.len >= LONG.max(2 * self.short) && self.anew() {
+            return;
         }
         self.write(&Line::Done(n));
+    }
+
+    /// The log written again from its start, with what it still has to tell alone; `false`: it could not be.
+    /// The lines are those of before, in their order, over the old ones, and the rest is cut off only then:
+    /// closed by force in between, what was over still is, as no line is left without the one after it that
+    /// says so, and what was not is still told.
+    fn anew(&mut self) -> bool {
+        let pieces = self.live.iter().chain(&self.waiting).map(|p| (p.n, serde_json::to_vec(&Line::Piece(p.clone()))));
+        let asides = self.jobs.iter().chain(&self.asides).map(|a| (a.n, serde_json::to_vec(&Line::Aside(a.clone()))));
+        let mut lines: Vec<(u64, Vec<u8>)> = pieces.chain(asides).filter_map(|(n, line)| Some((n, line.ok()?))).collect();
+        lines.sort_unstable_by_key(|(n, _)| *n);
+        let text: Vec<u8> = lines.into_iter().flat_map(|(_, line)| line.into_iter().chain(*b"\n")).collect();
+        let Some((held, _)) = &self.file else { return false };
+        let (mut file, len): (&File, _) = (held, text.len() as u64);
+        let written = file.seek(SeekFrom::Start(0)).and_then(|_| file.write_all(&text)).and_then(|()| file.set_len(len));
+        if let Err(e) = written {
+            log!("job log: not written anew: {e}");
+            let _ = file.seek(SeekFrom::Start(self.len));
+            return false;
+        }
+        (self.len, self.short, self.unsynced) = (len, len, true);
+        true
     }
 
     fn live(&self, (place, path): &(String, String)) -> Option<Piece> {

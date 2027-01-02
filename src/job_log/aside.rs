@@ -101,7 +101,7 @@ pub(super) fn write_down(log: &Mutex<Log>, place: &str, path: &str, runs: bool) 
     let aside = log.written(aside)?;
     let n = aside.n;
     match runs {
-        true => log.jobs.push(n),
+        true => log.jobs.push(aside),
         false => log.asides.push(aside),
     }
     Some(n)

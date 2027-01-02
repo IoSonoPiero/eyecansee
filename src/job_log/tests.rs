@@ -461,26 +461,54 @@ fn a_job_let_go_of_as_the_window_closes_keeps_its_line() {
     assert_eq!(lines(), 2);
 }
 
-/// With nothing left to tell a long log begins anew; with something, it goes on.
+/// REGCRESCE: a long log begins anew, also while something waits, which it still tells after a start.
 #[test]
 fn a_long_log_begins_anew() {
     let w = World::new("long");
     let window = w.window();
+    let path = |name: &str| w.file(name).to_str().unwrap().to_string();
     w.making(&window, HIDDEN, "a.jpg");
-    while lock(&window).len < LONG {
-        w.making(&window, ".b.jpg.eyecansee-paste-0123abcd", "b.jpg");
+    aside::write_down(&window, "", &path("b.jpg"), true).unwrap();
+    let mut written = 0;
+    while written < 4 * LONG {
+        let before = lock(&window).len;
+        write_down(&window, String::new(), path(".c.jpg.eyecansee-paste-0123abcd"), path("c.jpg"), Some(4));
+        written += lock(&window).len - before;
         let n = lock(&window).live[1].n;
         lock(&window).done(n);
     }
-    let path = lock(&window).file.as_ref().unwrap().1.clone();
-    assert!(path.metadata().unwrap().len() >= LONG);
-    lock(&window).done(0);
-    assert_eq!((path.metadata().unwrap().len(), lock(&window).len), (0, 0));
-    w.making(&window, HIDDEN, "a.jpg");
+    let log = lock(&window).file.as_ref().unwrap().1.clone();
+    let len = log.metadata().unwrap().len();
+    assert!(len < 2 * LONG, "{len} bytes");
+    assert_eq!(len, lock(&window).len);
     drop(window);
-    std::fs::remove_file(w.file(".b.jpg.eyecansee-paste-0123abcd")).unwrap();
-    w.started_and_looked();
+    let window = w.started();
+    assert_eq!((waiting(&window), lock(&window).asides.len()), (1, 1));
+    look_here(&window, |_| true, Instant::now());
     assert_eq!(w.names(), [""; 0]);
+}
+
+/// Closed by force as it begins anew, the old lines not cut off yet: what was over does not come back, and what
+/// waits is still told, once.
+#[test]
+fn a_log_begun_anew_halfway_tells_the_same() {
+    let w = World::new("halfway");
+    let window = w.window();
+    let over = ".b.jpg.eyecansee-paste-0123abcd";
+    w.making(&window, over, "b.jpg");
+    w.making(&window, HIDDEN, "a.jpg");
+    lock(&window).done(0);
+    let path = lock(&window).file.as_ref().unwrap().1.clone();
+    let before = std::fs::read(&path).unwrap();
+    assert!(lock(&window).anew());
+    let after = std::fs::read(&path).unwrap();
+    assert!(!after.is_empty() && after.len() < before.len());
+    drop(window);
+    std::fs::write(&path, [&after[..], &before[after.len()..]].concat()).unwrap();
+    let window = w.started();
+    assert_eq!(waiting(&window), 1);
+    look_here(&window, |_| true, Instant::now());
+    assert_eq!(w.names(), [over]);
 }
 
 /// DUENOMIWIN: on a FAT or exFAT disk Windows does not say whether two names are of the same bytes, as a disk
