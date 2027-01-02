@@ -891,6 +891,33 @@ pub(crate) mod tests {
         assert!(dir.join("a.png").exists());
     }
 
+    /// R03.3: another place opened during the drag, and the pointer then taken out of the window: the
+    /// system is given nothing, which would be the files of the same paths of the new place. Back in
+    /// the place it began in, the drag goes out as any other.
+    #[test]
+    #[cfg_attr(windows, ignore = "the app without a screen not tried on Windows yet")]
+    fn nothing_goes_out_of_a_place_left_meanwhile() {
+        if own_folder("drag::tests::nothing_goes_out_of_a_place_left_meanwhile") {
+            return;
+        }
+        let dir = folder("drag-out-place-left", &["a.png"]);
+        let mut h = Harness::new(&dir);
+        h.until(|a| a.files().len() == 1, "the folder listed");
+        h.frame(Vec::new());
+        h.app.drag.out_test = Some(Vec::new());
+        let from = cells(&h)[0].center();
+        drag_to(&mut h, from, from + vec2(40.0, 0.0));
+        // A made-up place, which has the same paths.
+        let base = std::mem::replace(&mut h.app.base, "made-up:/".into());
+        let out = vec![Event::PointerMoved(Pos2::new(1300.0, 300.0))];
+        h.frame(out.clone());
+        assert!(h.app.drag.out_test.as_ref().is_some_and(Vec::is_empty) && h.app.drag.handed.is_none(), "files of the new place handed over");
+        assert!(h.app.drag.now.is_some(), "the drag ended by itself");
+        h.app.base = base;
+        h.frame(out);
+        assert_eq!(h.app.drag.out_test, Some(vec![dir.join("a.png")]));
+    }
+
     /// #362, between places: photos of a server dragged onto a folder of this computer in the left
     /// panel. Without keys they are copied (another device) and stay on the server; with Shift
     /// moved: the server deletes its own, which leaves the grid.
