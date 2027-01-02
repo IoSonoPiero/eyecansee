@@ -1,9 +1,19 @@
 //! The size and the date of one file (`Store::stamp`).
 
 use super::Server;
+use crate::source::stamp::{Listed, Stamp};
 use crate::source::{Error, NOT_FOUND};
 
 impl Server {
+    /// `names`, each with the size and the date of that listing (`Store::listed`).
+    pub(crate) async fn listed(&self, dir: &str) -> Result<Vec<Listed>, Error> {
+        let listed = |(name, a): (String, russh_sftp::protocol::FileAttributes)| {
+            let stamp = Stamp { size: a.size, modified: a.mtime.map(|t| t.to_string()).unwrap_or_default() };
+            (name, a.file_type().is_dir(), stamp)
+        };
+        Ok(self.entries(dir).await?.into_iter().map(listed).collect())
+    }
+
     pub(crate) async fn size_and_date(&self, path: &str) -> Result<(u64, String), Error> {
         let a = self.stat(path).await?;
         Ok((a.size.unwrap_or(0), a.mtime.map(|t| t.to_string()).unwrap_or_default()))

@@ -46,6 +46,144 @@ async fn pasted((op, base, path, cut): (&Store, &str, &str, bool), (to, to_base,
     p.not_replaced.into_inner().unwrap().into_iter().map(|(_, dest, e)| (dest, e.0)).collect()
 }
 
+/// `path` of `op` copied or moved into `dir` of `to`, as the app does it: the question, `change` while it is open, then
+/// the answer Replace. As `pasted`.
+async fn answered_after((op, base, path, cut): (&Store, &str, &str, bool), (to, to_base, dir): (&Store, &str, &str), replaced: Replaced, change: impl FnOnce()) -> Vec<(String, &'static str)> {
+    let clip = Clip { op: op.clone(), base: base.into(), paths: vec![path.into()], cut, text: String::new() };
+    let (found, question) = question(&clip, to, to_base, dir).await.unwrap();
+    assert_eq!(found.len(), 1, "{path} into {dir}: asked about");
+    change();
+    let p = Progress { replaced, question, ..Default::default() };
+    let (_, r) = run(&clip, to, to_base, dir, &HashMap::from([(path.to_string(), Choice::Replace)]), &p).await;
+    r.unwrap_or_else(|e| panic!("{path} into {dir}: {e:?}"));
+    p.not_replaced.into_inner().unwrap().into_iter().map(|(_, dest, e)| (dest, e.0)).collect()
+}
+
+/// INCSOSDOM on a phone: the file there changed while the question is open stays, copied or moved over, from this
+/// computer or from the phone; one left alone is replaced.
+#[test]
+fn incsosdom_on_a_phone() {
+    use Meanwhile::*;
+    let mut v = Virtual::new("question");
+    let cases: Vec<_> = [("pc", false), ("pc", true), ("phone/DCIM", true)].into_iter().flat_map(|(from, cut)| [Nothing, Written, AsLong].map(|m| (from, cut, m))).collect();
+    for (n, (from, ..)) in cases.iter().enumerate() {
+        write(v.root.join(from).join(format!("{n}.jpg")), OURS);
+        write(v.root.join(format!("phone/Pictures/{n}.jpg")), BEFORE);
+    }
+    let (phone, pc, rt) = (v.open(), disk(&v.root.join("pc")), rt());
+    for (n, (from, cut, meanwhile)) in cases.into_iter().enumerate() {
+        let (case, name) = (format!("from {from}, cut {cut}, {meanwhile:?}"), format!("{n}.jpg"));
+        let file = v.root.join("phone/Pictures").join(&name);
+        let now = [OURS.to_vec(), AFTER.to_vec(), BEFORE.to_ascii_uppercase()][meanwhile as usize].clone();
+        let change = || {
+            if meanwhile != Nothing {
+                std::fs::write(&file, &now).unwrap();
+                crate::source::set_modified(&file, std::time::SystemTime::now() + std::time::Duration::from_secs(100)).unwrap();
+            }
+        };
+        let source = match from {
+            "pc" => (&pc, "test-pc://", name.clone()),
+            _ => (&phone, "mtp://test/", format!("Internal storage/DCIM/{name}")),
+        };
+        let kept = rt.block_on(answered_after((source.0, source.1, &source.2, cut), (&phone, "mtp://test/", "Internal storage/Pictures/"), Replaced::Trash, change));
+        let original = v.read(&format!("{from}/{name}")).is_some();
+        let told = if meanwhile == Nothing { Vec::new() } else { vec![(format!("Internal storage/Pictures/{name}"), CHANGED)] };
+        assert_eq!((kept, std::fs::read(&file).unwrap(), original), (told, now, !cut || meanwhile != Nothing), "{case}");
+    }
+}
+
+/// INCSOSDOM on an FTP server: with MLSD, whose dates tell a file as long as it was. Nothing is asked of each file for
+/// it: of `a.jpg` only whether capitals count there, as before.
+#[test]
+fn incsosdom_on_ftp() {
+    use crate::ftp::tests::fake;
+    let dir = folder("question-ftp");
+    write(dir.join("pc/a.jpg"), OURS);
+    let (target, seen) = fake::start();
+    let (server, pc, rt) = (Store::Ftp(crate::ftp::Server::shared(target)), disk(&dir.join("pc")), rt());
+    let to = |dir| (&server, "ftp://test/", dir);
+    let asked = || {
+        let asked = std::mem::take(&mut *seen.asked.lock().unwrap());
+        assert_eq!(asked, ["SIZE /loop/a.jpg", "SIZE /loop/A.JPG"], "asked with the question");
+    };
+    assert_eq!(rt.block_on(answered_after((&pc, "test-pc://", "a.jpg", false), to("loop/"), Replaced::Trash, asked)), []);
+    assert_eq!(rt.block_on(server.read("loop/a.jpg")).unwrap(), OURS, "left alone, not replaced");
+    *seen.disk.lock().unwrap() = Some(dir.join("server"));
+    seen.disk_dated.store(true, Ordering::SeqCst);
+    for after in [AFTER.to_vec(), BEFORE.to_ascii_uppercase()] {
+        for cut in [false, true] {
+            let file = dir.join("server/a.jpg");
+            write(file.clone(), BEFORE);
+            let change = || {
+                std::fs::write(&file, &after).unwrap();
+                crate::source::set_modified(&file, std::time::SystemTime::now() + std::time::Duration::from_secs(100)).unwrap();
+            };
+            let kept = rt.block_on(answered_after((&pc, "test-pc://", "a.jpg", cut), to("disk/"), Replaced::Trash, change));
+            assert_eq!((kept, std::fs::read(&file).unwrap()), (vec![("disk/a.jpg".to_string(), CHANGED)], after.clone()), "cut {cut}");
+            assert!(dir.join("pc/a.jpg").is_file(), "cut {cut}: the original");
+        }
+    }
+    let sent: Vec<_> = seen.stors.lock().unwrap().iter().filter(|s| s.contains("/disk/")).cloned().collect();
+    assert!(sent.is_empty(), "sent for nothing: {sent:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// INCSOSDOM on an SFTP server, where the file has another date, as long as it was.
+#[test]
+fn incsosdom_on_sftp() {
+    let dir = folder("question-sftp");
+    for (from, cut, changed) in [("pc", false, false), ("pc", false, true), ("pc", true, true), ("server", true, false), ("server", true, true)] {
+        let case = format!("from {from}, cut {cut}, changed {changed}");
+        write(dir.join("b.jpg"), OURS);
+        rt().block_on(async {
+            let (server, world) = crate::sftp::tests::fake::start(&[]).await;
+            world.trash.store(true, Ordering::SeqCst);
+            let (server, pc) = (Store::Sftp(server), disk(&dir));
+            let on_server = format!("up/{TRASH_DIR}/b.jpg");
+            server.write_chunks("up/b.jpg", BEFORE.len() as u64, crate::replace::whole(BEFORE)).await.unwrap();
+            server.write_chunks(&on_server, OURS.len() as u64, crate::replace::whole(OURS)).await.unwrap();
+            let source = if from == "pc" { (&pc, "test-pc://", "b.jpg", cut) } else { (&server, "sftp://test/", on_server.as_str(), cut) };
+            let change = || {
+                if changed {
+                    world.dates.lock().unwrap().insert("/up/b.jpg".into(), 1_700_000_100);
+                }
+            };
+            let kept = answered_after(source, (&server, "sftp://test/", "up/"), Replaced::Trash, change).await;
+            let (there, original) = (world.wrote("b.jpg").unwrap_or_default(), source.0.exists(source.2).await);
+            let (told, now) = if changed { (vec![("up/b.jpg".to_string(), CHANGED)], BEFORE) } else { (Vec::new(), OURS) };
+            assert_eq!((kept, there, original), (told, now.to_vec(), !cut || changed), "{case}");
+        });
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// INCSOSDOM on this computer: deleted for good, the file changed while the question is open stays, and so the `.xmp`
+/// that was there, its photo replaced; where there is a trash it goes there, as any other replaced.
+#[test]
+fn incsosdom_on_this_computer() {
+    let dir = folder("question-disk");
+    let op = disk(&dir);
+    for (how, changed, stays) in [(Replaced::Deleted, "a.jpg", true), (Replaced::Deleted, "a.xmp", true), (Replaced::Into(Deletion::TrashFolder), "a.jpg", false)] {
+        let case = format!("{how:?}, {changed}");
+        let _ = std::fs::remove_dir_all(dir.join("to"));
+        for name in ["a.jpg", "a.xmp"] {
+            write(dir.join("from").join(name), OURS);
+            write(dir.join("to").join(name), BEFORE);
+        }
+        let file = dir.join("to").join(changed);
+        let kept = rt().block_on(answered_after((&op, "x", "from/a.jpg", false), (&op, "x", "to/"), how, || std::fs::write(&file, AFTER).unwrap()));
+        let (told, now) = if stays { (vec![(format!("to/{changed}"), CHANGED)], AFTER) } else { (Vec::new(), OURS) };
+        assert_eq!((kept, std::fs::read(&file).unwrap()), (told, now.to_vec()), "{case}");
+        if changed == "a.xmp" {
+            assert_eq!(std::fs::read(dir.join("to/a.jpg")).unwrap(), OURS, "{case}: the photo");
+        }
+        if !stays {
+            assert_eq!(std::fs::read(dir.join("to").join(TRASH_DIR).join(changed)).unwrap(), AFTER, "{case}: in the trash");
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// What happens to the file there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Meanwhile {

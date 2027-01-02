@@ -204,6 +204,11 @@ pub(super) async fn file(clip: &Clip, src: &str, (to, dest, mut existed): (&Stor
         log!("move: {src:?} not moved by the phone, copied");
         existed = Some(there);
     }
+    let asked = asked::of(dest, p);
+    // Known already to be another file than the one asked about: not sent whole to a phone or a server to be thrown away.
+    if asked.changed() && to.local_file(dest).is_none() {
+        asked.still(dest, to.stamp(dest)).await.map_err(Fail::Stop)?;
+    }
     let dated = clip.cut && same_phone(clip, to) && p.dates.of(src).is_some();
     let never = Arc::new(AtomicBool::new(false));
     let cancel = if way.follows { &never } else { &p.cancel };
@@ -214,7 +219,7 @@ pub(super) async fn file(clip: &Clip, src: &str, (to, dest, mut existed): (&Stor
             false => copy_until(&clip.op, src, (to, dest, existed), size, cancel, p).await,
         }
     };
-    let went = Box::pin(given(asked::of(dest, p).0, went)).await;
+    let went = Box::pin(given(asked.0, went)).await;
     if went.is_ok() {
         asked::replaced(dest, p);
     }

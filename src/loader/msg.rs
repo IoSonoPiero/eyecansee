@@ -53,9 +53,9 @@ pub enum Msg {
     /// New folder made (its path).
     MadeFolder(String, Result<(), source::Error>),
     /// The folder of the paste destination (`Dest::home` asked) and the items whose name is
-    /// already there (to ask about), each with the name of the item there, or an error, for the
-    /// check numbered so (`file_dialogs::PASTE_CHECK`).
-    PasteCheck(u64, Result<(String, Vec<(String, String)>), source::Error>),
+    /// already there (to ask about), each with the name of the item there, and those files as they are
+    /// now (`transfer::question`), or an error, for the check numbered so (`file_dialogs::PASTE_CHECK`).
+    PasteCheck(u64, Result<(String, Vec<(String, String)>, crate::transfer::AsListed), source::Error>),
     /// End of a copy or move: source items that went away, outcome.
     Pasted(Vec<String>, Result<(), source::Error>),
     /// Copies left to the phone after Cancel, removed or found cut short when the phone was

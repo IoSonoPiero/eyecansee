@@ -120,7 +120,7 @@ impl App {
         let check = PASTE_CHECK.fetch_add(1, Ordering::Relaxed) + 1;
         loader.paste_check(clip.clone(), to.clone(), check);
         let dir = to.dir.clone();
-        self.paste_ask = Some(PasteAsk { dir, conflicts: None, choices: HashMap::new(), all: false, what: Some((clip, to)), dropped });
+        self.paste_ask = Some(PasteAsk { dir, conflicts: None, files: HashMap::new(), choices: HashMap::new(), all: false, what: Some((clip, to)), dropped });
     }
 
     fn start_paste(&mut self, ask: PasteAsk) {
@@ -145,7 +145,7 @@ impl App {
         }
         let Some(loader) = &self.loader else { return };
         // A file replaced on this computer goes to the trash, and Undo brings it back (#377).
-        let progress = Arc::new(transfer::Progress { replaced: crate::replaced::Replaced::Trash, ..Default::default() });
+        let progress = Arc::new(transfer::Progress { replaced: crate::replaced::Replaced::Trash, question: ask.files, ..Default::default() });
         loader.paste(clip.clone(), to.clone(), choices, progress.clone());
         self.transfer = Some((progress, clip.cut, to.base, to.dir));
         // A move dropped elsewhere takes its items out of the grid at its end (`moved_away`).
@@ -723,6 +723,8 @@ pub(crate) struct PasteAsk {
     pub(crate) dir: String,
     /// Still to ask, each with the name of the item in the way; `None` until the loader has looked.
     pub(crate) conflicts: Option<Vec<(String, String)>>,
+    /// The files in the way, as they were when the loader looked (`transfer::question`).
+    pub(crate) files: transfer::AsListed,
     pub(crate) choices: HashMap<String, transfer::Choice>,
     /// "Apply to all".
     pub(crate) all: bool,
@@ -1124,13 +1126,15 @@ mod tests {
         let ctx = h.ctx.clone();
         h.app.clip(&ctx, Some(a), false);
         let into = format!("{}b/", h.app.dir);
-        h.app.tx.send(crate::loader::Msg::PasteCheck(0, Ok((String::new(), Vec::new())))).unwrap();
+        h.app.tx.send(crate::loader::Msg::PasteCheck(0, Ok((String::new(), Vec::new(), Default::default())))).unwrap();
         h.app.paste(Some(into.clone()));
         // The question, or the paste that started without it.
         h.until(|a| a.paste_ask.as_ref().is_some_and(|p| p.conflicts.is_some()) || !matches!(a.files_undo.last, crate::file_undo::Last::Nothing), "the check of the paste answered");
         assert_eq!(std::fs::read(dir.join("b/a.png")).unwrap(), b"there before", "b/a.png replaced without a question");
         let asked = h.app.paste_ask.as_ref().and_then(|p| p.conflicts.clone());
         assert_eq!(asked, Some(vec![(format!("{}a.png", h.app.dir), "a.png".to_string())]), "the name taken in b/ not asked about");
+        let size = h.app.paste_ask.as_ref().and_then(|p| p.files.get("a.png")?.size);
+        assert_eq!(size, Some(b"there before".len() as u64), "b/a.png as the question found it (INCSOSDOM)");
         assert!(h.app.transfer.is_none(), "the paste started");
     }
 
@@ -1180,7 +1184,7 @@ mod tests {
         let a = h.app.files().iter().find(|f| f.path.ends_with("a.png")).unwrap().path.clone();
         let ctx = h.ctx.clone();
         h.app.clip(&ctx, Some(a), false);
-        h.app.paste_ask = Some(crate::PasteAsk { dir: format!("{}b/", h.app.dir), conflicts: Some(Vec::new()), choices: Default::default(), all: false, what: None, dropped: false });
+        h.app.paste_ask = Some(crate::PasteAsk { dir: format!("{}b/", h.app.dir), conflicts: Some(Vec::new()), files: Default::default(), choices: Default::default(), all: false, what: None, dropped: false });
         h.frame(Vec::new());
         h.until(|app| app.transfer.is_none(), "the paste ended");
         assert_eq!(std::fs::read(dir.join("b/a.png")).unwrap(), b"there before", "b/a.png replaced without an answer");

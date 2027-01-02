@@ -7,6 +7,7 @@ use suppaftp::{FtpError, Status};
 
 use super::listing::{Item, fact};
 use super::{Conn, Server, abs, after, error, waited};
+use crate::source::stamp::{Listed, Stamp};
 use crate::source::{Error, SILENT, name, parent};
 
 /// The dates (Unix seconds) of the items of the last `FOLDERS` folders listed, by name, the last
@@ -24,6 +25,14 @@ impl Server {
         all.retain(|(d, _)| d != dir);
         all.push_front((dir.to_string(), dates));
         all.truncate(FOLDERS);
+    }
+
+    /// `names`, each with the size and the date of that listing (`Store::listed`).
+    pub(crate) async fn listed(&self, dir: &str) -> Result<Vec<Listed>, Error> {
+        let items = self.entries(dir).await?;
+        self.saw_dates(dir, &items);
+        let stamp = |f: &Item| Stamp { size: Some(f.size), modified: f.seconds().map(|s| s.to_string()).unwrap_or_default() };
+        Ok(items.into_iter().map(|f| (f.name.clone(), f.dir, stamp(&f))).collect())
     }
 
     /// The date the grid shows of the file `path`, where one of the last listings had it.

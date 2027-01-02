@@ -454,20 +454,26 @@ impl Phone {
 
     /// `names`, each with whether it is a folder, from the same listing (`Store::entries`).
     pub async fn kinds(&self, dir: &str) -> Result<Vec<(String, bool)>, Error> {
+        Ok(self.stamps(dir).await?.into_iter().map(|(name, folder, _)| (name, folder)).collect())
+    }
+
+    /// `kinds`, each with the size and the date of that listing (`Store::listed`); a storage has none.
+    pub(crate) async fn stamps(&self, dir: &str) -> Result<Vec<source::stamp::Listed>, Error> {
+        let stamp = |size, modified| source::stamp::Stamp { size, modified };
         // An object of someone else told before this listing: the folder read now stays read whole.
         self.settle();
         #[cfg(test)]
         cache::LISTED.with(|n| n.set(n.get() + 1));
         if dir.is_empty() {
-            return Ok(self.storages().await?.iter().map(|(n, _)| (n.clone(), true)).collect());
+            return Ok(self.storages().await?.iter().map(|(n, _)| (n.clone(), true, stamp(None, String::new()))).collect());
         }
         let (storage, handle) = self.locate(dir).await?;
         cache::read(dir);
         let t = std::time::Instant::now();
         let objects = self.queued("names", dir, self.children(dir, &storage, handle)).await.map_err(error)?;
         self.read_whole(dir, t.elapsed());
-        let named = |o: mtp_rs::mtp::ObjectInfo| (o.is_folder(), o.filename);
-        Ok(objects.into_iter().map(named).map(|(folder, name)| (name, folder)).collect())
+        let listed = |o: mtp_rs::mtp::ObjectInfo| (o.is_folder(), stamp(Some(o.size), o.modified.map(phone_modified).unwrap_or_default()), o.filename);
+        Ok(objects.into_iter().map(listed).map(|(folder, stamp, name)| (name, folder, stamp)).collect())
     }
 
     /// `move_into`, with the item and its storage kept in `renamed` once renamed in place.

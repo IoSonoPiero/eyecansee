@@ -560,17 +560,17 @@ impl App {
         }
     }
 
-    fn on_paste_check(&mut self, check: u64, r: Result<(String, Vec<(String, String)>), source::Error>) {
+    fn on_paste_check(&mut self, check: u64, r: Result<(String, Vec<(String, String)>, crate::transfer::AsListed), source::Error>) {
         // A check of a paste no longer open, or asked before the one open: not about this one.
         if self.paste_ask.is_none() || !crate::file_dialogs::paste_check_wanted(check) {
             log!("paste: the answer of an older check dropped");
             return;
         }
         match r {
-            Ok((dir, conflicts)) => {
+            Ok((dir, conflicts, files)) => {
                 log!("paste: {} names taken", conflicts.len());
                 if let Some(ask) = &mut self.paste_ask {
-                    (ask.dir, ask.conflicts) = (dir, Some(conflicts));
+                    (ask.dir, ask.conflicts, ask.files) = (dir, Some(conflicts), files);
                 }
             }
             Err((id, detail)) => {
