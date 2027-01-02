@@ -1,26 +1,53 @@
 //! What a folder holds, each link with what it leads to: the listings. Split from `ftp.rs` on
 //! 2027-01-02.
 
-use super::Server;
+use suppaftp::{FtpError, Status};
+
 use super::listing::Item;
+use super::{Conn, Server, abs, after, error, waited};
 use crate::source::{Error, Listing};
 
+/// Whether `e` is the server's own no, not an answer that never came: 421 is a connection closing, as
+/// for `broken`.
+fn refused(e: &FtpError) -> bool {
+    matches!(e, FtpError::UnexpectedResponse(r) if r.status != Status::NotAvailable)
+}
+
 impl Server {
+    /// Whether `path` is a folder (CWD), a link followed. An error where no answer came, on a new
+    /// connection neither, or none could be made: whoever asks stops too, and no link to a folder is
+    /// taken for a file (audit 0.80.0 E.56, FTPCOL; on SFTP `Server::answer`).
+    pub(super) async fn told_dir(&self, path: &str) -> Result<bool, Error> {
+        with!(self, path, |c| match c.s.cwd(abs(path)).await {
+            Err(e) if refused(&e) => Ok(false),
+            r => r.map(|()| true),
+        })
+    }
+
+    /// What the server answers of the size of `path` (SIZE), a no too, as an answer that is no number;
+    /// the error outside as for `told_dir`.
+    pub(super) async fn told_size(&self, path: &str) -> Result<Result<u64, Error>, Error> {
+        with!(self, path, |c| match c.s.size(abs(path)).await {
+            Err(e) if refused(&e) || matches!(e, FtpError::BadResponse) => Ok(Err(error(e, path, &self.label()))),
+            r => r.map(|n| Ok(n as u64)),
+        })
+    }
+
     /// Is this entry a folder? A symlink is followed.
-    pub(super) async fn entry_is_dir(&self, path: &str, f: &Item) -> bool {
-        if f.link { self.is_dir(path).await } else { f.dir }
+    pub(super) async fn entry_is_dir(&self, path: &str, f: &Item) -> Result<bool, Error> {
+        if f.link { self.told_dir(path).await } else { Ok(f.dir) }
     }
 
     /// The size of a file listed: of a link to a file the size of the file, asked (SIZE), not
     /// the length of the path the link holds, which the listing gives (a copy would be cut short).
-    async fn file_size(&self, path: &str, f: &Item) -> u64 {
+    async fn file_size(&self, path: &str, f: &Item) -> Result<u64, Error> {
         if !f.link {
-            return f.size;
+            return Ok(f.size);
         }
-        self.size(path).await.unwrap_or_else(|e| {
+        Ok(self.told_size(path).await?.unwrap_or_else(|e| {
             log!("ftp: size of the link {path:?} not known: {e:?}");
             f.size
-        })
+        }))
     }
 
     pub async fn list(&self, dir: &str) -> Result<Listing, Error> {
@@ -29,8 +56,8 @@ impl Server {
         self.saw_dates(dir, &items);
         for f in items {
             let at = format!("{dir}{}", f.name);
-            let is_dir = self.entry_is_dir(&at, &f).await;
-            let size = if is_dir { f.size } else { self.file_size(&at, &f).await };
+            let is_dir = self.entry_is_dir(&at, &f).await?;
+            let size = if is_dir { f.size } else { self.file_size(&at, &f).await? };
             let path = format!("{at}{}", if is_dir { "/" } else { "" });
             let modified = f.seconds().map(|s| s.to_string()).unwrap_or_default();
             if f.link {
@@ -63,7 +90,7 @@ impl Server {
     pub async fn kinds(&self, dir: &str) -> Result<Vec<(String, bool)>, Error> {
         let mut kinds = Vec::new();
         for f in self.entries(dir).await? {
-            let folder = self.entry_is_dir(&format!("{dir}{}", f.name), &f).await;
+            let folder = self.entry_is_dir(&format!("{dir}{}", f.name), &f).await?;
             kinds.push((f.name, folder));
         }
         Ok(kinds)

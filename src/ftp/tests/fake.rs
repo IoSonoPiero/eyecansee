@@ -134,6 +134,7 @@
 //! - `/nosize/`, as a server without SIZE (Q57 of 4/12): SIZE of anything there is "502 not
 //!   implemented"; it lists `b.jpg` and `two/`. So in `/nosize-xmp/` (SIDFTP): `s.jpg` and `big.jpg`,
 //!   each with its `.xmp`, whose contents a test sends;
+//! - whatever the folder, a server that stops at a command (`Seen::stops`, FTPCOL);
 //! - for the pool of connections (audit 2.31): the SIZE of `/hang-up.jpg` is answered, then the
 //!   server closes the connection, as one closes an idle connection after its time; the SIZE of
 //!   `/mute.jpg` closes it without an answer; the SIZE of `/meet.jpg` is answered only once the
@@ -697,6 +698,15 @@ enum Fault {
     Gone,
 }
 
+/// What a server does in place of an answer (`Seen::stops`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stop {
+    /// Nothing, the connection left open.
+    Silent,
+    /// It closes the connection, and lets no new one in (`Seen::gone`).
+    Gone,
+}
+
 /// An item as `ITEMS` has it: its real folder and its name.
 type Key = (String, String);
 
@@ -747,6 +757,8 @@ pub struct Seen {
     pub deles: Mutex<Vec<String>>,
     /// QUIT is never answered.
     pub no_bye: std::sync::atomic::AtomicBool,
+    /// The command (SIZE or CWD) that is not answered, and what happens instead (FTPCOL).
+    pub stops: Mutex<Option<(&'static str, Stop)>>,
     /// Every folder listed as ProFTPD lists it, "." and ".." too (`fake/proftpd.rs`), as a server
     /// whose listings tell a link from a folder (B2C, 19/12).
     pub tells: std::sync::atomic::AtomicBool,

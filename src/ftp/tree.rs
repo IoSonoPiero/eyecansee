@@ -29,7 +29,7 @@ use std::time::SystemTime;
 use super::asked::alone;
 use super::listing::{self, Dots, Item};
 use super::{Conn, Server, after, error, stopped};
-use crate::source::{Error, NOT_FOUND, SILENT, name, parent};
+use crate::source::{Error, NOT_FOUND, name, parent};
 
 /// A folder of a listing told by `unique` (`by_unique`): a link for sure, or one that cannot be
 /// told from a link; or by LIST, on a server that lists every link as one (`told_by`): a folder.
@@ -446,7 +446,7 @@ impl Server {
         let mut links = Vec::new();
         for f in self.entries(dir).await?.into_iter().filter(|f| f.link) {
             let path = format!("{dir}{}", f.name);
-            if self.entry_is_dir(&path, &f).await {
+            if self.entry_is_dir(&path, &f).await? {
                 links.push(format!("{path}/"));
             }
         }
@@ -461,12 +461,12 @@ impl Server {
     /// The size of a file to copy whole: of a link the size of the file it leads to, asked (SIZE),
     /// an error where the server does not say it. Asked too for one so small that it could be a
     /// link and that LIST did not show (a hidden name): there an answer refused leaves the size
-    /// of the listing.
-    async fn whole_size(&self, path: &str, f: &Item) -> Result<u64, Error> {
+    /// of the listing. The error outside: no answer came (`told_dir`).
+    async fn whole_size(&self, path: &str, f: &Item) -> Result<Result<u64, Error>, Error> {
         if !f.link && (f.listed || f.size > listing::LINK_SIZE) {
-            return Ok(f.size);
+            return Ok(Ok(f.size));
         }
-        self.size(path).await.or_else(|e| if f.link { Err(e) } else { Ok(f.size) })
+        Ok(self.told_size(path).await?.or_else(|e| if f.link { Err(e) } else { Ok(f.size) }))
     }
 
     /// Everything below a folder, hidden items and EyeCanSee's trash folders too
@@ -502,7 +502,7 @@ impl Server {
             let told = by_unique(&items, &seen);
             for f in &items {
                 let path = format!("{d}{}", f.name);
-                if self.entry_is_dir(&path, f).await {
+                if self.entry_is_dir(&path, f).await? {
                     if f.link || told.contains_key(f.name.as_str()) {
                         left_out(p, &path);
                     } else {
@@ -516,9 +516,8 @@ impl Server {
                             p.last.dated(&path, date);
                         }
                     }
-                    match self.whole_size(&path, f).await {
+                    match self.whole_size(&path, f).await? {
                         Ok(size) => found.push((path, size)),
-                        Err(e) if e.0 == SILENT => return Err(e),
                         // Never copied by the size of the link: it could be cut there without a
                         // word, and a move would then delete the link (23/12, FTPLF).
                         Err(e) => {

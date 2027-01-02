@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::Ordering;
 
-use super::{Fault, PHOTO, REFUSED, Seen};
+use super::{Fault, PHOTO, REFUSED, Seen, Stop};
 
 /// A sender of the data of a transfer, between "150" and "226".
 type Sender = fn(&mut dyn FnMut(&str) -> std::io::Result<()>, TcpListener, &Seen) -> std::io::Result<()>;
@@ -306,6 +306,15 @@ pub(super) fn session(control: TcpStream, seen: &Seen) -> std::io::Result<()> {
         let path = path.as_str();
         if ["SIZE", "CWD"].contains(&command.to_ascii_uppercase().as_str()) {
             seen.asked.lock().unwrap().push(format!("{} {path}", command.to_ascii_uppercase()));
+        }
+        let stop = seen.stops.lock().unwrap().filter(|(at, _)| command.eq_ignore_ascii_case(at));
+        match stop {
+            Some((_, Stop::Silent)) => silence(),
+            Some((_, Stop::Gone)) => {
+                seen.gone.store(true, Ordering::SeqCst);
+                return Ok(());
+            }
+            None => {}
         }
         if paced(command, path, &mut rest, &mut data, &mut say, seen)? {
             continue;

@@ -745,6 +745,7 @@ pub(crate) mod tests {
     pub(crate) mod hostile;
     mod hidden_names;
     mod links_listed;
+    mod links_lost;
     mod links_off;
     mod links_told;
     mod lost_answers;
