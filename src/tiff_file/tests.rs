@@ -789,8 +789,9 @@ fn whole_pictures_of_every_layout_are_written() {
 }
 
 /// Rows whose data are not in the file, told before a picture is asked for: in each kind of a
-/// TIFF, with more rows than there are, a strip past the end, a file cut short. Never in a file that
-/// opens: whole, compressed far below the size of its pixels, with a wrong length, with tiles.
+/// TIFF, with more rows than there are, a strip past the end, a file cut short, a tile of no length
+/// (TIFFRAW). Never in a file that opens: whole, compressed far below the size of its pixels, with a
+/// wrong length.
 #[test]
 fn rows_outside_the_file() {
     use super::rewrite::rows_outside;
@@ -808,10 +809,21 @@ fn rows_outside_the_file() {
         for (what, dir) in of_every_kind(kind) {
             let whole = file(kind, std::slice::from_ref(&dir));
             assert!(!rows_outside(&whole), "{kind:?}, {what}");
-            // Tiles are not judged, nor a compressed strip that says it has every row.
-            assert_eq!(rows_outside(&file(kind, &[set(&dir, 257, 5000)])), !dir.tiles, "{kind:?}, {what}");
+            let taller = file(kind, &[set(&dir, 257, 5000)]);
+            assert!(crate::decode::decode_full(&taller, "a.tif").is_err(), "{kind:?}, {what}: opened");
+            assert!(rows_outside(&taller), "{kind:?}, {what}");
+            // A compressed strip that says it has every row is not judged.
             let compressed = ["fax", "LZW and a predictor"].contains(&what);
-            assert_eq!(rows_outside(&file(kind, &[set(&set(&dir, 257, 5000), 278, 5000)])), !dir.tiles && !compressed, "{kind:?}, {what}, in one strip");
+            assert_eq!(rows_outside(&file(kind, &[set(&set(&dir, 257, 5000), 278, 5000)])), !compressed, "{kind:?}, {what}, in one strip");
+            if dir.tiles {
+                // A tile of no length: no reader shows the others. One with a length, wherever it is, may be shown.
+                for nowhere in [false, true] {
+                    let empty = said_long(kind, &dir, &[256, 0], nowhere);
+                    assert!(crate::decode::decode_full(&empty, "a.tif").is_err(), "{kind:?}: opened");
+                    assert!(rows_outside(&empty), "{kind:?}, {what}: an empty tile");
+                }
+                assert!(!rows_outside(&said_long(kind, &dir, &[256, 1 << 20], true)), "{kind:?}, {what}: a wrong length");
+            }
             if dir.blocks.len() == 1 {
                 let mut out = whole.clone();
                 let (at, end) = (value(kind, &whole, 273), kind.bytes(whole.len() as u64, kind.offset_size()).unwrap());

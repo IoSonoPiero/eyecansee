@@ -127,8 +127,9 @@ pub(crate) fn numbers(bytes: &[u8], page: usize, tag: u16) -> Vec<u64> {
 /// hundreds of megapixels. Only what is certain, `false` for the rest: without compression the
 /// bytes the rows take (never the lengths said, which readers make up for when they are missing or
 /// wrong), with it only that a strip starts in the file; the first plane, when each colour has its
-/// own; not tiles, of which ImageMagick shows those that are there, nor an old JPEG, with addresses
-/// of its own.
+/// own; not an old JPEG, with addresses of its own. Of tiles only that each says how many bytes it
+/// has: without it ImageMagick gives an error, while it shows those that are there when one is past
+/// the end of the file.
 pub(crate) fn rows_outside(bytes: &[u8]) -> bool {
     const PLAIN: u64 = 1;
     const OLD_JPEG: u64 = 6;
@@ -143,6 +144,11 @@ pub(crate) fn rows_outside(bytes: &[u8]) -> bool {
         let rows = number(ROWS_PER_STRIP, h).min(h);
         let (at, compression) = (source.of(&entries, STRIP_OFFSETS), number(COMPRESSION, PLAIN));
         let tiled = [TILE_WIDTH, TILE_HEIGHT, TILE_OFFSETS, TILE_COUNTS].iter().any(|tag| find(&entries, *tag).is_some());
+        let (across, down) = (number(TILE_WIDTH, 0), number(TILE_HEIGHT, 0));
+        if w > 0 && h > 0 && across > 0 && down > 0 && at.is_empty() && compression != OLD_JPEG {
+            let (tiles, counts) = (w.div_ceil(across).saturating_mul(h.div_ceil(down)), source.of(&entries, TILE_COUNTS));
+            return Some((counts.len() as u64) < tiles || (0..tiles).zip(&counts).any(|(_, n)| *n == 0));
+        }
         if w == 0 || rows == 0 || at.is_empty() || tiled || compression == OLD_JPEG {
             return None;
         }
