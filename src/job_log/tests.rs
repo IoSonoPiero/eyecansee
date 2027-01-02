@@ -385,6 +385,30 @@ fn an_original_left_on_a_server_is_seen_again_after_a_start() {
     });
 }
 
+/// SRVNAS on a real FTP server that leaves out of its listings the names that begin with a dot (vsftpd as
+/// it comes): the original of a job cut short gets its name back once the server is opened, no folder read.
+#[test]
+#[ignore = "needs an FTP server that hides the names with a dot"]
+fn an_original_hidden_by_a_real_server_live() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let op = Store::Ftp(crate::ftp::Server::shared(crate::test_live::ftp_target()));
+        let (path, w) = ("left-aside/a.jpg", World::new("aside-live"));
+        let old = crate::trash::save_names(path).1;
+        op.create_dir("left-aside/").await.unwrap();
+        op.write_chunks(path, 4, crate::replace::whole(b"ours".to_vec())).await.unwrap();
+        assert_eq!(crate::replace::aside(&op, path, &old).await, Ok(true));
+        let listed = op.list("left-aside/").await.unwrap();
+        assert!(listed.files.is_empty(), "this server shows the names with a dot: it proves nothing");
+        let window = w.window();
+        aside::write_down(&window, &crate::save_lock::key(&op, path).0, path, true).unwrap();
+        drop(window);
+        let window = w.started();
+        assert_eq!(read(&window, Some(&op), Instant::now()).await, (false, Vec::new()));
+        assert_eq!(op.read(path).await.unwrap(), b"ours");
+        assert!(!op.exists(&old).await && lock(&window).asides.is_empty());
+    });
+}
+
 /// A line only says where to look: the hidden original next to its photo, which another computer may be
 /// saving, waits its 5 minutes as if the user had opened the folder.
 #[test]
