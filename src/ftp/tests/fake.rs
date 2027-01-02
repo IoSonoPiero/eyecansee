@@ -63,6 +63,10 @@
 //!   link to `/target/`, each folder with `in.jpg`. `LIST -a` adds "." and ".." and the hidden
 //!   names, as vsftpd does; `/lsp/` (`a.jpg`, then the folder ` x` with `in.jpg`, no `x`
 //!   beside it, as pyftpdlib: MLSD with no "." nor "..");
+//! - for a link whose name holds " -> " (LISTLN), with LIST only: `/arr-file/` (`x.jpg` and
+//!   `x.jpg -> y.jpg`, a link to a file of `/lf-real/`), the size of the link 1, which tells nothing, as
+//!   elsewhere here; `/sized/` (the same two, the folder `a` with `in.jpg` and `a -> b`, a link to
+//!   `/target/`), the size of a link the length of where it leads, as a real server gives it (`SIZED`);
 //!
 //! - `/caps/` (`img_001.jpg` and the folder `photos`) and `/caps-dirs/` (the folder `Album` only),
 //!   as a server that does not tell capitals apart (#433): a name there is found with other
@@ -235,6 +239,9 @@ pub(super) const NO_A: &str = "vs-no-a";
 
 /// A folder listed as `GO` is, with a link whose name holds " -> " beside a folder `a`.
 const GO_ODD: &str = "go-odd";
+
+/// A folder whose LIST gives a link the size a real server gives it.
+const SIZED: &str = "sized";
 
 /// A folder of `DIALECTS` listed as pyftpdlib does (MLSD calls a link to a folder a folder) whose
 /// LIST leaves out the names that begin with a dot (`DOTLESS`): `a.jpg` and `.hidden`, a link to
@@ -630,6 +637,15 @@ const ITEMS: &[(&str, &str, Kind)] = &[
     ("arr2", "a", Kind::Link("target")),
     ("arr2", "a -> b", Kind::Dir),
     ("arr2/a -> b", "in.jpg", Kind::File(PHOTO)),
+    ("", "arr-file", Kind::Dir),
+    ("arr-file", "x.jpg", Kind::File(PHOTO)),
+    ("arr-file", "x.jpg -> y.jpg", Kind::FileLink("lf-real", "short.jpg")),
+    ("", SIZED, Kind::Dir),
+    (SIZED, "a", Kind::Dir),
+    ("sized/a", "in.jpg", Kind::File(PHOTO)),
+    (SIZED, "a -> b", Kind::Link("target")),
+    (SIZED, "x.jpg", Kind::File(PHOTO)),
+    (SIZED, "x.jpg -> y.jpg", Kind::FileLink("lf-real", "short.jpg")),
     ("", "cs", Kind::Dir),
     ("cs", "X", Kind::Dir),
     ("cs/X", "in.jpg", Kind::File(PHOTO)),
@@ -1147,6 +1163,14 @@ impl Seen {
 fn line(dir: &str, name: &str, kind: &Kind) -> String {
     if let Some(line) = followed::line(dir, name, kind).or_else(|| spaces::line(dir, name, kind)) {
         return line;
+    }
+    let to = match kind {
+        Kind::Link(to) => Some(format!("/{to}")),
+        Kind::FileLink(d, n) => Some(format!("/{d}/{n}")),
+        _ => None,
+    };
+    if let Some(to) = to.filter(|_| dir == SIZED) {
+        return format!("lrwxrwxrwx    1 me       users {:>11} Oct 30 09:10 {name} -> {to}\r\n", to.len());
     }
     let (go, unread, off) = (dir == GO || dir == GO_ODD, dir == UNREAD, OFF.contains(&dir) || dir == UNTOLD || (proftpd::faithful(dir) && !broken::on(dir)));
     match kind {
