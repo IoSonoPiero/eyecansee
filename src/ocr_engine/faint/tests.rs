@@ -9,6 +9,7 @@ fn line(at: [i64; 4], sure: f32, text: &str) -> Line {
 }
 
 /// An answer of the engine for `lines`: its table, and `said` around its rows, as Tesseract 5.5.6 writes them.
+#[cfg(target_os = "linux")]
 fn answer(lines: &[Line], (before, after): (&[u8], &[u8])) -> Vec<u8> {
     let mut rows = "1\t1\t0\t0\t0\t0\t0\t0\t400\t200\t-1\t\n".to_string();
     for (n, Line { at: [left, top, right, bottom], sure, words }) in lines.iter().enumerate() {
