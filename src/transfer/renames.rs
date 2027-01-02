@@ -29,7 +29,7 @@ pub(super) async fn renames(clip: &Clip, (to, to_dir, same): (&Store, &str, bool
     // one `through_pc`), decided here, before anything is renamed or put aside.
     let mut sizes = Vec::new();
     for e in &plan {
-        let size = if phone && renamed(e) && !e.0.is_empty() && !e.0.ends_with('/') { last_look::size(clip, &e.0, to, p).await.unwrap_or(0) } else { 0 };
+        let size = if phone && renamed(e) && !e.0.is_empty() && !e.0.ends_with('/') { last_look::size(clip, &e.0, p).await.unwrap_or(0) } else { 0 };
         let copied = phone && (through_pc::by_computer(size, &e.0, &e.1, None) || across::loses_its_date(&e.0, &e.1, p));
         sizes.push((renamed(e) && !copied).then_some(size));
     }

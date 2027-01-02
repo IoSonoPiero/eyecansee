@@ -96,6 +96,8 @@ The phone by its serial (`EYECANSEE_MTP=<serial>`, `EYECANSEE_MTP_BIG` for the b
 - `unused_folder_server_live` (src/batch/made_dir.rs): needs a real server: EYECANSEE_SFTP or EYECANSEE_FTP
 - `spg_two_disks_live` (src/transfer/grown.rs): a folder moved between two real disks, a file growing after its size was read: EYECANSEE_OTHER_DISK=<a folder of another disk than TMPDIR>
 - `spg_sftp_live` (src/transfer/grown.rs): files moved from the SFTP server of the test container on this computer, one growing after its size was read, in a new folder that is deleted: EYECANSEE_SFTP
+- `datsrv_sftp_live` (src/transfer/dates/tests/servers.rs): files copied and moved to a real SFTP server keep their dates, in a new folder that is deleted: EYECANSEE_SFTP
+- `datsrv_ftp_live` (src/transfer/dates/tests/servers.rs): the same on a real FTP server that takes dates (MFMT): EYECANSEE_FTP
 - `spv_gvfs_live` (src/transfer/grown.rs): a move into a folder mounted by gvfs, of a server that refuses late.jpg at its end: EYECANSEE_GVFS_DIR
 - `spa_two_disks_live` (src/file_undo.rs): the undo of a folder moved between two real disks, a file arriving in it meanwhile: EYECANSEE_OTHER_DISK=<a folder of another disk than TMPDIR>
 - `d16d_stopped_server_live` (src/transfer/stopped.rs): a paste stopped on the SFTP server of the test container on this computer leaves nothing of the file under way (D16D): Cancel, an original cut short, a name taken before the last rename, also with the connection dropped, folders too; in a new folder that is deleted, files of 96 MB: EYECANSEE_SFTP, --nocapture

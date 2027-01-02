@@ -394,6 +394,12 @@ impl World {
         made.insert(Box::leak(to.strip_prefix("/up/").unwrap_or(new).to_string().into_boxed_str()));
         let mut written = self.written.lock().unwrap();
         let content = written.remove(from).unwrap_or_default();
+        // The date goes with the file.
+        let mut dates = self.dates.lock().unwrap();
+        match dates.remove(from) {
+            Some(date) => dates.insert(to.clone(), date),
+            None => dates.remove(&to),
+        };
         written.insert(to, content);
         Ok(())
     }
@@ -624,6 +630,24 @@ impl russh_sftp::server::Handler for Sftp {
             content.resize(at + data.len(), 0);
         }
         content[at..at + data.len()].copy_from_slice(&data);
+        // Written now: the date it was given before is gone.
+        self.world.dates.lock().unwrap().remove(&handle);
+        Ok(ok(id))
+    }
+
+    /// The date of a file (DATSRV), refused for a name with `no-date`.
+    async fn fsetstat(&mut self, id: u32, handle: SftpHandle, attrs: FileAttributes) -> Result<Status, StatusCode> {
+        let handle = text(&handle);
+        if handle.contains("no-date") {
+            return Err(StatusCode::PermissionDenied);
+        }
+        // Nothing but the date is ever asked to change.
+        if (attrs.size, attrs.permissions, attrs.uid, attrs.gid) != (None, None, None, None) {
+            return Err(StatusCode::BadMessage);
+        }
+        if let Some(date) = attrs.mtime {
+            self.world.dates.lock().unwrap().insert(handle, date);
+        }
         Ok(ok(id))
     }
 

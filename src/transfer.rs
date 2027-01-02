@@ -550,7 +550,7 @@ async fn lists_of(clip: &Clip, to: &Store, copies: &[Planned], (p, vanished): (&
                 None => None,
             }
         } else {
-            let size = last_look::size(clip, src, to, p).await;
+            let size = last_look::size(clip, src, p).await;
             vanished.look(&clip.op, src, size).await?.map(|size| vec![(src.clone(), dest.clone(), size)])
         };
         let Some(mut list) = found else {
@@ -558,7 +558,7 @@ async fn lists_of(clip: &Clip, to: &Store, copies: &[Planned], (p, vanished): (&
             continue;
         };
         for (s, d, _) in sides {
-            list.push((s.clone(), d.clone(), last_look::size(clip, s, to, p).await?));
+            list.push((s.clone(), d.clone(), last_look::size(clip, s, p).await?));
         }
         lists.push(Some(list));
     }

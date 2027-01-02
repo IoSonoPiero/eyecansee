@@ -126,7 +126,7 @@ type Chunks = tokio::sync::mpsc::Receiver<std::io::Result<bytes::Bytes>>;
 /// The folder is never read for this: what a save cut short left there is tidied up when the
 /// folder is listed (`Store::recover`). Reading it for every file made a paste of 300 files over
 /// SFTP take 241 s instead of 44 (2026-11-10).
-/// `modified`: the date a phone gives the file, as in `write_replacing`.
+/// `modified`: the date of the file, as in `write_replacing`.
 pub(crate) async fn write_dated(op: &Store, path: &str, size: u64, chunks: Chunks, existed: Option<bool>, modified: Option<std::time::SystemTime>) -> Result<(), source::Error> {
     write_here(op, path, size, chunks, existed, None, modified).await.map(drop)
 }
@@ -139,7 +139,8 @@ pub(crate) async fn write_file(op: &Store, path: &str, size: u64, chunks: Chunks
 
 /// `write_file` for a paste (#377), and for any new file (`existed` false): a file of this computer replaced goes `away` (to the trash),
 /// and where it went is returned; `None` deletes it for good, as `write_file`. `modified`: the
-/// original's date, which a phone takes only with the file (DT; `Store::write_chunks_as`).
+/// original's date, which a phone takes only with the file (DT), and a server before the file has its
+/// name (DATSRV; `Store::write_chunks_as`).
 /// A new file never has its name before it is whole, where that can be done (`fresh`, D16D);
 /// elsewhere its name is taken first (`take_name`; under gvfs, where nothing takes a name for us,
 /// only asked: question 24). Which of the two is asked once: a name neither taken nor given at the
@@ -151,7 +152,7 @@ pub(crate) async fn write_replacing(op: &Store, path: &str, size: u64, chunks: C
         e => e,
     };
     let written = match existed {
-        Some(false) if hidden => fresh::write(op, path, size, chunks).await.map(|()| None),
+        Some(false) if hidden => fresh::write(op, path, size, chunks, modified).await.map(|()| None),
         _ => {
             if existed == Some(false) {
                 take_name(op, path).await?;

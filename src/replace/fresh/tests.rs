@@ -263,7 +263,7 @@ fn d16d_sftp_a_hidden_name_taken_is_not_deleted() {
         let (server, world) = fake::start(&[]).await;
         let op = Store::Sftp(server.clone());
         op.write_chunks("up/theirs.jpg", 6, crate::replace::whole(b"theirs".to_vec())).await.unwrap();
-        let made = server.write_hidden("up/new.jpg", "up/theirs.jpg", crate::replace::whole(b"ours".to_vec())).await;
+        let made = server.write_hidden("up/new.jpg", "up/theirs.jpg", crate::replace::whole(b"ours".to_vec()), None).await;
         assert!(matches!(made, Ok(Made::Not(_))));
         assert_eq!(world.wrote("theirs.jpg").unwrap(), b"theirs");
     });
@@ -300,9 +300,9 @@ fn d16d_a_hidden_file_that_cannot_be_renamed_is_copied() {
         for (n, expected) in [("new.jpg", Ok(())), ("there.jpg", Err(taken("there.jpg")))] {
             let hidden = crate::trash::paste_name(n);
             std::fs::write(dir.join(&hidden), b"ours").unwrap();
-            assert_eq!(copied(&op, n, &hidden, refused()).await, expected);
+            assert_eq!(copied(&op, n, &hidden, refused(), None).await, expected);
         }
-        assert_eq!(copied(&op, "gone.jpg", ".gone", refused()).await, Err(refused()), "the first error is the one said");
+        assert_eq!(copied(&op, "gone.jpg", ".gone", refused(), None).await, Err(refused()), "the first error is the one said");
     });
     assert_eq!(names(&dir), ["new.jpg", "there.jpg"]);
     assert_eq!((std::fs::read(dir.join("new.jpg")).unwrap(), std::fs::read(dir.join("there.jpg")).unwrap()), (b"ours".to_vec(), b"theirs".to_vec()));
@@ -323,7 +323,7 @@ fn d16d_without_a_hidden_file_as_before() {
         tx.try_send(Ok(Bytes::from_static(b"ours"))).unwrap();
         drop(tx);
         let Ok(Made::Not(rx)) = local(&op, "new.jpg", &hidden, 4, rx).await else { panic!("a hidden file in no folder") };
-        assert_eq!(named_first(&op, "new.jpg", 4, rx).await, Ok(()));
+        assert_eq!(named_first(&op, "new.jpg", 4, rx, None).await, Ok(()));
     });
     assert_eq!((names(&dir), std::fs::read(dir.join("new.jpg")).unwrap()), (vec!["new.jpg".to_string()], b"ours".to_vec()));
     std::fs::remove_dir_all(&dir).unwrap();
@@ -378,7 +378,7 @@ fn a_file_of_ffmpeg_waits_for_a_free_name() {
         std::fs::write(dir.join("v.mp4"), b"theirs").unwrap();
         assert_eq!(hold(&op, "v.mp4").await, Err(taken("v.mp4")));
         assert_eq!(give(&op, "v.mp4", &hidden).await, Err(taken("v.mp4")));
-        assert_eq!(copy(&op, "v.mp4", &hidden, refused()).await, Err(taken("v.mp4")));
+        assert_eq!(copy(&op, "v.mp4", &hidden, refused(), None).await, Err(taken("v.mp4")));
         assert_eq!(std::fs::read(dir.join(&hidden)).unwrap(), b"ours", "the work lost");
         assert_eq!(give(&op, "v (2).mp4", &hidden).await, Ok(()));
         assert_eq!(names(&dir), ["v (2).mp4", "v.mp4"]);
