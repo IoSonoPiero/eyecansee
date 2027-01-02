@@ -1,6 +1,8 @@
 //! The size and the date of a file as its place gives them now, asked of the file itself and never
 //! by reading its folder: what a save looks at before it puts another file in its place
-//! (`replace::seen`).
+//! (`replace::seen`). And those of every file of a folder, as one listing of it gives them (`listed`).
+
+use std::collections::HashMap;
 
 use super::{Error, Store, dal};
 
@@ -12,7 +14,32 @@ pub(crate) struct Stamp {
     pub modified: String,
 }
 
+/// An item of a folder as its listing has it: its name, whether it is a folder, its size and date.
+pub(crate) type Listed = (String, bool, Stamp);
+
 impl Store {
+    /// `names`, each file with the size and the date the same listing gives, and nothing more asked: to be
+    /// compared with another listing of that folder, never with `stamp`, which may write them otherwise. `None`: a
+    /// folder, or a name two items have.
+    pub(crate) async fn listed(&self, dir: &str) -> Result<HashMap<String, Option<Stamp>>, Error> {
+        let items: Vec<Listed> = crate::place_watch::watched(self.place(dir), async {
+            #[cfg(test)]
+            super::FOLDERS_READ.with(|n| n.set(n.get() + 1));
+            match self {
+                Store::Dal(op) => Ok(super::local::local_items(op, dir).await?.into_iter().map(|i| (i.1, i.2, Stamp { size: Some(i.3), modified: i.4 })).collect()),
+                Store::Mtp(phone) => phone.stamps(dir).await,
+                Store::Sftp(server) => server.listed(dir).await,
+                Store::Ftp(server) => server.listed(dir).await,
+            }
+        })
+        .await?;
+        let mut found = HashMap::with_capacity(items.len());
+        for (name, folder, stamp) in items {
+            found.entry(name).and_modify(|twice| *twice = None).or_insert((!folder).then_some(stamp));
+        }
+        Ok(found)
+    }
+
     pub(crate) async fn stamp(&self, path: &str) -> Result<Stamp, Error> {
         crate::place_watch::watched(self.place(path), async {
             let (size, modified) = match self {

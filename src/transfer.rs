@@ -148,7 +148,17 @@ pub fn can_replace(to: &Store, to_dir: &str) -> bool {
 /// A photo whose sidecar (`sidecar_follow`) would land on a file with that name is one too: the
 /// sidecar follows the answer for the photo. Each with the name of the item in the way, for the
 /// question (`Names::in_the_way`).
+#[cfg(test)]
 pub async fn conflicts(clip: &Clip, to: &Store, to_base: &str, to_dir: &str) -> Result<Vec<(String, String)>, Error> {
+    question(clip, to, to_base, to_dir).await.map(|(found, _)| found)
+}
+
+/// The files of a folder by their names, as its listing had them.
+pub(crate) type AsListed = HashMap<String, crate::source::stamp::Stamp>;
+
+/// `conflicts`, and the files there that the question is about, as they are now: one changed while it is open is not
+/// the one the user answered for (`asked`).
+pub(crate) async fn question(clip: &Clip, to: &Store, to_base: &str, to_dir: &str) -> Result<(Vec<(String, String)>, AsListed), Error> {
     let taken = Names::read_there(to, to_dir).await?;
     let (sides, _) = sidecars(clip).await;
     let dest = dest_place(clip, to, to_base, to_dir).await;
@@ -158,14 +168,16 @@ pub async fn conflicts(clip: &Clip, to: &Store, to_base: &str, to_dir: &str) -> 
         }
     }
     let here = in_own_folder(clip, to_base, to_dir, dest.as_ref()).await;
-    let mut found = Vec::new();
+    let (mut found, mut files) = (Vec::new(), AsListed::new());
     for p in clip.paths.iter().filter(|p| !here.contains(*p)) {
         let side_names: Vec<&str> = sides.get(p).into_iter().flatten().map(|s| name(s)).collect();
         if let Some(there) = taken.in_the_way(name(p), &side_names) {
             found.push((p.clone(), there));
+            let theirs = std::iter::once(name(p)).chain(side_names).filter_map(|n| taken.get(n));
+            files.extend(theirs.filter_map(|n| Some((n.to_string(), taken.listed(n)?.clone()))));
         }
     }
-    Ok(found)
+    Ok((found, files))
 }
 
 /// Where `path` of `op` really is, links resolved, to tell a folder reached by two paths or from
@@ -393,7 +405,7 @@ async fn paste(clip: &Clip, to: &Store, to_base: &str, to_dir: &str, choices: &H
     // Before anything is made; a rename (`std::fs`) keeps any name, asked below if it cannot be made.
     plan.retain(|e| renames::renamed(clip, same, e) || exact::item(clip, to, e, p));
     p.skipped.store(skips(clip, &here, choices), Ordering::Relaxed);
-    Box::pin(asked::plan(to, &plan, p)).await;
+    Box::pin(asked::plan(to, &plan, &present, p)).await;
 
     // Everything to copy, with sizes for the progress bar; a photo's sidecars after it. What is
     // copied for sure first, then every check, before anything is renamed, deleted or made.

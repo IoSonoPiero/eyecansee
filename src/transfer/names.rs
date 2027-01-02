@@ -4,7 +4,9 @@
 //! wrote over the first without a question.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
+use crate::source::stamp::Stamp;
 use crate::source::{Error, Store, taken_as};
 
 #[derive(Clone)]
@@ -14,6 +16,8 @@ pub(super) struct Names {
     lower: HashMap<String, String>,
     /// The destination ignores capitals (`ignores_case`).
     folds: bool,
+    /// The files as the listing that gave the names has them; of `read_there` alone.
+    listed: Arc<HashMap<String, Option<Stamp>>>,
 }
 
 fn lower(n: &str) -> String {
@@ -28,7 +32,15 @@ impl Names {
         if matches!(to, Store::Dal(op) if op.info().scheme() == "fs") && !dir.is_empty() {
             to.check_dir(dir).await?;
         }
-        Names::read(to, dir).await
+        let listed = to.listed(dir).await?;
+        let names = listed.keys().cloned().collect();
+        let folds = ignores_case(to, dir, &names).await;
+        Ok(Names { listed: Arc::new(listed), ..Names::new(names, folds) })
+    }
+
+    /// The file `n`, by its name as it is there, as it was listed (`read_there`).
+    pub(super) fn listed(&self, n: &str) -> Option<&Stamp> {
+        self.listed.get(n)?.as_ref()
     }
 
     /// The names of `dir` of `to`, and whether it ignores capitals.
@@ -40,7 +52,7 @@ impl Names {
 
     pub(super) fn new(exact: HashSet<String>, folds: bool) -> Names {
         let lower = exact.iter().map(|n| (lower(n), n.clone())).collect();
-        Names { exact, lower, folds }
+        Names { exact, lower, folds, listed: Arc::default() }
     }
 
     /// Every name, as it is there.
