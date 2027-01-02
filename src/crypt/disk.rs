@@ -173,7 +173,7 @@ fn volume_says(dir: &Path) -> Option<(String, u32)> {
 /// the UUID of its file system, which udev knows; on Windows the serial number of the volume. Not the
 /// number that the system gives it, another each time, or that of the disk connected there before.
 /// `None`: not known (in memory, ZFS, some disks of other programs).
-pub(super) fn volume(dir: &Path) -> Option<String> {
+pub(crate) fn volume(dir: &Path) -> Option<String> {
     #[cfg(test)]
     if let Some(id) = pretend::volume(dir) {
         return id;

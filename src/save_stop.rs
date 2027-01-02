@@ -214,6 +214,7 @@ async fn remove(op: &Store, path: &str) {
         }
     })
     .await;
+    crate::job_log::ended(op, path).await;
     match gone {
         Ok(()) => log!("save as {path:?}: stopped, the file cut short removed in {:.1?}", began.elapsed()),
         Err(_) => log!("save as {path:?}: stopped, but the file cut short was not removed in {REMOVE_AT_MOST:?}: it may stay"),

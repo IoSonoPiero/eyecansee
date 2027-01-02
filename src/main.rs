@@ -139,6 +139,7 @@ mod input_hook;
 mod inside;
 mod input_log;
 mod jpeg_segments;
+mod job_log;
 mod jobs_report;
 mod kept;
 mod licenses;

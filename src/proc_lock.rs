@@ -72,7 +72,12 @@ pub(crate) fn hold_now(path: &Path) -> Option<Held> {
 /// As `hold_now`, telling the two apart: an error while another holder has it, `None` when it cannot
 /// be made.
 pub(crate) fn hold_alone(path: &Path) -> Result<Option<Held>, ()> {
-    let Some(file) = open(path) else { return Ok(None) };
+    open(path).map_or(Ok(None), take)
+}
+
+/// `hold_alone` of a file open already, to be read or written by who holds it: on Windows nobody else can,
+/// not even this process with the file open again.
+pub(crate) fn take(file: File) -> Result<Option<Held>, ()> {
     match file.try_lock() {
         Ok(()) => Ok(Some(Held(file))),
         Err(std::fs::TryLockError::WouldBlock) => Err(()),

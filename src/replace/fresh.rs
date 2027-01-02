@@ -22,6 +22,7 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
+use crate::job_log;
 use crate::source::{self, ChunksIn, Deletion, Error, Store};
 
 /// Folders where a hidden file could be neither renamed nor deleted (`copied`): the next files there
@@ -75,11 +76,18 @@ pub(super) async fn write(op: &Store, path: &str, size: u64, chunks: ChunksIn) -
     let hidden = crate::trash::paste_name(path);
     let (chunks, relay) = source::sized(source::name(path), size, chunks);
     let written = async {
+        // Written down before it is made, for a start after a close by force.
+        job_log::piece(op, path, &hidden, Some(size)).await;
         let made = match op {
-            Store::Sftp(server) => crate::place_watch::writing(op.place(path), server.write_hidden(path, &hidden, chunks)).await?,
-            _ => local(op, path, &hidden, size, chunks).await?,
+            Store::Sftp(server) => crate::place_watch::writing(op.place(path), server.write_hidden(path, &hidden, chunks)).await,
+            _ => local(op, path, &hidden, size, chunks).await,
         };
-        match made {
+        match &made {
+            Ok(Made::Named | Made::Not(_)) => job_log::over(op, &hidden),
+            Ok(Made::Hidden(_)) => {}
+            Err(_) => job_log::ended(op, &hidden).await,
+        }
+        match made? {
             Made::Named => Ok(()),
             Made::Hidden(e) => copied(op, path, &hidden, e).await,
             Made::Not(chunks) => named_first(op, path, size, chunks).await,
@@ -177,7 +185,12 @@ pub(crate) async fn hold(op: &Store, path: &str) -> Result<Option<String>, Error
         return Ok(None);
     }
     let hidden = crate::trash::paste_name_ending(path, crate::trash::plain_ext(source::name(path)));
-    Ok(begin(op, path, &hidden).await?.then_some(hidden))
+    job_log::piece(op, path, &hidden, None).await;
+    let made = begin(op, path, &hidden).await;
+    if !matches!(made, Ok(true)) {
+        job_log::over(op, &hidden);
+    }
+    Ok(made?.then_some(hidden))
 }
 
 /// The new file `path`, of `size` bytes, from `chunks`, written whole under a hidden name, which it
@@ -189,22 +202,25 @@ pub(crate) async fn stage(op: &Store, path: &str, size: u64, chunks: ChunksIn) -
     let (mut chunks, relay) = source::sized(source::name(path), size, chunks);
     let written = async {
         if hides(op, path) {
-            let made = match op {
-                Store::Sftp(server) => match crate::place_watch::writing(op.place(path), server.hide(path, &hidden, &mut chunks)).await? {
-                    Some(false) => {
-                        cleared(op, path, &hidden).await;
-                        return Err(taken(path));
-                    }
-                    free => free.is_some(),
-                },
-                _ => begin(op, path, &hidden).await?,
-            };
-            if made {
-                if op.local_file(&hidden).is_some() {
-                    op.write_chunks(&hidden, size, chunks).await?;
+            job_log::piece(op, path, &hidden, Some(size)).await;
+            match staged(op, path, &hidden, &mut chunks).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    job_log::over(op, &hidden);
+                    return named_first(op, path, size, chunks).await.map(|()| None);
                 }
-                return Ok(Some(hidden.clone()));
+                Err(e) => {
+                    job_log::ended(op, &hidden).await;
+                    return Err(e);
+                }
             }
+            if op.local_file(&hidden).is_some()
+                && let Err(e) = op.write_chunks(&hidden, size, chunks).await
+            {
+                job_log::ended(op, &hidden).await;
+                return Err(e);
+            }
+            return Ok(Some(hidden.clone()));
         }
         named_first(op, path, size, chunks).await.map(|()| None)
     };
@@ -215,6 +231,19 @@ pub(crate) async fn stage(op: &Store, path: &str, size: u64, chunks: ChunksIn) -
         () = &mut relay => written.await,
     };
     r.map_err(|(id, detail)| (id, detail.replace(source::name(&hidden), source::name(path))))
+}
+
+/// The hidden file of `stage` made: on a server with all the `chunks`, here still empty; `false` when it
+/// cannot be.
+async fn staged(op: &Store, path: &str, hidden: &str, chunks: &mut ChunksIn) -> Result<bool, Error> {
+    let Store::Sftp(server) = op else { return begin(op, path, hidden).await };
+    match crate::place_watch::writing(op.place(path), server.hide(path, hidden, chunks)).await? {
+        Some(false) => {
+            cleared(op, path, hidden).await;
+            Err(taken(path))
+        }
+        free => Ok(free.is_some()),
+    }
 }
 
 /// The file of `hold`, whole and closed, written to the disk and given its name `path` (`call`), the
@@ -245,7 +274,8 @@ pub(crate) async fn call(op: &Store, path: &str, hidden: &str) -> Result<(), Err
     crate::open_copy::forget(op, path);
     match r {
         // Renamed, nothing is left of it; or it waits for another name.
-        Ok(false) | Err(("error-exists", _)) => {}
+        Ok(false) => job_log::over(op, hidden),
+        Err(("error-exists", _)) => {}
         Ok(true) | Err(_) => cleared(op, path, hidden).await,
     }
     r.map(drop).map_err(|(id, detail)| (id, detail.replace(source::name(hidden), source::name(path))))
@@ -284,9 +314,13 @@ async fn copied(op: &Store, path: &str, hidden: &str, e: Error) -> Result<(), Er
 
 /// The hidden file deleted; where it cannot be, no other is made in that folder (`NO_RENAME`).
 async fn cleared(op: &Store, path: &str, hidden: &str) {
-    if let Err(left) = op.delete(hidden, Deletion::Permanent).await {
-        log!("new file {path:?}: {hidden:?} left: {left:?}");
-        NO_RENAME.lock().unwrap().get_or_insert_default().insert(folder(op, path));
+    match op.delete(hidden, Deletion::Permanent).await {
+        Ok(()) => job_log::over(op, hidden),
+        Err(left) => {
+            log!("new file {path:?}: {hidden:?} left: {left:?}");
+            NO_RENAME.lock().unwrap().get_or_insert_default().insert(folder(op, path));
+            job_log::ended(op, hidden).await;
+        }
     }
 }
 

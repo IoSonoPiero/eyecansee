@@ -56,6 +56,9 @@ impl<'a> Leaving<'a> {
     pub(super) async fn leave(&mut self, clip: &Clip, to: &Store, p: &Progress, gone: &mut Vec<String>) -> Result<(), Error> {
         let mut items = std::mem::take(&mut self.items).into_iter();
         let mut r = if items.len() == 0 { Ok(()) } else { p.on_disk(to).await };
+        if r.is_ok() && items.len() > 0 {
+            crate::job_log::on_disk().await;
+        }
         if r.is_ok() {
             let copies = items.as_slice().iter().filter(|((src, ..), _)| !src.is_empty()).filter_map(|((_, dest, ..), _)| to.local_file(dest).filter(|_| !to.gvfs(dest)));
             r = still_there(copies.collect()).await;

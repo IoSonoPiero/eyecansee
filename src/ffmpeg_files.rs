@@ -196,6 +196,7 @@ impl Output {
                 Err(e) => return Err(e),
                 Ok(Some(hidden)) if aside && let Ok(file) = crate::transfer::new_file_for(temp_name) => {
                     let _ = out.local_file(&hidden).map(std::fs::remove_file);
+                    crate::job_log::ended(out, &hidden).await;
                     let _writing = Writing::start(file.clone());
                     return Ok(Output { to, file, remote: true, hidden: None, _writing });
                 }
@@ -234,6 +235,9 @@ impl Drop for Output {
     fn drop(&mut self) {
         if self.remote || self.hidden.is_some() {
             let _ = std::fs::remove_file(&self.file);
+        }
+        if self.hidden.is_some() {
+            crate::job_log::ended_here(&self.file);
         }
     }
 }

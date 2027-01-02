@@ -12,7 +12,7 @@ use crate::source::{name, parent, Error, File, Store};
 
 /// How long the new file of a save on a server must stay as it is, same size and same date,
 /// before it is taken for the rest of a save cut short (audit 2.29 (h)).
-const QUIET: Duration = Duration::from_secs(5 * 60);
+pub(crate) const QUIET: Duration = Duration::from_secs(5 * 60);
 
 /// Tests: the folders of this computer are on a share of the network (`Store::quiet`).
 #[cfg(test)]
@@ -50,7 +50,7 @@ pub(crate) fn settled(seen: &mut BTreeMap<String, (u64, String, Instant)>, key: 
 }
 
 /// Whether `path` is on a share of the network.
-fn on_share(path: &std::path::Path) -> bool {
+pub(crate) fn on_share(path: &std::path::Path) -> bool {
     #[cfg(test)]
     if ON_SHARE.load(std::sync::atomic::Ordering::Relaxed) {
         return true;

@@ -203,6 +203,8 @@ impl App {
         mtp::on_change(move || wake.request_repaint());
         theme::apply(ctx, app.settings.theme);
         crate::save_left::follow(&app.settings);
+        // Not waited for: a thread of its own.
+        let _ = crate::job_log::at_start();
         crate::open_copy::set_limit(app.settings.copies_unit.bytes(app.settings.copies_space));
         devices::watch(app.tx.clone(), ctx.clone());
         crate::network::watch(app.tx.clone(), ctx.clone());
