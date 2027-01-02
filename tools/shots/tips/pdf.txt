@@ -4,7 +4,6 @@ open /home/demo/Documents
 width 640
 2 open Brochure.pdf
 3.5 key Minus
-4 key Minus
 5 key PageDown
 7 shot pdf 0 62 1200 675
 7.5 end
