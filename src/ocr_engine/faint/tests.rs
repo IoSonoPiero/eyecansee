@@ -24,10 +24,15 @@ fn answer(lines: &[Line], (before, after): (&[u8], &[u8])) -> Vec<u8> {
 
 /// A layer as the engine writes it, in the two parts that are before the rows of its table and after them.
 fn layer(lines: &[Line]) -> (Vec<u8>, Vec<u8>) {
+    layer_of([400, 200], lines)
+}
+
+/// The same for a page of `w` × `h` points.
+fn layer_of([w, h]: [u32; 2], lines: &[Line]) -> (Vec<u8>, Vec<u8>) {
     let word = |w: &String| format!(" 1 0 Td 100 Tz [ <{}0020> ] TJ", w.encode_utf16().map(|c| format!("{c:04X}")).collect::<String>());
     let words: String = lines.iter().flat_map(|l| &l.words).map(word).collect();
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-    write!(z, "q 400 0 0 200 0 0 cm Q\nBT\n3 Tr 1 0 0 1 0 0 Tm /f-0-0 10 Tf{words} \nET\n").unwrap();
+    write!(z, "q {w} 0 0 {h} 0 0 cm Q\nBT\n3 Tr 1 0 0 1 0 0 Tm /f-0-0 10 Tf{words} \nET\n").unwrap();
     let content = z.finish().unwrap();
     let head = b"%PDF-1.5\n1 0 obj\n<<\n  /Type /Catalog\n>>\nendobj\n".to_vec();
     let start = format!("10 0 obj\n<<\n  /Length {} /Filter /FlateDecode\n>>\nstream\n", content.len());
@@ -47,6 +52,20 @@ fn the_place_of_a_line() {
     // The first column, then the second: a line missing in the second.
     let columns = [at(0, 0), at(0, 25), at(0, 50), at(150, 0), at(150, 50)];
     assert_eq!(at(150, 25).place(&columns), 4);
+}
+
+/// One at the foot of a page, nearer to a wide line than to the short one after it, is after the last of them;
+/// on a page of two columns, after the last of its own.
+#[test]
+fn the_place_of_a_line_at_the_foot() {
+    let at = |at| line(at, 90.0, "made up");
+    let column = |left| [at([left, 0, left + 100, 20]), at([left, 50, left + 100, 70]), at([left, 100, left + 30, 120])];
+    assert_eq!(at([250, 300, 450, 320]).place(&[at([0, 0, 400, 20]), at([0, 50, 400, 70]), at([0, 100, 100, 120])]), 3);
+    let columns: Vec<Line> = [0, 300].into_iter().flat_map(column).collect();
+    assert_eq!(at([90, 130, 140, 150]).place(&columns), 3, "the first");
+    assert_eq!(at([390, 130, 440, 150]).place(&columns), 6, "the second");
+    // Not past what is under it.
+    assert_eq!(at([90, 75, 140, 95]).place(&columns), 2);
 }
 
 /// Three letters in a word; in Chinese, Japanese and Korean two signs; in Thai, whose words are cut anywhere,
@@ -115,6 +134,19 @@ fn the_second_picture() {
     few.put_pixel(300, 20, image::Rgb([255; 3]));
     assert!(picture(&few.into(), &[]).is_some());
     assert!(picture(&DynamicImage::new_luma8(1, 1), &[]).is_none());
+}
+
+/// Made larger a band at a time, a picture is as if made at once, also where two bands meet; of any size.
+#[test]
+fn larger_in_bands() {
+    let marks = GrayImage::from_fn(31, 600, |x, y| image::Luma([((x * 37 + y * 91) % 251) as u8]));
+    let (bands, whole) = (larger_by_half(&marks), imageops::resize(&marks, 46, 900, FilterType::Lanczos3));
+    assert_eq!(bands.dimensions(), whole.dimensions());
+    let apart = |(a, b): (&u8, &u8)| a.abs_diff(*b);
+    assert!(bands.iter().zip(whole.iter()).map(apart).max() <= Some(1));
+    for (w, h) in [(1, 1), (1, 257), (3, 259), (5, 511), (2, 513)] {
+        assert_eq!(larger_by_half(&GrayImage::new(w, h)).dimensions(), (w * 3 / 2, h * 3 / 2), "{w} × {h}");
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -203,6 +235,40 @@ exec cat "$D/$N.txt"
         let update = String::from_utf8_lossy(&layer[plain_layer().len()..]).into_owned();
         assert!(update.starts_with("10 0 obj\n") && update.ends_with(&format!("  /Info 11 0 R\n/Prev 77\n>>\nstartxref\n{}\n%%EOF\n", crate::binary::rfind(&layer, b"xref\n10 1\n").unwrap())), "{update}");
         assert!(update.contains(&format!("xref\n10 1\n{:010} 00000 n \ntrailer", plain_layer().len())));
+    }
+
+    /// Told to be at 300 dpi, the second picture is one and a half times as large, or a large one is told to
+    /// be at 200: the line found there is where it is in the page, in the text and, by a matrix, in the
+    /// layer. Told 225 or less it is as the page.
+    #[test]
+    fn the_second_picture_larger() {
+        let read = |f: &Fake, image: &DynamicImage, dpi| {
+            let (page, languages) = (Page { image, dpi }, Languages { folder: &f.dir, names: &["khm".into()] });
+            let text = f.engine.text(page, languages, &NEVER).unwrap();
+            let (_, content) = content(&f.engine.text_layer(page, languages, &NEVER).unwrap()).unwrap();
+            let args = std::fs::read_to_string(f.dir.join("args")).unwrap();
+            let more = std::fs::read(f.dir.join("more.in")).unwrap();
+            let size = String::from_utf8_lossy(&more[..more.iter().position(|b| *b == b'\n').unwrap() + 9]).into_owned();
+            (text, String::from_utf8(content).unwrap(), args.lines().last().unwrap().split(" --dpi ").nth(1).unwrap()[..3].to_string(), size)
+        };
+        let wide = faint_page().resize_exact(3600, 200, image::imageops::FilterType::Nearest);
+        // As it is found there, where it would touch the last line of the page; how large the layer of the
+        // second is, and the matrix.
+        for (name, image, dpi, found, size, matrix, told, given) in [
+            ("larger", faint_page(), 300, [0, 150, 600, 168], [600, 300], "0.666667 0 0 0.666667", "300", "P5\n600 300"),
+            ("large", wide, 300, [0, 100, 400, 112], [600, 300], "0.666667 0 0 0.666667", "200", "P5\n3600 200"),
+            ("plain", faint_page(), 225, [0, 100, 400, 112], [400, 200], "1.000000 0 0 1.000000", "225", "P5\n400 200"),
+        ] {
+            let faint = [line(found, 90.0, "a faint line")];
+            let f = fake(name, &base(), &faint);
+            let (head, rest) = layer_of(size, &faint);
+            std::fs::write(f.dir.join("more.pdf"), answer(&faint, (&head, &rest))).unwrap();
+            let (text, content, dpi, picture) = read(&f, &image, dpi);
+            assert_eq!(text, "The first line\na faint line\n\nThe last one", "{name}");
+            assert_eq!((dpi.as_str(), &picture[..given.len()]), (told, given), "{name}");
+            let (page, added) = content.split_once("\nq ").unwrap();
+            assert!(page.ends_with("\nET\n") && added.starts_with(&format!("{matrix} 0 0 cm\nq {} 0 0 {} 0 0 cm Q\nBT\n", size[0], size[1])) && added.ends_with("\nET\n\nQ\n"), "{name}: {content}");
+        }
     }
 
     /// With nothing to add the answer is that of the first reading, byte for byte; with nothing left to read

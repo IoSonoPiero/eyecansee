@@ -6,12 +6,17 @@
 //! kept, and each is put in its place: among the lines of a text (`into_text`), or over itself in a layer
 //! (`into_layer`).
 //!
-//! The second picture takes one byte for each pixel, and the engine less for it than for one in colours:
-//! no more memory than the first reading (`ocr_job::reading::need`).
+//! The engine takes small letters for stains, so to it the second picture is half as large again
+//! (`for_small_letters`): in pixels, or a large one in the resolution it is told.
+//!
+//! The second picture takes one byte for each pixel, two and a quarter when it is larger, and the engine even so
+//! no more for it than for the first in colours, but on a page full of small letters, a twentieth more: the
+//! memory of a page (`ocr_job::reading::need`) has room for both.
 
 use std::io::Write;
 use std::sync::atomic::AtomicBool;
 
+use image::imageops::{self, FilterType};
 use image::{DynamicImage, GrayImage};
 
 use super::{CANCELLED, Engine, Languages, Page, content, middles, signs, words_of};
@@ -29,6 +34,15 @@ const SURE: f32 = 60.0;
 const GAIN: f32 = 4.0;
 /// The least dark pixels of a word of three letters: with fewer there is nothing to read.
 const LEAST_INK: usize = 30;
+/// Told a resolution over this one the engine loses letters under ten pixels high. Up to it the second picture is
+/// as the page: one under 2000 pixels is never told more (`ocr_job::reading::told`, `larger`).
+const FINE: u32 = 225;
+/// With its longest side from here on, the second picture is told two thirds of the resolution, which takes no
+/// time nor memory; under it, it is made larger, and its letters are read better too. Measured on 2/1/2027 on 162
+/// made-up screens told to be at 300 dpi, with faint capitals of 7, 8 and 9 pixels: of the faint words 87 in a
+/// hundred were read, and now 99. On 74 clean pages told the same it makes no difference to speak of: 5 words
+/// fewer in ten thousand, and one fewer that is not there.
+const LARGE: u32 = 3500;
 
 /// A line of the table of an answer.
 #[derive(Debug, PartialEq)]
@@ -55,13 +69,14 @@ impl Engine {
     /// error of the second reading leaves the first as it is.
     pub(super) fn with_faint(&self, page: Page, languages: Languages, settings: &[&str], add: Add, cancel: &AtomicBool) -> Result<Vec<u8>, Error> {
         let settings = [settings, &[TABLE]].concat();
-        let read = |image: &DynamicImage| self.answer(Page { image, ..page }, languages, &settings, &[], cancel).map(apart);
-        let base = match read(page.image)? {
+        let read = |page| self.answer(page, languages, &settings, &[], cancel).map(apart);
+        let base = match read(page)? {
             Ok(base) => base,
             Err(whole) => return Ok(whole),
         };
         let Some(image) = picture(page.image, &base.lines) else { return Ok(base.answer) };
-        let more = match read(&image) {
+        let (image, dpi) = for_small_letters(image, page.dpi);
+        let mut more = match read(Page { image: &image, dpi }) {
             Ok(Ok(more)) => more,
             Ok(Err(_)) => return Ok(base.answer),
             Err(e) if e.0 == CANCELLED => return Err(e),
@@ -70,6 +85,12 @@ impl Engine {
                 return Ok(base.answer);
             }
         };
+        // Where they are in the page.
+        let [across, down] = [(page.image.width(), image.width()), (page.image.height(), image.height())].map(|(page, second)| f64::from(page) / f64::from(second));
+        for line in &mut more.lines {
+            let [left, top, right, bottom] = line.at.map(|v| v as f64);
+            line.at = [left * across, top * down, right * across, bottom * down].map(|v| v.round() as i64);
+        }
         let new: Vec<bool> = more.lines.iter().map(|l| l.to_add(&base.lines)).collect();
         if !new.contains(&true) {
             return Ok(base.answer);
@@ -132,16 +153,47 @@ impl Line {
     }
 
     /// How many of the lines of `base`, in the order of their text, come before it: by the nearest, which is of
-    /// the same column, and then those on its left at the same height.
+    /// the same column, and then the next ones over it in that column, and on its left at the same height.
     fn place(&self, base: &[Line]) -> usize {
         let [left, top, right, bottom] = self.at;
         let apart = |l: &Line| (l.at[0] - right).max(left - l.at[2]).max(0) + (l.at[1] - bottom).max(top - l.at[3]).max(0);
         let same_height = |l: &Line| l.at[1] < bottom && top < l.at[3];
         let after = |l: &Line| if same_height(l) { l.at[0] < left } else { l.at[1] < top };
         let Some((n, nearest)) = base.iter().enumerate().min_by_key(|(_, l)| apart(l)) else { return 0 };
+        let same_column = |l: &Line| l.at[0] < nearest.at[2] && nearest.at[0] < l.at[2];
         let n = n + usize::from(after(nearest));
-        n + base[n..].iter().take_while(|l| same_height(l) && after(l)).count()
+        n + base[n..].iter().take_while(|l| after(l) && (same_height(l) || same_column(l))).count()
     }
+}
+
+/// The second picture `image` of a page at `dpi`, and the resolution to tell of it, so that small letters are not
+/// lost: see `FINE` and `LARGE`.
+fn for_small_letters(image: DynamicImage, dpi: u32) -> (DynamicImage, u32) {
+    match image.as_luma8() {
+        Some(grey) if dpi > FINE && grey.width().max(grey.height()) < LARGE => (larger_by_half(grey).into(), dpi),
+        _ if dpi > FINE => (image, dpi / 3 * 2),
+        _ => (image, dpi),
+    }
+}
+
+/// `image` one and a half times as large. A band at a time: made at once it would take 24 bytes more for each of
+/// its pixels, more than the engine.
+fn larger_by_half(image: &GrayImage) -> GrayImage {
+    // Even, so that each band starts at a whole row of the larger one; and the rows around it the filter looks at.
+    const BAND: u32 = 256;
+    const AROUND: u32 = 4;
+    let (w, h) = image.dimensions();
+    let half_more = |v: u32| v * 3 / 2;
+    let mut rows = Vec::with_capacity(half_more(w) as usize * half_more(h) as usize);
+    for top in (0..h).step_by(BAND as usize) {
+        let bottom = (top + BAND).min(h);
+        let (from, to) = (top.saturating_sub(AROUND), (bottom + AROUND).min(h));
+        let band = imageops::crop_imm(image, 0, from, w, to - from);
+        let band = imageops::resize(&*band, half_more(w), half_more(to - from), FilterType::Lanczos3);
+        let (start, end) = (half_more(top - from), half_more(top - from) + half_more(bottom - top));
+        rows.extend_from_slice(&band.as_raw()[(start * half_more(w)) as usize..(end * half_more(w)) as usize]);
+    }
+    GrayImage::from_raw(half_more(w), half_more(h), rows).expect("all its rows")
 }
 
 /// How far each pixel of `image` (`pixels`) is from the background around it, in the channel where it is
@@ -211,6 +263,9 @@ pub(super) fn into_layer(base: &Reading, more: &Reading, new: &[bool]) -> Option
     const END: &[u8] = b"> ] TJ";
     let (at, mut all) = content(&base.answer)?;
     let (_, more_content) = content(&more.answer)?;
+    // The second picture may be larger than the page, or told another resolution: as large as the page.
+    let ([w, h], [more_w, more_h]) = (size(&all)?, size(&more_content)?);
+    write!(all, "\nq {:.6} 0 0 {:.6} 0 0 cm\n", w / more_w, h / more_h).ok()?;
     let mut kept = more.lines.iter().zip(new).flat_map(|(line, new)| line.words.iter().map(move |_| *new));
     // Where a word is, which comes before it, stays: the next one is so far from there.
     let mut rest = &more_content[..];
@@ -220,7 +275,16 @@ pub(super) fn into_layer(base: &Reading, more: &Reading, new: &[bool]) -> Option
         rest = &rest[word.len()..];
     }
     all.extend_from_slice(rest);
+    all.extend_from_slice(b"\nQ\n");
     if kept.next().is_some() { None } else { with_content(&base.answer, at, &all) }
+}
+
+/// The width and the height of a page, in points, by its `content`, which starts with them:
+/// `q 614.4 0 0 345.6 0 0 cm`.
+fn size(content: &[u8]) -> Option<[f64; 2]> {
+    let first = std::str::from_utf8(content.split(|b| *b == b'\n').next()?).ok()?;
+    let side = |n| first.split(' ').nth(n)?.parse().ok().filter(|v: &f64| *v > 0.0);
+    Some([side(1)?, side(4)?])
 }
 
 /// `pdf`, one of the engine's, whose page has now `content` and not the one that starts at `at`: in an update
