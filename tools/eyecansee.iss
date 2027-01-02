@@ -46,9 +46,11 @@ en.OpenWithEyeCanSee=Open with EyeCanSee
 it.OpenWithEyeCanSee=Apri con EyeCanSee
 en.AppDescription=One place to manage your photos, videos, 3D models, CAD drawings and PDFs, wherever they are.
 it.AppDescription=Un posto solo per gestire foto, video, modelli 3D, disegni CAD e PDF, ovunque siano.
-; PrepareToInstall: %1 the folder chosen.
+; PrepareToInstall, and NextButtonClick for the last two: %1 the folder chosen.
 en.FolderIsALink=The folder %1 is a link to another folder. To install EyeCanSee for all users, run Setup again and choose a folder that is not a link.
 it.FolderIsALink=La cartella %1 è un collegamento a un'altra cartella. Per installare EyeCanSee per tutti gli utenti, riavvia l'installazione e scegli una cartella che non sia un collegamento.
+en.FolderNotEmpty=The folder %1 already has other files in it. To install EyeCanSee for all users, choose an empty folder or a new one.
+it.FolderNotEmpty=Nella cartella %1 ci sono già altri file. Per installare EyeCanSee per tutti gli utenti, scegli una cartella vuota o una nuova.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
