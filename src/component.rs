@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::download_fault as dl;
 use crate::fault::said;
 
+pub(crate) mod copies;
 mod download;
 pub use download::Download;
 pub(crate) use download::{begin, fetch, stream};
@@ -287,6 +288,7 @@ pub fn install(c: &Component, on: &Download) -> Result<(), String> {
     let dir = dir().ok_or_else(|| said("download-no-data-folder", ""))?;
     // Counted before the download is said to have ended: what is asked then looks again.
     install_in(c, &dir, &crate::update::agent(), on).inspect(|()| {
+        copies::mark();
         INSTALLED.fetch_add(1, Ordering::SeqCst);
     })
 }
@@ -415,9 +417,14 @@ pub(crate) fn staging(dir: &Path, kind: &str) -> PathBuf {
 
 /// At start (`temp_file::remove_old_copies`, so no other copy of the app is downloading): what a
 /// download stopped by closing the program left (`staging`, up to 68 MB), which only the next
-/// download of the same component removed (audit 27/11, DC9).
+/// download of the same component removed (audit 27/11, DC9). And on Windows what goes with an uninstaller
+/// of another copy (`copies`).
 pub(crate) fn remove_parts() {
     if let Some(dir) = dir() {
+        if cfg!(windows) {
+            copies::bring_back(&dir);
+            copies::mark();
+        }
         remove_parts_in(&dir);
     }
 }
