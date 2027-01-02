@@ -39,6 +39,28 @@ fn page_down_goes_through_every_page_once() {
     assert_eq!(pages_down(&column(&[A4, A4, A4, [595.0, 200.0]]), None), all(4), "a short last page");
 }
 
+/// PDFALTO (2/1): a PDF just opened stands where Home and the wheel bring it, the strip above its
+/// first page in sight; and with the page shown taken out, the last one left is shown from its start,
+/// not what is past the end of the pages.
+#[test]
+fn opened_at_the_start_and_the_last_page_taken_out() {
+    for zoom in [None, Some(0.2), Some(4.0)] {
+        let (six, five) = (column(&[A4; 6]), column(&[A4; 5]));
+        let (before, after) = (frame(&six), frame(&five));
+        let mut p = Place { zoom, ..Place::default() };
+        assert_eq!(p.top(&p.layout(&before)), 0.0, "{zoom:?}");
+        p.go(&before, Move::Last);
+        p.seen = p.shown(&p.layout(&before), WINDOW[1]);
+        assert_eq!((p.seen, p.lost(6)), (5, None));
+        let gone = p.lost(5).expect("the page shown is no longer there");
+        p = p.within(5);
+        p.go(&after, gone);
+        let l = p.layout(&after);
+        assert_eq!(p.shown(&l, WINDOW[1]), 4, "{zoom:?}");
+        assert_eq!(p.top(&l), l.start_of(4).min(l.max_top(WINDOW[1])), "{zoom:?}");
+    }
+}
+
 /// Page Up comes back the same way; the status bar's arrows are Page Down and Page Up; past the
 /// first page the start of the column.
 #[test]
@@ -206,7 +228,7 @@ fn most_shown_and_guessed_sizes() {
 /// Back on a PDF: the place within its pages.
 #[test]
 fn a_place_within_the_pages() {
-    let p = Place { zoom: Some(2.0), page: 7, into: 30.0, x: 4.0, aim: Some(7) };
+    let p = Place { zoom: Some(2.0), page: 7, into: 30.0, seen: 7, x: 4.0, aim: Some(7) };
     assert_eq!(p.within(10), p);
     assert_eq!(p.within(5), Place { zoom: Some(2.0), ..Place::default() });
 }

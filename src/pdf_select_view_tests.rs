@@ -131,9 +131,10 @@ fn select_and_copy_the_text_of_a_pdf() {
     let a = open_pdf(&mut h, 0);
     // "Page 1 of a fake inter-" on the first line: from the left of "P" to the right of "fake".
     let (from, to) = (on_char(&h.app, &a, 0, 0, false), on_char(&h.app, &a, 0, 15, true));
+    let place = h.app.pdf.places.get(&a).copied();
     drag(&mut h, from, to);
     assert_eq!(selected(&h.app, &a).as_deref(), Some("Page 1 of a fake"));
-    assert!(h.app.pdf.places.get(&a).copied().unwrap_or_default().into.abs() < 0.01, "the page moved while selecting");
+    assert_eq!(h.app.pdf.places.get(&a).copied(), place, "the page moved while selecting");
     copy(&mut h);
     assert_eq!(h.copied.as_deref(), Some("Page 1 of a fake"));
     assert!(h.app.clip.is_none(), "the file copied as well");

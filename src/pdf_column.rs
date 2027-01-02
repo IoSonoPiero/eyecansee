@@ -280,7 +280,7 @@ impl Frame<'_> {
 /// Where the viewer is in a PDF, kept while EyeCanSee stays open (choice 11): the zoom and the
 /// point of the column at the window's top, by page, so that it stays when the zoom or the window
 /// change.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Place {
     /// The zoom (1 = the real size); none: the zoom a PDF opens at (`Column::start`), which
     /// follows the window.
@@ -288,6 +288,8 @@ pub(crate) struct Place {
     pub(crate) page: usize,
     /// PDF points from the top of `page` to the window's top.
     pub(crate) into: f32,
+    /// The page shown when the window was last drawn (`shown`).
+    pub(crate) seen: usize,
     /// PDF points from the middle of the column to the window's middle.
     pub(crate) x: f32,
     /// The page Page Down, Page Up, Home, End, the status bar's arrows or its field went to: the
@@ -345,7 +347,20 @@ impl Default for Zooming {
     }
 }
 
+/// A PDF opens at the start of its column: the strip above the first page in sight, as after Home.
+impl Default for Place {
+    fn default() -> Self {
+        Place { zoom: None, page: 0, into: f32::MIN, seen: 0, x: 0.0, aim: None }
+    }
+}
+
 impl Place {
+    /// The page to go to when the one shown is no longer among the PDF's `pages`, taken out
+    /// meanwhile: the last one now (Piero, 2/1).
+    pub(crate) fn lost(&self, pages: usize) -> Option<Move> {
+        (pages > 0 && self.seen >= pages).then(|| Move::To(pages - 1))
+    }
+
     /// Back on a PDF that may have fewer pages now: within them.
     pub(crate) fn within(mut self, pages: usize) -> Self {
         if self.page >= pages {
@@ -368,7 +383,7 @@ impl Place {
     /// The window's top in the column of `l`.
     pub(crate) fn top(&self, l: &Layout) -> f32 {
         let page = self.page.min(l.tops.len().saturating_sub(1));
-        l.tops.get(page).map_or(0.0, |t| t + self.into * l.scale)
+        l.tops.get(page).map_or(0.0, |t| (t + self.into * l.scale).max(0.0))
     }
 
     /// The window's left in the column of `l`, in a window `width` wide.

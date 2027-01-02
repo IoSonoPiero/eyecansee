@@ -37,11 +37,12 @@ impl App {
         let max_zoom = self.settings.max_zoom;
         let Some(open) = self.pdf.docs.get_mut(&path) else { return false };
         let pages = open.column.pages();
-        let mut place = self.pdf.places.get(&path).copied().unwrap_or_default().within(pages);
+        let kept = self.pdf.places.get(&path).copied().unwrap_or_default();
+        let mut place = kept.within(pages);
         // Pages wider than the window leave the strip at the bottom to its scroll bar (PDF-P5).
         let mut f = Frame { column: &open.column, window: column::window(size, false), max_zoom };
         f.window = column::window(size, place.layout(&f).wide(f.window[0]));
-        for mv in open.moves.drain(..) {
+        for mv in kept.lost(pages).into_iter().chain(open.moves.drain(..)) {
             place.go(&f, mv);
         }
         if input.scroll != [0.0, 0.0] {
@@ -67,6 +68,7 @@ impl App {
         let l = place.layout(&f);
         let (top, left) = (place.top(&l), place.left(&l, window[0]));
         open.shown = place.shown(&l, window[1]);
+        place.seen = open.shown;
         (self.zoom_shown, self.zoom_bar.range, self.zoom_of) = (place.zoom(&f), [b.low, b.max], Some(current));
         self.pdf.places.insert(path.clone(), place);
         self.pdf_paint(ui, view, &path, current, &l, [top, left]);
