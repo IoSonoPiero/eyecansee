@@ -341,12 +341,14 @@ fn a_key_held_down_is_pressed_once() {
 fn cancel_stops_a_language() {
     let (l, release) = made_up("tab-cancel");
     let part = l.dir().join(".part-tessdata");
+    let lock = crate::component::lock(l.dir(), "tessdata");
     let mut s = Screen::open(l.including_day_1());
     let file = "ita.fast.traineddata";
     s.filter("ital");
     let (download, cancel, update, remove) = ("Scarica Italiano, Veloce", "Annulla lo scaricamento di Italiano, Veloce", "Aggiorna Italiano, Veloce", "Togli Italiano, Veloce");
     let half_way = |s: &Screen| s.downloads.languages.first().is_some_and(|f| f.download.done.load(Ordering::Relaxed) == 3);
-    let gone = |part: &std::path::Path| Wait::new().until("the files aside gone", || !part.exists());
+    // And the lock let go, just after: a Remove in between would be told that a download is under way.
+    let gone = |part: &std::path::Path| Wait::new().until("the files aside gone", || !part.exists() && crate::proc_lock::hold_alone(&lock).is_ok());
     release.silence(&[file]);
     s.click(download);
     s.until("the first bytes", half_way);
